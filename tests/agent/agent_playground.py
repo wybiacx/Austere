@@ -124,8 +124,8 @@ async def run_custom(model: str, prompt: str, max_iter: int):
     agent = _build_agent(model_name=model, max_iterations=max_iter)
     result = await agent.run(prompt)
     print(f"Final: {result}")
-    print(f"\n--- Messages ({len(agent.messages)}) ---")
-    _print_messages(agent.messages)
+    print(f"\n--- Messages ({len(agent.memory.messages)}) ---")
+    _print_messages(agent.memory.messages)
 
 
 # ── main ────────────────────────────────────────────────────────────────────
@@ -139,7 +139,7 @@ async def run_default(model: str, max_iter: int):
         except Exception as e:
             print(f"[FAIL] {name}: {e}")
     _sep("Message Trace")
-    _print_messages(agent.messages)
+    _print_messages(agent.memory.messages)
 
 
 def main():

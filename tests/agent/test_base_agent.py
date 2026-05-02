@@ -1,3 +1,5 @@
+# PYTHONPATH=. uv run pytest tests/agent/test_base_agent.py -v
+
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -10,11 +12,13 @@ from core.llm.base import LLMCallResult
 
 def _make_llm_result(*, content="", tool_calls=None, usage=None):
     """Build an LLMCallResult with the given content and optional tool_calls."""
+    if usage is None:
+        usage = {"total_tokens": 100}
     msg = {"role": "assistant", "content": content}
     if tool_calls is not None:
         msg["tool_calls"] = tool_calls
     return LLMCallResult(
-        usage=usage or {},
+        usage=usage,
         message_raw=msg,
     )
 
@@ -71,8 +75,8 @@ class TestBaseAgentInit:
             tool_registry=tool_registry,
             llm_config=llm_config,
         )
-        assert len(agent.messages) == 1
-        assert agent.messages[0] == {"role": "system", "content": "Be concise."}
+        assert len(agent.memory.messages) == 1
+        assert agent.memory.messages[0] == {"role": "system", "content": "Be concise."}
 
     def test_llm_config_passes_kwargs_to_llm(self, tool_registry):
         agent = BaseAgent(
@@ -99,23 +103,23 @@ class TestBaseAgentMessages:
         agent = BaseAgent(
             name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config
         )
-        agent._add_user_message("hello")
-        assert agent.messages[-1] == {"role": "user", "content": "hello"}
+        agent.memory.add_user_message("hello")
+        assert agent.memory.messages[-1] == {"role": "user", "content": "hello"}
 
     def test_add_assistant_message(self, tool_registry, llm_config):
         agent = BaseAgent(
             name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config
         )
         msg = {"role": "assistant", "content": "hi", "tool_calls": []}
-        agent._add_assistant_message(msg)
-        assert agent.messages[-1] is msg
+        agent.memory.add_assistant_message(msg)
+        assert agent.memory.messages[-1] is msg
 
     def test_add_tool_result(self, tool_registry, llm_config):
         agent = BaseAgent(
             name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config
         )
-        agent._add_tool_result("call_1", "42")
-        assert agent.messages[-1] == {
+        agent.memory.add_tool_result("call_1", "42")
+        assert agent.memory.messages[-1] == {
             "role": "tool",
             "tool_call_id": "call_1",
             "content": "42",
@@ -139,7 +143,7 @@ class TestBaseAgentRun:
             result = await agent.run("help me")
 
         assert result == "I can help with that."
-        assert len(agent.messages) == 3  # system + user + assistant
+        assert len(agent.memory.messages) == 3  # system + user + assistant
 
     @pytest.mark.asyncio
     async def test_tool_call_loop(self, tool_registry, llm_config):
@@ -157,9 +161,9 @@ class TestBaseAgentRun:
 
         assert result == "The sum is 3."
         # messages: system + user + assistant(tool_call) + tool_result + assistant(final)
-        assert len(agent.messages) == 5
-        assert agent.messages[3]["role"] == "tool"
-        assert agent.messages[3]["tool_call_id"] == "call_1"
+        assert len(agent.memory.messages) == 5
+        assert agent.memory.messages[3]["role"] == "tool"
+        assert agent.memory.messages[3]["tool_call_id"] == "call_1"
 
     @pytest.mark.asyncio
     async def test_tool_call_loop_multiple_tools(self, tool_registry, llm_config):
@@ -178,11 +182,11 @@ class TestBaseAgentRun:
 
         assert result == "done"
         # messages: system + user + assistant + tool(c1) + tool(c2) + assistant(final)
-        assert len(agent.messages) == 6
-        assert agent.messages[3]["role"] == "tool"
-        assert agent.messages[3]["tool_call_id"] == "c1"
-        assert agent.messages[4]["role"] == "tool"
-        assert agent.messages[4]["tool_call_id"] == "c2"
+        assert len(agent.memory.messages) == 6
+        assert agent.memory.messages[3]["role"] == "tool"
+        assert agent.memory.messages[3]["tool_call_id"] == "c1"
+        assert agent.memory.messages[4]["role"] == "tool"
+        assert agent.memory.messages[4]["tool_call_id"] == "c2"
 
     @pytest.mark.asyncio
     async def test_max_iterations_exceeded(self, tool_registry, llm_config):

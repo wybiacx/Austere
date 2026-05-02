@@ -57,7 +57,7 @@ async def case_reasoning(_llm=None):
     reasoner = _build_llm("openai/gpt-5.4-mini")
     msgs = [{"role": "user", "content": "strawberry 这个单词里有多少个 r？"}]
     r = await reasoner.generate(msgs, extra_body={"reasoning": {"enabled": True}})
-    # print(f"Parsed:  {json.dumps(r.message_raw, ensure_ascii=False, indent=2)}")
+    print(f"Parsed:  {json.dumps(r.message_raw, ensure_ascii=False, indent=2)}")
     print(f"Reasoning: {r.message_raw.get('reasoning')}")
     print(f"Content:   {r.message_raw.get('content')}")
 
