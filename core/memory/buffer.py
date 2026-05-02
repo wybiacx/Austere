@@ -1,7 +1,10 @@
 
-
 import tiktoken
 from typing import List, Dict, Any
+
+from core.logger import get_logger
+
+_logger = get_logger("memory")
 
 
 class MemoryBuffer:
@@ -66,6 +69,8 @@ class MemoryBuffer:
         """
         if self.current_tokens <= self.max_tokens * 0.9:
             return
+        pre_pct = self.get_usage_percent()
+        pre_msg_count = len(self.messages)
         drop_count = 0
         for i in range(1, len(self.messages)):
             if self.current_tokens <= self.max_tokens * 0.6:
@@ -74,3 +79,8 @@ class MemoryBuffer:
             drop_count += 1
         if drop_count > 0:
             self.messages = [self.messages[0]] + self.messages[1 + drop_count:]
+            _logger.info(
+                "pruned %d messages (%d → %d), tokens %.0f%% → %.0f%%",
+                drop_count, pre_msg_count, len(self.messages),
+                pre_pct, self.get_usage_percent(),
+            )

@@ -2,16 +2,28 @@
 """Agent playground — 手动集成测试，观察 Agent 的完整 tool-calling 流程。
 
 Usage:
-  # 默认跑全部预设场景
+  # 使用 DeepSeek（默认），跑全部预设场景
   PYTHONPATH=. python tests/agent/agent_playground.py
+
+  # 使用 OpenRouter
+  PYTHONPATH=. python tests/agent/agent_playground.py --provider openrouter
 
   # 指定模型
   PYTHONPATH=. python tests/agent/agent_playground.py --model deepseek-v4-pro
 
+  # 使用流式输出（run_with_stream）
+  PYTHONPATH=. python tests/agent/agent_playground.py --stream
+
   # 自定义单条 prompt
   PYTHONPATH=. python tests/agent/agent_playground.py --prompt "帮我算一下 sqrt(256) + 100"
 
-Requires: DEEPSEEK_API_KEY in environment or .env
+  # OpenRouter + 流式 + 自定义 prompt
+  PYTHONPATH=. python tests/agent/agent_playground.py --provider openrouter --stream --prompt "What is 2^10?"
+
+  # 调整最大迭代次数
+  PYTHONPATH=. python tests/agent/agent_playground.py --max-iter 5
+
+Requires: DEEPSEEK_API_KEY or OPENROUTER_API_KEY in environment or .env
 """
 
 import os
@@ -24,6 +36,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
 from core.agent.base import BaseAgent
 from core.tools import create_default_registry
+
+from core.logger import setup_logging
+import logging
+
+setup_logging(level=logging.DEBUG)
 
 
 # ── builder ─────────────────────────────────────────────────────────────────
@@ -91,18 +108,18 @@ def _print_messages(messages):
         content = m.get("content", "")
         reasoning = m.get("reasoning") or m.get("reasoning_content") or ""
         if role == "tool":
-            print(f"  [{i}] {role} (id={m.get('tool_call_id')}): {content[:200]}")
+            print(f"[{i}] {role} (id={m.get('tool_call_id')}): {content[:200]}")
         elif role == "assistant" and m.get("tool_calls"):
             names = [tc["function"]["name"] for tc in m["tool_calls"]]
             args = [tc["function"]["arguments"] for tc in m["tool_calls"]]
             if reasoning:
                 print(f"\033[2mreasoning: {reasoning[:300]}\033[0m")
-            print(f"  [{i}] {role} -> tool_calls: {list(zip(names, args))}")
+            print(f"[{i}] {role} -> tool_calls: {list(zip(names, args))}")
         else:
             if reasoning:
-                print(f"  [{i}] {role} (\033[2m{reasoning[:200]}\033[0m): {content[:300]}")
+                print(f"[{i}] {role} (\033[2m{reasoning[:200]}\033[0m): \n{content[:300]}")
             else:
-                print(f"  [{i}] {role}: {content[:300]}")
+                print(f"[{i}] {role}: \n{content[:300]}")
 
 
 # ── default cases ───────────────────────────────────────────────────────────
@@ -154,7 +171,7 @@ DEFAULT_CASES = [
 async def run_custom(provider: str, model: str, prompt: str, max_iter: int, stream: bool = False):
     agent = _build_agent(provider=provider, model_name=model, max_iterations=max_iter)
     result = await _run(agent, prompt, stream)
-    print(f"Final: {result}")
+    print(f"Final: \n{result}")
     print(f"\n--- Messages ({len(agent.memory.messages)}) ---")
     _print_messages(agent.memory.messages)
 
