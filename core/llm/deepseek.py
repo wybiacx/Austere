@@ -12,17 +12,18 @@ class DeepSeekLLM(BaseLLM):
         
         
     async def generate(self, messages: List[Dict], tools: Optional[List[Dict]] = None, **kwargs) -> LLMCallResult:
-        
+
         client_kwargs = {
             "model": self.model_name,
             "messages": messages,
+            **self.kwargs,
             **kwargs,
         }
-        
+
         if tools is not None:
             client_kwargs["tools"] = tools
-            
-        
+
+
         response = await self.client.chat.completions.create(**client_kwargs)
         
         msg = response.choices[0].message
