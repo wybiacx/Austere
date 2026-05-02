@@ -138,7 +138,7 @@ async def run_custom(args):
         result = await llm.generate(msgs, tools=tools)
     else:
         result = await llm.generate(msgs)
-
+    print(f"Parsed:  {json.dumps(result.message_raw, ensure_ascii=False, indent=2)}")
     if result.message_raw.get('reasoning'):
         print(f"Reasoning: {result.message_raw.get('reasoning')}")
     if result.message_raw.get('tool_calls'):
