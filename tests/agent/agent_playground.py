@@ -40,7 +40,7 @@ from core.tools import create_default_registry
 from core.logger import setup_logging
 import logging
 
-setup_logging(level=logging.DEBUG)
+setup_logging(level=logging.NOTSET)
 
 
 # ── builder ─────────────────────────────────────────────────────────────────

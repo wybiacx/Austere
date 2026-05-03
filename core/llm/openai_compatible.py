@@ -1,0 +1,75 @@
+from collections.abc import AsyncIterator
+
+import openai
+from core.llm.base import BaseLLM, LLMCallResult, StreamChunk
+from typing import List, Dict, Optional
+
+
+class OpenAICompatibleLLM(BaseLLM):
+
+    def __init__(self, model_name: str, api_key: str, base_url: str, **kwargs):
+        super().__init__(model_name, api_key, base_url, **kwargs)
+        self.client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url)
+
+    async def generate(self, messages: List[Dict], tools: Optional[List[Dict]] = None, **kwargs) -> LLMCallResult:
+        client_kwargs = {
+            "model": self.model_name,
+            "messages": messages,
+            **self.kwargs,
+            **kwargs,
+        }
+
+        if tools is not None:
+            client_kwargs["tools"] = tools
+
+        response = await self.client.chat.completions.create(**client_kwargs)
+
+        msg = response.choices[0].message
+        usage = response.usage.model_dump() if response.usage else {}
+
+        return LLMCallResult(
+            usage=usage,
+            message_raw=msg.model_dump(),
+        )
+
+    async def generate_stream(self, messages: List[Dict], tools: Optional[List[Dict]] = None) -> AsyncIterator[StreamChunk]:
+        client_kwargs = {
+            "model": self.model_name,
+            "messages": messages,
+            "stream": True,
+            **self.kwargs,
+        }
+
+        if tools is not None:
+            client_kwargs["tools"] = tools
+
+        stream = await self.client.chat.completions.create(**client_kwargs)
+        async for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            finish_reason = chunk.choices[0].finish_reason
+
+            reasoning_content = getattr(delta, "reasoning_content", None)
+            reasoning = getattr(delta, "reasoning", None)
+            if reasoning_content:
+                yield StreamChunk(delta_type="reasoning", text=reasoning_content, reasoning_field="reasoning_content")
+            elif reasoning:
+                yield StreamChunk(delta_type="reasoning", text=reasoning, reasoning_field="reasoning")
+            if delta.content:
+                yield StreamChunk(delta_type="text", text=delta.content)
+            if delta.tool_calls:
+                for tc in delta.tool_calls:
+                    yield StreamChunk(
+                        delta_type="tool_call",
+                        tool_index=tc.index,
+                        tool_id=tc.id or "",
+                        tool_name=tc.function.name or "" if tc.function else "",
+                        tool_args=tc.function.arguments or "" if tc.function else "",
+                    )
+            if finish_reason is not None:
+                yield StreamChunk(
+                    delta_type="done",
+                    finish_reason=finish_reason,
+                    usage=chunk.usage.model_dump() if chunk.usage else None,
+                )
