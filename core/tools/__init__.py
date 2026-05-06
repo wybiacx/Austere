@@ -24,26 +24,26 @@ def create_default_registry() -> ToolRegistry:
         func=get_current_time,
     )
 
-    registry.register(
-        name="read_file",
-        description="Read the contents of a file from the filesystem. Returns the file content as a string.",
-        parameters=READ_FILE_SCHEMA,
-        func=read_file,
-    )
+    # registry.register(
+    #     name="read_file",
+    #     description="Read the contents of a file from the filesystem. Returns the file content as a string.",
+    #     parameters=READ_FILE_SCHEMA,
+    #     func=read_file,
+    # )
 
-    registry.register(
-        name="write_file",
-        description="Write content to a file on the filesystem. Creates parent directories if they don't exist.",
-        parameters=WRITE_FILE_SCHEMA,
-        func=write_file,
-    )
+    # registry.register(
+    #     name="write_file",
+    #     description="Write content to a file on the filesystem. Creates parent directories if they don't exist.",
+    #     parameters=WRITE_FILE_SCHEMA,
+    #     func=write_file,
+    # )
 
-    registry.register(
-        name="run_python",
-        description="Execute a Python code snippet and capture stdout/stderr. Use print() to output results. Useful for data analysis, calculations, and quick scripts.",
-        parameters=RUN_PYTHON_SCHEMA,
-        func=run_python,
-    )
+    # registry.register(
+    #     name="run_python",
+    #     description="Execute a Python code snippet and capture stdout/stderr. Use print() to output results. Useful for data analysis, calculations, and quick scripts.",
+    #     parameters=RUN_PYTHON_SCHEMA,
+    #     func=run_python,
+    # )
 
     registry.register(
         name="web_search",

@@ -25,7 +25,7 @@ class BaseAgent:
         tool_registry: ToolRegistry,
         llm_config: dict,
         max_iterations: int = 10,
-        max_context_tokens: int = 100_000,
+        max_context_tokens: int = 1_000_000,
     ):
         self.name = name
         self.role_prompt = role_prompt
@@ -112,6 +112,7 @@ class BaseAgent:
             full_content = ""
             reasoning_text = ""
             reasoning_field = ""
+            reasoning_details = None
             tool_calls: dict[int, dict] = {}
             stream_usage = None
 
@@ -144,12 +145,15 @@ class BaseAgent:
                     tc["function"]["arguments"] += chunk.tool_args
                 elif chunk.delta_type == "done":
                     stream_usage = chunk.usage
+                    reasoning_details = chunk.reasoning_details
             print()
             elapsed = (time.perf_counter() - t0) * 1000
 
             msg: dict = {"role": "assistant", "content": full_content or None}
             if reasoning_field and reasoning_text:
                 msg[reasoning_field] = reasoning_text
+            if reasoning_details:
+                msg["reasoning_details"] = reasoning_details
             if tool_calls:
                 msg["tool_calls"] = [
                     {"id": tc["id"], "type": "function", "function": tc["function"]}

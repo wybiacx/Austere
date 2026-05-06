@@ -14,6 +14,7 @@ class StreamChunk:
     tool_name: str = ""
     tool_args: str = ""
     reasoning_field: str = ""  # "reasoning" (OpenAI) or "reasoning_content" (DeepSeek)
+    reasoning_details: list | None = None  # accumulated from delta, yielded on "done"
     usage: Dict[str, Any] | None = None
     finish_reason: str = ""
 

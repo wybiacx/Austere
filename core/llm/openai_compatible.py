@@ -44,6 +44,7 @@ class OpenAICompatibleLLM(BaseLLM):
             client_kwargs["tools"] = tools
 
         stream = await self.client.chat.completions.create(**client_kwargs)
+        reasoning_details_acc = []
         async for chunk in stream:
             if not chunk.choices:
                 continue
@@ -56,6 +57,11 @@ class OpenAICompatibleLLM(BaseLLM):
                 yield StreamChunk(delta_type="reasoning", text=reasoning_content, reasoning_field="reasoning_content")
             elif reasoning:
                 yield StreamChunk(delta_type="reasoning", text=reasoning, reasoning_field="reasoning")
+
+            rd = getattr(delta, "reasoning_details", None)
+            if rd:
+                reasoning_details_acc.extend(rd)
+
             if delta.content:
                 yield StreamChunk(delta_type="text", text=delta.content)
             if delta.tool_calls:
@@ -71,5 +77,6 @@ class OpenAICompatibleLLM(BaseLLM):
                 yield StreamChunk(
                     delta_type="done",
                     finish_reason=finish_reason,
+                    reasoning_details=reasoning_details_acc if reasoning_details_acc else None,
                     usage=chunk.usage.model_dump() if chunk.usage else None,
                 )

@@ -24,6 +24,7 @@ Required env vars (set in `.env` or shell):
 | `DEEPSEEK_BASE_URL` | Optional, defaults to `https://api.deepseek.com/v1` |
 | `OPENROUTER_API_KEY` | OpenRouter API key |
 | `OPENROUTER_BASE_URL` | Optional, defaults to `https://openrouter.ai/api/v1` |
+| `TAVILY_API_KEY` | Tavily search API key (used by `web_search` tool) |
 
 Playground scripts (manual integration tests) are run with `PYTHONPATH=. python tests/llm/deepseek_playground.py` (or `openrouter_playground.py`, `tests/agent/agent_playground.py`).
 
@@ -45,7 +46,7 @@ This is an LLM agent framework with a pluggable model layer and a tool-calling l
 - `generate(messages, tools) -> LLMCallResult` — non-streaming, returns complete response.
 - `generate_stream(messages, tools) -> AsyncIterator[StreamChunk]` — streaming via SSE (`stream=True`). `StreamChunk.delta_type` is one of `"text"`, `"reasoning"`, `"tool_call"`, `"done"`. Reasoning field names differ by provider: DeepSeek uses `reasoning_content`, OpenAI/GPT uses `reasoning`; both are probed via `getattr` and annotated in `StreamChunk.reasoning_field`. Tool call deltas are fragmented across chunks (id, name, arguments arrive separately, identified by `tool_index`); the consumer must accumulate them. `usage` and `finish_reason` only appear on the final `"done"` chunk.
 
-Both `DeepSeekLLM` and `OpenRouterLLM` implement both interfaces using `openai.AsyncOpenAI` (both providers expose OpenAI-compatible APIs). `LLMFactory.create_llm(provider, model_name, api_key, **kwargs)` dispatches by provider string (`"deepseek"` or `"openrouter"`). Constructor `**kwargs` flow into every API call (used for `extra_body`, etc.).
+`OpenAICompatibleLLM` (`core/llm/openai_compatible.py`) provides the shared implementation — `AsyncOpenAI` client, `generate()`, `generate_stream()` with chunk parsing (reasoning, text, tool_call deltas). `DeepSeekLLM` and `OpenRouterLLM` are thin subclasses that only supply their default `base_url`. `LLMFactory.create_llm(provider, model_name, api_key, **kwargs)` dispatches by provider string (`"deepseek"` or `"openrouter"`). Constructor `**kwargs` flow into every API call (used for `extra_body`, `temperature`, etc.).
 
 **Logger** (`core/logger.py`) — Structured logging infrastructure built on stdlib `logging`. All loggers live under the `agentic.` namespace.
 
@@ -56,6 +57,12 @@ Both `DeepSeekLLM` and `OpenRouterLLM` implement both interfaces using `openai.A
 - Log output goes to **stderr** (not stdout), so it stays separate from streaming `print()` output. Use `2>debug.log` to capture logs alone.
 - Global level: `setup_logging(level=logging.DEBUG)` at startup, or `logging.getLogger("agentic").setLevel(...)` at runtime.
 
-**Tool system** (`core/tools/`) — `ToolRegistry` maps tool names to callables and stores their JSON schemas (OpenAI function-calling format). `execute(name, arguments)` JSON-decodes the args string and dispatches to the registered function. `create_default_registry()` wires up all built-in tools: calculator, get_current_time, read_file, write_file, run_python, web_search (placeholder).
+**Tool system** (`core/tools/`) — `ToolRegistry` maps tool names to callables and stores their JSON schemas (OpenAI function-calling format). `execute(name, arguments)` JSON-decodes the args string and dispatches to the registered function. `create_default_registry()` wires up all built-in tools:
 
-**Empty scaffolding** (not yet implemented): `backtest/`, `config/`, `data/`, `prompts/`. The `web_search` tool is a stub that returns "not configured". `langgraph`, `pandas`, and `numpy` are in `pyproject.toml` dependencies but not yet used in source code.
+- `calculator` — safe math evaluation with restricted builtins/globals
+- `get_current_time` — UTC time with optional strftime format
+- `read_file` / `write_file` — filesystem read/write
+- `run_python` — sandboxed Python execution (restricted builtins, whitelisted imports)
+- `web_search` — Tavily API integration with AI-generated answer + structured results
+
+**Empty scaffolding** (not yet implemented): `backtest/`, `config/`, `data/`, `prompts/`. `langgraph`, `pandas`, and `numpy` are in `pyproject.toml` dependencies but not yet used in source code.
