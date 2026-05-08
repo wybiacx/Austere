@@ -377,7 +377,7 @@ class AusterePlanSolve:
                 on_event("Plan", "Thinking", reasoning)
             content = msg.get("content") or ""
             if content and on_event:
-                on_event("Plan", "Content", content[:500])
+                on_event("Plan", "Content", content)
 
             if parsed["type"] == "plan":
                 if on_event:
@@ -437,7 +437,7 @@ class AusterePlanSolve:
             if content:
                 accumulated_content += content
                 if on_event:
-                    on_event("Executor", "Content", content[:500])
+                    on_event("Executor", "Content", content)
             if is_executor_done(accumulated_content):
                 if on_event:
                     done = parse_executor_response(accumulated_content)
@@ -451,7 +451,7 @@ class AusterePlanSolve:
                 result = self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
                 self.executor_memory.add_tool_result(tc["id"], result)
                 if on_event:
-                    on_event("Executor", "Tool Result", result[:300])
+                    on_event("Executor", "Tool Result", result)
 
 
         return parse_executor_response(accumulated_content)

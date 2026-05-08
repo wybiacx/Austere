@@ -4,6 +4,7 @@ from core.tools.datetime_tool import get_current_time, CURRENT_TIME_SCHEMA
 from core.tools.file_ops import read_file, READ_FILE_SCHEMA, write_file, WRITE_FILE_SCHEMA
 from core.tools.python_exec import run_python, RUN_PYTHON_SCHEMA
 from core.tools.web_search import web_search, WEB_SEARCH_SCHEMA
+from core.tools.bash_tool import run_bash, RUN_BASH_SCHEMA
 
 
 def create_default_registry() -> ToolRegistry:
@@ -45,11 +46,18 @@ def create_default_registry() -> ToolRegistry:
     #     func=run_python,
     # )
 
-    registry.register(
-        name="web_search",
-        description="Search the web for current information. Placeholder — requires a search API backend to be configured.",
-        parameters=WEB_SEARCH_SCHEMA,
-        func=web_search,
-    )
+    # registry.register(
+    #     name="web_search",
+    #     description="Search the web for current information. Placeholder — requires a search API backend to be configured.",
+    #     parameters=WEB_SEARCH_SCHEMA,
+    #     func=web_search,
+    # )
+
+    # registry.register(
+    #     name="run_bash",
+    #     description="Execute a shell command in a temporary directory. Captures stdout, stderr, and exit code. Includes safety checks against destructive commands.",
+    #     parameters=RUN_BASH_SCHEMA,
+    #     func=run_bash,
+    # )
 
     return registry
