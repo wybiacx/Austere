@@ -26,43 +26,100 @@ Required env vars (set in `.env` or shell):
 | `OPENROUTER_BASE_URL` | Optional, defaults to `https://openrouter.ai/api/v1` |
 | `TAVILY_API_KEY` | Tavily search API key (used by `web_search` tool) |
 
-Playground scripts (manual integration tests) are run with `PYTHONPATH=. python tests/llm/deepseek_playground.py` (or `openrouter_playground.py`, `tests/agent/agent_playground.py`).
-
-Agent playground supports `--provider deepseek|openrouter`, `--model`, `--stream`, `--prompt` (e.g. `PYTHONPATH=. python tests/agent/agent_playground.py --provider openrouter --stream`).
-
 ## Architecture
 
 This is an LLM agent framework with a pluggable model layer and a tool-calling loop.
 
-**`BaseAgent`** (`core/agent/base.py`) — The orchestrator. Accepts a name, system prompt, `ToolRegistry`, LLM config, and optional `max_iterations` (default 10) / `max_context_tokens` (default 100K). Delegates message management to `self.memory` (a `MemoryBuffer`).
+### Agent types
 
-- `run(prompt)` — non-streaming: calls `llm.generate()`, gets complete `LLMCallResult`, processes tool_calls or returns final text. Same as before.
-- `run_with_stream(prompt, on_text=None, on_reasoning=None)` — streaming: calls `llm.generate_stream()`, yields `StreamChunk` deltas. `on_text`/`on_reasoning` callbacks default to module-level `def`s that `print()` to stdout; reasoning uses dim text on dark-gray background (`\033[2m\033[48;5;235m`). Accumulates deltas into a full message, reconstructs tool_calls by index, and stores reasoning under the correct field name (`reasoning` or `reasoning_content`) for round-trip. Emits a newline when transitioning from reasoning to text or tool_calls. Logs LLM call latency and token usage after each stream completes.
+**`BaseAgent`** (`core/agent/base.py`) — The generic orchestrator. Runs a tool-calling loop: calls `llm.generate()`, processes tool_calls, repeats until the LLM returns content without tool_calls or `max_iterations` is exhausted. Both `run()` and `run_with_stream()` are implemented directly in the class.
 
-**Memory** (`core/memory/buffer.py`) — `MemoryBuffer` manages the conversation context with tiktoken-based token counting. After `update_usage()` receives the LLM's reported token count, `_prune()` drops oldest non-system messages until under 80% of `max_tokens`. Token counting covers `content`, `reasoning`, `reasoning_content`, `reasoning_detail`, and `tool_calls` fields.
+**`AustereReAct`** (`core/agent/austere_react.py`) — Minimal ReAct agent for learning the core control flow. Identical structure to `BaseAgent` but intentionally simple — no streaming, no text-parsed ReAct mode. Runs: Thought → Action → Observation → Thought → …
 
-**LLM layer** (`core/llm/`) — `BaseLLM` is an ABC with two async interfaces:
+**`AusterePlanSolve`** (`core/agent/austere_plan_solve.py`) — Plan → Execute → Summarize agent with three separate `MemoryBuffer` instances (one per phase). The Planner outputs XML (`<plan>` with `<step>` tags, or `<clarification>` when ambiguous). The Executor works silently in Phase 1, then writes an `<execution>` report in Phase 2 with an explicit `<done/>` marker. The Summarizer synthesizes plan + execution into a final `<summary>`. Supports `on_clarity` callback for interactive clarification and `on_event` for streaming phase output.
 
-- `generate(messages, tools) -> LLMCallResult` — non-streaming, returns complete response.
-- `generate_stream(messages, tools) -> AsyncIterator[StreamChunk]` — streaming via SSE (`stream=True`). `StreamChunk.delta_type` is one of `"text"`, `"reasoning"`, `"tool_call"`, `"done"`. Reasoning field names differ by provider: DeepSeek uses `reasoning_content`, OpenAI/GPT uses `reasoning`; both are probed via `getattr` and annotated in `StreamChunk.reasoning_field`. Tool call deltas are fragmented across chunks (id, name, arguments arrive separately, identified by `tool_index`); the consumer must accumulate them. `usage` and `finish_reason` only appear on the final `"done"` chunk.
+**`AustereReflection`** (`core/agent/austere_reflection.py`) — Generate → Critique → Improve agent with three `MemoryBuffer` instances. Generator produces `<answer>` with separate `<reasoning>` and `<response>` tags. Critic examines the answer across accuracy/completeness/logic/precision dimensions and writes `<critique>`. Improver addresses every issue and writes a final `<answer>` with `<changes>` + `<response>`. Supports configurable `reflection_rounds` (default 2) and `on_event` callback.
 
-`OpenAICompatibleLLM` (`core/llm/openai_compatible.py`) provides the shared implementation — `AsyncOpenAI` client, `generate()`, `generate_stream()` with chunk parsing (reasoning, text, tool_call deltas). `DeepSeekLLM` and `OpenRouterLLM` are thin subclasses that only supply their default `base_url`. `LLMFactory.create_llm(provider, model_name, api_key, **kwargs)` dispatches by provider string (`"deepseek"` or `"openrouter"`). Constructor `**kwargs` flow into every API call (used for `extra_body`, `temperature`, etc.).
+All agents share the same pattern: `MemoryBuffer` for message management, `LLMFactory.create_llm()` for the LLM, and `ToolRegistry` for tools.
 
-**Logger** (`core/logger.py`) — Structured logging infrastructure built on stdlib `logging`. All loggers live under the `agentic.` namespace.
+### Agent playgrounds
 
-- `setup_logging(level, log_file)` — configure once at startup. Console handler writes colored output to **stderr**; optional file handler writes one JSON object per line.
+All accept `--provider deepseek|openrouter`, `--model`, `--max-iter`:
+
+| File | Agent | Notes |
+|---|---|---|
+| `tests/agent/agent_playground.py` | `BaseAgent` | Runs 4 preset scenarios (calculator, multi-tool, python, no-tool); `--prompt` overrides, `--stream` |
+| `tests/agent/agent_playground2.py` | `BaseAgent` | Interactive multi-turn REPL with `/messages`, `/clear`, `/stats`, `/exit` |
+| `tests/agent/austere_react_playground.py` | `AustereReAct` | Interactive multi-turn REPL |
+| `tests/agent/austere_plan_solve_playground.py` | `AusterePlanSolve` | Interactive task runner with `--prompt` |
+| `tests/agent/austere_reflection_playground.py` | `AustereReflection` | Interactive task runner with `--prompt` and `/rounds N` |
+
+All agent playgrounds require `PYTHONPATH=. python tests/agent/<playground>.py`.
+
+LLM playgrounds: `tests/llm/deepseek_playground.py`, `tests/llm/openrouter_playground.py`.
+
+Raw streaming observation: `PYTHONPATH=. uv run python tests/llm/test_stream_reasoning.py` (tests reasoning across GPT, DeepSeek, Claude models).
+
+### Memory
+
+`MemoryBuffer` (`core/memory/buffer.py`) — Manages conversation context with tiktoken-based token counting (`cl100k_base` encoder). On `update_usage()`, triggers `_prune()` when tokens exceed 90% of `max_tokens`; prunes oldest non-system messages until under 60%. Token counting covers `content`, `reasoning`, `reasoning_content`, `reasoning_details`, and `tool_calls` fields.
+
+### LLM layer
+
+`BaseLLM` (`core/llm/base.py`) — ABC with two async interfaces:
+
+- `generate(messages, tools) -> LLMCallResult` — non-streaming.
+- `generate_stream(messages, tools) -> AsyncIterator[StreamChunk]` — streaming via SSE. `StreamChunk.delta_type` is one of `"text"`, `"reasoning"`, `"tool_call"`, `"done"`. Reasoning field names differ by provider: DeepSeek uses `reasoning_content`, OpenAI/GPT uses `reasoning`; probed via `getattr` and annotated in `StreamChunk.reasoning_field`. Tool call deltas arrive fragmented (id, name, arguments by `tool_index`). `usage` and `finish_reason` appear on the final `"done"` chunk; `reasoning_details` are accumulated across chunks and yielded at the end.
+
+`OpenAICompatibleLLM` (`core/llm/openai_compatible.py`) — Shared implementation using `AsyncOpenAI` client. Handles chunk parsing for reasoning, text, tool_call deltas, and accumulates `reasoning_details`. `DeepSeekLLM` and `OpenRouterLLM` are thin subclasses that only supply their default `base_url`. `LLMFactory.create_llm(provider, model_name, api_key, **kwargs)` dispatches by provider (`"deepseek"` or `"openrouter"`). Extra `**kwargs` flow into every API call (used for `extra_body`, `temperature`, etc.).
+
+### Logger
+
+(`core/logger.py`) — Structured logging under the `agentic.` namespace.
+
+- `setup_logging(level, log_file)` — configure once at startup. Colored console output to **stderr**; optional file handler writes one JSON object per line.
 - `get_logger(name)` — returns `logging.getLogger(f"agentic.{name}")`. Sub-loggers: `agentic.agent`, `agentic.tools`, `agentic.memory`.
-- `AgentLoggerAdapter` — injects `agent_name` and `model` into every log record. Used by `BaseAgent`; tool/memory loggers use plain module-level loggers.
-- `log_step(logger, step_name, **ctx)` — sync context manager that logs start/end/duration of a step. Used by `ToolRegistry.execute()`.
-- Log output goes to **stderr** (not stdout), so it stays separate from streaming `print()` output. Use `2>debug.log` to capture logs alone.
-- Global level: `setup_logging(level=logging.DEBUG)` at startup, or `logging.getLogger("agentic").setLevel(...)` at runtime.
+- `AgentLoggerAdapter` — injects `agent_name` and `model` into every log record. Used by `BaseAgent`, `AustereReAct`, and `playground2`; tool/memory loggers use plain module-level loggers.
+- `log_step(logger, step_name, **ctx)` — sync context manager logging start/end/duration of a step. Used by `ToolRegistry.execute()`.
+- Log output goes to **stderr**, separate from streaming `print()` output. Use `2>debug.log` to capture logs alone.
 
-**Tool system** (`core/tools/`) — `ToolRegistry` maps tool names to callables and stores their JSON schemas (OpenAI function-calling format). `execute(name, arguments)` JSON-decodes the args string and dispatches to the registered function. `create_default_registry()` wires up all built-in tools:
+### Tool system
 
-- `calculator` — safe math evaluation with restricted builtins/globals
-- `get_current_time` — UTC time with optional strftime format
-- `read_file` / `write_file` — filesystem read/write
-- `run_python` — sandboxed Python execution (restricted builtins, whitelisted imports)
-- `web_search` — Tavily API integration with AI-generated answer + structured results
+`ToolRegistry` (`core/tools/base.py`) — Maps tool names to callables and stores their JSON schemas (OpenAI function-calling format). `execute(name, arguments)` JSON-decodes args and dispatches.
 
-**Empty scaffolding** (not yet implemented): `backtest/`, `config/`, `data/`, `prompts/`. `langgraph`, `pandas`, and `numpy` are in `pyproject.toml` dependencies but not yet used in source code.
+Built-in tools (each in its own file under `core/tools/`):
+
+| Tool | File | Schema | Notes |
+|---|---|---|---|
+| `calculator` | `calculator.py` | `CALCULATOR_SCHEMA` | Safe math eval with restricted builtins/globals |
+| `get_current_time` | `datetime_tool.py` | `CURRENT_TIME_SCHEMA` | UTC time with optional strftime format |
+| `read_file` | `file_ops.py` | `READ_FILE_SCHEMA` | Filesystem read (commented out by default) |
+| `write_file` | `file_ops.py` | `WRITE_FILE_SCHEMA` | Filesystem write with parent dir creation (commented out) |
+| `run_python` | `python_exec.py` | `RUN_PYTHON_SCHEMA` | Sandboxed Python (restricted builtins, whitelisted imports, commented out) |
+| `web_search` | `web_search.py` | `WEB_SEARCH_SCHEMA` | Tavily API (commented out by default) |
+| `run_bash` | `bash_tool.py` | `RUN_BASH_SCHEMA` | Shell execution in isolated tmpdir with resource limits, network namespace isolation, and command blocklist (commented out) |
+
+`create_default_registry()` in `core/tools/__init__.py` currently registers only `calculator` and `get_current_time`; other tools exist but are commented out. Enable them by uncommenting the `registry.register()` calls.
+
+**`run_bash`** (`core/tools/bash_tool.py`) — Executes shell commands with defense-in-depth:
+- Runs in a unique `tempfile.mkdtemp` working directory (cleaned after)
+- `unshare -r -n` for user + network namespace isolation (when available)
+- Resource limits: 60s CPU, 512MB virtual memory, 256 file descriptors, 200 processes
+- Command blocklist (case-insensitive substring match): destructive filesystem ops, privilege escalation, system control, network tools, etc.
+- Max timeout 120s, output truncated to 10K chars
+- Seccomp and Landlock are not yet wired up
+
+### Test infrastructure
+
+`tests/agent/conftest.py` — Shared fixtures:
+- `tool_registry` — `ToolRegistry` with `echo` and `add` test tools
+- `llm_config` — `{"provider": "deepseek", "model_name": "deepseek-chat", "api_key": "sk-test"}`
+- `sample_tool_schemas` — schemas from the test registry
+
+Unit tests: `tests/agent/test_base_agent.py` (init, messages, run loop with mocked LLM), `tests/tools/test_bash_tool.py`.
+
+E2E tests (require API keys): `tests/llm/test_e2e_reasoning.py` (tests reasoning_details round-trip), `tests/agent/agent_playground.py` (preset scenarios).
+
+### Empty scaffolding
+
+`backtest/`, `config/`, `data/`, `prompts/` directories exist but are not yet implemented. `langgraph`, `pandas`, and `numpy` are in `pyproject.toml` dependencies but not yet used in source code.
