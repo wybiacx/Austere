@@ -25,6 +25,8 @@ from core.agent.austere_react import AustereReAct
 from core.tools import create_default_registry
 
 
+# ── builder ───────────────────────────────────────────────────────────────────────
+
 def _build_agent(provider="deepseek", model_name="deepseek-v4-flash", max_iterations=10):
     provider = provider.lower()
     if provider == "deepseek":
@@ -64,13 +66,30 @@ def _build_agent(provider="deepseek", model_name="deepseek-v4-flash", max_iterat
     )
 
 
-# ── interactive loop ───────────────────────────────────────────────────────────
+# ── styling ───────────────────────────────────────────────────────────────────────
 
-
-_THINKING_COLOR = "\033[2m\033[48;5;235m"
+_THINKING = "\033[2m\033[48;5;235m"
+_TOOL_CALL = "\033[33m"
+_TOOL_RESULT = "\033[36m"
 _RESET = "\033[0m"
-_TOOL_COLOR = "\033[33m"
-_TOOL_RESULT_COLOR = "\033[36m"
+
+_EVENT_STYLE = {
+    "Thinking": _THINKING,
+    "Tool Call": _TOOL_CALL,
+    "Tool Result": _TOOL_RESULT,
+}
+
+
+def _on_event_styled(phase: str, event_type: str, detail: str):
+    style = _EVENT_STYLE.get(event_type, "")
+    reset = _RESET if style else ""
+    if event_type == "Content":
+        print(f"\n[Answer] {detail}")
+    else:
+        print(f"{style}[{phase}][{event_type}] {detail}{reset}")
+
+
+# ── message printing ──────────────────────────────────────────────────────────────
 
 
 def _print_messages(messages):
@@ -84,32 +103,13 @@ def _print_messages(messages):
             args = [tc["function"]["arguments"] for tc in m["tool_calls"]]
             print(f"[{i}] assistant -> tool_calls: {list(zip(names, args))}")
         elif role == "assistant":
-            print(f"[{i}] assistant: {content[:300]}")
-        elif role == "user":
-            print(f"[{i}] user: {content[:300]}")
-
-
-def _print_step(msgs: list[dict]):
-    for m in msgs:
-        role = m["role"]
-
-        if role == "assistant":
             reasoning = m.get("reasoning") or m.get("reasoning_content") or ""
             if reasoning:
-                print(f"{_THINKING_COLOR}[Thinking] {reasoning}{_RESET}")
-
-            for tc in m.get("tool_calls") or []:
-                print(f"{_TOOL_COLOR}[Tool Call] {tc['function']['name']}({tc['function']['arguments']}){_RESET}")
-
-            content = m.get("content") or ""
-            if content:
-                print(f"[Answer] {content}")
-
-        elif role == "tool":
-            result = m.get("content", "")
-            if len(result) > 300:
-                result = result[:300] + "..."
-            print(f"{_TOOL_RESULT_COLOR}[Tool Result] {result}{_RESET}")
+                print(f"[{i}] assistant (reasoning: {reasoning[:200]}): {content[:200]}")
+            else:
+                print(f"[{i}] assistant: {content[:200]}")
+        elif role == "user":
+            print(f"[{i}] user: {content[:300]}")
 
 
 def _print_stats(agent: AustereReAct):
@@ -128,6 +128,9 @@ def _print_help():
     print("  /clear          清空对话历史（保留 system prompt）")
     print("  /stats          打印 token 使用统计")
     print("  /help           显示帮助")
+
+
+# ── interactive loop ─────────────────────────────────────────────────────────────
 
 
 async def interactive_loop(agent: AustereReAct):
@@ -177,17 +180,13 @@ async def interactive_loop(agent: AustereReAct):
 
         print()
         try:
-            before_count = len(agent.memory.messages)
-            await agent.run(user_input)
-            after_count = len(agent.memory.messages)
-            new_msgs = agent.memory.messages[before_count:after_count]
-            _print_step(new_msgs)
+            await agent.run(user_input, on_event=_on_event_styled)
             print()
         except Exception as e:
             print(f"\n[ERROR] {e}\n")
 
 
-# ── main ────────────────────────────────────────────────────────────────────────
+# ── main ──────────────────────────────────────────────────────────────────────────
 
 
 DEFAULT_MODELS = {

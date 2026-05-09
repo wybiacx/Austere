@@ -1,5 +1,5 @@
 [project]
-name = "agentic-quant"
+name = "agentic-learn"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -21,6 +21,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 markers = [
     "integration: tests that call the real DeepSeek API (requires DEEPSEEK_API_KEY)",
 ]

@@ -96,7 +96,7 @@ def run_bash(command: str, timeout: int = 30) -> str:
         return f"Error: {e}"
 
     timeout = min(timeout, _MAX_TIMEOUT)
-    tmpdir = tempfile.mkdtemp(prefix="agentic_bash_")
+    tmpdir = tempfile.mkdtemp(prefix="agentic_learn_bash_")
 
     # Wrap with unshare for network + user namespace isolation when available.
     if _UNSHARE_AVAILABLE:

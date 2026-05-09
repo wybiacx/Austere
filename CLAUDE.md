@@ -9,7 +9,7 @@ uv sync                          # Install dependencies (uses .venv)
 uv run pytest                    # Run all tests
 uv run pytest -m integration     # Run only integration tests (requires API keys)
 uv run pytest path/to/test.py    # Run a single test file
-PYTHONPATH=. python main.py      # Run the app (stub — prints hello)
+PYTHONPATH=. python main.py      # Launch unified interactive REPL (hot-switch between agent modes)
 ```
 
 There is no linter or formatter configured yet.
@@ -34,25 +34,29 @@ This is an LLM agent framework with a pluggable model layer and a tool-calling l
 
 **`BaseAgent`** (`core/agent/base.py`) — The generic orchestrator. Runs a tool-calling loop: calls `llm.generate()`, processes tool_calls, repeats until the LLM returns content without tool_calls or `max_iterations` is exhausted. Both `run()` and `run_with_stream()` are implemented directly in the class.
 
-**`AustereReAct`** (`core/agent/austere_react.py`) — Minimal ReAct agent for learning the core control flow. Identical structure to `BaseAgent` but intentionally simple — no streaming, no text-parsed ReAct mode. Runs: Thought → Action → Observation → Thought → …
+**`AustereReAct`** (`core/agent/austere_react.py`) — Minimal ReAct agent for learning the core control flow. No streaming, no text-parsed ReAct mode, no logger — just the bare loop. Runs: Thought → Action → Observation → Thought → … Supports `on_event` callback (Thinking / Tool Call / Tool Result / Content), same pattern as `AusterePlanSolve` and `AustereReflection`.
 
 **`AusterePlanSolve`** (`core/agent/austere_plan_solve.py`) — Plan → Execute → Summarize agent with three separate `MemoryBuffer` instances (one per phase). The Planner outputs XML (`<plan>` with `<step>` tags, or `<clarification>` when ambiguous). The Executor works silently in Phase 1, then writes an `<execution>` report in Phase 2 with an explicit `<done/>` marker. The Summarizer synthesizes plan + execution into a final `<summary>`. Supports `on_clarity` callback for interactive clarification and `on_event` for streaming phase output.
 
 **`AustereReflection`** (`core/agent/austere_reflection.py`) — Generate → Critique → Improve agent with three `MemoryBuffer` instances. Generator produces `<answer>` with separate `<reasoning>` and `<response>` tags. Critic examines the answer across accuracy/completeness/logic/precision dimensions and writes `<critique>`. Improver addresses every issue and writes a final `<answer>` with `<changes>` + `<response>`. Supports configurable `reflection_rounds` (default 2) and `on_event` callback.
 
-All agents share the same pattern: `MemoryBuffer` for message management, `LLMFactory.create_llm()` for the LLM, and `ToolRegistry` for tools.
+All Austere agents share the same pattern: `MemoryBuffer` for message management, `LLMFactory.create_llm()` for the LLM, `ToolRegistry` for tools, and `on_event(phase, event_type, detail)` callback for streaming execution progress to the caller. `BaseAgent` uses the logger (`AgentLoggerAdapter`) instead of `on_event`.
+
+### main.py — unified REPL
+
+`main.py` is the primary entry point. It starts a unified REPL that supports all three Austere agent types with hot-switching via `/mode <react|plan|reflect>`. Accepts `--provider` and `--model`. Each mode has its own command set (e.g. `/stats` in react, `/clarify N` / `/exec N` in plan, `/rounds N` in reflect).
 
 ### Agent playgrounds
 
-All accept `--provider deepseek|openrouter`, `--model`, `--max-iter`:
+Individual playgrounds for deeper testing of each agent. All accept `--provider deepseek|openrouter`, `--model`, `--max-iter`:
 
 | File | Agent | Notes |
 |---|---|---|
 | `tests/agent/agent_playground.py` | `BaseAgent` | Runs 4 preset scenarios (calculator, multi-tool, python, no-tool); `--prompt` overrides, `--stream` |
 | `tests/agent/agent_playground2.py` | `BaseAgent` | Interactive multi-turn REPL with `/messages`, `/clear`, `/stats`, `/exit` |
-| `tests/agent/austere_react_playground.py` | `AustereReAct` | Interactive multi-turn REPL |
-| `tests/agent/austere_plan_solve_playground.py` | `AusterePlanSolve` | Interactive task runner with `--prompt` |
-| `tests/agent/austere_reflection_playground.py` | `AustereReflection` | Interactive task runner with `--prompt` and `/rounds N` |
+| `tests/agent/austere_react_playground.py` | `AustereReAct` | Interactive multi-turn REPL with styled `on_event` output |
+| `tests/agent/austere_plan_solve_playground.py` | `AusterePlanSolve` | Interactive task runner with `--prompt` and styled `on_event` output |
+| `tests/agent/austere_reflection_playground.py` | `AustereReflection` | Interactive task runner with `--prompt`, `/rounds N`, and styled `on_event` output |
 
 All agent playgrounds require `PYTHONPATH=. python tests/agent/<playground>.py`.
 
@@ -75,11 +79,11 @@ Raw streaming observation: `PYTHONPATH=. uv run python tests/llm/test_stream_rea
 
 ### Logger
 
-(`core/logger.py`) — Structured logging under the `agentic.` namespace.
+(`core/logger.py`) — Structured logging under the `agentic_learn.` namespace.
 
 - `setup_logging(level, log_file)` — configure once at startup. Colored console output to **stderr**; optional file handler writes one JSON object per line.
-- `get_logger(name)` — returns `logging.getLogger(f"agentic.{name}")`. Sub-loggers: `agentic.agent`, `agentic.tools`, `agentic.memory`.
-- `AgentLoggerAdapter` — injects `agent_name` and `model` into every log record. Used by `BaseAgent`, `AustereReAct`, and `playground2`; tool/memory loggers use plain module-level loggers.
+- `get_logger(name)` — returns `logging.getLogger(f"agentic_learn.{name}")`. Sub-loggers: `agentic_learn.agent`, `agentic_learn.tools`, `agentic_learn.memory`.
+- `AgentLoggerAdapter` — injects `agent_name` and `model` into every log record. Used by `BaseAgent` and `playground2`; Austere agents use `on_event` callback instead of logging. Tool/memory loggers use plain module-level loggers.
 - `log_step(logger, step_name, **ctx)` — sync context manager logging start/end/duration of a step. Used by `ToolRegistry.execute()`.
 - Log output goes to **stderr**, separate from streaming `print()` output. Use `2>debug.log` to capture logs alone.
 

@@ -1,0 +1,140 @@
+# Agentic Learn
+
+从零构建 LLM Agent 框架的学习项目。通过逐步实现工具调用、记忆管理、流式输出等核心能力，深入理解 AI Agent 的工作原理。
+
+## 快速开始
+
+```bash
+# 安装依赖
+uv sync
+
+# 配置环境变量
+cp .env.example .env
+# 编辑 .env，填入你的 API Key
+
+# 启动统一 REPL（默认 ReAct 模式，可随时切换）
+PYTHONPATH=. python main.py
+PYTHONPATH=. python main.py --provider openrouter --model openai/gpt-5.4-mini
+```
+
+## 环境变量
+
+| 变量 | 说明 |
+|---|---|
+| `DEEPSEEK_API_KEY` | DeepSeek API 密钥 |
+| `DEEPSEEK_BASE_URL` | DeepSeek 接口地址，默认 `https://api.deepseek.com/v1` |
+| `OPENROUTER_API_KEY` | OpenRouter API 密钥 |
+| `OPENROUTER_BASE_URL` | OpenRouter 接口地址，默认 `https://openrouter.ai/api/v1` |
+| `TAVILY_API_KEY` | Tavily 搜索 API 密钥（供 `web_search` 工具使用） |
+
+## 项目结构
+
+```
+agentic_learn/
+├── core/                       # 核心框架
+│   ├── agent/                  # Agent 实现
+│   │   ├── base.py             #   基础 Agent：通用 tool-calling 循环
+│   │   ├── austere_react.py    #   极简 ReAct：思考 → 行动 → 观察 循环
+│   │   ├── austere_plan_solve.py  # Plan-Solve：规划 → 执行 → 总结 三阶段
+│   │   └── austere_reflection.py  # 反思型：生成 → 批判 → 改进 多轮迭代
+│   ├── llm/                    # LLM 抽象层
+│   │   ├── base.py             #   抽象基类（generate / generate_stream）
+│   │   ├── openai_compatible.py #  OpenAI 兼容实现（流式解析、reasoning 合并）
+│   │   ├── deepseek.py         #   DeepSeek 适配
+│   │   ├── openrouter.py       #   OpenRouter 适配
+│   │   └── factory.py          #   LLMFactory：按 provider 名称创建实例
+│   ├── memory/                 # 记忆管理
+│   │   └── buffer.py           #   MemoryBuffer：tiktoken 计数的滑动窗口
+│   ├── tools/                  # 工具系统
+│   │   ├── base.py             #   ToolRegistry + Schema 管理
+│   │   ├── calculator.py       #   安全算术求值
+│   │   ├── datetime_tool.py    #   获取当前 UTC 时间
+│   │   ├── python_exec.py      #   沙箱化 Python 执行
+│   │   ├── web_search.py       #   Tavily 网页搜索
+│   │   ├── bash_tool.py        #   隔离环境 Bash 执行
+│   │   └── file_ops.py         #   文件读写
+│   └── logger.py               # 结构化日志（彩色控制台 + JSON 文件）
+├── tests/                      # 测试与 Playground
+│   ├── agent/                  # Agent 测试和交互式 playground
+│   ├── llm/                    # LLM 流式推理测试和 E2E 测试
+│   └── tools/                  # 工具单元测试
+├── main.py                     # 入口
+├── pyproject.toml
+└── CLAUDE.md                   # Claude Code 协作指南
+```
+
+## Agent 类型
+
+### BaseAgent — 通用工具调用循环
+
+基础 Agent，实现完整的 tool-calling 循环：LLM 生成响应 → 解析工具调用 → 执行工具 → 将结果反馈给 LLM，直到 LLM 返回纯文本或达到 `max_iterations` 上限。同时支持 `run()` 和 `run_with_stream()` 两种模式。
+
+### AustereReAct — 极简 ReAct
+
+刻意精简的 ReAct 实现，与 BaseAgent 结构相同但更简单直观。运行模式：Thought → Action → Observation → Thought → ...，适合学习 Agent 核心控制流。支持 `on_event` 回调，在 Thinking / Tool Call / Tool Result / Content 事件时触发，与其他 Agent 风格一致。
+
+### AusterePlanSolve — 规划求解
+
+三段式 Agent：**Planner** 用 XML（`<plan>` / `<step>`）制定计划；**Executor** 静默执行各步骤并生成 `<execution>` 报告；**Summarizer** 综合计划与执行结果，输出最终 `<summary>`。三个阶段各使用独立的 `MemoryBuffer`。
+
+### AustereReflection — 反思迭代
+
+多轮改进 Agent：**Generator** 生成 `<answer>`（含 `<reasoning>` 和 `<response>`）；**Critic** 从准确性、完整性、逻辑性、精确度四个维度审查并输出 `<critique>`；**Improver** 针对每条批评逐一改进，输出最终答案。支持配置 `reflection_rounds`（默认 2 轮）。
+
+所有 Agent 均使用相同的 `on_event(phase, event_type, detail)` 回调模式在关键事件（思考、工具调用、结果输出等）时通知调用方，便于构建统一的 UI 展示层。
+
+## 统一 REPL（main.py）
+
+`main.py` 是项目的统一交互入口，支持在三种 Agent 模式之间热切换：
+
+```bash
+PYTHONPATH=. python main.py --provider deepseek
+```
+
+启动后默认进入 **AustereReAct** 模式，使用 `/mode <react|plan|reflect>` 随时切换。每种模式有独立的命令集：
+
+| 命令 | react | plan | reflect |
+|---|---|---|---|
+| `/messages` | 对话历史 | Plan/Executor/Summary 三个 memory | Generate/Critic/Improver 三个 memory |
+| `/clear` | 清空对话 | 清空所有 memory | 清空所有 memory |
+| `/stats` | token 统计 | — | — |
+| `/rounds N` | — | — | 设置反思轮数 |
+| `/clarify N` | — | 最大澄清轮数 | — |
+| `/exec N` | — | 最大执行迭代数 | — |
+| `/mode <x>` | 切换模式 | 切换模式 | 切换模式 |
+
+## Playground 交互测试
+
+所有 Agent 均提供交互式 playground，位于 `tests/agent/` 下：
+
+| Playground | Agent | 用法 |
+|---|---|---|
+| `agent_playground.py` | BaseAgent | 4 个预设场景；`--prompt` 自定义，`--stream` 开启流式 |
+| `agent_playground2.py` | BaseAgent | 多轮对话 REPL，支持 `/messages` `/clear` `/stats` `/exit` |
+| `austere_react_playground.py` | AustereReAct | 交互式多轮 REPL |
+| `austere_plan_solve_playground.py` | AusterePlanSolve | `--prompt` 传入任务 |
+| `austere_reflection_playground.py` | AustereReflection | `--prompt` 传入任务，`/rounds N` 调整反思轮数 |
+
+所有 Agent Playground 均支持 `--provider deepseek|openrouter`、`--model`、`--max-iter` 参数。LLM Playground 位于 `tests/llm/` 下，用于测试模型的流式输出和 reasoning 能力。
+
+运行示例：
+
+```bash
+PYTHONPATH=. uv run python tests/agent/austere_react_playground.py --provider deepseek
+```
+
+## 运行测试
+
+```bash
+uv run pytest                          # 运行所有单元测试
+uv run pytest -m integration           # 运行集成测试（需要 API Key）
+uv run pytest tests/tools/test_bash_tool.py  # 运行单个测试文件
+```
+
+## 技术要点
+
+- **事件回调**：所有 Austere Agent 统一使用 `on_event(phase, event_type, detail)` 回调，将内部执行过程（Thinking / Tool Call / Tool Result / Content）实时通知调用方，实现编排逻辑与 UI 展示的解耦
+- **LLM 抽象**：通过 `OpenAICompatibleLLM` 统一处理 DeepSeek 和 OpenRouter 的流式/非流式调用，自动处理不同模型的 reasoning 字段差异（`reasoning_content` vs `reasoning`）
+- **记忆管理**：`MemoryBuffer` 基于 tiktoken (`cl100k_base`) 精确计 token，达到 90% 阈值时自动裁剪最早的非系统消息至 60%
+- **工具安全**：`run_bash` 提供多层隔离（user + network namespace、资源限制、命令黑名单）；`run_python` 使用受限 builtins 和白名单导入
+- **结构化日志**：控制台 ANSI 彩色输出到 stderr；文件 JSON 行输出，便于后续分析

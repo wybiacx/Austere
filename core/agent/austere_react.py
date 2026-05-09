@@ -1,5 +1,4 @@
 
-
 # AustereReAct — 最简 ReAct 编排，用于理解 agent 的核心控制流。
 #
 # ReAct 范式：Thought → Action → Observation → Thought → ...，直到模型
@@ -12,13 +11,14 @@
 #     BaseLLM 封装，这里只关注循环结构。
 #   - 流式输出、错误处理等工程化问题。
 
+from typing import Callable
+
 from core.tools.base import ToolRegistry
 from core.memory.buffer import MemoryBuffer
 from core.llm.factory import LLMFactory
-from core.logger import AgentLoggerAdapter, get_logger
+
 
 class AustereReAct:
-
 
     def __init__(
             self,
@@ -33,25 +33,19 @@ class AustereReAct:
         self.role_prompt = role_prompt
         self.tools = tools
         self.llm_config = llm_config
-       
+
         self.max_iterations = max_iterations
         self.memory = MemoryBuffer(role_prompt, max_context_tokens)
         self.llm = LLMFactory.create_llm(**llm_config)
-        # 设置logger
-        self._logger = AgentLoggerAdapter(
-            get_logger("agent"),
-            {"agent_name": name, "model": self.llm.model_name}
-        )
 
-
-    async def run(self, task_prompt: str) -> str:
-        self._logger.info("agent started, max_iterations=%d", self.max_iterations)
-
+    async def run(
+        self,
+        task_prompt: str,
+        on_event: Callable[[str, str, str], None] | None = None,
+    ) -> str:
         self.memory.add_user_message(task_prompt)
 
-        for i in range(self.max_iterations):
-            self._logger.debug("iteration %d", i + 1, extra={"iteration": i + 1})
-
+        for _ in range(self.max_iterations):
             response = await self.llm.generate(
                 self.memory.get_context(),
                 self.tools.get_schemas() if self.tools.get_schemas() else None,
@@ -61,19 +55,29 @@ class AustereReAct:
             self.memory.update_usage(response.usage)
 
             msg = response.message_raw
+
+            reasoning = msg.get("reasoning") or msg.get("reasoning_content") or ""
+            if reasoning and on_event:
+                on_event("React", "Thinking", reasoning)
+
+            for tc in msg.get("tool_calls") or []:
+                name = tc["function"]["name"]
+                args = tc["function"]["arguments"]
+                if on_event:
+                    on_event("React", "Tool Call", f"{name}({args})")
+
             tool_calls = msg.get("tool_calls", [])
 
             if not tool_calls:
-                self._logger.info("agent finished (no tool calls)")
-                return msg.get("content", "")
+                content = msg.get("content", "")
+                if content and on_event:
+                    on_event("React", "Content", content)
+                return content
 
-            self._logger.debug("%d tool call(s)", len(tool_calls))
             for tc in tool_calls:
                 result = self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
                 self.memory.add_tool_result(tc["id"], result)
+                if on_event:
+                    on_event("React", "Tool Result", result)
 
-        self._logger.warning("agent stopped: max_iterations (%d) reached", self.max_iterations)
         return msg.get("content", "")
-        
-
-

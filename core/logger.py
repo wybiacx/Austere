@@ -47,12 +47,12 @@ class JsonFormatter(logging.Formatter):
 
 
 def setup_logging(level: int = logging.INFO, log_file: Optional[str] = None):
-    """Configure the ``agentic`` logger tree.
+    """Configure the ``agentic_learn`` logger tree.
 
     Console handler writes to stderr with ANSI color.  Optional file handler
     writes one JSON object per line.
     """
-    root = logging.getLogger("agentic")
+    root = logging.getLogger("agentic_learn")
     root.setLevel(level)
 
     console = logging.StreamHandler(sys.stderr)
@@ -69,8 +69,8 @@ def setup_logging(level: int = logging.INFO, log_file: Optional[str] = None):
 
 
 def get_logger(name: str) -> logging.Logger:
-    """Return a logger under the ``agentic.`` namespace."""
-    return logging.getLogger(f"agentic.{name}")
+    """Return a logger under the ``agentic_learn.`` namespace."""
+    return logging.getLogger(f"agentic_learn.{name}")
 
 
 class AgentLoggerAdapter(logging.LoggerAdapter):
