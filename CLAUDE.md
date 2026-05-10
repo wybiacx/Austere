@@ -100,11 +100,21 @@ Built-in tools (each in its own file under `core/tools/`):
 | `get_current_time` | `datetime_tool.py` | `CURRENT_TIME_SCHEMA` | UTC time with optional strftime format |
 | `read_file` | `file_ops.py` | `READ_FILE_SCHEMA` | Filesystem read (commented out by default) |
 | `write_file` | `file_ops.py` | `WRITE_FILE_SCHEMA` | Filesystem write with parent dir creation (commented out) |
-| `run_python` | `python_exec.py` | `RUN_PYTHON_SCHEMA` | Sandboxed Python (restricted builtins, whitelisted imports, commented out) |
+| `run_python` | `python_exec.py` | `RUN_PYTHON_SCHEMA` | Subprocess-sandboxed Python with resource limits (CPU/memory/timeout), restricted builtins, and whitelisted module imports (including numpy, pandas) |
 | `web_search` | `web_search.py` | `WEB_SEARCH_SCHEMA` | Tavily API (commented out by default) |
 | `run_bash` | `bash_tool.py` | `RUN_BASH_SCHEMA` | Shell execution in isolated tmpdir with resource limits, network namespace isolation, and command blocklist (commented out) |
 
-`create_default_registry()` in `core/tools/__init__.py` currently registers only `calculator` and `get_current_time`; other tools exist but are commented out. Enable them by uncommenting the `registry.register()` calls.
+`create_default_registry()` in `core/tools/__init__.py` currently registers `calculator`, `get_current_time`, and `run_python`; other tools exist but are commented out. Enable them by uncommenting the `registry.register()` calls.
+
+**`run_python`** (`core/tools/python_exec.py`) — Executes Python code in a subprocess with defense-in-depth:
+- `multiprocessing.Process` with `"spawn"` context for process isolation
+- Resource limits: 30s CPU, 1GB virtual memory
+- Wall-clock timeout: 30s
+- Restricted `__builtins__` (no `open`, `eval`, `exec`, `__import__` bypass, etc.)
+- Whitelisted module imports via `_safe_import`; allows submodules of whitelisted top-level packages
+- Whitelist includes `numpy`, `pandas` for data analysis
+- OpenBLAS/OpenMP forced to single-thread to limit memory footprint
+- Signal-aware exit reporting (distinguishes timeout, signal kill, exception)
 
 **`run_bash`** (`core/tools/bash_tool.py`) — Executes shell commands with defense-in-depth:
 - Runs in a unique `tempfile.mkdtemp` working directory (cleaned after)
@@ -127,4 +137,4 @@ E2E tests (require API keys): `tests/llm/test_e2e_reasoning.py` (tests reasoning
 
 ### Empty scaffolding
 
-`backtest/`, `config/`, `data/`, `prompts/` directories exist but are not yet implemented. `langgraph`, `pandas`, and `numpy` are in `pyproject.toml` dependencies but not yet used in source code.
+`langgraph` is in `pyproject.toml` dependencies but not yet used in source code.
