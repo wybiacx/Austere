@@ -2,6 +2,10 @@ import sys
 import math
 import json
 import datetime
+import os
+import signal
+import multiprocessing
+import resource
 from io import StringIO
 
 
@@ -12,12 +16,15 @@ _ALLOWED_MODULES = frozenset({
     "base64", "hashlib", "hmac",
     "copy", "pprint",
     "csv", "io",
+    "numpy", "pandas",
 })
 
 
 def _safe_import(name, *args, **kwargs):
     if name not in _ALLOWED_MODULES:
-        raise ImportError(f"import of '{name}' is not allowed")
+        top_level = name.split(".")[0]
+        if top_level not in _ALLOWED_MODULES:
+            raise ImportError(f"import of '{name}' is not allowed")
     return __import__(name, *args, **kwargs)
 
 
@@ -75,28 +82,75 @@ _SAFE_LOCALS = {
 }
 
 
-def run_python(code: str) -> str:
-    """Execute a short Python snippet and return stdout + stderr."""
+_CPU_LIMIT_SEC = 30
+_MEM_LIMIT_MB = 1024
+_TIMEOUT_SEC = 30
+
+
+def _run_in_subprocess(code: str, result_queue: multiprocessing.Queue) -> None:
+    """Execute code with resource limits. Runs in a child process."""
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    os.environ["OMP_NUM_THREADS"] = "1"
+
+    try:
+        resource.setrlimit(resource.RLIMIT_CPU, (_CPU_LIMIT_SEC, _CPU_LIMIT_SEC))
+        mem_bytes = _MEM_LIMIT_MB * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
+    except (ValueError, OSError):
+        pass
+
     _stdout, _stderr = StringIO(), StringIO()
     sandbox_globals = {"__builtins__": _SAFE_BUILTINS, **_SAFE_LOCALS}
     try:
         sys.stdout = _stdout
         sys.stderr = _stderr
         exec(code, sandbox_globals, {})
-    except Exception as e:
-        return f"Error: {e}"
+    except Exception as exc:
+        result_queue.put(("error", str(exc), ""))
+        return
     finally:
         sys.stdout = sys.__stdout__
         sys.stderr = sys.__stderr__
 
-    out = _stdout.getvalue()
-    err = _stderr.getvalue()
-    parts = []
-    if out:
-        parts.append(out.rstrip())
-    if err:
-        parts.append(f"[stderr]\n{err.rstrip()}")
-    return "\n".join(parts) if parts else "(no output)"
+    result_queue.put(("ok", _stdout.getvalue(), _stderr.getvalue()))
+
+
+def _describe_signal(exitcode: int) -> str:
+    try:
+        return signal.Signals(-exitcode).name
+    except ValueError:
+        return f"signal {-exitcode}"
+
+
+def run_python(code: str) -> str:
+    """Execute a short Python snippet in a subprocess with resource limits."""
+    ctx = multiprocessing.get_context("spawn")
+    result_queue = ctx.Queue()
+    p = ctx.Process(target=_run_in_subprocess, args=(code, result_queue), daemon=True)
+    p.start()
+    p.join(timeout=_TIMEOUT_SEC)
+
+    if p.is_alive():
+        p.terminate()
+        p.join(timeout=1)
+        return f"Error: execution timed out ({_TIMEOUT_SEC}s limit)"
+
+    exitcode = p.exitcode
+    if exitcode is not None and exitcode < 0:
+        return f"Error: process killed by {_describe_signal(exitcode)}"
+
+    if not result_queue.empty():
+        status, out, err = result_queue.get()
+        if status == "error":
+            return f"Error: {out}"
+        parts = []
+        if out:
+            parts.append(out.rstrip())
+        if err:
+            parts.append(f"[stderr]\n{err.rstrip()}")
+        return "\n".join(parts) if parts else "(no output)"
+
+    return "Error: subprocess failed unexpectedly"
 
 
 RUN_PYTHON_SCHEMA = {

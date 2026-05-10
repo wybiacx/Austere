@@ -39,12 +39,12 @@ def create_default_registry() -> ToolRegistry:
     #     func=write_file,
     # )
 
-    # registry.register(
-    #     name="run_python",
-    #     description="Execute a Python code snippet and capture stdout/stderr. Use print() to output results. Useful for data analysis, calculations, and quick scripts.",
-    #     parameters=RUN_PYTHON_SCHEMA,
-    #     func=run_python,
-    # )
+    registry.register(
+        name="run_python",
+        description="Execute a Python code snippet and capture stdout/stderr. Use print() to output results. Useful for data analysis, calculations, and quick scripts.",
+        parameters=RUN_PYTHON_SCHEMA,
+        func=run_python,
+    )
 
     # registry.register(
     #     name="web_search",
