@@ -215,15 +215,34 @@ class AustereReflection:
         reflection_rounds: int = 2,
     ):
         self.reset_memory()
-        
+
         current = await self._generate(task_prompt, on_event, max_iterations)
-        
+
         for _ in range(reflection_rounds):
             answer_xml = format_answer_xml(current)
             critic_dict = await self._critic(answer_xml, on_event)
             critic_xml = format_critique_xml(critic_dict)
             current = await self._improver(answer_xml, critic_xml, on_event, max_iterations)
-            
+
+        return current["response"]
+
+    async def run_stream(
+        self,
+        task_prompt: str,
+        on_event: Callable[[str, str, str], None] | None = None,
+        max_iterations: int = 10,
+        reflection_rounds: int = 2,
+    ):
+        self.reset_memory()
+
+        current = await self._generate_stream(task_prompt, on_event, max_iterations)
+
+        for _ in range(reflection_rounds):
+            answer_xml = format_answer_xml(current)
+            critic_dict = await self._critic_stream(answer_xml, on_event)
+            critic_xml = format_critique_xml(critic_dict)
+            current = await self._improver_stream(answer_xml, critic_xml, on_event, max_iterations)
+
         return current["response"]
         
     
@@ -236,24 +255,24 @@ class AustereReflection:
         self.generate_memory.add_user_message(task_prompt)
         
         accum_content = ""
-        
+
         for i in range(max_iterations):
-            
+            schemas = self.tools.get_schemas() or None
             response = await self.llm.generate(
-                self.generate_memory.get_context(),
-                self.tools.get_schemas() if self.tools.get_schemas() else None,
+                self.generate_memory.get_context(), schemas,
             )
-            
+
             msg = response.message_raw
             self.generate_memory.update_usage(response.usage)
             self.generate_memory.add_assistant_message(msg)
-            
+
             reasoning = msg.get("reasoning") or msg.get("reasoning_content") or ""
-            
+
             if reasoning and on_event:
                 on_event("Generator", "Thinking", reasoning)
-            
-            for tc in msg.get("tool_calls") or []:
+
+            tool_calls = msg.get("tool_calls", [])
+            for tc in tool_calls:
                 name = tc["function"]["name"]
                 args = tc["function"]["arguments"]
                 if on_event:
@@ -264,24 +283,237 @@ class AustereReflection:
                 accum_content += content
                 if on_event:
                     on_event("Generator", "Content", content)
-            
+
             if is_done(accum_content):
                 break
 
-            if not msg.get("tool_calls"):
+            if not tool_calls:
                 if not content:
-                    break  # nothing useful produced, stop
+                    break
                 continue
 
-            for tc in msg["tool_calls"]:
+            for tc in tool_calls:
                 result = self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
                 self.generate_memory.add_tool_result(tc["id"], result)
                 if on_event:
                     on_event("Generator", "Tool Result", result)
 
         return parse_generator_response(accum_content)
-        
-    
+
+    async def _generate_stream(
+        self,
+        task_prompt: str,
+        on_event: Callable[[str, str, str], None] | None = None,
+        max_iterations: int = 10,
+    ):
+        self.generate_memory.add_user_message(task_prompt)
+
+        accum_content = ""
+
+        for i in range(max_iterations):
+            full_content = ""
+            reasoning_text = ""
+            reasoning_field = ""
+            reasoning_details = None
+            tool_calls: dict[int, dict] = {}
+            stream_usage = None
+
+            schemas = self.tools.get_schemas() or None
+            async for chunk in self.llm.generate_stream(
+                self.generate_memory.get_context(), schemas,
+            ):
+                if chunk.delta_type == "text":
+                    if on_event:
+                        on_event("Generator", "TextDelta", chunk.text)
+                    full_content += chunk.text
+                elif chunk.delta_type == "reasoning":
+                    if not reasoning_field:
+                        reasoning_field = chunk.reasoning_field
+                    if on_event:
+                        on_event("Generator", "ReasoningDelta", chunk.text)
+                    reasoning_text += chunk.text
+                elif chunk.delta_type == "tool_call":
+                    tc = tool_calls.setdefault(chunk.tool_index, {
+                        "id": "", "function": {"name": "", "arguments": ""}
+                    })
+                    tc["id"] += chunk.tool_id
+                    tc["function"]["name"] += chunk.tool_name
+                    tc["function"]["arguments"] += chunk.tool_args
+                elif chunk.delta_type == "done":
+                    stream_usage = chunk.usage
+                    reasoning_details = chunk.reasoning_details
+
+            msg: dict = {"role": "assistant", "content": full_content or None}
+            if reasoning_field and reasoning_text:
+                msg[reasoning_field] = reasoning_text
+            if reasoning_details:
+                msg["reasoning_details"] = reasoning_details
+            if tool_calls:
+                msg["tool_calls"] = [
+                    {"id": tc["id"], "type": "function", "function": tc["function"]}
+                    for tc in tool_calls.values()
+                ]
+            self.generate_memory.add_assistant_message(msg)
+            if stream_usage:
+                self.generate_memory.update_usage(stream_usage)
+
+            if full_content:
+                accum_content += full_content
+                if on_event:
+                    on_event("Generator", "Content", full_content)
+
+            if is_done(accum_content):
+                break
+
+            if not tool_calls:
+                if not full_content:
+                    break
+                continue
+
+            for tc in tool_calls.values():
+                name = tc["function"]["name"]
+                args = tc["function"]["arguments"]
+                if on_event:
+                    on_event("Generator", "Tool Call", f"{name}({args})")
+                result = self.tools.execute(name, args)
+                self.generate_memory.add_tool_result(tc["id"], result)
+                if on_event:
+                    on_event("Generator", "Tool Result", result)
+
+        return parse_generator_response(accum_content)
+
+    async def _critic_stream(
+        self,
+        answer: str,
+        on_event: Callable[[str, str, str], None] | None = None,
+    ):
+        self.critic_memory.add_user_message(answer)
+
+        full_content = ""
+        reasoning_text = ""
+        reasoning_field = ""
+        reasoning_details = None
+        stream_usage = None
+
+        async for chunk in self.llm.generate_stream(
+            self.critic_memory.get_context(),
+        ):
+            if chunk.delta_type == "text":
+                if on_event:
+                    on_event("Critic", "TextDelta", chunk.text)
+                full_content += chunk.text
+            elif chunk.delta_type == "reasoning":
+                if not reasoning_field:
+                    reasoning_field = chunk.reasoning_field
+                if on_event:
+                    on_event("Critic", "ReasoningDelta", chunk.text)
+                reasoning_text += chunk.text
+            elif chunk.delta_type == "done":
+                stream_usage = chunk.usage
+                reasoning_details = chunk.reasoning_details
+
+        msg: dict = {"role": "assistant", "content": full_content or None}
+        if reasoning_field and reasoning_text:
+            msg[reasoning_field] = reasoning_text
+        if reasoning_details:
+            msg["reasoning_details"] = reasoning_details
+        self.critic_memory.add_assistant_message(msg)
+        if stream_usage:
+            self.critic_memory.update_usage(stream_usage)
+
+        if reasoning_text and on_event:
+            on_event("Critic", "Thinking", reasoning_text)
+        if full_content and on_event:
+            on_event("Critic", "Content", full_content)
+
+        return parse_critic_response(full_content)
+
+    async def _improver_stream(
+        self,
+        answer: str,
+        critique: str,
+        on_event: Callable[[str, str, str], None] | None = None,
+        max_iterations: int = 10,
+    ):
+        self.improve_memory.add_user_message(
+            f"{answer}\n\n"
+            f"{critique}\n\n"
+        )
+
+        accum_content = ""
+
+        for i in range(max_iterations):
+            full_content = ""
+            reasoning_text = ""
+            reasoning_field = ""
+            reasoning_details = None
+            tool_calls: dict[int, dict] = {}
+            stream_usage = None
+
+            schemas = self.tools.get_schemas() or None
+            async for chunk in self.llm.generate_stream(
+                self.improve_memory.get_context(), schemas,
+            ):
+                if chunk.delta_type == "text":
+                    if on_event:
+                        on_event("Improver", "TextDelta", chunk.text)
+                    full_content += chunk.text
+                elif chunk.delta_type == "reasoning":
+                    if not reasoning_field:
+                        reasoning_field = chunk.reasoning_field
+                    if on_event:
+                        on_event("Improver", "ReasoningDelta", chunk.text)
+                    reasoning_text += chunk.text
+                elif chunk.delta_type == "tool_call":
+                    tc = tool_calls.setdefault(chunk.tool_index, {
+                        "id": "", "function": {"name": "", "arguments": ""}
+                    })
+                    tc["id"] += chunk.tool_id
+                    tc["function"]["name"] += chunk.tool_name
+                    tc["function"]["arguments"] += chunk.tool_args
+                elif chunk.delta_type == "done":
+                    stream_usage = chunk.usage
+                    reasoning_details = chunk.reasoning_details
+
+            msg: dict = {"role": "assistant", "content": full_content or None}
+            if reasoning_field and reasoning_text:
+                msg[reasoning_field] = reasoning_text
+            if reasoning_details:
+                msg["reasoning_details"] = reasoning_details
+            if tool_calls:
+                msg["tool_calls"] = [
+                    {"id": tc["id"], "type": "function", "function": tc["function"]}
+                    for tc in tool_calls.values()
+                ]
+            self.improve_memory.add_assistant_message(msg)
+            if stream_usage:
+                self.improve_memory.update_usage(stream_usage)
+
+            if full_content:
+                accum_content += full_content
+                if on_event:
+                    on_event("Improver", "Content", full_content)
+
+            if is_done(accum_content):
+                break
+
+            if not tool_calls:
+                if not full_content:
+                    break
+                continue
+
+            for tc in tool_calls.values():
+                name = tc["function"]["name"]
+                args = tc["function"]["arguments"]
+                if on_event:
+                    on_event("Improver", "Tool Call", f"{name}({args})")
+                result = self.tools.execute(name, args)
+                self.improve_memory.add_tool_result(tc["id"], result)
+                if on_event:
+                    on_event("Improver", "Tool Result", result)
+
+        return parse_improver_response(accum_content)
+
     async def _critic(
         self,
         answer: str,
@@ -324,24 +556,24 @@ class AustereReflection:
         )
         
         accum_content = ""
-        
+
         for i in range(max_iterations):
-            
+            schemas = self.tools.get_schemas() or None
             response = await self.llm.generate(
-                self.improve_memory.get_context(),
-                self.tools.get_schemas() if self.tools.get_schemas() else None,
+                self.improve_memory.get_context(), schemas,
             )
-            
+
             msg = response.message_raw
             self.improve_memory.update_usage(response.usage)
             self.improve_memory.add_assistant_message(msg)
-            
+
             reasoning = msg.get("reasoning") or msg.get("reasoning_content") or ""
-            
+
             if reasoning and on_event:
                 on_event("Improver", "Thinking", reasoning)
-            
-            for tc in msg.get("tool_calls") or []:
+
+            tool_calls = msg.get("tool_calls", [])
+            for tc in tool_calls:
                 name = tc["function"]["name"]
                 args = tc["function"]["arguments"]
                 if on_event:
@@ -352,16 +584,16 @@ class AustereReflection:
                 accum_content += content
                 if on_event:
                     on_event("Improver", "Content", content)
-            
+
             if is_done(accum_content):
                 break
 
-            if not msg.get("tool_calls"):
+            if not tool_calls:
                 if not content:
-                    break  # nothing useful produced, stop
+                    break
                 continue
 
-            for tc in msg["tool_calls"]:
+            for tc in tool_calls:
                 result = self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
                 self.improve_memory.add_tool_result(tc["id"], result)
                 if on_event:

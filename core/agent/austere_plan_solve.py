@@ -345,6 +345,26 @@ class AusterePlanSolve:
         result = await self._summarize(task_prompt, plan, execution, on_event)
 
         return result
+
+    async def run_stream(
+        self,
+        task_prompt: str,
+        on_clarity: Callable[[str], Awaitable[str]] | None = None,
+        on_event: Callable[[str, str, str], None] | None = None,
+        max_clarify_rounds: int = 3,
+        max_executor_iterations: int = 20,
+    ) -> str:
+
+        # Phase 1: Plan
+        plan = await self._plan_stream(task_prompt, on_clarity, on_event, max_clarify_rounds)
+
+        # Phase 2: Execute
+        execution = await self._executor_stream(plan, on_event, max_executor_iterations)
+
+        # Phase 3: Summarize
+        result = await self._summarize_stream(task_prompt, plan, execution, on_event)
+
+        return result
     
     
     async def _plan(
@@ -402,7 +422,236 @@ class AusterePlanSolve:
             )
             return fallback
         return parsed
-    
+
+    async def _plan_stream(
+        self,
+        task_prompt: str,
+        on_clarity: Callable[[str], Awaitable[str]] | None,
+        on_event: Callable[[str, str, str], None] | None,
+        max_rounds: int = 3,
+    ):
+        if max_rounds < 1:
+            raise ValueError(f"max_rounds must be >= 1, got {max_rounds}")
+
+        self.plan_memory.add_user_message(task_prompt)
+
+        parsed = None
+        for _ in range(max_rounds):
+            full_content = ""
+            reasoning_text = ""
+            reasoning_field = ""
+            reasoning_details = None
+            stream_usage = None
+
+            async for chunk in self.llm.generate_stream(self.plan_memory.get_context()):
+                if chunk.delta_type == "text":
+                    if on_event:
+                        on_event("Plan", "TextDelta", chunk.text)
+                    full_content += chunk.text
+                elif chunk.delta_type == "reasoning":
+                    if not reasoning_field:
+                        reasoning_field = chunk.reasoning_field
+                    if on_event:
+                        on_event("Plan", "ReasoningDelta", chunk.text)
+                    reasoning_text += chunk.text
+                elif chunk.delta_type == "done":
+                    stream_usage = chunk.usage
+                    reasoning_details = chunk.reasoning_details
+
+            msg: dict = {"role": "assistant", "content": full_content or None}
+            if reasoning_field and reasoning_text:
+                msg[reasoning_field] = reasoning_text
+            if reasoning_details:
+                msg["reasoning_details"] = reasoning_details
+            self.plan_memory.add_assistant_message(msg)
+            if stream_usage:
+                self.plan_memory.update_usage(stream_usage)
+
+            parsed = parse_planner_response(full_content)
+
+            if reasoning_text and on_event:
+                on_event("Plan", "Thinking", reasoning_text)
+            if full_content and on_event:
+                on_event("Plan", "Content", full_content)
+
+            if parsed["type"] == "plan":
+                if on_event:
+                    on_event("Plan", "Plan", f"{len(parsed['steps'])} steps: " + ", ".join(s["name"] for s in parsed["steps"]))
+                return parsed
+            if parsed["type"] == "clarification":
+                question = parsed["question"]
+                if on_clarity is None:
+                    break
+                answer = await on_clarity(question)
+                if on_event:
+                    on_event("Plan", "Clarify", f"Q: {question}")
+                    on_event("Plan", "ClarifyAnswer", answer)
+                self.plan_memory.add_user_message(answer)
+                continue
+
+        if parsed is None or parsed["type"] != "plan":
+            fallback = parse_planner_response(full_content or task_prompt)
+            return fallback
+        return parsed
+
+    async def _executor_stream(
+        self,
+        plan_xml: dict,
+        on_event: Callable[[str, str, str], None] | None,
+        max_iterations=20,
+    ):
+        plan = format_plan_xml(plan_xml)
+        self.executor_memory.add_user_message(plan)
+
+        accumulated_content = ""
+
+        for i in range(max_iterations):
+            full_content = ""
+            reasoning_text = ""
+            reasoning_field = ""
+            reasoning_details = None
+            tool_calls: dict[int, dict] = {}
+            stream_usage = None
+
+            schemas = self.tools.get_schemas() or None
+            async for chunk in self.llm.generate_stream(
+                self.executor_memory.get_context(), schemas,
+            ):
+                if chunk.delta_type == "text":
+                    if on_event:
+                        on_event("Executor", "TextDelta", chunk.text)
+                    full_content += chunk.text
+                elif chunk.delta_type == "reasoning":
+                    if not reasoning_field:
+                        reasoning_field = chunk.reasoning_field
+                    if on_event:
+                        on_event("Executor", "ReasoningDelta", chunk.text)
+                    reasoning_text += chunk.text
+                elif chunk.delta_type == "tool_call":
+                    tc = tool_calls.setdefault(chunk.tool_index, {
+                        "id": "", "function": {"name": "", "arguments": ""}
+                    })
+                    tc["id"] += chunk.tool_id
+                    tc["function"]["name"] += chunk.tool_name
+                    tc["function"]["arguments"] += chunk.tool_args
+                elif chunk.delta_type == "done":
+                    stream_usage = chunk.usage
+                    reasoning_details = chunk.reasoning_details
+
+            msg: dict = {"role": "assistant", "content": full_content or None}
+            if reasoning_field and reasoning_text:
+                msg[reasoning_field] = reasoning_text
+            if reasoning_details:
+                msg["reasoning_details"] = reasoning_details
+            if tool_calls:
+                msg["tool_calls"] = [
+                    {"id": tc["id"], "type": "function", "function": tc["function"]}
+                    for tc in tool_calls.values()
+                ]
+            self.executor_memory.add_assistant_message(msg)
+            if stream_usage:
+                self.executor_memory.update_usage(stream_usage)
+
+            if full_content:
+                accumulated_content += full_content
+                if on_event:
+                    on_event("Executor", "Content", full_content)
+
+            done_parsed = None
+            if is_executor_done(accumulated_content):
+                done_parsed = parse_executor_response(accumulated_content)
+                if on_event:
+                    on_event("Executor", "Done", done_parsed["done_reason"])
+                return done_parsed
+
+            if not tool_calls:
+                continue
+
+            for tc in tool_calls.values():
+                name = tc["function"]["name"]
+                args = tc["function"]["arguments"]
+                if on_event:
+                    on_event("Executor", "Tool Call", f"{name}({args})")
+                result = self.tools.execute(name, args)
+                self.executor_memory.add_tool_result(tc["id"], result)
+                if on_event:
+                    on_event("Executor", "Tool Result", result)
+
+        return parse_executor_response(accumulated_content)
+
+    async def _summarize_stream(
+        self,
+        task_prompt: str,
+        plan_dict: dict,
+        execution: dict,
+        on_event: Callable[[str, str, str], None] | None,
+    ) -> str:
+
+        plan_xml = format_plan_xml(plan_dict)
+        self.summary_memory.add_user_message(
+            f"Original task:\n{task_prompt}\n\n"
+            f"Plan:\n{plan_xml}\n\n"
+            f"Execution report:\n"
+            f"  Status: {execution['status']}\n"
+            f"  Done reason: {execution['done_reason']}\n"
+            f"  Detail: {execution['done_detail']}\n"
+            f"  Steps:\n" +
+            "\n".join(
+                f"    [{s['status']}] {s['action']} -> {s['result'][:200]}"
+                for s in execution["steps"]
+            )
+        )
+
+        full_content = ""
+        reasoning_text = ""
+        reasoning_field = ""
+        reasoning_details = None
+        stream_usage = None
+
+        async for chunk in self.llm.generate_stream(
+            self.summary_memory.get_context(), tools=None,
+        ):
+            if chunk.delta_type == "text":
+                if on_event:
+                    on_event("Summary", "TextDelta", chunk.text)
+                full_content += chunk.text
+            elif chunk.delta_type == "reasoning":
+                if not reasoning_field:
+                    reasoning_field = chunk.reasoning_field
+                if on_event:
+                    on_event("Summary", "ReasoningDelta", chunk.text)
+                reasoning_text += chunk.text
+            elif chunk.delta_type == "done":
+                stream_usage = chunk.usage
+                reasoning_details = chunk.reasoning_details
+
+        msg: dict = {"role": "assistant", "content": full_content or None}
+        if reasoning_field and reasoning_text:
+            msg[reasoning_field] = reasoning_text
+        if reasoning_details:
+            msg["reasoning_details"] = reasoning_details
+        self.summary_memory.add_assistant_message(msg)
+        if stream_usage:
+            self.summary_memory.update_usage(stream_usage)
+
+        if reasoning_text and on_event:
+            on_event("Summary", "Thinking", reasoning_text)
+
+        parsed = parse_summarizer_response(full_content)
+        if on_event:
+            on_event("Summary", "Summary", f"{parsed['status']} — {parsed['goal_achieved']}")
+
+        lines = [f"[{parsed['status']}] Goal achieved: {parsed['goal_achieved']}"]
+        if parsed["key_outputs"]:
+            lines.append("Key outputs:")
+            lines.extend(f"  - {o}" for o in parsed["key_outputs"])
+        if parsed["issues"]:
+            lines.append(f"Issues: {parsed['issues']}")
+        if parsed["next_steps"]:
+            lines.append(f"Next steps: {parsed['next_steps']}")
+
+        return "\n".join(lines)
+
     async def _executor(
         self,
         plan_xml: dict,
@@ -415,9 +664,9 @@ class AusterePlanSolve:
         accumulated_content = ""
 
         for i in range(max_iterations):
+            schemas = self.tools.get_schemas() or None
             response = await self.llm.generate(
-                self.executor_memory.get_context(),
-                self.tools.get_schemas() if self.tools.get_schemas() else None,
+                self.executor_memory.get_context(), schemas,
             )
             self.executor_memory.add_assistant_message(response.message_raw)
             self.executor_memory.update_usage(response.usage)
@@ -427,7 +676,8 @@ class AusterePlanSolve:
             if reasoning and on_event:
                 on_event("Executor", "Thinking", reasoning)
 
-            for tc in msg.get("tool_calls") or []:
+            tool_calls = msg.get("tool_calls", [])
+            for tc in tool_calls:
                 name = tc["function"]["name"]
                 args = tc["function"]["arguments"]
                 if on_event:
@@ -444,15 +694,14 @@ class AusterePlanSolve:
                     on_event("Executor", "Done", done["done_reason"])
                 break
 
-            if not msg.get("tool_calls"):
+            if not tool_calls:
                 continue
 
-            for tc in msg["tool_calls"]:
+            for tc in tool_calls:
                 result = self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
                 self.executor_memory.add_tool_result(tc["id"], result)
                 if on_event:
                     on_event("Executor", "Tool Result", result)
-
 
         return parse_executor_response(accumulated_content)
     

@@ -46,9 +46,9 @@ class AustereReAct:
         self.memory.add_user_message(task_prompt)
 
         for _ in range(self.max_iterations):
+            schemas = self.tools.get_schemas() or None
             response = await self.llm.generate(
-                self.memory.get_context(),
-                self.tools.get_schemas() if self.tools.get_schemas() else None,
+                self.memory.get_context(), schemas,
             )
 
             self.memory.add_assistant_message(response.message_raw)
@@ -60,13 +60,12 @@ class AustereReAct:
             if reasoning and on_event:
                 on_event("React", "Thinking", reasoning)
 
-            for tc in msg.get("tool_calls") or []:
+            tool_calls = msg.get("tool_calls", [])
+            for tc in tool_calls:
                 name = tc["function"]["name"]
                 args = tc["function"]["arguments"]
                 if on_event:
                     on_event("React", "Tool Call", f"{name}({args})")
-
-            tool_calls = msg.get("tool_calls", [])
 
             if not tool_calls:
                 content = msg.get("content", "")
@@ -81,3 +80,74 @@ class AustereReAct:
                     on_event("React", "Tool Result", result)
 
         return msg.get("content", "")
+
+    async def run_stream(
+        self,
+        task_prompt: str,
+        on_event: Callable[[str, str, str], None] | None = None,
+    ) -> str:
+        self.memory.add_user_message(task_prompt)
+
+        for _ in range(self.max_iterations):
+            full_content = ""
+            reasoning_text = ""
+            reasoning_field = ""
+            reasoning_details = None
+            tool_calls: dict[int, dict] = {}
+            stream_usage = None
+
+            schemas = self.tools.get_schemas() or None
+            async for chunk in self.llm.generate_stream(
+                self.memory.get_context(), schemas,
+            ):
+                if chunk.delta_type == "text":
+                    if on_event:
+                        on_event("React", "TextDelta", chunk.text)
+                    full_content += chunk.text
+                elif chunk.delta_type == "reasoning":
+                    if not reasoning_field:
+                        reasoning_field = chunk.reasoning_field
+                    if on_event:
+                        on_event("React", "ReasoningDelta", chunk.text)
+                    reasoning_text += chunk.text
+                elif chunk.delta_type == "tool_call":
+                    tc = tool_calls.setdefault(chunk.tool_index, {
+                        "id": "", "function": {"name": "", "arguments": ""}
+                    })
+                    tc["id"] += chunk.tool_id
+                    tc["function"]["name"] += chunk.tool_name
+                    tc["function"]["arguments"] += chunk.tool_args
+                elif chunk.delta_type == "done":
+                    stream_usage = chunk.usage
+                    reasoning_details = chunk.reasoning_details
+
+            msg: dict = {"role": "assistant", "content": full_content or None}
+            if reasoning_field and reasoning_text:
+                msg[reasoning_field] = reasoning_text
+            if reasoning_details:
+                msg["reasoning_details"] = reasoning_details
+            if tool_calls:
+                msg["tool_calls"] = [
+                    {"id": tc["id"], "type": "function", "function": tc["function"]}
+                    for tc in tool_calls.values()
+                ]
+            self.memory.add_assistant_message(msg)
+            if stream_usage:
+                self.memory.update_usage(stream_usage)
+
+            if not tool_calls:
+                if full_content and on_event:
+                    on_event("React", "Content", full_content)
+                return full_content
+
+            for tc in tool_calls.values():
+                name = tc["function"]["name"]
+                args = tc["function"]["arguments"]
+                if on_event:
+                    on_event("React", "Tool Call", f"{name}({args})")
+                result = self.tools.execute(name, args)
+                self.memory.add_tool_result(tc["id"], result)
+                if on_event:
+                    on_event("React", "Tool Result", result)
+
+        return full_content

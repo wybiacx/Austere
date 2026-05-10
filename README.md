@@ -71,17 +71,17 @@ agentic_learn/
 
 ### AustereReAct — 极简 ReAct
 
-刻意精简的 ReAct 实现，与 BaseAgent 结构相同但更简单直观。运行模式：Thought → Action → Observation → Thought → ...，适合学习 Agent 核心控制流。支持 `on_event` 回调，在 Thinking / Tool Call / Tool Result / Content 事件时触发，与其他 Agent 风格一致。
+刻意精简的 ReAct 实现，与 BaseAgent 结构相同但更简单直观。运行模式：Thought → Action → Observation → Thought → ...，适合学习 Agent 核心控制流。支持 `run()` / `run_stream()` 两种方法，`on_event` 回调在关键事件时触发（包含流式增量 `TextDelta` / `ReasoningDelta`）。
 
 ### AusterePlanSolve — 规划求解
 
-三段式 Agent：**Planner** 用 XML（`<plan>` / `<step>`）制定计划；**Executor** 静默执行各步骤并生成 `<execution>` 报告；**Summarizer** 综合计划与执行结果，输出最终 `<summary>`。三个阶段各使用独立的 `MemoryBuffer`。
+三段式 Agent：**Planner** 用 XML（`<plan>` / `<step>`）制定计划；**Executor** 静默执行各步骤并生成 `<execution>` 报告；**Summarizer** 综合计划与执行结果，输出最终 `<summary>`。三个阶段各使用独立的 `MemoryBuffer`。支持 `run()` / `run_stream()`，流式模式下三个阶段均实时输出。
 
 ### AustereReflection — 反思迭代
 
-多轮改进 Agent：**Generator** 生成 `<answer>`（含 `<reasoning>` 和 `<response>`）；**Critic** 从准确性、完整性、逻辑性、精确度四个维度审查并输出 `<critique>`；**Improver** 针对每条批评逐一改进，输出最终答案。支持配置 `reflection_rounds`（默认 2 轮）。
+多轮改进 Agent：**Generator** 生成 `<answer>`（含 `<reasoning>` 和 `<response>`）；**Critic** 从准确性、完整性、逻辑性、精确度四个维度审查并输出 `<critique>`；**Improver** 针对每条批评逐一改进，输出最终答案。支持配置 `reflection_rounds`（默认 2 轮）。支持 `run()` / `run_stream()`，流式模式下三个子阶段均实时输出。
 
-所有 Agent 均使用相同的 `on_event(phase, event_type, detail)` 回调模式在关键事件（思考、工具调用、结果输出等）时通知调用方，便于构建统一的 UI 展示层。
+所有 Agent 均使用相同的 `on_event(phase, event_type, detail)` 回调模式。非流式模式触发 `Thinking` / `Tool Call` / `Tool Result` / `Content` 事件；流式模式额外触发 `TextDelta` / `ReasoningDelta` 事件（逐块增量输出）。
 
 ## 统一 REPL（main.py）
 
@@ -89,9 +89,10 @@ agentic_learn/
 
 ```bash
 PYTHONPATH=. python main.py --provider deepseek
+PYTHONPATH=. python main.py --stream                    # 启用流式输出
 ```
 
-启动后默认进入 **AustereReAct** 模式，使用 `/mode <react|plan|reflect>` 随时切换。每种模式有独立的命令集：
+启动后默认进入 **AustereReAct** 模式，使用 `/mode <react|plan|reflect>` 随时切换。`--stream` 标志启用流式输出（所有模式均适用）。每种模式有独立的命令集：
 
 | 命令 | react | plan | reflect |
 |---|---|---|---|
@@ -111,11 +112,11 @@ PYTHONPATH=. python main.py --provider deepseek
 |---|---|---|
 | `agent_playground.py` | BaseAgent | 4 个预设场景；`--prompt` 自定义，`--stream` 开启流式 |
 | `agent_playground2.py` | BaseAgent | 多轮对话 REPL，支持 `/messages` `/clear` `/stats` `/exit` |
-| `austere_react_playground.py` | AustereReAct | 交互式多轮 REPL |
-| `austere_plan_solve_playground.py` | AusterePlanSolve | `--prompt` 传入任务 |
-| `austere_reflection_playground.py` | AustereReflection | `--prompt` 传入任务，`/rounds N` 调整反思轮数 |
+| `austere_react_playground.py` | AustereReAct | 交互式多轮 REPL，`--stream` 开启流式 |
+| `austere_plan_solve_playground.py` | AusterePlanSolve | `--prompt` 传入任务，`--stream` 开启流式 |
+| `austere_reflection_playground.py` | AustereReflection | `--prompt` 传入任务，`/rounds N` 调整反思轮数，`--stream` 开启流式 |
 
-所有 Agent Playground 均支持 `--provider deepseek|openrouter`、`--model`、`--max-iter` 参数。LLM Playground 位于 `tests/llm/` 下，用于测试模型的流式输出和 reasoning 能力。
+所有 Agent Playground 均支持 `--provider deepseek|openrouter`、`--model`、`--max-iter`、`--stream` 参数。LLM Playground 位于 `tests/llm/` 下，用于测试模型的流式输出和 reasoning 能力。
 
 运行示例：
 

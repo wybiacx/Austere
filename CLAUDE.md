@@ -10,6 +10,7 @@ uv run pytest                    # Run all tests
 uv run pytest -m integration     # Run only integration tests (requires API keys)
 uv run pytest path/to/test.py    # Run a single test file
 PYTHONPATH=. python main.py      # Launch unified interactive REPL (hot-switch between agent modes)
+PYTHONPATH=. python main.py --stream  # Launch REPL with streaming output
 ```
 
 There is no linter or formatter configured yet.
@@ -34,29 +35,29 @@ This is an LLM agent framework with a pluggable model layer and a tool-calling l
 
 **`BaseAgent`** (`core/agent/base.py`) — The generic orchestrator. Runs a tool-calling loop: calls `llm.generate()`, processes tool_calls, repeats until the LLM returns content without tool_calls or `max_iterations` is exhausted. Both `run()` and `run_with_stream()` are implemented directly in the class.
 
-**`AustereReAct`** (`core/agent/austere_react.py`) — Minimal ReAct agent for learning the core control flow. No streaming, no text-parsed ReAct mode, no logger — just the bare loop. Runs: Thought → Action → Observation → Thought → … Supports `on_event` callback (Thinking / Tool Call / Tool Result / Content), same pattern as `AusterePlanSolve` and `AustereReflection`.
+**`AustereReAct`** (`core/agent/austere_react.py`) — Minimal ReAct agent for learning the core control flow. No text-parsed ReAct mode, no logger — just the bare loop. Runs: Thought → Action → Observation → Thought → … Supports both `run()` (non-streaming) and `run_stream()` (streaming via `generate_stream`). Uses `on_event` callback with these event types: `Thinking`, `Tool Call`, `Tool Result`, `Content` (non-streaming), plus `TextDelta` and `ReasoningDelta` (streaming increments).
 
-**`AusterePlanSolve`** (`core/agent/austere_plan_solve.py`) — Plan → Execute → Summarize agent with three separate `MemoryBuffer` instances (one per phase). The Planner outputs XML (`<plan>` with `<step>` tags, or `<clarification>` when ambiguous). The Executor works silently in Phase 1, then writes an `<execution>` report in Phase 2 with an explicit `<done/>` marker. The Summarizer synthesizes plan + execution into a final `<summary>`. Supports `on_clarity` callback for interactive clarification and `on_event` for streaming phase output.
+**`AusterePlanSolve`** (`core/agent/austere_plan_solve.py`) — Plan → Execute → Summarize agent with three separate `MemoryBuffer` instances (one per phase). The Planner outputs XML (`<plan>` with `<step>` tags, or `<clarification>` when ambiguous). The Executor works silently in Phase 1, then writes an `<execution>` report in Phase 2 with an explicit `<done/>` marker. The Summarizer synthesizes plan + execution into a final `<summary>`. Supports `on_clarity` callback for interactive clarification. Both `run()` and `run_stream()` are provided; `run_stream()` has per-phase streaming variants (`_plan_stream`, `_executor_stream`, `_summarize_stream`) that use `generate_stream`.
 
-**`AustereReflection`** (`core/agent/austere_reflection.py`) — Generate → Critique → Improve agent with three `MemoryBuffer` instances. Generator produces `<answer>` with separate `<reasoning>` and `<response>` tags. Critic examines the answer across accuracy/completeness/logic/precision dimensions and writes `<critique>`. Improver addresses every issue and writes a final `<answer>` with `<changes>` + `<response>`. Supports configurable `reflection_rounds` (default 2) and `on_event` callback.
+**`AustereReflection`** (`core/agent/austere_reflection.py`) — Generate → Critique → Improve agent with three `MemoryBuffer` instances. Generator produces `<answer>` with separate `<reasoning>` and `<response>` tags. Critic examines the answer across accuracy/completeness/logic/precision dimensions and writes `<critique>`. Improver addresses every issue and writes a final `<answer>` with `<changes>` + `<response>`. Supports configurable `reflection_rounds` (default 2) and `on_event` callback. Both `run()` and `run_stream()` are provided; `run_stream()` has per-phase streaming variants (`_generate_stream`, `_critic_stream`, `_improver_stream`) that use `generate_stream`.
 
-All Austere agents share the same pattern: `MemoryBuffer` for message management, `LLMFactory.create_llm()` for the LLM, `ToolRegistry` for tools, and `on_event(phase, event_type, detail)` callback for streaming execution progress to the caller. `BaseAgent` uses the logger (`AgentLoggerAdapter`) instead of `on_event`.
+All Austere agents share the same pattern: `MemoryBuffer` for message management, `LLMFactory.create_llm()` for the LLM, `ToolRegistry` for tools, and `on_event(phase, event_type, detail)` callback for streaming execution progress to the caller. Non-streaming event types: `Thinking`, `Tool Call`, `Tool Result`, `Content`. Streaming event types (fired per-chunk): `TextDelta`, `ReasoningDelta`. `BaseAgent` uses the logger (`AgentLoggerAdapter`) instead of `on_event`.
 
 ### main.py — unified REPL
 
-`main.py` is the primary entry point. It starts a unified REPL that supports all three Austere agent types with hot-switching via `/mode <react|plan|reflect>`. Accepts `--provider` and `--model`. Each mode has its own command set (e.g. `/stats` in react, `/clarify N` / `/exec N` in plan, `/rounds N` in reflect).
+`main.py` is the primary entry point. It starts a unified REPL that supports all three Austere agent types with hot-switching via `/mode <react|plan|reflect>`. Accepts `--provider`, `--model`, and `--stream` (enables streaming via `run_stream()`). Each mode has its own command set (e.g. `/stats` in react, `/clarify N` / `/exec N` in plan, `/rounds N` in reflect).
 
 ### Agent playgrounds
 
-Individual playgrounds for deeper testing of each agent. All accept `--provider deepseek|openrouter`, `--model`, `--max-iter`:
+Individual playgrounds for deeper testing of each agent. All accept `--provider deepseek|openrouter`, `--model`, `--max-iter`, `--stream`:
 
 | File | Agent | Notes |
 |---|---|---|
 | `tests/agent/agent_playground.py` | `BaseAgent` | Runs 4 preset scenarios (calculator, multi-tool, python, no-tool); `--prompt` overrides, `--stream` |
 | `tests/agent/agent_playground2.py` | `BaseAgent` | Interactive multi-turn REPL with `/messages`, `/clear`, `/stats`, `/exit` |
-| `tests/agent/austere_react_playground.py` | `AustereReAct` | Interactive multi-turn REPL with styled `on_event` output |
-| `tests/agent/austere_plan_solve_playground.py` | `AusterePlanSolve` | Interactive task runner with `--prompt` and styled `on_event` output |
-| `tests/agent/austere_reflection_playground.py` | `AustereReflection` | Interactive task runner with `--prompt`, `/rounds N`, and styled `on_event` output |
+| `tests/agent/austere_react_playground.py` | `AustereReAct` | Interactive multi-turn REPL with styled `on_event` output; `--stream` for streaming |
+| `tests/agent/austere_plan_solve_playground.py` | `AusterePlanSolve` | Interactive task runner with `--prompt` and styled `on_event` output; `--stream` for streaming |
+| `tests/agent/austere_reflection_playground.py` | `AustereReflection` | Interactive task runner with `--prompt`, `/rounds N`, and styled `on_event` output; `--stream` for streaming |
 
 All agent playgrounds require `PYTHONPATH=. python tests/agent/<playground>.py`.
 

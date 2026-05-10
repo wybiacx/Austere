@@ -71,9 +71,21 @@ _EVENT_STYLE = {
 }
 
 def _on_event_styled(phase: str, event_type: str, detail: str):
+    # Insert newline on transitions between different content types
+    last_ev = getattr(_on_event_styled, "_last_event", None)
+    is_delta = event_type in ("TextDelta", "ReasoningDelta")
+    was_delta = last_ev in ("TextDelta", "ReasoningDelta")
+    if (was_delta and not is_delta) or (was_delta and is_delta and event_type != last_ev):
+        print()
+    _on_event_styled._last_event = event_type
+
     style = _EVENT_STYLE.get(event_type, "")
     reset = _RESET if style else ""
-    if event_type == "Content":
+    if event_type == "TextDelta":
+        print(detail, end="", flush=True)
+    elif event_type == "ReasoningDelta":
+        print(f"{_THINKING}{detail}{_RESET}", end="", flush=True)
+    elif event_type == "Content":
         print(f"\n{_PHASE}[{phase}] Content:{_RESET}\n{detail}")
     else:
         print(f"{style}[{phase}][{event_type}] {detail}{reset}")
@@ -110,9 +122,10 @@ def _print_help():
     print("  /help           显示帮助")
 
 
-async def interactive_loop(agent: AustereReflection, max_iterations: int):
+async def interactive_loop(agent: AustereReflection, max_iterations: int, stream: bool = False):
+    stream_info = " [stream]" if stream else ""
     print(f"\n{'=' * 50}")
-    print(f"  AustereReflection — Interactive Task Runner")
+    print(f"  AustereReflection — Interactive Task Runner{stream_info}")
     print(f"  Provider: {agent.llm.__class__.__name__}")
     print(f"  Model:    {agent.llm.model_name}")
     print(f"  Type /help for commands, /exit to quit")
@@ -165,12 +178,20 @@ async def interactive_loop(agent: AustereReflection, max_iterations: int):
                 continue
 
         try:
-            result = await agent.run(
-                user_input,
-                on_event=_on_event_styled,
-                max_iterations=max_iterations,
-                reflection_rounds=reflection_rounds,
-            )
+            if stream:
+                result = await agent.run_stream(
+                    user_input,
+                    on_event=_on_event_styled,
+                    max_iterations=max_iterations,
+                    reflection_rounds=reflection_rounds,
+                )
+            else:
+                result = await agent.run(
+                    user_input,
+                    on_event=_on_event_styled,
+                    max_iterations=max_iterations,
+                    reflection_rounds=reflection_rounds,
+                )
         except Exception as e:
             print(f"\n[ERROR] {e}\n")
             continue
@@ -200,6 +221,7 @@ def main():
                         help="Max tool-calling iterations per phase (default: 10)")
     parser.add_argument("--rounds", type=int, default=2,
                         help="Reflection rounds (default: 2)")
+    parser.add_argument("--stream", action="store_true", help="Enable streaming output")
     args = parser.parse_args()
 
     model = args.model or DEFAULT_MODELS[args.provider]
@@ -207,17 +229,25 @@ def main():
 
     if args.prompt:
         async def _one_shot():
-            result = await agent.run(
-                args.prompt,
-                on_event=_on_event_styled,
-                max_iterations=args.max_iter,
-                reflection_rounds=args.rounds,
-            )
+            if args.stream:
+                result = await agent.run_stream(
+                    args.prompt,
+                    on_event=_on_event_styled,
+                    max_iterations=args.max_iter,
+                    reflection_rounds=args.rounds,
+                )
+            else:
+                result = await agent.run(
+                    args.prompt,
+                    on_event=_on_event_styled,
+                    max_iterations=args.max_iter,
+                    reflection_rounds=args.rounds,
+                )
             print(f"\n{_PHASE}── Result ──{_RESET}")
             print(result)
         asyncio.run(_one_shot())
     else:
-        asyncio.run(interactive_loop(agent, args.max_iter))
+        asyncio.run(interactive_loop(agent, args.max_iter, stream=args.stream))
 
 
 if __name__ == "__main__":

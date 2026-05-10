@@ -51,9 +51,21 @@ _EVENT_STYLE = {
 
 
 def _on_event_styled(phase: str, event_type: str, detail: str):
+    # Insert newline on transitions between different content types
+    last_ev = getattr(_on_event_styled, "_last_event", None)
+    is_delta = event_type in ("TextDelta", "ReasoningDelta")
+    was_delta = last_ev in ("TextDelta", "ReasoningDelta")
+    if (was_delta and not is_delta) or (was_delta and is_delta and event_type != last_ev):
+        print()
+    _on_event_styled._last_event = event_type
+
     style = _EVENT_STYLE.get(event_type, "")
     reset = _RESET if style else ""
-    if event_type == "Clarify":
+    if event_type == "TextDelta":
+        print(detail, end="", flush=True)
+    elif event_type == "ReasoningDelta":
+        print(f"{_THINKING}{detail}{_RESET}", end="", flush=True)
+    elif event_type == "Clarify":
         print(f"\n{'─' * 50}")
         print(f"{style}[{phase}][{event_type}] {detail}{reset}")
         print(f"{'─' * 50}")
@@ -159,31 +171,51 @@ def _print_memory(memory, title: str):
 # ── mode handlers ─────────────────────────────────────────────────────────────────
 
 
-async def run_react(agent: AustereReAct, user_input: str):
-    await agent.run(user_input, on_event=_on_event_styled)
+async def run_react(agent: AustereReAct, user_input: str, stream: bool = False):
+    if stream:
+        await agent.run_stream(user_input, on_event=_on_event_styled)
+    else:
+        await agent.run(user_input, on_event=_on_event_styled)
     print()
 
 
-async def run_plan(agent: AusterePlanSolve, user_input: str, max_clarify: int, max_exec: int):
-    result = await agent.run(
-        user_input,
-        on_clarity=_on_clarity,
-        on_event=_on_event_styled,
-        max_clarify_rounds=max_clarify,
-        max_executor_iterations=max_exec,
-    )
+async def run_plan(agent: AusterePlanSolve, user_input: str, max_clarify: int, max_exec: int, stream: bool = False):
+    if stream:
+        result = await agent.run_stream(
+            user_input,
+            on_clarity=_on_clarity,
+            on_event=_on_event_styled,
+            max_clarify_rounds=max_clarify,
+            max_executor_iterations=max_exec,
+        )
+    else:
+        result = await agent.run(
+            user_input,
+            on_clarity=_on_clarity,
+            on_event=_on_event_styled,
+            max_clarify_rounds=max_clarify,
+            max_executor_iterations=max_exec,
+        )
     print(f"\n{_PHASE}── Result ──{_RESET}")
     print(result)
     print()
 
 
-async def run_reflection(agent: AustereReflection, user_input: str, max_iters: int, rounds: int):
-    result = await agent.run(
-        user_input,
-        on_event=_on_event_styled,
-        max_iterations=max_iters,
-        reflection_rounds=rounds,
-    )
+async def run_reflection(agent: AustereReflection, user_input: str, max_iters: int, rounds: int, stream: bool = False):
+    if stream:
+        result = await agent.run_stream(
+            user_input,
+            on_event=_on_event_styled,
+            max_iterations=max_iters,
+            reflection_rounds=rounds,
+        )
+    else:
+        result = await agent.run(
+            user_input,
+            on_event=_on_event_styled,
+            max_iterations=max_iters,
+            reflection_rounds=rounds,
+        )
     print(f"\n{_PHASE}── Result ──{_RESET}")
     print(result)
     print()
@@ -192,9 +224,10 @@ async def run_reflection(agent: AustereReflection, user_input: str, max_iters: i
 # ── REPL ──────────────────────────────────────────────────────────────────────────
 
 
-def _print_banner(agent_type: str, provider: str, model: str):
+def _print_banner(agent_type: str, provider: str, model: str, stream: bool = False):
+    stream_info = " [stream]" if stream else ""
     print(f"\n{'=' * 50}")
-    print(f"  Agentic Learn — {agent_type}")
+    print(f"  Agentic Learn — {agent_type}{stream_info}")
     print(f"  Provider: {provider}    Model: {model}")
     print(f"  Type /help for commands, /exit to quit")
     print(f"{'=' * 50}\n")
@@ -222,7 +255,7 @@ def _print_help(current_mode: str):
     print()
 
 
-async def repl(provider: str, model: str | None):
+async def repl(provider: str, model: str | None, stream: bool = False):
     model_name = model or DEFAULT_MODELS[provider]
     current_mode = "react"
     max_iters = 10
@@ -244,7 +277,7 @@ async def repl(provider: str, model: str | None):
                 agents[mode] = _build_reflection(provider, model_name)
         return agents[mode]
 
-    _print_banner("AustereReAct", provider, model_name)
+    _print_banner("AustereReAct", provider, model_name, stream)
 
     while True:
         prompt_map = {"react": "You> ", "plan": "Task> ", "reflect": "Task> "}
@@ -277,7 +310,7 @@ async def repl(provider: str, model: str | None):
                     current_mode = new_mode
                     _print_banner(
                         {"react": "AustereReAct", "plan": "AusterePlanSolve", "reflect": "AustereReflection"}[current_mode],
-                        provider, model_name,
+                        provider, model_name, stream,
                     )
                 else:
                     print(f"Already in {current_mode} mode.\n")
@@ -389,11 +422,11 @@ async def repl(provider: str, model: str | None):
         print()
         try:
             if current_mode == "react":
-                await run_react(_get_agent("react"), user_input)
+                await run_react(_get_agent("react"), user_input, stream=stream)
             elif current_mode == "plan":
-                await run_plan(_get_agent("plan"), user_input, max_clarify, max_exec)
+                await run_plan(_get_agent("plan"), user_input, max_clarify, max_exec, stream=stream)
             elif current_mode == "reflect":
-                await run_reflection(_get_agent("reflect"), user_input, max_iters, reflection_rounds)
+                await run_reflection(_get_agent("reflect"), user_input, max_iters, reflection_rounds, stream=stream)
         except Exception as e:
             print(f"\n[ERROR] {e}\n")
 
@@ -405,9 +438,10 @@ def main():
     parser = argparse.ArgumentParser(description="Agentic Learn — 统一交互式 REPL")
     parser.add_argument("--provider", default="deepseek", choices=["deepseek", "openrouter"])
     parser.add_argument("--model", default=None, help="Model name")
+    parser.add_argument("--stream", action="store_true", help="Enable streaming output")
     args = parser.parse_args()
 
-    asyncio.run(repl(args.provider, args.model))
+    asyncio.run(repl(args.provider, args.model, stream=args.stream))
 
 
 if __name__ == "__main__":

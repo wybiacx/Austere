@@ -12,7 +12,6 @@ def _default_on_text(s: str) -> None:
 
 
 def _default_on_reasoning(s: str) -> None:
-    # print(f"\033[2m{s}\033[0m", end="", flush=True)
     print(f"\033[2m\033[48;5;235m{s}\033[0m", end="", flush=True)
 
 
@@ -48,9 +47,9 @@ class BaseAgent:
             self._logger.debug("iteration %d", i + 1, extra={"iteration": i + 1})
 
             t0 = time.perf_counter()
+            schemas = self.tools.get_schemas() or None
             response = await self.llm.generate(
-                self.memory.get_context(),
-                self.tools.get_schemas() if self.tools.get_schemas() else None,
+                self.memory.get_context(), schemas,
             )
             elapsed = (time.perf_counter() - t0) * 1000
 
@@ -117,9 +116,9 @@ class BaseAgent:
             stream_usage = None
 
             t0 = time.perf_counter()
+            schemas = self.tools.get_schemas() or None
             async for chunk in self.llm.generate_stream(
-                self.memory.get_context(),
-                self.tools.get_schemas() if self.tools.get_schemas() else None,
+                self.memory.get_context(), schemas,
             ):
                 if chunk.delta_type == "text":
                     if has_reasoning:
