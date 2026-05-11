@@ -135,6 +135,22 @@ Unit tests: `tests/agent/test_base_agent.py` (init, messages, run loop with mock
 
 E2E tests (require API keys): `tests/llm/test_e2e_reasoning.py` (tests reasoning_details round-trip), `tests/agent/agent_playground.py` (preset scenarios).
 
-### Empty scaffolding
+### LangGraph learning (demo/)
 
-`langgraph` is in `pyproject.toml` dependencies but not yet used in source code.
+`demo/` is a task-driven LangGraph learning workspace. Each task reimplements a hand-rolled agent pattern from `core/agent/` using LangGraph primitives (`StateGraph`, `ToolNode`, conditional edges, etc.).
+
+**Workflow:** Read `TaskXX.md` → write `stu_XX_*.py` → compare against `tech_XX_*.py` reference.
+
+| Task | File(s) | Concepts |
+|---|---|---|
+| Task01 | `stu_01_react_loop.py` / `tech_01_react_loop.py` | First `StateGraph`: State, nodes, edges, conditional edges, `compile()` / `invoke()` — mock ReAct loop without real LLM |
+| Task02 | `stu_02_real_llm.py` / `tech_02_real_llm.py` | Real LLM via `ChatAnthropic`/`ChatOpenAI`, `@tool` decorator, `bind_tools()`, `ToolNode` — full ReAct agent |
+| Task03 | `stu_03_plan_solve.py` | Multi-phase Plan-Solve: planner → executor → summarizer, three independent message channels, `make_tool_route` factory, counter-based transitions |
+| Task04 | `Task04.md` | Reflection agent: generator → critic → improver loop with round-counter routing |
+
+**Key takeaways:**
+- `ChatAnthropic` + DeepSeek Anthropic-compatible endpoint preserves `thinking` blocks; `ChatOpenAI` drops `reasoning_content`/`reasoning_details` for thinking models
+- Anthropic message format: `AIMessage.content` is a list of blocks (`thinking`, `text`, `tool_use`); OpenAI format: `content` is a plain string, tool calls in separate `.tool_calls`
+- `ToolNode(messages_key=...)` binds tool execution to a specific state key for multi-channel graphs
+
+Run demo files: `PYTHONPATH=. uv run python demo/<file>.py`.

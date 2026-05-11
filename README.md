@@ -124,6 +124,21 @@ PYTHONPATH=. python main.py --stream                    # 启用流式输出
 PYTHONPATH=. uv run python tests/agent/austere_react_playground.py --provider deepseek
 ```
 
+## LangGraph 学习 (demo/)
+
+`demo/` 是通过 Task 驱动方式学习 LangGraph 的工作区。每个 Task 用 LangGraph 原语（`StateGraph`、`ToolNode`、条件边等）重写 `core/agent/` 中手写的 agent 模式。
+
+**工作流：** 阅读 `TaskXX.md` → 写 `stu_XX_*.py` → 与 `tech_XX_*.py` 参考实现对比。
+
+| Task | 文件 | 核心概念 |
+|---|---|---|
+| Task01 | `stu_01_react_loop.py` / `tech_01_react_loop.py` | 第一个 `StateGraph`：State 定义、节点、条件边、`compile()` / `invoke()`（mock ReAct，无真实 LLM） |
+| Task02 | `stu_02_real_llm.py` / `tech_02_real_llm.py` | 真实 LLM（`ChatAnthropic` / `ChatOpenAI`），`@tool` 装饰器，`bind_tools()`，`ToolNode` |
+| Task03 | `stu_03_plan_solve.py` | 多阶段 Plan-Solve：planner → executor → summarizer，三条独立消息通道，`make_tool_route` 工厂 |
+| Task04 | `Task04.md` | Reflection agent：generator → critic → improver 循环，基于计数器的路由 |
+
+运行：`PYTHONPATH=. uv run python demo/<file>.py`
+
 ## 运行测试
 
 ```bash
