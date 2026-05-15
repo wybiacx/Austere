@@ -3,11 +3,11 @@ import os
 
 def read_file(path: str, encoding: str = "utf-8") -> str:
     """Read and return the contents of a file."""
-    if not os.path.isfile(path):
-        return f"Error: file not found: {path}"
     try:
         with open(path, "r", encoding=encoding) as f:
             return f.read()
+    except FileNotFoundError:
+        return f"Error: file not found: {path}"
     except Exception as e:
         return f"Error reading file: {e}"
 

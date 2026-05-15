@@ -64,12 +64,11 @@ def read_file(path: str, encoding: str = "utf-8") -> str:
     except PermissionError as e:
         return f"Error: {e}"
 
-    if not os.path.isfile(safe_path):
-        return f"Error: file not found: {safe_path}"
-
     try:
         with open(safe_path, "r", encoding=encoding) as f:
             return f.read()
+    except FileNotFoundError:
+        return f"Error: file not found: {safe_path}"
     except Exception as e:
         return f"Error reading file: {e}"
 

@@ -13,6 +13,7 @@ Usage:
 
 import argparse
 import os
+import re
 import resource
 import shlex
 import shutil
@@ -79,13 +80,15 @@ _BLOCKED = [
 ]
 
 
+_BLOCKED_RE = re.compile("|".join(re.escape(p) for p in _BLOCKED), re.IGNORECASE)
+
+
 def _check_blocked(command: str) -> None:
-    lower = command.lower()
-    for pattern in _BLOCKED:
-        if pattern in lower:
-            raise ValueError(
-                f"command blocked for safety: '{pattern}' matched in '{command[:120]}'"
-            )
+    m = _BLOCKED_RE.search(command)
+    if m:
+        raise ValueError(
+            f"command blocked for safety: '{m.group()}' matched in '{command[:120]}'"
+        )
 
 
 def _set_limits() -> None:

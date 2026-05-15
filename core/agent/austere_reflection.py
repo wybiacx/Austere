@@ -196,10 +196,6 @@ class AustereReflection:
         self.llm = LLMFactory.create_llm(**llm_config)
         self.max_context_tokens = max_context_tokens
 
-        self.generate_memory = None
-        self.critic_memory   = None
-        self.improve_memory  = None
-        
         self.reset_memory()
         
     def reset_memory(self):
@@ -285,7 +281,7 @@ class AustereReflection:
                 if on_event:
                     on_event("Generator", "Content", content)
 
-            if is_done(accum_content):
+            if content and is_done(content):
                 break
 
             if not tool_calls:
@@ -361,7 +357,7 @@ class AustereReflection:
             if full_content:
                 accum_content += full_content
 
-            if is_done(accum_content):
+            if is_done(full_content):
                 break
 
             if not tool_calls:
@@ -490,7 +486,7 @@ class AustereReflection:
             if full_content:
                 accum_content += full_content
 
-            if is_done(accum_content):
+            if is_done(full_content):
                 break
 
             if not tool_calls:
@@ -581,7 +577,7 @@ class AustereReflection:
                 if on_event:
                     on_event("Improver", "Content", content)
 
-            if is_done(accum_content):
+            if content and is_done(content):
                 break
 
             if not tool_calls:

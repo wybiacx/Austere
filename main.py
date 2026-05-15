@@ -372,8 +372,8 @@ async def repl(provider: str, model: str | None, stream: bool = False,
                         print()
                         continue
                     elif cmd == "/clear":
-                        agent.memory._messages = []
-                        agent.memory._token_count = 0
+                        agent.memory.messages = [agent.memory.messages[0]]
+                        agent.memory.current_tokens = 0
                         print("Conversation cleared.\n")
                         continue
                     elif cmd == "/stats":

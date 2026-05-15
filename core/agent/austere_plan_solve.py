@@ -316,9 +316,6 @@ class AusterePlanSolve:
         self.llm = LLMFactory.create_llm(**llm_config)
         self.max_context_tokens = max_context_tokens
 
-        self.plan_memory = None
-        self.executor_memory = None
-        self.summary_memory = None
         self.reset_memory()
 
     def reset_memory(self):
@@ -555,7 +552,7 @@ class AusterePlanSolve:
                 accumulated_content += full_content
 
             done_parsed = None
-            if is_executor_done(accumulated_content):
+            if is_executor_done(full_content):
                 done_parsed = parse_executor_response(accumulated_content)
                 if on_event:
                     on_event("Executor", "Done", done_parsed["done_reason"])
@@ -685,7 +682,7 @@ class AusterePlanSolve:
                 accumulated_content += content
                 if on_event:
                     on_event("Executor", "Content", content)
-            if is_executor_done(accumulated_content):
+            if content and is_executor_done(content):
                 if on_event:
                     done = parse_executor_response(accumulated_content)
                     on_event("Executor", "Done", done["done_reason"])
