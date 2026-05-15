@@ -33,7 +33,7 @@ class ToolRegistry:
             }
         )
 
-    def execute(self, name: str, arguments: str) -> str:
+    async def execute(self, name: str, arguments: str) -> str:
         if name not in self.tools:
             _logger.warning("unknown tool requested: %s", name)
             return f"Error: unknown tool '{name}'"

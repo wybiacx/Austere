@@ -9,6 +9,7 @@ dependencies = [
     "langchain-deepseek>=1.0.1",
     "langchain-openai>=1.2.1",
     "langgraph>=1.1.10",
+    "mcp>=1.27.1",
     "numpy>=2.4.4",
     "openai>=2.33.0",
     "pandas>=3.0.2",
@@ -25,6 +26,7 @@ dev = [
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+norecursedirs = ["tests/test_mcp"]
 markers = [
     "integration: tests that call the real DeepSeek API (requires DEEPSEEK_API_KEY)",
 ]

@@ -14,6 +14,7 @@
 from typing import Callable
 
 from core.tools.base import ToolRegistry
+from core.mcp.client import MCPToolManager
 from core.memory.buffer import MemoryBuffer
 from core.llm.factory import LLMFactory
 
@@ -24,7 +25,7 @@ class AustereReAct:
             self,
             name: str,
             role_prompt: str,
-            tools: ToolRegistry,
+            tools: ToolRegistry | MCPToolManager,
             llm_config: dict,
             max_iterations: int = 10,
             max_context_tokens: int = 1_000_000,
@@ -74,10 +75,10 @@ class AustereReAct:
                 return content
 
             for tc in tool_calls:
-                result = self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
+                result = await self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
                 self.memory.add_tool_result(tc["id"], result)
-                if on_event:
-                    on_event("React", "Tool Result", result)
+                # if on_event:
+                #     on_event("React", "Tool Result", result)
 
         return msg.get("content", "")
 
@@ -136,8 +137,7 @@ class AustereReAct:
                 self.memory.update_usage(stream_usage)
 
             if not tool_calls:
-                if full_content and on_event:
-                    on_event("React", "Content", full_content)
+                # TextDelta already streamed the content — no Content event needed
                 return full_content
 
             for tc in tool_calls.values():
@@ -145,9 +145,9 @@ class AustereReAct:
                 args = tc["function"]["arguments"]
                 if on_event:
                     on_event("React", "Tool Call", f"{name}({args})")
-                result = self.tools.execute(name, args)
+                result = await self.tools.execute(name, args)
                 self.memory.add_tool_result(tc["id"], result)
-                if on_event:
-                    on_event("React", "Tool Result", result)
+                # if on_event:
+                #     on_event("React", "Tool Result", result)
 
         return full_content

@@ -10,14 +10,9 @@ _MAX_TIMEOUT = 120
 
 # Resource limits applied in the child process before exec.
 _RLIMITS = {
-    # 60s of CPU time (generous — most commands finish in <1s)
     resource.RLIMIT_CPU: (60, 60),
-    # 512 MB virtual memory
     resource.RLIMIT_AS: (536870912, 536870912),
-    # 256 file descriptors
     resource.RLIMIT_NOFILE: (256, 256),
-    # 200 processes (prevents simple fork bombs)
-    resource.RLIMIT_NPROC: (200, 200),
 }
 
 # Whether `unshare -r -n` is available for network + user namespace isolation.
@@ -76,8 +71,6 @@ def _check_blocked(command: str) -> None:
 
 
 def _set_limits() -> None:
-    """Set resource limits in the child process before exec."""
-    os.setsid()
     os.umask(0o077)
     for rlimit, soft_hard in _RLIMITS.items():
         try:

@@ -3,6 +3,7 @@ from typing import Callable
 
 from core.llm.factory import LLMFactory
 from core.tools.base import ToolRegistry
+from core.mcp.client import MCPToolManager
 from core.memory.buffer import MemoryBuffer
 from core.logger import get_logger, AgentLoggerAdapter
 
@@ -21,7 +22,7 @@ class BaseAgent:
         self,
         name: str,
         role_prompt: str,
-        tool_registry: ToolRegistry,
+        tool_registry: ToolRegistry | MCPToolManager,
         llm_config: dict,
         max_iterations: int = 10,
         max_context_tokens: int = 1_000_000,
@@ -82,7 +83,7 @@ class BaseAgent:
             for tc in tool_calls:
                 tool_name = tc["function"]["name"]
                 tool_args = tc["function"]["arguments"]
-                result = self.tools.execute(tool_name, tool_args)
+                result = await self.tools.execute(tool_name, tool_args)
                 self.memory.add_tool_result(tc["id"], result)
 
         self._logger.warning("agent stopped: max_iterations (%d) reached", self.max_iterations)
@@ -181,7 +182,7 @@ class BaseAgent:
 
             self._logger.debug("%d tool call(s)", len(tool_calls))
             for tc in tool_calls.values():
-                result = self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
+                result = await self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
                 self.memory.add_tool_result(tc["id"], result)
 
         self._logger.warning("agent stopped: max_iterations (%d) reached", self.max_iterations)

@@ -3,6 +3,7 @@ import re
 
 from core.memory.buffer import MemoryBuffer
 from core.tools.base import ToolRegistry
+from core.mcp.client import MCPToolManager
 from core.llm.factory import LLMFactory
 
 from typing import Callable
@@ -186,7 +187,7 @@ class AustereReflection:
     def __init__(
         self,
         name: str,
-        tools: ToolRegistry,
+        tools: ToolRegistry | MCPToolManager,
         llm_config: dict,
         max_context_tokens: int = 1_000_000,
     ):
@@ -293,10 +294,10 @@ class AustereReflection:
                 continue
 
             for tc in tool_calls:
-                result = self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
+                result = await self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
                 self.generate_memory.add_tool_result(tc["id"], result)
-                if on_event:
-                    on_event("Generator", "Tool Result", result)
+                # if on_event:
+                #     on_event("Generator", "Tool Result", result)
 
         return parse_generator_response(accum_content)
 
@@ -359,8 +360,6 @@ class AustereReflection:
 
             if full_content:
                 accum_content += full_content
-                if on_event:
-                    on_event("Generator", "Content", full_content)
 
             if is_done(accum_content):
                 break
@@ -375,10 +374,10 @@ class AustereReflection:
                 args = tc["function"]["arguments"]
                 if on_event:
                     on_event("Generator", "Tool Call", f"{name}({args})")
-                result = self.tools.execute(name, args)
+                result = await self.tools.execute(name, args)
                 self.generate_memory.add_tool_result(tc["id"], result)
-                if on_event:
-                    on_event("Generator", "Tool Result", result)
+                # if on_event:
+                #     on_event("Generator", "Tool Result", result)
 
         return parse_generator_response(accum_content)
 
@@ -423,8 +422,7 @@ class AustereReflection:
 
         if reasoning_text and on_event:
             on_event("Critic", "Thinking", reasoning_text)
-        if full_content and on_event:
-            on_event("Critic", "Content", full_content)
+        # TextDelta already streamed the content
 
         return parse_critic_response(full_content)
 
@@ -491,8 +489,6 @@ class AustereReflection:
 
             if full_content:
                 accum_content += full_content
-                if on_event:
-                    on_event("Improver", "Content", full_content)
 
             if is_done(accum_content):
                 break
@@ -507,10 +503,10 @@ class AustereReflection:
                 args = tc["function"]["arguments"]
                 if on_event:
                     on_event("Improver", "Tool Call", f"{name}({args})")
-                result = self.tools.execute(name, args)
+                result = await self.tools.execute(name, args)
                 self.improve_memory.add_tool_result(tc["id"], result)
-                if on_event:
-                    on_event("Improver", "Tool Result", result)
+                # if on_event:
+                #     on_event("Improver", "Tool Result", result)
 
         return parse_improver_response(accum_content)
 
@@ -594,9 +590,9 @@ class AustereReflection:
                 continue
 
             for tc in tool_calls:
-                result = self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
+                result = await self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
                 self.improve_memory.add_tool_result(tc["id"], result)
-                if on_event:
-                    on_event("Improver", "Tool Result", result)
+                # if on_event:
+                #     on_event("Improver", "Tool Result", result)
 
         return parse_improver_response(accum_content)

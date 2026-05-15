@@ -4,19 +4,23 @@
 Usage:
   python main.py
   python main.py --provider openrouter
-  python main.py --provider openrouter --model openai/gpt-5.4-mini
+  python main.py --stream
+  python main.py --mcp --mcp-mode host --mcp-workspace /home/user/projects
 """
 
+import argparse
+import asyncio
+import logging
 import os
 import sys
-import asyncio
-import argparse
-import logging
 
 from core.agent.austere_react import AustereReAct
 from core.agent.austere_plan_solve import AusterePlanSolve
 from core.agent.austere_reflection import AustereReflection
 from core.tools import create_default_registry
+from core.tools.base import ToolRegistry
+from core.mcp.client import MCPToolManager
+from core.mcp.config import create_default_configs, build_manager
 from core.logger import setup_logging
 
 setup_logging(level=logging.WARNING)
@@ -51,7 +55,6 @@ _EVENT_STYLE = {
 
 
 def _on_event_styled(phase: str, event_type: str, detail: str):
-    # Insert newline on transitions between different content types
     last_ev = getattr(_on_event_styled, "_last_event", None)
     is_delta = event_type in ("TextDelta", "ReasoningDelta")
     was_delta = last_ev in ("TextDelta", "ReasoningDelta")
@@ -89,7 +92,7 @@ async def _on_clarity(question: str) -> str:
         return ""
 
 
-# ── builders ──────────────────────────────────────────────────────────────────────
+# ── config ────────────────────────────────────────────────────────────────────────
 
 
 def _resolve_config(provider: str, model: str | None) -> dict:
@@ -121,29 +124,32 @@ def _resolve_config(provider: str, model: str | None) -> dict:
     return llm_config
 
 
-def _build_react(provider: str, model: str | None, max_iters: int) -> AustereReAct:
+# ── builders ──────────────────────────────────────────────────────────────────────
+
+
+def _build_react(llm_config: dict, tools: ToolRegistry | MCPToolManager, max_iters: int) -> AustereReAct:
     return AustereReAct(
         name="austere-react",
         role_prompt=ROLE_PROMPT,
-        tools=create_default_registry(),
-        llm_config=_resolve_config(provider, model),
+        tools=tools,
+        llm_config=llm_config,
         max_iterations=max_iters,
     )
 
 
-def _build_plan(provider: str, model: str | None) -> AusterePlanSolve:
+def _build_plan(llm_config: dict, tools: ToolRegistry | MCPToolManager) -> AusterePlanSolve:
     return AusterePlanSolve(
         name="austere-plan-solve",
-        tools=create_default_registry(),
-        llm_config=_resolve_config(provider, model),
+        tools=tools,
+        llm_config=llm_config,
     )
 
 
-def _build_reflection(provider: str, model: str | None) -> AustereReflection:
+def _build_reflection(llm_config: dict, tools: ToolRegistry | MCPToolManager) -> AustereReflection:
     return AustereReflection(
         name="austere-reflection",
-        tools=create_default_registry(),
-        llm_config=_resolve_config(provider, model),
+        tools=tools,
+        llm_config=llm_config,
     )
 
 
@@ -224,10 +230,11 @@ async def run_reflection(agent: AustereReflection, user_input: str, max_iters: i
 # ── REPL ──────────────────────────────────────────────────────────────────────────
 
 
-def _print_banner(agent_type: str, provider: str, model: str, stream: bool = False):
+def _print_banner(agent_type: str, provider: str, model: str, mcp: bool = False, stream: bool = False):
     stream_info = " [stream]" if stream else ""
+    mcp_info = " [MCP]" if mcp else ""
     print(f"\n{'=' * 50}")
-    print(f"  Agentic Learn — {agent_type}{stream_info}")
+    print(f"  Agentic Learn — {agent_type}{mcp_info}{stream_info}")
     print(f"  Provider: {provider}    Model: {model}")
     print(f"  Type /help for commands, /exit to quit")
     print(f"{'=' * 50}\n")
@@ -255,180 +262,201 @@ def _print_help(current_mode: str):
     print()
 
 
-async def repl(provider: str, model: str | None, stream: bool = False):
+async def repl(provider: str, model: str | None, stream: bool = False,
+               use_mcp: bool = False, mcp_mode: str = "sandbox",
+               mcp_workspace: list[str] | None = None):
     model_name = model or DEFAULT_MODELS[provider]
+    llm_config = _resolve_config(provider, model_name)
     current_mode = "react"
     max_iters = 10
 
-    # lazy-initialized agents
     agents: dict = {}
-    # mode-specific params
     max_clarify = 3
     max_exec = 20
     reflection_rounds = 2
 
+    # ── tool setup ──
+    mcp_manager: MCPToolManager | None = None
+    tool_registry: ToolRegistry | None = None
+
+    if use_mcp:
+        configs = create_default_configs(mode=mcp_mode, workspace=mcp_workspace)
+        mcp_manager = await build_manager(configs)
+    else:
+        tool_registry = create_default_registry()
+
+    def _tools() -> ToolRegistry | MCPToolManager:
+        if mcp_manager:
+            return mcp_manager
+        return tool_registry  # type: ignore
+
     def _get_agent(mode: str):
         if mode not in agents:
+            tools = _tools()
             if mode == "react":
-                agents[mode] = _build_react(provider, model_name, max_iters)
+                agents[mode] = _build_react(llm_config, tools, max_iters)
             elif mode == "plan":
-                agents[mode] = _build_plan(provider, model_name)
+                agents[mode] = _build_plan(llm_config, tools)
             elif mode == "reflect":
-                agents[mode] = _build_reflection(provider, model_name)
+                agents[mode] = _build_reflection(llm_config, tools)
         return agents[mode]
 
-    _print_banner("AustereReAct", provider, model_name, stream)
+    _print_banner("AustereReAct", provider, model_name, mcp=use_mcp, stream=stream)
 
-    while True:
-        prompt_map = {"react": "You> ", "plan": "Task> ", "reflect": "Task> "}
+    try:
+        while True:
+            prompt_map = {"react": "You> ", "plan": "Task> ", "reflect": "Task> "}
 
-        try:
-            user_input = input(prompt_map.get(current_mode, "> ")).strip()
-        except (EOFError, KeyboardInterrupt):
-            print("\nGoodbye!")
-            break
-
-        if not user_input:
-            continue
-
-        # ── slash commands ──────────────────────────────────────────────────
-
-        if user_input.startswith("/"):
-            parts = user_input.lower().split()
-            cmd = parts[0]
-
-            if cmd in ("/exit", "/quit"):
-                print("Goodbye!")
+            try:
+                user_input = input(prompt_map.get(current_mode, "> ")).strip()
+            except (EOFError, KeyboardInterrupt):
+                print("\nGoodbye!")
                 break
 
-            elif cmd == "/mode":
-                if len(parts) < 2 or parts[1] not in ("react", "plan", "reflect"):
-                    print(f"Usage: /mode <react|plan|reflect> (current: {current_mode})\n")
-                    continue
-                new_mode = parts[1]
-                if new_mode != current_mode:
-                    current_mode = new_mode
-                    _print_banner(
-                        {"react": "AustereReAct", "plan": "AusterePlanSolve", "reflect": "AustereReflection"}[current_mode],
-                        provider, model_name, stream,
-                    )
-                else:
-                    print(f"Already in {current_mode} mode.\n")
+            if not user_input:
                 continue
 
-            elif cmd == "/help":
-                _print_help(current_mode)
+            # ── slash commands ──────────────────────────────────────────────
+
+            if user_input.startswith("/"):
+                parts = user_input.lower().split()
+                cmd = parts[0]
+
+                if cmd in ("/exit", "/quit"):
+                    print("Goodbye!")
+                    break
+
+                elif cmd == "/mode":
+                    if len(parts) < 2 or parts[1] not in ("react", "plan", "reflect"):
+                        print(f"Usage: /mode <react|plan|reflect> (current: {current_mode})\n")
+                        continue
+                    new_mode = parts[1]
+                    if new_mode != current_mode:
+                        current_mode = new_mode
+                        _print_banner(
+                            {"react": "AustereReAct", "plan": "AusterePlanSolve", "reflect": "AustereReflection"}[current_mode],
+                            provider, model_name, mcp=use_mcp, stream=stream,
+                        )
+                    else:
+                        print(f"Already in {current_mode} mode.\n")
+                    continue
+
+                elif cmd == "/help":
+                    _print_help(current_mode)
+                    continue
+
+                # react-specific commands
+                elif current_mode == "react":
+                    agent = _get_agent("react")
+                    if cmd == "/messages":
+                        print(f"\n--- Messages ({len(agent.memory.messages)}) ---")
+                        for i, m in enumerate(agent.memory.messages):
+                            role = m["role"]
+                            content = m.get("content", "")
+                            if role == "tool":
+                                print(f"  [{i}] tool (id={m.get('tool_call_id')}): {content[:150]}")
+                            elif role == "assistant" and m.get("tool_calls"):
+                                names = [tc["function"]["name"] for tc in m["tool_calls"]]
+                                args = [tc["function"]["arguments"] for tc in m["tool_calls"]]
+                                print(f"  [{i}] assistant -> tool_calls: {list(zip(names, args))}")
+                            elif role == "assistant":
+                                reasoning = m.get("reasoning") or m.get("reasoning_content") or ""
+                                if reasoning:
+                                    print(f"  [{i}] assistant (reasoning: {reasoning[:150]}): {content[:200]}")
+                                else:
+                                    print(f"  [{i}] assistant: {content[:200]}")
+                            elif role == "user":
+                                print(f"  [{i}] user: {content[:200]}")
+                            elif role == "system":
+                                print(f"  [{i}] system: {content[:150]}")
+                        print()
+                        continue
+                    elif cmd == "/clear":
+                        agent.memory._messages = []
+                        agent.memory._token_count = 0
+                        print("Conversation cleared.\n")
+                        continue
+                    elif cmd == "/stats":
+                        mem = agent.memory
+                        print(f"Messages: {len(mem.messages)}  |  Tokens: {mem.current_tokens:,} / {mem.max_tokens:,}  ({mem.get_usage_percent():.1f}%)\n")
+                        continue
+
+                # plan-specific commands
+                elif current_mode == "plan":
+                    agent = _get_agent("plan")
+                    if cmd == "/messages":
+                        _print_memory(agent.plan_memory, "Plan Memory")
+                        _print_memory(agent.executor_memory, "Executor Memory")
+                        _print_memory(agent.summary_memory, "Summary Memory")
+                        print()
+                        continue
+                    elif cmd == "/clear":
+                        agent.reset_memory()
+                        print("All memories cleared.\n")
+                        continue
+                    elif cmd == "/clarify":
+                        if len(parts) > 1:
+                            try:
+                                max_clarify = int(parts[1])
+                                print(f"Max clarify rounds set to {max_clarify}\n")
+                            except ValueError:
+                                print(f"Invalid number: {parts[1]}\n")
+                        else:
+                            print(f"Max clarify rounds: {max_clarify}\n")
+                        continue
+                    elif cmd == "/exec":
+                        if len(parts) > 1:
+                            try:
+                                max_exec = int(parts[1])
+                                print(f"Max executor iterations set to {max_exec}\n")
+                            except ValueError:
+                                print(f"Invalid number: {parts[1]}\n")
+                        else:
+                            print(f"Max executor iterations: {max_exec}\n")
+                        continue
+
+                # reflect-specific commands
+                elif current_mode == "reflect":
+                    agent = _get_agent("reflect")
+                    if cmd == "/messages":
+                        _print_memory(agent.generate_memory, "Generate Memory")
+                        _print_memory(agent.critic_memory, "Critic Memory")
+                        _print_memory(agent.improve_memory, "Improver Memory")
+                        print()
+                        continue
+                    elif cmd == "/clear":
+                        agent.reset_memory()
+                        print("All memories cleared.\n")
+                        continue
+                    elif cmd == "/rounds":
+                        if len(parts) > 1:
+                            try:
+                                reflection_rounds = int(parts[1])
+                                print(f"Reflection rounds set to {reflection_rounds}\n")
+                            except ValueError:
+                                print(f"Invalid number: {parts[1]}\n")
+                        else:
+                            print(f"Reflection rounds: {reflection_rounds}\n")
+                        continue
+
+                print(f"Unknown command: {cmd}. Type /help for available commands.\n")
                 continue
 
-            # react-specific commands
-            elif current_mode == "react":
-                agent = _get_agent("react")
-                if cmd == "/messages":
-                    print(f"\n--- Messages ({len(agent.memory.messages)}) ---")
-                    for i, m in enumerate(agent.memory.messages):
-                        role = m["role"]
-                        content = m.get("content", "")
-                        if role == "tool":
-                            print(f"  [{i}] tool (id={m.get('tool_call_id')}): {content[:150]}")
-                        elif role == "assistant" and m.get("tool_calls"):
-                            names = [tc["function"]["name"] for tc in m["tool_calls"]]
-                            args = [tc["function"]["arguments"] for tc in m["tool_calls"]]
-                            print(f"  [{i}] assistant -> tool_calls: {list(zip(names, args))}")
-                        elif role == "assistant":
-                            reasoning = m.get("reasoning") or m.get("reasoning_content") or ""
-                            if reasoning:
-                                print(f"  [{i}] assistant (reasoning: {reasoning[:150]}): {content[:200]}")
-                            else:
-                                print(f"  [{i}] assistant: {content[:200]}")
-                        elif role == "user":
-                            print(f"  [{i}] user: {content[:200]}")
-                        elif role == "system":
-                            print(f"  [{i}] system: {content[:150]}")
-                    print()
-                    continue
-                elif cmd == "/clear":
-                    agent.memory._messages = []
-                    agent.memory._token_count = 0
-                    print("Conversation cleared.\n")
-                    continue
-                elif cmd == "/stats":
-                    mem = agent.memory
-                    print(f"Messages: {len(mem.messages)}  |  Tokens: {mem.current_tokens:,} / {mem.max_tokens:,}  ({mem.get_usage_percent():.1f}%)\n")
-                    continue
+            # ── run agent ────────────────────────────────────────────────────
 
-            # plan-specific commands
-            elif current_mode == "plan":
-                agent = _get_agent("plan")
-                if cmd == "/messages":
-                    _print_memory(agent.plan_memory, "Plan Memory")
-                    _print_memory(agent.executor_memory, "Executor Memory")
-                    _print_memory(agent.summary_memory, "Summary Memory")
-                    print()
-                    continue
-                elif cmd == "/clear":
-                    agent.reset_memory()
-                    print("All memories cleared.\n")
-                    continue
-                elif cmd == "/clarify":
-                    if len(parts) > 1:
-                        try:
-                            max_clarify = int(parts[1])
-                            print(f"Max clarify rounds set to {max_clarify}\n")
-                        except ValueError:
-                            print(f"Invalid number: {parts[1]}\n")
-                    else:
-                        print(f"Max clarify rounds: {max_clarify}\n")
-                    continue
-                elif cmd == "/exec":
-                    if len(parts) > 1:
-                        try:
-                            max_exec = int(parts[1])
-                            print(f"Max executor iterations set to {max_exec}\n")
-                        except ValueError:
-                            print(f"Invalid number: {parts[1]}\n")
-                    else:
-                        print(f"Max executor iterations: {max_exec}\n")
-                    continue
-
-            # reflect-specific commands
-            elif current_mode == "reflect":
-                agent = _get_agent("reflect")
-                if cmd == "/messages":
-                    _print_memory(agent.generate_memory, "Generate Memory")
-                    _print_memory(agent.critic_memory, "Critic Memory")
-                    _print_memory(agent.improve_memory, "Improver Memory")
-                    print()
-                    continue
-                elif cmd == "/clear":
-                    agent.reset_memory()
-                    print("All memories cleared.\n")
-                    continue
-                elif cmd == "/rounds":
-                    if len(parts) > 1:
-                        try:
-                            reflection_rounds = int(parts[1])
-                            print(f"Reflection rounds set to {reflection_rounds}\n")
-                        except ValueError:
-                            print(f"Invalid number: {parts[1]}\n")
-                    else:
-                        print(f"Reflection rounds: {reflection_rounds}\n")
-                    continue
-
-            print(f"Unknown command: {cmd}. Type /help for available commands.\n")
-            continue
-
-        # ── run agent ────────────────────────────────────────────────────────
-
-        print()
-        try:
-            if current_mode == "react":
-                await run_react(_get_agent("react"), user_input, stream=stream)
-            elif current_mode == "plan":
-                await run_plan(_get_agent("plan"), user_input, max_clarify, max_exec, stream=stream)
-            elif current_mode == "reflect":
-                await run_reflection(_get_agent("reflect"), user_input, max_iters, reflection_rounds, stream=stream)
-        except Exception as e:
-            print(f"\n[ERROR] {e}\n")
+            print()
+            try:
+                if current_mode == "react":
+                    await run_react(_get_agent("react"), user_input, stream=stream)
+                elif current_mode == "plan":
+                    await run_plan(_get_agent("plan"), user_input, max_clarify, max_exec, stream=stream)
+                elif current_mode == "reflect":
+                    await run_reflection(_get_agent("reflect"), user_input, max_iters, reflection_rounds, stream=stream)
+            except Exception as e:
+                print(f"\n[ERROR] {e}\n")
+    finally:
+        if mcp_manager:
+            await mcp_manager.close()
 
 
 # ── main ──────────────────────────────────────────────────────────────────────────
@@ -439,9 +467,21 @@ def main():
     parser.add_argument("--provider", default="deepseek", choices=["deepseek", "openrouter"])
     parser.add_argument("--model", default=None, help="Model name")
     parser.add_argument("--stream", action="store_true", help="Enable streaming output")
+    parser.add_argument("--mcp", action="store_true", help="Use MCP tool servers instead of in-process ToolRegistry")
+    parser.add_argument("--mcp-mode", default="sandbox", choices=["sandbox", "host"],
+                        help="MCP tool mode: sandbox (safe, no workspace limits) or host (workspace-restricted)")
+    parser.add_argument("--mcp-workspace", default=None,
+                        help="Comma-separated allowed paths for MCP host mode (e.g. /home/user/projects,/tmp/sandbox)")
     args = parser.parse_args()
 
-    asyncio.run(repl(args.provider, args.model, stream=args.stream))
+    workspace = None
+    if args.mcp_workspace:
+        workspace = [p.strip() for p in args.mcp_workspace.split(",") if p.strip()]
+
+    asyncio.run(repl(
+        args.provider, args.model, stream=args.stream,
+        use_mcp=args.mcp, mcp_mode=args.mcp_mode, mcp_workspace=workspace,
+    ))
 
 
 if __name__ == "__main__":

@@ -5,12 +5,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Build / Test / Run
 
 ```bash
-uv sync                          # Install dependencies (uses .venv)
-uv run pytest                    # Run all tests
-uv run pytest -m integration     # Run only integration tests (requires API keys)
-uv run pytest path/to/test.py    # Run a single test file
-PYTHONPATH=. python main.py      # Launch unified interactive REPL (hot-switch between agent modes)
-PYTHONPATH=. python main.py --stream  # Launch REPL with streaming output
+uv sync                                     # Install dependencies (uses .venv)
+uv run pytest                               # Run all unit tests
+uv run pytest -m integration                # Run only integration tests (requires API keys)
+uv run pytest path/to/test.py               # Run a single test file
+PYTHONPATH=. python main.py                 # Launch REPL (in-process ToolRegistry)
+PYTHONPATH=. python main.py --mcp           # Launch REPL (MCP tool servers, sandbox mode)
+PYTHONPATH=. python main.py --mcp --stream  # Launch REPL with MCP + streaming
+# MCP host mode with workspace:
+PYTHONPATH=. python main.py --mcp --mcp-mode host --mcp-workspace /home/user/projects
+# MCP standalone tests (not pytest — MCP subprocesses conflict with pytest-asyncio):
+PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
 ```
 
 There is no linter or formatter configured yet.
@@ -41,11 +46,20 @@ This is an LLM agent framework with a pluggable model layer and a tool-calling l
 
 **`AustereReflection`** (`core/agent/austere_reflection.py`) — Generate → Critique → Improve agent with three `MemoryBuffer` instances. Generator produces `<answer>` with separate `<reasoning>` and `<response>` tags. Critic examines the answer across accuracy/completeness/logic/precision dimensions and writes `<critique>`. Improver addresses every issue and writes a final `<answer>` with `<changes>` + `<response>`. Supports configurable `reflection_rounds` (default 2) and `on_event` callback. Both `run()` and `run_stream()` are provided; `run_stream()` has per-phase streaming variants (`_generate_stream`, `_critic_stream`, `_improver_stream`) that use `generate_stream`.
 
-All Austere agents share the same pattern: `MemoryBuffer` for message management, `LLMFactory.create_llm()` for the LLM, `ToolRegistry` for tools, and `on_event(phase, event_type, detail)` callback for streaming execution progress to the caller. Non-streaming event types: `Thinking`, `Tool Call`, `Tool Result`, `Content`. Streaming event types (fired per-chunk): `TextDelta`, `ReasoningDelta`. `BaseAgent` uses the logger (`AgentLoggerAdapter`) instead of `on_event`.
+All Austere agents share the same pattern: `MemoryBuffer` for message management, `LLMFactory.create_llm()` for the LLM, `ToolRegistry | MCPToolManager` for tools (both provide `get_schemas()` + `async execute()`), and `on_event(phase, event_type, detail)` callback for streaming execution progress to the caller.
+
+Event types: `Thinking`, `Tool Call` (emitted in both streaming and non-streaming modes). `TextDelta` / `ReasoningDelta` (streaming only, per-chunk). `Content` (non-streaming only — streaming content is covered by `TextDelta`). `Tool Result` is emitted but commented out in the REPL's `_on_event_styled` handler for cleaner output. `BaseAgent` uses the logger (`AgentLoggerAdapter`) instead of `on_event`.
 
 ### main.py — unified REPL
 
-`main.py` is the primary entry point. It starts a unified REPL that supports all three Austere agent types with hot-switching via `/mode <react|plan|reflect>`. Accepts `--provider`, `--model`, and `--stream` (enables streaming via `run_stream()`). Each mode has its own command set (e.g. `/stats` in react, `/clarify N` / `/exec N` in plan, `/rounds N` in reflect).
+`main.py` is the primary entry point. It starts a unified REPL that supports all three Austere agent types with hot-switching via `/mode <react|plan|reflect>`.
+
+CLI flags: `--provider`, `--model`, `--stream` (enables streaming via `run_stream()`), plus MCP flags:
+- `--mcp` — use MCP tool servers instead of in-process `ToolRegistry`
+- `--mcp-mode sandbox|host` — sandbox isolates tools (temp dirs, no workspace); host gives tools access to `--mcp-workspace` paths
+- `--mcp-workspace /a,/b` — comma-separated allowed paths for filesystem + bash in host mode
+
+When `--mcp` is used, `main.py` creates an `MCPToolManager` and passes it to agents instead of `ToolRegistry`. Each mode has its own command set (e.g. `/stats` in react, `/clarify N` / `/exec N` in plan, `/rounds N` in reflect).
 
 ### Agent playgrounds
 
@@ -118,11 +132,66 @@ Built-in tools (each in its own file under `core/tools/`):
 
 **`run_bash`** (`core/tools/bash_tool.py`) — Executes shell commands with defense-in-depth:
 - Runs in a unique `tempfile.mkdtemp` working directory (cleaned after)
-- `unshare -r -n` for user + network namespace isolation (when available)
-- Resource limits: 60s CPU, 512MB virtual memory, 256 file descriptors, 200 processes
+- Resource limits: 60s CPU, 512MB virtual memory, 256 file descriptors
 - Command blocklist (case-insensitive substring match): destructive filesystem ops, privilege escalation, system control, network tools, etc.
 - Max timeout 120s, output truncated to 10K chars
-- Seccomp and Landlock are not yet wired up
+
+### MCP tool system
+
+`core/mcp/` provides an alternative to `ToolRegistry` for tool management. Instead of running tools in-process, MCP servers run as independent subprocesses communicating via JSON-RPC over stdin/stdout (MCP protocol).
+
+**Architecture:**
+```
+Agent ──> MCPToolManager ──stdio──> safe_server       (calculate, get_current_time, run_python)
+                           ──stdio──> filesystem_server  (read_file, write_file)
+                           ──stdio──> bash_server        (run_bash)
+```
+
+**Key files:**
+
+| File | Role |
+|---|---|
+| `core/mcp/client.py` | `MCPToolManager` — manages multiple MCP server connections via `AsyncExitStack`. `connect()` starts servers + discovers tools; `get_schemas(allowlist, exclude)` filters tools at the Agent layer; `execute()` is async (unlike `ToolRegistry.execute()` which was made async for interface compatibility). |
+| `core/mcp/config.py` | Pluggable server config factory. `create_default_configs(servers, mode, workspace)` builds config lists; `build_manager(configs)` connects and returns a ready `MCPToolManager`. |
+| `core/mcp/servers/safe_server.py` | Self-contained implementations of `calculate`, `get_current_time`, `run_python`. No dependency on `core/tools/`. `run_python` uses subprocess sandbox with whitelisted imports. |
+| `core/mcp/servers/filesystem_server.py` | `read_file`, `write_file`. Two modes: `sandbox` (no restrictions), `host` (workspace-bound via `--workspace`, uses `os.path.realpath` to prevent symlink escapes, resolves relative paths against workspace root). |
+| `core/mcp/servers/bash_server.py` | `run_bash`. Two modes: `sandbox` (isolated temp dir, restricted env), `host` (workspace as CWD, inherits full env via `os.environ.copy()`, command blocklist). Resource limits in both modes. |
+
+All servers use `FastMCP(..., log_level="WARNING")` to suppress INFO-level MCP protocol logs (`Processing request of type ...`). The default `log_level="INFO"` causes noisy stderr output.
+
+**MCPToolManager interface (compatible with ToolRegistry):**
+- `get_schemas(allowlist=None, exclude=None)` — sync, returns OpenAI function-calling format. `allowlist`/`exclude` filter tool names at the Agent layer; MCP servers themselves are stateless and unaware of Agent phases.
+- `execute(name, arguments)` — async, calls the tool via MCP. `arguments` is a JSON string (same interface as `ToolRegistry`).
+
+**Pluggable configs:**
+```python
+from core.mcp import create_default_configs, build_manager
+
+# Sandbox: all tools, no workspace (safe for Docker)
+configs = create_default_configs()
+
+# Host mode: filesystem + bash restricted to workspace
+configs = create_default_configs(mode="host", workspace=["/home/user/projects"])
+
+# Minimal: only safe tools
+configs = create_default_configs(servers=["safe"])
+
+manager = await build_manager(configs)
+```
+
+**Tool filtering at the Agent layer:**
+```python
+# Plan phase: only safe/read tools
+schemas = manager.get_schemas(allowlist=["calculate", "read_file", "get_current_time"])
+
+# Execute phase: all tools
+schemas = manager.get_schemas()
+
+# Exclude dangerous tools
+schemas = manager.get_schemas(exclude=["write_file", "run_bash"])
+```
+
+**Test note:** MCP tests live in `tests/test_mcp/run_mcp_tests.py` as a standalone script (not pytest). The MCP subprocess lifecycle conflicts with pytest-asyncio's event-loop management. Pytest is configured to skip `tests/test_mcp/` via `norecursedirs` in `pyproject.toml`.
 
 ### Test infrastructure
 

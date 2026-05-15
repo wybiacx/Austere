@@ -15,6 +15,12 @@ cp .env.example .env
 # 启动统一 REPL（默认 ReAct 模式，可随时切换）
 PYTHONPATH=. python main.py
 PYTHONPATH=. python main.py --provider openrouter --model openai/gpt-5.4-mini
+
+# MCP 模式（工具运行在独立子进程中，支持沙箱隔离）
+PYTHONPATH=. python main.py --mcp                                   # sandbox 模式
+PYTHONPATH=. python main.py --mcp --mcp-mode host \                 # host 模式，限定工作目录
+    --mcp-workspace /home/user/projects
+PYTHONPATH=. python main.py --mcp --stream                          # MCP + 流式输出
 ```
 
 ## 环境变量
@@ -45,7 +51,7 @@ agentic_learn/
 │   │   └── factory.py          #   LLMFactory：按 provider 名称创建实例
 │   ├── memory/                 # 记忆管理
 │   │   └── buffer.py           #   MemoryBuffer：tiktoken 计数的滑动窗口
-│   ├── tools/                  # 工具系统
+│   ├── tools/                  # 工具系统（手写学习版）
 │   │   ├── base.py             #   ToolRegistry + Schema 管理
 │   │   ├── calculator.py       #   安全算术求值
 │   │   ├── datetime_tool.py    #   获取当前 UTC 时间
@@ -53,11 +59,19 @@ agentic_learn/
 │   │   ├── web_search.py       #   Tavily 网页搜索
 │   │   ├── bash_tool.py        #   隔离环境 Bash 执行
 │   │   └── file_ops.py         #   文件读写
+│   ├── mcp/                    # MCP 工具系统（独立进程，工程化版）
+│   │   ├── client.py           #   MCPToolManager：多 server 连接管理 + 工具发现
+│   │   ├── config.py           #   可拔插 server 配置工厂
+│   │   └── servers/            #   MCP server 独立进程
+│   │       ├── safe_server.py      #   calculate + get_current_time + run_python
+│   │       ├── filesystem_server.py #  read_file + write_file（host/sandbox 双模式）
+│   │       └── bash_server.py      #   run_bash（host/sandbox 双模式）
 │   └── logger.py               # 结构化日志（彩色控制台 + JSON 文件）
 ├── tests/                      # 测试与 Playground
 │   ├── agent/                  # Agent 测试和交互式 playground
 │   ├── llm/                    # LLM 流式推理测试和 E2E 测试
-│   └── tools/                  # 工具单元测试
+│   ├── tools/                  # 工具单元测试
+│   └── test_mcp/               # MCP 独立测试脚本（不参与 pytest）
 ├── main.py                     # 入口
 ├── pyproject.toml
 └── CLAUDE.md                   # Claude Code 协作指南
@@ -81,7 +95,50 @@ agentic_learn/
 
 多轮改进 Agent：**Generator** 生成 `<answer>`（含 `<reasoning>` 和 `<response>`）；**Critic** 从准确性、完整性、逻辑性、精确度四个维度审查并输出 `<critique>`；**Improver** 针对每条批评逐一改进，输出最终答案。支持配置 `reflection_rounds`（默认 2 轮）。支持 `run()` / `run_stream()`，流式模式下三个子阶段均实时输出。
 
-所有 Agent 均使用相同的 `on_event(phase, event_type, detail)` 回调模式。非流式模式触发 `Thinking` / `Tool Call` / `Tool Result` / `Content` 事件；流式模式额外触发 `TextDelta` / `ReasoningDelta` 事件（逐块增量输出）。
+所有 Agent 均使用相同的 `on_event(phase, event_type, detail)` 回调模式。支持的事件类型：`Thinking` / `Tool Call`（流式和非流式均有），`TextDelta` / `ReasoningDelta`（仅流式，逐块增量），`Content`（仅非流式——流式输出由 `TextDelta` 覆盖，无需重复）。`Tool Result` 在 REPL 中已静默以保持输出清爽。
+
+## MCP 工具系统
+
+项目提供两套工具架构：
+
+| | `core/tools/` | `core/mcp/` |
+|---|---|---|
+| **定位** | 手写学习版 | 工程化 MCP 版 |
+| **运行方式** | Agent 进程内调用 | 独立子进程，JSON-RPC over stdio |
+| **通信协议** | Python 函数调用 | MCP (Model Context Protocol) |
+| **安全隔离** | 进程内沙箱 | 进程级隔离 + host/sandbox 双模式 |
+| **配置方式** | 代码中 register | `create_default_configs()` 可拔插 |
+
+**MCP Server 类型：**
+
+| Server | 工具 | sandbox 模式 | host 模式 |
+|---|---|---|---|
+| `safe_server` | calculate, get_current_time, run_python | 始终相同（无外部副作用） | — |
+| `filesystem_server` | read_file, write_file | 无路径限制 | workspace 白名单，`realpath` 防符号链接绕过 |
+| `bash_server` | run_bash | 隔离 temp dir + 受限 env | workspace 为 CWD + 继承完整环境变量 + 命令黑名单 |
+
+**工具过滤在 Agent 层完成：**
+
+```python
+# Plan 阶段 — 只暴露只读工具
+manager.get_schemas(allowlist=["calculate", "read_file", "get_current_time"])
+
+# Execute 阶段 — 暴露全部工具
+manager.get_schemas()
+
+# 排除危险工具
+manager.get_schemas(exclude=["write_file", "run_bash"])
+```
+
+MCP server 保持无状态，不感知 Agent 的 phase 概念。让 LLM 看不到某工具，比在 server 层拦截更彻底。
+
+**启动方式：**
+
+```bash
+PYTHONPATH=. python main.py --mcp                      # MCP sandbox 模式（默认）
+PYTHONPATH=. python main.py --mcp --mcp-mode host \     # MCP host 模式
+    --mcp-workspace /home/user/projects
+```
 
 ## 统一 REPL（main.py）
 
@@ -145,12 +202,16 @@ PYTHONPATH=. uv run python tests/agent/austere_react_playground.py --provider de
 uv run pytest                          # 运行所有单元测试
 uv run pytest -m integration           # 运行集成测试（需要 API Key）
 uv run pytest tests/tools/test_bash_tool.py  # 运行单个测试文件
+
+# MCP 测试（独立脚本，不走 pytest——MCP 子进程生命周期与 pytest-asyncio 不兼容）
+PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
 ```
 
 ## 技术要点
 
-- **事件回调**：所有 Austere Agent 统一使用 `on_event(phase, event_type, detail)` 回调，将内部执行过程（Thinking / Tool Call / Tool Result / Content）实时通知调用方，实现编排逻辑与 UI 展示的解耦
+- **事件回调**：所有 Austere Agent 统一使用 `on_event(phase, event_type, detail)` 回调，将内部执行过程实时通知调用方。支持 Thinking / Tool Call / TextDelta（流式增量）等事件类型，编排与 UI 解耦
 - **LLM 抽象**：通过 `OpenAICompatibleLLM` 统一处理 DeepSeek 和 OpenRouter 的流式/非流式调用，自动处理不同模型的 reasoning 字段差异（`reasoning_content` vs `reasoning`）
 - **记忆管理**：`MemoryBuffer` 基于 tiktoken (`cl100k_base`) 精确计 token，达到 90% 阈值时自动裁剪最早的非系统消息至 60%
-- **工具安全**：`run_bash` 提供多层隔离（user + network namespace、资源限制、命令黑名单）；`run_python` 使用受限 builtins 和白名单导入
+- **工具安全**：`run_bash` 提供多层隔离（资源限制、命令黑名单，host 模式在 workspace 内执行并继承真实环境）；`run_python` 使用受限 builtins 和白名单导入
+- **MCP 工具协议**：工具以独立进程运行，通过 JSON-RPC 通信；`get_schemas(allowlist, exclude)` 在 Agent 层按 phase 过滤工具，MCP server 无状态；`AsyncExitStack` 统一管理多 server 生命周期
 - **结构化日志**：控制台 ANSI 彩色输出到 stderr；文件 JSON 行输出，便于后续分析

@@ -3,6 +3,7 @@ import re
 
 from typing import Callable, Awaitable
 from core.tools.base import ToolRegistry
+from core.mcp.client import MCPToolManager
 from core.memory.buffer import MemoryBuffer
 from core.llm.factory import LLMFactory
 
@@ -305,7 +306,7 @@ class AusterePlanSolve:
     def __init__(
         self,
         name: str,
-        tools: ToolRegistry,
+        tools: ToolRegistry | MCPToolManager,
         llm_config: dict,
         max_context_tokens: int = 1_000_000,
     ):
@@ -471,8 +472,6 @@ class AusterePlanSolve:
 
             if reasoning_text and on_event:
                 on_event("Plan", "Thinking", reasoning_text)
-            if full_content and on_event:
-                on_event("Plan", "Content", full_content)
 
             if parsed["type"] == "plan":
                 if on_event:
@@ -554,8 +553,6 @@ class AusterePlanSolve:
 
             if full_content:
                 accumulated_content += full_content
-                if on_event:
-                    on_event("Executor", "Content", full_content)
 
             done_parsed = None
             if is_executor_done(accumulated_content):
@@ -572,10 +569,10 @@ class AusterePlanSolve:
                 args = tc["function"]["arguments"]
                 if on_event:
                     on_event("Executor", "Tool Call", f"{name}({args})")
-                result = self.tools.execute(name, args)
+                result = await self.tools.execute(name, args)
                 self.executor_memory.add_tool_result(tc["id"], result)
-                if on_event:
-                    on_event("Executor", "Tool Result", result)
+                # if on_event:
+                #     on_event("Executor", "Tool Result", result)
 
         return parse_executor_response(accumulated_content)
 
@@ -698,13 +695,13 @@ class AusterePlanSolve:
                 continue
 
             for tc in tool_calls:
-                result = self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
+                result = await self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
                 self.executor_memory.add_tool_result(tc["id"], result)
-                if on_event:
-                    on_event("Executor", "Tool Result", result)
+                # if on_event:
+                #     on_event("Executor", "Tool Result", result)
 
         return parse_executor_response(accumulated_content)
-    
+
     async def _summarize(
         self,
         task_prompt: str,

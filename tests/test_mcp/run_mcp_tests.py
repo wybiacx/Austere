@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""
+Standalone integration tests for MCP servers.
+
+MCP servers are subprocesses — they don't integrate well with pytest-asyncio's
+event-loop management. This script runs them directly.
+
+Usage:
+    PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
+"""
+
+import asyncio
+import json
+import os
+import sys
+import tempfile
+
+from core.mcp.client import MCPToolManager
+from core.mcp.config import create_default_configs
+
+
+async def run_tests():
+    sandbox_configs = create_default_configs(mode="sandbox")
+    manager = MCPToolManager(sandbox_configs)
+    await manager.connect()
+
+    passed = 0
+    total = 0
+
+    def check(name, condition, msg=""):
+        nonlocal passed, total
+        total += 1
+        if condition:
+            passed += 1
+            print(f"  [{name}] PASS")
+        else:
+            print(f"  [{name}] FAIL: {msg}")
+
+    try:
+        # ── tool discovery ──
+        print("── tool discovery ──")
+        schemas = manager.get_schemas()
+        names = [s["function"]["name"] for s in schemas]
+        expected = {"calculate", "get_current_time", "run_python", "read_file", "write_file", "run_bash"}
+        check("all 6 tools", set(names) == expected, f"got {names}")
+
+        # ── allowlist ──
+        print("\n── allowlist filter ──")
+        s = manager.get_schemas(allowlist=["calculate", "read_file"])
+        check("allowlist", {x["function"]["name"] for x in s} == {"calculate", "read_file"})
+
+        # ── exclude ──
+        print("\n── exclude filter ──")
+        s = manager.get_schemas(exclude=["write_file", "run_bash"])
+        n = {x["function"]["name"] for x in s}
+        check("exclude 'write_file'", "write_file" not in n)
+        check("exclude 'run_bash'", "run_bash" not in n)
+
+        # ── safe server ──
+        print("\n── safe server ──")
+        r = await manager.execute("calculate", json.dumps({"expression": "2+3*4"}))
+        check("calculate", "14" in r, r)
+        r = await manager.execute("get_current_time", json.dumps({"format": "%Y"}))
+        check("get_current_time", r.startswith("20"), r)
+        r = await manager.execute("run_python", json.dumps({"code": "print(sum(range(10)))"}))
+        check("run_python", "45" in r, r)
+
+        # ── filesystem sandbox ──
+        print("\n── filesystem (sandbox) ──")
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
+            f.write("hello mcp")
+            tmp_path = f.name
+        try:
+            r = await manager.execute("read_file", json.dumps({"path": tmp_path}))
+            check("read_file", "hello mcp" in r, r)
+            r = await manager.execute("write_file", json.dumps({"path": tmp_path, "content": "updated"}))
+            check("write_file", "Successfully wrote" in r, r)
+            r = await manager.execute("read_file", json.dumps({"path": tmp_path}))
+            check("read_file after write", "updated" in r, r)
+        finally:
+            os.unlink(tmp_path)
+
+        # ── bash server ──
+        print("\n── bash server (sandbox) ──")
+        r = await manager.execute("run_bash", json.dumps({"command": "echo hello"}))
+        check("echo", "hello" in r, r)
+        r = await manager.execute("run_bash", json.dumps({"command": "expr 3 + 5"}))
+        check("expr", "8" in r, r)
+
+    finally:
+        await manager.close()
+
+    # ── filesystem host mode tests (separate manager) ──
+    print("\n── filesystem symlink bypass ──")
+    tmpdir = tempfile.mkdtemp(prefix="mcp_test_")
+    try:
+        ws = os.path.join(tmpdir, "ws")
+        outside = os.path.join(tmpdir, "outside")
+        os.makedirs(ws)
+        os.makedirs(outside)
+
+        with open(os.path.join(outside, "secret.txt"), "w") as f:
+            f.write("you should not see this")
+        os.symlink(outside, os.path.join(ws, "escape"))
+
+        mgr = MCPToolManager([{
+            "name": "fs",
+            "command": sys.executable,
+            "args": ["-m", "core.mcp.servers.filesystem_server",
+                     "--mode", "host", "--workspace", ws],
+        }])
+        await mgr.connect()
+        try:
+            r = await mgr.execute("read_file", json.dumps({"path": f"{ws}/escape/secret.txt"}))
+            check("symlink blocked", "Error" in r or "outside" in r.lower(), r)
+
+            good = os.path.join(ws, "good.txt")
+            with open(good, "w") as f:
+                f.write("workspace content")
+            r = await mgr.execute("read_file", json.dumps({"path": good}))
+            check("workspace read", "workspace content" in r, r)
+        finally:
+            await mgr.close()
+
+        # Host write test
+        print("\n── filesystem host write ──")
+        host_dir = tempfile.mkdtemp(prefix="mcp_host_")
+        try:
+            mgr = MCPToolManager([{
+                "name": "fs",
+                "command": sys.executable,
+                "args": ["-m", "core.mcp.servers.filesystem_server",
+                         "--mode", "host", "--workspace", host_dir],
+            }])
+            await mgr.connect()
+            try:
+                test_file = os.path.join(host_dir, "out.txt")
+                r = await mgr.execute("write_file", json.dumps({"path": test_file, "content": "hi"}))
+                check("host write allowed", "Successfully wrote" in r, r)
+                r = await mgr.execute("write_file", json.dumps({"path": "/tmp/bad.txt", "content": "x"}))
+                check("host write blocked", "Error" in r, r)
+            finally:
+                await mgr.close()
+        finally:
+            import shutil
+            shutil.rmtree(host_dir, ignore_errors=True)
+    finally:
+        import shutil
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+    print(f"\n{'=' * 40}")
+    print(f"Results: {passed}/{total} passed")
+    if passed < total:
+        print(f"FAILED: {total - passed} test(s)")
+        sys.exit(1)
+    else:
+        print("All MCP tests passed.")
+
+
+if __name__ == "__main__":
+    asyncio.run(run_tests())
