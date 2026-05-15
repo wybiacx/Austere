@@ -1,5 +1,6 @@
 
 from core.llm.deepseek import DeepSeekLLM
+from core.llm.local_llm import LocalLLM
 from core.llm.openrouter import OpenRouterLLM
 
 
@@ -12,6 +13,8 @@ class LLMFactory:
             return DeepSeekLLM(model_name=model_name, api_key=api_key, **kwargs)
         elif provider == "openrouter":
             return OpenRouterLLM(model_name=model_name, api_key=api_key, **kwargs)
+        elif provider == "local":
+            return LocalLLM(model_name=model_name, api_key=api_key, **kwargs)
         else:
             raise ValueError(f"Unsupported LLM provider: {provider}")
         

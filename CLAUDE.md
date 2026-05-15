@@ -12,6 +12,7 @@ uv run pytest path/to/test.py               # Run a single test file
 PYTHONPATH=. python main.py                 # Launch REPL (in-process ToolRegistry)
 PYTHONPATH=. python main.py --mcp           # Launch REPL (MCP tool servers, sandbox mode)
 PYTHONPATH=. python main.py --mcp --stream  # Launch REPL with MCP + streaming
+PYTHONPATH=. python main.py --provider local --stream  # Launch REPL with local vLLM (no API key needed)
 # MCP host mode with workspace:
 PYTHONPATH=. python main.py --mcp --mcp-mode host --mcp-workspace /home/user/projects
 # MCP standalone tests (not pytest — MCP subprocesses conflict with pytest-asyncio):
@@ -31,6 +32,7 @@ Required env vars (set in `.env` or shell):
 | `OPENROUTER_API_KEY` | OpenRouter API key |
 | `OPENROUTER_BASE_URL` | Optional, defaults to `https://openrouter.ai/api/v1` |
 | `TAVILY_API_KEY` | Tavily search API key (used by `web_search` tool) |
+| (none) | Local vLLM provider (`--provider local`) needs no API key; defaults to `http://192.168.192.124:8000/v1` |
 
 ## Architecture
 
@@ -90,7 +92,7 @@ Raw streaming observation: `PYTHONPATH=. uv run python tests/llm/test_stream_rea
 - `generate(messages, tools) -> LLMCallResult` — non-streaming.
 - `generate_stream(messages, tools) -> AsyncIterator[StreamChunk]` — streaming via SSE. `StreamChunk.delta_type` is one of `"text"`, `"reasoning"`, `"tool_call"`, `"done"`. Reasoning field names differ by provider: DeepSeek uses `reasoning_content`, OpenAI/GPT uses `reasoning`; probed via `getattr` and annotated in `StreamChunk.reasoning_field`. Tool call deltas arrive fragmented (id, name, arguments by `tool_index`). `usage` and `finish_reason` appear on the final `"done"` chunk; `reasoning_details` are accumulated across chunks and yielded at the end.
 
-`OpenAICompatibleLLM` (`core/llm/openai_compatible.py`) — Shared implementation using `AsyncOpenAI` client. Handles chunk parsing for reasoning, text, tool_call deltas, and accumulates `reasoning_details`. `DeepSeekLLM` and `OpenRouterLLM` are thin subclasses that only supply their default `base_url`. `LLMFactory.create_llm(provider, model_name, api_key, **kwargs)` dispatches by provider (`"deepseek"` or `"openrouter"`). Extra `**kwargs` flow into every API call (used for `extra_body`, `temperature`, etc.).
+`OpenAICompatibleLLM` (`core/llm/openai_compatible.py`) — Shared implementation using `AsyncOpenAI` client. Handles chunk parsing for reasoning, text, tool_call deltas, and accumulates `reasoning_details`. `DeepSeekLLM`, `OpenRouterLLM`, and `LocalLLM` are thin subclasses that only supply their default `base_url`. `LLMFactory.create_llm(provider, model_name, api_key, **kwargs)` dispatches by provider (`"deepseek"`, `"openrouter"`, or `"local"`). Extra `**kwargs` flow into every API call (used for `extra_body`, `temperature`, etc.).
 
 ### Logger
 

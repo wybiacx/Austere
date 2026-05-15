@@ -15,6 +15,7 @@ cp .env.example .env
 # 启动统一 REPL（默认 ReAct 模式，可随时切换）
 PYTHONPATH=. python main.py
 PYTHONPATH=. python main.py --provider openrouter --model openai/gpt-5.4-mini
+PYTHONPATH=. python main.py --provider local --stream      # 本地 vLLM（无需 API Key）
 
 # MCP 模式（工具运行在独立子进程中，支持沙箱隔离）
 PYTHONPATH=. python main.py --mcp                                   # sandbox 模式
@@ -32,6 +33,7 @@ PYTHONPATH=. python main.py --mcp --stream                          # MCP + 流�
 | `OPENROUTER_API_KEY` | OpenRouter API 密钥 |
 | `OPENROUTER_BASE_URL` | OpenRouter 接口地址，默认 `https://openrouter.ai/api/v1` |
 | `TAVILY_API_KEY` | Tavily 搜索 API 密钥（供 `web_search` 工具使用） |
+| （无需配置） | `--provider local` 连接本地 vLLM 服务（默认 `http://192.168.192.124:8000/v1`），无需 API Key |
 
 ## 项目结构
 
@@ -48,6 +50,7 @@ agentic_learn/
 │   │   ├── openai_compatible.py #  OpenAI 兼容实现（流式解析、reasoning 合并）
 │   │   ├── deepseek.py         #   DeepSeek 适配
 │   │   ├── openrouter.py       #   OpenRouter 适配
+│   │   ├── local_llm.py        #   本地 vLLM 适配（Qwen 等）
 │   │   └── factory.py          #   LLMFactory：按 provider 名称创建实例
 │   ├── memory/                 # 记忆管理
 │   │   └── buffer.py           #   MemoryBuffer：tiktoken 计数的滑动窗口

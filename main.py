@@ -30,6 +30,7 @@ setup_logging(level=logging.WARNING)
 DEFAULT_MODELS = {
     "deepseek": "deepseek-v4-flash",
     "openrouter": "openai/gpt-5.4-mini",
+    "local": "Qwen3.6-27B",
 }
 
 ROLE_PROMPT = (
@@ -103,6 +104,8 @@ def _resolve_config(provider: str, model: str | None) -> dict:
         api_key = os.getenv("DEEPSEEK_API_KEY")
     elif provider == "openrouter":
         api_key = os.getenv("OPENROUTER_API_KEY")
+    elif provider == "local":
+        api_key = "not-needed"
     else:
         print(f"[FATAL] Unknown provider: {provider}")
         sys.exit(1)
@@ -464,7 +467,7 @@ async def repl(provider: str, model: str | None, stream: bool = False,
 
 def main():
     parser = argparse.ArgumentParser(description="Agentic Learn — 统一交互式 REPL")
-    parser.add_argument("--provider", default="deepseek", choices=["deepseek", "openrouter"])
+    parser.add_argument("--provider", default="deepseek", choices=["deepseek", "openrouter", "local"])
     parser.add_argument("--model", default=None, help="Model name")
     parser.add_argument("--stream", action="store_true", help="Enable streaming output")
     parser.add_argument("--mcp", action="store_true", help="Use MCP tool servers instead of in-process ToolRegistry")
