@@ -2,9 +2,10 @@
 MCP server for shell command execution: run_bash.
 
 Two modes:
-  sandbox (default): Resource limits, isolated temp directory — safe inside Docker.
-  host: Works in --workspace directory, with resource limits + command blocklist.
-        Network isolation (unshare) is omitted to avoid user-namespace root confusion.
+  sandbox (default): Resource limits, isolated temp directory, restricted env,
+        and path guardrails.
+  host: Works in --workspace directory, with resource limits, restricted env,
+        command blocklist, and workspace path guardrails.
 
 Usage:
   python -m core.mcp.servers.bash_server --mode sandbox
@@ -81,6 +82,7 @@ _BLOCKED = [
 
 
 _BLOCKED_RE = re.compile("|".join(re.escape(p) for p in _BLOCKED), re.IGNORECASE)
+_ABS_PATH_RE = re.compile(r"(?<![\w:.-])/(?:[^\s'\"`;|&<>()]+)")
 
 
 def _check_blocked(command: str) -> None:
@@ -89,6 +91,42 @@ def _check_blocked(command: str) -> None:
         raise ValueError(
             f"command blocked for safety: '{m.group()}' matched in '{command[:120]}'"
         )
+
+
+def _is_inside(path: str, root: str) -> bool:
+    path_real = os.path.realpath(os.path.expanduser(path))
+    root_real = os.path.realpath(os.path.expanduser(root))
+    return path_real == root_real or path_real.startswith(root_real + os.sep)
+
+
+def _check_path_token(token: str, roots: list[str] | None) -> None:
+    if token.startswith("~"):
+        raise ValueError(f"home-directory paths are not allowed: {token}")
+
+    path_parts = [part for part in token.split("/") if part]
+    if ".." in path_parts:
+        raise ValueError(f"parent-directory traversal is not allowed: {token}")
+
+    if not os.path.isabs(token):
+        return
+
+    if roots is None:
+        raise ValueError(f"absolute paths are not allowed in bash sandbox mode: {token}")
+
+    if not any(_is_inside(token, root) for root in roots):
+        raise ValueError(f"path is outside allowed workspace: {token}")
+
+
+def _check_paths(command: str, roots: list[str] | None) -> None:
+    try:
+        tokens = shlex.split(command)
+    except ValueError as e:
+        raise ValueError(f"invalid shell syntax: {e}") from e
+
+    for token in tokens:
+        _check_path_token(token, roots)
+    for match in _ABS_PATH_RE.finditer(command):
+        _check_path_token(match.group(0), roots)
 
 
 def _set_limits() -> None:
@@ -115,24 +153,29 @@ def run_bash(command: str, timeout: int = 30) -> str:
     if not command or not command.strip():
         return "Error: empty command"
 
-    if _mode == "host":
-        try:
-            _check_blocked(command)
-        except ValueError as e:
-            return f"Error: {e}"
+    try:
+        _check_blocked(command)
+        _check_paths(command, None if _mode == "sandbox" else _workspace)
+    except ValueError as e:
+        return f"Error: {e}"
 
     timeout = min(timeout, _MAX_TIMEOUT)
 
     if _mode == "sandbox":
-        # Isolated temp dir — no access to real filesystem
+        # Private working dir plus path guardrails. OS-level filesystem
+        # isolation still requires running the server inside a container.
         cwd = tempfile.mkdtemp(prefix="agentic_learn_bash_")
         env = {"PATH": "/usr/bin:/bin", "HOME": cwd, "TMPDIR": cwd}
         should_cleanup = True
     else:
-        # Host mode — work in the real workspace, inherit full environment
+        # Host mode — work in the real workspace with a restricted environment.
         cwd = _workspace[0]
-        env = os.environ.copy()
-        env["PWD"] = cwd
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": cwd,
+            "TMPDIR": cwd,
+            "PWD": cwd,
+        }
         should_cleanup = False
 
     try:

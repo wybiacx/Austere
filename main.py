@@ -123,6 +123,8 @@ def _resolve_config(provider: str, model: str | None) -> dict:
     if provider == "openrouter":
         llm_config["base_url"] = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
         llm_config["extra_body"] = {"reasoning": {"enabled": True}}
+    elif provider == "deepseek":
+        llm_config["base_url"] = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
 
     return llm_config
 
@@ -472,7 +474,7 @@ def main():
     parser.add_argument("--stream", action="store_true", help="Enable streaming output")
     parser.add_argument("--mcp", action="store_true", help="Use MCP tool servers instead of in-process ToolRegistry")
     parser.add_argument("--mcp-mode", default="sandbox", choices=["sandbox", "host"],
-                        help="MCP tool mode: sandbox (safe, no workspace limits) or host (workspace-restricted)")
+                        help="MCP tool mode: sandbox (safe tools only by default) or host (workspace-restricted)")
     parser.add_argument("--mcp-workspace", default=None,
                         help="Comma-separated allowed paths for MCP host mode (e.g. /home/user/projects,/tmp/sandbox)")
     args = parser.parse_args()

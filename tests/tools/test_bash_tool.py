@@ -1,3 +1,6 @@
+import os
+import tempfile
+
 from core.tools.bash_tool import run_bash
 
 
@@ -30,7 +33,9 @@ class TestRunBash:
 
     def test_works_in_tempdir(self):
         result = run_bash(command="pwd")
-        assert "/tmp/" in result or "/private/tmp/" in result
+        cwd = result.splitlines()[0]
+        assert os.path.basename(cwd).startswith("agentic_learn_bash_")
+        assert os.path.realpath(cwd).startswith(os.path.realpath(tempfile.gettempdir()))
 
     def test_command_not_found(self):
         result = run_bash(command="nonexistent_command_xyz_123")

@@ -2,7 +2,7 @@
 MCP server for filesystem operations: read_file, write_file.
 
 Two modes:
-  sandbox (default): No path restrictions — safe inside a Docker container.
+  sandbox (default): Relative paths only, rooted in a private temp directory.
   host: Paths restricted to --workspace directories. Writes are audited.
 
 Usage:
@@ -11,8 +11,11 @@ Usage:
 """
 
 import argparse
+import atexit
 import os
+import shutil
 import sys
+import tempfile
 
 from mcp.server.fastmcp import FastMCP
 
@@ -21,6 +24,20 @@ mcp = FastMCP("filesystem", log_level="WARNING")
 # Globals set by main() before mcp.run()
 _mode: str = "sandbox"
 _workspace: list[str] = []
+_sandbox_root: str | None = None
+
+
+def _get_sandbox_root() -> str:
+    global _sandbox_root
+    if _sandbox_root is None:
+        _sandbox_root = tempfile.mkdtemp(prefix="agentic_learn_fs_")
+        atexit.register(lambda: shutil.rmtree(_sandbox_root or "", ignore_errors=True))
+    return _sandbox_root
+
+
+def _is_inside(path: str, root: str) -> bool:
+    root_real = os.path.realpath(os.path.expanduser(root))
+    return path == root_real or path.startswith(root_real + os.sep)
 
 
 def _resolve(path: str) -> str:
@@ -33,7 +50,13 @@ def _resolve(path: str) -> str:
     expanded = os.path.expanduser(path)
 
     if _mode == "sandbox":
-        return os.path.realpath(expanded)
+        if os.path.isabs(expanded):
+            raise PermissionError("absolute paths are not allowed in filesystem sandbox mode")
+        root = _get_sandbox_root()
+        real = os.path.realpath(os.path.join(root, expanded))
+        if _is_inside(real, root):
+            return real
+        raise PermissionError(f"Path '{path}' escapes filesystem sandbox")
 
     # host mode: resolve relative paths against workspace root
     if not os.path.isabs(expanded):
@@ -42,8 +65,7 @@ def _resolve(path: str) -> str:
     real = os.path.realpath(expanded)
 
     for ws in _workspace:
-        ws_real = os.path.realpath(os.path.expanduser(ws))
-        if real == ws_real or real.startswith(ws_real + os.sep):
+        if _is_inside(real, ws):
             return real
 
     raise PermissionError(

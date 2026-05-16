@@ -33,7 +33,10 @@ class MemoryBuffer:
         return self.messages
 
     def update_usage(self, usage: Dict[str, Any]) -> None:
-        self.current_tokens = usage["total_tokens"]
+        total_tokens = usage.get("total_tokens") if usage else None
+        if total_tokens is None:
+            return
+        self.current_tokens = total_tokens
         self._prune()
 
     def get_usage_percent(self) -> float:

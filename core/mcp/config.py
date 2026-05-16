@@ -4,7 +4,7 @@ Pluggable MCP server configurations.
 Usage:
     from core.mcp.config import create_default_configs, build_manager
 
-    # Default sandbox mode (all tools, no filesystem/bash host access)
+    # Default sandbox mode (safe tools only)
     configs = create_default_configs()
 
     # Host mode with workspace for filesystem + bash
@@ -38,7 +38,8 @@ def create_default_configs(
     """Create a list of MCP server configs.
 
     Args:
-        servers: Which servers to include. None or empty = all.
+        servers: Which servers to include. None = safe only in sandbox mode,
+                 all servers in host mode.
                  Available: "safe", "filesystem", "bash"
         mode: "sandbox" (no restrictions) or "host" (workspace-bound).
         workspace: List of allowed paths. Required when filesystem or bash
@@ -48,7 +49,7 @@ def create_default_configs(
         List of server config dicts suitable for MCPToolManager.
     """
     if servers is None:
-        servers = ["safe", "filesystem", "bash"]
+        servers = ["safe"] if mode == "sandbox" else ["safe", "filesystem", "bash"]
 
     configs: list[dict[str, Any]] = []
 

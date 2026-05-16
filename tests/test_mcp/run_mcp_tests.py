@@ -20,7 +20,17 @@ from core.mcp.config import create_default_configs
 
 
 async def run_tests():
-    sandbox_configs = create_default_configs(mode="sandbox")
+    default_configs = create_default_configs(mode="sandbox")
+    default_manager = MCPToolManager(default_configs)
+    await default_manager.connect()
+
+    default_names = [s["function"]["name"] for s in default_manager.get_schemas()]
+    await default_manager.close()
+
+    sandbox_configs = create_default_configs(
+        servers=["safe", "filesystem", "bash"],
+        mode="sandbox",
+    )
     manager = MCPToolManager(sandbox_configs)
     await manager.connect()
 
@@ -39,10 +49,13 @@ async def run_tests():
     try:
         # ── tool discovery ──
         print("── tool discovery ──")
+        expected_default = {"calculate", "get_current_time", "run_python"}
+        check("default sandbox safe tools only", set(default_names) == expected_default, f"got {default_names}")
+
         schemas = manager.get_schemas()
         names = [s["function"]["name"] for s in schemas]
         expected = {"calculate", "get_current_time", "run_python", "read_file", "write_file", "run_bash"}
-        check("all 6 tools", set(names) == expected, f"got {names}")
+        check("explicit sandbox all 6 tools", set(names) == expected, f"got {names}")
 
         # ── allowlist ──
         print("\n── allowlist filter ──")
@@ -67,18 +80,12 @@ async def run_tests():
 
         # ── filesystem sandbox ──
         print("\n── filesystem (sandbox) ──")
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
-            f.write("hello mcp")
-            tmp_path = f.name
-        try:
-            r = await manager.execute("read_file", json.dumps({"path": tmp_path}))
-            check("read_file", "hello mcp" in r, r)
-            r = await manager.execute("write_file", json.dumps({"path": tmp_path, "content": "updated"}))
-            check("write_file", "Successfully wrote" in r, r)
-            r = await manager.execute("read_file", json.dumps({"path": tmp_path}))
-            check("read_file after write", "updated" in r, r)
-        finally:
-            os.unlink(tmp_path)
+        r = await manager.execute("write_file", json.dumps({"path": "note.txt", "content": "hello mcp"}))
+        check("write_file relative", "Successfully wrote" in r, r)
+        r = await manager.execute("read_file", json.dumps({"path": "note.txt"}))
+        check("read_file relative", "hello mcp" in r, r)
+        r = await manager.execute("read_file", json.dumps({"path": "/etc/passwd"}))
+        check("read_file absolute blocked", "Error" in r, r)
 
         # ── bash server ──
         print("\n── bash server (sandbox) ──")
@@ -86,6 +93,8 @@ async def run_tests():
         check("echo", "hello" in r, r)
         r = await manager.execute("run_bash", json.dumps({"command": "expr 3 + 5"}))
         check("expr", "8" in r, r)
+        r = await manager.execute("run_bash", json.dumps({"command": "cat /etc/passwd"}))
+        check("absolute path blocked", "Error" in r, r)
 
     finally:
         await manager.close()

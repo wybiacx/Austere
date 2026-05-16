@@ -10,7 +10,7 @@ uv run pytest                               # Run all unit tests
 uv run pytest -m integration                # Run only integration tests (requires API keys)
 uv run pytest path/to/test.py               # Run a single test file
 PYTHONPATH=. python main.py                 # Launch REPL (in-process ToolRegistry)
-PYTHONPATH=. python main.py --mcp           # Launch REPL (MCP tool servers, sandbox mode)
+PYTHONPATH=. python main.py --mcp           # Launch REPL (MCP safe tools only, sandbox mode)
 PYTHONPATH=. python main.py --mcp --stream  # Launch REPL with MCP + streaming
 PYTHONPATH=. python main.py --provider local --stream  # Launch REPL with local vLLM (no API key needed)
 # MCP host mode with workspace:
@@ -58,7 +58,7 @@ Event types: `Thinking`, `Tool Call` (emitted in both streaming and non-streamin
 
 CLI flags: `--provider`, `--model`, `--stream` (enables streaming via `run_stream()`), plus MCP flags:
 - `--mcp` — use MCP tool servers instead of in-process `ToolRegistry`
-- `--mcp-mode sandbox|host` — sandbox isolates tools (temp dirs, no workspace); host gives tools access to `--mcp-workspace` paths
+- `--mcp-mode sandbox|host` — sandbox defaults to safe tools only; host gives filesystem/bash access to `--mcp-workspace` paths
 - `--mcp-workspace /a,/b` — comma-separated allowed paths for filesystem + bash in host mode
 
 When `--mcp` is used, `main.py` creates an `MCPToolManager` and passes it to agents instead of `ToolRegistry`. Each mode has its own command set (e.g. `/stats` in react, `/clarify N` / `/exec N` in plan, `/rounds N` in reflect).
@@ -83,14 +83,14 @@ Raw streaming observation: `PYTHONPATH=. uv run python tests/llm/test_stream_rea
 
 ### Memory
 
-`MemoryBuffer` (`core/memory/buffer.py`) — Manages conversation context with tiktoken-based token counting (`cl100k_base` encoder). On `update_usage()`, triggers `_prune()` when tokens exceed 90% of `max_tokens`; prunes oldest non-system messages until under 60%. Token counting covers `content`, `reasoning`, `reasoning_content`, `reasoning_details`, and `tool_calls` fields.
+`MemoryBuffer` (`core/memory/buffer.py`) — Manages conversation context with tiktoken-based token counting (`cl100k_base` encoder). On `update_usage()`, triggers `_prune()` when tokens exceed 90% of `max_tokens`; prunes oldest non-system messages until under 60%. Missing provider usage is ignored. Token counting covers `content`, `reasoning`, `reasoning_content`, `reasoning_details`, and `tool_calls` fields.
 
 ### LLM layer
 
 `BaseLLM` (`core/llm/base.py`) — ABC with two async interfaces:
 
 - `generate(messages, tools) -> LLMCallResult` — non-streaming.
-- `generate_stream(messages, tools) -> AsyncIterator[StreamChunk]` — streaming via SSE. `StreamChunk.delta_type` is one of `"text"`, `"reasoning"`, `"tool_call"`, `"done"`. Reasoning field names differ by provider: DeepSeek uses `reasoning_content`, OpenAI/GPT uses `reasoning`; probed via `getattr` and annotated in `StreamChunk.reasoning_field`. Tool call deltas arrive fragmented (id, name, arguments by `tool_index`). `usage` and `finish_reason` appear on the final `"done"` chunk; `reasoning_details` are accumulated across chunks and yielded at the end.
+- `generate_stream(messages, tools) -> AsyncIterator[StreamChunk]` — streaming via SSE. Requests include `stream_options={"include_usage": True}` by default. `StreamChunk.delta_type` is one of `"text"`, `"reasoning"`, `"tool_call"`, `"done"`. Reasoning field names differ by provider: DeepSeek uses `reasoning_content`, OpenAI/GPT uses `reasoning`; probed via `getattr` and annotated in `StreamChunk.reasoning_field`. Tool call deltas arrive fragmented (id, name, arguments by `tool_index`). `usage` and `finish_reason` are yielded on one final `"done"` chunk after the stream ends; `reasoning_details` are accumulated across chunks and yielded at the end.
 
 `OpenAICompatibleLLM` (`core/llm/openai_compatible.py`) — Shared implementation using `AsyncOpenAI` client. Handles chunk parsing for reasoning, text, tool_call deltas, and accumulates `reasoning_details`. `DeepSeekLLM`, `OpenRouterLLM`, and `LocalLLM` are thin subclasses that only supply their default `base_url`. `LLMFactory.create_llm(provider, model_name, api_key, **kwargs)` dispatches by provider (`"deepseek"`, `"openrouter"`, or `"local"`). Extra `**kwargs` flow into every API call (used for `extra_body`, `temperature`, etc.).
 
@@ -112,7 +112,7 @@ Built-in tools (each in its own file under `core/tools/`):
 
 | Tool | File | Schema | Notes |
 |---|---|---|---|
-| `calculator` | `calculator.py` | `CALCULATOR_SCHEMA` | Safe math eval with restricted builtins/globals |
+| `calculator` | `calculator.py` | `CALCULATOR_SCHEMA` | Safe math evaluation via AST allowlist with size/operation limits |
 | `get_current_time` | `datetime_tool.py` | `CURRENT_TIME_SCHEMA` | UTC time with optional strftime format |
 | `read_file` | `file_ops.py` | `READ_FILE_SCHEMA` | Filesystem read (commented out by default) |
 | `write_file` | `file_ops.py` | `WRITE_FILE_SCHEMA` | Filesystem write with parent dir creation (commented out) |
@@ -155,9 +155,9 @@ Agent ──> MCPToolManager ──stdio──> safe_server       (calculate, ge
 |---|---|
 | `core/mcp/client.py` | `MCPToolManager` — manages multiple MCP server connections via `AsyncExitStack`. `connect()` starts servers + discovers tools; `get_schemas(allowlist, exclude)` filters tools at the Agent layer; `execute()` is async (unlike `ToolRegistry.execute()` which was made async for interface compatibility). |
 | `core/mcp/config.py` | Pluggable server config factory. `create_default_configs(servers, mode, workspace)` builds config lists; `build_manager(configs)` connects and returns a ready `MCPToolManager`. |
-| `core/mcp/servers/safe_server.py` | Self-contained implementations of `calculate`, `get_current_time`, `run_python`. No dependency on `core/tools/`. `run_python` uses subprocess sandbox with whitelisted imports. |
-| `core/mcp/servers/filesystem_server.py` | `read_file`, `write_file`. Two modes: `sandbox` (no restrictions), `host` (workspace-bound via `--workspace`, uses `os.path.realpath` to prevent symlink escapes, resolves relative paths against workspace root). |
-| `core/mcp/servers/bash_server.py` | `run_bash`. Two modes: `sandbox` (isolated temp dir, restricted env), `host` (workspace as CWD, inherits full env via `os.environ.copy()`, command blocklist). Resource limits in both modes. |
+| `core/mcp/servers/safe_server.py` | Self-contained implementations of `calculate`, `get_current_time`, `run_python`. No dependency on `core/tools/`. `calculate` uses an internal AST allowlist; `run_python` uses subprocess sandbox with whitelisted imports. |
+| `core/mcp/servers/filesystem_server.py` | `read_file`, `write_file`. Two modes: `sandbox` (private temp root, relative paths only), `host` (workspace-bound via `--workspace`, uses `os.path.realpath` to prevent symlink escapes, resolves relative paths against workspace root). |
+| `core/mcp/servers/bash_server.py` | `run_bash`. Two modes: `sandbox` (private temp CWD, restricted env, command/path guardrails), `host` (workspace as CWD, restricted env, command/path guardrails). Resource limits in both modes. OS-level isolation still requires an external container/sandbox. |
 
 All servers use `FastMCP(..., log_level="WARNING")` to suppress INFO-level MCP protocol logs (`Processing request of type ...`). The default `log_level="INFO"` causes noisy stderr output.
 
@@ -169,14 +169,14 @@ All servers use `FastMCP(..., log_level="WARNING")` to suppress INFO-level MCP p
 ```python
 from core.mcp import create_default_configs, build_manager
 
-# Sandbox: all tools, no workspace (safe for Docker)
+# Sandbox default: safe tools only
 configs = create_default_configs()
 
 # Host mode: filesystem + bash restricted to workspace
 configs = create_default_configs(mode="host", workspace=["/home/user/projects"])
 
-# Minimal: only safe tools
-configs = create_default_configs(servers=["safe"])
+# Explicitly opt into all sandbox servers
+configs = create_default_configs(servers=["safe", "filesystem", "bash"], mode="sandbox")
 
 manager = await build_manager(configs)
 ```
@@ -186,7 +186,7 @@ manager = await build_manager(configs)
 # Plan phase: only safe/read tools
 schemas = manager.get_schemas(allowlist=["calculate", "read_file", "get_current_time"])
 
-# Execute phase: all tools
+# Execute phase: all connected tools
 schemas = manager.get_schemas()
 
 # Exclude dangerous tools
@@ -202,7 +202,7 @@ schemas = manager.get_schemas(exclude=["write_file", "run_bash"])
 - `llm_config` — `{"provider": "deepseek", "model_name": "deepseek-chat", "api_key": "sk-test"}`
 - `sample_tool_schemas` — schemas from the test registry
 
-Unit tests: `tests/agent/test_base_agent.py` (init, messages, run loop with mocked LLM), `tests/tools/test_bash_tool.py`.
+Unit tests: `tests/agent/test_base_agent.py` (init, messages, run loop with mocked LLM), `tests/tools/test_bash_tool.py`, `tests/tools/test_calculator.py`.
 
 E2E tests (require API keys): `tests/llm/test_e2e_reasoning.py` (tests reasoning_details round-trip), `tests/agent/agent_playground.py` (preset scenarios).
 

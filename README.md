@@ -17,8 +17,8 @@ PYTHONPATH=. python main.py
 PYTHONPATH=. python main.py --provider openrouter --model openai/gpt-5.4-mini
 PYTHONPATH=. python main.py --provider local --stream      # 本地 vLLM（无需 API Key）
 
-# MCP 模式（工具运行在独立子进程中，支持沙箱隔离）
-PYTHONPATH=. python main.py --mcp                                   # sandbox 模式
+# MCP 模式（工具运行在独立子进程中；sandbox 默认只启用 safe tools）
+PYTHONPATH=. python main.py --mcp                                   # sandbox 模式（safe tools only）
 PYTHONPATH=. python main.py --mcp --mcp-mode host \                 # host 模式，限定工作目录
     --mcp-workspace /home/user/projects
 PYTHONPATH=. python main.py --mcp --stream                          # MCP + 流式输出
@@ -109,7 +109,7 @@ agentic_learn/
 | **定位** | 手写学习版 | 工程化 MCP 版 |
 | **运行方式** | Agent 进程内调用 | 独立子进程，JSON-RPC over stdio |
 | **通信协议** | Python 函数调用 | MCP (Model Context Protocol) |
-| **安全隔离** | 进程内沙箱 | 进程级隔离 + host/sandbox 双模式 |
+| **安全隔离** | 进程内沙箱 | 独立子进程 + host/sandbox 双模式 |
 | **配置方式** | 代码中 register | `create_default_configs()` 可拔插 |
 
 **MCP Server 类型：**
@@ -117,8 +117,8 @@ agentic_learn/
 | Server | 工具 | sandbox 模式 | host 模式 |
 |---|---|---|---|
 | `safe_server` | calculate, get_current_time, run_python | 始终相同（无外部副作用） | — |
-| `filesystem_server` | read_file, write_file | 无路径限制 | workspace 白名单，`realpath` 防符号链接绕过 |
-| `bash_server` | run_bash | 隔离 temp dir + 受限 env | workspace 为 CWD + 继承完整环境变量 + 命令黑名单 |
+| `filesystem_server` | read_file, write_file | 私有 temp root，仅相对路径 | workspace 白名单，`realpath` 防符号链接绕过 |
+| `bash_server` | run_bash | 私有 temp cwd + 受限 env + 路径防护 | workspace 为 CWD + 受限 env + 命令/路径防护 |
 
 **工具过滤在 Agent 层完成：**
 
@@ -126,7 +126,7 @@ agentic_learn/
 # Plan 阶段 — 只暴露只读工具
 manager.get_schemas(allowlist=["calculate", "read_file", "get_current_time"])
 
-# Execute 阶段 — 暴露全部工具
+# Execute 阶段 — 暴露当前已连接的全部工具
 manager.get_schemas()
 
 # 排除危险工具
@@ -138,7 +138,7 @@ MCP server 保持无状态，不感知 Agent 的 phase 概念。让 LLM 看不�
 **启动方式：**
 
 ```bash
-PYTHONPATH=. python main.py --mcp                      # MCP sandbox 模式（默认）
+PYTHONPATH=. python main.py --mcp                      # MCP sandbox 模式（默认只启用 safe tools）
 PYTHONPATH=. python main.py --mcp --mcp-mode host \     # MCP host 模式
     --mcp-workspace /home/user/projects
 ```
