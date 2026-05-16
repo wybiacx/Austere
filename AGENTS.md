@@ -50,18 +50,40 @@ This is an LLM agent framework with a pluggable model layer and a tool-calling l
 
 All Austere agents share the same pattern: `MemoryBuffer` for message management, `LLMFactory.create_llm()` for the LLM, `ToolRegistry | MCPToolManager` for tools (both provide `get_schemas()` + `async execute()`), and `on_event(phase, event_type, detail)` callback for streaming execution progress to the caller.
 
-Event types: `Thinking`, `Tool Call` (emitted in both streaming and non-streaming modes). `TextDelta` / `ReasoningDelta` (streaming only, per-chunk). `Content` (non-streaming only — streaming content is covered by `TextDelta`). `Tool Result` is emitted but commented out in the REPL's `_on_event_styled` handler for cleaner output. `BaseAgent` uses the logger (`AgentLoggerAdapter`) instead of `on_event`.
+Event types: `Thinking`, `Tool Call` (emitted in both streaming and non-streaming modes). `TextDelta` / `ReasoningDelta` (streaming only, per-chunk). `Content` (non-streaming only — streaming content is covered by `TextDelta`). `Tool Result` is emitted but intentionally not rendered by the REPL event handler for cleaner output. `BaseAgent` uses the logger (`AgentLoggerAdapter`) instead of `on_event`.
 
-### main.py — unified REPL
+### Application and TUI layer
 
-`main.py` is the primary entry point. It starts a unified REPL that supports all three Austere agent types with hot-switching via `/mode <react|plan|reflect>`.
+`main.py` is intentionally thin: it parses CLI flags, configures logging, and delegates to `app.repl.repl()`.
+
+The interactive REPL is split into two non-core layers:
+
+| Path | Responsibility |
+|---|---|
+| `app/config.py` | Default models, role prompt, provider/env resolution |
+| `app/runtime.py` | Tool setup, MCP lifecycle, lazy agent construction |
+| `app/repl.py` | Main REPL loop and mode dispatch |
+| `app/commands.py` | Slash command handling (`/mode`, `/messages`, `/clear`, etc.) |
+| `app/runners.py` | Adapters that call each agent's `run()` / `run_stream()` |
+| `app/state.py` | Mutable REPL state (`current_mode`, limits, stream flags) |
+| `tui/style.py` | prompt_toolkit style, command completer, bottom toolbar state |
+| `tui/prompt.py` | PromptSession creation and async input |
+| `tui/markdown.py` | Markdown-ish terminal rendering, tables, code blocks, streaming deltas |
+| `tui/renderer.py` | Banner, help, result, and memory rendering |
+| `tui/events.py` | `on_event_styled()` and planner clarification callback |
+
+Keep `core/` free of terminal UI concerns. New agent logic belongs in `core/agent/`; new REPL commands belong in `app/commands.py`; rendering changes belong under `tui/`.
+
+### Unified REPL
+
+The unified REPL supports all three Austere agent types with hot-switching via `/mode <react|plan|reflect>`.
 
 CLI flags: `--provider`, `--model`, `--stream` (enables streaming via `run_stream()`), plus MCP flags:
 - `--mcp` — use MCP tool servers instead of in-process `ToolRegistry`
 - `--mcp-mode sandbox|host` — sandbox defaults to safe tools only; host gives filesystem/bash access to `--mcp-workspace` paths
 - `--mcp-workspace /a,/b` — comma-separated allowed paths for filesystem + bash in host mode
 
-When `--mcp` is used, `main.py` creates an `MCPToolManager` and passes it to agents instead of `ToolRegistry`. Each mode has its own command set (e.g. `/stats` in react, `/clarify N` / `/exec N` in plan, `/rounds N` in reflect).
+When `--mcp` is used, `app/runtime.py` creates an `MCPToolManager` and passes it to agents instead of `ToolRegistry`. Each mode has its own command set (e.g. `/stats` in react, `/clarify N` / `/exec N` in plan, `/rounds N` in reflect).
 
 ### Agent playgrounds
 

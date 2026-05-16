@@ -39,6 +39,19 @@ PYTHONPATH=. python main.py --mcp --stream                          # MCP + 流�
 
 ```
 agentic_learn/
+├── app/                        # REPL 应用层（不含终端渲染细节）
+│   ├── config.py               #   默认模型、角色提示词、provider/env 解析
+│   ├── runtime.py              #   Tool/MCP 生命周期 + Agent 懒加载构造
+│   ├── repl.py                 #   主 REPL loop 和模式分发
+│   ├── commands.py             #   /mode /messages /clear /stats 等命令
+│   ├── runners.py              #   调用各 Agent run/run_stream 的适配层
+│   └── state.py                #   REPL 可变状态（mode、轮数、stream 等）
+├── tui/                        # 终端 UI 层（prompt_toolkit + markdown 渲染）
+│   ├── style.py                #   样式、命令补全、底部状态栏
+│   ├── prompt.py               #   PromptSession + async input
+│   ├── markdown.py             #   Markdown/table/code block/stream delta 渲染
+│   ├── renderer.py             #   banner/help/result/memory 输出
+│   └── events.py               #   on_event_styled + clarification callback
 ├── core/                       # 核心框架
 │   ├── agent/                  # Agent 实现
 │   │   ├── base.py             #   基础 Agent：通用 tool-calling 循环
@@ -75,7 +88,7 @@ agentic_learn/
 │   ├── llm/                    # LLM 流式推理测试和 E2E 测试
 │   ├── tools/                  # 工具单元测试
 │   └── test_mcp/               # MCP 独立测试脚本（不参与 pytest）
-├── main.py                     # 入口
+├── main.py                     # 薄入口：CLI 参数解析 + 调用 app.repl
 ├── pyproject.toml
 └── CLAUDE.md                   # Claude Code 协作指南
 ```
@@ -143,9 +156,14 @@ PYTHONPATH=. python main.py --mcp --mcp-mode host \     # MCP host 模式
     --mcp-workspace /home/user/projects
 ```
 
-## 统一 REPL（main.py）
+## 统一 REPL
 
-`main.py` 是项目的统一交互入口，支持在三种 Agent 模式之间热切换：
+`main.py` 现在只负责 CLI 参数解析和日志初始化，随后委托给 `app.repl.repl()`。实际 REPL 被拆成两层：
+
+- `app/`：应用调度层，负责配置解析、MCP/ToolRegistry 生命周期、Agent 懒加载、slash command 分发和模式切换
+- `tui/`：终端 UI 层，负责 prompt_toolkit 输入、底部状态栏、事件输出、Markdown/table/code block 渲染
+
+启动后支持在三种 Agent 模式之间热切换：
 
 ```bash
 PYTHONPATH=. python main.py --provider deepseek
@@ -163,6 +181,13 @@ PYTHONPATH=. python main.py --stream                    # 启用流式输出
 | `/clarify N` | — | 最大澄清轮数 | — |
 | `/exec N` | — | 最大执行迭代数 | — |
 | `/mode <x>` | 切换模式 | 切换模式 | 切换模式 |
+
+修改边界建议：
+
+- 新 Agent 行为放在 `core/agent/`
+- 新 CLI/REPL 命令放在 `app/commands.py`
+- Agent 构造、ToolRegistry/MCP 生命周期放在 `app/runtime.py`
+- 终端显示、样式、Markdown 渲染放在 `tui/`
 
 ## Playground 交互测试
 
