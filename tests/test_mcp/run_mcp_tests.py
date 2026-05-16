@@ -49,13 +49,20 @@ async def run_tests():
     try:
         # ── tool discovery ──
         print("── tool discovery ──")
-        expected_default = {"calculate", "get_current_time", "run_python"}
+        expected_default = {
+            "calculate", "get_current_time", "text_count", "regex_match",
+            "json_parse", "date_math", "hash_text", "run_python",
+        }
         check("default sandbox safe tools only", set(default_names) == expected_default, f"got {default_names}")
 
         schemas = manager.get_schemas()
         names = [s["function"]["name"] for s in schemas]
-        expected = {"calculate", "get_current_time", "run_python", "read_file", "write_file", "run_bash"}
-        check("explicit sandbox all 6 tools", set(names) == expected, f"got {names}")
+        expected = {
+            "calculate", "get_current_time", "text_count", "regex_match",
+            "json_parse", "date_math", "hash_text", "run_python",
+            "read_file", "write_file", "run_bash",
+        }
+        check("explicit sandbox all 11 tools", set(names) == expected, f"got {names}")
 
         # ── allowlist ──
         print("\n── allowlist filter ──")
@@ -77,6 +84,21 @@ async def run_tests():
         check("get_current_time", r.startswith("20"), r)
         r = await manager.execute("run_python", json.dumps({"code": "print(sum(range(10)))"}))
         check("run_python", "45" in r, r)
+        r = await manager.execute("text_count", json.dumps({"text": "hello\nworld hello", "substring": "hello"}))
+        text_counts = json.loads(r)
+        check("text_count", text_counts["words"] == 3 and text_counts["substring_occurrences"] == 2, r)
+        r = await manager.execute("regex_match", json.dumps({"pattern": r"h(ello)", "text": "hello world"}))
+        regex_result = json.loads(r)
+        check("regex_match", regex_result["matched"] and regex_result["matches"][0]["groups"] == ["ello"], r)
+        r = await manager.execute("json_parse", json.dumps({"text": '{"items":[{"name":"alpha"}]}', "path": "items.0.name"}))
+        json_result = json.loads(r)
+        check("json_parse", json_result["value"] == "alpha", r)
+        r = await manager.execute("date_math", json.dumps({"operation": "add_days", "date_value": "2026-05-16", "days": 10}))
+        date_result = json.loads(r)
+        check("date_math", date_result["result"] == "2026-05-26", r)
+        r = await manager.execute("hash_text", json.dumps({"text": "abc", "algorithm": "sha256"}))
+        hash_result = json.loads(r)
+        check("hash_text", hash_result["hex"].startswith("ba7816bf"), r)
 
         # ── filesystem sandbox ──
         print("\n── filesystem (sandbox) ──")

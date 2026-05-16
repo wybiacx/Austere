@@ -144,7 +144,7 @@ Built-in tools (each in its own file under `core/tools/`):
 
 **Architecture:**
 ```
-Agent ──> MCPToolManager ──stdio──> safe_server       (calculate, get_current_time, run_python)
+Agent ──> MCPToolManager ──stdio──> safe_server       (calculate, get_current_time, text/json/date/hash helpers, run_python)
                            ──stdio──> filesystem_server  (read_file, write_file)
                            ──stdio──> bash_server        (run_bash)
 ```
@@ -155,7 +155,7 @@ Agent ──> MCPToolManager ──stdio──> safe_server       (calculate, ge
 |---|---|
 | `core/mcp/client.py` | `MCPToolManager` — manages multiple MCP server connections via `AsyncExitStack`. `connect()` starts servers + discovers tools; `get_schemas(allowlist, exclude)` filters tools at the Agent layer; `execute()` is async (unlike `ToolRegistry.execute()` which was made async for interface compatibility). |
 | `core/mcp/config.py` | Pluggable server config factory. `create_default_configs(servers, mode, workspace)` builds config lists; `build_manager(configs)` connects and returns a ready `MCPToolManager`. |
-| `core/mcp/servers/safe_server.py` | Self-contained implementations of `calculate`, `get_current_time`, `run_python`. No dependency on `core/tools/`. `calculate` uses an internal AST allowlist; `run_python` uses subprocess sandbox with whitelisted imports. |
+| `core/mcp/servers/safe_server.py` | Self-contained implementations of `calculate`, `get_current_time`, `text_count`, `regex_match`, `json_parse`, `date_math`, `hash_text`, and `run_python`. No dependency on `core/tools/`. `calculate` uses an internal AST allowlist; `regex_match` runs with a timeout; `run_python` uses subprocess sandbox with whitelisted imports. |
 | `core/mcp/servers/filesystem_server.py` | `read_file`, `write_file`. Two modes: `sandbox` (private temp root, relative paths only), `host` (workspace-bound via `--workspace`, uses `os.path.realpath` to prevent symlink escapes, resolves relative paths against workspace root). |
 | `core/mcp/servers/bash_server.py` | `run_bash`. Two modes: `sandbox` (private temp CWD, restricted env, command/path guardrails), `host` (workspace as CWD, restricted env, command/path guardrails). Resource limits in both modes. OS-level isolation still requires an external container/sandbox. |
 

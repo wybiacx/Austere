@@ -14,6 +14,8 @@ import logging
 import os
 import sys
 
+from prompt_toolkit import PromptSession
+
 from core.agent.austere_react import AustereReAct
 from core.agent.austere_plan_solve import AusterePlanSolve
 from core.agent.austere_reflection import AustereReflection
@@ -54,6 +56,18 @@ _EVENT_STYLE = {
     "Tool Result": _TOOL_RESULT,
 }
 
+_prompt_session: PromptSession | None = None
+
+
+async def _read_prompt(prompt_text: str) -> str:
+    """Read one interactive line with better wide-character editing support."""
+    global _prompt_session
+    if sys.stdin.isatty():
+        if _prompt_session is None:
+            _prompt_session = PromptSession()
+        return await _prompt_session.prompt_async(prompt_text)
+    return await asyncio.to_thread(input, prompt_text)
+
 
 def _on_event_styled(phase: str, event_type: str, detail: str):
     last_ev = getattr(_on_event_styled, "_last_event", None)
@@ -88,7 +102,7 @@ async def _on_clarity(question: str) -> str:
     print(f"[Planner 需要澄清] {question}")
     print(f"{'─' * 50}")
     try:
-        return input("Your answer> ").strip()
+        return (await _read_prompt("Your answer> ")).strip()
     except (EOFError, KeyboardInterrupt):
         return ""
 
@@ -313,7 +327,7 @@ async def repl(provider: str, model: str | None, stream: bool = False,
             prompt_map = {"react": "You> ", "plan": "Task> ", "reflect": "Task> "}
 
             try:
-                user_input = input(prompt_map.get(current_mode, "> ")).strip()
+                user_input = (await _read_prompt(prompt_map.get(current_mode, "> "))).strip()
             except (EOFError, KeyboardInterrupt):
                 print("\nGoodbye!")
                 break

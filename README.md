@@ -66,7 +66,7 @@ agentic_learn/
 │   │   ├── client.py           #   MCPToolManager：多 server 连接管理 + 工具发现
 │   │   ├── config.py           #   可拔插 server 配置工厂
 │   │   └── servers/            #   MCP server 独立进程
-│   │       ├── safe_server.py      #   calculate + get_current_time + run_python
+│   │       ├── safe_server.py      #   safe text/json/date/hash/python tools
 │   │       ├── filesystem_server.py #  read_file + write_file（host/sandbox 双模式）
 │   │       └── bash_server.py      #   run_bash（host/sandbox 双模式）
 │   └── logger.py               # 结构化日志（彩色控制台 + JSON 文件）
@@ -116,7 +116,7 @@ agentic_learn/
 
 | Server | 工具 | sandbox 模式 | host 模式 |
 |---|---|---|---|
-| `safe_server` | calculate, get_current_time, run_python | 始终相同（无外部副作用） | — |
+| `safe_server` | calculate, get_current_time, text_count, regex_match, json_parse, date_math, hash_text, run_python | 始终相同（无外部副作用） | — |
 | `filesystem_server` | read_file, write_file | 私有 temp root，仅相对路径 | workspace 白名单，`realpath` 防符号链接绕过 |
 | `bash_server` | run_bash | 私有 temp cwd + 受限 env + 路径防护 | workspace 为 CWD + 受限 env + 命令/路径防护 |
 
