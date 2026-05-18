@@ -22,8 +22,7 @@ _UNSHARE_AVAILABLE = shutil.which("unshare") is not None
 # Substring blocklist — defence-in-depth, not a security boundary.
 # LLM-generated commands are matched case-insensitively.
 _BLOCKED = [
-    # Destructive filesystem
-    "rm -r", "rm -f", "rm --", "rmdir ",
+    # Destructive filesystem outside normal tempdir cleanup
     "mkfs", "mkswap", "swapon", "losetup",
     "dd if=", "of=/dev/sd", "of=/dev/hd", "of=/dev/xvd", "of=/dev/nvme",
     "> /dev/sd", "> /dev/hd", "> /dev/xvd", "> /dev/nvme",
@@ -63,6 +62,7 @@ _BLOCKED = [
 
 
 _BLOCKED_RE = re.compile("|".join(re.escape(p) for p in _BLOCKED), re.IGNORECASE)
+_SHELL_SEPARATORS = {";", "&&", "||", "|"}
 
 
 def _check_blocked(command: str) -> None:
@@ -71,6 +71,56 @@ def _check_blocked(command: str) -> None:
         raise ValueError(
             f"command blocked for safety: '{m.group()}' matched in '{command[:120]}'"
         )
+
+
+def _is_rm_command(token: str) -> bool:
+    return token in {"rm", "rmdir"} or token.endswith("/rm") or token.endswith("/rmdir")
+
+
+def _has_glob(token: str) -> bool:
+    return any(char in token for char in "*?[")
+
+
+def _check_rm_targets(command: str) -> None:
+    try:
+        tokens = shlex.split(command)
+    except ValueError as e:
+        raise ValueError(f"invalid shell syntax: {e}") from e
+
+    i = 0
+    while i < len(tokens):
+        if not _is_rm_command(tokens[i]):
+            i += 1
+            continue
+
+        i += 1
+        targets: list[str] = []
+        parse_options = True
+        while i < len(tokens) and tokens[i] not in _SHELL_SEPARATORS:
+            token = tokens[i]
+            if parse_options and token == "--":
+                parse_options = False
+                i += 1
+                continue
+            if parse_options and token.startswith("-") and token != "-":
+                i += 1
+                continue
+            targets.append(token)
+            i += 1
+
+        for target in targets:
+            if _has_glob(target):
+                raise ValueError(f"wildcard deletion targets are not allowed: {target}")
+            normalized = os.path.normpath(os.path.expanduser(target))
+            if normalized in {"", ".", os.sep}:
+                raise ValueError(f"refusing to delete unsafe target: {target}")
+            if os.path.basename(normalized) in {"", ".", ".."}:
+                raise ValueError(f"refusing to delete unsafe target: {target}")
+            if os.path.isabs(normalized):
+                raise ValueError(f"absolute deletion targets are not allowed: {target}")
+
+        if i < len(tokens) and tokens[i] in _SHELL_SEPARATORS:
+            i += 1
 
 
 def _set_limits() -> None:
@@ -88,6 +138,7 @@ def run_bash(command: str, timeout: int = 30) -> str:
 
     try:
         _check_blocked(command)
+        _check_rm_targets(command)
     except ValueError as e:
         return f"Error: {e}"
 

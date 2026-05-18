@@ -37,6 +37,7 @@ def create_default_registry() -> ToolRegistry:
     #     description="Write content to a file on the filesystem. Creates parent directories if they don't exist.",
     #     parameters=WRITE_FILE_SCHEMA,
     #     func=write_file,
+    #     requires_approval=True,
     # )
 
     registry.register(
@@ -58,6 +59,7 @@ def create_default_registry() -> ToolRegistry:
     #     description="Execute a shell command in a temporary directory. Captures stdout, stderr, and exit code. Includes safety checks against destructive commands.",
     #     parameters=RUN_BASH_SCHEMA,
     #     func=run_bash,
+    #     requires_approval=True,
     # )
 
     return registry

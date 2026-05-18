@@ -25,6 +25,7 @@ Usage:
 """
 
 import sys
+import os
 from typing import Any
 
 from core.mcp.client import MCPToolManager
@@ -77,11 +78,20 @@ async def build_manager(configs: list[dict[str, Any]]) -> MCPToolManager:
 
 # ── per-server configs ──────────────────────────────────────────────────────────────
 
+def _forward_env(*names: str) -> dict[str, str]:
+    return {
+        name: value
+        for name in names
+        if (value := os.getenv(name)) is not None
+    }
+
+
 def _safe_config() -> dict[str, Any]:
     return {
         "name": "safe",
         "command": sys.executable,
         "args": ["-m", "core.mcp.servers.safe_server"],
+        "env": _forward_env("TAVILY_API_KEY"),
     }
 
 
@@ -95,6 +105,7 @@ def _filesystem_config(mode: str, workspace: list[str] | None) -> dict[str, Any]
         "name": "filesystem",
         "command": sys.executable,
         "args": args,
+        "approval_required_tools": ["write_file"],
     }
 
 
@@ -108,4 +119,5 @@ def _bash_config(mode: str, workspace: list[str] | None) -> dict[str, Any]:
         "name": "bash",
         "command": sys.executable,
         "args": args,
+        "approval_required_tools": ["run_bash"],
     }

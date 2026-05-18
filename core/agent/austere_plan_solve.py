@@ -568,8 +568,8 @@ class AusterePlanSolve:
                     on_event("Executor", "Tool Call", f"{name}({args})")
                 result = await self.tools.execute(name, args)
                 self.executor_memory.add_tool_result(tc["id"], result)
-                # if on_event:
-                #     on_event("Executor", "Tool Result", result)
+                if on_event:
+                    on_event("Executor", "Tool Result", result)
 
         return parse_executor_response(accumulated_content)
 
@@ -694,8 +694,8 @@ class AusterePlanSolve:
             for tc in tool_calls:
                 result = await self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
                 self.executor_memory.add_tool_result(tc["id"], result)
-                # if on_event:
-                #     on_event("Executor", "Tool Result", result)
+                if on_event:
+                    on_event("Executor", "Tool Result", result)
 
         return parse_executor_response(accumulated_content)
 
@@ -747,6 +747,5 @@ class AusterePlanSolve:
             lines.append(f"Next steps: {parsed['next_steps']}")
 
         return "\n".join(lines)
-
 
 

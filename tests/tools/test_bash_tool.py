@@ -25,7 +25,19 @@ class TestRunBash:
 
     def test_blocked_command(self):
         result = run_bash(command="rm -rf /")
-        assert "blocked" in result.lower()
+        assert "error" in result.lower()
+
+    def test_rm_relative_directory_allowed(self):
+        result = run_bash(command="mkdir doomed && rm -r doomed && test ! -e doomed")
+        assert "[exit code: 0]" in result
+
+    def test_rm_current_directory_blocked(self):
+        result = run_bash(command="rm -rf .")
+        assert "refusing to delete unsafe target" in result.lower()
+
+    def test_rm_wildcard_blocked(self):
+        result = run_bash(command="rm -rf *")
+        assert "wildcard deletion targets" in result.lower()
 
     def test_blocked_sudo(self):
         result = run_bash(command="sudo reboot")

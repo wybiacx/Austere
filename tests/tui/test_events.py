@@ -1,0 +1,47 @@
+from unittest.mock import AsyncMock
+
+import pytest
+
+from tui import events
+from tui.style import set_ui_status
+
+
+@pytest.mark.asyncio
+async def test_on_tool_approval_auto_mode_skips_prompt(monkeypatch):
+    set_ui_status(approval_auto=True)
+    select_prompt = AsyncMock()
+    monkeypatch.setattr(events, "select_prompt", select_prompt)
+
+    try:
+        result = await events.on_tool_approval("run_bash", '{"command": "ls"}')
+    finally:
+        set_ui_status(approval_auto=False)
+
+    assert result.approved is True
+    assert result.feedback == ""
+    select_prompt.assert_not_called()
+
+
+def test_format_tool_result_preview_limits_lines():
+    detail = "\n".join(f"line {i}" for i in range(1, 9))
+
+    preview = events.format_tool_result_preview(detail, max_lines=3)
+
+    assert "line 1" in preview.text
+    assert "line 3" in preview.text
+    assert "line 4" not in preview.text
+    assert "... (5 more lines)" in preview.text
+
+
+def test_format_tool_result_preview_extracts_exit_code():
+    preview = events.format_tool_result_preview("hello\n[exit code: 0]")
+
+    assert preview.text == "hello"
+    assert preview.exit_code == 0
+
+
+def test_format_tool_result_preview_extracts_nonzero_exit_code():
+    preview = events.format_tool_result_preview("failed\n[exit code: 42]")
+
+    assert preview.text == "failed"
+    assert preview.exit_code == 42

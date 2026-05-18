@@ -51,7 +51,7 @@ async def run_tests():
         print("── tool discovery ──")
         expected_default = {
             "calculate", "get_current_time", "text_count", "regex_match",
-            "json_parse", "date_math", "hash_text", "run_python",
+            "json_parse", "date_math", "hash_text", "web_search", "run_python",
         }
         check("default sandbox safe tools only", set(default_names) == expected_default, f"got {default_names}")
 
@@ -59,10 +59,13 @@ async def run_tests():
         names = [s["function"]["name"] for s in schemas]
         expected = {
             "calculate", "get_current_time", "text_count", "regex_match",
-            "json_parse", "date_math", "hash_text", "run_python",
+            "json_parse", "date_math", "hash_text", "web_search", "run_python",
             "read_file", "write_file", "run_bash",
         }
-        check("explicit sandbox all 11 tools", set(names) == expected, f"got {names}")
+        check("explicit sandbox all 12 tools", set(names) == expected, f"got {names}")
+        check("write_file requires approval", manager.requires_approval("write_file"))
+        check("run_bash requires approval", manager.requires_approval("run_bash"))
+        check("read_file does not require approval", not manager.requires_approval("read_file"))
 
         # ── allowlist ──
         print("\n── allowlist filter ──")
@@ -117,6 +120,12 @@ async def run_tests():
         check("expr", "8" in r, r)
         r = await manager.execute("run_bash", json.dumps({"command": "cat /etc/passwd"}))
         check("absolute path blocked", "Error" in r, r)
+        r = await manager.execute("run_bash", json.dumps({"command": "mkdir doomed && rm -r doomed && test ! -e doomed"}))
+        check("rm relative directory allowed", "[exit code: 0]" in r, r)
+        r = await manager.execute("run_bash", json.dumps({"command": "rm -rf ."}))
+        check("rm current directory blocked", "refusing to delete unsafe target" in r, r)
+        r = await manager.execute("run_bash", json.dumps({"command": "rm -rf *"}))
+        check("rm wildcard blocked", "wildcard deletion targets" in r, r)
 
     finally:
         await manager.close()

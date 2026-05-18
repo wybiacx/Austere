@@ -32,7 +32,7 @@ PYTHONPATH=. python main.py --mcp --stream                          # MCP + 流�
 | `DEEPSEEK_BASE_URL` | DeepSeek 接口地址，默认 `https://api.deepseek.com/v1` |
 | `OPENROUTER_API_KEY` | OpenRouter API 密钥 |
 | `OPENROUTER_BASE_URL` | OpenRouter 接口地址，默认 `https://openrouter.ai/api/v1` |
-| `TAVILY_API_KEY` | Tavily 搜索 API 密钥（供 `web_search` 工具使用） |
+| `TAVILY_API_KEY` | Tavily 搜索 API 密钥（供 `web_search` 使用；MCP safe_server 启动时会显式转发该变量） |
 | （无需配置） | `--provider local` 连接本地 vLLM 服务（默认 `http://192.168.192.124:8000/v1`），无需 API Key |
 
 ## 项目结构
@@ -51,7 +51,7 @@ agentic_learn/
 │   ├── prompt.py               #   PromptSession + async input
 │   ├── markdown.py             #   Markdown/table/code block/stream delta 渲染
 │   ├── renderer.py             #   banner/help/result/memory 输出
-│   └── events.py               #   on_event_styled + clarification callback
+│   └── events.py               #   on_event_styled + 工具授权/结果预览 + clarification
 ├── core/                       # 核心框架
 │   ├── agent/                  # Agent 实现
 │   │   ├── base.py             #   基础 Agent：通用 tool-calling 循环
@@ -68,7 +68,7 @@ agentic_learn/
 │   ├── memory/                 # 记忆管理
 │   │   └── buffer.py           #   MemoryBuffer：tiktoken 计数的滑动窗口
 │   ├── tools/                  # 工具系统（手写学习版）
-│   │   ├── base.py             #   ToolRegistry + Schema 管理
+│   │   ├── base.py             #   ToolRegistry + Schema 管理 + 工具审批标记
 │   │   ├── calculator.py       #   安全算术求值
 │   │   ├── datetime_tool.py    #   获取当前 UTC 时间
 │   │   ├── python_exec.py      #   沙箱化 Python 执行
@@ -79,13 +79,15 @@ agentic_learn/
 │   │   ├── client.py           #   MCPToolManager：多 server 连接管理 + 工具发现
 │   │   ├── config.py           #   可拔插 server 配置工厂
 │   │   └── servers/            #   MCP server 独立进程
-│   │       ├── safe_server.py      #   safe text/json/date/hash/python tools
+│   │       ├── safe_server.py      #   safe web/text/json/date/hash/python tools
 │   │       ├── filesystem_server.py #  read_file + write_file（host/sandbox 双模式）
 │   │       └── bash_server.py      #   run_bash（host/sandbox 双模式）
 │   └── logger.py               # 结构化日志（彩色控制台 + JSON 文件）
 ├── tests/                      # 测试与 Playground
 │   ├── agent/                  # Agent 测试和交互式 playground
 │   ├── llm/                    # LLM 流式推理测试和 E2E 测试
+│   ├── mcp/                    # MCP 配置与 safe_server 单元测试
+│   ├── tui/                    # TUI 授权选择器和工具结果预览测试
 │   ├── tools/                  # 工具单元测试
 │   └── test_mcp/               # MCP 独立测试脚本（不参与 pytest）
 ├── main.py                     # 薄入口：CLI 参数解析 + 调用 app.repl
@@ -101,7 +103,7 @@ agentic_learn/
 
 ### AustereReAct — 极简 ReAct
 
-刻意精简的 ReAct 实现，与 BaseAgent 结构相同但更简单直观。运行模式：Thought → Action → Observation → Thought → ...，适合学习 Agent 核心控制流。支持 `run()` / `run_stream()` 两种方法，`on_event` 回调在关键事件时触发（包含流式增量 `TextDelta` / `ReasoningDelta`）。
+刻意精简的 ReAct 实现，与 BaseAgent 结构相同但更简单直观。运行模式：Thought → Action → Observation → Thought → ...，适合学习 Agent 核心控制流。支持 `run()` / `run_stream()` 两种方法，`on_event` 回调在关键事件时触发（包含流式增量 `TextDelta` / `ReasoningDelta`）。`AustereReAct` 还支持 `on_tool_approval`，当工具层标记某个工具需要授权时，执行前会交给 UI 或调用方确认。
 
 ### AusterePlanSolve — 规划求解
 
@@ -111,7 +113,7 @@ agentic_learn/
 
 多轮改进 Agent：**Generator** 生成 `<answer>`（含 `<reasoning>` 和 `<response>`）；**Critic** 从准确性、完整性、逻辑性、精确度四个维度审查并输出 `<critique>`；**Improver** 针对每条批评逐一改进，输出最终答案。支持配置 `reflection_rounds`（默认 2 轮）。支持 `run()` / `run_stream()`，流式模式下三个子阶段均实时输出。
 
-所有 Agent 均使用相同的 `on_event(phase, event_type, detail)` 回调模式。支持的事件类型：`Thinking` / `Tool Call`（流式和非流式均有），`TextDelta` / `ReasoningDelta`（仅流式，逐块增量），`Content`（仅非流式——流式输出由 `TextDelta` 覆盖，无需重复）。`Tool Result` 在 REPL 中已静默以保持输出清爽。
+所有 Agent 均使用相同的 `on_event(phase, event_type, detail)` 回调模式。支持的事件类型：`Thinking` / `Tool Call`（流式和非流式均有），`TextDelta` / `ReasoningDelta`（仅流式，逐块增量），`Content`（仅非流式——流式输出由 `TextDelta` 覆盖，无需重复）。`Tool Result` 会在 REPL 中展示前几行预览；`run_bash` 这类工具尾部的 `[exit code: N]` 会被提取到标题上显示，不重复占用正文。
 
 ## MCP 工具系统
 
@@ -129,9 +131,15 @@ agentic_learn/
 
 | Server | 工具 | sandbox 模式 | host 模式 |
 |---|---|---|---|
-| `safe_server` | calculate, get_current_time, text_count, regex_match, json_parse, date_math, hash_text, run_python | 始终相同（无外部副作用） | — |
+| `safe_server` | calculate, get_current_time, web_search, text_count, regex_match, json_parse, date_math, hash_text, run_python | 始终相同（无文件/命令副作用；web_search 是只读网络请求） | — |
 | `filesystem_server` | read_file, write_file | 私有 temp root，仅相对路径 | workspace 白名单，`realpath` 防符号链接绕过 |
 | `bash_server` | run_bash | 私有 temp cwd + 受限 env + 路径防护 | workspace 为 CWD + 受限 env + 命令/路径防护 |
+
+`safe_server` 中的 `web_search` 使用 Tavily，并在调用时懒加载客户端；如果 `TAVILY_API_KEY` 不存在会返回错误但不会影响 MCP server 启动。`core/mcp/config.py` 会把父进程中的 `TAVILY_API_KEY` 显式转发给 safe server 子进程。
+
+`run_bash` 和 `write_file` 在 MCP 配置中被标记为需要用户授权。REPL 默认手动授权，遇到这些工具会提供“同意 / 拒绝 / 拒绝并反馈”三种选择。拒绝且无反馈会停止当前 ReAct 回合；拒绝并反馈会取消当前批次剩余工具调用，然后让模型基于反馈重新规划。按 `Shift+Tab` 可在手动授权和自动授权全部操作之间切换，底部状态栏会显示当前授权模式。
+
+`bash_server` 的删除策略是目标级检查而不是简单禁止 `rm -r`：允许 `rm -r build` 这类明确的 workspace 子路径清理，但禁止删除当前目录、workspace 根目录、父目录、根目录、通配符目标和 workspace 外路径。
 
 **工具过滤在 Agent 层完成：**
 
@@ -171,6 +179,8 @@ PYTHONPATH=. python main.py --stream                    # 启用流式输出
 ```
 
 启动后默认进入 **AustereReAct** 模式，使用 `/mode <react|plan|reflect>` 随时切换。`--stream` 标志启用流式输出（所有模式均适用）。每种模式有独立的命令集：
+
+底部状态栏只保留当前模式、stream/MCP 状态和授权模式。`Tab` 用于命令补全；`Shift+Tab` 用于切换工具授权模式（manual approval / auto approve）。
 
 | 命令 | react | plan | reflect |
 |---|---|---|---|
@@ -240,6 +250,6 @@ PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
 - **事件回调**：所有 Austere Agent 统一使用 `on_event(phase, event_type, detail)` 回调，将内部执行过程实时通知调用方。支持 Thinking / Tool Call / TextDelta（流式增量）等事件类型，编排与 UI 解耦
 - **LLM 抽象**：通过 `OpenAICompatibleLLM` 统一处理 DeepSeek 和 OpenRouter 的流式/非流式调用，自动处理不同模型的 reasoning 字段差异（`reasoning_content` vs `reasoning`）
 - **记忆管理**：`MemoryBuffer` 基于 tiktoken (`cl100k_base`) 精确计 token，达到 90% 阈值时自动裁剪最早的非系统消息至 60%
-- **工具安全**：`run_bash` 提供多层隔离（资源限制、命令黑名单，host 模式在 workspace 内执行并继承真实环境）；`run_python` 使用受限 builtins 和白名单导入
+- **工具安全**：`run_bash` 提供多层隔离（资源限制、命令/路径防护，host 模式在 workspace 内执行）；显式子路径删除允许，危险删除目标仍会被拦截；`run_python` 使用受限 builtins 和白名单导入；`run_bash` / `write_file` 可由工具配置声明为需要用户授权
 - **MCP 工具协议**：工具以独立进程运行，通过 JSON-RPC 通信；`get_schemas(allowlist, exclude)` 在 Agent 层按 phase 过滤工具，MCP server 无状态；`AsyncExitStack` 统一管理多 server 生命周期
 - **结构化日志**：控制台 ANSI 彩色输出到 stderr；文件 JSON 行输出，便于后续分析

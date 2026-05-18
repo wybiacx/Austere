@@ -64,6 +64,7 @@ class MCPToolManager:
         self._sessions: dict[str, ClientSession] = {}
         self._tool_map: dict[str, str] = {}  # tool_name -> server_name
         self._schemas: list[dict[str, Any]] = []
+        self._approval_required: set[str] = set()
 
     async def connect(self) -> None:
         """Start all MCP server processes and discover their tools."""
@@ -88,6 +89,7 @@ class MCPToolManager:
             self._sessions[name] = session
 
             tools_result = await session.list_tools()
+            approval_required = set(config.get("approval_required_tools", []))
             for tool in tools_result.tools:
                 if tool.name in self._tool_map:
                     prev = self._tool_map[tool.name]
@@ -96,6 +98,8 @@ class MCPToolManager:
                         tool.name, name, prev,
                     )
                 self._tool_map[tool.name] = name
+                if tool.name in approval_required:
+                    self._approval_required.add(tool.name)
                 self._schemas.append(
                     {
                         "type": "function",
@@ -114,6 +118,7 @@ class MCPToolManager:
         self._sessions.clear()
         self._tool_map.clear()
         self._schemas.clear()
+        self._approval_required.clear()
 
     def get_schemas(
         self,
@@ -141,6 +146,9 @@ class MCPToolManager:
             schemas = [s for s in schemas if s["function"]["name"] not in omit]
 
         return schemas
+
+    def requires_approval(self, name: str) -> bool:
+        return name in self._approval_required
 
     async def execute(self, name: str, arguments: str) -> str:
         """Execute a tool by name. `arguments` is a JSON string (matching ToolRegistry interface)."""

@@ -292,8 +292,8 @@ class AustereReflection:
             for tc in tool_calls:
                 result = await self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
                 self.generate_memory.add_tool_result(tc["id"], result)
-                # if on_event:
-                #     on_event("Generator", "Tool Result", result)
+                if on_event:
+                    on_event("Generator", "Tool Result", result)
 
         return parse_generator_response(accum_content)
 
@@ -372,8 +372,8 @@ class AustereReflection:
                     on_event("Generator", "Tool Call", f"{name}({args})")
                 result = await self.tools.execute(name, args)
                 self.generate_memory.add_tool_result(tc["id"], result)
-                # if on_event:
-                #     on_event("Generator", "Tool Result", result)
+                if on_event:
+                    on_event("Generator", "Tool Result", result)
 
         return parse_generator_response(accum_content)
 
@@ -501,8 +501,8 @@ class AustereReflection:
                     on_event("Improver", "Tool Call", f"{name}({args})")
                 result = await self.tools.execute(name, args)
                 self.improve_memory.add_tool_result(tc["id"], result)
-                # if on_event:
-                #     on_event("Improver", "Tool Result", result)
+                if on_event:
+                    on_event("Improver", "Tool Result", result)
 
         return parse_improver_response(accum_content)
 
@@ -588,7 +588,7 @@ class AustereReflection:
             for tc in tool_calls:
                 result = await self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
                 self.improve_memory.add_tool_result(tc["id"], result)
-                # if on_event:
-                #     on_event("Improver", "Tool Result", result)
+                if on_event:
+                    on_event("Improver", "Tool Result", result)
 
         return parse_improver_response(accum_content)

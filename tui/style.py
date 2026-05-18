@@ -12,6 +12,7 @@ UI_STATUS = {
     "model": "",
     "stream": False,
     "mcp": False,
+    "approval_auto": False,
 }
 
 COMMAND_COMPLETER = WordCompleter(
@@ -47,6 +48,7 @@ UI_STYLE = Style.from_dict({
     "phase": "ansimagenta bold",
     "event": "ansicyan bold",
     "tool": "ansiyellow",
+    "menu.selected": "reverse",
     "reasoning": "#a0a0a0",
     "cmd": "ansigreen bold",
     "markdown.heading": "#8be9fd bold",
@@ -68,23 +70,29 @@ def set_ui_status(**kwargs) -> None:
     UI_STATUS.update(kwargs)
 
 
+def toggle_approval_auto() -> bool:
+    UI_STATUS["approval_auto"] = not UI_STATUS["approval_auto"]
+    return UI_STATUS["approval_auto"]
+
+
+def is_approval_auto() -> bool:
+    return bool(UI_STATUS["approval_auto"])
+
+
 def bottom_toolbar():
     stream = "stream" if UI_STATUS["stream"] else "sync"
     tools = "mcp" if UI_STATUS["mcp"] else "local-tools"
+    approval = "auto-approve" if is_approval_auto() else "manual-approval"
     return [
         ("class:toolbar", " "),
         ("class:toolbar.key", "mode "),
         ("class:toolbar.value", UI_STATUS["mode"]),
         ("class:toolbar", "  "),
-        ("class:toolbar.key", "provider "),
-        ("class:toolbar.value", UI_STATUS["provider"]),
-        ("class:toolbar", "  "),
-        ("class:toolbar.key", "model "),
-        ("class:toolbar.value", UI_STATUS["model"]),
-        ("class:toolbar", "  "),
         ("class:toolbar.value", stream),
         ("class:toolbar", "  "),
         ("class:toolbar.value", tools),
-        ("class:toolbar", "  Tab completes commands"),
+        ("class:toolbar", "  "),
+        ("class:toolbar.key", "approval "),
+        ("class:toolbar.value", approval),
+        ("class:toolbar", "  Tab commands  Shift+Tab approval"),
     ]
-

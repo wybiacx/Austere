@@ -12,6 +12,7 @@ class ToolRegistry:
     def __init__(self):
         self.tools: Dict[str, Callable] = {}
         self.schemas: List[Dict] = []
+        self._approval_required: set[str] = set()
 
     def register(
         self,
@@ -19,9 +20,12 @@ class ToolRegistry:
         description: str,
         parameters: dict,
         func: Callable,
+        requires_approval: bool = False,
     ):
 
         self.tools[name] = func
+        if requires_approval:
+            self._approval_required.add(name)
         self.schemas.append(
             {
                 "type": "function",
@@ -48,3 +52,6 @@ class ToolRegistry:
 
     def get_schemas(self) -> List[Dict]:
         return self.schemas
+
+    def requires_approval(self, name: str) -> bool:
+        return name in self._approval_required

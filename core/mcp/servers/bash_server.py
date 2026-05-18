@@ -41,8 +41,7 @@ _RLIMITS = {
 _UNSHARE_AVAILABLE = shutil.which("unshare") is not None
 
 _BLOCKED = [
-    # Destructive filesystem
-    "rm -r", "rm -f", "rm --", "rmdir ",
+    # Destructive filesystem outside normal workspace cleanup
     "mkfs", "mkswap", "swapon", "losetup",
     "dd if=", "of=/dev/sd", "of=/dev/hd", "of=/dev/xvd", "of=/dev/nvme",
     "> /dev/sd", "> /dev/hd", "> /dev/xvd", "> /dev/nvme",
@@ -83,6 +82,7 @@ _BLOCKED = [
 
 _BLOCKED_RE = re.compile("|".join(re.escape(p) for p in _BLOCKED), re.IGNORECASE)
 _ABS_PATH_RE = re.compile(r"(?<![\w:.-])/(?:[^\s'\"`;|&<>()]+)")
+_SHELL_SEPARATORS = {";", "&&", "||", "|"}
 
 
 def _check_blocked(command: str) -> None:
@@ -129,6 +129,69 @@ def _check_paths(command: str, roots: list[str] | None) -> None:
         _check_path_token(match.group(0), roots)
 
 
+def _is_rm_command(token: str) -> bool:
+    return token in {"rm", "rmdir"} or token.endswith("/rm") or token.endswith("/rmdir")
+
+
+def _has_glob(token: str) -> bool:
+    return any(char in token for char in "*?[")
+
+
+def _is_workspace_root(path: str, roots: list[str] | None) -> bool:
+    if roots is None:
+        return False
+    real = os.path.realpath(os.path.expanduser(path))
+    return any(real == os.path.realpath(os.path.expanduser(root)) for root in roots)
+
+
+def _check_rm_targets(command: str, roots: list[str] | None) -> None:
+    try:
+        tokens = shlex.split(command)
+    except ValueError as e:
+        raise ValueError(f"invalid shell syntax: {e}") from e
+
+    i = 0
+    while i < len(tokens):
+        if not _is_rm_command(tokens[i]):
+            i += 1
+            continue
+
+        i += 1
+        targets: list[str] = []
+        parse_options = True
+        while i < len(tokens) and tokens[i] not in _SHELL_SEPARATORS:
+            token = tokens[i]
+            if parse_options and token == "--":
+                parse_options = False
+                i += 1
+                continue
+            if parse_options and token.startswith("-") and token != "-":
+                i += 1
+                continue
+            targets.append(token)
+            i += 1
+
+        for target in targets:
+            if _has_glob(target):
+                raise ValueError(f"wildcard deletion targets are not allowed: {target}")
+
+            normalized = os.path.normpath(os.path.expanduser(target))
+            if normalized in {"", ".", os.sep}:
+                raise ValueError(f"refusing to delete unsafe target: {target}")
+            if os.path.basename(normalized) in {"", ".", ".."}:
+                raise ValueError(f"refusing to delete unsafe target: {target}")
+
+            if roots is not None:
+                resolved = normalized
+                if not os.path.isabs(resolved):
+                    resolved = os.path.join(roots[0], resolved)
+                if _is_workspace_root(resolved, roots):
+                    raise ValueError(f"refusing to delete workspace root: {target}")
+
+        if i < len(tokens) and tokens[i] in _SHELL_SEPARATORS:
+            i += 1
+
+
 def _set_limits() -> None:
     os.umask(0o077)
     for rlimit, soft_hard in _RLIMITS.items():
@@ -156,6 +219,7 @@ def run_bash(command: str, timeout: int = 30) -> str:
     try:
         _check_blocked(command)
         _check_paths(command, None if _mode == "sandbox" else _workspace)
+        _check_rm_targets(command, None if _mode == "sandbox" else _workspace)
     except ValueError as e:
         return f"Error: {e}"
 

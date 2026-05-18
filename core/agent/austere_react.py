@@ -11,12 +11,24 @@
 #     BaseLLM 封装，这里只关注循环结构。
 #   - 流式输出、错误处理等工程化问题。
 
-from typing import Callable
+import inspect
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 from core.tools.base import ToolRegistry
 from core.mcp.client import MCPToolManager
 from core.memory.buffer import MemoryBuffer
 from core.llm.factory import LLMFactory
+from core.tools.approval import ToolApprovalResult
+
+ToolApprovalResponse = bool | ToolApprovalResult
+ToolApprovalCallback = Callable[[str, str], ToolApprovalResponse | Awaitable[ToolApprovalResponse]]
+
+
+@dataclass(frozen=True)
+class ToolExecutionResult:
+    continue_react: bool
+    continue_tool_batch: bool
 
 
 class AustereReAct:
@@ -43,6 +55,7 @@ class AustereReAct:
         self,
         task_prompt: str,
         on_event: Callable[[str, str, str], None] | None = None,
+        on_tool_approval: ToolApprovalCallback | None = None,
     ) -> str:
         self.memory.add_user_message(task_prompt)
 
@@ -74,11 +87,8 @@ class AustereReAct:
                     on_event("React", "Content", content)
                 return content
 
-            for tc in tool_calls:
-                result = await self.tools.execute(tc["function"]["name"], tc["function"]["arguments"])
-                self.memory.add_tool_result(tc["id"], result)
-                # if on_event:
-                #     on_event("React", "Tool Result", result)
+            if not await self._execute_tool_calls(tool_calls, on_event, on_tool_approval):
+                return msg.get("content") or ""
 
         return msg.get("content", "")
 
@@ -86,6 +96,7 @@ class AustereReAct:
         self,
         task_prompt: str,
         on_event: Callable[[str, str, str], None] | None = None,
+        on_tool_approval: ToolApprovalCallback | None = None,
     ) -> str:
         self.memory.add_user_message(task_prompt)
 
@@ -140,14 +151,79 @@ class AustereReAct:
                 # TextDelta already streamed the content — no Content event needed
                 return full_content
 
-            for tc in tool_calls.values():
+            ordered_tool_calls = list(tool_calls.values())
+            for tc in ordered_tool_calls:
                 name = tc["function"]["name"]
                 args = tc["function"]["arguments"]
                 if on_event:
                     on_event("React", "Tool Call", f"{name}({args})")
-                result = await self.tools.execute(name, args)
-                self.memory.add_tool_result(tc["id"], result)
-                # if on_event:
-                #     on_event("React", "Tool Result", result)
+            if not await self._execute_tool_calls(ordered_tool_calls, on_event, on_tool_approval):
+                return full_content
 
         return full_content
+
+    async def _execute_tool_calls(
+        self,
+        tool_calls: list[dict],
+        on_event: Callable[[str, str, str], None] | None,
+        on_tool_approval: ToolApprovalCallback | None,
+    ) -> bool:
+        for i, tc in enumerate(tool_calls):
+            execution = await self._execute_tool_call(tc, on_event, on_tool_approval)
+            if not execution.continue_tool_batch:
+                self._cancel_pending_tool_calls(tool_calls[i + 1:])
+                return execution.continue_react
+        return True
+
+    async def _execute_tool_call(
+        self,
+        tc: dict,
+        on_event: Callable[[str, str, str], None] | None,
+        on_tool_approval: ToolApprovalCallback | None,
+    ) -> ToolExecutionResult:
+        name = tc["function"]["name"]
+        args = tc["function"]["arguments"]
+
+        approval = await self._approve_tool(name, args, on_tool_approval)
+        if not approval.approved:
+            result = f"User denied execution of tool '{name}'."
+            if approval.feedback:
+                result += f" Feedback from user: {approval.feedback}"
+            self.memory.add_tool_result(tc["id"], result)
+            if on_event:
+                on_event("React", "Tool Denied", f"{name}({args})")
+            return ToolExecutionResult(
+                continue_react=bool(approval.feedback),
+                continue_tool_batch=False,
+            )
+
+        result = await self.tools.execute(name, args)
+        self.memory.add_tool_result(tc["id"], result)
+        if on_event:
+            on_event("React", "Tool Result", result)
+        return ToolExecutionResult(continue_react=True, continue_tool_batch=True)
+
+    def _cancel_pending_tool_calls(self, tool_calls: list[dict]) -> None:
+        for tc in tool_calls:
+            self.memory.add_tool_result(
+                tc["id"],
+                "Tool execution skipped because the current ReAct turn was stopped after user denial.",
+            )
+
+    async def _approve_tool(
+        self,
+        name: str,
+        args: str,
+        on_tool_approval: ToolApprovalCallback | None,
+    ) -> ToolApprovalResult:
+        if not self.tools.requires_approval(name):
+            return ToolApprovalResult(approved=True)
+        if on_tool_approval is None:
+            return ToolApprovalResult(approved=False)
+
+        approved = on_tool_approval(name, args)
+        if inspect.isawaitable(approved):
+            approved = await approved
+        if isinstance(approved, ToolApprovalResult):
+            return approved
+        return ToolApprovalResult(approved=bool(approved))
