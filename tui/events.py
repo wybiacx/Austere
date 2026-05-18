@@ -1,5 +1,6 @@
 """Agent event callbacks rendered for the terminal UI."""
 
+import json
 import re
 from dataclasses import dataclass
 
@@ -46,6 +47,24 @@ def format_tool_result_preview(
     if omitted > 0:
         rendered += f"\n... ({omitted} more lines)"
     return ToolResultPreview(text=rendered, exit_code=exit_code)
+
+
+def format_tool_approval_detail(name: str, args: str) -> str:
+    if name != "run_bash":
+        return format_tool_call(f"{name}({args})")
+
+    try:
+        parsed = json.loads(args)
+    except json.JSONDecodeError:
+        return format_tool_call(f"{name}({args})")
+
+    if not isinstance(parsed, dict) or "command" not in parsed:
+        return format_tool_call(f"{name}({args})")
+
+    command = str(parsed["command"])
+    timeout = parsed.get("timeout")
+    timeout_label = f" timeout={timeout}" if timeout is not None else ""
+    return f"run_bash command{timeout_label}:\n{command}"
 
 
 def on_event_styled(phase: str, event_type: str, detail: str):
@@ -138,7 +157,7 @@ async def on_tool_approval(name: str, args: str) -> ToolApprovalResult:
         return ToolApprovalResult(approved=True)
 
     flush_markdown_stream()
-    detail = format_tool_call(f"{name}({args})")
+    detail = format_tool_approval_detail(name, args)
     print_fragments([
         ("class:border", "\n" + rule()),
         ("", "\n"),

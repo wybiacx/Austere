@@ -1,3 +1,4 @@
+import json
 from unittest.mock import AsyncMock
 
 import pytest
@@ -45,3 +46,26 @@ def test_format_tool_result_preview_extracts_nonzero_exit_code():
 
     assert preview.text == "failed"
     assert preview.exit_code == 42
+
+
+def test_format_tool_approval_detail_shows_full_bash_command():
+    command = "printf 'hello world' && " + "echo very-long-value " * 20
+    detail = events.format_tool_approval_detail("run_bash", json.dumps({"command": command}))
+
+    assert detail == f"run_bash command:\n{command}"
+    assert "..." not in detail
+
+
+def test_format_tool_approval_detail_includes_bash_timeout():
+    detail = events.format_tool_approval_detail(
+        "run_bash",
+        '{"command": "sleep 5", "timeout": 10}',
+    )
+
+    assert detail == "run_bash command timeout=10:\nsleep 5"
+
+
+def test_format_tool_approval_detail_keeps_non_bash_preview():
+    detail = events.format_tool_approval_detail("calculator", '{"expression": "1 + 1"}')
+
+    assert detail == "calculator(expression=1 + 1)"
