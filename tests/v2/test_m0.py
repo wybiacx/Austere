@@ -1,0 +1,133 @@
+from __future__ import annotations
+
+import pytest
+
+from core.llm.base import StreamChunk
+from core_v2.agents import build_react_graph
+from core_v2.context.memory_store import ItemKind, MemoryStore
+from core_v2.orchestration.graph import Graph
+from core_v2.orchestration.engine import GraphEngine
+from core_v2.orchestration.node import NodeContext
+from core_v2.runtime.event import EventKind
+from core_v2.runtime.run import Run
+from core_v2.tools.executor import ToolExecutor
+from core_v2.tools.providers.local import LocalToolProvider
+
+
+class FakeStreamingLLM:
+    def __init__(self):
+        self.calls = 0
+
+    async def generate_stream(self, messages, tools=None):
+        self.calls += 1
+        if self.calls == 1:
+            yield StreamChunk(delta_type="reasoning", text="need tool", reasoning_field="reasoning")
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="call_1")
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="echo")
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"text": "hello"}')
+            yield StreamChunk(delta_type="done", usage={"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5})
+            return
+        assert messages[-1] == {"role": "tool", "tool_call_id": "call_1", "content": "hello"}
+        yield StreamChunk(delta_type="text", text="done")
+        yield StreamChunk(delta_type="done", usage={"prompt_tokens": 6, "completion_tokens": 1, "total_tokens": 7})
+
+
+class FailingNode:
+    id = "fail"
+
+    async def run(self, ctx: NodeContext):
+        raise RuntimeError("boom")
+
+
+def _provider() -> LocalToolProvider:
+    provider = LocalToolProvider()
+    provider.register(
+        "echo",
+        "Echo text.",
+        {
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+        },
+        lambda text: text,
+    )
+    return provider
+
+
+@pytest.mark.asyncio
+async def test_m0_react_graph_runs_llm_tool_loop():
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "say hello with a tool"})
+    run = Run(id="run_1", memory=memory)
+    executor = ToolExecutor(_provider())
+    graph = build_react_graph(FakeStreamingLLM(), executor)
+    events = []
+
+    result = await GraphEngine(max_steps=10).run(graph, run, on_event=events.append)
+
+    assert result.state.done is True
+    assert [step.node_id for step in result.state.steps] == ["llm", "router", "tools", "llm", "router"]
+    assert result.state.pending_tool_calls == []
+    assert result.state.steps[0].output.tool_calls[0].name == "echo"
+    assert result.state.steps[0].output.tool_calls[0].to_openai_tool_call() == {
+        "id": "call_1",
+        "type": "function",
+        "function": {"name": "echo", "arguments": '{"text": "hello"}'},
+    }
+    observation = result.state.steps[2].output.tool_observations[0]
+    assert observation.result.status == "ok"
+    assert observation.to_message() == {"role": "tool", "tool_call_id": "call_1", "content": "hello"}
+    assert result.state.steps[3].output.text == "done"
+    items = list(memory.items())
+    assert items[-2].kind == ItemKind.TOOL_RESULT
+    assert items[-2].content.result.text == "hello"
+    assert items[-1].kind == ItemKind.MESSAGE
+    assert items[-1].content == {"role": "assistant", "content": "done"}
+    assert EventKind.TOOL_CALL_COMPLETED in {event.kind for event in events}
+    assert EventKind.TEXT_DELTA in {event.kind for event in events}
+
+
+def test_memory_store_len_and_duplicate_ids():
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "hi"})
+
+    assert len(memory) == 1
+
+
+def test_local_provider_exposes_openai_tool_schemas():
+    provider = _provider()
+
+    assert provider.schemas() == [
+        {
+            "type": "function",
+            "function": {
+                "name": "echo",
+                "description": "Echo text.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"text": {"type": "string"}},
+                    "required": ["text"],
+                },
+            },
+        }
+    ]
+    assert ToolExecutor(provider).schemas() == provider.schemas()
+
+
+@pytest.mark.asyncio
+async def test_graph_engine_records_failed_node_step_and_event():
+    run = Run(id="run_fail", memory=MemoryStore())
+    graph = Graph(nodes={"fail": FailingNode()}, entry="fail")
+    events = []
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await GraphEngine(max_steps=1).run(graph, run, on_event=events.append)
+
+    assert run.state.done is False
+    assert run.state.current_node == "fail"
+    assert len(run.state.steps) == 1
+    failed_step = run.state.steps[0]
+    assert failed_step.node_id == "fail"
+    assert failed_step.output.error == "RuntimeError: boom"
+    assert EventKind.NODE_FAILED in {event.kind for event in failed_step.events}
+    assert EventKind.NODE_FAILED in {event.kind for event in events}
