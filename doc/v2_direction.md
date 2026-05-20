@@ -1,10 +1,10 @@
 # V2 Design Direction
 
-本文记录当前项目从学习型 agent framework 继续演进到更正规 runtime 的大致方向。
+本文记录当前项目从学习型 agent framework 继续演进到更正规 runtime 的方向。
 
-当前仓库已经完成了学习目标：能清楚展示 tool calling loop、流式输出、MCP 工具接入、REPL/TUI、Plan-Solve、Reflection 等基本模式。但如果继续叠加更复杂的 agent 编排，需要避免在现有 austere 架构上硬扩展。
+当前仓库已经完成了 v1 学习目标：能清楚展示 tool calling loop、流式输出、MCP 工具接入、REPL/TUI、Plan-Solve、Reflection 等基本模式。但如果继续叠加更复杂的 agent 编排，不应该在现有 austere agent 类里继续硬扩展。
 
-建议方向是：保留现有 `core/agent/austere_*` 作为 v1/learning baseline，在当前仓库中开启 v2 原型。可以先使用 `core_v2/` 或 `core/runtime/` 做设计验证。等 v2 的核心抽象稳定后，再决定是否迁移到新仓库。
+v2 的方向已经落到 `core_v2/`：保留 `core/agent/austere_*` 作为 v1/learning baseline，在旁边实现 runtime-first 的 M0 原型。M0 已经能通过 `GraphEngine + LLMNode + RouterNode + ToolNode` 跑通最小 ReAct，并用 `tests/v2/test_m0.py` 固定基础行为。
 
 ## Current Constraints
 
@@ -19,141 +19,92 @@
 - agent 间通信没有统一协议。
 - 缺少任务、步骤、状态机、子 agent、恢复执行等概念。
 
-v2 不应继续从更复杂的 `Agent` 类开始，而应从 runtime 和 node/graph 抽象开始。
+v2 的原则是：Agent 是 graph/runtime 的薄封装，不是最底层抽象。
 
-### Context 和 Memory 混在一起
+### Context 和 Memory 需要分开
 
-当前 `MemoryBuffer` 同时承担 conversation history、token budget、pruning、system prompt 管理、usage 更新等职责。
+v1 的 `MemoryBuffer` 同时承担 conversation history、token budget、pruning、system prompt 管理、usage 更新等职责。
 
-这在学习阶段足够直观，但正规化后会限制：
+v2 已经在 M0 中拆开：
 
-- 不同 phase 使用不同 context policy。
-- tool result 压缩或外置。
-- sliding window、summary memory、retrieval memory 并存。
-- 不同模型使用不同上下文构造策略。
-- 区分“长期保存的记忆”和“本次 LLM call 实际看到的上下文”。
+- `MemoryStore` 保存真实记忆项，包括 message 和结构化 tool observation。
+- `ContextBuilder` 在每次 LLM 调用前把 memory 投影成 `ContextWindow`。
+- `FullHistoryBuilder` 是当前唯一策略：message 原样进入上下文，tool observation 通过 `to_message()` 投影成 OpenAI tool message。
 
-v2 应明确：Memory 是存储，Context 是一次模型调用前的投影。
+核心原则保持不变：
 
-### Tools 和 MCP 权限模型偏 toy
+- Memory 不直接等于 messages。
+- ContextBuilder 是可替换策略。
+- 大型 tool result 后续应进入 artifact 或 compressed observation，而不是直接塞满上下文。
+- 每个 phase/node 后续可以有自己的 context policy。
 
-当前工具系统已经有 sandbox、approval、host workspace 限制等机制，但权限控制仍偏分散：
+### Tools 和 MCP 权限模型仍需继续演进
 
-- `requires_approval=True` 粒度太粗。
-- 工具内部 guardrail 和 runtime policy 没有清晰分层。
-- MCP server 是能力来源，但不应该天然可信。
-- 缺少统一的 invocation audit、risk level、scope、filesystem/network policy。
+M0 已经把工具执行拆成 `ToolProvider`、`ToolExecutor`、`PolicySet`、`ToolInvocation`、`ToolResult`、`ToolObservation`，但权限模型仍是最小版。
 
-v2 应把权限、安全、审计作为 runtime 的一等能力，而不是散落在各个 tool 实现里。
+当前状态：
 
-## Proposed V2 Shape
+- `PolicySet` 只实现默认 `ALLOW`。
+- `ToolExecutor` 统一负责 policy check 和 provider invoke。
+- `LocalToolProvider` 是当前唯一 provider。
+- approval/denial 的完整控制流暂不属于 M0，后续应通过结构化 approval result 或 `HumanApprovalNode` 处理。
 
-### Runtime-first abstraction
+后续仍需要：
 
-建议从以下概念切入，而不是直接设计大而全的 Agent 基类：
+- 细粒度 risk/scope/network/filesystem policy。
+- 结构化 audit log。
+- MCP provider，把 MCP 当能力来源，而不是天然可信执行者。
+- approval/denial 的图暂停、反馈、恢复语义。
+
+## V2 Shape
+
+v2 从 runtime 和 node/graph 抽象切入：
 
 ```text
 Run
-  Context
-  State
-  Messages
-  Tools
-  Policy
+  RunState
+  MemoryStore
+  Step[]
   Events
+
+Graph
+  Node
+  Edge
+  GraphEngine
 
 Node
   LLMNode
   ToolNode
   RouterNode
-  HumanApprovalNode
-  SubAgentNode
+  HumanApprovalNode      # post-M0
+  SubGraphNode           # post-M0
 ```
 
-Agent 可以是 graph/runtime 的一种封装，而不是最底层抽象。
+M0 当前已经实现：
 
-### Context system
+- `Run` / `RunState`
+- `Step` / `StepOutput` / `Usage`
+- `Event` / `EventKind`
+- `MemoryStore` / `ContextWindow` / `FullHistoryBuilder`
+- `ToolCall` / `ToolInvocation` / `ToolResult` / `ToolObservation`
+- `ToolProvider` / `LocalToolProvider` / `ToolExecutor` / `PolicySet`
+- `Graph` / `Edge` / `GraphEngine`
+- `LLMNode` / `ToolNode` / `RouterNode`
+- `build_react_graph()`
+- `tests/v2/react_playground.py`
 
-建议拆出以下职责：
+## Migration Path
 
-```text
-MemoryStore
-  保存消息、工具结果、artifact、summary、run history
-
-ContextBuilder
-  每次 LLM call 前选择哪些内容进入上下文
-
-ContextWindow
-  模型实际看到的 messages、token budget、截断/压缩报告
-
-RunState
-  当前任务执行状态，不等于模型上下文
-
-ArtifactStore
-  文件、代码块、大工具输出等外置结果
-```
-
-核心原则：
-
-- Memory 不直接等于 messages。
-- ContextBuilder 是可替换策略。
-- 大型 tool result 默认不直接塞回上下文，应先变成 artifact 或 compressed observation。
-- 每个 phase/node 可以有自己的 context policy。
-
-### Tool and MCP policy layer
-
-建议把工具执行拆成：
-
-```text
-ToolDefinition
-  name, schema, description, risk level
-
-ToolProvider
-  local registry, MCP server, remote tool source
-
-ToolPolicy
-  allow, deny, approval, sandbox, network, filesystem scope
-
-ToolInvocation
-  tool name, args, caller, phase, run id
-
-ToolExecutor
-  policy check, execution, result normalization, audit logging
-
-ToolResult
-  status, stdout, stderr, data, error, exit code, metadata
-```
-
-权限配置不应只靠 `requires_approval`，而应能表达更细的策略，例如：
-
-```yaml
-tools:
-  run_bash:
-    approval: always
-    cwd: workspace
-    network: false
-    write_paths:
-      - ./tmp
-      - ./outputs
-    deny_commands:
-      - sudo
-      - curl | sh
-```
-
-MCP server 只负责提供能力。是否允许调用、是否需要审批、能访问哪些路径、是否允许网络，应由 runtime 统一判断。
-
-## Suggested Migration Path
-
-1. 冻结现有 austere agents 的定位：继续作为 learning baseline 和行为参考，不再向里面塞复杂编排能力。
-2. 在当前仓库创建 v2 原型目录，例如 `core_v2/` 或 `core/runtime/`。
-3. 先实现最小 kernel：`RunContext`、`ContextBuilder`、`ToolPolicy`、`ToolInvocation`、`LLMNode`。
-4. 用 v2 kernel 重写一个最小 ReAct，不追求功能多，只验证抽象是否干净。
-5. 将 Plan-Solve 和 Reflection 迁移为 node/graph 组合，验证复杂编排是否自然。
-6. 补齐工具权限、上下文压缩、artifact 外置、audit log。
-7. 当 v2 抽象稳定后，再决定是否独立成新仓库。
+1. 保持 v1 austere agents 的定位：learning baseline 和行为参考，不继续向里面塞复杂编排能力。
+2. 在 `core_v2/` 继续完善 runtime-first 原型。
+3. 以 M0 为基线，先让 ReAct 的节点协议、memory/context 投影、tool observation 数据流稳定。
+4. M1 再迁移 Plan-Solve 和 Reflection 为 graph 组合，验证复杂编排是否自然。
+5. M2 补齐 policy、artifact、MCP provider、approval/denial 语义。
+6. M3 以后再考虑 TUI 接入、Run 持久化、断点恢复和是否拆独立仓库。
 
 ## When To Create A New Repository
 
-暂时不建议立刻新建仓库。更好的方式是在当前仓库中原型验证 v2。
+暂时不建议立刻新建仓库。更好的方式是在当前仓库中继续验证 v2。
 
 可以在以下条件出现时再拆新项目：
 
@@ -165,12 +116,17 @@ MCP server 只负责提供能力。是否允许调用、是否需要审批、能
 
 ## Near-term Design Questions
 
-- v2 是更像 LangGraph 风格的 node graph，还是更轻量的 custom runtime？
-- `RunState` 的最小结构是什么？
-- ContextBuilder 的输入输出协议如何定义？
-- tool result 默认是 message、artifact，还是二者都有？
-- MCP provider 的 trust boundary 放在哪里？
-- policy 配置是 Python API 优先，还是 YAML/TOML 配置优先？
-- 事件系统是否继续沿用 `on_event(phase, event_type, detail)`，还是改为 typed event？
+M0 已经回答或部分回答的问题：
 
-这些问题不需要一次性定稿。v2 的第一步应该是写一个足够小的 runtime spike，用实际代码检验抽象。
+- v2 选择轻量 custom graph runtime，而不是直接引入 LangGraph。
+- node 间主协议先通过 `RunState.pending_tool_calls`、`NodeResult` 和 `MemoryStore` 表达。
+- tool result 默认先变成结构化 `ToolObservation` 存入 memory，再由 context builder 投影成 message。
+- typed event 已经替代 v1 的三字符串 callback。
+
+仍待处理：
+
+- `Edge.condition` 是保留并实现，还是删除避免误导？
+- approval/denial 是 inline 异步等待，还是进入 `HumanApprovalNode` 暂停图？
+- 多 phase graph 的 context policy 绑定在 node、graph，还是 engine？
+- artifact store 使用内存、文件，还是对象存储？
+- MCP provider 的 trust boundary 和 policy 配置格式如何落地？

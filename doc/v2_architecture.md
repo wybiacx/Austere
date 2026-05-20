@@ -1,473 +1,426 @@
-# v2 架构设计（方向性）
+# v2 架构设计
 
-这篇是写 v2 第一行代码之前，先把"边界画在哪里"这件事讲清楚，方便对齐。
-它不是规范文档，也不是 API 文档。
-
-它接在 `doc/v2_direction.md` 后面：
+这篇文档说明 v2 的层次边界和 M0 已经落地的核心抽象。它接在 `doc/v2_direction.md` 后面：
 
 - `v2_direction.md`：v2 想解决什么问题、整体态度是什么。
-- 这一篇：既然方向定了，代码该怎么切层、抽象的边界划在哪里。
+- 本文：代码如何切层、M0 当前怎么运行、后续扩展边界在哪里。
 
-两篇互补，不重复。
+## 1. v1 中要解决的问题
 
----
+v2 的设计动机来自 v1 代码里几个具体问题：
 
-## 1. 当前代码里看得见的具体问题
+- `AustereReAct`、`AusterePlanSolve`、`AustereReflection` 都把非流式和流式流程各写一份，编排逻辑重复。
+- Plan-Solve / Reflection 的 phase 被写死成 Python 方法，不容易组合、fallback、统计或恢复。
+- `MemoryBuffer` 同时负责消息存储、system prompt、token budget、裁剪和 usage 更新。
+- 工具结果在 v1 `ToolRegistry.execute()` 出口被拍平成字符串，结构化信息丢失。
+- 工具 approval 只有 `requires_approval: bool`，权限、scope、audit 没有集中模型。
+- `agent.run(prompt)` 没有 run id、step trace、typed event、失败 step、恢复点。
 
-直接对着 v1 的代码讲，不泛泛而谈。
+v2 不继续扩展大 Agent 类，而是从 runtime、graph、node、context、tools 这些底层抽象开始。
 
-### 1.1 同一段编排被复制了 6 次
+## 2. 分层
 
-每个 austere agent 都同时实现了 `run`（非流式）和 `run_stream`（流式）两份代码：
-
-- `AustereReAct.run` 对 `run_stream`：`core/agent/austere_react.py:54-93` 对 `:95-163`
-- `AusterePlanSolve`：3 个 phase × 2 份 = 6 份
-- `AustereReflection`：同样 6 份
-
-每一份都在做同一件事：
-
-```
-循环：
-  从 LLM 收输出（一次性 或 流式 chunks）
-  拼成一条 assistant 消息
-  存进 memory
-  如果模型要调工具 → 走 approval → 执行 → 把结果存回 memory
-  否则结束
-```
-
-流式和非流式的区别只是"输出怎么收"，不是"流程怎么走"。v2 应该只有一份编排实现。
-
-### 1.2 phase 被写死成 Python 方法
-
-Plan-Solve 把"计划 → 执行 → 总结"三步写成 `_plan` / `_executor` / `_summarize`
-三个方法，直接用函数调用串起来。Reflection 也是这样。
-
-直接后果：
-
-- 想把 Plan-Solve 和 Reflection 组合成"计划 →（生成 → 批评 → 改进）→ 总结"做不到。
-- 某个 phase 失败想跳到 fallback，没有切换点。
-- 想统计 phase 级别的耗时和 token，也没办法 —— phase 在代码里根本不存在。
-
-### 1.3 MemoryBuffer 一个类干了五件事
-
-`core/memory/buffer.py` 里的 `MemoryBuffer` 同时管：system prompt、消息存储、
-token 计数、裁剪、usage 更新。几个具体问题：
-
-- `_prune` 是在 `update_usage` 里被动触发的。`update_usage` 接到的是**上一次
-  请求已经返回的** `total_tokens` —— 也就是说，超长上下文已经被发出去了，裁剪
-  才发生。对单次超长请求等于没保护。
-- system prompt 跟消息存储绑死。每个 phase 都得 `new MemoryBuffer(prompt)`，
-  没法共享底层消息。
-- 工具结果直接作为字符串塞进消息列表，没法外置成 artifact。
-
-### 1.4 工具结果只剩一个字符串
-
-`ToolRegistry.execute`（`core/tools/base.py:40-51`）永远 `return str(result)`。
-stderr、退出码、结构化结果、二进制输出全部被 `str()` 拍平。
-
-MCP 那边稍好 —— `MCPToolManager.execute`（`core/mcp/client.py:153-174`）内部
-区分了 `result.isError`，但出口仍然是字符串。
-
-### 1.5 权限只是一个布尔位
-
-工具注册时的权限信息只有 `requires_approval: bool`
-（`core/tools/base.py:23-28`、`core/mcp/client.py:92-102`）。
-
-- 没有 risk 等级 —— "读时间"和"跑 bash"在权限模型里没区别。
-- 没有 scope —— 哪些路径能写、哪些命令禁掉，都散在每个工具实现内部。
-- 没有结构化审计 —— 只有 stderr 日志。
-
-### 1.6 没有"一次运行"这个对象
-
-`agent.run(prompt)` 是一次孤立的函数调用：没有 run id，没有 trace，
-不能中断、不能恢复。事件回调是个简陋的 `on_event(phase: str, type: str, detail: str)`
-—— 三个字符串拼起来。
-
----
-
-## 2. v2 怎么分层
-
-```
-app / tui                              ← 现在已经是干净的层，不动
+```text
+app / tui                              # v1 REPL/TUI，暂不接 v2
 ─────────────────────────
-agents          ReAct / PlanSolve / Reflect 的薄壳
+agents          预置 graph 的薄壳
 ─────────────────────────
-orchestration   Graph / Node / Edge / Router
+orchestration   Graph / Node / GraphEngine
 ─────────────────────────
-runtime         Run / Step / Event / Trace
+runtime         Run / RunState / Step / Event
 ─────────────────────────
-context         MemoryStore / ContextBuilder / Window / Artifact
+context         MemoryStore / ContextBuilder / ContextWindow
 ─────────────────────────
-tools           Definition / Provider / Policy / Executor / Result
+tools           Definition / Provider / Policy / Executor / Result / Observation
 ─────────────────────────
-llm             沿用 v1
+llm             沿用 v1 BaseLLM / LLMFactory
 ```
 
-几句话讲清楚：
+当前约束：
 
-- **runtime 是最底层**。它只知道"一次 LLM 调用 + 一次 tool 执行 = 一个 Step"，
-  不知道 ReAct，也不知道 PlanSolve。
-- **orchestration 把若干 Step 拼成 Graph**。它知道 node 之间怎么走，但不
-  知道具体业务长什么样。
-- **agents 是最薄的一层**。每个 agent 就是"一组预置的 Graph 配置 + 默认 prompt"。
-  把整个 `agents/` 删掉，runtime 和 orchestration 还能用。
-- **context 和 tools 是横向能力**。runtime 和各种 node 都会用到。
+- `agents/` 只装配 graph，不承载复杂业务逻辑。
+- `orchestration/` 推进 node，记录 step，更新 run state。
+- `context/` 决定 memory 如何投影成一次 LLM call 的上下文。
+- `tools/` 负责工具 schema、调用、policy、结果规范化。
+- v2 暂时复用 v1 的 `core.llm`，不重写模型层。
 
----
+## 3. M0 当前实现
 
-## 3. 几个核心抽象
+M0 目标是跑通最小 ReAct：
 
-下面每个抽象先一句"为什么需要它"，再放代码。
-
-### 3.1 Run —— 把"一次运行"变成对象
-
-v1 里 `agent.run(prompt)` 是一次性的函数调用。v2 想让"一次运行"本身成为一个
-可以存档、可以恢复的对象。
-
-```python
-@dataclass
-class Run:
-    id: str
-    graph: Graph
-    state: RunState                # 可变的运行状态
-    memory: MemoryStore            # 跨 step 持续保存的消息和工具结果
-    policy: PolicySet
-    events: AsyncIterator[Event]   # 用 typed event 代替字符串回调
-    tracer: Tracer
+```text
+LLMNode -> RouterNode -> ToolNode -> LLMNode -> RouterNode(done)
 ```
 
-`Run` 是可以序列化的（`state` + `memory` + 当前进度）。
-有了这个，才能做断点恢复、回放、把一次运行存档之类的事。
+入口：
 
-### 3.2 Step —— 一次"想了或做了点什么"
+- `core_v2/agents/react.py`：`build_react_graph(llm, tool_executor)`
+- `core_v2/orchestration/engine.py`：`GraphEngine.run(graph, run, on_event=...)`
+- `tests/v2/test_m0.py`：最小行为回归
+- `tests/v2/react_playground.py`：v2 ReAct playground
 
-```python
-@dataclass
-class Step:
-    id: str
-    node_id: str
-    inputs: ContextWindow
-    output: StepOutput             # 文本 / 工具调用 / reasoning / artifact
-    usage: Usage
-    duration_ms: int
-    events: list[Event]
-```
+M0 不做：
 
-非流式 = 一个完整的 Step 直接返回；
-流式 = 同一个 Step 在完成之前就开始 yield event。
+- context 压缩
+- artifact store
+- MCP provider
+- 完整 approval/denial 控制流
+- `HumanApprovalNode`
+- TUI 接入
+- Run 持久化和恢复
 
-对调用方来说**代码是同一份**。这就是 v2 砍掉 6 倍重复的关键。
+## 4. Runtime
 
-### 3.3 Node —— 编排里的一格
+### Run / RunState
 
-```python
-class Node(Protocol):
-    id: str
-    async def run(self, ctx: NodeContext) -> NodeResult: ...
-```
+`Run` 是一次运行对象，当前包含：
 
-内置几种 node：
+- `id`
+- `memory: MemoryStore`
+- `state: RunState`
 
-| 类型 | 干什么 |
+`RunState` 当前包含：
+
+- `iteration`
+- `steps`
+- `current_node`
+- `done`
+- `pending_tool_calls: list[ToolCall]`
+- `data`
+
+`pending_tool_calls` 是 M0 ReAct 节点之间的显式协议。`LLMNode` 产出 tool calls 后由 `GraphEngine` 写入，`RouterNode` 和 `ToolNode` 读取，`ToolNode` 完成 observations 后由 `GraphEngine` 清空。
+
+`data` 保留给后续实验，但不再承载 ReAct tool call 主路径。
+
+### Step / Event
+
+`Step` 记录一次 node 执行：
+
+- 输入的 `ContextWindow`
+- 输出的 `StepOutput`
+- usage
+- duration
+- 该 step 内产生的 events
+
+`StepOutput` 当前包含文本、reasoning、error、tool calls、tool observations。
+
+`Event` 是 typed event，包含 `run_id`、`step_id`、`node_id`、`kind`、`payload`、timestamp。`GraphEngine` 在 node start/completed/failed 和 run completed 时发事件，`LLMNode` 和 `ToolNode` 发 streaming/tool lifecycle 事件。
+
+失败路径：`GraphEngine._run_node()` 捕获 node 异常，发 `NODE_FAILED`，记录一个带 `StepOutput.error` 的失败 step，然后重新抛出原异常。
+
+## 5. Orchestration
+
+### Graph
+
+`Graph` 当前是轻量数据结构：
+
+- `nodes: dict[str, Node]`
+- `entry: str`
+- `edges: list[Edge]`
+
+`Edge.condition` 目前还没有 evaluator。M0 的条件路由通过 `RouterNode` 完成。后续要么实现 edge condition，要么删除该字段避免误导。
+
+### GraphEngine
+
+`GraphEngine` 负责：
+
+- 根据 `graph.entry` 或 `run.state.current_node` 找到当前节点。
+- 用 `ContextBuilder` 为每个 node 构造 `ContextWindow`。
+- 执行 node。
+- 将普通 messages 写入 `MemoryStore`。
+- 将 `ToolObservation` 按 `ItemKind.TOOL_RESULT` 写入 `MemoryStore`。
+- 根据 `NodeResult.tool_calls` / `tool_observations` 更新 `RunState.pending_tool_calls`。
+- 记录 `Step` 和 typed events。
+
+### Nodes
+
+当前内置三个 node：
+
+| Node | 作用 |
 |---|---|
-| `LLMNode` | 调一次 LLM，把 chunks 拼成 assistant 消息（v1 那 6 份重复都收敛到这里） |
-| `ToolNode` | 执行一组 tool_calls，走 policy → approval → executor |
-| `RouterNode` | 看 RunState 决定下一个去哪个 node |
-| `HumanNode` | 中断，等外部输入（clarification / approval 都走这里） |
-| `SubGraphNode` | 嵌一个子 graph，可以做"把 agent 当工具用" |
+| `LLMNode` | 调用 `generate_stream()`，统一装配 text/reasoning/tool call chunks |
+| `RouterNode` | 根据 `RunState.pending_tool_calls` 决定是否进入 `ToolNode` |
+| `ToolNode` | 执行 pending tool calls，产出结构化 `ToolObservation` |
 
-`LLMNode` 内部大概长这样：
+`LLMNode` 是唯一的流式装配点。非流式行为由调用方“不订阅 event”得到，而不是另写一套流程。
 
-```python
-async def run(self, ctx):
-    chunks = []
-    async for chunk in self.llm.stream(ctx.window, ctx.tools):
-        chunks.append(chunk)
-        ctx.emit(chunk_to_event(chunk))   # 上层愿意订阅就消费，不订阅就没事
-    return assemble_step(chunks)          # 装配逻辑只有这一份
+## 6. Context
+
+v2 明确区分 memory 和 context：
+
+- `MemoryStore` 是真实存储。
+- `ContextBuilder` 是投影策略。
+- `ContextWindow` 是某一次 node/LLM call 实际看到的 messages/tools/token report。
+
+当前只有 `FullHistoryBuilder`：
+
+- `ItemKind.MESSAGE` 原样进入 messages。
+- `ItemKind.TOOL_RESULT` 中的 `ToolObservation` 通过 `to_message()` 投影成 OpenAI tool message。
+
+这保证了 tool result 在 memory 中是结构化对象，但给 LLM 的上下文仍符合 OpenAI tool calling 协议。
+
+## 7. Tools
+
+M0 工具层包含：
+
+- `ToolDefinition`
+- `RiskLevel`
+- `ToolProvider`
+- `LocalToolProvider`
+- `ToolExecutor`
+- `ToolInvocation`
+- `ToolCall`
+- `ToolResult`
+- `ToolObservation`
+- `PolicySet`
+
+数据流：
+
+```text
+LLM stream chunks
+  -> ToolCall
+  -> RunState.pending_tool_calls
+  -> ToolNode
+  -> ToolInvocation
+  -> ToolExecutor
+  -> ToolResult
+  -> ToolObservation
+  -> MemoryStore
+  -> ContextBuilder projects observation.to_message()
 ```
 
-不需要再写一份"非流式"实现 —— 上层不订阅 event 就相当于非流式。
+`ToolResult` 表示 provider/runtime 执行结果，包含 `status`、`text`、`data`、`artifacts`、`error`、`exit_code`、`duration_ms`、`metadata`。
 
-### 3.4 Graph —— 编排本身
+`ToolObservation` 表示 agent 在一次 tool call 后观察到的内容，包含 `tool_call_id`、`tool_name`、`arguments`、`result`，并知道如何投影为 LLM tool message。
 
-```python
-class Graph:
-    nodes: dict[str, Node]
-    edges: list[Edge]              # (起点, 终点, 触发条件)
-    entry: str
+`PolicySet` 当前是 stub：默认 `ALLOW`。完整 policy、approval、audit 是 post-M0 内容。
+
+## 8. Agent Thin Shell
+
+`core_v2/agents/react.py` 只负责装配 graph：
+
+```text
+llm -> router -> tools -> llm
 ```
 
-举例：
+这符合 v2 原则：Agent 是预置 graph 配置，不是编排 runtime 本身。
 
-- ReAct = `LLMNode → RouterNode（有 tool_calls? → ToolNode → LLMNode : 结束）`
-- PlanSolve = `LLMNode(plan) → LLMNode(executor，配 ToolNode 循环) → LLMNode(summarize)`
-- Reflection = `LLMNode(gen) → [LLMNode(critic) → LLMNode(improve)] × N`
+## 9. Tests And Playground
 
-**Graph 是数据，不是继承。** v2 的 ReAct 就是一个返回 `Graph` 的函数，没有继承层级。
+`tests/v2/test_m0.py` 覆盖：
 
-### 3.5 MemoryStore 和 ContextBuilder —— 把"记住什么"和"给模型看什么"分开
+- 最小 ReAct graph 能跑完整 LLM/tool/LLM loop。
+- `ToolObservation` 能投影成 tool message。
+- `RunState.pending_tool_calls` 在 tool execution 后清空。
+- `LocalToolProvider.schemas()` 和 `ToolExecutor.schemas()` 输出一致。
+- node 异常会记录 failed step 和 `NODE_FAILED` event。
 
-```python
-class MemoryStore:
-    """所有消息、工具结果、artifact 的真实存储。"""
-    def append(self, item: MemoryItem) -> ItemId: ...
-    def get(self, id: ItemId) -> MemoryItem: ...
-    def items(self, *, kind: ItemKind | None = None) -> Iterator[MemoryItem]: ...
+`tests/v2/react_playground.py` 提供 v2 ReAct 交互入口：
 
-class ContextBuilder(Protocol):
-    """每次 LLM 调用之前，从 MemoryStore 里挑出这次要发给模型的内容。"""
-    async def build(self, store: MemoryStore, node: Node, state: RunState) -> ContextWindow: ...
-
-@dataclass
-class ContextWindow:
-    messages: list[Message]
-    tools: list[ToolSchema] | None
-    estimated_tokens: int
-    truncation_report: TruncationReport | None
+```bash
+PYTHONPATH=. uv run python tests/v2/react_playground.py
+PYTHONPATH=. uv run python tests/v2/react_playground.py --provider openrouter
+PYTHONPATH=. uv run python tests/v2/react_playground.py --provider local --model Qwen3.6-27B
 ```
 
-可以有几种 builder：
+playground 使用 `MemoryStore + GraphEngine + build_react_graph`，不是 v1 austere agent。
 
-- `FullHistoryBuilder`：把所有消息原样投回去（等于 v1 的行为）。
-- `SystemPlusRecent(n)`：system prompt + 最近 n 条。
-- `SummarizingBuilder`：老消息合并成摘要再投回。
-- `RetrievalBuilder`：按 query 检索相关历史。
-
-**关键差别**：裁剪发生在 `build` 阶段（发请求之前），不在 `update_usage` 阶段
-（请求已经返回）。这样超长请求才真正发不出去。
-
-### 3.6 工具层
-
-```python
-@dataclass
-class ToolDefinition:
-    name: str
-    description: str
-    schema: dict
-    risk: RiskLevel                # safe / writes_fs / runs_code / network / dangerous
-    provider: str                  # "local" / "mcp:safe" / "mcp:filesystem" / ...
-
-class ToolProvider(Protocol):
-    def list(self) -> list[ToolDefinition]: ...
-    async def invoke(self, name: str, args: dict, ctx: InvocationContext) -> ToolResult: ...
-
-@dataclass
-class ToolResult:
-    status: Literal["ok", "error", "denied", "timeout"]
-    text: str                      # 给模型看的，可能被截断
-    data: Any | None               # 结构化结果
-    artifacts: list[ArtifactRef]   # 大输出外置后留下的引用
-    exit_code: int | None
-    duration_ms: int
-    metadata: dict
-```
-
-权限判断走 `PolicySet`：
-
-```python
-class PolicySet:
-    def decide(self, inv: Invocation, state: RunState) -> PolicyDecision:
-        ...   # ALLOW / DENY / REQUIRE_APPROVAL(reason)
-```
-
-policy 可以从配置文件来，也可以用 Python 装配。**但判断点只有一处**：
-`ToolExecutor.execute()` 在调 provider 之前先问 policy。
-
-MCP server 自己不再带 `approval_required_tools` 这种字段 —— MCP 只声明能干什么，
-能不能让它干，由 runtime 说了算。
-
-### 3.7 事件改成有类型的
-
-v1 的 `on_event(phase, type, detail)` 三个字符串太松。v2 改成：
-
-```python
-class Event(BaseModel):
-    run_id: str
-    step_id: str
-    node_id: str
-    kind: EventKind                # 枚举
-    payload: dict
-    ts: float
-```
-
-`EventKind` 是枚举：`thinking_delta` / `text_delta` / `tool_call_started` /
-`tool_call_completed` / `tool_denied` / `approval_required` /
-`node_started` / `node_completed` / `phase_transition` / ...
-
-TUI 那边只需要订阅 event 流，按 `kind` 走 switch。v1 的 `on_event` 在
-`tui/events.py` 里做一次适配就行。
-
----
-
-## 4. 几个关键取舍
-
-| 选择 | 理由 |
-|---|---|
-| **自己写最小 graph 引擎**，不引入 LangGraph | 这是个 learning project；LangGraph 的 message-channel 模型跟 typed event 这条路线对不上 |
-| **所有 LLM 调用都走 stream**，非流式靠上层不订阅实现 | 直接干掉 v1 那 6 份重复 |
-| **Memory 和 Context 强制分开** | 才能支持多种上下文策略，才能在请求发出前真的裁剪 |
-| **Approval 集中到 PolicySet** | MCP server 默认不可信，权限判断不能散落 |
-| **工具结果用结构化 `ToolResult`** | `str(result)` 是一次性损失，结构化之后才有 artifact 可言 |
-| **Run 先存内存**，schema 先设计干净，不急着上 DB | 存储后置，证明 schema 干净再说 |
-| **Python API 优先，YAML 只在 policy 那一层用** | 编排是代码，权限是配置，分工清楚 |
-| **不为 v1 做兼容层** | v1 austere 冻结成 learning 样例，兼容会污染 v2 抽象 |
-
----
-
-## 5. 目标目录长什么样（最终形态）
-
-这是 v2 全部走完之后的样子，**不是 M0 一次性建完**。M0 只建 `runtime/` /
-`orchestration/` / `tools/` 的最小子集。
-
-v1 的 `core/` 完全不动，作为 learning baseline 冻结。`core_v2/` 和它**互不引用**
-—— 要么并存，要么 v2 成熟后整体替换。
-
-```
-core_v2/
-├── runtime/                  # 运行时
-│   ├── run.py                # Run, RunState（可序列化）
-│   ├── step.py               # Step, StepOutput, Usage
-│   ├── event.py              # Event, EventKind
-│   └── tracer.py             # 结构化 trace
-│
-├── orchestration/            # graph 引擎
-│   ├── graph.py              # Graph, Edge
-│   ├── engine.py             # 跑 graph：推进 node、传 state
-│   ├── node.py               # Node 接口, NodeContext, NodeResult
-│   └── nodes/
-│       ├── llm_node.py       # ★ 唯一一份流式装配逻辑
-│       ├── tool_node.py
-│       ├── router_node.py
-│       ├── human_node.py     # clarification / approval
-│       └── subgraph_node.py
-│
-├── context/
-│   ├── memory_store.py       # MemoryStore, MemoryItem
-│   ├── window.py             # ContextWindow, TruncationReport
-│   ├── builders/             # 几种上下文构造策略
-│   │   ├── base.py
-│   │   ├── full_history.py
-│   │   ├── recent.py
-│   │   └── summarizing.py
-│   └── artifacts/            # 大输出外置
-│       ├── store.py
-│       └── backends/         # 内存 / 文件 / 对象存储
-│
-├── tools/
-│   ├── definition.py         # ToolDefinition, RiskLevel
-│   ├── result.py             # ToolResult
-│   ├── invocation.py
-│   ├── executor.py           # ToolExecutor：policy → provider → audit
-│   ├── policy/               # ★ 唯一权限判断点
-│   │   ├── set.py
-│   │   ├── rules.py
-│   │   └── loader.py         # YAML / Python
-│   └── providers/
-│       ├── base.py
-│       ├── local.py          # 进程内，复用 core/tools/*
-│       └── mcp.py            # 包装 MCPToolManager，剥掉 approval 字段
-│
-├── llm/
-│   └── adapter.py            # 沿用 v1，只做一层适配
-│
-└── agents/                   # 薄壳：每个 agent 就是一个返回 Graph 的函数
-    ├── react.py
-    ├── plan_solve.py
-    └── reflection.py
-
-app/
-├── repl.py        # v1 入口，保留
-├── repl_v2.py     # v2 入口（成熟后合并）
-├── runtime_v2.py  # 从 CLI 参数装配 Run
-└── ...
-
-tui/
-├── events.py      # v1 保留
-├── events_v2.py   # 订阅 typed Event，按 kind 渲染
-└── ...
-
-tests/
-├── agent/ tools/ mcp/ llm/ tui/   # v1 测试保留
-└── v2/                            # v2 测试，按 core_v2/ 镜像
-
-doc/
-├── v2_direction.md
-├── v2_architecture.md     # 本文
-└── v2_node_catalog.md     # 每个内置 node 的行为约定（M0 之后再补）
-```
-
-几条结构上的约定：
-
-- **依赖只能从上往下**：runtime 不知道 graph，orchestration 不知道 agent，
-  agents 只装配 graph。一旦出现反向依赖，说明抽象切错了。
-- **权限只在 `tools/policy/` 里判**。MCP 和 local provider 都只声明能力，
-  不带 `approval_required_tools` 这种字段。
-- **流式装配只在 `nodes/llm_node.py` 一处**。v1 那 6 份重复全部收敛到这里。
-- **`agents/` 下每个文件 30~80 行**：只是 graph 装配 + 默认 prompt。
-  如果超过 200 行，说明逻辑漏到 agent 层了，应该下沉到 nodes 或 orchestration。
-
----
-
-## 6. 第一步（M0）做什么
-
-只验证抽象，不追求功能：
-
-1. 实现 `Run` / `Step` / `Event` / `MemoryStore` / `ContextWindow` 这几个数据类。
-2. 实现 `LLMNode` —— **唯一一份**流式装配。
-3. 实现 `ToolNode` + `ToolExecutor` + 一个最简的 `PolicySet`（只 allow）。
-4. 实现 `Graph` + `RouterNode`，能跑通 ReAct。
-5. 用 v2 重写一个 ReAct。行数应该比 v1 的 `run` + `run_stream` 加起来少 40% 以上
-   —— 如果做不到，说明抽象选错了。
-
-M0 不做：上下文压缩、artifact 外置、断点恢复、policy DSL、新 TUI。
-
-### 验收标准
-
-- v2 ReAct 能通过 v1 现有的 austere_react 测试（行为兼容）。
-- 流式和非流式由同一份编排代码服务。
-- 加一个 RouterNode 改成"连续 3 次工具失败就走 fallback"，改动只在 graph
-  装配的地方，不动任何 node 内部。
-
-如果做到一半发现"为了通过测试又复制了一份代码" —— 抽象选错了，回到本文重新切。
-
----
-
-## 7. 后面几步
+## 10. 后续阶段路线图
 
 | 阶段 | 内容 |
 |---|---|
-| M0 | runtime + LLMNode / ToolNode + ReAct 跑通 |
-| M1 | PlanSolve / Reflection 改写成 Graph（验证组合性） |
-| M2 | PolicySet + 结构化 ToolResult + ArtifactStore |
-| M3 | ContextBuilder 几种策略（FullHistory / Recent / Summarizing） |
+| M0 | runtime + graph engine + LLMNode / ToolNode / RouterNode + ReAct 跑通 |
+| M1 | PlanSolve / Reflection 改写成 Graph，验证组合性 |
+| M2 | PolicySet 规则、MCP provider、ArtifactStore、approval/denial 语义 |
+| M3 | ContextBuilder 策略：Recent / Summarizing / compressed tool observations |
 | M4 | typed Event 接到 TUI，弃用旧 `on_event` |
 | M5 | Run 可持久化、可断点恢复 |
-| M6 | sub-agent / 把 agent 当工具用（SubGraphNode） |
+| M6 | SubGraphNode / 把 agent 当工具用 |
 
-每个阶段都应该**在当前仓库里就能 ship 并被 REPL 用上**。
-要不要拆独立仓库，是 M3 之后再说的事 —— 那时 public API 才稳定。
+M0 的重点是让抽象可运行，而不是实现完整产品能力。后续每一步都应该用测试和 playground 验证抽象是否仍然干净。
 
----
+### M1: PlanSolve / Reflection Graph 化
 
-## 8. v2 不做的事
+目标：验证 v2 的组合性，而不是增加新能力。
 
-- 不重写 LLM 层。`BaseLLM` / `OpenAICompatibleLLM` 已经够干净。
-- 不上向量数据库、不做长程记忆。先把 short-term context 切干净。
-- 不替换 MCP。MCP 还是首选的工具来源，只是**信任边界由 runtime 决定**。
-- 不做多 agent 调度框架。SubGraph 够用，更复杂的先用代码组合。
-- 不为 v1 做兼容层。v1 austere 留作 learning baseline，不往上叠新能力。
+要做：
 
----
+- 新增 `core_v2/agents/plan_solve.py`，用 graph 装配 planner、executor、summarizer。
+- 新增 `core_v2/agents/reflection.py`，用 graph 装配 generator、critic、improver。
+- 允许不同 LLMNode 使用不同 prompt/context policy。
+- 给 RouterNode 或 graph 装配层提供简单计数路由，例如 reflection rounds。
+- 为 PlanSolve / Reflection 增加 v2 playground 或测试入口。
 
-## 9. 还没想清楚的几个问题
+验收标准：
 
-这几个问题写 M0 时会自己被逼出答案，本文先不答：
+- PlanSolve 和 Reflection 不需要继承新 Agent 基类，只是返回 Graph。
+- 每个 phase 的 node 执行都能产生 Step 和 typed Event。
+- phase 组合逻辑主要在 graph 装配处，不能重新出现 v1 那种大段 run/run_stream 复制。
 
-1. node 之间传 `RunState` 还是 `NodeResult` 列表？（影响 graph 的可调试粒度）
-2. `ContextBuilder` 绑定到 node 还是绑定到 graph？（影响多 phase 不同策略怎么写）
-3. `REQUIRE_APPROVAL` 是让 graph 暂停，还是 inline 异步等待？（影响断点恢复怎么做）
-4. `Event` 走 `asyncio.Queue` / `AsyncIterator` / 回调，挑哪个？（影响多消费者和背压）
-5. `ToolResult.artifacts` 存内存、写文件、还是写对象存储？（M2 时再决定）
+不做：
 
-**先写 M0 的原型代码，再回头答这五个问题。** 在白板上想，很容易自己说服自己。
+- 不做持久化。
+- 不做复杂 human clarification。
+- 不把 v2 接入统一 REPL。
+
+主要设计问题：
+
+- phase prompt 放在 node 配置里，还是 graph builder 参数里？
+- 多 phase memory 是共用一个 MemoryStore，还是用 metadata/channel 区分？
+- phase 之间传递结构化结果，是进入 RunState 还是 MemoryStore？
+
+### M2: Policy / MCP Provider / Artifact
+
+目标：把工具安全边界和大结果处理从 M0 stub 推进到可扩展模型。
+
+要做：
+
+- 扩展 `PolicySet`：支持 allow、deny、require approval、risk level、scope metadata。
+- 设计 approval result：approved、feedback、reason、continue_batch、continue_graph。
+- 增加 MCP provider，包装 v1 `MCPToolManager`，但 approval 判断留在 v2 policy 层。
+- 增加 `ArtifactStore` 最小接口，用于保存大型 stdout、文件、二进制或结构化数据。
+- 让 `ToolResult.artifacts` 从占位字段变成可用引用。
+- 补充 tool audit event，例如 policy decision、invocation started/completed。
+
+验收标准：
+
+- provider 只声明和执行能力，不携带 approval policy。
+- policy 判断入口只有 `ToolExecutor` 或明确的 policy node。
+- 大型 tool output 可以不直接进入 LLM context。
+- MCP tool 能通过 v2 `ToolProvider` 接入 ReAct graph。
+
+不做：
+
+- 不实现完整 UI approval。
+- 不做数据库或远程对象存储。
+- 不让 MCP server 成为 trust boundary。
+
+主要设计问题：
+
+- approval 是在 `ToolExecutor` inline 等待，还是拆成 `HumanApprovalNode`？
+- `ToolExecutionOutcome` 是否需要成为正式类型？
+- artifact store 默认用内存还是 workspace 文件？
+
+### M3: ContextBuilder 策略
+
+目标：把“Memory 不是 Context”真正用起来，避免 FullHistory 成为事实标准。
+
+要做：
+
+- 增加 `RecentBuilder`：system + 最近 N 条 message/observation。
+- 增加 summarizing builder 的接口和最小实现。
+- 支持 tool observation 压缩，例如保留 status/summary/artifact ref，而不是完整 text。
+- 增加 token estimation 和 `TruncationReport` 的真实填充。
+- 支持 node-level context policy：不同 node 可以使用不同 builder。
+
+验收标准：
+
+- 裁剪发生在 LLM 请求发出前，而不是 usage 返回后。
+- ContextBuilder 能区分 message、tool observation、summary、artifact。
+- ReAct、PlanSolve、Reflection 至少各有一个测试覆盖不同 context policy。
+
+不做：
+
+- 不引入向量数据库。
+- 不做长期记忆。
+- 不做复杂 retrieval ranking。
+
+主要设计问题：
+
+- token counter 放在 context 层还是 LLM adapter 层？
+- summary 写回 MemoryStore 的 ItemKind 是 `SUMMARY` 还是普通 message？
+- builder 选择由 GraphEngine、Node，还是 Graph 配置决定？
+
+### M4: Typed Event 接到 TUI
+
+目标：让 v2 的 typed event 能被真实 UI 消费，而不是只在 playground 里 print。
+
+要做：
+
+- 新增 `tui/events_v2.py`，按 `EventKind` 渲染。
+- 新增 `app/runtime_v2.py` 或 v2 playground 级别的更正式入口。
+- 将 `NODE_STARTED`、`NODE_COMPLETED`、`NODE_FAILED`、tool lifecycle、text/reasoning delta 渲染成终端输出。
+- 保持 v1 `on_event(phase, event_type, detail)` 不受影响。
+
+验收标准：
+
+- v2 ReAct 可以在一个独立入口中交互运行。
+- typed event 渲染不需要转换回 v1 三字符串协议。
+- node failure 和 tool observation 能在 UI 中清楚显示。
+
+不做：
+
+- 不立刻替换 `main.py` 默认 REPL。
+- 不要求 PlanSolve/Reflection v2 全部接入。
+
+主要设计问题：
+
+- Event 继续走 callback，还是升级为 async iterator / queue？
+- 多消费者事件流是否需要背压？
+- UI 是否显示 Step 边界，还是只显示用户可见内容？
+
+### M5: Run 持久化和恢复
+
+目标：让 `Run` 真正成为可存档、可恢复的运行对象。
+
+要做：
+
+- 为 RunState、Step、Event、MemoryItem、ToolObservation 定义序列化格式。
+- 设计 Run snapshot：当前 node、pending tool calls、memory、steps、events。
+- 支持从 snapshot 恢复并继续 GraphEngine。
+- 处理失败节点恢复：从 failed current_node 重试，还是跳到 fallback。
+
+验收标准：
+
+- 一个 ReAct run 可以在 tool call 前后保存并恢复。
+- failed run 可以保留失败 step 和错误信息。
+- 序列化格式不依赖 Python 对象 repr。
+
+不做：
+
+- 不强制上数据库。
+- 不做分布式调度。
+- 不做长期任务队列。
+
+主要设计问题：
+
+- JSON schema 是否需要版本号？
+- artifact 引用如何跨进程恢复？
+- LLM/tool provider 的运行时对象如何从配置重建？
+
+### M6: SubGraph / Agent-as-Tool
+
+目标：支持把一段 graph 当作 node 或 tool 嵌入另一段 graph。
+
+要做：
+
+- 增加 `SubGraphNode`，运行子 graph 并返回结构化结果。
+- 定义 parent/child Run 关系。
+- 设计子 graph memory 是共享、复制，还是单独 store。
+- 支持把 graph 包装成 tool definition，进入 `ToolProvider`。
+
+验收标准：
+
+- 一个 parent graph 能调用一个 child graph，并在 Step trace 中保留层级关系。
+- 子 graph 的 final output 能作为 parent 的 observation 或 message 使用。
+- agent-as-tool 不破坏 policy 和 context 边界。
+
+不做：
+
+- 不做复杂多 agent 调度框架。
+- 不引入外部 scheduler。
+
+主要设计问题：
+
+- child run events 是否冒泡到 parent event stream？
+- parent/child memory 如何隔离敏感信息？
+- 子 graph failure 如何映射成 parent node failure 或 tool result？
+
+## 11. 当前开放问题
+
+- `Edge.condition` 是否应该实现，还是从 M0 数据结构里删掉？
+- approval/denial 的正式模型放在 `ToolExecutor`、`ToolNode`，还是 `HumanApprovalNode`？
+- `RunState.data` 是否保留为 escape hatch，还是尽快替换成 typed state patch？
+- `ContextBuilder` 应绑定到 node、graph，还是 engine？
+- `ToolResult.artifacts` 的第一种真实 backend 选内存还是文件？
+- v2 何时接入 `app/` 和 `tui/`，以及是否需要 `main.py --v2`？

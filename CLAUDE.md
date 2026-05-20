@@ -9,6 +9,7 @@ uv sync                                     # Install dependencies (uses .venv)
 uv run pytest                               # Run all unit tests
 uv run pytest -m integration                # Run only integration tests (requires API keys)
 uv run pytest path/to/test.py               # Run a single test file
+uv run pytest tests/v2/test_m0.py           # Run core_v2 M0 regression tests
 PYTHONPATH=. python main.py                 # Launch REPL (in-process ToolRegistry)
 PYTHONPATH=. python main.py --mcp           # Launch REPL (MCP safe tools only, sandbox mode)
 PYTHONPATH=. python main.py --mcp --stream  # Launch REPL with MCP + streaming
@@ -17,6 +18,8 @@ PYTHONPATH=. python main.py --provider local --stream  # Launch REPL with local 
 PYTHONPATH=. python main.py --mcp --mcp-mode host --mcp-workspace /home/user/projects
 # MCP standalone tests (not pytest — MCP subprocesses conflict with pytest-asyncio):
 PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
+# v2 ReAct playground:
+PYTHONPATH=. uv run python tests/v2/react_playground.py
 ```
 
 There is no linter or formatter configured yet.
@@ -51,6 +54,34 @@ This is an LLM agent framework with a pluggable model layer and a tool-calling l
 All Austere agents share the same pattern: `MemoryBuffer` for message management, `LLMFactory.create_llm()` for the LLM, `ToolRegistry | MCPToolManager` for tools (both provide `get_schemas()` + `async execute()`), and `on_event(phase, event_type, detail)` callback for streaming execution progress to the caller.
 
 Event types: `Thinking`, `Tool Call` (emitted in both streaming and non-streaming modes). `TextDelta` / `ReasoningDelta` (streaming only, per-chunk). `Content` (non-streaming only — streaming content is covered by `TextDelta`). `Tool Result` is emitted by Austere agents and rendered in the REPL as a short preview; bash-style trailing `[exit code: N]` lines are displayed in the result label instead of the body. `BaseAgent` uses the logger (`AgentLoggerAdapter`) instead of `on_event`.
+
+### core_v2 runtime prototype
+
+`core_v2/` is the v2 runtime-first prototype. It coexists with v1 `core/agent/austere_*`; do not treat it as a drop-in replacement for the current unified REPL yet.
+
+M0 currently includes:
+- `runtime/`: `Run`, `RunState`, `Step`, `StepOutput`, `Usage`, `Event`, `EventKind`
+- `context/`: `MemoryStore`, `ContextWindow`, `ContextBuilder`, `FullHistoryBuilder`
+- `tools/`: `ToolCall`, `ToolInvocation`, `ToolResult`, `ToolObservation`, `ToolExecutor`, `ToolProvider`, `LocalToolProvider`, `PolicySet`
+- `orchestration/`: `Graph`, `Edge`, `GraphEngine`, `Node`, `NodeContext`, `NodeResult`
+- `orchestration/nodes/`: `LLMNode`, `RouterNode`, `ToolNode`
+- `agents/react.py`: `build_react_graph()`
+
+Current v2 ReAct flow:
+```
+LLMNode -> RouterNode -> ToolNode -> LLMNode
+```
+
+Important v2 boundaries:
+- `MemoryStore` stores structured memory items; `ContextBuilder` projects them into provider-facing messages.
+- Tool calls move between nodes through `RunState.pending_tool_calls`, not through ad hoc `state.data` keys.
+- Tool execution returns `ToolResult`; agent memory stores `ToolObservation`; context projection converts observations to OpenAI tool messages.
+- `GraphEngine` records typed events and steps. If a node raises, it emits `NODE_FAILED`, records a failed step, keeps `current_node` at the failing node, and re-raises.
+
+Reference docs:
+- `doc/v2_direction.md`
+- `doc/v2_architecture.md`
+- `doc/v2_current_structure.md`
 
 ### Application and TUI layer
 
@@ -98,12 +129,15 @@ Individual playgrounds for deeper testing of each agent. All accept `--provider 
 | `tests/agent/austere_react_playground.py` | `AustereReAct` | Interactive multi-turn REPL with styled `on_event` output; `--stream` for streaming |
 | `tests/agent/austere_plan_solve_playground.py` | `AusterePlanSolve` | Interactive task runner with `--prompt` and styled `on_event` output; `--stream` for streaming |
 | `tests/agent/austere_reflection_playground.py` | `AustereReflection` | Interactive task runner with `--prompt`, `/rounds N`, and styled `on_event` output; `--stream` for streaming |
+| `tests/v2/react_playground.py` | `core_v2` ReAct | Interactive v2 graph/runtime playground with `/messages`, `/clear`, `/stats`, `/exit` |
 
 All agent playgrounds require `PYTHONPATH=. python tests/agent/<playground>.py`.
 
 LLM playgrounds: `tests/llm/deepseek_playground.py`, `tests/llm/openrouter_playground.py`.
 
 Raw streaming observation: `PYTHONPATH=. uv run python tests/llm/test_stream_reasoning.py` (tests reasoning across GPT, DeepSeek, Claude models).
+
+core_v2 playground: `PYTHONPATH=. uv run python tests/v2/react_playground.py`.
 
 ### Memory
 
@@ -229,7 +263,7 @@ schemas = manager.get_schemas(exclude=["write_file", "run_bash"])
 - `llm_config` — `{"provider": "deepseek", "model_name": "deepseek-chat", "api_key": "sk-test"}`
 - `sample_tool_schemas` — schemas from the test registry
 
-Unit tests: `tests/agent/test_base_agent.py` (init, messages, run loop with mocked LLM), `tests/agent/test_austere_react.py` (tool approval and denied-call control flow), `tests/tools/test_bash_tool.py`, `tests/tools/test_calculator.py`, `tests/mcp/test_config.py`, `tests/mcp/test_safe_server.py`, and `tests/tui/` for approval UI/tool-result preview behavior.
+Unit tests: `tests/agent/test_base_agent.py` (init, messages, run loop with mocked LLM), `tests/agent/test_austere_react.py` (tool approval and denied-call control flow), `tests/tools/test_bash_tool.py`, `tests/tools/test_calculator.py`, `tests/mcp/test_config.py`, `tests/mcp/test_safe_server.py`, `tests/tui/` for approval UI/tool-result preview behavior, and `tests/v2/test_m0.py` for the core_v2 M0 graph/runtime path.
 
 E2E tests (require API keys): `tests/llm/test_e2e_reasoning.py` (tests reasoning_details round-trip), `tests/agent/agent_playground.py` (preset scenarios).
 
