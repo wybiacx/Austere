@@ -9,7 +9,7 @@ uv sync                                     # Install dependencies (uses .venv)
 uv run pytest                               # Run all unit tests
 uv run pytest -m integration                # Run only integration tests (requires API keys)
 uv run pytest path/to/test.py               # Run a single test file
-uv run pytest tests/v2/test_m0.py           # Run core_v2 M0 regression tests
+uv run pytest tests/v2                      # Run core_v2 M0/M1 regression tests
 PYTHONPATH=. python main.py                 # Launch REPL (in-process ToolRegistry)
 PYTHONPATH=. python main.py --mcp           # Launch REPL (MCP safe tools only, sandbox mode)
 PYTHONPATH=. python main.py --mcp --stream  # Launch REPL with MCP + streaming
@@ -18,8 +18,9 @@ PYTHONPATH=. python main.py --provider local --stream  # Launch REPL with local 
 PYTHONPATH=. python main.py --mcp --mcp-mode host --mcp-workspace /home/user/projects
 # MCP standalone tests (not pytest — MCP subprocesses conflict with pytest-asyncio):
 PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
-# v2 ReAct playground:
+# v2 playgrounds:
 PYTHONPATH=. uv run python tests/v2/react_playground.py
+PYTHONPATH=. uv run python tests/v2/react_plan_solve_playground.py
 ```
 
 There is no linter or formatter configured yet.
@@ -59,21 +60,28 @@ Event types: `Thinking`, `Tool Call` (emitted in both streaming and non-streamin
 
 `core_v2/` is the v2 runtime-first prototype. It coexists with v1 `core/agent/austere_*`; do not treat it as a drop-in replacement for the current unified REPL yet.
 
-M0 currently includes:
+M1 currently includes:
 - `runtime/`: `Run`, `RunState`, `Step`, `StepOutput`, `Usage`, `Event`, `EventKind`
 - `context/`: `MemoryStore`, `ContextWindow`, `ContextBuilder`, `FullHistoryBuilder`
 - `tools/`: `ToolCall`, `ToolInvocation`, `ToolResult`, `ToolObservation`, `ToolExecutor`, `ToolProvider`, `LocalToolProvider`, `PolicySet`
-- `orchestration/`: `Graph`, `Edge`, `GraphEngine`, `Node`, `NodeContext`, `NodeResult`
+- `orchestration/`: `Graph`, `Edge`, `ConditionalRoute`, `CompiledGraph`, `GraphEngine`, `Node`, `NodeContext`, `NodeResult`, `GraphContextBuilder`, `NodeContextPolicy`
 - `orchestration/nodes/`: `LLMNode`, `RouterNode`, `ToolNode`
-- `agents/react.py`: `build_react_graph()`
+- `agents/`: `build_react_graph()`, `build_plan_solve_graph()`, `build_reflection_graph()`, `build_react_plan_solve_graph()`
 
-Current v2 ReAct flow:
+Current v2 graph flows:
 ```
-LLMNode -> RouterNode -> ToolNode -> LLMNode
+ReAct:            llm -> router -> tools -> llm
+PlanSolve:        planner -> executor <-> executor_tools -> summarizer
+Reflection:       generator <-> generator_tools -> critic -> improver <-> improver_tools
+ReAct+PlanSolve:  plan_decider -> (planner)? -> react <-> react_tools
 ```
 
 Important v2 boundaries:
 - `MemoryStore` stores structured memory items; `ContextBuilder` projects them into provider-facing messages.
+- `Graph` is pure topology. `CompiledGraph` carries graph-level `context_builder`, `initial_state`, and metadata.
+- Direct edges use `Edge`; multi-branch routing uses `ConditionalRoute`, whose route function returns a path label mapped to a node id or END.
+- `LLMNode` is a pure LLM API node. It consumes `ContextWindow.messages/tools` and does not own `ToolExecutor`.
+- Tool schemas are placed in `ContextWindow.tools` by context policy; `ToolNode` is the only node that executes `RunState.pending_tool_calls`.
 - Tool calls move between nodes through `RunState.pending_tool_calls`, not through ad hoc `state.data` keys.
 - Tool execution returns `ToolResult`; agent memory stores `ToolObservation`; context projection converts observations to OpenAI tool messages.
 - `GraphEngine` records typed events and steps. If a node raises, it emits `NODE_FAILED`, records a failed step, keeps `current_node` at the failing node, and re-raises.
@@ -130,6 +138,7 @@ Individual playgrounds for deeper testing of each agent. All accept `--provider 
 | `tests/agent/austere_plan_solve_playground.py` | `AusterePlanSolve` | Interactive task runner with `--prompt` and styled `on_event` output; `--stream` for streaming |
 | `tests/agent/austere_reflection_playground.py` | `AustereReflection` | Interactive task runner with `--prompt`, `/rounds N`, and styled `on_event` output; `--stream` for streaming |
 | `tests/v2/react_playground.py` | `core_v2` ReAct | Interactive v2 graph/runtime playground with `/messages`, `/clear`, `/stats`, `/exit` |
+| `tests/v2/react_plan_solve_playground.py` | `core_v2` ReAct+PlanSolve | ReAct-first v2 playground where the model decides when to enter plan mode |
 
 All agent playgrounds require `PYTHONPATH=. python tests/agent/<playground>.py`.
 
@@ -137,7 +146,7 @@ LLM playgrounds: `tests/llm/deepseek_playground.py`, `tests/llm/openrouter_playg
 
 Raw streaming observation: `PYTHONPATH=. uv run python tests/llm/test_stream_reasoning.py` (tests reasoning across GPT, DeepSeek, Codex models).
 
-core_v2 playground: `PYTHONPATH=. uv run python tests/v2/react_playground.py`.
+core_v2 playgrounds: `PYTHONPATH=. uv run python tests/v2/react_playground.py` and `PYTHONPATH=. uv run python tests/v2/react_plan_solve_playground.py`.
 
 ### Memory
 
@@ -263,7 +272,7 @@ schemas = manager.get_schemas(exclude=["write_file", "run_bash"])
 - `llm_config` — `{"provider": "deepseek", "model_name": "deepseek-chat", "api_key": "sk-test"}`
 - `sample_tool_schemas` — schemas from the test registry
 
-Unit tests: `tests/agent/test_base_agent.py` (init, messages, run loop with mocked LLM), `tests/agent/test_austere_react.py` (tool approval and denied-call control flow), `tests/tools/test_bash_tool.py`, `tests/tools/test_calculator.py`, `tests/mcp/test_config.py`, `tests/mcp/test_safe_server.py`, `tests/tui/` for approval UI/tool-result preview behavior, and `tests/v2/test_m0.py` for the core_v2 M0 graph/runtime path.
+Unit tests: `tests/agent/test_base_agent.py` (init, messages, run loop with mocked LLM), `tests/agent/test_austere_react.py` (tool approval and denied-call control flow), `tests/tools/test_bash_tool.py`, `tests/tools/test_calculator.py`, `tests/mcp/test_config.py`, `tests/mcp/test_safe_server.py`, `tests/tui/` for approval UI/tool-result preview behavior, and `tests/v2/` for core_v2 M0/M1 graph/runtime paths.
 
 E2E tests (require API keys): `tests/llm/test_e2e_reasoning.py` (tests reasoning_details round-trip), `tests/agent/agent_playground.py` (preset scenarios).
 

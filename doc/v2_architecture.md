@@ -1,9 +1,9 @@
 # v2 架构设计
 
-这篇文档说明 v2 的层次边界和 M0 已经落地的核心抽象。它接在 `doc/v2_direction.md` 后面：
+这篇文档说明 v2 的层次边界和 M1 已经落地的核心抽象。它接在 `doc/v2_direction.md` 后面：
 
 - `v2_direction.md`：v2 想解决什么问题、整体态度是什么。
-- 本文：代码如何切层、M0 当前怎么运行、后续扩展边界在哪里。
+- 本文：代码如何切层、M1 当前怎么运行、后续扩展边界在哪里。
 
 ## 1. v1 中要解决的问题
 
@@ -23,9 +23,9 @@ v2 不继续扩展大 Agent 类，而是从 runtime、graph、node、context、t
 ```text
 app / tui                              # v1 REPL/TUI，暂不接 v2
 ─────────────────────────
-agents          预置 graph 的薄壳
+agents          预置 compiled graph 的薄壳
 ─────────────────────────
-orchestration   Graph / Node / GraphEngine
+orchestration   Graph / CompiledGraph / Node / GraphEngine
 ─────────────────────────
 runtime         Run / RunState / Step / Event
 ─────────────────────────
@@ -38,28 +38,39 @@ llm             沿用 v1 BaseLLM / LLMFactory
 
 当前约束：
 
-- `agents/` 只装配 graph，不承载复杂业务逻辑。
+- `agents/` 只装配 `CompiledGraph`，不承载运行时主循环。
 - `orchestration/` 推进 node，记录 step，更新 run state。
 - `context/` 决定 memory 如何投影成一次 LLM call 的上下文。
 - `tools/` 负责工具 schema、调用、policy、结果规范化。
 - v2 暂时复用 v1 的 `core.llm`，不重写模型层。
 
-## 3. M0 当前实现
+## 3. M1 当前实现
 
-M0 目标是跑通最小 ReAct：
+M0 跑通了最小 ReAct：
 
 ```text
 LLMNode -> RouterNode -> ToolNode -> LLMNode -> RouterNode(done)
 ```
 
+M1 在此基础上新增了状态图组合：
+
+```text
+PlanSolve:  planner -> executor <-> executor_tools -> summarizer
+Reflection: generator <-> generator_tools -> critic -> improver <-> improver_tools
+Hybrid:     plan_decider -> (planner)? -> react <-> react_tools
+```
+
 入口：
 
 - `core_v2/agents/react.py`：`build_react_graph(llm, tool_executor)`
+- `core_v2/agents/plan_solve.py`：`build_plan_solve_graph(llm, tool_executor)`
+- `core_v2/agents/reflection.py`：`build_reflection_graph(llm, tool_executor, reflection_rounds=2)`
+- `core_v2/agents/react_plan_solve.py`：`build_react_plan_solve_graph(llm, tool_executor)`
 - `core_v2/orchestration/engine.py`：`GraphEngine.run(graph, run, on_event=...)`
-- `tests/v2/test_m0.py`：最小行为回归
-- `tests/v2/react_playground.py`：v2 ReAct playground
+- `tests/v2/`：M0/M1 行为回归
+- `tests/v2/react_playground.py`、`tests/v2/react_plan_solve_playground.py`：v2 playground
 
-M0 不做：
+M1 不做：
 
 - context 压缩
 - artifact store
@@ -88,7 +99,7 @@ M0 不做：
 - `pending_tool_calls: list[ToolCall]`
 - `data`
 
-`pending_tool_calls` 是 M0 ReAct 节点之间的显式协议。`LLMNode` 产出 tool calls 后由 `GraphEngine` 写入，`RouterNode` 和 `ToolNode` 读取，`ToolNode` 完成 observations 后由 `GraphEngine` 清空。
+`pending_tool_calls` 是 LLM node 和 tool node 之间的显式协议。`LLMNode` 产出 tool calls 后由 `GraphEngine` 写入，`RouterNode` / `ConditionalRoute` / `ToolNode` 读取，`ToolNode` 完成 observations 后由 `GraphEngine` 清空。
 
 `data` 保留给后续实验，但不再承载 ReAct tool call 主路径。
 
@@ -112,25 +123,38 @@ M0 不做：
 
 ### Graph
 
-`Graph` 当前是轻量数据结构：
+`Graph` 当前是纯拓扑数据结构：
 
 - `nodes: dict[str, Node]`
 - `entry: str`
 - `edges: list[Edge]`
+- `conditional_routes: list[ConditionalRoute]`
+- `metadata`
 
-`Edge.condition` 目前还没有 evaluator。M0 的条件路由通过 `RouterNode` 完成。后续要么实现 edge condition，要么删除该字段避免误导。
+`Edge` 只表示 direct edge。多分支路由用 `ConditionalRoute` 表示：route 函数返回 path label，`path_map` 把 label 映射到目标 node 或 `None`（END）。
+
+`CompiledGraph` 包装 graph-level runtime 配置：
+
+- `graph`
+- `context_builder`
+- `initial_state`
+- `metadata`
+
+这样低层 `Graph` 不依赖 context/runtime 配置，而 agent builder 仍可返回一个可直接交给 `GraphEngine.run()` 的对象。
 
 ### GraphEngine
 
 `GraphEngine` 负责：
 
+- 接收 `Graph | CompiledGraph`。
 - 根据 `graph.entry` 或 `run.state.current_node` 找到当前节点。
-- 用 `ContextBuilder` 为每个 node 构造 `ContextWindow`。
+- 用 compiled graph 的 `ContextBuilder` 或 engine 默认 builder 为每个 node 构造 `ContextWindow`。
 - 执行 node。
-- 将普通 messages 写入 `MemoryStore`。
-- 将 `ToolObservation` 按 `ItemKind.TOOL_RESULT` 写入 `MemoryStore`。
+- 将普通 messages 写入 `MemoryStore`，并标注 `node_id`、`step_id`、`run_id`。
+- 将 `ToolObservation` 按 `ItemKind.TOOL_RESULT` 写入 `MemoryStore`，并标注 `node_id`、`step_id`、`run_id`。
 - 根据 `NodeResult.tool_calls` / `tool_observations` 更新 `RunState.pending_tool_calls`。
 - 记录 `Step` 和 typed events。
+- 按 `NodeResult.next_node`、`ConditionalRoute`、direct `Edge` 的顺序选择下一节点。
 
 ### Nodes
 
@@ -142,7 +166,7 @@ M0 不做：
 | `RouterNode` | 根据 `RunState.pending_tool_calls` 决定是否进入 `ToolNode` |
 | `ToolNode` | 执行 pending tool calls，产出结构化 `ToolObservation` |
 
-`LLMNode` 是唯一的流式装配点。非流式行为由调用方“不订阅 event”得到，而不是另写一套流程。
+`LLMNode` 是唯一的流式装配点，并且不持有 `ToolExecutor`。它只消费 `ContextWindow.messages` 和 `ContextWindow.tools`，工具 schema 暴露由 context policy 决定。
 
 ## 6. Context
 
@@ -152,16 +176,18 @@ v2 明确区分 memory 和 context：
 - `ContextBuilder` 是投影策略。
 - `ContextWindow` 是某一次 node/LLM call 实际看到的 messages/tools/token report。
 
-当前只有 `FullHistoryBuilder`：
+通用 context 层包含 `FullHistoryBuilder`：
 
 - `ItemKind.MESSAGE` 原样进入 messages。
 - `ItemKind.TOOL_RESULT` 中的 `ToolObservation` 通过 `to_message()` 投影成 OpenAI tool message。
 
 这保证了 tool result 在 memory 中是结构化对象，但给 LLM 的上下文仍符合 OpenAI tool calling 协议。
 
+M1 的 graph-aware context policy 位于 `orchestration/context.py`，包含 `GraphContextBuilder`、`NodeContextPolicy` 和基于 `node_id` / `run_id` 的 memory helper。它不放在 `context/` 层，避免底层 context 依赖 graph 语义。
+
 ## 7. Tools
 
-M0 工具层包含：
+当前工具层包含：
 
 - `ToolDefinition`
 - `RiskLevel`
@@ -197,28 +223,36 @@ LLM stream chunks
 
 ## 8. Agent Thin Shell
 
-`core_v2/agents/react.py` 只负责装配 graph：
+`core_v2/agents/*.py` 只负责装配 compiled graph：
 
 ```text
-llm -> router -> tools -> llm
+react:            llm -> router -> tools -> llm
+plan_solve:       planner -> executor <-> tools -> summarizer
+reflection:       generator <-> tools -> critic -> improver <-> tools
+react_plan_solve: plan_decider -> (planner)? -> react <-> tools
 ```
 
 这符合 v2 原则：Agent 是预置 graph 配置，不是编排 runtime 本身。
 
 ## 9. Tests And Playground
 
-`tests/v2/test_m0.py` 覆盖：
+`tests/v2/` 覆盖：
 
 - 最小 ReAct graph 能跑完整 LLM/tool/LLM loop。
 - `ToolObservation` 能投影成 tool message。
 - `RunState.pending_tool_calls` 在 tool execution 后清空。
 - `LocalToolProvider.schemas()` 和 `ToolExecutor.schemas()` 输出一致。
 - node 异常会记录 failed step 和 `NODE_FAILED` event。
+- `ConditionalRoute` 在 step/memory 写入后执行，并能显式路由到 END。
+- PlanSolve 的 plan / clarification / executor tool loop / summarize 路径。
+- Reflection 的 generator/improver tool loop 和 rounds 路径。
+- ReAct 主、按需 Plan 辅助 graph 的 plan/direct 两条路径。
 
 `tests/v2/react_playground.py` 提供 v2 ReAct 交互入口：
 
 ```bash
 PYTHONPATH=. uv run python tests/v2/react_playground.py
+PYTHONPATH=. uv run python tests/v2/react_plan_solve_playground.py
 PYTHONPATH=. uv run python tests/v2/react_playground.py --provider openrouter
 PYTHONPATH=. uv run python tests/v2/react_playground.py --provider local --model Qwen3.6-27B
 ```
@@ -230,7 +264,7 @@ playground 使用 `MemoryStore + GraphEngine + build_react_graph`，不是 v1 au
 | 阶段 | 内容 |
 |---|---|
 | M0 | runtime + graph engine + LLMNode / ToolNode / RouterNode + ReAct 跑通 |
-| M1 | PlanSolve / Reflection 改写成 Graph，验证组合性 |
+| M1 | PlanSolve / Reflection / ReAct+Plan 改写成 Graph，验证组合性 |
 | M2 | PolicySet 规则、MCP provider、ArtifactStore、approval/denial 语义 |
 | M3 | ContextBuilder 策略：Recent / Summarizing / compressed tool observations |
 | M4 | typed Event 接到 TUI，弃用旧 `on_event` |
@@ -239,21 +273,22 @@ playground 使用 `MemoryStore + GraphEngine + build_react_graph`，不是 v1 au
 
 M0 的重点是让抽象可运行，而不是实现完整产品能力。后续每一步都应该用测试和 playground 验证抽象是否仍然干净。
 
-### M1: PlanSolve / Reflection Graph 化
+### M1: PlanSolve / Reflection Graph 化（已完成）
 
 目标：验证 v2 的组合性，而不是增加新能力。
 
-要做：
+已完成：
 
 - 新增 `core_v2/agents/plan_solve.py`，用 graph 装配 planner、executor、summarizer。
 - 新增 `core_v2/agents/reflection.py`，用 graph 装配 generator、critic、improver。
-- 允许不同 LLMNode 使用不同 prompt/context policy。
-- 给 RouterNode 或 graph 装配层提供简单计数路由，例如 reflection rounds。
-- 为 PlanSolve / Reflection 增加 v2 playground 或测试入口。
+- 新增 `core_v2/agents/react_plan_solve.py`，由模型按需决定是否引入辅助 plan。
+- 通过 `CompiledGraph + GraphContextBuilder` 允许不同 node 使用不同 prompt/context/tools。
+- 用 `ConditionalRoute` 表达多分支路由，例如 done/tools/loop/rounds/direct/plan。
+- 为 PlanSolve / Reflection / ReAct+Plan 增加 v2 测试。
 
 验收标准：
 
-- PlanSolve 和 Reflection 不需要继承新 Agent 基类，只是返回 Graph。
+- PlanSolve 和 Reflection 不需要继承新 Agent 基类，只是返回 `CompiledGraph`。
 - 每个 phase 的 node 执行都能产生 Step 和 typed Event。
 - phase 组合逻辑主要在 graph 装配处，不能重新出现 v1 那种大段 run/run_stream 复制。
 
@@ -263,11 +298,14 @@ M0 的重点是让抽象可运行，而不是实现完整产品能力。后续�
 - 不做复杂 human clarification。
 - 不把 v2 接入统一 REPL。
 
-主要设计问题：
+M1 设计决定：
 
-- phase prompt 放在 node 配置里，还是 graph builder 参数里？
-- 多 phase memory 是共用一个 MemoryStore，还是用 metadata/channel 区分？
-- phase 之间传递结构化结果，是进入 RunState 还是 MemoryStore？
+- `LLMNode` 不知道 phase/prompt/tools，只调用 LLM API。
+- phase prompt/tools/context policy 放在 `CompiledGraph.context_builder`。
+- `Graph` 保持拓扑对象；`CompiledGraph` 承载 context builder 和 initial state。
+- `Edge` direct-only；多分支条件用 `ConditionalRoute`。
+- phase 产物优先保存在 memory/steps，context helper 按 `node_id` / `run_id` 派生输入。
+- route 函数保持无副作用。
 
 ### M2: Policy / MCP Provider / Artifact
 
@@ -418,9 +456,8 @@ M0 的重点是让抽象可运行，而不是实现完整产品能力。后续�
 
 ## 11. 当前开放问题
 
-- `Edge.condition` 是否应该实现，还是从 M0 数据结构里删掉？
 - approval/denial 的正式模型放在 `ToolExecutor`、`ToolNode`，还是 `HumanApprovalNode`？
 - `RunState.data` 是否保留为 escape hatch，还是尽快替换成 typed state patch？
-- `ContextBuilder` 应绑定到 node、graph，还是 engine？
+- `CompiledGraph.context_builder` 是否需要升级成更正式的 policy schema？
 - `ToolResult.artifacts` 的第一种真实 backend 选内存还是文件？
 - v2 何时接入 `app/` 和 `tui/`，以及是否需要 `main.py --v2`？

@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+import pytest
+
+from core_v2.orchestration.graph import ConditionalRoute, Edge, Graph
+from core_v2.orchestration.engine import GraphEngine
+from core_v2.orchestration.node import NodeContext, NodeResult
+from core_v2.runtime.run import Run
+from core_v2.context.memory_store import MemoryStore
+
+
+class TextNode:
+    def __init__(self, id: str, text: str):
+        self.id = id
+        self.text = text
+
+    async def run(self, ctx: NodeContext) -> NodeResult:
+        return NodeResult(
+            messages=[{"role": "assistant", "content": self.text}],
+            output_text=self.text,
+        )
+
+
+@pytest.mark.asyncio
+async def test_conditional_edges_see_latest_step_and_memory_before_routing():
+    run = Run(id="run_edges", memory=MemoryStore())
+    seen = {}
+
+    def route(current_run: Run, current: str) -> str:
+        seen["current"] = current
+        seen["step_text"] = current_run.state.steps[-1].output.text
+        seen["memory_text"] = list(current_run.memory.items())[-1].content["content"]
+        return "chosen"
+
+    graph = Graph(
+        nodes={
+            "start": TextNode("start", "go"),
+            "chosen": TextNode("chosen", "done"),
+            "fallback": TextNode("fallback", "wrong"),
+        },
+        entry="start",
+        conditional_routes=[
+            ConditionalRoute("start", route, {"chosen": "chosen"}, name="test_route")
+        ],
+        edges=[
+            Edge("start", "fallback"),
+        ],
+    )
+
+    await GraphEngine(max_steps=3).run(graph, run)
+
+    assert seen == {"current": "start", "step_text": "go", "memory_text": "go"}
+    assert [step.node_id for step in run.state.steps] == ["start", "chosen"]
+
+
+@pytest.mark.asyncio
+async def test_graph_stops_when_no_edge_matches():
+    run = Run(id="run_no_edge", memory=MemoryStore())
+    graph = Graph(
+        nodes={"start": TextNode("start", "stop")},
+        entry="start",
+        conditional_routes=[
+            ConditionalRoute("start", lambda _run, _current: None, {"missing": "missing"})
+        ],
+    )
+
+    await GraphEngine(max_steps=2).run(graph, run)
+
+    assert run.state.done is True
+    assert run.state.current_node is None
+    assert [step.node_id for step in run.state.steps] == ["start"]
+
+
+@pytest.mark.asyncio
+async def test_conditional_route_can_end_without_taking_direct_fallback():
+    run = Run(id="run_route_end", memory=MemoryStore())
+    graph = Graph(
+        nodes={
+            "start": TextNode("start", "stop"),
+            "fallback": TextNode("fallback", "wrong"),
+        },
+        entry="start",
+        conditional_routes=[
+            ConditionalRoute("start", lambda _run, _current: "end", {"end": None})
+        ],
+        edges=[Edge("start", "fallback")],
+    )
+
+    await GraphEngine(max_steps=2).run(graph, run)
+
+    assert run.state.done is True
+    assert [step.node_id for step in run.state.steps] == ["start"]

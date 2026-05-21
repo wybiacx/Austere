@@ -1,20 +1,45 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from collections.abc import Callable
+from typing import Any
 
 from core_v2.orchestration.node import Node
+
+RouteFn = Callable[[Any, str], str | None]
 
 @dataclass
 class Edge:
     source: str
-    target: str
-    condition: str | None = None
+    target: str | None
+
+
+@dataclass
+class ConditionalRoute:
+    source: str
+    route: RouteFn
+    path_map: dict[str, str | None] = field(default_factory=dict)
+    name: str = ""
+
+    def resolve(self, run: Any, current: str) -> tuple[bool, str | None]:
+        key = self.route(run, current)
+        if key is None:
+            return False, None
+        if not self.path_map:
+            return True, key
+        try:
+            return True, self.path_map[key]
+        except KeyError as exc:
+            route_name = self.name or self.source
+            raise KeyError(f"route {route_name!r} returned unknown path {key!r}") from exc
 
 @dataclass
 class Graph:
     nodes: dict[str, Node]
     entry: str
     edges: list[Edge] = field(default_factory=list)
+    conditional_routes: list[ConditionalRoute] = field(default_factory=list)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def get_node(self, node_id: str) -> Node:
         try:
@@ -24,6 +49,6 @@ class Graph:
 
     def default_next(self, node_id: str) -> str | None:
         for edge in self.edges:
-            if edge.source == node_id and edge.condition is None:
+            if edge.source == node_id:
                 return edge.target
         return None

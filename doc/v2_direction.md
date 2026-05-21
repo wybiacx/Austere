@@ -4,7 +4,7 @@
 
 当前仓库已经完成了 v1 学习目标：能清楚展示 tool calling loop、流式输出、MCP 工具接入、REPL/TUI、Plan-Solve、Reflection 等基本模式。但如果继续叠加更复杂的 agent 编排，不应该在现有 austere agent 类里继续硬扩展。
 
-v2 的方向已经落到 `core_v2/`：保留 `core/agent/austere_*` 作为 v1/learning baseline，在旁边实现 runtime-first 的 M0 原型。M0 已经能通过 `GraphEngine + LLMNode + RouterNode + ToolNode` 跑通最小 ReAct，并用 `tests/v2/test_m0.py` 固定基础行为。
+v2 的方向已经落到 `core_v2/`：保留 `core/agent/austere_*` 作为 v1/learning baseline，在旁边实现 runtime-first 原型。M0 已经能跑通最小 ReAct；M1 已经把 PlanSolve、Reflection、以及 ReAct 主/Plan 辅助的 hybrid graph 落到 `CompiledGraph + GraphEngine + LLMNode + ToolNode + ConditionalRoute` 上，并用 `tests/v2/` 固定基础行为。
 
 ## Current Constraints
 
@@ -25,11 +25,12 @@ v2 的原则是：Agent 是 graph/runtime 的薄封装，不是最底层抽象�
 
 v1 的 `MemoryBuffer` 同时承担 conversation history、token budget、pruning、system prompt 管理、usage 更新等职责。
 
-v2 已经在 M0 中拆开：
+v2 已经拆开：
 
 - `MemoryStore` 保存真实记忆项，包括 message 和结构化 tool observation。
 - `ContextBuilder` 在每次 LLM 调用前把 memory 投影成 `ContextWindow`。
-- `FullHistoryBuilder` 是当前唯一策略：message 原样进入上下文，tool observation 通过 `to_message()` 投影成 OpenAI tool message。
+- `FullHistoryBuilder` 是通用策略：message 原样进入上下文，tool observation 通过 `to_message()` 投影成 OpenAI tool message。
+- M1 的 graph-aware context policy 位于 `orchestration/context.py`，因为它依赖 `node_id` / `run_id` 这类 graph metadata。
 
 核心原则保持不变：
 
@@ -40,7 +41,7 @@ v2 已经在 M0 中拆开：
 
 ### Tools 和 MCP 权限模型仍需继续演进
 
-M0 已经把工具执行拆成 `ToolProvider`、`ToolExecutor`、`PolicySet`、`ToolInvocation`、`ToolResult`、`ToolObservation`，但权限模型仍是最小版。
+M0/M1 已经把工具执行拆成 `ToolProvider`、`ToolExecutor`、`PolicySet`、`ToolInvocation`、`ToolResult`、`ToolObservation`，但权限模型仍是最小版。
 
 当前状态：
 
@@ -70,6 +71,8 @@ Run
 Graph
   Node
   Edge
+  ConditionalRoute
+  CompiledGraph
   GraphEngine
 
 Node
@@ -80,7 +83,7 @@ Node
   SubGraphNode           # post-M0
 ```
 
-M0 当前已经实现：
+当前已经实现：
 
 - `Run` / `RunState`
 - `Step` / `StepOutput` / `Usage`
@@ -88,19 +91,23 @@ M0 当前已经实现：
 - `MemoryStore` / `ContextWindow` / `FullHistoryBuilder`
 - `ToolCall` / `ToolInvocation` / `ToolResult` / `ToolObservation`
 - `ToolProvider` / `LocalToolProvider` / `ToolExecutor` / `PolicySet`
-- `Graph` / `Edge` / `GraphEngine`
+- `Graph` / `Edge` / `ConditionalRoute` / `CompiledGraph` / `GraphEngine`
 - `LLMNode` / `ToolNode` / `RouterNode`
 - `build_react_graph()`
+- `build_plan_solve_graph()`
+- `build_reflection_graph()`
+- `build_react_plan_solve_graph()`
 - `tests/v2/react_playground.py`
+- `tests/v2/react_plan_solve_playground.py`
 
 ## Migration Path
 
 1. 保持 v1 austere agents 的定位：learning baseline 和行为参考，不继续向里面塞复杂编排能力。
 2. 在 `core_v2/` 继续完善 runtime-first 原型。
-3. 以 M0 为基线，先让 ReAct 的节点协议、memory/context 投影、tool observation 数据流稳定。
-4. M1 再迁移 Plan-Solve 和 Reflection 为 graph 组合，验证复杂编排是否自然。
+3. 以 M0 为基线，让 ReAct 的节点协议、memory/context 投影、tool observation 数据流稳定。
+4. M1 已完成 Plan-Solve 和 Reflection 的 graph 组合，并新增 ReAct 主/按需 Plan 辅助的 hybrid graph。
 5. M2 补齐 policy、artifact、MCP provider、approval/denial 语义。
-6. M3 以后再考虑 TUI 接入、Run 持久化、断点恢复和是否拆独立仓库。
+6. M3 以后再考虑更完整的 context 策略、TUI 接入、Run 持久化、断点恢复和是否拆独立仓库。
 
 ## When To Create A New Repository
 
@@ -116,17 +123,18 @@ M0 当前已经实现：
 
 ## Near-term Design Questions
 
-M0 已经回答或部分回答的问题：
+M0/M1 已经回答或部分回答的问题：
 
 - v2 选择轻量 custom graph runtime，而不是直接引入 LangGraph。
-- node 间主协议先通过 `RunState.pending_tool_calls`、`NodeResult` 和 `MemoryStore` 表达。
+- node 间主协议先通过 `RunState.pending_tool_calls`、`NodeResult`、`MemoryStore` 和 conditional route 表达。
 - tool result 默认先变成结构化 `ToolObservation` 存入 memory，再由 context builder 投影成 message。
 - typed event 已经替代 v1 的三字符串 callback。
+- `Edge` 保持 direct-only；多分支路由用 `ConditionalRoute`。
+- `Graph` 保持拓扑对象；`CompiledGraph` 承载 context builder 和 initial state。
 
 仍待处理：
 
-- `Edge.condition` 是保留并实现，还是删除避免误导？
 - approval/denial 是 inline 异步等待，还是进入 `HumanApprovalNode` 暂停图？
-- 多 phase graph 的 context policy 绑定在 node、graph，还是 engine？
+- 多 phase graph 的 context policy 当前绑定在 `CompiledGraph`，后续是否需要更强的 policy schema？
 - artifact store 使用内存、文件，还是对象存储？
 - MCP provider 的 trust boundary 和 policy 配置格式如何落地？

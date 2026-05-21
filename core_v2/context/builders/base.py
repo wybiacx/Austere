@@ -8,4 +8,11 @@ from core_v2.runtime.run import RunState
 
 
 class ContextBuilder(Protocol):
-    async def build(self, store: MemoryStore, *, node_id: str, state: RunState) -> ContextWindow: ...
+    async def build(
+        self,
+        store: MemoryStore,
+        *,
+        node_id: str,
+        state: RunState,
+        run_id: str | None = None,
+    ) -> ContextWindow: ...

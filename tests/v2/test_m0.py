@@ -17,9 +17,11 @@ from core_v2.tools.providers.local import LocalToolProvider
 class FakeStreamingLLM:
     def __init__(self):
         self.calls = 0
+        self.tools_seen = []
 
     async def generate_stream(self, messages, tools=None):
         self.calls += 1
+        self.tools_seen.append(tools)
         if self.calls == 1:
             yield StreamChunk(delta_type="reasoning", text="need tool", reasoning_field="reasoning")
             yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="call_1")
@@ -60,12 +62,14 @@ async def test_m0_react_graph_runs_llm_tool_loop():
     memory.append_message({"role": "user", "content": "say hello with a tool"})
     run = Run(id="run_1", memory=memory)
     executor = ToolExecutor(_provider())
-    graph = build_react_graph(FakeStreamingLLM(), executor)
+    llm = FakeStreamingLLM()
+    graph = build_react_graph(llm, executor)
     events = []
 
     result = await GraphEngine(max_steps=10).run(graph, run, on_event=events.append)
 
     assert result.state.done is True
+    assert llm.tools_seen[0] == executor.schemas()
     assert [step.node_id for step in result.state.steps] == ["llm", "router", "tools", "llm", "router"]
     assert result.state.pending_tool_calls == []
     assert result.state.steps[0].output.tool_calls[0].name == "echo"

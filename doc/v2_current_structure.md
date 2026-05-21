@@ -1,13 +1,17 @@
 # v2 Current Structure
 
-本文是 `core_v2/` 当前 M0 代码结构说明。它描述“现在已经有什么”，不同于 `v2_architecture.md` 的设计方向。
+本文描述 `core_v2/` 当前 M1 代码结构。它记录“现在已经有什么”，不同于 `v2_architecture.md` 的长期设计路线。
 
 ## Directory Map
 
 ```text
 core_v2/
 ├── agents/
-│   └── react.py                    # build_react_graph()
+│   ├── react.py                    # build_react_graph()
+│   ├── plan_solve.py               # build_plan_solve_graph()
+│   ├── reflection.py               # build_reflection_graph()
+│   ├── react_plan_solve.py         # ReAct 主、按需辅助 plan graph
+│   └── prompts.py                  # v2 graph prompt constants
 ├── context/
 │   ├── memory_store.py             # MemoryStore, MemoryItem, ItemKind
 │   ├── window.py                   # ContextWindow, TruncationReport
@@ -17,7 +21,9 @@ core_v2/
 ├── llm/
 │   └── __init__.py                 # re-export v1 BaseLLM / LLMFactory
 ├── orchestration/
-│   ├── graph.py                    # Graph, Edge
+│   ├── graph.py                    # Graph, Edge, ConditionalRoute
+│   ├── spec.py                     # CompiledGraph
+│   ├── context.py                  # GraphContextBuilder + node-aware helpers
 │   ├── engine.py                   # GraphEngine
 │   ├── node.py                     # Node protocol, NodeContext, NodeResult
 │   └── nodes/
@@ -41,23 +47,26 @@ core_v2/
         └── local.py                # LocalToolProvider
 
 tests/v2/
-├── test_m0.py                      # M0 regression tests
-└── react_playground.py             # v2 ReAct interactive playground
+├── test_m0.py
+├── test_m1_graph.py
+├── test_m1_plan_solve.py
+├── test_m1_reflection.py
+├── test_m1_react_plan_solve.py
+├── react_playground.py
+└── react_plan_solve_playground.py
 ```
 
 ## Runtime Layer
 
 `runtime/` defines data produced by a run.
 
-### Run
-
-`Run` is the top-level object for one execution. It currently holds:
+`Run` contains:
 
 - `id`
-- `memory`
-- `state`
+- `memory: MemoryStore`
+- `state: RunState`
 
-`RunState` holds mutable execution state:
+`RunState` contains:
 
 - `iteration`
 - `steps`
@@ -66,73 +75,68 @@ tests/v2/
 - `pending_tool_calls`
 - `data`
 
-`pending_tool_calls` is the explicit M0 protocol between `LLMNode`, `RouterNode`, and `ToolNode`.
+`pending_tool_calls` remains the explicit protocol between `LLMNode` and `ToolNode`. `LLMNode` emits typed `ToolCall` objects, `GraphEngine` stores them on `RunState`, and `ToolNode` consumes them into `ToolObservation` objects.
 
-### Step
+`Step` records one node execution: input `ContextWindow`, `StepOutput`, usage, duration, and typed events. `StepOutput` stores text, reasoning, errors, tool calls, and tool observations.
 
-`Step` records one node execution:
-
-- `id`
-- `node_id`
-- `inputs: ContextWindow`
-- `output: StepOutput`
-- `usage`
-- `duration_ms`
-- `events`
-
-`StepOutput` currently stores:
-
-- text and reasoning
-- error text for failed nodes
-- typed `ToolCall` objects
-- structured `ToolObservation` objects
-
-### Event
-
-`Event` is the typed event model. Current event kinds cover:
-
-- text/reasoning deltas
-- tool call lifecycle
-- node started/completed/failed
-- run completed
-- content fallback
+`Event` is the typed event model used by `GraphEngine`, `LLMNode`, and `ToolNode`.
 
 ## Orchestration Layer
 
-`orchestration/` runs graphs.
+`orchestration/` runs graphs and owns graph-aware composition helpers.
 
-### Graph
+### Graph And CompiledGraph
 
-`Graph` contains:
+`Graph` is pure topology:
 
-- `nodes`
-- `entry`
-- `edges`
+- `nodes: dict[str, Node]`
+- `entry: str`
+- `edges: list[Edge]`
+- `conditional_routes: list[ConditionalRoute]`
+- `metadata`
 
-`Edge.condition` exists but is not evaluated yet. Conditional behavior in M0 is implemented through `RouterNode`.
+`Edge` is direct-only: `source -> target`.
+
+`ConditionalRoute` models multi-branch routing. Its route function returns a path label, and `path_map` maps labels to target node ids or `None` for END. This avoids mixing direct fallback edges and boolean conditional edges.
+
+`CompiledGraph` wraps runtime composition concerns:
+
+- `graph`
+- `context_builder`
+- `initial_state`
+- `metadata`
+
+Agent builders return `CompiledGraph` so callers can pass one object to `GraphEngine.run()`, while the low-level `Graph` type stays independent of context/runtime configuration.
 
 ### GraphEngine
 
-`GraphEngine.run()` repeatedly:
+`GraphEngine.run()` accepts `Graph | CompiledGraph` and repeatedly:
 
-1. Builds a `ContextWindow` for the current node.
-2. Emits `NODE_STARTED`.
-3. Runs the node.
-4. Writes messages and tool observations to `MemoryStore`.
-5. Updates `RunState.pending_tool_calls`.
-6. Emits `NODE_COMPLETED`.
-7. Records a `Step`.
-8. Moves to the next node or marks the run done.
+1. Applies `CompiledGraph.initial_state` into `RunState.data` using `setdefault`.
+2. Builds a `ContextWindow` for the current node using the compiled context builder or engine default builder.
+3. Emits `NODE_STARTED`.
+4. Runs the node.
+5. Writes assistant messages and tool observations to `MemoryStore`, tagging graph-produced items with `node_id`, `step_id`, and `run_id`.
+6. Updates `RunState.pending_tool_calls`.
+7. Emits `NODE_COMPLETED`.
+8. Records a `Step`.
+9. Chooses the next node from `NodeResult.next_node`, then `ConditionalRoute`, then direct `Edge`.
 
 If a node raises, `_run_node()` emits `NODE_FAILED`, records a failed `Step`, keeps `current_node` at the failed node, and re-raises the original exception.
 
 ### Nodes
 
-`LLMNode` calls `BaseLLM.generate_stream()`, emits streaming deltas, assembles assistant messages, and converts streamed tool-call fragments into typed `ToolCall` objects.
+`LLMNode` is intentionally pure: it only passes `ContextWindow.messages` and `ContextWindow.tools` to `BaseLLM.generate_stream()`, emits streaming deltas, assembles assistant messages, and returns typed tool calls.
 
-`RouterNode` chooses the next node. `react_route()` returns the tool node when `RunState.pending_tool_calls` is non-empty; otherwise it returns `None` to stop.
+`ToolNode` is the only built-in node that holds `ToolExecutor`. It executes `RunState.pending_tool_calls` and returns `ToolObservation` objects.
 
-`ToolNode` consumes `RunState.pending_tool_calls`, executes each call through `ToolExecutor`, and returns `ToolObservation` objects.
+`RouterNode` remains for the M0 ReAct graph and compatibility. M1 graphs use `ConditionalRoute` instead.
+
+### Graph-Aware Context
+
+`orchestration/context.py` contains `GraphContextBuilder`, `NodeContextPolicy`, and helpers for node-aware memory projection. It lives under `orchestration/` because it depends on graph metadata such as `node_id` and `run_id`.
+
+The neutral context layer still only defines `MemoryStore`, `ContextWindow`, `ContextBuilder`, and `FullHistoryBuilder`.
 
 ## Context Layer
 
@@ -145,120 +149,124 @@ Current `ItemKind` values:
 - `ARTIFACT`
 - `SUMMARY`
 
-M0 uses:
+`FullHistoryBuilder` projects all message items directly and tool observations via `ToolObservation.to_message()`.
 
-- `MESSAGE` for user/system/assistant messages.
-- `TOOL_RESULT` for structured `ToolObservation` objects.
-
-`FullHistoryBuilder` projects memory into model context:
-
-- message items are appended directly.
-- tool observations are converted via `ToolObservation.to_message()`.
-
-This is the first concrete split between memory and context: memory stores structured objects, context contains provider-facing messages.
+Graph-specific context policy is not placed in `context/`; it is in `orchestration/context.py` so lower context abstractions do not depend on graph/node semantics.
 
 ## Tools Layer
 
-The M0 tools layer is split into definitions, providers, executor, invocation, result, and observation.
+The M1 tools layer is still the M0 tool layer:
 
-### ToolDefinition And Provider
+- `ToolDefinition`
+- `RiskLevel`
+- `ToolProvider`
+- `LocalToolProvider`
+- `ToolExecutor`
+- `ToolInvocation`
+- `ToolCall`
+- `ToolResult`
+- `ToolObservation`
+- `PolicySet`
 
-`ToolDefinition` stores name, description, JSON schema, risk level, provider name, and metadata. It can render itself as OpenAI function schema.
+`PolicySet` currently defaults to `ALLOW`. Complete policy, approval, MCP provider, and artifact handling remain post-M1 work.
 
-`ToolProvider` exposes:
+## Agent Graphs
 
-- `list()`
-- `schemas()`
-- `invoke(name, arguments)`
+### ReAct
 
-`LocalToolProvider` is the current provider implementation. It maps tool names to Python callables.
-
-### ToolExecutor
-
-`ToolExecutor` is the single execution entrypoint:
-
-1. Build a policy `Invocation`.
-2. Ask `PolicySet.decide()`.
-3. Optionally deny before execution.
-4. Invoke provider.
-5. Normalize exceptions into `ToolResult(status="error")`.
-
-`PolicySet` currently defaults to `ALLOW`.
-
-### ToolCall / ToolInvocation / ToolResult / ToolObservation
-
-`ToolCall` is the typed form of an LLM-requested tool call. It preserves the raw OpenAI-shaped dict and can project itself back into OpenAI format.
-
-`ToolInvocation` is the executor-facing call request.
-
-`ToolResult` is the provider/runtime execution result:
-
-- `status`
-- `text`
-- `data`
-- `artifacts`
-- `error`
-- `exit_code`
-- `duration_ms`
-- `metadata`
-
-`ToolObservation` is the agent-facing observation of a completed tool call:
-
-- `tool_call_id`
-- `tool_name`
-- `arguments`
-- `result`
-
-It projects into an LLM tool message with `to_message()`.
-
-## ReAct M0 Flow
-
-The current ReAct graph is built by `build_react_graph()`:
+`build_react_graph()` returns a `CompiledGraph` for the M0-compatible flow:
 
 ```text
 llm -> router -> tools -> llm
 ```
 
-Detailed flow:
+It still uses `RouterNode` for the pending-tool decision. Tool schemas are exposed through the compiled graph context builder, not through `LLMNode`.
 
-1. User/system messages already exist in `MemoryStore`.
-2. `GraphEngine` enters `LLMNode`.
-3. `FullHistoryBuilder` builds messages.
-4. `LLMNode` streams response chunks.
-5. If tool calls appear, `LLMNode` returns typed `ToolCall` objects.
-6. `GraphEngine` writes assistant message and sets `RunState.pending_tool_calls`.
-7. `RouterNode` sees pending calls and routes to `ToolNode`.
-8. `ToolNode` executes calls and returns `ToolObservation` objects.
-9. `GraphEngine` stores observations and clears `pending_tool_calls`.
-10. Edge routes back to `LLMNode`.
-11. The next LLM call sees tool messages via context projection.
-12. If no tool calls appear, `RouterNode` stops the graph.
+### PlanSolve
+
+`build_plan_solve_graph()` returns:
+
+```text
+planner
+  -> executor        route: plan
+  -> END             route: clarification
+
+executor
+  -> executor_tools  route: tools
+  -> summarizer      route: done
+  -> executor        route: loop
+
+executor_tools -> executor
+summarizer -> END
+```
+
+M1 does not implement interactive clarification. If the planner outputs `<clarification>`, the graph stops and preserves the planner output in memory/steps.
+
+### Reflection
+
+`build_reflection_graph()` returns:
+
+```text
+generator
+  -> generator_tools route: tools
+  -> critic          route: done and rounds > 0
+  -> END             route: done and rounds == 0
+  -> generator       route: loop
+
+critic -> improver
+
+improver
+  -> improver_tools route: tools
+  -> critic         route: done and more rounds
+  -> END            route: done and rounds complete
+  -> improver       route: loop
+```
+
+The route functions derive completed rounds from recorded steps and do not mutate `RunState.data`.
+
+### ReAct + Auxiliary Plan
+
+`build_react_plan_solve_graph()` is ReAct-first. A decider node asks the model whether the current turn needs an auxiliary plan:
+
+```text
+plan_decider
+  -> planner route: plan
+  -> react   route: direct
+
+planner -> react
+react
+  -> react_tools route: tools
+  -> END         route: no tools
+react_tools -> react
+```
+
+Only when the model decides `plan` does the graph inject an auxiliary plan into the ReAct context. Direct mode skips the planner.
 
 ## Testing And Playground
 
 Run v2 tests:
 
 ```bash
-uv run pytest tests/v2/test_m0.py
+uv run pytest tests/v2
 ```
 
-Run v2 ReAct playground:
+Run v2 playgrounds:
 
 ```bash
 PYTHONPATH=. uv run python tests/v2/react_playground.py
+PYTHONPATH=. uv run python tests/v2/react_plan_solve_playground.py
 PYTHONPATH=. uv run python tests/v2/react_playground.py --provider openrouter
 PYTHONPATH=. uv run python tests/v2/react_playground.py --provider local --model Qwen3.6-27B
 ```
 
-The playground uses the v2 graph/runtime path. It does not instantiate v1 `AustereReAct`.
+The playgrounds use the v2 graph/runtime path. They do not instantiate v1 `AustereReAct`.
 
 ## Current Limitations
 
 - `PolicySet` is only an allow-all stub.
 - approval/denial control flow is not implemented.
-- `Edge.condition` is not evaluated.
-- only `FullHistoryBuilder` exists.
 - no artifact store yet.
 - no MCP provider yet.
+- only `FullHistoryBuilder` and graph-specific policy builders exist; no token-aware compression.
 - no v2 REPL/TUI integration yet.
 - no Run persistence or resume.

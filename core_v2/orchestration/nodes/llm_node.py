@@ -7,14 +7,12 @@ from core_v2.orchestration.node import NodeContext, NodeResult
 from core_v2.runtime.event import EventKind
 from core_v2.runtime.step import Usage
 from core_v2.tools.call import ToolCall
-from core_v2.tools.executor import ToolExecutor
 
 
 class LLMNode:
-    def __init__(self, id: str, llm: BaseLLM, tool_executor: ToolExecutor | None = None):
+    def __init__(self, id: str, llm: BaseLLM):
         self.id = id
         self.llm = llm
-        self.tool_executor = tool_executor
 
     async def run(self, ctx: NodeContext) -> NodeResult:
         content = ""
@@ -23,7 +21,7 @@ class LLMNode:
         reasoning_details: list[dict[str, Any]] | None = None
         tool_calls: dict[int, dict[str, Any]] = {}
         usage: dict[str, Any] | None = None
-        tools = self.tool_executor.schemas() if self.tool_executor else ctx.window.tools
+        tools = ctx.window.tools
 
         async for chunk in self.llm.generate_stream(ctx.window.messages, tools or None):
             if chunk.delta_type == "text":

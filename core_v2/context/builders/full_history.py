@@ -7,7 +7,14 @@ from core_v2.runtime.run import RunState
 
 
 class FullHistoryBuilder(ContextBuilder):
-    async def build(self, store: MemoryStore, *, node_id: str, state: RunState) -> ContextWindow:
+    async def build(
+        self,
+        store: MemoryStore,
+        *,
+        node_id: str,
+        state: RunState,
+        run_id: str | None = None,
+    ) -> ContextWindow:
         messages = []
         for item in store.items():
             if item.kind == ItemKind.MESSAGE:

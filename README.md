@@ -23,9 +23,10 @@ PYTHONPATH=. python main.py --mcp --mcp-mode host \                 # host 模�
     --mcp-workspace /home/user/projects
 PYTHONPATH=. python main.py --mcp --stream                          # MCP + 流式输出
 
-# v2 M0 原型
-uv run pytest tests/v2/test_m0.py
+# v2 runtime-first 原型
+uv run pytest tests/v2
 PYTHONPATH=. uv run python tests/v2/react_playground.py
+PYTHONPATH=. uv run python tests/v2/react_plan_solve_playground.py
 ```
 
 ## 环境变量
@@ -87,19 +88,19 @@ agentic_learn/
 │   │       ├── filesystem_server.py #  read_file + write_file（host/sandbox 双模式）
 │   │       └── bash_server.py      #   run_bash（host/sandbox 双模式）
 │   └── logger.py               # 结构化日志（彩色控制台 + JSON 文件）
-├── core_v2/                    # v2 runtime-first 原型（M0）
+├── core_v2/                    # v2 runtime-first 原型（M1）
 │   ├── runtime/                #   Run / RunState / Step / Event
-│   ├── orchestration/          #   Graph / GraphEngine / Node / LLMNode / ToolNode
+│   ├── orchestration/          #   Graph / CompiledGraph / GraphEngine / Node / Context policy
 │   ├── context/                #   MemoryStore / ContextWindow / ContextBuilder
 │   ├── tools/                  #   ToolCall / ToolObservation / ToolExecutor / Provider
 │   ├── llm/                    #   复用 v1 LLM 抽象
-│   └── agents/                 #   预置 graph 薄壳（当前 build_react_graph）
+│   └── agents/                 #   预置 compiled graph（ReAct / PlanSolve / Reflection / Hybrid）
 ├── tests/                      # 测试与 Playground
 │   ├── agent/                  # Agent 测试和交互式 playground
 │   ├── llm/                    # LLM 流式推理测试和 E2E 测试
 │   ├── mcp/                    # MCP 配置与 safe_server 单元测试
 │   ├── tui/                    # TUI 授权选择器和工具结果预览测试
-│   ├── v2/                     # core_v2 M0 测试和 ReAct playground
+│   ├── v2/                     # core_v2 M0/M1 测试和 playground
 │   ├── tools/                  # 工具单元测试
 │   └── test_mcp/               # MCP 独立测试脚本（不参与 pytest）
 ├── main.py                     # 薄入口：CLI 参数解析 + 调用 app.repl
@@ -127,28 +128,38 @@ agentic_learn/
 
 所有 Agent 均使用相同的 `on_event(phase, event_type, detail)` 回调模式。支持的事件类型：`Thinking` / `Tool Call`（流式和非流式均有），`TextDelta` / `ReasoningDelta`（仅流式，逐块增量），`Content`（仅非流式——流式输出由 `TextDelta` 覆盖，无需重复）。`Tool Result` 会在 REPL 中展示前几行预览；`run_bash` 这类工具尾部的 `[exit code: N]` 会被提取到标题上显示，不重复占用正文。
 
-## core_v2 M0 Runtime
+## core_v2 M1 Runtime
 
 `core_v2/` 是 runtime-first 的 v2 原型，和 v1 `core/agent/austere_*` 并存。它当前不接入统一 REPL，主要用于验证 graph/runtime 抽象。
 
-M0 已实现：
+M1 当前已实现：
 
 - `Run` / `RunState` / `Step` / `Event`
 - `MemoryStore` / `ContextWindow` / `FullHistoryBuilder`
 - `ToolCall` / `ToolInvocation` / `ToolResult` / `ToolObservation`
 - `ToolProvider` / `LocalToolProvider` / `ToolExecutor` / `PolicySet`
-- `Graph` / `GraphEngine` / `LLMNode` / `RouterNode` / `ToolNode`
-- `build_react_graph()` 和 `tests/v2/react_playground.py`
+- `Graph` / `Edge` / `ConditionalRoute` / `CompiledGraph` / `GraphEngine`
+- `LLMNode` / `RouterNode` / `ToolNode`
+- `GraphContextBuilder` / `NodeContextPolicy`
+- `build_react_graph()` / `build_plan_solve_graph()` / `build_reflection_graph()` / `build_react_plan_solve_graph()`
+- `tests/v2/react_playground.py` 和 `tests/v2/react_plan_solve_playground.py`
 
-当前 ReAct graph：
+当前 v2 graph：
 
 ```text
-LLMNode -> RouterNode -> ToolNode -> LLMNode
+ReAct:            llm -> router -> tools -> llm
+PlanSolve:        planner -> executor <-> executor_tools -> summarizer
+Reflection:       generator <-> generator_tools -> critic -> improver <-> improver_tools
+ReAct+PlanSolve:  plan_decider -> (planner)? -> react <-> react_tools
 ```
 
 关键边界：
 
 - `MemoryStore` 存结构化 memory item；`ContextBuilder` 负责投影成模型 messages。
+- `Graph` 只描述拓扑；`CompiledGraph` 携带 graph-level `context_builder`、`initial_state` 和 metadata。
+- direct edge 用 `Edge`；多分支条件路由用 `ConditionalRoute`，route 返回 path label 后由 `path_map` 映射到 node 或 END。
+- `LLMNode` 是纯 LLM 调用节点，只消费 `ContextWindow.messages/tools`，不持有 `ToolExecutor`。
+- 工具 schema 由 context policy 放入 `ContextWindow.tools`；`ToolNode` 是唯一执行 `pending_tool_calls` 的节点。
 - tool call 在节点间通过 `RunState.pending_tool_calls` 传递。
 - tool execution 产出 `ToolResult`，agent 侧保存为 `ToolObservation`。
 - `GraphEngine` 记录 typed events、steps，并在 node 失败时记录 failed step 后重新抛出异常。
@@ -251,6 +262,7 @@ PYTHONPATH=. python main.py --stream                    # 启用流式输出
 | `austere_plan_solve_playground.py` | AusterePlanSolve | `--prompt` 传入任务，`--stream` 开启流式 |
 | `austere_reflection_playground.py` | AustereReflection | `--prompt` 传入任务，`/rounds N` 调整反思轮数，`--stream` 开启流式 |
 | `../v2/react_playground.py` | core_v2 ReAct | v2 graph/runtime playground，支持 `/messages` `/clear` `/stats` `/exit` |
+| `../v2/react_plan_solve_playground.py` | core_v2 ReAct+PlanSolve | ReAct 为主、模型按需选择 Plan 模式的 v2 playground |
 
 所有 Agent Playground 均支持 `--provider deepseek|openrouter`、`--model`、`--max-iter`、`--stream` 参数。LLM Playground 位于 `tests/llm/` 下，用于测试模型的流式输出和 reasoning 能力。
 
@@ -259,6 +271,7 @@ PYTHONPATH=. python main.py --stream                    # 启用流式输出
 ```bash
 PYTHONPATH=. uv run python tests/agent/austere_react_playground.py --provider deepseek
 PYTHONPATH=. uv run python tests/v2/react_playground.py --provider deepseek
+PYTHONPATH=. uv run python tests/v2/react_plan_solve_playground.py --provider deepseek
 ```
 
 ## LangGraph 学习 (demo/)
@@ -282,7 +295,7 @@ PYTHONPATH=. uv run python tests/v2/react_playground.py --provider deepseek
 uv run pytest                          # 运行所有单元测试
 uv run pytest -m integration           # 运行集成测试（需要 API Key）
 uv run pytest tests/tools/test_bash_tool.py  # 运行单个测试文件
-uv run pytest tests/v2/test_m0.py      # 运行 core_v2 M0 回归测试
+uv run pytest tests/v2                 # 运行 core_v2 M0/M1 回归测试
 
 # MCP 测试（独立脚本，不走 pytest——MCP 子进程生命周期与 pytest-asyncio 不兼容）
 PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
@@ -295,5 +308,5 @@ PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
 - **记忆管理**：`MemoryBuffer` 基于 tiktoken (`cl100k_base`) 精确计 token，达到 90% 阈值时自动裁剪最早的非系统消息至 60%
 - **工具安全**：`run_bash` 提供多层隔离（资源限制、命令/路径防护，host 模式在 workspace 内执行）；显式子路径删除允许，危险删除目标仍会被拦截；`run_python` 使用受限 builtins 和白名单导入；`run_bash` / `write_file` 可由工具配置声明为需要用户授权
 - **MCP 工具协议**：工具以独立进程运行，通过 JSON-RPC 通信；`get_schemas(allowlist, exclude)` 在 Agent 层按 phase 过滤工具，MCP server 无状态；`AsyncExitStack` 统一管理多 server 生命周期
-- **v2 runtime 原型**：`core_v2` 以 graph/runtime 为底层抽象，使用 typed `RunState.pending_tool_calls`、结构化 `ToolObservation`、`ContextBuilder` 投影和 `GraphEngine` step/event trace 跑通最小 ReAct
+- **v2 runtime 原型**：`core_v2` 以 graph/runtime 为底层抽象，`Graph` 负责拓扑，`CompiledGraph` 绑定 context policy，`GraphEngine` 使用 typed `RunState.pending_tool_calls`、结构化 `ToolObservation` 和 step/event trace 跑通 ReAct、PlanSolve、Reflection 与按需 Plan 的混合 graph
 - **结构化日志**：控制台 ANSI 彩色输出到 stderr；文件 JSON 行输出，便于后续分析
