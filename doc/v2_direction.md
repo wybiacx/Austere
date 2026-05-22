@@ -114,7 +114,7 @@ Node
 3. M0 已稳定 ReAct 的节点协议、memory/context 投影、tool observation 数据流。
 4. M1 已完成 Plan-Solve 和 Reflection 的 graph 组合，并新增 ReAct 主/按需 Plan 辅助的 hybrid graph。
 5. M2 已完成 policy、artifact、MCP provider、approval/denial 和 audit event 的最小闭环。
-6. M3 以后再考虑更完整的 context 策略、TUI 接入、Run 持久化、断点恢复和是否拆独立仓库。
+6. M3 尚未开始实现。下一步应先重新规划 context 策略、summary coverage、显式 summarize 节点如何接入 graph，再考虑 TUI 接入、Run 持久化、断点恢复和是否拆独立仓库。
 
 ## When To Create A New Repository
 
@@ -146,6 +146,8 @@ M0/M1/M2 已经回答或部分回答的问题：
 
 - approval/denial 是否需要从 inline callback 升级为 `HumanApprovalNode` 暂停图并支持恢复？
 - 多 phase graph 的 context policy 当前绑定在 `CompiledGraph`，后续是否需要更强的 policy schema？
+- M3 的 adaptive context 应该是 system + latest summary + latest summary 之后的完整 message/tool-observation group，而不是简单按 memory item 数截断。
+- M3 的 summary 生成应该是显式 graph/runtime 节点或维护步骤；`ContextBuilder` 只读取已有 latest summary，不调用 LLM、不隐式写 memory。ReAct 只应在进入 LLM 前接近 context limit 或收到显式请求时 compact，默认不在每轮回答结束后 compact。
 - artifact store 是否增加文件系统或对象存储后端？
 - tool audit event 是否需要持久化、查询和重放？
 - v2 typed event 如何正式接入 TUI？

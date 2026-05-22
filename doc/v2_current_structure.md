@@ -1,6 +1,6 @@
 # v2 Current Structure
 
-本文描述 `core_v2/` 当前 M2 代码结构。它记录“现在已经有什么”，不同于 `v2_architecture.md` 的长期设计路线。
+本文描述 `core_v2/` 当前 M2 代码结构。M3 尚未开始实现；本文只记录“现在已经有什么”，不同于 `v2_architecture.md` 的长期设计路线。
 
 ## Directory Map
 
@@ -168,9 +168,10 @@ Current `ItemKind` values:
 - `MESSAGE`
 - `TOOL_RESULT`
 - `ARTIFACT`
-- `SUMMARY`
 
 `FullHistoryBuilder` projects all message items directly and tool observations via `ToolObservation.to_message()`. Artifact items are refs, not full content. Tool observations with artifact refs project summaries into tool messages.
+
+M3 has not implemented `AdaptiveContextBuilder`, rolling summaries, or bounded recent-context projection yet. The target direction is documented in `v2_architecture.md`: context builders should remain pure projection, while LLM-backed summarization should be explicit graph/runtime work.
 
 Graph-specific context policy is not placed in `context/`; it is in `orchestration/context.py` so lower context abstractions do not depend on graph/node semantics.
 
@@ -311,7 +312,8 @@ The playgrounds use the v2 graph/runtime path. They do not instantiate v1 `Auste
 
 ## Current Limitations
 
-- only `FullHistoryBuilder` and graph-specific policy builders exist; no token-aware compression.
+- M3 context strategy has not started yet; current v2 context is still full-history projection.
+- No `AdaptiveContextBuilder`, rolling summary, `SummarizeNode`, recent-context builder, advanced summarization trigger, or production token counter exists yet.
 - approval is currently inline callback based; there is no `HumanApprovalNode` pause/resume model yet.
 - artifact store default is in-memory only.
 - no v2 REPL/TUI integration yet.
