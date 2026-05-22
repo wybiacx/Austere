@@ -4,6 +4,7 @@ from collections.abc import Callable
 import inspect
 from typing import Any
 
+from core_v2.artifacts import Artifact
 from core_v2.tools.providers.base import RiskLevel, ToolDefinition
 from core_v2.tools.result import ToolResult
 from core_v2.tools.providers.base import ToolProvider
@@ -44,4 +45,8 @@ class LocalToolProvider(ToolProvider):
         result = self._tools[name](**arguments)
         if inspect.isawaitable(result):
             result = await result
+        if isinstance(result, ToolResult):
+            return result
+        if isinstance(result, Artifact):
+            return ToolResult(status="ok", text=result.summary(), data=result, artifacts=[result])
         return ToolResult(status="ok", text=str(result), data=result)

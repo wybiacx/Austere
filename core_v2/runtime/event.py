@@ -19,6 +19,10 @@ class EventKind(str, Enum):
     TOOL_DENIED = "tool_denied"
     APPROVAL_REQUIRED = "approval_required"
     TOOL_RESULT = "tool_result"
+    POLICY_DECIDED = "policy_decided"
+    TOOL_INVOCATION_STARTED = "tool_invocation_started"
+    TOOL_INVOCATION_COMPLETED = "tool_invocation_completed"
+    TOOL_INVOCATION_FAILED = "tool_invocation_failed"
     
     # Node lifecycle
     NODE_STARTED = "node_started"

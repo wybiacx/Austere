@@ -4,7 +4,7 @@
 
 当前仓库已经完成了 v1 学习目标：能清楚展示 tool calling loop、流式输出、MCP 工具接入、REPL/TUI、Plan-Solve、Reflection 等基本模式。但如果继续叠加更复杂的 agent 编排，不应该在现有 austere agent 类里继续硬扩展。
 
-v2 的方向已经落到 `core_v2/`：保留 `core/agent/austere_*` 作为 v1/learning baseline，在旁边实现 runtime-first 原型。M0 已经能跑通最小 ReAct；M1 已经把 PlanSolve、Reflection、以及 ReAct 主/Plan 辅助的 hybrid graph 落到 `CompiledGraph + GraphEngine + LLMNode + ToolNode + ConditionalRoute` 上，并用 `tests/v2/` 固定基础行为。
+v2 的方向已经落到 `core_v2/`：保留 `core/agent/austere_*` 作为 v1/learning baseline，在旁边实现 runtime-first 原型。M0 跑通最小 ReAct；M1 把 PlanSolve、Reflection、以及 ReAct 主/Plan 辅助的 hybrid graph 落到 `CompiledGraph + GraphEngine + LLMNode + ToolNode + ConditionalRoute` 上；M2 已补齐 tool policy、approval/denial、artifact store、tool audit event 和 v2 MCP provider，并用 `tests/v2/` 固定基础行为。
 
 ## Current Constraints
 
@@ -21,41 +21,44 @@ v2 的方向已经落到 `core_v2/`：保留 `core/agent/austere_*` 作为 v1/le
 
 v2 的原则是：Agent 是 graph/runtime 的薄封装，不是最底层抽象。
 
-### Context 和 Memory 需要分开
+### Context、Memory 和 Artifact 需要分开
 
 v1 的 `MemoryBuffer` 同时承担 conversation history、token budget、pruning、system prompt 管理、usage 更新等职责。
 
 v2 已经拆开：
 
-- `MemoryStore` 保存真实记忆项，包括 message 和结构化 tool observation。
+- `MemoryStore` 保存真实记忆项，包括 message、结构化 tool observation 和 artifact ref。
 - `ContextBuilder` 在每次 LLM 调用前把 memory 投影成 `ContextWindow`。
 - `FullHistoryBuilder` 是通用策略：message 原样进入上下文，tool observation 通过 `to_message()` 投影成 OpenAI tool message。
-- M1 的 graph-aware context policy 位于 `orchestration/context.py`，因为它依赖 `node_id` / `run_id` 这类 graph metadata。
+- `Run.artifacts` 持有 `ArtifactStore`，当前默认是 `InMemoryArtifactStore`。
+- tool result 的完整 artifact 内容进入 artifact store；memory/context 只保存 `ArtifactRef` 和 summary，避免大型内容直接塞进上下文。
+- graph-aware context policy 位于 `orchestration/context.py`，因为它依赖 `node_id` / `run_id` 这类 graph metadata。
 
 核心原则保持不变：
 
 - Memory 不直接等于 messages。
 - ContextBuilder 是可替换策略。
-- 大型 tool result 后续应进入 artifact 或 compressed observation，而不是直接塞满上下文。
+- 大型 tool result 进入 artifact 或 compressed observation，而不是直接塞满上下文。
 - 每个 phase/node 后续可以有自己的 context policy。
 
-### Tools 和 MCP 权限模型仍需继续演进
+### Tools 和 MCP 权限模型
 
-M0/M1 已经把工具执行拆成 `ToolProvider`、`ToolExecutor`、`PolicySet`、`ToolInvocation`、`ToolResult`、`ToolObservation`，但权限模型仍是最小版。
+M2 已经把工具执行拆成更清晰的策略入口：
 
-当前状态：
-
-- `PolicySet` 只实现默认 `ALLOW`。
-- `ToolExecutor` 统一负责 policy check 和 provider invoke。
-- `LocalToolProvider` 是当前唯一 provider。
-- approval/denial 的完整控制流暂不属于 M0，后续应通过结构化 approval result 或 `HumanApprovalNode` 处理。
+- `ToolProvider` 只声明和执行能力。
+- `PolicySet` 负责 allow、deny、require approval，并可按 tool/provider/node/risk 匹配。
+- `ToolExecutor.execute()` 是 policy、approval、provider invoke 的单一策略入口，返回 `ToolExecutionOutcome`。
+- `ToolApprovalResult` 用 `approved`、`feedback`、`reason`、`continue_batch`、`continue_graph` 表达审批结果和控制流。
+- `ToolAuditKind` / `ToolAuditEvent` 是 tools 层事件模型；`ToolNode` 负责把它适配成 runtime `EventKind`，避免 tools 层依赖 runtime。
+- `MCPToolProvider` 是 v2 provider，直接使用 MCP SDK 连接 server，不从 v1 `core.mcp.client.MCPToolManager` 导入或包装。
+- `create_default_mcp_server_configs()` 可用字符串 module path 启动现有 `core.mcp.servers.*` server，但 approval/policy 仍留在 v2 tools 层。
 
 后续仍需要：
 
-- 细粒度 risk/scope/network/filesystem policy。
-- 结构化 audit log。
-- MCP provider，把 MCP 当能力来源，而不是天然可信执行者。
-- approval/denial 的图暂停、反馈、恢复语义。
+- 更完整的 risk/scope/network/filesystem policy schema。
+- 可持久化 audit log。
+- graph 级暂停/恢复式 human approval。
+- artifact store 的文件/对象存储后端。
 
 ## V2 Shape
 
@@ -65,6 +68,7 @@ v2 从 runtime 和 node/graph 抽象切入：
 Run
   RunState
   MemoryStore
+  ArtifactStore
   Step[]
   Events
 
@@ -79,8 +83,8 @@ Node
   LLMNode
   ToolNode
   RouterNode
-  HumanApprovalNode      # post-M0
-  SubGraphNode           # post-M0
+  HumanApprovalNode      # future graph-pause model
+  SubGraphNode           # future
 ```
 
 当前已经实现：
@@ -89,8 +93,11 @@ Node
 - `Step` / `StepOutput` / `Usage`
 - `Event` / `EventKind`
 - `MemoryStore` / `ContextWindow` / `FullHistoryBuilder`
+- `Artifact` / `ArtifactRef` / `ArtifactStore` / `InMemoryArtifactStore`
 - `ToolCall` / `ToolInvocation` / `ToolResult` / `ToolObservation`
-- `ToolProvider` / `LocalToolProvider` / `ToolExecutor` / `PolicySet`
+- `ToolApprovalResult` / `ToolExecutionOutcome` / `ToolAuditKind` / `ToolAuditEvent`
+- `ToolProvider` / `LocalToolProvider` / `MCPToolProvider` / `ToolExecutor` / `PolicySet`
+- `MCPServerConfig` / `create_default_mcp_server_configs()` / `build_mcp_provider()`
 - `Graph` / `Edge` / `ConditionalRoute` / `CompiledGraph` / `GraphEngine`
 - `LLMNode` / `ToolNode` / `RouterNode`
 - `build_react_graph()`
@@ -104,9 +111,9 @@ Node
 
 1. 保持 v1 austere agents 的定位：learning baseline 和行为参考，不继续向里面塞复杂编排能力。
 2. 在 `core_v2/` 继续完善 runtime-first 原型。
-3. 以 M0 为基线，让 ReAct 的节点协议、memory/context 投影、tool observation 数据流稳定。
+3. M0 已稳定 ReAct 的节点协议、memory/context 投影、tool observation 数据流。
 4. M1 已完成 Plan-Solve 和 Reflection 的 graph 组合，并新增 ReAct 主/按需 Plan 辅助的 hybrid graph。
-5. M2 补齐 policy、artifact、MCP provider、approval/denial 语义。
+5. M2 已完成 policy、artifact、MCP provider、approval/denial 和 audit event 的最小闭环。
 6. M3 以后再考虑更完整的 context 策略、TUI 接入、Run 持久化、断点恢复和是否拆独立仓库。
 
 ## When To Create A New Repository
@@ -123,18 +130,22 @@ Node
 
 ## Near-term Design Questions
 
-M0/M1 已经回答或部分回答的问题：
+M0/M1/M2 已经回答或部分回答的问题：
 
 - v2 选择轻量 custom graph runtime，而不是直接引入 LangGraph。
-- node 间主协议先通过 `RunState.pending_tool_calls`、`NodeResult`、`MemoryStore` 和 conditional route 表达。
+- node 间主协议通过 `RunState.pending_tool_calls`、`NodeResult`、`MemoryStore` 和 conditional route 表达。
 - tool result 默认先变成结构化 `ToolObservation` 存入 memory，再由 context builder 投影成 message。
 - typed event 已经替代 v1 的三字符串 callback。
 - `Edge` 保持 direct-only；多分支路由用 `ConditionalRoute`。
 - `Graph` 保持拓扑对象；`CompiledGraph` 承载 context builder 和 initial state。
+- tool policy/approval/provider invoke 的入口收敛到 `ToolExecutor.execute()`。
+- artifact 作为独立 package，完整内容由 `Run.artifacts` 管理，memory/context 只保存 ref。
+- v2 MCP provider 与 v1 `MCPToolManager` 解耦。
 
 仍待处理：
 
-- approval/denial 是 inline 异步等待，还是进入 `HumanApprovalNode` 暂停图？
+- approval/denial 是否需要从 inline callback 升级为 `HumanApprovalNode` 暂停图并支持恢复？
 - 多 phase graph 的 context policy 当前绑定在 `CompiledGraph`，后续是否需要更强的 policy schema？
-- artifact store 使用内存、文件，还是对象存储？
-- MCP provider 的 trust boundary 和 policy 配置格式如何落地？
+- artifact store 是否增加文件系统或对象存储后端？
+- tool audit event 是否需要持久化、查询和重放？
+- v2 typed event 如何正式接入 TUI？

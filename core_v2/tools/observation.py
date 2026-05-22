@@ -15,8 +15,13 @@ class ToolObservation:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_message(self) -> dict[str, Any]:
+        content = self.result.text
+        if self.result.artifacts:
+            artifact_lines = [artifact.summary() for artifact in self.result.artifacts]
+            suffix = "Artifacts:\n" + "\n".join(artifact_lines)
+            content = f"{content}\n\n{suffix}" if content else suffix
         return {
             "role": "tool",
             "tool_call_id": self.tool_call_id,
-            "content": self.result.text,
+            "content": content,
         }

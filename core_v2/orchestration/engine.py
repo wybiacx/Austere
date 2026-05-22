@@ -99,7 +99,25 @@ class GraphEngine:
         for message in result.messages:
             run.memory.append_message(message, metadata={"node_id": node_id, "step_id": step_id, "run_id": run.id})
         for observation in result.tool_observations:
-            run.memory.append_tool_observation(observation, metadata={"node_id": node_id, "step_id": step_id, "run_id": run.id})
+            metadata = {"node_id": node_id, "step_id": step_id, "run_id": run.id}
+            artifact_refs = []
+            for artifact in observation.result.artifacts:
+                if hasattr(artifact, "to_ref"):
+                    stored = run.artifacts.put(artifact)
+                    artifact_ref = stored.to_ref()
+                    run.memory.append_artifact_ref(
+                        artifact_ref,
+                        metadata={
+                            **metadata,
+                            "tool_call_id": observation.tool_call_id,
+                            "tool_name": observation.tool_name,
+                        },
+                    )
+                else:
+                    artifact_ref = artifact
+                artifact_refs.append(artifact_ref)
+            observation.result.artifacts = artifact_refs
+            run.memory.append_tool_observation(observation, metadata=metadata)
         if result.tool_calls:
             run.state.pending_tool_calls = result.tool_calls
         elif result.tool_observations:

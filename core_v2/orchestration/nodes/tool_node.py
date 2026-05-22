@@ -6,6 +6,7 @@ from core_v2.runtime.event import EventKind
 from core_v2.tools.executor import ToolExecutor
 from core_v2.tools.invocation import ToolInvocation
 from core_v2.tools.observation import ToolObservation
+from core_v2.tools.outcome import ToolAuditEvent
 from core_v2.tools.result import ToolResult
 
 
@@ -16,7 +17,9 @@ class ToolNode:
 
     async def run(self, ctx: NodeContext) -> NodeResult:
         observations: list[ToolObservation] = []
-        for tool_call in ctx.state.pending_tool_calls:
+        stop_after_batch = False
+        tool_calls = list(ctx.state.pending_tool_calls)
+        for index, tool_call in enumerate(tool_calls):
             name = tool_call.name
             raw_args = tool_call.arguments or "{}"
             try:
@@ -28,19 +31,32 @@ class ToolNode:
                     text=f"Invalid JSON arguments for {name}: {exc}",
                     error=str(exc),
                 )
-            else:
-                ctx.emit(EventKind.TOOL_CALL_STARTED, {"name": name, "arguments": arguments})
-                result = await self.executor.execute(
-                    ToolInvocation(
-                        tool_name=name,
-                        arguments=arguments,
-                        run_id=ctx.run_id,
-                        node_id=ctx.node_id,
-                        tool_call_id=tool_call.id,
-                    )
+                ctx.emit(
+                    EventKind.TOOL_INVOCATION_FAILED,
+                    {
+                        "name": name,
+                        "status": result.status,
+                        "text": result.text,
+                        "error": result.error,
+                    },
                 )
-            event_kind = EventKind.TOOL_DENIED if result.status == "denied" else EventKind.TOOL_CALL_COMPLETED
-            ctx.emit(event_kind, {"name": name, "status": result.status, "text": result.text})
+                ctx.emit(
+                    EventKind.TOOL_CALL_COMPLETED,
+                    {"name": name, "status": result.status, "text": result.text},
+                )
+            else:
+                invocation = ToolInvocation(
+                    tool_name=name,
+                    arguments=arguments,
+                    run_id=ctx.run_id,
+                    node_id=ctx.node_id,
+                    tool_call_id=tool_call.id,
+                )
+                ctx.emit(EventKind.TOOL_CALL_STARTED, {"name": name, "arguments": arguments})
+                outcome = await self.executor.execute(invocation, audit=lambda event: self._emit_event(ctx, event))
+                result = outcome.result
+                continue_batch = outcome.continue_batch
+                continue_graph = outcome.continue_graph
             observations.append(
                 ToolObservation(
                     tool_call_id=tool_call.id,
@@ -49,4 +65,34 @@ class ToolNode:
                     result=result,
                 )
             )
-        return NodeResult(tool_observations=observations)
+            if result.status == "denied":
+                stop_after_batch = stop_after_batch or not continue_graph
+                if not continue_batch:
+                    observations.extend(self._cancel_remaining(tool_calls[index + 1:]))
+                    break
+        return NodeResult(tool_observations=observations, stop=stop_after_batch)
+
+    def _emit_event(self, ctx: NodeContext, event: ToolAuditEvent) -> None:
+        ctx.emit(EventKind(event.kind.value), event.payload)
+
+    def _cancel_remaining(self, tool_calls) -> list[ToolObservation]:
+        observations: list[ToolObservation] = []
+        for tool_call in tool_calls:
+            raw_args = tool_call.arguments or "{}"
+            try:
+                arguments = json.loads(raw_args)
+            except json.JSONDecodeError:
+                arguments = {"_raw": raw_args}
+            observations.append(
+                ToolObservation(
+                    tool_call_id=tool_call.id,
+                    tool_name=tool_call.name,
+                    arguments=arguments,
+                    result=ToolResult(
+                        status="denied",
+                        text="Tool execution skipped because the current tool batch was stopped after denial.",
+                        metadata={"skipped_after_denial": True},
+                    ),
+                )
+            )
+        return observations

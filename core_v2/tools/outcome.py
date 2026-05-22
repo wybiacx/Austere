@@ -1,0 +1,41 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from collections.abc import Callable
+from enum import Enum
+from typing import Any
+
+from core_v2.tools.approval import ToolApprovalResult
+from core_v2.tools.invocation import ToolInvocation
+from core_v2.tools.policy import PolicyResult
+from core_v2.tools.result import ToolResult
+
+
+class ToolAuditKind(str, Enum):
+    POLICY_DECIDED = "policy_decided"
+    APPROVAL_REQUIRED = "approval_required"
+    TOOL_DENIED = "tool_denied"
+    TOOL_CALL_COMPLETED = "tool_call_completed"
+    TOOL_INVOCATION_STARTED = "tool_invocation_started"
+    TOOL_INVOCATION_COMPLETED = "tool_invocation_completed"
+    TOOL_INVOCATION_FAILED = "tool_invocation_failed"
+
+
+@dataclass(frozen=True)
+class ToolAuditEvent:
+    kind: ToolAuditKind
+    payload: dict[str, Any] = field(default_factory=dict)
+
+
+ToolAuditSink = Callable[[ToolAuditEvent], None]
+
+
+@dataclass(frozen=True)
+class ToolExecutionOutcome:
+    invocation: ToolInvocation
+    policy: PolicyResult
+    result: ToolResult
+    approval: ToolApprovalResult | None = None
+    events: list[ToolAuditEvent] = field(default_factory=list)
+    continue_batch: bool = True
+    continue_graph: bool = True

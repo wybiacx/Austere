@@ -9,7 +9,7 @@ uv sync                                     # Install dependencies (uses .venv)
 uv run pytest                               # Run all unit tests
 uv run pytest -m integration                # Run only integration tests (requires API keys)
 uv run pytest path/to/test.py               # Run a single test file
-uv run pytest tests/v2                      # Run core_v2 M0/M1 regression tests
+uv run pytest tests/v2                      # Run core_v2 M0/M1/M2 regression tests
 PYTHONPATH=. python main.py                 # Launch REPL (in-process ToolRegistry)
 PYTHONPATH=. python main.py --mcp           # Launch REPL (MCP safe tools only, sandbox mode)
 PYTHONPATH=. python main.py --mcp --stream  # Launch REPL with MCP + streaming
@@ -60,10 +60,11 @@ Event types: `Thinking`, `Tool Call` (emitted in both streaming and non-streamin
 
 `core_v2/` is the v2 runtime-first prototype. It coexists with v1 `core/agent/austere_*`; do not treat it as a drop-in replacement for the current unified REPL yet.
 
-M1 currently includes:
+M2 currently includes:
 - `runtime/`: `Run`, `RunState`, `Step`, `StepOutput`, `Usage`, `Event`, `EventKind`
 - `context/`: `MemoryStore`, `ContextWindow`, `ContextBuilder`, `FullHistoryBuilder`
-- `tools/`: `ToolCall`, `ToolInvocation`, `ToolResult`, `ToolObservation`, `ToolExecutor`, `ToolProvider`, `LocalToolProvider`, `PolicySet`
+- `artifacts/`: `Artifact`, `ArtifactRef`, `ArtifactStore`, `InMemoryArtifactStore`
+- `tools/`: `ToolCall`, `ToolInvocation`, `ToolResult`, `ToolObservation`, `ToolApprovalResult`, `ToolExecutionOutcome`, `ToolAuditKind`, `ToolAuditEvent`, `ToolExecutor`, `ToolProvider`, `LocalToolProvider`, `MCPToolProvider`, `PolicySet`
 - `orchestration/`: `Graph`, `Edge`, `ConditionalRoute`, `CompiledGraph`, `GraphEngine`, `Node`, `NodeContext`, `NodeResult`, `GraphContextBuilder`, `NodeContextPolicy`
 - `orchestration/nodes/`: `LLMNode`, `RouterNode`, `ToolNode`
 - `agents/`: `build_react_graph()`, `build_plan_solve_graph()`, `build_reflection_graph()`, `build_react_plan_solve_graph()`
@@ -81,9 +82,12 @@ Important v2 boundaries:
 - `Graph` is pure topology. `CompiledGraph` carries graph-level `context_builder`, `initial_state`, and metadata.
 - Direct edges use `Edge`; multi-branch routing uses `ConditionalRoute`, whose route function returns a path label mapped to a node id or END.
 - `LLMNode` is a pure LLM API node. It consumes `ContextWindow.messages/tools` and does not own `ToolExecutor`.
-- Tool schemas are placed in `ContextWindow.tools` by context policy; `ToolNode` is the only node that executes `RunState.pending_tool_calls`.
+- Tool schemas are placed in `ContextWindow.tools` by context policy; `ToolNode` is the only built-in node that executes `RunState.pending_tool_calls`.
 - Tool calls move between nodes through `RunState.pending_tool_calls`, not through ad hoc `state.data` keys.
-- Tool execution returns `ToolResult`; agent memory stores `ToolObservation`; context projection converts observations to OpenAI tool messages.
+- `ToolExecutor.execute()` is the single strategy entry point for policy, approval, provider invocation, and audit emission. `ToolNode` stays thin: it parses arguments, delegates to the executor, adapts tools-layer `ToolAuditEvent` to runtime `EventKind`, and honors `continue_batch` / `continue_graph`.
+- Tool execution returns `ToolExecutionOutcome` with a `ToolResult`; agent memory stores `ToolObservation`; context projection converts observations to OpenAI tool messages.
+- Full `Artifact` objects are stored in `Run.artifacts`; memory and context store/project `ArtifactRef` values and summaries only.
+- v2 MCP lives in `core_v2/tools/providers/mcp.py` and does not import or wrap v1 `core.mcp.client.MCPToolManager`. The v2 config factory may launch existing `core.mcp.servers.*` modules by string path.
 - `GraphEngine` records typed events and steps. If a node raises, it emits `NODE_FAILED`, records a failed step, keeps `current_node` at the failing node, and re-raises.
 
 Reference docs:
@@ -272,7 +276,7 @@ schemas = manager.get_schemas(exclude=["write_file", "run_bash"])
 - `llm_config` — `{"provider": "deepseek", "model_name": "deepseek-chat", "api_key": "sk-test"}`
 - `sample_tool_schemas` — schemas from the test registry
 
-Unit tests: `tests/agent/test_base_agent.py` (init, messages, run loop with mocked LLM), `tests/agent/test_austere_react.py` (tool approval and denied-call control flow), `tests/tools/test_bash_tool.py`, `tests/tools/test_calculator.py`, `tests/mcp/test_config.py`, `tests/mcp/test_safe_server.py`, `tests/tui/` for approval UI/tool-result preview behavior, and `tests/v2/` for core_v2 M0/M1 graph/runtime paths.
+Unit tests: `tests/agent/test_base_agent.py` (init, messages, run loop with mocked LLM), `tests/agent/test_austere_react.py` (tool approval and denied-call control flow), `tests/tools/test_bash_tool.py`, `tests/tools/test_calculator.py`, `tests/mcp/test_config.py`, `tests/mcp/test_safe_server.py`, `tests/tui/` for approval UI/tool-result preview behavior, and `tests/v2/` for core_v2 M0/M1/M2 graph/runtime, policy/approval, artifact, audit, and MCP provider paths.
 
 E2E tests (require API keys): `tests/llm/test_e2e_reasoning.py` (tests reasoning_details round-trip), `tests/agent/agent_playground.py` (preset scenarios).
 

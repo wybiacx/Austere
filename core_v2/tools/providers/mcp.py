@@ -1,0 +1,190 @@
+from __future__ import annotations
+
+from contextlib import AsyncExitStack
+from dataclasses import dataclass, field
+from typing import Any
+
+from mcp.client.session import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
+
+from core_v2.tools.providers.base import RiskLevel, ToolDefinition, ToolProvider
+from core_v2.tools.result import ToolResult
+
+
+@dataclass(frozen=True)
+class MCPServerConfig:
+    name: str
+    command: str
+    args: list[str] = field(default_factory=list)
+    env: dict[str, str] | None = None
+    cwd: str | None = None
+    risk_overrides: dict[str, RiskLevel] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_mapping(cls, config: dict[str, Any]) -> MCPServerConfig:
+        return cls(
+            name=config["name"],
+            command=config["command"],
+            args=list(config.get("args", [])),
+            env=config.get("env"),
+            cwd=config.get("cwd"),
+            risk_overrides={
+                name: _coerce_risk(risk)
+                for name, risk in config.get("risk_overrides", {}).items()
+            },
+            metadata=dict(config.get("metadata", {})),
+        )
+
+
+def _coerce_risk(value: RiskLevel | str) -> RiskLevel:
+    return value if isinstance(value, RiskLevel) else RiskLevel(value)
+
+
+def _extract_text(content: list[Any]) -> str:
+    parts: list[str] = []
+    for block in content:
+        text = getattr(block, "text", None)
+        if text is not None:
+            parts.append(text)
+    return "\n".join(parts)
+
+
+class MCPToolProvider(ToolProvider):
+    def __init__(
+        self,
+        servers: list[MCPServerConfig | dict[str, Any]],
+        *,
+        default_risk: RiskLevel = RiskLevel.SAFE,
+        risk_overrides: dict[str, RiskLevel] | None = None,
+        provider_name: str = "mcp",
+    ):
+        self.server_configs = [
+            config if isinstance(config, MCPServerConfig) else MCPServerConfig.from_mapping(config)
+            for config in servers
+        ]
+        self.default_risk = default_risk
+        self.risk_overrides = risk_overrides or {}
+        self.provider_name = provider_name
+        self._exit_stack: AsyncExitStack | None = None
+        self._sessions: dict[str, ClientSession] = {}
+        self._tool_map: dict[str, str] = {}
+        self._definitions: dict[str, ToolDefinition] = {}
+        self._schemas: list[dict[str, Any]] = []
+
+    async def __aenter__(self) -> MCPToolProvider:
+        await self.connect()
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.close()
+
+    @property
+    def connected(self) -> bool:
+        return self._exit_stack is not None
+
+    async def connect(self) -> None:
+        if self.connected:
+            return
+        self._exit_stack = AsyncExitStack()
+        try:
+            for config in self.server_configs:
+                server_params = StdioServerParameters(
+                    command=config.command,
+                    args=config.args,
+                    env=config.env,
+                    cwd=config.cwd,
+                )
+                read, write = await self._exit_stack.enter_async_context(stdio_client(server_params))
+                session = await self._exit_stack.enter_async_context(ClientSession(read, write))
+                await session.initialize()
+                self._sessions[config.name] = session
+                await self._discover_tools(config, session)
+        except Exception:
+            await self.close()
+            raise
+
+    async def close(self) -> None:
+        if self._exit_stack:
+            await self._exit_stack.aclose()
+        self._exit_stack = None
+        self._sessions.clear()
+        self._tool_map.clear()
+        self._definitions.clear()
+        self._schemas.clear()
+
+    def list(self) -> list[ToolDefinition]:
+        self._ensure_connected()
+        return list(self._definitions.values())
+
+    def schemas(
+        self,
+        allowlist: list[str] | None = None,
+        exclude: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        self._ensure_connected()
+        schemas = self._schemas
+        if allowlist is not None:
+            allowed = frozenset(allowlist)
+            schemas = [schema for schema in schemas if schema["function"]["name"] in allowed]
+        if exclude is not None:
+            omitted = frozenset(exclude)
+            schemas = [schema for schema in schemas if schema["function"]["name"] not in omitted]
+        return schemas
+
+    async def invoke(self, name: str, arguments: dict[str, Any]) -> ToolResult:
+        self._ensure_connected()
+        if name not in self._tool_map:
+            return ToolResult(status="error", text=f"unknown MCP tool '{name}'")
+
+        server_name = self._tool_map[name]
+        session = self._sessions[server_name]
+        try:
+            result = await session.call_tool(name, arguments)
+        except Exception as exc:
+            return ToolResult(status="error", text=f"Error executing {name}: {exc}", error=str(exc))
+
+        text = _extract_text(result.content)
+        if result.isError:
+            return ToolResult(status="error", text=f"Error: {text}", error=text)
+        return ToolResult(status="ok", text=text)
+
+    async def _discover_tools(self, config: MCPServerConfig, session: ClientSession) -> None:
+        tools_result = await session.list_tools()
+        for tool in tools_result.tools:
+            if tool.name in self._tool_map:
+                self._schemas = [
+                    schema
+                    for schema in self._schemas
+                    if schema["function"]["name"] != tool.name
+                ]
+            self._tool_map[tool.name] = config.name
+            schema = {
+                "type": "function",
+                "function": {
+                    "name": tool.name,
+                    "description": tool.description or "",
+                    "parameters": tool.inputSchema,
+                },
+            }
+            risk = self.risk_overrides.get(
+                tool.name,
+                config.risk_overrides.get(tool.name, self.default_risk),
+            )
+            self._schemas.append(schema)
+            self._definitions[tool.name] = ToolDefinition(
+                name=tool.name,
+                description=tool.description or "",
+                schema=tool.inputSchema,
+                risk=risk,
+                provider=self.provider_name,
+                metadata={
+                    **config.metadata,
+                    "server": config.name,
+                    "source": "mcp",
+                },
+            )
+
+    def _ensure_connected(self) -> None:
+        if not self.connected:
+            raise RuntimeError("MCPToolProvider.connect() must be called before use.")

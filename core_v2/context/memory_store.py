@@ -6,6 +6,7 @@ from typing import Any, Iterator
 import time
 import uuid
 
+from core_v2.artifacts import Artifact, ArtifactRef
 from core_v2.tools.observation import ToolObservation
 
 
@@ -67,6 +68,32 @@ class MemoryStore:
                 metadata=merged_metadata,
             )
         )
+
+    def append_artifact_ref(
+        self,
+        artifact: ArtifactRef,
+        *,
+        metadata: dict[str, Any] | None = None,
+    ) -> str:
+        merged_metadata = {"artifact_id": artifact.id, "name": artifact.name, "kind": artifact.kind}
+        if metadata:
+            merged_metadata.update(metadata)
+        return self.append(
+            MemoryItem(
+                id=str(uuid.uuid4()),
+                kind=ItemKind.ARTIFACT,
+                content=artifact,
+                metadata=merged_metadata,
+            )
+        )
+
+    def append_artifact(
+        self,
+        artifact: Artifact,
+        *,
+        metadata: dict[str, Any] | None = None,
+    ) -> str:
+        return self.append_artifact_ref(artifact.to_ref(), metadata=metadata)
 
     def get(self, id:str) -> MemoryItem | None:
         return self._items.get(id)

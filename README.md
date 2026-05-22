@@ -88,11 +88,12 @@ agentic_learn/
 │   │       ├── filesystem_server.py #  read_file + write_file（host/sandbox 双模式）
 │   │       └── bash_server.py      #   run_bash（host/sandbox 双模式）
 │   └── logger.py               # 结构化日志（彩色控制台 + JSON 文件）
-├── core_v2/                    # v2 runtime-first 原型（M1）
+├── core_v2/                    # v2 runtime-first 原型（M2）
 │   ├── runtime/                #   Run / RunState / Step / Event
 │   ├── orchestration/          #   Graph / CompiledGraph / GraphEngine / Node / Context policy
 │   ├── context/                #   MemoryStore / ContextWindow / ContextBuilder
-│   ├── tools/                  #   ToolCall / ToolObservation / ToolExecutor / Provider
+│   ├── artifacts/              #   Artifact / ArtifactRef / ArtifactStore
+│   ├── tools/                  #   ToolCall / ToolObservation / ToolExecutor / Policy / Provider
 │   ├── llm/                    #   复用 v1 LLM 抽象
 │   └── agents/                 #   预置 compiled graph（ReAct / PlanSolve / Reflection / Hybrid）
 ├── tests/                      # 测试与 Playground
@@ -100,7 +101,7 @@ agentic_learn/
 │   ├── llm/                    # LLM 流式推理测试和 E2E 测试
 │   ├── mcp/                    # MCP 配置与 safe_server 单元测试
 │   ├── tui/                    # TUI 授权选择器和工具结果预览测试
-│   ├── v2/                     # core_v2 M0/M1 测试和 playground
+│   ├── v2/                     # core_v2 M0/M1/M2 测试和 playground
 │   ├── tools/                  # 工具单元测试
 │   └── test_mcp/               # MCP 独立测试脚本（不参与 pytest）
 ├── main.py                     # 薄入口：CLI 参数解析 + 调用 app.repl
@@ -128,16 +129,19 @@ agentic_learn/
 
 所有 Agent 均使用相同的 `on_event(phase, event_type, detail)` 回调模式。支持的事件类型：`Thinking` / `Tool Call`（流式和非流式均有），`TextDelta` / `ReasoningDelta`（仅流式，逐块增量），`Content`（仅非流式——流式输出由 `TextDelta` 覆盖，无需重复）。`Tool Result` 会在 REPL 中展示前几行预览；`run_bash` 这类工具尾部的 `[exit code: N]` 会被提取到标题上显示，不重复占用正文。
 
-## core_v2 M1 Runtime
+## core_v2 M2 Runtime
 
 `core_v2/` 是 runtime-first 的 v2 原型，和 v1 `core/agent/austere_*` 并存。它当前不接入统一 REPL，主要用于验证 graph/runtime 抽象。
 
-M1 当前已实现：
+M2 当前已实现：
 
 - `Run` / `RunState` / `Step` / `Event`
 - `MemoryStore` / `ContextWindow` / `FullHistoryBuilder`
+- `Artifact` / `ArtifactRef` / `ArtifactStore` / `InMemoryArtifactStore`
 - `ToolCall` / `ToolInvocation` / `ToolResult` / `ToolObservation`
-- `ToolProvider` / `LocalToolProvider` / `ToolExecutor` / `PolicySet`
+- `ToolApprovalResult` / `ToolExecutionOutcome` / `ToolAuditKind` / `ToolAuditEvent`
+- `ToolProvider` / `LocalToolProvider` / `MCPToolProvider` / `ToolExecutor` / `PolicySet`
+- `MCPServerConfig` / `create_default_mcp_server_configs()` / `build_mcp_provider()`
 - `Graph` / `Edge` / `ConditionalRoute` / `CompiledGraph` / `GraphEngine`
 - `LLMNode` / `RouterNode` / `ToolNode`
 - `GraphContextBuilder` / `NodeContextPolicy`
@@ -161,7 +165,10 @@ ReAct+PlanSolve:  plan_decider -> (planner)? -> react <-> react_tools
 - `LLMNode` 是纯 LLM 调用节点，只消费 `ContextWindow.messages/tools`，不持有 `ToolExecutor`。
 - 工具 schema 由 context policy 放入 `ContextWindow.tools`；`ToolNode` 是唯一执行 `pending_tool_calls` 的节点。
 - tool call 在节点间通过 `RunState.pending_tool_calls` 传递。
+- `ToolExecutor.execute()` 是 policy、approval、provider invoke 的单一入口，返回 `ToolExecutionOutcome`。
+- tools 层 audit event 用 `ToolAuditKind` / `ToolAuditEvent` 表达，由 `ToolNode` 适配成 runtime `EventKind`。
 - tool execution 产出 `ToolResult`，agent 侧保存为 `ToolObservation`。
+- full artifact 存在 `Run.artifacts`；memory/context 只保留 `ArtifactRef` 和 summary。
 - `GraphEngine` 记录 typed events、steps，并在 node 失败时记录 failed step 后重新抛出异常。
 
 更多细节见 `doc/v2_direction.md`、`doc/v2_architecture.md`、`doc/v2_current_structure.md`。
@@ -206,6 +213,8 @@ manager.get_schemas(exclude=["write_file", "run_bash"])
 ```
 
 MCP server 保持无状态，不感知 Agent 的 phase 概念。让 LLM 看不到某工具，比在 server 层拦截更彻底。
+
+v2 也提供独立的 `MCPToolProvider`（位于 `core_v2/tools/providers/`），直接使用 MCP SDK 连接 server，不包装 v1 `MCPToolManager`。默认 config factory 可以用 module path 启动现有 `core.mcp.servers.*`，但 approval 和 policy 仍由 v2 `PolicySet` / `ToolExecutor` 控制。
 
 **启动方式：**
 
@@ -295,7 +304,7 @@ PYTHONPATH=. uv run python tests/v2/react_plan_solve_playground.py --provider de
 uv run pytest                          # 运行所有单元测试
 uv run pytest -m integration           # 运行集成测试（需要 API Key）
 uv run pytest tests/tools/test_bash_tool.py  # 运行单个测试文件
-uv run pytest tests/v2                 # 运行 core_v2 M0/M1 回归测试
+uv run pytest tests/v2                 # 运行 core_v2 M0/M1/M2 回归测试
 
 # MCP 测试（独立脚本，不走 pytest——MCP 子进程生命周期与 pytest-asyncio 不兼容）
 PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
@@ -308,5 +317,5 @@ PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
 - **记忆管理**：`MemoryBuffer` 基于 tiktoken (`cl100k_base`) 精确计 token，达到 90% 阈值时自动裁剪最早的非系统消息至 60%
 - **工具安全**：`run_bash` 提供多层隔离（资源限制、命令/路径防护，host 模式在 workspace 内执行）；显式子路径删除允许，危险删除目标仍会被拦截；`run_python` 使用受限 builtins 和白名单导入；`run_bash` / `write_file` 可由工具配置声明为需要用户授权
 - **MCP 工具协议**：工具以独立进程运行，通过 JSON-RPC 通信；`get_schemas(allowlist, exclude)` 在 Agent 层按 phase 过滤工具，MCP server 无状态；`AsyncExitStack` 统一管理多 server 生命周期
-- **v2 runtime 原型**：`core_v2` 以 graph/runtime 为底层抽象，`Graph` 负责拓扑，`CompiledGraph` 绑定 context policy，`GraphEngine` 使用 typed `RunState.pending_tool_calls`、结构化 `ToolObservation` 和 step/event trace 跑通 ReAct、PlanSolve、Reflection 与按需 Plan 的混合 graph
+- **v2 runtime 原型**：`core_v2` 以 graph/runtime 为底层抽象，`Graph` 负责拓扑，`CompiledGraph` 绑定 context policy，`GraphEngine` 使用 typed `RunState.pending_tool_calls`、结构化 `ToolObservation`、`Run.artifacts` 和 step/event trace 跑通 ReAct、PlanSolve、Reflection 与按需 Plan 的混合 graph；M2 已补齐 policy/approval、artifact refs、tool audit event 和独立 v2 MCP provider
 - **结构化日志**：控制台 ANSI 彩色输出到 stderr；文件 JSON 行输出，便于后续分析

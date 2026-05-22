@@ -5,12 +5,21 @@ from typing import Any
 import inspect
 import time
 
+from core_v2.tools.approval import ToolApprovalResult
 from core_v2.tools.invocation import ToolInvocation
-from core_v2.tools.policy.set import Invocation, PolicyDecision, PolicySet
-from core_v2.tools.providers.base import ToolProvider
+from core_v2.tools.outcome import ToolAuditEvent, ToolAuditKind, ToolAuditSink, ToolExecutionOutcome
+from core_v2.tools.policy.set import (
+    Invocation,
+    PolicyDecision,
+    PolicyResult,
+    PolicySet,
+    normalize_policy_result,
+)
+from core_v2.tools.providers.base import ToolDefinition, ToolProvider
 from core_v2.tools.result import ToolResult
 
-ApprovalCallback = Callable[[ToolInvocation], bool | Awaitable[bool]]
+ApprovalResponse = bool | ToolApprovalResult
+ApprovalCallback = Callable[[ToolInvocation], ApprovalResponse | Awaitable[ApprovalResponse]]
 
 
 class ToolExecutor:
@@ -27,42 +36,234 @@ class ToolExecutor:
     def schemas(self) -> list[dict[str, Any]]:
         return self.provider.schemas()
 
-    async def execute(self, invocation: ToolInvocation) -> ToolResult:
-        decision = self.policy.decide(
-            Invocation(
-                tool_name=invocation.tool_name,
-                arguments=invocation.arguments,
-                run_id=invocation.run_id,
-                node_id=invocation.node_id,
-                tool_call_id=invocation.tool_call_id,
-                metadata=invocation.metadata,
+    def definition(self, name: str) -> ToolDefinition | None:
+        for definition in self.provider.list():
+            if definition.name == name:
+                return definition
+        return None
+
+    def evaluate_policy(self, invocation: ToolInvocation) -> PolicyResult:
+        definition = self.definition(invocation.tool_name)
+        return normalize_policy_result(
+            self.policy.decide(
+                Invocation(
+                    tool_name=invocation.tool_name,
+                    arguments=invocation.arguments,
+                    run_id=invocation.run_id,
+                    node_id=invocation.node_id,
+                    tool_call_id=invocation.tool_call_id,
+                    risk=definition.risk if definition else None,
+                    provider=definition.provider if definition else "",
+                    metadata=invocation.metadata,
+                )
             )
         )
-        if decision == PolicyDecision.DENY:
-            return ToolResult(status="denied", text=f"Tool '{invocation.tool_name}' denied by policy.")
-        if decision == PolicyDecision.REQUIRE_APPROVAL:
-            approved = await self._approve(invocation)
-            if not approved:
-                return ToolResult(status="denied", text=f"Tool '{invocation.tool_name}' denied by approval.")
 
+    def _policy_metadata(self, decision: PolicyResult) -> dict[str, Any]:
+        metadata = {
+            "policy_decision": decision.decision.value,
+            "policy_reason": decision.reason,
+            "policy_rule": decision.rule_name,
+        }
+        metadata.update(decision.metadata)
+        return metadata
+
+    def _denied_by_policy(self, invocation: ToolInvocation, decision: PolicyResult) -> ToolResult:
+        return ToolResult(
+            status="denied",
+            text=f"Tool '{invocation.tool_name}' denied by policy.",
+            metadata={
+                **self._policy_metadata(decision),
+                "continue_batch": decision.continue_batch,
+                "continue_graph": decision.continue_graph,
+            },
+        )
+
+    def _denied_by_approval(
+        self,
+        invocation: ToolInvocation,
+        decision: PolicyResult,
+        approval: ToolApprovalResult,
+    ) -> ToolResult:
+        text = f"User denied execution of tool '{invocation.tool_name}'."
+        if approval.reason:
+            text += f" Reason: {approval.reason}"
+        if approval.feedback:
+            text += f" Feedback from user: {approval.feedback}"
+        return ToolResult(
+            status="denied",
+            text=text,
+            metadata={
+                **self._policy_metadata(decision),
+                "approval_approved": False,
+                "approval_reason": approval.reason,
+                "approval_feedback": approval.feedback,
+                "continue_batch": approval.continue_batch,
+                "continue_graph": approval.continue_graph,
+            },
+        )
+
+    async def execute(
+        self,
+        invocation: ToolInvocation,
+        *,
+        policy_result: PolicyDecision | PolicyResult | None = None,
+        audit: ToolAuditSink | None = None,
+    ) -> ToolExecutionOutcome:
+        decision = normalize_policy_result(policy_result) if policy_result else self.evaluate_policy(invocation)
+        events: list[ToolAuditEvent] = []
+        self._record(
+            events,
+            audit,
+            ToolAuditEvent(
+                ToolAuditKind.POLICY_DECIDED,
+                {
+                    "name": invocation.tool_name,
+                    "decision": decision.decision.value,
+                    "reason": decision.reason,
+                    "rule": decision.rule_name,
+                },
+            ),
+        )
+        if decision.decision == PolicyDecision.DENY:
+            result = self._denied_by_policy(invocation, decision)
+            self._record(events, audit, self._denied_event(invocation, result))
+            return ToolExecutionOutcome(
+                invocation=invocation,
+                policy=decision,
+                result=result,
+                events=events,
+                continue_batch=decision.continue_batch,
+                continue_graph=decision.continue_graph,
+            )
+        if decision.decision == PolicyDecision.REQUIRE_APPROVAL:
+            self._record(
+                events,
+                audit,
+                ToolAuditEvent(
+                    ToolAuditKind.APPROVAL_REQUIRED,
+                    {
+                        "name": invocation.tool_name,
+                        "arguments": invocation.arguments,
+                        "reason": decision.reason,
+                        "rule": decision.rule_name,
+                    },
+                ),
+            )
+            approved = await self._approve(invocation)
+            if not approved.approved:
+                result = self._denied_by_approval(invocation, decision, approved)
+                self._record(events, audit, self._denied_event(invocation, result))
+                return ToolExecutionOutcome(
+                    invocation=invocation,
+                    policy=decision,
+                    approval=approved,
+                    result=result,
+                    events=events,
+                    continue_batch=approved.continue_batch,
+                    continue_graph=approved.continue_graph,
+                )
+
+        result, invoke_events = await self._invoke_provider(invocation, policy_result=decision, audit=audit)
+        events.extend(invoke_events)
+        self._record(events, audit, self._completed_event(invocation, result))
+        return ToolExecutionOutcome(
+            invocation=invocation,
+            policy=decision,
+            result=result,
+            events=events,
+            continue_batch=True,
+            continue_graph=True,
+        )
+
+    async def _invoke_provider(
+        self,
+        invocation: ToolInvocation,
+        *,
+        policy_result: PolicyDecision | PolicyResult | None = None,
+        audit: ToolAuditSink | None = None,
+    ) -> tuple[ToolResult, list[ToolAuditEvent]]:
+        decision = normalize_policy_result(policy_result) if policy_result else self.evaluate_policy(invocation)
+        metadata = self._policy_metadata(decision)
+        events: list[ToolAuditEvent] = []
+        self._record(
+            events,
+            audit,
+            ToolAuditEvent(
+                ToolAuditKind.TOOL_INVOCATION_STARTED,
+                {"name": invocation.tool_name, "arguments": invocation.arguments},
+            ),
+        )
         started = time.monotonic()
         try:
             result = await self.provider.invoke(invocation.tool_name, invocation.arguments)
         except Exception as exc:
             duration_ms = int((time.monotonic() - started) * 1000)
-            return ToolResult(
+            result = ToolResult(
                 status="error",
                 text=f"Error executing {invocation.tool_name}: {exc}",
                 duration_ms=duration_ms,
+                metadata=metadata,
             )
+            self._record(events, audit, self._invocation_finished_event(invocation, result))
+            return result, events
         if result.duration_ms == 0:
             result.duration_ms = int((time.monotonic() - started) * 1000)
-        return result
+        result.metadata = {**metadata, **result.metadata}
+        self._record(events, audit, self._invocation_finished_event(invocation, result))
+        return result, events
 
-    async def _approve(self, invocation: ToolInvocation) -> bool:
+    async def _approve(self, invocation: ToolInvocation) -> ToolApprovalResult:
         if self.approval_callback is None:
-            return False
+            return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
         approved = self.approval_callback(invocation)
         if inspect.isawaitable(approved):
             approved = await approved
-        return bool(approved)
+        if isinstance(approved, ToolApprovalResult):
+            return approved
+        return ToolApprovalResult(
+            approved=bool(approved),
+            continue_batch=bool(approved),
+            continue_graph=bool(approved),
+        )
+
+    def _invocation_finished_event(
+        self,
+        invocation: ToolInvocation,
+        result: ToolResult,
+    ) -> ToolAuditEvent:
+        kind = ToolAuditKind.TOOL_INVOCATION_COMPLETED if result.status == "ok" else ToolAuditKind.TOOL_INVOCATION_FAILED
+        return ToolAuditEvent(
+            kind,
+            {
+                "name": invocation.tool_name,
+                "status": result.status,
+                "text": result.text,
+                "error": result.error,
+                "exit_code": result.exit_code,
+                "duration_ms": result.duration_ms,
+            },
+        )
+
+    def _denied_event(self, invocation: ToolInvocation, result: ToolResult) -> ToolAuditEvent:
+        return ToolAuditEvent(
+            ToolAuditKind.TOOL_DENIED,
+            {"name": invocation.tool_name, "status": result.status, "text": result.text},
+        )
+
+    def _completed_event(self, invocation: ToolInvocation, result: ToolResult) -> ToolAuditEvent:
+        event_kind = ToolAuditKind.TOOL_DENIED if result.status == "denied" else ToolAuditKind.TOOL_CALL_COMPLETED
+        return ToolAuditEvent(
+            event_kind,
+            {"name": invocation.tool_name, "status": result.status, "text": result.text},
+        )
+
+    def _record(
+        self,
+        events: list[ToolAuditEvent],
+        audit: ToolAuditSink | None,
+        event: ToolAuditEvent,
+    ) -> None:
+        events.append(event)
+        if audit:
+            audit(event)
