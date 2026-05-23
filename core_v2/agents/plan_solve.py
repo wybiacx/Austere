@@ -4,8 +4,8 @@ from core_v2.orchestration.node import NodeResult
 
 from core_v2.agents.prompts import EXECUTE_PROMPT, PLAN_PROMPT, SUMMARY_PROMPT
 from core_v2.orchestration.context import (
-    GraphContextBuilder,
-    NodeContextPolicy,
+    DispatchContextBuilder,
+    PolicyContextBuilder,
     all_node_text,
     latest_node_text,
     latest_user_text,
@@ -94,14 +94,14 @@ def build_plan_solve_graph(llm: BaseLLM, tool_executor: ToolExecutor) -> Compile
         "executor_tools": ToolNode("executor_tools", tool_executor),
         "summarizer": LLMNode("summarizer", llm),
     }
-    context_builder = GraphContextBuilder(
+    context_builder = DispatchContextBuilder(
         {
-            "planner": NodeContextPolicy(build_messages=_planner_messages),
-            "executor": NodeContextPolicy(
+            "planner": PolicyContextBuilder(build_messages=_planner_messages),
+            "executor": PolicyContextBuilder(
                 build_messages=_executor_messages,
                 build_tools=static_tools(tool_executor.schemas()),
             ),
-            "summarizer": NodeContextPolicy(build_messages=_summarizer_messages),
+            "summarizer": PolicyContextBuilder(build_messages=_summarizer_messages),
         }
     )
     graph = Graph(

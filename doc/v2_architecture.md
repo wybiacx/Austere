@@ -88,11 +88,12 @@ ToolNode
 
 当前仍不做：
 
-- context 压缩
 - `HumanApprovalNode` 暂停/恢复
 - TUI 接入
 - Run 持久化和恢复
 - artifact 的文件/对象存储后端
+
+M3 已完成：adaptive context projection (`AdaptiveHistoryBuilder`)、显式 summary 节点 (`SummarizeNode`)、ReAct compact route（token threshold + force_compact）、`DispatchContextBuilder` + `PolicyContextBuilder` 替代旧的 `GraphContextBuilder` + `NodeContextPolicy`。
 
 ## 4. Runtime
 
@@ -187,10 +188,13 @@ M2 新增的 runtime event kind 包括：
 |---|---|
 | `LLMNode` | 调用 `generate_stream()`，统一装配 text/reasoning/tool call chunks，可选 `outcome_extractor` 提取结构化 outcome 供 `ConditionalRoute` 使用 |
 | `ToolNode` | 消费 pending tool calls，委托 `ToolExecutor.execute()`，产出结构化 `ToolObservation` |
+| `SummarizeNode` | (M3) 调用 LLM 生成 conversation summary，返回 `NodeResult.summary`，由 `AdaptiveHistoryBuilder` 在 compact 模式下提供 context |
 
 `LLMNode` 是唯一的流式装配点，并且不持有 `ToolExecutor`。它只消费 `ContextWindow.messages` 和 `ContextWindow.tools`，工具 schema 暴露由 context policy 决定。
 
 `ToolNode` 不实现 policy 或 provider 策略。它只负责 node 层职责：解析参数、构造 `ToolInvocation`、调用 executor、适配 audit event、处理 batch/graph continue 标志，以及为非法 JSON 或被取消的剩余工具调用生成协议一致的 observation。
+
+`SummarizeNode` 调用 LLM 生成压缩后的 summary 文本；`GraphEngine._persist_result()` 检测到 `NodeResult.summary` 非空后调用 `MemoryStore.append_summary()` 写入 `ItemKind.SUMMARY`。
 
 ## 6. Context And Artifacts
 
@@ -209,7 +213,7 @@ v2 明确区分 memory、context 和 artifact：
 
 这保证了 tool result 在 memory 中是结构化对象，但给 LLM 的上下文仍符合 OpenAI tool calling 协议。大型 artifact 的完整内容留在 `Run.artifacts`，tool message 只包含 summary/ref。
 
-graph-aware context policy 位于 `orchestration/context.py`，包含 `GraphContextBuilder`、`NodeContextPolicy` 和基于 `node_id` / `run_id` 的 memory helper。它不放在 `context/` 层，避免底层 context 依赖 graph 语义。
+graph-aware context policy 位于 `orchestration/context.py`，包含 `DispatchContextBuilder`（按 `node_id` 派发到 per-node `ContextBuilder`）、`PolicyContextBuilder`（`build_messages` 回调适配器）和基于 `node_id` / `run_id` 的 memory helper。它不放在 `context/` 层，避免底层 context 依赖 graph 语义。M3 新增 `AdaptiveHistoryBuilder`（`context/builders/adaptive.py`）实现 system + latest_summary + 之后全量内容投影。
 
 ## 7. Tools
 
@@ -325,7 +329,7 @@ playground 使用 `MemoryStore + GraphEngine + build_react_graph`，不是 v1 au
 | M0 | runtime + graph engine + LLMNode / ToolNode + ReAct 跑通 |
 | M1 | PlanSolve / Reflection 改写成 Graph，验证组合性 |
 | M2 | PolicySet 规则、MCP provider、ArtifactStore、approval/denial 语义 |
-| M3 | ContextBuilder 策略：Adaptive projection / explicit summarize node / compressed tool observations |
+| M3 | ContextBuilder 策略：AdaptiveHistoryBuilder / SummarizeNode / compact route（最小闭环已完成） |
 | M4 | typed Event 接到 TUI，弃用旧 `on_event` |
 | M5 | Run 可持久化、可断点恢复 |
 | M6 | SubGraphNode / 把 agent 当工具用 |
@@ -361,36 +365,27 @@ M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干
 - artifact store 当前是内存实现，未提供文件或远程对象存储。
 - audit event 当前是运行时事件流，未做持久化索引。
 
-### M3: ContextBuilder 策略（尚未开始）
+### M3: ContextBuilder 策略（最小闭环已完成）
 
-目标：把“Memory 不是 Context”真正用起来，避免 FullHistory 成为事实标准。
+目标：把”Memory 不是 Context”真正用起来，避免 FullHistory 成为事实标准。
 
-目标模型：
+已实现：
 
-- 增加 `AdaptiveContextBuilder`：system messages + latest `ItemKind.SUMMARY`（如果存在）+ latest summary 之后的完整 message/tool-observation groups。
-- latest summary 是 rolling checkpoint：一个 summary item 语义上覆盖它之前的 memory；它之后的新 message/observation 作为未压缩上下文继续保留。
-- adaptive projection 不能按单条 memory item 粗暴截断；assistant tool_calls 与对应 tool observations 必须成组保留，不能产生孤立 tool message。
-- 保持 `ContextBuilder` / `AdaptiveContextBuilder` 为纯投影：不调用 LLM、不写 `MemoryStore`，只读取已有 latest summary 和 summary 之后的 groups。
-- 增加显式 summary 生成节点，例如 `SummarizeNode` / `MemoryCompactionNode`。该节点可以调用 LLM，产生 step/event/usage，并显式写入新的 `ItemKind.SUMMARY`。
-- 增加 `MemoryStore.append_summary()`，让 summary 写入成为明确的 memory 操作。
-- 增加 token estimation 和 `TruncationReport` 的真实填充。
-- 增加 M3 回归测试，覆盖 adaptive rolling summary 投影、summary 后完整 group 投影、token budget、显式 summary node、ReAct 阈值触发和用户主动 compact。
+- `AdaptiveHistoryBuilder`：system messages + latest `ItemKind.SUMMARY`（如果存在）+ latest summary 之后的完整 message/tool-observation groups。纯投影，不调用 LLM，不隐式写 memory。compact 模式下通过 `_flatten_items()` 将 history 转为纯文本。
+- `SummarizeNode`：显式 graph 节点，调用 LLM 生成 summary，返回 `NodeResult.summary`。`GraphEngine._persist_result()` 调用 `MemoryStore.append_summary()` 写入。
+- `MemoryStore.append_summary()` / `latest_summary()` / `items_after()`：summary 写入和查询。
+- `TokenCounter` / `TiktokenCounter`：token 计数，`TruncationReport` 真实填充。
+- ReAct compact route：两种触发方式 — token threshold (`TruncationReport.truncated_items > 0`) 和 `force_compact` flag。
+- `DispatchContextBuilder` + `PolicyContextBuilder` 替代 `GraphContextBuilder` + `NodeContextPolicy`：每个 node 持有独立 `ContextBuilder` 实例。
+- `COMPACT_SYSTEM_PROMPT` + `COMPACT_TASK_MESSAGE`：compact 节点的专用 prompt。
+- M3 回归测试 (18 个) 覆盖 adaptive projection、summary node、force_compact、auto threshold 触发。
 
-待规划问题：
+仍待规划：
 
-- `AdaptiveContextBuilder` 的 API 边界：它应只做纯投影，不拥有 LLM，不隐式写 memory。
-- `SummarizeNode` / `MemoryCompactionNode` 如何自然接入 ReAct、PlanSolve、Reflection 等不同 graph：它应是显式节点或维护步骤，而不是 `ContextBuilder.build()` 的副作用。
-- ReAct 只应在进入 LLM 前接近 context limit 或收到用户/调用方显式请求时 compact，默认不在每轮回答结束后 compact。
-- 支持 tool observation 压缩，例如保留 status/summary/artifact ref/exit_code/duration，而不是完整 text。
-- 为 summary 生成设计专用 prompt/context policy：通常输入 latest summary + latest summary 之后已完成的 memory，然后输出新的 rolling summary。
-
-验收标准：
-
-- `AdaptiveContextBuilder` 能区分 message、tool observation、summary、artifact ref projection。
-- `AdaptiveContextBuilder` 输出满足 OpenAI tool calling 协议：没有孤立 tool message，也没有缺失对应 tool result 的 assistant tool_calls。
-- latest summary 在未压缩原始上下文之前进入消息列表，用于承接被压缩的旧上下文。
-- summary 生成是 graph/runtime 中可见的节点或维护步骤，不隐藏在 `ContextBuilder.build()` 里。
-- PlanSolve、Reflection 的默认 graph 至少各有一个测试覆盖不同 context policy。
+- rolling multi-summary（嵌套 compaction）。
+- PlanSolve、Reflection 的 compact 支持。
+- tool observation 压缩（保留 status/summary/artifact ref/exit_code/duration）。
+- 更完善的 token estimation 和 compact 触发策略。
 
 ### M4: Typed Event 接到 TUI
 

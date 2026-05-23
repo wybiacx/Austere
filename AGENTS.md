@@ -59,18 +59,18 @@ Event types: `Thinking`, `Tool Call` (emitted in both streaming and non-streamin
 
 `core_v2/` is the v2 runtime-first prototype. It coexists with v1 `core/agent/austere_*`; do not treat it as a drop-in replacement for the current unified REPL yet.
 
-M2 currently includes:
+M2/M3 currently includes:
 - `runtime/`: `Run`, `RunState`, `Step`, `StepOutput`, `Usage`, `Event`, `EventKind`
-- `context/`: `MemoryStore`, `ContextWindow`, `ContextBuilder`, `FullHistoryBuilder`
+- `context/`: `MemoryStore` (`ItemKind.SUMMARY`, `append_summary`, `latest_summary`, `items_after`), `ContextWindow`, `ContextBuilder`, `FullHistoryBuilder`, `AdaptiveHistoryBuilder`, `TokenCounter`, `TiktokenCounter`
 - `artifacts/`: `Artifact`, `ArtifactRef`, `ArtifactStore`, `InMemoryArtifactStore`
 - `tools/`: `ToolCall`, `ToolInvocation`, `ToolResult`, `ToolObservation`, `ToolApprovalResult`, `ToolExecutionOutcome`, `ToolAuditKind`, `ToolAuditEvent`, `ToolExecutor`, `ToolProvider`, `LocalToolProvider`, `MCPToolProvider`, `PolicySet`
-- `orchestration/`: `Graph`, `Edge`, `ConditionalRoute`, `CompiledGraph`, `GraphEngine`, `Node`, `NodeContext`, `NodeResult`, `GraphContextBuilder`, `NodeContextPolicy`
-- `orchestration/nodes/`: `LLMNode`, `ToolNode`
+- `orchestration/`: `Graph`, `Edge`, `ConditionalRoute`, `CompiledGraph`, `GraphEngine`, `Node`, `NodeContext`, `NodeResult` (含 `summary` 字段), `DispatchContextBuilder`, `PolicyContextBuilder`
+- `orchestration/nodes/`: `LLMNode`, `ToolNode`, `SummarizeNode`
 - `agents/`: `build_react_graph()`, `build_plan_solve_graph()`, `build_reflection_graph()`
 
 Current v2 graph flows:
 ```
-ReAct:            llm -> tools -> llm
+ReAct:            llm -> [tools|compact] -> llm
 PlanSolve:        planner -> executor <-> executor_tools -> summarizer
 Reflection:       generator <-> generator_tools -> critic -> improver <-> improver_tools
 ```
@@ -79,8 +79,12 @@ Important v2 boundaries:
 - `MemoryStore` stores structured memory items; `ContextBuilder` projects them into provider-facing messages.
 - `Graph` is pure topology. `CompiledGraph` carries graph-level `context_builder`, `initial_state`, and metadata.
 - Direct edges use `Edge`; multi-branch routing uses `ConditionalRoute`, whose route function returns a path label mapped to a node id or END.
+- `DispatchContextBuilder` dispatches to per-node `ContextBuilder` instances (`AdaptiveHistoryBuilder`, `PolicyContextBuilder`, `FullHistoryBuilder`) by `node_id`.
+- `AdaptiveHistoryBuilder` does pure projection: system prompt + latest `ItemKind.SUMMARY` + all message/tool-observation groups after the latest summary. No LLM calls, no implicit memory writes. In compact mode (`task_message` set), history is flattened to text via `_flatten_items()` instead of structured messages.
+- `SummarizeNode` is an explicit graph node that calls LLM and returns `NodeResult.summary`; `GraphEngine._persist_result()` writes it as `ItemKind.SUMMARY`.
+- ReAct compact triggers: token threshold (`TruncationReport.truncated_items > 0`) or `force_compact` flag.
 - `LLMNode` is a pure LLM API node. It consumes `ContextWindow.messages/tools` and does not own `ToolExecutor`.
-- Tool schemas are placed in `ContextWindow.tools` by context policy; `ToolNode` is the only built-in node that executes `RunState.pending_tool_calls`.
+- Tool schemas are placed in `ContextWindow.tools` by context builder; `ToolNode` is the only built-in node that executes `RunState.pending_tool_calls`.
 - Tool calls move between nodes through `RunState.pending_tool_calls`, not through ad hoc `state.data` keys.
 - `ToolExecutor.execute()` is the single strategy entry point for policy, approval, provider invocation, and audit emission. `ToolNode` stays thin: it parses arguments, delegates to the executor, adapts tools-layer `ToolAuditEvent` to runtime `EventKind`, and honors `continue_batch` / `continue_graph`.
 - Tool execution returns `ToolExecutionOutcome` with a `ToolResult`; agent memory stores `ToolObservation`; context projection converts observations to OpenAI tool messages.

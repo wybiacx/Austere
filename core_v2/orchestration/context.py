@@ -1,30 +1,31 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Any
 
 from core_v2.context.builders.base import ContextBuilder
 from core_v2.context.memory_store import ItemKind, MemoryStore
-from core_v2.context.window import ContextWindow
+from core_v2.context.token_counter import TokenCounter
+from core_v2.context.window import ContextWindow, TruncationReport
 BuildMessages = Callable[[MemoryStore, str | None], list[dict[str, Any]]]
 BuildTools = Callable[[MemoryStore, str | None], list[dict[str, Any]] | None]
 
 
-@dataclass(frozen=True)
-class NodeContextPolicy:
-    build_messages: BuildMessages
-    build_tools: BuildTools | None = None
+class PolicyContextBuilder(ContextBuilder):
+    """Adapts build_messages / build_tools callables into a ContextBuilder."""
 
-
-class GraphContextBuilder(ContextBuilder):
     def __init__(
         self,
-        policies: dict[str, NodeContextPolicy],
-        default_policy: NodeContextPolicy | None = None,
+        build_messages: BuildMessages,
+        build_tools: BuildTools | None = None,
+        *,
+        token_counter: TokenCounter | None = None,
+        token_budget: int = 0,
     ):
-        self.policies = policies
-        self.default_policy = default_policy or NodeContextPolicy(lambda _store, _run_id: [])
+        self._build_messages = build_messages
+        self._build_tools = build_tools
+        self.token_counter = token_counter
+        self.token_budget = token_budget
 
     async def build(
         self,
@@ -33,9 +34,47 @@ class GraphContextBuilder(ContextBuilder):
         node_id: str,
         run_id: str | None = None,
     ) -> ContextWindow:
-        policy = self.policies.get(node_id, self.default_policy)
-        tools = policy.build_tools(store, run_id) if policy.build_tools else None
-        return ContextWindow(messages=policy.build_messages(store, run_id), tools=tools)
+        messages = self._build_messages(store, run_id)
+        tools = self._build_tools(store, run_id) if self._build_tools else None
+        tokens = self.token_counter.count(messages) if self.token_counter else 0
+        truncated = 0
+        if self.token_budget > 0 and tokens > self.token_budget:
+            truncated = tokens - self.token_budget
+        return ContextWindow(
+            messages=messages,
+            tools=tools,
+            estimated_tokens=tokens,
+            truncation_report=TruncationReport(
+                original_tokens=tokens,
+                final_tokens=tokens,
+                truncated_items=truncated,
+                strategy="policy",
+            ),
+        )
+
+
+class DispatchContextBuilder(ContextBuilder):
+    """Dispatch to per-node ContextBuilder instances by node_id."""
+
+    def __init__(
+        self,
+        builders: dict[str, ContextBuilder],
+        default: ContextBuilder | None = None,
+    ):
+        self.builders = builders
+        self.default = default
+
+    async def build(
+        self,
+        store: MemoryStore,
+        *,
+        node_id: str,
+        run_id: str | None = None,
+    ) -> ContextWindow:
+        builder = self.builders.get(node_id, self.default)
+        if builder is None:
+            return ContextWindow(messages=[])
+        return await builder.build(store, node_id=node_id, run_id=run_id)
 
 
 def _matches_run(item_run_id: str | None, run_id: str | None) -> bool:

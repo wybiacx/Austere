@@ -95,6 +95,31 @@ class MemoryStore:
     ) -> str:
         return self.append_artifact_ref(artifact.to_ref(), metadata=metadata)
 
+    def append_summary(self, text: str, *, metadata: dict[str, Any] | None = None) -> str:
+        return self.append(
+            MemoryItem(
+                id=str(uuid.uuid4()),
+                kind=ItemKind.SUMMARY,
+                content=text,
+                metadata=metadata or {},
+            )
+        )
+
+    def latest_summary(self) -> MemoryItem | None:
+        for item_id in reversed(self._order):
+            item = self._items[item_id]
+            if item.kind == ItemKind.SUMMARY:
+                return item
+        return None
+
+    def items_after(self, item_id: str) -> Iterator[MemoryItem]:
+        try:
+            idx = self._order.index(item_id)
+        except ValueError:
+            return
+        for after_id in self._order[idx + 1 :]:
+            yield self._items[after_id]
+
     def get(self, id:str) -> MemoryItem | None:
         return self._items.get(id)
     

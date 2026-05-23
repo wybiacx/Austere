@@ -16,8 +16,10 @@ core_v2/
 │   └── store.py                    # ArtifactStore, InMemoryArtifactStore
 ├── context/
 │   ├── memory_store.py             # MemoryStore, MemoryItem, ItemKind
+│   ├── token_counter.py            # TokenCounter protocol, TiktokenCounter
 │   ├── window.py                   # ContextWindow, TruncationReport
 │   └── builders/
+│       ├── adaptive.py              # AdaptiveHistoryBuilder, COMPACT_SYSTEM_PROMPT
 │       ├── base.py                 # ContextBuilder protocol
 │       └── full_history.py         # FullHistoryBuilder
 ├── llm/
@@ -25,11 +27,12 @@ core_v2/
 ├── orchestration/
 │   ├── graph.py                    # Graph, Edge, ConditionalRoute
 │   ├── spec.py                     # CompiledGraph
-│   ├── context.py                  # GraphContextBuilder + node-aware helpers
+│   ├── context.py                  # DispatchContextBuilder + PolicyContextBuilder + node helpers
 │   ├── engine.py                   # GraphEngine
 │   ├── node.py                     # Node protocol, NodeContext, NodeResult
 │   └── nodes/
 │       ├── llm_node.py             # LLMNode
+│       ├── summarize_node.py       # SummarizeNode
 │       └── tool_node.py            # ToolNode
 ├── runtime/
 │   ├── run.py                      # Run, RunState
@@ -57,6 +60,7 @@ tests/v2/
 ├── test_m1_plan_solve.py
 ├── test_m1_reflection.py
 ├── test_m2_tools.py
+├── test_m3_context.py
 ├── react_playground.py
 ```
 
@@ -132,7 +136,7 @@ Agent builders return `CompiledGraph` so callers can pass one object to `GraphEn
 2. Builds a `ContextWindow` for the current node using the compiled context builder or engine default builder.
 3. Emits `NODE_STARTED`.
 4. Runs the node.
-5. Writes assistant messages and tool observations to `MemoryStore`, tagging graph-produced items with `node_id`, `step_id`, and `run_id`.
+5. Writes assistant messages, tool observations, and summaries to `MemoryStore`, tagging graph-produced items with `node_id`, `step_id`, and `run_id`. If `NodeResult.summary` is non-empty, calls `memory.append_summary()` instead of `memory.append_message()`.
 6. Stores full tool artifacts in `Run.artifacts` and writes only artifact refs into memory/tool observations.
 7. Updates `RunState.pending_tool_calls`.
 8. Emits `NODE_COMPLETED`.
@@ -145,7 +149,9 @@ If a node raises, `_run_node()` emits `NODE_FAILED`, records a failed `Step`, ke
 
 `LLMNode` is intentionally pure: it only passes `ContextWindow.messages` and `ContextWindow.tools` to `BaseLLM.generate_stream()`, emits streaming deltas, assembles assistant messages, and returns typed tool calls. It accepts an optional `outcome_extractor` (pure `str -> str` function) that maps output text to a structured outcome label, which `ConditionalRoute` can use for routing decisions.
 
-`ToolNode` is the only built-in node that executes `RunState.pending_tool_calls`, but it stays thin: it parses tool call arguments, emits tool-call lifecycle events, delegates policy/approval/provider invocation to `ToolExecutor.execute()`, adapts `ToolAuditEvent` into runtime `EventKind`, and returns `ToolObservation` objects. It respects `ToolExecutionOutcome.continue_batch` and `continue_graph`. When a tool denial sets `continue_graph=False`, `ToolNode` sets `NodeResult.stop=True` to terminate the run.
+`ToolNode` stays thin: it parses tool call arguments, emits tool-call lifecycle events, delegates policy/approval/provider invocation to `ToolExecutor.execute()`, adapts `ToolAuditEvent` into runtime `EventKind`, and returns `ToolObservation` objects. It respects `ToolExecutionOutcome.continue_batch` and `continue_graph`.
+
+`SummarizeNode` (M3) calls LLM with its `ContextWindow` (built by `AdaptiveHistoryBuilder` in compact mode), emits streaming deltas, and returns `NodeResult.summary` with the generated text. Its output is persisted as `ItemKind.SUMMARY` by `GraphEngine._persist_result()`.
 
 ### Graph-Aware Context
 
@@ -162,12 +168,19 @@ Current `ItemKind` values:
 - `MESSAGE`
 - `TOOL_RESULT`
 - `ARTIFACT`
+- `SUMMARY`
 
-`FullHistoryBuilder` projects all message items directly and tool observations via `ToolObservation.to_message()`. Artifact items are refs, not full content. Tool observations with artifact refs project summaries into tool messages.
+`MemoryStore` supports `append_summary()`, `latest_summary()`, and `items_after()` for M3 adaptive context.
 
-M3 has not implemented `AdaptiveContextBuilder`, rolling summaries, or bounded recent-context projection yet. The target direction is documented in `v2_architecture.md`: context builders should remain pure projection, while LLM-backed summarization should be explicit graph/runtime work.
+`FullHistoryBuilder` projects all message items directly and tool observations via `ToolObservation.to_message()`. Artifact items are refs, not full content.
 
-Graph-specific context policy is not placed in `context/`; it is in `orchestration/context.py` so lower context abstractions do not depend on graph/node semantics.
+`AdaptiveHistoryBuilder` (M3) projects: system prompt + latest `ItemKind.SUMMARY` (if exists) + all message/tool-observation groups after the latest summary. When `task_message` is set (compact mode), items are flattened to a text transcript via `_flatten_items()` instead of structured messages. Includes `TokenCounter` integration for token estimation and `TruncationReport` population.
+
+M3 context builders remain pure projection — no LLM calls, no implicit memory writes. LLM-backed summarization is the responsibility of `SummarizeNode`.
+
+`PolicyContextBuilder` adapts `build_messages` / `build_tools` callables into `ContextBuilder` instances, used by PlanSolve and Reflection graphs.
+
+`DispatchContextBuilder` dispatches to per-node `ContextBuilder` instances by `node_id`, replacing the old `GraphContextBuilder` + `NodeContextPolicy` pattern.
 
 ## Tools Layer
 
@@ -217,13 +230,13 @@ LLM stream chunks
 
 ### ReAct
 
-`build_react_graph()` returns a `CompiledGraph` for a minimal ReAct loop:
+`build_react_graph()` returns a `CompiledGraph` for a ReAct loop with adaptive context and compact support:
 
 ```text
-llm -> tools -> llm
+llm -> [tools|compact] -> llm
 ```
 
-Routing is handled by `ConditionalRoute` on the `llm` node: if `pending_tool_calls` is non-empty, route to `tools`; otherwise, return `None` (END). Tool schemas are exposed through the compiled graph context builder, not through `LLMNode`.
+Routing: if `pending_tool_calls` non-empty, route to `tools`; if context exceeds token budget (`TruncationReport.truncated_items > 0`) or `force_compact` flag is set, route to `compact`; otherwise END. The `compact` node uses `SummarizeNode`; both `llm` and `compact` nodes use `AdaptiveHistoryBuilder` instances dispatched by `DispatchContextBuilder`.
 
 ### PlanSolve
 
@@ -286,8 +299,7 @@ The playgrounds use the v2 graph/runtime path. They do not instantiate v1 `Auste
 
 ## Current Limitations
 
-- M3 context strategy has not started yet; current v2 context is still full-history projection.
-- No `AdaptiveContextBuilder`, rolling summary, `SummarizeNode`, recent-context builder, advanced summarization trigger, or production token counter exists yet.
+- `AdaptiveHistoryBuilder` + `SummarizeNode` + compact route have been implemented (M3 minimal loop). Rolling multi-summary (nested compaction) and advanced summarization triggers are still pending.
 - approval is currently inline callback based; there is no `HumanApprovalNode` pause/resume model yet.
 - artifact store default is in-memory only.
 - no v2 REPL/TUI integration yet.

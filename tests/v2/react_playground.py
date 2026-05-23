@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""core_v2 ReAct playground.
+"""core_v2 ReAct playground (M3: adaptive context + compact).
 
 Usage:
   PYTHONPATH=. uv run python tests/v2/react_playground.py
@@ -7,6 +7,7 @@ Usage:
   PYTHONPATH=. uv run python tests/v2/react_playground.py --provider local --model Qwen3.6-27B
   PYTHONPATH=. uv run python tests/v2/react_playground.py --tools mcp
   PYTHONPATH=. uv run python tests/v2/react_playground.py --tools mcp --mcp-mode host --mcp-workspace /home/user/projects
+  PYTHONPATH=. uv run python tests/v2/react_playground.py --token-budget 16000 --compact-threshold 0.8
 
 Commands:
   /exit, /quit    Exit
@@ -16,6 +17,7 @@ Commands:
   /approval       Toggle manual/auto approval
   /clear          Clear conversation memory
   /stats          Print run/step usage
+  /compact        Force conversation compaction on next turn
   /help           Show commands
 """
 
@@ -36,6 +38,12 @@ from core.tools.calculator import CALCULATOR_SCHEMA, calculator
 from core.tools.datetime_tool import CURRENT_TIME_SCHEMA, get_current_time
 from core.tools.python_exec import RUN_PYTHON_SCHEMA, run_python
 from core_v2.agents import build_react_graph
+from core_v2.context import TiktokenCounter
+from core_v2.context.builders.adaptive import (
+    AdaptiveHistoryBuilder,
+    COMPACT_SYSTEM_PROMPT,
+    COMPACT_TASK_MESSAGE,
+)
 from core_v2.context.memory_store import ItemKind, MemoryStore
 from core_v2.orchestration.engine import GraphEngine
 from core_v2.runtime.event import Event, EventKind
@@ -56,6 +64,7 @@ _THINKING = "\033[2m\033[48;5;235m"
 _TOOL_CALL = "\033[33m"
 _TOOL_RESULT = "\033[36m"
 _POLICY = "\033[35m"
+_COMPACT = "\033[32m"
 _RESET = "\033[0m"
 
 
@@ -64,6 +73,9 @@ class PlaygroundState:
     memory: MemoryStore
     runs: list[Run] = field(default_factory=list)
     auto_approve: bool = False
+    force_compact: bool = False
+    token_budget: int = 8000
+    compact_threshold: float = 0.8
 
 
 def _build_provider() -> LocalToolProvider:
@@ -197,6 +209,9 @@ def _print_help() -> None:
     print("  /approval       Toggle manual/auto approval")
     print("  /clear          Clear conversation memory")
     print("  /stats          Print run/step usage")
+    print("  /compact        Force conversation compaction on next turn")
+    print("  /summary        Print latest conversation summary")
+    print("  /context        Print ContextWindow info for each step")
     print("  /help           Show commands")
 
 
@@ -205,6 +220,10 @@ def _print_messages(memory: MemoryStore) -> None:
     print(f"\n--- Memory ({len(items)} items) ---")
     for i, item in enumerate(items):
         content = item.content
+        if item.kind == ItemKind.SUMMARY:
+            text = str(content)
+            print(f"[{i}] {_COMPACT}SUMMARY{_RESET}: {text[:300]}")
+            continue
         if item.kind == ItemKind.TOOL_RESULT:
             observation = content
             print(
@@ -274,20 +293,103 @@ def _print_tools(executor: ToolExecutor) -> None:
     print()
 
 
-def _print_stats(runs: list[Run], memory: MemoryStore) -> None:
+def _print_summary(memory: MemoryStore) -> None:
+    latest = memory.latest_summary()
+    if latest is None:
+        print("No summary yet.\n")
+        return
+    print(f"\n--- Latest Summary (id={latest.id}) ---")
+    print(latest.content)
+    print()
+
+
+def _print_context(memory: MemoryStore) -> None:
+    """Print the current context window as it would be built for the next LLM call."""
+    from core_v2.context.builders.adaptive import SUMMARY_HEADER
+
+    # Find latest summary and split point
+    latest = memory.latest_summary()
+    before: list = []
+    after: list = []
+    summary_text: str | None = None
+
+    if latest and isinstance(latest.content, str):
+        summary_text = latest.content
+        # Items up to and including the summary
+        saw_summary = False
+        for item in memory.items():
+            if not saw_summary:
+                before.append(item)
+                if item.id == latest.id:
+                    saw_summary = True
+            else:
+                after.append(item)
+    else:
+        before = []
+        after = list(memory.items())
+
+    print(f"\n--- Current Context Window ---")
+    print(f"Memory items: {len(memory)} total")
+
+    if summary_text:
+        print(f"\n  [{_COMPACT}SUMMARY{_RESET}] (covers {len(before)} items, id={latest.id})")
+        for line in summary_text[:800].split("\n"):
+            print(f"    {line}")
+        if len(summary_text) > 800:
+            print(f"    ... ({len(summary_text) - 800} more chars)")
+
+    print(f"\n  [AFTER SUMMARY] {len(after)} items → projected into context:")
+    for item in after:
+        if item.kind == ItemKind.MESSAGE:
+            role = item.content.get("role", "?")
+            text = str(item.content.get("content", ""))[:120]
+            tc = item.content.get("tool_calls")
+            if tc:
+                names = [t["function"]["name"] for t in tc]
+                text = f"tool_calls: {names}"
+            print(f"    [{item.kind}] {role}: {text}")
+        elif item.kind == ItemKind.TOOL_RESULT:
+            obs = item.content
+            print(f"    [{item.kind}] {obs.tool_name} status={obs.result.status}: {obs.result.text[:120]}")
+        elif item.kind == ItemKind.SUMMARY:
+            print(f"    [{item.kind}] {str(item.content)[:120]}")
+        elif item.kind == ItemKind.ARTIFACT:
+            print(f"    [{item.kind}] {item.content.summary()[:120]}")
+        else:
+            print(f"    [{item.kind}] {str(item.content)[:120]}")
+    print()
+
+    # Show what was compacted away (before summary, if any)
+    if before and summary_text:
+        print(f"  [COMPACTED AWAY] {len(before)} items covered by summary:")
+        for item in before:
+            kind = item.kind.value if hasattr(item.kind, 'value') else str(item.kind)
+            print(f"    [{kind}] (excluded from context)")
+        print()
+
+
+def _print_stats(runs: list[Run], memory: MemoryStore, state: PlaygroundState) -> None:
     steps = [step for run in runs for step in run.state.steps]
     artifacts = [artifact for run in runs for artifact in run.artifacts.list()]
+    summary_count = len(list(memory.items(kind=ItemKind.SUMMARY)))
     total_tokens = sum(step.usage.total_tokens for step in steps)
     print(
         f"Runs: {len(runs)}  |  Steps: {len(steps)}  |  "
         f"Memory items: {len(memory)}  |  Artifacts: {len(artifacts)}  |  "
-        f"Tokens: {total_tokens:,}"
+        f"Summaries: {summary_count}  |  Tokens: {total_tokens:,}"
     )
+    print(f"Context: budget={state.token_budget} threshold={state.compact_threshold}")
     if steps:
         by_node: dict[str, int] = {}
         for step in steps:
             by_node[step.node_id] = by_node.get(step.node_id, 0) + 1
         print(f"Steps by node: {by_node}")
+
+        # Show TruncationReport from the last step
+        last_step = steps[-1]
+        report = last_step.inputs.truncation_report
+        if report and report.original_tokens > 0:
+            print(f"Last step tokens: {report.original_tokens} (truncated={report.truncated_items})")
 
 
 def _format_tool_args(payload: dict) -> str:
@@ -323,6 +425,10 @@ def _on_event(event: Event) -> None:
         print(f"\n[Tool Denied] {payload.get('name', '')}: {payload.get('text', '')}")
     elif kind == EventKind.NODE_FAILED:
         print(f"\n[Node Failed] {payload}")
+    elif kind == EventKind.NODE_STARTED and event.node_id == "compact":
+        print(f"\n{_COMPACT}┌─[Compact] summarizing conversation...{_RESET}")
+    elif kind == EventKind.NODE_COMPLETED and event.node_id == "compact":
+        print(f"{_COMPACT}└─[Compact] done — summary saved to memory{_RESET}\n")
 
 
 async def _run_turn(
@@ -335,7 +441,27 @@ async def _run_turn(
 ) -> None:
     state.memory.append_message({"role": "user", "content": user_input})
     run = Run(id=str(uuid.uuid4()), memory=state.memory)
-    graph = build_react_graph(llm, executor)
+
+    counter = TiktokenCounter()
+    llm_context = AdaptiveHistoryBuilder(
+        token_budget=state.token_budget,
+        token_counter=counter,
+        compact_threshold=state.compact_threshold,
+        tools=executor.schemas(),
+    )
+    compact_context = AdaptiveHistoryBuilder(
+        token_budget=state.token_budget,
+        token_counter=counter,
+        compact_threshold=state.compact_threshold,
+        system_prompt=COMPACT_SYSTEM_PROMPT,
+        task_message=COMPACT_TASK_MESSAGE,
+    )
+    graph = build_react_graph(llm, executor, llm_context=llm_context, compact_context=compact_context)
+
+    if state.force_compact:
+        run.state.data["force_compact"] = True
+        state.force_compact = False
+
     engine = GraphEngine(max_steps=max_steps)
     await engine.run(graph, run, on_event=_on_event)
     state.runs.append(run)
@@ -352,6 +478,8 @@ async def interactive_loop(provider: str, model: str | None, max_steps: int) -> 
         mcp_servers=None,
         mcp_workspace=None,
         auto_approve=False,
+        token_budget=8000,
+        compact_threshold=0.8,
     )
 
 
@@ -365,10 +493,17 @@ async def interactive_loop_with_tools(
     mcp_servers: str | None,
     mcp_workspace: str | None,
     auto_approve: bool,
+    token_budget: int,
+    compact_threshold: float,
 ) -> None:
     llm_config = resolve_config(provider, model)
     llm = LLMFactory.create_llm(**llm_config)
-    state = PlaygroundState(memory=_new_memory(), auto_approve=auto_approve)
+    state = PlaygroundState(
+        memory=_new_memory(),
+        auto_approve=auto_approve,
+        token_budget=token_budget,
+        compact_threshold=compact_threshold,
+    )
     executor, tool_provider = await build_tool_executor(
         state,
         tools=tools,
@@ -378,10 +513,11 @@ async def interactive_loop_with_tools(
     )
 
     print(f"\n{'=' * 56}")
-    print("  core_v2 ReAct Playground")
+    print("  core_v2 ReAct Playground (M3: adaptive context + compact)")
     print(f"  Provider: {llm_config['provider']}")
     print(f"  Model:    {llm.model_name}")
     print(f"  Tools:    {tools} ({len(executor.schemas())} schemas)")
+    print(f"  Context:  budget={state.token_budget} threshold={state.compact_threshold}")
     print(f"  Approval: {'auto' if state.auto_approve else 'manual'}")
     print("  Type /help for commands, /exit to quit")
     print(f"{'=' * 56}\n")
@@ -421,8 +557,18 @@ async def interactive_loop_with_tools(
                     print("Conversation cleared.\n")
                     continue
                 if cmd == "/stats":
-                    _print_stats(state.runs, state.memory)
+                    _print_stats(state.runs, state.memory, state)
                     print()
+                    continue
+                if cmd == "/compact":
+                    state.force_compact = True
+                    print("Will compact conversation on next turn.\n")
+                    continue
+                if cmd == "/summary":
+                    _print_summary(state.memory)
+                    continue
+                if cmd == "/context":
+                    _print_context(state.memory)
                     continue
                 if cmd == "/help":
                     _print_help()
@@ -446,7 +592,7 @@ async def interactive_loop_with_tools(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="core_v2 ReAct playground")
+    parser = argparse.ArgumentParser(description="core_v2 ReAct playground (M3)")
     parser.add_argument("--provider", default="deepseek", choices=["deepseek", "openrouter", "local"])
     parser.add_argument("--model", default=None, help="Model name")
     parser.add_argument("--max-steps", type=int, default=30, help="Max graph steps per turn")
@@ -455,6 +601,8 @@ def main() -> None:
     parser.add_argument("--mcp-servers", default=None, help="Comma-separated MCP servers: safe,filesystem,bash")
     parser.add_argument("--mcp-workspace", default=None, help="Comma-separated MCP host workspace paths")
     parser.add_argument("--auto-approve", action="store_true", help="Auto-approve tools requiring approval")
+    parser.add_argument("--token-budget", type=int, default=8000, help="Context token budget")
+    parser.add_argument("--compact-threshold", type=float, default=0.8, help="Compact trigger threshold (0.0-1.0)")
     args = parser.parse_args()
 
     asyncio.run(
@@ -467,6 +615,8 @@ def main() -> None:
             mcp_servers=args.mcp_servers,
             mcp_workspace=args.mcp_workspace,
             auto_approve=args.auto_approve,
+            token_budget=args.token_budget,
+            compact_threshold=args.compact_threshold,
         )
     )
 

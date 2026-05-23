@@ -111,7 +111,7 @@ Node
 3. M0 已稳定 ReAct 的节点协议、memory/context 投影、tool observation 数据流。
 4. M1 已完成 Plan-Solve 和 Reflection 的 graph 组合。
 5. M2 已完成 policy、artifact、MCP provider、approval/denial 和 audit event 的最小闭环。
-6. M3 尚未开始实现。下一步应先重新规划 context 策略、summary coverage、显式 summarize 节点如何接入 graph，再考虑 TUI 接入、Run 持久化、断点恢复和是否拆独立仓库。
+6. M3 已完成 adaptive context + compact 的最小闭环：`AdaptiveHistoryBuilder` 实现 system + latest_summary + 之后全量内容投影；`SummarizeNode` 作为显式 graph 节点生成 summary；ReAct graph 支持 token threshold 和 `force_compact` 两种 compact 触发；`DispatchContextBuilder` + `PolicyContextBuilder` 替代了 `GraphContextBuilder` + `NodeContextPolicy`。下一步应考虑 TUI 接入、Run 持久化、断点恢复和是否拆独立仓库。
 
 ## When To Create A New Repository
 
@@ -138,13 +138,15 @@ M0/M1/M2 已经回答或部分回答的问题：
 - tool policy/approval/provider invoke 的入口收敛到 `ToolExecutor.execute()`。
 - artifact 作为独立 package，完整内容由 `Run.artifacts` 管理，memory/context 只保存 ref。
 - v2 MCP provider 与 v1 `MCPToolManager` 解耦。
+- `DispatchContextBuilder` + `PolicyContextBuilder` 替代 `GraphContextBuilder` + `NodeContextPolicy`：每个 node 持有独立的 `ContextBuilder` 实例，dispatch 按 `node_id` 派发。
+- adaptive context 是 system + latest `ItemKind.SUMMARY` + summary 之后的完整 message/tool-observation group，不做按 item 数截断。
+- summary 生成是显式 graph 节点（`SummarizeNode`），调用 LLM、写入 `NodeResult.summary`，由 `GraphEngine._persist_result()` 写入 `MemoryStore.append_summary()`。`AdaptiveHistoryBuilder` 只读取已有 latest summary，不调用 LLM、不隐式写 memory。
+- ReAct compact 两种触发方式：token threshold（`TruncationReport.truncated_items > 0`）和 `force_compact` flag。默认不在每轮回答结束后 compact。
 
 仍待处理：
 
 - approval/denial 是否需要从 inline callback 升级为 `HumanApprovalNode` 暂停图并支持恢复？
 - 多 phase graph 的 context policy 当前绑定在 `CompiledGraph`，后续是否需要更强的 policy schema？
-- M3 的 adaptive context 应该是 system + latest summary + latest summary 之后的完整 message/tool-observation group，而不是简单按 memory item 数截断。
-- M3 的 summary 生成应该是显式 graph/runtime 节点或维护步骤；`ContextBuilder` 只读取已有 latest summary，不调用 LLM、不隐式写 memory。ReAct 只应在进入 LLM 前接近 context limit 或收到显式请求时 compact，默认不在每轮回答结束后 compact。
 - artifact store 是否增加文件系统或对象存储后端？
 - tool audit event 是否需要持久化、查询和重放？
 - v2 typed event 如何正式接入 TUI？

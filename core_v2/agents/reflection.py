@@ -4,8 +4,8 @@ from core_v2.orchestration.node import NodeResult
 
 from core_v2.agents.prompts import CRITIC_PROMPT, GENERATOR_PROMPT, IMPROVER_PROMPT
 from core_v2.orchestration.context import (
-    GraphContextBuilder,
-    NodeContextPolicy,
+    DispatchContextBuilder,
+    PolicyContextBuilder,
     latest_any_node_text,
     latest_node_text,
     latest_user_text,
@@ -107,14 +107,14 @@ def build_reflection_graph(
         "improver": LLMNode("improver", llm, outcome_extractor=_done_outcome),
         "improver_tools": ToolNode("improver_tools", tool_executor),
     }
-    context_builder = GraphContextBuilder(
+    context_builder = DispatchContextBuilder(
         {
-            "generator": NodeContextPolicy(
+            "generator": PolicyContextBuilder(
                 build_messages=_generator_messages,
                 build_tools=static_tools(tool_executor.schemas()),
             ),
-            "critic": NodeContextPolicy(build_messages=_critic_messages),
-            "improver": NodeContextPolicy(
+            "critic": PolicyContextBuilder(build_messages=_critic_messages),
+            "improver": PolicyContextBuilder(
                 build_messages=_improver_messages,
                 build_tools=static_tools(tool_executor.schemas()),
             ),

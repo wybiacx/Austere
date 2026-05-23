@@ -32,6 +32,7 @@ class NodeResult:
     tool_calls: list[ToolCall] = field(default_factory=list)
     stop: bool = False
     outcome: str = ""
+    summary: str = ""
     
 class Node(Protocol):
     id: str

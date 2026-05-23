@@ -1,0 +1,33 @@
+from __future__ import annotations
+
+from core_v2.llm import BaseLLM
+from core_v2.orchestration.node import NodeContext, NodeResult
+from core_v2.runtime.event import EventKind
+from core_v2.runtime.step import Usage
+
+
+class SummarizeNode:
+    def __init__(self, id: str, llm: BaseLLM):
+        self.id = id
+        self.llm = llm
+
+    async def run(self, ctx: NodeContext) -> NodeResult:
+        content = ""
+        usage: dict | None = None
+
+        async for chunk in self.llm.generate_stream(ctx.window.messages, None):
+            if chunk.delta_type == "text":
+                content += chunk.text
+                ctx.emit(EventKind.TEXT_DELTA, {"text": chunk.text})
+            elif chunk.delta_type == "reasoning":
+                ctx.emit(EventKind.THINKING_DELTA, {"text": chunk.text, "field": chunk.reasoning_field})
+            elif chunk.delta_type == "done":
+                usage = chunk.usage
+
+        ctx.emit(EventKind.CONTENT, {"text": content})
+        return NodeResult(
+            messages=[{"role": "assistant", "content": content}],
+            usage=Usage.from_dict(usage or {}),
+            output_text=content,
+            summary=content,
+        )

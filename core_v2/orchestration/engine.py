@@ -128,8 +128,11 @@ class GraphEngine:
         step_id: str,
     ) -> None:
         meta = {"node_id": node_id, "step_id": step_id, "run_id": run.id}
-        for message in result.messages:
-            run.memory.append_message(message, metadata=meta)
+        if result.summary:
+            run.memory.append_summary(result.summary, metadata=meta)
+        else:
+            for message in result.messages:
+                run.memory.append_message(message, metadata=meta)
         processed: list[ToolObservation] = []
         for observation in result.tool_observations:
             processed.append(self._process_artifacts(observation, run, node_id, step_id))
