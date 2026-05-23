@@ -3,14 +3,18 @@ from __future__ import annotations
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 
+from core_v2.artifacts import Artifact, ArtifactRef
 from core_v2.context.builders import ContextBuilder, FullHistoryBuilder
+from core_v2.context.window import ContextWindow
 from core_v2.orchestration.graph import Graph
 from core_v2.orchestration.node import NodeContext, NodeResult
 from core_v2.orchestration.spec import CompiledGraph
 from core_v2.runtime.event import Event, EventKind
-from core_v2.runtime.run import Run
+from core_v2.runtime.run import Run, RunState
 from core_v2.runtime.step import Step, StepOutput
+from core_v2.tools.observation import ToolObservation
 
 
 class GraphEngine:
@@ -80,50 +84,104 @@ class GraphEngine:
             )
         except Exception as exc:
             duration_ms = int((time.monotonic() - started) * 1000)
-            error_text = f"{type(exc).__name__}: {exc}"
-            emit(EventKind.NODE_FAILED, {"error": error_text})
-            run.state.done = False
-            run.state.steps.append(
-                Step(
-                    id=step_id,
-                    node_id=node_id,
-                    inputs=window,
-                    output=StepOutput(error=error_text),
-                    usage=NodeResult().usage,
-                    duration_ms=duration_ms,
-                    events=events,
-                )
-            )
+            self._record_failure(run, step_id, node_id, window, events, emit, exc, duration_ms)
             raise
-        duration_ms = int((time.monotonic() - started) * 1000)
-        for message in result.messages:
-            run.memory.append_message(message, metadata={"node_id": node_id, "step_id": step_id, "run_id": run.id})
-        for observation in result.tool_observations:
-            metadata = {"node_id": node_id, "step_id": step_id, "run_id": run.id}
-            artifact_refs = []
-            for artifact in observation.result.artifacts:
-                if hasattr(artifact, "to_ref"):
-                    stored = run.artifacts.put(artifact)
-                    artifact_ref = stored.to_ref()
-                    run.memory.append_artifact_ref(
-                        artifact_ref,
-                        metadata={
-                            **metadata,
-                            "tool_call_id": observation.tool_call_id,
-                            "tool_name": observation.tool_name,
-                        },
-                    )
-                else:
-                    artifact_ref = artifact
-                artifact_refs.append(artifact_ref)
-            observation.result.artifacts = artifact_refs
-            run.memory.append_tool_observation(observation, metadata=metadata)
-        if result.tool_calls:
-            run.state.pending_tool_calls = result.tool_calls
-        elif result.tool_observations:
-            run.state.pending_tool_calls = []
 
+        duration_ms = int((time.monotonic() - started) * 1000)
+        self._persist_result(result, run, node_id, step_id)
+        self._update_pending_tools(result, run.state)
         emit(EventKind.NODE_COMPLETED, {"stop": result.stop})
+        self._record_step(result, run, step_id, node_id, window, events, duration_ms)
+        return result
+
+    def _record_failure(
+        self,
+        run: Run,
+        step_id: str,
+        node_id: str,
+        window: ContextWindow,
+        events: list[Event],
+        emit: Callable[[EventKind, dict], None],
+        exc: Exception,
+        duration_ms: int,
+    ) -> None:
+        error_text = f"{type(exc).__name__}: {exc}"
+        emit(EventKind.NODE_FAILED, {"error": error_text})
+        run.state.done = False
+        run.state.steps.append(
+            Step(
+                id=step_id,
+                node_id=node_id,
+                inputs=window,
+                output=StepOutput(error=error_text),
+                usage=NodeResult().usage,
+                duration_ms=duration_ms,
+                events=events,
+            )
+        )
+
+    def _persist_result(
+        self,
+        result: NodeResult,
+        run: Run,
+        node_id: str,
+        step_id: str,
+    ) -> None:
+        meta = {"node_id": node_id, "step_id": step_id, "run_id": run.id}
+        for message in result.messages:
+            run.memory.append_message(message, metadata=meta)
+        processed: list[ToolObservation] = []
+        for observation in result.tool_observations:
+            processed.append(self._process_artifacts(observation, run, node_id, step_id))
+        result.tool_observations = processed
+        for observation in processed:
+            run.memory.append_tool_observation(observation, metadata=meta)
+
+    def _process_artifacts(
+        self,
+        observation: ToolObservation,
+        run: Run,
+        node_id: str,
+        step_id: str,
+    ) -> ToolObservation:
+        if not observation.result.artifacts:
+            return observation
+        refs: list[ArtifactRef] = []
+        for artifact in observation.result.artifacts:
+            if isinstance(artifact, Artifact):
+                stored = run.artifacts.put(artifact)
+                ref = stored.to_ref()
+                run.memory.append_artifact_ref(
+                    ref,
+                    metadata={
+                        "node_id": node_id,
+                        "step_id": step_id,
+                        "run_id": run.id,
+                        "tool_call_id": observation.tool_call_id,
+                        "tool_name": observation.tool_name,
+                    },
+                )
+            else:
+                ref = artifact
+            refs.append(ref)
+        return replace(observation, result=replace(observation.result, artifacts=refs))
+
+    def _update_pending_tools(self, result: NodeResult, state: RunState) -> None:
+        if result.tool_calls:
+            state.pending_tool_calls = result.tool_calls
+        elif result.tool_observations:
+            state.pending_tool_calls = []
+
+    def _record_step(
+        self,
+        result: NodeResult,
+        run: Run,
+        step_id: str,
+        node_id: str,
+        window: ContextWindow,
+        events: list[Event],
+        duration_ms: int,
+    ) -> None:
         run.state.steps.append(
             Step(
                 id=step_id,
@@ -142,7 +200,6 @@ class GraphEngine:
                 events=events,
             )
         )
-        return result
 
     def _next_node(self, graph: Graph, current: str, result: NodeResult, run: Run) -> str | None:
         for route in graph.conditional_routes:
