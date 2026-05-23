@@ -29,6 +29,7 @@ class StepOutput:
     reasoning_details: list[dict[str, Any]] | None = None
     tool_calls: list[ToolCall] = field(default_factory=list)
     tool_observations: list[ToolObservation] = field(default_factory=list)
+    outcome: str = ""
 
 
 

@@ -10,7 +10,6 @@ core_v2/
 │   ├── react.py                    # build_react_graph()
 │   ├── plan_solve.py               # build_plan_solve_graph()
 │   ├── reflection.py               # build_reflection_graph()
-│   ├── react_plan_solve.py         # ReAct 主、按需辅助 plan graph
 │   └── prompts.py                  # v2 graph prompt constants
 ├── artifacts/
 │   ├── model.py                    # Artifact, ArtifactRef
@@ -31,7 +30,6 @@ core_v2/
 │   ├── node.py                     # Node protocol, NodeContext, NodeResult
 │   └── nodes/
 │       ├── llm_node.py             # LLMNode
-│       ├── router_node.py          # RouterNode, react_route()
 │       └── tool_node.py            # ToolNode
 ├── runtime/
 │   ├── run.py                      # Run, RunState
@@ -58,10 +56,8 @@ tests/v2/
 ├── test_m1_graph.py
 ├── test_m1_plan_solve.py
 ├── test_m1_reflection.py
-├── test_m1_react_plan_solve.py
 ├── test_m2_tools.py
 ├── react_playground.py
-└── react_plan_solve_playground.py
 ```
 
 ## Runtime Layer
@@ -86,7 +82,7 @@ tests/v2/
 
 `pending_tool_calls` remains the explicit protocol between `LLMNode` and `ToolNode`. `LLMNode` emits typed `ToolCall` objects, `GraphEngine` stores them on `RunState`, and `ToolNode` consumes them into `ToolObservation` objects.
 
-`Step` records one node execution: input `ContextWindow`, `StepOutput`, usage, duration, and typed events. `StepOutput` stores text, reasoning, errors, tool calls, and tool observations.
+`Step` records one node execution: input `ContextWindow`, `StepOutput`, usage, duration, and typed events. `StepOutput` stores text, reasoning, errors, tool calls, tool observations, and outcome.
 
 `Event` is the typed event model used by `GraphEngine`, `LLMNode`, and `ToolNode`. M2 adds policy and tool invocation lifecycle events so tool audit can be rendered through the runtime event stream without making the tools layer import runtime types.
 
@@ -141,17 +137,15 @@ Agent builders return `CompiledGraph` so callers can pass one object to `GraphEn
 7. Updates `RunState.pending_tool_calls`.
 8. Emits `NODE_COMPLETED`.
 9. Records a `Step`.
-10. Chooses the next node from `NodeResult.next_node`, then `ConditionalRoute`, then direct `Edge`.
+10. Chooses the next node from `ConditionalRoute`, then direct `Edge`. A node can set `NodeResult.stop` to terminate the run early regardless of routing.
 
 If a node raises, `_run_node()` emits `NODE_FAILED`, records a failed `Step`, keeps `current_node` at the failed node, and re-raises the original exception.
 
 ### Nodes
 
-`LLMNode` is intentionally pure: it only passes `ContextWindow.messages` and `ContextWindow.tools` to `BaseLLM.generate_stream()`, emits streaming deltas, assembles assistant messages, and returns typed tool calls.
+`LLMNode` is intentionally pure: it only passes `ContextWindow.messages` and `ContextWindow.tools` to `BaseLLM.generate_stream()`, emits streaming deltas, assembles assistant messages, and returns typed tool calls. It accepts an optional `outcome_extractor` (pure `str -> str` function) that maps output text to a structured outcome label, which `ConditionalRoute` can use for routing decisions.
 
-`ToolNode` is the only built-in node that executes `RunState.pending_tool_calls`, but it stays thin: it parses tool call arguments, emits tool-call lifecycle events, delegates policy/approval/provider invocation to `ToolExecutor.execute()`, adapts `ToolAuditEvent` into runtime `EventKind`, and returns `ToolObservation` objects. It respects `ToolExecutionOutcome.continue_batch` and `continue_graph`.
-
-`RouterNode` remains for the M0 ReAct graph and compatibility. M1/M2 graphs can also use `ConditionalRoute` directly.
+`ToolNode` is the only built-in node that executes `RunState.pending_tool_calls`, but it stays thin: it parses tool call arguments, emits tool-call lifecycle events, delegates policy/approval/provider invocation to `ToolExecutor.execute()`, adapts `ToolAuditEvent` into runtime `EventKind`, and returns `ToolObservation` objects. It respects `ToolExecutionOutcome.continue_batch` and `continue_graph`. When a tool denial sets `continue_graph=False`, `ToolNode` sets `NodeResult.stop=True` to terminate the run.
 
 ### Graph-Aware Context
 
@@ -223,13 +217,13 @@ LLM stream chunks
 
 ### ReAct
 
-`build_react_graph()` returns a `CompiledGraph` for the M0-compatible flow:
+`build_react_graph()` returns a `CompiledGraph` for a minimal ReAct loop:
 
 ```text
-llm -> router -> tools -> llm
+llm -> tools -> llm
 ```
 
-It still uses `RouterNode` for the pending-tool decision. Tool schemas are exposed through the compiled graph context builder, not through `LLMNode`.
+Routing is handled by `ConditionalRoute` on the `llm` node: if `pending_tool_calls` is non-empty, route to `tools`; otherwise, return `None` (END). Tool schemas are exposed through the compiled graph context builder, not through `LLMNode`.
 
 ### PlanSolve
 
@@ -272,25 +266,6 @@ improver
 ```
 
 The route functions derive completed rounds from recorded steps and do not mutate `RunState.data`.
-
-### ReAct + Auxiliary Plan
-
-`build_react_plan_solve_graph()` is ReAct-first. A decider node asks the model whether the current turn needs an auxiliary plan:
-
-```text
-plan_decider
-  -> planner route: plan
-  -> react   route: direct
-
-planner -> react
-react
-  -> react_tools route: tools
-  -> END         route: no tools
-react_tools -> react
-```
-
-Only when the model decides `plan` does the graph inject an auxiliary plan into the ReAct context. Direct mode skips the planner.
-
 ## Testing And Playground
 
 Run v2 tests:
@@ -303,7 +278,6 @@ Run v2 playgrounds:
 
 ```bash
 PYTHONPATH=. uv run python tests/v2/react_playground.py
-PYTHONPATH=. uv run python tests/v2/react_plan_solve_playground.py
 PYTHONPATH=. uv run python tests/v2/react_playground.py --provider openrouter
 PYTHONPATH=. uv run python tests/v2/react_playground.py --provider local --model Qwen3.6-27B
 ```

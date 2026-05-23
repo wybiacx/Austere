@@ -7,11 +7,8 @@ from typing import Any
 from core_v2.context.builders.base import ContextBuilder
 from core_v2.context.memory_store import ItemKind, MemoryStore
 from core_v2.context.window import ContextWindow
-from core_v2.runtime.run import RunState
-
-
-BuildMessages = Callable[[MemoryStore, RunState, str | None], list[dict[str, Any]]]
-BuildTools = Callable[[MemoryStore, RunState, str | None], list[dict[str, Any]] | None]
+BuildMessages = Callable[[MemoryStore, str | None], list[dict[str, Any]]]
+BuildTools = Callable[[MemoryStore, str | None], list[dict[str, Any]] | None]
 
 
 @dataclass(frozen=True)
@@ -27,19 +24,18 @@ class GraphContextBuilder(ContextBuilder):
         default_policy: NodeContextPolicy | None = None,
     ):
         self.policies = policies
-        self.default_policy = default_policy or NodeContextPolicy(lambda _store, _state, _run_id: [])
+        self.default_policy = default_policy or NodeContextPolicy(lambda _store, _run_id: [])
 
     async def build(
         self,
         store: MemoryStore,
         *,
         node_id: str,
-        state: RunState,
         run_id: str | None = None,
     ) -> ContextWindow:
         policy = self.policies.get(node_id, self.default_policy)
-        tools = policy.build_tools(store, state, run_id) if policy.build_tools else None
-        return ContextWindow(messages=policy.build_messages(store, state, run_id), tools=tools)
+        tools = policy.build_tools(store, run_id) if policy.build_tools else None
+        return ContextWindow(messages=policy.build_messages(store, run_id), tools=tools)
 
 
 def _matches_run(item_run_id: str | None, run_id: str | None) -> bool:
@@ -48,7 +44,6 @@ def _matches_run(item_run_id: str | None, run_id: str | None) -> bool:
 
 def full_history_messages(
     store: MemoryStore,
-    _state: RunState | None = None,
     _run_id: str | None = None,
 ) -> list[dict[str, Any]]:
     messages: list[dict[str, Any]] = []
@@ -143,7 +138,6 @@ def phase_history_messages(
 def static_tools(tools: list[dict[str, Any]] | None) -> BuildTools:
     def build_tools(
         _store: MemoryStore,
-        _state: RunState,
         _run_id: str | None = None,
     ) -> list[dict[str, Any]] | None:
         return tools

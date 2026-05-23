@@ -26,7 +26,7 @@ async def test_conditional_edges_see_latest_step_and_memory_before_routing():
     run = Run(id="run_edges", memory=MemoryStore())
     seen = {}
 
-    def route(current_run: Run, current: str) -> str:
+    def route(current_run: Run, current: str, _result) -> str:
         seen["current"] = current
         seen["step_text"] = current_run.state.steps[-1].output.text
         seen["memory_text"] = list(current_run.memory.items())[-1].content["content"]
@@ -60,7 +60,7 @@ async def test_graph_stops_when_no_edge_matches():
         nodes={"start": TextNode("start", "stop")},
         entry="start",
         conditional_routes=[
-            ConditionalRoute("start", lambda _run, _current: None, {"missing": "missing"})
+            ConditionalRoute("start", lambda _run, _current, _result: None, {"missing": "missing"})
         ],
     )
 
@@ -81,7 +81,7 @@ async def test_conditional_route_can_end_without_taking_direct_fallback():
         },
         entry="start",
         conditional_routes=[
-            ConditionalRoute("start", lambda _run, _current: "end", {"end": None})
+            ConditionalRoute("start", lambda _run, _current, _result: "end", {"end": None})
         ],
         edges=[Edge("start", "fallback")],
     )

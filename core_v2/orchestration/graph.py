@@ -4,9 +4,9 @@ from dataclasses import dataclass, field
 from collections.abc import Callable
 from typing import Any
 
-from core_v2.orchestration.node import Node
+from core_v2.orchestration.node import Node, NodeResult
 
-RouteFn = Callable[[Any, str], str | None]
+RouteFn = Callable[[Any, str, NodeResult], str | None]
 
 @dataclass
 class Edge:
@@ -21,8 +21,8 @@ class ConditionalRoute:
     path_map: dict[str, str | None] = field(default_factory=dict)
     name: str = ""
 
-    def resolve(self, run: Any, current: str) -> tuple[bool, str | None]:
-        key = self.route(run, current)
+    def resolve(self, run: Any, current: str, result: NodeResult) -> tuple[bool, str | None]:
+        key = self.route(run, current, result)
         if key is None:
             return False, None
         if not self.path_map:

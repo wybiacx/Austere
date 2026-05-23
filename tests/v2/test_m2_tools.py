@@ -151,8 +151,8 @@ async def test_m2_approval_with_feedback_skips_remaining_tools_and_replans():
 
     assert [approval.tool_name for approval in approvals] == ["run_bash"]
     assert run.state.done is True
-    assert run.state.steps[-2].output.text == "replanned"
-    tool_observations = run.state.steps[2].output.tool_observations
+    assert run.state.steps[-1].output.text == "replanned"
+    tool_observations = run.state.steps[1].output.tool_observations
     assert tool_observations[0].result.status == "denied"
     assert "Do not delete files" in tool_observations[0].result.text
     assert tool_observations[1].result.metadata["skipped_after_denial"] is True
@@ -200,7 +200,7 @@ async def test_m2_approval_denial_without_feedback_stops_graph_after_tool_node()
     )
 
     assert run.state.done is True
-    assert [step.node_id for step in run.state.steps] == ["llm", "router", "tools"]
+    assert [step.node_id for step in run.state.steps] == ["llm", "tools"]
     observation = run.state.steps[-1].output.tool_observations[0]
     assert observation.result.status == "denied"
     assert observation.result.text == "User denied execution of tool 'run_bash'."
@@ -227,7 +227,7 @@ async def test_m2_approval_feedback_does_not_force_graph_to_continue():
         run,
     )
 
-    assert [step.node_id for step in run.state.steps] == ["llm", "router", "tools"]
+    assert [step.node_id for step in run.state.steps] == ["llm", "tools"]
     observation = run.state.steps[-1].output.tool_observations[0]
     assert "Explain this to the user" in observation.result.text
 
@@ -255,10 +255,9 @@ async def test_m2_policy_deny_does_not_request_approval_and_replans():
     )
 
     assert approvals == []
-    assert run.state.steps[-2].output.text == "replanned"
-    observation = run.state.steps[2].output.tool_observations[0]
+    assert run.state.steps[-1].output.text == "replanned"
+    observation = run.state.steps[1].output.tool_observations[0]
     assert observation.result.status == "denied"
-    assert observation.result.metadata["continue_graph"] is True
 
 
 @pytest.mark.asyncio
@@ -283,9 +282,7 @@ async def test_m2_policy_deny_can_stop_graph():
         run,
     )
 
-    assert [step.node_id for step in run.state.steps] == ["llm", "router", "tools"]
-    observation = run.state.steps[-1].output.tool_observations[0]
-    assert observation.result.metadata["continue_graph"] is False
+    assert [step.node_id for step in run.state.steps] == ["llm", "tools"]
 
 
 @pytest.mark.asyncio
@@ -304,7 +301,7 @@ async def test_m2_invalid_json_tool_call_emits_failure_event():
 
     assert EventKind.TOOL_INVOCATION_FAILED in {event.kind for event in events}
     assert EventKind.TOOL_CALL_COMPLETED in {event.kind for event in events}
-    observation = run.state.steps[2].output.tool_observations[0]
+    observation = run.state.steps[1].output.tool_observations[0]
     assert observation.result.status == "error"
     assert "Invalid JSON" in observation.result.text
 

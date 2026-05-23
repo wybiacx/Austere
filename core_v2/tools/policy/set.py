@@ -5,24 +5,13 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from core_v2.tools.invocation import ToolInvocation
 from core_v2.tools.providers.base import RiskLevel
 
 class PolicyDecision(str, Enum):
     ALLOW = "allow"
     DENY = "deny"
     REQUIRE_APPROVAL = "require_approval"
-
-
-@dataclass
-class Invocation:
-    tool_name: str
-    arguments: dict[str, Any]
-    run_id: str = ""
-    node_id: str = ""
-    tool_call_id: str = ""
-    risk: RiskLevel | None = None
-    provider: str = ""
-    metadata: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -47,7 +36,7 @@ class PolicyRule:
     continue_batch: bool = False
     continue_graph: bool = True
 
-    def matches(self, inv: Invocation) -> bool:
+    def matches(self, inv: ToolInvocation) -> bool:
         if self.tool_names is not None and inv.tool_name not in self.tool_names:
             return False
         if self.risks is not None and inv.risk not in self.risks:
@@ -72,7 +61,7 @@ class PolicySet:
         self.default_decision = default_decision
         self.default_reason = default_reason
 
-    def decide(self, inv: Invocation) -> PolicyResult:
+    def decide(self, inv: ToolInvocation) -> PolicyResult:
         for rule in self.rules:
             if rule.matches(inv):
                 return PolicyResult(

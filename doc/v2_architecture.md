@@ -53,7 +53,7 @@ llm             沿用 v1 BaseLLM / LLMFactory
 M0 跑通了最小 ReAct：
 
 ```text
-LLMNode -> RouterNode -> ToolNode -> LLMNode -> RouterNode(done)
+LLMNode -> ToolNode -> LLMNode
 ```
 
 M1 在此基础上新增了状态图组合：
@@ -61,7 +61,6 @@ M1 在此基础上新增了状态图组合：
 ```text
 PlanSolve:  planner -> executor <-> executor_tools -> summarizer
 Reflection: generator <-> generator_tools -> critic -> improver <-> improver_tools
-Hybrid:     plan_decider -> (planner)? -> react <-> react_tools
 ```
 
 M2 补齐了工具执行边界：
@@ -82,12 +81,10 @@ ToolNode
 - `core_v2/agents/react.py`：`build_react_graph(llm, tool_executor)`
 - `core_v2/agents/plan_solve.py`：`build_plan_solve_graph(llm, tool_executor)`
 - `core_v2/agents/reflection.py`：`build_reflection_graph(llm, tool_executor, reflection_rounds=2)`
-- `core_v2/agents/react_plan_solve.py`：`build_react_plan_solve_graph(llm, tool_executor)`
-- `core_v2/orchestration/engine.py`：`GraphEngine.run(graph, run, on_event=...)`
 - `core_v2/tools/providers/mcp.py`：`MCPToolProvider`
 - `core_v2/tools/providers/mcp_config.py`：v2 MCP server config factory
 - `tests/v2/`：M0/M1/M2 行为回归
-- `tests/v2/react_playground.py`、`tests/v2/react_plan_solve_playground.py`：v2 playground
+- `tests/v2/react_playground.py`：v2 playground
 
 当前仍不做：
 
@@ -117,7 +114,7 @@ ToolNode
 - `pending_tool_calls: list[ToolCall]`
 - `data`
 
-`pending_tool_calls` 是 LLM node 和 tool node 之间的显式协议。`LLMNode` 产出 tool calls 后由 `GraphEngine` 写入，`RouterNode` / `ConditionalRoute` / `ToolNode` 读取，`ToolNode` 完成 observations 后由 `GraphEngine` 清空。
+`pending_tool_calls` 是 LLM node 和 tool node 之间的显式协议。`LLMNode` 产出 tool calls 后由 `GraphEngine` 写入；`ConditionalRoute` 根据它决定是否路由到 `ToolNode`；`ToolNode` 完成 observations 后由 `GraphEngine` 清空。
 
 `data` 保留给后续实验，但不再承载 ReAct tool call 主路径。
 
@@ -180,16 +177,15 @@ M2 新增的 runtime event kind 包括：
 - 将 `ToolObservation` 按 `ItemKind.TOOL_RESULT` 写入 `MemoryStore`，并标注 `node_id`、`step_id`、`run_id`。
 - 根据 `NodeResult.tool_calls` / `tool_observations` 更新 `RunState.pending_tool_calls`。
 - 记录 `Step` 和 typed events。
-- 按 `NodeResult.next_node`、`ConditionalRoute`、direct `Edge` 的顺序选择下一节点。
+- 按 `ConditionalRoute`、direct `Edge` 的顺序选择下一节点。node 可通过 `NodeResult.stop` 提前终止 run。
 
 ### Nodes
 
-当前内置三个 node：
+当前内置两个 node：
 
 | Node | 作用 |
 |---|---|
-| `LLMNode` | 调用 `generate_stream()`，统一装配 text/reasoning/tool call chunks |
-| `RouterNode` | 根据 `RunState.pending_tool_calls` 决定是否进入 `ToolNode` |
+| `LLMNode` | 调用 `generate_stream()`，统一装配 text/reasoning/tool call chunks，可选 `outcome_extractor` 提取结构化 outcome 供 `ConditionalRoute` 使用 |
 | `ToolNode` | 消费 pending tool calls，委托 `ToolExecutor.execute()`，产出结构化 `ToolObservation` |
 
 `LLMNode` 是唯一的流式装配点，并且不持有 `ToolExecutor`。它只消费 `ContextWindow.messages` 和 `ContextWindow.tools`，工具 schema 暴露由 context policy 决定。
@@ -285,10 +281,9 @@ tools 层事件类型是 `ToolAuditKind`，不是 runtime `EventKind`。`ToolNod
 `core_v2/agents/*.py` 只负责装配 compiled graph：
 
 ```text
-react:            llm -> router -> tools -> llm
+react:            llm -> tools -> llm
 plan_solve:       planner -> executor <-> tools -> summarizer
 reflection:       generator <-> tools -> critic -> improver <-> tools
-react_plan_solve: plan_decider -> (planner)? -> react <-> tools
 ```
 
 这符合 v2 原则：Agent 是预置 graph 配置，不是编排 runtime 本身。
@@ -317,7 +312,6 @@ react_plan_solve: plan_decider -> (planner)? -> react <-> tools
 
 ```bash
 PYTHONPATH=. uv run python tests/v2/react_playground.py
-PYTHONPATH=. uv run python tests/v2/react_plan_solve_playground.py
 PYTHONPATH=. uv run python tests/v2/react_playground.py --provider openrouter
 PYTHONPATH=. uv run python tests/v2/react_playground.py --provider local --model Qwen3.6-27B
 ```
@@ -328,8 +322,8 @@ playground 使用 `MemoryStore + GraphEngine + build_react_graph`，不是 v1 au
 
 | 阶段 | 内容 |
 |---|---|
-| M0 | runtime + graph engine + LLMNode / ToolNode / RouterNode + ReAct 跑通 |
-| M1 | PlanSolve / Reflection / ReAct+Plan 改写成 Graph，验证组合性 |
+| M0 | runtime + graph engine + LLMNode / ToolNode + ReAct 跑通 |
+| M1 | PlanSolve / Reflection 改写成 Graph，验证组合性 |
 | M2 | PolicySet 规则、MCP provider、ArtifactStore、approval/denial 语义 |
 | M3 | ContextBuilder 策略：Adaptive projection / explicit summarize node / compressed tool observations |
 | M4 | typed Event 接到 TUI，弃用旧 `on_event` |
@@ -344,10 +338,9 @@ M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干
 
 - 新增 `core_v2/agents/plan_solve.py`，用 graph 装配 planner、executor、summarizer。
 - 新增 `core_v2/agents/reflection.py`，用 graph 装配 generator、critic、improver。
-- 新增 `core_v2/agents/react_plan_solve.py`，由模型按需决定是否引入辅助 plan。
 - 通过 `CompiledGraph + GraphContextBuilder` 允许不同 node 使用不同 prompt/context/tools。
 - 用 `ConditionalRoute` 表达多分支路由，例如 done/tools/loop/rounds/direct/plan。
-- 为 PlanSolve / Reflection / ReAct+Plan 增加 v2 测试。
+- 为 PlanSolve / Reflection 增加 v2 测试。
 
 ### M2: Policy / MCP Provider / Artifact（已完成最小闭环）
 

@@ -26,7 +26,6 @@ PYTHONPATH=. python main.py --mcp --stream                          # MCP + 流�
 # v2 runtime-first 原型
 uv run pytest tests/v2
 PYTHONPATH=. uv run python tests/v2/react_playground.py
-PYTHONPATH=. uv run python tests/v2/react_plan_solve_playground.py
 ```
 
 ## 环境变量
@@ -143,10 +142,10 @@ M2 当前已实现：
 - `ToolProvider` / `LocalToolProvider` / `MCPToolProvider` / `ToolExecutor` / `PolicySet`
 - `MCPServerConfig` / `create_default_mcp_server_configs()` / `build_mcp_provider()`
 - `Graph` / `Edge` / `ConditionalRoute` / `CompiledGraph` / `GraphEngine`
-- `LLMNode` / `RouterNode` / `ToolNode`
+- `LLMNode` / `ToolNode`
 - `GraphContextBuilder` / `NodeContextPolicy`
-- `build_react_graph()` / `build_plan_solve_graph()` / `build_reflection_graph()` / `build_react_plan_solve_graph()`
-- `tests/v2/react_playground.py` 和 `tests/v2/react_plan_solve_playground.py`
+- `build_react_graph()` / `build_plan_solve_graph()` / `build_reflection_graph()`
+- `tests/v2/react_playground.py`
 
 当前 v2 graph：
 
@@ -154,7 +153,6 @@ M2 当前已实现：
 ReAct:            llm -> router -> tools -> llm
 PlanSolve:        planner -> executor <-> executor_tools -> summarizer
 Reflection:       generator <-> generator_tools -> critic -> improver <-> improver_tools
-ReAct+PlanSolve:  plan_decider -> (planner)? -> react <-> react_tools
 ```
 
 关键边界：
@@ -271,7 +269,6 @@ PYTHONPATH=. python main.py --stream                    # 启用流式输出
 | `austere_plan_solve_playground.py` | AusterePlanSolve | `--prompt` 传入任务，`--stream` 开启流式 |
 | `austere_reflection_playground.py` | AustereReflection | `--prompt` 传入任务，`/rounds N` 调整反思轮数，`--stream` 开启流式 |
 | `../v2/react_playground.py` | core_v2 ReAct | v2 graph/runtime playground，支持 `/messages` `/clear` `/stats` `/exit` |
-| `../v2/react_plan_solve_playground.py` | core_v2 ReAct+PlanSolve | ReAct 为主、模型按需选择 Plan 模式的 v2 playground |
 
 所有 Agent Playground 均支持 `--provider deepseek|openrouter`、`--model`、`--max-iter`、`--stream` 参数。LLM Playground 位于 `tests/llm/` 下，用于测试模型的流式输出和 reasoning 能力。
 
@@ -280,7 +277,6 @@ PYTHONPATH=. python main.py --stream                    # 启用流式输出
 ```bash
 PYTHONPATH=. uv run python tests/agent/austere_react_playground.py --provider deepseek
 PYTHONPATH=. uv run python tests/v2/react_playground.py --provider deepseek
-PYTHONPATH=. uv run python tests/v2/react_plan_solve_playground.py --provider deepseek
 ```
 
 ## LangGraph 学习 (demo/)

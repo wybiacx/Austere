@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import Any
 import inspect
 import time
@@ -9,7 +10,6 @@ from core_v2.tools.approval import ToolApprovalResult
 from core_v2.tools.invocation import ToolInvocation
 from core_v2.tools.outcome import ToolAuditEvent, ToolAuditKind, ToolAuditSink, ToolExecutionOutcome
 from core_v2.tools.policy.set import (
-    Invocation,
     PolicyDecision,
     PolicyResult,
     PolicySet,
@@ -44,20 +44,10 @@ class ToolExecutor:
 
     def evaluate_policy(self, invocation: ToolInvocation) -> PolicyResult:
         definition = self.definition(invocation.tool_name)
-        return normalize_policy_result(
-            self.policy.decide(
-                Invocation(
-                    tool_name=invocation.tool_name,
-                    arguments=invocation.arguments,
-                    run_id=invocation.run_id,
-                    node_id=invocation.node_id,
-                    tool_call_id=invocation.tool_call_id,
-                    risk=definition.risk if definition else None,
-                    provider=definition.provider if definition else "",
-                    metadata=invocation.metadata,
-                )
-            )
-        )
+        enriched = invocation
+        if definition:
+            enriched = replace(invocation, risk=definition.risk, provider=definition.provider)
+        return normalize_policy_result(self.policy.decide(enriched))
 
     def _policy_metadata(self, decision: PolicyResult) -> dict[str, Any]:
         metadata = {
@@ -72,11 +62,7 @@ class ToolExecutor:
         return ToolResult(
             status="denied",
             text=f"Tool '{invocation.tool_name}' denied by policy.",
-            metadata={
-                **self._policy_metadata(decision),
-                "continue_batch": decision.continue_batch,
-                "continue_graph": decision.continue_graph,
-            },
+            metadata=self._policy_metadata(decision),
         )
 
     def _denied_by_approval(
@@ -98,8 +84,6 @@ class ToolExecutor:
                 "approval_approved": False,
                 "approval_reason": approval.reason,
                 "approval_feedback": approval.feedback,
-                "continue_batch": approval.continue_batch,
-                "continue_graph": approval.continue_graph,
             },
         )
 

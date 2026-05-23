@@ -30,8 +30,8 @@ class NodeResult:
     reasoning: str = ""
     reasoning_details: list[dict[str, Any]] | None = None
     tool_calls: list[ToolCall] = field(default_factory=list)
-    next_node: str | None = None
     stop: bool = False
+    outcome: str = ""
     
 class Node(Protocol):
     id: str

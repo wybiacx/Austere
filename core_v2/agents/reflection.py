@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from core_v2.orchestration.node import NodeResult
+
 from core_v2.agents.prompts import CRITIC_PROMPT, GENERATOR_PROMPT, IMPROVER_PROMPT
 from core_v2.orchestration.context import (
     GraphContextBuilder,
@@ -15,21 +17,18 @@ from core_v2.llm import BaseLLM
 from core_v2.orchestration.graph import ConditionalRoute, Edge, Graph
 from core_v2.orchestration.nodes import LLMNode, ToolNode
 from core_v2.orchestration.spec import CompiledGraph
-from core_v2.runtime.run import Run, RunState
+from core_v2.runtime.run import Run
 from core_v2.tools.executor import ToolExecutor
 
 
-def _latest_step_text(run: Run, node_id: str) -> str:
-    for step in reversed(run.state.steps):
-        if step.node_id == node_id:
-            return step.output.text or ""
-    return ""
+def _done_outcome(text: str) -> str:
+    return "done" if "<done" in text else ""
 
 
-def _generator_route(run: Run, _current: str) -> str:
+def _generator_route(run: Run, _current: str, result: NodeResult) -> str:
     if run.state.pending_tool_calls:
         return "tools"
-    if "<done" in _latest_step_text(run, "generator"):
+    if result.outcome == "done":
         if int(run.state.data.get("reflection_rounds", 0)) > 0:
             return "critic"
         return "end"
@@ -40,14 +39,14 @@ def _completed_improver_rounds(run: Run) -> int:
     return sum(
         1
         for step in run.state.steps
-        if step.node_id == "improver" and "<done" in (step.output.text or "")
+        if step.node_id == "improver" and step.output.outcome == "done"
     )
 
 
-def _improver_route(run: Run, _current: str) -> str:
+def _improver_route(run: Run, _current: str, result: NodeResult) -> str:
     if run.state.pending_tool_calls:
         return "tools"
-    if "<done" not in _latest_step_text(run, "improver"):
+    if result.outcome != "done":
         return "loop"
     completed = _completed_improver_rounds(run)
     if completed < int(run.state.data.get("reflection_rounds", 0)):
@@ -59,7 +58,7 @@ def _current_answer(store: MemoryStore, run_id: str | None) -> str:
     return latest_any_node_text(store, ["generator", "improver"], run_id)
 
 
-def _generator_messages(store: MemoryStore, _state: RunState, run_id: str | None) -> list[dict]:
+def _generator_messages(store: MemoryStore, run_id: str | None) -> list[dict]:
     return [
         {"role": "system", "content": GENERATOR_PROMPT},
         {"role": "user", "content": latest_user_text(store)},
@@ -72,14 +71,14 @@ def _generator_messages(store: MemoryStore, _state: RunState, run_id: str | None
     ]
 
 
-def _critic_messages(store: MemoryStore, _state: RunState, run_id: str | None) -> list[dict]:
+def _critic_messages(store: MemoryStore, run_id: str | None) -> list[dict]:
     return [
         {"role": "system", "content": CRITIC_PROMPT},
         {"role": "user", "content": _current_answer(store, run_id)},
     ]
 
 
-def _improver_messages(store: MemoryStore, _state: RunState, run_id: str | None) -> list[dict]:
+def _improver_messages(store: MemoryStore, run_id: str | None) -> list[dict]:
     answer = _current_answer(store, run_id)
     critique = latest_node_text(store, "critic", run_id)
     return [
@@ -102,10 +101,10 @@ def build_reflection_graph(
     reflection_rounds: int = 2,
 ) -> CompiledGraph:
     nodes = {
-        "generator": LLMNode("generator", llm),
+        "generator": LLMNode("generator", llm, outcome_extractor=_done_outcome),
         "generator_tools": ToolNode("generator_tools", tool_executor),
         "critic": LLMNode("critic", llm),
-        "improver": LLMNode("improver", llm),
+        "improver": LLMNode("improver", llm, outcome_extractor=_done_outcome),
         "improver_tools": ToolNode("improver_tools", tool_executor),
     }
     context_builder = GraphContextBuilder(

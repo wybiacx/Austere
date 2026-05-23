@@ -70,7 +70,7 @@ async def test_m0_react_graph_runs_llm_tool_loop():
 
     assert result.state.done is True
     assert llm.tools_seen[0] == executor.schemas()
-    assert [step.node_id for step in result.state.steps] == ["llm", "router", "tools", "llm", "router"]
+    assert [step.node_id for step in result.state.steps] == ["llm", "tools", "llm"]
     assert result.state.pending_tool_calls == []
     assert result.state.steps[0].output.tool_calls[0].name == "echo"
     assert result.state.steps[0].output.tool_calls[0].to_openai_tool_call() == {
@@ -78,10 +78,10 @@ async def test_m0_react_graph_runs_llm_tool_loop():
         "type": "function",
         "function": {"name": "echo", "arguments": '{"text": "hello"}'},
     }
-    observation = result.state.steps[2].output.tool_observations[0]
+    observation = result.state.steps[1].output.tool_observations[0]
     assert observation.result.status == "ok"
     assert observation.to_message() == {"role": "tool", "tool_call_id": "call_1", "content": "hello"}
-    assert result.state.steps[3].output.text == "done"
+    assert result.state.steps[2].output.text == "done"
     items = list(memory.items())
     assert items[-2].kind == ItemKind.TOOL_RESULT
     assert items[-2].content.result.text == "hello"

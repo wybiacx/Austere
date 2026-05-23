@@ -4,7 +4,7 @@
 
 当前仓库已经完成了 v1 学习目标：能清楚展示 tool calling loop、流式输出、MCP 工具接入、REPL/TUI、Plan-Solve、Reflection 等基本模式。但如果继续叠加更复杂的 agent 编排，不应该在现有 austere agent 类里继续硬扩展。
 
-v2 的方向已经落到 `core_v2/`：保留 `core/agent/austere_*` 作为 v1/learning baseline，在旁边实现 runtime-first 原型。M0 跑通最小 ReAct；M1 把 PlanSolve、Reflection、以及 ReAct 主/Plan 辅助的 hybrid graph 落到 `CompiledGraph + GraphEngine + LLMNode + ToolNode + ConditionalRoute` 上；M2 已补齐 tool policy、approval/denial、artifact store、tool audit event 和 v2 MCP provider，并用 `tests/v2/` 固定基础行为。
+v2 的方向已经落到 `core_v2/`：保留 `core/agent/austere_*` 作为 v1/learning baseline，在旁边实现 runtime-first 原型。M0 跑通最小 ReAct；M1 把 PlanSolve、Reflection 落到 `CompiledGraph + GraphEngine + LLMNode + ToolNode + ConditionalRoute` 上；M2 已补齐 tool policy、approval/denial、artifact store、tool audit event 和 v2 MCP provider，并用 `tests/v2/` 固定基础行为。
 
 ## Current Constraints
 
@@ -82,7 +82,6 @@ Graph
 Node
   LLMNode
   ToolNode
-  RouterNode
   HumanApprovalNode      # future graph-pause model
   SubGraphNode           # future
 ```
@@ -99,20 +98,18 @@ Node
 - `ToolProvider` / `LocalToolProvider` / `MCPToolProvider` / `ToolExecutor` / `PolicySet`
 - `MCPServerConfig` / `create_default_mcp_server_configs()` / `build_mcp_provider()`
 - `Graph` / `Edge` / `ConditionalRoute` / `CompiledGraph` / `GraphEngine`
-- `LLMNode` / `ToolNode` / `RouterNode`
+- `LLMNode` / `ToolNode`
 - `build_react_graph()`
 - `build_plan_solve_graph()`
 - `build_reflection_graph()`
-- `build_react_plan_solve_graph()`
 - `tests/v2/react_playground.py`
-- `tests/v2/react_plan_solve_playground.py`
 
 ## Migration Path
 
 1. 保持 v1 austere agents 的定位：learning baseline 和行为参考，不继续向里面塞复杂编排能力。
 2. 在 `core_v2/` 继续完善 runtime-first 原型。
 3. M0 已稳定 ReAct 的节点协议、memory/context 投影、tool observation 数据流。
-4. M1 已完成 Plan-Solve 和 Reflection 的 graph 组合，并新增 ReAct 主/按需 Plan 辅助的 hybrid graph。
+4. M1 已完成 Plan-Solve 和 Reflection 的 graph 组合。
 5. M2 已完成 policy、artifact、MCP provider、approval/denial 和 audit event 的最小闭环。
 6. M3 尚未开始实现。下一步应先重新规划 context 策略、summary coverage、显式 summarize 节点如何接入 graph，再考虑 TUI 接入、Run 持久化、断点恢复和是否拆独立仓库。
 

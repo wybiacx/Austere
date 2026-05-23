@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from core_v2.llm import BaseLLM
@@ -10,9 +11,10 @@ from core_v2.tools.call import ToolCall
 
 
 class LLMNode:
-    def __init__(self, id: str, llm: BaseLLM):
+    def __init__(self, id: str, llm: BaseLLM, *, outcome_extractor: Callable[[str], str] | None = None):
         self.id = id
         self.llm = llm
+        self.outcome_extractor = outcome_extractor
 
     async def run(self, ctx: NodeContext) -> NodeResult:
         content = ""
@@ -63,6 +65,8 @@ class LLMNode:
         else:
             ctx.emit(EventKind.CONTENT, {"text": content})
 
+        outcome = self.outcome_extractor(content) if self.outcome_extractor else ""
+
         return NodeResult(
             messages=[message],
             usage=Usage.from_dict(usage or {}),
@@ -70,4 +74,5 @@ class LLMNode:
             reasoning=reasoning,
             reasoning_details=reasoning_details,
             tool_calls=pending_tool_calls,
+            outcome=outcome,
         )

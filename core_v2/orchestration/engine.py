@@ -55,7 +55,7 @@ class GraphEngine:
     ) -> NodeResult:
         node = graph.get_node(node_id)
         step_id = str(uuid.uuid4())
-        window = await context_builder.build(run.memory, node_id=node_id, state=run.state, run_id=run.id)
+        window = await context_builder.build(run.memory, node_id=node_id, run_id=run.id)
         events: list[Event] = []
 
         def emit(kind: EventKind, payload: dict) -> None:
@@ -123,7 +123,7 @@ class GraphEngine:
         elif result.tool_observations:
             run.state.pending_tool_calls = []
 
-        emit(EventKind.NODE_COMPLETED, {"next_node": result.next_node, "stop": result.stop})
+        emit(EventKind.NODE_COMPLETED, {"stop": result.stop})
         run.state.steps.append(
             Step(
                 id=step_id,
@@ -135,6 +135,7 @@ class GraphEngine:
                     reasoning_details=result.reasoning_details,
                     tool_calls=result.tool_calls,
                     tool_observations=result.tool_observations,
+                    outcome=result.outcome,
                 ),
                 usage=result.usage,
                 duration_ms=duration_ms,
@@ -144,12 +145,10 @@ class GraphEngine:
         return result
 
     def _next_node(self, graph: Graph, current: str, result: NodeResult, run: Run) -> str | None:
-        if result.next_node is not None:
-            return result.next_node
         for route in graph.conditional_routes:
             if route.source != current:
                 continue
-            matched, target = route.resolve(run, current)
+            matched, target = route.resolve(run, current, result)
             if matched:
                 return target
         return graph.default_next(current)

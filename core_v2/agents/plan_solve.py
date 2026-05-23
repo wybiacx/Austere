@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from core_v2.orchestration.node import NodeResult
+
 from core_v2.agents.prompts import EXECUTE_PROMPT, PLAN_PROMPT, SUMMARY_PROMPT
 from core_v2.orchestration.context import (
     GraphContextBuilder,
@@ -15,42 +17,46 @@ from core_v2.llm import BaseLLM
 from core_v2.orchestration.graph import ConditionalRoute, Edge, Graph
 from core_v2.orchestration.nodes import LLMNode, ToolNode
 from core_v2.orchestration.spec import CompiledGraph
-from core_v2.runtime.run import Run, RunState
+from core_v2.runtime.run import Run
 from core_v2.tools.executor import ToolExecutor
 
 
-def _latest_step_text(run: Run, node_id: str) -> str:
-    for step in reversed(run.state.steps):
-        if step.node_id == node_id:
-            return step.output.text or ""
-    return ""
-
-
-def _planner_route(run: Run, _current: str) -> str | None:
-    text = _latest_step_text(run, "planner")
+def _plan_outcome(text: str) -> str:
     if "<plan" in text:
         return "plan"
     if "<clarification>" in text:
         return "clarification"
+    return ""
+
+
+def _executor_outcome(text: str) -> str:
+    if "<done" in text:
+        return "done"
+    return ""
+
+
+def _planner_route(_run: Run, _current: str, result: NodeResult) -> str | None:
+    if result.outcome in ("plan", "clarification"):
+        return result.outcome
     return None
 
 
-def _executor_route(run: Run, _current: str) -> str:
+def _executor_route(run: Run, _current: str, result: NodeResult) -> str:
     if run.state.pending_tool_calls:
         return "tools"
-    if "<done" in _latest_step_text(run, "executor"):
+    if result.outcome == "done":
         return "summarize"
     return "loop"
 
 
-def _planner_messages(store: MemoryStore, _state: RunState, _run_id: str | None) -> list[dict]:
+def _planner_messages(store: MemoryStore, _run_id: str | None) -> list[dict]:
     return [
         {"role": "system", "content": PLAN_PROMPT},
         {"role": "user", "content": latest_user_text(store)},
     ]
 
 
-def _executor_messages(store: MemoryStore, _state: RunState, run_id: str | None) -> list[dict]:
+def _executor_messages(store: MemoryStore, run_id: str | None) -> list[dict]:
     plan = latest_node_text(store, "planner", run_id)
     return [
         {"role": "system", "content": EXECUTE_PROMPT},
@@ -64,7 +70,7 @@ def _executor_messages(store: MemoryStore, _state: RunState, run_id: str | None)
     ]
 
 
-def _summarizer_messages(store: MemoryStore, _state: RunState, run_id: str | None) -> list[dict]:
+def _summarizer_messages(store: MemoryStore, run_id: str | None) -> list[dict]:
     task = latest_user_text(store)
     plan = latest_node_text(store, "planner", run_id)
     execution = all_node_text(store, "executor", run_id)
@@ -83,8 +89,8 @@ def _summarizer_messages(store: MemoryStore, _state: RunState, run_id: str | Non
 
 def build_plan_solve_graph(llm: BaseLLM, tool_executor: ToolExecutor) -> CompiledGraph:
     nodes = {
-        "planner": LLMNode("planner", llm),
-        "executor": LLMNode("executor", llm),
+        "planner": LLMNode("planner", llm, outcome_extractor=_plan_outcome),
+        "executor": LLMNode("executor", llm, outcome_extractor=_executor_outcome),
         "executor_tools": ToolNode("executor_tools", tool_executor),
         "summarizer": LLMNode("summarizer", llm),
     }

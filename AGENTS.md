@@ -20,7 +20,6 @@ PYTHONPATH=. python main.py --mcp --mcp-mode host --mcp-workspace /home/user/pro
 PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
 # v2 playgrounds:
 PYTHONPATH=. uv run python tests/v2/react_playground.py
-PYTHONPATH=. uv run python tests/v2/react_plan_solve_playground.py
 ```
 
 There is no linter or formatter configured yet.
@@ -66,15 +65,14 @@ M2 currently includes:
 - `artifacts/`: `Artifact`, `ArtifactRef`, `ArtifactStore`, `InMemoryArtifactStore`
 - `tools/`: `ToolCall`, `ToolInvocation`, `ToolResult`, `ToolObservation`, `ToolApprovalResult`, `ToolExecutionOutcome`, `ToolAuditKind`, `ToolAuditEvent`, `ToolExecutor`, `ToolProvider`, `LocalToolProvider`, `MCPToolProvider`, `PolicySet`
 - `orchestration/`: `Graph`, `Edge`, `ConditionalRoute`, `CompiledGraph`, `GraphEngine`, `Node`, `NodeContext`, `NodeResult`, `GraphContextBuilder`, `NodeContextPolicy`
-- `orchestration/nodes/`: `LLMNode`, `RouterNode`, `ToolNode`
-- `agents/`: `build_react_graph()`, `build_plan_solve_graph()`, `build_reflection_graph()`, `build_react_plan_solve_graph()`
+- `orchestration/nodes/`: `LLMNode`, `ToolNode`
+- `agents/`: `build_react_graph()`, `build_plan_solve_graph()`, `build_reflection_graph()`
 
 Current v2 graph flows:
 ```
-ReAct:            llm -> router -> tools -> llm
+ReAct:            llm -> tools -> llm
 PlanSolve:        planner -> executor <-> executor_tools -> summarizer
 Reflection:       generator <-> generator_tools -> critic -> improver <-> improver_tools
-ReAct+PlanSolve:  plan_decider -> (planner)? -> react <-> react_tools
 ```
 
 Important v2 boundaries:
@@ -142,7 +140,6 @@ Individual playgrounds for deeper testing of each agent. All accept `--provider 
 | `tests/agent/austere_plan_solve_playground.py` | `AusterePlanSolve` | Interactive task runner with `--prompt` and styled `on_event` output; `--stream` for streaming |
 | `tests/agent/austere_reflection_playground.py` | `AustereReflection` | Interactive task runner with `--prompt`, `/rounds N`, and styled `on_event` output; `--stream` for streaming |
 | `tests/v2/react_playground.py` | `core_v2` ReAct | Interactive v2 graph/runtime playground with `/messages`, `/clear`, `/stats`, `/exit` |
-| `tests/v2/react_plan_solve_playground.py` | `core_v2` ReAct+PlanSolve | ReAct-first v2 playground where the model decides when to enter plan mode |
 
 All agent playgrounds require `PYTHONPATH=. python tests/agent/<playground>.py`.
 
@@ -150,7 +147,7 @@ LLM playgrounds: `tests/llm/deepseek_playground.py`, `tests/llm/openrouter_playg
 
 Raw streaming observation: `PYTHONPATH=. uv run python tests/llm/test_stream_reasoning.py` (tests reasoning across GPT, DeepSeek, Codex models).
 
-core_v2 playgrounds: `PYTHONPATH=. uv run python tests/v2/react_playground.py` and `PYTHONPATH=. uv run python tests/v2/react_plan_solve_playground.py`.
+core_v2 playgrounds: `PYTHONPATH=. uv run python tests/v2/react_playground.py`.
 
 ### Memory
 
