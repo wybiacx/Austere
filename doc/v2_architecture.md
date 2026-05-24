@@ -333,7 +333,7 @@ playground 使用 `MemoryStore + GraphEngine + build_react_graph`，不是 v1 au
 | M1 | PlanSolve / Reflection 改写成 Graph，验证组合性 |
 | M2 | PolicySet 规则、MCP provider、ArtifactStore、approval/denial 语义 |
 | M3 | ContextBuilder 策略：AdaptiveHistoryBuilder / ContextGateNode / SummarizeNode / compact route（最小闭环已完成） |
-| M4 | typed Event 接到 TUI，弃用旧 `on_event` |
+| M4 | typed Event 接到 TUI，最小接入 v2 ReAct |
 | M5 | Run 可持久化、可断点恢复 |
 | M6 | SubGraphNode / 把 agent 当工具用 |
 
@@ -393,14 +393,22 @@ M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干
 
 ### M4: Typed Event 接到 TUI
 
-目标：让 v2 的 typed event 能被真实 UI 消费，而不是只在 playground 里 print。
+目标：为 v2 增加正式的 typed event → TUI 渲染路径，并把 v2 ReAct 以最小方式接入 app 层。v1 legacy `on_event(phase, event_type, detail)` 保持兼容，不在 M4 删除或替换。
 
 要做：
 
-- 新增 `tui/events_v2.py`，按 `EventKind` 渲染。
-- 新增 `app/runtime_v2.py` 或 v2 playground 级别的更正式入口。
-- 将 `NODE_STARTED`、`NODE_COMPLETED`、`NODE_FAILED`、tool lifecycle、text/reasoning delta 渲染成终端输出。
-- 保持 v1 `on_event(phase, event_type, detail)` 不受影响。
+- 新增 `tui/events_v2.py`，接收 `core_v2.runtime.Event`，按 `EventKind` 渲染。
+- 新增 `app/runtime_v2.py` / `app/runners_v2.py`，先只接 `build_react_graph()`。
+- 定义 v2 event 渲染策略：`TEXT_DELTA` / `THINKING_DELTA` 流式渲染；tool lifecycle、compact transition、`NODE_FAILED` 显示；`gate` 普通 start/end 默认隐藏；`RUN_COMPLETED` 用于收尾 flush 或默认隐藏。
+- 复用现有 `ActivityCursor`、markdown streaming、approval prompt 能力，避免复制 TUI 基础设施。
+- 保持 v1 `app/runtime.py`、`app/runners.py`、`tui/events.py` 不受影响。
+
+暂不做：
+
+- `HumanApprovalNode` / pause-resume。
+- PlanSolve / Reflection 正式 TUI 接入。
+- Run 持久化。
+- 完整替换统一 REPL。
 
 ### M5: Run 持久化和恢复
 
