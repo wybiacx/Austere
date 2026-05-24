@@ -375,7 +375,7 @@ M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干
 - `SummarizeNode`：显式 graph 节点，调用 LLM 生成 summary，返回 `NodeResult.summary`。`GraphEngine._persist_result()` 调用 `MemoryStore.append_summary()` 写入。
 - `MemoryStore.append_summary()` / `latest_summary()` / `items_after()`：summary 写入和查询。
 - `TokenCounter` / `TiktokenCounter`：token 计数，`TruncationReport` 真实填充。
-- ReAct compact route：两种触发方式 — token threshold (`TruncationReport.truncated_items > 0`) 和 `force_compact` flag。
+- ReAct compact route：两种触发方式 — token threshold (`TruncationReport.overflow_tokens > 0`) 和 `force_compact` flag。
 - `DispatchContextBuilder` + `PolicyContextBuilder` 替代 `GraphContextBuilder` + `NodeContextPolicy`：每个 node 持有独立 `ContextBuilder` 实例。
 - `COMPACT_SYSTEM_PROMPT` + `COMPACT_TASK_MESSAGE`：compact 节点的专用 prompt。
 - M3 回归测试 (18 个) 覆盖 adaptive projection、summary node、force_compact、auto threshold 触发。

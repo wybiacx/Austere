@@ -97,7 +97,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         # Token 计数器，None 时不计数（estimated_tokens 为 0，不会触发 auto-compact）。
         compact_threshold: float = 0.8,
         # 触发 compact 的阈值比例。当 estimated_tokens > token_budget * compact_threshold 时，
-        # TruncationReport.truncated_items > 0，route 函数据此路由到 compact 节点。
+        # TruncationReport.overflow_tokens > 0，route 函数据此路由到 compact 节点。
     ):
         self.token_budget = token_budget
         self.system_prompt = system_prompt
@@ -148,7 +148,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
             truncation_report=TruncationReport(
                 original_tokens=tokens,
                 final_tokens=tokens,
-                truncated_items=truncated,
+                overflow_tokens=truncated,
                 strategy="adaptive",
             ),
         )

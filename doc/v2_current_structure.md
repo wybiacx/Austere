@@ -1,6 +1,6 @@
 # v2 Current Structure
 
-本文描述 `core_v2/` 当前 M2 代码结构。M3 尚未开始实现；本文只记录“现在已经有什么”，不同于 `v2_architecture.md` 的长期设计路线。
+本文描述 `core_v2/` 当前 M3 代码结构。不同于 `v2_architecture.md` 的长期设计路线，本文只记录"现在已经有什么"。
 
 ## Directory Map
 
@@ -133,7 +133,7 @@ Agent builders return `CompiledGraph` so callers can pass one object to `GraphEn
 `GraphEngine.run()` accepts `Graph | CompiledGraph` and repeatedly:
 
 1. Applies `CompiledGraph.initial_state` into `RunState.data` using `setdefault`.
-2. Builds a `ContextWindow` for the current node using the compiled context builder or engine default builder.
+2. Builds a `ContextWindow` for the current node via `DispatchContextBuilder.build(store, node_id=..., run_id=...)`.
 3. Emits `NODE_STARTED`.
 4. Runs the node.
 5. Writes assistant messages, tool observations, and summaries to `MemoryStore`, tagging graph-produced items with `node_id`, `step_id`, and `run_id`. If `NodeResult.summary` is non-empty, calls `memory.append_summary()` instead of `memory.append_message()`.
@@ -151,13 +151,17 @@ If a node raises, `_run_node()` emits `NODE_FAILED`, records a failed `Step`, ke
 
 `ToolNode` stays thin: it parses tool call arguments, emits tool-call lifecycle events, delegates policy/approval/provider invocation to `ToolExecutor.execute()`, adapts `ToolAuditEvent` into runtime `EventKind`, and returns `ToolObservation` objects. It respects `ToolExecutionOutcome.continue_batch` and `continue_graph`.
 
-`SummarizeNode` (M3) calls LLM with its `ContextWindow` (built by `AdaptiveHistoryBuilder` in compact mode), emits streaming deltas, and returns `NodeResult.summary` with the generated text. Its output is persisted as `ItemKind.SUMMARY` by `GraphEngine._persist_result()`.
+`SummarizeNode` calls LLM with its `ContextWindow` (configured with `COMPACT_SYSTEM_PROMPT` and `COMPACT_TASK_MESSAGE`), emits streaming deltas, and returns `NodeResult.summary` with the generated text. Its output is persisted as `ItemKind.SUMMARY` by `GraphEngine._persist_result()`.
 
 ### Graph-Aware Context
 
-`orchestration/context.py` contains `GraphContextBuilder`, `NodeContextPolicy`, and helpers for node-aware memory projection. It lives under `orchestration/` because it depends on graph metadata such as `node_id` and `run_id`.
+`orchestration/context.py` provides per-node context dispatch:
 
-The neutral context layer still only defines `MemoryStore`, `ContextWindow`, `ContextBuilder`, and `FullHistoryBuilder`.
+`DispatchContextBuilder` dispatches `ContextBuilder.build()` calls to per-node `ContextBuilder` instances by `node_id`. Each node can have a completely different context strategy (e.g., Planner vs Executor in PlanSolve; LLM vs compact in ReAct).
+
+`PolicyContextBuilder` adapts `build_messages` / `build_tools` callables into `ContextBuilder` instances. Used by PlanSolve and Reflection graphs for phase-specific message filtering and tool schemas.
+
+Helper functions (`full_history_messages`, `latest_user_text`, `latest_node_text`, `phase_history_messages`, `static_tools`) are used by agent build functions to construct per-phase message builders. They live under `orchestration/` because they depend on graph metadata such as `node_id` and `run_id`.
 
 ## Context Layer
 
@@ -170,17 +174,28 @@ Current `ItemKind` values:
 - `ARTIFACT`
 - `SUMMARY`
 
-`MemoryStore` supports `append_summary()`, `latest_summary()`, and `items_after()` for M3 adaptive context.
+`MemoryStore` supports `append_summary()`, `latest_summary()`, and `items_after()` for adaptive context.
 
-`FullHistoryBuilder` projects all message items directly and tool observations via `ToolObservation.to_message()`. Artifact items are refs, not full content.
+`AdaptiveHistoryBuilder` is the default context builder for ReAct. It projects:
 
-`AdaptiveHistoryBuilder` (M3) projects: system prompt + latest `ItemKind.SUMMARY` (if exists) + all message/tool-observation groups after the latest summary. When `task_message` is set (compact mode), items are flattened to a text transcript via `_flatten_items()` instead of structured messages. Includes `TokenCounter` integration for token estimation and `TruncationReport` population.
+1. System prompt (if configured)
+2. Task message (for compact mode; if configured)
+3. Latest `ItemKind.SUMMARY` (if exists) as a user message
+4. All message/tool-observation groups after the latest summary (or all items if no summary)
 
-M3 context builders remain pure projection — no LLM calls, no implicit memory writes. LLM-backed summarization is the responsibility of `SummarizeNode`.
+It has two output modes:
+- **Standard mode** (`task_message` empty): projects items to structured OpenAI messages via `_project_items()`
+- **Compact mode** (`task_message` set): flattens items to a text transcript via `_flatten_items()`
 
-`PolicyContextBuilder` adapts `build_messages` / `build_tools` callables into `ContextBuilder` instances, used by PlanSolve and Reflection graphs.
+Token counting is integrated via `TokenCounter`; when `estimated_tokens > token_budget * compact_threshold`, `TruncationReport.overflow_tokens` is set to the overflow amount. The builder does not truncate messages itself — it reports the overflow, and the graph route decides whether to route to the compact node.
 
-`DispatchContextBuilder` dispatches to per-node `ContextBuilder` instances by `node_id`, replacing the old `GraphContextBuilder` + `NodeContextPolicy` pattern.
+`AdaptiveHistoryBuilder` is pure projection: no LLM calls, no implicit memory writes. LLM-backed summarization is the responsibility of `SummarizeNode`.
+
+`FullHistoryBuilder` projects all message and tool-observation items without compression logic.
+
+`PolicyContextBuilder` adapts `build_messages` / `build_tools` callables into `ContextBuilder` instances, with optional token counting and overflow reporting.
+
+`DispatchContextBuilder` dispatches to per-node `ContextBuilder` instances by `node_id`.
 
 ## Tools Layer
 
@@ -222,7 +237,7 @@ LLM stream chunks
 
 `ToolResult` represents provider/runtime execution result and contains `status`, `text`, `data`, `artifacts`, `error`, `exit_code`, `duration_ms`, and `metadata`. `artifacts` may contain full `Artifact` objects before graph storage or `ArtifactRef` objects after storage.
 
-`PolicySet` is no longer an allow-all stub. It supports policy rules that can allow, deny, or require approval, and policy decisions can control whether the current batch or graph continues.
+`PolicySet` supports policy rules that can allow, deny, or require approval, and policy decisions can control whether the current batch or graph continues.
 
 `MCPToolProvider` is a v2 provider implemented against the MCP SDK. It does not import v1 `MCPToolManager`. The default config factory can still launch existing v1 MCP server modules by string path, which keeps server implementations reusable without coupling v2 to the v1 manager.
 
@@ -236,7 +251,9 @@ LLM stream chunks
 llm -> [tools|compact] -> llm
 ```
 
-Routing: if `pending_tool_calls` non-empty, route to `tools`; if context exceeds token budget (`TruncationReport.truncated_items > 0`) or `force_compact` flag is set, route to `compact`; otherwise END. The `compact` node uses `SummarizeNode`; both `llm` and `compact` nodes use `AdaptiveHistoryBuilder` instances dispatched by `DispatchContextBuilder`.
+Routing: if `pending_tool_calls` non-empty, route to `tools`; if context exceeds token budget (`TruncationReport.overflow_tokens > 0`) or `force_compact` flag is set, route to `compact`; otherwise END. The `compact` node uses `SummarizeNode` with `COMPACT_SYSTEM_PROMPT` and `COMPACT_TASK_MESSAGE`; both `llm` and `compact` nodes use `AdaptiveHistoryBuilder` instances dispatched by `DispatchContextBuilder`.
+
+Compact cycle: `llm` detects overflow → route to `compact` → `SummarizeNode` generates summary → `GraphEngine` persists as `ItemKind.SUMMARY` → route back to `llm` → `AdaptiveHistoryBuilder` reads latest summary and only includes post-summary items.
 
 ### PlanSolve
 
@@ -279,6 +296,7 @@ improver
 ```
 
 The route functions derive completed rounds from recorded steps and do not mutate `RunState.data`.
+
 ## Testing And Playground
 
 Run v2 tests:
@@ -299,8 +317,10 @@ The playgrounds use the v2 graph/runtime path. They do not instantiate v1 `Auste
 
 ## Current Limitations
 
-- `AdaptiveHistoryBuilder` + `SummarizeNode` + compact route have been implemented (M3 minimal loop). Rolling multi-summary (nested compaction) and advanced summarization triggers are still pending.
-- approval is currently inline callback based; there is no `HumanApprovalNode` pause/resume model yet.
-- artifact store default is in-memory only.
-- no v2 REPL/TUI integration yet.
-- no Run persistence or resume.
+- `AdaptiveHistoryBuilder` + `SummarizeNode` + compact route 已实现（M3 minimal loop）。Rolling multi-summary（嵌套 compaction）和更高级的 summarization 触发策略仍待处理。
+- PlanSolve 和 Reflection 尚未接入 compact 支持。
+- `AdaptiveHistoryBuilder` 和 `PolicyContextBuilder` 只报告 token 超限（`TruncationReport.overflow_tokens`），不做硬截断。超限消息可能到达 LLM API 导致 400 错误。
+- approval 当前基于 inline callback；尚无 `HumanApprovalNode` 暂停/恢复模型。
+- artifact store 默认为仅内存实现。
+- 无 v2 REPL/TUI 集成。
+- 无 Run 持久化或恢复。

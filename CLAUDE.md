@@ -82,7 +82,7 @@ Important v2 boundaries:
 - `DispatchContextBuilder` dispatches to per-node `ContextBuilder` instances (`AdaptiveHistoryBuilder`, `PolicyContextBuilder`, `FullHistoryBuilder`) by `node_id`.
 - `AdaptiveHistoryBuilder` does pure projection: system prompt + latest `ItemKind.SUMMARY` + all message/tool-observation groups after the latest summary. No LLM calls, no implicit memory writes. In compact mode (`task_message` set), history is flattened to text via `_flatten_items()` instead of structured messages.
 - `SummarizeNode` is an explicit graph node that calls LLM and returns `NodeResult.summary`; `GraphEngine._persist_result()` writes it as `ItemKind.SUMMARY`.
-- ReAct compact triggers: token threshold (`TruncationReport.truncated_items > 0`) or `force_compact` flag.
+- ReAct compact triggers: token threshold (`TruncationReport.overflow_tokens > 0`) or `force_compact` flag.
 - `LLMNode` is a pure LLM API node. It consumes `ContextWindow.messages/tools` and does not own `ToolExecutor`.
 - Tool schemas are placed in `ContextWindow.tools` by context builder; `ToolNode` is the only built-in node that executes `RunState.pending_tool_calls`.
 - Tool calls move between nodes through `RunState.pending_tool_calls`, not through ad hoc `state.data` keys.

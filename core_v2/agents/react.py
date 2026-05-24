@@ -6,6 +6,7 @@ from core_v2.context.builders.adaptive import (
     COMPACT_SYSTEM_PROMPT,
     COMPACT_TASK_MESSAGE,
 )
+from core_v2.context.token_counter import TiktokenCounter
 from core_v2.orchestration.context import DispatchContextBuilder
 from core_v2.orchestration.graph import ConditionalRoute, Edge, Graph
 from core_v2.orchestration.nodes import LLMNode, SummarizeNode, ToolNode
@@ -21,7 +22,7 @@ def _needs_compact(run: Run) -> bool:
     if not steps:
         return False
     report = steps[-1].inputs.truncation_report
-    return report is not None and report.truncated_items > 0
+    return report is not None and report.overflow_tokens > 0
 
 
 def _react_route(run: Run, _current: str, _result) -> str | None:
@@ -44,12 +45,14 @@ def build_react_graph(
         llm_context = AdaptiveHistoryBuilder(
             token_budget=800000,
             tools=tool_executor.schemas(),
+            token_counter=TiktokenCounter(),
         )
     if compact_context is None:
         compact_context = AdaptiveHistoryBuilder(
             token_budget=1000000,
             system_prompt=COMPACT_SYSTEM_PROMPT,
             task_message=COMPACT_TASK_MESSAGE,
+            token_counter=TiktokenCounter(),
         )
 
     nodes = {

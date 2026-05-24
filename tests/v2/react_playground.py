@@ -389,7 +389,7 @@ def _print_stats(runs: list[Run], memory: MemoryStore, state: PlaygroundState) -
         last_step = steps[-1]
         report = last_step.inputs.truncation_report
         if report and report.original_tokens > 0:
-            print(f"Last step tokens: {report.original_tokens} (truncated={report.truncated_items})")
+            print(f"Last step tokens: {report.original_tokens} (overflow={report.overflow_tokens})")
 
 
 def _format_tool_args(payload: dict) -> str:

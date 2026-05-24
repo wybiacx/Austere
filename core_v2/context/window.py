@@ -7,7 +7,7 @@ from typing import Any
 class TruncationReport:
     original_tokens: int = 0
     final_tokens: int = 0
-    truncated_items: int = 0
+    overflow_tokens: int = 0
     strategy: str = ""
     
 @dataclass

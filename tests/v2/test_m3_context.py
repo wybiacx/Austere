@@ -154,7 +154,7 @@ async def test_m3_adaptive_builder_marks_truncated_when_over_budget():
     store = MemoryStore()
     store.append_message({"role": "user", "content": "a" * 200})
     window = await builder.build(store, node_id="test", run_id="r1")
-    assert window.truncation_report.truncated_items > 0
+    assert window.truncation_report.overflow_tokens > 0
 
 
 @pytest.mark.asyncio
@@ -335,7 +335,7 @@ async def test_m3_react_graph_compact_preserves_tool_message_groups():
 
 @pytest.mark.asyncio
 async def test_m3_react_graph_compact_triggered_by_token_threshold():
-    """When TruncationReport.truncated_items > 0, compact should auto-trigger."""
+    """When TruncationReport.overflow_tokens > 0, compact should auto-trigger."""
     memory = MemoryStore()
     # Add a lot of content to trigger token threshold
     memory.append_message({"role": "user", "content": "x" * 5000})

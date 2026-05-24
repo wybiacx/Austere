@@ -47,7 +47,7 @@ class PolicyContextBuilder(ContextBuilder):
             truncation_report=TruncationReport(
                 original_tokens=tokens,
                 final_tokens=tokens,
-                truncated_items=truncated,
+                overflow_tokens=truncated,
                 strategy="policy",
             ),
         )

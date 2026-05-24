@@ -166,7 +166,7 @@ Reflection:       generator <-> generator_tools -> critic -> improver <-> improv
 - `DispatchContextBuilder` 按 `node_id` 派发到 per-node `ContextBuilder` 实例（`AdaptiveHistoryBuilder` / `PolicyContextBuilder` / `FullHistoryBuilder`）。
 - `AdaptiveHistoryBuilder` 纯投影：system + latest `ItemKind.SUMMARY` + summary 之后的所有 message/tool-observation group。不调 LLM，不写 memory。compact 模式下 history 转为纯文本。
 - `SummarizeNode` 显式调用 LLM 生成 summary，返回 `NodeResult.summary`；`GraphEngine._persist_result()` 写入 `ItemKind.SUMMARY`。
-- ReAct compact 触发：`TruncationReport.truncated_items > 0`（token 超阈值）或 `force_compact` flag。
+- ReAct compact 触发：`TruncationReport.overflow_tokens > 0`（token 超阈值）或 `force_compact` flag。
 - `LLMNode` 是纯 LLM 调用节点，只消费 `ContextWindow.messages/tools`，不持有 `ToolExecutor`。
 - 工具 schema 由 context builder 放入 `ContextWindow.tools`；`ToolNode` 是唯一执行 `pending_tool_calls` 的节点。
 - tool call 在节点间通过 `RunState.pending_tool_calls` 传递。
