@@ -31,6 +31,7 @@ core_v2/
 │   ├── engine.py                   # GraphEngine
 │   ├── node.py                     # Node protocol, NodeContext, NodeResult
 │   └── nodes/
+│       ├── context_gate_node.py    # ContextGateNode
 │       ├── llm_node.py             # LLMNode
 │       ├── summarize_node.py       # SummarizeNode
 │       └── tool_node.py            # ToolNode
@@ -147,6 +148,8 @@ If a node raises, `_run_node()` emits `NODE_FAILED`, records a failed `Step`, ke
 
 ### Nodes
 
+`ContextGateNode` is the ReAct entry node. It inspects the `ContextWindow` built with the same context policy as `LLMNode`, routes to `compact` when `TruncationReport.overflow_tokens > 0` or `force_compact` is set, and otherwise routes to `llm`. It does not call LLM, execute tools, or write memory. Its token estimate includes messages and exposed tool schemas.
+
 `LLMNode` is intentionally pure: it only passes `ContextWindow.messages` and `ContextWindow.tools` to `BaseLLM.generate_stream()`, emits streaming deltas, assembles assistant messages, and returns typed tool calls. It accepts an optional `outcome_extractor` (pure `str -> str` function) that maps output text to a structured outcome label, which `ConditionalRoute` can use for routing decisions.
 
 `ToolNode` stays thin: it parses tool call arguments, emits tool-call lifecycle events, delegates policy/approval/provider invocation to `ToolExecutor.execute()`, adapts `ToolAuditEvent` into runtime `EventKind`, and returns `ToolObservation` objects. It respects `ToolExecutionOutcome.continue_batch` and `continue_graph`.
@@ -187,7 +190,7 @@ It has two output modes:
 - **Standard mode** (`task_message` empty): projects items to structured OpenAI messages via `_project_items()`
 - **Compact mode** (`task_message` set): flattens items to a text transcript via `_flatten_items()`
 
-Token counting is integrated via `TokenCounter`; when `estimated_tokens > token_budget * compact_threshold`, `TruncationReport.overflow_tokens` is set to the overflow amount. The builder does not truncate messages itself — it reports the overflow, and the graph route decides whether to route to the compact node.
+Token counting is integrated via `TokenCounter`; when `estimated_tokens > token_budget * compact_threshold`, `TruncationReport.overflow_tokens` is set to the overflow amount. The estimate includes projected messages and exposed tool schemas. The builder does not truncate messages itself — it reports the overflow, and the graph route decides whether to route to the compact node.
 
 `AdaptiveHistoryBuilder` is pure projection: no LLM calls, no implicit memory writes. LLM-backed summarization is the responsibility of `SummarizeNode`.
 
@@ -248,12 +251,15 @@ LLM stream chunks
 `build_react_graph()` returns a `CompiledGraph` for a ReAct loop with adaptive context and compact support:
 
 ```text
-llm -> [tools|compact] -> llm
+gate -> [llm|compact]
+llm -> [tools|END]
+tools -> gate
+compact -> gate
 ```
 
-Routing: if `pending_tool_calls` non-empty, route to `tools`; if context exceeds token budget (`TruncationReport.overflow_tokens > 0`) or `force_compact` flag is set, route to `compact`; otherwise END. The `compact` node uses `SummarizeNode` with `COMPACT_SYSTEM_PROMPT` and `COMPACT_TASK_MESSAGE`; both `llm` and `compact` nodes use `AdaptiveHistoryBuilder` instances dispatched by `DispatchContextBuilder`.
+Routing: `gate` first builds the same adaptive context that `llm` would see. If the context exceeds token budget (`TruncationReport.overflow_tokens > 0`, including messages and exposed tool schemas) or `force_compact` is set, it routes to `compact`; otherwise it routes to `llm`. `llm` routes to `tools` only when `pending_tool_calls` is non-empty; otherwise it ends. The `compact` node uses `SummarizeNode` with `COMPACT_SYSTEM_PROMPT` and `COMPACT_TASK_MESSAGE`; `gate` and `llm` share the same `AdaptiveHistoryBuilder`, while `compact` uses its own compact-mode builder through `DispatchContextBuilder`.
 
-Compact cycle: `llm` detects overflow → route to `compact` → `SummarizeNode` generates summary → `GraphEngine` persists as `ItemKind.SUMMARY` → route back to `llm` → `AdaptiveHistoryBuilder` reads latest summary and only includes post-summary items.
+Compact cycle: `gate` detects overflow before any normal LLM call → route to `compact` → `SummarizeNode` generates summary → `GraphEngine` persists as `ItemKind.SUMMARY` → route back to `gate` → `AdaptiveHistoryBuilder` reads latest summary and only includes post-summary items.
 
 ### PlanSolve
 
@@ -317,7 +323,7 @@ The playgrounds use the v2 graph/runtime path. They do not instantiate v1 `Auste
 
 ## Current Limitations
 
-- `AdaptiveHistoryBuilder` + `SummarizeNode` + compact route 已实现（M3 minimal loop）。Rolling multi-summary（嵌套 compaction）和更高级的 summarization 触发策略仍待处理。
+- `AdaptiveHistoryBuilder` + `ContextGateNode` + `SummarizeNode` + compact route 已实现（M3 minimal loop）。Token estimate includes exposed tool schemas. Rolling multi-summary（嵌套 compaction）和更高级的 summarization 触发策略仍待处理。
 - PlanSolve 和 Reflection 尚未接入 compact 支持。
 - `AdaptiveHistoryBuilder` 和 `PolicyContextBuilder` 只报告 token 超限（`TruncationReport.overflow_tokens`），不做硬截断。超限消息可能到达 LLM API 导致 400 错误。
 - approval 当前基于 inline callback；尚无 `HumanApprovalNode` 暂停/恢复模型。

@@ -36,7 +36,7 @@ class PolicyContextBuilder(ContextBuilder):
     ) -> ContextWindow:
         messages = self._build_messages(store, run_id)
         tools = self._build_tools(store, run_id) if self._build_tools else None
-        tokens = self.token_counter.count(messages) if self.token_counter else 0
+        tokens = self.token_counter.count(messages, tools) if self.token_counter else 0
         truncated = 0
         if self.token_budget > 0 and tokens > self.token_budget:
             truncated = tokens - self.token_budget

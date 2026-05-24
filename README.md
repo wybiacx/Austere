@@ -100,7 +100,7 @@ agentic_learn/
 │   ├── llm/                    # LLM 流式推理测试和 E2E 测试
 │   ├── mcp/                    # MCP 配置与 safe_server 单元测试
 │   ├── tui/                    # TUI 授权选择器和工具结果预览测试
-│   ├── v2/                     # core_v2 M0/M1/M2 测试和 playground
+│   ├── v2/                     # core_v2 M0-M3 测试和 playground
 │   ├── tools/                  # 工具单元测试
 │   └── test_mcp/               # MCP 独立测试脚本（不参与 pytest）
 ├── main.py                     # 薄入口：CLI 参数解析 + 调用 app.repl
@@ -143,17 +143,17 @@ M2/M3 当前已实现：
 - `ToolProvider` / `LocalToolProvider` / `MCPToolProvider` / `ToolExecutor` / `PolicySet`
 - `MCPServerConfig` / `create_default_mcp_server_configs()` / `build_mcp_provider()`
 - `Graph` / `Edge` / `ConditionalRoute` / `CompiledGraph` / `GraphEngine`
-- `LLMNode` / `ToolNode` / `SummarizeNode`
+- `ContextGateNode` / `LLMNode` / `ToolNode` / `SummarizeNode`
 - `DispatchContextBuilder` / `PolicyContextBuilder`
-- `build_react_graph()` (含 compact route) / `build_plan_solve_graph()` / `build_reflection_graph()`
+- `build_react_graph()` (含前置 context gate + compact route) / `build_plan_solve_graph()` / `build_reflection_graph()`
 - `tests/v2/react_playground.py` (含 `--token-budget` / `--compact-threshold` / `/compact` / `/summary` / `/context`)
 
-M3 新增：adaptive context projection（system + latest_summary + 之后全量内容）、显式 `SummarizeNode` summary 生成、ReAct compact route（token threshold + force_compact 两种触发）、`_flatten_items` 纯文本 dump 模式。
+M3 新增：adaptive context projection（system + latest_summary + 之后全量内容）、入口 `ContextGateNode` 前置 compact 判断、显式 `SummarizeNode` summary 生成、ReAct compact route（token threshold + force_compact 两种触发）、`TokenCounter` 对 messages + tools schema 的预算估算、`_flatten_items` 纯文本 dump 模式。
 
 当前 v2 graph：
 
 ```text
-ReAct:            llm -> [tools|compact] -> llm
+ReAct:            gate -> [llm|compact], llm -> [tools|END], tools/compact -> gate
 PlanSolve:        planner -> executor <-> executor_tools -> summarizer
 Reflection:       generator <-> generator_tools -> critic -> improver <-> improver_tools
 ```
@@ -166,7 +166,7 @@ Reflection:       generator <-> generator_tools -> critic -> improver <-> improv
 - `DispatchContextBuilder` 按 `node_id` 派发到 per-node `ContextBuilder` 实例（`AdaptiveHistoryBuilder` / `PolicyContextBuilder` / `FullHistoryBuilder`）。
 - `AdaptiveHistoryBuilder` 纯投影：system + latest `ItemKind.SUMMARY` + summary 之后的所有 message/tool-observation group。不调 LLM，不写 memory。compact 模式下 history 转为纯文本。
 - `SummarizeNode` 显式调用 LLM 生成 summary，返回 `NodeResult.summary`；`GraphEngine._persist_result()` 写入 `ItemKind.SUMMARY`。
-- ReAct compact 触发：`TruncationReport.overflow_tokens > 0`（token 超阈值）或 `force_compact` flag。
+- ReAct compact 触发：入口 `ContextGateNode` 在普通 LLM 调用前检查 `TruncationReport.overflow_tokens > 0`（messages + tools schema token 超阈值）或 `force_compact` flag。
 - `LLMNode` 是纯 LLM 调用节点，只消费 `ContextWindow.messages/tools`，不持有 `ToolExecutor`。
 - 工具 schema 由 context builder 放入 `ContextWindow.tools`；`ToolNode` 是唯一执行 `pending_tool_calls` 的节点。
 - tool call 在节点间通过 `RunState.pending_tool_calls` 传递。
@@ -308,7 +308,7 @@ PYTHONPATH=. uv run python tests/v2/react_playground.py --token-budget 4000 --co
 uv run pytest                          # 运行所有单元测试
 uv run pytest -m integration           # 运行集成测试（需要 API Key）
 uv run pytest tests/tools/test_bash_tool.py  # 运行单个测试文件
-uv run pytest tests/v2                 # 运行 core_v2 M0/M1/M2 回归测试
+uv run pytest tests/v2                 # 运行 core_v2 M0-M3 回归测试
 
 # MCP 测试（独立脚本，不走 pytest——MCP 子进程生命周期与 pytest-asyncio 不兼容）
 PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
@@ -321,5 +321,5 @@ PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
 - **记忆管理**：`MemoryBuffer` 基于 tiktoken (`cl100k_base`) 精确计 token，达到 90% 阈值时自动裁剪最早的非系统消息至 60%
 - **工具安全**：`run_bash` 提供多层隔离（资源限制、命令/路径防护，host 模式在 workspace 内执行）；显式子路径删除允许，危险删除目标仍会被拦截；`run_python` 使用受限 builtins 和白名单导入；`run_bash` / `write_file` 可由工具配置声明为需要用户授权
 - **MCP 工具协议**：工具以独立进程运行，通过 JSON-RPC 通信；`get_schemas(allowlist, exclude)` 在 Agent 层按 phase 过滤工具，MCP server 无状态；`AsyncExitStack` 统一管理多 server 生命周期
-- **v2 runtime 原型**：`core_v2` 以 graph/runtime 为底层抽象，`Graph` 负责拓扑，`CompiledGraph` 绑定 context builder，`GraphEngine` 使用 typed `RunState.pending_tool_calls`、结构化 `ToolObservation`、`Run.artifacts` 和 step/event trace 跑通 ReAct、PlanSolve、Reflection；M2 已补齐 policy/approval、artifact refs、tool audit event 和独立 v2 MCP provider；M3 已补齐 adaptive context（`AdaptiveHistoryBuilder` + `SummarizeNode` + compact route），支持 token threshold 和 force_compact 两种触发
+- **v2 runtime 原型**：`core_v2` 以 graph/runtime 为底层抽象，`Graph` 负责拓扑，`CompiledGraph` 绑定 context builder，`GraphEngine` 使用 typed `RunState.pending_tool_calls`、结构化 `ToolObservation`、`Run.artifacts` 和 step/event trace 跑通 ReAct、PlanSolve、Reflection；M2 已补齐 policy/approval、artifact refs、tool audit event 和独立 v2 MCP provider；M3 已补齐 adaptive context（`AdaptiveHistoryBuilder` + `ContextGateNode` + `SummarizeNode` + compact route），支持 messages + tools schema token threshold 和 force_compact 两种触发
 - **结构化日志**：控制台 ANSI 彩色输出到 stderr；文件 JSON 行输出，便于后续分析

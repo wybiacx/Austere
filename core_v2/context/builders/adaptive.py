@@ -135,7 +135,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         else:
             messages.extend(_project_items(relevant_items))
 
-        tokens = self._count(messages)
+        tokens = self._count(messages, self.tools)
         truncated = 0
         if self.token_budget > 0:
             budget_at = int(self.token_budget * self.compact_threshold)
@@ -153,7 +153,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
             ),
         )
 
-    def _count(self, messages: list[dict]) -> int:
+    def _count(self, messages: list[dict], tools: list[dict[str, Any]] | None = None) -> int:
         if self.token_counter is None:
             return 0
-        return self.token_counter.count(messages)
+        return self.token_counter.count(messages, tools)

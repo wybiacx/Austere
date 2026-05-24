@@ -9,28 +9,21 @@ from core_v2.context.builders.adaptive import (
 from core_v2.context.token_counter import TiktokenCounter
 from core_v2.orchestration.context import DispatchContextBuilder
 from core_v2.orchestration.graph import ConditionalRoute, Edge, Graph
-from core_v2.orchestration.nodes import LLMNode, SummarizeNode, ToolNode
+from core_v2.orchestration.nodes import ContextGateNode, LLMNode, SummarizeNode, ToolNode
 from core_v2.orchestration.spec import CompiledGraph
 from core_v2.runtime.run import Run
 from core_v2.tools.executor import ToolExecutor
 
 
-def _needs_compact(run: Run) -> bool:
-    if run.state.data.get("force_compact"):
-        return True
-    steps = run.state.steps
-    if not steps:
-        return False
-    report = steps[-1].inputs.truncation_report
-    return report is not None and report.overflow_tokens > 0
+def _gate_route(_run: Run, _current: str, result) -> str:
+    if result.outcome == "compact":
+        return "compact"
+    return "llm"
 
 
-def _react_route(run: Run, _current: str, _result) -> str | None:
+def _llm_route(run: Run, _current: str, _result) -> str | None:
     if run.state.pending_tool_calls:
         return "tools"
-    if _needs_compact(run):
-        run.state.data["force_compact"] = False
-        return "compact"
     return None
 
 
@@ -56,22 +49,25 @@ def build_react_graph(
         )
 
     nodes = {
+        "gate": ContextGateNode("gate"),
         "llm": LLMNode("llm", llm),
         "tools": ToolNode("tools", tool_executor),
         "compact": SummarizeNode("compact", llm),
     }
     graph = Graph(
         nodes=nodes,
-        entry="llm",
+        entry="gate",
         conditional_routes=[
-            ConditionalRoute("llm", _react_route, name="react_route"),
+            ConditionalRoute("gate", _gate_route, {"llm": "llm", "compact": "compact"}, name="gate_route"),
+            ConditionalRoute("llm", _llm_route, {"tools": "tools"}, name="llm_route"),
         ],
         edges=[
-            Edge("tools", "llm"),
-            Edge("compact", "llm"),
+            Edge("tools", "gate"),
+            Edge("compact", "gate"),
         ],
     )
     context_builder = DispatchContextBuilder({
+        "gate": llm_context,
         "llm": llm_context,
         "compact": compact_context,
     })

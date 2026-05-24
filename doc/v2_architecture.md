@@ -83,7 +83,7 @@ ToolNode
 - `core_v2/agents/reflection.py`：`build_reflection_graph(llm, tool_executor, reflection_rounds=2)`
 - `core_v2/tools/providers/mcp.py`：`MCPToolProvider`
 - `core_v2/tools/providers/mcp_config.py`：v2 MCP server config factory
-- `tests/v2/`：M0/M1/M2 行为回归
+- `tests/v2/`：M0-M3 行为回归
 - `tests/v2/react_playground.py`：v2 playground
 
 当前仍不做：
@@ -93,7 +93,7 @@ ToolNode
 - Run 持久化和恢复
 - artifact 的文件/对象存储后端
 
-M3 已完成：adaptive context projection (`AdaptiveHistoryBuilder`)、显式 summary 节点 (`SummarizeNode`)、ReAct compact route（token threshold + force_compact）、`DispatchContextBuilder` + `PolicyContextBuilder` 替代旧的 `GraphContextBuilder` + `NodeContextPolicy`。
+M3 已完成：adaptive context projection (`AdaptiveHistoryBuilder`)、显式 summary 节点 (`SummarizeNode`)、ReAct 前置 context gate（messages + tools schema token threshold + force_compact）、`DispatchContextBuilder` + `PolicyContextBuilder` 替代旧的 `GraphContextBuilder` + `NodeContextPolicy`。
 
 ## 4. Runtime
 
@@ -182,13 +182,16 @@ M2 新增的 runtime event kind 包括：
 
 ### Nodes
 
-当前内置两个 node：
+当前内置 node：
 
 | Node | 作用 |
 |---|---|
+| `ContextGateNode` | ReAct 入口节点，检查即将给 `LLMNode` 的 `ContextWindow` 是否 overflow 或被 `force_compact` 强制 compact，不调用 LLM |
 | `LLMNode` | 调用 `generate_stream()`，统一装配 text/reasoning/tool call chunks，可选 `outcome_extractor` 提取结构化 outcome 供 `ConditionalRoute` 使用 |
 | `ToolNode` | 消费 pending tool calls，委托 `ToolExecutor.execute()`，产出结构化 `ToolObservation` |
 | `SummarizeNode` | (M3) 调用 LLM 生成 conversation summary，返回 `NodeResult.summary`，由 `AdaptiveHistoryBuilder` 在 compact 模式下提供 context |
+
+`ContextGateNode` 让 compact 成为普通 LLM 调用前的保护节点，而不是 LLM 调用后的事后路由。它依赖 graph-level `DispatchContextBuilder` 为 `gate` 和 `llm` 绑定同一个 context policy；其 token threshold 来自 `ContextWindow.truncation_report`，当前估算包含 messages 和 exposed tool schemas。
 
 `LLMNode` 是唯一的流式装配点，并且不持有 `ToolExecutor`。它只消费 `ContextWindow.messages` 和 `ContextWindow.tools`，工具 schema 暴露由 context policy 决定。
 
@@ -285,7 +288,7 @@ tools 层事件类型是 `ToolAuditKind`，不是 runtime `EventKind`。`ToolNod
 `core_v2/agents/*.py` 只负责装配 compiled graph：
 
 ```text
-react:            llm -> tools -> llm
+react:            gate -> [llm|compact], llm -> [tools|END], tools/compact -> gate
 plan_solve:       planner -> executor <-> tools -> summarizer
 reflection:       generator <-> tools -> critic -> improver <-> tools
 ```
@@ -329,12 +332,12 @@ playground 使用 `MemoryStore + GraphEngine + build_react_graph`，不是 v1 au
 | M0 | runtime + graph engine + LLMNode / ToolNode + ReAct 跑通 |
 | M1 | PlanSolve / Reflection 改写成 Graph，验证组合性 |
 | M2 | PolicySet 规则、MCP provider、ArtifactStore、approval/denial 语义 |
-| M3 | ContextBuilder 策略：AdaptiveHistoryBuilder / SummarizeNode / compact route（最小闭环已完成） |
+| M3 | ContextBuilder 策略：AdaptiveHistoryBuilder / ContextGateNode / SummarizeNode / compact route（最小闭环已完成） |
 | M4 | typed Event 接到 TUI，弃用旧 `on_event` |
 | M5 | Run 可持久化、可断点恢复 |
 | M6 | SubGraphNode / 把 agent 当工具用 |
 
-M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干净。M3 尚未开始实现，后续应先重新规划 context/summarization 的边界，再用测试和 playground 验证抽象是否仍然干净。
+M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干净。M3 已完成最小 compact 闭环，后续应继续规划 rolling summary、context budget 精度和更多 graph 的 compact 支持。
 
 ### M1: PlanSolve / Reflection Graph 化（已完成）
 
@@ -372,20 +375,21 @@ M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干
 已实现：
 
 - `AdaptiveHistoryBuilder`：system messages + latest `ItemKind.SUMMARY`（如果存在）+ latest summary 之后的完整 message/tool-observation groups。纯投影，不调用 LLM，不隐式写 memory。compact 模式下通过 `_flatten_items()` 将 history 转为纯文本。
+- `ContextGateNode`：作为 ReAct graph 入口，先检查 `llm` 将要看到的 `ContextWindow`，在普通 LLM 调用前触发 compact。
 - `SummarizeNode`：显式 graph 节点，调用 LLM 生成 summary，返回 `NodeResult.summary`。`GraphEngine._persist_result()` 调用 `MemoryStore.append_summary()` 写入。
 - `MemoryStore.append_summary()` / `latest_summary()` / `items_after()`：summary 写入和查询。
-- `TokenCounter` / `TiktokenCounter`：token 计数，`TruncationReport` 真实填充。
-- ReAct compact route：两种触发方式 — token threshold (`TruncationReport.overflow_tokens > 0`) 和 `force_compact` flag。
+- `TokenCounter` / `TiktokenCounter`：token 计数，`TruncationReport` 真实填充；计数输入包含 messages 和 exposed tool schemas。
+- ReAct compact route：两种触发方式 — token threshold (`TruncationReport.overflow_tokens > 0`) 和 `force_compact` flag，均由入口 `ContextGateNode` 在普通 LLM 调用前判断。
 - `DispatchContextBuilder` + `PolicyContextBuilder` 替代 `GraphContextBuilder` + `NodeContextPolicy`：每个 node 持有独立 `ContextBuilder` 实例。
 - `COMPACT_SYSTEM_PROMPT` + `COMPACT_TASK_MESSAGE`：compact 节点的专用 prompt。
-- M3 回归测试 (18 个) 覆盖 adaptive projection、summary node、force_compact、auto threshold 触发。
+- M3 回归测试覆盖 adaptive projection、summary node、force_compact、auto threshold 触发、tools schema token 计数，以及 oversized context 不会先打到普通 LLM 分支。
 
 仍待规划：
 
 - rolling multi-summary（嵌套 compaction）。
 - PlanSolve、Reflection 的 compact 支持。
 - tool observation 压缩（保留 status/summary/artifact ref/exit_code/duration）。
-- 更完善的 token estimation 和 compact 触发策略。
+- 更完善的 token estimation 和 compact 触发策略，尤其是 tool schema 自身超限时的按需工具暴露或降级策略。
 
 ### M4: Typed Event 接到 TUI
 

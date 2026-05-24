@@ -5,13 +5,11 @@ import pytest
 from core.llm.base import StreamChunk
 from core_v2.agents import build_react_graph
 from core_v2.context import MemoryStore, TiktokenCounter
-from core_v2.context.builders.adaptive import AdaptiveHistoryBuilder, SUMMARY_HEADER
+from core_v2.context.builders.adaptive import AdaptiveHistoryBuilder, COMPACT_TASK_MESSAGE, SUMMARY_HEADER
 from core_v2.context.builders.full_history import FullHistoryBuilder
 from core_v2.context.memory_store import ItemKind
 from core_v2.orchestration.engine import GraphEngine
-from core_v2.orchestration.node import NodeResult
 from core_v2.orchestration.nodes import COMPACT_SYSTEM_PROMPT, SummarizeNode
-from core_v2.runtime.event import EventKind
 from core_v2.runtime.run import Run
 from core_v2.tools.executor import ToolExecutor
 from core_v2.tools.observation import ToolObservation
@@ -93,6 +91,32 @@ def test_m3_tiktoken_counter_counts_tool_calls():
     ]
     count = counter.count(messages)
     assert count > 0
+
+
+def test_m3_tiktoken_counter_counts_tool_schemas():
+    counter = TiktokenCounter()
+    messages = [{"role": "user", "content": "hello"}]
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "large_schema_tool",
+                "description": "x" * 2000,
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "payload": {
+                            "type": "string",
+                            "description": "y" * 2000,
+                        }
+                    },
+                    "required": ["payload"],
+                },
+            },
+        }
+    ]
+
+    assert counter.count(messages, tools) > counter.count(messages)
 
 
 # ── FullHistoryBuilder with token counter ────────────────────────────────────
@@ -214,28 +238,24 @@ async def test_m3_graph_engine_persists_summary_to_memory():
     executor = ToolExecutor(LocalToolProvider())
 
     class SummaryOnlyLLM:
-        def __init__(self):
-            self.calls = 0
-
         async def generate_stream(self, messages, tools=None):
-            self.calls += 1
-            if self.calls == 1:
-                yield StreamChunk(delta_type="text", text="answer")
-                yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
-            else:
+            if messages and messages[0].get("content") == COMPACT_SYSTEM_PROMPT:
                 yield StreamChunk(delta_type="text", text="<summary>summarized</summary>")
-                yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
+            else:
+                yield StreamChunk(delta_type="text", text="answer")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
 
     run = Run(id="run_summary", memory=memory)
+    run.state.data["force_compact"] = True
 
-    # Trigger compact by setting force_compact before the first LLM call
     await GraphEngine(max_steps=5).run(
         build_react_graph(SummaryOnlyLLM(), executor),
         run,
     )
 
     summaries = list(memory.items(kind=ItemKind.SUMMARY))
-    assert len(summaries) >= 0  # compact may or may not trigger depending on token budget
+    assert len(summaries) == 1
+    assert summaries[0].content == "<summary>summarized</summary>"
 
 
 # ── ReAct compact route ──────────────────────────────────────────────────────
@@ -247,19 +267,16 @@ async def test_m3_react_graph_compact_via_force_compact():
 
     class CompactLLM:
         def __init__(self):
-            self.calls = 0
+            self.modes = []
 
         async def generate_stream(self, messages, tools=None):
-            self.calls += 1
-            if self.calls == 1:
-                yield StreamChunk(delta_type="text", text="answer")
-                yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
-            elif self.calls == 2:
-                yield StreamChunk(delta_type="text", text="summary text")
-                yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
+            if messages and messages[0].get("content") == COMPACT_SYSTEM_PROMPT:
+                self.modes.append("compact")
+                yield StreamChunk(delta_type="text", text="<summary>forced</summary>")
             else:
+                self.modes.append("llm")
                 yield StreamChunk(delta_type="text", text="final")
-                yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
 
     run = Run(id="run_compact", memory=memory)
     run.state.data["force_compact"] = True
@@ -267,68 +284,71 @@ async def test_m3_react_graph_compact_via_force_compact():
     executor = ToolExecutor(LocalToolProvider())
     events = []
 
+    llm = CompactLLM()
     result = await GraphEngine(max_steps=10).run(
-        build_react_graph(CompactLLM(), executor),
+        build_react_graph(llm, executor),
         run,
         on_event=events.append,
     )
 
     assert result.state.done is True
-    # Should visit: llm -> compact -> llm (END)
-    node_order = [step.node_id for step in result.state.steps]
-    assert "compact" in node_order
+    assert [step.node_id for step in result.state.steps] == ["gate", "compact", "gate", "llm"]
+    assert llm.modes == ["compact", "llm"]
     summaries = list(memory.items(kind=ItemKind.SUMMARY))
     assert len(summaries) == 1
 
 
 @pytest.mark.asyncio
-async def test_m3_react_graph_compact_preserves_tool_message_groups():
-    """After compact, the next LLM call should have complete tool groups."""
+async def test_m3_react_graph_runs_tools_before_compact_when_force_set_by_tool():
+    """Tool observations should complete before the next gate can compact."""
     memory = MemoryStore()
     memory.append_message({"role": "user", "content": "calculate 2+2"})
 
     class ToolThenCompactLLM:
         def __init__(self):
-            self.calls = 0
+            self.modes = []
 
         async def generate_stream(self, messages, tools=None):
-            self.calls += 1
-            if self.calls == 1:
-                # First call: request tool
+            if messages and messages[0].get("content") == COMPACT_SYSTEM_PROMPT:
+                self.modes.append("compact")
+                transcript = messages[-1]["content"]
+                assert "[assistant -> echo]" in transcript
+                assert "[tool echo: ok] 4" in transcript
+                yield StreamChunk(delta_type="text", text="<summary>tool result captured</summary>")
+            elif "compact" not in self.modes:
+                self.modes.append("llm_tool")
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="call_1")
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="echo")
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"text": "4"}')
-                yield StreamChunk(delta_type="done", usage={"total_tokens": 50})
-            elif self.calls == 2:
-                # After tool node, the LLM is called again — but force_compact is set
-                # Actually never mind, this is the compact node's call
-                yield StreamChunk(delta_type="text", text="conversation summarized")
-                yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
             else:
-                # Final LLM call: should see the tool call + tool result as a complete group
+                self.modes.append("llm_final")
                 yield StreamChunk(delta_type="text", text="done")
-                yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
 
+    run = Run(id="run_group", memory=memory)
     provider = LocalToolProvider()
+
+    def echo(text):
+        run.state.data["force_compact"] = True
+        return text
+
     provider.register(
         "echo", "Echo text.",
         {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
-        lambda text: text,
+        echo,
     )
     executor = ToolExecutor(provider)
 
-    run = Run(id="run_group", memory=memory)
-    # After the first LLM call produces tool calls, we want to force compact
-    # before the next LLM call. We set this in data.
-    run.state.data["force_compact"] = True
+    llm = ToolThenCompactLLM()
 
     await GraphEngine(max_steps=10).run(
-        build_react_graph(ToolThenCompactLLM(), executor),
+        build_react_graph(llm, executor),
         run,
     )
 
     assert run.state.done is True
-    # Verify summary was created
+    assert [step.node_id for step in run.state.steps] == ["gate", "llm", "tools", "gate", "compact", "gate", "llm"]
+    assert llm.modes == ["llm_tool", "compact", "llm_final"]
     summaries = list(memory.items(kind=ItemKind.SUMMARY))
     assert len(summaries) == 1
 
@@ -352,13 +372,6 @@ async def test_m3_react_graph_compact_triggered_by_token_threshold():
     executor = ToolExecutor(LocalToolProvider())
     run = Run(id="run_auto_compact", memory=memory)
 
-    from core_v2.context.builders.adaptive import AdaptiveHistoryBuilder, COMPACT_SYSTEM_PROMPT
-    from core_v2.orchestration.context import DispatchContextBuilder
-    from core_v2.orchestration.nodes import LLMNode, ToolNode
-    from core_v2.orchestration.graph import ConditionalRoute, Edge, Graph
-    from core_v2.orchestration.spec import CompiledGraph
-    from core_v2.agents.react import _react_route
-
     counter = TiktokenCounter()
     llm_builder = AdaptiveHistoryBuilder(
         token_budget=500,
@@ -371,27 +384,152 @@ async def test_m3_react_graph_compact_triggered_by_token_threshold():
         token_counter=counter,
         compact_threshold=0.3,
         system_prompt=COMPACT_SYSTEM_PROMPT,
+        task_message=COMPACT_TASK_MESSAGE,
     )
 
-    nodes = {
-        "llm": LLMNode("llm", SingleCallLLM()),
-        "tools": ToolNode("tools", executor),
-        "compact": SummarizeNode("compact", SingleCallLLM()),
-    }
-    context_builder = DispatchContextBuilder({
-        "llm": llm_builder,
-        "compact": compact_builder,
-    })
-    graph = Graph(
-        nodes=nodes,
-        entry="llm",
-        conditional_routes=[ConditionalRoute("llm", _react_route, name="react_route")],
-        edges=[Edge("tools", "llm"), Edge("compact", "llm")],
+    await GraphEngine(max_steps=10).run(
+        build_react_graph(
+            SingleCallLLM(),
+            executor,
+            llm_context=llm_builder,
+            compact_context=compact_builder,
+        ),
+        run,
     )
-    compiled = CompiledGraph(graph=graph, context_builder=context_builder)
 
-    await GraphEngine(max_steps=10).run(compiled, run)
-
-    # auto-compact should have triggered
     node_order = [step.node_id for step in run.state.steps]
     assert "compact" in node_order
+
+
+@pytest.mark.asyncio
+async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "x" * 5000})
+
+    class RejectOversizedLLM:
+        def __init__(self):
+            self.modes = []
+
+        async def generate_stream(self, messages, tools=None):
+            if messages and messages[0].get("content") == COMPACT_SYSTEM_PROMPT:
+                self.modes.append("compact")
+                yield StreamChunk(delta_type="text", text="<summary>short</summary>")
+                yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+                return
+
+            self.modes.append("llm")
+            text = "\n".join(str(message.get("content") or "") for message in messages)
+            if "x" * 1000 in text:
+                raise RuntimeError("provider rejected oversized context")
+            yield StreamChunk(delta_type="text", text="done")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    executor = ToolExecutor(LocalToolProvider())
+    counter = TiktokenCounter()
+    llm = RejectOversizedLLM()
+    run = Run(id="run_gate_precompact", memory=memory)
+
+    await GraphEngine(max_steps=10).run(
+        build_react_graph(
+            llm,
+            executor,
+            llm_context=AdaptiveHistoryBuilder(
+                token_budget=100,
+                compact_threshold=0.5,
+                token_counter=counter,
+                tools=executor.schemas(),
+            ),
+            compact_context=AdaptiveHistoryBuilder(
+                token_budget=10000,
+                system_prompt=COMPACT_SYSTEM_PROMPT,
+                task_message=COMPACT_TASK_MESSAGE,
+                token_counter=counter,
+            ),
+        ),
+        run,
+    )
+
+    assert [step.node_id for step in run.state.steps] == ["gate", "compact", "gate", "llm"]
+    assert llm.modes == ["compact", "llm"]
+    assert run.state.steps[0].inputs.truncation_report.overflow_tokens > 0
+
+
+@pytest.mark.asyncio
+async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "history chunk " * 200})
+
+    class RejectToolSchemaLLM:
+        def __init__(self):
+            self.modes = []
+
+        async def generate_stream(self, messages, tools=None):
+            if messages and messages[0].get("content") == COMPACT_SYSTEM_PROMPT:
+                self.modes.append("compact")
+                yield StreamChunk(delta_type="text", text="<summary>short</summary>")
+                yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+                return
+
+            self.modes.append("llm")
+            text = "\n".join(str(message.get("content") or "") for message in messages)
+            if "history chunk" in text:
+                raise RuntimeError("provider received uncompacted history")
+            yield StreamChunk(delta_type="text", text="done")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    provider = LocalToolProvider()
+    provider.register(
+        "large_schema_tool",
+        "large schema marker " + ("x" * 5000),
+        {
+            "type": "object",
+            "properties": {
+                "payload": {
+                    "type": "string",
+                    "description": "y" * 5000,
+                }
+            },
+            "required": ["payload"],
+        },
+        lambda payload: payload,
+    )
+    executor = ToolExecutor(provider)
+    counter = TiktokenCounter()
+    llm = RejectToolSchemaLLM()
+    run = Run(id="run_gate_tool_schema", memory=memory)
+    tools = executor.schemas()
+    messages = list(memory.items(kind=ItemKind.MESSAGE))
+    message_dicts = [item.content for item in messages]
+    summary_messages = [{"role": "user", "content": SUMMARY_HEADER + "<summary>short</summary>"}]
+    message_only_tokens = counter.count(message_dicts)
+    summary_with_tools_tokens = counter.count(summary_messages, tools)
+    with_tools_tokens = counter.count(message_dicts, tools)
+    token_budget = max(message_only_tokens, summary_with_tools_tokens) + 1
+
+    assert message_only_tokens <= token_budget
+    assert summary_with_tools_tokens <= token_budget
+    assert with_tools_tokens > token_budget
+
+    await GraphEngine(max_steps=10).run(
+        build_react_graph(
+            llm,
+            executor,
+            llm_context=AdaptiveHistoryBuilder(
+                token_budget=token_budget,
+                compact_threshold=1.0,
+                token_counter=counter,
+                tools=tools,
+            ),
+            compact_context=AdaptiveHistoryBuilder(
+                token_budget=10000,
+                system_prompt=COMPACT_SYSTEM_PROMPT,
+                task_message=COMPACT_TASK_MESSAGE,
+                token_counter=counter,
+            ),
+        ),
+        run,
+    )
+
+    assert [step.node_id for step in run.state.steps] == ["gate", "compact", "gate", "llm"]
+    assert llm.modes == ["compact", "llm"]
+    assert run.state.steps[0].inputs.truncation_report.overflow_tokens > 0

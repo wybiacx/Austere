@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""core_v2 ReAct playground (M3: adaptive context + compact).
+"""core_v2 ReAct playground (M3: adaptive context + compact gate).
 
 Usage:
   PYTHONPATH=. uv run python tests/v2/react_playground.py
@@ -18,6 +18,8 @@ Commands:
   /clear          Clear conversation memory
   /stats          Print run/step usage
   /compact        Force conversation compaction on next turn
+  /summary        Print latest conversation summary
+  /context        Print next gate/LLM ContextWindow info
   /help           Show commands
 """
 
@@ -211,7 +213,7 @@ def _print_help() -> None:
     print("  /stats          Print run/step usage")
     print("  /compact        Force conversation compaction on next turn")
     print("  /summary        Print latest conversation summary")
-    print("  /context        Print ContextWindow info for each step")
+    print("  /context        Print next gate/LLM ContextWindow info")
     print("  /help           Show commands")
 
 
@@ -303,9 +305,18 @@ def _print_summary(memory: MemoryStore) -> None:
     print()
 
 
-def _print_context(memory: MemoryStore) -> None:
-    """Print the current context window as it would be built for the next LLM call."""
-    from core_v2.context.builders.adaptive import SUMMARY_HEADER
+async def _print_context(memory: MemoryStore, state: PlaygroundState, executor: ToolExecutor) -> None:
+    """Print the context window that the ReAct gate would inspect."""
+    builder = AdaptiveHistoryBuilder(
+        token_budget=state.token_budget,
+        token_counter=TiktokenCounter(),
+        compact_threshold=state.compact_threshold,
+        tools=executor.schemas(),
+    )
+    window = await builder.build(memory, node_id="gate", run_id=None)
+    report = window.truncation_report
+    overflow_tokens = report.overflow_tokens if report else 0
+    would_compact = state.force_compact or overflow_tokens > 0
 
     # Find latest summary and split point
     latest = memory.latest_summary()
@@ -328,8 +339,17 @@ def _print_context(memory: MemoryStore) -> None:
         before = []
         after = list(memory.items())
 
-    print(f"\n--- Current Context Window ---")
+    print(f"\n--- Next Gate Context Window ---")
     print(f"Memory items: {len(memory)} total")
+    print(
+        f"Estimated tokens: {window.estimated_tokens} "
+        f"(overflow={overflow_tokens}, threshold={state.compact_threshold}, budget={state.token_budget})"
+    )
+    print(f"Gate route: {'compact' if would_compact else 'llm'}")
+    if state.force_compact:
+        print("Reason: force_compact flag is set")
+    elif overflow_tokens > 0:
+        print("Reason: context exceeds compact threshold")
 
     if summary_text:
         print(f"\n  [{_COMPACT}SUMMARY{_RESET}] (covers {len(before)} items, id={latest.id})")
@@ -568,7 +588,7 @@ async def interactive_loop_with_tools(
                     _print_summary(state.memory)
                     continue
                 if cmd == "/context":
-                    _print_context(state.memory)
+                    await _print_context(state.memory, state, executor)
                     continue
                 if cmd == "/help":
                     _print_help()
@@ -592,7 +612,7 @@ async def interactive_loop_with_tools(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="core_v2 ReAct playground (M3)")
+    parser = argparse.ArgumentParser(description="core_v2 ReAct playground (M3 compact gate)")
     parser.add_argument("--provider", default="deepseek", choices=["deepseek", "openrouter", "local"])
     parser.add_argument("--model", default=None, help="Model name")
     parser.add_argument("--max-steps", type=int, default=30, help="Max graph steps per turn")

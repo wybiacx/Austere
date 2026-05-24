@@ -23,7 +23,7 @@ class FullHistoryBuilder(ContextBuilder):
                 messages.append(item.content)
             elif item.kind == ItemKind.TOOL_RESULT:
                 messages.append(item.content.to_message())
-        tokens = self._count(messages)
+        tokens = self._count(messages, None)
         return ContextWindow(
             messages=messages,
             estimated_tokens=tokens,
@@ -34,7 +34,7 @@ class FullHistoryBuilder(ContextBuilder):
             ),
         )
 
-    def _count(self, messages: list[dict]) -> int:
+    def _count(self, messages: list[dict], tools: list[dict] | None = None) -> int:
         if self.token_counter is None:
             return 0
-        return self.token_counter.count(messages)
+        return self.token_counter.count(messages, tools)

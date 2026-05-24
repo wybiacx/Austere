@@ -9,7 +9,7 @@ uv sync                                     # Install dependencies (uses .venv)
 uv run pytest                               # Run all unit tests
 uv run pytest -m integration                # Run only integration tests (requires API keys)
 uv run pytest path/to/test.py               # Run a single test file
-uv run pytest tests/v2                      # Run core_v2 M0/M1/M2 regression tests
+uv run pytest tests/v2                      # Run core_v2 M0-M3 regression tests
 PYTHONPATH=. python main.py                 # Launch REPL (in-process ToolRegistry)
 PYTHONPATH=. python main.py --mcp           # Launch REPL (MCP safe tools only, sandbox mode)
 PYTHONPATH=. python main.py --mcp --stream  # Launch REPL with MCP + streaming
@@ -57,12 +57,12 @@ M2/M3 currently includes:
 - `artifacts/`: `Artifact`, `ArtifactRef`, `ArtifactStore`, `InMemoryArtifactStore`
 - `tools/`: `ToolCall`, `ToolInvocation`, `ToolResult`, `ToolObservation`, `ToolApprovalResult`, `ToolExecutionOutcome`, `ToolAuditKind`, `ToolAuditEvent`, `ToolExecutor`, `ToolProvider`, `LocalToolProvider`, `MCPToolProvider`, `PolicySet`
 - `orchestration/`: `Graph`, `Edge`, `ConditionalRoute`, `CompiledGraph`, `GraphEngine`, `Node`, `NodeContext`, `NodeResult` (含 `summary` 字段), `DispatchContextBuilder`, `PolicyContextBuilder`
-- `orchestration/nodes/`: `LLMNode`, `ToolNode`, `SummarizeNode`
+- `orchestration/nodes/`: `ContextGateNode`, `LLMNode`, `ToolNode`, `SummarizeNode`
 - `agents/`: `build_react_graph()`, `build_plan_solve_graph()`, `build_reflection_graph()`
 
 Current v2 graph flows:
 ```
-ReAct:            llm -> [tools|compact] -> llm
+ReAct:            gate -> [llm|compact], llm -> [tools|END], tools/compact -> gate
 PlanSolve:        planner -> executor <-> executor_tools -> summarizer
 Reflection:       generator <-> generator_tools -> critic -> improver <-> improver_tools
 ```
@@ -74,7 +74,7 @@ Important v2 boundaries:
 - `DispatchContextBuilder` dispatches to per-node `ContextBuilder` instances (`AdaptiveHistoryBuilder`, `PolicyContextBuilder`, `FullHistoryBuilder`) by `node_id`.
 - `AdaptiveHistoryBuilder` does pure projection: system prompt + latest `ItemKind.SUMMARY` + all message/tool-observation groups after the latest summary. No LLM calls, no implicit memory writes. In compact mode (`task_message` set), history is flattened to text via `_flatten_items()` instead of structured messages.
 - `SummarizeNode` is an explicit graph node that calls LLM and returns `NodeResult.summary`; `GraphEngine._persist_result()` writes it as `ItemKind.SUMMARY`.
-- ReAct compact triggers: token threshold (`TruncationReport.overflow_tokens > 0`) or `force_compact` flag.
+- ReAct compact triggers: entrance `ContextGateNode` checks token threshold (`TruncationReport.overflow_tokens > 0`) or `force_compact` before normal LLM calls. `TokenCounter` estimates messages plus exposed tool schemas.
 - `LLMNode` is a pure LLM API node. It consumes `ContextWindow.messages/tools` and does not own `ToolExecutor`.
 - Tool schemas are placed in `ContextWindow.tools` by context builder; `ToolNode` is the only built-in node that executes `RunState.pending_tool_calls`.
 - Tool calls move between nodes through `RunState.pending_tool_calls`, not through ad hoc `state.data` keys.

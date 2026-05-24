@@ -111,7 +111,7 @@ Node
 3. M0 已稳定 ReAct 的节点协议、memory/context 投影、tool observation 数据流。
 4. M1 已完成 Plan-Solve 和 Reflection 的 graph 组合。
 5. M2 已完成 policy、artifact、MCP provider、approval/denial 和 audit event 的最小闭环。
-6. M3 已完成 adaptive context + compact 的最小闭环：`AdaptiveHistoryBuilder` 实现 system + latest_summary + 之后全量内容投影；`SummarizeNode` 作为显式 graph 节点生成 summary；ReAct graph 支持 token threshold 和 `force_compact` 两种 compact 触发；`DispatchContextBuilder` + `PolicyContextBuilder` 替代了 `GraphContextBuilder` + `NodeContextPolicy`。下一步应考虑 TUI 接入、Run 持久化、断点恢复和是否拆独立仓库。
+6. M3 已完成 adaptive context + compact 的最小闭环：`AdaptiveHistoryBuilder` 实现 system + latest_summary + 之后全量内容投影；`ContextGateNode` 作为 ReAct 入口在普通 LLM 调用前判断 token threshold 和 `force_compact`；`TokenCounter` 估算 messages + exposed tool schemas；`SummarizeNode` 作为显式 graph 节点生成 summary；`DispatchContextBuilder` + `PolicyContextBuilder` 替代了 `GraphContextBuilder` + `NodeContextPolicy`。下一步应考虑 TUI 接入、Run 持久化、断点恢复和是否拆独立仓库。
 
 ## When To Create A New Repository
 
@@ -141,7 +141,7 @@ M0/M1/M2 已经回答或部分回答的问题：
 - `DispatchContextBuilder` + `PolicyContextBuilder` 替代 `GraphContextBuilder` + `NodeContextPolicy`：每个 node 持有独立的 `ContextBuilder` 实例，dispatch 按 `node_id` 派发。
 - adaptive context 是 system + latest `ItemKind.SUMMARY` + summary 之后的完整 message/tool-observation group，不做按 item 数截断。
 - summary 生成是显式 graph 节点（`SummarizeNode`），调用 LLM、写入 `NodeResult.summary`，由 `GraphEngine._persist_result()` 写入 `MemoryStore.append_summary()`。`AdaptiveHistoryBuilder` 只读取已有 latest summary，不调用 LLM、不隐式写 memory。
-- ReAct compact 两种触发方式：token threshold（`TruncationReport.overflow_tokens > 0`）和 `force_compact` flag。默认不在每轮回答结束后 compact。
+- ReAct compact 两种触发方式：token threshold（`TruncationReport.overflow_tokens > 0`，包含 messages 和 exposed tool schemas）和 `force_compact` flag，由入口 `ContextGateNode` 在普通 LLM 调用前判断。默认不在每轮回答结束后 compact。
 
 仍待处理：
 

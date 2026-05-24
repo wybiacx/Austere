@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import json
 from typing import Any, Protocol
 
 
 class TokenCounter(Protocol):
-    def count(self, messages: list[dict[str, Any]]) -> int: ...
+    def count(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None) -> int: ...
 
 
 class TiktokenCounter:
@@ -13,7 +14,7 @@ class TiktokenCounter:
 
         self._encoder = tiktoken.get_encoding(model)
 
-    def count(self, messages: list[dict[str, Any]]) -> int:
+    def count(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None) -> int:
         total = 0
         for message in messages:
             for key in ("content", "reasoning", "reasoning_content"):
@@ -28,4 +29,7 @@ class TiktokenCounter:
                         value = fn.get(field)
                         if isinstance(value, str):
                             total += len(self._encoder.encode(value))
+        if tools:
+            serialized_tools = json.dumps(tools, ensure_ascii=False, sort_keys=True)
+            total += len(self._encoder.encode(serialized_tools))
         return total
