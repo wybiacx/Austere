@@ -65,7 +65,7 @@ tests/v2/
 ├── react_playground.py
 
 app/                                # v2 REPL 接入（M4）
-├── runtime_v2.py                   # AgentRuntimeV2（LLM + provider + executor + memory 装配）
+├── runtime_v2.py                   # AgentRuntimeV2（LLM + provider + executor + session Run 装配）
 ├── runners_v2.py                   # run_react_v2()
 └── repl_v2.py                      # v2 REPL 主循环和 slash commands
 
@@ -321,7 +321,7 @@ v2 ReAct 已经接入 REPL，和 v1 REPL 并存。入口由 `main.py --v2` 路�
 
 | Path | 职责 |
 |---|---|
-| `app/runtime_v2.py` | `AgentRuntimeV2`：装配 LLM、`LocalToolProvider \| MCPToolProvider`、`ToolExecutor`、默认 `PolicySet`（risky 工具 require_approval）、`AdaptiveHistoryBuilder` × 2、`MemoryStore`（已植入 `ROLE_PROMPT`）。 |
+| `app/runtime_v2.py` | `AgentRuntimeV2`：装配 LLM、`LocalToolProvider \| MCPToolProvider`、`ToolExecutor`、默认 `PolicySet`（risky 工具 require_approval）、`AdaptiveHistoryBuilder` × 2、session-scoped `Run` / `MemoryStore`；`ROLE_PROMPT` 由普通 LLM context builder 注入，不作为 memory item 存储。 |
 | `app/runners_v2.py` | `run_react_v2()`：每轮 append user message，重建 `CompiledGraph`，把 cursor 包装后的 approval callback 临时注入 `ToolExecutor`，跑 `GraphEngine.run` 并 flush markdown。 |
 | `app/repl_v2.py` | v2 REPL 主循环：`/exit /quit /help /messages /clear /stats /compact /summary /approval /tools`。复用 `read_prompt` / `print_banner` / `print_fragments`。 |
 | `tui/events_v2.py` | `on_event_v2(event: Event)` 按 `EventKind` 路由；`on_tool_approval_v2(invocation)` 是 `ToolExecutor.approval_callback` 兼容签名。 |
@@ -376,5 +376,5 @@ The playgrounds and `--v2` REPL use the v2 graph/runtime path. They do not insta
 - `AdaptiveHistoryBuilder` 和 `PolicyContextBuilder` 只报告 token 超限（`TruncationReport.overflow_tokens`），不做硬截断。超限消息可能到达 LLM API 导致 400 错误。
 - approval 当前基于 inline callback；尚无 `HumanApprovalNode` 暂停/恢复模型。
 - artifact store 默认为仅内存实现。
-- v2 REPL/TUI 集成（M4）只接入 `build_react_graph()`；PlanSolve / Reflection 暂不接入。`--v2` 与 v1 统一 REPL 并存，未来再考虑是否合并。
+- v2 REPL/TUI 集成（M4）只接入 `build_react_graph()`；PlanSolve / Reflection 暂不接入当前 REPL。`--v2` 与默认 v1 ReAct REPL 并存，未来再考虑是否合并。
 - 无 Run 持久化或恢复（M5）。

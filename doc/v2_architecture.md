@@ -91,11 +91,11 @@ ToolNode
 - `HumanApprovalNode` 暂停/恢复
 - Run 持久化和恢复
 - artifact 的文件/对象存储后端
-- PlanSolve / Reflection 接入 v2 REPL
+- PlanSolve / Reflection 接入当前 REPL
 
 M3 已完成：adaptive context projection (`AdaptiveHistoryBuilder`)、显式 summary 节点 (`SummarizeNode`)、ReAct 前置 context gate（messages + tools schema token threshold + force_compact）、`DispatchContextBuilder` + `PolicyContextBuilder` 替代旧的 `GraphContextBuilder` + `NodeContextPolicy`。
 
-M4 已完成：v2 typed Event → TUI 渲染路径（`tui/events_v2.py`），v2 ReAct 通过 `main.py --v2` 以独立 REPL 接入 app 层（`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py`），v1 REPL 完全不动。详见 §10 「M4: Typed Event 接到 TUI」。
+M4 已完成：v2 typed Event → TUI 渲染路径（`tui/events_v2.py`），v2 ReAct 通过 `main.py --v2` 以独立 REPL 接入 app 层（`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py`）。当前 v1/v2 交互入口都只保留 ReAct。详见 §10 「M4: Typed Event 接到 TUI」。
 
 ## 4. Runtime
 
@@ -401,7 +401,7 @@ M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干
 
 - `tui/events_v2.py`：接收 `core_v2.runtime.Event`，按 `EventKind` 派发到独立 handler。提供 `on_event_v2(event)`、`reset_event_stream_v2()`、`on_tool_approval_v2(invocation: ToolInvocation) -> ToolApprovalResult`。
 - `tui/activity.py`：新增 `ActivityCursor.wrap_event_v2(callback)`；v1 `wrap_event` 保持不变。
-- `app/runtime_v2.py`：`AgentRuntimeV2` 装配 LLM、`LocalToolProvider | MCPToolProvider`、`ToolExecutor`、默认 `PolicySet`（risky tools require_approval）、`AdaptiveHistoryBuilder` × 2、`MemoryStore`（含 `ROLE_PROMPT`）；持有 raw approval callback，供 runner 在 cursor 范围内重新包装。
+- `app/runtime_v2.py`：`AgentRuntimeV2` 装配 LLM、`LocalToolProvider | MCPToolProvider`、`ToolExecutor`、默认 `PolicySet`（risky tools require_approval）、`AdaptiveHistoryBuilder` × 2、session-scoped `Run` / `MemoryStore`；`ROLE_PROMPT` 由普通 LLM context builder 注入，不作为 memory item 存储；持有 raw approval callback，供 runner 在 cursor 范围内重新包装。
 - `app/runners_v2.py`：`run_react_v2()` 每轮重建 `CompiledGraph`，把 cursor 包装的 approval callback 临时注入 `ToolExecutor`，跑 `GraphEngine.run` 并 flush markdown。
 - `app/repl_v2.py`：独立 REPL，slash commands：`/help /exit /quit /messages /clear /stats /compact /summary /approval /tools`。
 - `main.py`：新增 `--v2 / --token-budget / --compact-threshold / --max-steps` flag；`--v2` 走 `app.repl_v2.repl_v2()`，否则走原 `app.repl.repl()`。
@@ -421,7 +421,7 @@ M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干
 保留问题：
 
 - `HumanApprovalNode` / pause-resume 仍未实现（M5 范围）。
-- PlanSolve / Reflection 没接入 v2 REPL；继续走 v1 `/mode plan|reflect`。
+- PlanSolve / Reflection 不接入当前 REPL；现阶段交互入口只保留 ReAct。
 - v2 REPL 没接 `--stream` flag（v2 LLMNode 总是流式）。`set_ui_status(stream=True)` 写死。
 - 没拆 `app/state_v2.py`：v2 REPL 自己维护少量状态在 `AgentRuntimeV2`（`force_compact` / `token_budget` / `compact_threshold`）。后续如果接 PlanSolve / Reflection 再考虑独立 state 类。
 

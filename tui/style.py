@@ -1,6 +1,6 @@
 """prompt_toolkit styles and shared status for the REPL TUI."""
 
-from prompt_toolkit.completion import WordCompleter
+from prompt_toolkit.completion import Completer, WordCompleter
 from prompt_toolkit.styles import Style
 
 THINKING_STYLE = "\033[2m\033[48;5;235m"
@@ -15,24 +15,37 @@ UI_STATUS = {
     "approval_auto": False,
 }
 
-COMMAND_COMPLETER = WordCompleter(
-    [
-        "/help",
-        "/exit",
-        "/quit",
-        "/mode react",
-        "/mode plan",
-        "/mode reflect",
-        "/messages",
-        "/clear",
-        "/stats",
-        "/clarify ",
-        "/exec ",
-        "/rounds ",
-    ],
-    ignore_case=True,
-    sentence=True,
-)
+_REACT_COMMANDS = [
+    "/help",
+    "/exit",
+    "/quit",
+    "/messages",
+    "/clear",
+    "/stats",
+]
+
+_REACT_V2_COMMANDS = [
+    "/help",
+    "/exit",
+    "/quit",
+    "/messages",
+    "/clear",
+    "/stats",
+    "/compact",
+    "/summary",
+    "/approval",
+    "/tools",
+]
+
+
+class StatusCommandCompleter(Completer):
+    def get_completions(self, document, complete_event):
+        words = _REACT_V2_COMMANDS if UI_STATUS.get("mode") == "react-v2" else _REACT_COMMANDS
+        completer = WordCompleter(words, ignore_case=True, sentence=True)
+        yield from completer.get_completions(document, complete_event)
+
+
+COMMAND_COMPLETER = StatusCommandCompleter()
 
 UI_STYLE = Style.from_dict({
     "prompt": "ansigreen bold",

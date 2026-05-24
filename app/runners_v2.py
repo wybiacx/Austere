@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
-
 from core_v2.agents import build_react_graph
 from core_v2.orchestration.engine import GraphEngine
 from core_v2.runtime.run import Run
@@ -16,11 +14,7 @@ from tui.markdown import flush_markdown_stream
 
 async def run_react_v2(runtime: AgentRuntimeV2, user_input: str) -> Run:
     reset_event_stream_v2()
-    runtime.memory.append_message({"role": "user", "content": user_input})
-    run = Run(id=str(uuid.uuid4()), memory=runtime.memory)
-    if runtime.force_compact:
-        run.state.data["force_compact"] = True
-        runtime.force_compact = False
+    run = runtime.begin_turn(user_input)
 
     llm_context, compact_context = runtime.build_context_builders()
     graph = build_react_graph(

@@ -131,45 +131,21 @@ def print_banner(agent_type: str, provider: str, model: str, mcp: bool = False, 
     ])
 
 
-def print_help(current_mode: str, max_clarify: int, max_exec: int, reflection_rounds: int):
+def print_help():
     print_fragments([
         ("class:border", "\n" + rule()),
         ("", "\n"),
         ("class:title", "Commands"),
         ("", "\n"),
-        ("class:cmd", "  /mode <react|plan|reflect>  "),
-        ("", "切换 Agent 模式\n"),
         ("class:cmd", "  /exit, /quit                "),
         ("", "退出\n"),
+        ("class:cmd", "  /messages                   "),
+        ("", "打印对话历史\n"),
+        ("class:cmd", "  /clear                      "),
+        ("", "清空对话历史\n"),
+        ("class:cmd", "  /stats                      "),
+        ("", "打印 token 统计"),
+        ("", "\n"),
+        ("class:border", rule()),
+        ("", "\n"),
     ])
-    if current_mode == "react":
-        print_fragments([
-            ("class:cmd", "  /messages                   "),
-            ("", "打印对话历史\n"),
-            ("class:cmd", "  /clear                      "),
-            ("", "清空对话历史\n"),
-            ("class:cmd", "  /stats                      "),
-            ("", "打印 token 统计"),
-        ])
-    elif current_mode == "plan":
-        print_fragments([
-            ("class:cmd", "  /messages                   "),
-            ("", "打印 Plan / Executor / Summary 三个 memory\n"),
-            ("class:cmd", "  /clear                      "),
-            ("", "清空所有 memory\n"),
-            ("class:cmd", "  /clarify N                  "),
-            ("", f"设置最大澄清轮数 (当前: {max_clarify})\n"),
-            ("class:cmd", "  /exec N                     "),
-            ("", f"设置最大执行迭代数 (当前: {max_exec})"),
-        ])
-    elif current_mode == "reflect":
-        print_fragments([
-            ("class:cmd", "  /messages                   "),
-            ("", "打印 Generate / Critic / Improver 三个 memory\n"),
-            ("class:cmd", "  /clear                      "),
-            ("", "清空所有 memory\n"),
-            ("class:cmd", "  /rounds N                   "),
-            ("", f"设置反思轮数 (当前: {reflection_rounds})"),
-        ])
-    print_fragments([("", "\n"), ("class:border", rule()), ("", "\n")])
-

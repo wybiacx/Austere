@@ -114,7 +114,7 @@ Node
 4. M1 已完成 Plan-Solve 和 Reflection 的 graph 组合。
 5. M2 已完成 policy、artifact、MCP provider、approval/denial 和 audit event 的最小闭环。
 6. M3 已完成 adaptive context + compact 的最小闭环：`AdaptiveHistoryBuilder` 实现 system + latest_summary + 之后全量内容投影；`ContextGateNode` 作为 ReAct 入口在普通 LLM 调用前判断 token threshold 和 `force_compact`；`TokenCounter` 估算 messages + exposed tool schemas；`SummarizeNode` 作为显式 graph 节点生成 summary；`DispatchContextBuilder` + `PolicyContextBuilder` 替代了 `GraphContextBuilder` + `NodeContextPolicy`。
-7. M4 已完成 v2 typed Event → TUI 渲染路径 + v2 ReAct REPL 接入：`tui/events_v2.py` 按 `EventKind` 派发渲染；`tui/activity.py` 新增 `wrap_event_v2`；`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py` 装配 v2 ReAct 并通过 `main.py --v2` 启动，与 v1 REPL 完全并存。下一步应考虑 Run 持久化、断点恢复、PlanSolve/Reflection 的 v2 REPL 接入和是否拆独立仓库。
+7. M4 已完成 v2 typed Event → TUI 渲染路径 + v2 ReAct REPL 接入：`tui/events_v2.py` 按 `EventKind` 派发渲染；`tui/activity.py` 新增 `wrap_event_v2`；`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py` 装配 v2 ReAct 并通过 `main.py --v2` 启动。当前交互入口只保留 ReAct；下一步应考虑 Run 持久化、断点恢复和是否拆独立仓库。
 
 ## When To Create A New Repository
 

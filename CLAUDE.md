@@ -54,7 +54,7 @@ Event types: `Thinking`, `Tool Call`, `Tool Result`, `Tool Denied`, `Content` (n
 
 ### core_v2 runtime prototype
 
-`core_v2/` is the v2 runtime-first prototype. It coexists with v1 `core/agent/austere_*`. As of M4 it also has its own REPL entry via `main.py --v2`; the v1 unified REPL is unchanged and remains the default.
+`core_v2/` is the v2 runtime-first prototype. It coexists with v1 `core/agent/austere_*`. As of M4 it also has its own REPL entry via `main.py --v2`; the default v1 REPL is ReAct-only.
 
 M2-M4 currently includes:
 - `runtime/`: `Run`, `RunState`, `Step`, `StepOutput`, `Usage`, `Event`, `EventKind`
@@ -89,7 +89,7 @@ Important v2 boundaries:
 - Full `Artifact` objects are stored in `Run.artifacts`; memory and context store/project `ArtifactRef` values and summaries only.
 - v2 MCP lives in `core_v2/tools/providers/mcp.py` and does not import or wrap v1 `core.mcp.client.MCPToolManager`. The v2 config factory may launch existing `core.mcp.servers.*` modules by string path.
 - `GraphEngine` records typed events and steps. If a node raises, it emits `NODE_FAILED`, records a failed step, keeps `current_node` at the failing node, and re-raises.
-- **v2 REPL boundaries (M4)**: `main.py --v2` routes to `app/repl_v2.py`. v1 `app/repl.py` / `app/runtime.py` / `app/runners.py` / `tui/events.py` are untouched. `tui/events_v2.py` dispatches `EventKind` to handlers; `gate` lifecycle is silenced, `compact` lifecycle is bordered, `POLICY_DECIDED(allow)` is silenced, and `EventKind.CONTENT` is intentionally NOT rendered because v2 `LLMNode` emits it after `TEXT_DELTA` as a summary and rendering both produces duplicates. `AgentRuntimeV2` rebuilds `CompiledGraph` per turn so each turn gets fresh `AdaptiveHistoryBuilder` instances bound to current tool schemas; `run_react_v2()` temporarily replaces `ToolExecutor.approval_callback` with the cursor-wrapped variant during the run.
+- **v2 REPL boundaries (M4)**: `main.py --v2` routes to `app/repl_v2.py`. `tui/events_v2.py` dispatches `EventKind` to handlers; `gate` lifecycle is silenced, `compact` lifecycle is bordered, `POLICY_DECIDED(allow)` is silenced, and `EventKind.CONTENT` is intentionally NOT rendered because v2 `LLMNode` emits it after `TEXT_DELTA` as a summary and rendering both produces duplicates. `AgentRuntimeV2` owns one session-scoped `Run` for the whole REPL session, while `run_react_v2()` rebuilds `CompiledGraph` per turn so each turn gets fresh `AdaptiveHistoryBuilder` instances bound to current tool schemas and temporarily replaces `ToolExecutor.approval_callback` with the cursor-wrapped variant during the run. `ROLE_PROMPT` is injected by the LLM context builder, not stored as a memory item.
 
 Reference docs:
 - `doc/v2_direction.md`
@@ -104,11 +104,11 @@ Reference docs:
 |---|---|
 | `app/config.py` | Default models, role prompt, provider/env resolution |
 | `app/runtime.py` | v1: Tool setup, MCP lifecycle, lazy agent construction |
-| `app/repl.py` | v1: Main REPL loop and mode dispatch |
-| `app/commands.py` | v1: Slash command handling (`/mode`, `/messages`, `/clear`, etc.) |
-| `app/runners.py` | v1: Adapters that call each agent's `run()` / `run_stream()` |
-| `app/state.py` | v1: Mutable REPL state (`current_mode`, limits, stream flags) |
-| `app/runtime_v2.py` | v2 (M4): `AgentRuntimeV2` — LLM/provider/executor/memory assembly + compact knobs |
+| `app/repl.py` | v1: Main ReAct REPL loop |
+| `app/commands.py` | v1: Slash command handling (`/messages`, `/clear`, etc.) |
+| `app/runners.py` | v1: Adapter that calls ReAct `run()` / `run_stream()` |
+| `app/state.py` | v1: Mutable REPL state (limits, stream flags) |
+| `app/runtime_v2.py` | v2 (M4): `AgentRuntimeV2` — LLM/provider/executor/session `Run`/memory assembly + compact knobs |
 | `app/runners_v2.py` | v2 (M4): `run_react_v2()` — per-turn graph build, cursor-wrapped approval injection |
 | `app/repl_v2.py` | v2 (M4): Independent v2 ReAct REPL loop + slash commands |
 | `tui/style.py` | prompt_toolkit style, command completer, bottom toolbar state |
@@ -123,13 +123,13 @@ Keep `core/` free of terminal UI concerns. New v1 agent logic belongs in `core/a
 
 ### Unified REPL (v1)
 
-Supports all three Austere agent types with hot-switching via `/mode <react|plan|reflect>`. CLI flags: `--provider`, `--model`, `--stream`, plus `--mcp`, `--mcp-mode sandbox|host`, `--mcp-workspace`.
+The default v1 REPL is ReAct-only. CLI flags: `--provider`, `--model`, `--stream`, plus `--mcp`, `--mcp-mode sandbox|host`, `--mcp-workspace`.
 
 Tool approval is manual by default for `run_bash` and `write_file` in MCP mode. Approve/deny/deny-with-feedback options; deny-with-feedback cancels remaining calls in the batch and lets the model re-plan. `Shift+Tab` toggles auto-approve-all.
 
 ### v2 ReAct REPL (M4)
 
-`main.py --v2` launches an independent REPL on top of `core_v2`'s graph runtime. It currently only wires `build_react_graph()`; PlanSolve / Reflection are still v1-only. CLI flags: `--provider`, `--model`, `--mcp`, `--mcp-mode`, `--mcp-workspace`, plus v2-specific `--token-budget`, `--compact-threshold`, `--max-steps`. `--stream` is ignored (v2 `LLMNode` always streams). Slash commands: `/help /exit /quit /messages /clear /stats /compact /summary /approval /tools`. Tool approval uses `core_v2.tools.ToolApprovalResult`; default policy requires approval for `RUNS_CODE | WRITES_FS | DANGEROUS` risk levels. `Shift+Tab` and `/approval` both toggle auto-approve via the same `tui/style.py` state.
+`main.py --v2` launches an independent REPL on top of `core_v2`'s graph runtime. It currently only wires `build_react_graph()`. CLI flags: `--provider`, `--model`, `--mcp`, `--mcp-mode`, `--mcp-workspace`, plus v2-specific `--token-budget`, `--compact-threshold`, `--max-steps`. `--stream` is ignored (v2 `LLMNode` always streams). Slash commands: `/help /exit /quit /messages /clear /stats /compact /summary /approval /tools`. Tool approval uses `core_v2.tools.ToolApprovalResult`; default policy requires approval for `RUNS_CODE | WRITES_FS | DANGEROUS` risk levels. `Shift+Tab` and `/approval` both toggle auto-approve via the same `tui/style.py` state.
 
 ### Playgrounds
 

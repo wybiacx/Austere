@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import uuid
 
 from core.llm.factory import LLMFactory
 from core.tools.calculator import CALCULATOR_SCHEMA, calculator
@@ -15,6 +16,7 @@ from core_v2.context.builders.adaptive import (
     COMPACT_TASK_MESSAGE,
 )
 from core_v2.context.memory_store import MemoryStore
+from core_v2.runtime.run import Run
 from core_v2.tools.executor import ToolExecutor
 from core_v2.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from core_v2.tools.providers import (
@@ -81,6 +83,7 @@ class AgentRuntimeV2:
     compact_threshold: float = 0.8
     force_compact: bool = False
 
+    run: Run = field(init=False)
     memory: MemoryStore = field(init=False)
     llm: object = field(init=False, default=None)
     provider: ToolProvider = field(init=False, default=None)
@@ -88,13 +91,16 @@ class AgentRuntimeV2:
     approval_callback: object = field(init=False, default=None)
 
     def __post_init__(self) -> None:
-        self.memory = self._new_memory()
+        self.run = self._new_run()
+        self.memory = self.run.memory
 
     @staticmethod
     def _new_memory() -> MemoryStore:
-        memory = MemoryStore()
-        memory.append_message({"role": "system", "content": ROLE_PROMPT})
-        return memory
+        return MemoryStore()
+
+    @classmethod
+    def _new_run(cls) -> Run:
+        return Run(id=str(uuid.uuid4()), memory=cls._new_memory())
 
     async def start(self, approval_callback) -> None:
         self.approval_callback = approval_callback
@@ -128,7 +134,19 @@ class AgentRuntimeV2:
             await result
 
     def clear_memory(self) -> None:
-        self.memory = self._new_memory()
+        self.run = self._new_run()
+        self.memory = self.run.memory
+        self.force_compact = False
+
+    def begin_turn(self, user_input: str) -> Run:
+        self.memory.append_message({"role": "user", "content": user_input})
+        self.run.state.done = False
+        self.run.state.current_node = None
+        self.run.state.pending_tool_calls = []
+        if self.force_compact:
+            self.run.state.data["force_compact"] = True
+            self.force_compact = False
+        return self.run
 
     def build_context_builders(self) -> tuple[AdaptiveHistoryBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()
@@ -136,6 +154,7 @@ class AgentRuntimeV2:
             token_budget=self.token_budget,
             token_counter=counter,
             compact_threshold=self.compact_threshold,
+            system_prompt=ROLE_PROMPT,
             tools=self.executor.schemas(),
         )
         compact_context = AdaptiveHistoryBuilder(

@@ -9,7 +9,6 @@ from app.config import resolve_config, resolve_model_name
 from app.runners_v2 import run_react_v2
 from app.runtime_v2 import AgentRuntimeV2
 from core_v2.context.memory_store import ItemKind, MemoryStore
-from core_v2.runtime.run import Run
 from tui.events_v2 import on_tool_approval_v2
 from tui.markdown import print_fragments, rule
 from tui.prompt import read_prompt
@@ -56,7 +55,6 @@ async def repl_v2(
     await runtime.start(approval_callback=on_tool_approval_v2)
 
     print_banner("core_v2 ReAct", provider, model_name, mcp=use_mcp, stream=True)
-    runs: list[Run] = []
 
     try:
         while True:
@@ -70,14 +68,13 @@ async def repl_v2(
                 continue
 
             if user_input.startswith("/"):
-                if _handle_command(user_input, runtime, runs) == "exit":
+                if _handle_command(user_input, runtime) == "exit":
                     break
                 continue
 
             print()
             try:
-                run = await run_react_v2(runtime, user_input)
-                runs.append(run)
+                await run_react_v2(runtime, user_input)
             except Exception as exc:
                 print_fragments([("class:error", f"\n[ERROR] {exc}\n")])
             print()
@@ -85,7 +82,7 @@ async def repl_v2(
         await runtime.close()
 
 
-def _handle_command(user_input: str, runtime: AgentRuntimeV2, runs: list[Run]) -> str | None:
+def _handle_command(user_input: str, runtime: AgentRuntimeV2) -> str | None:
     cmd = user_input.lower().split()[0]
     if cmd in ("/exit", "/quit"):
         print("Goodbye!")
@@ -98,11 +95,10 @@ def _handle_command(user_input: str, runtime: AgentRuntimeV2, runs: list[Run]) -
         return None
     if cmd == "/clear":
         runtime.clear_memory()
-        runs.clear()
         print("Conversation cleared.\n")
         return None
     if cmd == "/stats":
-        _print_stats(runs, runtime)
+        _print_stats(runtime)
         return None
     if cmd == "/compact":
         runtime.force_compact = True
@@ -237,13 +233,14 @@ def _print_tools(runtime: AgentRuntimeV2) -> None:
     print_fragments([("class:border", rule()), ("", "\n")])
 
 
-def _print_stats(runs: list[Run], runtime: AgentRuntimeV2) -> None:
-    steps = [step for run in runs for step in run.state.steps]
-    artifacts = [a for run in runs for a in run.artifacts.list()]
+def _print_stats(runtime: AgentRuntimeV2) -> None:
+    run = runtime.run
+    steps = run.state.steps
+    artifacts = run.artifacts.list()
     summary_count = sum(1 for _ in runtime.memory.items(kind=ItemKind.SUMMARY))
     total_tokens = sum(step.usage.total_tokens for step in steps)
     print_fragments([
-        ("", "Runs: "), ("class:ok", str(len(runs))),
+        ("", "Run: "), ("class:ok", run.id),
         ("", "  Steps: "), ("class:ok", str(len(steps))),
         ("", "  Memory items: "), ("class:ok", str(len(runtime.memory))),
         ("", "  Artifacts: "), ("class:ok", str(len(artifacts))),
