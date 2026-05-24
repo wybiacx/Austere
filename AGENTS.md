@@ -41,19 +41,11 @@ Required env vars (set in `.env` or shell):
 
 This is an LLM agent framework with a pluggable model layer and a tool-calling loop.
 
-### Agent types
+### Agent types (v1 — learning baseline, not actively developed)
 
-**`BaseAgent`** (`core/agent/base.py`) — The generic orchestrator. Runs a tool-calling loop: calls `llm.generate()`, processes tool_calls, repeats until the LLM returns content without tool_calls or `max_iterations` is exhausted. Both `run()` and `run_with_stream()` are implemented directly in the class.
+`BaseAgent` (`core/agent/base.py`), `AustereReAct`, `AusterePlanSolve`, `AustereReflection` — three hand-rolled ReAct/Plan-Solve/Reflection agents using `MemoryBuffer` + `LLMFactory` + `ToolRegistry|MCPToolManager` + `on_event` callback. They are intentionally minimal and kept as learning references; new work goes into core_v2.
 
-**`AustereReAct`** (`core/agent/austere_react.py`) — Minimal ReAct agent for learning the core control flow. No text-parsed ReAct mode, no logger — just the bare loop. Runs: Thought → Action → Observation → Thought → … Supports both `run()` (non-streaming) and `run_stream()` (streaming via `generate_stream`). Uses `on_event` callback with these event types: `Thinking`, `Tool Call`, `Tool Result`, `Tool Denied`, `Content` (non-streaming), plus `TextDelta` and `ReasoningDelta` (streaming increments). Supports `on_tool_approval` for tools whose registry/manager marks them as requiring approval.
-
-**`AusterePlanSolve`** (`core/agent/austere_plan_solve.py`) — Plan → Execute → Summarize agent with three separate `MemoryBuffer` instances (one per phase). The Planner outputs XML (`<plan>` with `<step>` tags, or `<clarification>` when ambiguous). The Executor works silently in Phase 1, then writes an `<execution>` report in Phase 2 with an explicit `<done/>` marker. The Summarizer synthesizes plan + execution into a final `<summary>`. Supports `on_clarity` callback for interactive clarification. Both `run()` and `run_stream()` are provided; `run_stream()` has per-phase streaming variants (`_plan_stream`, `_executor_stream`, `_summarize_stream`) that use `generate_stream`.
-
-**`AustereReflection`** (`core/agent/austere_reflection.py`) — Generate → Critique → Improve agent with three `MemoryBuffer` instances. Generator produces `<answer>` with separate `<reasoning>` and `<response>` tags. Critic examines the answer across accuracy/completeness/logic/precision dimensions and writes `<critique>`. Improver addresses every issue and writes a final `<answer>` with `<changes>` + `<response>`. Supports configurable `reflection_rounds` (default 2) and `on_event` callback. Both `run()` and `run_stream()` are provided; `run_stream()` has per-phase streaming variants (`_generate_stream`, `_critic_stream`, `_improver_stream`) that use `generate_stream`.
-
-All Austere agents share the same pattern: `MemoryBuffer` for message management, `LLMFactory.create_llm()` for the LLM, `ToolRegistry | MCPToolManager` for tools (both provide `get_schemas()` + `async execute()`), and `on_event(phase, event_type, detail)` callback for streaming execution progress to the caller.
-
-Event types: `Thinking`, `Tool Call` (emitted in both streaming and non-streaming modes). `TextDelta` / `ReasoningDelta` (streaming only, per-chunk). `Content` (non-streaming only — streaming content is covered by `TextDelta`). `Tool Result` is emitted by Austere agents and rendered in the REPL as a short preview; bash-style trailing `[exit code: N]` lines are displayed in the result label instead of the body. `BaseAgent` uses the logger (`AgentLoggerAdapter`) instead of `on_event`.
+Event types: `Thinking`, `Tool Call`, `Tool Result`, `Tool Denied`, `Content` (non-streaming), `TextDelta` / `ReasoningDelta` (streaming).
 
 ### core_v2 runtime prototype
 
@@ -101,8 +93,6 @@ Reference docs:
 
 `main.py` is intentionally thin: it parses CLI flags, configures logging, and delegates to `app.repl.repl()`.
 
-The interactive REPL is split into two non-core layers:
-
 | Path | Responsibility |
 |---|---|
 | `app/config.py` | Default models, role prompt, provider/env resolution |
@@ -121,182 +111,68 @@ Keep `core/` free of terminal UI concerns. New agent logic belongs in `core/agen
 
 ### Unified REPL
 
-The unified REPL supports all three Austere agent types with hot-switching via `/mode <react|plan|reflect>`.
+Supports all three Austere agent types with hot-switching via `/mode <react|plan|reflect>`. CLI flags: `--provider`, `--model`, `--stream`, plus `--mcp`, `--mcp-mode sandbox|host`, `--mcp-workspace`.
 
-CLI flags: `--provider`, `--model`, `--stream` (enables streaming via `run_stream()`), plus MCP flags:
-- `--mcp` — use MCP tool servers instead of in-process `ToolRegistry`
-- `--mcp-mode sandbox|host` — sandbox defaults to safe tools only; host gives filesystem/bash access to `--mcp-workspace` paths
-- `--mcp-workspace /a,/b` — comma-separated allowed paths for filesystem + bash in host mode
+Tool approval is manual by default for `run_bash` and `write_file` in MCP mode. Approve/deny/deny-with-feedback options; deny-with-feedback cancels remaining calls in the batch and lets the model re-plan. `Shift+Tab` toggles auto-approve-all.
 
-When `--mcp` is used, `app/runtime.py` creates an `MCPToolManager` and passes it to agents instead of `ToolRegistry`. Each mode has its own command set (e.g. `/stats` in react, `/clarify N` / `/exec N` in plan, `/rounds N` in reflect).
+### Playgrounds
 
-Tool approval in the REPL is manual by default for tools marked by the tool layer, currently `run_bash` and `write_file` in MCP mode. The approval prompt offers approve, deny, or deny with feedback. Deny-without-feedback stops the current ReAct turn after adding synthetic tool results for protocol consistency; deny-with-feedback cancels the remaining tool calls in the current batch and lets the model re-plan from the feedback. Press `Shift+Tab` in the prompt to toggle between manual approval and auto-approve-all mode; the bottom toolbar shows the current approval mode.
+Agent playgrounds: `tests/agent/*_playground.py` (v1) and `tests/v2/react_playground.py` (v2). LLM playgrounds: `tests/llm/*_playground.py`. All require `PYTHONPATH=. python <file>`.
 
-### Agent playgrounds
+### Memory (v1)
 
-Individual playgrounds for deeper testing of each agent. All accept `--provider deepseek|openrouter`, `--model`, `--max-iter`, `--stream`:
-
-| File | Agent | Notes |
-|---|---|---|
-| `tests/agent/agent_playground.py` | `BaseAgent` | Runs 4 preset scenarios (calculator, multi-tool, python, no-tool); `--prompt` overrides, `--stream` |
-| `tests/agent/agent_playground2.py` | `BaseAgent` | Interactive multi-turn REPL with `/messages`, `/clear`, `/stats`, `/exit` |
-| `tests/agent/austere_react_playground.py` | `AustereReAct` | Interactive multi-turn REPL with styled `on_event` output; `--stream` for streaming |
-| `tests/agent/austere_plan_solve_playground.py` | `AusterePlanSolve` | Interactive task runner with `--prompt` and styled `on_event` output; `--stream` for streaming |
-| `tests/agent/austere_reflection_playground.py` | `AustereReflection` | Interactive task runner with `--prompt`, `/rounds N`, and styled `on_event` output; `--stream` for streaming |
-| `tests/v2/react_playground.py` | `core_v2` ReAct | Interactive v2 graph/runtime playground with `/messages`, `/clear`, `/stats`, `/exit` |
-
-All agent playgrounds require `PYTHONPATH=. python tests/agent/<playground>.py`.
-
-LLM playgrounds: `tests/llm/deepseek_playground.py`, `tests/llm/openrouter_playground.py`.
-
-Raw streaming observation: `PYTHONPATH=. uv run python tests/llm/test_stream_reasoning.py` (tests reasoning across GPT, DeepSeek, Codex models).
-
-core_v2 playgrounds: `PYTHONPATH=. uv run python tests/v2/react_playground.py`.
-
-### Memory
-
-`MemoryBuffer` (`core/memory/buffer.py`) — Manages conversation context with tiktoken-based token counting (`cl100k_base` encoder). On `update_usage()`, triggers `_prune()` when tokens exceed 90% of `max_tokens`; prunes oldest non-system messages until under 60%. Missing provider usage is ignored. Token counting covers `content`, `reasoning`, `reasoning_content`, `reasoning_details`, and `tool_calls` fields.
+`MemoryBuffer` (`core/memory/buffer.py`) — tiktoken-based token counting (`cl100k_base`). Prunes oldest non-system messages when tokens exceed 90% of `max_tokens`.
 
 ### LLM layer
 
-`BaseLLM` (`core/llm/base.py`) — ABC with two async interfaces:
-
-- `generate(messages, tools) -> LLMCallResult` — non-streaming.
-- `generate_stream(messages, tools) -> AsyncIterator[StreamChunk]` — streaming via SSE. Requests include `stream_options={"include_usage": True}` by default. `StreamChunk.delta_type` is one of `"text"`, `"reasoning"`, `"tool_call"`, `"done"`. Reasoning field names differ by provider: DeepSeek uses `reasoning_content`, OpenAI/GPT uses `reasoning`; probed via `getattr` and annotated in `StreamChunk.reasoning_field`. Tool call deltas arrive fragmented (id, name, arguments by `tool_index`). `usage` and `finish_reason` are yielded on one final `"done"` chunk after the stream ends; `reasoning_details` are accumulated across chunks and yielded at the end.
-
-`OpenAICompatibleLLM` (`core/llm/openai_compatible.py`) — Shared implementation using `AsyncOpenAI` client. Handles chunk parsing for reasoning, text, tool_call deltas, and accumulates `reasoning_details`. `DeepSeekLLM`, `OpenRouterLLM`, and `LocalLLM` are thin subclasses that only supply their default `base_url`. `LLMFactory.create_llm(provider, model_name, api_key, **kwargs)` dispatches by provider (`"deepseek"`, `"openrouter"`, or `"local"`). Extra `**kwargs` flow into every API call (used for `extra_body`, `temperature`, etc.).
+`BaseLLM` — `generate(messages, tools)` (non-streaming) and `generate_stream(messages, tools)` (streaming SSE). `StreamChunk.delta_type` is `"text"`, `"reasoning"`, `"tool_call"`, or `"done"`. DeepSeek uses `reasoning_content`, OpenAI/GPT uses `reasoning`. Tool call deltas arrive fragmented by `tool_index`. `LLMFactory.create_llm(provider, model_name, api_key, **kwargs)` dispatches by provider (`"deepseek"`, `"openrouter"`, `"local"`). Extra `**kwargs` flow into every API call.
 
 ### Logger
 
-(`core/logger.py`) — Structured logging under the `agentic_learn.` namespace.
+(`core/logger.py`) — Structured logging under `agentic_learn.` namespace. `setup_logging()` once at startup; colored console to stderr; optional JSON file handler. Sub-loggers: `agentic_learn.agent`, `.tools`, `.memory`. `AgentLoggerAdapter` injects `agent_name`/`model` per record. Logs go to stderr, separate from streaming output — use `2>debug.log` to capture.
 
-- `setup_logging(level, log_file)` — configure once at startup. Colored console output to **stderr**; optional file handler writes one JSON object per line.
-- `get_logger(name)` — returns `logging.getLogger(f"agentic_learn.{name}")`. Sub-loggers: `agentic_learn.agent`, `agentic_learn.tools`, `agentic_learn.memory`.
-- `AgentLoggerAdapter` — injects `agent_name` and `model` into every log record. Used by `BaseAgent` and `playground2`; Austere agents use `on_event` callback instead of logging. Tool/memory loggers use plain module-level loggers.
-- `log_step(logger, step_name, **ctx)` — sync context manager logging start/end/duration of a step. Used by `ToolRegistry.execute()`.
-- Log output goes to **stderr**, separate from streaming `print()` output. Use `2>debug.log` to capture logs alone.
+### Tool system (v1)
 
-### Tool system
-
-`ToolRegistry` (`core/tools/base.py`) — Maps tool names to callables and stores their JSON schemas (OpenAI function-calling format). `execute(name, arguments)` JSON-decodes args and dispatches. `register(..., requires_approval=True)` marks a tool for runtime approval; `requires_approval(name)` exposes that policy to agents.
+`ToolRegistry` (`core/tools/base.py`) — Maps tool names to callables with OpenAI function-calling JSON schemas. `execute(name, arguments)` JSON-decodes and dispatches. `register(..., requires_approval=True)` marks tools for runtime approval.
 
 Built-in tools (each in its own file under `core/tools/`):
 
-| Tool | File | Schema | Notes |
-|---|---|---|---|
-| `calculator` | `calculator.py` | `CALCULATOR_SCHEMA` | Safe math evaluation via AST allowlist with size/operation limits |
-| `get_current_time` | `datetime_tool.py` | `CURRENT_TIME_SCHEMA` | UTC time with optional strftime format |
-| `read_file` | `file_ops.py` | `READ_FILE_SCHEMA` | Filesystem read (commented out by default) |
-| `write_file` | `file_ops.py` | `WRITE_FILE_SCHEMA` | Filesystem write with parent dir creation (commented out) |
-| `run_python` | `python_exec.py` | `RUN_PYTHON_SCHEMA` | Subprocess-sandboxed Python with resource limits (CPU/memory/timeout), restricted builtins, and whitelisted module imports (including numpy, pandas) |
-| `web_search` | `web_search.py` | `WEB_SEARCH_SCHEMA` | Tavily API (commented out by default) |
-| `run_bash` | `bash_tool.py` | `RUN_BASH_SCHEMA` | Shell execution in isolated tmpdir with resource limits, network namespace isolation, and command blocklist (commented out) |
+| Tool | File | Notes |
+|---|---|---|
+| `calculator` | `calculator.py` | Safe math via AST allowlist |
+| `get_current_time` | `datetime_tool.py` | UTC time with optional strftime |
+| `read_file` | `file_ops.py` | Filesystem read (commented out by default) |
+| `write_file` | `file_ops.py` | Filesystem write (commented out) |
+| `run_python` | `python_exec.py` | Subprocess-sandboxed Python with resource limits, restricted builtins, whitelisted imports |
+| `web_search` | `web_search.py` | Tavily API (commented out) |
+| `run_bash` | `bash_tool.py` | Shell in isolated tmpdir with resource limits and command blocklist (commented out) |
 
-`create_default_registry()` in `core/tools/__init__.py` currently registers `calculator`, `get_current_time`, and `run_python`; other tools exist but are commented out. Enable them by uncommenting the `registry.register()` calls.
+`create_default_registry()` currently registers `calculator`, `get_current_time`, `run_python`; other tools are commented out.
 
-**`run_python`** (`core/tools/python_exec.py`) — Executes Python code in a subprocess with defense-in-depth:
-- `multiprocessing.Process` with `"spawn"` context for process isolation
-- Resource limits: 30s CPU, 1GB virtual memory
-- Wall-clock timeout: 30s
-- Restricted `__builtins__` (no `open`, `eval`, `exec`, `__import__` bypass, etc.)
-- Whitelisted module imports via `_safe_import`; allows submodules of whitelisted top-level packages
-- Whitelist includes `numpy`, `pandas` for data analysis
-- OpenBLAS/OpenMP forced to single-thread to limit memory footprint
-- Signal-aware exit reporting (distinguishes timeout, signal kill, exception)
+### MCP tool system (v1)
 
-**`run_bash`** (`core/tools/bash_tool.py`) — Executes shell commands with defense-in-depth:
-- Runs in a unique `tempfile.mkdtemp` working directory (cleaned after)
-- Resource limits: 60s CPU, 512MB virtual memory, 256 file descriptors
-- Command/path guardrails: privilege escalation, system control, network backdoors/downloaders, unsafe absolute paths, wildcard deletion targets, and deletion of `.`/`..`/root are blocked. Deleting an explicit relative child path such as `rm -r build` is allowed so normal cleanup can proceed after user approval.
-- Max timeout 120s, output truncated to 10K chars
+`core/mcp/` — MCP servers run as independent subprocesses communicating via JSON-RPC over stdin/stdout.
 
-### MCP tool system
-
-`core/mcp/` provides an alternative to `ToolRegistry` for tool management. Instead of running tools in-process, MCP servers run as independent subprocesses communicating via JSON-RPC over stdin/stdout (MCP protocol).
-
-**Architecture:**
 ```
-Agent ──> MCPToolManager ──stdio──> safe_server       (calculate, get_current_time, web_search, text/json/date/hash helpers, run_python)
+Agent ──> MCPToolManager ──stdio──> safe_server       (calculate, get_current_time, web_search, helpers, run_python)
                            ──stdio──> filesystem_server  (read_file, write_file)
                            ──stdio──> bash_server        (run_bash)
 ```
 
-**Key files:**
-
 | File | Role |
 |---|---|
-| `core/mcp/client.py` | `MCPToolManager` — manages multiple MCP server connections via `AsyncExitStack`. `connect()` starts servers + discovers tools; `get_schemas(allowlist, exclude)` filters tools at the Agent layer; `execute()` is async (unlike `ToolRegistry.execute()` which was made async for interface compatibility). |
-| `core/mcp/config.py` | Pluggable server config factory. `create_default_configs(servers, mode, workspace)` builds config lists; `build_manager(configs)` connects and returns a ready `MCPToolManager`. Safe server config forwards `TAVILY_API_KEY` when present; filesystem/bash configs mark write/command tools as approval-required. |
-| `core/mcp/servers/safe_server.py` | Self-contained implementations of `calculate`, `get_current_time`, `web_search`, `text_count`, `regex_match`, `json_parse`, `date_math`, `hash_text`, and `run_python`. No dependency on `core/tools/`. `web_search` uses Tavily lazily and returns an error if `TAVILY_API_KEY` is missing; `calculate` uses an internal AST allowlist; `regex_match` runs with a timeout; `run_python` uses subprocess sandbox with whitelisted imports. |
-| `core/mcp/servers/filesystem_server.py` | `read_file`, `write_file`. Two modes: `sandbox` (private temp root, relative paths only), `host` (workspace-bound via `--workspace`, uses `os.path.realpath` to prevent symlink escapes, resolves relative paths against workspace root). |
-| `core/mcp/servers/bash_server.py` | `run_bash`. Two modes: `sandbox` (private temp CWD, restricted env, command/path guardrails), `host` (workspace as CWD, restricted env, command/path guardrails). Resource limits in both modes. Host mode allows explicit workspace-child cleanup such as `rm -r build` but blocks deletion of workspace root/current dir, parent traversal, wildcard deletion, and out-of-workspace paths. OS-level isolation still requires an external container/sandbox. |
+| `core/mcp/client.py` | `MCPToolManager` — multi-server connection via `AsyncExitStack`, tool discovery, filtering |
+| `core/mcp/config.py` | Pluggable config factory; safe/filesystem/bash server configs with risk & approval metadata |
+| `core/mcp/servers/safe_server.py` | Safe tools (calculate, web_search, run_python, text/json/date/hash helpers) |
+| `core/mcp/servers/filesystem_server.py` | read_file/write_file; sandbox (temp root) or host (workspace-bound) modes |
+| `core/mcp/servers/bash_server.py` | run_bash; sandbox or host mode with command/path guardrails |
 
-All servers use `FastMCP(..., log_level="WARNING")` to suppress INFO-level MCP protocol logs (`Processing request of type ...`). The default `log_level="INFO"` causes noisy stderr output.
-
-**MCPToolManager interface (compatible with ToolRegistry):**
-- `get_schemas(allowlist=None, exclude=None)` — sync, returns OpenAI function-calling format. `allowlist`/`exclude` filter tool names at the Agent layer; MCP servers themselves are stateless and unaware of Agent phases.
-- `execute(name, arguments)` — async, calls the tool via MCP. `arguments` is a JSON string (same interface as `ToolRegistry`).
-- `requires_approval(name)` — sync, returns whether the tool config marked that tool as requiring user approval before execution.
-
-**Pluggable configs:**
-```python
-from core.mcp import create_default_configs, build_manager
-
-# Sandbox default: safe tools only
-configs = create_default_configs()
-
-# Host mode: filesystem + bash restricted to workspace
-configs = create_default_configs(mode="host", workspace=["/home/user/projects"])
-
-# Explicitly opt into all sandbox servers
-configs = create_default_configs(servers=["safe", "filesystem", "bash"], mode="sandbox")
-
-manager = await build_manager(configs)
-```
-
-MCP configs may carry `env` and `approval_required_tools`. The stdio client passes `env` to the child server process, so any required environment such as `TAVILY_API_KEY` must be forwarded explicitly by config rather than assumed to exist in the server.
-
-**Tool filtering at the Agent layer:**
-```python
-# Plan phase: only safe/read tools
-schemas = manager.get_schemas(allowlist=["calculate", "read_file", "get_current_time"])
-
-# Execute phase: all connected tools
-schemas = manager.get_schemas()
-
-# Exclude dangerous tools
-schemas = manager.get_schemas(exclude=["write_file", "run_bash"])
-```
-
-**Test note:** MCP tests live in `tests/test_mcp/run_mcp_tests.py` as a standalone script (not pytest). The MCP subprocess lifecycle conflicts with pytest-asyncio's event-loop management. Pytest is configured to skip `tests/test_mcp/` via `norecursedirs` in `pyproject.toml`.
+`MCPToolManager` interface matches `ToolRegistry`: `get_schemas(allowlist, exclude)`, `execute(name, arguments)`, `requires_approval(name)`. MCP tests are standalone scripts, not pytest (subprocess lifecycle conflicts with pytest-asyncio).
 
 ### Test infrastructure
 
-`tests/agent/conftest.py` — Shared fixtures:
-- `tool_registry` — `ToolRegistry` with `echo` and `add` test tools
-- `llm_config` — `{"provider": "deepseek", "model_name": "deepseek-chat", "api_key": "sk-test"}`
-- `sample_tool_schemas` — schemas from the test registry
-
-Unit tests: `tests/agent/test_base_agent.py` (init, messages, run loop with mocked LLM), `tests/agent/test_austere_react.py` (tool approval and denied-call control flow), `tests/tools/test_bash_tool.py`, `tests/tools/test_calculator.py`, `tests/mcp/test_config.py`, `tests/mcp/test_safe_server.py`, `tests/tui/` for approval UI/tool-result preview behavior, and `tests/v2/` for core_v2 M0/M1/M2 graph/runtime, policy/approval, artifact, audit, and MCP provider paths.
-
-E2E tests (require API keys): `tests/llm/test_e2e_reasoning.py` (tests reasoning_details round-trip), `tests/agent/agent_playground.py` (preset scenarios).
+`tests/agent/conftest.py` — shared fixtures (`tool_registry`, `llm_config`, `sample_tool_schemas`). Unit tests under `tests/agent/`, `tests/tools/`, `tests/mcp/`, `tests/tui/`, `tests/v2/`. E2E tests: `tests/llm/test_e2e_reasoning.py`, `tests/agent/agent_playground.py` (require API keys).
 
 ### LangGraph learning (demo/)
 
-`demo/` is a task-driven LangGraph learning workspace. Each task reimplements a hand-rolled agent pattern from `core/agent/` using LangGraph primitives (`StateGraph`, `ToolNode`, conditional edges, etc.).
-
-**Workflow:** Read `TaskXX.md` → write `stu_XX_*.py` → compare against `tech_XX_*.py` reference.
-
-| Task | File(s) | Concepts |
-|---|---|---|
-| Task01 | `stu_01_react_loop.py` / `tech_01_react_loop.py` | First `StateGraph`: State, nodes, edges, conditional edges, `compile()` / `invoke()` — mock ReAct loop without real LLM |
-| Task02 | `stu_02_real_llm.py` / `tech_02_real_llm.py` | Real LLM via `ChatAnthropic`/`ChatOpenAI`, `@tool` decorator, `bind_tools()`, `ToolNode` — full ReAct agent |
-| Task03 | `stu_03_plan_solve.py` | Multi-phase Plan-Solve: planner → executor → summarizer, three independent message channels, `make_tool_route` factory, counter-based transitions |
-| Task04 | `Task04.md` | Reflection agent: generator → critic → improver loop with round-counter routing |
-
-**Key takeaways:**
-- `ChatAnthropic` + DeepSeek Anthropic-compatible endpoint preserves `thinking` blocks; `ChatOpenAI` drops `reasoning_content`/`reasoning_details` for thinking models
-- Anthropic message format: `AIMessage.content` is a list of blocks (`thinking`, `text`, `tool_use`); OpenAI format: `content` is a plain string, tool calls in separate `.tool_calls`
-- `ToolNode(messages_key=...)` binds tool execution to a specific state key for multi-channel graphs
-
-Run demo files: `PYTHONPATH=. uv run python demo/<file>.py`.
+Task-driven learning workspace reimplementing hand-rolled agent patterns with LangGraph primitives. Workflow: Read `TaskXX.md` → write `stu_XX_*.py` → compare `tech_XX_*.py`. Run: `PYTHONPATH=. uv run python demo/<file>.py`.
