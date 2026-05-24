@@ -1,6 +1,6 @@
 # v2 架构设计
 
-这篇文档说明 v2 的层次边界和 M2 已经落地的核心抽象。它接在 `doc/v2_direction.md` 后面：
+这篇文档说明 v2 的层次边界和 M2-M4 已经落地的核心抽象。它接在 `doc/v2_direction.md` 后面：
 
 - `v2_direction.md`：v2 想解决什么问题、整体态度是什么。
 - 本文：代码如何切层、当前怎么运行、后续扩展边界在哪里。
@@ -21,7 +21,7 @@ v2 不继续扩展大 Agent 类，而是从 runtime、graph、node、context、t
 ## 2. 分层
 
 ```text
-app / tui                              # v1 REPL/TUI，暂不接 v2
+app / tui                              # v1 REPL/TUI；v2 ReAct 通过 app/*_v2.py 接入（M4）
 ─────────────────────────
 agents          预置 compiled graph 的薄壳
 ─────────────────────────
@@ -89,11 +89,13 @@ ToolNode
 当前仍不做：
 
 - `HumanApprovalNode` 暂停/恢复
-- TUI 接入
 - Run 持久化和恢复
 - artifact 的文件/对象存储后端
+- PlanSolve / Reflection 接入 v2 REPL
 
 M3 已完成：adaptive context projection (`AdaptiveHistoryBuilder`)、显式 summary 节点 (`SummarizeNode`)、ReAct 前置 context gate（messages + tools schema token threshold + force_compact）、`DispatchContextBuilder` + `PolicyContextBuilder` 替代旧的 `GraphContextBuilder` + `NodeContextPolicy`。
+
+M4 已完成：v2 typed Event → TUI 渲染路径（`tui/events_v2.py`），v2 ReAct 通过 `main.py --v2` 以独立 REPL 接入 app 层（`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py`），v1 REPL 完全不动。详见 §10 「M4: Typed Event 接到 TUI」。
 
 ## 4. Runtime
 
@@ -333,11 +335,11 @@ playground 使用 `MemoryStore + GraphEngine + build_react_graph`，不是 v1 au
 | M1 | PlanSolve / Reflection 改写成 Graph，验证组合性 |
 | M2 | PolicySet 规则、MCP provider、ArtifactStore、approval/denial 语义 |
 | M3 | ContextBuilder 策略：AdaptiveHistoryBuilder / ContextGateNode / SummarizeNode / compact route（最小闭环已完成） |
-| M4 | typed Event 接到 TUI，最小接入 v2 ReAct |
+| M4 | typed Event 接到 TUI，最小接入 v2 ReAct（已完成） |
 | M5 | Run 可持久化、可断点恢复 |
 | M6 | SubGraphNode / 把 agent 当工具用 |
 
-M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干净。M3 已完成最小 compact 闭环，后续应继续规划 rolling summary、context budget 精度和更多 graph 的 compact 支持。
+M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干净。M3 已完成最小 compact 闭环，M4 已完成 v2 ReAct 通过 `main.py --v2` 的最小 TUI 接入；后续应继续规划 rolling summary、context budget 精度和更多 graph 的 compact 支持。
 
 ### M1: PlanSolve / Reflection Graph 化（已完成）
 
@@ -391,24 +393,37 @@ M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干
 - tool observation 压缩（保留 status/summary/artifact ref/exit_code/duration）。
 - 更完善的 token estimation 和 compact 触发策略，尤其是 tool schema 自身超限时的按需工具暴露或降级策略。
 
-### M4: Typed Event 接到 TUI
+### M4: Typed Event 接到 TUI（已完成）
 
 目标：为 v2 增加正式的 typed event → TUI 渲染路径，并把 v2 ReAct 以最小方式接入 app 层。v1 legacy `on_event(phase, event_type, detail)` 保持兼容，不在 M4 删除或替换。
 
-要做：
+已实现：
 
-- 新增 `tui/events_v2.py`，接收 `core_v2.runtime.Event`，按 `EventKind` 渲染。
-- 新增 `app/runtime_v2.py` / `app/runners_v2.py`，先只接 `build_react_graph()`。
-- 定义 v2 event 渲染策略：`TEXT_DELTA` / `THINKING_DELTA` 流式渲染；tool lifecycle、compact transition、`NODE_FAILED` 显示；`gate` 普通 start/end 默认隐藏；`RUN_COMPLETED` 用于收尾 flush 或默认隐藏。
-- 复用现有 `ActivityCursor`、markdown streaming、approval prompt 能力，避免复制 TUI 基础设施。
-- 保持 v1 `app/runtime.py`、`app/runners.py`、`tui/events.py` 不受影响。
+- `tui/events_v2.py`：接收 `core_v2.runtime.Event`，按 `EventKind` 派发到独立 handler。提供 `on_event_v2(event)`、`reset_event_stream_v2()`、`on_tool_approval_v2(invocation: ToolInvocation) -> ToolApprovalResult`。
+- `tui/activity.py`：新增 `ActivityCursor.wrap_event_v2(callback)`；v1 `wrap_event` 保持不变。
+- `app/runtime_v2.py`：`AgentRuntimeV2` 装配 LLM、`LocalToolProvider | MCPToolProvider`、`ToolExecutor`、默认 `PolicySet`（risky tools require_approval）、`AdaptiveHistoryBuilder` × 2、`MemoryStore`（含 `ROLE_PROMPT`）；持有 raw approval callback，供 runner 在 cursor 范围内重新包装。
+- `app/runners_v2.py`：`run_react_v2()` 每轮重建 `CompiledGraph`，把 cursor 包装的 approval callback 临时注入 `ToolExecutor`，跑 `GraphEngine.run` 并 flush markdown。
+- `app/repl_v2.py`：独立 REPL，slash commands：`/help /exit /quit /messages /clear /stats /compact /summary /approval /tools`。
+- `main.py`：新增 `--v2 / --token-budget / --compact-threshold / --max-steps` flag；`--v2` 走 `app.repl_v2.repl_v2()`，否则走原 `app.repl.repl()`。
 
-暂不做：
+事件渲染策略：
 
-- `HumanApprovalNode` / pause-resume。
-- PlanSolve / Reflection 正式 TUI 接入。
-- Run 持久化。
-- 完整替换统一 REPL。
+- `TEXT_DELTA` 进 markdown stream；`node_id == "compact"` 时改用普通 print 避免和 LLM 主输出粘连。
+- `THINKING_DELTA` 走 dim ANSI 直接 print。
+- `TOOL_CALL_STARTED` / `TOOL_CALL_COMPLETED` / `TOOL_DENIED` 复用 v1 `format_tool_call` / `format_tool_result_preview`。
+- `POLICY_DECIDED` 在 allow 时静默；deny / require_approval 时输出。
+- `APPROVAL_REQUIRED` / `TOOL_INVOCATION_*` 静默（与 `TOOL_CALL_*` 重叠）。
+- `gate` 节点的 `NODE_STARTED` / `NODE_COMPLETED` 静默；`compact` 节点输出边框。
+- `NODE_FAILED` 用 error 样式。
+- `RUN_COMPLETED` 调 `flush_markdown_stream`。
+- `CONTENT` 故意不渲染：v2 `LLMNode` 在 `TEXT_DELTA` 之后还会 emit `CONTENT` 携带完整文本作为汇总事件，再渲染一次会重复打印。`tests/tui/test_events_v2.py::test_content_event_is_silent_to_avoid_duplicate_with_text_delta` 守住该约定。
+
+保留问题：
+
+- `HumanApprovalNode` / pause-resume 仍未实现（M5 范围）。
+- PlanSolve / Reflection 没接入 v2 REPL；继续走 v1 `/mode plan|reflect`。
+- v2 REPL 没接 `--stream` flag（v2 LLMNode 总是流式）。`set_ui_status(stream=True)` 写死。
+- 没拆 `app/state_v2.py`：v2 REPL 自己维护少量状态在 `AgentRuntimeV2`（`force_compact` / `token_budget` / `compact_threshold`）。后续如果接 PlanSolve / Reflection 再考虑独立 state 类。
 
 ### M5: Run 持久化和恢复
 

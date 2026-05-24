@@ -98,6 +98,16 @@ class ActivityCursor:
 
         return _wrapped
 
+    def wrap_event_v2(self, callback: Callable[[Any], None]):
+        def _wrapped(event: Any) -> None:
+            self.pause()
+            try:
+                callback(event)
+            finally:
+                self.resume()
+
+        return _wrapped
+
     def wrap_async_callback(self, callback: Callable[..., Any]):
         async def _wrapped(*args, **kwargs):
             self.pause()

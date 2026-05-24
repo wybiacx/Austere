@@ -4,7 +4,7 @@
 
 当前仓库已经完成了 v1 学习目标：能清楚展示 tool calling loop、流式输出、MCP 工具接入、REPL/TUI、Plan-Solve、Reflection 等基本模式。但如果继续叠加更复杂的 agent 编排，不应该在现有 austere agent 类里继续硬扩展。
 
-v2 的方向已经落到 `core_v2/`：保留 `core/agent/austere_*` 作为 v1/learning baseline，在旁边实现 runtime-first 原型。M0 跑通最小 ReAct；M1 把 PlanSolve、Reflection 落到 `CompiledGraph + GraphEngine + LLMNode + ToolNode + ConditionalRoute` 上；M2 已补齐 tool policy、approval/denial、artifact store、tool audit event 和 v2 MCP provider，并用 `tests/v2/` 固定基础行为。
+v2 的方向已经落到 `core_v2/`：保留 `core/agent/austere_*` 作为 v1/learning baseline，在旁边实现 runtime-first 原型。M0 跑通最小 ReAct；M1 把 PlanSolve、Reflection 落到 `CompiledGraph + GraphEngine + LLMNode + ToolNode + ConditionalRoute` 上；M2 已补齐 tool policy、approval/denial、artifact store、tool audit event 和 v2 MCP provider；M3 已完成 adaptive context + compact 的最小闭环；M4 已把 v2 typed Event 接入 TUI，并通过 `main.py --v2` 提供独立 v2 ReAct REPL（与 v1 REPL 并存）。所有里程碑均用 `tests/v2/` 和 `tests/tui/test_events_v2.py` 固定行为。
 
 ## Current Constraints
 
@@ -98,11 +98,13 @@ Node
 - `ToolProvider` / `LocalToolProvider` / `MCPToolProvider` / `ToolExecutor` / `PolicySet`
 - `MCPServerConfig` / `create_default_mcp_server_configs()` / `build_mcp_provider()`
 - `Graph` / `Edge` / `ConditionalRoute` / `CompiledGraph` / `GraphEngine`
-- `LLMNode` / `ToolNode`
-- `build_react_graph()`
+- `ContextGateNode` / `LLMNode` / `ToolNode` / `SummarizeNode`
+- `DispatchContextBuilder` / `PolicyContextBuilder`
+- `build_react_graph()`（含前置 context gate + compact route）
 - `build_plan_solve_graph()`
 - `build_reflection_graph()`
 - `tests/v2/react_playground.py`
+- v2 REPL 接入（M4）：`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py`、`tui/events_v2.py`、`main.py --v2`
 
 ## Migration Path
 
@@ -111,7 +113,8 @@ Node
 3. M0 已稳定 ReAct 的节点协议、memory/context 投影、tool observation 数据流。
 4. M1 已完成 Plan-Solve 和 Reflection 的 graph 组合。
 5. M2 已完成 policy、artifact、MCP provider、approval/denial 和 audit event 的最小闭环。
-6. M3 已完成 adaptive context + compact 的最小闭环：`AdaptiveHistoryBuilder` 实现 system + latest_summary + 之后全量内容投影；`ContextGateNode` 作为 ReAct 入口在普通 LLM 调用前判断 token threshold 和 `force_compact`；`TokenCounter` 估算 messages + exposed tool schemas；`SummarizeNode` 作为显式 graph 节点生成 summary；`DispatchContextBuilder` + `PolicyContextBuilder` 替代了 `GraphContextBuilder` + `NodeContextPolicy`。下一步应考虑 TUI 接入、Run 持久化、断点恢复和是否拆独立仓库。
+6. M3 已完成 adaptive context + compact 的最小闭环：`AdaptiveHistoryBuilder` 实现 system + latest_summary + 之后全量内容投影；`ContextGateNode` 作为 ReAct 入口在普通 LLM 调用前判断 token threshold 和 `force_compact`；`TokenCounter` 估算 messages + exposed tool schemas；`SummarizeNode` 作为显式 graph 节点生成 summary；`DispatchContextBuilder` + `PolicyContextBuilder` 替代了 `GraphContextBuilder` + `NodeContextPolicy`。
+7. M4 已完成 v2 typed Event → TUI 渲染路径 + v2 ReAct REPL 接入：`tui/events_v2.py` 按 `EventKind` 派发渲染；`tui/activity.py` 新增 `wrap_event_v2`；`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py` 装配 v2 ReAct 并通过 `main.py --v2` 启动，与 v1 REPL 完全并存。下一步应考虑 Run 持久化、断点恢复、PlanSolve/Reflection 的 v2 REPL 接入和是否拆独立仓库。
 
 ## When To Create A New Repository
 
@@ -149,4 +152,5 @@ M0/M1/M2 已经回答或部分回答的问题：
 - 多 phase graph 的 context policy 当前绑定在 `CompiledGraph`，后续是否需要更强的 policy schema？
 - artifact store 是否增加文件系统或对象存储后端？
 - tool audit event 是否需要持久化、查询和重放？
-- v2 typed event 如何正式接入 TUI？
+- v2 REPL 当前只接 ReAct；PlanSolve / Reflection 何时接入，是否需要新的 graph-aware slash command 模型？
+- 是否最终把 v1 与 v2 REPL 合并到一个入口，还是继续保留 `--v2` 切换？

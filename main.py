@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """Agentic Learn interactive REPL entry point.
 
-Usage:
+Usage (v1 — austere agents):
   python main.py
   python main.py --provider openrouter
   python main.py --stream
   python main.py --mcp --mcp-mode host --mcp-workspace /home/user/projects
+
+Usage (v2 — core_v2 ReAct graph runtime, M4):
+  python main.py --v2
+  python main.py --v2 --provider openrouter
+  python main.py --v2 --mcp
+  python main.py --v2 --mcp --mcp-mode host --mcp-workspace /home/user/projects
+  python main.py --v2 --token-budget 16000 --compact-threshold 0.8 --max-steps 30
 """
 
 import argparse
@@ -14,6 +21,7 @@ import logging
 import sys
 
 from app.repl import repl
+from app.repl_v2 import repl_v2
 from core.logger import setup_logging
 
 setup_logging(level=logging.WARNING)
@@ -36,6 +44,29 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Comma-separated allowed paths for MCP host mode (e.g. /home/user/projects,/tmp/sandbox)",
     )
+    parser.add_argument(
+        "--v2",
+        action="store_true",
+        help="Launch the core_v2 ReAct REPL (graph runtime + typed events, M4)",
+    )
+    parser.add_argument(
+        "--token-budget",
+        type=int,
+        default=800000,
+        help="(v2) Context token budget before compact triggers",
+    )
+    parser.add_argument(
+        "--compact-threshold",
+        type=float,
+        default=0.8,
+        help="(v2) Fraction of token budget that triggers compact (0.0-1.0)",
+    )
+    parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=30,
+        help="(v2) Maximum graph steps per turn",
+    )
     return parser.parse_args()
 
 
@@ -46,16 +77,30 @@ def main():
         workspace = [path.strip() for path in args.mcp_workspace.split(",") if path.strip()]
 
     try:
-        asyncio.run(
-            repl(
-                args.provider,
-                args.model,
-                stream=args.stream,
-                use_mcp=args.mcp,
-                mcp_mode=args.mcp_mode,
-                mcp_workspace=workspace,
+        if args.v2:
+            asyncio.run(
+                repl_v2(
+                    args.provider,
+                    args.model,
+                    use_mcp=args.mcp,
+                    mcp_mode=args.mcp_mode,
+                    mcp_workspace=workspace,
+                    token_budget=args.token_budget,
+                    compact_threshold=args.compact_threshold,
+                    max_steps=args.max_steps,
+                )
             )
-        )
+        else:
+            asyncio.run(
+                repl(
+                    args.provider,
+                    args.model,
+                    stream=args.stream,
+                    use_mcp=args.mcp,
+                    mcp_mode=args.mcp_mode,
+                    mcp_workspace=workspace,
+                )
+            )
     except (RuntimeError, ValueError) as exc:
         print(f"[FATAL] {exc}", file=sys.stderr)
         raise SystemExit(1) from exc

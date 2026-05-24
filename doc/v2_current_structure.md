@@ -1,6 +1,6 @@
 # v2 Current Structure
 
-本文描述 `core_v2/` 当前 M3 代码结构。不同于 `v2_architecture.md` 的长期设计路线，本文只记录"现在已经有什么"。
+本文描述 `core_v2/` 当前 M4 代码结构。不同于 `v2_architecture.md` 的长期设计路线，本文只记录"现在已经有什么"。
 
 ## Directory Map
 
@@ -63,6 +63,18 @@ tests/v2/
 ├── test_m2_tools.py
 ├── test_m3_context.py
 ├── react_playground.py
+
+app/                                # v2 REPL 接入（M4）
+├── runtime_v2.py                   # AgentRuntimeV2（LLM + provider + executor + memory 装配）
+├── runners_v2.py                   # run_react_v2()
+└── repl_v2.py                      # v2 REPL 主循环和 slash commands
+
+tui/                                # v2 渲染接入（M4）
+├── events_v2.py                    # on_event_v2 / reset_event_stream_v2 / on_tool_approval_v2
+└── activity.py                     # ActivityCursor.wrap_event_v2
+
+tests/tui/
+└── test_events_v2.py               # M4 事件路由回归
 ```
 
 ## Runtime Layer
@@ -303,12 +315,39 @@ improver
 
 The route functions derive completed rounds from recorded steps and do not mutate `RunState.data`.
 
+## TUI Integration (M4)
+
+v2 ReAct 已经接入 REPL，和 v1 REPL 并存。入口由 `main.py --v2` 路由：
+
+| Path | 职责 |
+|---|---|
+| `app/runtime_v2.py` | `AgentRuntimeV2`：装配 LLM、`LocalToolProvider \| MCPToolProvider`、`ToolExecutor`、默认 `PolicySet`（risky 工具 require_approval）、`AdaptiveHistoryBuilder` × 2、`MemoryStore`（已植入 `ROLE_PROMPT`）。 |
+| `app/runners_v2.py` | `run_react_v2()`：每轮 append user message，重建 `CompiledGraph`，把 cursor 包装后的 approval callback 临时注入 `ToolExecutor`，跑 `GraphEngine.run` 并 flush markdown。 |
+| `app/repl_v2.py` | v2 REPL 主循环：`/exit /quit /help /messages /clear /stats /compact /summary /approval /tools`。复用 `read_prompt` / `print_banner` / `print_fragments`。 |
+| `tui/events_v2.py` | `on_event_v2(event: Event)` 按 `EventKind` 路由；`on_tool_approval_v2(invocation)` 是 `ToolExecutor.approval_callback` 兼容签名。 |
+| `tui/activity.py` | 新增 `ActivityCursor.wrap_event_v2(callback)`，pause/resume 逻辑与 `wrap_event` 一致。 |
+
+事件渲染策略（`tui/events_v2.py`）：
+
+- `TEXT_DELTA` 进 markdown stream；`node_id == "compact"` 时改用普通 print 避免和 LLM 主输出粘连。
+- `THINKING_DELTA` 走 dim ANSI。
+- `TOOL_CALL_STARTED` / `TOOL_CALL_COMPLETED` / `TOOL_DENIED` 复用 v1 `format_tool_call` / `format_tool_result_preview`，自动提取 `[exit code: N]` 标签。
+- `POLICY_DECIDED` 在 allow 时静默；deny / require_approval 时输出。
+- `APPROVAL_REQUIRED` / `TOOL_INVOCATION_STARTED/COMPLETED/FAILED` 静默（与 `TOOL_CALL_*` 重叠）。
+- `NODE_STARTED` / `NODE_COMPLETED` 对 `gate` 节点静默；`compact` 节点输出边框。
+- `NODE_FAILED` 用 error 样式。
+- `RUN_COMPLETED` 调 `flush_markdown_stream` 收尾。
+- `CONTENT` **故意不渲染**：v2 `LLMNode` 在流式输出 `TEXT_DELTA` 后还会 emit `CONTENT` 携带完整文本作为汇总事件，再渲染一次会重复打印。该约定有 `tests/tui/test_events_v2.py::test_content_event_is_silent_to_avoid_duplicate_with_text_delta` 守护。
+
+v1 `tui/events.py`、`app/repl.py`、`app/runtime.py`、`app/runners.py` 均保持原样，v2 接入是叠加而非替换。
+
 ## Testing And Playground
 
 Run v2 tests:
 
 ```bash
 uv run pytest tests/v2
+uv run pytest tests/tui/test_events_v2.py    # v2 事件渲染回归
 ```
 
 Run v2 playgrounds:
@@ -319,7 +358,16 @@ PYTHONPATH=. uv run python tests/v2/react_playground.py --provider openrouter
 PYTHONPATH=. uv run python tests/v2/react_playground.py --provider local --model Qwen3.6-27B
 ```
 
-The playgrounds use the v2 graph/runtime path. They do not instantiate v1 `AustereReAct`.
+Launch v2 REPL (M4):
+
+```bash
+PYTHONPATH=. python main.py --v2
+PYTHONPATH=. python main.py --v2 --mcp                                                # v2 ReAct + MCP sandbox
+PYTHONPATH=. python main.py --v2 --token-budget 16000 --compact-threshold 0.8         # 调 compact gate
+PYTHONPATH=. python main.py --v2 --mcp --mcp-mode host --mcp-workspace /tmp/scratch    # MCP host 模式
+```
+
+The playgrounds and `--v2` REPL use the v2 graph/runtime path. They do not instantiate v1 `AustereReAct`.
 
 ## Current Limitations
 
@@ -328,5 +376,5 @@ The playgrounds use the v2 graph/runtime path. They do not instantiate v1 `Auste
 - `AdaptiveHistoryBuilder` 和 `PolicyContextBuilder` 只报告 token 超限（`TruncationReport.overflow_tokens`），不做硬截断。超限消息可能到达 LLM API 导致 400 错误。
 - approval 当前基于 inline callback；尚无 `HumanApprovalNode` 暂停/恢复模型。
 - artifact store 默认为仅内存实现。
-- 无 v2 REPL/TUI 集成。
-- 无 Run 持久化或恢复。
+- v2 REPL/TUI 集成（M4）只接入 `build_react_graph()`；PlanSolve / Reflection 暂不接入。`--v2` 与 v1 统一 REPL 并存，未来再考虑是否合并。
+- 无 Run 持久化或恢复（M5）。

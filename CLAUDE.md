@@ -10,12 +10,17 @@ uv run pytest                               # Run all unit tests
 uv run pytest -m integration                # Run only integration tests (requires API keys)
 uv run pytest path/to/test.py               # Run a single test file
 uv run pytest tests/v2                      # Run core_v2 M0-M3 regression tests
-PYTHONPATH=. python main.py                 # Launch REPL (in-process ToolRegistry)
-PYTHONPATH=. python main.py --mcp           # Launch REPL (MCP safe tools only, sandbox mode)
-PYTHONPATH=. python main.py --mcp --stream  # Launch REPL with MCP + streaming
-PYTHONPATH=. python main.py --provider local --stream  # Launch REPL with local vLLM (no API key needed)
+uv run pytest tests/tui/test_events_v2.py   # v2 typed event → TUI rendering regression (M4)
+PYTHONPATH=. python main.py                 # Launch v1 REPL (in-process ToolRegistry)
+PYTHONPATH=. python main.py --mcp           # Launch v1 REPL (MCP safe tools only, sandbox mode)
+PYTHONPATH=. python main.py --mcp --stream  # Launch v1 REPL with MCP + streaming
+PYTHONPATH=. python main.py --provider local --stream  # Launch v1 REPL with local vLLM (no API key needed)
 # MCP host mode with workspace:
 PYTHONPATH=. python main.py --mcp --mcp-mode host --mcp-workspace /home/user/projects
+# v2 ReAct REPL (M4 — graph runtime + typed events, independent from v1 REPL):
+PYTHONPATH=. python main.py --v2
+PYTHONPATH=. python main.py --v2 --mcp                                              # v2 ReAct + MCP sandbox
+PYTHONPATH=. python main.py --v2 --token-budget 16000 --compact-threshold 0.8       # tune compact gate
 # MCP standalone tests (not pytest — MCP subprocesses conflict with pytest-asyncio):
 PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
 # v2 playgrounds:
@@ -49,9 +54,9 @@ Event types: `Thinking`, `Tool Call`, `Tool Result`, `Tool Denied`, `Content` (n
 
 ### core_v2 runtime prototype
 
-`core_v2/` is the v2 runtime-first prototype. It coexists with v1 `core/agent/austere_*`; do not treat it as a drop-in replacement for the current unified REPL yet.
+`core_v2/` is the v2 runtime-first prototype. It coexists with v1 `core/agent/austere_*`. As of M4 it also has its own REPL entry via `main.py --v2`; the v1 unified REPL is unchanged and remains the default.
 
-M2/M3 currently includes:
+M2-M4 currently includes:
 - `runtime/`: `Run`, `RunState`, `Step`, `StepOutput`, `Usage`, `Event`, `EventKind`
 - `context/`: `MemoryStore` (`ItemKind.SUMMARY`, `append_summary`, `latest_summary`, `items_after`), `ContextWindow`, `ContextBuilder`, `FullHistoryBuilder`, `AdaptiveHistoryBuilder`, `TokenCounter`, `TiktokenCounter`
 - `artifacts/`: `Artifact`, `ArtifactRef`, `ArtifactStore`, `InMemoryArtifactStore`
@@ -59,6 +64,7 @@ M2/M3 currently includes:
 - `orchestration/`: `Graph`, `Edge`, `ConditionalRoute`, `CompiledGraph`, `GraphEngine`, `Node`, `NodeContext`, `NodeResult` (含 `summary` 字段), `DispatchContextBuilder`, `PolicyContextBuilder`
 - `orchestration/nodes/`: `ContextGateNode`, `LLMNode`, `ToolNode`, `SummarizeNode`
 - `agents/`: `build_react_graph()`, `build_plan_solve_graph()`, `build_reflection_graph()`
+- v2 REPL integration (M4): `app/runtime_v2.py` (`AgentRuntimeV2`), `app/runners_v2.py` (`run_react_v2`), `app/repl_v2.py` (independent REPL loop), `tui/events_v2.py` (`on_event_v2`, `reset_event_stream_v2`, `on_tool_approval_v2`), `tui/activity.py` (`ActivityCursor.wrap_event_v2`), `main.py --v2 / --token-budget / --compact-threshold / --max-steps`
 
 Current v2 graph flows:
 ```
@@ -83,6 +89,7 @@ Important v2 boundaries:
 - Full `Artifact` objects are stored in `Run.artifacts`; memory and context store/project `ArtifactRef` values and summaries only.
 - v2 MCP lives in `core_v2/tools/providers/mcp.py` and does not import or wrap v1 `core.mcp.client.MCPToolManager`. The v2 config factory may launch existing `core.mcp.servers.*` modules by string path.
 - `GraphEngine` records typed events and steps. If a node raises, it emits `NODE_FAILED`, records a failed step, keeps `current_node` at the failing node, and re-raises.
+- **v2 REPL boundaries (M4)**: `main.py --v2` routes to `app/repl_v2.py`. v1 `app/repl.py` / `app/runtime.py` / `app/runners.py` / `tui/events.py` are untouched. `tui/events_v2.py` dispatches `EventKind` to handlers; `gate` lifecycle is silenced, `compact` lifecycle is bordered, `POLICY_DECIDED(allow)` is silenced, and `EventKind.CONTENT` is intentionally NOT rendered because v2 `LLMNode` emits it after `TEXT_DELTA` as a summary and rendering both produces duplicates. `AgentRuntimeV2` rebuilds `CompiledGraph` per turn so each turn gets fresh `AdaptiveHistoryBuilder` instances bound to current tool schemas; `run_react_v2()` temporarily replaces `ToolExecutor.approval_callback` with the cursor-wrapped variant during the run.
 
 Reference docs:
 - `doc/v2_direction.md`
@@ -91,29 +98,38 @@ Reference docs:
 
 ### Application and TUI layer
 
-`main.py` is intentionally thin: it parses CLI flags, configures logging, and delegates to `app.repl.repl()`.
+`main.py` is intentionally thin: it parses CLI flags, configures logging, and routes to either `app.repl.repl()` (v1, default) or `app.repl_v2.repl_v2()` (when `--v2` is set).
 
 | Path | Responsibility |
 |---|---|
 | `app/config.py` | Default models, role prompt, provider/env resolution |
-| `app/runtime.py` | Tool setup, MCP lifecycle, lazy agent construction |
-| `app/repl.py` | Main REPL loop and mode dispatch |
-| `app/commands.py` | Slash command handling (`/mode`, `/messages`, `/clear`, etc.) |
-| `app/runners.py` | Adapters that call each agent's `run()` / `run_stream()` |
-| `app/state.py` | Mutable REPL state (`current_mode`, limits, stream flags) |
+| `app/runtime.py` | v1: Tool setup, MCP lifecycle, lazy agent construction |
+| `app/repl.py` | v1: Main REPL loop and mode dispatch |
+| `app/commands.py` | v1: Slash command handling (`/mode`, `/messages`, `/clear`, etc.) |
+| `app/runners.py` | v1: Adapters that call each agent's `run()` / `run_stream()` |
+| `app/state.py` | v1: Mutable REPL state (`current_mode`, limits, stream flags) |
+| `app/runtime_v2.py` | v2 (M4): `AgentRuntimeV2` — LLM/provider/executor/memory assembly + compact knobs |
+| `app/runners_v2.py` | v2 (M4): `run_react_v2()` — per-turn graph build, cursor-wrapped approval injection |
+| `app/repl_v2.py` | v2 (M4): Independent v2 ReAct REPL loop + slash commands |
 | `tui/style.py` | prompt_toolkit style, command completer, bottom toolbar state |
 | `tui/prompt.py` | PromptSession creation and async input |
 | `tui/markdown.py` | Markdown-ish terminal rendering, tables, code blocks, streaming deltas |
 | `tui/renderer.py` | Banner, help, result, and memory rendering |
-| `tui/events.py` | `on_event_styled()`, tool approval, tool-result preview, and planner clarification callback |
+| `tui/events.py` | v1: `on_event_styled()`, tool approval, tool-result preview, planner clarification |
+| `tui/events_v2.py` | v2 (M4): `on_event_v2()`, `reset_event_stream_v2()`, `on_tool_approval_v2()` |
+| `tui/activity.py` | `ActivityCursor` with both `wrap_event` (v1) and `wrap_event_v2` (v2) |
 
-Keep `core/` free of terminal UI concerns. New agent logic belongs in `core/agent/`; new REPL commands belong in `app/commands.py`; rendering changes belong under `tui/`.
+Keep `core/` free of terminal UI concerns. New v1 agent logic belongs in `core/agent/`; new v1 REPL commands belong in `app/commands.py`; v2 runtime/graph changes belong in `core_v2/`; v2 REPL changes belong in `app/*_v2.py`; rendering changes belong under `tui/` (use `_v2` suffix for v2-only renderers).
 
-### Unified REPL
+### Unified REPL (v1)
 
 Supports all three Austere agent types with hot-switching via `/mode <react|plan|reflect>`. CLI flags: `--provider`, `--model`, `--stream`, plus `--mcp`, `--mcp-mode sandbox|host`, `--mcp-workspace`.
 
 Tool approval is manual by default for `run_bash` and `write_file` in MCP mode. Approve/deny/deny-with-feedback options; deny-with-feedback cancels remaining calls in the batch and lets the model re-plan. `Shift+Tab` toggles auto-approve-all.
+
+### v2 ReAct REPL (M4)
+
+`main.py --v2` launches an independent REPL on top of `core_v2`'s graph runtime. It currently only wires `build_react_graph()`; PlanSolve / Reflection are still v1-only. CLI flags: `--provider`, `--model`, `--mcp`, `--mcp-mode`, `--mcp-workspace`, plus v2-specific `--token-budget`, `--compact-threshold`, `--max-steps`. `--stream` is ignored (v2 `LLMNode` always streams). Slash commands: `/help /exit /quit /messages /clear /stats /compact /summary /approval /tools`. Tool approval uses `core_v2.tools.ToolApprovalResult`; default policy requires approval for `RUNS_CODE | WRITES_FS | DANGEROUS` risk levels. `Shift+Tab` and `/approval` both toggle auto-approve via the same `tui/style.py` state.
 
 ### Playgrounds
 
@@ -171,7 +187,7 @@ Agent ──> MCPToolManager ──stdio──> safe_server       (calculate, ge
 
 ### Test infrastructure
 
-`tests/agent/conftest.py` — shared fixtures (`tool_registry`, `llm_config`, `sample_tool_schemas`). Unit tests under `tests/agent/`, `tests/tools/`, `tests/mcp/`, `tests/tui/`, `tests/v2/`. E2E tests: `tests/llm/test_e2e_reasoning.py`, `tests/agent/agent_playground.py` (require API keys).
+`tests/agent/conftest.py` — shared fixtures (`tool_registry`, `llm_config`, `sample_tool_schemas`). Unit tests under `tests/agent/`, `tests/tools/`, `tests/mcp/`, `tests/tui/`, `tests/v2/`. `tests/tui/test_events_v2.py` covers v2 event dispatch (mocks `print_fragments` because prompt_toolkit bypasses pytest stdout capture). E2E tests: `tests/llm/test_e2e_reasoning.py`, `tests/agent/agent_playground.py` (require API keys).
 
 ### LangGraph learning (demo/)
 
