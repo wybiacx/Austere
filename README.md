@@ -32,7 +32,7 @@ PYTHONPATH=. python main.py --v2 --mcp --mcp-mode host \                     # v
 
 # v2 测试与 playground
 uv run pytest tests/v2
-uv run pytest tests/tui/test_events_v2.py
+uv run pytest tests/tui/v2
 PYTHONPATH=. uv run python tests/v2/react_playground.py
 ```
 
@@ -61,14 +61,14 @@ agentic_learn/
 │   ├── runtime_v2.py           #   v2 (M4): AgentRuntimeV2（LLM + provider + executor + session Run）
 │   ├── runners_v2.py           #   v2 (M4): run_react_v2()
 │   └── repl_v2.py              #   v2 (M4): v2 ReAct REPL 主循环
-├── tui/                        # 终端 UI 层（prompt_toolkit + markdown 渲染）
-│   ├── style.py                #   样式、命令补全、底部状态栏
-│   ├── prompt.py               #   PromptSession + async input
-│   ├── markdown.py             #   Markdown/table/code block/stream delta 渲染
-│   ├── renderer.py             #   banner/help/result/memory 输出
-│   ├── activity.py             #   ActivityCursor（wrap_event + wrap_event_v2）
+├── tui/                        # 终端 UI 层
+│   ├── style.py                #   v1: 样式、命令补全、底部状态栏
+│   ├── prompt.py               #   v1: PromptSession + async input
+│   ├── markdown.py             #   v1: Markdown/table/code block/stream delta 渲染
+│   ├── renderer.py             #   v1: banner/help/result/memory 输出
+│   ├── activity.py             #   v1: ActivityCursor + approval callback 包装
 │   ├── events.py               #   v1: on_event_styled + 工具授权/结果预览 + clarification
-│   └── events_v2.py            #   v2 (M4): on_event_v2 + on_tool_approval_v2（typed EventKind 派发）
+│   └── v2/                     #   v2: Rich-based TUI（display/events/approval/prompt/tool_renderers）
 ├── core/                       # 核心框架
 │   ├── agent/                  # Agent 实现
 │   │   ├── base.py             #   基础 Agent：通用 tool-calling 循环
@@ -156,7 +156,7 @@ M2-M4 当前已实现：
 - `ToolCall` / `ToolInvocation` / `ToolResult` / `ToolObservation`
 - `ToolApprovalResult` / `ToolExecutionOutcome` / `ToolAuditKind` / `ToolAuditEvent`
 - `ToolProvider` / `LocalToolProvider` / `MCPToolProvider` / `ToolExecutor` / `PolicySet`
-- `core_v2.tools.builtins`：v2 local calculator / get_current_time / run_python 及 `build_local_provider()`
+- `core_v2.tools.builtins`：v2 local calculator / get_current_time / text/json/date/hash helper tools 及 `build_local_provider()`
 - `core_v2.mcp.servers.*`：v2 safe / filesystem / bash MCP server module entrypoints
 - `MCPServerConfig` / `create_default_mcp_server_configs()` / `build_mcp_provider()`（默认启动 `core_v2.mcp.servers.*`）
 - `Graph` / `Edge` / `ConditionalRoute` / `CompiledGraph` / `GraphEngine`
@@ -164,11 +164,11 @@ M2-M4 当前已实现：
 - `DispatchContextBuilder` / `PolicyContextBuilder`
 - `build_react_graph()` (含前置 context gate + compact route) / `build_plan_solve_graph()` / `build_reflection_graph()`
 - `tests/v2/react_playground.py` (含 `--token-budget` / `--compact-threshold` / `/compact` / `/summary` / `/context`)
-- **v2 REPL 接入（M4）**：`app/runtime_v2.py`（`AgentRuntimeV2`：LLM + provider + executor + session `Run`/memory 装配，`ROLE_PROMPT` 由 LLM context builder 注入）、`app/runners_v2.py`（`run_react_v2()`：每轮重建 graph 并在 cursor 范围内包装 approval callback）、`app/repl_v2.py`（独立 REPL 主循环）、`tui/events_v2.py`（`on_event_v2` / `reset_event_stream_v2` / `on_tool_approval_v2` —— 按 `EventKind` 派发渲染）、`tui/activity.py` 新增 `wrap_event_v2`、`main.py` 新增 `--v2 / --token-budget / --compact-threshold / --max-steps` flag、`tests/tui/test_events_v2.py` 17 项渲染回归。
+- **v2 REPL 接入（M4）**：`app/runtime_v2.py`（`AgentRuntimeV2`：LLM + provider + executor + session `Run`/memory 装配，`ROLE_PROMPT` 由 LLM context builder 注入）、`app/runners_v2.py`（`run_react_v2()`：每轮重建 graph）、`app/repl_v2.py`（独立 REPL 主循环）、`tui/v2/*`（Rich-based display/events/approval/prompt/tool renderer 栈，不 import v1 TUI）、`main.py` 新增 `--v2 / --token-budget / --compact-threshold / --max-steps` flag、`tests/tui/v2` 渲染回归。
 
 M3 新增：adaptive context projection（system + latest_summary + 之后全量内容）、入口 `ContextGateNode` 前置 compact 判断、显式 `SummarizeNode` summary 生成、ReAct compact route（token threshold + force_compact 两种触发）、`TokenCounter` 对 messages + tools schema 的预算估算、`_flatten_items` 纯文本 dump 模式。
 
-M4 新增：v2 typed Event → TUI 渲染路径，v2 ReAct 通过 `main.py --v2` 接入。事件渲染策略：`TEXT_DELTA` 走 markdown 流（`compact` 节点改用普通 print 避免和 LLM 主输出粘连）；`THINKING_DELTA` 不直接打印内容，而是让 `ActivityCursor` 持续显示动态颜色的 `Thinking` 状态；工具渲染改为面向用户的动作块，不再显示 `Tool Call` / `Tool Result` 标签，`read_file` / `list_directory` / `grep` / `file_info` 成功结果默认静默，`run_bash` / `run_python` / `calculator` / 文件写入类工具仍展示必要输出或摘要；`POLICY_DECIDED(allow)` / `gate` 节点 lifecycle / `TOOL_INVOCATION_*` 静默，require approval 显示为 review 提示；`update_file` 的完整 diff 只在审批面板渲染，执行成功后只显示摘要；`compact` 节点 lifecycle 输出边框；`NODE_FAILED` error 样式；`RUN_COMPLETED` 触发 `flush_markdown_stream`；`CONTENT` 故意不渲染（v2 `LLMNode` 在 `TEXT_DELTA` 之后还会 emit 汇总用 `CONTENT`，渲染会重复打印，已有专门测试守护）。
+M4 新增：v2 typed Event → TUI 渲染路径，v2 ReAct 通过 `main.py --v2` 接入。事件渲染策略：`TEXT_DELTA` 走 `DisplayManager` markdown 流（`compact` 节点改用普通 print，并在后续 tool block 前补必要换行，避免和输出粘连）；`THINKING_DELTA` 不直接打印内容，而是显示 Rich Spinner + elapsed time；工具渲染改为面向用户的动作块，不再显示 `Tool Call` / `Tool Result` 标签，`read_file` / `write_file` / `update_file` 等文件工具在调用阶段只把 path 放到 `tool · name · path` 标题里，不展开参数；左侧 `▎` 会覆盖 wrapped 后的每一行。`read_file` / `list_directory` / `grep` / `file_info` 成功结果默认静默，`run_bash` 用 `bash` 别名展示命令和输出；`POLICY_DECIDED(allow)` / `gate` 节点 lifecycle / `TOOL_INVOCATION_*` 静默，require approval 显示为 review 提示；`write_file` 在审批面板展示完整待写内容，`update_file` 展示完整 diff + before/after，二者按路径推断语言并使用 Rich `Syntax` 高亮；`bash` 审批只展示完整命令，不再显示 chars/timeout；`compact` 节点 lifecycle 输出边框；`NODE_FAILED` error 样式；`RUN_COMPLETED` 收尾 markdown stream；`CONTENT` 故意不渲染（v2 `LLMNode` 在 `TEXT_DELTA` 之后还会 emit 汇总用 `CONTENT`，渲染会重复打印，已有专门测试守护）。
 
 当前 v2 graph：
 
@@ -249,7 +249,7 @@ manager.get_schemas(exclude=["write_file", "run_bash"])
 
 MCP server 保持无状态，不感知 Agent 的 phase 概念。让 LLM 看不到某工具，比在 server 层拦截更彻底。
 
-v2 也提供独立的 `MCPToolProvider`（位于 `core_v2/tools/providers/`），直接使用 MCP SDK 连接 server，不包装 v1 `MCPToolManager`。默认 config factory 用 module path 启动 `core_v2.mcp.servers.*`，approval 和 policy 仍由 v2 `PolicySet` / `ToolExecutor` 控制。v2 filesystem server 的 `update_file(path, old_text, new_text, expected_replacements=1, ...)` 做精确文本替换，匹配次数不符合预期时不会写文件；成功时返回 unified diff，TUI 只在审批阶段完整展示该 diff，便于 review。v2 的 in-process local tools 位于 `core_v2/tools/builtins/`，不再从 v1 `core/tools/` 注册。
+v2 也提供独立的 `MCPToolProvider`（位于 `core_v2/tools/providers/`），直接使用 MCP SDK 连接 server，不包装 v1 `MCPToolManager`。默认 config factory 用 module path 启动 `core_v2.mcp.servers.*`，approval 和 policy 仍由 v2 `PolicySet` / `ToolExecutor` 控制。v2 filesystem server 的 `update_file(path, old_text, new_text, expected_replacements=1, ...)` 做精确文本替换，匹配次数不符合预期时不会写文件；成功时返回 unified diff。TUI 在调用阶段只显示文件路径，审批阶段再完整展示 `write_file` 内容或 `update_file` diff/before/after，并按文件名推断语言做语法高亮；执行成功后不重复展示大块内容。v2 的 in-process local tools 位于 `core_v2/tools/builtins/`，不再从 v1 `core/tools/` 注册。
 
 **启动方式：**
 
@@ -319,7 +319,8 @@ v2 REPL 总是流式（`--stream` 被忽略）。默认 policy 对 `RUNS_CODE | 
 - v1 Agent 构造、ToolRegistry/MCP 生命周期放在 `app/runtime.py`
 - v2 runtime/graph/node 抽象放在 `core_v2/`
 - v2 REPL/runner/装配放在 `app/*_v2.py`
-- 终端显示、样式、Markdown 渲染放在 `tui/`（v2 专属渲染加 `_v2` 后缀）
+- v1 终端显示、样式、Markdown 渲染放在 `tui/`
+- v2 终端显示、样式、approval、prompt 和工具渲染放在 `tui/v2/`，不得 import v1 `tui/*`
 
 ## Playground 交互测试
 
@@ -366,7 +367,7 @@ uv run pytest                                # 运行所有单元测试
 uv run pytest -m integration                 # 运行集成测试（需要 API Key）
 uv run pytest tests/tools/test_bash_tool.py  # 运行单个测试文件
 uv run pytest tests/v2                       # 运行 core_v2 M0-M4 回归测试
-uv run pytest tests/tui/test_events_v2.py    # v2 typed event → TUI 渲染回归（M4）
+uv run pytest tests/tui/v2                   # v2 Rich-based TUI 渲染回归（M4）
 
 # MCP 测试（独立脚本，不走 pytest——MCP 子进程生命周期与 pytest-asyncio 不兼容）
 PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
@@ -379,5 +380,5 @@ PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
 - **记忆管理**：`MemoryBuffer` 基于 tiktoken (`cl100k_base`) 精确计 token，达到 90% 阈值时自动裁剪最早的非系统消息至 60%
 - **工具安全**：`run_bash` 提供多层隔离（命令 blocklist、路径防护、资源限制、敏感环境变量过滤、`rm` 目标检查、输出截断、超时控制；sandbox 模式在独立 temp dir 执行，host 模式限定在 workspace 内）；显式子路径删除允许，危险删除目标仍会被拦截；`run_python` 使用受限 builtins 和白名单导入；`run_bash` / `write_file` 可由工具配置声明为需要用户授权，v2 的 `update_file` 作为 `WRITES_FS` 风险工具默认也需要审批
 - **MCP 工具协议**：工具以独立进程运行，通过 JSON-RPC 通信；`get_schemas(allowlist, exclude)` 在 Agent 层按 phase 过滤工具，MCP server 无状态；`AsyncExitStack` 统一管理多 server 生命周期
-- **v2 runtime 原型**：`core_v2` 以 graph/runtime 为底层抽象，`Graph` 负责拓扑，`CompiledGraph` 绑定 context builder，`GraphEngine` 使用 typed `RunState.pending_tool_calls`、结构化 `ToolObservation`、`Run.artifacts` 和 step/event trace 跑通 ReAct、PlanSolve、Reflection；M2 已补齐 policy/approval、artifact refs、tool audit event 和独立 v2 MCP provider；M3 已补齐 adaptive context（`AdaptiveHistoryBuilder` + `ContextGateNode` + `SummarizeNode` + compact route），支持 messages + tools schema token threshold 和 force_compact 两种触发；M4 已把 v2 typed Event 接入 TUI 并通过 `main.py --v2` 提供独立 v2 ReAct REPL，当前渲染隐藏 thinking 内容、使用面向用户的工具动作块，并为 `update_file` 在审批阶段提供完整 diff review；当前 v2 还拥有独立的 `core_v2.llm`、`core_v2.tools.builtins` 和 `core_v2.mcp.servers.*` 边界，v1/v2 交互入口都只保留 ReAct
+- **v2 runtime 原型**：`core_v2` 以 graph/runtime 为底层抽象，`Graph` 负责拓扑，`CompiledGraph` 绑定 context builder，`GraphEngine` 使用 typed `RunState.pending_tool_calls`、结构化 `ToolObservation`、`Run.artifacts` 和 step/event trace 跑通 ReAct、PlanSolve、Reflection；M2 已补齐 policy/approval、artifact refs、tool audit event 和独立 v2 MCP provider；M3 已补齐 adaptive context（`AdaptiveHistoryBuilder` + `ContextGateNode` + `SummarizeNode` + compact route），支持 messages + tools schema token threshold 和 force_compact 两种触发；M4 已把 v2 typed Event 接入独立 Rich TUI 并通过 `main.py --v2` 提供独立 v2 ReAct REPL，当前渲染隐藏 thinking 内容、使用面向用户的工具动作块，文件工具调用阶段只展示 path，审批阶段对 `write_file` / `update_file` / `bash` 展示完整可审查内容并做语法高亮；当前 v2 还拥有独立的 `core_v2.llm`、`core_v2.tools.builtins` 和 `core_v2.mcp.servers.*` 边界，v1/v2 交互入口都只保留 ReAct
 - **结构化日志**：控制台 ANSI 彩色输出到 stderr；文件 JSON 行输出，便于后续分析

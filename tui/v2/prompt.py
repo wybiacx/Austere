@@ -43,17 +43,21 @@ _V2_COMMANDS = [
 
 
 PROMPT_STYLE = Style.from_dict({
+    "": "bg:default",
     "prompt": f"{PALETTE['accent']} bold",
     "muted": PALETTE["muted"],
-    # 菜单 / toolbar 使用 ANSI 命名色（自适应终端主题），不指定背景
-    "menu.title": "ansiyellow bold",
-    "menu.selected": "ansiyellow bold",
-    "menu.item": "bold",
-    "menu.marker": "ansiyellow bold",
-    "menu.hint": "ansibrightblack",
-    "toolbar.key": "ansiyellow bold",
-    "toolbar.value": "bold",
-    "toolbar.sep": "ansibrightblack",
+    # 菜单使用输入箭头同色，不指定背景 = 用终端默认背景。
+    "menu": "bg:default noreverse noinherit",
+    "menu.title": f"{PALETTE['accent']} bold bg:default noreverse noinherit",
+    "menu.selected": f"{PALETTE['accent']} bold bg:default noreverse noinherit",
+    "menu.item": "ansiwhite bold bg:default noreverse noinherit",
+    "menu.marker": f"{PALETTE['accent']} bold bg:default noreverse noinherit",
+    "menu.hint": f"{PALETTE['accent']} bg:default noreverse noinherit",
+    "selected": f"{PALETTE['accent']} bold bg:default noreverse noinherit",
+    "toolbar.key": f"{PALETTE['accent']} bold",
+    "toolbar.value": "ansiwhite bold",
+    "toolbar.sep": f"{PALETTE['accent']}",
+    "toolbar.hint": "ansiwhite",
     # 关键：覆盖 prompt_toolkit 自带的默认背景反色。
     # bottom-toolbar 默认是 'reverse'，会在深色终端上变白底。
     # completion-menu 默认是 lightgray 底，需要彻底清掉。
@@ -87,7 +91,7 @@ def _bottom_toolbar():
         ("class:toolbar.key", "approval "),
         ("class:toolbar.value", approval),
         sep,
-        ("class:toolbar.sep", "Shift+Tab to toggle"),
+        ("class:toolbar.hint", "Shift+Tab to toggle"),
     ]
 
 
@@ -228,7 +232,7 @@ def _build_select_app(
             event.app.invalidate()
 
     return Application(
-        layout=Layout(Window(content=control, always_hide_cursor=True)),
+        layout=Layout(Window(content=control, always_hide_cursor=True, style="class:menu")),
         key_bindings=kb,
         style=PROMPT_STYLE,
         full_screen=False,

@@ -14,6 +14,7 @@ from core_v2.runtime.event import EventKind
 from core_v2.runtime.run import Run
 from core_v2.tools import ToolApprovalResult
 from core_v2.tools.executor import ToolExecutor
+from core_v2.tools.invocation import ToolInvocation
 from core_v2.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from core_v2.tools.providers import MCPToolProvider, RiskLevel, create_default_mcp_server_configs
 from core_v2.tools.providers.mcp import MCPServerConfig
@@ -122,6 +123,26 @@ def _approval_policy() -> PolicySet:
             )
         ]
     )
+
+
+@pytest.mark.asyncio
+async def test_m2_tool_completed_event_preserves_arguments_for_tui_rendering():
+    executor = ToolExecutor(_provider())
+    events = []
+
+    await executor.execute(
+        ToolInvocation(
+            tool_name="echo",
+            arguments={"command": "hello"},
+            run_id="run-1",
+            node_id="tools",
+        ),
+        audit=events.append,
+    )
+
+    completed = [event for event in events if event.kind.value == EventKind.TOOL_CALL_COMPLETED.value]
+    assert completed
+    assert completed[-1].payload["arguments"] == {"command": "hello"}
 
 
 @pytest.mark.asyncio

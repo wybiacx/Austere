@@ -13,7 +13,6 @@ from typing import Any
 
 from rich.console import Group, RenderableType
 from rich.markdown import Markdown
-from rich.padding import Padding
 from rich.syntax import Syntax
 from rich.text import Text
 
@@ -27,7 +26,6 @@ from tui.v2.theme import GLYPHS
 
 
 _RESULT_PREVIEW_LINES = 12
-_WRITE_PREVIEW_LINES = 16
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
 
 
@@ -95,6 +93,9 @@ class ToolRenderer:
         pairs = [(key, _preview_value(ctx.arguments[key])) for key in ctx.arguments]
         return key_value_lines(pairs, key_style="approval.key", val_style="approval.value")
 
+    def approval_title_suffix(self, ctx: ToolRenderContext) -> str:
+        return ""
+
     # helpers
 
     def _format_args(self, arguments: dict[str, Any]) -> RenderableType:
@@ -111,24 +112,18 @@ class ReadFileRenderer(ToolRenderer):
     name = "read_file"
     quiet_result_on_ok = True
 
-    def _format_args(self, arguments):
-        pairs = [("path", str(arguments.get("path", ".")))]
-        if "offset" in arguments or "limit" in arguments:
-            offset = arguments.get("offset", 0)
-            limit = arguments.get("limit", -1)
-            pairs.append(("range", f"offset={offset}  limit={limit}"))
-        return key_value_lines(pairs)
+    def render_call(self, ctx):
+        path = str(ctx.arguments.get("path", "."))
+        return _tool_head(self.name, path)
 
 
 class ListDirectoryRenderer(ToolRenderer):
     name = "list_directory"
     quiet_result_on_ok = True
 
-    def _format_args(self, arguments):
-        pairs = [("path", str(arguments.get("path", ".")))]
-        if arguments.get("recursive"):
-            pairs.append(("recursive", "true"))
-        return key_value_lines(pairs)
+    def render_call(self, ctx):
+        path = str(ctx.arguments.get("path", "."))
+        return _tool_head(self.name, path)
 
 
 class GrepRenderer(ToolRenderer):
@@ -147,8 +142,8 @@ class FileInfoRenderer(ToolRenderer):
     name = "file_info"
     quiet_result_on_ok = True
 
-    def _format_args(self, arguments):
-        return key_value_lines([("path", str(arguments.get("path", ".")))])
+    def render_call(self, ctx):
+        return _tool_head(self.name, str(ctx.arguments.get("path", ".")))
 
 
 class WriteFileRenderer(ToolRenderer):
@@ -156,32 +151,26 @@ class WriteFileRenderer(ToolRenderer):
 
     def render_call(self, ctx):
         path = str(ctx.arguments.get("path", "?"))
-        content = ctx.arguments.get("content", "")
+        return _tool_head(self.name, path)
+
+    def render_approval_detail(self, ctx):
+        path = str(ctx.arguments.get("path", "?"))
+        content = ctx.arguments.get("content")
         if not isinstance(content, str):
-            content = str(content)
-        lines = content.splitlines() or [""]
-        preview_lines = lines[:_WRITE_PREVIEW_LINES]
-        omitted = len(lines) - len(preview_lines)
+            return Text("missing argument: content", style="danger")
 
-        head = Text()
-        head.append("tool", style="label.tool")
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
-        head.append("write_file", style="label.tool")
-        head.append(f"  {len(content)} chars", style="muted")
-
-        meta = key_value_lines([("path", path)])
         code = Syntax(
-            "\n".join(preview_lines),
+            content,
             _guess_lang(path),
             theme="ansi_dark",
             background_color="default",
             line_numbers=False,
             word_wrap=False,
         )
-        body = [meta, code]
-        if omitted > 0:
-            body.append(Text(f"… {omitted} more line(s)", style="muted"))
-        return Group(head, Text(""), left_ruled(Group(*body), rule_style="left_rule.tool"))
+        return code
+
+    def approval_title_suffix(self, ctx):
+        return str(ctx.arguments.get("path", "") or "")
 
     def render_result(self, ctx):
         if ctx.status != "ok":
@@ -196,13 +185,7 @@ class UpdateFileRenderer(ToolRenderer):
     def render_call(self, ctx):
         # 调用阶段不展开 diff（diff 留给 approval / result），只展示 path。
         path = str(ctx.arguments.get("path", "?"))
-        expected = ctx.arguments.get("expected_replacements", 1)
-        pairs = [("path", path), ("expected", str(expected))]
-        head = Text()
-        head.append("tool", style="label.tool")
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
-        head.append("update_file", style="label.tool")
-        return Group(head, Text(""), left_ruled(key_value_lines(pairs), rule_style="left_rule.tool"))
+        return _tool_head(self.name, path)
 
     def render_approval_detail(self, ctx):
         path = str(ctx.arguments.get("path", "?"))
@@ -210,21 +193,12 @@ class UpdateFileRenderer(ToolRenderer):
         old_text = ctx.arguments.get("old_text")
         new_text = ctx.arguments.get("new_text")
 
-        head = key_value_lines(
-            [("path", path), ("expected", str(expected))],
-            key_style="approval.key",
-            val_style="approval.value",
-        )
-
         if not isinstance(old_text, str) or not isinstance(new_text, str):
             missing = [
                 key for key in ("old_text", "new_text")
                 if not isinstance(ctx.arguments.get(key), str) or ctx.arguments.get(key) == ""
             ]
-            return Group(
-                head,
-                Text(f"missing arguments: {', '.join(missing) or 'old_text/new_text'}", style="danger"),
-            )
+            return Text(f"missing arguments: {', '.join(missing) or 'old_text/new_text'}", style="danger")
 
         import difflib
 
@@ -240,7 +214,41 @@ class UpdateFileRenderer(ToolRenderer):
             )
         )
         diff = _render_diff_lines(diff_lines)
-        return Group(head, Padding(diff, (1, 0, 0, 0)))
+        lang = _guess_lang(path)
+        before = Syntax(
+            old_text,
+            lang,
+            theme="ansi_dark",
+            background_color="default",
+            line_numbers=False,
+            word_wrap=False,
+        )
+        after = Syntax(
+            new_text,
+            lang,
+            theme="ansi_dark",
+            background_color="default",
+            line_numbers=False,
+            word_wrap=False,
+        )
+        detail = Group(
+            Text("diff", style="muted"),
+            diff,
+            Text(""),
+            Text("before", style="muted"),
+            before,
+            Text(""),
+            Text("after", style="muted"),
+            after,
+        )
+        return detail
+
+    def approval_title_suffix(self, ctx):
+        path = str(ctx.arguments.get("path", "") or "")
+        expected = ctx.arguments.get("expected_replacements", 1)
+        if expected == 1:
+            return path
+        return f"{path} · expected {expected}" if path else f"expected {expected}"
 
     def render_result(self, ctx):
         if ctx.status != "ok":
@@ -261,7 +269,7 @@ class RunBashRenderer(ToolRenderer):
         head = Text()
         head.append("tool", style="label.tool")
         head.append(f" {GLYPHS['label_sep']} ", style="muted")
-        head.append("run_bash", style="label.tool")
+        head.append(ctx.name, style="label.tool")
         if timeout is not None:
             head.append(f"  timeout={timeout}s", style="muted")
 
@@ -275,13 +283,31 @@ class RunBashRenderer(ToolRenderer):
         )
         return Group(head, Text(""), left_ruled(code, rule_style="left_rule.tool"))
 
+    def render_approval_detail(self, ctx):
+        command = ctx.arguments.get("command")
+        if not isinstance(command, str) or command == "":
+            return Text("missing argument: command", style="danger")
+
+        return Syntax(
+            command,
+            "bash",
+            theme="ansi_dark",
+            background_color="default",
+            line_numbers=False,
+            word_wrap=True,
+        )
+
     def render_result(self, ctx):
         exit_code, body_text = _strip_exit_code(ctx.result_text)
         ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
         kind = "ok" if ok else "error"
         extra = f"exit {exit_code}" if exit_code is not None else ""
         status = "ok" if ok else (ctx.status or "error")
-        return _result_block("run_bash", status, body_text, extra=extra, kind=kind, lang="bash")
+        return _result_block(ctx.name, status, body_text, extra=extra, kind=kind, lang="bash")
+
+
+class BashAliasRenderer(RunBashRenderer):
+    name = "bash"
 
 
 class RunPythonRenderer(ToolRenderer):
@@ -383,6 +409,17 @@ def get_renderer(name: str) -> ToolRenderer:
     return _REGISTRY.get(name, _GENERIC)
 
 
+def _tool_head(name: str, extra: str = "") -> Text:
+    head = Text()
+    head.append("tool", style="label.tool")
+    head.append(f" {GLYPHS['label_sep']} ", style="muted")
+    head.append(name, style="label.tool")
+    if extra:
+        head.append(f" {GLYPHS['label_sep']} ", style="muted")
+        head.append(extra, style="muted")
+    return head
+
+
 def _register_builtins() -> None:
     for renderer in (
         ReadFileRenderer(),
@@ -392,6 +429,7 @@ def _register_builtins() -> None:
         WriteFileRenderer(),
         UpdateFileRenderer(),
         RunBashRenderer(),
+        BashAliasRenderer(),
         RunPythonRenderer(),
         CalculatorRenderer(),
         CalculateAliasRenderer(),
@@ -498,22 +536,88 @@ def _render_diff_lines(lines: list[str]) -> RenderableType:
 
 
 def _guess_lang(path: str) -> str:
-    if path.endswith((".py",)):
+    name = path.rsplit("/", 1)[-1]
+    lowered = name.lower()
+    lowered_path = path.lower()
+
+    if lowered in ("makefile", "gnumakefile") or lowered.endswith((".mk", ".mak")):
+        return "make"
+    if lowered in ("dockerfile", "containerfile") or lowered.endswith((".dockerfile",)):
+        return "dockerfile"
+    if lowered.endswith((".py", ".pyw")):
         return "python"
-    if path.endswith((".js", ".jsx")):
+    if lowered.endswith((".c", ".h")):
+        return "c"
+    if lowered.endswith((".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx")):
+        return "cpp"
+    if lowered.endswith((".rs",)):
+        return "rust"
+    if lowered.endswith((".go",)):
+        return "go"
+    if lowered.endswith((".java",)):
+        return "java"
+    if lowered.endswith((".cs",)):
+        return "csharp"
+    if lowered.endswith((".js", ".mjs", ".cjs", ".jsx")):
         return "javascript"
-    if path.endswith((".ts", ".tsx")):
+    if lowered.endswith((".ts", ".tsx")):
         return "typescript"
-    if path.endswith((".md",)):
+    if lowered.endswith((".html", ".htm")):
+        return "html"
+    if lowered.endswith((".css",)):
+        return "css"
+    if lowered.endswith((".scss", ".sass")):
+        return "scss"
+    if lowered.endswith((".md", ".markdown")):
         return "markdown"
-    if path.endswith((".json",)):
+    if lowered.endswith((".json",)):
         return "json"
-    if path.endswith((".yaml", ".yml")):
+    if lowered.endswith((".yaml", ".yml")):
         return "yaml"
-    if path.endswith((".sh", ".bash")):
+    if lowered.endswith((".sh", ".bash", ".zsh")):
         return "bash"
-    if path.endswith((".toml",)):
+    if lowered.endswith((".toml",)):
         return "toml"
+    if lowered.endswith((".sql",)):
+        return "sql"
+    if lowered.endswith((".xml", ".svg")):
+        return "xml"
+    if lowered.endswith((".rb",)):
+        return "ruby"
+    if lowered.endswith((".php",)):
+        return "php"
+    if lowered.endswith((".swift",)):
+        return "swift"
+    if lowered.endswith((".kt", ".kts")):
+        return "kotlin"
+    if lowered.endswith((".scala", ".sc")):
+        return "scala"
+    if lowered.endswith((".lua",)):
+        return "lua"
+    if lowered.endswith((".r",)):
+        return "r"
+    if lowered.endswith((".jl",)):
+        return "julia"
+    if lowered.endswith((".ex", ".exs")):
+        return "elixir"
+    if lowered.endswith((".erl", ".hrl")):
+        return "erlang"
+    if lowered.endswith((".dart",)):
+        return "dart"
+    if lowered.endswith((".pl", ".pm")):
+        return "perl"
+    if lowered.endswith((".m", ".mm")):
+        return "objective-c"
+    if lowered.endswith((".zig",)):
+        return "zig"
+    if lowered.endswith((".nim",)):
+        return "nim"
+    if lowered.endswith((".ini", ".cfg")):
+        return "ini"
+    if lowered.endswith((".properties",)):
+        return "properties"
+    if "nginx" in lowered_path and lowered.endswith(".conf"):
+        return "nginx"
     return "text"
 
 

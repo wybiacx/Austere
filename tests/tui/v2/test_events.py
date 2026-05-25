@@ -24,8 +24,17 @@ def test_text_delta_feeds_display(recording_console):
 def test_compact_text_delta_bypasses_markdown_stream(recording_console):
     on_event_v2(_event(EventKind.TEXT_DELTA, node_id="compact", text="abc"))
     dm = v2_display.get_display()
-    assert dm.mode == "idle"
+    assert dm.mode == "compact"
     assert dm._md_buffer == ""
+
+
+def test_compact_completed_does_not_glue_to_stream_text(recording_console):
+    on_event_v2(_event(EventKind.NODE_STARTED, node_id="compact"))
+    on_event_v2(_event(EventKind.TEXT_DELTA, node_id="compact", text="summary text"))
+    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="compact"))
+
+    out = recording_console.export_text()
+    assert "summary text\ncompact" in out
 
 
 def test_thinking_delta_switches_to_thinking_mode(recording_console):
@@ -46,6 +55,21 @@ def test_tool_call_started_hides_display_and_prints(recording_console):
     out = recording_console.export_text()
     assert "read_file" in out
     assert "x.py" in out
+
+
+def test_tool_call_after_content_uses_single_blank_separator(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="confirm result:"))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            name="list_directory",
+            arguments={"path": "."},
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "\n\n\ntool · list_directory" not in out
+    assert "\n\ntool · list_directory" in out
 
 
 def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):
@@ -75,6 +99,22 @@ def test_tool_call_completed_renders_run_bash_output(recording_console):
     out = recording_console.export_text()
     assert "exit 0" in out
     assert "hi" in out
+
+
+def test_tool_call_completed_renders_write_file_path(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="write_file",
+            arguments={"path": "x.py"},
+            status="ok",
+            text="wrote file",
+        )
+    )
+    out = recording_console.export_text()
+    assert "write_file" in out
+    assert "x.py" in out
+    assert "?" not in out
 
 
 def test_tool_denied_renders_warning(recording_console):

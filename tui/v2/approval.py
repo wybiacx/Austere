@@ -32,6 +32,10 @@ async def on_tool_approval_v2(invocation: ToolInvocation) -> ToolApprovalResult:
     title.append("approval required", style="approval.title")
     title.append("  ·  ", style="muted")
     title.append(invocation.tool_name, style="approval.title")
+    suffix = renderer.approval_title_suffix(ctx)
+    if suffix:
+        title.append("  ·  ", style="muted")
+        title.append(suffix, style="approval.title")
 
     panel = Panel(
         detail,

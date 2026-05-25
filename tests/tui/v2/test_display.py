@@ -63,7 +63,7 @@ def test_print_compact_text_hides_first(recording_console):
     dm = DisplayManager()
     dm.feed_markdown("streaming")
     dm.print_compact_text("compact says")
-    assert dm.mode == "idle"
+    assert dm.mode == "compact"
 
 
 def test_get_display_returns_singleton():

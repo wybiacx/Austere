@@ -49,6 +49,7 @@ class DisplayManager:
         self._spinner: Spinner | None = None
         self._thinking_started: float | None = None
         self._timer_task: asyncio.Task[None] | None = None
+        self._compact_needs_newline = False
 
     @property
     def mode(self) -> str:
@@ -117,8 +118,11 @@ class DisplayManager:
         """compact 节点输出不进 markdown 流，直接逐字打印。"""
         if not text:
             return
-        self.hide()
+        if self._mode != "compact":
+            self.hide()
+            self._mode = "compact"
         get_console().out(text, end="")
+        self._compact_needs_newline = not text.endswith("\n")
 
     # ── transitions ────────────────────────────────────────────────────────
 
@@ -130,6 +134,10 @@ class DisplayManager:
         最后追加 1 空行作与下一个块（工具/approval/输入框）的视觉间隔。
         """
         was_streaming = self._mode == "streaming"
+        was_compact = self._mode == "compact"
+        if was_compact and self._compact_needs_newline:
+            get_console().out("")
+            self._compact_needs_newline = False
         if was_streaming and self._md_buffer.strip() and self._live is not None:
             tail = self._md_buffer.rstrip("\n")
             self._md_buffer = ""
@@ -140,12 +148,13 @@ class DisplayManager:
         self._md_buffer = ""
         self._mode = "idle"
         if was_streaming:
-            get_console().line(2)
+            get_console().line(1)
 
     def reset(self) -> None:
         """彻底清状态，REPL 每轮开始时调用。"""
         self.hide()
         self._md_buffer = ""
+        self._compact_needs_newline = False
 
     def shutdown(self) -> None:
         self.reset()

@@ -58,11 +58,10 @@ ATELIER_THEME = Theme(
         "tool.arg_val": PALETTE["body"],
         "banner.title": f"{PALETTE['body']} bold",
         "banner.meta": PALETTE["muted"],
-        # approval 区使用 ANSI 命名色，让文字颜色随终端主题自适应；
-        # 不指定背景 = 用终端默认背景。
-        "approval.title": "yellow bold",
-        "approval.border": "yellow",
-        "approval.key": "cyan",
+        # approval 区跟输入箭头同色；不指定背景 = 用终端默认背景。
+        "approval.title": f"{PALETTE['accent']} bold",
+        "approval.border": PALETTE["accent"],
+        "approval.key": PALETTE["accent"],
         "approval.value": "bold",
         "approval.hint": "default",
         "markdown.h1": f"{PALETTE['accent']} bold",

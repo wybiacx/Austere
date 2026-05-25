@@ -97,3 +97,24 @@ async def test_update_file_approval_includes_diff(recording_console, monkeypatch
     assert "x.py" in out
     assert "foo" in out
     assert "bar" in out
+
+
+@pytest.mark.asyncio
+async def test_write_file_approval_title_includes_path(recording_console, monkeypatch):
+    async def fake_select(*a, **kw):
+        return "approve"
+
+    monkeypatch.setattr(v2_approval, "select_prompt_v2", fake_select)
+
+    invocation = ToolInvocation(
+        tool_name="write_file",
+        arguments={"path": "dfs.c", "content": "int main(void) { return 0; }"},
+        run_id="run-1",
+        node_id="tools",
+    )
+    await v2_approval.on_tool_approval_v2(invocation)
+    out = recording_console.export_text()
+    assert "approval required" in out
+    assert "write_file" in out
+    assert "dfs.c" in out
+    assert "int main" in out

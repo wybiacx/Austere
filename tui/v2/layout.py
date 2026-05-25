@@ -7,9 +7,10 @@ from __future__ import annotations
 
 from typing import Iterable
 
-from rich.console import Group, RenderableType
+from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
 from rich.padding import Padding
 from rich.rule import Rule
+from rich.segment import Segment
 from rich.table import Table
 from rich.text import Text
 
@@ -31,11 +32,37 @@ def left_ruled(
     if isinstance(body, str):
         body = Text.from_markup(body) if "[" in body else Text(body)
 
-    table = Table.grid(padding=(0, 0))
-    table.add_column(no_wrap=True, width=1, style=rule_style)
-    table.add_column(no_wrap=False, ratio=1)
-    table.add_row(GLYPHS["left_rule"], Padding(body, (0, 0, 0, indent)))
-    return table
+    return LeftRuled(body, rule_style=rule_style, indent=indent)
+
+
+class LeftRuled:
+    """Prefix every rendered body line with the same left rule glyph."""
+
+    def __init__(
+        self,
+        body: RenderableType,
+        *,
+        rule_style: str = "left_rule",
+        indent: int = 1,
+    ) -> None:
+        self.body = body
+        self.rule_style = rule_style
+        self.indent = max(0, indent)
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        body_width = max(1, options.max_width - 1 - self.indent)
+        body_options = options.update(width=body_width, max_width=body_width)
+        lines = console.render_lines(self.body, body_options, pad=False)
+        if not lines:
+            lines = [[]]
+
+        rule_style = console.get_style(self.rule_style)
+        spacer = Segment(" " * self.indent)
+        for line in lines:
+            yield Segment(GLYPHS["left_rule"], rule_style)
+            yield spacer
+            yield from line
+            yield Segment.line()
 
 
 def microlabel(

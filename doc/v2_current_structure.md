@@ -93,7 +93,7 @@ tui/v2/                             # v2 own Rich-based TUI（M4，完全独立�
 ├── prompt.py                       # read_prompt_v2（带上下横线输入框）+ select_prompt_v2（approval 选项菜单）
 ├── layout.py                       # left_ruled / microlabel / section_rule / labeled_block / key_value_lines / status_line
 ├── display.py                      # DisplayManager 单 Live 协调 idle/thinking/streaming，含 markdown 增量 commit
-├── tool_renderers.py               # ToolRenderer 注册表 + 11 个内置 renderer（核心扩展点）
+├── tool_renderers.py               # ToolRenderer 注册表 + 内置 renderer/alias（核心扩展点）
 ├── events.py                       # on_event_v2 / reset_event_stream_v2 — EventKind 分发到 display + tool registry
 ├── approval.py                     # on_tool_approval_v2 — Rich Panel + select_prompt
 └── renderer.py                     # 静态屏 banner / help / messages / stats / tools / summary / error / info
@@ -103,6 +103,8 @@ tests/tui/v2/
 ├── test_display.py                 # DisplayManager 状态机 + 增量 commit 边界
 ├── test_events.py                  # EventKind 分发
 ├── test_approval.py                # auto / approve / deny / feedback 路径
+├── test_layout.py                  # wrapped left-rule 渲染
+├── test_prompt.py                  # prompt_toolkit 菜单/toolbar 样式
 └── test_tool_renderers.py          # 注册表 + 各内置 renderer 输出
 ```
 
@@ -289,7 +291,7 @@ LLM stream chunks
 
 `PolicySet` supports policy rules that can allow, deny, or require approval, and policy decisions can control whether the current batch or graph continues.
 
-`core_v2.tools.builtins` owns the default in-process local tools for v2 (`calculator`, `get_current_time`, `run_python`) and exposes `build_local_provider()` for `AgentRuntimeV2` and the playground. v2 no longer imports these tool implementations from `core/tools/`.
+`core_v2.tools.builtins` owns the default in-process local tools for v2 (`calculator`, `get_current_time`, `text_count`, `regex_match`, `json_parse`, `date_math`, `hash_text`) and exposes `build_local_provider()` for `AgentRuntimeV2` and the playground. v2 no longer imports these tool implementations from `core/tools/`.
 
 `MCPToolProvider` is a v2 provider implemented against the MCP SDK. It does not import v1 `MCPToolManager`. The default config factory launches `core_v2.mcp.servers.*` modules by string path, keeping server process wiring under v2.
 
@@ -364,24 +366,27 @@ v2 ReAct 已经接入 REPL，和 v1 REPL 并存。入口由 `main.py --v2` 路�
 | `app/runtime_v2.py` | `AgentRuntimeV2`：装配 LLM、`LocalToolProvider \| MCPToolProvider`、`ToolExecutor`、默认 `PolicySet`（risky 工具 require_approval）、`AdaptiveHistoryBuilder` × 2、session-scoped `Run` / `MemoryStore`；`ROLE_PROMPT` 由普通 LLM context builder 注入，不作为 memory item 存储。 |
 | `app/runners_v2.py` | `run_react_v2()`：每轮 append user message，重建 `CompiledGraph`，跑 `GraphEngine.run`，finally 中 `display.reset()`。approval callback 由 `AgentRuntimeV2.start()` 一次性注入 `ToolExecutor`，runner 不再做 cursor 包装（`on_tool_approval_v2` 内部自己 `display.hide()`）。 |
 | `app/repl_v2.py` | v2 REPL 主循环：`/exit /quit /help /messages /clear /stats /compact /summary /approval /tools`。只从 `tui/v2/*` 取 banner/prompt/render/approval。 |
-| `tui/v2/theme.py` | `PALETTE` + `ATELIER_THEME` + `GLYPHS` — Atelier 暖色调色板（terracotta accent + slate-blue tool）；交互/状态面（approval、menu、toolbar、diff、completion-menu）显式用 ANSI 命名色让终端主题自适应。 |
+| `tui/v2/theme.py` | `PALETTE` + `ATELIER_THEME` + `GLYPHS` — Atelier 暖色调色板（terracotta accent + slate-blue tool）；approval/menu/toolbar 复用 prompt accent，所有样式保持默认背景。 |
 | `tui/v2/console.py` | 单例 Rich `Console`（绑定 `ATELIER_THEME`），`set_console()` 是测试 hook。 |
 | `tui/v2/state.py` | `UI_STATUS_V2` + `toggle_approval_auto_v2` / `is_approval_auto_v2`，v2 own。 |
-| `tui/v2/prompt.py` | `read_prompt_v2()`（输入区上下各一条 section_rule 形成「输入框」）+ `select_prompt_v2()`（approval 三选一菜单）；`PROMPT_STYLE` 显式覆盖 prompt_toolkit 自带的 `bottom-toolbar: reverse` / `completion-menu: bg:lightgray` 以避免反色白底。 |
-| `tui/v2/layout.py` | 布局原语：`left_ruled`、`microlabel`、`section_rule`、`labeled_block`、`key_value_lines`、`status_line`。tool 块靠 `▎` 左竖条 + 缩进做视觉分组，**不画方框**（approval 是唯一例外）。 |
+| `tui/v2/prompt.py` | `read_prompt_v2()`（输入区上下各一条 section_rule 形成「输入框」）+ `select_prompt_v2()`（approval 三选一菜单）；`PROMPT_STYLE` 显式覆盖 prompt_toolkit 自带的 `bottom-toolbar: reverse` / `completion-menu: bg:lightgray`，使用 `bg:default noreverse noinherit` 避免反色白底；toolbar label/separator 使用 prompt accent，value/hint 保持白色。 |
+| `tui/v2/layout.py` | 布局原语：`left_ruled`、`microlabel`、`section_rule`、`labeled_block`、`key_value_lines`、`status_line`。tool 块靠 `▎` 左竖条 + 缩进做视觉分组，`left_ruled()` 会对 Rich wrapped 后的每一行补左竖条，**不画方框**（approval 是唯一例外）。 |
 | `tui/v2/display.py` | `DisplayManager` 单例 — 持有唯一一个 Rich `Live`，三态 `idle/thinking/streaming` 切换；流式 markdown 采用**增量段落 commit**避免长内容 burning into scrollback（详见下方 bug fix 节）。 |
-| `tui/v2/tool_renderers.py` | **核心扩展点**：`ToolRenderer` 基类 + `register()` / `get_renderer()` 注册表。内置 11 个 renderer（read/write/update_file、grep、list_directory、file_info、run_bash、run_python、calculator、calculate、get_current_time）+ Generic 兜底。 |
+| `tui/v2/tool_renderers.py` | **核心扩展点**：`ToolRenderer` 基类 + `register()` / `get_renderer()` 注册表。内置 renderer 覆盖 filesystem、bash alias、run_bash、calculator、calculate、get_current_time 等，并用 Generic 兜底。 |
 | `tui/v2/events.py` | `on_event_v2(event)` 按 `EventKind` 分发：streaming deltas 进 `DisplayManager`，工具事件走注册表，其它先 `display.hide()` 再 Rich `console.print()`。 |
-| `tui/v2/approval.py` | `on_tool_approval_v2(invocation)` 是 `ToolExecutor.approval_callback` 兼容签名。先 `display.hide()`，再用 Rich `Panel` 渲染 detail（update_file 在 approval 阶段渲染完整 unified diff），最后 `select_prompt_v2()` 取用户决策。 |
+| `tui/v2/approval.py` | `on_tool_approval_v2(invocation)` 是 `ToolExecutor.approval_callback` 兼容签名。先 `display.hide()`，再用 Rich `Panel` 渲染 detail；panel title 可追加 renderer 提供的 path/summary，最后 `select_prompt_v2()` 取用户决策。 |
 | `tui/v2/renderer.py` | 静态屏：`print_banner / print_help / print_messages / print_stats / print_tools / print_summary / print_error / print_info`。 |
 
 事件渲染策略（`tui/v2/events.py`）：
 
 - `TEXT_DELTA` 进 `DisplayManager.feed_markdown()`，自动 transition 到 streaming Live；`node_id == "compact"` 时改走 `print_compact_text()` 普通 print，避免和 LLM 主输出粘连。
 - `THINKING_DELTA` 不显示原文；`DisplayManager.show_thinking()` 用 Rich `Spinner` + 异步 timer 显示带 elapsed time 的「thinking · 1.2s」单行。
-- `TOOL_CALL_STARTED` / `TOOL_CALL_COMPLETED` / `TOOL_DENIED` 经注册表渲染：tool head 是 `tool · name` 微标签，body 是 `▎` 左竖条 + 缩进 args，**全部用 Atelier 灰边规则**（不再画 `╭─ ─╯` 方框）。
-- `read_file` / `list_directory` / `grep` / `file_info` 成功结果静默（`quiet_result_on_ok = True`）；`run_bash` / `run_python` 用 Rich `Syntax` 展示带高亮的输出；`calculator` 展示表达式结果；`write_file` / `update_file` 成功后只展示 status_line（`tool · update_file · ok · path`）。
-- `update_file` 的 unified diff **只在 `on_tool_approval_v2()` 审批面板展示**（用 `diff.add/remove/hunk/header/context` 的 ANSI 命名色），并基于 `old_text` / `new_text` 整段对比；执行结果阶段不重复展示 diff。
+- `TOOL_CALL_STARTED` / `TOOL_CALL_COMPLETED` / `TOOL_DENIED` 经注册表渲染：tool head 是 `tool · name` 微标签，body 是 `▎` 左竖条 + 缩进内容，**全部用 Atelier 灰边规则**（不再画 `╭─ ─╯` 方框）。
+- 文件工具调用阶段只在 microlabel 中展示路径（例如 `tool · read_file · src/main.rs`），不展开 path/offset/limit/expected 等参数；`grep` 保留 pattern/path，因为它是查询动作本身。
+- `read_file` / `list_directory` / `grep` / `file_info` 成功结果静默（`quiet_result_on_ok = True`）；`run_bash` / `bash` 用 Rich `Syntax` 展示带高亮的输出；`calculator` 展示表达式结果；`write_file` / `update_file` 成功后只展示 status_line（`tool · update_file · ok · path`）。
+- `write_file` 的完整待写内容 **只在 `on_tool_approval_v2()` 审批面板展示**，并按 path 推断 lexer 走 Rich `Syntax`；执行结果阶段不重复展示内容。
+- `update_file` 的 unified diff **只在 `on_tool_approval_v2()` 审批面板展示**（用 `diff.add/remove/hunk/header/context` 的 ANSI 命名色），并额外展示 before/after 的 syntax-highlighted old/new 文本；执行结果阶段不重复展示 diff。
+- `bash`/`run_bash` 审批面板只展示完整命令（`Syntax(..., "bash")`），不显示 chars/timeout 这类实现参数。
 - `POLICY_DECIDED` 在 allow 时静默；deny 显示 `policy denied`，require approval 显示 `review required`，复用 `labeled_block` + danger/warning 色。
 - `APPROVAL_REQUIRED` / `TOOL_INVOCATION_STARTED/COMPLETED/FAILED` 静默（与 policy/tool call 展示重叠）。
 - `NODE_STARTED` / `NODE_COMPLETED` 对 `gate` 等节点静默；`compact` 节点用 `section_rule("compact · summarizing")` / `section_rule("compact · done")` 围起。
@@ -405,7 +410,7 @@ v2 ReAct 已经接入 REPL，和 v1 REPL 并存。入口由 `main.py --v2` 路�
 4. 只把剩余的「正在写的尾段」放进 `Live.update(Markdown(tail))`。
 5. `hide()` 时如果 buffer 还有未到边界的尾段，先 `live.update(Text(""))`
    清掉 Live 区，然后 `console.print(Markdown(tail))` 提交，再 teardown
-   Live，最后 `console.line(2)` 与下一块（输入框、tool call、approval）
+   Live，最后 `console.line(1)` 与下一块（输入框、tool call、approval）
    形成 1 空行间隔。
 6. Live 创建时 `vertical_overflow="crop"` 作为防御性 backstop。
 
@@ -422,7 +427,7 @@ Run v2 tests:
 
 ```bash
 uv run pytest tests/v2
-uv run pytest tests/tui/v2                   # v2 Rich-based TUI 回归（display / events / approval / tool renderers）
+uv run pytest tests/tui/v2                   # v2 Rich-based TUI 回归（display / events / approval / layout / prompt / tool renderers）
 ```
 
 Run v2 playgrounds:

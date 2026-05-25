@@ -232,14 +232,24 @@ class ToolExecutor:
     def _denied_event(self, invocation: ToolInvocation, result: ToolResult) -> ToolAuditEvent:
         return ToolAuditEvent(
             ToolAuditKind.TOOL_DENIED,
-            {"name": invocation.tool_name, "status": result.status, "text": result.text},
+            {
+                "name": invocation.tool_name,
+                "arguments": invocation.arguments,
+                "status": result.status,
+                "text": result.text,
+            },
         )
 
     def _completed_event(self, invocation: ToolInvocation, result: ToolResult) -> ToolAuditEvent:
         event_kind = ToolAuditKind.TOOL_DENIED if result.status == "denied" else ToolAuditKind.TOOL_CALL_COMPLETED
         return ToolAuditEvent(
             event_kind,
-            {"name": invocation.tool_name, "status": result.status, "text": result.text},
+            {
+                "name": invocation.tool_name,
+                "arguments": invocation.arguments,
+                "status": result.status,
+                "text": result.text,
+            },
         )
 
     def _record(
