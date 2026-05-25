@@ -63,7 +63,7 @@ M2-M4 currently includes:
 - `llm/`: v2-owned `BaseLLM`, `LLMFactory`, OpenAI-compatible adapter, DeepSeek, OpenRouter, and local vLLM providers
 - `tools/`: `ToolCall`, `ToolInvocation`, `ToolResult`, `ToolObservation`, `ToolApprovalResult`, `ToolExecutionOutcome`, `ToolAuditKind`, `ToolAuditEvent`, `ToolExecutor`, `ToolProvider`, `LocalToolProvider`, `MCPToolProvider`, `PolicySet`
 - `tools/builtins/`: v2 local calculator, get_current_time, run_python, and `build_local_provider()`
-- `mcp/servers/`: v2 safe/filesystem/bash MCP server module entrypoints used by the v2 default config factory; filesystem includes `read_file`, `write_file`, `update_file`, `list_directory`, `grep`, and `file_info`
+- `mcp/servers/`: v2 safe/filesystem/bash MCP server module entrypoints used by the v2 default config factory; filesystem includes `read_file`, `write_file`, `update_file`, `list_directory`, `grep`, and `file_info`; bash exposes `run_bash` with sandbox/host dual-mode and layered safety (command blocklist, path guardrails, resource limits, env filtering, rm target checks, output truncation)
 - `orchestration/`: `Graph`, `Edge`, `ConditionalRoute`, `CompiledGraph`, `GraphEngine`, `Node`, `NodeContext`, `NodeResult` (含 `summary` 字段), `DispatchContextBuilder`, `PolicyContextBuilder`
 - `orchestration/nodes/`: `ContextGateNode`, `LLMNode`, `ToolNode`, `SummarizeNode`
 - `agents/`: `build_react_graph()`, `build_plan_solve_graph()`, `build_reflection_graph()`
@@ -192,7 +192,7 @@ Agent ──> MCPToolManager ──stdio──> safe_server       (calculate, ge
 
 ### MCP tool system (v2)
 
-`core_v2/tools/providers/mcp.py` implements `MCPToolProvider` directly against the MCP SDK. It does not import or wrap v1 `MCPToolManager`. `core_v2/tools/providers/mcp_config.py` starts `core_v2.mcp.servers.safe_server`, `filesystem_server`, and `bash_server` by module path. The v2 filesystem server exposes `read_file`, `write_file`, `update_file`, `list_directory`, `grep`, and `file_info`; `update_file(path, old_text, new_text, expected_replacements=1, ...)` performs exact replacement, refuses mismatched counts without writing, and returns a unified diff. Approval and risk policy stay in v2 `PolicySet` / `ToolExecutor`; the server modules remain stateless tool processes.
+`core_v2/tools/providers/mcp.py` implements `MCPToolProvider` directly against the MCP SDK. It does not import or wrap v1 `MCPToolManager`. `core_v2/tools/providers/mcp_config.py` starts `core_v2.mcp.servers.safe_server`, `filesystem_server`, and `bash_server` by module path. The v2 filesystem server exposes `read_file`, `write_file`, `update_file`, `list_directory`, `grep`, and `file_info`; `update_file(path, old_text, new_text, expected_replacements=1, ...)` performs exact replacement, refuses mismatched counts without writing, and returns a unified diff. The v2 bash server exposes `run_bash` with sandbox/host dual-mode: sandbox runs in an isolated temp dir with tight CPU/memory/IO limits and no absolute paths; host runs in the workspace directory with generous limits, a command blocklist, and workspace path guardrails. Both modes apply layered safety — sensitive env var filtering, `rm` target checks (no wildcards, no workspace root deletion), path traversal prevention, 50K char output truncation, and default 30s timeout (max 120s sandbox / 600s host). Approval and risk policy stay in v2 `PolicySet` / `ToolExecutor`; the server modules remain stateless tool processes.
 
 ### Test infrastructure
 

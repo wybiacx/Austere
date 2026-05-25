@@ -33,7 +33,7 @@ core_v2/
 │   └── servers/
 │       ├── safe_server.py          # safe MCP tools
 │       ├── filesystem_server.py    # read/write/update/list/grep/info filesystem MCP server
-│       └── bash_server.py          # bash MCP server
+│       └── bash_server.py          # run_bash MCP server (sandbox/host dual-mode, layered safety: blocklist, path guardrails, resource limits, env filtering, rm target checks)
 ├── orchestration/
 │   ├── graph.py                    # Graph, Edge, ConditionalRoute
 │   ├── spec.py                     # CompiledGraph

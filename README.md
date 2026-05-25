@@ -219,13 +219,20 @@ Reflection:       generator <-> generator_tools -> critic -> improver <-> improv
 |---|---|---|---|
 | `safe_server` | calculate, get_current_time, web_search, text_count, regex_match, json_parse, date_math, hash_text, run_python | 始终相同（无文件/命令副作用；web_search 是只读网络请求） | — |
 | `filesystem_server` | v1: read_file, write_file；v2: read_file, write_file, update_file, list_directory, grep, file_info | 私有 temp root，仅相对路径 | workspace 白名单，`realpath` 防符号链接绕过 |
-| `bash_server` | run_bash | 私有 temp cwd + 受限 env + 路径防护 | workspace 为 CWD + 受限 env + 命令/路径防护 |
+| `bash_server` | run_bash | 私有 temp cwd + 受限 env + 路径防护 + tight resource limits | workspace 为 CWD + 受限 env + 命令 blocklist + workspace 路径防护 |
 
 `safe_server` 中的 `web_search` 使用 Tavily，并在调用时懒加载客户端；如果 `TAVILY_API_KEY` 不存在会返回错误但不会影响 MCP server 启动。`core/mcp/config.py` 会把父进程中的 `TAVILY_API_KEY` 显式转发给 safe server 子进程。
 
 `run_bash` 和 `write_file` 在 v1 MCP 配置中被标记为需要用户授权；v2 默认 policy 会对 `RUNS_CODE | WRITES_FS | DANGEROUS` 风险工具要求授权，因此 `run_bash`、`write_file`、`update_file` 都会进入审批。REPL 默认手动授权，遇到这些工具会提供“同意 / 拒绝 / 拒绝并反馈”三种选择。拒绝且无反馈会停止当前 ReAct 回合；拒绝并反馈会取消当前批次剩余工具调用，然后让模型基于反馈重新规划。按 `Shift+Tab` 可在手动授权和自动授权全部操作之间切换，底部状态栏会显示当前授权模式。
 
-`bash_server` 的删除策略是目标级检查而不是简单禁止 `rm -r`：允许 `rm -r build` 这类明确的 workspace 子路径清理，但禁止删除当前目录、workspace 根目录、父目录、根目录、通配符目标和 workspace 外路径。
+`bash_server` 提供多层安全防护：
+- **命令 blocklist**：105+ 模式覆盖破坏性文件系统操作（`mkfs`、`dd`、`chmod`/`chown` 等）、提权（`sudo`、`su`、`pkexec`）、系统控制（`shutdown`、`systemctl`、`modprobe`）、信号杀进程（`kill`、`pkill`）、网络外联与下载器（`nc`、`ssh`、`wget`、`curl`、`git clone`）、fork bomb、挂载等。
+- **路径防护**：禁止 `..` 穿越和 tilde 展开；sandbox 模式禁止绝对路径，host 模式要求绝对路径在 workspace 内。
+- **`rm` 目标检查**：允许 `rm -r build` 等明确的 workspace 子路径清理，但禁止通配符删除目标、删除当前目录/workspace 根目录/父目录/根目录、以及 workspace 外路径。
+- **敏感环境变量过滤**：默认过滤 API key、token、secret、password、credential 和 AWS 密钥；`--minimal-env` 模式下仅继承白名单变量，可通过 `--env-allow` 额外放行。
+- **资源限制**：sandbox CPU 60s / memory 512MB / fd 256；host CPU 300s / memory 4GB / fd 1024。
+- **输出截断**：stdout+stderr 超过 50,000 字符时截断。
+- **超时**：默认 30s，最大 sandbox 120s / host 600s。
 
 **工具过滤在 Agent 层完成：**
 
@@ -370,7 +377,7 @@ PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
 - **事件回调**：所有 Austere Agent 统一使用 `on_event(phase, event_type, detail)` 回调，将内部执行过程实时通知调用方。支持 Thinking / Tool Call / TextDelta（流式增量）等事件类型，编排与 UI 解耦
 - **LLM 抽象**：通过 `OpenAICompatibleLLM` 统一处理 DeepSeek 和 OpenRouter 的流式/非流式调用，自动处理不同模型的 reasoning 字段差异（`reasoning_content` vs `reasoning`）
 - **记忆管理**：`MemoryBuffer` 基于 tiktoken (`cl100k_base`) 精确计 token，达到 90% 阈值时自动裁剪最早的非系统消息至 60%
-- **工具安全**：`run_bash` 提供多层隔离（资源限制、命令/路径防护，host 模式在 workspace 内执行）；显式子路径删除允许，危险删除目标仍会被拦截；`run_python` 使用受限 builtins 和白名单导入；`run_bash` / `write_file` 可由工具配置声明为需要用户授权，v2 的 `update_file` 作为 `WRITES_FS` 风险工具默认也需要审批
+- **工具安全**：`run_bash` 提供多层隔离（命令 blocklist、路径防护、资源限制、敏感环境变量过滤、`rm` 目标检查、输出截断、超时控制；sandbox 模式在独立 temp dir 执行，host 模式限定在 workspace 内）；显式子路径删除允许，危险删除目标仍会被拦截；`run_python` 使用受限 builtins 和白名单导入；`run_bash` / `write_file` 可由工具配置声明为需要用户授权，v2 的 `update_file` 作为 `WRITES_FS` 风险工具默认也需要审批
 - **MCP 工具协议**：工具以独立进程运行，通过 JSON-RPC 通信；`get_schemas(allowlist, exclude)` 在 Agent 层按 phase 过滤工具，MCP server 无状态；`AsyncExitStack` 统一管理多 server 生命周期
 - **v2 runtime 原型**：`core_v2` 以 graph/runtime 为底层抽象，`Graph` 负责拓扑，`CompiledGraph` 绑定 context builder，`GraphEngine` 使用 typed `RunState.pending_tool_calls`、结构化 `ToolObservation`、`Run.artifacts` 和 step/event trace 跑通 ReAct、PlanSolve、Reflection；M2 已补齐 policy/approval、artifact refs、tool audit event 和独立 v2 MCP provider；M3 已补齐 adaptive context（`AdaptiveHistoryBuilder` + `ContextGateNode` + `SummarizeNode` + compact route），支持 messages + tools schema token threshold 和 force_compact 两种触发；M4 已把 v2 typed Event 接入 TUI 并通过 `main.py --v2` 提供独立 v2 ReAct REPL，当前渲染隐藏 thinking 内容、使用面向用户的工具动作块，并为 `update_file` 在审批阶段提供完整 diff review；当前 v2 还拥有独立的 `core_v2.llm`、`core_v2.tools.builtins` 和 `core_v2.mcp.servers.*` 边界，v1/v2 交互入口都只保留 ReAct
 - **结构化日志**：控制台 ANSI 彩色输出到 stderr；文件 JSON 行输出，便于后续分析
