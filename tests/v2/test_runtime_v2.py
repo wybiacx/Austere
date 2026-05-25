@@ -55,7 +55,6 @@ class FinalOnlyLLM:
 @pytest.mark.asyncio
 async def test_runtime_v2_reuses_one_run_for_repl_session(monkeypatch):
     monkeypatch.setattr("app.runners_v2.on_event_v2", lambda event: None)
-    monkeypatch.setattr("app.runners_v2.flush_markdown_stream", lambda: None)
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,

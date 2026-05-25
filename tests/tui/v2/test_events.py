@@ -1,0 +1,152 @@
+"""v2 event dispatch — typed Event → DisplayManager + Console."""
+
+from __future__ import annotations
+
+import pytest
+
+from core_v2.runtime.event import Event, EventKind
+
+from tui.v2 import display as v2_display
+from tui.v2.events import on_event_v2, reset_event_stream_v2
+
+
+def _event(kind: EventKind, *, node_id: str = "llm", **payload) -> Event:
+    return Event(run_id="run-1", step_id="step-1", node_id=node_id, kind=kind, payload=payload)
+
+
+def test_text_delta_feeds_display(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="hello"))
+    dm = v2_display.get_display()
+    assert dm._md_buffer == "hello"
+    assert dm.mode == "streaming"
+
+
+def test_compact_text_delta_bypasses_markdown_stream(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, node_id="compact", text="abc"))
+    dm = v2_display.get_display()
+    assert dm.mode == "idle"
+    assert dm._md_buffer == ""
+
+
+def test_thinking_delta_switches_to_thinking_mode(recording_console):
+    on_event_v2(_event(EventKind.THINKING_DELTA, text="reasoning"))
+    assert v2_display.get_display().mode == "thinking"
+
+
+def test_tool_call_started_hides_display_and_prints(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="streaming…"))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            name="read_file",
+            arguments={"path": "x.py"},
+        )
+    )
+    assert v2_display.get_display().mode == "idle"
+    out = recording_console.export_text()
+    assert "read_file" in out
+    assert "x.py" in out
+
+
+def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="read_file",
+            arguments={"path": "x.py"},
+            status="ok",
+            text="file contents",
+        )
+    )
+    out = recording_console.export_text()
+    assert "file contents" not in out
+
+
+def test_tool_call_completed_renders_run_bash_output(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="run_bash",
+            arguments={"command": "echo hi"},
+            status="ok",
+            text="hi\n[exit code: 0]",
+        )
+    )
+    out = recording_console.export_text()
+    assert "exit 0" in out
+    assert "hi" in out
+
+
+def test_tool_denied_renders_warning(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_DENIED,
+            name="run_bash",
+            text="user denied the action",
+        )
+    )
+    out = recording_console.export_text()
+    assert "denied" in out
+    assert "user denied" in out
+
+
+def test_policy_decided_allow_is_silent(recording_console):
+    on_event_v2(_event(EventKind.POLICY_DECIDED, decision="allow", name="read_file"))
+    assert recording_console.export_text() == ""
+
+
+def test_policy_decided_deny_renders(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.POLICY_DECIDED,
+            decision="deny",
+            name="dangerous_tool",
+            reason="blocked by policy",
+        )
+    )
+    out = recording_console.export_text()
+    assert "policy denied" in out
+    assert "blocked by policy" in out
+
+
+def test_node_started_silent_for_non_compact(recording_console):
+    on_event_v2(_event(EventKind.NODE_STARTED, node_id="llm"))
+    assert recording_console.export_text() == ""
+
+
+def test_node_started_renders_for_compact(recording_console):
+    on_event_v2(_event(EventKind.NODE_STARTED, node_id="compact"))
+    out = recording_console.export_text()
+    assert "compact" in out
+    assert "summarizing" in out
+
+
+def test_node_failed_renders_error(recording_console):
+    on_event_v2(_event(EventKind.NODE_FAILED, node_id="tools", error="boom"))
+    out = recording_console.export_text()
+    assert "tools" in out
+    assert "failed" in out
+    assert "boom" in out
+
+
+def test_content_event_is_silent(recording_console):
+    """CONTENT is intentionally NOT dispatched — TEXT_DELTA already rendered it."""
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="hello"))
+    on_event_v2(_event(EventKind.CONTENT, text="hello"))
+    v2_display.get_display().hide()
+    out = recording_console.export_text()
+    assert out.count("hello") <= 1
+
+
+def test_run_completed_hides_display(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="streaming…"))
+    on_event_v2(_event(EventKind.RUN_COMPLETED, node_id=""))
+    assert v2_display.get_display().mode == "idle"
+
+
+def test_reset_event_stream_clears_display(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="partial"))
+    reset_event_stream_v2()
+    dm = v2_display.get_display()
+    assert dm.mode == "idle"
+    assert dm._md_buffer == ""

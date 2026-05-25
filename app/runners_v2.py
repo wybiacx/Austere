@@ -7,9 +7,8 @@ from core_v2.orchestration.engine import GraphEngine
 from core_v2.runtime.run import Run
 
 from app.runtime_v2 import AgentRuntimeV2
-from tui.activity import ActivityCursor
-from tui.events_v2 import on_event_v2, reset_event_stream_v2
-from tui.markdown import flush_markdown_stream
+from tui.v2.display import get_display
+from tui.v2.events import on_event_v2, reset_event_stream_v2
 
 
 async def run_react_v2(runtime: AgentRuntimeV2, user_input: str) -> Run:
@@ -24,17 +23,11 @@ async def run_react_v2(runtime: AgentRuntimeV2, user_input: str) -> Run:
         compact_context=compact_context,
     )
 
-    async with ActivityCursor() as cursor:
-        event_cb = cursor.wrap_event_v2(on_event_v2)
-        raw_approval = runtime.approval_callback
-        if raw_approval is not None:
-            runtime.executor.approval_callback = cursor.wrap_async_callback(raw_approval)
-        engine = GraphEngine(max_steps=runtime.max_steps)
-        try:
-            await engine.run(graph, run, on_event=event_cb)
-        finally:
-            if raw_approval is not None:
-                runtime.executor.approval_callback = raw_approval
-            flush_markdown_stream()
-    print()
+    engine = GraphEngine(max_steps=runtime.max_steps)
+    try:
+        await engine.run(graph, run, on_event=on_event_v2)
+    finally:
+        # display.hide() 已经在 RUN_COMPLETED 阶段 commit 了 markdown 和换行；
+        # 这里只清状态、不重复打空行（read_prompt_v2 自己会画上下横线）
+        get_display().reset()
     return run

@@ -3,7 +3,6 @@ from io import StringIO
 
 import pytest
 
-from core_v2.runtime.event import Event, EventKind
 from tui.activity import ActivityCursor
 
 
@@ -98,27 +97,6 @@ def test_activity_cursor_wrap_event_uses_thinking_status_without_pausing():
     cursor._render_frame()
 
     assert events == [("React", "ReasoningDelta", "hidden reasoning")]
-    assert "Thinking" in stream.getvalue()
-    assert cursor._paused is False
-
-
-def test_activity_cursor_wrap_event_v2_uses_thinking_status_without_pausing():
-    stream = StringIO()
-    cursor = ActivityCursor(stream=stream, enabled=True)
-    events = []
-    event = Event(
-        run_id="run-1",
-        step_id="step-1",
-        node_id="llm",
-        kind=EventKind.THINKING_DELTA,
-        payload={"text": "hidden reasoning"},
-    )
-
-    wrapped = cursor.wrap_event_v2(lambda item: events.append(item))
-    wrapped(event)
-    cursor._render_frame()
-
-    assert events == [event]
     assert "Thinking" in stream.getvalue()
     assert cursor._paused is False
 

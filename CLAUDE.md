@@ -10,7 +10,7 @@ uv run pytest                               # Run all unit tests
 uv run pytest -m integration                # Run only integration tests (requires API keys)
 uv run pytest path/to/test.py               # Run a single test file
 uv run pytest tests/v2                      # Run core_v2 M0-M4 regression tests
-uv run pytest tests/tui/test_events_v2.py   # v2 typed event → TUI rendering regression (M4)
+uv run pytest tests/tui/v2                  # v2 Rich-based TUI regression (display / events / approval / tool renderers)
 PYTHONPATH=. python main.py                 # Launch v1 REPL (in-process ToolRegistry)
 PYTHONPATH=. python main.py --mcp           # Launch v1 REPL (MCP safe tools only, sandbox mode)
 PYTHONPATH=. python main.py --mcp --stream  # Launch v1 REPL with MCP + streaming
@@ -67,7 +67,7 @@ M2-M4 currently includes:
 - `orchestration/`: `Graph`, `Edge`, `ConditionalRoute`, `CompiledGraph`, `GraphEngine`, `Node`, `NodeContext`, `NodeResult` (含 `summary` 字段), `DispatchContextBuilder`, `PolicyContextBuilder`
 - `orchestration/nodes/`: `ContextGateNode`, `LLMNode`, `ToolNode`, `SummarizeNode`
 - `agents/`: `build_react_graph()`, `build_plan_solve_graph()`, `build_reflection_graph()`
-- v2 REPL integration (M4): `app/runtime_v2.py` (`AgentRuntimeV2`), `app/runners_v2.py` (`run_react_v2`), `app/repl_v2.py` (independent REPL loop), `tui/events_v2.py` (`on_event_v2`, `reset_event_stream_v2`, `on_tool_approval_v2`), `tui/activity.py` (`ActivityCursor.wrap_event_v2`), `main.py --v2 / --token-budget / --compact-threshold / --max-steps`
+- v2 REPL integration (M4): `app/runtime_v2.py` (`AgentRuntimeV2`), `app/runners_v2.py` (`run_react_v2`), `app/repl_v2.py` (independent REPL loop), v2-own Rich-based TUI under `tui/v2/*` (no overlap with v1 `tui/*`), `main.py --v2 / --token-budget / --compact-threshold / --max-steps`
 
 Current v2 graph flows:
 ```
@@ -94,7 +94,11 @@ Important v2 boundaries:
 - v2 local default tools live in `core_v2/tools/builtins/` and are registered through `build_local_provider()`.
 - v2 MCP lives in `core_v2/tools/providers/mcp.py` and does not import or wrap v1 `core.mcp.client.MCPToolManager`. The v2 config factory launches `core_v2.mcp.servers.*` modules by string path.
 - `GraphEngine` records typed events and steps. If a node raises, it emits `NODE_FAILED`, records a failed step, keeps `current_node` at the failing node, and re-raises.
-- **v2 REPL boundaries (M4)**: `main.py --v2` routes to `app/repl_v2.py`. `tui/events_v2.py` dispatches `EventKind` to handlers; `gate` lifecycle is silenced, `compact` lifecycle is bordered, `POLICY_DECIDED(allow)` is silenced, and `EventKind.CONTENT` is intentionally NOT rendered because v2 `LLMNode` emits it after `TEXT_DELTA` as a summary and rendering both produces duplicates. `THINKING_DELTA` content is hidden; `ActivityCursor` shows a persistent dynamic-color `Thinking` status instead. Tool display uses user-facing action blocks rather than raw `Tool Call` / `Tool Result` labels; read-only filesystem results are quiet on success, while execution and write tools show output or summaries. `update_file` renders its full diff only in the approval panel and shows only a success/error summary after execution. `AgentRuntimeV2` owns one session-scoped `Run` for the whole REPL session, while `run_react_v2()` rebuilds `CompiledGraph` per turn so each turn gets fresh `AdaptiveHistoryBuilder` instances bound to current tool schemas and temporarily replaces `ToolExecutor.approval_callback` with the cursor-wrapped variant during the run. `ROLE_PROMPT` is injected by the LLM context builder, not stored as a memory item.
+- **v2 REPL boundaries (M4)**: `main.py --v2` routes to `app/repl_v2.py`. v2 TUI is a self-contained Rich-based stack under `tui/v2/` and does NOT import any module from v1 `tui/*`. `tui/v2/events.py` dispatches `EventKind` to handlers via the `DisplayManager` singleton in `tui/v2/display.py` (one Rich `Live` swapped between `idle`, `thinking` spinner, and `streaming` markdown modes). Tool rendering uses an extensible registry in `tui/v2/tool_renderers.py` — adding a new tool's visual treatment is one `register(MyToolRenderer())` call and never touches `events.py`. `gate` lifecycle is silenced, `compact` lifecycle is bordered, `POLICY_DECIDED(allow)` is silenced, and `EventKind.CONTENT` is intentionally NOT rendered because v2 `LLMNode` emits it after `TEXT_DELTA` as a summary and rendering both produces duplicates. `THINKING_DELTA` content is hidden; `DisplayManager` shows a persistent Rich Spinner with elapsed seconds. Tool display uses user-facing left-rule blocks (`tool · name` microlabel + `▎` indented body) rather than boxed panels; read-only filesystem results are quiet on success, while execution and write tools show output or summaries. `update_file` renders its full Rich Syntax-highlighted unified diff only inside the approval panel and shows only a success/error status line after execution. `AgentRuntimeV2` owns one session-scoped `Run` for the whole REPL session, while `run_react_v2()` rebuilds `CompiledGraph` per turn so each turn gets fresh `AdaptiveHistoryBuilder` instances bound to current tool schemas; `on_tool_approval_v2` in `tui/v2/approval.py` calls `display.hide()` itself, so the runner no longer needs to wrap the approval callback with a cursor pause/resume. `ROLE_PROMPT` is injected by the LLM context builder, not stored as a memory item.
+
+- **v2 streaming markdown — incremental commit (critical bug fix)**: feeding the entire growing buffer into a single Rich `Live.update(Markdown(buffer))` causes overflow snapshots to be burned into terminal scrollback when content exceeds the terminal height — scrolling back shows duplicated mid-stream renders. `DisplayManager.feed_markdown()` instead finds the latest safe paragraph boundary (a blank line outside a fenced ` ``` ` code block) via `_find_last_safe_commit_pos()` and commits everything up to that point via `console.print(Markdown(...))` (Rich automatically places the print above the active Live region), leaving only the in-progress tail paragraph inside `Live`. On `hide()`, any non-empty tail is final-committed via the same path before `Live` teardown. This pattern is the only way to stream long markdown cleanly with Rich Live. `vertical_overflow="crop"` provides a backstop so the Live region never burns into scrollback even if the commit logic mis-fires.
+
+- **v2 theme strategy (Atelier)**: `tui/v2/theme.py` is the single source of truth for color. The palette is a warm-pigment set (terracotta `accent`, slate-blue `tool`, warm body/muted). Two categories of styles intentionally diverge: (a) main content (banner, markdown, tool action blocks) uses hex values for a consistent designed look; (b) **interactive / status surfaces** (approval panel, select menu, diff, bottom toolbar, completion menu) use ANSI named colors (`yellow`, `cyan`, `green`, `red`, `default`) so they self-adapt to the terminal's theme rather than hard-coding values that may clash with light/dark schemes. No style sets an explicit background — backgrounds always follow the terminal. `prompt_toolkit`'s built-in defaults `bottom-toolbar: reverse` and `completion-menu: bg:lightgray` are explicitly overridden in `tui/v2/prompt.py:PROMPT_STYLE` with `noreverse noinherit` to prevent unwanted color blocks.
 
 Reference docs:
 - `doc/v2_direction.md`
@@ -114,17 +118,27 @@ Reference docs:
 | `app/runners.py` | v1: Adapter that calls ReAct `run()` / `run_stream()` |
 | `app/state.py` | v1: Mutable REPL state (limits, stream flags) |
 | `app/runtime_v2.py` | v2 (M4): `AgentRuntimeV2` — LLM/provider/executor/session `Run`/memory assembly + compact knobs |
-| `app/runners_v2.py` | v2 (M4): `run_react_v2()` — per-turn graph build, cursor-wrapped approval injection |
-| `app/repl_v2.py` | v2 (M4): Independent v2 ReAct REPL loop + slash commands |
-| `tui/style.py` | prompt_toolkit style, command completer, bottom toolbar state |
-| `tui/prompt.py` | PromptSession creation and async input |
-| `tui/markdown.py` | Markdown-ish terminal rendering, tables, code blocks, streaming deltas |
-| `tui/renderer.py` | Banner, help, result, and memory rendering |
+| `app/runners_v2.py` | v2 (M4): `run_react_v2()` — per-turn graph build, single-turn engine run |
+| `app/repl_v2.py` | v2 (M4): Independent v2 ReAct REPL loop + slash commands (uses `tui/v2/*` only) |
+| `tui/style.py` | v1: prompt_toolkit style, command completer, bottom toolbar state |
+| `tui/prompt.py` | v1: PromptSession creation and async input |
+| `tui/markdown.py` | v1: Markdown-ish terminal rendering, tables, code blocks, streaming deltas (hand-rolled) |
+| `tui/renderer.py` | v1: Banner, help, result, and memory rendering |
 | `tui/events.py` | v1: `on_event_styled()`, tool approval, tool-result preview, planner clarification |
-| `tui/events_v2.py` | v2 (M4): `on_event_v2()`, `reset_event_stream_v2()`, `on_tool_approval_v2()` |
-| `tui/activity.py` | `ActivityCursor` with both `wrap_event` (v1) and `wrap_event_v2` (v2) |
+| `tui/activity.py` | v1: `ActivityCursor.wrap_event()` for v1 event tuples; `wrap_async_callback()` for approval callbacks |
+| `tui/v2/__init__.py` | v2 TUI namespace — does not import any v1 `tui/` module |
+| `tui/v2/theme.py` | v2: `PALETTE` + Rich `ATELIER_THEME` + `GLYPHS` — single source of truth for v2 colors & glyphs |
+| `tui/v2/console.py` | v2: singleton Rich `Console` (`get_console` / `set_console` / `reset_console`) bound to `ATELIER_THEME` |
+| `tui/v2/state.py` | v2: `UI_STATUS_V2` + `is_approval_auto_v2 / toggle_approval_auto_v2` — independent of v1 `tui/style.py` |
+| `tui/v2/prompt.py` | v2: own `PromptSession` (`read_prompt_v2`) with above/below section-rule frame, plus `select_prompt_v2` for approval choices |
+| `tui/v2/layout.py` | v2: layout primitives — `left_ruled`, `microlabel`, `section_rule`, `labeled_block`, `key_value_lines`, `status_line` |
+| `tui/v2/display.py` | v2: `DisplayManager` singleton (one Rich `Live`, modes `idle/thinking/streaming`, incremental paragraph commit, code-block-aware) |
+| `tui/v2/tool_renderers.py` | v2: extensible tool renderer registry — base `ToolRenderer` + 11 built-in renderers + `register()` / `get_renderer()` |
+| `tui/v2/events.py` | v2: `on_event_v2()`, `reset_event_stream_v2()` — typed Event dispatch into `DisplayManager` + tool renderer registry |
+| `tui/v2/approval.py` | v2: `on_tool_approval_v2()` — Rich Panel approval UI driving `select_prompt_v2` |
+| `tui/v2/renderer.py` | v2: static screens — `print_banner / print_help / print_messages / print_stats / print_tools / print_summary` |
 
-Keep `core/` free of terminal UI concerns. New v1 agent logic belongs in `core/agent/`; new v1 REPL commands belong in `app/commands.py`; v2 runtime/graph changes belong in `core_v2/`; v2 REPL changes belong in `app/*_v2.py`; rendering changes belong under `tui/` (use `_v2` suffix for v2-only renderers).
+Keep `core/` free of terminal UI concerns. New v1 agent logic belongs in `core/agent/`; new v1 REPL commands belong in `app/commands.py`; v2 runtime/graph changes belong in `core_v2/`; v2 REPL changes belong in `app/*_v2.py`; v2 rendering changes belong **only** under `tui/v2/` and must not import any v1 `tui/*` module. To add a new tool's TUI rendering, subclass `ToolRenderer` in `tui/v2/tool_renderers.py` and `register()` it — no other file changes needed.
 
 ### Unified REPL (v1)
 
@@ -134,7 +148,7 @@ Tool approval is manual by default for `run_bash` and `write_file` in MCP mode. 
 
 ### v2 ReAct REPL (M4)
 
-`main.py --v2` launches an independent REPL on top of `core_v2`'s graph runtime. It currently only wires `build_react_graph()`. CLI flags: `--provider`, `--model`, `--mcp`, `--mcp-mode`, `--mcp-workspace`, plus v2-specific `--token-budget`, `--compact-threshold`, `--max-steps`. `--stream` is ignored (v2 `LLMNode` always streams). Slash commands: `/help /exit /quit /messages /clear /stats /compact /summary /approval /tools`. Tool approval uses `core_v2.tools.ToolApprovalResult`; default policy requires approval for `RUNS_CODE | WRITES_FS | DANGEROUS` risk levels, including filesystem writes such as `write_file` and `update_file`. `Shift+Tab` and `/approval` both toggle auto-approve via the same `tui/style.py` state.
+`main.py --v2` launches an independent REPL on top of `core_v2`'s graph runtime, with rendering through `tui/v2/*` (Rich + prompt_toolkit, no shared code with v1). It currently only wires `build_react_graph()`. CLI flags: `--provider`, `--model`, `--mcp`, `--mcp-mode`, `--mcp-workspace`, plus v2-specific `--token-budget`, `--compact-threshold`, `--max-steps`. `--stream` is ignored (v2 `LLMNode` always streams). Slash commands: `/help /exit /quit /messages /clear /stats /compact /summary /approval /tools`. Tool approval uses `core_v2.tools.ToolApprovalResult`; default policy requires approval for `RUNS_CODE | WRITES_FS | DANGEROUS` risk levels, including filesystem writes such as `write_file` and `update_file`. `Shift+Tab` and `/approval` both toggle auto-approve via `tui/v2/state.py:UI_STATUS_V2` (independent of v1's `tui/style.py:UI_STATUS`).
 
 ### Playgrounds
 
@@ -196,7 +210,7 @@ Agent ──> MCPToolManager ──stdio──> safe_server       (calculate, ge
 
 ### Test infrastructure
 
-`tests/agent/conftest.py` — shared fixtures (`tool_registry`, `llm_config`, `sample_tool_schemas`). Unit tests under `tests/agent/`, `tests/tools/`, `tests/mcp/`, `tests/tui/`, `tests/v2/`. `tests/tui/test_events_v2.py` covers v2 event dispatch (mocks `print_fragments` because prompt_toolkit bypasses pytest stdout capture). E2E tests: `tests/llm/test_e2e_reasoning.py`, `tests/agent/agent_playground.py` (require API keys).
+`tests/agent/conftest.py` — shared fixtures (`tool_registry`, `llm_config`, `sample_tool_schemas`). Unit tests under `tests/agent/`, `tests/tools/`, `tests/mcp/`, `tests/tui/`, `tests/v2/`. v2 TUI tests live under `tests/tui/v2/` (separate `conftest.py` installs a recording Rich `Console` via `set_console()` and resets `DisplayManager` between tests): `test_display.py` covers `DisplayManager` state transitions and the incremental paragraph-commit safety boundary, `test_events.py` covers `EventKind` dispatch, `test_approval.py` covers the approval flow, `test_tool_renderers.py` covers the registry and built-in renderers. E2E tests: `tests/llm/test_e2e_reasoning.py`, `tests/agent/agent_playground.py` (require API keys).
 
 ### LangGraph learning (demo/)
 

@@ -98,7 +98,7 @@ ToolNode
 
 M3 已完成：adaptive context projection (`AdaptiveHistoryBuilder`)、显式 summary 节点 (`SummarizeNode`)、ReAct 前置 context gate（messages + tools schema token threshold + force_compact）、`DispatchContextBuilder` + `PolicyContextBuilder` 替代旧的 `GraphContextBuilder` + `NodeContextPolicy`。
 
-M4 已完成：v2 typed Event → TUI 渲染路径（`tui/events_v2.py`），v2 ReAct 通过 `main.py --v2` 以独立 REPL 接入 app 层（`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py`）。当前 v1/v2 交互入口都只保留 ReAct。详见 §10 「M4: Typed Event 接到 TUI」。
+M4 已完成：v2 typed Event → TUI 渲染路径（基于 Rich 的独立 `tui/v2/*` 模块，与 v1 `tui/*` 完全解耦），v2 ReAct 通过 `main.py --v2` 以独立 REPL 接入 app 层（`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py`）。当前 v1/v2 交互入口都只保留 ReAct。详见 §10 「M4: Typed Event 接到 TUI」。
 
 ## 4. Runtime
 
@@ -408,35 +408,72 @@ M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干
 
 目标：为 v2 增加正式的 typed event → TUI 渲染路径，并把 v2 ReAct 以最小方式接入 app 层。v1 legacy `on_event(phase, event_type, detail)` 保持兼容，不在 M4 删除或替换。
 
+v2 TUI 是基于 **Rich** 的独立栈，完整模块树在 `tui/v2/`，**不 import 任何 v1
+`tui/*` 模块**。v1 自家的 `tui/markdown.py / events.py / activity.py / style.py /
+renderer.py / prompt.py` 全部保留供 v1 REPL 使用。
+
 已实现：
 
-- `tui/events_v2.py`：接收 `core_v2.runtime.Event`，按 `EventKind` 派发到独立 handler。提供 `on_event_v2(event)`、`reset_event_stream_v2()`、`on_tool_approval_v2(invocation: ToolInvocation) -> ToolApprovalResult`。
-- `tui/activity.py`：新增 `ActivityCursor.wrap_event_v2(callback)`；v1 `wrap_event` 保持不变。
-- `app/runtime_v2.py`：`AgentRuntimeV2` 装配 LLM、`LocalToolProvider | MCPToolProvider`、`ToolExecutor`、默认 `PolicySet`（risky tools require_approval）、`AdaptiveHistoryBuilder` × 2、session-scoped `Run` / `MemoryStore`；`ROLE_PROMPT` 由普通 LLM context builder 注入，不作为 memory item 存储；持有 raw approval callback，供 runner 在 cursor 范围内重新包装。
-- `app/runners_v2.py`：`run_react_v2()` 每轮重建 `CompiledGraph`，把 cursor 包装的 approval callback 临时注入 `ToolExecutor`，跑 `GraphEngine.run` 并 flush markdown。
-- `app/repl_v2.py`：独立 REPL，slash commands：`/help /exit /quit /messages /clear /stats /compact /summary /approval /tools`。
-- `main.py`：新增 `--v2 / --token-budget / --compact-threshold / --max-steps` flag；`--v2` 走 `app.repl_v2.repl_v2()`，否则走原 `app.repl.repl()`。
+- `tui/v2/theme.py`：Atelier 调色板（terracotta accent + slate-blue tool + 暖灰 body/muted）+ Rich `Theme` + 单字符 GLYPHS（`▎ · › ─ ⠋`）。交互/状态面（approval、menu、bottom toolbar、diff、completion-menu）显式用 ANSI 命名色让终端主题自适应；主内容（banner、markdown、工具盒子）用 hex 保持一致设计感。没有任何 style 设显式背景，跟随终端 bg。
+- `tui/v2/console.py`：单例 Rich `Console`，`set_console()` 是测试 hook。
+- `tui/v2/state.py`：`UI_STATUS_V2` + `toggle_approval_auto_v2 / is_approval_auto_v2`，v2 own，不依赖 v1 `tui/style.py`。
+- `tui/v2/prompt.py`：v2 own `PromptSession`（独立 `PROMPT_STYLE`、独立 completer），`read_prompt_v2()` 在输入区前后各 print 一条 `section_rule` 形成「输入框」边界；`select_prompt_v2()` 为 approval 三选一菜单；`PROMPT_STYLE` 显式覆盖 prompt_toolkit 自带的 `bottom-toolbar: reverse` / `completion-menu: bg:lightgray` 默认值（用 `noreverse noinherit`），避免反色白底。
+- `tui/v2/layout.py`：布局原语 `left_ruled / microlabel / section_rule / labeled_block / key_value_lines / status_line`。工具/状态块用 `▎` 左竖条 + 缩进做视觉分组，**不画方框**（approval Panel 是唯一例外，提示用户「这是一个阻塞决策点」）。
+- `tui/v2/display.py`：`DisplayManager` 单例，持有唯一一个 Rich `Live`，三态 `idle / thinking / streaming` 切换。`show_thinking()` 用 `Spinner` + 异步 timer 显示「thinking · 1.2s」elapsed time；`feed_markdown()` 采用**增量段落 commit**避免长 markdown 流的 scrollback 重复 bug（详见下方专节）。
+- `tui/v2/tool_renderers.py`：工具渲染的**核心扩展点** — `ToolRenderer` 基类 + `register()` / `get_renderer()` 注册表 + `ToolRenderContext.from_payload()`。内置 11 个 renderer：`ReadFileRenderer / ListDirectoryRenderer / GrepRenderer / FileInfoRenderer / WriteFileRenderer / UpdateFileRenderer / RunBashRenderer / RunPythonRenderer / CalculatorRenderer / CalculateAliasRenderer / GetCurrentTimeRenderer`，加 Generic 兜底。`quiet_result_on_ok = True` 让只读工具成功时不渲染 result。
+- `tui/v2/events.py`：`on_event_v2(event)` 按 `EventKind` 分发；流类事件进 `DisplayManager`，工具事件经注册表，其它先 `display.hide()` 再 Rich `console.print()`。
+- `tui/v2/approval.py`：`on_tool_approval_v2(invocation)` 是 `ToolExecutor.approval_callback` 兼容签名。先 `display.hide()` 提交任何 Live，用 Rich `Panel` 渲染 approval detail（`render_approval_detail`），调 `select_prompt_v2()` 取用户决策。
+- `tui/v2/renderer.py`：静态屏 `print_banner / print_help / print_messages / print_stats / print_tools / print_summary / print_error / print_info / print_blank`。
+- `app/runtime_v2.py`：`AgentRuntimeV2` 装配 LLM、`LocalToolProvider | MCPToolProvider`、`ToolExecutor`、默认 `PolicySet`（risky tools require_approval）、`AdaptiveHistoryBuilder` × 2、session-scoped `Run` / `MemoryStore`；`ROLE_PROMPT` 由普通 LLM context builder 注入，不作为 memory item 存储；approval callback 在 `start()` 时一次性注入 `ToolExecutor`。
+- `app/runners_v2.py`：`run_react_v2()` 每轮重建 `CompiledGraph`，跑 `GraphEngine.run`，finally 中 `display.reset()`。runner **不再做 cursor 包装** — `on_tool_approval_v2` 内部自己 `display.hide()`，比 v1 ActivityCursor 的 pause/resume 路径更直接。
+- `app/repl_v2.py`：独立 REPL，slash commands：`/help /exit /quit /messages /clear /stats /compact /summary /approval /tools`。所有 TUI 调用走 `tui/v2/*`。
+- `main.py`：`--v2 / --token-budget / --compact-threshold / --max-steps` flag；`--v2` 走 `app.repl_v2.repl_v2()`，否则走原 `app.repl.repl()`。
 
 事件渲染策略：
 
-- `TEXT_DELTA` 进 markdown stream；`node_id == "compact"` 时改用普通 print 避免和 LLM 主输出粘连。
-- `THINKING_DELTA` 不渲染原始 thinking 内容；`ActivityCursor` 显示常驻的动态颜色 `Thinking` 状态，避免字段本身闪烁。
-- `TOOL_CALL_STARTED` 渲染为用户可读的动作块，不再显示 `Tool Call` 标签。`read_file`、`list_directory`、`grep`、`file_info` 只展示动作；`write_file` 展示路径和内容预览；`update_file` 只展示动作摘要。
-- `TOOL_CALL_COMPLETED` 不再显示 `Tool Result` 标签。只读文件工具成功结果静默；`run_bash` / `run_python` / `calculator` 等执行类工具展示输出；`write_file` / `update_file` 展示摘要或错误。
-- `update_file` 的 diff 只在审批面板渲染，并基于 `old_text` / `new_text` 生成完整 diff，方便用户 review；执行成功后的 tool result 不重复展示 diff。
-- `POLICY_DECIDED` 在 allow 时静默；deny 显示 `Policy denied`，require approval 显示 `Review required`。
+- `TEXT_DELTA` 进 `DisplayManager.feed_markdown()`（streaming Live + 增量 commit）；`node_id == "compact"` 时改走 `print_compact_text()` 普通 print，避免和 LLM 主输出粘连。
+- `THINKING_DELTA` 不渲染原始 thinking 内容；`DisplayManager.show_thinking()` 启动 Rich `Spinner` + 异步 timer 显示带 elapsed 的状态行。
+- `TOOL_CALL_STARTED` / `TOOL_CALL_COMPLETED` / `TOOL_DENIED` 经注册表渲染：`tool · name` 微标签 + `▎` 左竖条 body，全部用灰边规则不画框。
+- `read_file` / `list_directory` / `grep` / `file_info` 成功结果静默；`run_bash` / `run_python` 用 Rich `Syntax` 高亮输出；`write_file` / `update_file` 成功后只展示 `status_line`。
+- `update_file` 的 unified diff 只在 `on_tool_approval_v2()` 审批面板渲染，并基于 `old_text` / `new_text` 整段生成（不省略），方便 review；执行成功后不重复展示 diff。
+- `POLICY_DECIDED` 在 allow 时静默；deny / require_approval 用 `labeled_block` + danger/warning 样式。
 - `APPROVAL_REQUIRED` / `TOOL_INVOCATION_*` 静默（与 policy/tool call 展示重叠）。
-- `gate` 节点的 `NODE_STARTED` / `NODE_COMPLETED` 静默；`compact` 节点输出边框。
-- `NODE_FAILED` 用 error 样式。
-- `RUN_COMPLETED` 调 `flush_markdown_stream`。
-- `CONTENT` 故意不渲染：v2 `LLMNode` 在 `TEXT_DELTA` 之后还会 emit `CONTENT` 携带完整文本作为汇总事件，再渲染一次会重复打印。`tests/tui/test_events_v2.py::test_content_event_is_silent_to_avoid_duplicate_with_text_delta` 守住该约定。
+- `gate` 等节点的 `NODE_STARTED` / `NODE_COMPLETED` 静默；`compact` 节点用 `section_rule("compact · summarizing")` / `section_rule("compact · done")` 围起。
+- `NODE_FAILED` 用 `labeled_block` + danger 样式。
+- `RUN_COMPLETED` 调 `display.hide()`：commit 任何剩余 markdown 尾段并追加 1 空行作与下一个 read_prompt 输入框的视觉间隔。
+- `CONTENT` 故意不渲染：v2 `LLMNode` 在 `TEXT_DELTA` 之后还会 emit `CONTENT` 携带完整文本作为汇总事件，再渲染一次会重复打印。`tests/tui/v2/test_events.py::test_content_event_is_silent` 守住该约定。
+
+#### Streaming markdown 增量 commit（关键 bug 修复）
+
+把整段累积 buffer 持续灌进单个 `Live.update(Markdown(buffer))` 时，当内容超过
+终端高度，Rich Live 的每次重渲染快照会被 scroll out 推入终端 scrollback，
+**用户向上滚就看到一堆重复的中间快照**。
+
+`DisplayManager.feed_markdown(delta)` 采用「段落级增量提交」策略：
+
+1. delta 累积到 `_md_buffer`。
+2. `_find_last_safe_commit_pos(buffer)` 找出最靠后的「安全段落边界」——
+   空行边界且**不在 ` ``` ` 围栏内**。
+3. 已完成的前段通过 `get_console().print(Markdown(...))` 提交到正常
+   scrollback；Rich 自动让这种 print 出现在 Live 之上。
+4. 只把剩余「正在写的尾段」放进 `Live.update(Markdown(tail))`，Live 区域
+   始终很小。
+5. `hide()` 时如果 buffer 还有尾段，先 `live.update(Text(""))` 清掉 Live，
+   再 `console.print(Markdown(tail))` 提交，最后 teardown Live、`line(2)`
+   作与下一块（输入框/工具/approval）的视觉间隔。
+6. Live 创建用 `vertical_overflow="crop"` 作防御性 backstop。
+
+代码块和未闭合 fence 都受保护（不会被切两半），有单测守住：
+`tests/tui/v2/test_display.py::test_commit_pos_skips_blank_lines_inside_code_block`
++ `::test_commit_pos_handles_unclosed_code_fence`。
 
 保留问题：
 
 - `HumanApprovalNode` / pause-resume 仍未实现（M5 范围）。
 - PlanSolve / Reflection 不接入当前 REPL；现阶段交互入口只保留 ReAct。
-- v2 REPL 没接 `--stream` flag（v2 LLMNode 总是流式）。`set_ui_status(stream=True)` 写死。
+- v2 REPL 没接 `--stream` flag（v2 LLMNode 总是流式）。
 - 没拆 `app/state_v2.py`：v2 REPL 自己维护少量状态在 `AgentRuntimeV2`（`force_compact` / `token_budget` / `compact_threshold`）。后续如果接 PlanSolve / Reflection 再考虑独立 state 类。
+- v2 REPL 仍是「prompt → run → prompt」的同步模型：agent 跑的时候输入框和底部 toolbar 都会消失。要做到「agent 跑时输入框 + status bar 常驻」需要整个 REPL 升级为 prompt_toolkit `Application` 全屏 layout（或迁移到 Textual），是独立的架构级工作。
 
 ### M5: Run 持久化和恢复
 
