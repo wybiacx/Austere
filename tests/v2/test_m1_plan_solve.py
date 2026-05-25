@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.llm.base import StreamChunk
+from core_v2.llm import StreamChunk
 from core_v2.agents import build_plan_solve_graph
 from core_v2.context.memory_store import MemoryStore
 from core_v2.orchestration.engine import GraphEngine

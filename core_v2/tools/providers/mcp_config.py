@@ -52,14 +52,14 @@ def _safe_config() -> MCPServerConfig:
     return MCPServerConfig(
         name="safe",
         command=sys.executable,
-        args=["-m", "core.mcp.servers.safe_server"],
+        args=["-m", "core_v2.mcp.servers.safe_server"],
         env=_forward_env("TAVILY_API_KEY"),
         risk_overrides={"run_python": RiskLevel.RUNS_CODE, "web_search": RiskLevel.NETWORK},
     )
 
 
 def _filesystem_config(mode: str, workspace: list[str] | None) -> MCPServerConfig:
-    args = ["-m", "core.mcp.servers.filesystem_server", "--mode", mode]
+    args = ["-m", "core_v2.mcp.servers.filesystem_server", "--mode", mode]
     if mode == "host":
         if not workspace:
             raise ValueError("workspace is required for filesystem host mode")
@@ -73,7 +73,7 @@ def _filesystem_config(mode: str, workspace: list[str] | None) -> MCPServerConfi
 
 
 def _bash_config(mode: str, workspace: list[str] | None) -> MCPServerConfig:
-    args = ["-m", "core.mcp.servers.bash_server", "--mode", mode]
+    args = ["-m", "core_v2.mcp.servers.bash_server", "--mode", mode]
     if mode == "host":
         if not workspace:
             raise ValueError("workspace is required for bash host mode")

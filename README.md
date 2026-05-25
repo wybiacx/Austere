@@ -105,15 +105,16 @@ agentic_learn/
 │   ├── orchestration/          #   Graph / CompiledGraph / GraphEngine / Node / Dispatch / Policy builder
 │   ├── context/                #   MemoryStore / ContextWindow / AdaptiveHistoryBuilder / TokenCounter
 │   ├── artifacts/              #   Artifact / ArtifactRef / ArtifactStore
-│   ├── tools/                  #   ToolCall / ToolObservation / ToolExecutor / Policy / Provider
-│   ├── llm/                    #   复用 v1 LLM 抽象
+│   ├── llm/                    #   v2 自有 BaseLLM / LLMFactory / OpenAI-compatible providers
+│   ├── mcp/                    #   v2 MCP server module entrypoints
+│   ├── tools/                  #   ToolCall / ToolObservation / ToolExecutor / Policy / Provider / builtins
 │   └── agents/                 #   预置 compiled graph（ReAct + compact / PlanSolve / Reflection）
 ├── tests/                      # 测试与 Playground
 │   ├── agent/                  # Agent 测试和交互式 playground
 │   ├── llm/                    # LLM 流式推理测试和 E2E 测试
 │   ├── mcp/                    # MCP 配置与 safe_server 单元测试
 │   ├── tui/                    # TUI 授权选择器、工具结果预览、v2 事件路由测试
-│   ├── v2/                     # core_v2 M0-M3 测试和 playground
+│   ├── v2/                     # core_v2 M0-M4 测试和 playground
 │   ├── tools/                  # 工具单元测试
 │   └── test_mcp/               # MCP 独立测试脚本（不参与 pytest）
 ├── main.py                     # 薄入口：CLI 参数解析 + 调用 app.repl
@@ -151,10 +152,13 @@ M2-M4 当前已实现：
 - `MemoryStore` (`ItemKind.SUMMARY`, `append_summary`, `latest_summary`, `items_after`) / `ContextWindow` / `FullHistoryBuilder` / `AdaptiveHistoryBuilder`
 - `TokenCounter` / `TiktokenCounter`
 - `Artifact` / `ArtifactRef` / `ArtifactStore` / `InMemoryArtifactStore`
+- `core_v2.llm`：`BaseLLM` / `LLMFactory` / `OpenAICompatibleLLM` / DeepSeek / OpenRouter / local vLLM provider
 - `ToolCall` / `ToolInvocation` / `ToolResult` / `ToolObservation`
 - `ToolApprovalResult` / `ToolExecutionOutcome` / `ToolAuditKind` / `ToolAuditEvent`
 - `ToolProvider` / `LocalToolProvider` / `MCPToolProvider` / `ToolExecutor` / `PolicySet`
-- `MCPServerConfig` / `create_default_mcp_server_configs()` / `build_mcp_provider()`
+- `core_v2.tools.builtins`：v2 local calculator / get_current_time / run_python 及 `build_local_provider()`
+- `core_v2.mcp.servers.*`：v2 safe / filesystem / bash MCP server module entrypoints
+- `MCPServerConfig` / `create_default_mcp_server_configs()` / `build_mcp_provider()`（默认启动 `core_v2.mcp.servers.*`）
 - `Graph` / `Edge` / `ConditionalRoute` / `CompiledGraph` / `GraphEngine`
 - `ContextGateNode` / `LLMNode` / `ToolNode` / `SummarizeNode`
 - `DispatchContextBuilder` / `PolicyContextBuilder`
@@ -190,6 +194,9 @@ Reflection:       generator <-> generator_tools -> critic -> improver <-> improv
 - tools 层 audit event 用 `ToolAuditKind` / `ToolAuditEvent` 表达，由 `ToolNode` 适配成 runtime `EventKind`。
 - tool execution 产出 `ToolResult`，agent 侧保存为 `ToolObservation`。
 - full artifact 存在 `Run.artifacts`；memory/context 只保留 `ArtifactRef` 和 summary。
+- v2 LLM 层位于 `core_v2/llm/`；v1 的 `core/llm/` 继续作为 learning baseline 保留。
+- v2 local 默认工具位于 `core_v2/tools/builtins/`，由 `build_local_provider()` 注册到 `LocalToolProvider`。
+- v2 MCP 默认启动 `core_v2.mcp.servers.*` 子进程；`MCPToolProvider` 不导入或包装 v1 `MCPToolManager`。
 - `GraphEngine` 记录 typed events、steps，并在 node 失败时记录 failed step 后重新抛出异常。
 
 更多细节见 `doc/v2_direction.md`、`doc/v2_architecture.md`、`doc/v2_current_structure.md`。
@@ -235,7 +242,7 @@ manager.get_schemas(exclude=["write_file", "run_bash"])
 
 MCP server 保持无状态，不感知 Agent 的 phase 概念。让 LLM 看不到某工具，比在 server 层拦截更彻底。
 
-v2 也提供独立的 `MCPToolProvider`（位于 `core_v2/tools/providers/`），直接使用 MCP SDK 连接 server，不包装 v1 `MCPToolManager`。默认 config factory 可以用 module path 启动现有 `core.mcp.servers.*`，但 approval 和 policy 仍由 v2 `PolicySet` / `ToolExecutor` 控制。
+v2 也提供独立的 `MCPToolProvider`（位于 `core_v2/tools/providers/`），直接使用 MCP SDK 连接 server，不包装 v1 `MCPToolManager`。默认 config factory 用 module path 启动 `core_v2.mcp.servers.*`，approval 和 policy 仍由 v2 `PolicySet` / `ToolExecutor` 控制。v2 的 in-process local tools 位于 `core_v2/tools/builtins/`，不再从 v1 `core/tools/` 注册。
 
 **启动方式：**
 
@@ -351,7 +358,7 @@ PYTHONPATH=. uv run python tests/v2/react_playground.py --token-budget 4000 --co
 uv run pytest                                # 运行所有单元测试
 uv run pytest -m integration                 # 运行集成测试（需要 API Key）
 uv run pytest tests/tools/test_bash_tool.py  # 运行单个测试文件
-uv run pytest tests/v2                       # 运行 core_v2 M0-M3 回归测试
+uv run pytest tests/v2                       # 运行 core_v2 M0-M4 回归测试
 uv run pytest tests/tui/test_events_v2.py    # v2 typed event → TUI 渲染回归（M4）
 
 # MCP 测试（独立脚本，不走 pytest——MCP 子进程生命周期与 pytest-asyncio 不兼容）
@@ -365,5 +372,5 @@ PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
 - **记忆管理**：`MemoryBuffer` 基于 tiktoken (`cl100k_base`) 精确计 token，达到 90% 阈值时自动裁剪最早的非系统消息至 60%
 - **工具安全**：`run_bash` 提供多层隔离（资源限制、命令/路径防护，host 模式在 workspace 内执行）；显式子路径删除允许，危险删除目标仍会被拦截；`run_python` 使用受限 builtins 和白名单导入；`run_bash` / `write_file` 可由工具配置声明为需要用户授权
 - **MCP 工具协议**：工具以独立进程运行，通过 JSON-RPC 通信；`get_schemas(allowlist, exclude)` 在 Agent 层按 phase 过滤工具，MCP server 无状态；`AsyncExitStack` 统一管理多 server 生命周期
-- **v2 runtime 原型**：`core_v2` 以 graph/runtime 为底层抽象，`Graph` 负责拓扑，`CompiledGraph` 绑定 context builder，`GraphEngine` 使用 typed `RunState.pending_tool_calls`、结构化 `ToolObservation`、`Run.artifacts` 和 step/event trace 跑通 ReAct、PlanSolve、Reflection；M2 已补齐 policy/approval、artifact refs、tool audit event 和独立 v2 MCP provider；M3 已补齐 adaptive context（`AdaptiveHistoryBuilder` + `ContextGateNode` + `SummarizeNode` + compact route），支持 messages + tools schema token threshold 和 force_compact 两种触发；M4 已把 v2 typed Event 接入 TUI 并通过 `main.py --v2` 提供独立 v2 ReAct REPL，当前 v1/v2 交互入口都只保留 ReAct
+- **v2 runtime 原型**：`core_v2` 以 graph/runtime 为底层抽象，`Graph` 负责拓扑，`CompiledGraph` 绑定 context builder，`GraphEngine` 使用 typed `RunState.pending_tool_calls`、结构化 `ToolObservation`、`Run.artifacts` 和 step/event trace 跑通 ReAct、PlanSolve、Reflection；M2 已补齐 policy/approval、artifact refs、tool audit event 和独立 v2 MCP provider；M3 已补齐 adaptive context（`AdaptiveHistoryBuilder` + `ContextGateNode` + `SummarizeNode` + compact route），支持 messages + tools schema token threshold 和 force_compact 两种触发；M4 已把 v2 typed Event 接入 TUI 并通过 `main.py --v2` 提供独立 v2 ReAct REPL；当前 v2 还拥有独立的 `core_v2.llm`、`core_v2.tools.builtins` 和 `core_v2.mcp.servers.*` 边界，v1/v2 交互入口都只保留 ReAct
 - **结构化日志**：控制台 ANSI 彩色输出到 stderr；文件 JSON 行输出，便于后续分析

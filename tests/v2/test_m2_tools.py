@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from core.llm.base import StreamChunk
+from core_v2.llm import StreamChunk
 from core_v2.agents import build_react_graph
 from core_v2.artifacts import Artifact, ArtifactRef, InMemoryArtifactStore
 from core_v2.context.memory_store import ItemKind, MemoryStore
@@ -480,11 +480,14 @@ def test_m2_mcp_config_factory_builds_default_server_configs(monkeypatch):
     host = create_default_mcp_server_configs(mode="host", workspace=["/tmp/work"])
 
     assert [config.name for config in sandbox] == ["safe"]
+    assert sandbox[0].args[:2] == ["-m", "core_v2.mcp.servers.safe_server"]
     assert sandbox[0].env == {"TAVILY_API_KEY": "tvly-test"}
     assert sandbox[0].risk_overrides["run_python"] == RiskLevel.RUNS_CODE
     assert [config.name for config in host] == ["safe", "filesystem", "bash"]
     filesystem = next(config for config in host if config.name == "filesystem")
     bash = next(config for config in host if config.name == "bash")
+    assert filesystem.args[:2] == ["-m", "core_v2.mcp.servers.filesystem_server"]
+    assert bash.args[:2] == ["-m", "core_v2.mcp.servers.bash_server"]
     assert filesystem.risk_overrides["write_file"] == RiskLevel.WRITES_FS
     assert bash.risk_overrides["run_bash"] == RiskLevel.RUNS_CODE
 

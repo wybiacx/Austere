@@ -35,10 +35,6 @@ from dataclasses import dataclass, field
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
 from app.config import ROLE_PROMPT, resolve_config
-from core.llm.factory import LLMFactory
-from core.tools.calculator import CALCULATOR_SCHEMA, calculator
-from core.tools.datetime_tool import CURRENT_TIME_SCHEMA, get_current_time
-from core.tools.python_exec import RUN_PYTHON_SCHEMA, run_python
 from core_v2.agents import build_react_graph
 from core_v2.context import TiktokenCounter
 from core_v2.context.builders.adaptive import (
@@ -46,11 +42,13 @@ from core_v2.context.builders.adaptive import (
     COMPACT_SYSTEM_PROMPT,
     COMPACT_TASK_MESSAGE,
 )
+from core_v2.llm import LLMFactory
 from core_v2.context.memory_store import ItemKind, MemoryStore
 from core_v2.orchestration.engine import GraphEngine
 from core_v2.runtime.event import Event, EventKind
 from core_v2.runtime.run import Run
 from core_v2.tools import ToolApprovalResult
+from core_v2.tools.builtins import build_local_provider
 from core_v2.tools.executor import ToolExecutor
 from core_v2.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from core_v2.tools.providers import (
@@ -59,7 +57,6 @@ from core_v2.tools.providers import (
     create_default_mcp_server_configs,
 )
 from core_v2.tools.providers.base import ToolProvider
-from core_v2.tools.providers.local import LocalToolProvider
 
 
 _THINKING = "\033[2m\033[48;5;235m"
@@ -78,36 +75,6 @@ class PlaygroundState:
     force_compact: bool = False
     token_budget: int = 8000
     compact_threshold: float = 0.8
-
-
-def _build_provider() -> LocalToolProvider:
-    provider = LocalToolProvider()
-    provider.register(
-        name="calculator",
-        description=(
-            "Safely evaluate a mathematical expression. Supports arithmetic, "
-            "comparisons, math module functions, and simple builtins."
-        ),
-        parameters=CALCULATOR_SCHEMA,
-        func=calculator,
-    )
-    provider.register(
-        name="get_current_time",
-        description="Get the current UTC date and time. Optionally accepts a strftime format string.",
-        parameters=CURRENT_TIME_SCHEMA,
-        func=get_current_time,
-    )
-    provider.register(
-        name="run_python",
-        description=(
-            "Execute a Python code snippet and capture stdout/stderr. "
-            "Use print() to output results."
-        ),
-        parameters=RUN_PYTHON_SCHEMA,
-        func=run_python,
-        risk=RiskLevel.RUNS_CODE,
-    )
-    return provider
 
 
 def _build_policy() -> PolicySet:
@@ -169,7 +136,7 @@ async def build_tool_executor(
     mcp_workspace: str | None,
 ) -> tuple[ToolExecutor, ToolProvider]:
     if tools == "local":
-        provider: ToolProvider = _build_provider()
+        provider: ToolProvider = build_local_provider()
     elif tools == "mcp":
         configs = create_default_mcp_server_configs(
             servers=_parse_csv(mcp_servers),

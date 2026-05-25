@@ -51,7 +51,10 @@ M2 已经把工具执行拆成更清晰的策略入口：
 - `ToolApprovalResult` 用 `approved`、`feedback`、`reason`、`continue_batch`、`continue_graph` 表达审批结果和控制流。
 - `ToolAuditKind` / `ToolAuditEvent` 是 tools 层事件模型；`ToolNode` 负责把它适配成 runtime `EventKind`，避免 tools 层依赖 runtime。
 - `MCPToolProvider` 是 v2 provider，直接使用 MCP SDK 连接 server，不从 v1 `core.mcp.client.MCPToolManager` 导入或包装。
-- `create_default_mcp_server_configs()` 可用字符串 module path 启动现有 `core.mcp.servers.*` server，但 approval/policy 仍留在 v2 tools 层。
+- `create_default_mcp_server_configs()` 可用字符串 module path 启动 `core_v2.mcp.servers.*` server，approval/policy 留在 v2 tools 层。
+- v2 默认 in-process local tools 位于 `core_v2.tools.builtins`，由 `build_local_provider()` 注册，不再从 v1 `core.tools.*` 入口装配。
+
+模型层也已经移入 v2 边界：`core_v2.llm` 拥有 v2 runtime 使用的 `BaseLLM`、`StreamChunk`、`LLMFactory` 和 OpenAI-compatible provider 实现；v1 `core.llm` 继续保留给 learning baseline。
 
 后续仍需要：
 

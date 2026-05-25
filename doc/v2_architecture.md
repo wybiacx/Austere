@@ -35,7 +35,7 @@ artifacts       Artifact / ArtifactRef / ArtifactStore
 ─────────────────────────
 tools           Definition / Provider / Policy / Executor / Result / Observation
 ─────────────────────────
-llm             沿用 v1 BaseLLM / LLMFactory
+llm             core_v2 自有 BaseLLM / LLMFactory / OpenAI-compatible providers
 ```
 
 当前约束：
@@ -45,8 +45,8 @@ llm             沿用 v1 BaseLLM / LLMFactory
 - `context/` 决定 memory 如何投影成一次 LLM call 的上下文。
 - `artifacts/` 管理 run-scoped 大结果和引用，不依赖 graph 或 provider。
 - `tools/` 负责工具 schema、调用、policy、approval、audit、结果规范化。
-- v2 暂时复用 v1 的 `core.llm`，不重写模型层。
-- v2 MCP provider 不导入 v1 `MCPToolManager`；只可复用现有 MCP server module 作为子进程入口。
+- v2 拥有 `core_v2.llm` 模型层实现；v1 的 `core.llm` 继续作为 learning baseline 保留。
+- v2 MCP provider 不导入 v1 `MCPToolManager`；默认启动 `core_v2.mcp.servers.*` 作为子进程入口。
 
 ## 3. 当前实现
 
@@ -81,9 +81,12 @@ ToolNode
 - `core_v2/agents/react.py`：`build_react_graph(llm, tool_executor)`
 - `core_v2/agents/plan_solve.py`：`build_plan_solve_graph(llm, tool_executor)`
 - `core_v2/agents/reflection.py`：`build_reflection_graph(llm, tool_executor, reflection_rounds=2)`
+- `core_v2/llm/`：v2 自有 `BaseLLM` / `LLMFactory` / OpenAI-compatible provider 实现
+- `core_v2/tools/builtins/`：v2 local calculator / get_current_time / run_python 及 `build_local_provider()`
 - `core_v2/tools/providers/mcp.py`：`MCPToolProvider`
 - `core_v2/tools/providers/mcp_config.py`：v2 MCP server config factory
-- `tests/v2/`：M0-M3 行为回归
+- `core_v2/mcp/servers/`：v2 safe / filesystem / bash MCP server module entrypoints
+- `tests/v2/`：M0-M4 行为回归
 - `tests/v2/react_playground.py`：v2 playground
 
 当前仍不做：
@@ -239,6 +242,8 @@ graph-aware context policy 位于 `orchestration/context.py`，包含 `DispatchC
 - `ToolAuditKind` / `ToolAuditEvent`
 - `PolicySet` / `PolicyRule` / `PolicyResult`
 
+默认 local tools 已收在 `core_v2.tools.builtins`：calculator、get_current_time、run_python 及 `build_local_provider()`。这让 `app/runtime_v2.py` 和 v2 playground 不再从 v1 `core.tools.*` 装配工具。
+
 数据流：
 
 ```text
@@ -283,7 +288,9 @@ tools 层事件类型是 `ToolAuditKind`，不是 runtime `EventKind`。`ToolNod
 - `invoke()` 通过 MCP session 调用工具并返回 `ToolResult`。
 - `close()` 关闭所有 session 和进程资源。
 
-`MCPServerConfig` 和 `create_default_mcp_server_configs()` 提供默认 server 配置。默认配置可以通过字符串 module path 启动现有 `core.mcp.servers.safe_server`、`filesystem_server`、`bash_server`，并转发 `TAVILY_API_KEY`。这复用了 server 实现，但 v2 不导入 v1 `MCPToolManager`，approval 也不由 provider 携带。
+`MCPServerConfig` 和 `create_default_mcp_server_configs()` 提供默认 server 配置。默认配置通过字符串 module path 启动 `core_v2.mcp.servers.safe_server`、`filesystem_server`、`bash_server`，并转发 `TAVILY_API_KEY`。v2 不导入 v1 `MCPToolManager`，approval 也不由 provider 携带。
+
+`core_v2.mcp.servers.*` 是 v2 默认 MCP server entrypoints；v1 的 `core/mcp/servers/` 继续服务 v1 MCP 路径和现有学习代码。
 
 ## 8. Agent Thin Shell
 
@@ -360,7 +367,7 @@ M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干
 - `ToolExecutionOutcome` 成为 executor 的正式返回类型。
 - `ToolAuditKind` / `ToolAuditEvent` 补齐 policy decision、approval required、invocation started/completed/failed、tool completed 等事件。
 - `MCPToolProvider` 作为 v2 provider 接入 MCP SDK，不包装 v1 `MCPToolManager`。
-- `MCPServerConfig` 和 default factory 能连接 existing MCP server modules。
+- `MCPServerConfig` 和 default factory 能连接 `core_v2.mcp.servers.*` server modules。
 - `ArtifactStore`、`InMemoryArtifactStore`、`Artifact`、`ArtifactRef` 支持大型结果引用。
 - `GraphEngine` 将 full artifact 放进 `Run.artifacts`，memory/context 只保留 refs。
 

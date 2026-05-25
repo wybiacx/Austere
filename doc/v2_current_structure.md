@@ -23,7 +23,17 @@ core_v2/
 │       ├── base.py                 # ContextBuilder protocol
 │       └── full_history.py         # FullHistoryBuilder
 ├── llm/
-│   └── __init__.py                 # re-export v1 BaseLLM / LLMFactory
+│   ├── base.py                     # BaseLLM, LLMCallResult, StreamChunk
+│   ├── factory.py                  # LLMFactory
+│   ├── openai_compatible.py        # shared OpenAI-compatible streaming adapter
+│   ├── deepseek.py                 # DeepSeek provider
+│   ├── openrouter.py               # OpenRouter provider
+│   └── local_llm.py                # local OpenAI-compatible provider
+├── mcp/
+│   └── servers/
+│       ├── safe_server.py          # safe MCP tools
+│       ├── filesystem_server.py    # filesystem MCP server
+│       └── bash_server.py          # bash MCP server
 ├── orchestration/
 │   ├── graph.py                    # Graph, Edge, ConditionalRoute
 │   ├── spec.py                     # CompiledGraph
@@ -49,6 +59,11 @@ core_v2/
     ├── result.py                   # ToolResult
     ├── policy/
     │   └── set.py                  # PolicySet, PolicyRule, PolicyResult
+    ├── builtins/
+    │   ├── calculator.py           # local calculator tool
+    │   ├── datetime_tool.py        # local time tool
+    │   ├── python_exec.py          # local Python execution tool
+    │   └── provider.py             # build_local_provider()
     └── providers/
         ├── base.py                 # ToolProvider, ToolDefinition, RiskLevel
         ├── local.py                # LocalToolProvider
@@ -62,6 +77,7 @@ tests/v2/
 ├── test_m1_reflection.py
 ├── test_m2_tools.py
 ├── test_m3_context.py
+├── test_runtime_v2.py
 ├── react_playground.py
 
 app/                                # v2 REPL 接入（M4）
@@ -113,6 +129,12 @@ tests/tui/
 - `InMemoryArtifactStore` is the current default attached to `Run.artifacts`.
 
 `GraphEngine` stores full artifacts from `ToolObservation.result.artifacts` into `run.artifacts`, appends artifact refs to `MemoryStore`, and replaces the observation's artifacts with refs before appending the tool observation. This keeps large content out of LLM context while preserving traceability.
+
+## LLM Layer
+
+`core_v2/llm/` owns the model abstraction used by v2 runtime and graph nodes. It mirrors the v1 provider shape (`BaseLLM.generate()`, `BaseLLM.generate_stream()`, `StreamChunk`, `LLMFactory`) but lives under `core_v2` so v2 app/runtime code does not import from `core.llm`.
+
+Current providers are OpenAI-compatible adapters for DeepSeek, OpenRouter, and local vLLM. The v1 `core/llm/` package remains available for v1 agents and playgrounds.
 
 ## Orchestration Layer
 
@@ -254,7 +276,9 @@ LLM stream chunks
 
 `PolicySet` supports policy rules that can allow, deny, or require approval, and policy decisions can control whether the current batch or graph continues.
 
-`MCPToolProvider` is a v2 provider implemented against the MCP SDK. It does not import v1 `MCPToolManager`. The default config factory can still launch existing v1 MCP server modules by string path, which keeps server implementations reusable without coupling v2 to the v1 manager.
+`core_v2.tools.builtins` owns the default in-process local tools for v2 (`calculator`, `get_current_time`, `run_python`) and exposes `build_local_provider()` for `AgentRuntimeV2` and the playground. v2 no longer imports these tool implementations from `core/tools/`.
+
+`MCPToolProvider` is a v2 provider implemented against the MCP SDK. It does not import v1 `MCPToolManager`. The default config factory launches `core_v2.mcp.servers.*` modules by string path, keeping server process wiring under v2.
 
 ## Agent Graphs
 

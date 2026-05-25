@@ -9,7 +9,7 @@ uv sync                                     # Install dependencies (uses .venv)
 uv run pytest                               # Run all unit tests
 uv run pytest -m integration                # Run only integration tests (requires API keys)
 uv run pytest path/to/test.py               # Run a single test file
-uv run pytest tests/v2                      # Run core_v2 M0-M3 regression tests
+uv run pytest tests/v2                      # Run core_v2 M0-M4 regression tests
 uv run pytest tests/tui/test_events_v2.py   # v2 typed event → TUI rendering regression (M4)
 PYTHONPATH=. python main.py                 # Launch v1 REPL (in-process ToolRegistry)
 PYTHONPATH=. python main.py --mcp           # Launch v1 REPL (MCP safe tools only, sandbox mode)
@@ -60,7 +60,10 @@ M2-M4 currently includes:
 - `runtime/`: `Run`, `RunState`, `Step`, `StepOutput`, `Usage`, `Event`, `EventKind`
 - `context/`: `MemoryStore` (`ItemKind.SUMMARY`, `append_summary`, `latest_summary`, `items_after`), `ContextWindow`, `ContextBuilder`, `FullHistoryBuilder`, `AdaptiveHistoryBuilder`, `TokenCounter`, `TiktokenCounter`
 - `artifacts/`: `Artifact`, `ArtifactRef`, `ArtifactStore`, `InMemoryArtifactStore`
+- `llm/`: v2-owned `BaseLLM`, `LLMFactory`, OpenAI-compatible adapter, DeepSeek, OpenRouter, and local vLLM providers
 - `tools/`: `ToolCall`, `ToolInvocation`, `ToolResult`, `ToolObservation`, `ToolApprovalResult`, `ToolExecutionOutcome`, `ToolAuditKind`, `ToolAuditEvent`, `ToolExecutor`, `ToolProvider`, `LocalToolProvider`, `MCPToolProvider`, `PolicySet`
+- `tools/builtins/`: v2 local calculator, get_current_time, run_python, and `build_local_provider()`
+- `mcp/servers/`: v2 safe/filesystem/bash MCP server module entrypoints used by the v2 default config factory
 - `orchestration/`: `Graph`, `Edge`, `ConditionalRoute`, `CompiledGraph`, `GraphEngine`, `Node`, `NodeContext`, `NodeResult` (含 `summary` 字段), `DispatchContextBuilder`, `PolicyContextBuilder`
 - `orchestration/nodes/`: `ContextGateNode`, `LLMNode`, `ToolNode`, `SummarizeNode`
 - `agents/`: `build_react_graph()`, `build_plan_solve_graph()`, `build_reflection_graph()`
@@ -87,7 +90,9 @@ Important v2 boundaries:
 - `ToolExecutor.execute()` is the single strategy entry point for policy, approval, provider invocation, and audit emission. `ToolNode` stays thin: it parses arguments, delegates to the executor, adapts tools-layer `ToolAuditEvent` to runtime `EventKind`, and honors `continue_batch` / `continue_graph`.
 - Tool execution returns `ToolExecutionOutcome` with a `ToolResult`; agent memory stores `ToolObservation`; context projection converts observations to OpenAI tool messages.
 - Full `Artifact` objects are stored in `Run.artifacts`; memory and context store/project `ArtifactRef` values and summaries only.
-- v2 MCP lives in `core_v2/tools/providers/mcp.py` and does not import or wrap v1 `core.mcp.client.MCPToolManager`. The v2 config factory may launch existing `core.mcp.servers.*` modules by string path.
+- v2 LLM lives in `core_v2/llm/`; v1 `core/llm/` remains for the learning baseline.
+- v2 local default tools live in `core_v2/tools/builtins/` and are registered through `build_local_provider()`.
+- v2 MCP lives in `core_v2/tools/providers/mcp.py` and does not import or wrap v1 `core.mcp.client.MCPToolManager`. The v2 config factory launches `core_v2.mcp.servers.*` modules by string path.
 - `GraphEngine` records typed events and steps. If a node raises, it emits `NODE_FAILED`, records a failed step, keeps `current_node` at the failing node, and re-raises.
 - **v2 REPL boundaries (M4)**: `main.py --v2` routes to `app/repl_v2.py`. `tui/events_v2.py` dispatches `EventKind` to handlers; `gate` lifecycle is silenced, `compact` lifecycle is bordered, `POLICY_DECIDED(allow)` is silenced, and `EventKind.CONTENT` is intentionally NOT rendered because v2 `LLMNode` emits it after `TEXT_DELTA` as a summary and rendering both produces duplicates. `AgentRuntimeV2` owns one session-scoped `Run` for the whole REPL session, while `run_react_v2()` rebuilds `CompiledGraph` per turn so each turn gets fresh `AdaptiveHistoryBuilder` instances bound to current tool schemas and temporarily replaces `ToolExecutor.approval_callback` with the cursor-wrapped variant during the run. `ROLE_PROMPT` is injected by the LLM context builder, not stored as a memory item.
 
@@ -141,7 +146,7 @@ Agent playgrounds: `tests/agent/*_playground.py` (v1) and `tests/v2/react_playgr
 
 ### LLM layer
 
-`BaseLLM` — `generate(messages, tools)` (non-streaming) and `generate_stream(messages, tools)` (streaming SSE). `StreamChunk.delta_type` is `"text"`, `"reasoning"`, `"tool_call"`, or `"done"`. DeepSeek uses `reasoning_content`, OpenAI/GPT uses `reasoning`. Tool call deltas arrive fragmented by `tool_index`. `LLMFactory.create_llm(provider, model_name, api_key, **kwargs)` dispatches by provider (`"deepseek"`, `"openrouter"`, `"local"`). Extra `**kwargs` flow into every API call.
+`core/llm/` and `core_v2/llm/` expose the same model API shape. `BaseLLM` defines `generate(messages, tools)` (non-streaming) and `generate_stream(messages, tools)` (streaming SSE). `StreamChunk.delta_type` is `"text"`, `"reasoning"`, `"tool_call"`, or `"done"`. DeepSeek uses `reasoning_content`, OpenAI/GPT uses `reasoning`. Tool call deltas arrive fragmented by `tool_index`. `LLMFactory.create_llm(provider, model_name, api_key, **kwargs)` dispatches by provider (`"deepseek"`, `"openrouter"`, `"local"`). Extra `**kwargs` flow into every API call. v2 runtime imports from `core_v2.llm`; v1 keeps using `core.llm`.
 
 ### Logger
 
@@ -184,6 +189,10 @@ Agent ──> MCPToolManager ──stdio──> safe_server       (calculate, ge
 | `core/mcp/servers/bash_server.py` | run_bash; sandbox or host mode with command/path guardrails |
 
 `MCPToolManager` interface matches `ToolRegistry`: `get_schemas(allowlist, exclude)`, `execute(name, arguments)`, `requires_approval(name)`. MCP tests are standalone scripts, not pytest (subprocess lifecycle conflicts with pytest-asyncio).
+
+### MCP tool system (v2)
+
+`core_v2/tools/providers/mcp.py` implements `MCPToolProvider` directly against the MCP SDK. It does not import or wrap v1 `MCPToolManager`. `core_v2/tools/providers/mcp_config.py` starts `core_v2.mcp.servers.safe_server`, `filesystem_server`, and `bash_server` by module path. Approval and risk policy stay in v2 `PolicySet` / `ToolExecutor`; the server modules remain stateless tool processes.
 
 ### Test infrastructure
 
