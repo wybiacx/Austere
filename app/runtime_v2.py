@@ -50,6 +50,8 @@ class AgentRuntimeV2:
     token_budget: int = 200000
     compact_threshold: float = 0.8
     force_compact: bool = False
+    minimal_env: bool = False
+    env_allow: list[str] = field(default_factory=list)
 
     run: Run = field(init=False)
     memory: MemoryStore = field(init=False)
@@ -78,6 +80,8 @@ class AgentRuntimeV2:
                 servers=self.mcp_servers,
                 mode=self.mcp_mode,
                 workspace=self.mcp_workspace,
+                minimal_env=self.minimal_env,
+                env_allow=self.env_allow,
             )
             self.provider = await build_mcp_provider(configs)
         else:

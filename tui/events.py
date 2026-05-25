@@ -50,7 +50,7 @@ def format_tool_result_preview(
 
 
 def format_tool_approval_detail(name: str, args: str) -> str:
-    if name != "run_bash":
+    if name not in ("run_bash", "bash"):
         return format_tool_call(f"{name}({args})")
 
     try:
@@ -64,7 +64,7 @@ def format_tool_approval_detail(name: str, args: str) -> str:
     command = str(parsed["command"])
     timeout = parsed.get("timeout")
     timeout_label = f" timeout={timeout}" if timeout is not None else ""
-    return f"run_bash command{timeout_label}:\n{command}"
+    return f"{name} command{timeout_label}:\n{command}"
 
 
 def on_event_styled(phase: str, event_type: str, detail: str):

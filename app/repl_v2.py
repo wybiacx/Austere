@@ -32,6 +32,8 @@ async def repl_v2(
     token_budget: int = 800000,
     compact_threshold: float = 0.8,
     max_steps: int = 30,
+    minimal_env: bool = False,
+    env_allow: list[str] | None = None,
 ) -> None:
     model_name = resolve_model_name(provider, model)
     llm_config = resolve_config(provider, model_name)
@@ -51,6 +53,8 @@ async def repl_v2(
         max_steps=max_steps,
         token_budget=token_budget,
         compact_threshold=compact_threshold,
+        minimal_env=minimal_env,
+        env_allow=env_allow or [],
     )
     await runtime.start(approval_callback=on_tool_approval_v2)
 

@@ -13,6 +13,7 @@ Usage (v2 — core_v2 ReAct graph runtime, M4):
   python main.py --v2 --mcp
   python main.py --v2 --mcp --mcp-mode host --mcp-workspace /home/user/projects
   python main.py --v2 --token-budget 16000 --compact-threshold 0.8 --max-steps 30
+  python main.py --v2 --mcp --mcp-mode host --mcp-workspace /tmp/w --minimal-env --env-allow FOO,BAR
 """
 
 import argparse
@@ -67,6 +68,16 @@ def parse_args() -> argparse.Namespace:
         default=30,
         help="(v2) Maximum graph steps per turn",
     )
+    parser.add_argument(
+        "--minimal-env",
+        action="store_true",
+        help="(v2 MCP) Only expose whitelisted env vars to bash subprocesses",
+    )
+    parser.add_argument(
+        "--env-allow",
+        default="",
+        help="(v2 MCP) Extra env vars to inherit (comma-separated), only meaningful with --minimal-env",
+    )
     return parser.parse_args()
 
 
@@ -75,6 +86,9 @@ def main():
     workspace = None
     if args.mcp_workspace:
         workspace = [path.strip() for path in args.mcp_workspace.split(",") if path.strip()]
+    env_allow = None
+    if args.env_allow:
+        env_allow = [v.strip() for v in args.env_allow.split(",") if v.strip()]
 
     try:
         if args.v2:
@@ -88,6 +102,8 @@ def main():
                     token_budget=args.token_budget,
                     compact_threshold=args.compact_threshold,
                     max_steps=args.max_steps,
+                    minimal_env=args.minimal_env,
+                    env_allow=env_allow,
                 )
             )
         else:

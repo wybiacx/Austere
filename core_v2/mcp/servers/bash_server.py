@@ -1,5 +1,5 @@
 """
-MCP server for shell command execution: run_bash.
+MCP server for shell command execution: bash.
 
 Two modes:
   sandbox (default): Resource limits, isolated temp directory, restricted env,
@@ -28,14 +28,76 @@ mcp = FastMCP("bash", log_level="WARNING")
 
 _mode: str = "sandbox"
 _workspace: list[str] = []
+_minimal_env: bool = False
+_env_allow: list[str] = []
 
-_MAX_OUTPUT_CHARS = 10_000
-_MAX_TIMEOUT = 120
+_DEFAULT_WHITELIST = frozenset({
+    "PATH", "HOME", "SHELL", "USER", "LOGNAME", "PWD",
+    "LANG", "LC_ALL", "TERM",
+    "VIRTUAL_ENV", "CONDA_PREFIX", "CONDA_DEFAULT_ENV",
+    "PYTHONPATH", "PYTHONUNBUFFERED",
+    "NODE_PATH", "NVM_DIR",
+    "CARGO_HOME", "RUSTUP_HOME", "GOPATH", "JAVA_HOME",
+    "LD_LIBRARY_PATH",
+    "SSH_AUTH_SOCK", "GPG_TTY",
+    "DISPLAY", "WAYLAND_DISPLAY",
+    "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+    "COLORTERM", "NO_COLOR",
+    "EDITOR", "VISUAL", "PAGER",
+    "MAKEFLAGS",
+})
 
-_RLIMITS = {
+_SENSITIVE_PATTERNS = re.compile(
+    r".*(?:_API_KEY|_API_SECRET|_TOKEN|_SECRET|_PASSWORD|_CREDENTIAL|_SECRET_KEY)$",
+    re.IGNORECASE,
+)
+
+_SENSITIVE_EXACT = frozenset({
+    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+})
+
+
+def _is_sensitive(name: str) -> bool:
+    if name in _SENSITIVE_EXACT:
+        return True
+    return bool(_SENSITIVE_PATTERNS.match(name))
+
+
+def _build_env(cwd: str, *, sandbox: bool) -> dict[str, str]:
+    if _minimal_env:
+        env = {
+            k: v for k, v in os.environ.items()
+            if k in _DEFAULT_WHITELIST or k in _env_allow
+        }
+    else:
+        env = {k: v for k, v in os.environ.items() if not _is_sensitive(k)}
+
+    env["PWD"] = cwd
+    if sandbox:
+        env["HOME"] = cwd
+        env["TMPDIR"] = cwd
+    else:
+        env.setdefault("HOME", cwd)
+        env.setdefault("TMPDIR", cwd)
+    if "PATH" not in env:
+        env["PATH"] = "/usr/bin:/bin"
+    return env
+
+
+_MAX_OUTPUT_CHARS = 50_000
+_MAX_TIMEOUT_SANDBOX = 120
+_MAX_TIMEOUT_HOST = 600
+
+_SANDBOX_RLIMITS = {
     resource.RLIMIT_CPU: (60, 60),
     resource.RLIMIT_AS: (536870912, 536870912),
     resource.RLIMIT_NOFILE: (256, 256),
+}
+
+_HOST_RLIMITS = {
+    resource.RLIMIT_CPU: (300, 300),
+    resource.RLIMIT_AS: (4294967296, 4294967296),  # 4 GB
+    resource.RLIMIT_NOFILE: (1024, 1024),
 }
 
 _UNSHARE_AVAILABLE = shutil.which("unshare") is not None
@@ -192,9 +254,10 @@ def _check_rm_targets(command: str, roots: list[str] | None) -> None:
             i += 1
 
 
-def _set_limits() -> None:
+def _set_limits(sandbox: bool) -> None:
     os.umask(0o077)
-    for rlimit, soft_hard in _RLIMITS.items():
+    limits = _SANDBOX_RLIMITS if sandbox else _HOST_RLIMITS
+    for rlimit, soft_hard in limits.items():
         try:
             resource.setrlimit(rlimit, soft_hard)
         except (ValueError, OSError):
@@ -202,16 +265,16 @@ def _set_limits() -> None:
 
 
 @mcp.tool()
-def run_bash(command: str, timeout: int = 30) -> str:
+def bash(command: str, timeout: int = 30) -> str:
     """Execute a shell command and capture stdout, stderr, and exit code.
 
-    Sandbox mode: runs in an isolated temp directory with resource limits.
-    Host mode: runs in the workspace directory with resource limits and a
+    Sandbox mode: runs in an isolated temp directory with tight resource limits.
+    Host mode: runs in the workspace directory with generous limits and a
     safety blocklist.
 
     Args:
         command: Shell command to execute.
-        timeout: Maximum execution time in seconds (default 30, max 120).
+        timeout: Maximum execution time in seconds (default 30, max 120 sandbox / 600 host).
     """
     if not command or not command.strip():
         return "Error: empty command"
@@ -223,24 +286,18 @@ def run_bash(command: str, timeout: int = 30) -> str:
     except ValueError as e:
         return f"Error: {e}"
 
-    timeout = min(timeout, _MAX_TIMEOUT)
+    sandbox = _mode == "sandbox"
+    max_timeout = _MAX_TIMEOUT_SANDBOX if sandbox else _MAX_TIMEOUT_HOST
+    timeout = min(timeout, max_timeout)
 
-    if _mode == "sandbox":
-        # Private working dir plus path guardrails. OS-level filesystem
-        # isolation still requires running the server inside a container.
+    if sandbox:
         cwd = tempfile.mkdtemp(prefix="agentic_learn_bash_")
-        env = {"PATH": "/usr/bin:/bin", "HOME": cwd, "TMPDIR": cwd}
         should_cleanup = True
     else:
-        # Host mode — work in the real workspace with a restricted environment.
         cwd = _workspace[0]
-        env = {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "HOME": cwd,
-            "TMPDIR": cwd,
-            "PWD": cwd,
-        }
         should_cleanup = False
+
+    env = _build_env(cwd, sandbox=sandbox)
 
     try:
         result = subprocess.run(
@@ -251,7 +308,7 @@ def run_bash(command: str, timeout: int = 30) -> str:
             timeout=timeout,
             cwd=cwd,
             env=env,
-            preexec_fn=_set_limits,
+            preexec_fn=lambda: _set_limits(sandbox),
         )
         parts: list[str] = []
         if result.stdout:
@@ -284,10 +341,14 @@ def main():
         "--workspace", default="",
         help="Workspace directory for host mode (first entry used as CWD)"
     )
+    parser.add_argument("--minimal-env", action="store_true", help="Only inherit whitelisted env vars")
+    parser.add_argument("--env-allow", action="append", default=[], help="Extra env vars to inherit (repeatable)")
     args, _ = parser.parse_known_args()
 
-    global _mode, _workspace
+    global _mode, _workspace, _minimal_env, _env_allow
     _mode = args.mode
+    _minimal_env = args.minimal_env
+    _env_allow = args.env_allow
 
     if _mode == "host":
         _workspace = [p.strip() for p in args.workspace.split(",") if p.strip()]

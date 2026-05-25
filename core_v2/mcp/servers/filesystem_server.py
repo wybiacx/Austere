@@ -1,5 +1,6 @@
 """
-MCP server for filesystem operations: read_file, write_file.
+MCP server for filesystem operations: read_file, write_file, list_directory,
+grep, file_info.
 
 Two modes:
   sandbox (default): Relative paths only, rooted in a private temp directory.
@@ -12,8 +13,13 @@ Usage:
 
 import argparse
 import atexit
+import datetime
+import fnmatch
+import json
 import os
+import re
 import shutil
+import stat as stat_module
 import sys
 import tempfile
 
@@ -73,14 +79,35 @@ def _resolve(path: str) -> str:
     )
 
 
+_DEFAULT_MAX_CHARS = 50_000
+
+
+def _json_result(data) -> str:
+    return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True)
+
+
 @mcp.tool()
-def read_file(path: str, encoding: str = "utf-8") -> str:
-    """Read the contents of a file from the filesystem.
+def read_file(
+    path: str,
+    offset: int = 0,
+    limit: int = -1,
+    max_chars: int = _DEFAULT_MAX_CHARS,
+    encoding: str = "utf-8",
+) -> str:
+    """Read the contents of a file, with optional line-range pagination.
 
     Args:
         path: Absolute or relative path to the file.
+        offset: 1-based line number to start from. 0 means from the beginning.
+        limit: Max lines to return. -1 means all lines.
+        max_chars: Maximum characters to return (soft cap, truncated with notice).
         encoding: File encoding, defaults to 'utf-8'.
     """
+    if offset < 0:
+        return "Error: offset must be >= 0"
+    if offset == 0:
+        offset = 1
+
     try:
         safe_path = _resolve(path)
     except PermissionError as e:
@@ -88,11 +115,31 @@ def read_file(path: str, encoding: str = "utf-8") -> str:
 
     try:
         with open(safe_path, "r", encoding=encoding) as f:
-            return f.read()
+            content = f.read()
     except FileNotFoundError:
         return f"Error: file not found: {safe_path}"
     except Exception as e:
         return f"Error reading file: {e}"
+
+    lines = content.splitlines(keepends=True)
+    total_lines = len(lines)
+
+    start = offset - 1
+    if start >= total_lines:
+        return f"Error: offset {offset} exceeds file length ({total_lines} lines)"
+
+    end = total_lines if limit < 0 else min(start + limit, total_lines)
+    selected = lines[start:end]
+
+    result = "".join(selected)
+    truncated = len(result) > max_chars
+    if truncated:
+        result = result[:max_chars]
+
+    header = f"[{start + 1}:{end} of {total_lines} lines]"
+    if truncated:
+        header += f" [truncated to {max_chars} chars]"
+    return f"{header}\n{result}"
 
 
 @mcp.tool()
@@ -116,6 +163,174 @@ def write_file(path: str, content: str, encoding: str = "utf-8") -> str:
         return f"Successfully wrote {len(content)} bytes to {safe_path}"
     except Exception as e:
         return f"Error writing file: {e}"
+
+
+@mcp.tool()
+def list_directory(path: str = ".", recursive: bool = False) -> str:
+    """List directory contents with file metadata.
+
+    Args:
+        path: Directory path. Defaults to current directory.
+        recursive: Whether to recurse into subdirectories (max depth 3).
+    """
+    try:
+        safe_path = _resolve(path)
+    except PermissionError as e:
+        return f"Error: {e}"
+
+    if not os.path.isdir(safe_path):
+        return f"Error: not a directory: {safe_path}"
+
+    max_depth = 3 if recursive else 1
+    entries: list[dict] = []
+    _walk_dir(safe_path, entries, max_depth, current_depth=1)
+    return _json_result({"path": safe_path, "entries": entries})
+
+
+def _walk_dir(root: str, entries: list[dict], max_depth: int, current_depth: int) -> None:
+    if current_depth > max_depth:
+        return
+    try:
+        with os.scandir(root) as it:
+            for item in sorted(it, key=lambda e: (not e.is_dir(), e.name.lower())):
+                try:
+                    st = item.stat()
+                except OSError:
+                    st = None
+                entry = {
+                    "name": item.name,
+                    "type": "dir" if item.is_dir() else "file",
+                    "size": st.st_size if st else 0,
+                    "modified": datetime.datetime.fromtimestamp(
+                        st.st_mtime, tz=datetime.timezone.utc
+                    ).isoformat() if st else "",
+                }
+                entries.append(entry)
+                if item.is_dir() and current_depth < max_depth:
+                    _walk_dir(item.path, entries, max_depth, current_depth + 1)
+    except PermissionError:
+        pass
+
+
+@mcp.tool()
+def grep(
+    pattern: str,
+    path: str = ".",
+    include: str = "*",
+    max_matches: int = 50,
+    ignore_case: bool = False,
+) -> str:
+    """Search for a regex pattern in files.
+
+    Args:
+        pattern: Python regular expression to search for.
+        path: File or directory to search in. Directories are recursed.
+        include: Glob pattern to filter filenames (e.g. "*.py"). Default "*".
+        max_matches: Maximum matches to return, capped at 100.
+        ignore_case: Case-insensitive matching.
+    """
+    try:
+        safe_path = _resolve(path)
+    except PermissionError as e:
+        return f"Error: {e}"
+
+    max_matches = max(1, min(max_matches, 100))
+    flags = re.IGNORECASE if ignore_case else 0
+
+    try:
+        compiled = re.compile(pattern, flags)
+    except re.error as e:
+        return f"Error: invalid regex: {e}"
+
+    matches: list[dict] = []
+    if os.path.isfile(safe_path):
+        _grep_file(safe_path, compiled, matches, max_matches)
+    elif os.path.isdir(safe_path):
+        _grep_dir(safe_path, compiled, include, matches, max_matches)
+    else:
+        return f"Error: path not found: {safe_path}"
+
+    truncated = len(matches) >= max_matches
+    return _json_result({
+        "pattern": pattern,
+        "path": safe_path,
+        "matched": bool(matches),
+        "match_count_returned": len(matches),
+        "truncated": truncated,
+        "matches": matches,
+    })
+
+
+def _grep_file(filepath: str, compiled: re.Pattern, matches: list[dict], max_matches: int) -> None:
+    try:
+        with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+            for lineno, line in enumerate(f, 1):
+                if compiled.search(line):
+                    matches.append({
+                        "file": filepath,
+                        "line": lineno,
+                        "text": line.rstrip("\n")[:500],
+                    })
+                    if len(matches) >= max_matches:
+                        return
+    except (PermissionError, OSError):
+        pass
+
+
+def _grep_dir(
+    root: str, compiled: re.Pattern, include: str,
+    matches: list[dict], max_matches: int, max_depth: int = 5,
+) -> None:
+    for dirpath, dirnames, filenames in os.walk(root):
+        depth = dirpath[len(root):].count(os.sep)
+        if depth >= max_depth:
+            dirnames.clear()
+        dirnames.sort()
+        for fname in sorted(filenames):
+            if not fnmatch.fnmatch(fname, include):
+                continue
+            filepath = os.path.join(dirpath, fname)
+            _grep_file(filepath, compiled, matches, max_matches)
+            if len(matches) >= max_matches:
+                return
+
+
+@mcp.tool()
+def file_info(path: str) -> str:
+    """Get detailed metadata about a file or directory.
+
+    Args:
+        path: Absolute or relative path to the file or directory.
+    """
+    try:
+        safe_path = _resolve(path)
+    except PermissionError as e:
+        return f"Error: {e}"
+
+    try:
+        st = os.stat(safe_path)
+    except FileNotFoundError:
+        return f"Error: not found: {safe_path}"
+    except Exception as e:
+        return f"Error: {e}"
+
+    mode = st.st_mode
+    perms = stat_module.filemode(mode)[1:] if hasattr(stat_module, "filemode") else oct(mode)[-3:]
+    return _json_result({
+        "path": safe_path,
+        "exists": True,
+        "type": "dir" if stat_module.S_ISDIR(mode) else "file",
+        "size": st.st_size,
+        "permissions": perms,
+        "modified": datetime.datetime.fromtimestamp(
+            st.st_mtime, tz=datetime.timezone.utc
+        ).isoformat(),
+        "accessed": datetime.datetime.fromtimestamp(
+            st.st_atime, tz=datetime.timezone.utc
+        ).isoformat(),
+        "inode": st.st_ino,
+        "nlink": st.st_nlink,
+    })
 
 
 def main():

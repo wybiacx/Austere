@@ -94,11 +94,11 @@ def test_policy_allow_is_silent(fragments):
 
 def test_policy_deny_is_rendered(fragments):
     events_v2.on_event_v2(_event(
-        EventKind.POLICY_DECIDED, decision="deny", name="run_bash", reason="not allowed", rule="r1"
+        EventKind.POLICY_DECIDED, decision="deny", name="bash", reason="not allowed", rule="r1"
     ))
     text = _collect_text(fragments)
     assert "deny" in text
-    assert "run_bash" in text
+    assert "bash" in text
 
 
 def test_tool_call_started_formats_call(fragments):
@@ -122,7 +122,7 @@ def test_tool_call_completed_with_ok_status(fragments):
 def test_tool_call_completed_with_exit_code(fragments):
     events_v2.on_event_v2(_event(
         EventKind.TOOL_CALL_COMPLETED,
-        name="run_bash",
+        name="bash",
         status="ok",
         text="hello\n[exit code: 0]",
     ))
@@ -133,7 +133,7 @@ def test_tool_call_completed_with_exit_code(fragments):
 
 def test_tool_call_completed_with_denied_status(fragments):
     events_v2.on_event_v2(_event(
-        EventKind.TOOL_CALL_COMPLETED, name="run_bash", status="denied", text="user denied"
+        EventKind.TOOL_CALL_COMPLETED, name="bash", status="denied", text="user denied"
     ))
     text = _collect_text(fragments)
     assert "Denied" in text or "denied" in text
@@ -190,7 +190,7 @@ async def test_on_tool_approval_v2_auto_mode_skips_prompt():
     set_ui_status(approval_auto=True)
     try:
         invocation = ToolInvocation(
-            tool_name="run_bash",
+            tool_name="bash",
             arguments={"command": "ls"},
             run_id="r1",
             node_id="tools",

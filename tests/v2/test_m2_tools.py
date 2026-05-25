@@ -67,7 +67,7 @@ class TwoToolThenFinalLLM:
         self.messages_seen.append(messages)
         if self.calls == 1:
             yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="call_1")
-            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="run_bash")
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="bash")
             yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"command": "rm output.txt"}')
             yield StreamChunk(delta_type="tool_call", tool_index=1, tool_id="call_2")
             yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="echo")
@@ -88,7 +88,7 @@ class TwoToolThenFinalLLM:
 def _provider() -> LocalToolProvider:
     provider = LocalToolProvider()
     provider.register(
-        "run_bash",
+        "bash",
         "Run a command.",
         {
             "type": "object",
@@ -149,7 +149,7 @@ async def test_m2_approval_with_feedback_skips_remaining_tools_and_replans():
         on_event=events.append,
     )
 
-    assert [approval.tool_name for approval in approvals] == ["run_bash"]
+    assert [approval.tool_name for approval in approvals] == ["bash"]
     assert run.state.done is True
     assert run.state.steps[-1].output.text == "replanned"
     tool_observations = run.state.steps[2].output.tool_observations
@@ -178,7 +178,7 @@ async def test_m2_approval_required_event_is_emitted_before_approval_callback():
     run = Run(id="run_m2_event_timing", memory=memory)
 
     await GraphEngine(max_steps=10).run(
-        build_react_graph(ToolThenFinalLLM("run_bash"), executor),
+        build_react_graph(ToolThenFinalLLM("bash"), executor),
         run,
         on_event=events.append,
     )
@@ -195,7 +195,7 @@ async def test_m2_approval_denial_without_feedback_stops_graph_after_tool_node()
     run = Run(id="run_m2_stop", memory=memory)
 
     await GraphEngine(max_steps=10).run(
-        build_react_graph(ToolThenFinalLLM("run_bash"), executor),
+        build_react_graph(ToolThenFinalLLM("bash"), executor),
         run,
     )
 
@@ -203,7 +203,7 @@ async def test_m2_approval_denial_without_feedback_stops_graph_after_tool_node()
     assert [step.node_id for step in run.state.steps] == ["gate", "llm", "tools"]
     observation = run.state.steps[-1].output.tool_observations[0]
     assert observation.result.status == "denied"
-    assert observation.result.text == "User denied execution of tool 'run_bash'."
+    assert observation.result.text == "User denied execution of tool 'bash'."
 
 
 @pytest.mark.asyncio
@@ -223,7 +223,7 @@ async def test_m2_approval_feedback_does_not_force_graph_to_continue():
     run = Run(id="run_m2_stop_with_feedback", memory=memory)
 
     await GraphEngine(max_steps=10).run(
-        build_react_graph(ToolThenFinalLLM("run_bash"), executor),
+        build_react_graph(ToolThenFinalLLM("bash"), executor),
         run,
     )
 
@@ -241,7 +241,7 @@ async def test_m2_policy_deny_does_not_request_approval_and_replans():
         [
             PolicyRule(
                 decision=PolicyDecision.DENY,
-                tool_names=frozenset({"run_bash"}),
+                tool_names=frozenset({"bash"}),
                 reason="blocked by policy",
             )
         ]
@@ -250,7 +250,7 @@ async def test_m2_policy_deny_does_not_request_approval_and_replans():
     run = Run(id="run_m2_policy_deny", memory=memory)
 
     await GraphEngine(max_steps=10).run(
-        build_react_graph(ToolThenFinalLLM("run_bash"), executor),
+        build_react_graph(ToolThenFinalLLM("bash"), executor),
         run,
     )
 
@@ -268,7 +268,7 @@ async def test_m2_policy_deny_can_stop_graph():
         [
             PolicyRule(
                 decision=PolicyDecision.DENY,
-                tool_names=frozenset({"run_bash"}),
+                tool_names=frozenset({"bash"}),
                 reason="hard block",
                 continue_graph=False,
             )
@@ -278,7 +278,7 @@ async def test_m2_policy_deny_can_stop_graph():
     run = Run(id="run_m2_policy_stop", memory=memory)
 
     await GraphEngine(max_steps=10).run(
-        build_react_graph(ToolThenFinalLLM("run_bash"), executor),
+        build_react_graph(ToolThenFinalLLM("bash"), executor),
         run,
     )
 
@@ -482,14 +482,14 @@ def test_m2_mcp_config_factory_builds_default_server_configs(monkeypatch):
     assert [config.name for config in sandbox] == ["safe"]
     assert sandbox[0].args[:2] == ["-m", "core_v2.mcp.servers.safe_server"]
     assert sandbox[0].env == {"TAVILY_API_KEY": "tvly-test"}
-    assert sandbox[0].risk_overrides["run_python"] == RiskLevel.RUNS_CODE
+    assert sandbox[0].risk_overrides["web_search"] == RiskLevel.NETWORK
     assert [config.name for config in host] == ["safe", "filesystem", "bash"]
     filesystem = next(config for config in host if config.name == "filesystem")
     bash = next(config for config in host if config.name == "bash")
     assert filesystem.args[:2] == ["-m", "core_v2.mcp.servers.filesystem_server"]
     assert bash.args[:2] == ["-m", "core_v2.mcp.servers.bash_server"]
     assert filesystem.risk_overrides["write_file"] == RiskLevel.WRITES_FS
-    assert bash.risk_overrides["run_bash"] == RiskLevel.RUNS_CODE
+    assert bash.risk_overrides["bash"] == RiskLevel.RUNS_CODE
 
 
 def test_m2_mcp_config_factory_requires_workspace_for_host_tools():
