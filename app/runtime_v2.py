@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import inspect
 import uuid
 
 from core_v2.llm import LLMFactory
@@ -46,7 +47,7 @@ class AgentRuntimeV2:
     mcp_workspace: list[str] | None = None
     mcp_servers: list[str] | None = None
     max_steps: int = 30
-    token_budget: int = 800000
+    token_budget: int = 200000
     compact_threshold: float = 0.8
     force_compact: bool = False
 
@@ -91,13 +92,9 @@ class AgentRuntimeV2:
         close = getattr(self.provider, "close", None)
         if close is None:
             return
-        import asyncio
-        import inspect
 
         result = close()
         if inspect.isawaitable(result):
-            await result
-        elif asyncio.iscoroutine(result):
             await result
 
     def clear_memory(self) -> None:

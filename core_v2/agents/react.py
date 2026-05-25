@@ -36,13 +36,13 @@ def build_react_graph(
 ) -> CompiledGraph:
     if llm_context is None:
         llm_context = AdaptiveHistoryBuilder(
-            token_budget=800000,
+            token_budget=200000,
             tools=tool_executor.schemas(),
             token_counter=TiktokenCounter(),
         )
     if compact_context is None:
         compact_context = AdaptiveHistoryBuilder(
-            token_budget=1000000,
+            token_budget=200000,
             system_prompt=COMPACT_SYSTEM_PROMPT,
             task_message=COMPACT_TASK_MESSAGE,
             token_counter=TiktokenCounter(),

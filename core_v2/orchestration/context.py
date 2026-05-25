@@ -21,11 +21,13 @@ class PolicyContextBuilder(ContextBuilder):
         *,
         token_counter: TokenCounter | None = None,
         token_budget: int = 0,
+        compact_threshold: float = 0.8,
     ):
         self._build_messages = build_messages
         self._build_tools = build_tools
         self.token_counter = token_counter
         self.token_budget = token_budget
+        self.compact_threshold = compact_threshold
 
     async def build(
         self,
@@ -38,8 +40,9 @@ class PolicyContextBuilder(ContextBuilder):
         tools = self._build_tools(store, run_id) if self._build_tools else None
         tokens = self.token_counter.count(messages, tools) if self.token_counter else 0
         truncated = 0
-        if self.token_budget > 0 and tokens > self.token_budget:
-            truncated = tokens - self.token_budget
+        if self.token_budget > 0:
+            budget_at = int(self.token_budget * self.compact_threshold)
+            truncated = max(tokens - budget_at, 0) if tokens > budget_at else 0
         return ContextWindow(
             messages=messages,
             tools=tools,
