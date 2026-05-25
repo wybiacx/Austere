@@ -244,6 +244,8 @@ graph-aware context policy 位于 `orchestration/context.py`，包含 `DispatchC
 
 默认 local tools 已收在 `core_v2.tools.builtins`：calculator、get_current_time、run_python 及 `build_local_provider()`。这让 `app/runtime_v2.py` 和 v2 playground 不再从 v1 `core.tools.*` 装配工具。
 
+v2 MCP filesystem server 目前暴露 `read_file`、`write_file`、`update_file`、`list_directory`、`grep`、`file_info`。其中 `update_file(path, old_text, new_text, expected_replacements=1, ...)` 是面向 review 的精确更新工具：只有 `old_text` 的非重叠匹配次数等于 `expected_replacements` 时才写入文件，否则返回错误且不修改文件；成功时返回 unified diff。默认 policy 把 `update_file` 标记为 `WRITES_FS`，因此和 `write_file` 一样进入审批。
+
 数据流：
 
 ```text
@@ -416,10 +418,12 @@ M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干
 事件渲染策略：
 
 - `TEXT_DELTA` 进 markdown stream；`node_id == "compact"` 时改用普通 print 避免和 LLM 主输出粘连。
-- `THINKING_DELTA` 走 dim ANSI 直接 print。
-- `TOOL_CALL_STARTED` / `TOOL_CALL_COMPLETED` / `TOOL_DENIED` 复用 v1 `format_tool_call` / `format_tool_result_preview`。
-- `POLICY_DECIDED` 在 allow 时静默；deny / require_approval 时输出。
-- `APPROVAL_REQUIRED` / `TOOL_INVOCATION_*` 静默（与 `TOOL_CALL_*` 重叠）。
+- `THINKING_DELTA` 不渲染原始 thinking 内容；`ActivityCursor` 显示常驻的动态颜色 `Thinking` 状态，避免字段本身闪烁。
+- `TOOL_CALL_STARTED` 渲染为用户可读的动作块，不再显示 `Tool Call` 标签。`read_file`、`list_directory`、`grep`、`file_info` 只展示动作；`write_file` 展示路径和内容预览；`update_file` 只展示动作摘要。
+- `TOOL_CALL_COMPLETED` 不再显示 `Tool Result` 标签。只读文件工具成功结果静默；`run_bash` / `run_python` / `calculator` 等执行类工具展示输出；`write_file` / `update_file` 展示摘要或错误。
+- `update_file` 的 diff 只在审批面板渲染，并基于 `old_text` / `new_text` 生成完整 diff，方便用户 review；执行成功后的 tool result 不重复展示 diff。
+- `POLICY_DECIDED` 在 allow 时静默；deny 显示 `Policy denied`，require approval 显示 `Review required`。
+- `APPROVAL_REQUIRED` / `TOOL_INVOCATION_*` 静默（与 policy/tool call 展示重叠）。
 - `gate` 节点的 `NODE_STARTED` / `NODE_COMPLETED` 静默；`compact` 节点输出边框。
 - `NODE_FAILED` 用 error 样式。
 - `RUN_COMPLETED` 调 `flush_markdown_stream`。

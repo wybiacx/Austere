@@ -4,7 +4,7 @@
 
 当前仓库已经完成了 v1 学习目标：能清楚展示 tool calling loop、流式输出、MCP 工具接入、REPL/TUI、Plan-Solve、Reflection 等基本模式。但如果继续叠加更复杂的 agent 编排，不应该在现有 austere agent 类里继续硬扩展。
 
-v2 的方向已经落到 `core_v2/`：保留 `core/agent/austere_*` 作为 v1/learning baseline，在旁边实现 runtime-first 原型。M0 跑通最小 ReAct；M1 把 PlanSolve、Reflection 落到 `CompiledGraph + GraphEngine + LLMNode + ToolNode + ConditionalRoute` 上；M2 已补齐 tool policy、approval/denial、artifact store、tool audit event 和 v2 MCP provider；M3 已完成 adaptive context + compact 的最小闭环；M4 已把 v2 typed Event 接入 TUI，并通过 `main.py --v2` 提供独立 v2 ReAct REPL（与 v1 REPL 并存）。所有里程碑均用 `tests/v2/` 和 `tests/tui/test_events_v2.py` 固定行为。
+v2 的方向已经落到 `core_v2/`：保留 `core/agent/austere_*` 作为 v1/learning baseline，在旁边实现 runtime-first 原型。M0 跑通最小 ReAct；M1 把 PlanSolve、Reflection 落到 `CompiledGraph + GraphEngine + LLMNode + ToolNode + ConditionalRoute` 上；M2 已补齐 tool policy、approval/denial、artifact store、tool audit event 和 v2 MCP provider；M3 已完成 adaptive context + compact 的最小闭环；M4 已把 v2 typed Event 接入 TUI，并通过 `main.py --v2` 提供独立 v2 ReAct REPL（与 v1 REPL 并存）。当前 M4 渲染已经隐藏 thinking 原文、使用面向用户的工具动作块，并为 `update_file` 在审批阶段提供完整 diff review。所有里程碑均用 `tests/v2/` 和 `tests/tui/test_events_v2.py` 固定行为。
 
 ## Current Constraints
 
@@ -52,6 +52,7 @@ M2 已经把工具执行拆成更清晰的策略入口：
 - `ToolAuditKind` / `ToolAuditEvent` 是 tools 层事件模型；`ToolNode` 负责把它适配成 runtime `EventKind`，避免 tools 层依赖 runtime。
 - `MCPToolProvider` 是 v2 provider，直接使用 MCP SDK 连接 server，不从 v1 `core.mcp.client.MCPToolManager` 导入或包装。
 - `create_default_mcp_server_configs()` 可用字符串 module path 启动 `core_v2.mcp.servers.*` server，approval/policy 留在 v2 tools 层。
+- v2 filesystem server 提供 `update_file(path, old_text, new_text, expected_replacements=1, ...)`，以精确 old/new 文本替换和 unified diff 支持可审查的文件更新；该工具按 `WRITES_FS` 风险进入审批。
 - v2 默认 in-process local tools 位于 `core_v2.tools.builtins`，由 `build_local_provider()` 注册，不再从 v1 `core.tools.*` 入口装配。
 
 模型层也已经移入 v2 边界：`core_v2.llm` 拥有 v2 runtime 使用的 `BaseLLM`、`StreamChunk`、`LLMFactory` 和 OpenAI-compatible provider 实现；v1 `core.llm` 继续保留给 learning baseline。
@@ -117,7 +118,7 @@ Node
 4. M1 已完成 Plan-Solve 和 Reflection 的 graph 组合。
 5. M2 已完成 policy、artifact、MCP provider、approval/denial 和 audit event 的最小闭环。
 6. M3 已完成 adaptive context + compact 的最小闭环：`AdaptiveHistoryBuilder` 实现 system + latest_summary + 之后全量内容投影；`ContextGateNode` 作为 ReAct 入口在普通 LLM 调用前判断 token threshold 和 `force_compact`；`TokenCounter` 估算 messages + exposed tool schemas；`SummarizeNode` 作为显式 graph 节点生成 summary；`DispatchContextBuilder` + `PolicyContextBuilder` 替代了 `GraphContextBuilder` + `NodeContextPolicy`。
-7. M4 已完成 v2 typed Event → TUI 渲染路径 + v2 ReAct REPL 接入：`tui/events_v2.py` 按 `EventKind` 派发渲染；`tui/activity.py` 新增 `wrap_event_v2`；`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py` 装配 v2 ReAct 并通过 `main.py --v2` 启动。当前交互入口只保留 ReAct；下一步应考虑 Run 持久化、断点恢复和是否拆独立仓库。
+7. M4 已完成 v2 typed Event → TUI 渲染路径 + v2 ReAct REPL 接入：`tui/events_v2.py` 按 `EventKind` 派发渲染；`tui/activity.py` 新增 `wrap_event_v2`，并用持久 `Thinking` 状态替代原始 thinking 内容输出；工具展示改为动作块，审批面板对 `update_file` 展示完整 diff；`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py` 装配 v2 ReAct 并通过 `main.py --v2` 启动。当前交互入口只保留 ReAct；下一步应考虑 Run 持久化、断点恢复和是否拆独立仓库。
 
 ## When To Create A New Repository
 

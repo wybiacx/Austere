@@ -63,7 +63,7 @@ M2-M4 currently includes:
 - `llm/`: v2-owned `BaseLLM`, `LLMFactory`, OpenAI-compatible adapter, DeepSeek, OpenRouter, and local vLLM providers
 - `tools/`: `ToolCall`, `ToolInvocation`, `ToolResult`, `ToolObservation`, `ToolApprovalResult`, `ToolExecutionOutcome`, `ToolAuditKind`, `ToolAuditEvent`, `ToolExecutor`, `ToolProvider`, `LocalToolProvider`, `MCPToolProvider`, `PolicySet`
 - `tools/builtins/`: v2 local calculator, get_current_time, run_python, and `build_local_provider()`
-- `mcp/servers/`: v2 safe/filesystem/bash MCP server module entrypoints used by the v2 default config factory
+- `mcp/servers/`: v2 safe/filesystem/bash MCP server module entrypoints used by the v2 default config factory; filesystem includes `read_file`, `write_file`, `update_file`, `list_directory`, `grep`, and `file_info`
 - `orchestration/`: `Graph`, `Edge`, `ConditionalRoute`, `CompiledGraph`, `GraphEngine`, `Node`, `NodeContext`, `NodeResult` (含 `summary` 字段), `DispatchContextBuilder`, `PolicyContextBuilder`
 - `orchestration/nodes/`: `ContextGateNode`, `LLMNode`, `ToolNode`, `SummarizeNode`
 - `agents/`: `build_react_graph()`, `build_plan_solve_graph()`, `build_reflection_graph()`
@@ -94,7 +94,7 @@ Important v2 boundaries:
 - v2 local default tools live in `core_v2/tools/builtins/` and are registered through `build_local_provider()`.
 - v2 MCP lives in `core_v2/tools/providers/mcp.py` and does not import or wrap v1 `core.mcp.client.MCPToolManager`. The v2 config factory launches `core_v2.mcp.servers.*` modules by string path.
 - `GraphEngine` records typed events and steps. If a node raises, it emits `NODE_FAILED`, records a failed step, keeps `current_node` at the failing node, and re-raises.
-- **v2 REPL boundaries (M4)**: `main.py --v2` routes to `app/repl_v2.py`. `tui/events_v2.py` dispatches `EventKind` to handlers; `gate` lifecycle is silenced, `compact` lifecycle is bordered, `POLICY_DECIDED(allow)` is silenced, and `EventKind.CONTENT` is intentionally NOT rendered because v2 `LLMNode` emits it after `TEXT_DELTA` as a summary and rendering both produces duplicates. `AgentRuntimeV2` owns one session-scoped `Run` for the whole REPL session, while `run_react_v2()` rebuilds `CompiledGraph` per turn so each turn gets fresh `AdaptiveHistoryBuilder` instances bound to current tool schemas and temporarily replaces `ToolExecutor.approval_callback` with the cursor-wrapped variant during the run. `ROLE_PROMPT` is injected by the LLM context builder, not stored as a memory item.
+- **v2 REPL boundaries (M4)**: `main.py --v2` routes to `app/repl_v2.py`. `tui/events_v2.py` dispatches `EventKind` to handlers; `gate` lifecycle is silenced, `compact` lifecycle is bordered, `POLICY_DECIDED(allow)` is silenced, and `EventKind.CONTENT` is intentionally NOT rendered because v2 `LLMNode` emits it after `TEXT_DELTA` as a summary and rendering both produces duplicates. `THINKING_DELTA` content is hidden; `ActivityCursor` shows a persistent dynamic-color `Thinking` status instead. Tool display uses user-facing action blocks rather than raw `Tool Call` / `Tool Result` labels; read-only filesystem results are quiet on success, while execution and write tools show output or summaries. `update_file` renders its full diff only in the approval panel and shows only a success/error summary after execution. `AgentRuntimeV2` owns one session-scoped `Run` for the whole REPL session, while `run_react_v2()` rebuilds `CompiledGraph` per turn so each turn gets fresh `AdaptiveHistoryBuilder` instances bound to current tool schemas and temporarily replaces `ToolExecutor.approval_callback` with the cursor-wrapped variant during the run. `ROLE_PROMPT` is injected by the LLM context builder, not stored as a memory item.
 
 Reference docs:
 - `doc/v2_direction.md`
@@ -134,7 +134,7 @@ Tool approval is manual by default for `run_bash` and `write_file` in MCP mode. 
 
 ### v2 ReAct REPL (M4)
 
-`main.py --v2` launches an independent REPL on top of `core_v2`'s graph runtime. It currently only wires `build_react_graph()`. CLI flags: `--provider`, `--model`, `--mcp`, `--mcp-mode`, `--mcp-workspace`, plus v2-specific `--token-budget`, `--compact-threshold`, `--max-steps`. `--stream` is ignored (v2 `LLMNode` always streams). Slash commands: `/help /exit /quit /messages /clear /stats /compact /summary /approval /tools`. Tool approval uses `core_v2.tools.ToolApprovalResult`; default policy requires approval for `RUNS_CODE | WRITES_FS | DANGEROUS` risk levels. `Shift+Tab` and `/approval` both toggle auto-approve via the same `tui/style.py` state.
+`main.py --v2` launches an independent REPL on top of `core_v2`'s graph runtime. It currently only wires `build_react_graph()`. CLI flags: `--provider`, `--model`, `--mcp`, `--mcp-mode`, `--mcp-workspace`, plus v2-specific `--token-budget`, `--compact-threshold`, `--max-steps`. `--stream` is ignored (v2 `LLMNode` always streams). Slash commands: `/help /exit /quit /messages /clear /stats /compact /summary /approval /tools`. Tool approval uses `core_v2.tools.ToolApprovalResult`; default policy requires approval for `RUNS_CODE | WRITES_FS | DANGEROUS` risk levels, including filesystem writes such as `write_file` and `update_file`. `Shift+Tab` and `/approval` both toggle auto-approve via the same `tui/style.py` state.
 
 ### Playgrounds
 
@@ -192,7 +192,7 @@ Agent ──> MCPToolManager ──stdio──> safe_server       (calculate, ge
 
 ### MCP tool system (v2)
 
-`core_v2/tools/providers/mcp.py` implements `MCPToolProvider` directly against the MCP SDK. It does not import or wrap v1 `MCPToolManager`. `core_v2/tools/providers/mcp_config.py` starts `core_v2.mcp.servers.safe_server`, `filesystem_server`, and `bash_server` by module path. Approval and risk policy stay in v2 `PolicySet` / `ToolExecutor`; the server modules remain stateless tool processes.
+`core_v2/tools/providers/mcp.py` implements `MCPToolProvider` directly against the MCP SDK. It does not import or wrap v1 `MCPToolManager`. `core_v2/tools/providers/mcp_config.py` starts `core_v2.mcp.servers.safe_server`, `filesystem_server`, and `bash_server` by module path. The v2 filesystem server exposes `read_file`, `write_file`, `update_file`, `list_directory`, `grep`, and `file_info`; `update_file(path, old_text, new_text, expected_replacements=1, ...)` performs exact replacement, refuses mismatched counts without writing, and returns a unified diff. Approval and risk policy stay in v2 `PolicySet` / `ToolExecutor`; the server modules remain stateless tool processes.
 
 ### Test infrastructure
 

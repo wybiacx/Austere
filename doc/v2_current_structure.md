@@ -32,7 +32,7 @@ core_v2/
 ├── mcp/
 │   └── servers/
 │       ├── safe_server.py          # safe MCP tools
-│       ├── filesystem_server.py    # filesystem MCP server
+│       ├── filesystem_server.py    # read/write/update/list/grep/info filesystem MCP server
 │       └── bash_server.py          # bash MCP server
 ├── orchestration/
 │   ├── graph.py                    # Graph, Edge, ConditionalRoute
@@ -354,10 +354,12 @@ v2 ReAct 已经接入 REPL，和 v1 REPL 并存。入口由 `main.py --v2` 路�
 事件渲染策略（`tui/events_v2.py`）：
 
 - `TEXT_DELTA` 进 markdown stream；`node_id == "compact"` 时改用普通 print 避免和 LLM 主输出粘连。
-- `THINKING_DELTA` 走 dim ANSI。
-- `TOOL_CALL_STARTED` / `TOOL_CALL_COMPLETED` / `TOOL_DENIED` 复用 v1 `format_tool_call` / `format_tool_result_preview`，自动提取 `[exit code: N]` 标签。
-- `POLICY_DECIDED` 在 allow 时静默；deny / require_approval 时输出。
-- `APPROVAL_REQUIRED` / `TOOL_INVOCATION_STARTED/COMPLETED/FAILED` 静默（与 `TOOL_CALL_*` 重叠）。
+- `THINKING_DELTA` 不显示原文；`ActivityCursor` 维持动态颜色的 `Thinking` 状态，字段本身不闪烁。
+- `TOOL_CALL_STARTED` / `TOOL_CALL_COMPLETED` / `TOOL_DENIED` 渲染为用户可读动作块，不再显示 `Tool Call` / `Tool Result` 标签。
+- `read_file` / `list_directory` / `grep` / `file_info` 成功结果静默，只保留动作提示；`run_bash` / `run_python` / `calculator` 展示输出；`write_file` / `update_file` 展示摘要或错误。
+- `update_file` 的 diff 只在 `on_tool_approval_v2()` 审批面板展示，且审批阶段不省略 diff；执行成功后不重复显示 diff。
+- `POLICY_DECIDED` 在 allow 时静默；deny 显示 `Policy denied`，require approval 显示 `Review required`。
+- `APPROVAL_REQUIRED` / `TOOL_INVOCATION_STARTED/COMPLETED/FAILED` 静默（与 policy/tool call 展示重叠）。
 - `NODE_STARTED` / `NODE_COMPLETED` 对 `gate` 节点静默；`compact` 节点输出边框。
 - `NODE_FAILED` 用 error 样式。
 - `RUN_COMPLETED` 调 `flush_markdown_stream` 收尾。
