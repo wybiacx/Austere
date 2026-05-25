@@ -69,3 +69,11 @@ def test_format_tool_approval_detail_keeps_non_bash_preview():
     detail = events.format_tool_approval_detail("calculator", '{"expression": "1 + 1"}')
 
     assert detail == "calculator(expression=1 + 1)"
+
+
+def test_reasoning_delta_is_hidden(monkeypatch, capfd):
+    monkeypatch.setattr(events, "render_markdown_delta", lambda text: None)
+
+    events.on_event_styled("React", "ReasoningDelta", "hidden reasoning")
+
+    assert "hidden reasoning" not in capfd.readouterr().out

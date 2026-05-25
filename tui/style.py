@@ -61,6 +61,10 @@ UI_STYLE = Style.from_dict({
     "phase": "ansimagenta bold",
     "event": "ansicyan bold",
     "tool": "ansiyellow",
+    "tool.box": "#5f87ff",
+    "tool.name": "ansiyellow bold",
+    "tool.meta": "#9ca3af",
+    "tool.result": "#e6e6e6",
     "menu.selected": "reverse",
     "reasoning": "#a0a0a0",
     "cmd": "ansigreen bold",
@@ -76,6 +80,11 @@ UI_STYLE = Style.from_dict({
     "markdown.table.border": "#5f87ff",
     "markdown.table.header": "ansicyan bold",
     "markdown.table.cell": "#e6e6e6",
+    "diff.header": "ansicyan bold",
+    "diff.hunk": "ansimagenta",
+    "diff.add": "ansigreen",
+    "diff.remove": "ansired",
+    "diff.context": "#e6e6e6",
 })
 
 

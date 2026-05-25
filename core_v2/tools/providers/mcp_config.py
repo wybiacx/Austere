@@ -76,6 +76,7 @@ def _filesystem_config(mode: str, workspace: list[str] | None) -> MCPServerConfi
         risk_overrides={
             "read_file": RiskLevel.READS_FS,
             "write_file": RiskLevel.WRITES_FS,
+            "update_file": RiskLevel.WRITES_FS,
             "list_directory": RiskLevel.READS_FS,
             "grep": RiskLevel.READS_FS,
             "file_info": RiskLevel.READS_FS,

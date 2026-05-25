@@ -1,6 +1,6 @@
 """
-MCP server for filesystem operations: read_file, write_file, list_directory,
-grep, file_info.
+MCP server for filesystem operations: read_file, write_file, update_file,
+list_directory, grep, file_info.
 
 Two modes:
   sandbox (default): Relative paths only, rooted in a private temp directory.
@@ -14,6 +14,7 @@ Usage:
 import argparse
 import atexit
 import datetime
+import difflib
 import fnmatch
 import json
 import os
@@ -163,6 +164,83 @@ def write_file(path: str, content: str, encoding: str = "utf-8") -> str:
         return f"Successfully wrote {len(content)} bytes to {safe_path}"
     except Exception as e:
         return f"Error writing file: {e}"
+
+
+@mcp.tool()
+def update_file(
+    path: str,
+    old_text: str,
+    new_text: str,
+    expected_replacements: int = 1,
+    max_diff_chars: int = 20_000,
+    encoding: str = "utf-8",
+) -> str:
+    """Update an existing file by replacing exact text and return a unified diff.
+
+    Required arguments are path, old_text, and new_text. Use this for edits to
+    existing files; use write_file for creating or replacing whole files.
+
+    Args:
+        path: Absolute or relative path to the file.
+        old_text: Exact text to replace. Must be non-empty.
+        new_text: Replacement text.
+        expected_replacements: Required number of non-overlapping matches. Defaults to 1.
+        max_diff_chars: Maximum diff characters to return. Defaults to 20000.
+        encoding: File encoding, defaults to 'utf-8'.
+    """
+    if not old_text:
+        return "Error: old_text must be non-empty"
+    if old_text == new_text:
+        return "Error: old_text and new_text are identical"
+    if expected_replacements < 1:
+        return "Error: expected_replacements must be >= 1"
+    if max_diff_chars < 0:
+        return "Error: max_diff_chars must be >= 0"
+
+    try:
+        safe_path = _resolve(path)
+    except PermissionError as e:
+        return f"Error: {e}"
+
+    try:
+        with open(safe_path, "r", encoding=encoding) as f:
+            content = f.read()
+    except FileNotFoundError:
+        return f"Error: file not found: {safe_path}"
+    except Exception as e:
+        return f"Error reading file: {e}"
+
+    match_count = content.count(old_text)
+    if match_count != expected_replacements:
+        return (
+            "Error: expected "
+            f"{expected_replacements} replacement(s) for old_text, found {match_count}. "
+            "File was not changed."
+        )
+
+    updated = content.replace(old_text, new_text, expected_replacements)
+    diff = "\n".join(difflib.unified_diff(
+        content.splitlines(),
+        updated.splitlines(),
+        fromfile=f"{safe_path} (before)",
+        tofile=f"{safe_path} (after)",
+        lineterm="",
+    ))
+    truncated = len(diff) > max_diff_chars
+    if truncated:
+        diff = diff[:max_diff_chars] + f"\n... [diff truncated to {max_diff_chars} chars]"
+
+    try:
+        with open(safe_path, "w", encoding=encoding) as f:
+            f.write(updated)
+    except Exception as e:
+        return f"Error writing file: {e}"
+
+    return (
+        f"Successfully updated {safe_path}: "
+        f"{match_count} replacement(s), {len(content)} -> {len(updated)} chars"
+        + (f"\n{diff}" if diff else "\n(no textual diff)")
+    )
 
 
 @mcp.tool()

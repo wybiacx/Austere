@@ -109,6 +109,7 @@ def format_tool_call(detail: str) -> str:
     preferred_keys = {
         "read_file": ["path"],
         "write_file": ["path", "content"],
+        "update_file": ["path", "old_text", "new_text"],
         "run_bash": ["command"],
         "run_python": ["code"],
         "calculate": ["expression"],
@@ -472,4 +473,3 @@ def flush_markdown_stream() -> None:
     print_fragments(close_code_fragments(MARKDOWN_STREAM))
     print_fragments(flush_pending_table_fragments(MARKDOWN_STREAM))
     print_fragments(close_table_fragments(MARKDOWN_STREAM))
-

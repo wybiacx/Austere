@@ -15,7 +15,7 @@ from tui.markdown import (
     term_width,
 )
 from tui.prompt import read_prompt, select_prompt
-from tui.style import RESET_STYLE, THINKING_STYLE, is_approval_auto
+from tui.style import is_approval_auto
 from core.tools.approval import ToolApprovalResult
 
 _TOOL_RESULT_PREVIEW_LINES = 8
@@ -68,6 +68,9 @@ def format_tool_approval_detail(name: str, args: str) -> str:
 
 
 def on_event_styled(phase: str, event_type: str, detail: str):
+    if event_type == "ReasoningDelta":
+        return
+
     last_ev = getattr(on_event_styled, "_last_event", None)
     is_delta = event_type in ("TextDelta", "ReasoningDelta")
     was_delta = last_ev in ("TextDelta", "ReasoningDelta")
@@ -80,8 +83,6 @@ def on_event_styled(phase: str, event_type: str, detail: str):
 
     if event_type == "TextDelta":
         render_markdown_delta(detail)
-    elif event_type == "ReasoningDelta":
-        print(f"{THINKING_STYLE}{detail}{RESET_STYLE}", end="", flush=True)
     elif event_type == "Clarify":
         print_fragments([
             ("class:border", "\n" + rule()),

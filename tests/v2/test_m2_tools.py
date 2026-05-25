@@ -489,6 +489,7 @@ def test_m2_mcp_config_factory_builds_default_server_configs(monkeypatch):
     assert filesystem.args[:2] == ["-m", "core_v2.mcp.servers.filesystem_server"]
     assert bash.args[:2] == ["-m", "core_v2.mcp.servers.bash_server"]
     assert filesystem.risk_overrides["write_file"] == RiskLevel.WRITES_FS
+    assert filesystem.risk_overrides["update_file"] == RiskLevel.WRITES_FS
     assert bash.risk_overrides["bash"] == RiskLevel.RUNS_CODE
 
 
