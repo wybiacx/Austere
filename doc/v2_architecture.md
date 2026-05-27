@@ -1,6 +1,6 @@
 # v2 架构设计
 
-这篇文档说明 v2 的层次边界和 M2-M4 已经落地的核心抽象。它接在 `doc/v2_direction.md` 后面：
+这篇文档说明 v2 的层次边界和 M2-M5 已经落地的核心抽象。它接在 `doc/v2_direction.md` 后面：
 
 - `v2_direction.md`：v2 想解决什么问题、整体态度是什么。
 - 本文：代码如何切层、当前怎么运行、后续扩展边界在哪里。
@@ -21,13 +21,15 @@ v2 不继续扩展大 Agent 类，而是从 runtime、graph、node、context、t
 ## 2. 分层
 
 ```text
-app / tui                              # v1 REPL/TUI；v2 ReAct 通过 app/*_v2.py 接入（M4）
+app / tui                              # v1 REPL/TUI；v2 ReAct 通过 app/*_v2.py 接入（M5）
 ─────────────────────────
 agents          预置 compiled graph 的薄壳
 ─────────────────────────
 orchestration   Graph / CompiledGraph / Node / GraphEngine
 ─────────────────────────
 runtime         Run / RunState / Step / Event
+─────────────────────────
+persistence     RunSnapshot / RunStore / FileRunStore / JSON codec
 ─────────────────────────
 context         MemoryStore / ContextBuilder / ContextWindow
 ─────────────────────────
@@ -44,6 +46,7 @@ llm             core_v2 自有 BaseLLM / LLMFactory / OpenAI-compatible provider
 - `orchestration/` 推进 node，记录 step，更新 run state。
 - `context/` 决定 memory 如何投影成一次 LLM call 的上下文。
 - `artifacts/` 管理 run-scoped 大结果和引用，不依赖 graph 或 provider。
+- `persistence/` 管理 run snapshot、schema-versioned codec 和本地文件后端，不序列化 graph/LLM/provider/executor。
 - `tools/` 负责工具 schema、调用、policy、approval、audit、结果规范化。
 - v2 拥有 `core_v2.llm` 模型层实现；v1 的 `core.llm` 继续作为 learning baseline 保留。
 - v2 MCP provider 不导入 v1 `MCPToolManager`；默认启动 `core_v2.mcp.servers.*` 作为子进程入口。
@@ -86,19 +89,21 @@ ToolNode
 - `core_v2/tools/providers/mcp.py`：`MCPToolProvider`
 - `core_v2/tools/providers/mcp_config.py`：v2 MCP server config factory
 - `core_v2/mcp/servers/`：v2 safe / filesystem / bash MCP server module entrypoints
-- `tests/v2/`：M0-M4 行为回归
+- `tests/v2/`：M0-M5 行为回归
 - `tests/v2/react_playground.py`：v2 playground
 
 当前仍不做：
 
 - `HumanApprovalNode` 暂停/恢复
-- Run 持久化和恢复
 - artifact 的文件/对象存储后端
 - PlanSolve / Reflection 接入当前 REPL
+- tool invocation journal 和危险工具 mid-invocation exactly-once 恢复
 
 M3 已完成：adaptive context projection (`AdaptiveHistoryBuilder`)、显式 summary 节点 (`SummarizeNode`)、ReAct 前置 context gate（messages + tools schema token threshold + force_compact）、`DispatchContextBuilder` + `PolicyContextBuilder` 替代旧的 `GraphContextBuilder` + `NodeContextPolicy`。
 
 M4 已完成：v2 typed Event → TUI 渲染路径（基于 Rich 的独立 `tui/v2/*` 模块，与 v1 `tui/*` 完全解耦），v2 ReAct 通过 `austere` CLI（推荐）和 `main.py --v2` 以独立 REPL 接入 app 层（`app/cli.py` / `app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py`）。当前 v1/v2 交互入口都只保留 ReAct。详见 §10 「M4: Typed Event 接到 TUI」。
+
+M5 已完成：Run 持久化和 node-boundary 恢复。`core_v2/persistence/` 提供 `RunSnapshot`、`snapshot_run()` / `restore_run()`、`RunStore` / `FileRunStore`；`GraphEngine.run(checkpoint=...)` 在节点边界保存，`RunState.current_node` 统一表示下一次要执行的节点；v2 REPL 增加 `/runs`、`/save`、`/resume [id|latest]`，`austere` 和 `main.py --v2` 增加 `--resume [RUN_ID]`。详见 §11 「M5: Run 持久化和恢复」。
 
 ## 4. Runtime
 
@@ -110,6 +115,7 @@ M4 已完成：v2 typed Event → TUI 渲染路径（基于 Rich 的独立 `tui/
 - `memory: MemoryStore`
 - `artifacts: ArtifactStore`
 - `state: RunState`
+- `events: list[Event]`
 
 `RunState` 当前包含：
 
@@ -145,7 +151,18 @@ M2 新增的 runtime event kind 包括：
 - `TOOL_INVOCATION_COMPLETED`
 - `TOOL_INVOCATION_FAILED`
 
-失败路径：`GraphEngine._run_node()` 捕获 node 异常，发 `NODE_FAILED`，记录一个带 `StepOutput.error` 的失败 step，然后重新抛出原异常。
+失败路径：`GraphEngine._run_node()` 捕获 node 异常，发 `NODE_FAILED`，记录一个带 `StepOutput.error` 的失败 step，并保持 `RunState.current_node` 指向失败节点，然后重新抛出原异常。所有 runtime events 会追加到 `Run.events`，用于 snapshot replay。
+
+## 4.5 Persistence
+
+`core_v2/persistence/` 是 M5 的持久化边界：
+
+- `RunSnapshot` 保存 schema version、run id、graph identity、state、memory、artifacts、steps 和 events。
+- `snapshot_run(run, graph_name=...)` 将运行对象投影为 JSON-safe snapshot；`restore_run(snapshot)` 跨进程重建 `Run`。
+- `RunStore` 是后端协议；`FileRunStore` 默认写入 `.austere/runs/<run_id>/snapshot.json`，并用 atomic replace 避免半写入。
+- codec 对 JSON-safe 值原样保存，对 bytes 做 base64；对不可序列化对象只保存 type/repr metadata，恢复时降级为 `None`，避免把 Python 对象图或 provider 实例写进 snapshot。
+
+M5 不序列化 `CompiledGraph`、`Node`、`BaseLLM`、`ToolProvider`、`ToolExecutor` 或 route callable。恢复时由 app/runtime 根据 graph name 和当前配置重新装配 graph，再把恢复出来的 `Run` 交给 `GraphEngine.run()`。
 
 ## 5. Orchestration
 
@@ -184,6 +201,9 @@ M2 新增的 runtime event kind 包括：
 - 根据 `NodeResult.tool_calls` / `tool_observations` 更新 `RunState.pending_tool_calls`。
 - 记录 `Step` 和 typed events。
 - 按 `ConditionalRoute`、direct `Edge` 的顺序选择下一节点。node 可通过 `NodeResult.stop` 提前终止 run。
+- 在 node boundary 调用可选 `checkpoint(run)` callback，供 app 层 autosave。
+
+`RunState.current_node` 是恢复协议的一部分：node 开始前表示即将执行的 node；node 成功并完成路由后更新为下一 node；graph 完成时为 `None` 且 `done=True`；node 失败时保留失败 node 且 `done=False`。因此恢复默认从 `current_node` 继续，已完成 run 不会重新执行。
 
 ### Nodes
 
@@ -347,10 +367,10 @@ playground 使用 `MemoryStore + GraphEngine + build_react_graph`，不是 v1 au
 | M2 | PolicySet 规则、MCP provider、ArtifactStore、approval/denial 语义 |
 | M3 | ContextBuilder 策略：AdaptiveHistoryBuilder / ContextGateNode / SummarizeNode / compact route（最小闭环已完成） |
 | M4 | typed Event 接到 TUI，最小接入 v2 ReAct（已完成） |
-| M5 | Run 可持久化、可断点恢复 |
+| M5 | Run 可持久化、可断点恢复（M5a-M5c 已完成；M5d 危险工具 journal 待做） |
 | M6 | SubGraphNode / 把 agent 当工具用 |
 
-M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干净。M3 已完成最小 compact 闭环，M4 已完成 v2 ReAct 的最小 TUI 接入及 `austere` CLI 入口；后续应继续规划 rolling summary、context budget 精度和更多 graph 的 compact 支持。
+M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干净。M3 已完成最小 compact 闭环，M4 已完成 v2 ReAct 的最小 TUI 接入及 `austere` CLI 入口，M5 已完成本地 run snapshot、autosave 和 node-boundary resume。后续应继续规划 rolling summary、context budget 精度、更多 graph 的 compact 支持，以及危险工具恢复策略。
 
 ### M1: PlanSolve / Reflection Graph 化（已完成）
 
@@ -379,7 +399,7 @@ M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干
 
 - approval 当前是 inline callback；完整暂停/恢复模型应由未来 `HumanApprovalNode` 或 runtime pause 机制承载。
 - artifact store 当前是内存实现，未提供文件或远程对象存储。
-- audit event 当前是运行时事件流，未做持久化索引。
+- audit event 当前会随 `Run.events` 持久化，但未做独立索引或查询接口。
 
 ### M3: ContextBuilder 策略（最小闭环已完成）
 
@@ -424,11 +444,11 @@ renderer.py / prompt.py` 全部保留供 v1 REPL 使用。
 - `tui/v2/events.py`：`on_event_v2(event)` 按 `EventKind` 分发；流类事件进 `DisplayManager`，工具事件经注册表，其它先 `display.hide()` 再 Rich `console.print()`。
 - `tui/v2/approval.py`：`on_tool_approval_v2(invocation)` 是 `ToolExecutor.approval_callback` 兼容签名。先 `display.hide()` 提交任何 Live，用 Rich `Panel` 渲染 approval detail（`render_approval_detail`），panel title 可追加 renderer 提供的 path/summary，调 `select_prompt_v2()` 取用户决策。
 - `tui/v2/renderer.py`：静态屏 `print_banner / print_help / print_messages / print_stats / print_tools / print_summary / print_error / print_info / print_blank`。
-- `app/runtime_v2.py`：`AgentRuntimeV2` 装配 LLM、`LocalToolProvider | MCPToolProvider`、`ToolExecutor`、默认 `PolicySet`（risky tools require_approval）、`AdaptiveHistoryBuilder` × 2、session-scoped `Run` / `MemoryStore`；`ROLE_PROMPT` 由普通 LLM context builder 注入，不作为 memory item 存储；approval callback 在 `start()` 时一次性注入 `ToolExecutor`。
-- `app/runners_v2.py`：`run_react_v2()` 每轮重建 `CompiledGraph`，跑 `GraphEngine.run`，finally 中 `display.reset()`。runner **不再做 cursor 包装** — `on_tool_approval_v2` 内部自己 `display.hide()`，比 v1 ActivityCursor 的 pause/resume 路径更直接。
-- `app/repl_v2.py`：独立 REPL，slash commands：`/help /exit /quit /messages /clear /stats /compact /summary /approval /tools`。所有 TUI 调用走 `tui/v2/*`。
-- `app/cli.py`：`austere` CLI 入口（推荐），默认 MCP host 模式 + cwd workspace + deepseek-v4-pro。`--no-mcp` 切回本地工具，`--mcp-mode sandbox` 切回 sandbox。
-- `main.py`：legacy 入口，`--v2` 走 `app.repl_v2.repl_v2()`，否则走原 `app.repl.repl()`。
+- `app/runtime_v2.py`：`AgentRuntimeV2` 装配 LLM、`LocalToolProvider | MCPToolProvider`、`ToolExecutor`、默认 `PolicySet`（risky tools require_approval）、`AdaptiveHistoryBuilder` × 2、session-scoped `Run` / `MemoryStore`、`FileRunStore`；`ROLE_PROMPT` 由普通 LLM context builder 注入，不作为 memory item 存储；approval callback 在 `start()` 时一次性注入 `ToolExecutor`；提供 save/load/list/latest/autosave helpers。
+- `app/runners_v2.py`：`run_react_v2()` 每轮重建 `CompiledGraph`，跑 `GraphEngine.run(checkpoint=...)`，finally 中 `display.reset()`。`resume_react_v2()` 在恢复后从 `current_node` 继续，已完成 run 只重放不重跑。runner **不再做 cursor 包装** — `on_tool_approval_v2` 内部自己 `display.hide()`，比 v1 ActivityCursor 的 pause/resume 路径更直接。
+- `app/repl_v2.py`：独立 REPL，slash commands：`/help /exit /quit /messages /clear /stats /compact /summary /approval /tools /runs /save /resume [id|latest]`。所有 TUI 调用走 `tui/v2/*`，退出时显示当前 run id 和 `You can resume this run with: austere --resume <run_id>`。
+- `app/cli.py`：`austere` CLI 入口（推荐），默认 MCP host 模式 + cwd workspace + deepseek-v4-pro。`--resume [RUN_ID]` 恢复最近或指定 run；`--no-mcp` 切回本地工具，`--mcp-mode sandbox` 切回 sandbox。
+- `main.py`：legacy 入口，`--v2` 走 `app.repl_v2.repl_v2()`，并支持 `--resume [RUN_ID]`；否则走原 `app.repl.repl()`。
 
 事件渲染策略：
 
@@ -473,19 +493,28 @@ renderer.py / prompt.py` 全部保留供 v1 REPL 使用。
 
 保留问题：
 
-- `HumanApprovalNode` / pause-resume 仍未实现（M5 范围）。
+- `HumanApprovalNode` / graph-level pause-resume 仍未实现（M5d / 后续范围）。
 - PlanSolve / Reflection 不接入当前 REPL；现阶段交互入口只保留 ReAct。
 - v2 REPL 没接 `--stream` flag（v2 LLMNode 总是流式）。
 - 没拆 `app/state_v2.py`：v2 REPL 自己维护少量状态在 `AgentRuntimeV2`（`force_compact` / `token_budget` / `compact_threshold`）。后续如果接 PlanSolve / Reflection 再考虑独立 state 类。
 - v2 REPL 仍是「prompt → run → prompt」的同步模型：agent 跑的时候输入框和底部 toolbar 都会消失。要做到「agent 跑时输入框 + status bar 常驻」需要整个 REPL 升级为 prompt_toolkit `Application` 全屏 layout（或迁移到 Textual），是独立的架构级工作。
 
-### M5: Run 持久化和恢复
+### M5: Run 持久化和恢复（M5a-M5c 已完成）
 
 目标：让 `Run` 真正成为可存档、可恢复的运行对象。
 
-要做：
+已实现：
 
-- 为 RunState、Step、Event、MemoryItem、ToolObservation、ArtifactRef 定义序列化格式。
-- 设计 Run snapshot：当前 node、pending tool calls、memory、artifacts、steps、events。
-- 支持从 snapshot 恢复并继续 GraphEngine。
-- 处理失败节点恢复：从 failed current_node 重试，还是跳到 fallback。
+- 为 `RunState`、`Step`、`Event`、`MemoryItem`、`ToolObservation`、`Artifact` / `ArtifactRef` 定义 schema-versioned JSON snapshot。
+- `RunSnapshot` 保存当前 node、pending tool calls、memory、artifacts、steps、events 和 graph identity。
+- `RunStore` / `FileRunStore` 默认使用 `.austere/runs/<run_id>/snapshot.json`，写入使用 atomic replace。
+- `GraphEngine.run(checkpoint=...)` 支持节点边界 checkpoint，并把 `current_node` 语义收敛为“下一次要执行的 node”。
+- 失败节点恢复策略：默认从失败时保留的 `current_node` 重试；危险工具 mid-node 崩溃仍需要 M5d 的 invocation journal / 人工确认。
+- app/REPL 接入：`/runs`、`/save`、`/resume [id|latest]`、`austere --resume [RUN_ID]`、`main.py --v2 --resume [RUN_ID]`。
+- resume replay 优先用 `Run.events` 走 typed event renderer，并从 memory 中插入 user prompt block；旧 snapshot 缺少事件时回退到 memory transcript。
+
+仍待做：
+
+- tool invocation journal，尤其是 `WRITES_FS` / `RUNS_CODE` 工具崩溃后的 exactly-once 或人工确认语义。
+- `HumanApprovalNode` / graph-level pause-resume。
+- artifact 文件/对象后端。

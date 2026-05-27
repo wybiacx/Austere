@@ -9,23 +9,26 @@ uv sync                                     # Install dependencies (uses .venv)
 uv run pytest                               # Run all unit tests
 uv run pytest -m integration                # Run only integration tests (requires API keys)
 uv run pytest path/to/test.py               # Run a single test file
-uv run pytest tests/v2                      # Run core_v2 M0-M4 regression tests
-uv run pytest tests/tui/v2                  # v2 Rich-based TUI regression (M4)
+uv run pytest tests/v2                      # Run core_v2 M0-M5 regression tests
+uv run pytest tests/tui/v2                  # v2 Rich-based TUI regression
 PYTHONPATH=. python main.py                 # Launch v1 REPL (in-process ToolRegistry)
 PYTHONPATH=. python main.py --mcp           # Launch v1 REPL (MCP safe tools only, sandbox mode)
 PYTHONPATH=. python main.py --mcp --stream  # Launch v1 REPL with MCP + streaming
 PYTHONPATH=. python main.py --provider local --stream  # Launch v1 REPL with local vLLM (no API key needed)
 # MCP host mode with workspace:
 PYTHONPATH=. python main.py --mcp --mcp-mode host --mcp-workspace /home/user/projects
-# v2 ReAct REPL (M4 — graph runtime + typed events, independent from v1 REPL):
+# v2 ReAct REPL (M5 — graph runtime + typed events + run persistence):
 # Recommended: use the `austere` CLI (MCP host mode, cwd workspace, deepseek-v4-pro by default)
 austere
+austere --resume                                                                 # resume latest saved run
+austere --resume <RUN_ID>                                                        # resume a specific run
 austere --no-mcp                                                                   # local tools only
 austere --mcp-mode sandbox                                                         # MCP sandbox mode
 austere --token-budget 16000 --compact-threshold 0.8                               # tune compact gate
 austere --provider openrouter                                                      # switch provider
 # Legacy entry (v2, same flags as before):
 PYTHONPATH=. python main.py --v2
+PYTHONPATH=. python main.py --v2 --resume <RUN_ID>                               # legacy resume entry
 PYTHONPATH=. python main.py --v2 --mcp                                              # v2 ReAct + MCP sandbox
 PYTHONPATH=. python main.py --v2 --token-budget 16000 --compact-threshold 0.8       # tune compact gate
 # MCP standalone tests (not pytest — MCP subprocesses conflict with pytest-asyncio):
@@ -61,10 +64,11 @@ Event types: `Thinking`, `Tool Call`, `Tool Result`, `Tool Denied`, `Content` (n
 
 ### core_v2 runtime prototype
 
-`core_v2/` is the v2 runtime-first prototype. It coexists with v1 `core/agent/austere_*`. As of M4+ it has its own REPL entry via the `austere` CLI (recommended) or `main.py --v2`; the default v1 REPL is ReAct-only.
+`core_v2/` is the v2 runtime-first prototype. It coexists with v1 `core/agent/austere_*`. As of M5 it has its own REPL entry via the `austere` CLI (recommended) or `main.py --v2`, plus local run persistence and node-boundary resume; the default v1 REPL is ReAct-only.
 
-M2-M4 currently includes:
-- `runtime/`: `Run`, `RunState`, `Step`, `StepOutput`, `Usage`, `Event`, `EventKind`
+M2-M5 currently includes:
+- `runtime/`: `Run`, `RunState`, `Step`, `StepOutput`, `Usage`, `Event`, `EventKind`; `Run.events` stores run-level typed events for replay/persistence.
+- `persistence/`: `RunSnapshot`, `SnapshotGraph`, `snapshot_run()`, `restore_run()`, `RunStore`, `FileRunStore`, schema-versioned JSON codec; default local snapshots live under `.austere/runs/<run_id>/snapshot.json`.
 - `context/`: `MemoryStore` (`ItemKind.SUMMARY`, `append_summary`, `latest_summary`, `items_after`), `ContextWindow`, `ContextBuilder`, `FullHistoryBuilder`, `AdaptiveHistoryBuilder`, `TokenCounter`, `TiktokenCounter`
 - `artifacts/`: `Artifact`, `ArtifactRef`, `ArtifactStore`, `InMemoryArtifactStore`
 - `llm/`: v2-owned `BaseLLM`, `LLMFactory`, OpenAI-compatible adapter, DeepSeek, OpenRouter, and local vLLM providers
@@ -74,7 +78,7 @@ M2-M4 currently includes:
 - `orchestration/`: `Graph`, `Edge`, `ConditionalRoute`, `CompiledGraph`, `GraphEngine`, `Node`, `NodeContext`, `NodeResult` (含 `summary` 字段), `DispatchContextBuilder`, `PolicyContextBuilder`
 - `orchestration/nodes/`: `ContextGateNode`, `LLMNode`, `ToolNode`, `SummarizeNode`
 - `agents/`: `build_react_graph()`, `build_plan_solve_graph()`, `build_reflection_graph()`
-- v2 REPL integration (M4): `app/cli.py` (`austere` CLI entry point, recommended), `app/runtime_v2.py` (`AgentRuntimeV2`), `app/runners_v2.py` (`run_react_v2`), `app/repl_v2.py` (independent REPL loop), v2-own Rich-based TUI under `tui/v2/*` (no overlap with v1 `tui/*`), `main.py --v2` (legacy entry)
+- v2 REPL integration (M5): `app/cli.py` (`austere` CLI entry point, recommended, supports `--resume [RUN_ID]`), `app/runtime_v2.py` (`AgentRuntimeV2` with `FileRunStore` autosave/load/list helpers), `app/runners_v2.py` (`run_react_v2`, `resume_react_v2`), `app/repl_v2.py` (independent REPL loop with `/runs`, `/save`, `/resume [id|latest]`), v2-own Rich-based TUI under `tui/v2/*` (no overlap with v1 `tui/*`), `main.py --v2` (legacy entry)
 
 Current v2 graph flows:
 ```
@@ -100,8 +104,8 @@ Important v2 boundaries:
 - v2 LLM lives in `core_v2/llm/`; v1 `core/llm/` remains for the learning baseline.
 - v2 local default tools live in `core_v2/tools/builtins/` and are registered through `build_local_provider()`.
 - v2 MCP lives in `core_v2/tools/providers/mcp.py` and does not import or wrap v1 `core.mcp.client.MCPToolManager`. The v2 config factory launches `core_v2.mcp.servers.*` modules by string path.
-- `GraphEngine` records typed events and steps. If a node raises, it emits `NODE_FAILED`, records a failed step, keeps `current_node` at the failing node, and re-raises.
-- **v2 REPL boundaries (M4)**: the `austere` CLI (recommended) and `main.py --v2` both route to `app/repl_v2.py`. v2 TUI is a self-contained Rich-based stack under `tui/v2/` and does NOT import any module from v1 `tui/*`. `tui/v2/events.py` dispatches `EventKind` to handlers via the `DisplayManager` singleton in `tui/v2/display.py` (one Rich `Live` swapped between `idle`, `thinking` spinner, and `streaming` markdown modes). `gate` lifecycle is silenced, `compact` lifecycle is bordered, `POLICY_DECIDED(allow)` is silenced, and `EventKind.CONTENT` is intentionally NOT rendered because v2 `LLMNode` emits it after `TEXT_DELTA` as a summary and rendering both produces duplicates. `THINKING_DELTA` content is hidden; `DisplayManager` shows a persistent Rich Spinner with elapsed seconds. Tool display uses user-facing left-rule blocks (`tool · name` microlabel + `▎` indented body) rather than boxed panels, and `left_ruled()` prefixes every rendered/wrapped line. File tool calls put path in the microlabel (`tool · read_file · src/main.rs`) and do not print call parameters; read-only filesystem results are quiet on success. `write_file` approval renders the full target content with language-aware Rich `Syntax`; `update_file` approval renders the full diff plus before/after snippets with syntax highlighting; `bash` approval renders only the full command, without chars/timeout metadata. After execution, write/update tools show only a success/error status line. `ToolExecutor` preserves call arguments on completed/denied events so result renderers can still show path summaries. `AgentRuntimeV2` owns one session-scoped `Run` for the whole REPL session, while `run_react_v2()` rebuilds `CompiledGraph` per turn so each turn gets fresh `AdaptiveHistoryBuilder` instances bound to current tool schemas; `on_tool_approval_v2` in `tui/v2/approval.py` calls `display.hide()` itself, so the runner does not wrap approval with a cursor pause/resume. `ROLE_PROMPT` is injected by the LLM context builder, not stored as a memory item.
+- `GraphEngine` records typed events and steps, appends runtime events to `Run.events`, and accepts an optional checkpoint callback. `RunState.current_node` always means the next node to execute: after a successful node it is updated to the routed next node, on graph completion it is `None`, and on failure it remains at the failed node for retry.
+- **v2 REPL boundaries (M5)**: the `austere` CLI (recommended) and `main.py --v2` both route to `app/repl_v2.py`; both support `--resume [RUN_ID]`. v2 TUI is a self-contained Rich-based stack under `tui/v2/` and does NOT import any module from v1 `tui/*`. `tui/v2/events.py` dispatches `EventKind` to handlers via the `DisplayManager` singleton in `tui/v2/display.py` (one Rich `Live` swapped between `idle`, `thinking` spinner, and `streaming` markdown modes). `gate` lifecycle is silenced, `compact` lifecycle is bordered, `POLICY_DECIDED(allow)` is silenced, and `EventKind.CONTENT` is intentionally NOT rendered because v2 `LLMNode` emits it after `TEXT_DELTA` as a summary and rendering both produces duplicates. `THINKING_DELTA` content is hidden; `DisplayManager` shows a persistent Rich Spinner with elapsed seconds. Tool display uses user-facing left-rule blocks (`tool · name` microlabel + `▎` indented body) rather than boxed panels, and `left_ruled()` prefixes every rendered/wrapped line. File tool calls put path in the microlabel (`tool · read_file · src/main.rs`) and do not print call parameters; read-only filesystem results are quiet on success. `write_file` approval renders the full target content with language-aware Rich `Syntax`; `update_file` approval renders the full diff plus before/after snippets with syntax highlighting; `bash` approval renders only the full command, without chars/timeout metadata. After execution, write/update tools show only a success/error status line. `ToolExecutor` preserves call arguments on completed/denied events so result renderers can still show path summaries. `AgentRuntimeV2` owns one session-scoped `Run` for the whole REPL session, autosaves node-boundary snapshots through `FileRunStore`, and lists/saves/loads runs for `/runs`, `/save`, and `/resume [id|latest]`; `run_react_v2()` rebuilds `CompiledGraph` per turn so each turn gets fresh `AdaptiveHistoryBuilder` instances bound to current tool schemas. Resume replay prefers typed `Run.events` through `on_event_v2` and inserts user prompt blocks from memory; older snapshots can fall back to a memory transcript. `on_tool_approval_v2` in `tui/v2/approval.py` calls `display.hide()` itself, so the runner does not wrap approval with a cursor pause/resume. `ROLE_PROMPT` is injected by the LLM context builder, not stored as a memory item.
 
 Reference docs:
 - `doc/v2_direction.md`
@@ -120,9 +124,9 @@ Reference docs:
 | `app/commands.py` | v1: Slash command handling (`/messages`, `/clear`, etc.) |
 | `app/runners.py` | v1: Adapter that calls ReAct `run()` / `run_stream()` |
 | `app/state.py` | v1: Mutable REPL state (limits, stream flags) |
-| `app/runtime_v2.py` | v2 (M4): `AgentRuntimeV2` — LLM/provider/executor/session `Run`/memory assembly + compact knobs |
-| `app/runners_v2.py` | v2 (M4): `run_react_v2()` — per-turn graph build, single-turn engine run |
-| `app/repl_v2.py` | v2 (M4): Independent v2 ReAct REPL loop + slash commands (uses `tui/v2/*` only) |
+| `app/runtime_v2.py` | v2 (M5): `AgentRuntimeV2` — LLM/provider/executor/session `Run`/memory assembly + compact knobs + `FileRunStore` persistence helpers |
+| `app/runners_v2.py` | v2 (M5): `run_react_v2()` / `resume_react_v2()` — per-turn graph build, checkpointed single-turn run, resume continuation |
+| `app/repl_v2.py` | v2 (M5): Independent v2 ReAct REPL loop + slash commands including `/runs`, `/save`, `/resume` (uses `tui/v2/*` only) |
 | `tui/style.py` | v1: prompt_toolkit style, command completer, bottom toolbar state |
 | `tui/prompt.py` | v1: PromptSession creation and async input |
 | `tui/markdown.py` | v1: Markdown-ish terminal rendering, tables, code blocks, streaming deltas |
@@ -149,9 +153,9 @@ The default v1 REPL is ReAct-only. CLI flags: `--provider`, `--model`, `--stream
 
 Tool approval is manual by default for `run_bash` and `write_file` in MCP mode. Approve/deny/deny-with-feedback options; deny-with-feedback cancels remaining calls in the batch and lets the model re-plan. `Shift+Tab` toggles auto-approve-all.
 
-### v2 ReAct REPL (M4)
+### v2 ReAct REPL (M5)
 
-The `austere` CLI (`app/cli.py`) is the recommended v2 entry point, launching an independent REPL on top of `core_v2`'s graph runtime. It currently only wires `build_react_graph()`. Defaults: `--provider deepseek --model deepseek-v4-pro`, MCP enabled, host mode, workspace = current directory. CLI flags: `--provider`, `--model`, `--no-mcp`, `--mcp-mode`, `--mcp-workspace`, plus v2-specific `--token-budget`, `--compact-threshold`, `--max-steps`, `--minimal-env`, `--env-allow`. `--stream` is always on (v2 `LLMNode` always streams). Slash commands: `/help /exit /quit /messages /clear /stats /compact /summary /approval /tools`. Tool approval uses `core_v2.tools.ToolApprovalResult`; default policy requires approval for `RUNS_CODE | WRITES_FS | DANGEROUS` risk levels, including filesystem writes such as `write_file` and `update_file`. `Shift+Tab` and `/approval` both toggle auto-approve via `tui/v2/state.py`.
+The `austere` CLI (`app/cli.py`) is the recommended v2 entry point, launching an independent REPL on top of `core_v2`'s graph runtime. It currently only wires `build_react_graph()`. Defaults: `--provider deepseek --model deepseek-v4-pro`, MCP enabled, host mode, workspace = current directory. CLI flags: `--provider`, `--model`, `--no-mcp`, `--mcp-mode`, `--mcp-workspace`, `--resume [RUN_ID]`, plus v2-specific `--token-budget`, `--compact-threshold`, `--max-steps`, `--minimal-env`, `--env-allow`. `--stream` is always on (v2 `LLMNode` always streams). Slash commands: `/help /exit /quit /messages /clear /stats /compact /summary /approval /tools /runs /save /resume [id|latest]`. Tool approval uses `core_v2.tools.ToolApprovalResult`; default policy requires approval for `RUNS_CODE | WRITES_FS | DANGEROUS` risk levels, including filesystem writes such as `write_file` and `update_file`. `Shift+Tab` and `/approval` both toggle auto-approve via `tui/v2/state.py`. Exit prints the current run id and an English resume hint: `You can resume this run with: austere --resume <run_id>`.
 
 `main.py --v2` is the legacy entry point with the same flags as before.
 
@@ -215,7 +219,7 @@ Agent ──> MCPToolManager ──stdio──> safe_server       (calculate, ge
 
 ### Test infrastructure
 
-`tests/agent/conftest.py` — shared fixtures (`tool_registry`, `llm_config`, `sample_tool_schemas`). Unit tests under `tests/agent/`, `tests/tools/`, `tests/mcp/`, `tests/tui/`, `tests/v2/`. v2 TUI tests live under `tests/tui/v2/` (separate `conftest.py` installs a recording Rich `Console` via `set_console()` and resets `DisplayManager` between tests): `test_display.py` covers `DisplayManager` state transitions and incremental paragraph commit, `test_events.py` covers `EventKind` dispatch, `test_approval.py` covers the approval flow, `test_layout.py` covers wrapped left-rule rendering, `test_prompt.py` covers prompt_toolkit styles, and `test_tool_renderers.py` covers the registry and built-in renderers. E2E tests: `tests/llm/test_e2e_reasoning.py`, `tests/agent/agent_playground.py` (require API keys).
+`tests/agent/conftest.py` — shared fixtures (`tool_registry`, `llm_config`, `sample_tool_schemas`). Unit tests under `tests/agent/`, `tests/tools/`, `tests/mcp/`, `tests/tui/`, `tests/v2/`. v2 TUI tests live under `tests/tui/v2/` (separate `conftest.py` installs a recording Rich `Console` via `set_console()` and resets `DisplayManager` between tests): `test_display.py` covers `DisplayManager` state transitions and incremental paragraph commit, `test_events.py` covers `EventKind` dispatch, `test_approval.py` covers the approval flow, `test_layout.py` covers wrapped left-rule rendering, `test_prompt.py` covers prompt_toolkit styles, `test_renderer.py` covers static renderer output, and `test_tool_renderers.py` covers the registry and built-in renderers. M5 persistence/resume coverage lives in `tests/v2/test_m5_persistence.py`, `tests/v2/test_cli_v2.py`, and `tests/v2/test_repl_v2_commands.py`. E2E tests: `tests/llm/test_e2e_reasoning.py`, `tests/agent/agent_playground.py` (require API keys).
 
 ### LangGraph learning (demo/)
 

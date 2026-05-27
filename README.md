@@ -23,15 +23,18 @@ PYTHONPATH=. python main.py --mcp --mcp-mode host \                 # host 模�
     --mcp-workspace /home/user/projects
 PYTHONPATH=. python main.py --mcp --stream                          # MCP + 流式输出
 
-# v2 ReAct REPL（M4，runtime-first graph engine + typed events，与 v1 REPL 并存）
+# v2 ReAct REPL（M5，runtime-first graph engine + typed events + run persistence）
 # 推荐：使用 `austere` CLI（默认 MCP host 模式、cwd workspace、deepseek-v4-pro）
 austere
+austere --resume                                                              # 恢复最近一次 run
+austere --resume <RUN_ID>                                                     # 恢复指定 run
 austere --no-mcp                                                                # 仅本地工具
 austere --mcp-mode sandbox                                                      # MCP sandbox
 austere --token-budget 16000 --compact-threshold 0.8                            # 调 compact gate
 austere --provider openrouter                                                   # 切换 provider
 # Legacy 入口（与 v1 REPL 并存，相同 flags 仍然可用）：
 PYTHONPATH=. python main.py --v2
+PYTHONPATH=. python main.py --v2 --resume <RUN_ID>                          # legacy 入口恢复指定 run
 PYTHONPATH=. python main.py --v2 --mcp                                       # v2 ReAct + MCP sandbox
 PYTHONPATH=. python main.py --v2 --token-budget 16000 --compact-threshold 0.8 # 调 compact gate
 PYTHONPATH=. python main.py --v2 --mcp --mcp-mode host \                     # v2 + MCP host
@@ -65,9 +68,9 @@ agentic_learn/
 │   ├── commands.py             #   v1: /messages /clear /stats 等命令
 │   ├── runners.py              #   v1: 调用 ReAct run/run_stream 的适配层
 │   ├── state.py                #   v1: REPL 可变状态（stream 等）
-│   ├── runtime_v2.py           #   v2 (M4): AgentRuntimeV2（LLM + provider + executor + session Run）
-│   ├── runners_v2.py           #   v2 (M4): run_react_v2()
-│   └── repl_v2.py              #   v2 (M4): v2 ReAct REPL 主循环
+│   ├── runtime_v2.py           #   v2 (M5): AgentRuntimeV2（LLM/provider/executor/session Run + persistence）
+│   ├── runners_v2.py           #   v2 (M5): run_react_v2() / resume_react_v2()
+│   └── repl_v2.py              #   v2 (M5): v2 ReAct REPL 主循环 + /runs /save /resume
 ├── tui/                        # 终端 UI 层
 │   ├── style.py                #   v1: 样式、命令补全、底部状态栏
 │   ├── prompt.py               #   v1: PromptSession + async input
@@ -107,8 +110,9 @@ agentic_learn/
 │   │       ├── filesystem_server.py #  read_file + write_file（host/sandbox 双模式）
 │   │       └── bash_server.py      #   run_bash（host/sandbox 双模式）
 │   └── logger.py               # 结构化日志（彩色控制台 + JSON 文件）
-├── core_v2/                    # v2 runtime-first 原型（M4）
+├── core_v2/                    # v2 runtime-first 原型（M5）
 │   ├── runtime/                #   Run / RunState / Step / Event
+│   ├── persistence/            #   RunSnapshot / RunStore / FileRunStore / snapshot codec
 │   ├── orchestration/          #   Graph / CompiledGraph / GraphEngine / Node / Dispatch / Policy builder
 │   ├── context/                #   MemoryStore / ContextWindow / AdaptiveHistoryBuilder / TokenCounter
 │   ├── artifacts/              #   Artifact / ArtifactRef / ArtifactStore
@@ -121,7 +125,7 @@ agentic_learn/
 │   ├── llm/                    # LLM 流式推理测试和 E2E 测试
 │   ├── mcp/                    # MCP 配置与 safe_server 单元测试
 │   ├── tui/                    # TUI 授权选择器、工具结果预览、v2 事件路由测试
-│   ├── v2/                     # core_v2 M0-M4 测试和 playground
+│   ├── v2/                     # core_v2 M0-M5 测试和 playground
 │   ├── tools/                  # 工具单元测试
 │   └── test_mcp/               # MCP 独立测试脚本（不参与 pytest）
 ├── main.py                     # Legacy 入口：CLI 参数解析 + 调用 app.repl（v1 + v2）
@@ -150,16 +154,17 @@ agentic_learn/
 
 所有 Agent 均使用相同的 `on_event(phase, event_type, detail)` 回调模式。支持的事件类型：`Thinking` / `Tool Call`（流式和非流式均有），`TextDelta` / `ReasoningDelta`（仅流式，逐块增量），`Content`（仅非流式——流式输出由 `TextDelta` 覆盖，无需重复）。`Tool Result` 会在 REPL 中展示前几行预览；`run_bash` 这类工具尾部的 `[exit code: N]` 会被提取到标题上显示，不重复占用正文。
 
-## core_v2 M4 Runtime
+## core_v2 M5 Runtime
 
-`core_v2/` 是 runtime-first 的 v2 原型，和 v1 `core/agent/austere_*` 并存。M4 已通过 `austere` CLI（推荐）和 `main.py --v2` 提供独立 v2 ReAct REPL；默认 v1 REPL 现在是 ReAct-only。
+`core_v2/` 是 runtime-first 的 v2 原型，和 v1 `core/agent/austere_*` 并存。M5 已通过 `austere` CLI（推荐）和 `main.py --v2` 提供独立 v2 ReAct REPL，并支持本地 run snapshot、autosave 和 node-boundary resume；默认 v1 REPL 现在是 ReAct-only。
 
-M2-M4 当前已实现：
+M2-M5 当前已实现：
 
 - `Run` / `RunState` / `Step` / `Event`
 - `MemoryStore` (`ItemKind.SUMMARY`, `append_summary`, `latest_summary`, `items_after`) / `ContextWindow` / `FullHistoryBuilder` / `AdaptiveHistoryBuilder`
 - `TokenCounter` / `TiktokenCounter`
 - `Artifact` / `ArtifactRef` / `ArtifactStore` / `InMemoryArtifactStore`
+- `core_v2.persistence`：`RunSnapshot` / `SnapshotGraph` / `snapshot_run()` / `restore_run()` / `RunStore` / `FileRunStore`，默认写入 `.austere/runs/<run_id>/snapshot.json`
 - `core_v2.llm`：`BaseLLM` / `LLMFactory` / `OpenAICompatibleLLM` / DeepSeek / OpenRouter / local vLLM provider
 - `ToolCall` / `ToolInvocation` / `ToolResult` / `ToolObservation`
 - `ToolApprovalResult` / `ToolExecutionOutcome` / `ToolAuditKind` / `ToolAuditEvent`
@@ -172,11 +177,13 @@ M2-M4 当前已实现：
 - `DispatchContextBuilder` / `PolicyContextBuilder`
 - `build_react_graph()` (含前置 context gate + compact route) / `build_plan_solve_graph()` / `build_reflection_graph()`
 - `tests/v2/react_playground.py` (含 `--token-budget` / `--compact-threshold` / `/compact` / `/summary` / `/context`)
-- **v2 REPL 接入（M4）**：`app/cli.py`（`austere` CLI，推荐 v2 入口）、`app/runtime_v2.py`（`AgentRuntimeV2`：LLM + provider + executor + session `Run`/memory 装配，`ROLE_PROMPT` 由 LLM context builder 注入）、`app/runners_v2.py`（`run_react_v2()`：每轮重建 graph）、`app/repl_v2.py`（独立 REPL 主循环）、`tui/v2/*`（Rich-based display/events/approval/prompt/tool renderer 栈，不 import v1 TUI）、`main.py` 仍保留 `--v2` 入口、`tests/tui/v2` 渲染回归。
+- **v2 REPL 接入（M5）**：`app/cli.py`（`austere` CLI，推荐 v2 入口，支持 `--resume [RUN_ID]`）、`app/runtime_v2.py`（`AgentRuntimeV2`：LLM + provider + executor + session `Run`/memory + `FileRunStore` 装配，`ROLE_PROMPT` 由 LLM context builder 注入）、`app/runners_v2.py`（`run_react_v2()` / `resume_react_v2()`：每轮重建 graph，并在 node boundary checkpoint）、`app/repl_v2.py`（独立 REPL 主循环，`/runs` `/save` `/resume [id|latest]`）、`tui/v2/*`（Rich-based display/events/approval/prompt/tool renderer 栈，不 import v1 TUI）、`main.py` 仍保留 `--v2` / `--resume` 入口、`tests/tui/v2` 渲染回归。
 
 M3 新增：adaptive context projection（system + latest_summary + 之后全量内容）、入口 `ContextGateNode` 前置 compact 判断、显式 `SummarizeNode` summary 生成、ReAct compact route（token threshold + force_compact 两种触发）、`TokenCounter` 对 messages + tools schema 的预算估算、`_flatten_items` 纯文本 dump 模式。
 
 M4 新增：v2 typed Event → TUI 渲染路径，v2 ReAct 通过 `austere` CLI（推荐）和 `main.py --v2` 接入。事件渲染策略：`TEXT_DELTA` 走 `DisplayManager` markdown 流（`compact` 节点改用普通 print，并在后续 tool block 前补必要换行，避免和输出粘连）；`THINKING_DELTA` 不直接打印内容，而是显示 Rich Spinner + elapsed time；工具渲染改为面向用户的动作块，不再显示 `Tool Call` / `Tool Result` 标签，`read_file` / `write_file` / `update_file` 等文件工具在调用阶段只把 path 放到 `tool · name · path` 标题里，不展开参数；左侧 `▎` 会覆盖 wrapped 后的每一行。`read_file` / `list_directory` / `grep` / `file_info` 成功结果默认静默，`run_bash` 用 `bash` 别名展示命令和输出；`POLICY_DECIDED(allow)` / `gate` 节点 lifecycle / `TOOL_INVOCATION_*` 静默，require approval 显示为 review 提示；`write_file` 在审批面板展示完整待写内容，`update_file` 展示完整 diff + before/after，二者按路径推断语言并使用 Rich `Syntax` 高亮；`bash` 审批只展示完整命令，不再显示 chars/timeout；`compact` 节点 lifecycle 输出边框；`NODE_FAILED` error 样式；`RUN_COMPLETED` 收尾 markdown stream；`CONTENT` 故意不渲染（v2 `LLMNode` 在 `TEXT_DELTA` 之后还会 emit 汇总用 `CONTENT`，渲染会重复打印，已有专门测试守护）。
+
+M5 新增：run snapshot 和断点恢复。`Run.events` 保存 run-level typed events，`GraphEngine.run(checkpoint=...)` 在 node boundary 调用 checkpoint，`RunState.current_node` 始终表示下一次要执行的节点；成功路由后写入 next node，失败时保留失败节点，完成后为 `None`。v2 REPL 默认 autosave 到 `.austere/runs/`，退出时显示当前 run id 和 `austere --resume <run_id>` 恢复命令；`/resume` 和 `austere --resume` 会先按 typed events 重放已有输出，并在旧 snapshot 缺少事件时退回 memory transcript。
 
 当前 v2 graph：
 
@@ -205,7 +212,7 @@ Reflection:       generator <-> generator_tools -> critic -> improver <-> improv
 - v2 LLM 层位于 `core_v2/llm/`；v1 的 `core/llm/` 继续作为 learning baseline 保留。
 - v2 local 默认工具位于 `core_v2/tools/builtins/`，由 `build_local_provider()` 注册到 `LocalToolProvider`。
 - v2 MCP 默认启动 `core_v2.mcp.servers.*` 子进程；`MCPToolProvider` 不导入或包装 v1 `MCPToolManager`。
-- `GraphEngine` 记录 typed events、steps，并在 node 失败时记录 failed step 后重新抛出异常。
+- `GraphEngine` 记录 typed events、steps，并把 runtime events 追加到 `Run.events`；node 成功后 `current_node` 更新为下一 node，node 失败时记录 failed step 并保留失败 node 供恢复重试。
 
 更多细节见 `doc/v2_direction.md`、`doc/v2_architecture.md`、`doc/v2_current_structure.md`。
 
@@ -275,7 +282,7 @@ v2 的推荐入口是 `austere` CLI（`app/cli.py`），默认启用 MCP host �
 
 - `austere`：直接启动 v2 ReAct REPL（推荐），默认 MCP host + cwd workspace。
 - `main.py` 不带 `--v2`：走 v1 ReAct-only REPL（`app.repl.repl`）。
-- `main.py --v2`：走 v2 ReAct REPL（`app.repl_v2.repl_v2`），仅 ReAct（M4），但走 graph 引擎 + typed events + adaptive context + compact gate。
+- `main.py --v2`：走 v2 ReAct REPL（`app.repl_v2.repl_v2`），仅 ReAct（M5），但走 graph 引擎 + typed events + adaptive context + compact gate + run persistence。
 
 通用：`app/` 是应用调度层，`tui/` 是终端 UI 层。
 
@@ -300,22 +307,26 @@ PYTHONPATH=. python main.py --stream                    # 启用流式输出
 | `/help` | 列出命令 |
 | `/exit` `/quit` | 退出 |
 
-### v2 ReAct REPL（M4）
+### v2 ReAct REPL（M5）
 
 ```bash
 PYTHONPATH=. python main.py --v2
+PYTHONPATH=. python main.py --v2 --resume <RUN_ID>
 PYTHONPATH=. python main.py --v2 --mcp
 PYTHONPATH=. python main.py --v2 --token-budget 16000 --compact-threshold 0.8
 PYTHONPATH=. python main.py --v2 --max-steps 50
 ```
 
-v2 REPL 总是流式（`--stream` 被忽略）。默认 policy 对 `RUNS_CODE | WRITES_FS | DANGEROUS` 风险工具要求授权。`Shift+Tab` 或 `/approval` 切 manual/auto。
+v2 REPL 总是流式（`--stream` 被忽略）。默认 policy 对 `RUNS_CODE | WRITES_FS | DANGEROUS` 风险工具要求授权。`Shift+Tab` 或 `/approval` 切 manual/auto。当前 session 会自动保存到 `.austere/runs/`；退出时会提示 `You can resume this run with: austere --resume <run_id>`。
 
 | 命令 | 说明 |
 |---|---|
 | `/messages` | 打印 MemoryStore items（message/tool_result/artifact/summary） |
 | `/clear` | 重置 session run 与 memory |
 | `/stats` | 打印当前 run/steps/memory/artifacts/summaries/tokens 与按节点分布 |
+| `/runs` | 列出本地保存的 run snapshot |
+| `/save` | 立即保存当前 run snapshot |
+| `/resume [id|latest]` | 恢复指定 run 或最近一次 run；已完成 run 只重放，不重新执行 |
 | `/compact` | 下一轮强制走 compact 分支 |
 | `/summary` | 打印最近一次 `ItemKind.SUMMARY` |
 | `/tools` | 打印当前 provider 暴露的工具 |
@@ -377,8 +388,8 @@ PYTHONPATH=. uv run python tests/v2/react_playground.py --token-budget 4000 --co
 uv run pytest                                # 运行所有单元测试
 uv run pytest -m integration                 # 运行集成测试（需要 API Key）
 uv run pytest tests/tools/test_bash_tool.py  # 运行单个测试文件
-uv run pytest tests/v2                       # 运行 core_v2 M0-M4 回归测试
-uv run pytest tests/tui/v2                   # v2 Rich-based TUI 渲染回归（M4）
+uv run pytest tests/v2                       # 运行 core_v2 M0-M5 回归测试
+uv run pytest tests/tui/v2                   # v2 Rich-based TUI 渲染回归
 
 # MCP 测试（独立脚本，不走 pytest——MCP 子进程生命周期与 pytest-asyncio 不兼容）
 PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
@@ -391,5 +402,5 @@ PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
 - **记忆管理**：`MemoryBuffer` 基于 tiktoken (`cl100k_base`) 精确计 token，达到 90% 阈值时自动裁剪最早的非系统消息至 60%
 - **工具安全**：`run_bash` 提供多层隔离（命令 blocklist、路径防护、资源限制、敏感环境变量过滤、`rm` 目标检查、输出截断、超时控制；sandbox 模式在独立 temp dir 执行，host 模式限定在 workspace 内）；显式子路径删除允许，危险删除目标仍会被拦截；`run_python` 使用受限 builtins 和白名单导入；`run_bash` / `write_file` 可由工具配置声明为需要用户授权，v2 的 `update_file` 作为 `WRITES_FS` 风险工具默认也需要审批
 - **MCP 工具协议**：工具以独立进程运行，通过 JSON-RPC 通信；`get_schemas(allowlist, exclude)` 在 Agent 层按 phase 过滤工具，MCP server 无状态；`AsyncExitStack` 统一管理多 server 生命周期
-- **v2 runtime 原型**：`core_v2` 以 graph/runtime 为底层抽象，`Graph` 负责拓扑，`CompiledGraph` 绑定 context builder，`GraphEngine` 使用 typed `RunState.pending_tool_calls`、结构化 `ToolObservation`、`Run.artifacts` 和 step/event trace 跑通 ReAct、PlanSolve、Reflection；M2 已补齐 policy/approval、artifact refs、tool audit event 和独立 v2 MCP provider；M3 已补齐 adaptive context（`AdaptiveHistoryBuilder` + `ContextGateNode` + `SummarizeNode` + compact route），支持 messages + tools schema token threshold 和 force_compact 两种触发；M4 已把 v2 typed Event 接入独立 Rich TUI 并通过 `main.py --v2` 提供独立 v2 ReAct REPL，当前渲染隐藏 thinking 内容、使用面向用户的工具动作块，文件工具调用阶段只展示 path，审批阶段对 `write_file` / `update_file` / `bash` 展示完整可审查内容并做语法高亮；当前 v2 还拥有独立的 `core_v2.llm`、`core_v2.tools.builtins` 和 `core_v2.mcp.servers.*` 边界，v1/v2 交互入口都只保留 ReAct
+- **v2 runtime 原型**：`core_v2` 以 graph/runtime 为底层抽象，`Graph` 负责拓扑，`CompiledGraph` 绑定 context builder，`GraphEngine` 使用 typed `RunState.pending_tool_calls`、结构化 `ToolObservation`、`Run.artifacts` 和 step/event trace 跑通 ReAct、PlanSolve、Reflection；M2 已补齐 policy/approval、artifact refs、tool audit event 和独立 v2 MCP provider；M3 已补齐 adaptive context（`AdaptiveHistoryBuilder` + `ContextGateNode` + `SummarizeNode` + compact route），支持 messages + tools schema token threshold 和 force_compact 两种触发；M4 已把 v2 typed Event 接入独立 Rich TUI 并通过 `main.py --v2` 提供独立 v2 ReAct REPL，当前渲染隐藏 thinking 内容、使用面向用户的工具动作块，文件工具调用阶段只展示 path，审批阶段对 `write_file` / `update_file` / `bash` 展示完整可审查内容并做语法高亮；M5 已补齐本地 run snapshot、node-boundary checkpoint/resume、`/runs` `/save` `/resume` 和 `austere --resume`；当前 v2 还拥有独立的 `core_v2.llm`、`core_v2.tools.builtins` 和 `core_v2.mcp.servers.*` 边界，v1/v2 交互入口都只保留 ReAct
 - **结构化日志**：控制台 ANSI 彩色输出到 stderr；文件 JSON 行输出，便于后续分析

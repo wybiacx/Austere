@@ -4,7 +4,7 @@
 
 当前仓库已经完成了 v1 学习目标：能清楚展示 tool calling loop、流式输出、MCP 工具接入、REPL/TUI、Plan-Solve、Reflection 等基本模式。但如果继续叠加更复杂的 agent 编排，不应该在现有 austere agent 类里继续硬扩展。
 
-v2 的方向已经落到 `core_v2/`：保留 `core/agent/austere_*` 作为 v1/learning baseline，在旁边实现 runtime-first 原型。M0 跑通最小 ReAct；M1 把 PlanSolve、Reflection 落到 `CompiledGraph + GraphEngine + LLMNode + ToolNode + ConditionalRoute` 上；M2 已补齐 tool policy、approval/denial、artifact store、tool audit event 和 v2 MCP provider；M3 已完成 adaptive context + compact 的最小闭环；M4 已把 v2 typed Event 接入独立 Rich TUI，并通过 `austere` CLI（推荐）和 `main.py --v2` 提供独立 v2 ReAct REPL（与 v1 REPL 并存）。`austere` 默认启用 MCP host 模式、当前目录 workspace 和 deepseek-v4-pro 模型。
+v2 的方向已经落到 `core_v2/`：保留 `core/agent/austere_*` 作为 v1/learning baseline，在旁边实现 runtime-first 原型。M0 跑通最小 ReAct；M1 把 PlanSolve、Reflection 落到 `CompiledGraph + GraphEngine + LLMNode + ToolNode + ConditionalRoute` 上；M2 已补齐 tool policy、approval/denial、artifact store、tool audit event 和 v2 MCP provider；M3 已完成 adaptive context + compact 的最小闭环；M4 已把 v2 typed Event 接入独立 Rich TUI，并通过 `austere` CLI（推荐）和 `main.py --v2` 提供独立 v2 ReAct REPL（与 v1 REPL 并存）；M5 已完成本地 run snapshot、node-boundary checkpoint/resume、`/runs` `/save` `/resume` 和 `austere --resume [RUN_ID]`。`austere` 默认启用 MCP host 模式、当前目录 workspace 和 deepseek-v4-pro 模型。
 
 ## Current Constraints
 
@@ -108,7 +108,7 @@ Node
 - `build_plan_solve_graph()`
 - `build_reflection_graph()`
 - `tests/v2/react_playground.py`
-- v2 REPL 接入（M4）：`app/cli.py`（`austere` CLI）、`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py`、`tui/v2/*`、`main.py --v2`（legacy）
+- v2 REPL 接入（M5）：`app/cli.py`（`austere` CLI，支持 `--resume [RUN_ID]`）、`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py`、`tui/v2/*`、`main.py --v2`（legacy，支持 `--resume [RUN_ID]`）
 
 ## Migration Path
 
@@ -119,7 +119,7 @@ Node
 5. M2 已完成 policy、artifact、MCP provider、approval/denial 和 audit event 的最小闭环。
 6. M3 已完成 adaptive context + compact 的最小闭环：`AdaptiveHistoryBuilder` 实现 system + latest_summary + 之后全量内容投影；`ContextGateNode` 作为 ReAct 入口在普通 LLM 调用前判断 token threshold 和 `force_compact`；`TokenCounter` 估算 messages + exposed tool schemas；`SummarizeNode` 作为显式 graph 节点生成 summary；`DispatchContextBuilder` + `PolicyContextBuilder` 替代了 `GraphContextBuilder` + `NodeContextPolicy`。
 7. M4 已完成 v2 typed Event → TUI 渲染路径 + v2 ReAct REPL 接入：`tui/v2/events.py` 按 `EventKind` 派发渲染到 `DisplayManager` 和 tool renderer 注册表；`tui/v2/display.py` 用 Rich Spinner 替代原始 thinking 内容输出，并用 incremental markdown commit 避免长内容 scrollback 重复；工具展示改为动作块，文件工具调用阶段只把 path 放到标题里，`left_ruled()` 对 wrapped 后每一行都绘制左侧 `▎`；审批面板对 `write_file` 展示完整内容、对 `update_file` 展示完整 diff + before/after、对 `bash` 只展示完整命令，均不显示无关参数；`app/cli.py`（`austere` CLI）和 `app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py` 装配 v2 ReAct 并启动独立 REPL。
-8. M5 进入 Run 持久化和断点恢复：先实现有版本 snapshot、文件后端和节点边界恢复，不承诺 mid-stream / mid-tool exactly-once 恢复。
+8. M5 已完成 Run 持久化和断点恢复：实现有版本 snapshot、文件后端、节点边界恢复、REPL autosave 和 CLI/REPL resume；仍不承诺 mid-stream / mid-tool exactly-once 恢复。
 
 ## M5: Run 持久化和恢复
 
@@ -176,7 +176,7 @@ Snapshot 顶层建议保持简单：
 
 - M5a（已实现）：新增 `core_v2/persistence/`，完成 snapshot codec、`RunStore` / `FileRunStore` 和 round-trip 测试。
 - M5b（已实现）：调整 `GraphEngine` 的 checkpoint 语义，使 `current_node` 始终表示下一次要执行的 node；增加 interrupted/resume 回归。
-- M5c（已实现）：接入 app 层，支持保存、加载和继续当前 run；v2 REPL 增加 `/runs`、`/save`、`/resume [id|latest]`，并在 REPL 中启用 node-boundary autosave。
+- M5c（已实现）：接入 app 层，支持保存、加载和继续当前 run；v2 REPL 增加 `/runs`、`/save`、`/resume [id|latest]`，`austere` / `main.py --v2` 增加 `--resume [RUN_ID]`，REPL 启用 node-boundary autosave，退出时提示 `You can resume this run with: austere --resume <run_id>`。
 - M5d：补危险工具恢复策略，记录 tool invocation journal，为 `HumanApprovalNode` 和 graph pause/resume 打基础。
 
 ## When To Create A New Repository
