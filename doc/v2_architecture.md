@@ -98,7 +98,7 @@ ToolNode
 
 M3 已完成：adaptive context projection (`AdaptiveHistoryBuilder`)、显式 summary 节点 (`SummarizeNode`)、ReAct 前置 context gate（messages + tools schema token threshold + force_compact）、`DispatchContextBuilder` + `PolicyContextBuilder` 替代旧的 `GraphContextBuilder` + `NodeContextPolicy`。
 
-M4 已完成：v2 typed Event → TUI 渲染路径（基于 Rich 的独立 `tui/v2/*` 模块，与 v1 `tui/*` 完全解耦），v2 ReAct 通过 `main.py --v2` 以独立 REPL 接入 app 层（`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py`）。当前 v1/v2 交互入口都只保留 ReAct。详见 §10 「M4: Typed Event 接到 TUI」。
+M4 已完成：v2 typed Event → TUI 渲染路径（基于 Rich 的独立 `tui/v2/*` 模块，与 v1 `tui/*` 完全解耦），v2 ReAct 通过 `austere` CLI（推荐）和 `main.py --v2` 以独立 REPL 接入 app 层（`app/cli.py` / `app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py`）。当前 v1/v2 交互入口都只保留 ReAct。详见 §10 「M4: Typed Event 接到 TUI」。
 
 ## 4. Runtime
 
@@ -350,7 +350,7 @@ playground 使用 `MemoryStore + GraphEngine + build_react_graph`，不是 v1 au
 | M5 | Run 可持久化、可断点恢复 |
 | M6 | SubGraphNode / 把 agent 当工具用 |
 
-M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干净。M3 已完成最小 compact 闭环，M4 已完成 v2 ReAct 通过 `main.py --v2` 的最小 TUI 接入；后续应继续规划 rolling summary、context budget 精度和更多 graph 的 compact 支持。
+M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干净。M3 已完成最小 compact 闭环，M4 已完成 v2 ReAct 的最小 TUI 接入及 `austere` CLI 入口；后续应继续规划 rolling summary、context budget 精度和更多 graph 的 compact 支持。
 
 ### M1: PlanSolve / Reflection Graph 化（已完成）
 
@@ -427,7 +427,8 @@ renderer.py / prompt.py` 全部保留供 v1 REPL 使用。
 - `app/runtime_v2.py`：`AgentRuntimeV2` 装配 LLM、`LocalToolProvider | MCPToolProvider`、`ToolExecutor`、默认 `PolicySet`（risky tools require_approval）、`AdaptiveHistoryBuilder` × 2、session-scoped `Run` / `MemoryStore`；`ROLE_PROMPT` 由普通 LLM context builder 注入，不作为 memory item 存储；approval callback 在 `start()` 时一次性注入 `ToolExecutor`。
 - `app/runners_v2.py`：`run_react_v2()` 每轮重建 `CompiledGraph`，跑 `GraphEngine.run`，finally 中 `display.reset()`。runner **不再做 cursor 包装** — `on_tool_approval_v2` 内部自己 `display.hide()`，比 v1 ActivityCursor 的 pause/resume 路径更直接。
 - `app/repl_v2.py`：独立 REPL，slash commands：`/help /exit /quit /messages /clear /stats /compact /summary /approval /tools`。所有 TUI 调用走 `tui/v2/*`。
-- `main.py`：`--v2 / --token-budget / --compact-threshold / --max-steps` flag；`--v2` 走 `app.repl_v2.repl_v2()`，否则走原 `app.repl.repl()`。
+- `app/cli.py`：`austere` CLI 入口（推荐），默认 MCP host 模式 + cwd workspace + deepseek-v4-pro。`--no-mcp` 切回本地工具，`--mcp-mode sandbox` 切回 sandbox。
+- `main.py`：legacy 入口，`--v2` 走 `app.repl_v2.repl_v2()`，否则走原 `app.repl.repl()`。
 
 事件渲染策略：
 

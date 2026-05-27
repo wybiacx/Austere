@@ -26,6 +26,19 @@ dev = [
     "pytest-asyncio>=1.3.0",
 ]
 
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app", "app.*", "core", "core.*", "core_v2", "core_v2.*", "tui", "tui.*", "demo", "demo.*"]
+
+[tool.uv]
+package = true
+
+[project.scripts]
+austere = "app.cli:main"
+
 [tool.pytest.ini_options]
 pythonpath = ["."]
 norecursedirs = ["tests/test_mcp"]

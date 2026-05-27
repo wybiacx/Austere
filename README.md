@@ -24,6 +24,13 @@ PYTHONPATH=. python main.py --mcp --mcp-mode host \                 # host 模�
 PYTHONPATH=. python main.py --mcp --stream                          # MCP + 流式输出
 
 # v2 ReAct REPL（M4，runtime-first graph engine + typed events，与 v1 REPL 并存）
+# 推荐：使用 `austere` CLI（默认 MCP host 模式、cwd workspace、deepseek-v4-pro）
+austere
+austere --no-mcp                                                                # 仅本地工具
+austere --mcp-mode sandbox                                                      # MCP sandbox
+austere --token-budget 16000 --compact-threshold 0.8                            # 调 compact gate
+austere --provider openrouter                                                   # 切换 provider
+# Legacy 入口（与 v1 REPL 并存，相同 flags 仍然可用）：
 PYTHONPATH=. python main.py --v2
 PYTHONPATH=. python main.py --v2 --mcp                                       # v2 ReAct + MCP sandbox
 PYTHONPATH=. python main.py --v2 --token-budget 16000 --compact-threshold 0.8 # 调 compact gate
@@ -117,7 +124,8 @@ agentic_learn/
 │   ├── v2/                     # core_v2 M0-M4 测试和 playground
 │   ├── tools/                  # 工具单元测试
 │   └── test_mcp/               # MCP 独立测试脚本（不参与 pytest）
-├── main.py                     # 薄入口：CLI 参数解析 + 调用 app.repl
+├── main.py                     # Legacy 入口：CLI 参数解析 + 调用 app.repl（v1 + v2）
+├── app/cli.py                  # austere CLI（推荐 v2 入口，默认 MCP host + cwd workspace）
 ├── pyproject.toml
 └── CLAUDE.md                   # Claude Code 协作指南
 ```
@@ -144,7 +152,7 @@ agentic_learn/
 
 ## core_v2 M4 Runtime
 
-`core_v2/` 是 runtime-first 的 v2 原型，和 v1 `core/agent/austere_*` 并存。M4 已通过 `main.py --v2` 提供独立 v2 ReAct REPL；默认 v1 REPL 现在是 ReAct-only。
+`core_v2/` 是 runtime-first 的 v2 原型，和 v1 `core/agent/austere_*` 并存。M4 已通过 `austere` CLI（推荐）和 `main.py --v2` 提供独立 v2 ReAct REPL；默认 v1 REPL 现在是 ReAct-only。
 
 M2-M4 当前已实现：
 
@@ -164,11 +172,11 @@ M2-M4 当前已实现：
 - `DispatchContextBuilder` / `PolicyContextBuilder`
 - `build_react_graph()` (含前置 context gate + compact route) / `build_plan_solve_graph()` / `build_reflection_graph()`
 - `tests/v2/react_playground.py` (含 `--token-budget` / `--compact-threshold` / `/compact` / `/summary` / `/context`)
-- **v2 REPL 接入（M4）**：`app/runtime_v2.py`（`AgentRuntimeV2`：LLM + provider + executor + session `Run`/memory 装配，`ROLE_PROMPT` 由 LLM context builder 注入）、`app/runners_v2.py`（`run_react_v2()`：每轮重建 graph）、`app/repl_v2.py`（独立 REPL 主循环）、`tui/v2/*`（Rich-based display/events/approval/prompt/tool renderer 栈，不 import v1 TUI）、`main.py` 新增 `--v2 / --token-budget / --compact-threshold / --max-steps` flag、`tests/tui/v2` 渲染回归。
+- **v2 REPL 接入（M4）**：`app/cli.py`（`austere` CLI，推荐 v2 入口）、`app/runtime_v2.py`（`AgentRuntimeV2`：LLM + provider + executor + session `Run`/memory 装配，`ROLE_PROMPT` 由 LLM context builder 注入）、`app/runners_v2.py`（`run_react_v2()`：每轮重建 graph）、`app/repl_v2.py`（独立 REPL 主循环）、`tui/v2/*`（Rich-based display/events/approval/prompt/tool renderer 栈，不 import v1 TUI）、`main.py` 仍保留 `--v2` 入口、`tests/tui/v2` 渲染回归。
 
 M3 新增：adaptive context projection（system + latest_summary + 之后全量内容）、入口 `ContextGateNode` 前置 compact 判断、显式 `SummarizeNode` summary 生成、ReAct compact route（token threshold + force_compact 两种触发）、`TokenCounter` 对 messages + tools schema 的预算估算、`_flatten_items` 纯文本 dump 模式。
 
-M4 新增：v2 typed Event → TUI 渲染路径，v2 ReAct 通过 `main.py --v2` 接入。事件渲染策略：`TEXT_DELTA` 走 `DisplayManager` markdown 流（`compact` 节点改用普通 print，并在后续 tool block 前补必要换行，避免和输出粘连）；`THINKING_DELTA` 不直接打印内容，而是显示 Rich Spinner + elapsed time；工具渲染改为面向用户的动作块，不再显示 `Tool Call` / `Tool Result` 标签，`read_file` / `write_file` / `update_file` 等文件工具在调用阶段只把 path 放到 `tool · name · path` 标题里，不展开参数；左侧 `▎` 会覆盖 wrapped 后的每一行。`read_file` / `list_directory` / `grep` / `file_info` 成功结果默认静默，`run_bash` 用 `bash` 别名展示命令和输出；`POLICY_DECIDED(allow)` / `gate` 节点 lifecycle / `TOOL_INVOCATION_*` 静默，require approval 显示为 review 提示；`write_file` 在审批面板展示完整待写内容，`update_file` 展示完整 diff + before/after，二者按路径推断语言并使用 Rich `Syntax` 高亮；`bash` 审批只展示完整命令，不再显示 chars/timeout；`compact` 节点 lifecycle 输出边框；`NODE_FAILED` error 样式；`RUN_COMPLETED` 收尾 markdown stream；`CONTENT` 故意不渲染（v2 `LLMNode` 在 `TEXT_DELTA` 之后还会 emit 汇总用 `CONTENT`，渲染会重复打印，已有专门测试守护）。
+M4 新增：v2 typed Event → TUI 渲染路径，v2 ReAct 通过 `austere` CLI（推荐）和 `main.py --v2` 接入。事件渲染策略：`TEXT_DELTA` 走 `DisplayManager` markdown 流（`compact` 节点改用普通 print，并在后续 tool block 前补必要换行，避免和输出粘连）；`THINKING_DELTA` 不直接打印内容，而是显示 Rich Spinner + elapsed time；工具渲染改为面向用户的动作块，不再显示 `Tool Call` / `Tool Result` 标签，`read_file` / `write_file` / `update_file` 等文件工具在调用阶段只把 path 放到 `tool · name · path` 标题里，不展开参数；左侧 `▎` 会覆盖 wrapped 后的每一行。`read_file` / `list_directory` / `grep` / `file_info` 成功结果默认静默，`run_bash` 用 `bash` 别名展示命令和输出；`POLICY_DECIDED(allow)` / `gate` 节点 lifecycle / `TOOL_INVOCATION_*` 静默，require approval 显示为 review 提示；`write_file` 在审批面板展示完整待写内容，`update_file` 展示完整 diff + before/after，二者按路径推断语言并使用 Rich `Syntax` 高亮；`bash` 审批只展示完整命令，不再显示 chars/timeout；`compact` 节点 lifecycle 输出边框；`NODE_FAILED` error 样式；`RUN_COMPLETED` 收尾 markdown stream；`CONTENT` 故意不渲染（v2 `LLMNode` 在 `TEXT_DELTA` 之后还会 emit 汇总用 `CONTENT`，渲染会重复打印，已有专门测试守护）。
 
 当前 v2 graph：
 
@@ -263,10 +271,11 @@ PYTHONPATH=. python main.py --mcp --mcp-mode host \     # MCP host 模式
 
 ## REPL 入口
 
-`main.py` 只负责 CLI 解析和日志初始化，随后按 `--v2` 路由：
+v2 的推荐入口是 `austere` CLI（`app/cli.py`），默认启用 MCP host 模式、当前目录 workspace、deepseek-v4-pro 模型。`main.py` 保留作为 legacy 入口，按 `--v2` 路由：
 
-- 不带 `--v2`：走 v1 ReAct-only REPL（`app.repl.repl`）。
-- 带 `--v2`：走 v2 ReAct REPL（`app.repl_v2.repl_v2`），仅 ReAct（M4），但走 graph 引擎 + typed events + adaptive context + compact gate。
+- `austere`：直接启动 v2 ReAct REPL（推荐），默认 MCP host + cwd workspace。
+- `main.py` 不带 `--v2`：走 v1 ReAct-only REPL（`app.repl.repl`）。
+- `main.py --v2`：走 v2 ReAct REPL（`app.repl_v2.repl_v2`），仅 ReAct（M4），但走 graph 引擎 + typed events + adaptive context + compact gate。
 
 通用：`app/` 是应用调度层，`tui/` 是终端 UI 层。
 

@@ -361,7 +361,7 @@ The route functions derive completed rounds from recorded steps and do not mutat
 
 ## TUI Integration (M4)
 
-v2 ReAct 已经接入 REPL，和 v1 REPL 并存。入口由 `main.py --v2` 路由。v2 TUI 是
+v2 ReAct 已经接入 REPL，和 v1 REPL 并存。推荐入口是 `austere` CLI（`app/cli.py`），默认 MCP host 模式 + cwd workspace + deepseek-v4-pro；`main.py --v2` 仍可用作 legacy 入口。v2 TUI 是
 基于 Rich 的独立栈（`tui/v2/*`），**不 import 任何 v1 `tui/*` 模块**；v1 的
 `tui/markdown.py / events.py / activity.py / style.py / renderer.py / prompt.py`
 全部保持原样供 v1 REPL 使用。
@@ -446,13 +446,21 @@ PYTHONPATH=. uv run python tests/v2/react_playground.py --provider local --model
 Launch v2 REPL (M4):
 
 ```bash
+# Recommended: `austere` CLI (MCP host mode, cwd workspace, deepseek-v4-pro)
+austere
+austere --no-mcp                                                                     # local tools only
+austere --mcp-mode sandbox                                                           # MCP sandbox
+austere --token-budget 16000 --compact-threshold 0.8                                 # tune compact gate
+austere --provider openrouter                                                        # switch provider
+
+# Legacy entry:
 PYTHONPATH=. python main.py --v2
 PYTHONPATH=. python main.py --v2 --mcp                                                # v2 ReAct + MCP sandbox
 PYTHONPATH=. python main.py --v2 --token-budget 16000 --compact-threshold 0.8         # 调 compact gate
 PYTHONPATH=. python main.py --v2 --mcp --mcp-mode host --mcp-workspace /tmp/scratch    # MCP host 模式
 ```
 
-The playgrounds and `--v2` REPL use the v2 graph/runtime path. They do not instantiate v1 `AustereReAct`.
+The playgrounds, `austere` CLI, and `--v2` REPL use the v2 graph/runtime path. They do not instantiate v1 `AustereReAct`.
 
 ## Current Limitations
 
@@ -461,5 +469,5 @@ The playgrounds and `--v2` REPL use the v2 graph/runtime path. They do not insta
 - `AdaptiveHistoryBuilder` 和 `PolicyContextBuilder` 只报告 token 超限（`TruncationReport.overflow_tokens`），不做硬截断。超限消息可能到达 LLM API 导致 400 错误。
 - approval 当前基于 inline callback；尚无 `HumanApprovalNode` 暂停/恢复模型。
 - artifact store 默认为仅内存实现。
-- v2 REPL/TUI 集成（M4）只接入 `build_react_graph()`；PlanSolve / Reflection 暂不接入当前 REPL。`--v2` 与默认 v1 ReAct REPL 并存，未来再考虑是否合并。
+- v2 REPL/TUI 集成（M4）只接入 `build_react_graph()`；PlanSolve / Reflection 暂不接入当前 REPL。`austere` CLI 与 `main.py --v2` 均称为 v2 REPL，与默认 v1 ReAct REPL 并存。
 - 无 Run 持久化或恢复（M5）。
