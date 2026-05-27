@@ -168,7 +168,7 @@ M2-M5 当前已实现：
 - `MemoryStore` (`ItemKind.SUMMARY`, `append_summary`, `latest_summary`, `items_after`) / `ContextWindow` / `FullHistoryBuilder` / `AdaptiveHistoryBuilder`
 - `TokenCounter` / `TiktokenCounter`
 - `Artifact` / `ArtifactRef` / `ArtifactStore` / `InMemoryArtifactStore`
-- `core_v2.persistence`：`RunSnapshot` / `SnapshotGraph` / `snapshot_run()` / `restore_run()` / `RunStore` / `FileRunStore`，默认写入 `.austere/runs/<run_id>/snapshot.json`
+- `core_v2.persistence`：`RunSnapshot` / `SnapshotGraph` / `snapshot_run()` / `restore_run()` / `RunStore` / `FileRunStore`，默认写入 `~/.austere/<run_id>/snapshot.json`
 - `core_v2.llm`：`BaseLLM` / `LLMFactory` / `OpenAICompatibleLLM` / DeepSeek / OpenRouter / local vLLM provider
 - `ToolCall` / `ToolInvocation` / `ToolResult` / `ToolObservation`
 - `ToolApprovalResult` / `ToolExecutionOutcome` / `ToolAuditKind` / `ToolAuditEvent`
@@ -187,7 +187,7 @@ M3 新增：adaptive context projection（system + latest_summary + 之后全量
 
 M4 新增：v2 typed Event → TUI 渲染路径，v2 ReAct 通过 `austere` CLI（推荐）和 `main.py --v2` 接入。事件渲染策略：`TEXT_DELTA` 走 `DisplayManager` markdown 流（`compact` 节点改用普通 print，并在后续 tool block 前补必要换行，避免和输出粘连）；`THINKING_DELTA` 不直接打印内容，而是显示 Rich Spinner + elapsed time；工具渲染改为面向用户的动作块，不再显示 `Tool Call` / `Tool Result` 标签，`read_file` / `write_file` / `update_file` 等文件工具在调用阶段只把 path 放到 `tool · name · path` 标题里，不展开参数；左侧 `▎` 会覆盖 wrapped 后的每一行。`read_file` / `list_directory` / `grep` / `file_info` 成功结果默认静默，`run_bash` 用 `bash` 别名展示命令和输出；`POLICY_DECIDED(allow)` / `gate` 节点 lifecycle / `TOOL_INVOCATION_*` 静默，require approval 显示为 review 提示；`write_file` 在审批面板展示完整待写内容，`update_file` 展示完整 diff + before/after，二者按路径推断语言并使用 Rich `Syntax` 高亮；`bash` 审批只展示完整命令，不再显示 chars/timeout；`compact` 节点 lifecycle 输出边框；`NODE_FAILED` error 样式；`RUN_COMPLETED` 收尾 markdown stream；`CONTENT` 故意不渲染（v2 `LLMNode` 在 `TEXT_DELTA` 之后还会 emit 汇总用 `CONTENT`，渲染会重复打印，已有专门测试守护）。
 
-M5 新增：run snapshot 和断点恢复。`Run.events` 保存 run-level typed events，`GraphEngine.run(checkpoint=...)` 在 node boundary 调用 checkpoint，`RunState.current_node` 始终表示下一次要执行的节点；成功路由后写入 next node，失败时保留失败节点，完成后为 `None`。v2 REPL 默认 autosave 到 `.austere/runs/`，退出时显示当前 run id 和 `austere --resume <run_id>` 恢复命令；`/resume` 和 `austere --resume` 会先按 typed events 重放已有输出，并在旧 snapshot 缺少事件时退回 memory transcript。
+M5 新增：run snapshot 和断点恢复。`Run.events` 保存 run-level typed events，`GraphEngine.run(checkpoint=...)` 在 node boundary 调用 checkpoint，`RunState.current_node` 始终表示下一次要执行的节点；成功路由后写入 next node，失败时保留失败节点，完成后为 `None`。v2 REPL 默认 autosave 到 `~/.austere/`，退出时显示当前 run id 和 `austere --resume <run_id>` 恢复命令；`/resume` 和 `austere --resume` 会先按 typed events 重放已有输出，并在旧 snapshot 缺少事件时退回 memory transcript。
 
 当前 v2 graph：
 
@@ -321,7 +321,7 @@ PYTHONPATH=. python main.py --v2 --token-budget 16000 --compact-threshold 0.8
 PYTHONPATH=. python main.py --v2 --max-steps 50
 ```
 
-v2 REPL 总是流式（`--stream` 被忽略）。默认 policy 对 `RUNS_CODE | WRITES_FS | DANGEROUS` 风险工具要求授权。`Shift+Tab` 或 `/approval` 切 manual/auto。当前 session 会自动保存到 `.austere/runs/`；退出时会提示 `You can resume this run with: austere --resume <run_id>`。
+v2 REPL 总是流式（`--stream` 被忽略）。默认 policy 对 `RUNS_CODE | WRITES_FS | DANGEROUS` 风险工具要求授权。`Shift+Tab` 或 `/approval` 切 manual/auto。当前 session 会自动保存到 `~/.austere/`；退出时会提示 `You can resume this run with: austere --resume <run_id>`。
 
 | 命令 | 说明 |
 |---|---|

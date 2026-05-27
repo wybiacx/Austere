@@ -159,7 +159,7 @@ M2 新增的 runtime event kind 包括：
 
 - `RunSnapshot` 保存 schema version、run id、graph identity、state、memory、artifacts、steps 和 events。
 - `snapshot_run(run, graph_name=...)` 将运行对象投影为 JSON-safe snapshot；`restore_run(snapshot)` 跨进程重建 `Run`。
-- `RunStore` 是后端协议；`FileRunStore` 默认写入 `.austere/runs/<run_id>/snapshot.json`，并用 atomic replace 避免半写入。
+- `RunStore` 是后端协议；`FileRunStore` 默认写入 `~/.austere/<run_id>/snapshot.json`，并用 atomic replace 避免半写入。
 - codec 对 JSON-safe 值原样保存，对 bytes 做 base64；对不可序列化对象只保存 type/repr metadata，恢复时降级为 `None`，避免把 Python 对象图或 provider 实例写进 snapshot。
 
 M5 不序列化 `CompiledGraph`、`Node`、`BaseLLM`、`ToolProvider`、`ToolExecutor` 或 route callable。恢复时由 app/runtime 根据 graph name 和当前配置重新装配 graph，再把恢复出来的 `Run` 交给 `GraphEngine.run()`。
@@ -507,7 +507,7 @@ renderer.py / prompt.py` 全部保留供 v1 REPL 使用。
 
 - 为 `RunState`、`Step`、`Event`、`MemoryItem`、`ToolObservation`、`Artifact` / `ArtifactRef` 定义 schema-versioned JSON snapshot。
 - `RunSnapshot` 保存当前 node、pending tool calls、memory、artifacts、steps、events 和 graph identity。
-- `RunStore` / `FileRunStore` 默认使用 `.austere/runs/<run_id>/snapshot.json`，写入使用 atomic replace。
+- `RunStore` / `FileRunStore` 默认使用 `~/.austere/<run_id>/snapshot.json`，写入使用 atomic replace。
 - `GraphEngine.run(checkpoint=...)` 支持节点边界 checkpoint，并把 `current_node` 语义收敛为“下一次要执行的 node”。
 - 失败节点恢复策略：默认从失败时保留的 `current_node` 重试；危险工具 mid-node 崩溃仍需要 M5d 的 invocation journal / 人工确认。
 - app/REPL 接入：`/runs`、`/save`、`/resume [id|latest]`、`austere --resume [RUN_ID]`、`main.py --v2 --resume [RUN_ID]`。

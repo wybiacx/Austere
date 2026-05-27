@@ -160,7 +160,7 @@ tests/tui/v2/
 
 - `RunSnapshot` is a schema-versioned representation of one run: graph identity, state, memory items, artifacts, steps, and run-level events.
 - `snapshot_run()` projects a live `Run` into a snapshot; `restore_run()` rebuilds a `Run` from a snapshot in a fresh process.
-- `RunStore` is the persistence protocol; `FileRunStore` is the default local backend and writes `.austere/runs/<run_id>/snapshot.json` with atomic replace.
+- `RunStore` is the persistence protocol; `FileRunStore` is the default local backend and writes `~/.austere/<run_id>/snapshot.json` with atomic replace.
 - `codec.py` preserves JSON-safe values and bytes, and degrades un-serializable Python objects to metadata plus `None` on restore. The snapshot never stores `CompiledGraph`, nodes, route callables, LLM/provider/executor instances, or approval callbacks.
 
 ## Artifact Layer

@@ -71,7 +71,7 @@ Event types: `Thinking`, `Tool Call`, `Tool Result`, `Tool Denied`, `Content` (n
 
 M2-M5 currently includes:
 - `runtime/`: `Run`, `RunState`, `Step`, `StepOutput`, `Usage`, `Event`, `EventKind`; `Run.events` stores run-level typed events for replay/persistence.
-- `persistence/`: `RunSnapshot`, `SnapshotGraph`, `snapshot_run()`, `restore_run()`, `RunStore`, `FileRunStore`, schema-versioned JSON codec; default local snapshots live under `.austere/runs/<run_id>/snapshot.json`.
+- `persistence/`: `RunSnapshot`, `SnapshotGraph`, `snapshot_run()`, `restore_run()`, `RunStore`, `FileRunStore`, schema-versioned JSON codec; default local snapshots live under `~/.austere/<run_id>/snapshot.json`.
 - `context/`: `MemoryStore` (`ItemKind.SUMMARY`, `append_summary`, `latest_summary`, `items_after`), `ContextWindow`, `ContextBuilder`, `FullHistoryBuilder`, `AdaptiveHistoryBuilder`, `TokenCounter`, `TiktokenCounter`
 - `artifacts/`: `Artifact`, `ArtifactRef`, `ArtifactStore`, `InMemoryArtifactStore`
 - `llm/`: v2-owned `BaseLLM`, `LLMFactory`, OpenAI-compatible adapter, DeepSeek, OpenRouter, and local vLLM providers

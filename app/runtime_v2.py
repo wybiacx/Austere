@@ -56,7 +56,7 @@ class AgentRuntimeV2:
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
     autosave: bool = False
-    run_store_path: str | Path = ".austere/runs"
+    run_store_path: str | Path = Path.home() / ".austere"
 
     run: Run = field(init=False)
     memory: MemoryStore = field(init=False)

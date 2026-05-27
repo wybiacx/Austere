@@ -22,7 +22,7 @@ class RunStore(Protocol):
 
 @dataclass
 class FileRunStore:
-    root: Path | str = Path(".austere/runs")
+    root: Path | str = Path.home() / ".austere"
 
     def __post_init__(self) -> None:
         self.root = Path(self.root)

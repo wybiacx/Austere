@@ -129,7 +129,7 @@ M5 的目标是让 `Run` 成为可存档、可恢复的运行对象，而不是�
 
 - 为 `RunState`、`Step`、`Event`、`MemoryItem`、`ToolObservation`、`ToolCall`、`ToolResult`、`ArtifactRef`、`Artifact`、`ContextWindow` 定义稳定序列化格式。
 - 新增 `RunSnapshot`，保存 run id、schema version、graph identity、state、memory、artifacts、steps 和 events。
-- 新增 `RunStore` 抽象和 `FileRunStore`，以 `.austere/runs/<run_id>/snapshot.json` 为默认本地后端，并用 atomic replace 写入。
+- 新增 `RunStore` 抽象和 `FileRunStore`，以 `~/.austere/<run_id>/snapshot.json` 为默认本地后端，并用 atomic replace 写入。
 - 支持从 snapshot 恢复为 `Run`，重新传入同一个 `CompiledGraph` 后继续 `GraphEngine.run()`。
 - 明确失败节点恢复策略：默认从 `run.state.current_node` 重试；如果是危险工具的 mid-node 崩溃，后续应进入人工确认，而不是静默重放副作用。
 
