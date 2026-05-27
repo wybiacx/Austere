@@ -2,10 +2,12 @@
 MCP server for shell command execution: bash.
 
 Two modes:
-  sandbox (default): Resource limits, isolated temp directory, restricted env,
-        and path guardrails.
+  sandbox (default): Isolated temp directory, network namespace isolation
+        (unshare --net), process group containment, resource limits,
+        restricted env, and path guardrails.
   host: Works in --workspace directory, with resource limits, restricted env,
-        command blocklist, and workspace path guardrails.
+        command blocklist, process group containment, and workspace path
+        guardrails.
 
 Usage:
   python -m core_v2.mcp.servers.bash_server --mode sandbox
@@ -18,6 +20,7 @@ import re
 import resource
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -48,12 +51,17 @@ _DEFAULT_WHITELIST = frozenset({
 })
 
 _SENSITIVE_PATTERNS = re.compile(
-    r".*(?:_API_KEY|_API_SECRET|_TOKEN|_SECRET|_PASSWORD|_CREDENTIAL|_SECRET_KEY)$",
+    r"_(?:API[_-]?KEY|API[_-]?SECRET|TOKEN|SECRET|PASSWORD|CREDENTIAL|SECRET[_-]?KEY|DSN|CONNECTION[_-]?STRING)",
     re.IGNORECASE,
 )
 
 _SENSITIVE_EXACT = frozenset({
     "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+    "DATABASE_URL", "DB_URL", "DATABASE_URL_PRIMARY", "DATABASE_URL_REPLICA",
+    "REDIS_URL", "REDISCLOUD_URL", "RABBITMQ_URL", "MQ_URL",
+    "SENTRY_DSN", "ELASTICSEARCH_URL", "OPENSEARCH_URL",
+    "GCP_CREDENTIALS", "GOOGLE_APPLICATION_CREDENTIALS",
+    "AZURE_CONNECTION_STRING", "AZURE_STORAGE_CONNECTION_STRING",
 })
 
 
@@ -102,6 +110,12 @@ _HOST_RLIMITS = {
 
 _UNSHARE_AVAILABLE = shutil.which("unshare") is not None
 
+
+def _wrap_command(command: str, sandbox: bool) -> str:
+    if sandbox and _UNSHARE_AVAILABLE:
+        return f"unshare --net bash -c {shlex.quote(command)}"
+    return command
+
 _BLOCKED = [
     # Destructive filesystem outside normal workspace cleanup
     "mkfs", "mkswap", "swapon", "losetup",
@@ -146,6 +160,20 @@ _BLOCKED_RE = re.compile("|".join(re.escape(p) for p in _BLOCKED), re.IGNORECASE
 _ABS_PATH_RE = re.compile(r"(?<![\w:.-])/(?:[^\s'\"`;|&<>()]+)")
 _SHELL_SEPARATORS = {";", "&&", "||", "|"}
 
+_SAFE_PATHS: set[str] = {
+    "/dev/null",
+    "/dev/zero",
+    "/dev/stdin",
+    "/dev/stdout",
+    "/dev/stderr",
+    "/dev/random",
+    "/dev/urandom",
+}
+_SAFE_PATH_PREFIXES: tuple[str, ...] = (
+    "/dev/fd/",
+    "/proc/self/fd/",
+)
+
 
 def _check_blocked(command: str) -> None:
     m = _BLOCKED_RE.search(command)
@@ -161,6 +189,15 @@ def _is_inside(path: str, root: str) -> bool:
     return path_real == root_real or path_real.startswith(root_real + os.sep)
 
 
+def _is_safe_path(token: str) -> bool:
+    """Return True for well-known harmless absolute paths (e.g. /dev/null)."""
+    if token in _SAFE_PATHS:
+        return True
+    if token.startswith(_SAFE_PATH_PREFIXES):
+        return True
+    return False
+
+
 def _check_path_token(token: str, roots: list[str] | None) -> None:
     if token.startswith("~"):
         raise ValueError(f"home-directory paths are not allowed: {token}")
@@ -170,6 +207,9 @@ def _check_path_token(token: str, roots: list[str] | None) -> None:
         raise ValueError(f"parent-directory traversal is not allowed: {token}")
 
     if not os.path.isabs(token):
+        return
+
+    if _is_safe_path(token):
         return
 
     if roots is None:
@@ -289,6 +329,7 @@ def bash(command: str, timeout: int = 30) -> str:
     sandbox = _mode == "sandbox"
     max_timeout = _MAX_TIMEOUT_SANDBOX if sandbox else _MAX_TIMEOUT_HOST
     timeout = min(timeout, max_timeout)
+    command = _wrap_command(command, sandbox)
 
     if sandbox:
         cwd = tempfile.mkdtemp(prefix="agentic_learn_bash_")
@@ -300,28 +341,35 @@ def bash(command: str, timeout: int = 30) -> str:
     env = _build_env(cwd, sandbox=sandbox)
 
     try:
-        result = subprocess.run(
+        proc = subprocess.Popen(
             command,
             shell=True,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout,
             cwd=cwd,
             env=env,
-            preexec_fn=lambda: _set_limits(sandbox),
+            preexec_fn=lambda: (os.setpgrp(), _set_limits(sandbox)),
         )
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            proc.wait()
+            return f"Error: command timed out after {timeout}s"
         parts: list[str] = []
-        if result.stdout:
-            parts.append(result.stdout.rstrip())
-        if result.stderr:
-            parts.append(f"[stderr]\n{result.stderr.rstrip()}")
-        parts.append(f"[exit code: {result.returncode}]")
+        if stdout:
+            parts.append(stdout.rstrip())
+        if stderr:
+            parts.append(f"[stderr]\n{stderr.rstrip()}")
+        parts.append(f"[exit code: {proc.returncode}]")
         output = "\n".join(parts)
         if len(output) > _MAX_OUTPUT_CHARS:
             output = output[:_MAX_OUTPUT_CHARS] + f"\n[truncated to {_MAX_OUTPUT_CHARS} chars]"
         return output
-    except subprocess.TimeoutExpired:
-        return f"Error: command timed out after {timeout}s"
     except FileNotFoundError as e:
         return f"Error: {e}"
     except Exception as e:

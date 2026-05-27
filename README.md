@@ -226,10 +226,12 @@ Reflection:       generator <-> generator_tools -> critic -> improver <-> improv
 `run_bash` 和 `write_file` 在 v1 MCP 配置中被标记为需要用户授权；v2 默认 policy 会对 `RUNS_CODE | WRITES_FS | DANGEROUS` 风险工具要求授权，因此 `run_bash`、`write_file`、`update_file` 都会进入审批。REPL 默认手动授权，遇到这些工具会提供“同意 / 拒绝 / 拒绝并反馈”三种选择。拒绝且无反馈会停止当前 ReAct 回合；拒绝并反馈会取消当前批次剩余工具调用，然后让模型基于反馈重新规划。按 `Shift+Tab` 可在手动授权和自动授权全部操作之间切换，底部状态栏会显示当前授权模式。
 
 `bash_server` 提供多层安全防护：
+- **网络隔离**：sandbox 模式使用 `unshare --net` 创建独立网络 namespace，即使 blocklist 漏过 curl/wget 等下载器也无法发起网络连接。
+- **进程组控制**：子进程在独立进程组中运行（`os.setpgrp`），超时时全组 SIGKILL 终止，不留孤儿进程。
 - **命令 blocklist**：105+ 模式覆盖破坏性文件系统操作（`mkfs`、`dd`、`chmod`/`chown` 等）、提权（`sudo`、`su`、`pkexec`）、系统控制（`shutdown`、`systemctl`、`modprobe`）、信号杀进程（`kill`、`pkill`）、网络外联与下载器（`nc`、`ssh`、`wget`、`curl`、`git clone`）、fork bomb、挂载等。
-- **路径防护**：禁止 `..` 穿越和 tilde 展开；sandbox 模式禁止绝对路径，host 模式要求绝对路径在 workspace 内。
+- **路径防护**：禁止 `..` 穿越和 tilde 展开；sandbox 模式禁止绝对路径，host 模式要求绝对路径在 workspace 内。同时白名单放行 `/dev/null`、`/dev/std{in,out,err}`、`/proc/self/fd/` 等无害设备路径。
 - **`rm` 目标检查**：允许 `rm -r build` 等明确的 workspace 子路径清理，但禁止通配符删除目标、删除当前目录/workspace 根目录/父目录/根目录、以及 workspace 外路径。
-- **敏感环境变量过滤**：默认过滤 API key、token、secret、password、credential 和 AWS 密钥；`--minimal-env` 模式下仅继承白名单变量，可通过 `--env-allow` 额外放行。
+- **敏感环境变量过滤**：子串匹配 API key/token/secret/password/credential/DSN/connection string 等模式，并精确过滤 `DATABASE_URL`、`REDIS_URL`、`SENTRY_DSN` 等常见连接串变量；`--minimal-env` 模式下仅继承白名单变量，可通过 `--env-allow` 额外放行。
 - **资源限制**：sandbox CPU 60s / memory 512MB / fd 256；host CPU 300s / memory 4GB / fd 1024。
 - **输出截断**：stdout+stderr 超过 50,000 字符时截断。
 - **超时**：默认 30s，最大 sandbox 120s / host 600s。
