@@ -60,10 +60,15 @@ core_v2/
     ├── policy/
     │   └── set.py                  # PolicySet, PolicyRule, PolicyResult
     ├── builtins/
-    │   ├── calculator.py           # local calculator tool
-    │   ├── datetime_tool.py        # local time tool
-    │   ├── python_exec.py          # local Python execution tool
-    │   └── provider.py             # build_local_provider()
+    │   ├── __init__.py                # public re-exports
+    │   ├── _tools.py                  # manifest aggregating shared tool definitions
+    │   ├── datetime_tool.py           # local time tool
+    │   └── provider.py                # build_local_provider()
+    ├── shared/
+    │   ├── __init__.py                # re-exports
+    │   ├── calc.py                    # calculator AST evaluator (stdlib-only)
+    │   ├── regex.py                   # regex_match + worker (stdlib-only)
+    │   └── text_utils.py              # text_count, json_parse, date_math, hash_text (stdlib-only)
     └── providers/
         ├── base.py                 # ToolProvider, ToolDefinition, RiskLevel
         ├── local.py                # LocalToolProvider

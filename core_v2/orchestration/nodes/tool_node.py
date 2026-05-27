@@ -6,8 +6,18 @@ from core_v2.runtime.event import EventKind
 from core_v2.tools.executor import ToolExecutor
 from core_v2.tools.invocation import ToolInvocation
 from core_v2.tools.observation import ToolObservation
-from core_v2.tools.outcome import ToolAuditEvent
+from core_v2.tools.outcome import ToolAuditEvent, ToolAuditKind
 from core_v2.tools.result import ToolResult
+
+_AUDIT_TO_EVENT: dict[ToolAuditKind, EventKind] = {
+    ToolAuditKind.POLICY_DECIDED: EventKind.POLICY_DECIDED,
+    ToolAuditKind.APPROVAL_REQUIRED: EventKind.APPROVAL_REQUIRED,
+    ToolAuditKind.TOOL_DENIED: EventKind.TOOL_DENIED,
+    ToolAuditKind.TOOL_CALL_COMPLETED: EventKind.TOOL_CALL_COMPLETED,
+    ToolAuditKind.TOOL_INVOCATION_STARTED: EventKind.TOOL_INVOCATION_STARTED,
+    ToolAuditKind.TOOL_INVOCATION_COMPLETED: EventKind.TOOL_INVOCATION_COMPLETED,
+    ToolAuditKind.TOOL_INVOCATION_FAILED: EventKind.TOOL_INVOCATION_FAILED,
+}
 
 
 class ToolNode:
@@ -73,7 +83,7 @@ class ToolNode:
         return NodeResult(tool_observations=observations, stop=stop_after_batch)
 
     def _emit_event(self, ctx: NodeContext, event: ToolAuditEvent) -> None:
-        ctx.emit(EventKind(event.kind.value), event.payload)
+        ctx.emit(_AUDIT_TO_EVENT[event.kind], event.payload)
 
     def _cancel_remaining(self, tool_calls) -> list[ToolObservation]:
         observations: list[ToolObservation] = []

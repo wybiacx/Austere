@@ -88,7 +88,7 @@ def print_messages(memory: Any) -> None:
             line.append("  ")
             line.append(f"status={obs.result.status}", style="muted")
             line.append("  ")
-            line.append(obs.result.text[:200], style="body")
+            line.append((obs.result.text or "")[:200], style="body")
             console.print(prefix + line)
         elif item.kind == ItemKind.ARTIFACT:
             console.print(
@@ -159,7 +159,7 @@ def print_stats(runtime: Any) -> None:
     steps = run.state.steps
     artifacts = run.artifacts.list()
     summary_count = sum(1 for _ in runtime.memory.items(kind=ItemKind.SUMMARY))
-    total_tokens = sum(step.usage.total_tokens for step in steps)
+    total_tokens = sum((step.usage.total_tokens if step.usage else 0) for step in steps)
 
     pairs = [
         ("run", run.id),
