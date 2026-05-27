@@ -63,6 +63,8 @@ def _flatten_items(items) -> str:
             content = str(msg.get("content") or "")
             tool_calls = msg.get("tool_calls")
             if tool_calls:
+                if content:
+                    lines.append(f"[{role}] {content}")
                 for tc in tool_calls:
                     fn = tc.get("function", {})
                     name = fn.get("name", "")
