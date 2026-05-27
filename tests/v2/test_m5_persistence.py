@@ -7,6 +7,9 @@ import pytest
 from core_v2.artifacts import Artifact, ArtifactRef
 from core_v2.context.memory_store import ItemKind, MemoryStore
 from core_v2.context.window import ContextWindow, TruncationReport
+from core_v2.orchestration.engine import GraphEngine
+from core_v2.orchestration.graph import Edge, Graph
+from core_v2.orchestration.node import NodeContext, NodeResult
 from core_v2.persistence import (
     FileRunStore,
     SnapshotVersionError,
@@ -15,9 +18,6 @@ from core_v2.persistence import (
     snapshot_to_dict,
 )
 from core_v2.persistence.snapshot import RunSnapshot
-from core_v2.orchestration.engine import GraphEngine
-from core_v2.orchestration.graph import Edge, Graph
-from core_v2.orchestration.node import NodeContext, NodeResult
 from core_v2.runtime.event import Event, EventKind
 from core_v2.runtime.run import Run
 from core_v2.runtime.step import Step, StepOutput, Usage
@@ -109,9 +109,7 @@ def _make_run() -> Run:
     run.state.iteration = 3
     run.state.current_node = "llm"
     run.state.done = False
-    run.state.pending_tool_calls = [
-        ToolCall(id="call_2", name="echo", arguments='{"text": "resume"}')
-    ]
+    run.state.pending_tool_calls = [ToolCall(id="call_2", name="echo", arguments='{"text": "resume"}')]
     run.state.data = {"force_compact": True, "bytes_value": b"x"}
     run.state.steps.append(step)
     run.events.append(event)
@@ -130,9 +128,7 @@ def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():
     assert restored.state.iteration == 3
     assert restored.state.current_node == "llm"
     assert restored.state.done is False
-    assert restored.state.pending_tool_calls == [
-        ToolCall(id="call_2", name="echo", arguments='{"text": "resume"}')
-    ]
+    assert restored.state.pending_tool_calls == [ToolCall(id="call_2", name="echo", arguments='{"text": "resume"}')]
     assert restored.state.data["force_compact"] is True
     assert restored.state.data["bytes_value"] == b"x"
 

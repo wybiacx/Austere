@@ -1,23 +1,40 @@
-import sys
-import math
-import json
 import datetime
-import os
-import signal
+import json
+import math
 import multiprocessing
+import os
 import resource
+import signal
+import sys
 from io import StringIO
 
-
-_ALLOWED_MODULES = frozenset({
-    "math", "json", "datetime", "collections", "itertools", "functools",
-    "statistics", "decimal", "fractions", "random",
-    "re", "string", "textwrap", "unicodedata",
-    "base64", "hashlib", "hmac",
-    "copy", "pprint",
-    "csv", "io",
-    "numpy", "pandas",
-})
+_ALLOWED_MODULES = frozenset(
+    {
+        "math",
+        "json",
+        "datetime",
+        "collections",
+        "itertools",
+        "functools",
+        "statistics",
+        "decimal",
+        "fractions",
+        "random",
+        "re",
+        "string",
+        "textwrap",
+        "unicodedata",
+        "base64",
+        "hashlib",
+        "hmac",
+        "copy",
+        "pprint",
+        "csv",
+        "io",
+        "numpy",
+        "pandas",
+    }
+)
 
 
 def _safe_import(name, *args, **kwargs):

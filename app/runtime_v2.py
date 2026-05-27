@@ -2,21 +2,23 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import inspect
-from pathlib import Path
 import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
 
-from core_v2.llm import LLMFactory
+from app.config import ROLE_PROMPT
 from core_v2.context import TiktokenCounter
 from core_v2.context.builders.adaptive import (
-    AdaptiveHistoryBuilder,
     COMPACT_SYSTEM_PROMPT,
     COMPACT_TASK_MESSAGE,
+    AdaptiveHistoryBuilder,
 )
 from core_v2.context.memory_store import MemoryStore
+from core_v2.llm import LLMFactory
 from core_v2.persistence import FileRunStore, RunSnapshot, restore_run, snapshot_run
 from core_v2.runtime.run import Run
+from core_v2.tools.builtins import build_local_provider
 from core_v2.tools.executor import ToolExecutor
 from core_v2.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from core_v2.tools.providers import (
@@ -25,20 +27,19 @@ from core_v2.tools.providers import (
     create_default_mcp_server_configs,
 )
 from core_v2.tools.providers.base import ToolProvider
-from core_v2.tools.builtins import build_local_provider
-
-from app.config import ROLE_PROMPT
 
 
 def _build_default_policy() -> PolicySet:
-    return PolicySet([
-        PolicyRule(
-            decision=PolicyDecision.REQUIRE_APPROVAL,
-            risks=frozenset({RiskLevel.WRITES_FS, RiskLevel.RUNS_CODE, RiskLevel.DANGEROUS}),
-            reason="This tool can modify state or execute code.",
-            name="manual_approval_for_risky_tools",
-        )
-    ])
+    return PolicySet(
+        [
+            PolicyRule(
+                decision=PolicyDecision.REQUIRE_APPROVAL,
+                risks=frozenset({RiskLevel.WRITES_FS, RiskLevel.RUNS_CODE, RiskLevel.DANGEROUS}),
+                reason="This tool can modify state or execute code.",
+                name="manual_approval_for_risky_tools",
+            )
+        ]
+    )
 
 
 @dataclass

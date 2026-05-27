@@ -31,7 +31,7 @@ def inline_markdown_fragments(text: str, base_style: str = "") -> list[tuple[str
     pos = 0
     for match in _INLINE_MARKDOWN_RE.finditer(text):
         if match.start() > pos:
-            fragments.append((base_style, text[pos:match.start()]))
+            fragments.append((base_style, text[pos : match.start()]))
 
         token = match.group(0)
         if token.startswith("`"):
@@ -250,8 +250,7 @@ def table_widths(rows: list[list[str]]) -> list[int]:
 
 def table_row_fragments(cells: list[str], widths: list[int], cell_style: str) -> list[tuple[str, str]]:
     wrapped_cells = [
-        wrap_display_text(plain_table_cell(cells[i]) if i < len(cells) else "", width)
-        for i, width in enumerate(widths)
+        wrap_display_text(plain_table_cell(cells[i]) if i < len(cells) else "", width) for i, width in enumerate(widths)
     ]
     row_height = max(len(lines) for lines in wrapped_cells)
 
@@ -261,13 +260,15 @@ def table_row_fragments(cells: list[str], widths: list[int], cell_style: str) ->
         for width, lines in zip(widths, wrapped_cells):
             value = lines[row_index] if row_index < len(lines) else ""
             padding = max(0, width - display_width(value))
-            fragments.extend([
-                ("", " "),
-                (cell_style, value),
-                (cell_style, " " * padding),
-                ("", " "),
-                ("class:markdown.table.border", "│"),
-            ])
+            fragments.extend(
+                [
+                    ("", " "),
+                    (cell_style, value),
+                    (cell_style, " " * padding),
+                    ("", " "),
+                    ("class:markdown.table.border", "│"),
+                ]
+            )
         fragments.append(("", "\n"))
     return fragments
 
@@ -282,17 +283,21 @@ def code_block_fragments(lines: list[str], lang: str = "") -> list[tuple[str, st
     ]
     for line in lines:
         padding = max(0, content_width - display_width(line))
-        fragments.extend([
-            ("class:markdown.code.border", "│ "),
-            ("class:markdown.code", line),
-            ("class:markdown.code", " " * padding),
-            ("class:markdown.code.border", " │"),
+        fragments.extend(
+            [
+                ("class:markdown.code.border", "│ "),
+                ("class:markdown.code", line),
+                ("class:markdown.code", " " * padding),
+                ("class:markdown.code.border", " │"),
+                ("", "\n"),
+            ]
+        )
+    fragments.extend(
+        [
+            ("class:markdown.code.border", "╰" + "─" * width + "╯"),
             ("", "\n"),
-        ])
-    fragments.extend([
-        ("class:markdown.code.border", "╰" + "─" * width + "╯"),
-        ("", "\n"),
-    ])
+        ]
+    )
     return fragments
 
 
@@ -316,16 +321,20 @@ def table_fragments(rows: list[list[str]]) -> list[tuple[str, str]]:
         ("", "\n"),
     ]
     fragments.extend(table_row_fragments(rows[0], widths, "class:markdown.table.header"))
-    fragments.extend([
-        ("class:markdown.table.border", table_rule(widths, "├", "┼", "┤")),
-        ("", "\n"),
-    ])
+    fragments.extend(
+        [
+            ("class:markdown.table.border", table_rule(widths, "├", "┼", "┤")),
+            ("", "\n"),
+        ]
+    )
     for row in rows[1:]:
         fragments.extend(table_row_fragments(row, widths, "class:markdown.table.cell"))
-    fragments.extend([
-        ("class:markdown.table.border", table_rule(widths, "└", "┴", "┘")),
-        ("", "\n"),
-    ])
+    fragments.extend(
+        [
+            ("class:markdown.table.border", table_rule(widths, "└", "┴", "┘")),
+            ("", "\n"),
+        ]
+    )
     return fragments
 
 
@@ -394,40 +403,48 @@ def markdown_line_fragments(line: str, state: dict[str, bool]) -> list[tuple[str
     if heading:
         level = len(heading.group(1))
         prefix = "▸" if level > 2 else "◆"
-        fragments.extend([
-            ("class:markdown.heading", f"{prefix} "),
-            *(inline_markdown_fragments(heading.group(2), "class:markdown.heading")),
-            ("", "\n"),
-        ])
+        fragments.extend(
+            [
+                ("class:markdown.heading", f"{prefix} "),
+                *(inline_markdown_fragments(heading.group(2), "class:markdown.heading")),
+                ("", "\n"),
+            ]
+        )
         return fragments
 
     quote = re.match(r"^>\s?(.*)$", line)
     if quote:
-        fragments.extend([
-            ("class:markdown.quote", "│ "),
-            *(inline_markdown_fragments(quote.group(1), "class:markdown.quote")),
-            ("", "\n"),
-        ])
+        fragments.extend(
+            [
+                ("class:markdown.quote", "│ "),
+                *(inline_markdown_fragments(quote.group(1), "class:markdown.quote")),
+                ("", "\n"),
+            ]
+        )
         return fragments
 
     bullet = re.match(r"^(\s*)([-*+•])\s+(.+)$", line)
     if bullet:
-        fragments.extend([
-            ("", bullet.group(1)),
-            ("class:markdown.list.marker", "• "),
-            *(inline_markdown_fragments(bullet.group(3))),
-            ("", "\n"),
-        ])
+        fragments.extend(
+            [
+                ("", bullet.group(1)),
+                ("class:markdown.list.marker", "• "),
+                *(inline_markdown_fragments(bullet.group(3))),
+                ("", "\n"),
+            ]
+        )
         return fragments
 
     numbered = re.match(r"^(\s*)(\d+)[.)]\s+(.+)$", line)
     if numbered:
-        fragments.extend([
-            ("", numbered.group(1)),
-            ("class:markdown.number", f"{numbered.group(2)}. "),
-            *(inline_markdown_fragments(numbered.group(3))),
-            ("", "\n"),
-        ])
+        fragments.extend(
+            [
+                ("", numbered.group(1)),
+                ("class:markdown.number", f"{numbered.group(2)}. "),
+                *(inline_markdown_fragments(numbered.group(3))),
+                ("", "\n"),
+            ]
+        )
         return fragments
 
     fragments.extend([*inline_markdown_fragments(line), ("", "\n")])
@@ -445,7 +462,14 @@ def print_markdown(text: str) -> None:
         print_fragments([("", "\n")])
 
 
-MARKDOWN_STREAM = {"buffer": "", "in_code": False, "in_table": False, "table_rows": [], "code_lines": [], "code_lang": ""}
+MARKDOWN_STREAM = {
+    "buffer": "",
+    "in_code": False,
+    "in_table": False,
+    "table_rows": [],
+    "code_lines": [],
+    "code_lang": "",
+}
 
 
 def reset_markdown_stream() -> None:

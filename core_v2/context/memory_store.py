@@ -1,20 +1,22 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any, Iterator
 import time
 import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any
 
 from core_v2.artifacts import Artifact, ArtifactRef
 from core_v2.tools.observation import ToolObservation
 
 
-class ItemKind(str, Enum):
+class ItemKind(StrEnum):
     MESSAGE = "message"
     TOOL_RESULT = "tool_result"
     ARTIFACT = "artifact"
     SUMMARY = "summary"
+
 
 @dataclass
 class MemoryItem:
@@ -24,12 +26,12 @@ class MemoryItem:
     metadata: dict[str, Any] = field(default_factory=dict)
     ts: float = field(default_factory=time.time)
 
+
 class MemoryStore:
-    
     def __init__(self):
         self._items: dict[str, MemoryItem] = {}
         self._order: list[str] = []
-    
+
     def append(self, item: MemoryItem) -> str:
         if item.id in self._items:
             raise ValueError(f"duplicate memory item id: {item.id}")
@@ -120,14 +122,14 @@ class MemoryStore:
         for after_id in self._order[idx + 1 :]:
             yield self._items[after_id]
 
-    def get(self, id:str) -> MemoryItem | None:
+    def get(self, id: str) -> MemoryItem | None:
         return self._items.get(id)
-    
+
     def items(self, *, kind: ItemKind | None = None) -> Iterator[MemoryItem]:
         for id in self._order:
             item = self._items[id]
             if kind is None or item.kind == kind:
                 yield item
-    
+
     def __len__(self) -> int:
         return len(self._order)

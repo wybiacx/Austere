@@ -1,16 +1,15 @@
-
-from langchain_anthropic import ChatAnthropic
-from typing import TypedDict, Annotated, Any
-from langgraph.graph import StateGraph, END
-from langgraph.graph.message import add_messages
-from langgraph.prebuilt import ToolNode
-from langchain_core.tools import tool
-
 import math
 import operator
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Annotated, TypedDict
+
 from dotenv import load_dotenv
+from langchain_anthropic import ChatAnthropic
+from langchain_core.tools import tool
+from langgraph.graph import END, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.prebuilt import ToolNode
 
 load_dotenv()
 
@@ -46,6 +45,7 @@ _SAFE_GLOBALS = {
     **{k: getattr(operator, k) for k in dir(operator) if not k.startswith("_")},
 }
 
+
 @tool
 def calculator(expression: str) -> str:
     """Safely evaluate a mathematical expression and return the result."""
@@ -54,13 +54,13 @@ def calculator(expression: str) -> str:
         return str(result)
     except Exception as e:
         return f"Error evaluating expression: {e}"
-    
+
+
 @tool
 def get_current_time(format: str = "%Y-%m-%d %H:%M:%S %Z") -> str:
     """Return the current date and time."""
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     return now.strftime(format)
-
 
 
 PLAN_PROMPT = """
@@ -212,7 +212,6 @@ Respond ONLY with one <summary> block in the following structure:
 """
 
 
-
 class MessagesState(TypedDict):
     messages_plan: Annotated[list, add_messages]
     messages_executor: Annotated[list, add_messages]
@@ -221,143 +220,129 @@ class MessagesState(TypedDict):
     executor_report: str
     final_summary: str
     task: str
-    
+
 
 def make_plan_node(model_with_tools):
-    
+
     def plan_node(state):
-        
+
         msgs = state["messages_plan"]
-        
+
         plan = state.get("plan", "")
-        
+
         response = model_with_tools.invoke(msgs)
-        
+
         if isinstance(response.content, str):
             plan += response.content
         elif isinstance(response.content, list):
             for c in response.content:
                 if c["type"] == "text":
                     plan += c["text"]
-        
-        
+
         if hasattr(response, "tool_calls") and response.tool_calls:
             return {
                 "messages_plan": [response],
                 "plan": plan,
             }
-        
-        executor_msg = {
-            "role": "user", "content": plan
-        }
-        
-        return {
-            "messages_plan": [response],
-            "plan": plan,
-            "messages_executor": [executor_msg]
-        }
-    
+
+        executor_msg = {"role": "user", "content": plan}
+
+        return {"messages_plan": [response], "plan": plan, "messages_executor": [executor_msg]}
+
     return plan_node
 
+
 def make_executor_node(model_with_tools):
-    
+
     def executor_node(state):
         msgs = state["messages_executor"]
-        
+
         executor_report = state.get("executor_report", "")
-        
+
         response = model_with_tools.invoke(msgs)
-        
+
         if isinstance(response.content, str):
             executor_report += response.content
         elif isinstance(response.content, list):
             for c in response.content:
                 if c["type"] == "text":
                     executor_report += c["text"]
-        
+
         if hasattr(response, "tool_calls") and response.tool_calls:
             return {
                 "messages_executor": [response],
                 "executor_report": executor_report,
             }
-            
+
         summary_msg = {
-            "role": "user", "content": f"# Origin Task\n {state["task"]}\n\n# Plan\n{state["plan"]}\n\n# Executor Report\n{executor_report}\n\n"
+            "role": "user",
+            "content": f"# Origin Task\n {state['task']}\n\n# Plan\n{state['plan']}\n\n# Executor Report\n{executor_report}\n\n",
         }
-        
-        return {
-            "messages_executor": [response],
-            "executor_report": executor_report,
-            "messages_summary": [summary_msg]
-        }
-        
-    
+
+        return {"messages_executor": [response], "executor_report": executor_report, "messages_summary": [summary_msg]}
+
     return executor_node
 
+
 def make_summary_node(model):
-    
+
     def summary_node(state):
         msgs = state["messages_summary"]
         final_summary = ""
-        
+
         response = model.invoke(msgs)
-        
+
         if isinstance(response.content, str):
             final_summary += response.content
         elif isinstance(response.content, list):
             for c in response.content:
                 if c["type"] == "text":
                     final_summary += c["text"]
-        return {
-            "messages_summary": [response],
-            "final_summary": final_summary
-        }
-    
+        return {"messages_summary": [response], "final_summary": final_summary}
+
     return summary_node
 
+
 def make_tool_route(src: str, no_tools_dest: str):
-    
+
     def route(state):
         last = state[f"messages_{src}"][-1]
         if hasattr(last, "tool_calls") and last.tool_calls:
             return f"tools_{src}"
         else:
             return no_tools_dest
-    
+
     return route
 
 
-
 def build_plan_solve_graph(model, tools):
-    
+
     model_with_tools = model.bind_tools(tools)
-    
+
     tools_plan = ToolNode(tools, messages_key="messages_plan")
     tools_executor = ToolNode(tools, messages_key="messages_executor")
-    
+
     graph = StateGraph(MessagesState)
     graph.add_node("plan", make_plan_node(model_with_tools))
     graph.add_node("executor", make_executor_node(model_with_tools))
     graph.add_node("summary", make_summary_node(model))
     graph.add_node("tools_plan", tools_plan)
     graph.add_node("tools_executor", tools_executor)
-    
+
     graph.set_entry_point("plan")
-    
+
     graph.add_edge("tools_plan", "plan")
     graph.add_edge("tools_executor", "executor")
     graph.add_edge("summary", END)
-    
+
     graph.add_conditional_edges("plan", make_tool_route("plan", "executor"))
     graph.add_conditional_edges("executor", make_tool_route("executor", "summary"))
-    
+
     return graph.compile()
 
 
 model = ChatAnthropic(
-    model="deepseek-v4-flash",
-    api_key=os.getenv("DEEPSEEK_API_KEY"),
-    base_url="https://api.deepseek.com/anthropic"
+    model="deepseek-v4-flash", api_key=os.getenv("DEEPSEEK_API_KEY"), base_url="https://api.deepseek.com/anthropic"
 )
 
 tools = [get_current_time, calculator]
@@ -375,12 +360,15 @@ user_msg = {
     "content": task,
 }
 
-result = app.invoke({
-    "messages_plan"     : [plan_sys_msg, user_msg],
-    "messages_executor" : [executor_sys_msg],
-    "messages_summary"  : [summary_sys_msg],
-    "task": task,
-})
+result = app.invoke(
+    {
+        "messages_plan": [plan_sys_msg, user_msg],
+        "messages_executor": [executor_sys_msg],
+        "messages_summary": [summary_sys_msg],
+        "task": task,
+    }
+)
+
 
 def print_result(msgs: list) -> None:
     """Pretty-print LangGraph invoke 结果中的 messages。"""
@@ -388,10 +376,10 @@ def print_result(msgs: list) -> None:
         role = type(m).__name__  # HumanMessage / AIMessage / ToolMessage
 
         if role == "HumanMessage":
-            print(f"\n{'─'*60}")
+            print(f"\n{'─' * 60}")
             print("[👤 USER]")
             print(f"  {m.content}")
-            print(f"{'─'*60}")
+            print(f"{'─' * 60}")
 
         elif role == "AIMessage":
             content = m.content
@@ -415,11 +403,12 @@ def print_result(msgs: list) -> None:
         elif role == "ToolMessage":
             print(f"  └─ 📋 {m.name} → {m.content.strip()}")
 
-    print(f"\n{'─'*60}")
+    print(f"\n{'─' * 60}")
     print("[✅ DONE]")
-    
+
+
 print_list = [("PLAN", "messages_plan"), ("EXECUTE", "messages_executor"), ("SUMMARY", "messages_summary")]
 
 for phase, key in print_list:
-      print(f"\n{'='*60}\n  [{phase}]\n{'='*60}")
-      print_result(result[key])
+    print(f"\n{'=' * 60}\n  [{phase}]\n{'=' * 60}")
+    print_result(result[key])

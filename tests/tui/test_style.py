@@ -7,10 +7,7 @@ from tui.style import COMMAND_COMPLETER, set_ui_status
 
 
 def _command_completions() -> list[str]:
-    return [
-        completion.text
-        for completion in COMMAND_COMPLETER.get_completions(Document("/"), CompleteEvent())
-    ]
+    return [completion.text for completion in COMMAND_COMPLETER.get_completions(Document("/"), CompleteEvent())]
 
 
 def test_react_v2_completer_includes_compact_commands():

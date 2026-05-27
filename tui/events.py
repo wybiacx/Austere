@@ -4,6 +4,7 @@ import json
 import re
 from dataclasses import dataclass
 
+from core.tools.approval import ToolApprovalResult
 from tui.markdown import (
     clip_display_text,
     flush_markdown_stream,
@@ -16,7 +17,6 @@ from tui.markdown import (
 )
 from tui.prompt import read_prompt, select_prompt
 from tui.style import is_approval_auto
-from core.tools.approval import ToolApprovalResult
 
 _TOOL_RESULT_PREVIEW_LINES = 8
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
@@ -84,33 +84,39 @@ def on_event_styled(phase: str, event_type: str, detail: str):
     if event_type == "TextDelta":
         render_markdown_delta(detail)
     elif event_type == "Clarify":
-        print_fragments([
-            ("class:border", "\n" + rule()),
-            ("", "\n"),
-            ("class:phase", f"[{phase}] "),
-            ("class:event", f"{event_type}: "),
-            ("", detail),
-            ("", "\n"),
-            ("class:border", rule()),
-        ])
+        print_fragments(
+            [
+                ("class:border", "\n" + rule()),
+                ("", "\n"),
+                ("class:phase", f"[{phase}] "),
+                ("class:event", f"{event_type}: "),
+                ("", detail),
+                ("", "\n"),
+                ("class:border", rule()),
+            ]
+        )
     elif event_type == "ClarifyAnswer":
         pass
     elif event_type in ("Plan", "Done", "Summary"):
-        print_fragments([
-            ("", "\n"),
-            ("class:phase", f"[{phase}] "),
-            ("class:event", f"{event_type}: "),
-            ("", detail),
-        ])
+        print_fragments(
+            [
+                ("", "\n"),
+                ("class:phase", f"[{phase}] "),
+                ("class:event", f"{event_type}: "),
+                ("", detail),
+            ]
+        )
     elif event_type == "Content":
         from tui.markdown import print_markdown
 
-        print_fragments([
-            ("", "\n"),
-            ("class:phase", f"[{phase}] "),
-            ("class:event", "Content:"),
-            ("", "\n"),
-        ])
+        print_fragments(
+            [
+                ("", "\n"),
+                ("class:phase", f"[{phase}] "),
+                ("class:event", "Content:"),
+                ("", "\n"),
+            ]
+        )
         print_markdown(detail)
     elif event_type == "Tool Result":
         preview = format_tool_result_preview(detail)
@@ -120,33 +126,39 @@ def on_event_styled(phase: str, event_type: str, detail: str):
         else:
             label = f"Tool Result [exit {preview.exit_code}]: "
             label_style = "class:ok" if preview.exit_code == 0 else "class:warn"
-        print_fragments([
-            ("class:phase", f"[{phase}] "),
-            (label_style, label),
-            ("", "\n"),
-            ("", preview.text),
-            ("", "\n"),
-        ])
+        print_fragments(
+            [
+                ("class:phase", f"[{phase}] "),
+                (label_style, label),
+                ("", "\n"),
+                ("", preview.text),
+                ("", "\n"),
+            ]
+        )
     else:
         event_style = "class:tool" if event_type in ("Tool Call", "Tool Denied") else "class:event"
         display_detail = format_tool_call(detail) if event_type in ("Tool Call", "Tool Denied") else detail
-        print_fragments([
-            ("class:phase", f"[{phase}] "),
-            (event_style, f"{event_type}: "),
-            ("", display_detail),
-            ("", "\n"),
-        ])
+        print_fragments(
+            [
+                ("class:phase", f"[{phase}] "),
+                (event_style, f"{event_type}: "),
+                ("", display_detail),
+                ("", "\n"),
+            ]
+        )
 
 
 async def on_clarity(question: str) -> str:
-    print_fragments([
-        ("class:border", "\n" + rule()),
-        ("", "\n"),
-        ("class:warn", "Planner 需要澄清: "),
-        ("", question),
-        ("", "\n"),
-        ("class:border", rule()),
-    ])
+    print_fragments(
+        [
+            ("class:border", "\n" + rule()),
+            ("", "\n"),
+            ("class:warn", "Planner 需要澄清: "),
+            ("", question),
+            ("", "\n"),
+            ("class:border", rule()),
+        ]
+    )
     try:
         return (await read_prompt("Your answer> ")).strip()
     except (EOFError, KeyboardInterrupt):
@@ -159,15 +171,17 @@ async def on_tool_approval(name: str, args: str) -> ToolApprovalResult:
 
     flush_markdown_stream()
     detail = format_tool_approval_detail(name, args)
-    print_fragments([
-        ("class:border", "\n" + rule()),
-        ("", "\n"),
-        ("class:warn", "Tool approval required: "),
-        ("class:tool", detail),
-        ("", "\n"),
-        ("class:border", rule()),
-        ("", "\n"),
-    ])
+    print_fragments(
+        [
+            ("class:border", "\n" + rule()),
+            ("", "\n"),
+            ("class:warn", "Tool approval required: "),
+            ("class:tool", detail),
+            ("", "\n"),
+            ("class:border", rule()),
+            ("", "\n"),
+        ]
+    )
     choice = await select_prompt(
         "选择工具授权操作",
         [

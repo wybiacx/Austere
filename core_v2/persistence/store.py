@@ -72,4 +72,3 @@ class FileRunStore:
 
     def _snapshot_path(self, run_id: str) -> Path:
         return self._run_dir(run_id) / "snapshot.json"
-

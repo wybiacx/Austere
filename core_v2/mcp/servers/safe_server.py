@@ -9,7 +9,7 @@ MCP FastMCP wrappers.
 """
 
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from mcp.server.fastmcp import FastMCP
 
@@ -17,8 +17,14 @@ from core_v2.tools.shared.calc import calculator
 from core_v2.tools.shared.regex import regex_match as _regex_match
 from core_v2.tools.shared.text_utils import (
     date_math as _date_math,
+)
+from core_v2.tools.shared.text_utils import (
     hash_text as _hash_text,
+)
+from core_v2.tools.shared.text_utils import (
     json_parse as _json_parse,
+)
+from core_v2.tools.shared.text_utils import (
     text_count as _text_count,
 )
 
@@ -29,6 +35,7 @@ _MAX_SEARCH_RESULTS = 10
 
 
 # ── safe tools (delegating to shared) ──────────────────────────────────────────────
+
 
 @mcp.tool()
 def calculate(expression: str) -> str:
@@ -44,11 +51,12 @@ def calculate(expression: str) -> str:
 @mcp.tool()
 def get_current_time(format: str = "%Y-%m-%d %H:%M:%S %Z") -> str:
     """Get the current UTC date and time. Accepts an optional strftime format string."""
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     return now.strftime(format)
 
 
 # ── web_search (unique to MCP, not in builtins) ────────────────────────────────────
+
 
 def _get_tavily_client():
     api_key = os.getenv("TAVILY_API_KEY")
@@ -125,6 +133,7 @@ def web_search(
 
 
 # ── shared tool wrappers ───────────────────────────────────────────────────────────
+
 
 @mcp.tool()
 def regex_match(pattern: str, text: str, ignore_case: bool = False, max_matches: int = 20) -> str:

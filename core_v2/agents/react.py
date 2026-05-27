@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from core_v2.llm import BaseLLM
 from core_v2.context.builders.adaptive import (
-    AdaptiveHistoryBuilder,
     COMPACT_SYSTEM_PROMPT,
     COMPACT_TASK_MESSAGE,
+    AdaptiveHistoryBuilder,
 )
 from core_v2.context.token_counter import TiktokenCounter
+from core_v2.llm import BaseLLM
 from core_v2.orchestration.context import DispatchContextBuilder
 from core_v2.orchestration.graph import ConditionalRoute, Edge, Graph
 from core_v2.orchestration.nodes import ContextGateNode, LLMNode, SummarizeNode, ToolNode
@@ -66,9 +66,11 @@ def build_react_graph(
             Edge("compact", "gate"),
         ],
     )
-    context_builder = DispatchContextBuilder({
-        "gate": llm_context,
-        "llm": llm_context,
-        "compact": compact_context,
-    })
+    context_builder = DispatchContextBuilder(
+        {
+            "gate": llm_context,
+            "llm": llm_context,
+            "compact": compact_context,
+        }
+    )
     return CompiledGraph(graph=graph, context_builder=context_builder)

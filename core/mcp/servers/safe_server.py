@@ -10,14 +10,15 @@ import ast
 import hashlib
 import json
 import math
+import multiprocessing
 import operator
 import os
 import re
-import signal
-import multiprocessing
 import resource
+import signal
 import sys
-from datetime import date as date_cls, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from datetime import date as date_cls
 from io import StringIO
 
 from mcp.server.fastmcp import FastMCP
@@ -31,6 +32,7 @@ _MAX_SEARCH_RESULTS = 10
 
 def _json_result(data) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True)
+
 
 # ── calculator ─────────────────────────────────────────────────────────────────────
 
@@ -76,9 +78,7 @@ _CALC_MATH_FUNCS = {
     if callable(value) and not name.startswith("_") and name not in _CALC_MATH_BLOCKLIST
 }
 _CALC_MATH_CONSTANTS = {
-    name: value
-    for name, value in vars(math).items()
-    if isinstance(value, (int, float)) and not name.startswith("_")
+    name: value for name, value in vars(math).items() if isinstance(value, (int, float)) and not name.startswith("_")
 }
 
 
@@ -248,14 +248,16 @@ def calculate(expression: str) -> str:
 
 # ── get_current_time ───────────────────────────────────────────────────────────────
 
+
 @mcp.tool()
 def get_current_time(format: str = "%Y-%m-%d %H:%M:%S %Z") -> str:
     """Get the current UTC date and time. Accepts an optional strftime format string."""
-    now = datetime.now(tz=timezone.utc)
+    now = datetime.now(tz=UTC)
     return now.strftime(format)
 
 
 # ── web_search ────────────────────────────────────────────────────────────────────
+
 
 def _get_tavily_client():
     api_key = os.getenv("TAVILY_API_KEY")
@@ -331,6 +333,7 @@ def web_search(
 
 # ── text utilities ────────────────────────────────────────────────────────────────
 
+
 @mcp.tool()
 def text_count(text: str, substring: str = "") -> str:
     """Count text length, lines, words, characters, and optional substring occurrences.
@@ -360,9 +363,7 @@ _MAX_REGEX_PATTERN_CHARS = 500
 _MAX_REGEX_TEXT_CHARS = 20_000
 _MAX_REGEX_MATCHES = 50
 _REGEX_TIMEOUT_SEC = 2
-_RISKY_REGEX_RE = re.compile(
-    r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d*,?\d*\})"
-)
+_RISKY_REGEX_RE = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d*,?\d*\})")
 
 
 def _regex_worker(pattern: str, text: str, flags: int, max_matches: int, result_queue) -> None:
@@ -370,20 +371,27 @@ def _regex_worker(pattern: str, text: str, flags: int, max_matches: int, result_
         compiled = re.compile(pattern, flags)
         matches = []
         for match in compiled.finditer(text):
-            matches.append({
-                "span": [match.start(), match.end()],
-                "match": match.group(0),
-                "groups": list(match.groups()),
-                "groupdict": match.groupdict(),
-            })
+            matches.append(
+                {
+                    "span": [match.start(), match.end()],
+                    "match": match.group(0),
+                    "groups": list(match.groups()),
+                    "groupdict": match.groupdict(),
+                }
+            )
             if len(matches) >= max_matches:
                 break
-        result_queue.put(("ok", {
-            "matched": bool(matches),
-            "match_count_returned": len(matches),
-            "truncated": len(matches) >= max_matches,
-            "matches": matches,
-        }))
+        result_queue.put(
+            (
+                "ok",
+                {
+                    "matched": bool(matches),
+                    "match_count_returned": len(matches),
+                    "truncated": len(matches) >= max_matches,
+                    "matches": matches,
+                },
+            )
+        )
     except Exception as exc:
         result_queue.put(("error", str(exc)))
 
@@ -466,13 +474,15 @@ def json_parse(text: str, path: str = "") -> str:
         selected = _json_path_get(parsed, path)
     except Exception as exc:
         return f"Error: {exc}"
-    return _json_result({
-        "valid": True,
-        "type": type(parsed).__name__,
-        "path": path,
-        "value": selected,
-        "pretty": json.dumps(parsed, ensure_ascii=False, indent=2, sort_keys=True),
-    })
+    return _json_result(
+        {
+            "valid": True,
+            "type": type(parsed).__name__,
+            "path": path,
+            "value": selected,
+            "pretty": json.dumps(parsed, ensure_ascii=False, indent=2, sort_keys=True),
+        }
+    )
 
 
 def _parse_iso_date(value: str) -> date_cls:
@@ -498,30 +508,36 @@ def date_math(operation: str, date_value: str, days: int = 0, other_date: str = 
         first = _parse_iso_date(date_value)
         if operation == "add_days":
             result_date = first + timedelta(days=days)
-            return _json_result({
-                "operation": operation,
-                "input": first.isoformat(),
-                "days": days,
-                "result": result_date.isoformat(),
-                "weekday": result_date.strftime("%A"),
-            })
+            return _json_result(
+                {
+                    "operation": operation,
+                    "input": first.isoformat(),
+                    "days": days,
+                    "result": result_date.isoformat(),
+                    "weekday": result_date.strftime("%A"),
+                }
+            )
         if operation == "diff_days":
             if not other_date:
                 return "Error: other_date is required for diff_days"
             second = _parse_iso_date(other_date)
-            return _json_result({
-                "operation": operation,
-                "date_value": first.isoformat(),
-                "other_date": second.isoformat(),
-                "days": (second - first).days,
-            })
+            return _json_result(
+                {
+                    "operation": operation,
+                    "date_value": first.isoformat(),
+                    "other_date": second.isoformat(),
+                    "days": (second - first).days,
+                }
+            )
         if operation == "weekday":
-            return _json_result({
-                "operation": operation,
-                "date": first.isoformat(),
-                "weekday": first.strftime("%A"),
-                "iso_weekday": first.isoweekday(),
-            })
+            return _json_result(
+                {
+                    "operation": operation,
+                    "date": first.isoformat(),
+                    "weekday": first.strftime("%A"),
+                    "iso_weekday": first.isoweekday(),
+                }
+            )
         return "Error: operation must be one of add_days, diff_days, weekday"
     except Exception as exc:
         return f"Error: {exc}"
@@ -546,24 +562,44 @@ def hash_text(text: str, algorithm: str = "sha256") -> str:
     if algorithm not in algorithms:
         return "Error: algorithm must be one of sha256, sha1, md5, blake2b"
     digest = algorithms[algorithm](text.encode("utf-8")).hexdigest()
-    return _json_result({
-        "algorithm": algorithm,
-        "bytes": len(text.encode("utf-8")),
-        "hex": digest,
-    })
+    return _json_result(
+        {
+            "algorithm": algorithm,
+            "bytes": len(text.encode("utf-8")),
+            "hex": digest,
+        }
+    )
 
 
 # ── run_python ─────────────────────────────────────────────────────────────────────
 
-_ALLOWED_MODULES = frozenset({
-    "math", "json", "datetime", "collections", "itertools", "functools",
-    "statistics", "decimal", "fractions", "random",
-    "re", "string", "textwrap", "unicodedata",
-    "base64", "hashlib", "hmac",
-    "copy", "pprint",
-    "csv", "io",
-    "numpy", "pandas",
-})
+_ALLOWED_MODULES = frozenset(
+    {
+        "math",
+        "json",
+        "datetime",
+        "collections",
+        "itertools",
+        "functools",
+        "statistics",
+        "decimal",
+        "fractions",
+        "random",
+        "re",
+        "string",
+        "textwrap",
+        "unicodedata",
+        "base64",
+        "hashlib",
+        "hmac",
+        "copy",
+        "pprint",
+        "csv",
+        "io",
+        "numpy",
+        "pandas",
+    }
+)
 
 
 def _safe_import(name, *args, **kwargs):
@@ -575,16 +611,49 @@ def _safe_import(name, *args, **kwargs):
 
 
 _SAFE_BUILTINS = {
-    "abs": abs, "all": all, "any": any, "bool": bool, "bytes": bytes,
-    "callable": callable, "chr": chr, "complex": complex, "dict": dict,
-    "divmod": divmod, "enumerate": enumerate, "filter": filter, "float": float,
-    "format": format, "frozenset": frozenset, "hash": hash, "hex": hex,
-    "int": int, "isinstance": isinstance, "issubclass": issubclass,
-    "iter": iter, "len": len, "list": list, "map": map, "max": max,
-    "min": min, "next": next, "oct": oct, "ord": ord, "pow": pow,
-    "print": print, "range": range, "repr": repr, "reversed": reversed,
-    "round": round, "set": set, "slice": slice, "sorted": sorted,
-    "str": str, "sum": sum, "tuple": tuple, "type": type, "zip": zip,
+    "abs": abs,
+    "all": all,
+    "any": any,
+    "bool": bool,
+    "bytes": bytes,
+    "callable": callable,
+    "chr": chr,
+    "complex": complex,
+    "dict": dict,
+    "divmod": divmod,
+    "enumerate": enumerate,
+    "filter": filter,
+    "float": float,
+    "format": format,
+    "frozenset": frozenset,
+    "hash": hash,
+    "hex": hex,
+    "int": int,
+    "isinstance": isinstance,
+    "issubclass": issubclass,
+    "iter": iter,
+    "len": len,
+    "list": list,
+    "map": map,
+    "max": max,
+    "min": min,
+    "next": next,
+    "oct": oct,
+    "ord": ord,
+    "pow": pow,
+    "print": print,
+    "range": range,
+    "repr": repr,
+    "reversed": reversed,
+    "round": round,
+    "set": set,
+    "slice": slice,
+    "sorted": sorted,
+    "str": str,
+    "sum": sum,
+    "tuple": tuple,
+    "type": type,
+    "zip": zip,
     "__import__": _safe_import,
 }
 

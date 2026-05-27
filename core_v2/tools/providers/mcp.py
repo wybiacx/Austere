@@ -31,10 +31,7 @@ class MCPServerConfig:
             args=list(config.get("args", [])),
             env=config.get("env"),
             cwd=config.get("cwd"),
-            risk_overrides={
-                name: _coerce_risk(risk)
-                for name, risk in config.get("risk_overrides", {}).items()
-            },
+            risk_overrides={name: _coerce_risk(risk) for name, risk in config.get("risk_overrides", {}).items()},
             metadata=dict(config.get("metadata", {})),
         )
 
@@ -155,11 +152,7 @@ class MCPToolProvider(ToolProvider):
         tools_result = await session.list_tools()
         for tool in tools_result.tools:
             if tool.name in self._tool_map:
-                self._schemas = [
-                    schema
-                    for schema in self._schemas
-                    if schema["function"]["name"] != tool.name
-                ]
+                self._schemas = [schema for schema in self._schemas if schema["function"]["name"] != tool.name]
             self._tool_map[tool.name] = config.name
             schema = {
                 "type": "function",

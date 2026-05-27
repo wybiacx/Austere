@@ -1,6 +1,6 @@
 """Interactive REPL loop."""
 
-from app.commands import print_unknown_command, handle_command
+from app.commands import handle_command, print_unknown_command
 from app.config import resolve_config, resolve_model_name
 from app.runners import run_react
 from app.runtime import AgentRuntime

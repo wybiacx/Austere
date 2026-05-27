@@ -17,17 +17,18 @@ Commands (type at the prompt):
 Requires: DEEPSEEK_API_KEY or OPENROUTER_API_KEY in environment or .env
 """
 
+import argparse
+import asyncio
 import os
 import sys
-import asyncio
-import argparse
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
-from core.agent.base import BaseAgent
-from core.tools import create_default_registry
-from core.logger import setup_logging
 import logging
+
+from core.agent.base import BaseAgent
+from core.logger import setup_logging
+from core.tools import create_default_registry
 
 setup_logging(level=logging.WARNING)  # quiet in interactive mode
 
@@ -122,11 +123,11 @@ def _print_help():
 
 async def interactive_loop(agent: BaseAgent, stream: bool = False):
     print(f"\n{'=' * 50}")
-    print(f"  Interactive Agent Chat")
+    print("  Interactive Agent Chat")
     print(f"  Provider: {agent.llm.__class__.__name__}")
     print(f"  Model:    {agent.llm.model_name}")
     print(f"  Stream:   {stream}")
-    print(f"  Type /help for commands, /exit to quit")
+    print("  Type /help for commands, /exit to quit")
     print(f"{'=' * 50}\n")
 
     while True:
@@ -189,9 +190,7 @@ DEFAULT_MODELS = {
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Interactive agent chat — multi-turn REPL"
-    )
+    parser = argparse.ArgumentParser(description="Interactive agent chat — multi-turn REPL")
     parser.add_argument(
         "--provider",
         default="deepseek",

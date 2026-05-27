@@ -7,6 +7,7 @@ from core_v2.context.builders.base import ContextBuilder
 from core_v2.context.memory_store import ItemKind, MemoryStore
 from core_v2.context.token_counter import TokenCounter
 from core_v2.context.window import ContextWindow, TruncationReport
+
 BuildMessages = Callable[[MemoryStore, str | None], list[dict[str, Any]]]
 BuildTools = Callable[[MemoryStore, str | None], list[dict[str, Any]] | None]
 

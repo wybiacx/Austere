@@ -2,7 +2,6 @@ import ast
 import math
 import operator
 
-
 _MAX_EXPRESSION_CHARS = 1_000
 _MAX_CONTAINER_ITEMS = 10_000
 _MAX_RANGE_ITEMS = 100_000
@@ -45,9 +44,7 @@ _MATH_FUNCS = {
     if callable(value) and not name.startswith("_") and name not in _MATH_BLOCKLIST
 }
 _MATH_CONSTANTS = {
-    name: value
-    for name, value in vars(math).items()
-    if isinstance(value, (int, float)) and not name.startswith("_")
+    name: value for name, value in vars(math).items() if isinstance(value, (int, float)) and not name.startswith("_")
 }
 
 
@@ -155,7 +152,7 @@ class _SafeEval(ast.NodeVisitor):
 
     def visit_Compare(self, node):
         left = self.visit(node.left)
-        for op_node, comparator in zip(node.ops, node.comparators):
+        for op_node, comparator in zip(node.ops, node.comparators, strict=False):
             op = _COMPARE_OPS.get(type(op_node))
             if op is None:
                 raise ValueError(f"unsupported comparison: {type(op_node).__name__}")
@@ -214,7 +211,11 @@ CALCULATOR_SCHEMA = {
     "properties": {
         "expression": {
             "type": "string",
-            "description": "A mathematical expression to evaluate, e.g. '2 + 3 * 4' or 'math.sqrt(16)'. Supports arithmetic, comparisons, and math module functions.",
+            "description": (
+                "A mathematical expression to evaluate, "
+                "e.g. '2 + 3 * 4' or 'math.sqrt(16)'. "
+                "Supports arithmetic, comparisons, and math module functions."
+            ),
         },
     },
     "required": ["expression"],

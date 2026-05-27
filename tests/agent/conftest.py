@@ -1,8 +1,9 @@
 import pytest
+
 from core.tools.base import ToolRegistry
 
-
 # ── tool helpers ────────────────────────────────────────────────────────────
+
 
 def _echo(text: str) -> str:
     return text

@@ -44,6 +44,10 @@ PYTHONPATH=. python main.py --v2 --mcp --mcp-mode host \                     # v
 uv run pytest tests/v2
 uv run pytest tests/tui/v2
 PYTHONPATH=. uv run python tests/v2/react_playground.py
+
+# Lint & format
+uv run ruff check .
+uv run ruff format .
 ```
 
 ## 环境变量
@@ -393,6 +397,11 @@ uv run pytest tests/tui/v2                   # v2 Rich-based TUI 渲染回归
 
 # MCP 测试（独立脚本，不走 pytest——MCP 子进程生命周期与 pytest-asyncio 不兼容）
 PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
+
+# Lint & format
+uv run ruff check .
+uv run ruff check --fix .                     # Auto-fix lint issues
+uv run ruff format .
 ```
 
 ## 技术要点

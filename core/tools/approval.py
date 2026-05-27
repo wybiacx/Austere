@@ -5,4 +5,3 @@ from dataclasses import dataclass
 class ToolApprovalResult:
     approved: bool
     feedback: str = ""
-

@@ -6,9 +6,7 @@ _MAX_REGEX_PATTERN_CHARS = 500
 _MAX_REGEX_TEXT_CHARS = 20_000
 _MAX_REGEX_MATCHES = 50
 _REGEX_TIMEOUT_SEC = 2
-_RISKY_REGEX_RE = re.compile(
-    r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d*,?\d*\})"
-)
+_RISKY_REGEX_RE = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d*,?\d*\})")
 
 
 def _json_result(data) -> str:
@@ -20,20 +18,27 @@ def _regex_worker(pattern: str, text: str, flags: int, max_matches: int, result_
         compiled = re.compile(pattern, flags)
         matches = []
         for match in compiled.finditer(text):
-            matches.append({
-                "span": [match.start(), match.end()],
-                "match": match.group(0),
-                "groups": list(match.groups()),
-                "groupdict": match.groupdict(),
-            })
+            matches.append(
+                {
+                    "span": [match.start(), match.end()],
+                    "match": match.group(0),
+                    "groups": list(match.groups()),
+                    "groupdict": match.groupdict(),
+                }
+            )
             if len(matches) >= max_matches:
                 break
-        result_queue.put(("ok", {
-            "matched": bool(matches),
-            "match_count_returned": len(matches),
-            "truncated": len(matches) >= max_matches,
-            "matches": matches,
-        }))
+        result_queue.put(
+            (
+                "ok",
+                {
+                    "matched": bool(matches),
+                    "match_count_returned": len(matches),
+                    "truncated": len(matches) >= max_matches,
+                    "matches": matches,
+                },
+            )
+        )
     except Exception as exc:
         result_queue.put(("error", str(exc)))
 

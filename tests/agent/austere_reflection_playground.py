@@ -14,10 +14,10 @@ Commands:
   /help           显示帮助
 """
 
+import argparse
+import asyncio
 import os
 import sys
-import asyncio
-import argparse
 
 sys.stdin.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
@@ -69,6 +69,7 @@ _EVENT_STYLE = {
     "Tool Call": _TOOL_CALL,
     "Tool Result": _TOOL_RESULT,
 }
+
 
 def _on_event_styled(phase: str, event_type: str, detail: str):
     # Insert newline on transitions between different content types
@@ -128,7 +129,7 @@ async def interactive_loop(agent: AustereReflection, max_iterations: int, stream
     print(f"  AustereReflection — Interactive Task Runner{stream_info}")
     print(f"  Provider: {agent.llm.__class__.__name__}")
     print(f"  Model:    {agent.llm.model_name}")
-    print(f"  Type /help for commands, /exit to quit")
+    print("  Type /help for commands, /exit to quit")
     print(f"{'=' * 50}\n")
 
     reflection_rounds = 2
@@ -211,16 +212,12 @@ DEFAULT_MODELS = {
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="AustereReflection interactive task runner"
-    )
+    parser = argparse.ArgumentParser(description="AustereReflection interactive task runner")
     parser.add_argument("--provider", default="deepseek", choices=["deepseek", "openrouter"])
     parser.add_argument("--model", default=None, help="Model name")
     parser.add_argument("--prompt", default=None, help="One-shot task (non-interactive)")
-    parser.add_argument("--max-iter", type=int, default=10,
-                        help="Max tool-calling iterations per phase (default: 10)")
-    parser.add_argument("--rounds", type=int, default=2,
-                        help="Reflection rounds (default: 2)")
+    parser.add_argument("--max-iter", type=int, default=10, help="Max tool-calling iterations per phase (default: 10)")
+    parser.add_argument("--rounds", type=int, default=2, help="Reflection rounds (default: 2)")
     parser.add_argument("--stream", action="store_true", help="Enable streaming output")
     args = parser.parse_args()
 
@@ -228,6 +225,7 @@ def main():
     agent = _build_agent(provider=args.provider, model_name=model)
 
     if args.prompt:
+
         async def _one_shot():
             if args.stream:
                 result = await agent.run_stream(
@@ -245,6 +243,7 @@ def main():
                 )
             print(f"\n{_PHASE}── Result ──{_RESET}")
             print(result)
+
         asyncio.run(_one_shot())
     else:
         asyncio.run(interactive_loop(agent, args.max_iter, stream=args.stream))

@@ -1,11 +1,11 @@
 import time
-from typing import Callable
+from collections.abc import Callable
 
 from core.llm.factory import LLMFactory
-from core.tools.base import ToolRegistry
+from core.logger import AgentLoggerAdapter, get_logger
 from core.mcp.client import MCPToolManager
 from core.memory.buffer import MemoryBuffer
-from core.logger import get_logger, AgentLoggerAdapter
+from core.tools.base import ToolRegistry
 
 
 def _default_on_text(s: str) -> None:
@@ -17,7 +17,6 @@ def _default_on_reasoning(s: str) -> None:
 
 
 class BaseAgent:
-
     def __init__(
         self,
         name: str,
@@ -50,7 +49,8 @@ class BaseAgent:
             t0 = time.perf_counter()
             schemas = self.tools.get_schemas() or None
             response = await self.llm.generate(
-                self.memory.get_context(), schemas,
+                self.memory.get_context(),
+                schemas,
             )
             elapsed = (time.perf_counter() - t0) * 1000
 
@@ -119,7 +119,8 @@ class BaseAgent:
             t0 = time.perf_counter()
             schemas = self.tools.get_schemas() or None
             async for chunk in self.llm.generate_stream(
-                self.memory.get_context(), schemas,
+                self.memory.get_context(),
+                schemas,
             ):
                 if chunk.delta_type == "text":
                     if has_reasoning:
@@ -137,9 +138,7 @@ class BaseAgent:
                     if has_reasoning:
                         print()
                         has_reasoning = False
-                    tc = tool_calls.setdefault(chunk.tool_index, {
-                        "id": "", "function": {"name": "", "arguments": ""}
-                    })
+                    tc = tool_calls.setdefault(chunk.tool_index, {"id": "", "function": {"name": "", "arguments": ""}})
                     tc["id"] += chunk.tool_id
                     tc["function"]["name"] += chunk.tool_name
                     tc["function"]["arguments"] += chunk.tool_args
@@ -156,8 +155,7 @@ class BaseAgent:
                 msg["reasoning_details"] = reasoning_details
             if tool_calls:
                 msg["tool_calls"] = [
-                    {"id": tc["id"], "type": "function", "function": tc["function"]}
-                    for tc in tool_calls.values()
+                    {"id": tc["id"], "type": "function", "function": tc["function"]} for tc in tool_calls.values()
                 ]
             self.memory.add_assistant_message(msg)
             if stream_usage:

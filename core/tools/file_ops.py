@@ -4,7 +4,7 @@ import os
 def read_file(path: str, encoding: str = "utf-8") -> str:
     """Read and return the contents of a file."""
     try:
-        with open(path, "r", encoding=encoding) as f:
+        with open(path, encoding=encoding) as f:
             return f.read()
     except FileNotFoundError:
         return f"Error: file not found: {path}"

@@ -3,10 +3,12 @@ PYTHONPATH=. uv run pytest tests/llm/test_deepseek.py -v
 """
 
 import os
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-from core.llm.deepseek import DeepSeekLLM
+
+import pytest
+
 from core.llm.base import LLMCallResult
+from core.llm.deepseek import DeepSeekLLM
 
 
 @pytest.fixture
@@ -56,7 +58,7 @@ class TestDeepSeekLLMInit:
 def _make_mock_response(content, tool_calls=None, usage=None, reasoning_content=""):
     mock_choice = MagicMock()
     mock_msg = MagicMock()
-    
+
     msg_dict = {
         "role": "assistant",
         "content": content or "",
@@ -64,7 +66,7 @@ def _make_mock_response(content, tool_calls=None, usage=None, reasoning_content=
     }
     if reasoning_content:
         msg_dict["reasoning_content"] = reasoning_content
-    
+
     mock_msg.model_dump.return_value = msg_dict
     mock_choice.message = mock_msg
     mock_response = MagicMock()
@@ -173,6 +175,7 @@ class TestDeepSeekLLMGenerate:
 
 # ── integration tests (require real API key) ──────────────────────────────
 
+
 def _env_llm(model_name=None):
     api_key = os.getenv("DEEPSEEK_API_KEY")
     base_url = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
@@ -187,7 +190,6 @@ def _env_llm(model_name=None):
 
 @pytest.mark.integration
 class TestDeepSeekIntegration:
-
     @pytest.mark.asyncio
     async def test_simple_chat(self):
         llm = _env_llm()

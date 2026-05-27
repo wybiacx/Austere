@@ -293,9 +293,7 @@ def test_update_file_approval_highlights_c_files():
 
 
 def test_update_file_approval_flags_missing_args(recording_console):
-    ctx = ToolRenderContext(
-        name="update_file", arguments={"path": "x.py"}
-    )
+    ctx = ToolRenderContext(name="update_file", arguments={"path": "x.py"})
     rendered = get_renderer("update_file").render_approval_detail(ctx)
     out = _render_to_text(recording_console, rendered)
     assert "missing" in out

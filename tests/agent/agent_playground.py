@@ -26,19 +26,18 @@ Usage:
 Requires: DEEPSEEK_API_KEY or OPENROUTER_API_KEY in environment or .env
 """
 
+import argparse
+import asyncio
 import os
 import sys
-import json
-import asyncio
-import argparse
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
-from core.agent.base import BaseAgent
-from core.tools import create_default_registry
-
-from core.logger import setup_logging
 import logging
+
+from core.agent.base import BaseAgent
+from core.logger import setup_logging
+from core.tools import create_default_registry
 
 setup_logging(level=logging.NOTSET)
 
@@ -197,9 +196,7 @@ DEFAULT_MODELS = {
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Agent playground — manual integration test"
-    )
+    parser = argparse.ArgumentParser(description="Agent playground — manual integration test")
     parser.add_argument(
         "--provider",
         default="deepseek",

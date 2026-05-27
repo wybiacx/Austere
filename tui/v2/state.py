@@ -6,7 +6,6 @@ events.py / approval.py 的 auto-approve 判断共用。
 
 from __future__ import annotations
 
-
 UI_STATUS_V2: dict[str, object] = {
     "mode": "react-v2",
     "provider": "",

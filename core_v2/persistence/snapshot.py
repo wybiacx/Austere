@@ -4,7 +4,6 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-
 SNAPSHOT_SCHEMA_VERSION = 1
 
 
@@ -27,4 +26,3 @@ class RunSnapshot:
     artifacts: list[dict[str, Any]] = field(default_factory=list)
     steps: list[dict[str, Any]] = field(default_factory=list)
     events: list[dict[str, Any]] = field(default_factory=list)
-

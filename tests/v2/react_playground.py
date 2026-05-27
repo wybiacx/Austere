@@ -38,12 +38,12 @@ from app.config import ROLE_PROMPT, resolve_config
 from core_v2.agents import build_react_graph
 from core_v2.context import TiktokenCounter
 from core_v2.context.builders.adaptive import (
-    AdaptiveHistoryBuilder,
     COMPACT_SYSTEM_PROMPT,
     COMPACT_TASK_MESSAGE,
+    AdaptiveHistoryBuilder,
 )
-from core_v2.llm import LLMFactory
 from core_v2.context.memory_store import ItemKind, MemoryStore
+from core_v2.llm import LLMFactory
 from core_v2.orchestration.engine import GraphEngine
 from core_v2.runtime.event import Event, EventKind
 from core_v2.runtime.run import Run
@@ -57,7 +57,6 @@ from core_v2.tools.providers import (
     create_default_mcp_server_configs,
 )
 from core_v2.tools.providers.base import ToolProvider
-
 
 _THINKING = "\033[2m\033[48;5;235m"
 _TOOL_CALL = "\033[33m"
@@ -213,10 +212,7 @@ def _print_messages(memory: MemoryStore) -> None:
         role = content.get("role", "")
         text = str(content.get("content", ""))
         if role == "assistant" and content.get("tool_calls"):
-            calls = [
-                (tc["function"]["name"], tc["function"].get("arguments", ""))
-                for tc in content["tool_calls"]
-            ]
+            calls = [(tc["function"]["name"], tc["function"].get("arguments", "")) for tc in content["tool_calls"]]
             print(f"[{i}] assistant -> tool_calls: {calls}")
         elif role == "tool":
             print(f"[{i}] tool id={content.get('tool_call_id')}: {text[:300]}")
@@ -306,7 +302,7 @@ async def _print_context(memory: MemoryStore, state: PlaygroundState, executor: 
         before = []
         after = list(memory.items())
 
-    print(f"\n--- Next Gate Context Window ---")
+    print("\n--- Next Gate Context Window ---")
     print(f"Memory items: {len(memory)} total")
     print(
         f"Estimated tokens: {window.estimated_tokens} "
@@ -350,7 +346,7 @@ async def _print_context(memory: MemoryStore, state: PlaygroundState, executor: 
     if before and summary_text:
         print(f"  [COMPACTED AWAY] {len(before)} items covered by summary:")
         for item in before:
-            kind = item.kind.value if hasattr(item.kind, 'value') else str(item.kind)
+            kind = item.kind.value if hasattr(item.kind, "value") else str(item.kind)
             print(f"    [{kind}] (excluded from context)")
         print()
 

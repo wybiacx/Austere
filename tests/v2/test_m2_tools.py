@@ -5,10 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from core_v2.llm import StreamChunk
 from core_v2.agents import build_react_graph
 from core_v2.artifacts import Artifact, ArtifactRef, InMemoryArtifactStore
 from core_v2.context.memory_store import ItemKind, MemoryStore
+from core_v2.llm import StreamChunk
 from core_v2.orchestration.engine import GraphEngine
 from core_v2.runtime.event import EventKind
 from core_v2.runtime.run import Run
@@ -17,8 +17,8 @@ from core_v2.tools.executor import ToolExecutor
 from core_v2.tools.invocation import ToolInvocation
 from core_v2.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from core_v2.tools.providers import MCPToolProvider, RiskLevel, create_default_mcp_server_configs
-from core_v2.tools.providers.mcp import MCPServerConfig
 from core_v2.tools.providers.local import LocalToolProvider
+from core_v2.tools.providers.mcp import MCPServerConfig
 
 
 class ToolThenFinalLLM:
@@ -79,8 +79,7 @@ class TwoToolThenFinalLLM:
                 for message in messages
             )
             assert any(
-                message.get("role") == "tool" and "skipped" in message.get("content", "")
-                for message in messages
+                message.get("role") == "tool" and "skipped" in message.get("content", "") for message in messages
             )
             yield StreamChunk(delta_type="text", text="replanned")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
@@ -190,9 +189,7 @@ async def test_m2_approval_required_event_is_emitted_before_approval_callback():
     seen_before_callback = {}
 
     def deny(_invocation):
-        seen_before_callback["approval_required"] = EventKind.APPROVAL_REQUIRED in {
-            event.kind for event in events
-        }
+        seen_before_callback["approval_required"] = EventKind.APPROVAL_REQUIRED in {event.kind for event in events}
         return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
 
     executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=deny)

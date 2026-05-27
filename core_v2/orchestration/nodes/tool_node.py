@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+
 from core_v2.orchestration.node import NodeContext, NodeResult
 from core_v2.runtime.event import EventKind
 from core_v2.tools.executor import ToolExecutor
@@ -78,7 +79,7 @@ class ToolNode:
             if result.status == "denied":
                 stop_after_batch = stop_after_batch or not continue_graph
                 if not continue_batch:
-                    observations.extend(self._cancel_remaining(tool_calls[index + 1:]))
+                    observations.extend(self._cancel_remaining(tool_calls[index + 1 :]))
                     break
         return NodeResult(tool_observations=observations, stop=stop_after_batch)
 

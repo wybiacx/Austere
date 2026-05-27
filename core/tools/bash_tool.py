@@ -23,41 +23,91 @@ _UNSHARE_AVAILABLE = shutil.which("unshare") is not None
 # LLM-generated commands are matched case-insensitively.
 _BLOCKED = [
     # Destructive filesystem outside normal tempdir cleanup
-    "mkfs", "mkswap", "swapon", "losetup",
-    "dd if=", "of=/dev/sd", "of=/dev/hd", "of=/dev/xvd", "of=/dev/nvme",
-    "> /dev/sd", "> /dev/hd", "> /dev/xvd", "> /dev/nvme",
-    "chmod ", "chown ", "chgrp ", "chattr ",
-    "fdisk ", "parted ", "sfdisk ",
+    "mkfs",
+    "mkswap",
+    "swapon",
+    "losetup",
+    "dd if=",
+    "of=/dev/sd",
+    "of=/dev/hd",
+    "of=/dev/xvd",
+    "of=/dev/nvme",
+    "> /dev/sd",
+    "> /dev/hd",
+    "> /dev/xvd",
+    "> /dev/nvme",
+    "chmod ",
+    "chown ",
+    "chgrp ",
+    "chattr ",
+    "fdisk ",
+    "parted ",
+    "sfdisk ",
     # Privilege
-    "sudo ", "su ", "pkexec ", "doas ",
+    "sudo ",
+    "su ",
+    "pkexec ",
+    "doas ",
     # System
-    "shutdown", "reboot", "halt", "poweroff",
-    "systemctl ", "service ",
-    "init 0", "init 6", "telinit ",
-    "modprobe ", "insmod ", "rmmod ",
+    "shutdown",
+    "reboot",
+    "halt",
+    "poweroff",
+    "systemctl ",
+    "service ",
+    "init 0",
+    "init 6",
+    "telinit ",
+    "modprobe ",
+    "insmod ",
+    "rmmod ",
     # Signal-based killing
-    "kill ", "killall ", "pkill ", "xkill ",
+    "kill ",
+    "killall ",
+    "pkill ",
+    "xkill ",
     # Firewall
-    "iptables", "nft ", "ufw ",
+    "iptables",
+    "nft ",
+    "ufw ",
     # Network backdoor / exfil
-    "nc ", "ncat ", "netcat", "socat ",
-    "telnet ", "ssh ", "scp ", "rsync ",
-    "/dev/tcp", "/dev/udp",
+    "nc ",
+    "ncat ",
+    "netcat",
+    "socat ",
+    "telnet ",
+    "ssh ",
+    "scp ",
+    "rsync ",
+    "/dev/tcp",
+    "/dev/udp",
     # Downloaders
-    "wget ", "curl ", "fetch ", "axel ",
-    "git clone", "git pull",
+    "wget ",
+    "curl ",
+    "fetch ",
+    "axel ",
+    "git clone",
+    "git pull",
     # Fork bomb
-    ":(){", "forkbomb",
+    ":(){",
+    "forkbomb",
     # Mount
-    "mount ", "umount ",
+    "mount ",
+    "umount ",
     # Device mem (direct kernel mem access)
-    "/dev/mem", "/dev/kmem",
+    "/dev/mem",
+    "/dev/kmem",
     # Overwrite system / user config
-    "> /etc/", "> ~/", ">> /etc/",
+    "> /etc/",
+    "> ~/",
+    ">> /etc/",
     # Misc dangerous
-    "chroot ", "pivot_root",
-    "setfacl ", "setfattr ",
-    "write /dev", "cat /dev/sd",
+    "chroot ",
+    "pivot_root",
+    "setfacl ",
+    "setfattr ",
+    "write /dev",
+    "cat /dev/sd",
 ]
 
 
@@ -68,9 +118,7 @@ _SHELL_SEPARATORS = {";", "&&", "||", "|"}
 def _check_blocked(command: str) -> None:
     m = _BLOCKED_RE.search(command)
     if m:
-        raise ValueError(
-            f"command blocked for safety: '{m.group()}' matched in '{command[:120]}'"
-        )
+        raise ValueError(f"command blocked for safety: '{m.group()}' matched in '{command[:120]}'")
 
 
 def _is_rm_command(token: str) -> bool:

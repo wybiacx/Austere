@@ -97,9 +97,7 @@ def print_messages(memory: Any) -> None:
             console.print(prefix + line)
         elif item.kind == ItemKind.ARTIFACT:
             console.print(
-                prefix
-                + Text("artifact  ", style="accent")
-                + Text(item.content.summary()[:200], style="body")
+                prefix + Text("artifact  ", style="accent") + Text(item.content.summary()[:200], style="body")
             )
         elif item.kind == ItemKind.MESSAGE:
             content = item.content
@@ -107,19 +105,11 @@ def print_messages(memory: Any) -> None:
             tc = content.get("tool_calls")
             if tc:
                 names = [t["function"]["name"] for t in tc]
-                console.print(
-                    prefix
-                    + Text("assistant → tools  ", style="tool")
-                    + Text(str(names), style="muted")
-                )
+                console.print(prefix + Text("assistant → tools  ", style="tool") + Text(str(names), style="muted"))
             else:
                 text = str(content.get("content", ""))[:300]
                 role_style = "accent" if role == "user" else "body"
-                console.print(
-                    prefix
-                    + Text(f"{role}  ", style=role_style)
-                    + Text(text, style="body")
-                )
+                console.print(prefix + Text(f"{role}  ", style=role_style) + Text(text, style="body"))
     console.print(section_rule())
     console.print()
 

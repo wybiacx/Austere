@@ -36,7 +36,6 @@ from rich.text import Text
 from tui.v2.console import get_console
 from tui.v2.theme import GLYPHS
 
-
 _REFRESH_PER_SECOND = 10
 _THINKING_TICK = 0.15
 

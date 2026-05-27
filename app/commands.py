@@ -36,20 +36,24 @@ def _handle_react_command(cmd: str, state: ReplState, runtime: AgentRuntime) -> 
         return "handled"
     if cmd == "/stats":
         mem = agent.memory
-        print_fragments([
-            ("class:title", "Stats  "),
-            ("", f"Messages: {len(mem.messages)}  |  "),
-            ("", f"Tokens: {mem.current_tokens:,} / {mem.max_tokens:,}  "),
-            ("class:muted", f"({mem.get_usage_percent():.1f}%)\n"),
-        ])
+        print_fragments(
+            [
+                ("class:title", "Stats  "),
+                ("", f"Messages: {len(mem.messages)}  |  "),
+                ("", f"Tokens: {mem.current_tokens:,} / {mem.max_tokens:,}  "),
+                ("class:muted", f"({mem.get_usage_percent():.1f}%)\n"),
+            ]
+        )
         return "handled"
     return "unknown"
 
 
 def print_unknown_command(cmd: str) -> None:
-    print_fragments([
-        ("class:error", f"Unknown command: {cmd}. "),
-        ("", "Type "),
-        ("class:cmd", "/help"),
-        ("", " for available commands.\n"),
-    ])
+    print_fragments(
+        [
+            ("class:error", f"Unknown command: {cmd}. "),
+            ("", "Type "),
+            ("class:cmd", "/help"),
+            ("", " for available commands.\n"),
+        ]
+    )

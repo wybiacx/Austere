@@ -75,9 +75,7 @@ def _resolve(path: str) -> str:
         if _is_inside(real, ws):
             return real
 
-    raise PermissionError(
-        f"Path '{path}' is outside allowed workspace"
-    )
+    raise PermissionError(f"Path '{path}' is outside allowed workspace")
 
 
 _DEFAULT_MAX_CHARS = 50_000
@@ -115,7 +113,7 @@ def read_file(
         return f"Error: {e}"
 
     try:
-        with open(safe_path, "r", encoding=encoding) as f:
+        with open(safe_path, encoding=encoding) as f:
             content = f.read()
     except FileNotFoundError:
         return f"Error: file not found: {safe_path}"
@@ -203,7 +201,7 @@ def update_file(
         return f"Error: {e}"
 
     try:
-        with open(safe_path, "r", encoding=encoding) as f:
+        with open(safe_path, encoding=encoding) as f:
             content = f.read()
     except FileNotFoundError:
         return f"Error: file not found: {safe_path}"
@@ -219,13 +217,15 @@ def update_file(
         )
 
     updated = content.replace(old_text, new_text, expected_replacements)
-    diff = "\n".join(difflib.unified_diff(
-        content.splitlines(),
-        updated.splitlines(),
-        fromfile=f"{safe_path} (before)",
-        tofile=f"{safe_path} (after)",
-        lineterm="",
-    ))
+    diff = "\n".join(
+        difflib.unified_diff(
+            content.splitlines(),
+            updated.splitlines(),
+            fromfile=f"{safe_path} (before)",
+            tofile=f"{safe_path} (after)",
+            lineterm="",
+        )
+    )
     truncated = len(diff) > max_diff_chars
     if truncated:
         diff = diff[:max_diff_chars] + f"\n... [diff truncated to {max_diff_chars} chars]"
@@ -236,10 +236,8 @@ def update_file(
     except Exception as e:
         return f"Error writing file: {e}"
 
-    return (
-        f"Successfully updated {safe_path}: "
-        f"{match_count} replacement(s), {len(content)} -> {len(updated)} chars"
-        + (f"\n{diff}" if diff else "\n(no textual diff)")
+    return f"Successfully updated {safe_path}: {match_count} replacement(s), {len(content)} -> {len(updated)} chars" + (
+        f"\n{diff}" if diff else "\n(no textual diff)"
     )
 
 
@@ -279,9 +277,7 @@ def _walk_dir(root: str, entries: list[dict], max_depth: int, current_depth: int
                     "name": item.name,
                     "type": "dir" if item.is_dir() else "file",
                     "size": st.st_size if st else 0,
-                    "modified": datetime.datetime.fromtimestamp(
-                        st.st_mtime, tz=datetime.timezone.utc
-                    ).isoformat() if st else "",
+                    "modified": datetime.datetime.fromtimestamp(st.st_mtime, tz=datetime.UTC).isoformat() if st else "",
                 }
                 entries.append(entry)
                 if item.is_dir() and current_depth < max_depth:
@@ -329,26 +325,30 @@ def grep(
         return f"Error: path not found: {safe_path}"
 
     truncated = len(matches) >= max_matches
-    return _json_result({
-        "pattern": pattern,
-        "path": safe_path,
-        "matched": bool(matches),
-        "match_count_returned": len(matches),
-        "truncated": truncated,
-        "matches": matches,
-    })
+    return _json_result(
+        {
+            "pattern": pattern,
+            "path": safe_path,
+            "matched": bool(matches),
+            "match_count_returned": len(matches),
+            "truncated": truncated,
+            "matches": matches,
+        }
+    )
 
 
 def _grep_file(filepath: str, compiled: re.Pattern, matches: list[dict], max_matches: int) -> None:
     try:
-        with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+        with open(filepath, encoding="utf-8", errors="replace") as f:
             for lineno, line in enumerate(f, 1):
                 if compiled.search(line):
-                    matches.append({
-                        "file": filepath,
-                        "line": lineno,
-                        "text": line.rstrip("\n")[:500],
-                    })
+                    matches.append(
+                        {
+                            "file": filepath,
+                            "line": lineno,
+                            "text": line.rstrip("\n")[:500],
+                        }
+                    )
                     if len(matches) >= max_matches:
                         return
     except (PermissionError, OSError):
@@ -356,11 +356,15 @@ def _grep_file(filepath: str, compiled: re.Pattern, matches: list[dict], max_mat
 
 
 def _grep_dir(
-    root: str, compiled: re.Pattern, include: str,
-    matches: list[dict], max_matches: int, max_depth: int = 5,
+    root: str,
+    compiled: re.Pattern,
+    include: str,
+    matches: list[dict],
+    max_matches: int,
+    max_depth: int = 5,
 ) -> None:
     for dirpath, dirnames, filenames in os.walk(root):
-        depth = dirpath[len(root):].count(os.sep)
+        depth = dirpath[len(root) :].count(os.sep)
         if depth >= max_depth:
             dirnames.clear()
         dirnames.sort()
@@ -394,33 +398,30 @@ def file_info(path: str) -> str:
 
     mode = st.st_mode
     perms = stat_module.filemode(mode)[1:] if hasattr(stat_module, "filemode") else oct(mode)[-3:]
-    return _json_result({
-        "path": safe_path,
-        "exists": True,
-        "type": "dir" if stat_module.S_ISDIR(mode) else "file",
-        "size": st.st_size,
-        "permissions": perms,
-        "modified": datetime.datetime.fromtimestamp(
-            st.st_mtime, tz=datetime.timezone.utc
-        ).isoformat(),
-        "accessed": datetime.datetime.fromtimestamp(
-            st.st_atime, tz=datetime.timezone.utc
-        ).isoformat(),
-        "inode": st.st_ino,
-        "nlink": st.st_nlink,
-    })
+    return _json_result(
+        {
+            "path": safe_path,
+            "exists": True,
+            "type": "dir" if stat_module.S_ISDIR(mode) else "file",
+            "size": st.st_size,
+            "permissions": perms,
+            "modified": datetime.datetime.fromtimestamp(st.st_mtime, tz=datetime.UTC).isoformat(),
+            "accessed": datetime.datetime.fromtimestamp(st.st_atime, tz=datetime.UTC).isoformat(),
+            "inode": st.st_ino,
+            "nlink": st.st_nlink,
+        }
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(description="MCP filesystem server")
     parser.add_argument(
-        "--mode", choices=["sandbox", "host"], default="sandbox",
-        help="sandbox: no path restrictions (for Docker). host: workspace-restricted (default: sandbox)"
+        "--mode",
+        choices=["sandbox", "host"],
+        default="sandbox",
+        help="sandbox: no path restrictions (for Docker). host: workspace-restricted (default: sandbox)",
     )
-    parser.add_argument(
-        "--workspace", default="",
-        help="Comma-separated list of allowed paths (host mode only)"
-    )
+    parser.add_argument("--workspace", default="", help="Comma-separated list of allowed paths (host mode only)")
     args, _ = parser.parse_known_args()
 
     global _mode, _workspace

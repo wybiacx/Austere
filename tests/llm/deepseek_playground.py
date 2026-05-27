@@ -15,11 +15,11 @@ Usage:
 Requires: DEEPSEEK_API_KEY in environment or .env
 """
 
+import argparse
+import asyncio
+import json
 import os
 import sys
-import json
-import asyncio
-import argparse
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
@@ -92,16 +92,18 @@ async def case_system_prompt(llm):
     r = await llm.generate(msgs)
     print(f"Content: {r.message_raw.get('content')}")
 
+
 async def case_json_format(llm):
     _sep("JSON Format")
     msgs = [{"role": "user", "content": "Return a JSON object with keys 'name' and 'age' for a fictional character."}]
     r = await llm.generate(msgs, response_format={"type": "json_object"})
     print(f"Content: {r.message_raw.get('content')}")
     try:
-        parsed = json.loads(r.message_raw.get('content', ''))
+        parsed = json.loads(r.message_raw.get("content", ""))
         print(f"Parsed:  {json.dumps(parsed, ensure_ascii=False, indent=2)}")
     except json.JSONDecodeError:
         pass
+
 
 DEFAULT_CASES = [
     ("Simple Chat", case_simple_chat),
@@ -137,10 +139,9 @@ async def run_custom(args):
     else:
         result = await llm.generate(msgs)
 
-    
-    if result.message_raw.get('reasoning_content'):
+    if result.message_raw.get("reasoning_content"):
         print(f"Reasoning: {result.message_raw.get('reasoning_content')}")
-    if result.message_raw.get('tool_calls'):
+    if result.message_raw.get("tool_calls"):
         print(f"ToolCall:  {json.dumps(result.message_raw.get('tool_calls'), ensure_ascii=False)}")
     print(f"Content:   {result.message_raw.get('content')}")
     print(f"Usage:     {json.dumps(result.usage, ensure_ascii=False)}")
@@ -160,20 +161,14 @@ async def run_default():
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="DeepSeek playground — fire-and-forget integration test"
-    )
-    parser.add_argument(
-        "--model", default="deepseek-v4-flash", help="Model name (default: deepseek-v4-flash)"
-    )
+    parser = argparse.ArgumentParser(description="DeepSeek playground — fire-and-forget integration test")
+    parser.add_argument("--model", default="deepseek-v4-flash", help="Model name (default: deepseek-v4-flash)")
     parser.add_argument(
         "--prompt",
         default=None,
         help="Custom single prompt; if omitted, runs all default cases",
     )
-    parser.add_argument(
-        "--tool", action="store_true", help="Include a tool definition in the request"
-    )
+    parser.add_argument("--tool", action="store_true", help="Include a tool definition in the request")
     args = parser.parse_args()
 
     if args.prompt:

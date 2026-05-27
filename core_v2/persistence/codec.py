@@ -56,9 +56,7 @@ def restore_run(snapshot: RunSnapshot | dict[str, Any]) -> Run:
     if isinstance(snapshot, dict):
         snapshot = snapshot_from_dict(snapshot)
     if snapshot.schema_version != SNAPSHOT_SCHEMA_VERSION:
-        raise SnapshotVersionError(
-            f"unsupported snapshot schema version: {snapshot.schema_version}"
-        )
+        raise SnapshotVersionError(f"unsupported snapshot schema version: {snapshot.schema_version}")
 
     memory = MemoryStore()
     for item_data in snapshot.memory:
@@ -137,10 +135,7 @@ def _decode_run_state(data: dict[str, Any]) -> RunState:
         iteration=int(data.get("iteration", 0)),
         current_node=data.get("current_node"),
         done=bool(data.get("done", False)),
-        pending_tool_calls=[
-            _decode_tool_call(call_data)
-            for call_data in data.get("pending_tool_calls", [])
-        ],
+        pending_tool_calls=[_decode_tool_call(call_data) for call_data in data.get("pending_tool_calls", [])],
         data=_decode_value(data.get("data", {})) or {},
     )
 
@@ -213,10 +208,7 @@ def _encode_step_output(output: StepOutput) -> dict[str, Any]:
         "error": output.error,
         "reasoning_details": _encode_value(output.reasoning_details),
         "tool_calls": [_encode_tool_call(call) for call in output.tool_calls],
-        "tool_observations": [
-            _encode_tool_observation(observation)
-            for observation in output.tool_observations
-        ],
+        "tool_observations": [_encode_tool_observation(observation) for observation in output.tool_observations],
         "outcome": output.outcome,
     }
 
@@ -227,13 +219,9 @@ def _decode_step_output(data: dict[str, Any]) -> StepOutput:
         text=str(data.get("text", "")),
         error=data.get("error"),
         reasoning_details=_decode_value(data.get("reasoning_details")),
-        tool_calls=[
-            _decode_tool_call(call_data)
-            for call_data in data.get("tool_calls", [])
-        ],
+        tool_calls=[_decode_tool_call(call_data) for call_data in data.get("tool_calls", [])],
         tool_observations=[
-            _decode_tool_observation(observation_data)
-            for observation_data in data.get("tool_observations", [])
+            _decode_tool_observation(observation_data) for observation_data in data.get("tool_observations", [])
         ],
         outcome=str(data.get("outcome", "")),
     )
@@ -279,9 +267,7 @@ def _encode_context_window(window: ContextWindow) -> dict[str, Any]:
         "tools": _encode_value(window.tools),
         "estimated_tokens": window.estimated_tokens,
         "truncation_report": (
-            _encode_truncation_report(window.truncation_report)
-            if window.truncation_report
-            else None
+            _encode_truncation_report(window.truncation_report) if window.truncation_report else None
         ),
     }
 
@@ -292,11 +278,7 @@ def _decode_context_window(data: dict[str, Any]) -> ContextWindow:
         messages=_decode_value(data.get("messages", [])) or [],
         tools=_decode_value(data.get("tools")),
         estimated_tokens=int(data.get("estimated_tokens", 0)),
-        truncation_report=(
-            _decode_truncation_report(report_data)
-            if report_data is not None
-            else None
-        ),
+        truncation_report=(_decode_truncation_report(report_data) if report_data is not None else None),
     )
 
 
@@ -361,10 +343,7 @@ def _encode_tool_result(result: ToolResult) -> dict[str, Any]:
         "status": result.status,
         "text": result.text,
         "data": _encode_value(result.data),
-        "artifacts": [
-            _encode_artifact_entry(artifact)
-            for artifact in result.artifacts
-        ],
+        "artifacts": [_encode_artifact_entry(artifact) for artifact in result.artifacts],
         "error": result.error,
         "exit_code": result.exit_code,
         "duration_ms": result.duration_ms,
@@ -377,10 +356,7 @@ def _decode_tool_result(data: dict[str, Any]) -> ToolResult:
         status=data.get("status", "error"),
         text=str(data.get("text", "")),
         data=_decode_value(data.get("data")),
-        artifacts=[
-            _decode_artifact_entry(artifact_data)
-            for artifact_data in data.get("artifacts", [])
-        ],
+        artifacts=[_decode_artifact_entry(artifact_data) for artifact_data in data.get("artifacts", [])],
         error=data.get("error"),
         exit_code=data.get("exit_code"),
         duration_ms=int(data.get("duration_ms", 0)),

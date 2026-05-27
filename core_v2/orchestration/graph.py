@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 from core_v2.orchestration.node import Node, NodeResult
 
 RouteFn = Callable[[Any, str, NodeResult], str | None]
+
 
 @dataclass
 class Edge:
@@ -32,6 +33,7 @@ class ConditionalRoute:
         except KeyError as exc:
             route_name = self.name or self.source
             raise KeyError(f"route {route_name!r} returned unknown path {key!r}") from exc
+
 
 @dataclass
 class Graph:

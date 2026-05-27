@@ -2,13 +2,12 @@
 
 from dataclasses import dataclass, field
 
+from app.config import ROLE_PROMPT
 from core.agent.austere_react import AustereReAct
 from core.mcp.client import MCPToolManager
 from core.mcp.config import build_manager, create_default_configs
 from core.tools import create_default_registry
 from core.tools.base import ToolRegistry
-
-from app.config import ROLE_PROMPT
 
 
 def build_react(llm_config: dict, tools: ToolRegistry | MCPToolManager, max_iters: int) -> AustereReAct:

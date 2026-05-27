@@ -1,19 +1,16 @@
 from collections.abc import AsyncIterator
 
-from typing import List, Dict, Optional
-
 import openai
 
 from core_v2.llm.base import BaseLLM, LLMCallResult, StreamChunk
 
 
 class OpenAICompatibleLLM(BaseLLM):
-
     def __init__(self, model_name: str, api_key: str, base_url: str, **kwargs):
         super().__init__(model_name, api_key, base_url, **kwargs)
         self.client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url)
 
-    async def generate(self, messages: List[Dict], tools: Optional[List[Dict]] = None, **kwargs) -> LLMCallResult:
+    async def generate(self, messages: list[dict], tools: list[dict] | None = None, **kwargs) -> LLMCallResult:
         client_kwargs = {
             "model": self.model_name,
             "messages": messages,
@@ -34,7 +31,9 @@ class OpenAICompatibleLLM(BaseLLM):
             message_raw=msg.model_dump(),
         )
 
-    async def generate_stream(self, messages: List[Dict], tools: Optional[List[Dict]] = None) -> AsyncIterator[StreamChunk]:
+    async def generate_stream(
+        self, messages: list[dict], tools: list[dict] | None = None
+    ) -> AsyncIterator[StreamChunk]:
         client_kwargs = {
             "model": self.model_name,
             "messages": messages,

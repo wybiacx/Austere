@@ -24,8 +24,8 @@ Usage:
     manager = await build_manager(configs)
 """
 
-import sys
 import os
+import sys
 from typing import Any
 
 from core.mcp.client import MCPToolManager
@@ -62,9 +62,7 @@ def create_default_configs(
         elif name == "bash":
             configs.append(_bash_config(mode, workspace))
         else:
-            raise ValueError(
-                f"Unknown server: {name!r}. Available: safe, filesystem, bash"
-            )
+            raise ValueError(f"Unknown server: {name!r}. Available: safe, filesystem, bash")
 
     return configs
 
@@ -78,12 +76,9 @@ async def build_manager(configs: list[dict[str, Any]]) -> MCPToolManager:
 
 # ── per-server configs ──────────────────────────────────────────────────────────────
 
+
 def _forward_env(*names: str) -> dict[str, str]:
-    return {
-        name: value
-        for name in names
-        if (value := os.getenv(name)) is not None
-    }
+    return {name: value for name in names if (value := os.getenv(name)) is not None}
 
 
 def _safe_config() -> dict[str, Any]:

@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 import inspect
+from collections.abc import Callable
 from typing import Any
 
 from core_v2.artifacts import Artifact
-from core_v2.tools.providers.base import RiskLevel, ToolDefinition
+from core_v2.tools.providers.base import RiskLevel, ToolDefinition, ToolProvider
 from core_v2.tools.result import ToolResult
-from core_v2.tools.providers.base import ToolProvider
 
 
 class LocalToolProvider(ToolProvider):

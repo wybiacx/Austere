@@ -24,7 +24,6 @@ from tui.v2.layout import (
 )
 from tui.v2.theme import GLYPHS
 
-
 _RESULT_PREVIEW_LINES = 12
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
 
@@ -39,7 +38,7 @@ class ToolRenderContext:
     result_text: str = ""
 
     @classmethod
-    def from_payload(cls, payload: dict[str, Any]) -> "ToolRenderContext":
+    def from_payload(cls, payload: dict[str, Any]) -> ToolRenderContext:
         args = payload.get("arguments", {})
         if not isinstance(args, dict):
             args = {}
@@ -189,13 +188,13 @@ class UpdateFileRenderer(ToolRenderer):
 
     def render_approval_detail(self, ctx):
         path = str(ctx.arguments.get("path", "?"))
-        expected = ctx.arguments.get("expected_replacements", 1)
         old_text = ctx.arguments.get("old_text")
         new_text = ctx.arguments.get("new_text")
 
         if not isinstance(old_text, str) or not isinstance(new_text, str):
             missing = [
-                key for key in ("old_text", "new_text")
+                key
+                for key in ("old_text", "new_text")
                 if not isinstance(ctx.arguments.get(key), str) or ctx.arguments.get(key) == ""
             ]
             return Text(f"missing arguments: {', '.join(missing) or 'old_text/new_text'}", style="danger")

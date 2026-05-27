@@ -1,9 +1,8 @@
+import json
 import logging
 import sys
 import time
-import json
 from contextlib import contextmanager
-from typing import Optional
 
 
 class ColoredFormatter(logging.Formatter):
@@ -36,8 +35,7 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "msg": record.getMessage(),
         }
-        for key in ("agent_name", "iteration", "model", "step", "duration_ms",
-                     "prompt_tokens", "completion_tokens"):
+        for key in ("agent_name", "iteration", "model", "step", "duration_ms", "prompt_tokens", "completion_tokens"):
             val = getattr(record, key, None)
             if val is not None:
                 obj[key] = val
@@ -46,7 +44,7 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(obj, ensure_ascii=False)
 
 
-def setup_logging(level: int = logging.INFO, log_file: Optional[str] = None):
+def setup_logging(level: int = logging.INFO, log_file: str | None = None):
     """Configure the ``agentic_learn`` logger tree.
 
     Console handler writes to stderr with ANSI color.  Optional file handler
@@ -56,10 +54,12 @@ def setup_logging(level: int = logging.INFO, log_file: Optional[str] = None):
     root.setLevel(level)
 
     console = logging.StreamHandler(sys.stderr)
-    console.setFormatter(ColoredFormatter(
-        "%(asctime)s %(levelname_colored)s %(name_colored)s %(message)s",
-        datefmt="%H:%M:%S",
-    ))
+    console.setFormatter(
+        ColoredFormatter(
+            "%(asctime)s %(levelname_colored)s %(name_colored)s %(message)s",
+            datefmt="%H:%M:%S",
+        )
+    )
     root.addHandler(console)
 
     if log_file:

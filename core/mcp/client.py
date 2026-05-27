@@ -79,12 +79,8 @@ class MCPToolManager:
                 cwd=config.get("cwd"),
             )
 
-            read, write = await self._exit_stack.enter_async_context(
-                stdio_client(server_params)
-            )
-            session = await self._exit_stack.enter_async_context(
-                ClientSession(read, write)
-            )
+            read, write = await self._exit_stack.enter_async_context(stdio_client(server_params))
+            session = await self._exit_stack.enter_async_context(ClientSession(read, write))
             await session.initialize()
             self._sessions[name] = session
 
@@ -95,7 +91,9 @@ class MCPToolManager:
                     prev = self._tool_map[tool.name]
                     _logger.warning(
                         "duplicate tool name '%s': server '%s' shadows '%s'",
-                        tool.name, name, prev,
+                        tool.name,
+                        name,
+                        prev,
                     )
                 self._tool_map[tool.name] = name
                 if tool.name in approval_required:

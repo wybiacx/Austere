@@ -1,11 +1,11 @@
 # PYTHONPATH=. uv run pytest tests/agent/test_base_agent.py -v
 
+from unittest.mock import AsyncMock, patch
+
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
 
 from core.agent.base import BaseAgent
 from core.llm.base import LLMCallResult
-
 
 # ── mock helpers ────────────────────────────────────────────────────────────
 
@@ -35,7 +35,6 @@ def _make_tool_call(id_, name, arguments):
 
 
 class TestBaseAgentInit:
-
     def test_stores_basic_attributes(self, tool_registry, llm_config):
         agent = BaseAgent(
             name="test",
@@ -98,26 +97,19 @@ class TestBaseAgentInit:
 
 
 class TestBaseAgentMessages:
-
     def test_add_user_message(self, tool_registry, llm_config):
-        agent = BaseAgent(
-            name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config
-        )
+        agent = BaseAgent(name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config)
         agent.memory.add_user_message("hello")
         assert agent.memory.messages[-1] == {"role": "user", "content": "hello"}
 
     def test_add_assistant_message(self, tool_registry, llm_config):
-        agent = BaseAgent(
-            name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config
-        )
+        agent = BaseAgent(name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config)
         msg = {"role": "assistant", "content": "hi", "tool_calls": []}
         agent.memory.add_assistant_message(msg)
         assert agent.memory.messages[-1] is msg
 
     def test_add_tool_result(self, tool_registry, llm_config):
-        agent = BaseAgent(
-            name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config
-        )
+        agent = BaseAgent(name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config)
         agent.memory.add_tool_result("call_1", "42")
         assert agent.memory.messages[-1] == {
             "role": "tool",
@@ -130,12 +122,9 @@ class TestBaseAgentMessages:
 
 
 class TestBaseAgentRun:
-
     @pytest.mark.asyncio
     async def test_simple_response_returns_content(self, tool_registry, llm_config):
-        agent = BaseAgent(
-            name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config
-        )
+        agent = BaseAgent(name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config)
         mock_result = _make_llm_result(content="I can help with that.")
 
         with patch.object(agent.llm, "generate", new_callable=AsyncMock) as mock_gen:
@@ -147,9 +136,7 @@ class TestBaseAgentRun:
 
     @pytest.mark.asyncio
     async def test_tool_call_loop(self, tool_registry, llm_config):
-        agent = BaseAgent(
-            name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config
-        )
+        agent = BaseAgent(name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config)
 
         tc = _make_tool_call("call_1", "add", '{"a": 1, "b": 2}')
         tool_response = _make_llm_result(content=None, tool_calls=[tc])
@@ -167,9 +154,7 @@ class TestBaseAgentRun:
 
     @pytest.mark.asyncio
     async def test_tool_call_loop_multiple_tools(self, tool_registry, llm_config):
-        agent = BaseAgent(
-            name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config
-        )
+        agent = BaseAgent(name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config)
 
         tc1 = _make_tool_call("c1", "echo", '{"text": "hello"}')
         tc2 = _make_tool_call("c2", "add", '{"a": 1, "b": 2}')
@@ -212,9 +197,7 @@ class TestBaseAgentRun:
 
     @pytest.mark.asyncio
     async def test_passes_tool_schemas_to_llm(self, tool_registry, llm_config):
-        agent = BaseAgent(
-            name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config
-        )
+        agent = BaseAgent(name="test", role_prompt="...", tool_registry=tool_registry, llm_config=llm_config)
         mock_result = _make_llm_result(content="ok")
 
         with patch.object(agent.llm, "generate", new_callable=AsyncMock) as mock_gen:

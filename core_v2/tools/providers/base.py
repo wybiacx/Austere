@@ -1,19 +1,20 @@
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any, Protocol
 
 from core_v2.tools.result import ToolResult
 
-class RiskLevel(str, Enum):
+
+class RiskLevel(StrEnum):
     SAFE = "safe"
     READS_FS = "reads_fs"
     WRITES_FS = "writes_fs"
     RUNS_CODE = "runs_code"
     NETWORK = "network"
     DANGEROUS = "dangerous"
+
 
 @dataclass(frozen=True)
 class ToolDefinition:
@@ -36,10 +37,10 @@ class ToolDefinition:
             },
         }
 
+
 class ToolProvider(Protocol):
-    
     def list(self) -> list[ToolDefinition]: ...
 
     def schemas(self) -> list[dict[str, Any]]: ...
-    
+
     async def invoke(self, name: str, arguments: dict[str, Any]) -> ToolResult: ...

@@ -1,7 +1,6 @@
 """Agent execution adapters used by the REPL loop."""
 
 from core.agent.austere_react import AustereReAct
-
 from tui.activity import ActivityCursor
 from tui.events import on_event_styled, on_tool_approval, reset_event_stream
 from tui.markdown import flush_markdown_stream

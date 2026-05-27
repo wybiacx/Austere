@@ -1,11 +1,10 @@
-
 import re
+from collections.abc import Awaitable, Callable
 
-from typing import Callable, Awaitable
-from core.tools.base import ToolRegistry
+from core.llm.factory import LLMFactory
 from core.mcp.client import MCPToolManager
 from core.memory.buffer import MemoryBuffer
-from core.llm.factory import LLMFactory
+from core.tools.base import ToolRegistry
 
 PLAN_PROMPT = """
 ## ROLE
@@ -141,8 +140,6 @@ Respond ONLY with a summary in this structure:
 """
 
 
-
-
 # ── Regex parsers ──────────────────────────────────────────────────────────
 
 
@@ -165,16 +162,16 @@ def parse_planner_response(text: str) -> dict:
     plan = _extract_tag(text, "plan")
     if plan is not None:
         steps = []
-        for m in re.finditer(
-            r'<step\s+id="(\d+)"[^>]*>(.*?)</step>', plan, re.DOTALL
-        ):
+        for m in re.finditer(r'<step\s+id="(\d+)"[^>]*>(.*?)</step>', plan, re.DOTALL):
             step_body = m.group(2)
-            steps.append({
-                "id": m.group(1),
-                "name": _extract_tag(step_body, "name") or "",
-                "description": _extract_tag(step_body, "description") or "",
-                "expected_output": _extract_tag(step_body, "expected_output") or "",
-            })
+            steps.append(
+                {
+                    "id": m.group(1),
+                    "name": _extract_tag(step_body, "name") or "",
+                    "description": _extract_tag(step_body, "description") or "",
+                    "expected_output": _extract_tag(step_body, "expected_output") or "",
+                }
+            )
         return {
             "type": "plan",
             "goal": _extract_tag(plan, "goal") or "",
@@ -189,17 +186,22 @@ def parse_planner_response(text: str) -> dict:
         "type": "plan",
         "goal": "",
         "constraints": "",
-        "steps": [{
-            "id": "1", "name": "Execute task",
-            "description": text[:500], "expected_output": "",
-        }],
-        "risks": "", "final_output": "",
+        "steps": [
+            {
+                "id": "1",
+                "name": "Execute task",
+                "description": text[:500],
+                "expected_output": "",
+            }
+        ],
+        "risks": "",
+        "final_output": "",
     }
 
 
 def parse_executor_response(text: str) -> dict:
     """Return {'status': '...', 'steps': [...], 'done_reason': '...',
-               'done_detail': '...', 'done_step': '...'}."""
+    'done_detail': '...', 'done_step': '...'}."""
     status = "failed"
     m = re.search(r'<execution\s+status="([^"]+)"', text)
     if m:
@@ -210,17 +212,20 @@ def parse_executor_response(text: str) -> dict:
     if execution is not None:
         for m in re.finditer(
             r'<step\s+id="(\d+)"\s+status="([^"]+)"\s+retries="(\d+)"[^>]*>(.*?)</step>',
-            execution, re.DOTALL,
+            execution,
+            re.DOTALL,
         ):
             step_body = m.group(4)
-            steps.append({
-                "id": m.group(1),
-                "status": m.group(2),
-                "retries": int(m.group(3)),
-                "action": _extract_tag(step_body, "action") or "",
-                "result": _extract_tag(step_body, "result") or "",
-                "decision": _extract_tag(step_body, "decision") or "",
-            })
+            steps.append(
+                {
+                    "id": m.group(1),
+                    "status": m.group(2),
+                    "retries": int(m.group(3)),
+                    "action": _extract_tag(step_body, "action") or "",
+                    "result": _extract_tag(step_body, "result") or "",
+                    "decision": _extract_tag(step_body, "decision") or "",
+                }
+            )
 
     done_reason = ""
     done_detail = ""
@@ -230,7 +235,7 @@ def parse_executor_response(text: str) -> dict:
         r'(?:\s+step="([^"]*)")?'
         r'(?:\s+actions_used="([^"]*)")?'
         r'(?:\s+detail="([^"]*)")?'
-        r'\s*/>',
+        r"\s*/>",
         text,
     )
     if dm:
@@ -249,23 +254,23 @@ def parse_executor_response(text: str) -> dict:
 
 def parse_summarizer_response(text: str) -> dict:
     """Return {'status': '...', 'goal_achieved': '...', 'steps_completed': '...',
-               'key_outputs': [...], 'issues': '...', 'next_steps': '...'}."""
+    'key_outputs': [...], 'issues': '...', 'next_steps': '...'}."""
     summary = _extract_tag(text, "summary")
     if summary is None:
         return {
-            "status": "Unknown", "goal_achieved": "",
-            "steps_completed": "", "key_outputs": [],
-            "issues": "", "next_steps": "",
+            "status": "Unknown",
+            "goal_achieved": "",
+            "steps_completed": "",
+            "key_outputs": [],
+            "issues": "",
+            "next_steps": "",
         }
 
     return {
         "status": _extract_tag(summary, "status") or "",
         "goal_achieved": _extract_tag(summary, "goal_achieved") or "",
         "steps_completed": _extract_tag(summary, "steps_completed") or "",
-        "key_outputs": [
-            m.group(1)
-            for m in re.finditer(r"<output>(.*?)</output>", summary, re.DOTALL)
-        ],
+        "key_outputs": [m.group(1) for m in re.finditer(r"<output>(.*?)</output>", summary, re.DOTALL)],
         "issues": _extract_tag(summary, "issues") or "",
         "next_steps": _extract_tag(summary, "next_steps") or "",
     }
@@ -290,9 +295,10 @@ def format_plan_xml(plan: dict) -> str:
         f"  <final_output>{plan['final_output']}</final_output>\n"
         f"</plan>"
     )
-    
-    
+
+
 _DONE_RE = re.compile(r'<done\s+reason="([^"]+)"')
+
 
 def is_executor_done(text: str) -> bool:
     return _DONE_RE.search(text) is not None
@@ -302,7 +308,6 @@ def is_executor_done(text: str) -> bool:
 
 
 class AusterePlanSolve:
-
     def __init__(
         self,
         name: str,
@@ -322,8 +327,7 @@ class AusterePlanSolve:
         self.plan_memory = MemoryBuffer(PLAN_PROMPT, self.max_context_tokens)
         self.executor_memory = MemoryBuffer(EXECUTE_PROMPT, self.max_context_tokens)
         self.summary_memory = MemoryBuffer(SUMMARY_PROMPT, self.max_context_tokens)
-        
-    
+
     async def run(
         self,
         task_prompt: str,
@@ -363,8 +367,7 @@ class AusterePlanSolve:
         result = await self._summarize_stream(task_prompt, plan, execution, on_event)
 
         return result
-    
-    
+
     async def _plan(
         self,
         task_prompt: str,
@@ -380,7 +383,6 @@ class AusterePlanSolve:
         parsed = None
         response = None
         for _ in range(max_rounds):
-
             response = await self.llm.generate(self.plan_memory.get_context())
 
             self.plan_memory.add_assistant_message(response.message_raw)
@@ -399,7 +401,11 @@ class AusterePlanSolve:
 
             if parsed["type"] == "plan":
                 if on_event:
-                    on_event("Plan", "Plan", f"{len(parsed['steps'])} steps: " + ", ".join(s["name"] for s in parsed["steps"]))
+                    on_event(
+                        "Plan",
+                        "Plan",
+                        f"{len(parsed['steps'])} steps: " + ", ".join(s["name"] for s in parsed["steps"]),
+                    )
                 return parsed
             if parsed["type"] == "clarification":
                 question = parsed["question"]
@@ -414,9 +420,7 @@ class AusterePlanSolve:
 
         if parsed is None or parsed["type"] != "plan":
             fallback = parse_planner_response(
-                response.message_raw.get("content", "")
-                if response is not None
-                else task_prompt
+                response.message_raw.get("content", "") if response is not None else task_prompt
             )
             return fallback
         return parsed
@@ -472,7 +476,11 @@ class AusterePlanSolve:
 
             if parsed["type"] == "plan":
                 if on_event:
-                    on_event("Plan", "Plan", f"{len(parsed['steps'])} steps: " + ", ".join(s["name"] for s in parsed["steps"]))
+                    on_event(
+                        "Plan",
+                        "Plan",
+                        f"{len(parsed['steps'])} steps: " + ", ".join(s["name"] for s in parsed["steps"]),
+                    )
                 return parsed
             if parsed["type"] == "clarification":
                 question = parsed["question"]
@@ -511,7 +519,8 @@ class AusterePlanSolve:
 
             schemas = self.tools.get_schemas() or None
             async for chunk in self.llm.generate_stream(
-                self.executor_memory.get_context(), schemas,
+                self.executor_memory.get_context(),
+                schemas,
             ):
                 if chunk.delta_type == "text":
                     if on_event:
@@ -524,9 +533,7 @@ class AusterePlanSolve:
                         on_event("Executor", "ReasoningDelta", chunk.text)
                     reasoning_text += chunk.text
                 elif chunk.delta_type == "tool_call":
-                    tc = tool_calls.setdefault(chunk.tool_index, {
-                        "id": "", "function": {"name": "", "arguments": ""}
-                    })
+                    tc = tool_calls.setdefault(chunk.tool_index, {"id": "", "function": {"name": "", "arguments": ""}})
                     tc["id"] += chunk.tool_id
                     tc["function"]["name"] += chunk.tool_name
                     tc["function"]["arguments"] += chunk.tool_args
@@ -541,8 +548,7 @@ class AusterePlanSolve:
                 msg["reasoning_details"] = reasoning_details
             if tool_calls:
                 msg["tool_calls"] = [
-                    {"id": tc["id"], "type": "function", "function": tc["function"]}
-                    for tc in tool_calls.values()
+                    {"id": tc["id"], "type": "function", "function": tc["function"]} for tc in tool_calls.values()
                 ]
             self.executor_memory.add_assistant_message(msg)
             if stream_usage:
@@ -589,11 +595,8 @@ class AusterePlanSolve:
             f"  Status: {execution['status']}\n"
             f"  Done reason: {execution['done_reason']}\n"
             f"  Detail: {execution['done_detail']}\n"
-            f"  Steps:\n" +
-            "\n".join(
-                f"    [{s['status']}] {s['action']} -> {s['result'][:200]}"
-                for s in execution["steps"]
-            )
+            f"  Steps:\n"
+            + "\n".join(f"    [{s['status']}] {s['action']} -> {s['result'][:200]}" for s in execution["steps"])
         )
 
         full_content = ""
@@ -603,7 +606,8 @@ class AusterePlanSolve:
         stream_usage = None
 
         async for chunk in self.llm.generate_stream(
-            self.summary_memory.get_context(), tools=None,
+            self.summary_memory.get_context(),
+            tools=None,
         ):
             if chunk.delta_type == "text":
                 if on_event:
@@ -650,7 +654,7 @@ class AusterePlanSolve:
         self,
         plan_xml: dict,
         on_event: Callable[[str, str, str], None] | None,
-        max_iterations = 20,
+        max_iterations=20,
     ):
         plan = format_plan_xml(plan_xml)
         self.executor_memory.add_user_message(plan)
@@ -660,7 +664,8 @@ class AusterePlanSolve:
         for i in range(max_iterations):
             schemas = self.tools.get_schemas() or None
             response = await self.llm.generate(
-                self.executor_memory.get_context(), schemas,
+                self.executor_memory.get_context(),
+                schemas,
             )
             self.executor_memory.add_assistant_message(response.message_raw)
             self.executor_memory.update_usage(response.usage)
@@ -715,15 +720,13 @@ class AusterePlanSolve:
             f"  Status: {execution['status']}\n"
             f"  Done reason: {execution['done_reason']}\n"
             f"  Detail: {execution['done_detail']}\n"
-            f"  Steps:\n" +
-            "\n".join(
-                f"    [{s['status']}] {s['action']} -> {s['result'][:200]}"
-                for s in execution["steps"]
-            )
+            f"  Steps:\n"
+            + "\n".join(f"    [{s['status']}] {s['action']} -> {s['result'][:200]}" for s in execution["steps"])
         )
 
         response = await self.llm.generate(
-            self.summary_memory.get_context(), tools=None,
+            self.summary_memory.get_context(),
+            tools=None,
         )
         self.summary_memory.add_assistant_message(response.message_raw)
         self.summary_memory.update_usage(response.usage)
@@ -747,5 +750,3 @@ class AusterePlanSolve:
             lines.append(f"Next steps: {parsed['next_steps']}")
 
         return "\n".join(lines)
-
-

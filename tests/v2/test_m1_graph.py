@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from core_v2.orchestration.graph import ConditionalRoute, Edge, Graph
+from core_v2.context.memory_store import MemoryStore
 from core_v2.orchestration.engine import GraphEngine
+from core_v2.orchestration.graph import ConditionalRoute, Edge, Graph
 from core_v2.orchestration.node import NodeContext, NodeResult
 from core_v2.runtime.run import Run
-from core_v2.context.memory_store import MemoryStore
 
 
 class TextNode:
@@ -39,9 +39,7 @@ async def test_conditional_edges_see_latest_step_and_memory_before_routing():
             "fallback": TextNode("fallback", "wrong"),
         },
         entry="start",
-        conditional_routes=[
-            ConditionalRoute("start", route, {"chosen": "chosen"}, name="test_route")
-        ],
+        conditional_routes=[ConditionalRoute("start", route, {"chosen": "chosen"}, name="test_route")],
         edges=[
             Edge("start", "fallback"),
         ],
@@ -59,9 +57,7 @@ async def test_graph_stops_when_no_edge_matches():
     graph = Graph(
         nodes={"start": TextNode("start", "stop")},
         entry="start",
-        conditional_routes=[
-            ConditionalRoute("start", lambda _run, _current, _result: None, {"missing": "missing"})
-        ],
+        conditional_routes=[ConditionalRoute("start", lambda _run, _current, _result: None, {"missing": "missing"})],
     )
 
     await GraphEngine(max_steps=2).run(graph, run)
@@ -80,9 +76,7 @@ async def test_conditional_route_can_end_without_taking_direct_fallback():
             "fallback": TextNode("fallback", "wrong"),
         },
         entry="start",
-        conditional_routes=[
-            ConditionalRoute("start", lambda _run, _current, _result: "end", {"end": None})
-        ],
+        conditional_routes=[ConditionalRoute("start", lambda _run, _current, _result: "end", {"end": None})],
         edges=[Edge("start", "fallback")],
     )
 

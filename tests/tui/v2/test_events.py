@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import pytest
-
 from core_v2.runtime.event import Event, EventKind
-
 from tui.v2 import display as v2_display
 from tui.v2.events import on_event_v2, reset_event_stream_v2
 

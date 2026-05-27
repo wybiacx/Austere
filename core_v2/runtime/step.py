@@ -2,17 +2,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
+
 from core_v2.context.window import ContextWindow
+from core_v2.runtime.event import Event
 from core_v2.tools.call import ToolCall
 from core_v2.tools.observation import ToolObservation
-from core_v2.runtime.event import Event
+
 
 @dataclass
 class Usage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
-    
+
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> Usage:
         return cls(
@@ -20,7 +22,8 @@ class Usage:
             completion_tokens=d.get("completion_tokens", 0),
             total_tokens=d.get("total_tokens", 0),
         )
-        
+
+
 @dataclass
 class StepOutput:
     reasoning: str = ""
@@ -30,7 +33,6 @@ class StepOutput:
     tool_calls: list[ToolCall] = field(default_factory=list)
     tool_observations: list[ToolObservation] = field(default_factory=list)
     outcome: str = ""
-
 
 
 @dataclass

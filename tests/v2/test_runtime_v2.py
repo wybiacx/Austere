@@ -5,8 +5,8 @@ import pytest
 from app.config import ROLE_PROMPT
 from app.runners_v2 import resume_react_v2, run_react_v2
 from app.runtime_v2 import AgentRuntimeV2
-from core_v2.llm import StreamChunk
 from core_v2.artifacts import Artifact
+from core_v2.llm import StreamChunk
 from core_v2.tools.executor import ToolExecutor
 from core_v2.tools.providers.local import LocalToolProvider
 

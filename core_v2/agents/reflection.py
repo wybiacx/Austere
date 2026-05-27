@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from core_v2.orchestration.node import NodeResult
-
 from core_v2.agents.prompts import CRITIC_PROMPT, GENERATOR_PROMPT, IMPROVER_PROMPT
+from core_v2.context.memory_store import MemoryStore
+from core_v2.llm import BaseLLM
 from core_v2.orchestration.context import (
     DispatchContextBuilder,
     PolicyContextBuilder,
@@ -12,9 +12,8 @@ from core_v2.orchestration.context import (
     phase_history_messages,
     static_tools,
 )
-from core_v2.context.memory_store import MemoryStore
-from core_v2.llm import BaseLLM
 from core_v2.orchestration.graph import ConditionalRoute, Edge, Graph
+from core_v2.orchestration.node import NodeResult
 from core_v2.orchestration.nodes import LLMNode, ToolNode
 from core_v2.orchestration.spec import CompiledGraph
 from core_v2.runtime.run import Run
@@ -36,11 +35,7 @@ def _generator_route(run: Run, _current: str, result: NodeResult) -> str:
 
 
 def _completed_improver_rounds(run: Run) -> int:
-    return sum(
-        1
-        for step in run.state.steps
-        if step.node_id == "improver" and step.output.outcome == "done"
-    )
+    return sum(1 for step in run.state.steps if step.node_id == "improver" and step.output.outcome == "done")
 
 
 def _improver_route(run: Run, _current: str, result: NodeResult) -> str:

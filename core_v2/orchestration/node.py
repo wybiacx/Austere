@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
 
-from core_v2.context.window import ContextWindow
 from core_v2.context.memory_store import MemoryStore
+from core_v2.context.window import ContextWindow
 from core_v2.runtime.event import EventKind
 from core_v2.runtime.run import RunState
+from core_v2.runtime.step import Usage
 from core_v2.tools.call import ToolCall
 from core_v2.tools.observation import ToolObservation
-from core_v2.runtime.step import Usage
+
 
 @dataclass
 class NodeContext:
@@ -20,7 +22,8 @@ class NodeContext:
     step_id: str
     node_id: str
     emit: Callable[[EventKind, dict[str, Any]], None]
-    
+
+
 @dataclass
 class NodeResult:
     messages: list[dict[str, Any]] = field(default_factory=list)
@@ -33,8 +36,9 @@ class NodeResult:
     stop: bool = False
     outcome: str = ""
     summary: str = ""
-    
+
+
 class Node(Protocol):
     id: str
-    
+
     async def run(self, ctx: NodeContext) -> NodeResult: ...

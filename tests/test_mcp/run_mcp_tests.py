@@ -50,17 +50,33 @@ async def run_tests():
         # ── tool discovery ──
         print("── tool discovery ──")
         expected_default = {
-            "calculate", "get_current_time", "text_count", "regex_match",
-            "json_parse", "date_math", "hash_text", "web_search", "run_python",
+            "calculate",
+            "get_current_time",
+            "text_count",
+            "regex_match",
+            "json_parse",
+            "date_math",
+            "hash_text",
+            "web_search",
+            "run_python",
         }
         check("default sandbox safe tools only", set(default_names) == expected_default, f"got {default_names}")
 
         schemas = manager.get_schemas()
         names = [s["function"]["name"] for s in schemas]
         expected = {
-            "calculate", "get_current_time", "text_count", "regex_match",
-            "json_parse", "date_math", "hash_text", "web_search", "run_python",
-            "read_file", "write_file", "run_bash",
+            "calculate",
+            "get_current_time",
+            "text_count",
+            "regex_match",
+            "json_parse",
+            "date_math",
+            "hash_text",
+            "web_search",
+            "run_python",
+            "read_file",
+            "write_file",
+            "run_bash",
         }
         check("explicit sandbox all 12 tools", set(names) == expected, f"got {names}")
         check("write_file requires approval", manager.requires_approval("write_file"))
@@ -93,10 +109,14 @@ async def run_tests():
         r = await manager.execute("regex_match", json.dumps({"pattern": r"h(ello)", "text": "hello world"}))
         regex_result = json.loads(r)
         check("regex_match", regex_result["matched"] and regex_result["matches"][0]["groups"] == ["ello"], r)
-        r = await manager.execute("json_parse", json.dumps({"text": '{"items":[{"name":"alpha"}]}', "path": "items.0.name"}))
+        r = await manager.execute(
+            "json_parse", json.dumps({"text": '{"items":[{"name":"alpha"}]}', "path": "items.0.name"})
+        )
         json_result = json.loads(r)
         check("json_parse", json_result["value"] == "alpha", r)
-        r = await manager.execute("date_math", json.dumps({"operation": "add_days", "date_value": "2026-05-16", "days": 10}))
+        r = await manager.execute(
+            "date_math", json.dumps({"operation": "add_days", "date_value": "2026-05-16", "days": 10})
+        )
         date_result = json.loads(r)
         check("date_math", date_result["result"] == "2026-05-26", r)
         r = await manager.execute("hash_text", json.dumps({"text": "abc", "algorithm": "sha256"}))
@@ -120,7 +140,9 @@ async def run_tests():
         check("expr", "8" in r, r)
         r = await manager.execute("run_bash", json.dumps({"command": "cat /etc/passwd"}))
         check("absolute path blocked", "Error" in r, r)
-        r = await manager.execute("run_bash", json.dumps({"command": "mkdir doomed && rm -r doomed && test ! -e doomed"}))
+        r = await manager.execute(
+            "run_bash", json.dumps({"command": "mkdir doomed && rm -r doomed && test ! -e doomed"})
+        )
         check("rm relative directory allowed", "[exit code: 0]" in r, r)
         r = await manager.execute("run_bash", json.dumps({"command": "rm -rf ."}))
         check("rm current directory blocked", "refusing to delete unsafe target" in r, r)
@@ -143,12 +165,15 @@ async def run_tests():
             f.write("you should not see this")
         os.symlink(outside, os.path.join(ws, "escape"))
 
-        mgr = MCPToolManager([{
-            "name": "fs",
-            "command": sys.executable,
-            "args": ["-m", "core.mcp.servers.filesystem_server",
-                     "--mode", "host", "--workspace", ws],
-        }])
+        mgr = MCPToolManager(
+            [
+                {
+                    "name": "fs",
+                    "command": sys.executable,
+                    "args": ["-m", "core.mcp.servers.filesystem_server", "--mode", "host", "--workspace", ws],
+                }
+            ]
+        )
         await mgr.connect()
         try:
             r = await mgr.execute("read_file", json.dumps({"path": f"{ws}/escape/secret.txt"}))
@@ -166,12 +191,15 @@ async def run_tests():
         print("\n── filesystem host write ──")
         host_dir = tempfile.mkdtemp(prefix="mcp_host_")
         try:
-            mgr = MCPToolManager([{
-                "name": "fs",
-                "command": sys.executable,
-                "args": ["-m", "core.mcp.servers.filesystem_server",
-                         "--mode", "host", "--workspace", host_dir],
-            }])
+            mgr = MCPToolManager(
+                [
+                    {
+                        "name": "fs",
+                        "command": sys.executable,
+                        "args": ["-m", "core.mcp.servers.filesystem_server", "--mode", "host", "--workspace", host_dir],
+                    }
+                ]
+            )
             await mgr.connect()
             try:
                 test_file = os.path.join(host_dir, "out.txt")
@@ -183,9 +211,11 @@ async def run_tests():
                 await mgr.close()
         finally:
             import shutil
+
             shutil.rmtree(host_dir, ignore_errors=True)
     finally:
         import shutil
+
         shutil.rmtree(tmpdir, ignore_errors=True)
 
     print(f"\n{'=' * 40}")

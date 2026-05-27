@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from tui.v2.display import DisplayManager, _find_last_safe_commit_pos, get_display
 
 

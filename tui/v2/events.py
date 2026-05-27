@@ -9,12 +9,9 @@
 
 from __future__ import annotations
 
-from rich.console import Group
-from rich.padding import Padding
 from rich.text import Text
 
 from core_v2.runtime.event import Event, EventKind
-
 from tui.v2.console import get_console
 from tui.v2.display import get_display, reset_display
 from tui.v2.layout import labeled_block, section_rule

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from core_v2.orchestration.node import NodeResult
-
 from core_v2.agents.prompts import EXECUTE_PROMPT, PLAN_PROMPT, SUMMARY_PROMPT
+from core_v2.context.memory_store import MemoryStore
+from core_v2.llm import BaseLLM
 from core_v2.orchestration.context import (
     DispatchContextBuilder,
     PolicyContextBuilder,
@@ -12,9 +12,8 @@ from core_v2.orchestration.context import (
     phase_history_messages,
     static_tools,
 )
-from core_v2.context.memory_store import MemoryStore
-from core_v2.llm import BaseLLM
 from core_v2.orchestration.graph import ConditionalRoute, Edge, Graph
+from core_v2.orchestration.node import NodeResult
 from core_v2.orchestration.nodes import LLMNode, ToolNode
 from core_v2.orchestration.spec import CompiledGraph
 from core_v2.runtime.run import Run
@@ -78,11 +77,7 @@ def _summarizer_messages(store: MemoryStore, run_id: str | None) -> list[dict]:
         {"role": "system", "content": SUMMARY_PROMPT},
         {
             "role": "user",
-            "content": (
-                f"Original task:\n{task}\n\n"
-                f"Plan:\n{plan}\n\n"
-                f"Execution report:\n{execution}"
-            ),
+            "content": (f"Original task:\n{task}\n\nPlan:\n{plan}\n\nExecution report:\n{execution}"),
         },
     ]
 

@@ -14,18 +14,18 @@ Commands:
   /help           显示帮助
 """
 
+import argparse
+import asyncio
 import os
 import sys
-import asyncio
-import argparse
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
 from core.agent.austere_react import AustereReAct
 from core.tools import create_default_registry
 
-
 # ── builder ───────────────────────────────────────────────────────────────────────
+
 
 def _build_agent(provider="deepseek", model_name="deepseek-v4-flash", max_iterations=10):
     provider = provider.lower()
@@ -151,7 +151,7 @@ async def interactive_loop(agent: AustereReAct, stream: bool = False):
     print(f"  AustereReAct — Interactive Chat{stream_info}")
     print(f"  Provider: {agent.llm_config['provider']}")
     print(f"  Model:    {agent.llm.model_name}")
-    print(f"  Type /help for commands, /exit to quit")
+    print("  Type /help for commands, /exit to quit")
     print(f"{'=' * 50}\n")
 
     while True:
@@ -212,13 +212,10 @@ DEFAULT_MODELS = {
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="AustereReAct interactive chat — multi-turn REPL"
-    )
+    parser = argparse.ArgumentParser(description="AustereReAct interactive chat — multi-turn REPL")
     parser.add_argument("--provider", default="deepseek", choices=["deepseek", "openrouter"])
     parser.add_argument("--model", default=None, help="Model name")
-    parser.add_argument("--max-iter", type=int, default=10,
-                        help="Max tool-calling iterations per turn")
+    parser.add_argument("--max-iter", type=int, default=10, help="Max tool-calling iterations per turn")
     parser.add_argument("--stream", action="store_true", help="Enable streaming output")
     args = parser.parse_args()
 

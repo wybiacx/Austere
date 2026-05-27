@@ -78,9 +78,9 @@ def test_activity_cursor_thinking_status_leaves_cursor_after_label_between_frame
     cursor._render_frame()
     first = stream.getvalue()
     cursor._render_frame()
-    second = stream.getvalue()[len(first):]
+    second = stream.getvalue()[len(first) :]
     cursor.clear()
-    cleared = stream.getvalue()[len(first) + len(second):]
+    cleared = stream.getvalue()[len(first) + len(second) :]
 
     assert first == "\033[38;5;81mThinking\033[0m"
     assert second == "\b" * len("Thinking") + "\033[38;5;111mThinking\033[0m"

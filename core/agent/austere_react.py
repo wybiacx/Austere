@@ -1,4 +1,3 @@
-
 # AustereReAct — 最简 ReAct 编排，用于理解 agent 的核心控制流。
 #
 # ReAct 范式：Thought → Action → Observation → Thought → ...，直到模型
@@ -15,11 +14,11 @@ import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from core.tools.base import ToolRegistry
+from core.llm.factory import LLMFactory
 from core.mcp.client import MCPToolManager
 from core.memory.buffer import MemoryBuffer
-from core.llm.factory import LLMFactory
 from core.tools.approval import ToolApprovalResult
+from core.tools.base import ToolRegistry
 
 ToolApprovalResponse = bool | ToolApprovalResult
 ToolApprovalCallback = Callable[[str, str], ToolApprovalResponse | Awaitable[ToolApprovalResponse]]
@@ -32,15 +31,14 @@ class ToolExecutionResult:
 
 
 class AustereReAct:
-
     def __init__(
-            self,
-            name: str,
-            role_prompt: str,
-            tools: ToolRegistry | MCPToolManager,
-            llm_config: dict,
-            max_iterations: int = 10,
-            max_context_tokens: int = 1_000_000,
+        self,
+        name: str,
+        role_prompt: str,
+        tools: ToolRegistry | MCPToolManager,
+        llm_config: dict,
+        max_iterations: int = 10,
+        max_context_tokens: int = 1_000_000,
     ):
         self.name = name
         self.role_prompt = role_prompt
@@ -62,7 +60,8 @@ class AustereReAct:
         for _ in range(self.max_iterations):
             schemas = self.tools.get_schemas() or None
             response = await self.llm.generate(
-                self.memory.get_context(), schemas,
+                self.memory.get_context(),
+                schemas,
             )
 
             self.memory.add_assistant_message(response.message_raw)
@@ -110,7 +109,8 @@ class AustereReAct:
 
             schemas = self.tools.get_schemas() or None
             async for chunk in self.llm.generate_stream(
-                self.memory.get_context(), schemas,
+                self.memory.get_context(),
+                schemas,
             ):
                 if chunk.delta_type == "text":
                     if on_event:
@@ -123,9 +123,7 @@ class AustereReAct:
                         on_event("React", "ReasoningDelta", chunk.text)
                     reasoning_text += chunk.text
                 elif chunk.delta_type == "tool_call":
-                    tc = tool_calls.setdefault(chunk.tool_index, {
-                        "id": "", "function": {"name": "", "arguments": ""}
-                    })
+                    tc = tool_calls.setdefault(chunk.tool_index, {"id": "", "function": {"name": "", "arguments": ""}})
                     tc["id"] += chunk.tool_id
                     tc["function"]["name"] += chunk.tool_name
                     tc["function"]["arguments"] += chunk.tool_args
@@ -140,8 +138,7 @@ class AustereReAct:
                 msg["reasoning_details"] = reasoning_details
             if tool_calls:
                 msg["tool_calls"] = [
-                    {"id": tc["id"], "type": "function", "function": tc["function"]}
-                    for tc in tool_calls.values()
+                    {"id": tc["id"], "type": "function", "function": tc["function"]} for tc in tool_calls.values()
                 ]
             self.memory.add_assistant_message(msg)
             if stream_usage:
@@ -171,7 +168,7 @@ class AustereReAct:
         for i, tc in enumerate(tool_calls):
             execution = await self._execute_tool_call(tc, on_event, on_tool_approval)
             if not execution.continue_tool_batch:
-                self._cancel_pending_tool_calls(tool_calls[i + 1:])
+                self._cancel_pending_tool_calls(tool_calls[i + 1 :])
                 return execution.continue_react
         return True
 

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from collections.abc import Callable
-from enum import Enum
+from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any
 
 from core_v2.tools.approval import ToolApprovalResult
@@ -11,7 +11,7 @@ from core_v2.tools.policy import PolicyResult
 from core_v2.tools.result import ToolResult
 
 
-class ToolAuditKind(str, Enum):
+class ToolAuditKind(StrEnum):
     POLICY_DECIDED = "policy_decided"
     APPROVAL_REQUIRED = "approval_required"
     TOOL_DENIED = "tool_denied"

@@ -68,9 +68,7 @@ def _resolve(path: str) -> str:
         if _is_inside(real, ws):
             return real
 
-    raise PermissionError(
-        f"Path '{path}' is outside allowed workspace"
-    )
+    raise PermissionError(f"Path '{path}' is outside allowed workspace")
 
 
 @mcp.tool()
@@ -87,7 +85,7 @@ def read_file(path: str, encoding: str = "utf-8") -> str:
         return f"Error: {e}"
 
     try:
-        with open(safe_path, "r", encoding=encoding) as f:
+        with open(safe_path, encoding=encoding) as f:
             return f.read()
     except FileNotFoundError:
         return f"Error: file not found: {safe_path}"
@@ -121,13 +119,12 @@ def write_file(path: str, content: str, encoding: str = "utf-8") -> str:
 def main():
     parser = argparse.ArgumentParser(description="MCP filesystem server")
     parser.add_argument(
-        "--mode", choices=["sandbox", "host"], default="sandbox",
-        help="sandbox: no path restrictions (for Docker). host: workspace-restricted (default: sandbox)"
+        "--mode",
+        choices=["sandbox", "host"],
+        default="sandbox",
+        help="sandbox: no path restrictions (for Docker). host: workspace-restricted (default: sandbox)",
     )
-    parser.add_argument(
-        "--workspace", default="",
-        help="Comma-separated list of allowed paths (host mode only)"
-    )
+    parser.add_argument("--workspace", default="", help="Comma-separated list of allowed paths (host mode only)")
     args, _ = parser.parse_known_args()
 
     global _mode, _workspace

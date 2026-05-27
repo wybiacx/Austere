@@ -15,10 +15,10 @@ Commands:
   /help           显示帮助
 """
 
+import argparse
+import asyncio
 import os
 import sys
-import asyncio
-import argparse
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
@@ -69,6 +69,7 @@ _EVENT_STYLE = {
     "Tool Call": _TOOL_CALL,
     "Tool Result": _TOOL_RESULT,
 }
+
 
 def _on_event_styled(phase: str, event_type: str, detail: str):
     # Insert newline on transitions between different content types
@@ -147,7 +148,7 @@ async def interactive_loop(agent: AusterePlanSolve, max_clarify: int, max_exec: 
     print(f"  AusterePlanSolve — Interactive Task Runner{stream_info}")
     print(f"  Provider: {agent.llm.__class__.__name__}")
     print(f"  Model:    {agent.llm.model_name}")
-    print(f"  Type /help for commands, /exit to quit")
+    print("  Type /help for commands, /exit to quit")
     print(f"{'=' * 50}\n")
 
     while True:
@@ -219,16 +220,12 @@ DEFAULT_MODELS = {
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="AusterePlanSolve interactive task runner"
-    )
+    parser = argparse.ArgumentParser(description="AusterePlanSolve interactive task runner")
     parser.add_argument("--provider", default="deepseek", choices=["deepseek", "openrouter"])
     parser.add_argument("--model", default=None, help="Model name")
     parser.add_argument("--prompt", default=None, help="One-shot task (non-interactive)")
-    parser.add_argument("--max-clarify", type=int, default=3,
-                        help="Max clarification rounds (default: 3)")
-    parser.add_argument("--max-exec", type=int, default=20,
-                        help="Max executor iterations (default: 20)")
+    parser.add_argument("--max-clarify", type=int, default=3, help="Max clarification rounds (default: 3)")
+    parser.add_argument("--max-exec", type=int, default=20, help="Max executor iterations (default: 20)")
     parser.add_argument("--stream", action="store_true", help="Enable streaming output")
     args = parser.parse_args()
 
@@ -236,6 +233,7 @@ def main():
     agent = _build_agent(provider=args.provider, model_name=model)
 
     if args.prompt:
+
         async def _one_shot():
             if args.stream:
                 result = await agent.run_stream(
@@ -255,6 +253,7 @@ def main():
                 )
             print(f"\n{_PHASE}── Result ──{_RESET}")
             print(result)
+
         asyncio.run(_one_shot())
     else:
         asyncio.run(interactive_loop(agent, args.max_clarify, args.max_exec, stream=args.stream))

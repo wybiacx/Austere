@@ -11,7 +11,6 @@ from rich.console import Console
 
 from tui.v2.theme import ATELIER_THEME
 
-
 _console: Console | None = None
 
 

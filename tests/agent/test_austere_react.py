@@ -1,5 +1,6 @@
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from core.agent.austere_react import AustereReAct
 from core.llm.base import LLMCallResult
@@ -71,7 +72,6 @@ def _make_agent(registry: ToolRegistry, llm_config: dict) -> AustereReAct:
 
 
 class TestAustereReActToolApproval:
-
     @pytest.mark.asyncio
     async def test_approval_required_tool_is_denied_without_callback(self, llm_config):
         tool_func = MagicMock(return_value="executed")

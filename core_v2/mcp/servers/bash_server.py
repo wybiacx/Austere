@@ -34,35 +34,72 @@ _workspace: list[str] = []
 _minimal_env: bool = False
 _env_allow: list[str] = []
 
-_DEFAULT_WHITELIST = frozenset({
-    "PATH", "HOME", "SHELL", "USER", "LOGNAME", "PWD",
-    "LANG", "LC_ALL", "TERM",
-    "VIRTUAL_ENV", "CONDA_PREFIX", "CONDA_DEFAULT_ENV",
-    "PYTHONPATH", "PYTHONUNBUFFERED",
-    "NODE_PATH", "NVM_DIR",
-    "CARGO_HOME", "RUSTUP_HOME", "GOPATH", "JAVA_HOME",
-    "LD_LIBRARY_PATH",
-    "SSH_AUTH_SOCK", "GPG_TTY",
-    "DISPLAY", "WAYLAND_DISPLAY",
-    "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-    "COLORTERM", "NO_COLOR",
-    "EDITOR", "VISUAL", "PAGER",
-    "MAKEFLAGS",
-})
+_DEFAULT_WHITELIST = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "SHELL",
+        "USER",
+        "LOGNAME",
+        "PWD",
+        "LANG",
+        "LC_ALL",
+        "TERM",
+        "VIRTUAL_ENV",
+        "CONDA_PREFIX",
+        "CONDA_DEFAULT_ENV",
+        "PYTHONPATH",
+        "PYTHONUNBUFFERED",
+        "NODE_PATH",
+        "NVM_DIR",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "GOPATH",
+        "JAVA_HOME",
+        "LD_LIBRARY_PATH",
+        "SSH_AUTH_SOCK",
+        "GPG_TTY",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "COLORTERM",
+        "NO_COLOR",
+        "EDITOR",
+        "VISUAL",
+        "PAGER",
+        "MAKEFLAGS",
+    }
+)
 
 _SENSITIVE_PATTERNS = re.compile(
     r"_(?:API[_-]?KEY|API[_-]?SECRET|TOKEN|SECRET|PASSWORD|CREDENTIAL|SECRET[_-]?KEY|DSN|CONNECTION[_-]?STRING)",
     re.IGNORECASE,
 )
 
-_SENSITIVE_EXACT = frozenset({
-    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
-    "DATABASE_URL", "DB_URL", "DATABASE_URL_PRIMARY", "DATABASE_URL_REPLICA",
-    "REDIS_URL", "REDISCLOUD_URL", "RABBITMQ_URL", "MQ_URL",
-    "SENTRY_DSN", "ELASTICSEARCH_URL", "OPENSEARCH_URL",
-    "GCP_CREDENTIALS", "GOOGLE_APPLICATION_CREDENTIALS",
-    "AZURE_CONNECTION_STRING", "AZURE_STORAGE_CONNECTION_STRING",
-})
+_SENSITIVE_EXACT = frozenset(
+    {
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "DATABASE_URL",
+        "DB_URL",
+        "DATABASE_URL_PRIMARY",
+        "DATABASE_URL_REPLICA",
+        "REDIS_URL",
+        "REDISCLOUD_URL",
+        "RABBITMQ_URL",
+        "MQ_URL",
+        "SENTRY_DSN",
+        "ELASTICSEARCH_URL",
+        "OPENSEARCH_URL",
+        "GCP_CREDENTIALS",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "AZURE_CONNECTION_STRING",
+        "AZURE_STORAGE_CONNECTION_STRING",
+    }
+)
 
 
 def _is_sensitive(name: str) -> bool:
@@ -73,10 +110,7 @@ def _is_sensitive(name: str) -> bool:
 
 def _build_env(cwd: str, *, sandbox: bool) -> dict[str, str]:
     if _minimal_env:
-        env = {
-            k: v for k, v in os.environ.items()
-            if k in _DEFAULT_WHITELIST or k in _env_allow
-        }
+        env = {k: v for k, v in os.environ.items() if k in _DEFAULT_WHITELIST or k in _env_allow}
     else:
         env = {k: v for k, v in os.environ.items() if not _is_sensitive(k)}
 
@@ -116,43 +150,94 @@ def _wrap_command(command: str, sandbox: bool) -> str:
         return f"unshare --net bash -c {shlex.quote(command)}"
     return command
 
+
 _BLOCKED = [
     # Destructive filesystem outside normal workspace cleanup
-    "mkfs", "mkswap", "swapon", "losetup",
-    "dd if=", "of=/dev/sd", "of=/dev/hd", "of=/dev/xvd", "of=/dev/nvme",
-    "> /dev/sd", "> /dev/hd", "> /dev/xvd", "> /dev/nvme",
-    "chmod ", "chown ", "chgrp ", "chattr ",
-    "fdisk ", "parted ", "sfdisk ",
+    "mkfs",
+    "mkswap",
+    "swapon",
+    "losetup",
+    "dd if=",
+    "of=/dev/sd",
+    "of=/dev/hd",
+    "of=/dev/xvd",
+    "of=/dev/nvme",
+    "> /dev/sd",
+    "> /dev/hd",
+    "> /dev/xvd",
+    "> /dev/nvme",
+    "chmod ",
+    "chown ",
+    "chgrp ",
+    "chattr ",
+    "fdisk ",
+    "parted ",
+    "sfdisk ",
     # Privilege
-    "sudo ", "su ", "pkexec ", "doas ",
+    "sudo ",
+    "su ",
+    "pkexec ",
+    "doas ",
     # System
-    "shutdown", "reboot", "halt", "poweroff",
-    "systemctl ", "service ",
-    "init 0", "init 6", "telinit ",
-    "modprobe ", "insmod ", "rmmod ",
+    "shutdown",
+    "reboot",
+    "halt",
+    "poweroff",
+    "systemctl ",
+    "service ",
+    "init 0",
+    "init 6",
+    "telinit ",
+    "modprobe ",
+    "insmod ",
+    "rmmod ",
     # Signal-based killing
-    "kill ", "killall ", "pkill ", "xkill ",
+    "kill ",
+    "killall ",
+    "pkill ",
+    "xkill ",
     # Firewall
-    "iptables", "nft ", "ufw ",
+    "iptables",
+    "nft ",
+    "ufw ",
     # Network backdoor / exfil
-    "nc ", "ncat ", "netcat", "socat ",
-    "telnet ", "ssh ", "scp ", "rsync ",
-    "/dev/tcp", "/dev/udp",
+    "nc ",
+    "ncat ",
+    "netcat",
+    "socat ",
+    "telnet ",
+    "ssh ",
+    "scp ",
+    "rsync ",
+    "/dev/tcp",
+    "/dev/udp",
     # Downloaders
-    "wget ", "curl ", "fetch ", "axel ",
-    "git clone", "git pull",
+    "wget ",
+    "curl ",
+    "fetch ",
+    "axel ",
+    "git clone",
+    "git pull",
     # Fork bomb
-    ":(){", "forkbomb",
+    ":(){",
+    "forkbomb",
     # Mount
-    "mount ", "umount ",
+    "mount ",
+    "umount ",
     # Device mem
-    "/dev/mem", "/dev/kmem",
+    "/dev/mem",
+    "/dev/kmem",
     # Overwrite system / user config
-    "> /etc/", "> ~/", ">> /etc/",
+    "> /etc/",
+    "> ~/",
+    ">> /etc/",
     # Misc
-    "chroot ", "pivot_root",
-    "setfacl ", "setfattr ",
-    "write /dev", "cat /dev/sd",
+    "chroot ",
+    "pivot_root",
+    "setfacl ",
+    "setfattr ",
+    "write /dev",
+    "cat /dev/sd",
 ]
 
 
@@ -178,9 +263,7 @@ _SAFE_PATH_PREFIXES: tuple[str, ...] = (
 def _check_blocked(command: str) -> None:
     m = _BLOCKED_RE.search(command)
     if m:
-        raise ValueError(
-            f"command blocked for safety: '{m.group()}' matched in '{command[:120]}'"
-        )
+        raise ValueError(f"command blocked for safety: '{m.group()}' matched in '{command[:120]}'")
 
 
 def _is_inside(path: str, root: str) -> bool:
@@ -382,13 +465,12 @@ def bash(command: str, timeout: int = 30) -> str:
 def main():
     parser = argparse.ArgumentParser(description="MCP bash server")
     parser.add_argument(
-        "--mode", choices=["sandbox", "host"], default="sandbox",
-        help="sandbox: isolated temp dir. host: workspace directory with blocklist."
+        "--mode",
+        choices=["sandbox", "host"],
+        default="sandbox",
+        help="sandbox: isolated temp dir. host: workspace directory with blocklist.",
     )
-    parser.add_argument(
-        "--workspace", default="",
-        help="Workspace directory for host mode (first entry used as CWD)"
-    )
+    parser.add_argument("--workspace", default="", help="Workspace directory for host mode (first entry used as CWD)")
     parser.add_argument("--minimal-env", action="store_true", help="Only inherit whitelisted env vars")
     parser.add_argument("--env-allow", action="append", default=[], help="Extra env vars to inherit (repeatable)")
     args, _ = parser.parse_known_args()

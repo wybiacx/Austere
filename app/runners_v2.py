@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+from app.runtime_v2 import AgentRuntimeV2
 from core_v2.agents import build_react_graph
 from core_v2.orchestration.engine import GraphEngine
 from core_v2.runtime.run import Run
-
-from app.runtime_v2 import AgentRuntimeV2
 from tui.v2.display import get_display
 from tui.v2.events import on_event_v2, reset_event_stream_v2
 

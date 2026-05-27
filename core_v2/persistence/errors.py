@@ -7,4 +7,3 @@ class PersistenceError(Exception):
 
 class SnapshotVersionError(PersistenceError):
     """Raised when a snapshot schema version is not supported."""
-

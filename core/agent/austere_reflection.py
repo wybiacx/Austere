@@ -1,13 +1,10 @@
-
 import re
+from collections.abc import Callable
 
+from core.llm.factory import LLMFactory
+from core.mcp.client import MCPToolManager
 from core.memory.buffer import MemoryBuffer
 from core.tools.base import ToolRegistry
-from core.mcp.client import MCPToolManager
-from core.llm.factory import LLMFactory
-
-from typing import Callable
-
 
 GENERATOR_PROMPT = """
 ## ROLE
@@ -104,6 +101,7 @@ You will receive:
 
 # ── Regex parsers ──────────────────────────────────────────────────────────
 
+
 def _extract_tag(text: str, tag: str) -> str | None:
     m = re.search(rf"<{tag}\b[^>]*>(.*?)</{tag}>", text, re.DOTALL)
     return m.group(1).strip() if m else None
@@ -122,12 +120,15 @@ def parse_generator_response(text: str) -> dict:
 
 def parse_critic_response(text: str) -> dict:
     """Return {'accuracy': '...', 'completeness': '...', 'logic': '...',
-               'precision': '...', 'overall': '...'}."""
+    'precision': '...', 'overall': '...'}."""
     critique = _extract_tag(text, "critique")
     if critique is None:
         return {
-            "accuracy": "", "completeness": "", "logic": "",
-            "precision": "", "overall": text.strip(),
+            "accuracy": "",
+            "completeness": "",
+            "logic": "",
+            "precision": "",
+            "overall": text.strip(),
         }
     return {
         "accuracy": _extract_tag(critique, "accuracy") or "",
@@ -158,6 +159,7 @@ def is_done(text: str) -> bool:
 
 # ── XML formatters ─────────────────────────────────────────────────────────
 
+
 def format_answer_xml(answer: dict) -> str:
     """Convert a parsed answer dict back to XML. Handles both Generator
     output (reasoning + response) and Improver output (changes + response)."""
@@ -182,8 +184,6 @@ def format_critique_xml(critique: dict) -> str:
 
 
 class AustereReflection:
-    
-    
     def __init__(
         self,
         name: str,
@@ -197,13 +197,12 @@ class AustereReflection:
         self.max_context_tokens = max_context_tokens
 
         self.reset_memory()
-        
+
     def reset_memory(self):
         self.generate_memory = MemoryBuffer(GENERATOR_PROMPT, max_tokens=self.max_context_tokens)
-        self.critic_memory   = MemoryBuffer(CRITIC_PROMPT,    max_tokens=self.max_context_tokens)
-        self.improve_memory  = MemoryBuffer(IMPROVER_PROMPT,  max_tokens=self.max_context_tokens)
-        
-    
+        self.critic_memory = MemoryBuffer(CRITIC_PROMPT, max_tokens=self.max_context_tokens)
+        self.improve_memory = MemoryBuffer(IMPROVER_PROMPT, max_tokens=self.max_context_tokens)
+
     async def run(
         self,
         task_prompt: str,
@@ -241,8 +240,7 @@ class AustereReflection:
             current = await self._improver_stream(answer_xml, critic_xml, on_event, max_iterations)
 
         return current["response"]
-        
-    
+
     async def _generate(
         self,
         task_prompt: str,
@@ -250,13 +248,14 @@ class AustereReflection:
         max_iterations: int = 10,
     ):
         self.generate_memory.add_user_message(task_prompt)
-        
+
         accum_content = ""
 
         for i in range(max_iterations):
             schemas = self.tools.get_schemas() or None
             response = await self.llm.generate(
-                self.generate_memory.get_context(), schemas,
+                self.generate_memory.get_context(),
+                schemas,
             )
 
             msg = response.message_raw
@@ -317,7 +316,8 @@ class AustereReflection:
 
             schemas = self.tools.get_schemas() or None
             async for chunk in self.llm.generate_stream(
-                self.generate_memory.get_context(), schemas,
+                self.generate_memory.get_context(),
+                schemas,
             ):
                 if chunk.delta_type == "text":
                     if on_event:
@@ -330,9 +330,7 @@ class AustereReflection:
                         on_event("Generator", "ReasoningDelta", chunk.text)
                     reasoning_text += chunk.text
                 elif chunk.delta_type == "tool_call":
-                    tc = tool_calls.setdefault(chunk.tool_index, {
-                        "id": "", "function": {"name": "", "arguments": ""}
-                    })
+                    tc = tool_calls.setdefault(chunk.tool_index, {"id": "", "function": {"name": "", "arguments": ""}})
                     tc["id"] += chunk.tool_id
                     tc["function"]["name"] += chunk.tool_name
                     tc["function"]["arguments"] += chunk.tool_args
@@ -347,8 +345,7 @@ class AustereReflection:
                 msg["reasoning_details"] = reasoning_details
             if tool_calls:
                 msg["tool_calls"] = [
-                    {"id": tc["id"], "type": "function", "function": tc["function"]}
-                    for tc in tool_calls.values()
+                    {"id": tc["id"], "type": "function", "function": tc["function"]} for tc in tool_calls.values()
                 ]
             self.generate_memory.add_assistant_message(msg)
             if stream_usage:
@@ -429,10 +426,7 @@ class AustereReflection:
         on_event: Callable[[str, str, str], None] | None = None,
         max_iterations: int = 10,
     ):
-        self.improve_memory.add_user_message(
-            f"{answer}\n\n"
-            f"{critique}\n\n"
-        )
+        self.improve_memory.add_user_message(f"{answer}\n\n{critique}\n\n")
 
         accum_content = ""
 
@@ -446,7 +440,8 @@ class AustereReflection:
 
             schemas = self.tools.get_schemas() or None
             async for chunk in self.llm.generate_stream(
-                self.improve_memory.get_context(), schemas,
+                self.improve_memory.get_context(),
+                schemas,
             ):
                 if chunk.delta_type == "text":
                     if on_event:
@@ -459,9 +454,7 @@ class AustereReflection:
                         on_event("Improver", "ReasoningDelta", chunk.text)
                     reasoning_text += chunk.text
                 elif chunk.delta_type == "tool_call":
-                    tc = tool_calls.setdefault(chunk.tool_index, {
-                        "id": "", "function": {"name": "", "arguments": ""}
-                    })
+                    tc = tool_calls.setdefault(chunk.tool_index, {"id": "", "function": {"name": "", "arguments": ""}})
                     tc["id"] += chunk.tool_id
                     tc["function"]["name"] += chunk.tool_name
                     tc["function"]["arguments"] += chunk.tool_args
@@ -476,8 +469,7 @@ class AustereReflection:
                 msg["reasoning_details"] = reasoning_details
             if tool_calls:
                 msg["tool_calls"] = [
-                    {"id": tc["id"], "type": "function", "function": tc["function"]}
-                    for tc in tool_calls.values()
+                    {"id": tc["id"], "type": "function", "function": tc["function"]} for tc in tool_calls.values()
                 ]
             self.improve_memory.add_assistant_message(msg)
             if stream_usage:
@@ -511,30 +503,29 @@ class AustereReflection:
         answer: str,
         on_event: Callable[[str, str, str], None] | None = None,
     ):
-        
+
         self.critic_memory.add_user_message(answer)
-        
+
         response = await self.llm.generate(
             self.critic_memory.get_context(),
         )
-        
+
         msg = response.message_raw
         self.critic_memory.update_usage(response.usage)
         self.critic_memory.add_assistant_message(msg)
-        
+
         reasoning = msg.get("reasoning") or msg.get("reasoning_content") or ""
-            
+
         if reasoning and on_event:
             on_event("Critic", "Thinking", reasoning)
-        
+
         content = msg.get("content", "")
         if content:
             if on_event:
                 on_event("Critic", "Content", content)
 
         return parse_critic_response(content)
-    
-    
+
     async def _improver(
         self,
         answer: str,
@@ -542,17 +533,15 @@ class AustereReflection:
         on_event: Callable[[str, str, str], None] | None = None,
         max_iterations: int = 10,
     ):
-        self.improve_memory.add_user_message(
-            f"{answer}\n\n"
-            f"{critique}\n\n"
-        )
-        
+        self.improve_memory.add_user_message(f"{answer}\n\n{critique}\n\n")
+
         accum_content = ""
 
         for i in range(max_iterations):
             schemas = self.tools.get_schemas() or None
             response = await self.llm.generate(
-                self.improve_memory.get_context(), schemas,
+                self.improve_memory.get_context(),
+                schemas,
             )
 
             msg = response.message_raw

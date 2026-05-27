@@ -2,19 +2,15 @@
 
 from __future__ import annotations
 
-from rich.console import Group
-from rich.padding import Padding
 from rich.panel import Panel
 from rich.text import Text
 
 from core_v2.tools.approval import ToolApprovalResult
 from core_v2.tools.invocation import ToolInvocation
-
 from tui.v2.console import get_console
 from tui.v2.display import get_display
 from tui.v2.prompt import read_prompt_v2, select_prompt_v2
 from tui.v2.state import is_approval_auto_v2
-from tui.v2.theme import GLYPHS
 from tui.v2.tool_renderers import ToolRenderContext, get_renderer
 
 

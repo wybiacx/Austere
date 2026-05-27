@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from core_v2.tools.invocation import ToolInvocation
-
 from tui.v2 import approval as v2_approval
 from tui.v2 import state as v2_state
 

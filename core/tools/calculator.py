@@ -2,7 +2,6 @@ import ast
 import math
 import operator
 
-
 _MAX_EXPRESSION_CHARS = 1_000
 _MAX_CONTAINER_ITEMS = 10_000
 _MAX_RANGE_ITEMS = 100_000
@@ -45,9 +44,7 @@ _MATH_FUNCS = {
     if callable(value) and not name.startswith("_") and name not in _MATH_BLOCKLIST
 }
 _MATH_CONSTANTS = {
-    name: value
-    for name, value in vars(math).items()
-    if isinstance(value, (int, float)) and not name.startswith("_")
+    name: value for name, value in vars(math).items() if isinstance(value, (int, float)) and not name.startswith("_")
 }
 
 

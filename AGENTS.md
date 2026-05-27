@@ -37,7 +37,7 @@ PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
 PYTHONPATH=. uv run python tests/v2/react_playground.py
 ```
 
-There is no linter or formatter configured yet.
+ruff (E, F, I, B, UP rulesets, line-length=120) via `uv run ruff check .` / `uv run ruff format .`
 
 ## Environment
 

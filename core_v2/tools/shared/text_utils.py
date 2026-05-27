@@ -1,7 +1,8 @@
 import hashlib
 import json
 import re
-from datetime import date as date_cls, datetime, timedelta
+from datetime import date as date_cls
+from datetime import datetime, timedelta
 
 _MAX_TEXT_CHARS = 100_000
 _MAX_JSON_CHARS = 100_000
@@ -12,6 +13,7 @@ def _json_result(data) -> str:
 
 
 # ── text_count ────────────────────────────────────────────────────────────────────
+
 
 def text_count(text: str, substring: str = "") -> str:
     """Count text length, lines, words, characters, and optional substring occurrences."""
@@ -50,6 +52,7 @@ TEXT_COUNT_SCHEMA = {
 
 # ── json_parse ────────────────────────────────────────────────────────────────────
 
+
 def _json_path_get(value, path: str):
     current = value
     if not path:
@@ -76,13 +79,15 @@ def json_parse(text: str, path: str = "") -> str:
         selected = _json_path_get(parsed, path)
     except Exception as exc:
         return f"Error: {exc}"
-    return _json_result({
-        "valid": True,
-        "type": type(parsed).__name__,
-        "path": path,
-        "value": selected,
-        "pretty": json.dumps(parsed, ensure_ascii=False, indent=2, sort_keys=True),
-    })
+    return _json_result(
+        {
+            "valid": True,
+            "type": type(parsed).__name__,
+            "path": path,
+            "value": selected,
+            "pretty": json.dumps(parsed, ensure_ascii=False, indent=2, sort_keys=True),
+        }
+    )
 
 
 JSON_PARSE_SCHEMA = {
@@ -102,6 +107,7 @@ JSON_PARSE_SCHEMA = {
 
 
 # ── date_math ─────────────────────────────────────────────────────────────────────
+
 
 def _parse_iso_date(value: str) -> date_cls:
     try:
@@ -125,30 +131,36 @@ def date_math(operation: str, date_value: str, days: int = 0, other_date: str = 
         first = _parse_iso_date(date_value)
         if operation == "add_days":
             result_date = first + timedelta(days=days)
-            return _json_result({
-                "operation": operation,
-                "input": first.isoformat(),
-                "days": days,
-                "result": result_date.isoformat(),
-                "weekday": result_date.strftime("%A"),
-            })
+            return _json_result(
+                {
+                    "operation": operation,
+                    "input": first.isoformat(),
+                    "days": days,
+                    "result": result_date.isoformat(),
+                    "weekday": result_date.strftime("%A"),
+                }
+            )
         if operation == "diff_days":
             if not other_date:
                 return "Error: other_date is required for diff_days"
             second = _parse_iso_date(other_date)
-            return _json_result({
-                "operation": operation,
-                "date_value": first.isoformat(),
-                "other_date": second.isoformat(),
-                "days": (second - first).days,
-            })
+            return _json_result(
+                {
+                    "operation": operation,
+                    "date_value": first.isoformat(),
+                    "other_date": second.isoformat(),
+                    "days": (second - first).days,
+                }
+            )
         if operation == "weekday":
-            return _json_result({
-                "operation": operation,
-                "date": first.isoformat(),
-                "weekday": first.strftime("%A"),
-                "iso_weekday": first.isoweekday(),
-            })
+            return _json_result(
+                {
+                    "operation": operation,
+                    "date": first.isoformat(),
+                    "weekday": first.strftime("%A"),
+                    "iso_weekday": first.isoweekday(),
+                }
+            )
         return "Error: operation must be one of add_days, diff_days, weekday"
     except Exception as exc:
         return f"Error: {exc}"
@@ -181,6 +193,7 @@ DATE_MATH_SCHEMA = {
 
 # ── hash_text ─────────────────────────────────────────────────────────────────────
 
+
 def hash_text(text: str, algorithm: str = "sha256") -> str:
     """Hash text with sha256, sha1, md5, or blake2b."""
     if len(text) > _MAX_TEXT_CHARS:
@@ -194,11 +207,13 @@ def hash_text(text: str, algorithm: str = "sha256") -> str:
     if algorithm not in algorithms:
         return "Error: algorithm must be one of sha256, sha1, md5, blake2b"
     digest = algorithms[algorithm](text.encode("utf-8")).hexdigest()
-    return _json_result({
-        "algorithm": algorithm,
-        "bytes": len(text.encode("utf-8")),
-        "hex": digest,
-    })
+    return _json_result(
+        {
+            "algorithm": algorithm,
+            "bytes": len(text.encode("utf-8")),
+            "hex": digest,
+        }
+    )
 
 
 HASH_TEXT_SCHEMA = {

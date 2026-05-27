@@ -8,8 +8,7 @@ from core_v2.context.token_counter import TokenCounter
 from core_v2.context.window import ContextWindow, TruncationReport
 
 SUMMARY_HEADER = (
-    "[CONVERSATION HISTORY SUMMARY]\n"
-    "Below is a summary of the previous conversation. Continue based on this context:\n"
+    "[CONVERSATION HISTORY SUMMARY]\nBelow is a summary of the previous conversation. Continue based on this context:\n"
 )
 
 COMPACT_SYSTEM_PROMPT = """\
@@ -38,7 +37,8 @@ You are a Conversation Compactor. Your ONLY job is to produce a structured summa
 - Output ONLY the <summary> tag — keep under 2000 tokens."""
 
 COMPACT_TASK_MESSAGE = """\
-The conversation below is too long for the context window. Summarize it into a <summary> block following your system prompt.
+The conversation below is too long for the context window. \
+Summarize it into a <summary> block following your system prompt.
 
 DO NOT continue the conversation. DO NOT reply to the user. Just output the <summary>."""
 
@@ -74,9 +74,7 @@ def _flatten_items(items) -> str:
                 lines.append(f"[{role}] {content}")
         elif item.kind == ItemKind.TOOL_RESULT:
             obs = item.content
-            lines.append(
-                f"[tool {obs.tool_name}: {obs.result.status}] {obs.result.text}"
-            )
+            lines.append(f"[tool {obs.tool_name}: {obs.result.status}] {obs.result.text}")
         elif item.kind == ItemKind.SUMMARY:
             lines.append(f"[summary] {str(item.content)}")
         elif item.kind == ItemKind.ARTIFACT:

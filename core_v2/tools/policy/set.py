@@ -1,14 +1,14 @@
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from core_v2.tools.invocation import ToolInvocation
 from core_v2.tools.providers.base import RiskLevel
 
-class PolicyDecision(str, Enum):
+
+class PolicyDecision(StrEnum):
     ALLOW = "allow"
     DENY = "deny"
     REQUIRE_APPROVAL = "require_approval"
@@ -49,7 +49,6 @@ class PolicyRule:
 
 
 class PolicySet:
-
     def __init__(
         self,
         rules: list[PolicyRule] | None = None,

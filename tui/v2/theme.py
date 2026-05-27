@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from rich.theme import Theme
 
-
 PALETTE = {
     "body": "default",
     "muted": "#a8a39a",

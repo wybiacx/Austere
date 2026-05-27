@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from core_v2.llm import StreamChunk
 from core_v2.agents import build_react_graph
 from core_v2.context.memory_store import ItemKind, MemoryStore
-from core_v2.orchestration.graph import Graph
+from core_v2.llm import StreamChunk
 from core_v2.orchestration.engine import GraphEngine
+from core_v2.orchestration.graph import Graph
 from core_v2.orchestration.node import NodeContext
 from core_v2.runtime.event import EventKind
 from core_v2.runtime.run import Run

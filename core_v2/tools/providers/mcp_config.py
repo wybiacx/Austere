@@ -46,11 +46,7 @@ async def build_mcp_provider(
 
 
 def _forward_env(*names: str) -> dict[str, str]:
-    return {
-        name: value
-        for name in names
-        if (value := os.getenv(name)) is not None
-    }
+    return {name: value for name in names if (value := os.getenv(name)) is not None}
 
 
 def _safe_config() -> MCPServerConfig:
@@ -98,7 +94,7 @@ def _bash_config(
         args.extend(["--workspace", ",".join(workspace)])
     if minimal_env:
         args.append("--minimal-env")
-    for var in (env_allow or []):
+    for var in env_allow or []:
         args.extend(["--env-allow", var])
     return MCPServerConfig(
         name="bash",

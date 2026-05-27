@@ -29,44 +29,58 @@ def build_parser() -> argparse.ArgumentParser:
         description="Austere — LLM agent REPL (v2 graph runtime)",
     )
     parser.add_argument(
-        "--provider", default="deepseek",
+        "--provider",
+        default="deepseek",
         choices=["deepseek", "openrouter", "local"],
         help="LLM provider (default: deepseek)",
     )
     parser.add_argument(
-        "--model", default="deepseek-v4-pro",
+        "--model",
+        default="deepseek-v4-pro",
         help="Model name (default: deepseek-v4-pro)",
     )
     parser.add_argument(
-        "--no-mcp", action="store_true",
+        "--no-mcp",
+        action="store_true",
         help="Use local tools instead of MCP servers",
     )
     parser.add_argument(
-        "--mcp-mode", default="host", choices=["sandbox", "host"],
+        "--mcp-mode",
+        default="host",
+        choices=["sandbox", "host"],
         help="MCP tool mode (default: host)",
     )
     parser.add_argument(
-        "--mcp-workspace", default=None,
+        "--mcp-workspace",
+        default=None,
         help="Comma-separated workspace paths for host mode (default: current directory)",
     )
     parser.add_argument(
-        "--token-budget", type=int, default=800000,
+        "--token-budget",
+        type=int,
+        default=800000,
         help="Context token budget before compact triggers",
     )
     parser.add_argument(
-        "--compact-threshold", type=float, default=0.8,
+        "--compact-threshold",
+        type=float,
+        default=0.8,
         help="Fraction of token budget that triggers compact (0.0-1.0)",
     )
     parser.add_argument(
-        "--max-steps", type=int, default=30,
+        "--max-steps",
+        type=int,
+        default=30,
         help="Maximum graph steps per turn",
     )
     parser.add_argument(
-        "--minimal-env", action="store_true",
+        "--minimal-env",
+        action="store_true",
         help="Only expose whitelisted env vars to bash subprocesses",
     )
     parser.add_argument(
-        "--env-allow", default="",
+        "--env-allow",
+        default="",
         help="Extra env vars to inherit (comma-separated), only meaningful with --minimal-env",
     )
     parser.add_argument(
@@ -97,18 +111,21 @@ def main():
         env_allow = [v.strip() for v in args.env_allow.split(",") if v.strip()]
 
     try:
-        asyncio.run(repl_v2(
-            args.provider, args.model,
-            use_mcp=use_mcp,
-            mcp_mode=args.mcp_mode,
-            mcp_workspace=workspace,
-            token_budget=args.token_budget,
-            compact_threshold=args.compact_threshold,
-            max_steps=args.max_steps,
-            minimal_env=args.minimal_env,
-            env_allow=env_allow,
-            resume_run_id=args.resume,
-        ))
+        asyncio.run(
+            repl_v2(
+                args.provider,
+                args.model,
+                use_mcp=use_mcp,
+                mcp_mode=args.mcp_mode,
+                mcp_workspace=workspace,
+                token_budget=args.token_budget,
+                compact_threshold=args.compact_threshold,
+                max_steps=args.max_steps,
+                minimal_env=args.minimal_env,
+                env_allow=env_allow,
+                resume_run_id=args.resume,
+            )
+        )
     except (RuntimeError, ValueError) as exc:
         print(f"[FATAL] {exc}", file=sys.stderr)
         raise SystemExit(1) from exc

@@ -1,10 +1,10 @@
 from core.tools.base import ToolRegistry
-from core.tools.calculator import calculator, CALCULATOR_SCHEMA
-from core.tools.datetime_tool import get_current_time, CURRENT_TIME_SCHEMA
-from core.tools.file_ops import read_file, READ_FILE_SCHEMA, write_file, WRITE_FILE_SCHEMA
-from core.tools.python_exec import run_python, RUN_PYTHON_SCHEMA
-from core.tools.web_search import web_search, WEB_SEARCH_SCHEMA
-from core.tools.bash_tool import run_bash, RUN_BASH_SCHEMA
+from core.tools.bash_tool import RUN_BASH_SCHEMA, run_bash
+from core.tools.calculator import CALCULATOR_SCHEMA, calculator
+from core.tools.datetime_tool import CURRENT_TIME_SCHEMA, get_current_time
+from core.tools.file_ops import READ_FILE_SCHEMA, WRITE_FILE_SCHEMA, read_file, write_file
+from core.tools.python_exec import RUN_PYTHON_SCHEMA, run_python
+from core.tools.web_search import WEB_SEARCH_SCHEMA, web_search
 
 
 def create_default_registry() -> ToolRegistry:

@@ -1,11 +1,11 @@
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated, TypedDict
 
 from dotenv import load_dotenv
-from langchain_openai import ChatOpenAI
 from langchain_core.tools import tool
-from langgraph.graph import StateGraph, END
+from langchain_openai import ChatOpenAI
+from langgraph.graph import END, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
 
@@ -13,6 +13,7 @@ load_dotenv()
 
 
 # --- 工具定义 ---
+
 
 @tool
 def calculator(expression: str) -> str:
@@ -27,16 +28,18 @@ def calculator(expression: str) -> str:
 @tool
 def get_current_time() -> str:
     """获取当前 UTC 时间，返回 ISO 8601 格式字符串。"""
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 # --- State ---
+
 
 class MessagesState(TypedDict):
     messages: Annotated[list, add_messages]
 
 
 # --- 图组件 ---
+
 
 def route_after_agent(state: MessagesState) -> str:
     last_msg = state["messages"][-1]
@@ -67,15 +70,18 @@ model = ChatOpenAI(
     model="openai/gpt-5.4-mini",
     api_key=os.getenv("OPENROUTER_API_KEY"),
     base_url="https://openrouter.ai/api/v1",
-    extra_body={"reasoning": {"enabled": True}}
+    extra_body={"reasoning": {"enabled": True}},
 )
 
 tools = [calculator, get_current_time]
 app = build_graph(model, tools)
 
-result = app.invoke({
-    "messages": [{"role": "user", "content": "计算 123 * 456 然后告诉我现在几点"}],
-})
+result = app.invoke(
+    {
+        "messages": [{"role": "user", "content": "计算 123 * 456 然后告诉我现在几点"}],
+    }
+)
+
 
 def print_result(result: dict) -> None:
     """Pretty-print LangGraph invoke 结果中的 messages。"""
@@ -83,15 +89,15 @@ def print_result(result: dict) -> None:
         role = type(m).__name__
 
         if role == "HumanMessage":
-            print(f"\n{'─'*60}")
-            print(f"[👤 USER]")
+            print(f"\n{'─' * 60}")
+            print("[👤 USER]")
             print(f"  {m.content}")
-            print(f"{'─'*60}")
+            print(f"{'─' * 60}")
 
         elif role == "AIMessage":
             # OpenAI 格式：content 是纯字符串，tool_calls 在单独的属性里
             if m.content:
-                print(f"\n[🤖 RESPONSE]")
+                print("\n[🤖 RESPONSE]")
                 print(f"  {m.content}")
             if hasattr(m, "tool_calls") and m.tool_calls:
                 for tc in m.tool_calls:
@@ -100,8 +106,9 @@ def print_result(result: dict) -> None:
         elif role == "ToolMessage":
             print(f"  └─ 📋 {m.name} → {m.content.strip()}")
 
-    print(f"\n{'─'*60}")
+    print(f"\n{'─' * 60}")
     print("[✅ DONE]")
+
 
 print_result(result)
 

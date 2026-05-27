@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from core_v2.llm import StreamChunk
 from core_v2.agents import build_react_graph
 from core_v2.context import MemoryStore, TiktokenCounter
-from core_v2.context.builders.adaptive import AdaptiveHistoryBuilder, COMPACT_TASK_MESSAGE, SUMMARY_HEADER
+from core_v2.context.builders.adaptive import COMPACT_TASK_MESSAGE, SUMMARY_HEADER, AdaptiveHistoryBuilder
 from core_v2.context.builders.full_history import FullHistoryBuilder
 from core_v2.context.memory_store import ItemKind
+from core_v2.llm import StreamChunk
 from core_v2.orchestration.engine import GraphEngine
 from core_v2.orchestration.nodes import COMPACT_SYSTEM_PROMPT, SummarizeNode
 from core_v2.runtime.run import Run
@@ -16,8 +16,8 @@ from core_v2.tools.observation import ToolObservation
 from core_v2.tools.providers.local import LocalToolProvider
 from core_v2.tools.result import ToolResult
 
-
 # ── MemoryStore summary ──────────────────────────────────────────────────────
+
 
 def test_m3_append_summary_writes_summary_item():
     store = MemoryStore()
@@ -66,6 +66,7 @@ def test_m3_items_after_returns_empty_for_unknown_id():
 
 
 # ── TokenCounter ─────────────────────────────────────────────────────────────
+
 
 def test_m3_tiktoken_counter_returns_positive_count():
     counter = TiktokenCounter()
@@ -121,6 +122,7 @@ def test_m3_tiktoken_counter_counts_tool_schemas():
 
 # ── FullHistoryBuilder with token counter ────────────────────────────────────
 
+
 @pytest.mark.asyncio
 async def test_m3_full_history_fills_estimated_tokens():
     counter = TiktokenCounter()
@@ -135,6 +137,7 @@ async def test_m3_full_history_fills_estimated_tokens():
 
 
 # ── AdaptiveHistoryBuilder ───────────────────────────────────────────────────
+
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_includes_system_prompt():
@@ -187,9 +190,13 @@ async def test_m3_adaptive_builder_includes_tool_observations():
     builder = AdaptiveHistoryBuilder(token_budget=10000, token_counter=counter)
     store = MemoryStore()
     store.append_message({"role": "user", "content": "calculate 2+2"})
-    store.append_message({"role": "assistant", "content": None, "tool_calls": [
-        {"id": "call_1", "type": "function", "function": {"name": "calc", "arguments": "{}"}}
-    ]})
+    store.append_message(
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "calc", "arguments": "{}"}}],
+        }
+    )
     observation = ToolObservation(
         tool_call_id="call_1",
         tool_name="calc",
@@ -203,6 +210,7 @@ async def test_m3_adaptive_builder_includes_tool_observations():
 
 # ── SummarizeNode ────────────────────────────────────────────────────────────
 
+
 class SummaryLLM:
     async def generate_stream(self, messages, tools=None):
         yield StreamChunk(delta_type="text", text="<summary><user_intent>test</user_intent></summary>")
@@ -211,8 +219,8 @@ class SummaryLLM:
 
 @pytest.mark.asyncio
 async def test_m3_summarize_node_returns_summary_field():
-    from core_v2.orchestration.node import NodeContext
     from core_v2.context.window import ContextWindow
+    from core_v2.orchestration.node import NodeContext
 
     node = SummarizeNode("compact", SummaryLLM())
     ctx = NodeContext(
@@ -230,6 +238,7 @@ async def test_m3_summarize_node_returns_summary_field():
 
 
 # ── GraphEngine persists summary ─────────────────────────────────────────────
+
 
 @pytest.mark.asyncio
 async def test_m3_graph_engine_persists_summary_to_memory():
@@ -259,6 +268,7 @@ async def test_m3_graph_engine_persists_summary_to_memory():
 
 
 # ── ReAct compact route ──────────────────────────────────────────────────────
+
 
 @pytest.mark.asyncio
 async def test_m3_react_graph_compact_via_force_compact():
@@ -333,7 +343,8 @@ async def test_m3_react_graph_runs_tools_before_compact_when_force_set_by_tool()
         return text
 
     provider.register(
-        "echo", "Echo text.",
+        "echo",
+        "Echo text.",
         {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
         echo,
     )

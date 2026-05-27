@@ -8,7 +8,6 @@ from typing import Any
 
 from wcwidth import wcswidth
 
-
 _THINKING_STYLES = (
     "\033[38;5;81m",
     "\033[38;5;111m",

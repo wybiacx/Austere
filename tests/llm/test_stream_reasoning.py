@@ -10,10 +10,10 @@ Tests:
   3. anthropic/claude-sonnet-4-20250514          (Claude reasoning)
 """
 
+import asyncio
+import json
 import os
 import sys
-import json
-import asyncio
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 

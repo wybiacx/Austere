@@ -3,15 +3,15 @@
 import asyncio
 import sys
 
+from prompt_toolkit import PromptSession
 from prompt_toolkit.application import Application
+from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
 from prompt_toolkit.formatted_text import AnyFormattedText
+from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import Layout
 from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.layout.controls import FormattedTextControl
-from prompt_toolkit import PromptSession
-from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
-from prompt_toolkit.history import InMemoryHistory
 
 from tui.style import (
     COMMAND_COMPLETER,
@@ -93,14 +93,18 @@ def build_select_prompt_app(
         for i, (_value, label) in enumerate(choices):
             marker = ">" if i == selected else " "
             style = "class:menu.selected" if i == selected else ""
-            fragments.extend([
-                (style, f" {marker} {label} "),
-                ("", "\n"),
-            ])
-        fragments.append((
-            "class:muted",
-            "↑/↓ 选择，Enter 确认，Shift+Tab 自动授权并执行，Ctrl-C 取消",
-        ))
+            fragments.extend(
+                [
+                    (style, f" {marker} {label} "),
+                    ("", "\n"),
+                ]
+            )
+        fragments.append(
+            (
+                "class:muted",
+                "↑/↓ 选择，Enter 确认，Shift+Tab 自动授权并执行，Ctrl-C 取消",
+            )
+        )
         return fragments
 
     control = FormattedTextControl(get_fragments, focusable=True)

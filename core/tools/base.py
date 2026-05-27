@@ -1,6 +1,5 @@
-
-from typing import Callable, List, Dict
 import json
+from collections.abc import Callable
 
 from core.logger import get_logger, log_step
 
@@ -8,10 +7,9 @@ _logger = get_logger("tools")
 
 
 class ToolRegistry:
-
     def __init__(self):
-        self.tools: Dict[str, Callable] = {}
-        self.schemas: List[Dict] = []
+        self.tools: dict[str, Callable] = {}
+        self.schemas: list[dict] = []
         self._approval_required: set[str] = set()
 
     def register(
@@ -50,7 +48,7 @@ class ToolRegistry:
             _logger.error("tool %s failed: %s", name, e)
             return f"Error executing {name}: {e}"
 
-    def get_schemas(self) -> List[Dict]:
+    def get_schemas(self) -> list[dict]:
         return self.schemas
 
     def requires_approval(self, name: str) -> bool:

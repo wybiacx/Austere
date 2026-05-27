@@ -11,6 +11,9 @@ uv run pytest -m integration                # Run only integration tests (requir
 uv run pytest path/to/test.py               # Run a single test file
 uv run pytest tests/v2                      # Run core_v2 M0-M5 regression tests
 uv run pytest tests/tui/v2                  # v2 Rich-based TUI regression (display / events / approval / tool renderers)
+uv run ruff check .                         # Lint (read-only)
+uv run ruff check --fix .                   # Auto-fix lint issues
+uv run ruff format .                        # Format code
 PYTHONPATH=. python main.py                 # Launch v1 REPL (in-process ToolRegistry)
 PYTHONPATH=. python main.py --mcp           # Launch v1 REPL (MCP safe tools only, sandbox mode)
 PYTHONPATH=. python main.py --mcp --stream  # Launch v1 REPL with MCP + streaming
@@ -37,7 +40,7 @@ PYTHONPATH=. uv run python tests/test_mcp/run_mcp_tests.py
 PYTHONPATH=. uv run python tests/v2/react_playground.py
 ```
 
-There is no linter or formatter configured yet.
+Lint/format via ruff (configured in pyproject.toml: E, F, I, B, UP rulesets, line-length=120).
 
 ## Environment
 

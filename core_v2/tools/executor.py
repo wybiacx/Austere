@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+import inspect
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any
-import inspect
-import time
 
 from core_v2.tools.approval import ToolApprovalResult
 from core_v2.tools.invocation import ToolInvocation
@@ -216,7 +216,9 @@ class ToolExecutor:
         invocation: ToolInvocation,
         result: ToolResult,
     ) -> ToolAuditEvent:
-        kind = ToolAuditKind.TOOL_INVOCATION_COMPLETED if result.status == "ok" else ToolAuditKind.TOOL_INVOCATION_FAILED
+        kind = (
+            ToolAuditKind.TOOL_INVOCATION_COMPLETED if result.status == "ok" else ToolAuditKind.TOOL_INVOCATION_FAILED
+        )
         return ToolAuditEvent(
             kind,
             {

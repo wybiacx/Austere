@@ -1,6 +1,6 @@
-from typing import TypedDict, Annotated
+from typing import Annotated, TypedDict
 
-from langgraph.graph import StateGraph, END
+from langgraph.graph import END, StateGraph
 from langgraph.graph.message import add_messages
 
 
@@ -18,9 +18,7 @@ def agent_node(state: AgentState) -> dict:
                 {
                     "role": "assistant",
                     "content": None,
-                    "tool_calls": [
-                        {"id": "call_1", "name": "calculator", "args": {"expression": "2+3"}}
-                    ],
+                    "tool_calls": [{"id": "call_1", "name": "calculator", "args": {"expression": "2+3"}}],
                 }
             ],
             "iteration": iteration + 1,
@@ -49,11 +47,7 @@ def tools_node(state: AgentState) -> dict:
     else:
         result = "unknown tool"
 
-    return {
-        "messages": [
-            {"role": "tool", "tool_call_id": tc["id"], "content": result}
-        ]
-    }
+    return {"messages": [{"role": "tool", "tool_call_id": tc["id"], "content": result}]}
 
 
 def route_after_agent(state: AgentState) -> str:
@@ -75,10 +69,12 @@ def build_react_graph():
 
 app = build_react_graph()
 
-result = app.invoke({
-    "messages": [{"role": "user", "content": "2+3 等于多少？"}],
-    "iteration": 0,
-})
+result = app.invoke(
+    {
+        "messages": [{"role": "user", "content": "2+3 等于多少？"}],
+        "iteration": 0,
+    }
+)
 
 for m in result["messages"]:
     print(m)
