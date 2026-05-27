@@ -110,3 +110,74 @@ def test_run_replay_replays_user_prompts_and_step_events(recording_console):
     assert "› run bench" in output
     assert "bench done" in output
     assert "assistant\n  bench done" not in output
+
+
+def test_run_replay_flushes_stream_before_next_user_prompt(recording_console):
+    memory = MemoryStore()
+    first_id = memory.append_message({"role": "user", "content": "first question"})
+    memory.get(first_id).ts = 1.0
+    second_id = memory.append_message({"role": "user", "content": "second question"})
+    memory.get(second_id).ts = 3.0
+    event = Event(
+        run_id="run_1",
+        step_id="step_1",
+        node_id="llm",
+        kind=EventKind.TEXT_DELTA,
+        payload={"text": "assistant final line"},
+        ts=2.0,
+    )
+    step = Step(
+        id="step_1",
+        node_id="llm",
+        inputs=ContextWindow(),
+        output=StepOutput(text="assistant final line"),
+        usage=Usage(),
+        events=[event],
+    )
+    run = Run(id="run_1", memory=memory)
+    run.events.append(event)
+    run.state.steps.append(step)
+
+    print_run_replay(run)
+
+    output = recording_console.export_text()
+    assert output.index("assistant final line") < output.index("› second question")
+
+
+def test_run_replay_prefers_run_events_over_step_events(recording_console):
+    memory = MemoryStore()
+    user_id = memory.append_message({"role": "user", "content": "run bench"})
+    memory.get(user_id).ts = 1.0
+    step_event = Event(
+        run_id="run_1",
+        step_id="step_1",
+        node_id="llm",
+        kind=EventKind.TEXT_DELTA,
+        payload={"text": "from step events"},
+        ts=2.0,
+    )
+    run_event = Event(
+        run_id="run_1",
+        step_id="step_1",
+        node_id="llm",
+        kind=EventKind.TEXT_DELTA,
+        payload={"text": "from run events"},
+        ts=2.0,
+    )
+    step = Step(
+        id="step_1",
+        node_id="llm",
+        inputs=ContextWindow(),
+        output=StepOutput(text="from step events"),
+        usage=Usage(),
+        events=[step_event],
+    )
+    run = Run(id="run_1", memory=memory)
+    run.events.append(run_event)
+    run.state.steps.append(step)
+
+    print_run_replay(run)
+
+    output = recording_console.export_text()
+    assert "from run events" in output
+    assert "from step events" not in output

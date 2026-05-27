@@ -152,7 +152,7 @@ tests/tui/v2/
 
 `Event` is the typed event model used by `GraphEngine`, `LLMNode`, and `ToolNode`. M2 adds policy and tool invocation lifecycle events so tool audit can be rendered through the runtime event stream without making the tools layer import runtime types.
 
-`Run.events` stores run-level typed events in addition to per-step events. M5 uses this list for snapshot replay so resume can reconstruct the visible transcript without re-running completed nodes.
+`Run.events` stores run-level typed events in addition to per-step events. M5 uses this list for snapshot replay so resume can reconstruct the visible transcript without re-running completed nodes; older snapshots can fall back to per-step events, then memory transcript.
 
 ## Persistence Layer
 
@@ -407,7 +407,7 @@ v2 ReAct 已经接入 REPL，和 v1 REPL 并存。推荐入口是 `austere` CLI�
 | `tui/v2/tool_renderers.py` | **核心扩展点**：`ToolRenderer` 基类 + `register()` / `get_renderer()` 注册表。内置 renderer 覆盖 filesystem、bash alias、run_bash、calculator、calculate、get_current_time 等，并用 Generic 兜底。 |
 | `tui/v2/events.py` | `on_event_v2(event)` 按 `EventKind` 分发：streaming deltas 进 `DisplayManager`，工具事件走注册表，其它先 `display.hide()` 再 Rich `console.print()`。 |
 | `tui/v2/approval.py` | `on_tool_approval_v2(invocation)` 是 `ToolExecutor.approval_callback` 兼容签名。先 `display.hide()`，再用 Rich `Panel` 渲染 detail；panel title 可追加 renderer 提供的 path/summary，最后 `select_prompt_v2()` 取用户决策。 |
-| `tui/v2/renderer.py` | 静态屏：`print_banner / print_help / print_messages / print_stats / print_tools / print_summary / print_error / print_info`。 |
+| `tui/v2/renderer.py` | 静态屏：`print_banner / print_help / print_messages / print_stats / print_tools / print_summary / print_error / print_info`；`print_run_replay()` 优先按 `Run.events` replay，并按时间插入 user prompt block。 |
 
 事件渲染策略（`tui/v2/events.py`）：
 

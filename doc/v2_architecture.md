@@ -511,7 +511,7 @@ renderer.py / prompt.py` 全部保留供 v1 REPL 使用。
 - `GraphEngine.run(checkpoint=...)` 支持节点边界 checkpoint，并把 `current_node` 语义收敛为“下一次要执行的 node”。
 - 失败节点恢复策略：默认从失败时保留的 `current_node` 重试；危险工具 mid-node 崩溃仍需要 M5d 的 invocation journal / 人工确认。
 - app/REPL 接入：`/runs`、`/save`、`/resume [id|latest]`、`austere --resume [RUN_ID]`、`main.py --v2 --resume [RUN_ID]`。
-- resume replay 优先用 `Run.events` 走 typed event renderer，并从 memory 中插入 user prompt block；旧 snapshot 缺少事件时回退到 memory transcript。
+- resume replay 优先用 `Run.events` 走 typed event renderer，并从 memory 中按时间插入 user prompt block；旧 snapshot 缺少 run-level events 时先回退到 per-step events，再缺失时回退到 memory transcript。
 
 仍待做：
 

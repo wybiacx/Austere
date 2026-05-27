@@ -10,6 +10,7 @@ from rich.padding import Padding
 from rich.text import Text
 
 from core_v2.context.memory_store import ItemKind
+from core_v2.runtime.event import Event
 from core_v2.runtime.run import Run
 from tui.v2.console import get_console
 from tui.v2.layout import key_value_lines, section_rule
@@ -131,40 +132,43 @@ def print_run_replay(run_or_memory: Any) -> None:
 
 
 def _print_event_replay(run: Run) -> None:
-    if not run.state.steps:
+    events = _events_for_replay(run)
+    if not events:
         _print_memory_replay(run.memory)
         return
 
     from tui.v2.display import get_display
     from tui.v2.events import on_event_v2, reset_event_stream_v2
 
-    step_by_id = {step.id: step for step in run.state.steps}
-    replayed_steps: set[str] = set()
     reset_event_stream_v2()
 
+    entries: list[tuple[float, int, str, Any]] = []
+    sequence = 0
+    for event in events:
+        entries.append((event.ts, sequence, "event", event))
+        sequence += 1
     for item in run.memory.items():
         if item.kind == ItemKind.MESSAGE and item.content.get("role") == "user":
-            _print_replayed_user_prompt(str(item.content.get("content") or ""))
-            continue
+            entries.append((item.ts, sequence, "user", str(item.content.get("content") or "")))
+            sequence += 1
 
-        step_id = item.metadata.get("step_id")
-        if not step_id or step_id in replayed_steps:
-            continue
-        step = step_by_id.get(step_id)
-        if step is None:
-            continue
-        for event in step.events:
-            on_event_v2(event)
-        replayed_steps.add(step_id)
-
-    for step in run.state.steps:
-        if step.id in replayed_steps:
-            continue
-        for event in step.events:
-            on_event_v2(event)
-        replayed_steps.add(step.id)
+    for _ts, _sequence, kind, payload in sorted(entries, key=lambda entry: (entry[0], entry[1])):
+        if kind == "user":
+            get_display().hide()
+            _print_replayed_user_prompt(payload)
+        else:
+            on_event_v2(payload)
 
     get_display().hide()
+
+
+def _events_for_replay(run: Run) -> list[Event]:
+    if run.events:
+        return list(run.events)
+    events: list[Event] = []
+    for step in run.state.steps:
+        events.extend(step.events)
+    return events
 
 
 def _print_replayed_user_prompt(content: str) -> None:
