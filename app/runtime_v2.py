@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import inspect
+from pathlib import Path
 import uuid
 
 from core_v2.llm import LLMFactory
@@ -14,6 +15,7 @@ from core_v2.context.builders.adaptive import (
     COMPACT_TASK_MESSAGE,
 )
 from core_v2.context.memory_store import MemoryStore
+from core_v2.persistence import FileRunStore, RunSnapshot, restore_run, snapshot_run
 from core_v2.runtime.run import Run
 from core_v2.tools.executor import ToolExecutor
 from core_v2.tools.policy import PolicyDecision, PolicyRule, PolicySet
@@ -52,15 +54,19 @@ class AgentRuntimeV2:
     force_compact: bool = False
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
+    autosave: bool = False
+    run_store_path: str | Path = ".austere/runs"
 
     run: Run = field(init=False)
     memory: MemoryStore = field(init=False)
+    run_store: FileRunStore = field(init=False)
     llm: object = field(init=False, default=None)
     provider: ToolProvider = field(init=False, default=None)
     executor: ToolExecutor = field(init=False, default=None)
     approval_callback: object = field(init=False, default=None)
 
     def __post_init__(self) -> None:
+        self.run_store = FileRunStore(self.run_store_path)
         self.run = self._new_run()
         self.memory = self.run.memory
 
@@ -115,6 +121,42 @@ class AgentRuntimeV2:
             self.run.state.data["force_compact"] = True
             self.force_compact = False
         return self.run
+
+    def can_resume(self) -> bool:
+        return not self.run.state.done and self.run.state.current_node is not None
+
+    def snapshot(self, *, graph_name: str = "react", graph_version: int = 1) -> RunSnapshot:
+        return snapshot_run(
+            self.run,
+            graph_name=graph_name,
+            graph_version=graph_version,
+        )
+
+    def save_run(self, *, graph_name: str = "react", graph_version: int = 1) -> RunSnapshot:
+        snapshot = self.snapshot(graph_name=graph_name, graph_version=graph_version)
+        self.run_store.save(snapshot)
+        return snapshot
+
+    def checkpoint_run(self, _run: Run | None = None) -> None:
+        if self.autosave:
+            self.save_run()
+
+    def list_saved_runs(self) -> list[RunSnapshot]:
+        return self.run_store.list()
+
+    def load_run(self, run_id: str) -> RunSnapshot:
+        snapshot = self.run_store.load(run_id)
+        self.run = restore_run(snapshot)
+        self.memory = self.run.memory
+        self.force_compact = False
+        return snapshot
+
+    def load_latest_run(self) -> RunSnapshot:
+        snapshots = self.list_saved_runs()
+        if not snapshots:
+            raise FileNotFoundError("no saved runs")
+        latest = max(snapshots, key=lambda snapshot: snapshot.updated_at)
+        return self.load_run(latest.run_id)
 
     def build_context_builders(self) -> tuple[AdaptiveHistoryBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()

@@ -5,6 +5,8 @@ Usage:
   austere --no-mcp                     # local tools only
   austere --mcp-mode sandbox           # sandbox mode
   austere --provider openrouter
+  austere --resume                    # load latest saved run and continue if incomplete
+  austere --resume <run-id>           # load a specific saved run
   austere --mcp-workspace /foo,/bar    # custom workspace paths
   austere --token-budget 32000 --compact-threshold 0.7
 """
@@ -67,6 +69,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--env-allow", default="",
         help="Extra env vars to inherit (comma-separated), only meaningful with --minimal-env",
     )
+    parser.add_argument(
+        "--resume",
+        nargs="?",
+        const="latest",
+        default=None,
+        metavar="RUN_ID",
+        help="Load a saved run snapshot and continue it if incomplete (default: latest)",
+    )
     return parser
 
 
@@ -97,6 +107,7 @@ def main():
             max_steps=args.max_steps,
             minimal_env=args.minimal_env,
             env_allow=env_allow,
+            resume_run_id=args.resume,
         ))
     except (RuntimeError, ValueError) as exc:
         print(f"[FATAL] {exc}", file=sys.stderr)

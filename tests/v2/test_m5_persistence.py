@@ -1,0 +1,293 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from core_v2.artifacts import Artifact, ArtifactRef
+from core_v2.context.memory_store import ItemKind, MemoryStore
+from core_v2.context.window import ContextWindow, TruncationReport
+from core_v2.persistence import (
+    FileRunStore,
+    SnapshotVersionError,
+    restore_run,
+    snapshot_run,
+    snapshot_to_dict,
+)
+from core_v2.persistence.snapshot import RunSnapshot
+from core_v2.orchestration.engine import GraphEngine
+from core_v2.orchestration.graph import Edge, Graph
+from core_v2.orchestration.node import NodeContext, NodeResult
+from core_v2.runtime.event import Event, EventKind
+from core_v2.runtime.run import Run
+from core_v2.runtime.step import Step, StepOutput, Usage
+from core_v2.tools.call import ToolCall
+from core_v2.tools.observation import ToolObservation
+from core_v2.tools.result import ToolResult
+
+
+def _make_run() -> Run:
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "make report"})
+    memory.append_message(
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "make_artifact", "arguments": "{}"},
+                }
+            ],
+        },
+        metadata={"node_id": "llm", "step_id": "step_1", "run_id": "run_m5"},
+    )
+    artifact = Artifact(
+        id="artifact_1",
+        name="report.txt",
+        mime_type="text/plain",
+        uri="/tmp/report.txt",
+        content=b"report bytes",
+        metadata={"source": "test"},
+    )
+    ref = artifact.to_ref()
+    observation = ToolObservation(
+        tool_call_id="call_1",
+        tool_name="make_artifact",
+        arguments={"format": "txt"},
+        result=ToolResult(
+            status="ok",
+            text="created report",
+            data={"path": "/tmp/report.txt"},
+            artifacts=[ref],
+            duration_ms=12,
+            metadata={"policy_decision": "allow"},
+        ),
+    )
+    memory.append_artifact_ref(ref, metadata={"node_id": "tools", "run_id": "run_m5"})
+    memory.append_tool_observation(
+        observation,
+        metadata={"node_id": "tools", "step_id": "step_2", "run_id": "run_m5"},
+    )
+    memory.append_summary("<summary>report created</summary>")
+
+    event = Event(
+        run_id="run_m5",
+        step_id="step_2",
+        node_id="tools",
+        kind=EventKind.TOOL_CALL_COMPLETED,
+        payload={"name": "make_artifact", "arguments": {"format": "txt"}},
+        ts=123.0,
+    )
+    step = Step(
+        id="step_2",
+        node_id="tools",
+        inputs=ContextWindow(
+            messages=[{"role": "user", "content": "make report"}],
+            tools=[{"type": "function", "function": {"name": "make_artifact"}}],
+            estimated_tokens=42,
+            truncation_report=TruncationReport(
+                original_tokens=42,
+                final_tokens=42,
+                overflow_tokens=0,
+                strategy="test",
+            ),
+        ),
+        output=StepOutput(
+            text="",
+            tool_observations=[observation],
+            outcome="",
+        ),
+        usage=Usage(prompt_tokens=10, completion_tokens=2, total_tokens=12),
+        duration_ms=20,
+        events=[event],
+    )
+
+    run = Run(id="run_m5", memory=memory)
+    run.artifacts.put(artifact)
+    run.state.iteration = 3
+    run.state.current_node = "llm"
+    run.state.done = False
+    run.state.pending_tool_calls = [
+        ToolCall(id="call_2", name="echo", arguments='{"text": "resume"}')
+    ]
+    run.state.data = {"force_compact": True, "bytes_value": b"x"}
+    run.state.steps.append(step)
+    run.events.append(event)
+    return run
+
+
+def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():
+    run = _make_run()
+
+    snapshot = snapshot_run(run, graph_name="react", graph_version=1)
+    encoded = snapshot_to_dict(snapshot)
+    json.dumps(encoded)
+    restored = restore_run(snapshot)
+
+    assert restored.id == run.id
+    assert restored.state.iteration == 3
+    assert restored.state.current_node == "llm"
+    assert restored.state.done is False
+    assert restored.state.pending_tool_calls == [
+        ToolCall(id="call_2", name="echo", arguments='{"text": "resume"}')
+    ]
+    assert restored.state.data["force_compact"] is True
+    assert restored.state.data["bytes_value"] == b"x"
+
+    items = list(restored.memory.items())
+    assert [item.kind for item in items] == [
+        ItemKind.MESSAGE,
+        ItemKind.MESSAGE,
+        ItemKind.ARTIFACT,
+        ItemKind.TOOL_RESULT,
+        ItemKind.SUMMARY,
+    ]
+    assert restored.memory.latest_summary().content == "<summary>report created</summary>"
+    tool_item = list(restored.memory.items(kind=ItemKind.TOOL_RESULT))[0]
+    assert tool_item.content.to_message()["content"].startswith("created report")
+    assert isinstance(tool_item.content.result.artifacts[0], ArtifactRef)
+
+    artifact = restored.artifacts.get("artifact_1")
+    assert artifact is not None
+    assert artifact.content == b"report bytes"
+    assert restored.state.steps[0].inputs.truncation_report.strategy == "test"
+    assert restored.state.steps[0].events[0].kind == EventKind.TOOL_CALL_COMPLETED
+    assert restored.events[0].payload["arguments"] == {"format": "txt"}
+
+
+def test_m5_unserializable_tool_data_degrades_to_none():
+    memory = MemoryStore()
+    observation = ToolObservation(
+        tool_call_id="call",
+        tool_name="object_tool",
+        arguments={},
+        result=ToolResult(status="ok", text="ok", data=object()),
+    )
+    memory.append_tool_observation(observation)
+    restored = restore_run(snapshot_run(Run(id="run_object", memory=memory)))
+
+    restored_observation = list(restored.memory.items(kind=ItemKind.TOOL_RESULT))[0].content
+    assert restored_observation.result.data is None
+    assert restored_observation.result.text == "ok"
+
+
+def test_m5_file_run_store_saves_loads_lists_and_deletes(tmp_path):
+    store = FileRunStore(tmp_path / "runs")
+    snapshot = snapshot_run(_make_run(), graph_name="react")
+
+    store.save(snapshot)
+
+    loaded = store.load("run_m5")
+    assert loaded.run_id == "run_m5"
+    assert loaded.graph.name == "react"
+    assert [item.run_id for item in store.list()] == ["run_m5"]
+
+    store.delete("run_m5")
+    assert store.list() == []
+
+
+def test_m5_restore_rejects_unknown_schema_version():
+    snapshot = RunSnapshot(schema_version=999, run_id="run_bad")
+
+    with pytest.raises(SnapshotVersionError):
+        restore_run(snapshot)
+
+
+class TextNode:
+    def __init__(self, id: str, text: str):
+        self.id = id
+        self.text = text
+        self.calls = 0
+
+    async def run(self, ctx: NodeContext) -> NodeResult:
+        self.calls += 1
+        return NodeResult(
+            messages=[{"role": "assistant", "content": self.text}],
+            output_text=self.text,
+        )
+
+
+class FailOnceNode:
+    id = "fail"
+
+    async def run(self, ctx: NodeContext) -> NodeResult:
+        if not ctx.state.data.get("failed_once"):
+            ctx.state.data["failed_once"] = True
+            raise RuntimeError("boom")
+        return NodeResult(
+            messages=[{"role": "assistant", "content": "recovered"}],
+            output_text="recovered",
+        )
+
+
+@pytest.mark.asyncio
+async def test_m5_graph_engine_checkpoint_restores_next_node_boundary():
+    run = Run(id="run_resume", memory=MemoryStore())
+    start = TextNode("start", "start")
+    middle = TextNode("middle", "middle")
+    end = TextNode("end", "end")
+    graph = Graph(
+        nodes={"start": start, "middle": middle, "end": end},
+        entry="start",
+        edges=[Edge("start", "middle"), Edge("middle", "end")],
+    )
+    snapshots = []
+
+    with pytest.raises(RuntimeError, match="max_steps=1"):
+        await GraphEngine(max_steps=1).run(
+            graph,
+            run,
+            checkpoint=lambda current_run: snapshots.append(snapshot_run(current_run)),
+        )
+
+    assert snapshots[-1].state["current_node"] == "middle"
+    restored = restore_run(snapshots[-1])
+
+    await GraphEngine(max_steps=5).run(graph, restored)
+
+    assert restored.state.done is True
+    assert [step.node_id for step in restored.state.steps] == ["start", "middle", "end"]
+    assert start.calls == 1
+    assert middle.calls == 1
+    assert end.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_m5_graph_engine_completed_run_does_not_rerun():
+    node = TextNode("only", "done")
+    graph = Graph(nodes={"only": node}, entry="only")
+    run = Run(id="run_done", memory=MemoryStore())
+
+    await GraphEngine(max_steps=2).run(graph, run)
+    restored = restore_run(snapshot_run(run))
+    await GraphEngine(max_steps=2).run(graph, restored)
+
+    assert node.calls == 1
+    assert [step.node_id for step in restored.state.steps] == ["only"]
+
+
+@pytest.mark.asyncio
+async def test_m5_failed_node_snapshot_retries_same_node():
+    run = Run(id="run_failed", memory=MemoryStore())
+    graph = Graph(nodes={"fail": FailOnceNode()}, entry="fail")
+    snapshots = []
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await GraphEngine(max_steps=2).run(
+            graph,
+            run,
+            checkpoint=lambda current_run: snapshots.append(snapshot_run(current_run)),
+        )
+
+    assert snapshots[-1].state["current_node"] == "fail"
+    assert snapshots[-1].state["done"] is False
+    restored = restore_run(snapshots[-1])
+
+    await GraphEngine(max_steps=2).run(graph, restored)
+
+    assert restored.state.done is True
+    assert [step.node_id for step in restored.state.steps] == ["fail", "fail"]
+    assert restored.state.steps[0].output.error == "RuntimeError: boom"
+    assert restored.state.steps[-1].output.text == "recovered"

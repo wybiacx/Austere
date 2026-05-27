@@ -39,6 +39,9 @@ _V2_COMMANDS = [
     "/summary",
     "/approval",
     "/tools",
+    "/save",
+    "/runs",
+    "/resume",
 ]
 
 

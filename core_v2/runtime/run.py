@@ -5,6 +5,7 @@ from typing import Any
 
 from core_v2.artifacts import ArtifactStore, InMemoryArtifactStore
 from core_v2.runtime.step import Step
+from core_v2.runtime.event import Event
 from core_v2.context.memory_store import MemoryStore
 from core_v2.tools.call import ToolCall
 
@@ -24,4 +25,5 @@ class Run:
     memory: MemoryStore
     state: RunState = field(default_factory=RunState)
     artifacts: ArtifactStore = field(default_factory=InMemoryArtifactStore)
+    events: list[Event] = field(default_factory=list)
     

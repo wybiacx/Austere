@@ -1,4 +1,4 @@
-"""Static screens for v2 REPL: banner, help, /messages, /stats, /tools, /summary."""
+"""Static screens for v2 REPL: banner, help, slash command views."""
 
 from __future__ import annotations
 
@@ -9,9 +9,12 @@ from rich.markdown import Markdown
 from rich.padding import Padding
 from rich.text import Text
 
+from core_v2.context.memory_store import ItemKind
+from core_v2.runtime.run import Run
 from tui.v2.console import get_console
 from tui.v2.layout import key_value_lines, section_rule
 from tui.v2.theme import GLYPHS
+from tui.v2.tool_renderers import ToolRenderContext, get_renderer
 
 
 def print_banner(
@@ -59,6 +62,9 @@ def print_help() -> None:
         ("/compact", "force compact next turn"),
         ("/summary", "print latest summary"),
         ("/tools", "list available tools"),
+        ("/save", "save current run snapshot"),
+        ("/runs", "list saved run snapshots"),
+        ("/resume [id|latest]", "load and continue an incomplete run"),
         ("/approval", "toggle manual/auto approval (shift+tab)"),
     ]
     console.print()
@@ -69,8 +75,6 @@ def print_help() -> None:
 
 
 def print_messages(memory: Any) -> None:
-    from core_v2.context.memory_store import ItemKind
-
     console = get_console()
     items = list(memory.items())
     console.print()
@@ -119,6 +123,114 @@ def print_messages(memory: Any) -> None:
     console.print()
 
 
+def print_run_replay(run_or_memory: Any) -> None:
+    if isinstance(run_or_memory, Run):
+        _print_event_replay(run_or_memory)
+        return
+    _print_memory_replay(run_or_memory)
+
+
+def _print_event_replay(run: Run) -> None:
+    if not run.state.steps:
+        _print_memory_replay(run.memory)
+        return
+
+    from tui.v2.display import get_display
+    from tui.v2.events import on_event_v2, reset_event_stream_v2
+
+    step_by_id = {step.id: step for step in run.state.steps}
+    replayed_steps: set[str] = set()
+    reset_event_stream_v2()
+
+    for item in run.memory.items():
+        if item.kind == ItemKind.MESSAGE and item.content.get("role") == "user":
+            _print_replayed_user_prompt(str(item.content.get("content") or ""))
+            continue
+
+        step_id = item.metadata.get("step_id")
+        if not step_id or step_id in replayed_steps:
+            continue
+        step = step_by_id.get(step_id)
+        if step is None:
+            continue
+        for event in step.events:
+            on_event_v2(event)
+        replayed_steps.add(step_id)
+
+    for step in run.state.steps:
+        if step.id in replayed_steps:
+            continue
+        for event in step.events:
+            on_event_v2(event)
+        replayed_steps.add(step.id)
+
+    get_display().hide()
+
+
+def _print_replayed_user_prompt(content: str) -> None:
+    console = get_console()
+    console.print()
+    console.print(section_rule())
+    lines = content.splitlines() or [""]
+    first = Text()
+    first.append(f"{GLYPHS['prompt_prefix']} ", style="prompt")
+    first.append(lines[0], style="body")
+    console.print(first)
+    for line in lines[1:]:
+        console.print(Text(f"  {line}", style="body"))
+    console.print(section_rule())
+    console.print()
+
+
+def _print_memory_replay(memory: Any) -> None:
+    console = get_console()
+    items = list(memory.items())
+    if not items:
+        return
+    console.print()
+    console.print(section_rule("replay"))
+    for item in items:
+        if item.kind == ItemKind.MESSAGE:
+            message = item.content
+            role = message.get("role", "")
+            content = message.get("content")
+            tool_calls = message.get("tool_calls")
+            if role == "user" and content:
+                console.print(Text("user", style="accent"))
+                console.print(Padding(Markdown(str(content)), (0, 0, 1, 2)))
+            elif role == "assistant":
+                if content or tool_calls:
+                    console.print(Text("assistant", style="body"))
+                if content:
+                    console.print(Padding(Markdown(str(content)), (0, 0, 1, 2)))
+                if tool_calls:
+                    names = [call.get("function", {}).get("name", "") for call in tool_calls]
+                    console.print(
+                        Padding(
+                            Text(f"tool calls: {', '.join(name for name in names if name)}", style="muted"),
+                            (0, 0, 1, 2),
+                        )
+                    )
+        elif item.kind == ItemKind.TOOL_RESULT:
+            obs = item.content
+            renderer = get_renderer(obs.tool_name)
+            result = renderer.render_result(
+                ToolRenderContext(
+                    name=obs.tool_name,
+                    arguments=obs.arguments,
+                    status=obs.result.status,
+                    result_text=obs.result.text or obs.result.error or "",
+                )
+            )
+            if result is not None:
+                console.print(Padding(result, (0, 0, 1, 2)))
+        elif item.kind == ItemKind.SUMMARY:
+            console.print(Text("summary", style="warning"))
+            console.print(Padding(Markdown(str(item.content)), (0, 0, 1, 2)))
+    console.print(section_rule())
+    console.print()
+
+
 def print_summary(memory: Any) -> None:
     console = get_console()
     latest = memory.latest_summary()
@@ -147,6 +259,29 @@ def print_tools(runtime: Any) -> None:
         line.append(f"risk={d.risk.value}", style="muted")
         console.print(line)
         console.print(Padding(Text(d.description, style="body"), (0, 0, 0, 2)))
+    console.print(section_rule())
+    console.print()
+
+
+def print_runs(runtime: Any) -> None:
+    console = get_console()
+    snapshots = runtime.list_saved_runs()
+    console.print()
+    console.print(section_rule(f"runs · {len(snapshots)}"))
+    if not snapshots:
+        console.print(Text("no saved runs.", style="muted"))
+    for snapshot in snapshots:
+        state = snapshot.state
+        status = "done" if state.get("done") else "incomplete"
+        node = state.get("current_node") or "-"
+        pairs = [
+            ("run", snapshot.run_id),
+            ("graph", snapshot.graph.name or "-"),
+            ("status", status),
+            ("node", str(node)),
+            ("updated", f"{snapshot.updated_at:.0f}"),
+        ]
+        console.print(key_value_lines(pairs, key_style="muted", val_style="body"))
     console.print(section_rule())
     console.print()
 

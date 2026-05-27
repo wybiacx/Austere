@@ -28,24 +28,42 @@ class GraphEngine:
         run: Run,
         *,
         on_event: Callable[[Event], None] | None = None,
+        checkpoint: Callable[[Run], None] | None = None,
     ) -> Run:
+        if run.state.done:
+            return run
         compiled = graph if isinstance(graph, CompiledGraph) else CompiledGraph(graph=graph)
         for key, value in compiled.initial_state.items():
             run.state.data.setdefault(key, value)
         graph_def = compiled.graph
         context_builder = compiled.context_builder or self.context_builder
         current = run.state.current_node or graph_def.entry
-        for _ in range(self.max_steps):
+        if run.state.current_node is None:
             run.state.current_node = current
-            result = await self._run_node(graph_def, run, current, context_builder=context_builder, on_event=on_event)
+            self._checkpoint(run, checkpoint)
+        for _ in range(self.max_steps):
+            try:
+                result = await self._run_node(
+                    graph_def,
+                    run,
+                    current,
+                    context_builder=context_builder,
+                    on_event=on_event,
+                )
+            except Exception:
+                self._checkpoint(run, checkpoint)
+                raise
             next_node = self._next_node(graph_def, current, result, run)
             run.state.iteration += 1
             if result.stop or next_node is None:
                 run.state.current_node = None
                 run.state.done = True
                 self._emit(run, "", "", EventKind.RUN_COMPLETED, {}, on_event)
+                self._checkpoint(run, checkpoint)
                 return run
             current = next_node
+            run.state.current_node = current
+            self._checkpoint(run, checkpoint)
         raise RuntimeError(f"graph exceeded max_steps={self.max_steps}")
 
     async def _run_node(
@@ -65,6 +83,7 @@ class GraphEngine:
         def emit(kind: EventKind, payload: dict) -> None:
             event = Event(run_id=run.id, step_id=step_id, node_id=node_id, kind=kind, payload=payload)
             events.append(event)
+            run.events.append(event)
             if on_event:
                 on_event(event)
 
@@ -222,5 +241,15 @@ class GraphEngine:
         payload: dict,
         on_event: Callable[[Event], None] | None,
     ) -> None:
+        event = Event(run_id=run.id, step_id=step_id, node_id=node_id, kind=kind, payload=payload)
+        run.events.append(event)
         if on_event:
-            on_event(Event(run_id=run.id, step_id=step_id, node_id=node_id, kind=kind, payload=payload))
+            on_event(event)
+
+    def _checkpoint(
+        self,
+        run: Run,
+        checkpoint: Callable[[Run], None] | None,
+    ) -> None:
+        if checkpoint:
+            checkpoint(run)

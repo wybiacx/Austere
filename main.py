@@ -11,6 +11,7 @@ Usage (v2 — core_v2 ReAct graph runtime, M4):
   python main.py --v2
   python main.py --v2 --provider openrouter
   python main.py --v2 --mcp
+  python main.py --v2 --resume latest
   python main.py --v2 --mcp --mcp-mode host --mcp-workspace /home/user/projects
   python main.py --v2 --token-budget 16000 --compact-threshold 0.8 --max-steps 30
   python main.py --v2 --mcp --mcp-mode host --mcp-workspace /tmp/w --minimal-env --env-allow FOO,BAR
@@ -78,6 +79,14 @@ def parse_args() -> argparse.Namespace:
         default="",
         help="(v2 MCP) Extra env vars to inherit (comma-separated), only meaningful with --minimal-env",
     )
+    parser.add_argument(
+        "--resume",
+        nargs="?",
+        const="latest",
+        default=None,
+        metavar="RUN_ID",
+        help="(v2) Load a saved run snapshot and continue it if incomplete (default: latest)",
+    )
     return parser.parse_args()
 
 
@@ -104,6 +113,7 @@ def main():
                     max_steps=args.max_steps,
                     minimal_env=args.minimal_env,
                     env_allow=env_allow,
+                    resume_run_id=args.resume,
                 )
             )
         else:

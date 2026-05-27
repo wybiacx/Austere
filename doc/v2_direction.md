@@ -119,6 +119,65 @@ Node
 5. M2 已完成 policy、artifact、MCP provider、approval/denial 和 audit event 的最小闭环。
 6. M3 已完成 adaptive context + compact 的最小闭环：`AdaptiveHistoryBuilder` 实现 system + latest_summary + 之后全量内容投影；`ContextGateNode` 作为 ReAct 入口在普通 LLM 调用前判断 token threshold 和 `force_compact`；`TokenCounter` 估算 messages + exposed tool schemas；`SummarizeNode` 作为显式 graph 节点生成 summary；`DispatchContextBuilder` + `PolicyContextBuilder` 替代了 `GraphContextBuilder` + `NodeContextPolicy`。
 7. M4 已完成 v2 typed Event → TUI 渲染路径 + v2 ReAct REPL 接入：`tui/v2/events.py` 按 `EventKind` 派发渲染到 `DisplayManager` 和 tool renderer 注册表；`tui/v2/display.py` 用 Rich Spinner 替代原始 thinking 内容输出，并用 incremental markdown commit 避免长内容 scrollback 重复；工具展示改为动作块，文件工具调用阶段只把 path 放到标题里，`left_ruled()` 对 wrapped 后每一行都绘制左侧 `▎`；审批面板对 `write_file` 展示完整内容、对 `update_file` 展示完整 diff + before/after、对 `bash` 只展示完整命令，均不显示无关参数；`app/cli.py`（`austere` CLI）和 `app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py` 装配 v2 ReAct 并启动独立 REPL。
+8. M5 进入 Run 持久化和断点恢复：先实现有版本 snapshot、文件后端和节点边界恢复，不承诺 mid-stream / mid-tool exactly-once 恢复。
+
+## M5: Run 持久化和恢复
+
+M5 的目标是让 `Run` 成为可存档、可恢复的运行对象，而不是把当前 Python 对象图做一次 pickle。恢复对象必须能跨进程重建，且 schema 可演进。
+
+### 目标
+
+- 为 `RunState`、`Step`、`Event`、`MemoryItem`、`ToolObservation`、`ToolCall`、`ToolResult`、`ArtifactRef`、`Artifact`、`ContextWindow` 定义稳定序列化格式。
+- 新增 `RunSnapshot`，保存 run id、schema version、graph identity、state、memory、artifacts、steps 和 events。
+- 新增 `RunStore` 抽象和 `FileRunStore`，以 `.austere/runs/<run_id>/snapshot.json` 为默认本地后端，并用 atomic replace 写入。
+- 支持从 snapshot 恢复为 `Run`，重新传入同一个 `CompiledGraph` 后继续 `GraphEngine.run()`。
+- 明确失败节点恢复策略：默认从 `run.state.current_node` 重试；如果是危险工具的 mid-node 崩溃，后续应进入人工确认，而不是静默重放副作用。
+
+### 非目标
+
+- M5 第一版不序列化 `CompiledGraph`、`Node`、`BaseLLM`、`ToolProvider`、`ToolExecutor` 或 route callable。恢复时由 app/runtime 根据 graph name 和配置重新装配 graph。
+- M5 第一版不保证 LLM stream 中途恢复，也不保证 tool invocation 中途崩溃后的 exactly-once 语义。
+- M5 第一版不引入远程对象存储；artifact 的文件/对象后端可以在后续阶段扩展。
+- `HumanApprovalNode` 可以建立在 M5 的 pause/resume 基础上，但不是 M5a 的前置条件。
+
+### Snapshot 边界
+
+恢复粒度固定为 node boundary：
+
+- node 开始前，`RunState.current_node` 表示即将执行的 node。
+- node 成功并完成路由后，`RunState.current_node` 更新为下一 node。
+- graph 完成时，`current_node = None` 且 `done = True`。
+- node 失败时，`current_node` 保持为失败 node，`done = False`，失败 step 和 `NODE_FAILED` event 进入 snapshot。
+
+这意味着恢复后的默认行为是从 `current_node` 继续。如果失败发生在 `LLMNode`，重试通常是安全的；如果失败发生在 `ToolNode`，尤其是 `WRITES_FS` / `RUNS_CODE` 工具，后续应结合 invocation journal 或 human approval 决定是否重放。
+
+### Schema 形状
+
+Snapshot 顶层建议保持简单：
+
+```json
+{
+  "schema_version": 1,
+  "run_id": "run-id",
+  "graph": {"name": "react", "version": 1},
+  "created_at": 0.0,
+  "updated_at": 0.0,
+  "state": {},
+  "memory": [],
+  "artifacts": [],
+  "steps": [],
+  "events": []
+}
+```
+
+`Artifact.content` 和 `ToolResult.data` 都是 `Any`，因此 codec 必须区分 JSON-safe 值和不可序列化值。M5a 的策略是：JSON-safe 值原样保存，bytes 用 base64 保存，其他对象只保存 `repr` / type 标记并在恢复后降级为 `None`。恢复 agent 需要的上下文主要依赖 tool result text、status、metadata 和 artifact ref，因此这种降级不会破坏常规继续执行。
+
+### 分阶段落地
+
+- M5a（已实现）：新增 `core_v2/persistence/`，完成 snapshot codec、`RunStore` / `FileRunStore` 和 round-trip 测试。
+- M5b（已实现）：调整 `GraphEngine` 的 checkpoint 语义，使 `current_node` 始终表示下一次要执行的 node；增加 interrupted/resume 回归。
+- M5c（已实现）：接入 app 层，支持保存、加载和继续当前 run；v2 REPL 增加 `/runs`、`/save`、`/resume [id|latest]`，并在 REPL 中启用 node-boundary autosave。
+- M5d：补危险工具恢复策略，记录 tool invocation journal，为 `HumanApprovalNode` 和 graph pause/resume 打基础。
 
 ## When To Create A New Repository
 
@@ -155,6 +214,6 @@ M0/M1/M2 已经回答或部分回答的问题：
 - approval/denial 是否需要从 inline callback 升级为 `HumanApprovalNode` 暂停图并支持恢复？
 - 多 phase graph 的 context policy 当前绑定在 `CompiledGraph`，后续是否需要更强的 policy schema？
 - artifact store 是否增加文件系统或对象存储后端？
-- tool audit event 是否需要持久化、查询和重放？
+- tool audit event 是否需要在 M5 snapshot 之外进一步索引、查询和重放？
 - v2 REPL 当前只接 ReAct；PlanSolve / Reflection 何时接入，是否需要新的 graph-aware slash command 模型？
 - `austere` CLI 已作为 v2 推荐入口；v1 仍保留 `main.py`。是否需要进一步合并或废弃 v1？
