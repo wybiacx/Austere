@@ -44,24 +44,38 @@ async def _execute_with_reason_capture(runtime: AgentRuntimeV2, run: Run) -> Non
     try:
         await _run_current_react(runtime, run)
     except KeyboardInterrupt:
-        run.state.data["cancel_reason"] = "user pressed Ctrl+C before the tool ran"
+        run.state.data["cancel_reason"] = "user pressed Ctrl+C before the pending tool call received a result"
+        _checkpoint_cancel_reason(runtime, run)
         raise
     except asyncio.CancelledError:
-        run.state.data["cancel_reason"] = "execution was canceled before the tool ran"
+        run.state.data["cancel_reason"] = "execution was canceled before the pending tool call received a result"
+        _checkpoint_cancel_reason(runtime, run)
         raise
     except RuntimeError as exc:
         if "max_steps" in str(exc):
             run.state.data["cancel_reason"] = (
-                f"reached the max_steps limit ({runtime.max_steps}) before the tool ran"
+                f"reached the max_steps limit ({runtime.max_steps}) before the pending tool call received a result"
             )
         else:
-            run.state.data["cancel_reason"] = f"runtime error before the tool ran: {exc}"
+            run.state.data["cancel_reason"] = (
+                f"runtime error before the pending tool call received a result: {exc}"
+            )
+        _checkpoint_cancel_reason(runtime, run)
         raise
     except Exception as exc:
         run.state.data["cancel_reason"] = (
-            f"unexpected error before the tool ran: {type(exc).__name__}: {exc}"
+            f"unexpected error before the pending tool call received a result: {type(exc).__name__}: {exc}"
         )
+        _checkpoint_cancel_reason(runtime, run)
         raise
+
+
+def _checkpoint_cancel_reason(runtime: AgentRuntimeV2, run: Run) -> None:
+    try:
+        runtime.checkpoint_run(run)
+    except Exception:
+        # Preserve the original execution failure; this save is best-effort.
+        pass
 
 
 async def _run_current_react(runtime: AgentRuntimeV2, run: Run) -> None:

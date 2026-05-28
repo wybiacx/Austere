@@ -283,3 +283,32 @@ async def test_run_react_v2_writes_cancel_reason_on_max_steps(monkeypatch):
     reason = runtime.run.state.data.get("cancel_reason")
     assert reason is not None
     assert "max_steps limit (4)" in reason
+
+
+@pytest.mark.asyncio
+async def test_run_react_v2_autosaves_cancel_reason_on_max_steps(monkeypatch, tmp_path):
+    monkeypatch.setattr("app.runners_v2.on_event_v2", lambda event: None)
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        use_mcp=False,
+        max_steps=4,
+        autosave=True,
+        run_store_path=tmp_path / "runs",
+    )
+    runtime.llm = CalculatorLoopLLM()
+    runtime.executor = ToolExecutor(LocalToolProvider())
+
+    with pytest.raises(RuntimeError, match="max_steps"):
+        await run_react_v2(runtime, "go")
+
+    restored = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        use_mcp=False,
+        run_store_path=tmp_path / "runs",
+    )
+    restored.load_run(runtime.run.id)
+
+    reason = restored.run.state.data.get("cancel_reason")
+    assert reason is not None
+    assert "max_steps limit (4)" in reason
+    assert "pending tool call received a result" in reason
