@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from core_v2.context.memory_store import MemoryStore
+from core_v2.orchestration.context import DispatchContextBuilder, NullContextBuilder
 from core_v2.orchestration.engine import GraphEngine
 from core_v2.orchestration.graph import ConditionalRoute, Edge, Graph
 from core_v2.orchestration.node import NodeContext, NodeResult
@@ -84,3 +85,31 @@ async def test_conditional_route_can_end_without_taking_direct_fallback():
 
     assert run.state.done is True
     assert [step.node_id for step in run.state.steps] == ["start"]
+
+
+@pytest.mark.asyncio
+async def test_dispatch_context_builder_raises_for_unregistered_node():
+    dispatcher = DispatchContextBuilder({"known": NullContextBuilder()})
+
+    with pytest.raises(KeyError, match="no context builder registered"):
+        await dispatcher.build(MemoryStore(), node_id="missing", run_id="r1")
+
+
+@pytest.mark.asyncio
+async def test_dispatch_context_builder_falls_back_to_default_when_provided():
+    fallback = NullContextBuilder()
+    dispatcher = DispatchContextBuilder({}, default=fallback)
+
+    window = await dispatcher.build(MemoryStore(), node_id="anything", run_id="r1")
+
+    assert window.messages == []
+
+
+@pytest.mark.asyncio
+async def test_null_context_builder_returns_empty_window():
+    builder = NullContextBuilder()
+
+    window = await builder.build(MemoryStore(), node_id="tools", run_id="r1")
+
+    assert window.messages == []
+    assert window.tools is None

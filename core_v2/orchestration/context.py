@@ -57,6 +57,19 @@ class PolicyContextBuilder(ContextBuilder):
         )
 
 
+class NullContextBuilder(ContextBuilder):
+    """Returns an empty context window. Use for nodes that don't consume context."""
+
+    async def build(
+        self,
+        _store: MemoryStore,
+        *,
+        node_id: str,
+        run_id: str | None = None,
+    ) -> ContextWindow:
+        return ContextWindow(messages=[])
+
+
 class DispatchContextBuilder(ContextBuilder):
     """Dispatch to per-node ContextBuilder instances by node_id."""
 
@@ -77,7 +90,11 @@ class DispatchContextBuilder(ContextBuilder):
     ) -> ContextWindow:
         builder = self.builders.get(node_id, self.default)
         if builder is None:
-            return ContextWindow(messages=[])
+            raise KeyError(
+                f"DispatchContextBuilder: no context builder registered for node {node_id!r}. "
+                "Register a builder explicitly (use NullContextBuilder for nodes that "
+                "don't consume context) or pass default=... to allow fallback."
+            )
         return await builder.build(store, node_id=node_id, run_id=run_id)
 
 

@@ -5,6 +5,7 @@ from core_v2.context.memory_store import MemoryStore
 from core_v2.llm import BaseLLM
 from core_v2.orchestration.context import (
     DispatchContextBuilder,
+    NullContextBuilder,
     PolicyContextBuilder,
     all_node_text,
     latest_node_text,
@@ -96,6 +97,7 @@ def build_plan_solve_graph(llm: BaseLLM, tool_executor: ToolExecutor) -> Compile
                 build_messages=_executor_messages,
                 build_tools=static_tools(tool_executor.schemas()),
             ),
+            "executor_tools": NullContextBuilder(),
             "summarizer": PolicyContextBuilder(build_messages=_summarizer_messages),
         }
     )

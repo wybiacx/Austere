@@ -7,7 +7,7 @@ from core_v2.context.builders.adaptive import (
 )
 from core_v2.context.token_counter import TiktokenCounter
 from core_v2.llm import BaseLLM
-from core_v2.orchestration.context import DispatchContextBuilder
+from core_v2.orchestration.context import DispatchContextBuilder, NullContextBuilder
 from core_v2.orchestration.graph import ConditionalRoute, Edge, Graph
 from core_v2.orchestration.nodes import ContextGateNode, LLMNode, SummarizeNode, ToolNode
 from core_v2.orchestration.spec import CompiledGraph
@@ -70,6 +70,7 @@ def build_react_graph(
         {
             "gate": llm_context,
             "llm": llm_context,
+            "tools": NullContextBuilder(),
             "compact": compact_context,
         }
     )

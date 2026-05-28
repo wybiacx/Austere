@@ -5,6 +5,7 @@ from core_v2.context.memory_store import MemoryStore
 from core_v2.llm import BaseLLM
 from core_v2.orchestration.context import (
     DispatchContextBuilder,
+    NullContextBuilder,
     PolicyContextBuilder,
     latest_any_node_text,
     latest_node_text,
@@ -108,11 +109,13 @@ def build_reflection_graph(
                 build_messages=_generator_messages,
                 build_tools=static_tools(tool_executor.schemas()),
             ),
+            "generator_tools": NullContextBuilder(),
             "critic": PolicyContextBuilder(build_messages=_critic_messages),
             "improver": PolicyContextBuilder(
                 build_messages=_improver_messages,
                 build_tools=static_tools(tool_executor.schemas()),
             ),
+            "improver_tools": NullContextBuilder(),
         }
     )
     graph = Graph(
