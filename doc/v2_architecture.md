@@ -164,6 +164,8 @@ M2 新增的 runtime event kind 包括：
 
 M5 不序列化 `CompiledGraph`、`Node`、`BaseLLM`、`ToolProvider`、`ToolExecutor` 或 route callable。恢复时由 app/runtime 根据 graph name 和当前配置重新装配 graph，再把恢复出来的 `Run` 交给 `GraphEngine.run()`。
 
+snapshot 顶层 `events` 字段只保存 graph-level events（`step_id == ""`，如 `RUN_COMPLETED`）；node 内 events 留在各自 `Step.events` 中，避免随节点数线性翻倍写盘。`restore_run()` 用 `step_id` 是否为空区分新旧快照：新格式从 `step.events + 顶层 events` 重建 `Run.events`；老格式（顶层包含 step-scoped events）直接采用作为权威值，保证向后兼容不会重复事件。
+
 ## 5. Orchestration
 
 ### Graph
@@ -241,7 +243,7 @@ v2 明确区分 memory、context 和 artifact：
 
 这保证了 tool result 在 memory 中是结构化对象，但给 LLM 的上下文仍符合 OpenAI tool calling 协议。大型 artifact 的完整内容留在 `Run.artifacts`，tool message 只包含 summary/ref。
 
-graph-aware context policy 位于 `orchestration/context.py`，包含 `DispatchContextBuilder`（按 `node_id` 派发到 per-node `ContextBuilder`）、`PolicyContextBuilder`（`build_messages` 回调适配器）和基于 `node_id` / `run_id` 的 memory helper。它不放在 `context/` 层，避免底层 context 依赖 graph 语义。M3 新增 `AdaptiveHistoryBuilder`（`context/builders/adaptive.py`）实现 system + latest_summary + 之后全量内容投影。
+graph-aware context policy 位于 `orchestration/context.py`，包含 `DispatchContextBuilder`（按 `node_id` 派发到 per-node `ContextBuilder`，未注册节点且无 `default` 时抛 `KeyError`）、`PolicyContextBuilder`（`build_messages` 回调适配器）、`NullContextBuilder`（显式声明"无 context 需求"，供 `ToolNode` 等节点注册），以及基于 `node_id` / `run_id` 的 memory helper。它不放在 `context/` 层，避免底层 context 依赖 graph 语义。M3 新增 `AdaptiveHistoryBuilder`（`context/builders/adaptive.py`）实现 system + latest_summary + 之后全量内容投影。
 
 ## 7. Tools
 
@@ -430,7 +432,7 @@ M0/M1/M2 的重点是让 runtime/tool/artifact 抽象可运行并保持分层干
 - `MemoryStore.append_summary()` / `latest_summary()` / `items_after()`：summary 写入和查询。
 - `TokenCounter` / `TiktokenCounter`：token 计数，`TruncationReport` 真实填充；计数输入包含 messages 和 exposed tool schemas。
 - ReAct compact route：两种触发方式 — token threshold (`TruncationReport.overflow_tokens > 0`) 和 `force_compact` flag，均由入口 `ContextGateNode` 在普通 LLM 调用前判断。
-- `DispatchContextBuilder` + `PolicyContextBuilder` 替代 `GraphContextBuilder` + `NodeContextPolicy`：每个 node 持有独立 `ContextBuilder` 实例。
+- `DispatchContextBuilder` + `PolicyContextBuilder` + `NullContextBuilder` 替代 `GraphContextBuilder` + `NodeContextPolicy`：每个 node 持有独立 `ContextBuilder` 实例；未注册节点 raise `KeyError`，工具节点显式 `NullContextBuilder()`。
 - `COMPACT_SYSTEM_PROMPT` + `COMPACT_TASK_MESSAGE`：compact 节点的专用 prompt。
 - M3 回归测试覆盖 adaptive projection、summary node、force_compact、auto threshold 触发、tools schema token 计数，以及 oversized context 不会先打到普通 LLM 分支。
 

@@ -178,7 +178,7 @@ M2-M5 当前已实现：
 - `MCPServerConfig` / `create_default_mcp_server_configs()` / `build_mcp_provider()`（默认启动 `core_v2.mcp.servers.*`）
 - `Graph` / `Edge` / `ConditionalRoute` / `CompiledGraph` / `GraphEngine`
 - `ContextGateNode` / `LLMNode` / `ToolNode` / `SummarizeNode`
-- `DispatchContextBuilder` / `PolicyContextBuilder`
+- `DispatchContextBuilder` / `PolicyContextBuilder` / `NullContextBuilder`
 - `build_react_graph()` (含前置 context gate + compact route) / `build_plan_solve_graph()` / `build_reflection_graph()`
 - `tests/v2/react_playground.py` (含 `--token-budget` / `--compact-threshold` / `/compact` / `/summary` / `/context`)
 - **v2 REPL 接入（M5）**：`app/cli.py`（`austere` CLI，推荐 v2 入口，支持 `--resume [RUN_ID]`）、`app/runtime_v2.py`（`AgentRuntimeV2`：LLM + provider + executor + session `Run`/memory + `FileRunStore` 装配，`ROLE_PROMPT` 由 LLM context builder 注入）、`app/runners_v2.py`（`run_react_v2()` / `resume_react_v2()`：每轮重建 graph，并在 node boundary checkpoint）、`app/repl_v2.py`（独立 REPL 主循环，`/runs` `/save` `/resume [id|latest]`）、`tui/v2/*`（Rich-based display/events/approval/prompt/tool renderer 栈，不 import v1 TUI）、`main.py` 仍保留 `--v2` / `--resume` 入口、`tests/tui/v2` 渲染回归。
@@ -202,7 +202,7 @@ Reflection:       generator <-> generator_tools -> critic -> improver <-> improv
 - `MemoryStore` 存结构化 memory item；`ContextBuilder` 负责投影成模型 messages。
 - `Graph` 只描述拓扑；`CompiledGraph` 携带 graph-level `context_builder`、`initial_state` 和 metadata。
 - direct edge 用 `Edge`；多分支条件路由用 `ConditionalRoute`，route 返回 path label 后由 `path_map` 映射到 node 或 END。
-- `DispatchContextBuilder` 按 `node_id` 派发到 per-node `ContextBuilder` 实例（`AdaptiveHistoryBuilder` / `PolicyContextBuilder` / `FullHistoryBuilder`）。
+- `DispatchContextBuilder` 按 `node_id` 派发到 per-node `ContextBuilder` 实例（`AdaptiveHistoryBuilder` / `PolicyContextBuilder` / `FullHistoryBuilder`）。未注册节点且无 `default` 时抛 `KeyError`，不再静默返回空 window；工具节点显式注册 `NullContextBuilder()` 表示"无 context 需求"。
 - `AdaptiveHistoryBuilder` 纯投影：system + latest `ItemKind.SUMMARY` + summary 之后的所有 message/tool-observation group。不调 LLM，不写 memory。compact 模式下 history 转为纯文本。
 - `SummarizeNode` 显式调用 LLM 生成 summary，返回 `NodeResult.summary`；`GraphEngine._persist_result()` 写入 `ItemKind.SUMMARY`。
 - ReAct compact 触发：入口 `ContextGateNode` 在普通 LLM 调用前检查 `TruncationReport.overflow_tokens > 0`（messages + tools schema token 超阈值）或 `force_compact` flag。
@@ -245,9 +245,9 @@ Reflection:       generator <-> generator_tools -> critic -> improver <-> improv
 `run_bash` 和 `write_file` 在 v1 MCP 配置中被标记为需要用户授权；v2 默认 policy 会对 `RUNS_CODE | WRITES_FS | DANGEROUS` 风险工具要求授权，因此 `run_bash`、`write_file`、`update_file` 都会进入审批。REPL 默认手动授权，遇到这些工具会提供“同意 / 拒绝 / 拒绝并反馈”三种选择。拒绝且无反馈会停止当前 ReAct 回合；拒绝并反馈会取消当前批次剩余工具调用，然后让模型基于反馈重新规划。按 `Shift+Tab` 可在手动授权和自动授权全部操作之间切换，底部状态栏会显示当前授权模式。
 
 `bash_server` 提供多层安全防护：
-- **网络隔离**：sandbox 模式使用 `unshare --net` 创建独立网络 namespace，即使 blocklist 漏过 curl/wget 等下载器也无法发起网络连接。
+- **网络隔离**：sandbox 模式使用 `unshare --net` 创建独立网络 namespace，即使 blocklist 漏过 curl/wget 等下载器也无法发起网络连接。`unshare` 不可用时（macOS、最小化容器镜像）server 启动会 `sys.exit(1)`，不会静默降级。
 - **进程组控制**：子进程在独立进程组中运行（`os.setpgrp`），超时时全组 SIGKILL 终止，不留孤儿进程。
-- **命令 blocklist**：105+ 模式覆盖破坏性文件系统操作（`mkfs`、`dd`、`chmod`/`chown` 等）、提权（`sudo`、`su`、`pkexec`）、系统控制（`shutdown`、`systemctl`、`modprobe`）、信号杀进程（`kill`、`pkill`）、网络外联与下载器（`nc`、`ssh`、`wget`、`curl`、`git clone`）、fork bomb、挂载等。
+- **命令 blocklist**：覆盖破坏性文件系统操作（`mkfs`、`dd`、`chmod`/`chown` 等）、提权（`sudo`、`su`、`pkexec`）、系统控制（`shutdown`、`systemctl`、`modprobe`）、信号杀进程（`kill`、`pkill`）、网络外联与下载器（`nc`、`ssh`、`wget`、`curl`、`git clone`）、fork bomb、挂载、以及间接执行/解码通道（`xargs`、`base64 -d`、`xxd -r`、`bash -c`、`sh -c`、`python -c`、`perl -e`、`node -e`、`eval` 等——这些工具能在运行时把字符串转成命令，绕过静态路径分析；详见 `doc/v2_architecture.md §7 "Sandbox 威胁模型与硬化路线"`）。
 - **路径防护**：禁止 `..` 穿越、tilde 展开和 `$...` shell 变量展开；sandbox 模式禁止绝对路径，host 模式要求绝对路径在 workspace 内，并将 `HOME`/`TMPDIR` 强制映射到 workspace。同时白名单放行 `/dev/null`、`/dev/std{in,out,err}`、`/proc/self/fd/` 等无害设备路径。
 - **`rm` 目标检查**：允许 `rm -r build` 等明确的 workspace 子路径清理，但禁止通配符删除目标、删除当前目录/workspace 根目录/父目录/根目录、以及 workspace 外路径。
 - **敏感环境变量过滤**：子串匹配 API key/token/secret/password/credential/DSN/connection string 等模式，并精确过滤 `DATABASE_URL`、`REDIS_URL`、`SENTRY_DSN` 等常见连接串变量；`--minimal-env` 模式下仅继承白名单变量，可通过 `--env-allow` 额外放行。

@@ -103,7 +103,7 @@ Node
 - `MCPServerConfig` / `create_default_mcp_server_configs()` / `build_mcp_provider()`
 - `Graph` / `Edge` / `ConditionalRoute` / `CompiledGraph` / `GraphEngine`
 - `ContextGateNode` / `LLMNode` / `ToolNode` / `SummarizeNode`
-- `DispatchContextBuilder` / `PolicyContextBuilder`
+- `DispatchContextBuilder` / `PolicyContextBuilder` / `NullContextBuilder`
 - `build_react_graph()`（含前置 context gate + compact route）
 - `build_plan_solve_graph()`
 - `build_reflection_graph()`
@@ -204,7 +204,7 @@ M0/M1/M2 已经回答或部分回答的问题：
 - tool policy/approval/provider invoke 的入口收敛到 `ToolExecutor.execute()`。
 - artifact 作为独立 package，完整内容由 `Run.artifacts` 管理，memory/context 只保存 ref。
 - v2 MCP provider 与 v1 `MCPToolManager` 解耦。
-- `DispatchContextBuilder` + `PolicyContextBuilder` 替代 `GraphContextBuilder` + `NodeContextPolicy`：每个 node 持有独立的 `ContextBuilder` 实例，dispatch 按 `node_id` 派发。
+- `DispatchContextBuilder` + `PolicyContextBuilder` + `NullContextBuilder` 替代 `GraphContextBuilder` + `NodeContextPolicy`：每个 node 持有独立的 `ContextBuilder` 实例，dispatch 按 `node_id` 派发；未注册节点 raise `KeyError`，工具节点显式 `NullContextBuilder()`。
 - adaptive context 是 system + latest `ItemKind.SUMMARY` + summary 之后的完整 message/tool-observation group，不做按 item 数截断。
 - summary 生成是显式 graph 节点（`SummarizeNode`），调用 LLM、写入 `NodeResult.summary`，由 `GraphEngine._persist_result()` 写入 `MemoryStore.append_summary()`。`AdaptiveHistoryBuilder` 只读取已有 latest summary，不调用 LLM、不隐式写 memory。
 - ReAct compact 两种触发方式：token threshold（`TruncationReport.overflow_tokens > 0`，包含 messages 和 exposed tool schemas）和 `force_compact` flag，由入口 `ContextGateNode` 在普通 LLM 调用前判断。默认不在每轮回答结束后 compact。

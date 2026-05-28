@@ -37,7 +37,7 @@ core_v2/
 ├── orchestration/
 │   ├── graph.py                    # Graph, Edge, ConditionalRoute
 │   ├── spec.py                     # CompiledGraph
-│   ├── context.py                  # DispatchContextBuilder + PolicyContextBuilder + node helpers
+│   ├── context.py                  # DispatchContextBuilder + PolicyContextBuilder + NullContextBuilder + node helpers
 │   ├── engine.py                   # GraphEngine
 │   ├── node.py                     # Node protocol, NodeContext, NodeResult
 │   └── nodes/
@@ -152,7 +152,7 @@ tests/tui/v2/
 
 `Event` is the typed event model used by `GraphEngine`, `LLMNode`, and `ToolNode`. M2 adds policy and tool invocation lifecycle events so tool audit can be rendered through the runtime event stream without making the tools layer import runtime types.
 
-`Run.events` stores run-level typed events in addition to per-step events. M5 uses this list for snapshot replay so resume can reconstruct the visible transcript without re-running completed nodes; older snapshots can fall back to per-step events, then memory transcript.
+`Run.events` stores run-level typed events in addition to per-step events. M5 uses this list for snapshot replay so resume can reconstruct the visible transcript without re-running completed nodes; older snapshots can fall back to per-step events, then memory transcript. Snapshot persistence only serializes graph-level events (`step_id == ""`, such as `RUN_COMPLETED`) at the top level — step-scoped events live inside their owning `Step` — so a long session does not double-store every emit. `restore_run()` detects legacy snapshots that carry step events at the top level and treats them as authoritative to avoid duplicating after restore.
 
 ## Persistence Layer
 
@@ -241,7 +241,7 @@ Resume semantics are node-boundary only. `current_node` always means “the next
 
 `orchestration/context.py` provides per-node context dispatch:
 
-`DispatchContextBuilder` dispatches `ContextBuilder.build()` calls to per-node `ContextBuilder` instances by `node_id`. Each node can have a completely different context strategy (e.g., Planner vs Executor in PlanSolve; LLM vs compact in ReAct).
+`DispatchContextBuilder` dispatches `ContextBuilder.build()` calls to per-node `ContextBuilder` instances by `node_id`. Each node can have a completely different context strategy (e.g., Planner vs Executor in PlanSolve; LLM vs compact in ReAct). If a `node_id` is not registered and no `default` is provided, it raises `KeyError` instead of silently returning an empty window — typos and missing registrations surface immediately. `NullContextBuilder` is the explicit "this node has no context" choice and is used for `ToolNode` instances in every built-in graph (`tools`, `executor_tools`, `generator_tools`, `improver_tools`).
 
 `PolicyContextBuilder` adapts `build_messages` / `build_tools` callables into `ContextBuilder` instances. Used by PlanSolve and Reflection graphs for phase-specific message filtering and tool schemas.
 
@@ -279,7 +279,7 @@ Token counting is integrated via `TokenCounter`; when `estimated_tokens > token_
 
 `PolicyContextBuilder` adapts `build_messages` / `build_tools` callables into `ContextBuilder` instances, with optional token counting and overflow reporting.
 
-`DispatchContextBuilder` dispatches to per-node `ContextBuilder` instances by `node_id`.
+`DispatchContextBuilder` dispatches to per-node `ContextBuilder` instances by `node_id`. Unregistered nodes without a `default` raise `KeyError`; `NullContextBuilder` is the explicit "no context" registration for tool nodes.
 
 ## Tools Layer
 
