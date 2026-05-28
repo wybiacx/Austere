@@ -128,7 +128,7 @@ M5 已完成：Run 持久化和 node-boundary 恢复。`core_v2/persistence/` �
 
 `pending_tool_calls` 是 LLM node 和 tool node 之间的显式协议。`LLMNode` 产出 tool calls 后由 `GraphEngine` 写入；`ConditionalRoute` 根据它决定是否路由到 `ToolNode`；`ToolNode` 完成 observations 后由 `GraphEngine` 清空。
 
-`data` 保留给后续实验，但不再承载 ReAct tool call 主路径。
+`data` 承载 `force_compact`、`cancel_reason` 等控制信号，不再用于 ReAct tool call 主路径。
 
 ### Step / Event
 
@@ -140,7 +140,7 @@ M5 已完成：Run 持久化和 node-boundary 恢复。`core_v2/persistence/` �
 - duration
 - 该 step 内产生的 events
 
-`StepOutput` 当前包含文本、reasoning、error、tool calls、tool observations。
+`StepOutput` 当前包含文本、reasoning、reasoning_details、outcome、error、tool calls、tool observations。
 
 `Event` 是 typed event，包含 `run_id`、`step_id`、`node_id`、`kind`、`payload`、timestamp。`GraphEngine` 在 node start/completed/failed 和 run completed 时发事件，`LLMNode` 发 streaming 事件，`ToolNode` 发 tool lifecycle 和从 tools audit 适配来的事件。
 

@@ -58,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--token-budget",
         type=int,
-        default=800000,
+        default=200000,
         help="Context token budget before compact triggers",
     )
     parser.add_argument(

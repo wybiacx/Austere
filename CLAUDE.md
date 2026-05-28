@@ -149,6 +149,7 @@ Reference docs:
 | `tui/v2/display.py` | v2: `DisplayManager` singleton (one Rich `Live`, modes `idle/thinking/streaming`, incremental paragraph commit, code-block-aware) |
 | `tui/v2/tool_renderers.py` | v2: extensible tool renderer registry — base `ToolRenderer`, built-in renderers and aliases, `register()` / `get_renderer()` |
 | `tui/v2/events.py` | v2: `on_event_v2()`, `reset_event_stream_v2()` — typed Event dispatch into `DisplayManager` + tool renderer registry |
+| `tui/v2/markdown_stream.py` | v2: `split_committable_markdown()` — code-block-aware paragraph boundary detection for incremental commit |
 | `tui/v2/approval.py` | v2: `on_tool_approval_v2()` — Rich Panel approval UI driving `select_prompt_v2` |
 | `tui/v2/renderer.py` | v2: static screens — `print_banner / print_help / print_messages / print_stats / print_tools / print_summary` |
 

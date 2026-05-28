@@ -111,6 +111,7 @@ tui/v2/                             # v2 own Rich-based TUI（完全独立于 v1
 ├── display.py                      # DisplayManager 单 Live 协调 idle/thinking/streaming，含 markdown 增量 commit
 ├── tool_renderers.py               # ToolRenderer 注册表 + 内置 renderer/alias（核心扩展点）
 ├── events.py                       # on_event_v2 / reset_event_stream_v2 — EventKind 分发到 display + tool registry
+├── markdown_stream.py              # split_committable_markdown — 代码块安全的段落边界检测
 ├── approval.py                     # on_tool_approval_v2 — Rich Panel + select_prompt
 └── renderer.py                     # 静态屏 banner / help / messages / stats / tools / summary / error / info
 
@@ -148,7 +149,7 @@ tests/tui/v2/
 
 `pending_tool_calls` remains the explicit protocol between `LLMNode` and `ToolNode`. `LLMNode` emits typed `ToolCall` objects, `GraphEngine` stores them on `RunState`, and `ToolNode` consumes them into `ToolObservation` objects.
 
-`Step` records one node execution: input `ContextWindow`, `StepOutput`, usage, duration, and typed events. `StepOutput` stores text, reasoning, errors, tool calls, tool observations, and outcome.
+`Step` records one node execution: input `ContextWindow`, `StepOutput`, usage, duration, and typed events. `StepOutput` stores text, reasoning, reasoning_details, outcome, errors, tool calls, and tool observations.
 
 `Event` is the typed event model used by `GraphEngine`, `LLMNode`, and `ToolNode`. M2 adds policy and tool invocation lifecycle events so tool audit can be rendered through the runtime event stream without making the tools layer import runtime types.
 

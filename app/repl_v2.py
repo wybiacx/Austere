@@ -36,7 +36,7 @@ async def repl_v2(
     use_mcp: bool = False,
     mcp_mode: str = "sandbox",
     mcp_workspace: list[str] | None = None,
-    token_budget: int = 800000,
+    token_budget: int = 200000,
     compact_threshold: float = 0.8,
     max_steps: int = 60,
     minimal_env: bool = False,
