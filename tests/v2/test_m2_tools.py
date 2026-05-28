@@ -505,6 +505,31 @@ async def test_m2_mcp_provider_connect_discovers_tools_and_closes(monkeypatch):
     assert closed == {"stdio": True, "session": True}
 
 
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_close_resets_state_even_when_aclose_raises():
+    provider = MCPToolProvider([MCPServerConfig(name="safe", command="python")])
+
+    class FailingStack:
+        async def aclose(self):
+            raise RuntimeError("boom")
+
+    provider._exit_stack = FailingStack()
+    provider._sessions["safe"] = object()
+    provider._tool_map["t"] = "safe"
+    provider._schemas.append({"function": {"name": "t"}})
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await provider.close()
+
+    assert provider._exit_stack is None
+    assert provider._sessions == {}
+    assert provider._tool_map == {}
+    assert provider._schemas == []
+
+    # Second close on a now-reset provider is a no-op (not a double exception).
+    await provider.close()
+
+
 def test_m2_mcp_config_factory_builds_default_server_configs(monkeypatch):
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
 

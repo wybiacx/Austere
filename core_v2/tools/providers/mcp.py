@@ -106,13 +106,21 @@ class MCPToolProvider(ToolProvider):
             raise
 
     async def close(self) -> None:
-        if self._exit_stack:
+        if self._exit_stack is None:
+            return
+        try:
             await self._exit_stack.aclose()
-        self._exit_stack = None
-        self._sessions.clear()
-        self._tool_map.clear()
-        self._definitions.clear()
-        self._schemas.clear()
+        finally:
+            # Subprocesses are reaped by the MCP SDK's stdio_client (process
+            # group SIGTERM/SIGKILL escalation), so even if aclose() re-raises
+            # the children are gone. Reset our own bookkeeping unconditionally
+            # so a failed close doesn't strand the provider in a half-open
+            # state that blocks future connect() attempts.
+            self._exit_stack = None
+            self._sessions.clear()
+            self._tool_map.clear()
+            self._definitions.clear()
+            self._schemas.clear()
 
     def list(self) -> list[ToolDefinition]:
         self._ensure_connected()
