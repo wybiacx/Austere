@@ -199,6 +199,45 @@ def test_m5_restore_rejects_unknown_schema_version():
         restore_run(snapshot)
 
 
+def test_m5_snapshot_does_not_double_store_step_scoped_events():
+    run = _make_run()
+    run_completed = Event(
+        run_id="run_m5",
+        step_id="",
+        node_id="",
+        kind=EventKind.RUN_COMPLETED,
+        payload={},
+        ts=200.0,
+    )
+    run.events.append(run_completed)
+
+    snapshot = snapshot_run(run)
+
+    # Top-level events must only contain graph-level events (step_id == "").
+    # Step-scoped events live inside their owning Step.
+    assert [event["kind"] for event in snapshot.events] == [EventKind.RUN_COMPLETED.value]
+    assert all(not event["step_id"] for event in snapshot.events)
+
+    restored = restore_run(snapshot)
+    kinds = [event.kind for event in restored.events]
+    assert EventKind.TOOL_CALL_COMPLETED in kinds  # came from step.events
+    assert EventKind.RUN_COMPLETED in kinds  # came from top-level
+    assert kinds.count(EventKind.TOOL_CALL_COMPLETED) == 1  # no duplication
+
+
+def test_m5_restore_is_backwards_compatible_with_legacy_full_event_list():
+    # Build a snapshot dict in the legacy shape (every event at top level,
+    # including step-scoped ones) and assert restore_run does not duplicate.
+    snapshot = snapshot_run(_make_run())
+    legacy_dict = snapshot_to_dict(snapshot)
+    step_event_data = legacy_dict["steps"][0]["events"][0]
+    legacy_dict["events"] = [step_event_data]  # mimic old codec output
+
+    restored = restore_run(legacy_dict)
+    kinds = [event.kind for event in restored.events]
+    assert kinds.count(EventKind.TOOL_CALL_COMPLETED) == 1
+
+
 class TextNode:
     def __init__(self, id: str, text: str):
         self.id = id

@@ -31,8 +31,12 @@ def snapshot_run(
 ) -> RunSnapshot:
     """Convert a live Run into a versioned, JSON-serializable snapshot."""
     now = time.time()
-    run_events = getattr(run, "events", None)
-    events = list(run_events) if run_events else _events_from_steps(run.state.steps)
+    # Step-scoped events are persisted inside each Step. Persist only
+    # graph-level events (those not attached to a step, e.g. RUN_COMPLETED)
+    # at the top level — otherwise every event would be serialized twice and
+    # the snapshot would grow linearly with two events per emit.
+    run_events = getattr(run, "events", None) or []
+    graph_events = [event for event in run_events if not event.step_id]
     return RunSnapshot(
         schema_version=SNAPSHOT_SCHEMA_VERSION,
         run_id=run.id,
@@ -47,7 +51,7 @@ def snapshot_run(
         memory=[_encode_memory_item(item) for item in run.memory.items()],
         artifacts=[_encode_artifact(artifact) for artifact in run.artifacts.list()],
         steps=[_encode_step(step) for step in run.state.steps],
-        events=[_encode_event(event) for event in events],
+        events=[_encode_event(event) for event in graph_events],
     )
 
 
@@ -70,7 +74,15 @@ def restore_run(snapshot: RunSnapshot | dict[str, Any]) -> Run:
     state.steps = [_decode_step(step_data) for step_data in snapshot.steps]
     run = Run(id=snapshot.run_id, memory=memory, state=state, artifacts=artifacts)
     if hasattr(run, "events"):
-        run.events = [_decode_event(event_data) for event_data in snapshot.events]
+        top_level = [_decode_event(event_data) for event_data in snapshot.events]
+        # Legacy snapshots stored every event at the top level. Detect that
+        # via the presence of step-scoped events in the top-level list and
+        # treat it as authoritative; new snapshots only carry graph-level
+        # events here and we reconstruct the rest from step.events.
+        if any(event.step_id for event in top_level):
+            run.events = top_level
+        else:
+            run.events = _events_from_steps(state.steps) + top_level
     return run
 
 
