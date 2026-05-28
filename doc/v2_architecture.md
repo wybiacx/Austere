@@ -266,7 +266,24 @@ graph-aware context policy 位于 `orchestration/context.py`，包含 `DispatchC
 
 v2 MCP filesystem server 目前暴露 `read_file`、`write_file`、`update_file`、`list_directory`、`grep`、`file_info`。其中 `update_file(path, old_text, new_text, expected_replacements=1, ...)` 是面向 review 的精确更新工具：只有 `old_text` 的非重叠匹配次数等于 `expected_replacements` 时才写入文件，否则返回错误且不修改文件；成功时返回 unified diff。默认 policy 把 `update_file` 标记为 `WRITES_FS`，因此和 `write_file` 一样进入审批。
 
-v2 MCP bash server 暴露 `run_bash`，支持 sandbox/host 双模式。sandbox 模式在独立临时目录（`tempfile.mkdtemp`）中运行，具有 tight resource limits（CPU 60s、memory 512MB、fd 256）、网络 namespace 隔离（`unshare --net`，阻止任何网络外联）和进程组控制（`os.setpgrp` + `os.killpg`，超时时全组终止不留孤儿进程），禁止绝对路径和 tilde 路径；host 模式在 workspace 目录运行，并将 `HOME`/`TMPDIR` 强制映射到 workspace，具有宽松 limits（CPU 300s、memory 4GB、fd 1024）和进程组控制，绝对路径需落在 workspace 内。两种模式均包含：命令 blocklist（105+ 模式，覆盖破坏性文件系统操作、提权、系统控制、信号杀进程、防火墙、网络外联/下载器、fork bomb、挂载等）、敏感环境变量过滤（子串匹配 API key/token/secret/password/credential/DSN/connection string 等模式 + 精确匹配 `DATABASE_URL`/`REDIS_URL`/`SENTRY_DSN` 等常见连接串变量）、`rm` 目标安全检查（禁止通配符、禁止删除 workspace 根目录/当前目录/父目录/根目录）、路径穿越防护（禁止 `..`、tilde 和 `$...` shell 变量展开）、safe path 白名单（`/dev/null`、`/dev/std{in,out,err}`、`/proc/self/fd/` 等无害设备路径可正常访问）、50K 字符输出截断、默认 30s 超时（最大 sandbox 120s / host 600s）、以及 `umask 0o077`。支持 `--minimal-env`（仅继承白名单环境变量）和 `--env-allow`（额外放行指定变量）CLI 参数。默认 policy 将其标记为 `RUNS_CODE | DANGEROUS`，因此进入审批。
+v2 MCP bash server 暴露 `run_bash`，支持 sandbox/host 双模式。sandbox 模式在独立临时目录（`tempfile.mkdtemp`）中运行，具有 tight resource limits（CPU 60s、memory 512MB、fd 256）、网络 namespace 隔离（`unshare --net`，阻止任何网络外联）和进程组控制（`os.setpgrp` + `os.killpg`，超时时全组终止不留孤儿进程），禁止绝对路径和 tilde 路径；启动时若 `unshare` 不可用（macOS、最小化容器镜像）会立刻 `sys.exit(1)`，不会静默降级。host 模式在 workspace 目录运行，并将 `HOME`/`TMPDIR` 强制映射到 workspace，具有宽松 limits（CPU 300s、memory 4GB、fd 1024）和进程组控制，绝对路径需落在 workspace 内。两种模式均包含：命令 blocklist（覆盖破坏性文件系统操作、提权、系统控制、信号杀进程、防火墙、网络外联/下载器、fork bomb、挂载、以及 `xargs / base64 -d / xxd -r / bash -c / sh -c / python -c / perl -e / node -e / eval` 等间接执行与解码通道）、敏感环境变量过滤（子串匹配 API key/token/secret/password/credential/DSN/connection string 等模式 + 精确匹配 `DATABASE_URL`/`REDIS_URL`/`SENTRY_DSN` 等常见连接串变量）、`rm` 目标安全检查（禁止通配符、禁止删除 workspace 根目录/当前目录/父目录/根目录）、路径穿越防护（禁止 `..`、tilde 和 `$...` shell 变量展开）、safe path 白名单（`/dev/null`、`/dev/std{in,out,err}`、`/proc/self/fd/` 等无害设备路径可正常访问）、50K 字符输出截断、默认 30s 超时（最大 sandbox 120s / host 600s）、以及 `umask 0o077`。支持 `--minimal-env`（仅继承白名单环境变量）和 `--env-allow`（额外放行指定变量）CLI 参数。默认 policy 将其标记为 `RUNS_CODE | DANGEROUS`，因此进入审批。
+
+#### Sandbox 威胁模型与硬化路线
+
+当前 sandbox 模式的边界**只是「网络 + 临时 cwd + 资源 + 静态命令检查」**，**不包括文件系统隔离**。`unshare --net` 只切网络 namespace，`tempfile.mkdtemp` 只是把 cwd / `HOME` / `TMPDIR` 重定向到临时目录——subprocess 仍然能用绝对路径（如果绕过 path guard）读到主机的 `/etc/passwd`、`~/.ssh/id_rsa` 等。Path guard 用 `_ABS_PATH_RE` + `shlex.split` 做**静态字符串扫描**，无法穿透 `shell=True` 后的 shell 运行时语义。已验证的两类绕过手段：
+
+1. **编码隐藏字面量**：`printf "\x2fetc\x2fpasswd" | xargs cat` —— `/` 以 hex 形式写入，静态扫描看不到绝对路径，`xargs` 把 printf stdout 转成 `cat` 的参数。
+2. **解码再 pipe 到 shell**：`echo Y2F0IC9ldGMvcGFzc3dk | base64 -d | sh` —— 命令以 base64 形式传入，运行时解码后由 `sh` 执行。
+
+**已采取的应对（方案 A，落地于 commit）**：扩展 blocklist 拦截「字符串→命令」的常见通道（`xargs / base64 -d / xxd -r / bash -c / sh -c / zsh -c / python -c / python3 -c / perl -e / perl -E / ruby -e / node -e / node -p / node --eval / eval`）。这能拦下已知 PoC，但**不关闭整个攻击面**——攻击者只要找到任意能把字符串转成命令并跨进程边界的工具（FIFO + nohup、tmux send-keys、写文件后 source 等），blocklist 就需要继续扩展。属于治标，不治本。
+
+**长期方向（方案 C，尚未实现）**：sandbox 模式真正落实**文件系统隔离**。Linux 下用 `unshare --mount --pid --net` 同时切三个 namespace，再用 `pivot_root` 或 `chroot` 把临时目录作为新根，仅 bind-mount 必要的只读路径（`/bin`、`/usr`、Python 运行时）。这样即使 LLM 学会任何新型间接执行手段，subprocess 在 fs 层面也无法触及 workspace 之外的文件。落地需要：
+
+- 在容器/Linux 主机检测 mount namespace 支持，缺失时拒绝启动 sandbox（与现行 `unshare --net` 检测保持一致语义）。
+- 设计 bind-mount 白名单（解释器、库、用户数据），并通过 CLI 参数允许扩展。
+- 处理 fork 子进程在 PID namespace 内的 reap 行为，避免 zombie。
+
+macOS 没有 mount namespace 等价物，sandbox 模式将继续受 OS 平台限制（与 `unshare --net` 同样的局限）。host 模式不受方案 C 影响——它本来就承诺 workspace 边界、不承诺命令安全，由 policy + approval 负责守住边界。
 
 数据流：
 

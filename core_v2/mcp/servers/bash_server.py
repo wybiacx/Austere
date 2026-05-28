@@ -243,6 +243,30 @@ _BLOCKED = [
     "setfattr ",
     "write /dev",
     "cat /dev/sd",
+    # Indirect execution / string-to-command channels. Static path / blocklist
+    # analysis cannot see through these — a path like /etc/passwd can be
+    # synthesized at runtime via printf "\x2f..." | xargs cat, or commands
+    # can arrive base64-encoded and be piped to `sh`. Block the common
+    # "decode-or-construct then execute" tools instead of trying to outsmart
+    # them statically. This does NOT close the class — see
+    # doc/v2_architecture.md §7 "Sandbox 威胁模型与硬化路线".
+    "xargs ",
+    "base64 -d",
+    "base64 --decode",
+    "xxd -r",
+    "xxd --revert",
+    "bash -c",
+    "sh -c",
+    "zsh -c",
+    "python -c",
+    "python3 -c",
+    "perl -e",
+    "perl -E",
+    "ruby -e",
+    "node -e",
+    "node -p",
+    "node --eval",
+    "eval ",
 ]
 
 

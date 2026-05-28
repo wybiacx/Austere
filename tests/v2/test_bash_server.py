@@ -57,6 +57,53 @@ def test_bash_server_rejects_shell_variable_paths_in_host_mode():
             raise AssertionError(f"command was not rejected: {command}")
 
 
+def test_bash_server_blocks_indirect_execution_and_decode_channels():
+    # Static path/blocklist analysis cannot see through indirect-execution
+    # channels (xargs, base64 -d, bash -c, python -c, …). Block the channels
+    # themselves. Verified PoCs that previously slipped through:
+    blocked_vectors = [
+        'printf "\\x2fetc\\x2fpasswd" | xargs cat',  # hex path + xargs
+        "echo Y2F0IC9ldGMvcGFzc3dk | base64 -d | sh",  # base64 -> sh
+        "echo xxxx | xxd -r -p | bash",  # xxd reverse + bash
+        'bash -c "cat /etc/passwd"',
+        "sh -c ls",
+        "zsh -c ls",
+        'python -c "import os"',
+        'python3 -c "import os"',
+        'perl -e "system()"',
+        'perl -E "say q(x)"',
+        'ruby -e "puts 1"',
+        'node -e "require(0)"',
+        "node -p 1",
+        "node --eval 1",
+        "eval echo hi",
+    ]
+    for cmd in blocked_vectors:
+        try:
+            bash_server._check_blocked(cmd)
+        except ValueError as exc:
+            assert "command blocked for safety" in str(exc)
+        else:
+            raise AssertionError(f"expected to block: {cmd}")
+
+
+def test_bash_server_allows_common_legitimate_commands():
+    # Sanity: blocklist expansion must not break ordinary usage.
+    for cmd in (
+        "cat workspace/file.txt",
+        "grep TODO src/",
+        "echo hello",
+        "python script.py",
+        "python3 -m pytest",
+        "node app.js",
+        "ls -la",
+        "find . -name '*.py'",
+        "awk '{print $1}' file",
+        "tr a-z A-Z < file",
+    ):
+        bash_server._check_blocked(cmd)
+
+
 def test_bash_server_sandbox_mode_requires_unshare(monkeypatch, capsys):
     monkeypatch.setattr(bash_server, "_UNSHARE_AVAILABLE", False)
     monkeypatch.setattr("sys.argv", ["bash_server", "--mode", "sandbox"])
