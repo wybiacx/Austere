@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from app.config import ROLE_PROMPT
@@ -50,6 +52,15 @@ class FinalOnlyLLM:
     async def generate_stream(self, messages, tools=None):
         yield StreamChunk(delta_type="text", text="ok")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
+
+
+def test_runtime_v2_default_run_store_is_under_home_austere():
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        use_mcp=False,
+    )
+
+    assert runtime.run_store.root == Path.home() / ".austere"
 
 
 @pytest.mark.asyncio

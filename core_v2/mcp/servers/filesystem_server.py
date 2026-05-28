@@ -268,19 +268,24 @@ def _walk_dir(root: str, entries: list[dict], max_depth: int, current_depth: int
         return
     try:
         with os.scandir(root) as it:
-            for item in sorted(it, key=lambda e: (not e.is_dir(), e.name.lower())):
+            for item in sorted(
+                it,
+                key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower()),
+            ):
                 try:
-                    st = item.stat()
+                    st = item.stat(follow_symlinks=False)
                 except OSError:
                     st = None
+                is_symlink = item.is_symlink()
+                is_dir = item.is_dir(follow_symlinks=False)
                 entry = {
                     "name": item.name,
-                    "type": "dir" if item.is_dir() else "file",
+                    "type": "symlink" if is_symlink else ("dir" if is_dir else "file"),
                     "size": st.st_size if st else 0,
                     "modified": datetime.datetime.fromtimestamp(st.st_mtime, tz=datetime.UTC).isoformat() if st else "",
                 }
                 entries.append(entry)
-                if item.is_dir() and current_depth < max_depth:
+                if is_dir and current_depth < max_depth:
                     _walk_dir(item.path, entries, max_depth, current_depth + 1)
     except PermissionError:
         pass

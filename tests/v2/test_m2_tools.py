@@ -429,6 +429,20 @@ def test_m2_mcp_provider_requires_connect_before_use():
         provider.schemas()
 
 
+def test_m2_mcp_server_config_from_mapping_preserves_env_options():
+    config = MCPServerConfig.from_mapping(
+        {
+            "name": "bash",
+            "command": "python",
+            "minimal_env": True,
+            "env_allow": ["FOO", "BAR"],
+        }
+    )
+
+    assert config.minimal_env is True
+    assert config.env_allow == ["FOO", "BAR"]
+
+
 @pytest.mark.asyncio
 async def test_m2_mcp_provider_connect_discovers_tools_and_closes(monkeypatch):
     captured = {}

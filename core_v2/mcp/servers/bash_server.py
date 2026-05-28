@@ -80,6 +80,7 @@ _SENSITIVE_PATTERNS = re.compile(
 
 _SENSITIVE_EXACT = frozenset(
     {
+        "ANTHROPIC_API_KEY",
         "AWS_ACCESS_KEY_ID",
         "AWS_SECRET_ACCESS_KEY",
         "AWS_SESSION_TOKEN",
@@ -87,6 +88,7 @@ _SENSITIVE_EXACT = frozenset(
         "DB_URL",
         "DATABASE_URL_PRIMARY",
         "DATABASE_URL_REPLICA",
+        "DEEPSEEK_API_KEY",
         "REDIS_URL",
         "REDISCLOUD_URL",
         "RABBITMQ_URL",
@@ -96,6 +98,9 @@ _SENSITIVE_EXACT = frozenset(
         "OPENSEARCH_URL",
         "GCP_CREDENTIALS",
         "GOOGLE_APPLICATION_CREDENTIALS",
+        "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "TAVILY_API_KEY",
         "AZURE_CONNECTION_STRING",
         "AZURE_STORAGE_CONNECTION_STRING",
     }
@@ -105,7 +110,7 @@ _SENSITIVE_EXACT = frozenset(
 def _is_sensitive(name: str) -> bool:
     if name in _SENSITIVE_EXACT:
         return True
-    return bool(_SENSITIVE_PATTERNS.match(name))
+    return bool(_SENSITIVE_PATTERNS.search(name))
 
 
 def _build_env(cwd: str, *, sandbox: bool) -> dict[str, str]:
@@ -119,8 +124,8 @@ def _build_env(cwd: str, *, sandbox: bool) -> dict[str, str]:
         env["HOME"] = cwd
         env["TMPDIR"] = cwd
     else:
-        env.setdefault("HOME", cwd)
-        env.setdefault("TMPDIR", cwd)
+        env["HOME"] = cwd
+        env["TMPDIR"] = cwd
     if "PATH" not in env:
         env["PATH"] = "/usr/bin:/bin"
     return env
@@ -282,6 +287,9 @@ def _is_safe_path(token: str) -> bool:
 
 
 def _check_path_token(token: str, roots: list[str] | None) -> None:
+    if "$" in token:
+        raise ValueError(f"shell expansion is not allowed in paths: {token}")
+
     if token.startswith("~"):
         raise ValueError(f"home-directory paths are not allowed: {token}")
 

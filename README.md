@@ -238,7 +238,7 @@ Reflection:       generator <-> generator_tools -> critic -> improver <-> improv
 |---|---|---|---|
 | `safe_server` | calculate, get_current_time, web_search, text_count, regex_match, json_parse, date_math, hash_text, run_python | 始终相同（无文件/命令副作用；web_search 是只读网络请求） | — |
 | `filesystem_server` | v1: read_file, write_file；v2: read_file, write_file, update_file, list_directory, grep, file_info | 私有 temp root，仅相对路径 | workspace 白名单，`realpath` 防符号链接绕过 |
-| `bash_server` | run_bash | 私有 temp cwd + 受限 env + 路径防护 + tight resource limits | workspace 为 CWD + 受限 env + 命令 blocklist + workspace 路径防护 |
+| `bash_server` | run_bash | 私有 temp cwd + 受限 env + 路径防护 + tight resource limits | workspace 为 CWD/HOME/TMPDIR + 受限 env + 命令 blocklist + workspace 路径防护 |
 
 `safe_server` 中的 `web_search` 使用 Tavily，并在调用时懒加载客户端；如果 `TAVILY_API_KEY` 不存在会返回错误但不会影响 MCP server 启动。`core/mcp/config.py` 会把父进程中的 `TAVILY_API_KEY` 显式转发给 safe server 子进程。
 
@@ -248,7 +248,7 @@ Reflection:       generator <-> generator_tools -> critic -> improver <-> improv
 - **网络隔离**：sandbox 模式使用 `unshare --net` 创建独立网络 namespace，即使 blocklist 漏过 curl/wget 等下载器也无法发起网络连接。
 - **进程组控制**：子进程在独立进程组中运行（`os.setpgrp`），超时时全组 SIGKILL 终止，不留孤儿进程。
 - **命令 blocklist**：105+ 模式覆盖破坏性文件系统操作（`mkfs`、`dd`、`chmod`/`chown` 等）、提权（`sudo`、`su`、`pkexec`）、系统控制（`shutdown`、`systemctl`、`modprobe`）、信号杀进程（`kill`、`pkill`）、网络外联与下载器（`nc`、`ssh`、`wget`、`curl`、`git clone`）、fork bomb、挂载等。
-- **路径防护**：禁止 `..` 穿越和 tilde 展开；sandbox 模式禁止绝对路径，host 模式要求绝对路径在 workspace 内。同时白名单放行 `/dev/null`、`/dev/std{in,out,err}`、`/proc/self/fd/` 等无害设备路径。
+- **路径防护**：禁止 `..` 穿越、tilde 展开和 `$...` shell 变量展开；sandbox 模式禁止绝对路径，host 模式要求绝对路径在 workspace 内，并将 `HOME`/`TMPDIR` 强制映射到 workspace。同时白名单放行 `/dev/null`、`/dev/std{in,out,err}`、`/proc/self/fd/` 等无害设备路径。
 - **`rm` 目标检查**：允许 `rm -r build` 等明确的 workspace 子路径清理，但禁止通配符删除目标、删除当前目录/workspace 根目录/父目录/根目录、以及 workspace 外路径。
 - **敏感环境变量过滤**：子串匹配 API key/token/secret/password/credential/DSN/connection string 等模式，并精确过滤 `DATABASE_URL`、`REDIS_URL`、`SENTRY_DSN` 等常见连接串变量；`--minimal-env` 模式下仅继承白名单变量，可通过 `--env-allow` 额外放行。
 - **资源限制**：sandbox CPU 60s / memory 512MB / fd 256；host CPU 300s / memory 4GB / fd 1024。

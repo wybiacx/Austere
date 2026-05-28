@@ -170,6 +170,9 @@ async def _load_for_resume(runtime: AgentRuntimeV2, run_id: str) -> None:
     except FileNotFoundError:
         print_error(f"saved run not found: {run_id}")
         return
+    except ValueError as exc:
+        print_error(str(exc))
+        return
     status = "done" if snapshot.state.get("done") else "incomplete"
     node = snapshot.state.get("current_node") or "-"
     print_info(f"loaded run: {snapshot.run_id} ({status}, node={node})")

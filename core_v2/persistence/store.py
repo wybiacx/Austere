@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -25,7 +26,7 @@ class FileRunStore:
     root: Path | str = Path.home() / ".austere"
 
     def __post_init__(self) -> None:
-        self.root = Path(self.root)
+        self.root = Path(self.root).expanduser()
 
     def save(self, snapshot: RunSnapshot) -> None:
         run_dir = self._run_dir(snapshot.run_id)
@@ -68,7 +69,20 @@ class FileRunStore:
             return
 
     def _run_dir(self, run_id: str) -> Path:
-        return self.root / run_id
+        self._validate_run_id(run_id)
+        root = self.root.resolve(strict=False)
+        run_dir = (root / run_id).resolve(strict=False)
+        try:
+            run_dir.relative_to(root)
+        except ValueError as exc:
+            raise ValueError(f"invalid run id: {run_id!r}") from exc
+        return run_dir
 
     def _snapshot_path(self, run_id: str) -> Path:
         return self._run_dir(run_id) / "snapshot.json"
+
+    def _validate_run_id(self, run_id: str) -> None:
+        if not run_id or run_id in {".", ".."}:
+            raise ValueError(f"invalid run id: {run_id!r}")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", run_id):
+            raise ValueError(f"invalid run id: {run_id!r}")

@@ -184,6 +184,14 @@ def test_m5_file_run_store_saves_loads_lists_and_deletes(tmp_path):
     assert store.list() == []
 
 
+def test_m5_file_run_store_rejects_path_like_run_ids(tmp_path):
+    store = FileRunStore(tmp_path / "runs")
+
+    for run_id in ("../outside", "/tmp/outside", "nested/run", ".", ""):
+        with pytest.raises(ValueError, match="invalid run id"):
+            store.load(run_id)
+
+
 def test_m5_restore_rejects_unknown_schema_version():
     snapshot = RunSnapshot(schema_version=999, run_id="run_bad")
 

@@ -33,6 +33,8 @@ class MCPServerConfig:
             cwd=config.get("cwd"),
             risk_overrides={name: _coerce_risk(risk) for name, risk in config.get("risk_overrides", {}).items()},
             metadata=dict(config.get("metadata", {})),
+            minimal_env=bool(config.get("minimal_env", False)),
+            env_allow=list(config.get("env_allow", [])),
         )
 
 
