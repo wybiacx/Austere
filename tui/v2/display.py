@@ -6,21 +6,23 @@
 - 因此整个 v2 TUI 用单例 DisplayManager 持有这唯一一个 Live，在 3 种模式间切换：
     idle       —— 无 Live，console.print() 走正常路径
     thinking   —— Live(Spinner, transient=True)，停止时清掉
-    streaming  —— Live(Markdown(in_progress_tail)) + 已完成段落 commit 到 scrollback
+    streaming  —— Live(Text(status)) 固定单行状态，结束时一次性提交完整 Markdown
 - 状态切换都先 _teardown_live() 再 start，避免 LiveError。
 - 任何静态渲染（工具盒子、approval 面板、错误等）都必须先 hide()，否则会
   被插到 Live 之上导致显示错乱。events.py 在分发非流事件前会调用 hide。
 
-Streaming markdown 增量 commit
-==============================
-若把整个累积 buffer 一直放在 Live 里 update，当内容超出屏幕高度时 Rich 的
-每次重渲染都会把当前完整 buffer 的快照固化到 scrollback —— 用户向上滚就看到
-一堆重复中间快照。
+Streaming markdown finalization
+===============================
+Markdown block semantics can span blank lines: loose lists, nested list
+paragraphs, block quotes followed by rules, fenced blocks, and similar
+constructs all depend on surrounding context. Rendering each completed
+paragraph as an independent Markdown document loses that context and changes
+line breaks.
 
-解决：每收到 delta 后，把 buffer 中**已完成的段落**（\\n\\n 边界且不在 fenced
-code block 内）通过 `console.print()` 提交到 scrollback（Rich Live 自动让 print
-出现在 Live 之上），Live 内只保留正在写的最后一段。这是 Rich 推荐的 streaming
-log 模式，避免 Live 区域无限增长。
+The streaming Live therefore shows only a transient single-line status. That
+keeps per-token rendering cheap for long answers and avoids leaking raw
+Markdown into scrollback. When streaming finishes, hide() clears the status and
+prints the complete Markdown once into normal scrollback.
 """
 
 from __future__ import annotations
@@ -57,6 +59,12 @@ class DisplayManager:
     # ── thinking ───────────────────────────────────────────────────────────
 
     def show_thinking(self) -> None:
+        if self._mode == "streaming":
+            # Some providers can interleave hidden reasoning after visible text
+            # has started. Keep the visible markdown stream authoritative; if
+            # we swap to a spinner here, the next text delta would restart the
+            # stream and lose the accumulated buffer.
+            return
         if self._mode == "thinking":
             return
         self._teardown_live()
@@ -87,31 +95,15 @@ class DisplayManager:
             self._live = Live(
                 Text(""),
                 console=get_console(),
+                transient=True,
                 refresh_per_second=_REFRESH_PER_SECOND,
                 vertical_overflow="crop",
             )
             self._live.start()
             self._mode = "streaming"
         self._md_buffer += delta
-        self._commit_completed_paragraphs()
         if self._live is not None:
-            tail = self._md_buffer
-            self._live.update(Markdown(tail) if tail.strip() else Text(""))
-
-    def _commit_completed_paragraphs(self) -> None:
-        """把 buffer 中已完成的段落提交到 scrollback，仅留正在写的尾部在 Live。
-
-        段落边界 = 一个空行（连续两个 \\n），且当前不在 fenced code block 内。
-        在 code block 内的 \\n\\n 不算边界，避免把代码切两半。
-        """
-        commit_end = _find_last_safe_commit_pos(self._md_buffer)
-        if commit_end <= 0 or self._live is None:
-            return
-        committed = self._md_buffer[:commit_end].rstrip("\n")
-        self._md_buffer = self._md_buffer[commit_end:]
-        if committed:
-            # console.print() while Live is active → Rich 自动把内容打在 Live 之上
-            get_console().print(Markdown(committed))
+            self._live.update(_stream_status_text(self._md_buffer))
 
     def print_compact_text(self, text: str) -> None:
         """compact 节点输出不进 markdown 流，直接逐字打印。"""
@@ -128,24 +120,25 @@ class DisplayManager:
     def hide(self) -> None:
         """提交当前 Live：spinner 会消失，markdown 内容会留住。
 
-        streaming 模式下，buffer 里可能还有未到 \\n\\n 边界的尾段：先在 Live
-        关闭前用 console.print() 把它印到正常 scrollback，再 teardown Live，
-        最后追加 1 空行作与下一个块（工具/approval/输入框）的视觉间隔。
+        streaming 模式下，Live 只是完整 buffer 的临时预览。关闭 Live 后，
+        将完整 Markdown 一次性打印到正常 scrollback，保留跨空行的块级语义。
         """
         was_streaming = self._mode == "streaming"
         was_compact = self._mode == "compact"
+        final_markdown = None
         if was_compact and self._compact_needs_newline:
             get_console().out("")
             self._compact_needs_newline = False
-        if was_streaming and self._md_buffer.strip() and self._live is not None:
-            tail = self._md_buffer.rstrip("\n")
-            self._md_buffer = ""
-            # 先让 Live 渲染空 Text，避免 stop 时把残留尾段又再次绘一次
+        if was_streaming and self._md_buffer.strip():
+            final_markdown = self._md_buffer.rstrip("\n")
+        if was_streaming and self._live is not None:
+            # 先让 Live 渲染空 Text，避免 stop 时把预览尾段又再次绘一次
             self._live.update(Text(""))
-            get_console().print(Markdown(tail))
         self._teardown_live()
         self._md_buffer = ""
         self._mode = "idle"
+        if final_markdown:
+            get_console().print(Markdown(final_markdown))
         if was_streaming:
             get_console().line(1)
 
@@ -197,36 +190,11 @@ class DisplayManager:
             pass
 
 
-def _find_last_safe_commit_pos(buffer: str) -> int:
-    """Return the latest position (exclusive) up to which `buffer` can be safely
-    committed to scrollback.
-
-    Safe boundary = a blank line that is NOT inside a fenced ``` code block.
-    Returns 0 if no safe boundary exists yet.
-
-    Algorithm: scan lines, toggle `in_code` on ``` markers, track running
-    position. Whenever we see a blank line outside a code block (and there is
-    prior content), record the position just AFTER that blank line — that's
-    where remaining (in-progress) content starts.
-    """
-    in_code = False
-    last_commit_end = 0
-    pos = 0
-    has_content_before = False
-    for line in buffer.splitlines(keepends=True):
-        stripped = line.strip()
-        if stripped.startswith("```"):
-            in_code = not in_code
-            has_content_before = True
-            pos += len(line)
-            continue
-        if not in_code and stripped == "":
-            if has_content_before:
-                last_commit_end = pos + len(line)
-        else:
-            has_content_before = True
-        pos += len(line)
-    return last_commit_end
+def _stream_status_text(buffer: str) -> Text:
+    text = Text("responding", style="thinking")
+    text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+    text.append(f"{len(buffer):,} chars", style="muted")
+    return text
 
 
 _display: DisplayManager | None = None
