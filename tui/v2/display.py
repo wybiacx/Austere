@@ -6,23 +6,23 @@
 - 因此整个 v2 TUI 用单例 DisplayManager 持有这唯一一个 Live，在 3 种模式间切换：
     idle       —— 无 Live，console.print() 走正常路径
     thinking   —— Live(Spinner, transient=True)，停止时清掉
-    streaming  —— Live(Text(status)) 固定单行状态，结束时一次性提交完整 Markdown
+    streaming  —— 已稳定块即时 Markdown 渲染，Live(Text(status)) 显示未稳定尾部
 - 状态切换都先 _teardown_live() 再 start，避免 LiveError。
 - 任何静态渲染（工具盒子、approval 面板、错误等）都必须先 hide()，否则会
   被插到 Live 之上导致显示错乱。events.py 在分发非流事件前会调用 hide。
 
-Streaming markdown finalization
-===============================
+Streaming markdown commits
+==========================
 Markdown block semantics can span blank lines: loose lists, nested list
 paragraphs, block quotes followed by rules, fenced blocks, and similar
 constructs all depend on surrounding context. Rendering each completed
 paragraph as an independent Markdown document loses that context and changes
 line breaks.
 
-The streaming Live therefore shows only a transient single-line status. That
-keeps per-token rendering cheap for long answers and avoids leaking raw
-Markdown into scrollback. When streaming finishes, hide() clears the status and
-prints the complete Markdown once into normal scrollback.
+The streaming path therefore commits only block-stable Markdown prefixes into
+scrollback. The unstable tail stays in memory, and Live shows a transient
+single-line status for that tail. When streaming finishes, hide() flushes the
+remaining tail as Markdown.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ from rich.spinner import Spinner
 from rich.text import Text
 
 from tui.v2.console import get_console
+from tui.v2.markdown_stream import split_committable_markdown
 from tui.v2.theme import GLYPHS
 
 _REFRESH_PER_SECOND = 10
@@ -102,6 +103,14 @@ class DisplayManager:
             self._live.start()
             self._mode = "streaming"
         self._md_buffer += delta
+        commit = split_committable_markdown(self._md_buffer)
+        if commit is not None:
+            self._md_buffer = commit.rest
+            committed = commit.text
+            if committed:
+                get_console().print(Markdown(committed))
+                if committed.endswith("\n\n"):
+                    get_console().line(1)
         if self._live is not None:
             self._live.update(_stream_status_text(self._md_buffer))
 
@@ -120,8 +129,8 @@ class DisplayManager:
     def hide(self) -> None:
         """提交当前 Live：spinner 会消失，markdown 内容会留住。
 
-        streaming 模式下，Live 只是完整 buffer 的临时预览。关闭 Live 后，
-        将完整 Markdown 一次性打印到正常 scrollback，保留跨空行的块级语义。
+        streaming 模式下，buffer 里只保留尚未稳定提交的尾部。关闭 Live 后，
+        将剩余尾部 Markdown 打印到正常 scrollback。
         """
         was_streaming = self._mode == "streaming"
         was_compact = self._mode == "compact"

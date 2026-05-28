@@ -96,9 +96,7 @@ def test_stream_status_does_not_include_raw_markdown_body(recording_console):
 
     status = _stream_status_text(dm._md_buffer)
     assert "responding" in status.plain
-    assert "# Title" not in status.plain
-    assert "- item" not in status.plain
-    assert dm._md_buffer == text
+    assert dm._md_buffer == "- item\n\nend"
     dm.hide()
     out = recording_console.export_text()
     assert "Title" in out
@@ -112,20 +110,33 @@ def test_stream_status_does_not_include_raw_markdown_body(recording_console):
 def test_feed_markdown_keeps_full_buffer_until_hide(recording_console):
     dm = DisplayManager()
     dm.feed_markdown("First paragraph.\n\nSecond ")
-    assert dm._md_buffer == "First paragraph.\n\nSecond "
+    assert dm._md_buffer == "Second "
     dm.hide()
     out = recording_console.export_text()
     assert "First paragraph" in out
     assert "Second" in out
 
 
+def test_feed_markdown_preserves_spacing_between_committed_paragraphs(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("First paragraph.\n\n")
+    dm.feed_markdown("Second paragraph.\n\n")
+    dm.hide()
+
+    out = recording_console.export_text()
+    lines = [line.rstrip() for line in out.splitlines()]
+    first = next(i for i, line in enumerate(lines) if line == "First paragraph.")
+    second = next(i for i, line in enumerate(lines) if line == "Second paragraph.")
+    assert "" in lines[first + 1 : second]
+
+
 def test_feed_markdown_keeps_code_block_intact(recording_console):
     dm = DisplayManager()
     dm.feed_markdown("Intro line.\n\n```python\ndef f():\n\n    return 1\n")
     assert "```" in dm._md_buffer
+    assert "Intro line" not in dm._md_buffer
     dm.feed_markdown("```\n\ntrailing in progress")
-    assert "```" in dm._md_buffer
-    assert "trailing in progress" in dm._md_buffer
+    assert dm._md_buffer == "trailing in progress"
     dm.hide()
 
 
