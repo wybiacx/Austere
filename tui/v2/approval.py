@@ -16,7 +16,7 @@ from tui.v2.tool_renderers import ToolRenderContext, get_renderer
 
 async def on_tool_approval_v2(invocation: ToolInvocation) -> ToolApprovalResult:
     if is_approval_auto_v2():
-        return ToolApprovalResult(approved=True)
+        return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
 
     get_display().hide()
 
@@ -55,7 +55,7 @@ async def on_tool_approval_v2(invocation: ToolInvocation) -> ToolApprovalResult:
     )
 
     if choice == "approve":
-        return ToolApprovalResult(approved=True)
+        return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
     if choice == "feedback":
         try:
             feedback = (await read_prompt_v2("feedback ")).strip()

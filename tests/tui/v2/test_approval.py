@@ -35,6 +35,8 @@ async def test_auto_mode_skips_prompt(recording_console, monkeypatch):
     monkeypatch.setattr(v2_approval, "select_prompt_v2", boom)
     result = await v2_approval.on_tool_approval_v2(_invocation())
     assert result.approved is True
+    assert result.continue_batch is True
+    assert result.continue_graph is True
 
 
 @pytest.mark.asyncio
@@ -45,6 +47,8 @@ async def test_approve_choice_returns_approved(recording_console, monkeypatch):
     monkeypatch.setattr(v2_approval, "select_prompt_v2", fake_select)
     result = await v2_approval.on_tool_approval_v2(_invocation())
     assert result.approved is True
+    assert result.continue_batch is True
+    assert result.continue_graph is True
 
 
 @pytest.mark.asyncio

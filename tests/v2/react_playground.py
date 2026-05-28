@@ -97,14 +97,14 @@ def _approval_callback(state: PlaygroundState):
     def approve(invocation) -> ToolApprovalResult:
         if state.auto_approve:
             print(f"{_POLICY}[Approval] auto-approved {_format_invocation(invocation)}{_RESET}")
-            return ToolApprovalResult(approved=True)
+            return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
 
         print(f"\n{_POLICY}[Approval Required] {_format_invocation(invocation)}{_RESET}")
         print("Approve? [a]pprove / [d]eny stop / [f]eedback replan")
         while True:
             choice = input("Approval> ").strip().lower()
             if choice in ("a", "approve", "y", "yes"):
-                return ToolApprovalResult(approved=True)
+                return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
             if choice in ("d", "deny", "n", "no"):
                 return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
             if choice in ("f", "feedback"):
