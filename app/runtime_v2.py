@@ -49,7 +49,7 @@ class AgentRuntimeV2:
     mcp_mode: str = "sandbox"
     mcp_workspace: list[str] | None = None
     mcp_servers: list[str] | None = None
-    max_steps: int = 30
+    max_steps: int = 60
     token_budget: int = 200000
     compact_threshold: float = 0.8
     force_compact: bool = False

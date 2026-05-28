@@ -70,7 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-steps",
         type=int,
-        default=30,
+        default=60,
         help="Maximum graph steps per turn",
     )
     parser.add_argument(

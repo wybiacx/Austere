@@ -13,7 +13,7 @@ Usage (v2 — core_v2 ReAct graph runtime, M4):
   python main.py --v2 --mcp
   python main.py --v2 --resume latest
   python main.py --v2 --mcp --mcp-mode host --mcp-workspace /home/user/projects
-  python main.py --v2 --token-budget 16000 --compact-threshold 0.8 --max-steps 30
+  python main.py --v2 --token-budget 16000 --compact-threshold 0.8 --max-steps 60
   python main.py --v2 --mcp --mcp-mode host --mcp-workspace /tmp/w --minimal-env --env-allow FOO,BAR
 """
 
@@ -66,7 +66,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--max-steps",
         type=int,
-        default=30,
+        default=60,
         help="(v2) Maximum graph steps per turn",
     )
     parser.add_argument(

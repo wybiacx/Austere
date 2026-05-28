@@ -38,7 +38,7 @@ async def repl_v2(
     mcp_workspace: list[str] | None = None,
     token_budget: int = 800000,
     compact_threshold: float = 0.8,
-    max_steps: int = 30,
+    max_steps: int = 60,
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
     resume_run_id: str | None = None,
