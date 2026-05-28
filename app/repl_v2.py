@@ -88,10 +88,13 @@ async def repl_v2(
                     break
                 continue
 
-            if runtime.can_resume():
-                print_error("current run is incomplete; use /resume, /resume <id>, /save, or /clear.")
-                continue
-
+            # Incomplete runs (max_steps hit, Ctrl+C, etc.) used to require
+            # the user to choose /resume or /clear explicitly. AgentRuntimeV2
+            # now handles a new prompt as a redirect: unmatched tool_calls
+            # become synthetic denied observations carrying the real reason,
+            # so OpenAI-shaped APIs stay happy and the model sees why the
+            # previous plan was cut off. Use /resume to keep going on the
+            # same task instead of redirecting.
             print_blank()
             try:
                 await run_react_v2(runtime, user_input)

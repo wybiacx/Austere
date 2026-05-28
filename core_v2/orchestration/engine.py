@@ -64,7 +64,11 @@ class GraphEngine:
             current = next_node
             run.state.current_node = current
             self._checkpoint(run, checkpoint)
-        raise RuntimeError(f"graph exceeded max_steps={self.max_steps}")
+        raise RuntimeError(
+            f"graph exceeded max_steps={self.max_steps}. "
+            "Send a new prompt to redirect, or type /resume to keep running "
+            "from where it stopped."
+        )
 
     async def _run_node(
         self,

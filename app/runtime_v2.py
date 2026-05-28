@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,7 +20,9 @@ from core_v2.llm import LLMFactory
 from core_v2.persistence import FileRunStore, RunSnapshot, restore_run, snapshot_run
 from core_v2.runtime.run import Run
 from core_v2.tools.builtins import build_local_provider
+from core_v2.tools.call import ToolCall
 from core_v2.tools.executor import ToolExecutor
+from core_v2.tools.observation import ToolObservation
 from core_v2.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from core_v2.tools.providers import (
     RiskLevel,
@@ -27,6 +30,9 @@ from core_v2.tools.providers import (
     create_default_mcp_server_configs,
 )
 from core_v2.tools.providers.base import ToolProvider
+from core_v2.tools.result import ToolResult
+
+_DEFAULT_CANCEL_REASON = "interrupted before execution"
 
 
 def _build_default_policy() -> PolicySet:
@@ -114,14 +120,50 @@ class AgentRuntimeV2:
         self.force_compact = False
 
     def begin_turn(self, user_input: str) -> Run:
+        # If a previous turn left unmatched tool_calls in pending state (e.g.
+        # max_steps hit while current_node="tools", or the user pressed Ctrl+C
+        # right after the LLM emitted tool_calls), the assistant message with
+        # tool_calls is already in memory but has no matching tool result.
+        # OpenAI-shaped chat APIs reject that. Synthesize a denied
+        # ToolObservation for each unmatched call with the real reason so the
+        # history stays legal and the model can see why its plan was cut off.
+        pending = list(self.run.state.pending_tool_calls)
+        reason = self.run.state.data.pop("cancel_reason", None)
+        if pending:
+            self._record_canceled_tool_calls(pending, reason or _DEFAULT_CANCEL_REASON)
+            self.run.state.pending_tool_calls = []
         self.memory.append_message({"role": "user", "content": user_input})
         self.run.state.done = False
         self.run.state.current_node = None
-        self.run.state.pending_tool_calls = []
         if self.force_compact:
             self.run.state.data["force_compact"] = True
             self.force_compact = False
         return self.run
+
+    def _record_canceled_tool_calls(self, calls: list[ToolCall], reason: str) -> None:
+        for call in calls:
+            try:
+                arguments = json.loads(call.arguments or "{}")
+            except json.JSONDecodeError:
+                arguments = {"_raw": call.arguments}
+            observation = ToolObservation(
+                tool_call_id=call.id,
+                tool_name=call.name,
+                arguments=arguments,
+                result=ToolResult(
+                    status="denied",
+                    text=f"Tool execution was canceled: {reason}",
+                    metadata={"canceled_by": "runtime", "reason": reason},
+                ),
+            )
+            self.run.memory.append_tool_observation(
+                observation,
+                metadata={
+                    "node_id": "tools",
+                    "run_id": self.run.id,
+                    "synthetic": True,
+                },
+            )
 
     def can_resume(self) -> bool:
         return not self.run.state.done and self.run.state.current_node is not None

@@ -8,7 +8,9 @@ from app.config import ROLE_PROMPT
 from app.runners_v2 import resume_react_v2, run_react_v2
 from app.runtime_v2 import AgentRuntimeV2
 from core_v2.artifacts import Artifact
+from core_v2.context.memory_store import ItemKind
 from core_v2.llm import StreamChunk
+from core_v2.tools.call import ToolCall
 from core_v2.tools.executor import ToolExecutor
 from core_v2.tools.providers.local import LocalToolProvider
 
@@ -180,3 +182,104 @@ async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
 
     assert restored.run.state.done is True
     assert [step.node_id for step in restored.run.state.steps] == ["llm"]
+
+
+def _make_runtime() -> AgentRuntimeV2:
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        use_mcp=False,
+    )
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    return runtime
+
+
+def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
+    runtime = _make_runtime()
+    runtime.memory.append_message({"role": "user", "content": "build it"})
+    runtime.run.state.pending_tool_calls = [
+        ToolCall(id="call_1", name="bash", arguments='{"command": "cmake ."}'),
+    ]
+    runtime.run.state.data["cancel_reason"] = "reached the max_steps limit (30) before the tool ran"
+
+    runtime.begin_turn("try a smaller scope instead")
+
+    items = list(runtime.memory.items())
+    tool_items = [item for item in items if item.kind == ItemKind.TOOL_RESULT]
+    assert len(tool_items) == 1
+    observation = tool_items[0].content
+    assert observation.tool_call_id == "call_1"
+    assert observation.tool_name == "bash"
+    assert observation.arguments == {"command": "cmake ."}
+    assert observation.result.status == "denied"
+    assert "max_steps limit (30)" in observation.result.text
+    assert observation.result.metadata["canceled_by"] == "runtime"
+
+    # New user message must follow the synthetic tool result, so OpenAI-shaped
+    # APIs see a legal assistant(tool_calls) -> tool -> user chain.
+    assert items[-1].content == {"role": "user", "content": "try a smaller scope instead"}
+    # pending_tool_calls and cancel_reason are consumed.
+    assert runtime.run.state.pending_tool_calls == []
+    assert "cancel_reason" not in runtime.run.state.data
+    # current_node is reset so the graph re-plans from the entry node.
+    assert runtime.run.state.current_node is None
+
+
+def test_begin_turn_falls_back_to_default_reason_when_unrecorded():
+    runtime = _make_runtime()
+    runtime.run.state.pending_tool_calls = [
+        ToolCall(id="call_x", name="bash", arguments="not-json"),
+    ]
+
+    runtime.begin_turn("ok stop")
+
+    tool_items = [item for item in runtime.memory.items() if item.kind == ItemKind.TOOL_RESULT]
+    assert len(tool_items) == 1
+    observation = tool_items[0].content
+    assert observation.result.status == "denied"
+    assert "interrupted before execution" in observation.result.text
+    # Invalid JSON arguments are preserved verbatim so the model still sees
+    # what its previous plan tried to do.
+    assert observation.arguments == {"_raw": "not-json"}
+
+
+def test_begin_turn_consumes_cancel_reason_even_without_pending_calls():
+    runtime = _make_runtime()
+    runtime.run.state.data["cancel_reason"] = "stale reason from earlier failure"
+
+    runtime.begin_turn("fresh task")
+
+    tool_items = [item for item in runtime.memory.items() if item.kind == ItemKind.TOOL_RESULT]
+    assert tool_items == []
+    # Stale cancel_reason is dropped so it can't leak into a future turn.
+    assert "cancel_reason" not in runtime.run.state.data
+
+
+class CalculatorLoopLLM:
+    """Always emits a calculator tool_call so the gate->llm->tools->gate loop
+    never reaches done. With a tight max_steps this trips RuntimeError after
+    a few graph steps."""
+
+    async def generate_stream(self, messages, tools=None):
+        yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="call_loop")
+        yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="calculator")
+        yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"expression": "1+1"}')
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+@pytest.mark.asyncio
+async def test_run_react_v2_writes_cancel_reason_on_max_steps(monkeypatch):
+    monkeypatch.setattr("app.runners_v2.on_event_v2", lambda event: None)
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        use_mcp=False,
+        max_steps=4,
+    )
+    runtime.llm = CalculatorLoopLLM()
+    runtime.executor = ToolExecutor(LocalToolProvider())
+
+    with pytest.raises(RuntimeError, match="max_steps"):
+        await run_react_v2(runtime, "go")
+
+    reason = runtime.run.state.data.get("cancel_reason")
+    assert reason is not None
+    assert "max_steps limit (4)" in reason

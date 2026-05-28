@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from app.runtime_v2 import AgentRuntimeV2
 from core_v2.agents import build_react_graph
 from core_v2.orchestration.engine import GraphEngine
@@ -14,7 +16,7 @@ async def run_react_v2(runtime: AgentRuntimeV2, user_input: str) -> Run:
     try:
         reset_event_stream_v2()
         run = runtime.begin_turn(user_input)
-        await _run_current_react(runtime, run)
+        await _execute_with_reason_capture(runtime, run)
     finally:
         get_display().reset()
     return run
@@ -26,10 +28,40 @@ async def resume_react_v2(runtime: AgentRuntimeV2) -> Run:
         run = runtime.run
         if not runtime.can_resume():
             return run
-        await _run_current_react(runtime, run)
+        await _execute_with_reason_capture(runtime, run)
     finally:
         get_display().reset()
     return run
+
+
+async def _execute_with_reason_capture(runtime: AgentRuntimeV2, run: Run) -> None:
+    """Run the graph and record why it stopped if it stops abnormally.
+
+    The reason is persisted in `run.state.data['cancel_reason']` so that the
+    next turn's `begin_turn()` can turn unmatched `pending_tool_calls` into a
+    truthful synthetic `ToolObservation(status="denied", text=reason)`.
+    """
+    try:
+        await _run_current_react(runtime, run)
+    except KeyboardInterrupt:
+        run.state.data["cancel_reason"] = "user pressed Ctrl+C before the tool ran"
+        raise
+    except asyncio.CancelledError:
+        run.state.data["cancel_reason"] = "execution was canceled before the tool ran"
+        raise
+    except RuntimeError as exc:
+        if "max_steps" in str(exc):
+            run.state.data["cancel_reason"] = (
+                f"reached the max_steps limit ({runtime.max_steps}) before the tool ran"
+            )
+        else:
+            run.state.data["cancel_reason"] = f"runtime error before the tool ran: {exc}"
+        raise
+    except Exception as exc:
+        run.state.data["cancel_reason"] = (
+            f"unexpected error before the tool ran: {type(exc).__name__}: {exc}"
+        )
+        raise
 
 
 async def _run_current_react(runtime: AgentRuntimeV2, run: Run) -> None:
