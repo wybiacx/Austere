@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from core_v2.mcp.servers import bash_server
 
 
@@ -53,3 +55,16 @@ def test_bash_server_rejects_shell_variable_paths_in_host_mode():
             assert "shell expansion is not allowed" in str(exc)
         else:
             raise AssertionError(f"command was not rejected: {command}")
+
+
+def test_bash_server_sandbox_mode_requires_unshare(monkeypatch, capsys):
+    monkeypatch.setattr(bash_server, "_UNSHARE_AVAILABLE", False)
+    monkeypatch.setattr("sys.argv", ["bash_server", "--mode", "sandbox"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        bash_server.main()
+
+    assert excinfo.value.code == 1
+    err = capsys.readouterr().err
+    assert "unshare" in err
+    assert "sandbox" in err

@@ -493,6 +493,18 @@ def main():
         if not _workspace:
             print("Error: --mode host requires --workspace", file=sys.stderr)
             sys.exit(1)
+    elif _mode == "sandbox" and not _UNSHARE_AVAILABLE:
+        # sandbox mode promises network namespace isolation via `unshare --net`.
+        # If unshare is missing (e.g. macOS, minimal container images), we
+        # cannot deliver that promise — fail loudly instead of silently
+        # downgrading to a plain shell.
+        print(
+            "Error: --mode sandbox requires the `unshare` binary for network "
+            "isolation, but it was not found on PATH. Install util-linux "
+            "(Linux) or run with --mode host instead.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     mcp.run()
 
