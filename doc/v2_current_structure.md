@@ -78,8 +78,8 @@ core_v2/
     └── providers/
         ├── base.py                 # ToolProvider, ToolDefinition, RiskLevel
         ├── local.py                # LocalToolProvider
-        ├── mcp.py                  # MCPToolProvider, MCPServerConfig
-        └── mcp_config.py           # default MCP server config factory
+        ├── mcp.py                  # MCPToolProvider (stdio + streamable-http transports), MCPServerConfig (includes transport/url/headers)
+        └── mcp_config.py           # default MCP server config factory + create_docker_mcp_server_configs() for Docker-hosted HTTP servers with optional Bearer auth
 
 tests/v2/
 ├── test_cli_v2.py
@@ -482,6 +482,7 @@ austere --no-mcp                                                                
 austere --mcp-mode sandbox                                                           # MCP sandbox
 austere --token-budget 16000 --compact-threshold 0.8                                 # tune compact gate
 austere --provider openrouter                                                        # switch provider
+austere --docker-mcp                                                                # Docker-hosted MCP servers for filesystem and bash (streamable-http + optional Bearer auth via MCP_AUTH_TOKEN)
 
 # Legacy entry:
 PYTHONPATH=. python main.py --v2

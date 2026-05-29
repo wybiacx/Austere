@@ -42,6 +42,7 @@ async def repl_v2(
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
     resume_run_id: str | None = None,
+    docker_mcp: bool = False,
 ) -> None:
     model_name = resolve_model_name(provider, model)
     llm_config = resolve_config(provider, model_name)
@@ -63,6 +64,7 @@ async def repl_v2(
         minimal_env=minimal_env,
         env_allow=env_allow or [],
         autosave=True,
+        docker_mcp=docker_mcp,
     )
     await runtime.start(approval_callback=on_tool_approval_v2)
 

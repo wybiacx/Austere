@@ -324,14 +324,16 @@ tools 层事件类型是 `ToolAuditKind`，不是 runtime `EventKind`。`ToolNod
 
 ### MCP Provider
 
-`MCPToolProvider` 是 v2 provider，直接使用 MCP SDK 的 stdio client 和 `ClientSession`：
+`MCPToolProvider` 是 v2 provider，直接使用 MCP SDK 的 stdio client 和 `ClientSession`，同时支持 streamable-http transport：
 
-- `connect()` 启动配置中的 MCP server 并发现工具。
+- `connect()` 按 server config 的 `transport` 字段分支：stdio 走 `StdioServerParameters` + `stdio_client`；streamable-http 走 `streamable_http_client` + 可选的 `httpx.AsyncClient`（携带 `headers` 注入 auth）。HTTP 连接前先做 pre-flight initialize，确保 401/连接拒绝等错误直接在 connect 阶段以清晰的 `RuntimeError` 暴露，不会被 MCP SDK 内部背景任务的 `ExceptionGroup` 淹没。
 - `schemas()` 输出 OpenAI function-calling schema。
 - `invoke()` 通过 MCP session 调用工具并返回 `ToolResult`。
-- `close()` 关闭所有 session 和进程资源。
+- `close()` 关闭所有 session 和 httpx client 资源。
 
-`MCPServerConfig` 和 `create_default_mcp_server_configs()` 提供默认 server 配置。默认配置通过字符串 module path 启动 `core_v2.mcp.servers.safe_server`、`filesystem_server`、`bash_server`，并转发 `TAVILY_API_KEY`。v2 不导入 v1 `MCPToolManager`，approval 也不由 provider 携带。
+`MCPServerConfig` 是 frozen dataclass，支持两种 transport 的统一配置：`name`、`command`/`args`/`env`/`cwd`（stdio）、`transport`、`url`、`headers`（streamable-http）。`create_default_mcp_server_configs()` 生成 stdio 本地 server 配置，`create_docker_mcp_server_configs()` 生成 Docker-hosted HTTP server 配置（端口 8081/8082，默认不带 auth；若设置 `MCP_AUTH_TOKEN` 则注入 `Authorization: Bearer <token>` header）。`from_mapping()` 兼容 JSON/dict 配置反序列化，支持两种 transport 混合使用。
+
+默认配置通过字符串 module path 启动 `core_v2.mcp.servers.safe_server`、`filesystem_server`、`bash_server`，并转发 `TAVILY_API_KEY`。v2 不导入 v1 `MCPToolManager`，approval 也不由 provider 携带。
 
 `core_v2.mcp.servers.*` 是 v2 默认 MCP server entrypoints；v1 的 `core/mcp/servers/` 继续服务 v1 MCP 路径和现有学习代码。
 

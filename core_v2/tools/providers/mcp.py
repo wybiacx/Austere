@@ -4,8 +4,10 @@ from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any
 
+import httpx
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.client.streamable_http import streamable_http_client
 
 from core_v2.tools.providers.base import RiskLevel, ToolDefinition, ToolProvider
 from core_v2.tools.result import ToolResult
@@ -14,10 +16,13 @@ from core_v2.tools.result import ToolResult
 @dataclass(frozen=True)
 class MCPServerConfig:
     name: str
-    command: str
+    command: str = ""
     args: list[str] = field(default_factory=list)
     env: dict[str, str] | None = None
     cwd: str | None = None
+    transport: str = "stdio"
+    url: str = ""
+    headers: dict[str, str] | None = None
     risk_overrides: dict[str, RiskLevel] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
     minimal_env: bool = False
@@ -31,6 +36,9 @@ class MCPServerConfig:
             args=list(config.get("args", [])),
             env=config.get("env"),
             cwd=config.get("cwd"),
+            transport=config.get("transport", "stdio"),
+            url=config.get("url", ""),
+            headers=config.get("headers"),
             risk_overrides={name: _coerce_risk(risk) for name, risk in config.get("risk_overrides", {}).items()},
             metadata=dict(config.get("metadata", {})),
             minimal_env=bool(config.get("minimal_env", False)),
@@ -40,6 +48,38 @@ class MCPServerConfig:
 
 def _coerce_risk(value: RiskLevel | str) -> RiskLevel:
     return value if isinstance(value, RiskLevel) else RiskLevel(value)
+
+
+def _find_http_error(exc: BaseException) -> httpx.HTTPStatusError | None:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc
+    if isinstance(exc, (BaseExceptionGroup, ExceptionGroup)):
+        for sub in list(exc.exceptions):
+            found = _find_http_error(sub)
+            if found is not None:
+                return found
+    if exc.__cause__ is not None:
+        return _find_http_error(exc.__cause__)
+    return None
+
+
+def _raise_http_error(exc: Exception, config: MCPServerConfig) -> None:
+    http_err = _find_http_error(exc)
+    if http_err is None:
+        if isinstance(exc, httpx.ConnectError):
+            raise RuntimeError(
+                f"Cannot reach Docker MCP server '{config.name}' at {config.url}. "
+                "Is the Docker container running? Try: cd /path/to/docker_manager && ./agent-ctl start"
+            ) from exc
+        raise
+    if http_err.response.status_code == 401:
+        raise RuntimeError(
+            f"Docker MCP server '{config.name}' requires authentication. "
+            "Set MCP_AUTH_TOKEN in your environment to match the server's configured token."
+        ) from exc
+    raise RuntimeError(
+        f"Docker MCP server '{config.name}' returned HTTP {http_err.response.status_code}"
+    ) from exc
 
 
 def _extract_text(content: list[Any]) -> str:
@@ -69,6 +109,7 @@ class MCPToolProvider(ToolProvider):
         self.provider_name = provider_name
         self._exit_stack: AsyncExitStack | None = None
         self._sessions: dict[str, ClientSession] = {}
+        self._http_clients: list[httpx.AsyncClient] = []
         self._tool_map: dict[str, str] = {}
         self._definitions: dict[str, ToolDefinition] = {}
         self._schemas: list[dict[str, Any]] = []
@@ -90,15 +131,38 @@ class MCPToolProvider(ToolProvider):
         self._exit_stack = AsyncExitStack()
         try:
             for config in self.server_configs:
-                server_params = StdioServerParameters(
-                    command=config.command,
-                    args=config.args,
-                    env=config.env,
-                    cwd=config.cwd,
-                )
-                read, write = await self._exit_stack.enter_async_context(stdio_client(server_params))
-                session = await self._exit_stack.enter_async_context(ClientSession(read, write))
-                await session.initialize()
+                if config.transport == "streamable-http":
+                    http_client = None
+                    if config.headers:
+                        http_client = httpx.AsyncClient(headers=config.headers)
+                        self._http_clients.append(http_client)
+
+                    # Pre-flight: connect outside the exit stack so HTTP errors
+                    # (401, connection refused) surface directly instead of
+                    # through background-task cleanup inside streamable_http_client.
+                    try:
+                        async with streamable_http_client(config.url, http_client=http_client) as (_r, _w, _):
+                            async with ClientSession(_r, _w) as _pre:
+                                await _pre.initialize()
+                    except Exception as exc:
+                        _raise_http_error(exc, config)
+
+                    # Pre-flight passed — register the real connection with the exit stack.
+                    read, write, _ = await self._exit_stack.enter_async_context(
+                        streamable_http_client(config.url, http_client=http_client)
+                    )
+                    session = await self._exit_stack.enter_async_context(ClientSession(read, write))
+                    await session.initialize()
+                else:
+                    server_params = StdioServerParameters(
+                        command=config.command,
+                        args=config.args,
+                        env=config.env,
+                        cwd=config.cwd,
+                    )
+                    read, write = await self._exit_stack.enter_async_context(stdio_client(server_params))
+                    session = await self._exit_stack.enter_async_context(ClientSession(read, write))
+                    await session.initialize()
                 self._sessions[config.name] = session
                 await self._discover_tools(config, session)
         except Exception:
@@ -111,11 +175,12 @@ class MCPToolProvider(ToolProvider):
         try:
             await self._exit_stack.aclose()
         finally:
-            # Subprocesses are reaped by the MCP SDK's stdio_client (process
-            # group SIGTERM/SIGKILL escalation), so even if aclose() re-raises
-            # the children are gone. Reset our own bookkeeping unconditionally
-            # so a failed close doesn't strand the provider in a half-open
-            # state that blocks future connect() attempts.
+            for client in self._http_clients:
+                try:
+                    await client.aclose()
+                except Exception:
+                    pass
+            self._http_clients.clear()
             self._exit_stack = None
             self._sessions.clear()
             self._tool_map.clear()

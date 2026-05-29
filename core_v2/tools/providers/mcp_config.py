@@ -104,3 +104,39 @@ def _bash_config(
         minimal_env=minimal_env,
         env_allow=list(env_allow or []),
     )
+
+
+def create_docker_mcp_server_configs(
+    filesystem_url: str = "http://127.0.0.1:8081/mcp",
+    bash_url: str = "http://127.0.0.1:8082/mcp",
+) -> list[MCPServerConfig]:
+    token = os.getenv("MCP_AUTH_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"} if token else None
+    return [_docker_fs_config(filesystem_url, headers), _docker_bash_config(bash_url, headers)]
+
+
+def _docker_fs_config(url: str, headers: dict[str, str] | None) -> MCPServerConfig:
+    return MCPServerConfig(
+        name="docker-filesystem",
+        transport="streamable-http",
+        url=url,
+        headers=headers,
+        risk_overrides={
+            "read_file": RiskLevel.READS_FS,
+            "write_file": RiskLevel.WRITES_FS,
+            "update_file": RiskLevel.WRITES_FS,
+            "list_directory": RiskLevel.READS_FS,
+            "grep": RiskLevel.READS_FS,
+            "file_info": RiskLevel.READS_FS,
+        },
+    )
+
+
+def _docker_bash_config(url: str, headers: dict[str, str] | None) -> MCPServerConfig:
+    return MCPServerConfig(
+        name="docker-bash",
+        transport="streamable-http",
+        url=url,
+        headers=headers,
+        risk_overrides={"bash": RiskLevel.RUNS_CODE},
+    )

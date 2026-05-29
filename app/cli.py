@@ -84,6 +84,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Extra env vars to inherit (comma-separated), only meaningful with --minimal-env",
     )
     parser.add_argument(
+        "--docker-mcp",
+        action="store_true",
+        help="Use Docker-hosted MCP servers (streamable-http) for filesystem and bash",
+    )
+    parser.add_argument(
         "--resume",
         nargs="?",
         const="latest",
@@ -124,6 +129,7 @@ def main():
                 minimal_env=args.minimal_env,
                 env_allow=env_allow,
                 resume_run_id=args.resume,
+                docker_mcp=args.docker_mcp,
             )
         )
     except (RuntimeError, ValueError) as exc:

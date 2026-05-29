@@ -28,6 +28,7 @@ from core_v2.tools.providers import (
     RiskLevel,
     build_mcp_provider,
     create_default_mcp_server_configs,
+    create_docker_mcp_server_configs,
 )
 from core_v2.tools.providers.base import ToolProvider
 from core_v2.tools.result import ToolResult
@@ -61,6 +62,7 @@ class AgentRuntimeV2:
     force_compact: bool = False
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
+    docker_mcp: bool = False
     autosave: bool = False
     run_store_path: str | Path = Path.home() / ".austere"
 
@@ -89,13 +91,16 @@ class AgentRuntimeV2:
         self.approval_callback = approval_callback
         self.llm = LLMFactory.create_llm(**self.llm_config)
         if self.use_mcp:
-            configs = create_default_mcp_server_configs(
-                servers=self.mcp_servers,
-                mode=self.mcp_mode,
-                workspace=self.mcp_workspace,
-                minimal_env=self.minimal_env,
-                env_allow=self.env_allow,
-            )
+            if self.docker_mcp:
+                configs = create_docker_mcp_server_configs()
+            else:
+                configs = create_default_mcp_server_configs(
+                    servers=self.mcp_servers,
+                    mode=self.mcp_mode,
+                    workspace=self.mcp_workspace,
+                    minimal_env=self.minimal_env,
+                    env_allow=self.env_allow,
+                )
             self.provider = await build_mcp_provider(configs)
         else:
             self.provider = build_local_provider()
