@@ -23,22 +23,29 @@ class MCPServerConfig:
     transport: str = "stdio"
     url: str = ""
     headers: dict[str, str] | None = None
+    default_risk: RiskLevel | None = None
     risk_overrides: dict[str, RiskLevel] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
 
     @classmethod
-    def from_mapping(cls, config: dict[str, Any]) -> MCPServerConfig:
+    def from_mapping(
+        cls,
+        config: dict[str, Any],
+        *,
+        default_risk: RiskLevel = RiskLevel.SAFE,
+    ) -> MCPServerConfig:
         return cls(
             name=config["name"],
-            command=config["command"],
+            command=config.get("command", ""),
             args=list(config.get("args", [])),
             env=config.get("env"),
             cwd=config.get("cwd"),
             transport=config.get("transport", "stdio"),
             url=config.get("url", ""),
             headers=config.get("headers"),
+            default_risk=_coerce_risk(config.get("default_risk", default_risk)),
             risk_overrides={name: _coerce_risk(risk) for name, risk in config.get("risk_overrides", {}).items()},
             metadata=dict(config.get("metadata", {})),
             minimal_env=bool(config.get("minimal_env", False)),
@@ -63,22 +70,55 @@ def _find_http_error(exc: BaseException) -> httpx.HTTPStatusError | None:
     return None
 
 
+def _find_connect_error(exc: BaseException) -> httpx.ConnectError | None:
+    if isinstance(exc, httpx.ConnectError):
+        return exc
+    if isinstance(exc, (BaseExceptionGroup, ExceptionGroup)):
+        for sub in list(exc.exceptions):
+            found = _find_connect_error(sub)
+            if found is not None:
+                return found
+    if exc.__cause__ is not None:
+        return _find_connect_error(exc.__cause__)
+    return None
+
+
+def _find_timeout_error(exc: BaseException) -> httpx.TimeoutException | None:
+    if isinstance(exc, httpx.TimeoutException):
+        return exc
+    if isinstance(exc, (BaseExceptionGroup, ExceptionGroup)):
+        for sub in list(exc.exceptions):
+            found = _find_timeout_error(sub)
+            if found is not None:
+                return found
+    if exc.__cause__ is not None:
+        return _find_timeout_error(exc.__cause__)
+    return None
+
+
 def _raise_http_error(exc: Exception, config: MCPServerConfig) -> None:
     http_err = _find_http_error(exc)
     if http_err is None:
-        if isinstance(exc, httpx.ConnectError):
+        connect_err = _find_connect_error(exc)
+        if connect_err is not None:
             raise RuntimeError(
-                f"Cannot reach Docker MCP server '{config.name}' at {config.url}. "
-                "Is the Docker container running? Try: cd /path/to/docker_manager && ./agent-ctl start"
-            ) from exc
+                f"Cannot reach MCP server '{config.name}' at {config.url}. "
+                "Is the server running and reachable?"
+            ) from connect_err
+        timeout_err = _find_timeout_error(exc)
+        if timeout_err is not None:
+            raise RuntimeError(
+                f"Timed out connecting to MCP server '{config.name}' at {config.url}. "
+                "Check the server address, proxy settings, and server logs."
+            ) from timeout_err
         raise
     if http_err.response.status_code == 401:
         raise RuntimeError(
-            f"Docker MCP server '{config.name}' requires authentication. "
-            "Set MCP_AUTH_TOKEN in your environment to match the server's configured token."
+            f"MCP server '{config.name}' requires authentication. "
+            "Set the configured auth token environment variable or headers."
         ) from exc
     raise RuntimeError(
-        f"Docker MCP server '{config.name}' returned HTTP {http_err.response.status_code}"
+        f"MCP server '{config.name}' returned HTTP {http_err.response.status_code}"
     ) from exc
 
 
@@ -100,12 +140,14 @@ class MCPToolProvider(ToolProvider):
         risk_overrides: dict[str, RiskLevel] | None = None,
         provider_name: str = "mcp",
     ):
-        self.server_configs = [
-            config if isinstance(config, MCPServerConfig) else MCPServerConfig.from_mapping(config)
-            for config in servers
-        ]
         self.default_risk = default_risk
         self.risk_overrides = risk_overrides or {}
+        self.server_configs = [
+            config
+            if isinstance(config, MCPServerConfig)
+            else MCPServerConfig.from_mapping(config, default_risk=default_risk)
+            for config in servers
+        ]
         self.provider_name = provider_name
         self._exit_stack: AsyncExitStack | None = None
         self._sessions: dict[str, ClientSession] = {}
@@ -132,10 +174,8 @@ class MCPToolProvider(ToolProvider):
         try:
             for config in self.server_configs:
                 if config.transport == "streamable-http":
-                    http_client = None
-                    if config.headers:
-                        http_client = httpx.AsyncClient(headers=config.headers)
-                        self._http_clients.append(http_client)
+                    http_client = httpx.AsyncClient(headers=config.headers, trust_env=False)
+                    self._http_clients.append(http_client)
 
                     # Pre-flight: connect outside the exit stack so HTTP errors
                     # (401, connection refused) surface directly instead of
@@ -227,7 +267,11 @@ class MCPToolProvider(ToolProvider):
         tools_result = await session.list_tools()
         for tool in tools_result.tools:
             if tool.name in self._tool_map:
-                self._schemas = [schema for schema in self._schemas if schema["function"]["name"] != tool.name]
+                existing_server = self._tool_map[tool.name]
+                raise RuntimeError(
+                    f"Duplicate MCP tool name '{tool.name}' discovered from servers "
+                    f"'{existing_server}' and '{config.name}'."
+                )
             self._tool_map[tool.name] = config.name
             schema = {
                 "type": "function",
@@ -239,7 +283,7 @@ class MCPToolProvider(ToolProvider):
             }
             risk = self.risk_overrides.get(
                 tool.name,
-                config.risk_overrides.get(tool.name, self.default_risk),
+                config.risk_overrides.get(tool.name, config.default_risk or self.default_risk),
             )
             self._schemas.append(schema)
             self._definitions[tool.name] = ToolDefinition(

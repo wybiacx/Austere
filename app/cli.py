@@ -8,6 +8,7 @@ Usage:
   austere --resume                    # load latest saved run and continue if incomplete
   austere --resume <run-id>           # load a specific saved run
   austere --mcp-workspace /foo,/bar    # custom workspace paths
+  austere --mcp-config ./mcp.servers.json
   austere --token-budget 32000 --compact-threshold 0.7
 """
 
@@ -56,6 +57,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Comma-separated workspace paths for host mode (default: current directory)",
     )
     parser.add_argument(
+        "--mcp-config",
+        default=None,
+        help="Path to a JSON MCP server config file",
+    )
+    parser.add_argument(
         "--token-budget",
         type=int,
         default=200000,
@@ -82,11 +88,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--env-allow",
         default="",
         help="Extra env vars to inherit (comma-separated), only meaningful with --minimal-env",
-    )
-    parser.add_argument(
-        "--docker-mcp",
-        action="store_true",
-        help="Use Docker-hosted MCP servers (streamable-http) for filesystem and bash",
     )
     parser.add_argument(
         "--resume",
@@ -116,6 +117,9 @@ def main():
         env_allow = [v.strip() for v in args.env_allow.split(",") if v.strip()]
 
     try:
+        if not use_mcp and args.mcp_config:
+            raise ValueError("--mcp-config cannot be used with --no-mcp")
+
         asyncio.run(
             repl_v2(
                 args.provider,
@@ -129,7 +133,7 @@ def main():
                 minimal_env=args.minimal_env,
                 env_allow=env_allow,
                 resume_run_id=args.resume,
-                docker_mcp=args.docker_mcp,
+                mcp_config_path=args.mcp_config,
             )
         )
     except (RuntimeError, ValueError) as exc:

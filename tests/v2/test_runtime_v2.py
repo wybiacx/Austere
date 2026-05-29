@@ -13,6 +13,7 @@ from core_v2.llm import StreamChunk
 from core_v2.tools.call import ToolCall
 from core_v2.tools.executor import ToolExecutor
 from core_v2.tools.providers.local import LocalToolProvider
+from core_v2.tools.providers.mcp import MCPServerConfig
 
 
 @pytest.mark.asyncio
@@ -63,6 +64,61 @@ def test_runtime_v2_default_run_store_is_under_home_austere():
     )
 
     assert runtime.run_store.root == Path.home() / ".austere"
+
+
+@pytest.mark.asyncio
+async def test_runtime_v2_uses_explicit_mcp_server_configs(monkeypatch):
+    captured = {}
+    explicit_configs = [
+        MCPServerConfig(name="filesystem", transport="streamable-http", url="http://fs/mcp"),
+        MCPServerConfig(name="bash", transport="streamable-http", url="http://bash/mcp"),
+    ]
+
+    async def fake_build_provider(configs):
+        captured["configs"] = configs
+        return LocalToolProvider()
+
+    monkeypatch.setattr("app.runtime_v2.create_default_mcp_server_configs", lambda **kwargs: pytest.fail("unexpected"))
+    monkeypatch.setattr("app.runtime_v2.build_mcp_provider", fake_build_provider)
+    monkeypatch.setattr("app.runtime_v2.LLMFactory.create_llm", lambda **kwargs: object())
+
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        use_mcp=True,
+        mcp_server_configs=explicit_configs,
+    )
+    await runtime.start(approval_callback=None)
+
+    assert captured["configs"] is explicit_configs
+
+
+@pytest.mark.asyncio
+async def test_runtime_v2_falls_back_to_default_mcp_configs(monkeypatch):
+    captured = {}
+
+    def fake_default_configs(**kwargs):
+        captured["default_kwargs"] = kwargs
+        return [MCPServerConfig(name="safe", command="python")]
+
+    async def fake_build_provider(configs):
+        captured["configs"] = configs
+        return LocalToolProvider()
+
+    monkeypatch.setattr("app.runtime_v2.create_default_mcp_server_configs", fake_default_configs)
+    monkeypatch.setattr("app.runtime_v2.build_mcp_provider", fake_build_provider)
+    monkeypatch.setattr("app.runtime_v2.LLMFactory.create_llm", lambda **kwargs: object())
+
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        use_mcp=True,
+        mcp_mode="host",
+        mcp_workspace=["/tmp/work"],
+    )
+    await runtime.start(approval_callback=None)
+
+    assert captured["default_kwargs"]["mode"] == "host"
+    assert captured["default_kwargs"]["workspace"] == ["/tmp/work"]
+    assert [config.name for config in captured["configs"]] == ["safe"]
 
 
 @pytest.mark.asyncio

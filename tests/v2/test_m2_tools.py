@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 from contextlib import AsyncExitStack
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from core_v2.agents import build_react_graph
@@ -16,7 +18,12 @@ from core_v2.tools import ToolApprovalResult
 from core_v2.tools.executor import ToolExecutor
 from core_v2.tools.invocation import ToolInvocation
 from core_v2.tools.policy import PolicyDecision, PolicyRule, PolicySet
-from core_v2.tools.providers import MCPToolProvider, RiskLevel, create_default_mcp_server_configs
+from core_v2.tools.providers import (
+    MCPToolProvider,
+    RiskLevel,
+    create_default_mcp_server_configs,
+    load_mcp_server_configs,
+)
 from core_v2.tools.providers.local import LocalToolProvider
 from core_v2.tools.providers.mcp import MCPServerConfig
 
@@ -443,6 +450,92 @@ def test_m2_mcp_server_config_from_mapping_preserves_env_options():
     assert config.env_allow == ["FOO", "BAR"]
 
 
+def test_m2_mcp_server_config_from_mapping_allows_http_without_command():
+    config = MCPServerConfig.from_mapping(
+        {
+            "name": "remote-filesystem",
+            "transport": "streamable-http",
+            "url": "http://127.0.0.1:8081/mcp",
+        }
+    )
+
+    assert config.command == ""
+    assert config.transport == "streamable-http"
+    assert config.url == "http://127.0.0.1:8081/mcp"
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_uses_server_default_risk_for_discovered_tools():
+    session = FakeMCPSession()
+    provider = MCPToolProvider(
+        [
+            MCPServerConfig(
+                name="remote",
+                command="unused",
+                default_risk=RiskLevel.RUNS_CODE,
+            )
+        ],
+    )
+    provider._exit_stack = AsyncExitStack()
+    provider._sessions["remote"] = session
+
+    await provider._discover_tools(provider.server_configs[0], session)
+
+    assert provider.list()[0].risk == RiskLevel.RUNS_CODE
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_uses_provider_default_risk_when_server_default_is_unset():
+    session = FakeMCPSession()
+    provider = MCPToolProvider(
+        [MCPServerConfig(name="remote", command="unused")],
+        default_risk=RiskLevel.DANGEROUS,
+    )
+    provider._exit_stack = AsyncExitStack()
+    provider._sessions["remote"] = session
+
+    await provider._discover_tools(provider.server_configs[0], session)
+
+    assert provider.list()[0].risk == RiskLevel.DANGEROUS
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_risk_overrides_server_default_risk():
+    session = FakeMCPSession()
+    provider = MCPToolProvider(
+        [
+            MCPServerConfig(
+                name="remote",
+                command="unused",
+                default_risk=RiskLevel.DANGEROUS,
+                risk_overrides={"calculate": RiskLevel.SAFE},
+            )
+        ],
+    )
+    provider._exit_stack = AsyncExitStack()
+    provider._sessions["remote"] = session
+
+    await provider._discover_tools(provider.server_configs[0], session)
+
+    assert provider.list()[0].risk == RiskLevel.SAFE
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_rejects_duplicate_discovered_tool_names():
+    provider = MCPToolProvider(
+        [
+            MCPServerConfig(name="first", command="unused"),
+            MCPServerConfig(name="second", command="unused"),
+        ],
+    )
+    provider._exit_stack = AsyncExitStack()
+
+    await provider._discover_tools(provider.server_configs[0], FakeMCPSession())
+
+    with pytest.raises(RuntimeError, match="Duplicate MCP tool name 'calculate'.*'first'.*'second'"):
+        await provider._discover_tools(provider.server_configs[1], FakeMCPSession())
+
+
 @pytest.mark.asyncio
 async def test_m2_mcp_provider_connect_discovers_tools_and_closes(monkeypatch):
     captured = {}
@@ -506,6 +599,66 @@ async def test_m2_mcp_provider_connect_discovers_tools_and_closes(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_m2_mcp_provider_unwraps_http_connect_error_from_exception_group(monkeypatch):
+    class FailingHTTPContext:
+        async def __aenter__(self):
+            raise ExceptionGroup("unhandled errors in a TaskGroup", [httpx.ConnectError("refused")])
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+    monkeypatch.setattr(
+        "core_v2.tools.providers.mcp.streamable_http_client",
+        lambda *args, **kwargs: FailingHTTPContext(),
+    )
+
+    provider = MCPToolProvider(
+        [
+            MCPServerConfig(
+                name="remote-filesystem",
+                transport="streamable-http",
+                url="http://127.0.0.1:59999/mcp",
+            )
+        ]
+    )
+
+    with pytest.raises(RuntimeError, match="Cannot reach MCP server 'remote-filesystem'"):
+        await provider.connect()
+
+    assert provider.connected is False
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_unwraps_http_timeout_from_exception_group(monkeypatch):
+    class FailingHTTPContext:
+        async def __aenter__(self):
+            raise ExceptionGroup("unhandled errors in a TaskGroup", [httpx.ReadTimeout("timed out")])
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+    monkeypatch.setattr(
+        "core_v2.tools.providers.mcp.streamable_http_client",
+        lambda *args, **kwargs: FailingHTTPContext(),
+    )
+
+    provider = MCPToolProvider(
+        [
+            MCPServerConfig(
+                name="remote-filesystem",
+                transport="streamable-http",
+                url="http://127.0.0.1:59999/mcp",
+            )
+        ]
+    )
+
+    with pytest.raises(RuntimeError, match="Timed out connecting to MCP server 'remote-filesystem'"):
+        await provider.connect()
+
+    assert provider.connected is False
+
+
+@pytest.mark.asyncio
 async def test_m2_mcp_provider_close_resets_state_even_when_aclose_raises():
     provider = MCPToolProvider([MCPServerConfig(name="safe", command="python")])
 
@@ -548,6 +701,252 @@ def test_m2_mcp_config_factory_builds_default_server_configs(monkeypatch):
     assert filesystem.risk_overrides["write_file"] == RiskLevel.WRITES_FS
     assert filesystem.risk_overrides["update_file"] == RiskLevel.WRITES_FS
     assert bash.risk_overrides["bash"] == RiskLevel.RUNS_CODE
+
+
+def test_m2_load_mcp_server_configs_loads_multiple_servers_with_independent_auth(monkeypatch, tmp_path):
+    monkeypatch.setenv("MCP_FS_TOKEN", "fs-token")
+    monkeypatch.setenv("MCP_BASH_TOKEN", "bash-token")
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "filesystem",
+                        "transport": "streamable-http",
+                        "url": "http://127.0.0.1:8081/mcp",
+                        "default_risk": "writes_fs",
+                        "auth": {"type": "bearer", "token_env": "MCP_FS_TOKEN"},
+                    },
+                    {
+                        "name": "bash",
+                        "transport": "streamable-http",
+                        "url": "http://127.0.0.1:8082/mcp",
+                        "default_risk": "runs_code",
+                        "auth": {"type": "bearer", "token_env": "MCP_BASH_TOKEN"},
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    configs = load_mcp_server_configs(config_path)
+
+    assert [config.name for config in configs] == ["filesystem", "bash"]
+    assert [config.headers for config in configs] == [
+        {"Authorization": "Bearer fs-token"},
+        {"Authorization": "Bearer bash-token"},
+    ]
+    assert configs[0].default_risk == RiskLevel.WRITES_FS
+    assert configs[1].default_risk == RiskLevel.RUNS_CODE
+
+
+def test_m2_load_mcp_server_configs_loads_mixed_stdio_and_http(monkeypatch, tmp_path):
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "safe",
+                        "transport": "stdio",
+                        "command": "python",
+                        "args": ["-m", "core_v2.mcp.servers.safe_server"],
+                        "default_risk": "safe",
+                        "env": {"TAVILY_API_KEY": "${TAVILY_API_KEY}", "OMITTED": "${MISSING_VAR}"},
+                        "risk_overrides": {"web_search": "network"},
+                    },
+                    {
+                        "name": "remote",
+                        "transport": "streamable-http",
+                        "url": "http://127.0.0.1:8083/mcp",
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    configs = load_mcp_server_configs(config_path)
+
+    assert configs[0].transport == "stdio"
+    assert configs[0].env == {"TAVILY_API_KEY": "tvly-test"}
+    assert configs[0].risk_overrides["web_search"] == RiskLevel.NETWORK
+    assert configs[1].transport == "streamable-http"
+    assert configs[1].default_risk == RiskLevel.DANGEROUS
+
+
+def test_m2_load_mcp_server_configs_expands_current_python_placeholder(tmp_path):
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "safe",
+                        "transport": "stdio",
+                        "command": "${AUSTERE_PYTHON}",
+                        "args": ["-m", "core_v2.mcp.servers.safe_server"],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    configs = load_mcp_server_configs(config_path)
+
+    assert configs[0].command
+    assert configs[0].command.endswith("python") or "python" in configs[0].command
+
+
+def test_m2_load_mcp_server_configs_expands_scalar_env_placeholders(monkeypatch, tmp_path):
+    monkeypatch.setenv("REMOTE_MCP_URL", "http://127.0.0.1:8081/mcp")
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "remote",
+                        "transport": "streamable-http",
+                        "url": "${REMOTE_MCP_URL}",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    configs = load_mcp_server_configs(config_path)
+
+    assert configs[0].url == "http://127.0.0.1:8081/mcp"
+
+
+def test_m2_load_mcp_server_configs_rejects_missing_scalar_env_placeholder(tmp_path):
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "remote",
+                        "transport": "streamable-http",
+                        "url": "${MISSING_REMOTE_MCP_URL}",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="MISSING_REMOTE_MCP_URL"):
+        load_mcp_server_configs(config_path)
+
+
+def test_m2_load_mcp_server_configs_requires_json_file(tmp_path):
+    config_path = tmp_path / "mcp.servers.toml"
+    config_path.write_text("", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="JSON"):
+        load_mcp_server_configs(config_path)
+
+
+def test_m2_load_mcp_server_configs_rejects_missing_auth_env(monkeypatch, tmp_path):
+    monkeypatch.delenv("MCP_FS_TOKEN", raising=False)
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "filesystem",
+                        "transport": "streamable-http",
+                        "url": "http://127.0.0.1:8081/mcp",
+                        "auth": {"type": "bearer", "token_env": "MCP_FS_TOKEN"},
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="MCP_FS_TOKEN"):
+        load_mcp_server_configs(config_path)
+
+
+def test_m2_load_mcp_server_configs_rejects_duplicate_server_names(tmp_path):
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {"name": "remote", "transport": "streamable-http", "url": "http://127.0.0.1:8081/mcp"},
+                    {"name": "remote", "transport": "streamable-http", "url": "http://127.0.0.1:8082/mcp"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="Duplicate MCP server name"):
+        load_mcp_server_configs(config_path)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"servers": []},
+        {"servers": "remote"},
+    ],
+)
+def test_m2_load_mcp_server_configs_requires_non_empty_servers_list(tmp_path, payload):
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="servers"):
+        load_mcp_server_configs(config_path)
+
+
+def test_m2_load_mcp_server_configs_rejects_unsupported_auth_type(tmp_path):
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "remote",
+                        "transport": "streamable-http",
+                        "url": "http://127.0.0.1:8081/mcp",
+                        "auth": {"type": "basic", "token_env": "MCP_TOKEN"},
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="unsupported auth.type"):
+        load_mcp_server_configs(config_path)
+
+
+@pytest.mark.parametrize(
+    ("server", "error"),
+    [
+        ({"name": "remote", "transport": "sse", "url": "http://127.0.0.1:8081/mcp"}, "unsupported transport"),
+        ({"name": "safe", "transport": "stdio"}, "must define 'command'"),
+        ({"name": "remote", "transport": "streamable-http"}, "must define 'url'"),
+    ],
+)
+def test_m2_load_mcp_server_configs_validates_server_shape(tmp_path, server, error):
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(json.dumps({"servers": [server]}), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=error):
+        load_mcp_server_configs(config_path)
 
 
 def test_m2_mcp_config_factory_requires_workspace_for_host_tools():

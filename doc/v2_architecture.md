@@ -331,7 +331,7 @@ tools 层事件类型是 `ToolAuditKind`，不是 runtime `EventKind`。`ToolNod
 - `invoke()` 通过 MCP session 调用工具并返回 `ToolResult`。
 - `close()` 关闭所有 session 和 httpx client 资源。
 
-`MCPServerConfig` 是 frozen dataclass，支持两种 transport 的统一配置：`name`、`command`/`args`/`env`/`cwd`（stdio）、`transport`、`url`、`headers`（streamable-http）。`create_default_mcp_server_configs()` 生成 stdio 本地 server 配置，`create_docker_mcp_server_configs()` 生成 Docker-hosted HTTP server 配置（端口 8081/8082，默认不带 auth；若设置 `MCP_AUTH_TOKEN` 则注入 `Authorization: Bearer <token>` header）。`from_mapping()` 兼容 JSON/dict 配置反序列化，支持两种 transport 混合使用。
+`MCPServerConfig` 是 frozen dataclass，支持两种 transport 的统一配置：`name`、`command`/`args`/`env`/`cwd`（stdio）、`transport`、`url`、`headers`（streamable-http）、`auth` 解析后的 headers、`default_risk`、`risk_overrides`。`create_default_mcp_server_configs()` 生成 stdio 本地 server 配置；`load_mcp_server_configs()` 从 JSON 配置文件加载多个 stdio/streamable-http server，每个 server 可独立设置 bearer `token_env`、headers 和默认风险。`from_mapping()` 兼容 JSON/dict 配置反序列化，支持两种 transport 混合使用。
 
 默认配置通过字符串 module path 启动 `core_v2.mcp.servers.safe_server`、`filesystem_server`、`bash_server`，并转发 `TAVILY_API_KEY`。v2 不导入 v1 `MCPToolManager`，approval 也不由 provider 携带。
 

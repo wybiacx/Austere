@@ -13,6 +13,7 @@ Usage (v2 — core_v2 ReAct graph runtime, M4):
   python main.py --v2 --mcp
   python main.py --v2 --resume latest
   python main.py --v2 --mcp --mcp-mode host --mcp-workspace /home/user/projects
+  python main.py --v2 --mcp --mcp-config ./mcp.servers.json
   python main.py --v2 --token-budget 16000 --compact-threshold 0.8 --max-steps 60
   python main.py --v2 --mcp --mcp-mode host --mcp-workspace /tmp/w --minimal-env --env-allow FOO,BAR
 """
@@ -45,6 +46,11 @@ def parse_args() -> argparse.Namespace:
         "--mcp-workspace",
         default=None,
         help="Comma-separated allowed paths for MCP host mode (e.g. /home/user/projects,/tmp/sandbox)",
+    )
+    parser.add_argument(
+        "--mcp-config",
+        default=None,
+        help="(v2 MCP) Path to a JSON MCP server config file",
     )
     parser.add_argument(
         "--v2",
@@ -101,6 +107,8 @@ def main():
 
     try:
         if args.v2:
+            if not args.mcp and args.mcp_config:
+                raise ValueError("--mcp-config requires --mcp")
             asyncio.run(
                 repl_v2(
                     args.provider,
@@ -114,6 +122,7 @@ def main():
                     minimal_env=args.minimal_env,
                     env_allow=env_allow,
                     resume_run_id=args.resume,
+                    mcp_config_path=args.mcp_config,
                 )
             )
         else:

@@ -8,6 +8,7 @@ from __future__ import annotations
 from app.config import resolve_config, resolve_model_name
 from app.runners_v2 import resume_react_v2, run_react_v2
 from app.runtime_v2 import AgentRuntimeV2
+from core_v2.tools.providers import load_mcp_server_configs
 from tui.v2.approval import on_tool_approval_v2
 from tui.v2.prompt import read_prompt_v2
 from tui.v2.renderer import (
@@ -42,8 +43,11 @@ async def repl_v2(
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
     resume_run_id: str | None = None,
-    docker_mcp: bool = False,
+    mcp_config_path: str | None = None,
 ) -> None:
+    if mcp_config_path and not use_mcp:
+        raise ValueError("--mcp-config cannot be used with --no-mcp")
+
     model_name = resolve_model_name(provider, model)
     llm_config = resolve_config(provider, model_name)
     set_ui_status_v2(
@@ -64,7 +68,7 @@ async def repl_v2(
         minimal_env=minimal_env,
         env_allow=env_allow or [],
         autosave=True,
-        docker_mcp=docker_mcp,
+        mcp_server_configs=load_mcp_server_configs(mcp_config_path) if mcp_config_path else None,
     )
     await runtime.start(approval_callback=on_tool_approval_v2)
 

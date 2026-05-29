@@ -25,10 +25,10 @@ from core_v2.tools.executor import ToolExecutor
 from core_v2.tools.observation import ToolObservation
 from core_v2.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from core_v2.tools.providers import (
+    MCPServerConfig,
     RiskLevel,
     build_mcp_provider,
     create_default_mcp_server_configs,
-    create_docker_mcp_server_configs,
 )
 from core_v2.tools.providers.base import ToolProvider
 from core_v2.tools.result import ToolResult
@@ -62,7 +62,7 @@ class AgentRuntimeV2:
     force_compact: bool = False
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
-    docker_mcp: bool = False
+    mcp_server_configs: list[MCPServerConfig] | None = None
     autosave: bool = False
     run_store_path: str | Path = Path.home() / ".austere"
 
@@ -91,8 +91,8 @@ class AgentRuntimeV2:
         self.approval_callback = approval_callback
         self.llm = LLMFactory.create_llm(**self.llm_config)
         if self.use_mcp:
-            if self.docker_mcp:
-                configs = create_docker_mcp_server_configs()
+            if self.mcp_server_configs is not None:
+                configs = self.mcp_server_configs
             else:
                 configs = create_default_mcp_server_configs(
                     servers=self.mcp_servers,

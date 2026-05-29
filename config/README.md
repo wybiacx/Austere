@@ -1,0 +1,80 @@
+# MCP Server Config Examples
+
+`mcp.servers.json` is strict JSON, so it cannot contain comments. Keep examples and notes here, and keep the JSON file parseable.
+
+Run with:
+
+```bash
+austere --mcp-config config/mcp.servers.json
+```
+
+## Streamable HTTP Without Auth
+
+```json
+{
+  "name": "filesystem",
+  "transport": "streamable-http",
+  "url": "http://127.0.0.1:8081/mcp",
+  "default_risk": "writes_fs"
+}
+```
+
+## Streamable HTTP With Bearer Auth
+
+```json
+{
+  "name": "remote-bash",
+  "transport": "streamable-http",
+  "url": "http://127.0.0.1:8082/mcp",
+  "default_risk": "runs_code",
+  "auth": {
+    "type": "bearer",
+    "token_env": "MCP_BASH_TOKEN"
+  }
+}
+```
+
+## Streamable HTTP With Explicit Headers
+
+```json
+{
+  "name": "remote-tools",
+  "transport": "streamable-http",
+  "url": "http://127.0.0.1:8090/mcp",
+  "default_risk": "dangerous",
+  "headers": {
+    "X-Workspace": "agentic_learn"
+  }
+}
+```
+
+## Mixed Local And HTTP Servers
+
+```json
+{
+  "servers": [
+    {
+      "name": "safe",
+      "transport": "stdio",
+      "command": "${AUSTERE_PYTHON}",
+      "args": ["-m", "core_v2.mcp.servers.safe_server"],
+      "default_risk": "safe",
+      "risk_overrides": {
+        "web_search": "network"
+      }
+    },
+    {
+      "name": "filesystem",
+      "transport": "streamable-http",
+      "url": "http://127.0.0.1:8081/mcp",
+      "default_risk": "writes_fs"
+    },
+    {
+      "name": "bash",
+      "transport": "streamable-http",
+      "url": "http://127.0.0.1:8082/mcp",
+      "default_risk": "runs_code"
+    }
+  ]
+}
+```
