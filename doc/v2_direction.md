@@ -51,7 +51,7 @@ M2 已经把工具执行拆成更清晰的策略入口：
 - `ToolApprovalResult` 用 `approved`、`feedback`、`reason`、`continue_batch`、`continue_graph` 表达审批结果和控制流。
 - `ToolAuditKind` / `ToolAuditEvent` 是 tools 层事件模型；`ToolNode` 负责把它适配成 runtime `EventKind`，避免 tools 层依赖 runtime。
 - `MCPToolProvider` 是 v2 provider，直接使用 MCP SDK 连接 server，不从 v1 `core.mcp.client.MCPToolManager` 导入或包装。
-- `create_default_mcp_server_configs()` 可用字符串 module path 启动 `core_v2.mcp.servers.*` server，approval/policy 留在 v2 tools 层。
+- `create_default_mcp_server_configs()` 可用字符串 module path 启动 `core_v2.mcp.servers.*` server；`load_mcp_server_configs()` 可从 JSON 文件加载多个 stdio/streamable-http MCP server，支持 per-server bearer auth、headers、`default_risk` 和 `risk_overrides`；approval/policy 留在 v2 tools 层。
 - v2 filesystem server 提供 `update_file(path, old_text, new_text, expected_replacements=1, ...)`，以精确 old/new 文本替换和 unified diff 支持可审查的文件更新；该工具按 `WRITES_FS` 风险进入审批。
 - v2 默认 in-process local tools 位于 `core_v2.tools.builtins`，由 `build_local_provider()` 注册，不再从 v1 `core.tools.*` 入口装配。
 
@@ -100,7 +100,7 @@ Node
 - `ToolCall` / `ToolInvocation` / `ToolResult` / `ToolObservation`
 - `ToolApprovalResult` / `ToolExecutionOutcome` / `ToolAuditKind` / `ToolAuditEvent`
 - `ToolProvider` / `LocalToolProvider` / `MCPToolProvider` / `ToolExecutor` / `PolicySet`
-- `MCPServerConfig` / `create_default_mcp_server_configs()` / `build_mcp_provider()`
+- `MCPServerConfig` / `create_default_mcp_server_configs()` / `load_mcp_server_configs()` / `build_mcp_provider()`
 - `Graph` / `Edge` / `ConditionalRoute` / `CompiledGraph` / `GraphEngine`
 - `ContextGateNode` / `LLMNode` / `ToolNode` / `SummarizeNode`
 - `DispatchContextBuilder` / `PolicyContextBuilder` / `NullContextBuilder`
@@ -108,7 +108,7 @@ Node
 - `build_plan_solve_graph()`
 - `build_reflection_graph()`
 - `tests/v2/react_playground.py`
-- v2 REPL 接入（M5）：`app/cli.py`（`austere` CLI，支持 `--resume [RUN_ID]`）、`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py`、`tui/v2/*`、`main.py --v2`（legacy，支持 `--resume [RUN_ID]`）
+- v2 REPL 接入（M5）：`app/cli.py`（`austere` CLI，支持 `--resume [RUN_ID]` 和 `--mcp-config`）、`app/runtime_v2.py` / `app/runners_v2.py` / `app/repl_v2.py`、`tui/v2/*`、`main.py --v2`（legacy，支持 `--resume [RUN_ID]` 和 `--mcp-config`）
 
 ## Migration Path
 

@@ -30,6 +30,7 @@ austere --resume                                                              # 
 austere --resume <RUN_ID>                                                     # 恢复指定 run
 austere --no-mcp                                                                # 仅本地工具
 austere --mcp-mode sandbox                                                      # MCP sandbox
+austere --mcp-config config/mcp.servers.json                                   # 显式 JSON MCP server 列表
 austere --token-budget 16000 --compact-threshold 0.8                            # 调 compact gate
 austere --provider openrouter                                                   # 切换 provider
 # Legacy 入口（与 v1 REPL 并存，相同 flags 仍然可用）：
@@ -59,6 +60,9 @@ uv run ruff format .
 | `OPENROUTER_API_KEY` | OpenRouter API 密钥 |
 | `OPENROUTER_BASE_URL` | OpenRouter 接口地址，默认 `https://openrouter.ai/api/v1` |
 | `TAVILY_API_KEY` | Tavily 搜索 API 密钥（供 `web_search` 使用；MCP safe_server 启动时会显式转发该变量） |
+| `MCP_FS_TOKEN` | 可选，`config/mcp.servers.json` 中 HTTP filesystem MCP server 的 Bearer token |
+| `MCP_BASH_TOKEN` | 可选，`config/mcp.servers.json` 中 HTTP bash MCP server 的 Bearer token |
+| `AUSTERE_PYTHON` | 可选，JSON stdio MCP 配置里的 `${AUSTERE_PYTHON}`；未设置时解析为当前运行 `austere` 的 Python |
 | （无需配置） | `--provider local` 连接本地 vLLM 服务（默认 `http://192.168.192.124:8000/v1`），无需 API Key |
 
 ## 项目结构
@@ -175,7 +179,7 @@ M2-M5 当前已实现：
 - `ToolProvider` / `LocalToolProvider` / `MCPToolProvider` / `ToolExecutor` / `PolicySet`
 - `core_v2.tools.builtins`：v2 local calculator / get_current_time / text/json/date/hash helper tools 及 `build_local_provider()`
 - `core_v2.mcp.servers.*`：v2 safe / filesystem / bash MCP server module entrypoints
-- `MCPServerConfig` / `create_default_mcp_server_configs()` / `build_mcp_provider()`（默认启动 `core_v2.mcp.servers.*`）
+- `MCPServerConfig` / `create_default_mcp_server_configs()` / `load_mcp_server_configs()` / `build_mcp_provider()`（默认启动 `core_v2.mcp.servers.*`，也可加载 JSON server 列表）
 - `Graph` / `Edge` / `ConditionalRoute` / `CompiledGraph` / `GraphEngine`
 - `ContextGateNode` / `LLMNode` / `ToolNode` / `SummarizeNode`
 - `DispatchContextBuilder` / `PolicyContextBuilder` / `NullContextBuilder`
@@ -270,7 +274,7 @@ manager.get_schemas(exclude=["write_file", "run_bash"])
 
 MCP server 保持无状态，不感知 Agent 的 phase 概念。让 LLM 看不到某工具，比在 server 层拦截更彻底。
 
-v2 也提供独立的 `MCPToolProvider`（位于 `core_v2/tools/providers/`），直接使用 MCP SDK 连接 server，不包装 v1 `MCPToolManager`。默认 config factory 用 module path 启动 `core_v2.mcp.servers.*`，approval 和 policy 仍由 v2 `PolicySet` / `ToolExecutor` 控制。v2 filesystem server 的 `update_file(path, old_text, new_text, expected_replacements=1, ...)` 做精确文本替换，匹配次数不符合预期时不会写文件；成功时返回 unified diff。TUI 在调用阶段只显示文件路径，审批阶段再完整展示 `write_file` 内容或 `update_file` diff/before/after，并按文件名推断语言做语法高亮；执行成功后不重复展示大块内容。v2 的 in-process local tools 位于 `core_v2/tools/builtins/`，不再从 v1 `core/tools/` 注册。
+v2 也提供独立的 `MCPToolProvider`（位于 `core_v2/tools/providers/`），直接使用 MCP SDK 连接 server，不包装 v1 `MCPToolManager`。默认 config factory 用 module path 启动 `core_v2.mcp.servers.*`；也可以通过 `--mcp-config config/mcp.servers.json` 加载 JSON server 列表，混合 stdio 与 streamable-http MCP server，并为每个 server 设置独立 bearer auth、headers、`default_risk` 和 `risk_overrides`。approval 和 policy 仍由 v2 `PolicySet` / `ToolExecutor` 控制。v2 filesystem server 的 `update_file(path, old_text, new_text, expected_replacements=1, ...)` 做精确文本替换，匹配次数不符合预期时不会写文件；成功时返回 unified diff。TUI 在调用阶段只显示文件路径，审批阶段再完整展示 `write_file` 内容或 `update_file` diff/before/after，并按文件名推断语言做语法高亮；执行成功后不重复展示大块内容。v2 的 in-process local tools 位于 `core_v2/tools/builtins/`，不再从 v1 `core/tools/` 注册。
 
 **启动方式：**
 
@@ -317,6 +321,7 @@ PYTHONPATH=. python main.py --stream                    # 启用流式输出
 PYTHONPATH=. python main.py --v2
 PYTHONPATH=. python main.py --v2 --resume <RUN_ID>
 PYTHONPATH=. python main.py --v2 --mcp
+PYTHONPATH=. python main.py --v2 --mcp --mcp-config config/mcp.servers.json
 PYTHONPATH=. python main.py --v2 --token-budget 16000 --compact-threshold 0.8
 PYTHONPATH=. python main.py --v2 --max-steps 50
 ```

@@ -480,7 +480,7 @@ austere --resume                                                                
 austere --resume <RUN_ID>                                                            # resume a specific run
 austere --no-mcp                                                                     # local tools only
 austere --mcp-mode sandbox                                                           # MCP sandbox
-austere --mcp-config ./mcp.servers.json                                              # explicit JSON MCP server list
+austere --mcp-config config/mcp.servers.json                                         # explicit JSON MCP server list
 austere --token-budget 16000 --compact-threshold 0.8                                 # tune compact gate
 austere --provider openrouter                                                        # switch provider
 
