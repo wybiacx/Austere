@@ -71,7 +71,7 @@ uv run python -m austere --provider local --model Qwen3.6-27B --no-mcp
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 ```
 
-MCP 默认组合：host mode 启用 `safe`、`filesystem`、`bash`；sandbox mode 默认只启用 `safe`。bash sandbox 依赖 Linux `unshare --net`，不可用时会失败而不是降级。
+MCP 默认组合：host mode 在 POSIX 上启用 `safe`、`filesystem`、`bash`，在 Windows 上启用 `safe`、`filesystem`、`shell`；sandbox mode 默认只启用 `safe`。bash sandbox 依赖 Linux `unshare --net`，不可用时会失败而不是降级；Windows `shell_server` 当前只支持 host 模式。
 
 ## 后续问题
 
@@ -80,4 +80,4 @@ MCP 默认组合：host mode 启用 `safe`、`filesystem`、`bash`；sandbox mod
 - 是否增加 tool invocation journal，尤其是 `WRITES_FS` / `RUNS_CODE` 崩溃后的 exactly-once 或人工确认语义。
 - artifact store 是否增加文件系统或对象存储后端。
 - compact 是否支持 rolling multi-summary 和更精细的 tool schema 预算策略。
-- bash sandbox 是否升级到真正的文件系统隔离。
+- bash sandbox 是否升级到真正的文件系统隔离；Windows shell 是否引入 OS-specific sandbox。

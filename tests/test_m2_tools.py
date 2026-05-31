@@ -23,6 +23,7 @@ from austere.core.tools.providers import (
     RiskLevel,
     create_default_mcp_server_configs,
     load_mcp_server_configs,
+    mcp_config,
 )
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig
@@ -703,6 +704,25 @@ def test_m2_mcp_config_factory_builds_default_server_configs(monkeypatch):
     assert bash.risk_overrides["bash"] == RiskLevel.RUNS_CODE
 
 
+def test_m2_mcp_config_factory_uses_shell_default_on_windows(monkeypatch):
+    monkeypatch.setattr(mcp_config, "_default_execution_server_name", lambda: "shell")
+
+    host = create_default_mcp_server_configs(mode="host", workspace=[r"C:\work"])
+
+    assert [config.name for config in host] == ["safe", "filesystem", "shell"]
+    shell = next(config for config in host if config.name == "shell")
+    assert shell.args[:2] == ["-m", "austere.core.mcp.servers.shell_server"]
+    assert shell.risk_overrides["shell"] == RiskLevel.RUNS_CODE
+
+
+def test_m2_mcp_config_factory_builds_explicit_shell_server_config():
+    configs = create_default_mcp_server_configs(servers=["shell"], mode="host", workspace=[r"C:\work"])
+
+    assert [config.name for config in configs] == ["shell"]
+    assert configs[0].args[:2] == ["-m", "austere.core.mcp.servers.shell_server"]
+    assert configs[0].risk_overrides["shell"] == RiskLevel.RUNS_CODE
+
+
 def test_m2_load_mcp_server_configs_loads_multiple_servers_with_independent_auth(monkeypatch, tmp_path):
     monkeypatch.setenv("MCP_FS_TOKEN", "fs-token")
     monkeypatch.setenv("MCP_BASH_TOKEN", "bash-token")
@@ -952,6 +972,8 @@ def test_m2_load_mcp_server_configs_validates_server_shape(tmp_path, server, err
 def test_m2_mcp_config_factory_requires_workspace_for_host_tools():
     with pytest.raises(ValueError, match="workspace"):
         create_default_mcp_server_configs(servers=["filesystem"], mode="host")
+    with pytest.raises(ValueError, match="workspace"):
+        create_default_mcp_server_configs(servers=["shell"], mode="host")
 
 
 def test_m2_in_memory_artifact_store_preserves_insertion_order():

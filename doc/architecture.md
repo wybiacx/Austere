@@ -24,7 +24,7 @@ austere/
 - `artifacts/`：`Artifact`、`ArtifactRef`、`ArtifactStore`、`InMemoryArtifactStore`
 - `llm/`：OpenAI-compatible adapter、DeepSeek/OpenRouter/local provider、`LLMFactory`
 - `tools/`：tool schema、call、result、observation、policy、executor、local/MCP provider
-- `mcp/servers/`：safe、filesystem、bash 三类本地 stdio MCP server
+- `mcp/servers/`：safe、filesystem、bash、shell 本地 stdio MCP server
 - `persistence/`：run snapshot codec、`RunStore`、`FileRunStore`
 
 ## App
@@ -41,7 +41,7 @@ austere/
 
 CLI 目前只接入 ReAct。PlanSolve 和 Reflection 保留为 `austere.core.agents` 下的 graph builder。
 
-CLI 默认启用 MCP host mode，workspace 是当前目录。`--no-mcp` 切到本地安全工具；`--mcp-mode sandbox` 使用 sandbox 默认 MCP server 集；`--mcp-config` 加载用户 JSON server 配置。
+CLI 默认启用 MCP host mode，workspace 是当前目录。host mode 在 POSIX 上默认挂 `safe`、`filesystem`、`bash`，在 Windows 上默认挂 `safe`、`filesystem`、`shell`。`--no-mcp` 切到本地安全工具；`--mcp-mode sandbox` 使用 sandbox 默认 MCP server 集；`--mcp-config` 加载用户 JSON server 配置。
 
 ## TUI
 
@@ -83,4 +83,4 @@ snapshot 不序列化 `CompiledGraph`、node callable、LLM/provider/executor �
 
 MCP provider 支持 stdio 和 streamable-http transport，用户 JSON 配置支持 bearer auth、headers、环境变量占位、server default risk 和 per-tool risk override。
 
-bash MCP server 提供多层防护：workspace path guard、命令 blocklist、rm 目标检查、资源限制、敏感环境过滤、进程组清理和输出截断。sandbox 模式要求 Linux `unshare --net`，缺失时会启动失败；host 模式不承诺网络隔离。它不是完整文件系统沙箱；更强隔离需要 mount/pid namespace 或 OS-specific sandbox。
+bash MCP server 提供多层防护：workspace path guard、命令 blocklist、rm 目标检查、资源限制、敏感环境过滤、进程组清理和输出截断。sandbox 模式要求 Linux `unshare --net`，缺失时会启动失败；host 模式不承诺网络隔离。Windows 使用 `shell_server`/`shell`，通过 PowerShell/cmd 后端执行命令，具备敏感 env 过滤、workspace path guard、命令 blocklist、删除目标检查、进程树超时清理和输出截断，但只支持 host 模式。它们都不是完整文件系统沙箱；更强隔离需要 mount/pid namespace 或 OS-specific sandbox。

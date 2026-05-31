@@ -46,6 +46,7 @@ def test_registry_finds_registered():
     assert get_renderer("update_file").name == "update_file"
     assert get_renderer("run_bash").name == "run_bash"
     assert get_renderer("bash").name == "bash"
+    assert get_renderer("shell").name == "shell"
 
 
 def test_register_custom_renderer_overrides():

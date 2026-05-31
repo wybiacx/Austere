@@ -23,7 +23,7 @@ austere --mcp-config config/mcp.servers.json
 
 ```json
 {
-  "name": "remote-bash",
+  "name": "remote-shell",
   "transport": "streamable-http",
   "url": "http://127.0.0.1:8082/mcp",
   "default_risk": "runs_code",
@@ -78,3 +78,6 @@ austere --mcp-config config/mcp.servers.json
   ]
 }
 ```
+
+On Windows, Austere's default host-mode local execution server is `shell`
+(`austere.core.mcp.servers.shell_server`) instead of `bash`.

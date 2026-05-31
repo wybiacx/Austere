@@ -37,7 +37,7 @@ The repo is intentionally layered. Crossing these boundaries is the most common 
   - `context/`: `MemoryStore`, `AdaptiveHistoryBuilder` (projection only — no summarization)
   - `llm/`: OpenAI-compatible adapter with DeepSeek/OpenRouter/local providers, `LLMFactory`
   - `tools/`: schema/call/result/observation types, `PolicySet`, `ToolExecutor`, local + MCP providers
-  - `mcp/servers/`: `safe_server`, `filesystem_server`, `bash_server` (stdio)
+  - `mcp/servers/`: `safe_server`, `filesystem_server`, `bash_server`, `shell_server` (stdio)
   - `persistence/`: snapshot codec + `FileRunStore`
   - `agents/`: graph builders for ReAct, PlanSolve, Reflection
 - **`austere/app/`** — CLI, REPL, runtime assembly, graph runners. Only this layer wires providers, executors, run store, and frontends together. App code depends on `austere.app.frontend.Frontend` (a Protocol), never on `austere.tui.*` directly — the **only** place `from austere.tui` appears in `austere/app/` is `cli.py`, which constructs the concrete `TerminalFrontend`. `NullFrontend` is the default for headless/SDK use. Slash-command screens cross the boundary as typed view models from `austere.app.views` (`MessagesView`, `StatsView`, `ToolsView`, `RunsView`, `SummaryView`, `ReplayView`), built in `repl.py` from runtime/memory and consumed by the frontend without further reach-back.
@@ -68,11 +68,12 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 ## Tools / MCP Notes
 
 - `--no-mcp` exposes bounded local tools only: `calculator`, `get_current_time`, `text_count`, `regex_match`, `json_parse`, `date_math`, `hash_text`.
-- MCP host mode default servers: `safe`, `filesystem`, `bash`. Sandbox mode defaults to `safe` only unless explicit configs are supplied.
+- MCP host mode default servers: `safe`, `filesystem`, and `bash` on POSIX, or `safe`, `filesystem`, and `shell` on Windows. Sandbox mode defaults to `safe` only unless explicit configs are supplied.
 - MCP local server module paths live under `austere.core.mcp.servers.*`.
-- The MCP shell tool is named **`bash`**. The TUI keeps a `run_bash` renderer alongside it for compatibility with the older/local name — keep both when editing tool renderers.
+- The POSIX MCP shell tool is named **`bash`**. The Windows MCP shell tool is named **`shell`**. The TUI keeps a `run_bash` renderer alongside `bash` for compatibility with the older/local name, and has a dedicated `shell` renderer for Windows commands.
 - Bash sandbox mode requires Linux `unshare --net`; on macOS or environments without it, use host mode or `--no-mcp` (the server intentionally exits rather than running without isolation).
-- Default policy requires human approval for `WRITES_FS`, `RUNS_CODE`, and `DANGEROUS` tools. Approval UI shows reviewable content for `write_file`, `update_file`, and `bash`/`run_bash`.
+- `shell_server` is Windows-only and supports host mode only; it intentionally exits for sandbox mode because it does not provide OS-level isolation.
+- Default policy requires human approval for `WRITES_FS`, `RUNS_CODE`, and `DANGEROUS` tools. Approval UI shows reviewable content for `write_file`, `update_file`, `bash`/`run_bash`, and `shell`.
 
 ## Persistence
 

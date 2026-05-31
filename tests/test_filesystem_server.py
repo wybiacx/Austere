@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import ntpath
 
 from austere.core.mcp.servers import filesystem_server
 
@@ -8,6 +9,52 @@ from austere.core.mcp.servers import filesystem_server
 def _use_host_workspace(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(filesystem_server, "_mode", "host")
     monkeypatch.setattr(filesystem_server, "_workspace", [str(tmp_path)])
+
+
+def _use_windows_path_semantics(monkeypatch) -> None:
+    monkeypatch.setattr(filesystem_server, "_PATH", ntpath)
+    monkeypatch.setattr(filesystem_server, "_IS_WINDOWS", True)
+
+
+def test_windows_inside_check_is_case_insensitive(monkeypatch):
+    _use_windows_path_semantics(monkeypatch)
+
+    assert filesystem_server._is_inside(r"c:\work\project\file.txt", r"C:\Work\Project") is True
+
+
+def test_windows_inside_check_rejects_different_drive(monkeypatch):
+    _use_windows_path_semantics(monkeypatch)
+
+    assert filesystem_server._is_inside(r"D:\work\file.txt", r"C:\work") is False
+
+
+def test_windows_inside_check_accepts_drive_root(monkeypatch):
+    _use_windows_path_semantics(monkeypatch)
+
+    assert filesystem_server._is_inside(r"C:\work\file.txt", r"C:\\") is True
+
+
+def test_windows_path_validation_rejects_drive_relative_paths(monkeypatch):
+    _use_windows_path_semantics(monkeypatch)
+
+    try:
+        filesystem_server._validate_user_path(r"C:secret.txt")
+    except PermissionError as exc:
+        assert "drive-relative" in str(exc)
+    else:
+        raise AssertionError("expected drive-relative path to be rejected")
+
+
+def test_windows_path_validation_rejects_reserved_device_names(monkeypatch):
+    _use_windows_path_semantics(monkeypatch)
+
+    for path in (r"notes\NUL.txt", "NUL:", r"notes\CON:"):
+        try:
+            filesystem_server._validate_user_path(path)
+        except PermissionError as exc:
+            assert "reserved" in str(exc)
+        else:
+            raise AssertionError(f"expected Windows reserved device name to be rejected: {path}")
 
 
 def test_update_file_replaces_exact_text_and_returns_diff(monkeypatch, tmp_path):

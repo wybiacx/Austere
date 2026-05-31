@@ -119,13 +119,14 @@ LLM stream chunks
 austere.core.mcp.servers.safe_server
 austere.core.mcp.servers.filesystem_server
 austere.core.mcp.servers.bash_server
+austere.core.mcp.servers.shell_server
 ```
 
 `load_mcp_server_configs()` 可从 `config/mcp.servers.json` 加载混合 stdio / streamable-http 配置。
 
 默认 server 组合：
 
-- `host`：`safe`、`filesystem`、`bash`
+- `host`：POSIX 为 `safe`、`filesystem`、`bash`；Windows 为 `safe`、`filesystem`、`shell`
 - `sandbox`：`safe`
 
 用户 JSON 配置支持 server name 去重、`${ENV}` 标量/映射占位、`${AUSTERE_PYTHON}` 当前解释器占位、headers、bearer auth、server default risk 和 per-tool risk override。HTTP 连接错误、401 和 timeout 会被转成面向用户的 `RuntimeError`。
@@ -176,7 +177,7 @@ codec 会保留 JSON-safe 值；bytes 用 base64；不可序列化对象降级�
 - `CONTENT`：不渲染，避免重复打印。
 - `RUN_COMPLETED`：收尾 streaming display。
 
-Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果默认静默；`write_file`、`update_file`、`bash` 和兼容名 `run_bash` 在 approval/result 阶段有专门渲染。
+Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果默认静默；`write_file`、`update_file`、`bash`、兼容名 `run_bash`、以及 Windows `shell` 在 approval/result 阶段有专门渲染。
 
 ## Bash sandbox
 
@@ -187,9 +188,16 @@ Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果�
 
 如果 sandbox 模式找不到 `unshare`，server 会打印错误并退出。这是故意的：sandbox 模式不能静默降级成普通 shell。
 
+## Windows shell server
+
+`austere.core.mcp.servers.shell_server` 是 Windows 专用的执行 server，工具名为 `shell`。它只支持 `host` 模式，以第一个 workspace 为 cwd，过滤敏感 env，使用命令 blocklist、删除目标检查、workspace 绝对路径 guardrail、进程树超时清理和输出截断。后端自动选择 `pwsh` / `powershell.exe` / `cmd.exe`，也可通过 `--backend` 指定。
+
+`shell_server` 不支持 sandbox 模式：Windows 当前实现没有提供等价于 Linux `unshare --net` 的 OS-level 隔离，因此会显式退出而不是静默降级。
+
 ## 已知限制
 
 - CLI 当前只接 ReAct。
 - PlanSolve / Reflection 还没有 REPL mode。
 - resume 是 node-boundary，不保证 mid-stream 或 mid-tool exactly-once。
 - bash sandbox 依赖 `unshare --net`，并且不是完整文件系统隔离。
+- Windows `shell_server` 只支持 host 模式；真实 Windows 环境需要额外 smoke test 覆盖 PowerShell/cmd 启动和超时清理。

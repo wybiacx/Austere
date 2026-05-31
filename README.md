@@ -1,6 +1,6 @@
 # Austere
 
-一个跑在终端里的 LLM agent CLI，也是一个 runtime-first 的 agent 框架。CLI 模式开箱即用：DeepSeek/OpenRouter/本地模型 + ReAct + MCP（文件系统、bash、自定义 server）。同一套核心也可以 headless 嵌入到任意 Python 程序，不强制依赖终端。
+一个跑在终端里的 LLM agent CLI，也是一个 runtime-first 的 agent 框架。CLI 模式开箱即用：DeepSeek/OpenRouter/本地模型 + ReAct + MCP（文件系统、平台 shell、自定义 server）。同一套核心也可以 headless 嵌入到任意 Python 程序，不强制依赖终端。
 
 ```bash
 $ cd path/to/your/project    # 当前目录会成为 MCP 工具的 workspace
@@ -49,7 +49,7 @@ cd path/to/your/project              # 想让 agent 操作的目录
 austere
 ```
 
-启动后直接对话。`/exit` 退出，`/help` 看所有命令。当前 shell 的工作目录会被传给 MCP 的 filesystem / bash 工具作为 workspace。
+启动后直接对话。`/exit` 退出，`/help` 看所有命令。当前 shell 的工作目录会被传给 MCP 的 filesystem / 平台执行工具作为 workspace。
 
 > 不想激活 venv？也可以用 `uv run austere` 一次性调用。
 > 想先不接 MCP（不暴露文件系统和 shell）？加 `--no-mcp`，工具集会缩成 calculator / date / regex / hash 等 bounded safe 工具。
@@ -91,7 +91,7 @@ austere
 --mcp-config ./mcp.servers.json        # 加载用户 MCP 配置（stdio + streamable-http）
 ```
 
-host 模式默认开 `safe` / `filesystem` / `bash` 三组本地 stdio server；sandbox 模式只开 `safe`。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不会静默降级）。
+host 模式默认开三组本地 stdio server：POSIX 上是 `safe` / `filesystem` / `bash`，Windows 上是 `safe` / `filesystem` / `shell`。sandbox 模式只开 `safe`。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不会静默降级）；Windows `shell_server` 只支持 host 模式，不提供 sandbox 隔离。
 
 ### Context 和限制
 
@@ -99,7 +99,7 @@ host 模式默认开 `safe` / `filesystem` / `bash` 三组本地 stdio server；
 --token-budget 200000                  # 触发 compact 的 token 预算
 --compact-threshold 0.8                # 达到 budget 的多少比例触发
 --max-steps 60                         # 单轮 graph 最大步数
---minimal-env                          # bash 工具只透传白名单 env
+--minimal-env                          # bash/shell 工具只透传白名单 env
 --env-allow PATH,VIRTUAL_ENV           # 与 --minimal-env 配合
 ```
 
@@ -122,7 +122,7 @@ snapshot 默认写在 `~/.austere/<run_id>/snapshot.json`。
 | `OPENROUTER_BASE_URL` | 可选，默认 `https://openrouter.ai/api/v1` |
 | `TAVILY_API_KEY` | 可选，MCP `web_search` 工具用 |
 | `MCP_FS_TOKEN` | 可选，HTTP filesystem MCP server 的 bearer token |
-| `MCP_BASH_TOKEN` | 可选，HTTP bash MCP server 的 bearer token |
+| `MCP_BASH_TOKEN` | 可选，HTTP bash/shell MCP server 示例使用的 bearer token |
 | `AUSTERE_PYTHON` | 可选，JSON MCP 配置中 stdio server 使用的 Python 命令；未设置时用当前解释器 |
 
 本地 vLLM provider 不需要真实 API key，默认 base URL 在 `austere/app/config.py`。
@@ -147,7 +147,7 @@ austere/
 │   ├── context/               # MemoryStore / ContextBuilder / token counter
 │   ├── llm/                   # OpenAI-compatible 适配器 + DeepSeek / OpenRouter / local provider
 │   ├── tools/                 # ToolProvider / ToolExecutor / PolicySet / approval / observation
-│   ├── mcp/servers/           # safe / filesystem / bash 三类本地 stdio MCP server
+│   ├── mcp/servers/           # safe / filesystem / bash / shell 本地 stdio MCP server
 │   ├── artifacts/             # Artifact / ArtifactRef / ArtifactStore
 │   └── persistence/           # snapshot codec + FileRunStore
 ├── tui/                       # TerminalFrontend 实现，Rich + prompt_toolkit
@@ -218,4 +218,4 @@ asyncio.run(main())
 
 - resume 粒度是 node boundary，不保证 LLM stream 中途恢复。
 - 危险工具调用还没有完整 invocation journal，因此不保证 mid-tool crash 的 exactly-once 语义。
-- bash sandbox 依赖 Linux `unshare --net` 做网络隔离；host 模式有路径检查、命令 blocklist、资源限制、敏感 env 过滤和输出截断，但不是完整文件系统沙箱。
+- bash sandbox 依赖 Linux `unshare --net` 做网络隔离；host 模式有路径检查、命令 blocklist、资源限制、敏感 env 过滤和输出截断，但不是完整文件系统沙箱。Windows 使用 `shell_server`/`shell` 工具，默认只支持 host 模式。

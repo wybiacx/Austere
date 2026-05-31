@@ -582,7 +582,7 @@ def main() -> None:
     parser.add_argument("--max-steps", type=int, default=60, help="Max graph steps per turn")
     parser.add_argument("--tools", default="local", choices=["local", "mcp"], help="Tool backend")
     parser.add_argument("--mcp-mode", default="sandbox", choices=["sandbox", "host"], help="MCP server mode")
-    parser.add_argument("--mcp-servers", default=None, help="Comma-separated MCP servers: safe,filesystem,bash")
+    parser.add_argument("--mcp-servers", default=None, help="Comma-separated MCP servers: safe,filesystem,bash,shell")
     parser.add_argument("--mcp-workspace", default=None, help="Comma-separated MCP host workspace paths")
     parser.add_argument("--auto-approve", action="store_true", help="Auto-approve tools requiring approval")
     parser.add_argument("--token-budget", type=int, default=8000, help="Context token budget")

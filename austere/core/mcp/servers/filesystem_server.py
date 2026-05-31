@@ -32,6 +32,19 @@ mcp = FastMCP("filesystem", log_level="WARNING")
 _mode: str = "sandbox"
 _workspace: list[str] = []
 _sandbox_root: str | None = None
+_PATH = os.path
+_IS_WINDOWS = os.name == "nt"
+
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
 
 
 def _get_sandbox_root() -> str:
@@ -42,9 +55,54 @@ def _get_sandbox_root() -> str:
     return _sandbox_root
 
 
+def _is_drive_relative(path: str) -> bool:
+    drive, tail = _PATH.splitdrive(path)
+    return bool(drive and tail and not _PATH.isabs(path))
+
+
+def _is_windows_root_relative(path: str) -> bool:
+    drive, _ = _PATH.splitdrive(path)
+    return _IS_WINDOWS and not drive and _PATH.isabs(path)
+
+
+def _has_windows_reserved_name(path: str) -> bool:
+    if not _IS_WINDOWS:
+        return False
+    for component in re.split(r"[\\/]+", path):
+        if not component or re.fullmatch(r"[A-Za-z]:", component):
+            continue
+        name = component.rstrip(" .").rstrip(":").split(".", 1)[0].upper()
+        if name in _WINDOWS_RESERVED_NAMES:
+            return True
+    return False
+
+
+def _validate_user_path(path: str) -> None:
+    if "\x00" in path:
+        raise PermissionError("null bytes are not allowed in paths")
+    if _is_drive_relative(path):
+        raise PermissionError("drive-relative paths are not allowed")
+    if _is_windows_root_relative(path):
+        raise PermissionError("root-relative paths without a drive are not allowed")
+    if _has_windows_reserved_name(path):
+        raise PermissionError("Windows reserved device names are not allowed in paths")
+
+
+def _canonical(path: str) -> str:
+    return _PATH.normcase(_PATH.realpath(_PATH.expanduser(path)))
+
+
+def _normalize_workspace_paths(paths: list[str]) -> list[str]:
+    return [_PATH.realpath(_PATH.abspath(_PATH.expanduser(p))) for p in paths]
+
+
 def _is_inside(path: str, root: str) -> bool:
-    root_real = os.path.realpath(os.path.expanduser(root))
-    return path == root_real or path.startswith(root_real + os.sep)
+    path_real = _canonical(path)
+    root_real = _canonical(root)
+    try:
+        return _PATH.commonpath([path_real, root_real]) == root_real
+    except ValueError:
+        return False
 
 
 def _resolve(path: str) -> str:
@@ -54,22 +112,23 @@ def _resolve(path: str) -> str:
     directory (not the process CWD), so the workspace behaves as the agent's
     effective working directory for file operations.
     """
-    expanded = os.path.expanduser(path)
+    _validate_user_path(path)
+    expanded = _PATH.expanduser(path)
 
     if _mode == "sandbox":
-        if os.path.isabs(expanded):
+        if _PATH.isabs(expanded):
             raise PermissionError("absolute paths are not allowed in filesystem sandbox mode")
         root = _get_sandbox_root()
-        real = os.path.realpath(os.path.join(root, expanded))
+        real = _PATH.realpath(_PATH.join(root, expanded))
         if _is_inside(real, root):
             return real
         raise PermissionError(f"Path '{path}' escapes filesystem sandbox")
 
     # host mode: resolve relative paths against workspace root
-    if not os.path.isabs(expanded):
-        expanded = os.path.join(_workspace[0], expanded)
+    if not _PATH.isabs(expanded):
+        expanded = _PATH.join(_workspace[0], expanded)
 
-    real = os.path.realpath(expanded)
+    real = _PATH.realpath(expanded)
 
     for ws in _workspace:
         if _is_inside(real, ws):
@@ -437,6 +496,7 @@ def main():
         if not _workspace:
             print("Error: --mode host requires --workspace (comma-separated paths)", file=sys.stderr)
             sys.exit(1)
+        _workspace = _normalize_workspace_paths(_workspace)
 
     mcp.run()
 

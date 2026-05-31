@@ -36,7 +36,7 @@ After package installation or a refreshed editable install, the console script `
 | `OPENROUTER_BASE_URL` | Optional OpenRouter-compatible base URL |
 | `TAVILY_API_KEY` | Optional key for the MCP `web_search` tool |
 | `MCP_FS_TOKEN` | Optional bearer token for HTTP filesystem MCP configs |
-| `MCP_BASH_TOKEN` | Optional bearer token for HTTP bash MCP configs |
+| `MCP_BASH_TOKEN` | Optional bearer token for HTTP bash/shell MCP config examples |
 | `AUSTERE_PYTHON` | Optional Python command/path for JSON stdio MCP configs |
 
 The CLI parser's default model is `deepseek-v4-pro`. `austere.app.config.DEFAULT_MODELS`
@@ -100,9 +100,9 @@ Step-scoped events are stored on `Step.events`. Top-level snapshot events should
 ## Tools / MCP Notes
 
 - Local no-MCP mode exposes bounded safe tools: calculator, current time, text count, regex, JSON parse, date math, and text hashing.
-- MCP host mode defaults to `safe`, `filesystem`, and `bash`; sandbox mode defaults to `safe` only unless explicit configs are supplied.
+- MCP host mode defaults to `safe`, `filesystem`, and `bash` on POSIX, or `safe`, `filesystem`, and `shell` on Windows; sandbox mode defaults to `safe` only unless explicit configs are supplied.
 - User MCP config JSON supports `stdio` and `streamable-http`, bearer auth, env placeholders, server default risk, and per-tool risk overrides.
-- MCP bash tool name is `bash`; TUI also has a `run_bash` renderer for compatibility with older/local tool names.
+- MCP bash tool name is `bash`; MCP Windows shell tool name is `shell`; TUI also has a `run_bash` renderer for compatibility with older/local tool names.
 - Bash sandbox mode requires Linux `unshare --net`. If `unshare` is missing, the bash server exits instead of silently running without network isolation.
 
 ## Verification Policy

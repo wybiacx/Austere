@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+from austere.core.mcp.servers import shell_server
+
+
+def test_shell_server_marks_common_secret_env_names_sensitive():
+    assert shell_server._is_sensitive("OPENAI_API_KEY") is True
+    assert shell_server._is_sensitive("DEEPSEEK_API_KEY") is True
+    assert shell_server._is_sensitive("OPENROUTER_API_KEY") is True
+    assert shell_server._is_sensitive("TAVILY_API_KEY") is True
+    assert shell_server._is_sensitive("FOO_TOKEN") is True
+    assert shell_server._is_sensitive("MY_DSN") is True
+    assert shell_server._is_sensitive("PATH") is False
+    assert shell_server._is_sensitive("USERPROFILE") is False
+
+
+def test_shell_server_default_env_filters_sensitive_values(monkeypatch):
+    monkeypatch.setattr(shell_server, "_minimal_env", False)
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
+    monkeypatch.setenv("FOO_TOKEN", "secret")
+    monkeypatch.setenv("SAFE_VALUE", "ok")
+
+    env = shell_server._build_env(r"C:\work")
+
+    assert "OPENAI_API_KEY" not in env
+    assert "FOO_TOKEN" not in env
+    assert env["SAFE_VALUE"] == "ok"
+    assert env["USERPROFILE"] == r"C:\work"
+
+
+def test_shell_server_blocks_indirect_execution_and_network_channels():
+    blocked_vectors = [
+        "powershell -EncodedCommand ZQBjAGgAbwA=",
+        "pwsh -Command Get-ChildItem",
+        "iex $payload",
+        "Invoke-Expression $payload",
+        "Invoke-WebRequest https://example.test/file",
+        "curl https://example.test/file",
+        "curl.exe https://example.test/file",
+        r"C:\Windows\System32\curl.exe https://example.test/file",
+        "ssh.exe host.example",
+        "scp.exe file host:/tmp/file",
+        "certutil -urlcache -split -f https://example.test/file out.exe",
+        "shutdown /s",
+    ]
+    for command in blocked_vectors:
+        try:
+            shell_server._check_blocked(command)
+        except ValueError as exc:
+            assert "command blocked for safety" in str(exc)
+        else:
+            raise AssertionError(f"expected to block: {command}")
+
+
+def test_shell_server_allows_common_legitimate_commands():
+    for command in (
+        "dir",
+        "Get-ChildItem .",
+        "python -m pytest",
+        "node app.js",
+        "type notes.txt",
+        "findstr TODO src\\*.py",
+    ):
+        shell_server._check_blocked(command)
+
+
+def test_shell_server_rejects_absolute_paths_outside_workspace():
+    try:
+        shell_server._check_paths(r"type C:\Windows\win.ini", [r"C:\work"])
+    except ValueError as exc:
+        assert "outside allowed workspace" in str(exc)
+    else:
+        raise AssertionError("expected outside absolute path to be rejected")
+
+
+def test_shell_server_allows_absolute_paths_inside_workspace():
+    shell_server._check_paths(r"type C:\work\notes.txt", [r"C:\work"])
+
+
+def test_shell_server_rejects_drive_relative_paths():
+    try:
+        shell_server._check_paths(r"type C:notes.txt", [r"C:\work"])
+    except ValueError as exc:
+        assert "drive-relative" in str(exc)
+    else:
+        raise AssertionError("expected drive-relative path to be rejected")
+
+
+def test_shell_server_allows_slash_style_cmd_options():
+    shell_server._check_paths("dir /s", [r"C:\work"])
+
+
+def test_shell_server_rejects_workspace_root_deletion():
+    try:
+        shell_server._check_remove_targets(r"rmdir C:\work", [r"C:\work"])
+    except ValueError as exc:
+        assert "workspace root" in str(exc)
+    else:
+        raise AssertionError("expected workspace root deletion to be rejected")

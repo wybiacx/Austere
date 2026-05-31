@@ -11,7 +11,7 @@ austere/
 │   ├── artifacts/              # Artifact、ArtifactRef、ArtifactStore
 │   ├── context/                # MemoryStore、ContextWindow、ContextBuilder
 │   ├── llm/                    # OpenAI-compatible LLM adapter/provider
-│   ├── mcp/servers/            # safe/filesystem/bash stdio MCP server
+│   ├── mcp/servers/            # safe/filesystem/bash/shell stdio MCP server
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
 │   ├── persistence/            # RunSnapshot、RunStore、FileRunStore、codec
 │   ├── runtime/                # Run、RunState、Step、Event
@@ -122,6 +122,7 @@ snapshot 不保存 graph、node、route callable、LLM/provider/executor 实例�
 austere.core.mcp.servers.safe_server
 austere.core.mcp.servers.filesystem_server
 austere.core.mcp.servers.bash_server
+austere.core.mcp.servers.shell_server
 ```
 
 默认 policy 会对 `WRITES_FS`、`RUNS_CODE`、`DANGEROUS` 风险工具请求审批。
@@ -140,7 +141,7 @@ hash_text
 
 `MCPToolProvider` 支持 stdio 和 streamable-http；配置加载器支持 `${ENV}`、`${AUSTERE_PYTHON}`、headers、bearer auth、server default risk 和 per-tool risk override。
 
-bash MCP 工具的 schema 名称是 `bash`。TUI renderer registry 同时包含 `bash` 和历史兼容名 `run_bash`。
+POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 schema 名称是 `shell`。TUI renderer registry 同时包含 `bash`、`shell` 和历史兼容名 `run_bash`。
 
 ## App 层 ↔ TUI 层的契约
 
@@ -173,7 +174,7 @@ bash MCP 工具的 schema 名称是 `bash`。TUI renderer registry 同时包含 
 - tool call/result 通过 `tool_renderers.py` 注册表渲染
 - read-only filesystem 成功结果默认静默
 - `write_file` / `update_file` 的完整内容或 diff 只在 approval 阶段展示
-- `bash` / `run_bash` 在 approval 阶段展示完整命令，result 阶段解析尾部 `[exit code: N]`
+- `bash` / `run_bash` / `shell` 在 approval 阶段展示完整命令，result 阶段解析尾部 `[exit code: N]`
 - `POLICY_DECIDED(allow)` 静默，`POLICY_DECIDED(require_approval|deny)` 渲染提示
 - `CONTENT` 不渲染，避免和 `TEXT_DELTA` 重复
 

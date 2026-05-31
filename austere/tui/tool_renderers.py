@@ -309,6 +309,52 @@ class BashAliasRenderer(RunBashRenderer):
     name = "bash"
 
 
+class ShellRenderer(RunBashRenderer):
+    name = "shell"
+
+    def render_call(self, ctx):
+        command = str(ctx.arguments.get("command", ""))
+        timeout = ctx.arguments.get("timeout")
+        head = Text()
+        head.append("tool", style="label.tool")
+        head.append(f" {GLYPHS['label_sep']} ", style="muted")
+        head.append(ctx.name, style="label.tool")
+        if timeout is not None:
+            head.append(f"  timeout={timeout}s", style="muted")
+
+        code = Syntax(
+            command,
+            "powershell",
+            theme="ansi_dark",
+            background_color="default",
+            line_numbers=False,
+            word_wrap=True,
+        )
+        return Group(head, Text(""), left_ruled(code, rule_style="left_rule.tool"))
+
+    def render_approval_detail(self, ctx):
+        command = ctx.arguments.get("command")
+        if not isinstance(command, str) or command == "":
+            return Text("missing argument: command", style="danger")
+
+        return Syntax(
+            command,
+            "powershell",
+            theme="ansi_dark",
+            background_color="default",
+            line_numbers=False,
+            word_wrap=True,
+        )
+
+    def render_result(self, ctx):
+        exit_code, body_text = _strip_exit_code(ctx.result_text)
+        ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
+        kind = "ok" if ok else "error"
+        extra = f"exit {exit_code}" if exit_code is not None else ""
+        status = "ok" if ok else (ctx.status or "error")
+        return _result_block(ctx.name, status, body_text, extra=extra, kind=kind, lang="powershell")
+
+
 class RunPythonRenderer(ToolRenderer):
     name = "run_python"
 
@@ -429,6 +475,7 @@ def _register_builtins() -> None:
         UpdateFileRenderer(),
         RunBashRenderer(),
         BashAliasRenderer(),
+        ShellRenderer(),
         RunPythonRenderer(),
         CalculatorRenderer(),
         CalculateAliasRenderer(),

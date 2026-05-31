@@ -23,7 +23,7 @@ def create_default_mcp_server_configs(
     env_allow: list[str] | None = None,
 ) -> list[MCPServerConfig]:
     if servers is None:
-        servers = ["safe"] if mode == "sandbox" else ["safe", "filesystem", "bash"]
+        servers = ["safe"] if mode == "sandbox" else ["safe", "filesystem", _default_execution_server_name()]
 
     if env_allow is None:
         env_allow = []
@@ -36,8 +36,10 @@ def create_default_mcp_server_configs(
             configs.append(_filesystem_config(mode, workspace))
         elif name == "bash":
             configs.append(_bash_config(mode, workspace, minimal_env=minimal_env, env_allow=env_allow))
+        elif name == "shell":
+            configs.append(_shell_config(mode, workspace, minimal_env=minimal_env, env_allow=env_allow))
         else:
-            raise ValueError(f"Unknown MCP server: {name!r}. Available: safe, filesystem, bash")
+            raise ValueError(f"Unknown MCP server: {name!r}. Available: safe, filesystem, bash, shell")
     return configs
 
 
@@ -82,6 +84,10 @@ def load_mcp_server_configs(path: str | Path) -> list[MCPServerConfig]:
 
 def _forward_env(*names: str) -> dict[str, str]:
     return {name: value for name in names if (value := os.getenv(name)) is not None}
+
+
+def _default_execution_server_name() -> str:
+    return "shell" if os.name == "nt" else "bash"
 
 
 def _parse_user_server_config(server: dict[str, Any], index: int) -> MCPServerConfig:
@@ -232,6 +238,33 @@ def _bash_config(
         args=args,
         default_risk=RiskLevel.RUNS_CODE,
         risk_overrides={"bash": RiskLevel.RUNS_CODE},
+        minimal_env=minimal_env,
+        env_allow=list(env_allow or []),
+    )
+
+
+def _shell_config(
+    mode: str,
+    workspace: list[str] | None,
+    *,
+    minimal_env: bool = False,
+    env_allow: list[str] | None = None,
+) -> MCPServerConfig:
+    args = ["-m", "austere.core.mcp.servers.shell_server", "--mode", mode]
+    if mode == "host":
+        if not workspace:
+            raise ValueError("workspace is required for shell host mode")
+        args.extend(["--workspace", ",".join(workspace)])
+    if minimal_env:
+        args.append("--minimal-env")
+    for var in env_allow or []:
+        args.extend(["--env-allow", var])
+    return MCPServerConfig(
+        name="shell",
+        command=sys.executable,
+        args=args,
+        default_risk=RiskLevel.RUNS_CODE,
+        risk_overrides={"shell": RiskLevel.RUNS_CODE},
         minimal_env=minimal_env,
         env_allow=list(env_allow or []),
     )

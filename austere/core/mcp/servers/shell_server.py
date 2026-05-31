@@ -1,0 +1,476 @@
+"""
+MCP server for Windows shell command execution.
+
+Two modes:
+  sandbox: unsupported on Windows because this server does not provide OS-level
+        network/process isolation.
+  host: Works in --workspace directory, with restricted env, command blocklist,
+        process-tree timeout cleanup, and workspace path guardrails.
+
+Usage:
+  python -m austere.core.mcp.servers.shell_server --mode host --workspace C:\\Users\\you\\project
+"""
+
+from __future__ import annotations
+
+import argparse
+import ntpath
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("shell", log_level="WARNING")
+
+_mode: str = "sandbox"
+_workspace: list[str] = []
+_minimal_env: bool = False
+_env_allow: list[str] = []
+_backend: str = "auto"
+
+_DEFAULT_WHITELIST = frozenset(
+    {
+        "ALLUSERSPROFILE",
+        "APPDATA",
+        "COMSPEC",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "LANG",
+        "LOCALAPPDATA",
+        "NODE_PATH",
+        "PATH",
+        "PATHEXT",
+        "PROCESSOR_ARCHITECTURE",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "PSMODULEPATH",
+        "PYTHONPATH",
+        "PYTHONUNBUFFERED",
+        "SYSTEMDRIVE",
+        "SYSTEMROOT",
+        "TEMP",
+        "TMP",
+        "USER",
+        "USERNAME",
+        "USERPROFILE",
+        "VIRTUAL_ENV",
+        "WINDIR",
+    }
+)
+
+_SENSITIVE_PATTERNS = re.compile(
+    r"_(?:API[_-]?KEY|API[_-]?SECRET|TOKEN|SECRET|PASSWORD|CREDENTIAL|SECRET[_-]?KEY|DSN|CONNECTION[_-]?STRING)",
+    re.IGNORECASE,
+)
+
+_SENSITIVE_EXACT = frozenset(
+    {
+        "ANTHROPIC_API_KEY",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AZURE_CONNECTION_STRING",
+        "AZURE_STORAGE_CONNECTION_STRING",
+        "DATABASE_URL",
+        "DATABASE_URL_PRIMARY",
+        "DATABASE_URL_REPLICA",
+        "DB_URL",
+        "DEEPSEEK_API_KEY",
+        "ELASTICSEARCH_URL",
+        "GCP_CREDENTIALS",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "MCP_BASH_TOKEN",
+        "MCP_FS_TOKEN",
+        "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "OPENSEARCH_URL",
+        "RABBITMQ_URL",
+        "REDIS_URL",
+        "REDISCLOUD_URL",
+        "SENTRY_DSN",
+        "TAVILY_API_KEY",
+    }
+)
+
+_BLOCKED = [
+    # Privilege, system state, and machine configuration.
+    "add-computer",
+    "bcdedit",
+    "bootcfg",
+    "cipher /w",
+    "diskpart",
+    "dism ",
+    "format ",
+    "gpupdate",
+    "icacls ",
+    "mountvol",
+    "net localgroup",
+    "net user",
+    "netsh",
+    "powercfg",
+    "reg ",
+    "regedit",
+    "restart-computer",
+    "runas ",
+    "sc ",
+    "set-acl",
+    "shutdown",
+    "stop-computer",
+    "takeown",
+    "wbadmin",
+    "wevtutil",
+    # Network and remote execution.
+    "certutil -urlcache",
+    "invoke-restmethod",
+    "invoke-webrequest",
+    "iwr ",
+    "netcat",
+    # Indirect execution / encoded commands.
+    "-encodedcommand",
+    " -enc ",
+    "frombase64string",
+    "iex ",
+    "invoke-expression",
+    "powershell -command",
+    "powershell.exe -command",
+    "powershell -encodedcommand",
+    "powershell.exe -encodedcommand",
+    "pwsh -command",
+    "pwsh -encodedcommand",
+]
+
+_BLOCKED_COMMAND_NAMES = frozenset(
+    {
+        "bitsadmin",
+        "curl",
+        "ftp",
+        "nc",
+        "ncat",
+        "netcat",
+        "scp",
+        "ssh",
+        "telnet",
+        "wget",
+    }
+)
+
+_BLOCKED_RE = re.compile("|".join(re.escape(item) for item in _BLOCKED), re.IGNORECASE)
+_WINDOWS_ABS_PATH_RE = re.compile(
+    r"(?<![\w.-])(?:[A-Za-z]:[\\/][^\s'\"`;|&<>()]+|\\\\[^\s'\"`;|&<>()]+\\[^\s'\"`;|&<>()]+(?:\\[^\s'\"`;|&<>()]+)*)"
+)
+_TOKEN_RE = re.compile(r'"([^"]*)"|\'([^\']*)\'|(\S+)')
+_SHELL_SEPARATORS = {"&", "&&", "|", "||", ";"}
+_MAX_OUTPUT_CHARS = 50_000
+_MAX_TIMEOUT_HOST = 600
+
+
+def _is_sensitive(name: str) -> bool:
+    if name in _SENSITIVE_EXACT:
+        return True
+    return bool(_SENSITIVE_PATTERNS.search(name))
+
+
+def _build_env(cwd: str) -> dict[str, str]:
+    if _minimal_env:
+        env = {k: v for k, v in os.environ.items() if k.upper() in _DEFAULT_WHITELIST or k in _env_allow}
+    else:
+        env = {k: v for k, v in os.environ.items() if not _is_sensitive(k.upper())}
+
+    env["PWD"] = cwd
+    env["HOME"] = cwd
+    env["USERPROFILE"] = cwd
+    env["TEMP"] = cwd
+    env["TMP"] = cwd
+    if "PATH" not in env:
+        env["PATH"] = os.environ.get("PATH", r"C:\Windows\System32;C:\Windows")
+    return env
+
+
+def _canonical(path: str) -> str:
+    return ntpath.normcase(ntpath.realpath(ntpath.expanduser(path)))
+
+
+def _normalize_workspace_paths(paths: list[str]) -> list[str]:
+    return [ntpath.realpath(ntpath.abspath(ntpath.expanduser(path))) for path in paths]
+
+
+def _is_inside(path: str, root: str) -> bool:
+    path_real = _canonical(path)
+    root_real = _canonical(root)
+    try:
+        return ntpath.commonpath([path_real, root_real]) == root_real
+    except ValueError:
+        return False
+
+
+def _check_blocked(command: str) -> None:
+    match = _BLOCKED_RE.search(command)
+    if match:
+        raise ValueError(f"command blocked for safety: '{match.group()}' matched in '{command[:120]}'")
+    for token in _tokenize(command):
+        command_name = ntpath.basename(token).lower()
+        if command_name.endswith((".exe", ".cmd", ".bat", ".ps1")):
+            command_name = command_name.rsplit(".", 1)[0]
+        if command_name in _BLOCKED_COMMAND_NAMES:
+            raise ValueError(f"command blocked for safety: '{token}' matched in '{command[:120]}'")
+
+
+def _tokenize(command: str) -> list[str]:
+    tokens: list[str] = []
+    for match in _TOKEN_RE.finditer(command):
+        token = next(group for group in match.groups() if group is not None)
+        if token:
+            tokens.append(token)
+    return tokens
+
+
+def _is_drive_relative(token: str) -> bool:
+    drive, tail = ntpath.splitdrive(token)
+    return bool(drive and tail and not ntpath.isabs(token))
+
+
+def _check_path_token(token: str, roots: list[str]) -> None:
+    if token in _SHELL_SEPARATORS:
+        return
+    if token.startswith("/") and not token.startswith("//") and "\\" not in token and token.count("/") == 1:
+        return
+    if re.search(r"%[^%]+%", token):
+        raise ValueError(f"environment-variable path expansion is not allowed: {token}")
+    if "$env:" in token.lower():
+        raise ValueError(f"environment-variable path expansion is not allowed: {token}")
+    if _is_drive_relative(token):
+        raise ValueError(f"drive-relative paths are not allowed: {token}")
+
+    pathish = "\\" in token or "/" in token or bool(ntpath.splitdrive(token)[0])
+    if not pathish:
+        return
+
+    parts = [part for part in re.split(r"[\\/]+", token) if part]
+    if ".." in parts:
+        raise ValueError(f"parent-directory traversal is not allowed: {token}")
+
+    if ntpath.isabs(token) and not any(_is_inside(token, root) for root in roots):
+        raise ValueError(f"path is outside allowed workspace: {token}")
+
+
+def _check_paths(command: str, roots: list[str]) -> None:
+    for token in _tokenize(command):
+        _check_path_token(token, roots)
+    for match in _WINDOWS_ABS_PATH_RE.finditer(command):
+        _check_path_token(match.group(0), roots)
+
+
+def _is_remove_command(token: str) -> bool:
+    lowered = token.lower()
+    return lowered in {"del", "erase", "rd", "rmdir", "rm", "remove-item"} or lowered.endswith(
+        ("\\del", "\\rmdir", "\\rm")
+    )
+
+
+def _has_glob(token: str) -> bool:
+    return any(char in token for char in "*?[")
+
+
+def _is_workspace_root(path: str, roots: list[str]) -> bool:
+    real = _canonical(path)
+    return any(real == _canonical(root) for root in roots)
+
+
+def _check_remove_targets(command: str, roots: list[str]) -> None:
+    tokens = _tokenize(command)
+    i = 0
+    while i < len(tokens):
+        if not _is_remove_command(tokens[i]):
+            i += 1
+            continue
+
+        i += 1
+        targets: list[str] = []
+        while i < len(tokens) and tokens[i] not in _SHELL_SEPARATORS:
+            token = tokens[i]
+            if token.startswith(("-", "/")):
+                i += 1
+                continue
+            targets.append(token)
+            i += 1
+
+        for target in targets:
+            if _has_glob(target):
+                raise ValueError(f"wildcard deletion targets are not allowed: {target}")
+
+            normalized = ntpath.normpath(ntpath.expanduser(target))
+            if normalized in {"", ".", ntpath.sep}:
+                raise ValueError(f"refusing to delete unsafe target: {target}")
+            if ntpath.basename(normalized) in {"", ".", ".."}:
+                raise ValueError(f"refusing to delete unsafe target: {target}")
+
+            resolved = normalized
+            if not ntpath.isabs(resolved):
+                resolved = ntpath.join(roots[0], resolved)
+            if _is_workspace_root(resolved, roots):
+                raise ValueError(f"refusing to delete workspace root: {target}")
+
+        if i < len(tokens) and tokens[i] in _SHELL_SEPARATORS:
+            i += 1
+
+
+def _select_backend(backend: str) -> str:
+    if backend != "auto":
+        return backend
+    if shutil.which("pwsh"):
+        return "powershell"
+    if shutil.which("powershell.exe"):
+        return "powershell"
+    return "cmd"
+
+
+def _command_argv(command: str) -> list[str]:
+    backend = _select_backend(_backend)
+    if backend == "powershell":
+        executable = shutil.which("pwsh") or shutil.which("powershell.exe") or "powershell.exe"
+        return [
+            executable,
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            command,
+        ]
+
+    executable = os.environ.get("COMSPEC") or "cmd.exe"
+    return [executable, "/d", "/s", "/c", command]
+
+
+def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            return
+        except OSError:
+            pass
+    proc.kill()
+
+
+@mcp.tool()
+def shell(command: str, timeout: int = 30) -> str:
+    """Execute a Windows shell command and capture stdout, stderr, and exit code.
+
+    Host mode runs in the configured workspace directory with a restricted
+    environment, a safety blocklist, and workspace path guardrails.
+
+    Args:
+        command: Shell command to execute.
+        timeout: Maximum execution time in seconds (default 30, max 600 host).
+    """
+    if not command or not command.strip():
+        return "Error: empty command"
+    if _mode != "host":
+        return "Error: shell sandbox mode is not supported on Windows; run with --mode host"
+
+    try:
+        _check_blocked(command)
+        _check_paths(command, _workspace)
+        _check_remove_targets(command, _workspace)
+    except ValueError as exc:
+        return f"Error: {exc}"
+
+    timeout = min(timeout, _MAX_TIMEOUT_HOST)
+    cwd = _workspace[0]
+    env = _build_env(cwd)
+    argv = _command_argv(command)
+    creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd=cwd,
+            env=env,
+            shell=False,
+            creationflags=creationflags,
+        )
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _terminate_process_tree(proc)
+            proc.wait()
+            return f"Error: command timed out after {timeout}s"
+
+        parts: list[str] = []
+        if stdout:
+            parts.append(stdout.rstrip())
+        if stderr:
+            parts.append(f"[stderr]\n{stderr.rstrip()}")
+        parts.append(f"[exit code: {proc.returncode}]")
+        output = "\n".join(parts)
+        if len(output) > _MAX_OUTPUT_CHARS:
+            output = output[:_MAX_OUTPUT_CHARS] + f"\n[truncated to {_MAX_OUTPUT_CHARS} chars]"
+        return output
+    except FileNotFoundError as exc:
+        return f"Error: {exc}"
+    except Exception as exc:
+        return f"Error: {exc}"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="MCP Windows shell server")
+    parser.add_argument(
+        "--mode",
+        choices=["sandbox", "host"],
+        default="sandbox",
+        help="host: workspace directory with blocklist. sandbox is unsupported on Windows.",
+    )
+    parser.add_argument("--workspace", default="", help="Workspace directory for host mode (first entry used as CWD)")
+    parser.add_argument("--minimal-env", action="store_true", help="Only inherit whitelisted env vars")
+    parser.add_argument("--env-allow", action="append", default=[], help="Extra env vars to inherit (repeatable)")
+    parser.add_argument(
+        "--backend",
+        choices=["auto", "powershell", "cmd"],
+        default="auto",
+        help="Windows shell backend",
+    )
+    args, _ = parser.parse_known_args()
+
+    if os.name != "nt":
+        print("Error: shell_server is intended for Windows. Use bash_server on POSIX systems.", file=sys.stderr)
+        sys.exit(1)
+    if args.mode == "sandbox":
+        print("Error: shell_server does not support sandbox mode; run with --mode host.", file=sys.stderr)
+        sys.exit(1)
+
+    global _mode, _workspace, _minimal_env, _env_allow, _backend
+    _mode = args.mode
+    _minimal_env = args.minimal_env
+    _env_allow = args.env_allow
+    _backend = args.backend
+
+    _workspace = [p.strip() for p in args.workspace.split(",") if p.strip()]
+    if not _workspace:
+        print("Error: --mode host requires --workspace", file=sys.stderr)
+        sys.exit(1)
+    _workspace = _normalize_workspace_paths(_workspace)
+
+    if "TMP" not in os.environ:
+        os.environ["TMP"] = tempfile.gettempdir()
+    if "TEMP" not in os.environ:
+        os.environ["TEMP"] = tempfile.gettempdir()
+
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()
