@@ -1,98 +1,54 @@
-"""Interactive REPL for the Austere ReAct graph."""
+"""Interactive REPL loop for the Austere ReAct graph.
+
+Pure loop: caller (e.g. `cli.py`) constructs the runtime and frontend with a
+shared PolicySet, calls `runtime.start(...)`, prints the banner, and hands
+both objects to `repl_v2`. This module only owns input/output and slash
+command dispatch.
+"""
 
 from __future__ import annotations
 
-from austere.app.config import resolve_config, resolve_model_name
 from austere.app.frontend import Frontend
 from austere.app.runners import resume_react_v2, run_react_v2
 from austere.app.runtime import AgentRuntimeV2
-from austere.core.tools.policy import PolicySet
-from austere.core.tools.providers import load_mcp_server_configs
 
 
 async def repl_v2(
-    provider: str,
-    model: str | None,
+    runtime: AgentRuntimeV2,
     frontend: Frontend,
     *,
-    policy: PolicySet | None = None,
-    use_mcp: bool = False,
-    mcp_mode: str = "sandbox",
-    mcp_workspace: list[str] | None = None,
-    token_budget: int = 200000,
-    compact_threshold: float = 0.8,
-    max_steps: int = 60,
-    minimal_env: bool = False,
-    env_allow: list[str] | None = None,
     resume_run_id: str | None = None,
-    mcp_config_path: str | None = None,
 ) -> None:
-    if mcp_config_path and not use_mcp:
-        raise ValueError("--mcp-config cannot be used with --no-mcp")
+    if resume_run_id:
+        await _load_for_resume(runtime, resume_run_id, frontend)
+    while True:
+        try:
+            user_input = (await frontend.read_prompt()).strip()
+        except (EOFError, KeyboardInterrupt):
+            _print_exit_resume_hint(runtime, frontend)
+            return
 
-    model_name = resolve_model_name(provider, model)
-    llm_config = resolve_config(provider, model_name)
-    frontend.set_status(
-        mode="react-v2",
-        provider=provider,
-        model=model_name,
-        mcp=use_mcp,
-    )
+        if not user_input:
+            continue
 
-    runtime_kwargs: dict = dict(
-        llm_config=llm_config,
-        use_mcp=use_mcp,
-        mcp_mode=mcp_mode,
-        mcp_workspace=mcp_workspace,
-        max_steps=max_steps,
-        token_budget=token_budget,
-        compact_threshold=compact_threshold,
-        minimal_env=minimal_env,
-        env_allow=env_allow or [],
-        autosave=True,
-        mcp_server_configs=load_mcp_server_configs(mcp_config_path) if mcp_config_path else None,
-    )
-    if policy is not None:
-        runtime_kwargs["policy"] = policy
-    runtime = AgentRuntimeV2(**runtime_kwargs)
-    await runtime.start(approval_callback=frontend.request_tool_approval)
+        if user_input.startswith("/"):
+            result = await _handle_command(user_input, runtime, frontend)
+            if result == "exit":
+                return
+            continue
 
-    agent_label = "react"
-    frontend.print_banner(agent_label, provider, model_name, mcp=use_mcp)
-
-    try:
-        if resume_run_id:
-            await _load_for_resume(runtime, resume_run_id, frontend)
-        while True:
-            try:
-                user_input = (await frontend.read_prompt()).strip()
-            except (EOFError, KeyboardInterrupt):
-                _print_exit_resume_hint(runtime, frontend)
-                break
-
-            if not user_input:
-                continue
-
-            if user_input.startswith("/"):
-                result = await _handle_command(user_input, runtime, frontend)
-                if result == "exit":
-                    break
-                continue
-
-            # Incomplete runs (max_steps hit, Ctrl+C, etc.) used to require
-            # the user to choose /resume or /clear explicitly. AgentRuntimeV2
-            # now handles a new prompt as a redirect: unmatched tool_calls
-            # become synthetic denied observations carrying the real reason,
-            # so OpenAI-shaped APIs stay happy and the model sees why the
-            # previous plan was cut off. Use /resume to keep going on the
-            # same task instead of redirecting.
-            frontend.print_blank()
-            try:
-                await run_react_v2(runtime, user_input, frontend)
-            except Exception as exc:
-                frontend.print_error(str(exc))
-    finally:
-        await runtime.close()
+        # Incomplete runs (max_steps hit, Ctrl+C, etc.) used to require
+        # the user to choose /resume or /clear explicitly. AgentRuntimeV2
+        # now handles a new prompt as a redirect: unmatched tool_calls
+        # become synthetic denied observations carrying the real reason,
+        # so OpenAI-shaped APIs stay happy and the model sees why the
+        # previous plan was cut off. Use /resume to keep going on the
+        # same task instead of redirecting.
+        frontend.print_blank()
+        try:
+            await run_react_v2(runtime, user_input, frontend)
+        except Exception as exc:
+            frontend.print_error(str(exc))
 
 
 async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Frontend) -> str | None:

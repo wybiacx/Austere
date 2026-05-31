@@ -20,8 +20,10 @@ import logging
 import os
 import sys
 
+from austere.app.config import resolve_config, resolve_model_name
 from austere.app.repl import repl_v2
-from austere.app.runtime import _build_default_policy
+from austere.app.runtime import AgentRuntimeV2, _build_default_policy
+from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging
 from austere.tui.frontend import TerminalFrontend
 
@@ -122,30 +124,63 @@ def main():
         if not use_mcp and args.mcp_config:
             raise ValueError("--mcp-config cannot be used with --no-mcp")
 
-        policy = _build_default_policy()
-        frontend = TerminalFrontend(policy)
-
         asyncio.run(
-            repl_v2(
-                args.provider,
-                args.model,
-                frontend=frontend,
-                policy=policy,
+            _run(
+                args,
                 use_mcp=use_mcp,
-                mcp_mode=args.mcp_mode,
-                mcp_workspace=workspace,
-                token_budget=args.token_budget,
-                compact_threshold=args.compact_threshold,
-                max_steps=args.max_steps,
-                minimal_env=args.minimal_env,
+                workspace=workspace,
                 env_allow=env_allow,
-                resume_run_id=args.resume,
-                mcp_config_path=args.mcp_config,
             )
         )
     except (RuntimeError, ValueError) as exc:
         print(f"[FATAL] {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
+
+
+async def _run(
+    args: argparse.Namespace,
+    *,
+    use_mcp: bool,
+    workspace: list[str] | None,
+    env_allow: list[str] | None,
+) -> None:
+    # The policy is constructed exactly once and threaded through both the
+    # frontend (so Shift+Tab / /approval can flip auto_approve) and the
+    # runtime (so ToolExecutor reads the same instance). Routing it through
+    # a single owner here prevents the frontend and executor from ever
+    # diverging on which PolicySet is "live".
+    policy = _build_default_policy()
+    frontend = TerminalFrontend(policy)
+
+    model_name = resolve_model_name(args.provider, args.model)
+    llm_config = resolve_config(args.provider, model_name)
+    frontend.set_status(
+        mode="react-v2",
+        provider=args.provider,
+        model=model_name,
+        mcp=use_mcp,
+    )
+
+    runtime = AgentRuntimeV2(
+        llm_config=llm_config,
+        policy=policy,
+        use_mcp=use_mcp,
+        mcp_mode=args.mcp_mode,
+        mcp_workspace=workspace,
+        max_steps=args.max_steps,
+        token_budget=args.token_budget,
+        compact_threshold=args.compact_threshold,
+        minimal_env=args.minimal_env,
+        env_allow=env_allow or [],
+        autosave=True,
+        mcp_server_configs=load_mcp_server_configs(args.mcp_config) if args.mcp_config else None,
+    )
+    try:
+        await runtime.start(approval_callback=frontend.request_tool_approval)
+        frontend.print_banner("react", args.provider, model_name, mcp=use_mcp)
+        await repl_v2(runtime, frontend, resume_run_id=args.resume)
+    finally:
+        await runtime.close()
 
 
 if __name__ == "__main__":

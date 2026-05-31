@@ -48,7 +48,17 @@ class ApprovalUI(Protocol):
 
 @runtime_checkable
 class Screens(Protocol):
-    """Static REPL screens — banner, help, slash-command views."""
+    """Static REPL screens — banner, help, slash-command views.
+
+    TODO: the `runtime: Any` / `memory: Any` arguments here let the terminal
+    renderer reach into app-runtime internals (e.g. `runtime.executor.provider`,
+    `runtime.list_saved_runs()`, `memory.items()`). That breaks the "app↔UI
+    one contract" goal for non-terminal frontends. Headless callers are
+    unaffected (NullFrontend no-ops these), so this is deferred until a second
+    frontend (web/SDK) actually needs to consume the same views. Fix shape:
+    define view-model dataclasses in `austere/app/views.py`, convert in the
+    slash-command handlers, and retype these methods to take the view models.
+    """
 
     def print_banner(self, agent_type: str, provider: str, model: str, *, mcp: bool = False) -> None: ...
     def print_help(self) -> None: ...
