@@ -5,8 +5,8 @@
 ## 分层
 
 ```text
-austere/app        CLI、REPL、runtime 装配、Frontend Protocol
-austere/tui        TerminalFrontend：typed event -> terminal UI
+austere/app        CLI、REPL、runtime 装配、Frontend Protocol、view-model 构造
+austere/tui        TerminalFrontend：typed event + view model -> terminal UI
 ────────────────────────────────────────────
 austere/core/agents          预置 graph builder
 austere/core/orchestration   Graph / Node / GraphEngine
@@ -25,7 +25,8 @@ austere/core/llm             LLM abstraction and providers
 - `context/` 只负责 memory 到 context 的投影。
 - `tools/` 负责 tool schema、policy、approval、provider invoke 和结果规范化。
 - `app` 不直接 import `tui`：只依赖 `austere.app.frontend.Frontend` Protocol。`tui/frontend.py::TerminalFrontend` 是终端实现，`NullFrontend` 是 headless/SDK 默认实现。
-- `tui` 只渲染 typed runtime event，不实现 provider 策略。
+- slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 中的 view-model dataclass；`tui/renderer.py` 不允许读 `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`（meta-test 守契约）。
+- `tui` 只渲染 typed runtime event 和 view model，不实现 provider 策略。
 - `persistence/` 不序列化 graph/LLM/provider/executor。
 
 ## Run 数据流

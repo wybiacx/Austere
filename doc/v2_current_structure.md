@@ -21,8 +21,9 @@ austere/
 │   ├── config.py               # provider/model/env/role prompt
 │   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet 字段）
 │   ├── runners.py              # run_react_v2 / resume_react_v2，frontend 参数默认 NULL_FRONTEND
-│   ├── repl.py                 # REPL loop 和 slash commands；接受 Frontend
-│   └── frontend.py             # Frontend Protocol（EventSink/PromptIO/ApprovalUI/Screens/StatusBar）+ NullFrontend
+│   ├── repl.py                 # REPL loop 和 slash commands；接受 Frontend，调用 build_*_view 后传 view model
+│   ├── frontend.py             # Frontend Protocol（EventSink/PromptIO/ApprovalUI/Screens/StatusBar）+ NullFrontend
+│   └── views.py                # slash-command 屏的 view-model dataclass + build_*_view 构造器
 ├── tui/
 │   ├── frontend.py             # TerminalFrontend（Frontend Protocol 的终端实现）
 │   ├── console.py              # Rich Console singleton（TUI 内部）
@@ -148,12 +149,14 @@ bash MCP 工具的 schema 名称是 `bash`。TUI renderer registry 同时包含 
 - `EventSink`：`on_event` / `reset_event_stream` / `flush_display`，由 `runners.py` 使用
 - `PromptIO`：`read_prompt`
 - `ApprovalUI`：`request_tool_approval`，由 `ToolExecutor` 通过 approval_callback 调用
-- `Screens`：`print_banner` / `print_help` / `print_messages` / ... 等静态屏
+- `Screens`：`print_banner` / `print_help` / `print_messages` 等静态屏；除 banner 外都接受 `austere.app.views` 的 view-model dataclass
 - `StatusBar`：`set_status` / `is_approval_auto` / `toggle_approval_auto`
 
 `NullFrontend` 是所有方法 no-op 的 fail-safe 默认实现（`request_tool_approval` 返回 denied 而非 auto-approve）。`run_react_v2` 和 `resume_react_v2` 都把它作为默认值，因此无 UI 的 headless / SDK 调用零依赖。
 
-`austere.app` 下只允许 `cli.py` 一处 `from austere.tui import …`，用来装配 `TerminalFrontend`；`tests/test_runners_headless.py` 通过子进程 import 验证 `runners.py` 不会传递性拉入任何 `austere.tui.*`。
+`austere/app/views.py` 定义 slash-command 屏的 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `ReplayView`）和对应 `build_*_view(runtime|memory)` 构造函数。`repl.py` 在调用 `frontend.print_*` 前先转换，把 `runtime.executor.provider.list()` / `runtime.list_saved_runs()` / `memory.items()` 这些"读 app/core 内部"的动作全部收敛到 app 层。
+
+`austere.app` 下只允许 `cli.py` 一处 `from austere.tui import …`，用来装配 `TerminalFrontend`；`tests/test_runners_headless.py` 通过子进程 import 验证 `runners.py` 不会传递性拉入任何 `austere.tui.*`。`tests/test_app_views.py::test_tui_renderer_does_not_reach_into_runtime_or_memory_objects` 用 grep 守 renderer 不出现 `runtime.` / `memory.items` / `executor.provider` / `list_saved_runs` / `ItemKind` / `MemoryStore` 等 token。
 
 ## TUI 层
 

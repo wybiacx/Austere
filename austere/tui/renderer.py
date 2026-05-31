@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from rich.console import Group
 from rich.markdown import Markdown
 from rich.padding import Padding
 from rich.text import Text
 
-from austere.core.context.memory_store import ItemKind
-from austere.core.runtime.event import Event
-from austere.core.runtime.run import Run
+from austere.app.views import (
+    MessagesView,
+    ReplayEvent,
+    ReplayMessage,
+    ReplaySummary,
+    ReplayToolResult,
+    ReplayUserPrompt,
+    ReplayView,
+    RunsView,
+    StatsView,
+    SummaryView,
+    ToolsView,
+)
 from austere.tui.console import get_console
 from austere.tui.layout import key_value_lines, section_rule
 from austere.tui.theme import GLYPHS
@@ -75,90 +83,59 @@ def print_help() -> None:
     console.print()
 
 
-def print_messages(memory: Any) -> None:
+def print_messages(view: MessagesView) -> None:
     console = get_console()
-    items = list(memory.items())
     console.print()
-    console.print(section_rule(f"memory · {len(items)} items"))
+    console.print(section_rule(f"memory · {len(view.items)} items"))
 
-    for i, item in enumerate(items):
-        prefix = Text(f"[{i}] ", style="muted")
-        if item.kind == ItemKind.SUMMARY:
-            body = Text(str(item.content)[:300], style="body")
+    for item in view.items:
+        prefix = Text(f"[{item.index}] ", style="muted")
+        if item.kind == "summary":
+            body = Text(item.text, style="body")
             console.print(prefix + Text("summary", style="warning") + Text("  ") + body)
-        elif item.kind == ItemKind.TOOL_RESULT:
-            obs = item.content
+        elif item.kind == "tool_result":
             line = Text()
-            line.append(f"tool {obs.tool_name}", style="tool")
+            line.append(f"tool {item.tool_name}", style="tool")
             line.append("  ")
-            line.append(f"status={obs.result.status}", style="muted")
+            line.append(f"status={item.tool_status}", style="muted")
             line.append("  ")
-            line.append((obs.result.text or "")[:200], style="body")
+            line.append(item.text, style="body")
             console.print(prefix + line)
-        elif item.kind == ItemKind.ARTIFACT:
-            console.print(
-                prefix + Text("artifact  ", style="accent") + Text(item.content.summary()[:200], style="body")
-            )
-        elif item.kind == ItemKind.MESSAGE:
-            content = item.content
-            role = content.get("role", "")
-            tc = content.get("tool_calls")
-            if tc:
-                names = [t["function"]["name"] for t in tc]
-                console.print(prefix + Text("assistant → tools  ", style="tool") + Text(str(names), style="muted"))
+        elif item.kind == "artifact":
+            console.print(prefix + Text("artifact  ", style="accent") + Text(item.artifact_summary, style="body"))
+        elif item.kind == "message":
+            if item.tool_names:
+                console.print(
+                    prefix + Text("assistant → tools  ", style="tool") + Text(str(list(item.tool_names)), style="muted")
+                )
             else:
-                text = str(content.get("content", ""))[:300]
-                role_style = "accent" if role == "user" else "body"
-                console.print(prefix + Text(f"{role}  ", style=role_style) + Text(text, style="body"))
+                role_style = "accent" if item.role == "user" else "body"
+                console.print(prefix + Text(f"{item.role}  ", style=role_style) + Text(item.text, style="body"))
     console.print(section_rule())
     console.print()
 
 
-def print_run_replay(run_or_memory: Any) -> None:
-    if isinstance(run_or_memory, Run):
-        _print_event_replay(run_or_memory)
+def print_run_replay(view: ReplayView) -> None:
+    if view.event_backed:
+        _print_event_replay(view)
         return
-    _print_memory_replay(run_or_memory)
+    _print_memory_replay(view)
 
 
-def _print_event_replay(run: Run) -> None:
-    events = _events_for_replay(run)
-    if not events:
-        _print_memory_replay(run.memory)
-        return
-
+def _print_event_replay(view: ReplayView) -> None:
     from austere.tui.display import get_display
     from austere.tui.events import on_event_v2, reset_event_stream_v2
 
     reset_event_stream_v2()
 
-    entries: list[tuple[float, int, str, Any]] = []
-    sequence = 0
-    for event in events:
-        entries.append((event.ts, sequence, "event", event))
-        sequence += 1
-    for item in run.memory.items():
-        if item.kind == ItemKind.MESSAGE and item.content.get("role") == "user":
-            entries.append((item.ts, sequence, "user", str(item.content.get("content") or "")))
-            sequence += 1
-
-    for _ts, _sequence, kind, payload in sorted(entries, key=lambda entry: (entry[0], entry[1])):
-        if kind == "user":
+    for entry in view.entries:
+        if isinstance(entry, ReplayUserPrompt):
             get_display().hide()
-            _print_replayed_user_prompt(payload)
-        else:
-            on_event_v2(payload)
+            _print_replayed_user_prompt(entry.text)
+        elif isinstance(entry, ReplayEvent):
+            on_event_v2(entry.event)
 
     get_display().hide()
-
-
-def _events_for_replay(run: Run) -> list[Event]:
-    if run.events:
-        return list(run.events)
-    events: list[Event] = []
-    for step in run.state.steps:
-        events.extend(step.events)
-    return events
 
 
 def _print_replayed_user_prompt(content: str) -> None:
@@ -176,137 +153,113 @@ def _print_replayed_user_prompt(content: str) -> None:
     console.print()
 
 
-def _print_memory_replay(memory: Any) -> None:
+def _print_memory_replay(view: ReplayView) -> None:
     console = get_console()
-    items = list(memory.items())
-    if not items:
+    if not view.entries:
         return
     console.print()
     console.print(section_rule("replay"))
-    for item in items:
-        if item.kind == ItemKind.MESSAGE:
-            message = item.content
-            role = message.get("role", "")
-            content = message.get("content")
-            tool_calls = message.get("tool_calls")
-            if role == "user" and content:
+    for entry in view.entries:
+        if isinstance(entry, ReplayMessage):
+            if entry.role == "user" and entry.text:
                 console.print(Text("user", style="accent"))
-                console.print(Padding(Markdown(str(content)), (0, 0, 1, 2)))
-            elif role == "assistant":
-                if content or tool_calls:
+                console.print(Padding(Markdown(entry.text), (0, 0, 1, 2)))
+            elif entry.role == "assistant":
+                if entry.text or entry.tool_names:
                     console.print(Text("assistant", style="body"))
-                if content:
-                    console.print(Padding(Markdown(str(content)), (0, 0, 1, 2)))
-                if tool_calls:
-                    names = [call.get("function", {}).get("name", "") for call in tool_calls]
+                if entry.text:
+                    console.print(Padding(Markdown(entry.text), (0, 0, 1, 2)))
+                if entry.tool_names:
                     console.print(
                         Padding(
-                            Text(f"tool calls: {', '.join(name for name in names if name)}", style="muted"),
+                            Text(f"tool calls: {', '.join(entry.tool_names)}", style="muted"),
                             (0, 0, 1, 2),
                         )
                     )
-        elif item.kind == ItemKind.TOOL_RESULT:
-            obs = item.content
-            renderer = get_renderer(obs.tool_name)
+        elif isinstance(entry, ReplayToolResult):
+            renderer = get_renderer(entry.tool_name)
             result = renderer.render_result(
                 ToolRenderContext(
-                    name=obs.tool_name,
-                    arguments=obs.arguments,
-                    status=obs.result.status,
-                    result_text=obs.result.text or obs.result.error or "",
+                    name=entry.tool_name,
+                    arguments=entry.arguments,
+                    status=entry.status,
+                    result_text=entry.text,
                 )
             )
             if result is not None:
                 console.print(Padding(result, (0, 0, 1, 2)))
-        elif item.kind == ItemKind.SUMMARY:
+        elif isinstance(entry, ReplaySummary):
             console.print(Text("summary", style="warning"))
-            console.print(Padding(Markdown(str(item.content)), (0, 0, 1, 2)))
+            console.print(Padding(Markdown(entry.text), (0, 0, 1, 2)))
     console.print(section_rule())
     console.print()
 
 
-def print_summary(memory: Any) -> None:
+def print_summary(view: SummaryView) -> None:
     console = get_console()
-    latest = memory.latest_summary()
-    if latest is None:
+    if not view.has_summary:
         console.print(Text("no summary yet.", style="muted"))
         console.print()
         return
     console.print()
-    console.print(section_rule(f"summary · id={latest.id}"))
-    console.print(Markdown(str(latest.content)))
+    console.print(section_rule(f"summary · id={view.summary_id}"))
+    console.print(Markdown(view.text))
     console.print(section_rule())
     console.print()
 
 
-def print_tools(runtime: Any) -> None:
+def print_tools(view: ToolsView) -> None:
     console = get_console()
-    definitions = runtime.executor.provider.list()
     console.print()
-    console.print(section_rule(f"tools · {len(definitions)}"))
-    for d in definitions:
+    console.print(section_rule(f"tools · {len(view.tools)}"))
+    for tool in view.tools:
         line = Text()
-        line.append(d.name, style="tool.name")
+        line.append(tool.name, style="tool.name")
         line.append("  ")
-        line.append(f"provider={d.provider or '-'}", style="muted")
+        line.append(f"provider={tool.provider}", style="muted")
         line.append("  ")
-        line.append(f"risk={d.risk.value}", style="muted")
+        line.append(f"risk={tool.risk}", style="muted")
         console.print(line)
-        console.print(Padding(Text(d.description, style="body"), (0, 0, 0, 2)))
+        console.print(Padding(Text(tool.description, style="body"), (0, 0, 0, 2)))
     console.print(section_rule())
     console.print()
 
 
-def print_runs(runtime: Any) -> None:
+def print_runs(view: RunsView) -> None:
     console = get_console()
-    snapshots = runtime.list_saved_runs()
     console.print()
-    console.print(section_rule(f"runs · {len(snapshots)}"))
-    if not snapshots:
+    console.print(section_rule(f"runs · {len(view.runs)}"))
+    if not view.runs:
         console.print(Text("no saved runs.", style="muted"))
-    for snapshot in snapshots:
-        state = snapshot.state
-        status = "done" if state.get("done") else "incomplete"
-        node = state.get("current_node") or "-"
+    for run in view.runs:
         pairs = [
-            ("run", snapshot.run_id),
-            ("graph", snapshot.graph.name or "-"),
-            ("status", status),
-            ("node", str(node)),
-            ("updated", f"{snapshot.updated_at:.0f}"),
+            ("run", run.run_id),
+            ("graph", run.graph_name),
+            ("status", run.status),
+            ("node", run.current_node),
+            ("updated", f"{run.updated_at:.0f}"),
         ]
         console.print(key_value_lines(pairs, key_style="muted", val_style="body"))
     console.print(section_rule())
     console.print()
 
 
-def print_stats(runtime: Any) -> None:
-    from austere.core.context.memory_store import ItemKind
-
+def print_stats(view: StatsView) -> None:
     console = get_console()
-    run = runtime.run
-    steps = run.state.steps
-    artifacts = run.artifacts.list()
-    summary_count = sum(1 for _ in runtime.memory.items(kind=ItemKind.SUMMARY))
-    total_tokens = sum((step.usage.total_tokens if step.usage else 0) for step in steps)
-
     pairs = [
-        ("run", run.id),
-        ("steps", str(len(steps))),
-        ("memory items", str(len(runtime.memory))),
-        ("artifacts", str(len(artifacts))),
-        ("summaries", str(summary_count)),
-        ("tokens", f"{total_tokens:,}"),
+        ("run", view.run_id),
+        ("steps", str(view.steps)),
+        ("memory items", str(view.memory_items)),
+        ("artifacts", str(view.artifacts)),
+        ("summaries", str(view.summaries)),
+        ("tokens", f"{view.total_tokens:,}"),
         (
             "context",
-            f"budget={runtime.token_budget}  threshold={runtime.compact_threshold}",
+            f"budget={view.token_budget}  threshold={view.compact_threshold}",
         ),
     ]
-    if steps:
-        by_node: dict[str, int] = {}
-        for step in steps:
-            by_node[step.node_id] = by_node.get(step.node_id, 0) + 1
-        pairs.append(("steps by node", str(by_node)))
+    if view.steps_by_node:
+        pairs.append(("steps by node", str(view.steps_by_node)))
 
     console.print()
     console.print(section_rule("stats"))

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol, runtime_checkable
 
+from austere.app.views import MessagesView, ReplayView, RunsView, StatsView, SummaryView, ToolsView
 from austere.core.runtime.event import Event
 from austere.core.tools.approval import ToolApprovalResult
 from austere.core.tools.invocation import ToolInvocation
@@ -48,26 +49,16 @@ class ApprovalUI(Protocol):
 
 @runtime_checkable
 class Screens(Protocol):
-    """Static REPL screens — banner, help, slash-command views.
-
-    TODO: the `runtime: Any` / `memory: Any` arguments here let the terminal
-    renderer reach into app-runtime internals (e.g. `runtime.executor.provider`,
-    `runtime.list_saved_runs()`, `memory.items()`). That breaks the "app↔UI
-    one contract" goal for non-terminal frontends. Headless callers are
-    unaffected (NullFrontend no-ops these), so this is deferred until a second
-    frontend (web/SDK) actually needs to consume the same views. Fix shape:
-    define view-model dataclasses in `austere/app/views.py`, convert in the
-    slash-command handlers, and retype these methods to take the view models.
-    """
+    """Static REPL screens. Slash-command views are typed view models from `austere.app.views`."""
 
     def print_banner(self, agent_type: str, provider: str, model: str, *, mcp: bool = False) -> None: ...
     def print_help(self) -> None: ...
-    def print_messages(self, memory: Any) -> None: ...
-    def print_stats(self, runtime: Any) -> None: ...
-    def print_tools(self, runtime: Any) -> None: ...
-    def print_runs(self, runtime: Any) -> None: ...
-    def print_summary(self, memory: Any) -> None: ...
-    def print_run_replay(self, run_or_memory: Any) -> None: ...
+    def print_messages(self, view: MessagesView) -> None: ...
+    def print_stats(self, view: StatsView) -> None: ...
+    def print_tools(self, view: ToolsView) -> None: ...
+    def print_runs(self, view: RunsView) -> None: ...
+    def print_summary(self, view: SummaryView) -> None: ...
+    def print_run_replay(self, view: ReplayView) -> None: ...
     def print_info(self, message: str) -> None: ...
     def print_error(self, message: str) -> None: ...
     def print_blank(self) -> None: ...
@@ -114,22 +105,22 @@ class NullFrontend:
     def print_help(self) -> None:
         return None
 
-    def print_messages(self, memory: Any) -> None:
+    def print_messages(self, view: MessagesView) -> None:
         return None
 
-    def print_stats(self, runtime: Any) -> None:
+    def print_stats(self, view: StatsView) -> None:
         return None
 
-    def print_tools(self, runtime: Any) -> None:
+    def print_tools(self, view: ToolsView) -> None:
         return None
 
-    def print_runs(self, runtime: Any) -> None:
+    def print_runs(self, view: RunsView) -> None:
         return None
 
-    def print_summary(self, memory: Any) -> None:
+    def print_summary(self, view: SummaryView) -> None:
         return None
 
-    def print_run_replay(self, run_or_memory: Any) -> None:
+    def print_run_replay(self, view: ReplayView) -> None:
         return None
 
     def print_info(self, message: str) -> None:

@@ -23,6 +23,7 @@ from prompt_toolkit.key_binding import KeyBindings
 from rich.panel import Panel
 from rich.text import Text
 
+from austere.app.views import MessagesView, ReplayView, RunsView, StatsView, SummaryView, ToolsView
 from austere.core.runtime.event import Event
 from austere.core.tools.approval import ToolApprovalResult
 from austere.core.tools.invocation import ToolInvocation
@@ -147,23 +148,23 @@ class TerminalFrontend:
     def print_help(self) -> None:
         static_renderer.print_help()
 
-    def print_messages(self, memory: Any) -> None:
-        static_renderer.print_messages(memory)
+    def print_messages(self, view: MessagesView) -> None:
+        static_renderer.print_messages(view)
 
-    def print_stats(self, runtime: Any) -> None:
-        static_renderer.print_stats(runtime)
+    def print_stats(self, view: StatsView) -> None:
+        static_renderer.print_stats(view)
 
-    def print_tools(self, runtime: Any) -> None:
-        static_renderer.print_tools(runtime)
+    def print_tools(self, view: ToolsView) -> None:
+        static_renderer.print_tools(view)
 
-    def print_runs(self, runtime: Any) -> None:
-        static_renderer.print_runs(runtime)
+    def print_runs(self, view: RunsView) -> None:
+        static_renderer.print_runs(view)
 
-    def print_summary(self, memory: Any) -> None:
-        static_renderer.print_summary(memory)
+    def print_summary(self, view: SummaryView) -> None:
+        static_renderer.print_summary(view)
 
-    def print_run_replay(self, run_or_memory: Any) -> None:
-        static_renderer.print_run_replay(run_or_memory)
+    def print_run_replay(self, view: ReplayView) -> None:
+        static_renderer.print_run_replay(view)
 
     def print_info(self, message: str) -> None:
         static_renderer.print_info(message)

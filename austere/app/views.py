@@ -1,0 +1,290 @@
+"""View-model projections for REPL screens.
+
+These dataclasses are the app-to-frontend contract for static slash-command
+screens. They keep terminal renderers from reaching into live runtime,
+memory, provider, or persistence objects.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.runtime.event import Event
+from austere.core.runtime.run import Run
+
+if TYPE_CHECKING:
+    from austere.app.runtime import AgentRuntimeV2
+
+
+@dataclass(frozen=True)
+class MemoryItemView:
+    index: int
+    kind: str
+    role: str = ""
+    text: str = ""
+    tool_names: tuple[str, ...] = ()
+    tool_name: str = ""
+    tool_status: str = ""
+    artifact_summary: str = ""
+
+
+@dataclass(frozen=True)
+class MessagesView:
+    items: tuple[MemoryItemView, ...]
+
+
+@dataclass(frozen=True)
+class SummaryView:
+    summary_id: str = ""
+    text: str = ""
+
+    @property
+    def has_summary(self) -> bool:
+        return bool(self.summary_id)
+
+
+@dataclass(frozen=True)
+class ToolRow:
+    name: str
+    provider: str
+    risk: str
+    description: str
+
+
+@dataclass(frozen=True)
+class ToolsView:
+    tools: tuple[ToolRow, ...]
+
+
+@dataclass(frozen=True)
+class RunRow:
+    run_id: str
+    graph_name: str
+    status: str
+    current_node: str
+    updated_at: float
+
+
+@dataclass(frozen=True)
+class RunsView:
+    runs: tuple[RunRow, ...]
+
+
+@dataclass(frozen=True)
+class StatsView:
+    run_id: str
+    steps: int
+    memory_items: int
+    artifacts: int
+    summaries: int
+    total_tokens: int
+    token_budget: int
+    compact_threshold: float
+    steps_by_node: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ReplayUserPrompt:
+    text: str
+
+
+@dataclass(frozen=True)
+class ReplayEvent:
+    event: Event
+
+
+@dataclass(frozen=True)
+class ReplayMessage:
+    role: str
+    text: str = ""
+    tool_names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ReplayToolResult:
+    tool_name: str
+    arguments: dict[str, Any]
+    status: str
+    text: str
+
+
+@dataclass(frozen=True)
+class ReplaySummary:
+    text: str
+
+
+ReplayEntry = ReplayUserPrompt | ReplayEvent | ReplayMessage | ReplayToolResult | ReplaySummary
+
+
+@dataclass(frozen=True)
+class ReplayView:
+    entries: tuple[ReplayEntry, ...]
+    event_backed: bool = False
+
+
+def build_messages_view(memory: MemoryStore) -> MessagesView:
+    rows: list[MemoryItemView] = []
+    for index, item in enumerate(memory.items()):
+        if item.kind == ItemKind.SUMMARY:
+            rows.append(MemoryItemView(index=index, kind="summary", text=str(item.content)[:300]))
+        elif item.kind == ItemKind.TOOL_RESULT:
+            observation = item.content
+            rows.append(
+                MemoryItemView(
+                    index=index,
+                    kind="tool_result",
+                    tool_name=observation.tool_name,
+                    tool_status=observation.result.status,
+                    text=(observation.result.text or "")[:200],
+                )
+            )
+        elif item.kind == ItemKind.ARTIFACT:
+            rows.append(
+                MemoryItemView(
+                    index=index,
+                    kind="artifact",
+                    artifact_summary=item.content.summary()[:200],
+                )
+            )
+        elif item.kind == ItemKind.MESSAGE:
+            message = item.content
+            tool_names = _tool_call_names(message)
+            rows.append(
+                MemoryItemView(
+                    index=index,
+                    kind="message",
+                    role=str(message.get("role", "")),
+                    text=str(message.get("content") or "")[:300],
+                    tool_names=tool_names,
+                )
+            )
+    return MessagesView(items=tuple(rows))
+
+
+def build_summary_view(memory: MemoryStore) -> SummaryView:
+    latest = memory.latest_summary()
+    if latest is None:
+        return SummaryView()
+    return SummaryView(summary_id=latest.id, text=str(latest.content))
+
+
+def build_tools_view(runtime: AgentRuntimeV2) -> ToolsView:
+    return ToolsView(
+        tools=tuple(
+            ToolRow(
+                name=definition.name,
+                provider=definition.provider or "-",
+                risk=definition.risk.value,
+                description=definition.description,
+            )
+            for definition in runtime.executor.provider.list()
+        )
+    )
+
+
+def build_runs_view(runtime: AgentRuntimeV2) -> RunsView:
+    rows: list[RunRow] = []
+    for snapshot in runtime.list_saved_runs():
+        state = snapshot.state
+        rows.append(
+            RunRow(
+                run_id=snapshot.run_id,
+                graph_name=snapshot.graph.name or "-",
+                status="done" if state.get("done") else "incomplete",
+                current_node=str(state.get("current_node") or "-"),
+                updated_at=snapshot.updated_at,
+            )
+        )
+    return RunsView(runs=tuple(rows))
+
+
+def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
+    run = runtime.run
+    steps = run.state.steps
+    steps_by_node: dict[str, int] = {}
+    for step in steps:
+        steps_by_node[step.node_id] = steps_by_node.get(step.node_id, 0) + 1
+    return StatsView(
+        run_id=run.id,
+        steps=len(steps),
+        memory_items=len(runtime.memory),
+        artifacts=len(run.artifacts.list()),
+        summaries=sum(1 for _ in runtime.memory.items(kind=ItemKind.SUMMARY)),
+        total_tokens=sum((step.usage.total_tokens if step.usage else 0) for step in steps),
+        token_budget=runtime.token_budget,
+        compact_threshold=runtime.compact_threshold,
+        steps_by_node=steps_by_node,
+    )
+
+
+def build_replay_view(run_or_memory: Run | MemoryStore) -> ReplayView:
+    if isinstance(run_or_memory, Run):
+        return _build_run_replay_view(run_or_memory)
+    return _build_memory_replay_view(run_or_memory)
+
+
+def _build_run_replay_view(run: Run) -> ReplayView:
+    events = _events_for_replay(run)
+    if not events:
+        return _build_memory_replay_view(run.memory)
+
+    entries: list[tuple[float, int, ReplayEntry]] = []
+    sequence = 0
+    for event in events:
+        entries.append((event.ts, sequence, ReplayEvent(event)))
+        sequence += 1
+    for item in run.memory.items():
+        if item.kind == ItemKind.MESSAGE and item.content.get("role") == "user":
+            entries.append((item.ts, sequence, ReplayUserPrompt(str(item.content.get("content") or ""))))
+            sequence += 1
+
+    sorted_entries = tuple(entry for _ts, _sequence, entry in sorted(entries, key=lambda item: (item[0], item[1])))
+    return ReplayView(entries=sorted_entries, event_backed=True)
+
+
+def _build_memory_replay_view(memory: MemoryStore) -> ReplayView:
+    entries: list[ReplayEntry] = []
+    for item in memory.items():
+        if item.kind == ItemKind.MESSAGE:
+            message = item.content
+            role = str(message.get("role", ""))
+            entries.append(
+                ReplayMessage(
+                    role=role,
+                    text=str(message.get("content") or ""),
+                    tool_names=_tool_call_names(message),
+                )
+            )
+        elif item.kind == ItemKind.TOOL_RESULT:
+            observation = item.content
+            entries.append(
+                ReplayToolResult(
+                    tool_name=observation.tool_name,
+                    arguments=dict(observation.arguments),
+                    status=observation.result.status,
+                    text=observation.result.text or observation.result.error or "",
+                )
+            )
+        elif item.kind == ItemKind.SUMMARY:
+            entries.append(ReplaySummary(text=str(item.content)))
+    return ReplayView(entries=tuple(entries), event_backed=False)
+
+
+def _events_for_replay(run: Run) -> list[Event]:
+    if run.events:
+        return list(run.events)
+    events: list[Event] = []
+    for step in run.state.steps:
+        events.extend(step.events)
+    return events
+
+
+def _tool_call_names(message: dict[str, Any]) -> tuple[str, ...]:
+    names: list[str] = []
+    for call in message.get("tool_calls") or []:
+        name = call.get("function", {}).get("name", "")
+        if name:
+            names.append(str(name))
+    return tuple(names)

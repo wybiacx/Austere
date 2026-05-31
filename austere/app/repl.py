@@ -11,6 +11,14 @@ from __future__ import annotations
 from austere.app.frontend import Frontend
 from austere.app.runners import resume_react_v2, run_react_v2
 from austere.app.runtime import AgentRuntimeV2
+from austere.app.views import (
+    build_messages_view,
+    build_replay_view,
+    build_runs_view,
+    build_stats_view,
+    build_summary_view,
+    build_tools_view,
+)
 
 
 async def repl_v2(
@@ -61,7 +69,7 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
         frontend.print_help()
         return None
     if cmd == "/messages":
-        frontend.print_messages(runtime.memory)
+        frontend.print_messages(build_messages_view(runtime.memory))
         return None
     if cmd == "/clear":
         runtime.clear_memory()
@@ -69,7 +77,7 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
         frontend.print_blank()
         return None
     if cmd == "/stats":
-        frontend.print_stats(runtime)
+        frontend.print_stats(build_stats_view(runtime))
         return None
     if cmd == "/compact":
         runtime.force_compact = True
@@ -77,7 +85,7 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
         frontend.print_blank()
         return None
     if cmd == "/summary":
-        frontend.print_summary(runtime.memory)
+        frontend.print_summary(build_summary_view(runtime.memory))
         return None
     if cmd == "/approval":
         is_auto = frontend.toggle_approval_auto()
@@ -86,7 +94,7 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
         frontend.print_blank()
         return None
     if cmd == "/tools":
-        frontend.print_tools(runtime)
+        frontend.print_tools(build_tools_view(runtime))
         return None
     if cmd == "/save":
         snapshot = runtime.save_run()
@@ -94,7 +102,7 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
         frontend.print_blank()
         return None
     if cmd == "/runs":
-        frontend.print_runs(runtime)
+        frontend.print_runs(build_runs_view(runtime))
         return None
     if cmd == "/resume":
         if len(parts) >= 2:
@@ -126,7 +134,7 @@ async def _load_for_resume(runtime: AgentRuntimeV2, run_id: str, frontend: Front
     status = "done" if snapshot.state.get("done") else "incomplete"
     node = snapshot.state.get("current_node") or "-"
     frontend.print_info(f"loaded run: {snapshot.run_id} ({status}, node={node})")
-    frontend.print_run_replay(runtime.run)
+    frontend.print_run_replay(build_replay_view(runtime.run))
     if runtime.can_resume():
         frontend.print_blank()
         try:

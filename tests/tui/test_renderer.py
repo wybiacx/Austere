@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from austere.app.views import build_replay_view
 from austere.core.context.memory_store import MemoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.runtime.event import Event, EventKind
@@ -21,7 +22,7 @@ def test_replay_uses_tool_renderer_quiet_results(recording_console):
         )
     )
 
-    print_run_replay(memory)
+    print_run_replay(build_replay_view(memory))
 
     output = recording_console.export_text()
     assert "quiet content" not in output
@@ -39,7 +40,7 @@ def test_replay_uses_tool_renderer_for_bash_output(recording_console):
         )
     )
 
-    print_run_replay(memory)
+    print_run_replay(build_replay_view(memory))
 
     output = recording_console.export_text()
     assert "tool · bash · ok · exit 0" in output
@@ -63,7 +64,7 @@ def test_replay_labels_assistant_tool_call_only_messages(recording_console):
         }
     )
 
-    print_run_replay(memory)
+    print_run_replay(build_replay_view(memory))
 
     output = recording_console.export_text()
     assert "user\n  explore" in output
@@ -104,7 +105,7 @@ def test_run_replay_replays_user_prompts_and_step_events(recording_console):
     run.state.steps.append(step)
     run.state.done = True
 
-    print_run_replay(run)
+    print_run_replay(build_replay_view(run))
 
     output = recording_console.export_text()
     assert "› run bench" in output
@@ -138,7 +139,7 @@ def test_run_replay_flushes_stream_before_next_user_prompt(recording_console):
     run.events.append(event)
     run.state.steps.append(step)
 
-    print_run_replay(run)
+    print_run_replay(build_replay_view(run))
 
     output = recording_console.export_text()
     assert output.index("assistant final line") < output.index("› second question")
@@ -176,7 +177,7 @@ def test_run_replay_prefers_run_events_over_step_events(recording_console):
     run.events.append(run_event)
     run.state.steps.append(step)
 
-    print_run_replay(run)
+    print_run_replay(build_replay_view(run))
 
     output = recording_console.export_text()
     assert "from run events" in output
