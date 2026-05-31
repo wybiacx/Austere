@@ -25,7 +25,9 @@ You can resume this run with: austere --resume 5e8c…
 
 ## Quickstart
 
-需要 Python ≥ 3.12 和 [uv](https://docs.astral.sh/uv/)。没装 uv 的话先装一下：
+需要 Python ≥ 3.12 和 [uv](https://docs.astral.sh/uv/)。推荐先在仓库目录同步依赖，再切到你想让 agent 操作的项目目录启动。
+
+### 1. 安装 uv
 
 ```bash
 # macOS / Linux
@@ -33,26 +35,105 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # 或者 macOS 用 brew
 brew install uv
-
-# Windows / 其他方式：见 https://docs.astral.sh/uv/getting-started/installation/
 ```
 
-然后：
+```powershell
+# Windows PowerShell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+其他安装方式见 [uv installation](https://docs.astral.sh/uv/getting-started/installation/)。
+
+### 2. 安装项目依赖
+
+进入 Austere 仓库目录：
 
 ```bash
-# clone 当前仓库后进入该仓库文件夹
-uv sync                              # 装依赖并安装 austere console script
-source .venv/bin/activate            # 激活 venv（Windows: .venv\Scripts\activate）
-export DEEPSEEK_API_KEY=sk-...       # 拿不到 key 就先用 --no-mcp 的本地工具试
+uv sync
+```
 
-cd path/to/your/project              # 想让 agent 操作的目录
+这会创建 `.venv` 并安装 `austere` console script。可以不激活虚拟环境，直接用 `uv run ...`；如果要手动激活：
+
+```bash
+# macOS / Linux
+source .venv/bin/activate
+```
+
+```powershell
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+```
+
+如果 PowerShell 拦截脚本执行，可以对当前用户放开本地脚本策略后重新打开终端：
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+### 3. 配置 API key
+
+Austere 启动时会读取**当前工作目录**下的 `.env`，且 `.env` 中的同名变量优先级高于系统环境变量。最简单的方式是在启动目录创建 `.env`：
+
+```dotenv
+DEEPSEEK_API_KEY=sk-...
+DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
+```
+
+也可以直接设置 shell 环境变量：
+
+```bash
+# macOS / Linux
+export DEEPSEEK_API_KEY=sk-...
+```
+
+```powershell
+# Windows PowerShell，当前窗口临时生效
+$env:DEEPSEEK_API_KEY = "sk-..."
+```
+
+写入 Windows 用户级环境变量后，需要重新打开 PowerShell：
+
+```powershell
+[Environment]::SetEnvironmentVariable("DEEPSEEK_API_KEY", "sk-...", "User")
+```
+
+### 4. 启动
+
+当前 shell 的工作目录会作为 MCP host 模式的默认 workspace。想让 agent 操作哪个项目，就在那个项目目录启动：
+
+```bash
+cd path/to/your/project
 austere
 ```
 
+没有激活 `.venv`，并且已经切到目标项目目录时，用 `--project` 指向 Austere 仓库：
+
+```bash
+cd path/to/your/project                    # 切到想让 agent 操作的目标项目目录
+uv run --project path/to/Austere austere   # 用 Austere 仓库的虚拟环境启动，但 workspace 仍是当前目录
+```
+
+`--project` 只告诉 uv 使用 Austere 的虚拟环境；当前工作目录仍然是 `path/to/your/project`，所以 MCP workspace 仍会是你正在操作的项目目录。
+
 启动后直接对话。`/exit` 退出，`/help` 看所有命令。当前 shell 的工作目录会被传给 MCP 的 filesystem / 平台执行工具作为 workspace。
 
-> 不想激活 venv？也可以用 `uv run austere` 一次性调用。
 > 想先不接 MCP（不暴露文件系统和 shell）？加 `--no-mcp`，工具集会缩成 calculator / date / regex / hash 等 bounded safe 工具。
+
+### Windows 注意事项
+
+Windows host 模式默认启用 `safe` / `filesystem` / `shell`。`shell` 会优先使用 PowerShell（`pwsh` 或 `powershell.exe`），找不到时回退到 `cmd.exe`。Windows 不支持 `shell_server` sandbox；不想暴露文件系统和 shell 时使用：
+
+```powershell
+uv run --project path\to\Austere austere --no-mcp  # 用 Austere 仓库的虚拟环境启动，并关闭 filesystem/shell
+```
+
+Windows 上运行测试：
+
+```powershell
+uv run pytest
+```
+
+如果某个 symlink 相关测试被 skip，通常是因为当前 Windows 没有开启 Developer Mode 或没有管理员权限。
 
 ## REPL 命令
 
