@@ -40,8 +40,8 @@ The repo is intentionally layered. Crossing these boundaries is the most common 
   - `mcp/servers/`: `safe_server`, `filesystem_server`, `bash_server` (stdio)
   - `persistence/`: snapshot codec + `FileRunStore`
   - `agents/`: graph builders for ReAct, PlanSolve, Reflection
-- **`austere/app/`** — CLI, REPL, runtime assembly, graph runners. Only this layer wires providers, executors, run store, and approval callbacks together.
-- **`austere/tui/`** — Rich + prompt_toolkit rendering, approval UI, tool renderers. Event-driven: renders typed `EventKind` payloads, never reaches into providers.
+- **`austere/app/`** — CLI, REPL, runtime assembly, graph runners. Only this layer wires providers, executors, run store, and frontends together. App code depends on `austere.app.frontend.Frontend` (a Protocol), never on `austere.tui.*` directly — the **only** place `from austere.tui` appears in `austere/app/` is `cli.py`, which constructs the concrete `TerminalFrontend`. `NullFrontend` is the default for headless/SDK use.
+- **`austere/tui/`** — Rich + prompt_toolkit implementation of `Frontend` (`TerminalFrontend`), plus the streaming `DisplayManager`, approval panel, tool renderers, and static screens. Event-driven: renders typed `EventKind` payloads, never reaches into providers.
 
 The CLI currently wires **only ReAct**. PlanSolve and Reflection stay as reusable builders unless explicitly adding a CLI mode.
 
@@ -55,6 +55,8 @@ gate -> [llm | compact],  llm -> [tools | END],  tools -> gate,  compact -> gate
 These are contracts, not preferences. Breaking them silently corrupts resume or audit:
 
 - **`ToolExecutor.execute()` is the single tool entry point.** All policy, approval, provider invocation, and audit events flow through it. Don't bypass it from nodes or the app layer.
+- **`Frontend` Protocol is the only app→tui contract.** App-layer files (`runners.py`, `repl.py`, `runtime.py`) must not import `austere.tui.*`. Only `cli.py` constructs `TerminalFrontend`. Headless callers pass `NullFrontend()` (or omit — it's the default for `run_react_v2`/`resume_react_v2`).
+- **Approval auto/manual is a `PolicySet` field, not UI state.** `ToolExecutor._approve()` short-circuits on `policy.auto_approve`. Frontends flip it via `toggle_approval_auto()`, which mutates the same `PolicySet` the executor consults. Never reintroduce a UI-side global for this.
 - **`RunState.current_node` is the node-boundary resume contract.** Before a node runs it points to that node; after successful routing it points to the next; on graph completion it's `None`; on failure it stays at the failed node.
 - **`RunState.pending_tool_calls` is the LLM→tool-node contract.** If a turn is interrupted after the LLM emits tool calls but before observations are recorded, `AgentRuntimeV2.begin_turn()` must synthesize denied `ToolObservation`s before accepting a redirecting user prompt — otherwise the OpenAI-shaped chat history becomes invalid.
 - **Snapshots never serialize callables.** No `CompiledGraph`, node callable, LLM/provider/executor instance, or approval callback. The app layer reassembles the graph on resume.

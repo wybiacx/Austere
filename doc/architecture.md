@@ -7,9 +7,11 @@ Austere 是从 `agentic_learn` 的 v2 runtime 原型拆分出来的独立项目�
 ```text
 austere/
 ├── core/   # runtime、graph、context、LLM、tools、MCP、persistence
-├── app/    # CLI、REPL loop、runtime 装配、graph runner
-└── tui/    # Rich/prompt_toolkit TUI、approval UI、tool renderer
+├── app/    # CLI、REPL loop、runtime 装配、graph runner、Frontend Protocol
+└── tui/    # TerminalFrontend (Rich/prompt_toolkit) + display + renderers
 ```
+
+`app` 不直接 import `tui`：app 只依赖 `austere.app.frontend.Frontend` 这个 Protocol。`tui` 提供其唯一实现 `TerminalFrontend`，由 `cli.py` 装配传入。headless / SDK 嵌入使用 `NullFrontend`（`run_react_v2` / `resume_react_v2` 的默认值）。
 
 ## Core
 
@@ -29,11 +31,12 @@ austere/
 
 `austere.app` 是交互应用层：
 
-- `cli.py`：`austere` 命令入口
+- `cli.py`：`austere` 命令入口；唯一允许 `from austere.tui` 的 app 文件，负责装配 `TerminalFrontend`
 - `config.py`：provider/model/env 解析和 role prompt
-- `runtime.py`：`AgentRuntimeV2`，装配 LLM、provider、executor、run store 和 context builder
-- `runners.py`：ReAct 单轮执行和 resume 执行
-- `repl.py`：slash command REPL
+- `runtime.py`：`AgentRuntimeV2`，装配 LLM、provider、executor、run store、context builder 和 `PolicySet`
+- `runners.py`：ReAct 单轮执行和 resume 执行；签名为 `(runtime, user_input, frontend: EventSink = NULL_FRONTEND)`
+- `repl.py`：slash command REPL；接受 `frontend: Frontend`，所有用户可见输出/输入都走 frontend 方法
+- `frontend.py`：`Frontend` Protocol（拆成 `EventSink` / `PromptIO` / `ApprovalUI` / `Screens` / `StatusBar` 5 个子 Protocol）+ `NullFrontend` 默认实现
 
 CLI 目前只接入 ReAct。PlanSolve 和 Reflection 保留为 `austere.core.agents` 下的 graph builder。
 
@@ -41,14 +44,16 @@ CLI 默认启用 MCP host mode，workspace 是当前目录。`--no-mcp` 切到�
 
 ## TUI
 
-`austere.tui` 负责把 typed runtime event 渲染成终端交互：
+`austere.tui` 是 `Frontend` Protocol 的终端实现：
 
-- `events.py`：按 `EventKind` 分发
-- `display.py`：Rich `Live` 管理 thinking spinner 和 streaming markdown
-- `approval.py`：阻塞式审批面板
+- `frontend.py`：`TerminalFrontend`，持有 `PromptSession`、status dict 和共享的 `PolicySet` 引用；Shift+Tab 翻 `policy.auto_approve`
+- `events.py`：按 `EventKind` 分发到 handler；由 `TerminalFrontend.on_event` 调用
+- `display.py`：Rich `Live` 管理 thinking spinner 和 streaming markdown（仍是 TUI 内部单例，受 Rich 单 Live 约束）
 - `tool_renderers.py`：工具调用和结果渲染注册表
-- `prompt.py`：prompt_toolkit 输入和选择菜单
-- `renderer.py`：banner、help、stats、messages、run replay 等静态屏
+- `prompt.py`：保留 `PROMPT_STYLE` / `V2CommandCompleter` / `_build_select_app` 等无状态数据与辅助；session 生命周期已收进 `TerminalFrontend`
+- `renderer.py`：banner、help、stats、messages、run replay 等静态屏函数（被 TerminalFrontend 的 `print_*` 方法包装）
+
+approval 面板是 `TerminalFrontend.request_tool_approval` 的一部分，不再是独立模块（旧 `tui/approval.py` 和 `tui/state.py` 已删除）。auto-approve 短路在 `ToolExecutor._approve` 中根据 `PolicySet.auto_approve` 完成，UI 只负责翻这个 flag。
 
 `EventKind.CONTENT` 不渲染，因为主输出已经通过 `TEXT_DELTA` 流式展示；再渲染会重复打印。`POLICY_DECIDED(allow)` 静默，`POLICY_DECIDED(require_approval|deny)` 会渲染策略提示；`APPROVAL_REQUIRED` 和 provider invocation 细节保持静默，避免和 tool call/result UI 重复。
 

@@ -4,6 +4,7 @@ import time
 
 import pytest
 
+from austere.app.frontend import NullFrontend
 from austere.app.repl import _handle_command
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.context.memory_store import MemoryStore
@@ -19,23 +20,21 @@ def _runtime(tmp_path) -> AgentRuntimeV2:
 
 
 @pytest.mark.asyncio
-async def test_resume_command_with_run_id_loads_saved_run(monkeypatch, tmp_path):
-    monkeypatch.setattr("austere.app.repl.print_run_replay", lambda memory: None)
+async def test_resume_command_with_run_id_loads_saved_run(tmp_path):
     saved_runtime = _runtime(tmp_path)
     saved_runtime.memory.append_message({"role": "user", "content": "saved"})
     snapshot = saved_runtime.save_run()
 
     runtime = _runtime(tmp_path)
 
-    await _handle_command(f"/resume {snapshot.run_id}", runtime)
+    await _handle_command(f"/resume {snapshot.run_id}", runtime, NullFrontend())
 
     assert runtime.run.id == snapshot.run_id
     assert list(runtime.memory.items())[0].content == {"role": "user", "content": "saved"}
 
 
 @pytest.mark.asyncio
-async def test_resume_command_latest_loads_latest_saved_run(monkeypatch, tmp_path):
-    monkeypatch.setattr("austere.app.repl.print_run_replay", lambda memory: None)
+async def test_resume_command_latest_loads_latest_saved_run(tmp_path):
     saved_runtime = _runtime(tmp_path)
     saved_runtime.memory.append_message({"role": "user", "content": "older"})
     saved_runtime.save_run()
@@ -47,7 +46,7 @@ async def test_resume_command_latest_loads_latest_saved_run(monkeypatch, tmp_pat
 
     runtime = _runtime(tmp_path)
 
-    await _handle_command("/resume latest", runtime)
+    await _handle_command("/resume latest", runtime, NullFrontend())
 
     assert runtime.run.id == newer.run_id
     assert list(runtime.memory.items())[0].content == {"role": "user", "content": "newer"}

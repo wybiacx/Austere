@@ -198,6 +198,8 @@ class ToolExecutor:
         return result, events
 
     async def _approve(self, invocation: ToolInvocation) -> ToolApprovalResult:
+        if self.policy.auto_approve:
+            return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
         if self.approval_callback is None:
             return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
         approved = self.approval_callback(invocation)

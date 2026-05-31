@@ -93,7 +93,9 @@ uv run ruff format .
 austere/
 ├── core/              # runtime、graph、context、LLM、tools、MCP、persistence
 ├── app/               # CLI、REPL loop、runtime 装配、graph runner
-├── tui/               # Rich/prompt_toolkit TUI、approval UI、tool renderer
+│   └── frontend.py    # Frontend Protocol + NullFrontend（app↔UI 的唯一契约）
+├── tui/               # TerminalFrontend (Rich/prompt_toolkit)、display、tool renderer
+│   └── frontend.py    # TerminalFrontend
 └── logging.py         # logging 配置
 
 config/
@@ -122,6 +124,7 @@ Austere 的核心抽象包括：
 - `ToolProvider` / `ToolExecutor` / `PolicySet` / `ToolObservation`
 - `Artifact` / `ArtifactRef` / `ArtifactStore`
 - `RunSnapshot` / `FileRunStore`
+- `Frontend` Protocol / `NullFrontend` / `TerminalFrontend`
 
 ReAct 当前图结构：
 

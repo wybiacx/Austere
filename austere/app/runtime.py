@@ -65,6 +65,10 @@ class AgentRuntimeV2:
     mcp_server_configs: list[MCPServerConfig] | None = None
     autosave: bool = False
     run_store_path: str | Path = Path.home() / ".austere"
+    # PolicySet is built eagerly so the frontend can share it (e.g. Shift+Tab
+    # flipping `policy.auto_approve` must update the same instance the
+    # ToolExecutor consults).
+    policy: PolicySet = field(default_factory=_build_default_policy)
 
     run: Run = field(init=False)
     memory: MemoryStore = field(init=False)
@@ -106,7 +110,7 @@ class AgentRuntimeV2:
             self.provider = build_local_provider()
         self.executor = ToolExecutor(
             self.provider,
-            policy=_build_default_policy(),
+            policy=self.policy,
             approval_callback=approval_callback,
         )
 

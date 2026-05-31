@@ -45,23 +45,26 @@ is only used by code paths that pass `model=None`.
 ## Package Layout
 
 ```text
-austere/core/   # runtime, graph orchestration, context, LLM, tools, MCP, persistence
-austere/app/    # CLI, REPL loop, runtime assembly, graph runners
-austere/tui/    # Rich/prompt_toolkit terminal rendering and approval UI
-config/         # MCP config examples
-doc/            # architecture and design notes
-tests/          # core/app regression tests
-tests/tui/      # TUI regression tests
+austere/core/         # runtime, graph orchestration, context, LLM, tools, MCP, persistence
+austere/app/          # CLI, REPL loop, runtime assembly, graph runners
+austere/app/frontend  # Frontend Protocol + NullFrontend (app's only contract for any UI)
+austere/tui/          # TerminalFrontend (Rich/prompt_toolkit), display, renderers
+config/               # MCP config examples
+doc/                  # architecture and design notes
+tests/                # core/app regression tests
+tests/tui/            # TUI regression tests
 ```
 
 ## Architecture Boundaries
 
 - Runtime, graph, context, tools, LLM, MCP, artifacts, and persistence code belongs under `austere/core/`.
 - CLI parsing, REPL commands, runtime assembly, and graph runners belong under `austere/app/`.
-- Terminal rendering, approval UI, prompt input, static screens, and tool renderers belong under `austere/tui/`.
+- Terminal rendering, approval panel, prompt input, static screens, and tool renderers belong under `austere/tui/`.
 - MCP local server module paths use `austere.core.mcp.servers.*`.
 - Provider/tool policy belongs in `austere/core/tools/`; TUI code should render typed runtime events instead of importing provider internals.
 - `ToolExecutor.execute()` is the single entry point for policy, approval, provider invocation, and audit events.
+- **App layer depends on `austere.app.frontend.Frontend` (a Protocol), not on `austere.tui.*` directly.** The only file in `austere/app/` allowed to `from austere.tui import …` is `cli.py`, which instantiates `TerminalFrontend`. `run_react_v2` / `resume_react_v2` default their `frontend` parameter to `NULL_FRONTEND` so headless / SDK callers work with zero UI coupling. A subprocess-isolated test (`tests/test_runners_headless.py`) asserts this invariant.
+- **Approval auto/manual is a `PolicySet.auto_approve` field**, not a UI global. `ToolExecutor._approve` short-circuits on it; frontends flip it via `toggle_approval_auto()` against the same `PolicySet` instance the executor holds.
 - `RunState.current_node` is a persistence/resume contract: it means the next node to execute, or `None` when complete.
 - `RunState.pending_tool_calls` is the LLM-to-tool-node contract. If a turn stops after tool calls are emitted but before tool results are recorded, `AgentRuntimeV2.begin_turn()` must synthesize denied `ToolObservation`s before accepting a redirecting user prompt.
 - `AdaptiveHistoryBuilder` only projects context. LLM-backed summarization belongs in `SummarizeNode`.

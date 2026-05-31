@@ -21,7 +21,9 @@ import os
 import sys
 
 from austere.app.repl import repl_v2
+from austere.app.runtime import _build_default_policy
 from austere.logging import setup_logging
+from austere.tui.frontend import TerminalFrontend
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -120,10 +122,15 @@ def main():
         if not use_mcp and args.mcp_config:
             raise ValueError("--mcp-config cannot be used with --no-mcp")
 
+        policy = _build_default_policy()
+        frontend = TerminalFrontend(policy)
+
         asyncio.run(
             repl_v2(
                 args.provider,
                 args.model,
+                frontend=frontend,
+                policy=policy,
                 use_mcp=use_mcp,
                 mcp_mode=args.mcp_mode,
                 mcp_workspace=workspace,

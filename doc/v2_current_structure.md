@@ -17,21 +17,21 @@ austere/
 │   ├── runtime/                # Run、RunState、Step、Event
 │   └── tools/                  # ToolProvider、ToolExecutor、PolicySet、MCP provider
 ├── app/
-│   ├── cli.py                  # austere CLI
+│   ├── cli.py                  # austere CLI；唯一装配 TerminalFrontend 的 app 文件
 │   ├── config.py               # provider/model/env/role prompt
-│   ├── runtime.py              # AgentRuntimeV2 装配
-│   ├── runners.py              # run_react_v2 / resume_react_v2
-│   └── repl.py                 # REPL loop 和 slash commands
+│   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet 字段）
+│   ├── runners.py              # run_react_v2 / resume_react_v2，frontend 参数默认 NULL_FRONTEND
+│   ├── repl.py                 # REPL loop 和 slash commands；接受 Frontend
+│   └── frontend.py             # Frontend Protocol（EventSink/PromptIO/ApprovalUI/Screens/StatusBar）+ NullFrontend
 ├── tui/
-│   ├── approval.py             # approval panel
-│   ├── console.py              # Rich Console singleton
-│   ├── display.py              # streaming/thinking DisplayManager
-│   ├── events.py               # EventKind dispatch
+│   ├── frontend.py             # TerminalFrontend（Frontend Protocol 的终端实现）
+│   ├── console.py              # Rich Console singleton（TUI 内部）
+│   ├── display.py              # streaming/thinking DisplayManager（TUI 内部）
+│   ├── events.py               # EventKind dispatch handlers
 │   ├── layout.py               # left-rule layout primitives
 │   ├── markdown_stream.py      # streaming markdown paragraph commit
-│   ├── prompt.py               # prompt_toolkit input/select prompt
+│   ├── prompt.py               # PROMPT_STYLE / V2CommandCompleter / _build_select_app（无状态）
 │   ├── renderer.py             # static screens / run replay
-│   ├── state.py                # UI_STATUS_V2
 │   ├── theme.py                # Rich theme and palette
 │   └── tool_renderers.py       # tool renderer registry
 └── logging.py
@@ -141,9 +141,29 @@ hash_text
 
 bash MCP 工具的 schema 名称是 `bash`。TUI renderer registry 同时包含 `bash` 和历史兼容名 `run_bash`。
 
+## App 层 ↔ TUI 层的契约
+
+`austere/app/frontend.py` 定义 `Frontend` Protocol，由五个子 Protocol 组合：
+
+- `EventSink`：`on_event` / `reset_event_stream` / `flush_display`，由 `runners.py` 使用
+- `PromptIO`：`read_prompt`
+- `ApprovalUI`：`request_tool_approval`，由 `ToolExecutor` 通过 approval_callback 调用
+- `Screens`：`print_banner` / `print_help` / `print_messages` / ... 等静态屏
+- `StatusBar`：`set_status` / `is_approval_auto` / `toggle_approval_auto`
+
+`NullFrontend` 是所有方法 no-op 的 fail-safe 默认实现（`request_tool_approval` 返回 denied 而非 auto-approve）。`run_react_v2` 和 `resume_react_v2` 都把它作为默认值，因此无 UI 的 headless / SDK 调用零依赖。
+
+`austere.app` 下只允许 `cli.py` 一处 `from austere.tui import …`，用来装配 `TerminalFrontend`；`tests/test_runners_headless.py` 通过子进程 import 验证 `runners.py` 不会传递性拉入任何 `austere.tui.*`。
+
 ## TUI 层
 
-`austere/tui/` 是 Rich + prompt_toolkit 的独立渲染层：
+`austere/tui/frontend.py::TerminalFrontend` 是 `Frontend` 的终端实现，持有：
+
+- `PromptSession`（lazy，per-instance；不再是模块全局）
+- 状态 dict（mode / provider / model / mcp 等 toolbar 字段；不再是模块全局 `UI_STATUS_V2`）
+- 一份 `PolicySet` 引用，用于 Shift+Tab 翻 `policy.auto_approve`（与 `ToolExecutor` 共享同一实例）
+
+其余 TUI 模块仍保留 TUI 内部职责：
 
 - streaming `TEXT_DELTA` 进入 `DisplayManager.feed_markdown()`
 - `THINKING_DELTA` 显示 spinner，不打印原始 reasoning
@@ -153,6 +173,8 @@ bash MCP 工具的 schema 名称是 `bash`。TUI renderer registry 同时包含 
 - `bash` / `run_bash` 在 approval 阶段展示完整命令，result 阶段解析尾部 `[exit code: N]`
 - `POLICY_DECIDED(allow)` 静默，`POLICY_DECIDED(require_approval|deny)` 渲染提示
 - `CONTENT` 不渲染，避免和 `TEXT_DELTA` 重复
+
+approval 面板曾位于独立的 `tui/approval.py`，现已并入 `TerminalFrontend.request_tool_approval`。auto-approve 短路也已从 UI 层迁到 `ToolExecutor._approve`（基于 `PolicySet.auto_approve`）。
 
 ## 当前测试
 

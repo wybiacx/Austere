@@ -55,10 +55,17 @@ class PolicySet:
         *,
         default_decision: PolicyDecision = PolicyDecision.ALLOW,
         default_reason: str = "",
+        auto_approve: bool = False,
     ):
         self.rules = rules or []
         self.default_decision = default_decision
         self.default_reason = default_reason
+        # Session-level override: when True, ToolExecutor short-circuits
+        # REQUIRE_APPROVAL decisions and treats them as approved without
+        # invoking the approval callback. Frontends flip this in response to
+        # the user (e.g. Shift+Tab) so the policy stays the single source of
+        # truth instead of a UI-layer global.
+        self.auto_approve = auto_approve
 
     def decide(self, inv: ToolInvocation) -> PolicyResult:
         for rule in self.rules:

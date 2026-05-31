@@ -1,19 +1,21 @@
-"""approval flow — auto mode, panel rendering, choice → ToolApprovalResult."""
+"""TerminalFrontend.request_tool_approval — panel rendering, choice → ToolApprovalResult.
+
+Auto-approval is now a policy concern handled by ToolExecutor; see
+test_executor / test_policy for that path.
+"""
 
 from __future__ import annotations
 
 import pytest
 
 from austere.core.tools.invocation import ToolInvocation
-from austere.tui import approval as v2_approval
-from austere.tui import state as v2_state
+from austere.core.tools.policy import PolicySet
+from austere.tui import frontend as v2_frontend
+from austere.tui.frontend import TerminalFrontend
 
 
-@pytest.fixture(autouse=True)
-def reset_approval_state():
-    v2_state.UI_STATUS_V2["approval_auto"] = False
-    yield
-    v2_state.UI_STATUS_V2["approval_auto"] = False
+def _frontend() -> TerminalFrontend:
+    return TerminalFrontend(PolicySet())
 
 
 def _invocation(tool_name: str = "run_bash", arguments=None) -> ToolInvocation:
@@ -26,26 +28,12 @@ def _invocation(tool_name: str = "run_bash", arguments=None) -> ToolInvocation:
 
 
 @pytest.mark.asyncio
-async def test_auto_mode_skips_prompt(recording_console, monkeypatch):
-    v2_state.UI_STATUS_V2["approval_auto"] = True
-
-    async def boom(*a, **kw):
-        raise AssertionError("select_prompt_v2 should not be called in auto mode")
-
-    monkeypatch.setattr(v2_approval, "select_prompt_v2", boom)
-    result = await v2_approval.on_tool_approval_v2(_invocation())
-    assert result.approved is True
-    assert result.continue_batch is True
-    assert result.continue_graph is True
-
-
-@pytest.mark.asyncio
 async def test_approve_choice_returns_approved(recording_console, monkeypatch):
-    async def fake_select(title, choices, default_index=0):
+    async def fake_select(self, title, choices, default_index=0):
         return "approve"
 
-    monkeypatch.setattr(v2_approval, "select_prompt_v2", fake_select)
-    result = await v2_approval.on_tool_approval_v2(_invocation())
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    result = await _frontend().request_tool_approval(_invocation())
     assert result.approved is True
     assert result.continue_batch is True
     assert result.continue_graph is True
@@ -53,11 +41,11 @@ async def test_approve_choice_returns_approved(recording_console, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_deny_choice_blocks_batch(recording_console, monkeypatch):
-    async def fake_select(*a, **kw):
+    async def fake_select(self, *a, **kw):
         return "deny"
 
-    monkeypatch.setattr(v2_approval, "select_prompt_v2", fake_select)
-    result = await v2_approval.on_tool_approval_v2(_invocation())
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    result = await _frontend().request_tool_approval(_invocation())
     assert result.approved is False
     assert result.continue_batch is False
     assert result.continue_graph is False
@@ -65,16 +53,16 @@ async def test_deny_choice_blocks_batch(recording_console, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_feedback_choice_collects_message(recording_console, monkeypatch):
-    async def fake_select(*a, **kw):
+    async def fake_select(self, *a, **kw):
         return "feedback"
 
-    async def fake_read(label="you"):
+    async def fake_read(self, label="you"):
         return "  please retry without rm  "
 
-    monkeypatch.setattr(v2_approval, "select_prompt_v2", fake_select)
-    monkeypatch.setattr(v2_approval, "read_prompt_v2", fake_read)
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "read_prompt", fake_read)
 
-    result = await v2_approval.on_tool_approval_v2(_invocation())
+    result = await _frontend().request_tool_approval(_invocation())
     assert result.approved is False
     assert result.feedback == "please retry without rm"
     assert result.continue_graph is True
@@ -82,10 +70,10 @@ async def test_feedback_choice_collects_message(recording_console, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_update_file_approval_includes_diff(recording_console, monkeypatch):
-    async def fake_select(*a, **kw):
+    async def fake_select(self, *a, **kw):
         return "approve"
 
-    monkeypatch.setattr(v2_approval, "select_prompt_v2", fake_select)
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
 
     invocation = ToolInvocation(
         tool_name="update_file",
@@ -93,7 +81,7 @@ async def test_update_file_approval_includes_diff(recording_console, monkeypatch
         run_id="run-1",
         node_id="tools",
     )
-    await v2_approval.on_tool_approval_v2(invocation)
+    await _frontend().request_tool_approval(invocation)
     out = recording_console.export_text()
     assert "update_file" in out
     assert "approval required" in out
@@ -104,10 +92,10 @@ async def test_update_file_approval_includes_diff(recording_console, monkeypatch
 
 @pytest.mark.asyncio
 async def test_write_file_approval_title_includes_path(recording_console, monkeypatch):
-    async def fake_select(*a, **kw):
+    async def fake_select(self, *a, **kw):
         return "approve"
 
-    monkeypatch.setattr(v2_approval, "select_prompt_v2", fake_select)
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
 
     invocation = ToolInvocation(
         tool_name="write_file",
@@ -115,9 +103,19 @@ async def test_write_file_approval_title_includes_path(recording_console, monkey
         run_id="run-1",
         node_id="tools",
     )
-    await v2_approval.on_tool_approval_v2(invocation)
+    await _frontend().request_tool_approval(invocation)
     out = recording_console.export_text()
     assert "approval required" in out
     assert "write_file" in out
     assert "dfs.c" in out
     assert "int main" in out
+
+
+@pytest.mark.asyncio
+async def test_toggle_approval_auto_flips_policy():
+    frontend = _frontend()
+    assert frontend.is_approval_auto() is False
+    assert frontend.toggle_approval_auto() is True
+    assert frontend.policy.auto_approve is True
+    assert frontend.toggle_approval_auto() is False
+    assert frontend.policy.auto_approve is False

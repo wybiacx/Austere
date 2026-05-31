@@ -126,7 +126,6 @@ async def test_runtime_v2_falls_back_to_default_mcp_configs(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_runtime_v2_reuses_one_run_for_repl_session(monkeypatch):
-    monkeypatch.setattr("austere.app.runners.on_event_v2", lambda event: None)
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,
@@ -195,7 +194,6 @@ def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
 
 @pytest.mark.asyncio
 async def test_runtime_v2_autosaves_checkpoints(monkeypatch, tmp_path):
-    monkeypatch.setattr("austere.app.runners.on_event_v2", lambda event: None)
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,
@@ -214,7 +212,6 @@ async def test_runtime_v2_autosaves_checkpoints(monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
-    monkeypatch.setattr("austere.app.runners.on_event_v2", lambda event: None)
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,
@@ -327,7 +324,6 @@ class CalculatorLoopLLM:
 
 @pytest.mark.asyncio
 async def test_run_react_v2_writes_cancel_reason_on_max_steps(monkeypatch):
-    monkeypatch.setattr("austere.app.runners.on_event_v2", lambda event: None)
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,
@@ -346,7 +342,6 @@ async def test_run_react_v2_writes_cancel_reason_on_max_steps(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_run_react_v2_autosaves_cancel_reason_on_max_steps(monkeypatch, tmp_path):
-    monkeypatch.setattr("austere.app.runners.on_event_v2", lambda event: None)
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,

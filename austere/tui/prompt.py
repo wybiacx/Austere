@@ -1,28 +1,24 @@
-"""Prompt input backed by prompt_toolkit."""
+"""Reusable prompt_toolkit pieces shared by TerminalFrontend.
+
+Only data and stateless helpers live here. Session lifecycle, key bindings,
+and the read/select entry points belong to TerminalFrontend so they can hold
+per-session state instead of module globals.
+"""
 
 from __future__ import annotations
 
-import asyncio
-import sys
+from collections.abc import Callable
 
-from prompt_toolkit import PromptSession
 from prompt_toolkit.application import Application
-from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
 from prompt_toolkit.completion import Completer, WordCompleter
 from prompt_toolkit.formatted_text import AnyFormattedText
-from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import Layout
 from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.styles import Style
 
-from austere.tui.state import (
-    UI_STATUS_V2,
-    is_approval_auto_v2,
-    toggle_approval_auto_v2,
-)
-from austere.tui.theme import GLYPHS, PALETTE
+from austere.tui.theme import PALETTE
 
 _V2_COMMANDS = [
     "/help",
@@ -73,110 +69,26 @@ PROMPT_STYLE = Style.from_dict(
 )
 
 
-class _V2CommandCompleter(Completer):
+class V2CommandCompleter(Completer):
     def get_completions(self, document, complete_event):
         completer = WordCompleter(_V2_COMMANDS, ignore_case=True, sentence=True)
         yield from completer.get_completions(document, complete_event)
-
-
-def _bottom_toolbar():
-    approval = "auto" if is_approval_auto_v2() else "manual"
-    sep = ("class:toolbar.sep", "  ·  ")
-    return [
-        ("class:toolbar.key", "mode "),
-        ("class:toolbar.value", str(UI_STATUS_V2.get("mode", "react-v2"))),
-        sep,
-        ("class:toolbar.key", "provider "),
-        ("class:toolbar.value", str(UI_STATUS_V2.get("provider", ""))),
-        sep,
-        ("class:toolbar.key", "approval "),
-        ("class:toolbar.value", approval),
-        sep,
-        ("class:toolbar.hint", "Shift+Tab to toggle"),
-    ]
-
-
-def _key_bindings() -> KeyBindings:
-    kb = KeyBindings()
-
-    @kb.add("s-tab")
-    def _toggle(event):
-        toggle_approval_auto_v2()
-        event.app.invalidate()
-
-    return kb
-
-
-_session: PromptSession | None = None
-
-
-def _get_session() -> PromptSession:
-    global _session
-    if _session is None:
-        _session = PromptSession(
-            completer=_V2CommandCompleter(),
-            history=InMemoryHistory(),
-            auto_suggest=AutoSuggestFromHistory(),
-            complete_while_typing=True,
-            style=PROMPT_STYLE,
-            bottom_toolbar=_bottom_toolbar,
-            key_bindings=_key_bindings(),
-        )
-    return _session
-
-
-async def read_prompt_v2(label: str = "") -> str:
-    """读取一行用户输入。
-
-    在 TTY 下，输入区会被一条上横线 / 一条下横线包夹，形成视觉「输入框」：
-        ─────────────────────
-        ›  user typed here
-        ─────────────────────
-
-    可选 `label` 用于 feedback 等次级提示，正常对话留空。
-    """
-    if not sys.stdin.isatty():
-        prefix = f"{GLYPHS['prompt_prefix']} {label} " if label else f"{GLYPHS['prompt_prefix']} "
-        return await asyncio.to_thread(input, prefix)
-
-    from austere.tui.console import get_console
-    from austere.tui.layout import section_rule
-
-    console = get_console()
-    console.print(section_rule())
-
-    session = _get_session()
-    prompt_text: list[tuple[str, str]] = [("class:prompt", f"{GLYPHS['prompt_prefix']} ")]
-    if label:
-        prompt_text.append(("class:muted", f"{label} "))
-
-    try:
-        return await session.prompt_async(prompt_text)
-    finally:
-        console.print(section_rule())
-
-
-async def select_prompt_v2(
-    title: str,
-    choices: list[tuple[str, str]],
-    default_index: int = 0,
-) -> str | None:
-    """箭头/Enter 选择菜单。"""
-    if not choices:
-        raise ValueError("select_prompt_v2 requires at least one choice")
-
-    if not sys.stdin.isatty():
-        return await _select_fallback(title, choices)
-
-    app = _build_select_app(title, choices, default_index)
-    return await app.run_async()
 
 
 def _build_select_app(
     title: str,
     choices: list[tuple[str, str]],
     default_index: int = 0,
+    *,
+    on_toggle_auto: Callable[[], bool] | None = None,
 ) -> Application[str | None]:
+    """Build an arrow-key select menu.
+
+    `on_toggle_auto` is invoked when the user presses Shift+Tab. When it returns
+    True (i.e. the toggle flipped to auto), the menu exits with "approve" so
+    the in-flight approval is granted in one keystroke. When None, Shift+Tab
+    does nothing.
+    """
     selected = max(0, min(default_index, len(choices) - 1))
     kb = KeyBindings()
 
@@ -228,8 +140,9 @@ def _build_select_app(
 
     @kb.add("s-tab")
     def _toggle(event):
-        toggle_approval_auto_v2()
-        if is_approval_auto_v2():
+        if on_toggle_auto is None:
+            return
+        if on_toggle_auto():
             event.app.exit(result="approve")
         else:
             event.app.invalidate()
@@ -241,21 +154,3 @@ def _build_select_app(
         full_screen=False,
         erase_when_done=True,
     )
-
-
-async def _select_fallback(title: str, choices: list[tuple[str, str]]) -> str | None:
-    labels = " ".join(f"[{value[0]}]{label}" for value, label in choices)
-    valid = {value for value, _ in choices}
-    shortcuts = {value[0]: value for value, _ in choices if value}
-
-    while True:
-        try:
-            answer = (await read_prompt_v2(f"{title} {labels}")).strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            return None
-        if not answer:
-            continue
-        if answer in valid:
-            return answer
-        if answer in shortcuts:
-            return shortcuts[answer]

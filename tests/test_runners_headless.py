@@ -1,0 +1,67 @@
+"""Smoke test: run_react_v2 works without any TUI imports.
+
+This is the structural witness for the app↔tui decoupling. If anyone reaches
+back into `austere.tui` from `austere.app.runners` (or pulls it in via a
+transitive default), this test fails by importing the module under a
+restricted import hook and running a turn end-to-end.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import pytest
+
+from austere.app.frontend import NullFrontend
+from austere.app.runners import run_react_v2
+from austere.app.runtime import AgentRuntimeV2
+from austere.core.llm import StreamChunk
+from austere.core.tools.executor import ToolExecutor
+from austere.core.tools.providers.local import LocalToolProvider
+
+
+class _FinalOnlyLLM:
+    async def generate_stream(self, messages, tools=None):
+        yield StreamChunk(delta_type="text", text="ok")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
+
+
+def test_runners_module_does_not_import_tui():
+    """austere.app.runners must stay TUI-free so headless callers can use it.
+
+    Uses a subprocess for isolation — `sys.modules` in the test process is
+    polluted by other tests that legitimately load TUI modules, so we cannot
+    observe runners' own import footprint here directly.
+    """
+    code = (
+        "import sys; "
+        "import austere.app.runners; "
+        "leaked = sorted(m for m in sys.modules if m.startswith('austere.tui')); "
+        "print(repr(leaked))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    leaked = eval(result.stdout.strip())
+    assert leaked == [], f"app.runners transitively imported tui modules: {leaked}"
+
+
+@pytest.mark.asyncio
+async def test_run_react_v2_runs_with_null_frontend():
+    """A turn must complete end-to-end with no UI attached."""
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        use_mcp=False,
+    )
+    runtime.llm = _FinalOnlyLLM()
+    runtime.executor = ToolExecutor(LocalToolProvider())
+
+    run = await run_react_v2(runtime, "headless hello", NullFrontend())
+
+    assert run.state.done is True
+    assert run.state.current_node is None
+    assert [step.node_id for step in run.state.steps] == ["gate", "llm"]

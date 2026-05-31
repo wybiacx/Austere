@@ -42,6 +42,8 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - 大型工具结果进入 `Run.artifacts`，memory/context 只保留 `ArtifactRef` 和 summary。
 - compact 是显式 graph 路径，不是 context builder 的隐式副作用。
 - resume 粒度固定为 node boundary，`RunState.current_node` 永远表示下一次要执行的 node。
+- 应用层 (`app/`) 不依赖具体 UI：通过 `austere.app.frontend.Frontend` Protocol 与前端解耦。`TerminalFrontend` 是终端实现，`NullFrontend` 是 headless/SDK 默认实现，使得 `run_react_v2` 等可以在无 UI 环境下执行。
+- approval auto/manual 是 `PolicySet.auto_approve` 字段，由 `ToolExecutor` 读取；前端只负责翻这个 flag，不再持有自己的审批模式全局状态。
 
 ## 当前默认体验
 
