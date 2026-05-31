@@ -27,6 +27,12 @@ uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 
 Integration tests calling the real DeepSeek API are gated by the `integration` pytest marker (requires `DEEPSEEK_API_KEY`).
 
+The CLI loads `.env` from the current working directory before resolving
+provider configuration, with `.env` values overriding existing system
+environment variables. When running Austere from a separate target workspace
+without activating the repo venv, use `uv run --project /path/to/Austere austere`
+so uv uses Austere's environment while the target workspace stays as `cwd`.
+
 ## Architecture: Three Layers
 
 The repo is intentionally layered. Crossing these boundaries is the most common source of regressions.
@@ -73,6 +79,7 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 - The POSIX MCP shell tool is named **`bash`**. The Windows MCP shell tool is named **`shell`**. The TUI keeps a `run_bash` renderer alongside `bash` for compatibility with the older/local name, and has a dedicated `shell` renderer for Windows commands.
 - Bash sandbox mode requires Linux `unshare --net`; on macOS or environments without it, use host mode or `--no-mcp` (the server intentionally exits rather than running without isolation).
 - `shell_server` is Windows-only and supports host mode only; it intentionally exits for sandbox mode because it does not provide OS-level isolation.
+- Bash/shell subprocesses close stdin and use bounded cleanup after timeouts; do not reintroduce unbounded `wait()` calls in timeout paths.
 - Default policy requires human approval for `WRITES_FS`, `RUNS_CODE`, and `DANGEROUS` tools. Approval UI shows reviewable content for `write_file`, `update_file`, `bash`/`run_bash`, and `shell`.
 
 ## Persistence
@@ -81,4 +88,4 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 
 ## Verification Policy
 
-Run `uv run pytest` for any core/app/TUI change. Add `uv run ruff check .` for import, packaging, or style changes. Smaller focused runs are fine during iteration, but always finish with the full suite when touching package layout, persistence, tool policy, or TUI event dispatch.
+Run `uv run pytest` for any core/app/TUI change. Add `uv run ruff check .` for import, packaging, or style changes. Smaller focused runs are fine during iteration, but always finish with the full suite when touching package layout, persistence, tool policy, or TUI event dispatch. On Windows, symlink-specific filesystem tests may skip when Developer Mode or elevated privileges are unavailable; treat other Windows failures as real regressions unless the test requires an unavailable platform capability.

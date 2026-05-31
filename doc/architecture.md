@@ -83,4 +83,4 @@ snapshot 不序列化 `CompiledGraph`、node callable、LLM/provider/executor �
 
 MCP provider 支持 stdio 和 streamable-http transport，用户 JSON 配置支持 bearer auth、headers、环境变量占位、server default risk 和 per-tool risk override。
 
-bash MCP server 提供多层防护：workspace path guard、命令 blocklist、rm 目标检查、资源限制、敏感环境过滤、进程组清理和输出截断。sandbox 模式要求 Linux `unshare --net`，缺失时会启动失败；host 模式不承诺网络隔离。Windows 使用 `shell_server`/`shell`，通过 PowerShell/cmd 后端执行命令，具备敏感 env 过滤、workspace path guard、命令 blocklist、删除目标检查、进程树超时清理和输出截断，但只支持 host 模式。它们都不是完整文件系统沙箱；更强隔离需要 mount/pid namespace 或 OS-specific sandbox。
+bash MCP server 提供多层防护：workspace path guard、命令 blocklist、rm 目标检查、资源限制、敏感环境过滤、关闭子进程 stdin、进程组清理、bounded timeout cleanup 和输出截断。sandbox 模式要求 Linux `unshare --net`，缺失时会启动失败；host 模式不承诺网络隔离。Windows 使用 `shell_server`/`shell`，通过 PowerShell/cmd 后端执行命令，具备敏感 env 过滤、workspace path guard、命令 blocklist、删除目标检查、关闭子进程 stdin、进程树超时清理、bounded timeout cleanup 和输出截断，但只支持 host 模式。它们都不是完整文件系统沙箱；更强隔离需要 mount/pid namespace 或 OS-specific sandbox。

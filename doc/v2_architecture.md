@@ -183,16 +183,18 @@ Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果�
 
 `austere.core.mcp.servers.bash_server` 有两种模式：
 
-- `sandbox`：临时工作目录、受限 env、资源限制、进程组清理、路径 guardrail，并要求 `unshare --net` 做网络 namespace 隔离。
-- `host`：以第一个 workspace 为 cwd，限制绝对路径必须在 workspace 内，过滤敏感 env，使用命令 blocklist、rm 目标检查、资源限制和输出截断。
+- `sandbox`：临时工作目录、受限 env、资源限制、路径 guardrail、关闭子进程 stdin、进程组清理、bounded timeout cleanup，并要求 `unshare --net` 做网络 namespace 隔离。
+- `host`：以第一个 workspace 为 cwd，限制绝对路径必须在 workspace 内，过滤敏感 env，使用命令 blocklist、rm 目标检查、资源限制、关闭子进程 stdin、bounded timeout cleanup 和输出截断。
 
 如果 sandbox 模式找不到 `unshare`，server 会打印错误并退出。这是故意的：sandbox 模式不能静默降级成普通 shell。
 
 ## Windows shell server
 
-`austere.core.mcp.servers.shell_server` 是 Windows 专用的执行 server，工具名为 `shell`。它只支持 `host` 模式，以第一个 workspace 为 cwd，过滤敏感 env，使用命令 blocklist、删除目标检查、workspace 绝对路径 guardrail、进程树超时清理和输出截断。后端自动选择 `pwsh` / `powershell.exe` / `cmd.exe`，也可通过 `--backend` 指定。
+`austere.core.mcp.servers.shell_server` 是 Windows 专用的执行 server，工具名为 `shell`。它只支持 `host` 模式，以第一个 workspace 为 cwd，过滤敏感 env，使用命令 blocklist、删除目标检查、workspace 绝对路径 guardrail、关闭子进程 stdin、进程树超时清理、bounded timeout cleanup 和输出截断。后端自动选择 `pwsh` / `powershell.exe` / `cmd.exe`，也可通过 `--backend` 指定。
 
 `shell_server` 不支持 sandbox 模式：Windows 当前实现没有提供等价于 Linux `unshare --net` 的 OS-level 隔离，因此会显式退出而不是静默降级。
+
+Windows 测试中，符号链接覆盖可能因为未开启 Developer Mode 或缺少管理员权限而跳过；这属于平台能力限制，不代表 filesystem guardrail 行为失败。
 
 ## 已知限制
 

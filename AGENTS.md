@@ -42,6 +42,12 @@ After package installation or a refreshed editable install, the console script `
 The CLI parser's default model is `deepseek-v4-pro`. `austere.app.config.DEFAULT_MODELS`
 is only used by code paths that pass `model=None`.
 
+At CLI startup, Austere loads `.env` from the current working directory with
+override enabled, so `.env` values take precedence over already-set system
+environment variables. This matters when launching from a target workspace via
+`uv run --project /path/to/Austere austere`: the target workspace remains the
+current working directory, and its `.env` is the one loaded.
+
 ## Package Layout
 
 ```text
@@ -104,6 +110,12 @@ Step-scoped events are stored on `Step.events`. Top-level snapshot events should
 - User MCP config JSON supports `stdio` and `streamable-http`, bearer auth, env placeholders, server default risk, and per-tool risk overrides.
 - MCP bash tool name is `bash`; MCP Windows shell tool name is `shell`; TUI also has a `run_bash` renderer for compatibility with older/local tool names.
 - Bash sandbox mode requires Linux `unshare --net`. If `unshare` is missing, the bash server exits instead of silently running without network isolation.
+- Bash/shell subprocesses run with `stdin` closed and bounded timeout cleanup;
+  timeout handling must not block forever while waiting for process shutdown.
+- Windows test runs may skip symlink-specific filesystem coverage when Developer
+  Mode/elevated privileges are unavailable. Keep platform behavior tests
+  explicit: skip only tests that require real platform capabilities, and use
+  mocks for cross-platform logic.
 
 ## Verification Policy
 
