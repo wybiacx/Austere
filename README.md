@@ -2,8 +2,9 @@
 
 一个跑在终端里的 LLM agent CLI，也是一个 runtime-first 的 agent 框架。CLI 模式开箱即用：DeepSeek/OpenRouter/本地模型 + ReAct + MCP（文件系统、bash、自定义 server）。同一套核心也可以 headless 嵌入到任意 Python 程序，不强制依赖终端。
 
-```text
-$ uv run python -m austere
+```bash
+$ cd path/to/your/project    # 当前目录会成为 MCP 工具的 workspace
+$ austere
 
 ▎ austere
 ▎ deepseek · deepseek-v4-pro · mcp
@@ -40,13 +41,17 @@ brew install uv
 
 ```bash
 # clone 当前仓库后进入该仓库文件夹
-uv sync                              # 装依赖
+uv sync                              # 装依赖并安装 austere console script
+source .venv/bin/activate            # 激活 venv（Windows: .venv\Scripts\activate）
 export DEEPSEEK_API_KEY=sk-...       # 拿不到 key 就先用 --no-mcp 的本地工具试
-uv run python -m austere
+
+cd path/to/your/project              # 想让 agent 操作的目录
+austere
 ```
 
-启动后直接对话。`/exit` 退出，`/help` 看所有命令。
+启动后直接对话。`/exit` 退出，`/help` 看所有命令。当前 shell 的工作目录会被传给 MCP 的 filesystem / bash 工具作为 workspace。
 
+> 不想激活 venv？也可以用 `uv run austere` 一次性调用。
 > 想先不接 MCP（不暴露文件系统和 shell）？加 `--no-mcp`，工具集会缩成 calculator / date / regex / hash 等 bounded safe 工具。
 
 ## REPL 命令
@@ -126,12 +131,37 @@ snapshot 默认写在 `~/.austere/<run_id>/snapshot.json`。
 
 ```text
 austere/
-├── core/              # 纯运行时：Run / Graph / Node / GraphEngine / ContextBuilder / ToolExecutor / PolicySet / persistence / MCP
-├── app/               # CLI、REPL、runtime 装配
-│   ├── frontend.py    # Frontend Protocol + NullFrontend（app↔UI 的唯一契约）
-│   └── views.py       # slash-command 屏的 view-model dataclass
-├── tui/               # TerminalFrontend (Rich + prompt_toolkit)、display、tool renderer
-└── logging.py
+├── __main__.py                # `python -m austere` 入口
+├── app/                       # CLI / REPL / runtime 装配
+│   ├── cli.py                 # 命令行入口；装配 policy / runtime / TerminalFrontend
+│   ├── config.py              # provider / model / env 解析、role prompt
+│   ├── runtime.py             # AgentRuntimeV2：LLM + provider + executor + run store
+│   ├── runners.py             # run_react_v2 / resume_react_v2，单轮执行
+│   ├── repl.py                # 交互循环和 slash command 分发
+│   ├── frontend.py            # Frontend Protocol + NullFrontend（app↔UI 唯一契约）
+│   └── views.py               # slash command 屏的 view-model dataclass
+├── core/                      # 纯运行时，不依赖 CLI / TUI
+│   ├── runtime/               # Run / RunState / Step / typed Event
+│   ├── orchestration/         # Graph / CompiledGraph / GraphEngine / Node
+│   ├── agents/                # ReAct / PlanSolve / Reflection 图 builder
+│   ├── context/               # MemoryStore / ContextBuilder / token counter
+│   ├── llm/                   # OpenAI-compatible 适配器 + DeepSeek / OpenRouter / local provider
+│   ├── tools/                 # ToolProvider / ToolExecutor / PolicySet / approval / observation
+│   ├── mcp/servers/           # safe / filesystem / bash 三类本地 stdio MCP server
+│   ├── artifacts/             # Artifact / ArtifactRef / ArtifactStore
+│   └── persistence/           # snapshot codec + FileRunStore
+├── tui/                       # TerminalFrontend 实现，Rich + prompt_toolkit
+│   ├── frontend.py            # TerminalFrontend（Frontend 的终端实现）
+│   ├── console.py             # 唯一的 Rich Console 实例
+│   ├── display.py             # streaming markdown / thinking spinner 单例
+│   ├── events.py              # 按 EventKind 分发到 handler
+│   ├── tool_renderers.py      # 工具调用 / 结果渲染注册表
+│   ├── renderer.py            # banner / help / slash command 静态屏
+│   ├── prompt.py              # prompt_toolkit style + select-app helper
+│   ├── markdown_stream.py     # streaming markdown 段落级稳定提交
+│   ├── layout.py              # left-rule / section-rule / labeled-block 原语
+│   └── theme.py               # Atelier 配色 + glyph 表
+└── logging.py                 # logging 配置
 ```
 
 三层职责清晰：`core` 是可复用的运行时和图编排，`app` 装配运行时并通过 `Frontend` Protocol 跟 UI 交互，`tui` 是 Protocol 的终端实现。`app` 不直接 import `tui`，所以 headless / Web / SDK 嵌入都可以接同一份 `app` 跑通。
