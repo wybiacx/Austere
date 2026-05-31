@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import os
+
 import pytest
 
-from austere.app.cli import build_parser, main
+from austere.app.cli import _load_env_file, build_parser, main
 
 
 def test_austere_module_entrypoint_exports_cli_main():
@@ -27,6 +29,16 @@ def test_austere_cli_accepts_mcp_config_path():
     args = build_parser().parse_args(["--mcp-config", "mcp.servers.json"])
 
     assert args.mcp_config == "mcp.servers.json"
+
+
+def test_austere_cli_loads_dotenv_over_system_env(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "system-value")
+    (tmp_path / ".env").write_text("DEEPSEEK_API_KEY=dotenv-value\n", encoding="utf-8")
+
+    _load_env_file()
+
+    assert os.environ["DEEPSEEK_API_KEY"] == "dotenv-value"
 
 
 def test_austere_cli_rejects_removed_docker_mcp_flag():

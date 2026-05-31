@@ -19,6 +19,9 @@ import asyncio
 import logging
 import os
 import sys
+from pathlib import Path
+
+from dotenv import load_dotenv
 
 from austere.app.config import resolve_config, resolve_model_name
 from austere.app.repl import repl_v2
@@ -104,8 +107,13 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _load_env_file() -> None:
+    load_dotenv(dotenv_path=Path.cwd() / ".env", override=True)
+
+
 def main():
     setup_logging(level=logging.WARNING)
+    _load_env_file()
     args = build_parser().parse_args()
 
     use_mcp = not args.no_mcp
