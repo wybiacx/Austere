@@ -47,6 +47,8 @@ user input
 - graph 完成时为 `None`
 - node 失败时保持失败 node
 
+`RunState.pending_tool_calls` 是 LLM 和 ToolNode 之间的显式协议。`LLMNode` 生成 tool calls 后，GraphEngine 写入 pending；`ToolNode` 产出 `ToolObservation` 后清空 pending。若运行在 pending tool calls 尚未得到 tool result 时被中断，runner 会把原因写入 `run.state.data["cancel_reason"]`，下一次普通用户输入会先补 synthetic denied observations，再追加新用户消息；`/resume` 则继续执行当前 `current_node`。
+
 ## ReAct graph
 
 ```text
@@ -117,6 +119,29 @@ austere.core.mcp.servers.bash_server
 
 `load_mcp_server_configs()` 可从 `config/mcp.servers.json` 加载混合 stdio / streamable-http 配置。
 
+默认 server 组合：
+
+- `host`：`safe`、`filesystem`、`bash`
+- `sandbox`：`safe`
+
+用户 JSON 配置支持 server name 去重、`${ENV}` 标量/映射占位、`${AUSTERE_PYTHON}` 当前解释器占位、headers、bearer auth、server default risk 和 per-tool risk override。HTTP 连接错误、401 和 timeout 会被转成面向用户的 `RuntimeError`。
+
+## Local Provider
+
+`--no-mcp` 使用 `LocalToolProvider`，当前注册的 bounded safe tools 是：
+
+```text
+calculator
+get_current_time
+text_count
+regex_match
+json_parse
+date_math
+hash_text
+```
+
+这些工具主要用于算术、时间、文本统计、正则、JSON 检查、日期计算和哈希，不读写文件、不执行 shell。
+
 ## Artifacts
 
 工具结果可能包含大型内容。GraphEngine 会把完整 `Artifact` 放入 `Run.artifacts`，memory 和 context 中只保留 `ArtifactRef` 与 summary。这样可以保留可追踪性，同时避免把大对象直接塞进 LLM context。
@@ -138,17 +163,29 @@ codec 会保留 JSON-safe 值；bytes 用 base64；不可序列化对象降级�
 
 ## TUI event 策略
 
-- `TEXT_DELTA`：进入 streaming markdown display。
-- `THINKING_DELTA`：显示 spinner。
+- `TEXT_DELTA`：进入 streaming markdown display；compact 节点输出绕过 markdown stream，直接打印。
+- `THINKING_DELTA`：显示 spinner；如果已经开始 streaming，不打断可见 markdown buffer。
 - `TOOL_CALL_STARTED` / `TOOL_CALL_COMPLETED` / `TOOL_DENIED`：走 tool renderer registry。
 - `POLICY_DECIDED(allow)`：静默。
+- `POLICY_DECIDED(require_approval|deny)`：渲染 policy 提示。
 - `APPROVAL_REQUIRED` / `TOOL_INVOCATION_*`：默认静默，避免和 policy/tool call 展示重复。
 - `CONTENT`：不渲染，避免重复打印。
 - `RUN_COMPLETED`：收尾 streaming display。
+
+Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果默认静默；`write_file`、`update_file`、`bash` 和兼容名 `run_bash` 在 approval/result 阶段有专门渲染。
+
+## Bash sandbox
+
+`austere.core.mcp.servers.bash_server` 有两种模式：
+
+- `sandbox`：临时工作目录、受限 env、资源限制、进程组清理、路径 guardrail，并要求 `unshare --net` 做网络 namespace 隔离。
+- `host`：以第一个 workspace 为 cwd，限制绝对路径必须在 workspace 内，过滤敏感 env，使用命令 blocklist、rm 目标检查、资源限制和输出截断。
+
+如果 sandbox 模式找不到 `unshare`，server 会打印错误并退出。这是故意的：sandbox 模式不能静默降级成普通 shell。
 
 ## 已知限制
 
 - CLI 当前只接 ReAct。
 - PlanSolve / Reflection 还没有 REPL mode。
 - resume 是 node-boundary，不保证 mid-stream 或 mid-tool exactly-once。
-- bash sandbox 不是所有平台上的完整文件系统隔离。
+- bash sandbox 依赖 `unshare --net`，并且不是完整文件系统隔离。

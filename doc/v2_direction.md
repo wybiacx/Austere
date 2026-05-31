@@ -28,12 +28,14 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - M3：实现 `AdaptiveHistoryBuilder`、`ContextGateNode`、`SummarizeNode` 和 compact route。
 - M4：typed runtime event 接入 Rich TUI，并通过 `austere` CLI 提供 ReAct REPL。
 - M5：实现 schema-versioned run snapshot、`FileRunStore`、node-boundary checkpoint/resume、`/runs`、`/save`、`/resume` 和 CLI `--resume`。
+- M5 后续硬化：pending tool calls 中断后记录 `cancel_reason`，下一次 redirect prompt 前合成 denied tool observations；snapshot 顶层事件去重，只保留 graph-level events。
 
 ## 当前核心原则
 
 - Memory 不等于 provider messages；`MemoryStore` 存真实记忆，`ContextBuilder` 负责投影。
 - Graph 是纯拓扑；`CompiledGraph` 承载 context builder、initial state 和 metadata。
 - node 间 tool call 主协议是 `RunState.pending_tool_calls`。
+- 普通新输入可以 redirect 一个未完成运行，但必须先补齐 pending tool calls 的 synthetic denied observations；`/resume` 才表示继续原任务。
 - `LLMNode` 只调用模型，不持有工具 executor。
 - `ToolNode` 只适配 graph/runtime 语义，工具策略统一交给 `ToolExecutor.execute()`。
 - tools 层发 `ToolAuditEvent`，由 `ToolNode` 适配成 runtime `EventKind`。
@@ -46,7 +48,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 `Austere` CLI 默认：
 
 - provider: `deepseek`
-- model: `deepseek-v4-pro`
+- model: `deepseek-v4-pro`（CLI parser 默认；`DEFAULT_MODELS` 只服务于传入 `model=None` 的代码路径）
 - MCP: 启用
 - MCP mode: `host`
 - workspace: 当前目录
@@ -62,7 +64,11 @@ uv run python -m austere --no-mcp
 uv run python -m austere --mcp-mode sandbox
 uv run python -m austere --mcp-config config/mcp.servers.json
 uv run python -m austere --provider openrouter
+uv run python -m austere --provider local --model Qwen3.6-27B --no-mcp
+uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 ```
+
+MCP 默认组合：host mode 启用 `safe`、`filesystem`、`bash`；sandbox mode 默认只启用 `safe`。bash sandbox 依赖 Linux `unshare --net`，不可用时会失败而不是降级。
 
 ## 后续问题
 

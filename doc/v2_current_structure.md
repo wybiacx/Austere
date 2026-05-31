@@ -52,6 +52,8 @@ tests/
 
 `pending_tool_calls` 是 `LLMNode` 和 `ToolNode` 之间的显式协议。LLM 产生 `ToolCall`，GraphEngine 写入 state；ToolNode 消费它们并产出 `ToolObservation`。
 
+当上一轮在 pending tool calls 尚未写入 tool result 时停止，`AgentRuntimeV2.begin_turn()` 会在下一次普通用户输入前把这些 pending calls 记录为 synthetic denied `ToolObservation`。这样既保留中断原因，也避免 OpenAI-compatible chat history 出现 assistant tool_calls 后没有 tool message 的非法序列。
+
 ## Persistence 层
 
 `austere/core/persistence/` 定义 M5 的 snapshot 边界：
@@ -62,6 +64,8 @@ tests/
 - `FileRunStore` 默认写入 `~/.austere/<run_id>/snapshot.json`。
 
 snapshot 不保存 graph、node、route callable、LLM/provider/executor 实例或 approval callback。恢复时由 app 层重新装配 graph。
+
+新 snapshot 只在顶层 `events` 中保存 graph-level events；step-scoped events 保存在各自 `Step.events`。restore 逻辑仍兼容旧 snapshot 中顶层保存完整事件列表的格式。
 
 ## Context 层
 
@@ -121,6 +125,22 @@ austere.core.mcp.servers.bash_server
 
 默认 policy 会对 `WRITES_FS`、`RUNS_CODE`、`DANGEROUS` 风险工具请求审批。
 
+`--no-mcp` 的 `LocalToolProvider` 注册以下本地安全工具：
+
+```text
+calculator
+get_current_time
+text_count
+regex_match
+json_parse
+date_math
+hash_text
+```
+
+`MCPToolProvider` 支持 stdio 和 streamable-http；配置加载器支持 `${ENV}`、`${AUSTERE_PYTHON}`、headers、bearer auth、server default risk 和 per-tool risk override。
+
+bash MCP 工具的 schema 名称是 `bash`。TUI renderer registry 同时包含 `bash` 和历史兼容名 `run_bash`。
+
 ## TUI 层
 
 `austere/tui/` 是 Rich + prompt_toolkit 的独立渲染层：
@@ -129,7 +149,9 @@ austere.core.mcp.servers.bash_server
 - `THINKING_DELTA` 显示 spinner，不打印原始 reasoning
 - tool call/result 通过 `tool_renderers.py` 注册表渲染
 - read-only filesystem 成功结果默认静默
-- `write_file` / `update_file` 的完整内容只在 approval 阶段展示
+- `write_file` / `update_file` 的完整内容或 diff 只在 approval 阶段展示
+- `bash` / `run_bash` 在 approval 阶段展示完整命令，result 阶段解析尾部 `[exit code: N]`
+- `POLICY_DECIDED(allow)` 静默，`POLICY_DECIDED(require_approval|deny)` 渲染提示
 - `CONTENT` 不渲染，避免和 `TEXT_DELTA` 重复
 
 ## 当前测试

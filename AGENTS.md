@@ -19,7 +19,9 @@ uv run python -m austere --no-mcp
 uv run python -m austere --mcp-mode sandbox
 uv run python -m austere --mcp-config config/mcp.servers.json
 uv run python -m austere --provider openrouter
+uv run python -m austere --provider local --model Qwen3.6-27B --no-mcp
 uv run python -m austere --token-budget 16000 --compact-threshold 0.8
+uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 ```
 
 After package installation or a refreshed editable install, the console script `austere` maps to `austere.app.cli:main`; `uv run austere --help` should print the same CLI help.
@@ -36,6 +38,9 @@ After package installation or a refreshed editable install, the console script `
 | `MCP_FS_TOKEN` | Optional bearer token for HTTP filesystem MCP configs |
 | `MCP_BASH_TOKEN` | Optional bearer token for HTTP bash MCP configs |
 | `AUSTERE_PYTHON` | Optional Python command/path for JSON stdio MCP configs |
+
+The CLI parser's default model is `deepseek-v4-pro`. `austere.app.config.DEFAULT_MODELS`
+is only used by code paths that pass `model=None`.
 
 ## Package Layout
 
@@ -58,6 +63,7 @@ tests/tui/      # TUI regression tests
 - Provider/tool policy belongs in `austere/core/tools/`; TUI code should render typed runtime events instead of importing provider internals.
 - `ToolExecutor.execute()` is the single entry point for policy, approval, provider invocation, and audit events.
 - `RunState.current_node` is a persistence/resume contract: it means the next node to execute, or `None` when complete.
+- `RunState.pending_tool_calls` is the LLM-to-tool-node contract. If a turn stops after tool calls are emitted but before tool results are recorded, `AgentRuntimeV2.begin_turn()` must synthesize denied `ToolObservation`s before accepting a redirecting user prompt.
 - `AdaptiveHistoryBuilder` only projects context. LLM-backed summarization belongs in `SummarizeNode`.
 - `Graph` should stay pure topology. Runtime configuration belongs in `CompiledGraph` or app assembly.
 
@@ -83,6 +89,16 @@ Resume is node-boundary based:
 - after node failure, `current_node` remains at the failed node
 
 Do not serialize graph callables, LLM instances, providers, or approval callbacks into snapshots.
+
+Step-scoped events are stored on `Step.events`. Top-level snapshot events should stay graph-level only, with restore logic remaining backwards-compatible with older full event lists.
+
+## Tools / MCP Notes
+
+- Local no-MCP mode exposes bounded safe tools: calculator, current time, text count, regex, JSON parse, date math, and text hashing.
+- MCP host mode defaults to `safe`, `filesystem`, and `bash`; sandbox mode defaults to `safe` only unless explicit configs are supplied.
+- User MCP config JSON supports `stdio` and `streamable-http`, bearer auth, env placeholders, server default risk, and per-tool risk overrides.
+- MCP bash tool name is `bash`; TUI also has a `run_bash` renderer for compatibility with older/local tool names.
+- Bash sandbox mode requires Linux `unshare --net`. If `unshare` is missing, the bash server exits instead of silently running without network isolation.
 
 ## Verification Policy
 

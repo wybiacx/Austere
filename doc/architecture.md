@@ -37,6 +37,8 @@ austere/
 
 CLI 目前只接入 ReAct。PlanSolve 和 Reflection 保留为 `austere.core.agents` 下的 graph builder。
 
+CLI 默认启用 MCP host mode，workspace 是当前目录。`--no-mcp` 切到本地安全工具；`--mcp-mode sandbox` 使用 sandbox 默认 MCP server 集；`--mcp-config` 加载用户 JSON server 配置。
+
 ## TUI
 
 `austere.tui` 负责把 typed runtime event 渲染成终端交互：
@@ -48,7 +50,7 @@ CLI 目前只接入 ReAct。PlanSolve 和 Reflection 保留为 `austere.core.age
 - `prompt.py`：prompt_toolkit 输入和选择菜单
 - `renderer.py`：banner、help、stats、messages、run replay 等静态屏
 
-`EventKind.CONTENT` 不渲染，因为主输出已经通过 `TEXT_DELTA` 流式展示；再渲染会重复打印。
+`EventKind.CONTENT` 不渲染，因为主输出已经通过 `TEXT_DELTA` 流式展示；再渲染会重复打印。`POLICY_DECIDED(allow)` 静默，`POLICY_DECIDED(require_approval|deny)` 会渲染策略提示；`APPROVAL_REQUIRED` 和 provider invocation 细节保持静默，避免和 tool call/result UI 重复。
 
 ## 持久化和恢复
 
@@ -67,8 +69,12 @@ CLI 目前只接入 ReAct。PlanSolve 和 Reflection 保留为 `austere.core.age
 
 snapshot 不序列化 `CompiledGraph`、node callable、LLM/provider/executor 实例或 approval callback。恢复时由 app 层重新装配 graph，再把恢复出来的 `Run` 交给 `GraphEngine`。
 
+如果运行在 LLM 已经写出 tool calls、但 tool result 尚未写入时中断，`run.state.data["cancel_reason"]` 会保存中断原因。下一次普通用户输入会由 `AgentRuntimeV2.begin_turn()` 为所有 pending tool calls 补 synthetic denied `ToolObservation`，让 OpenAI-shaped chat history 重新合法；`/resume` 则继续同一个未完成运行。
+
 ## 工具安全
 
-工具策略统一在 `ToolExecutor.execute()` 中执行。默认 app policy 对 `WRITES_FS`、`RUNS_CODE`、`DANGEROUS` 风险工具请求人工审批。
+工具策略统一在 `ToolExecutor.execute()` 中执行。默认 app policy 对 `WRITES_FS`、`RUNS_CODE`、`DANGEROUS` 风险工具请求人工审批。本地 `--no-mcp` provider 只暴露 calculator、current time、text_count、regex_match、json_parse、date_math、hash_text 这些 bounded safe tools。
 
-bash MCP server 提供多层防护：workspace path guard、命令 blocklist、资源限制、敏感环境过滤、进程组清理、输出截断，以及平台可用时的网络隔离。它不是所有平台上的完整文件系统沙箱；更强隔离需要 mount/pid namespace 或 OS-specific sandbox。
+MCP provider 支持 stdio 和 streamable-http transport，用户 JSON 配置支持 bearer auth、headers、环境变量占位、server default risk 和 per-tool risk override。
+
+bash MCP server 提供多层防护：workspace path guard、命令 blocklist、rm 目标检查、资源限制、敏感环境过滤、进程组清理和输出截断。sandbox 模式要求 Linux `unshare --net`，缺失时会启动失败；host 模式不承诺网络隔离。它不是完整文件系统沙箱；更强隔离需要 mount/pid namespace 或 OS-specific sandbox。
