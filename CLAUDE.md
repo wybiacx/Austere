@@ -1,40 +1,80 @@
 # CLAUDE.md
 
-This repository is the standalone Austere package. See `AGENTS.md` for the full coding-agent guide.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Quick Commands
+Austere is a standalone runtime-first LLM agent framework and CLI REPL, extracted from the `agentic_learn` v2 prototype. See `AGENTS.md` for the full coding-agent guide and `doc/architecture.md` for the architecture overview.
+
+## Common Commands
 
 ```bash
-uv sync
-uv run pytest
-uv run pytest tests/tui
+uv sync                              # install / refresh deps
+uv run pytest                        # full test suite
+uv run pytest tests/tui              # only TUI tests
+uv run pytest tests/test_m1_graph.py # single file
+uv run pytest -k react_playground    # by keyword
 uv run ruff check .
+uv run ruff format .
 
-uv run python -m austere
-uv run python -m austere --resume
-uv run python -m austere --no-mcp
+uv run python -m austere                                # default: deepseek + ReAct + MCP host mode
+uv run python -m austere --resume [RUN_ID|latest]       # resume from node boundary
+uv run python -m austere --no-mcp                       # local bounded safe tools only
+uv run python -m austere --mcp-mode sandbox             # Linux only; requires `unshare --net`
 uv run python -m austere --mcp-config config/mcp.servers.json
-uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
+uv run python -m austere --provider openrouter
 uv run python -m austere --provider local --model Qwen3.6-27B --no-mcp
+uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 ```
 
-## Project Shape
+Integration tests calling the real DeepSeek API are gated by the `integration` pytest marker (requires `DEEPSEEK_API_KEY`).
 
-- `austere/core/`: reusable runtime, graph orchestration, context, LLM adapters, tools, MCP, artifacts, and persistence
-- `austere/app/`: CLI, REPL loop, runtime assembly, and graph runners
-- `austere/tui/`: Rich/prompt_toolkit rendering, approval UI, prompt input, and tool renderers
-- `tests/`: core/app tests
-- `tests/tui/`: terminal UI tests
-- `doc/`: architecture and design notes
+## Architecture: Three Layers
 
-## Key Rules
+The repo is intentionally layered. Crossing these boundaries is the most common source of regressions.
 
-- Keep runtime code UI-free.
-- Keep TUI code event-driven; render `EventKind` payloads rather than reaching into providers.
-- Use `ToolExecutor.execute()` for all tool policy, approval, and invocation paths.
-- Treat `RunState.current_node` as the node-boundary resume contract.
-- Treat `RunState.pending_tool_calls` as the LLM/tool-node contract; interrupted pending calls must be completed with synthetic denied observations before a new user prompt redirects the run.
-- Keep MCP server module paths under `austere.core.mcp.servers.*`.
-- Remember MCP bash is named `bash`; the TUI still renders both `bash` and `run_bash`.
-- Bash sandbox mode requires `unshare --net`; use host mode or no-MCP on platforms without `unshare`.
-- Run `uv run pytest` and `uv run ruff check .` before handing off broad migrations.
+- **`austere/core/`** — pure reusable runtime. No CLI or terminal code.
+  - `runtime/`: `Run`, `RunState`, `Step`, typed `Event`/`EventKind`
+  - `orchestration/`: `Graph` (pure topology), `CompiledGraph`, `GraphEngine`, `Node` and concrete nodes (`ContextGateNode`, `LLMNode`, `ToolNode`, `SummarizeNode`)
+  - `context/`: `MemoryStore`, `AdaptiveHistoryBuilder` (projection only — no summarization)
+  - `llm/`: OpenAI-compatible adapter with DeepSeek/OpenRouter/local providers, `LLMFactory`
+  - `tools/`: schema/call/result/observation types, `PolicySet`, `ToolExecutor`, local + MCP providers
+  - `mcp/servers/`: `safe_server`, `filesystem_server`, `bash_server` (stdio)
+  - `persistence/`: snapshot codec + `FileRunStore`
+  - `agents/`: graph builders for ReAct, PlanSolve, Reflection
+- **`austere/app/`** — CLI, REPL, runtime assembly, graph runners. Only this layer wires providers, executors, run store, and approval callbacks together.
+- **`austere/tui/`** — Rich + prompt_toolkit rendering, approval UI, tool renderers. Event-driven: renders typed `EventKind` payloads, never reaches into providers.
+
+The CLI currently wires **only ReAct**. PlanSolve and Reflection stay as reusable builders unless explicitly adding a CLI mode.
+
+ReAct graph topology:
+```text
+gate -> [llm | compact],  llm -> [tools | END],  tools -> gate,  compact -> gate
+```
+
+## Load-Bearing Invariants
+
+These are contracts, not preferences. Breaking them silently corrupts resume or audit:
+
+- **`ToolExecutor.execute()` is the single tool entry point.** All policy, approval, provider invocation, and audit events flow through it. Don't bypass it from nodes or the app layer.
+- **`RunState.current_node` is the node-boundary resume contract.** Before a node runs it points to that node; after successful routing it points to the next; on graph completion it's `None`; on failure it stays at the failed node.
+- **`RunState.pending_tool_calls` is the LLM→tool-node contract.** If a turn is interrupted after the LLM emits tool calls but before observations are recorded, `AgentRuntimeV2.begin_turn()` must synthesize denied `ToolObservation`s before accepting a redirecting user prompt — otherwise the OpenAI-shaped chat history becomes invalid.
+- **Snapshots never serialize callables.** No `CompiledGraph`, node callable, LLM/provider/executor instance, or approval callback. The app layer reassembles the graph on resume.
+- **Step-scoped events live on `Step.events`.** Keep top-level snapshot events graph-level only; restore logic must remain backwards-compatible with older full event lists.
+- **`AdaptiveHistoryBuilder` only projects context.** LLM-backed summarization belongs in `SummarizeNode`.
+- **`Graph` stays pure topology.** Runtime config belongs in `CompiledGraph` or the app assembly layer.
+
+## Tools / MCP Notes
+
+- `--no-mcp` exposes bounded local tools only: `calculator`, `get_current_time`, `text_count`, `regex_match`, `json_parse`, `date_math`, `hash_text`.
+- MCP host mode default servers: `safe`, `filesystem`, `bash`. Sandbox mode defaults to `safe` only unless explicit configs are supplied.
+- MCP local server module paths live under `austere.core.mcp.servers.*`.
+- The MCP shell tool is named **`bash`**. The TUI keeps a `run_bash` renderer alongside it for compatibility with the older/local name — keep both when editing tool renderers.
+- Bash sandbox mode requires Linux `unshare --net`; on macOS or environments without it, use host mode or `--no-mcp` (the server intentionally exits rather than running without isolation).
+- Default policy requires human approval for `WRITES_FS`, `RUNS_CODE`, and `DANGEROUS` tools. Approval UI shows reviewable content for `write_file`, `update_file`, and `bash`/`run_bash`.
+
+## Persistence
+
+`FileRunStore` writes `~/.austere/<run_id>/snapshot.json`. Resume is node-boundary based (see invariants above). Danger-tool calls do **not** yet have a full invocation journal — exactly-once semantics across mid-tool crashes are not guaranteed.
+
+## Verification Policy
+
+Run `uv run pytest` for any core/app/TUI change. Add `uv run ruff check .` for import, packaging, or style changes. Smaller focused runs are fine during iteration, but always finish with the full suite when touching package layout, persistence, tool policy, or TUI event dispatch.
