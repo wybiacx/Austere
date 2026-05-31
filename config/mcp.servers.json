@@ -3,11 +3,8 @@
     {
       "name": "filesystem",
       "transport": "streamable-http",
-      "url": "http://192.168.2.98:8081/mcp",
+      "url": "http://127.0.0.1:8081/mcp",
       "default_risk": "writes_fs",
-      "headers": {
-        "Host": "127.0.0.1:8081"
-      },
       "auth": {
         "type": "bearer",
         "token_env": "MCP_FS_TOKEN"
@@ -16,11 +13,8 @@
     {
       "name": "bash",
       "transport": "streamable-http",
-      "url": "http://192.168.2.98:8082/mcp",
+      "url": "http://127.0.0.1:8082/mcp",
       "default_risk": "runs_code",
-      "headers": {
-        "Host": "127.0.0.1:8082"
-      },
       "auth": {
         "type": "bearer",
         "token_env": "MCP_BASH_TOKEN"
