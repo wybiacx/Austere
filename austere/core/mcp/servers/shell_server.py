@@ -204,17 +204,23 @@ def _build_env(cwd: str) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if not _is_sensitive(k.upper())}
 
     env["PWD"] = cwd
-    env["HOME"] = cwd
-    env["USERPROFILE"] = cwd
-    env["TEMP"] = cwd
-    env["TMP"] = cwd
+    env.setdefault("TEMP", tempfile.gettempdir())
+    env.setdefault("TMP", tempfile.gettempdir())
     if "PATH" not in env:
         env["PATH"] = os.environ.get("PATH", r"C:\Windows\System32;C:\Windows")
     return env
 
 
+def _strip_extended_path_prefix(path: str) -> str:
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[8:]
+    if path.startswith("\\\\?\\"):
+        return path[4:]
+    return path
+
+
 def _canonical(path: str) -> str:
-    return ntpath.normcase(ntpath.realpath(ntpath.expanduser(path)))
+    return ntpath.normcase(ntpath.realpath(ntpath.expanduser(_strip_extended_path_prefix(path))))
 
 
 def _normalize_workspace_paths(paths: list[str]) -> list[str]:

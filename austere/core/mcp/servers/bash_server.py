@@ -17,7 +17,6 @@ Usage:
 import argparse
 import os
 import re
-import resource
 import shlex
 import shutil
 import signal
@@ -26,6 +25,11 @@ import sys
 import tempfile
 
 from mcp.server.fastmcp import FastMCP
+
+try:
+    import resource
+except ModuleNotFoundError:  # pragma: no cover - Windows import compatibility
+    resource = None
 
 mcp = FastMCP("bash", log_level="WARNING")
 
@@ -135,17 +139,21 @@ _MAX_OUTPUT_CHARS = 50_000
 _MAX_TIMEOUT_SANDBOX = 120
 _MAX_TIMEOUT_HOST = 600
 
-_SANDBOX_RLIMITS = {
-    resource.RLIMIT_CPU: (60, 60),
-    resource.RLIMIT_AS: (536870912, 536870912),
-    resource.RLIMIT_NOFILE: (256, 256),
-}
+if resource is None:
+    _SANDBOX_RLIMITS = {}
+    _HOST_RLIMITS = {}
+else:
+    _SANDBOX_RLIMITS = {
+        resource.RLIMIT_CPU: (60, 60),
+        resource.RLIMIT_AS: (536870912, 536870912),
+        resource.RLIMIT_NOFILE: (256, 256),
+    }
 
-_HOST_RLIMITS = {
-    resource.RLIMIT_CPU: (300, 300),
-    resource.RLIMIT_AS: (4294967296, 4294967296),  # 4 GB
-    resource.RLIMIT_NOFILE: (1024, 1024),
-}
+    _HOST_RLIMITS = {
+        resource.RLIMIT_CPU: (300, 300),
+        resource.RLIMIT_AS: (4294967296, 4294967296),  # 4 GB
+        resource.RLIMIT_NOFILE: (1024, 1024),
+    }
 
 _UNSHARE_AVAILABLE = shutil.which("unshare") is not None
 
@@ -410,6 +418,8 @@ def _check_rm_targets(command: str, roots: list[str] | None) -> None:
 
 
 def _set_limits(sandbox: bool) -> None:
+    if resource is None:
+        return
     os.umask(0o077)
     limits = _SANDBOX_RLIMITS if sandbox else _HOST_RLIMITS
     for rlimit, soft_hard in limits.items():

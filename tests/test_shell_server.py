@@ -19,13 +19,19 @@ def test_shell_server_default_env_filters_sensitive_values(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
     monkeypatch.setenv("FOO_TOKEN", "secret")
     monkeypatch.setenv("SAFE_VALUE", "ok")
+    monkeypatch.setenv("USERPROFILE", r"C:\Users\real-user")
+    monkeypatch.setenv("TEMP", r"C:\Users\real-user\AppData\Local\Temp")
+    monkeypatch.setenv("TMP", r"C:\Users\real-user\AppData\Local\Temp")
 
     env = shell_server._build_env(r"C:\work")
 
     assert "OPENAI_API_KEY" not in env
     assert "FOO_TOKEN" not in env
     assert env["SAFE_VALUE"] == "ok"
-    assert env["USERPROFILE"] == r"C:\work"
+    assert env["PWD"] == r"C:\work"
+    assert env["USERPROFILE"] == r"C:\Users\real-user"
+    assert env["TEMP"] == r"C:\Users\real-user\AppData\Local\Temp"
+    assert env["TMP"] == r"C:\Users\real-user\AppData\Local\Temp"
 
 
 def test_shell_server_blocks_indirect_execution_and_network_channels():
@@ -78,6 +84,21 @@ def test_shell_server_rejects_absolute_paths_outside_workspace():
 
 def test_shell_server_allows_absolute_paths_inside_workspace():
     shell_server._check_paths(r"type C:\work\notes.txt", [r"C:\work"])
+
+
+def test_shell_server_allows_cd_to_workspace_absolute_path():
+    shell_server._check_paths(r"cd C:\work", [r"C:\work"])
+    shell_server._check_paths(r"cd C:/work", [r"C:\work"])
+    shell_server._check_paths(r"cd \\?\C:\work", [r"C:\work"])
+
+
+def test_shell_server_rejects_extended_absolute_paths_outside_workspace():
+    try:
+        shell_server._check_paths(r"type \\?\C:\Windows\win.ini", [r"C:\work"])
+    except ValueError as exc:
+        assert "outside allowed workspace" in str(exc)
+    else:
+        raise AssertionError("expected outside extended path to be rejected")
 
 
 def test_shell_server_rejects_drive_relative_paths():
