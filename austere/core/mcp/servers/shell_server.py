@@ -146,15 +146,37 @@ _BLOCKED = [
 
 _BLOCKED_COMMAND_NAMES = frozenset(
     {
+        "add-computer",
         "bitsadmin",
+        "bcdedit",
+        "bootcfg",
         "curl",
+        "diskpart",
+        "dism",
+        "format",
         "ftp",
+        "gpupdate",
+        "icacls",
+        "mountvol",
         "nc",
         "ncat",
+        "netsh",
         "netcat",
+        "powercfg",
+        "reg",
+        "regedit",
+        "restart-computer",
+        "runas",
+        "sc",
         "scp",
+        "set-acl",
+        "shutdown",
         "ssh",
+        "stop-computer",
+        "takeown",
         "telnet",
+        "wbadmin",
+        "wevtutil",
         "wget",
     }
 )
@@ -213,9 +235,7 @@ def _check_blocked(command: str) -> None:
     if match:
         raise ValueError(f"command blocked for safety: '{match.group()}' matched in '{command[:120]}'")
     for token in _tokenize(command):
-        command_name = ntpath.basename(token).lower()
-        if command_name.endswith((".exe", ".cmd", ".bat", ".ps1")):
-            command_name = command_name.rsplit(".", 1)[0]
+        command_name = _normalize_command_name(token)
         if command_name in _BLOCKED_COMMAND_NAMES:
             raise ValueError(f"command blocked for safety: '{token}' matched in '{command[:120]}'")
 
@@ -234,10 +254,21 @@ def _is_drive_relative(token: str) -> bool:
     return bool(drive and tail and not ntpath.isabs(token))
 
 
+def _normalize_command_name(token: str) -> str:
+    command_name = ntpath.basename(token).lower()
+    if command_name.endswith((".exe", ".cmd", ".bat", ".ps1")):
+        command_name = command_name.rsplit(".", 1)[0]
+    return command_name
+
+
+def _is_slash_option(token: str) -> bool:
+    return bool(re.fullmatch(r"/[A-Za-z](?::[A-Za-z0-9_.-]+)?", token))
+
+
 def _check_path_token(token: str, roots: list[str]) -> None:
     if token in _SHELL_SEPARATORS:
         return
-    if token.startswith("/") and not token.startswith("//") and "\\" not in token and token.count("/") == 1:
+    if _is_slash_option(token):
         return
     if re.search(r"%[^%]+%", token):
         raise ValueError(f"environment-variable path expansion is not allowed: {token}")
@@ -266,10 +297,8 @@ def _check_paths(command: str, roots: list[str]) -> None:
 
 
 def _is_remove_command(token: str) -> bool:
-    lowered = token.lower()
-    return lowered in {"del", "erase", "rd", "rmdir", "rm", "remove-item"} or lowered.endswith(
-        ("\\del", "\\rmdir", "\\rm")
-    )
+    command_name = _normalize_command_name(token)
+    return command_name in {"del", "erase", "rd", "rmdir", "rm", "remove-item", "ri"}
 
 
 def _has_glob(token: str) -> bool:
@@ -293,7 +322,7 @@ def _check_remove_targets(command: str, roots: list[str]) -> None:
         targets: list[str] = []
         while i < len(tokens) and tokens[i] not in _SHELL_SEPARATORS:
             token = tokens[i]
-            if token.startswith(("-", "/")):
+            if token.startswith("-") or _is_slash_option(token):
                 i += 1
                 continue
             targets.append(token)
