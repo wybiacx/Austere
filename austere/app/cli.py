@@ -177,7 +177,7 @@ async def _run(
     )
     try:
         await runtime.start(approval_callback=frontend.request_tool_approval)
-        frontend.print_banner("react", args.provider, model_name, mcp=use_mcp)
+        frontend.print_banner(args.provider, model_name, mcp=use_mcp)
         await repl_v2(runtime, frontend, resume_run_id=args.resume)
     finally:
         await runtime.close()

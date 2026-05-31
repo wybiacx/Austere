@@ -21,43 +21,38 @@ from austere.app.views import (
     ToolsView,
 )
 from austere.tui.console import get_console
-from austere.tui.layout import key_value_lines, section_rule
+from austere.tui.layout import key_value_lines, left_ruled, section_rule
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
 
 
 def print_banner(
-    agent_type: str,
     provider: str,
     model: str,
     *,
     mcp: bool = False,
 ) -> None:
     console = get_console()
-    title = Text()
-    title.append("agentic", style="banner.title")
-    title.append(f"  {GLYPHS['label_sep']}  ", style="muted")
-    title.append(agent_type, style="muted")
-    if mcp:
-        title.append(f"  {GLYPHS['label_sep']}  ", style="muted")
-        title.append("mcp", style="muted")
+
+    title = Text("austere", style="banner.title")
 
     meta = Text()
-    meta.append(f"{provider}", style="banner.meta")
-    meta.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+    meta.append(provider, style="banner.meta")
+    meta.append(f" {GLYPHS['label_sep']} ", style="muted")
     meta.append(model, style="banner.meta")
+    if mcp:
+        meta.append(f" {GLYPHS['label_sep']} ", style="muted")
+        meta.append("mcp", style="muted")
 
     hint = Text(
-        "/help for commands  ·  /exit to quit  ·  shift+tab toggles approval",
+        f"/help for commands {GLYPHS['label_sep']} /exit to quit {GLYPHS['label_sep']} shift+tab toggles approval",
         style="muted",
     )
 
     console.print()
-    console.print(section_rule("agentic · v2"))
-    console.print(Padding(title, (0, 0, 0, 0)))
-    console.print(Padding(meta, (0, 0, 0, 0)))
-    console.print(Padding(hint, (1, 0, 0, 0)))
-    console.print(section_rule())
+    console.print(left_ruled(Group(title, meta), rule_style="left_rule.accent"))
+    console.print()
+    console.print(hint)
     console.print()
 
 

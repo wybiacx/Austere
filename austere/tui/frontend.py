@@ -142,8 +142,8 @@ class TerminalFrontend:
 
     # ── Screens ────────────────────────────────────────────────────────────
 
-    def print_banner(self, agent_type: str, provider: str, model: str, *, mcp: bool = False) -> None:
-        static_renderer.print_banner(agent_type, provider, model, mcp=mcp)
+    def print_banner(self, provider: str, model: str, *, mcp: bool = False) -> None:
+        static_renderer.print_banner(provider, model, mcp=mcp)
 
     def print_help(self) -> None:
         static_renderer.print_help()

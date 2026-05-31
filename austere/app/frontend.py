@@ -51,7 +51,7 @@ class ApprovalUI(Protocol):
 class Screens(Protocol):
     """Static REPL screens. Slash-command views are typed view models from `austere.app.views`."""
 
-    def print_banner(self, agent_type: str, provider: str, model: str, *, mcp: bool = False) -> None: ...
+    def print_banner(self, provider: str, model: str, *, mcp: bool = False) -> None: ...
     def print_help(self) -> None: ...
     def print_messages(self, view: MessagesView) -> None: ...
     def print_stats(self, view: StatsView) -> None: ...
@@ -99,7 +99,7 @@ class NullFrontend:
     async def request_tool_approval(self, invocation: ToolInvocation) -> ToolApprovalResult:
         return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
 
-    def print_banner(self, agent_type: str, provider: str, model: str, *, mcp: bool = False) -> None:
+    def print_banner(self, provider: str, model: str, *, mcp: bool = False) -> None:
         return None
 
     def print_help(self) -> None:
