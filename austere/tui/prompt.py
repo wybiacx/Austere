@@ -81,6 +81,8 @@ def _build_select_app(
     default_index: int = 0,
     *,
     on_toggle_auto: Callable[[], bool] | None = None,
+    input=None,
+    output=None,
 ) -> Application[str | None]:
     """Build an arrow-key select menu.
 
@@ -153,4 +155,6 @@ def _build_select_app(
         style=PROMPT_STYLE,
         full_screen=False,
         erase_when_done=True,
+        input=input,
+        output=output,
     )

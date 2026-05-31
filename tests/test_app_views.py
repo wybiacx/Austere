@@ -141,7 +141,7 @@ def test_replay_view_prefers_run_events_over_step_events():
 
 
 def test_tui_renderer_does_not_reach_into_runtime_or_memory_objects():
-    source = Path("austere/tui/renderer.py").read_text()
+    source = Path("austere/tui/renderer.py").read_text(encoding="utf-8")
 
     forbidden = [
         "runtime.",

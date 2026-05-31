@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import ntpath
 
+import pytest
+
 from austere.core.mcp.servers import filesystem_server
 
 
@@ -118,7 +120,12 @@ def test_list_directory_recursive_does_not_follow_symlink_outside_workspace(monk
     try:
         (outside / "outside_secret.txt").write_text("secret", encoding="utf-8")
         (tmp_path / "inside.txt").write_text("ok", encoding="utf-8")
-        (tmp_path / "link_out").symlink_to(outside, target_is_directory=True)
+        try:
+            (tmp_path / "link_out").symlink_to(outside, target_is_directory=True)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                pytest.skip("Windows symlink creation requires Developer Mode or elevated privileges")
+            raise
 
         result = filesystem_server.list_directory(".", recursive=True)
         data = json.loads(result)

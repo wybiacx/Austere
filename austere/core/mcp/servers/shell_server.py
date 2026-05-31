@@ -189,6 +189,7 @@ _TOKEN_RE = re.compile(r'"([^"]*)"|\'([^\']*)\'|(\S+)')
 _SHELL_SEPARATORS = {"&", "&&", "|", "||", ";"}
 _MAX_OUTPUT_CHARS = 50_000
 _MAX_TIMEOUT_HOST = 600
+_TERMINATION_GRACE_SECONDS = 5
 
 
 def _is_sensitive(name: str) -> bool:
@@ -384,6 +385,8 @@ def _command_argv(command: str) -> list[str]:
 
 
 def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
+    if proc.poll() is not None:
+        return
     if os.name == "nt":
         try:
             subprocess.run(
@@ -391,11 +394,20 @@ def _terminate_process_tree(proc: subprocess.Popen[str]) -> None:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
+                timeout=_TERMINATION_GRACE_SECONDS,
             )
-            return
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
             pass
-    proc.kill()
+    if proc.poll() is None:
+        proc.kill()
+
+
+def _wait_after_terminate(proc: subprocess.Popen[str]) -> bool:
+    try:
+        proc.wait(timeout=_TERMINATION_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
 
 
 @mcp.tool()
@@ -430,6 +442,7 @@ def shell(command: str, timeout: int = 30) -> str:
     try:
         proc = subprocess.Popen(
             argv,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -442,7 +455,8 @@ def shell(command: str, timeout: int = 30) -> str:
             stdout, stderr = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             _terminate_process_tree(proc)
-            proc.wait()
+            if not _wait_after_terminate(proc):
+                return f"Error: command timed out after {timeout}s and could not be terminated"
             return f"Error: command timed out after {timeout}s"
 
         parts: list[str] = []

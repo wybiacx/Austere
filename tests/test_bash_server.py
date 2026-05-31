@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
 from austere.core.mcp.servers import bash_server
@@ -115,3 +117,60 @@ def test_bash_server_sandbox_mode_requires_unshare(monkeypatch, capsys):
     err = capsys.readouterr().err
     assert "unshare" in err
     assert "sandbox" in err
+
+
+def test_bash_server_closes_child_stdin(monkeypatch, tmp_path):
+    captured = {}
+
+    class FakeProc:
+        pid = 123
+        returncode = 0
+
+        def communicate(self, timeout):
+            return "ok", ""
+
+    monkeypatch.setattr(bash_server, "_mode", "host")
+    monkeypatch.setattr(bash_server, "_workspace", [str(tmp_path)])
+    monkeypatch.setattr(bash_server, "_check_blocked", lambda command: None)
+    monkeypatch.setattr(bash_server, "_check_paths", lambda command, roots: None)
+    monkeypatch.setattr(bash_server, "_check_rm_targets", lambda command, roots: None)
+
+    def fake_popen(*args, **kwargs):
+        captured.update(kwargs)
+        return FakeProc()
+
+    monkeypatch.setattr(bash_server.subprocess, "Popen", fake_popen)
+
+    result = bash_server.bash("echo ok")
+
+    assert "[exit code: 0]" in result
+    assert captured["stdin"] is subprocess.DEVNULL
+
+
+def test_bash_server_timeout_does_not_wait_forever_when_termination_fails(monkeypatch, tmp_path):
+    class FakeProc:
+        pid = 123
+        returncode = None
+
+        def communicate(self, timeout):
+            raise subprocess.TimeoutExpired(["bash"], timeout)
+
+        def poll(self):
+            return None
+
+        def kill(self):
+            return None
+
+        def wait(self, timeout=None):
+            raise subprocess.TimeoutExpired(["bash"], timeout)
+
+    monkeypatch.setattr(bash_server, "_mode", "host")
+    monkeypatch.setattr(bash_server, "_workspace", [str(tmp_path)])
+    monkeypatch.setattr(bash_server, "_check_blocked", lambda command: None)
+    monkeypatch.setattr(bash_server, "_check_paths", lambda command, roots: None)
+    monkeypatch.setattr(bash_server, "_check_rm_targets", lambda command, roots: None)
+    monkeypatch.setattr(bash_server.subprocess, "Popen", lambda *args, **kwargs: FakeProc())
+
+    result = bash_server.bash("long running", timeout=1)
+
+    assert result == "Error: command timed out after 1s and could not be terminated"

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from prompt_toolkit.input import DummyInput
+from prompt_toolkit.output import DummyOutput
+
 from austere.tui.prompt import PROMPT_STYLE, _build_select_app
 from austere.tui.theme import PALETTE
 
@@ -41,6 +44,8 @@ def test_select_prompt_app_window_uses_menu_style():
             ("approve", "approve · execute the tool"),
             ("deny", "deny · cancel this call"),
         ],
+        input=DummyInput(),
+        output=DummyOutput(),
     )
 
     assert app.layout.container.style == "class:menu"

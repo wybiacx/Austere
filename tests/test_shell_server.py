@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+
 from austere.core.mcp.servers import shell_server
 
 
@@ -141,3 +143,62 @@ def test_shell_server_rejects_workspace_root_deletion_via_powershell_aliases():
             assert "workspace root" in str(exc)
         else:
             raise AssertionError(f"expected workspace root deletion to be rejected: {command}")
+
+
+def test_shell_server_closes_child_stdin(monkeypatch):
+    captured = {}
+
+    class FakeProc:
+        pid = 123
+        returncode = 0
+
+        def communicate(self, timeout):
+            return "ok", ""
+
+    monkeypatch.setattr(shell_server, "_mode", "host")
+    monkeypatch.setattr(shell_server, "_workspace", [r"C:\work"])
+    monkeypatch.setattr(shell_server, "_command_argv", lambda command: ["cmd.exe", "/c", command])
+    monkeypatch.setattr(shell_server, "_check_blocked", lambda command: None)
+    monkeypatch.setattr(shell_server, "_check_paths", lambda command, roots: None)
+    monkeypatch.setattr(shell_server, "_check_remove_targets", lambda command, roots: None)
+
+    def fake_popen(*args, **kwargs):
+        captured.update(kwargs)
+        return FakeProc()
+
+    monkeypatch.setattr(shell_server.subprocess, "Popen", fake_popen)
+
+    result = shell_server.shell("echo ok")
+
+    assert "[exit code: 0]" in result
+    assert captured["stdin"] is subprocess.DEVNULL
+
+
+def test_shell_server_timeout_does_not_wait_forever_when_termination_fails(monkeypatch):
+    class FakeProc:
+        pid = 123
+        returncode = None
+
+        def communicate(self, timeout):
+            raise subprocess.TimeoutExpired(["cmd.exe"], timeout)
+
+        def poll(self):
+            return None
+
+        def kill(self):
+            return None
+
+        def wait(self, timeout=None):
+            raise subprocess.TimeoutExpired(["cmd.exe"], timeout)
+
+    monkeypatch.setattr(shell_server, "_mode", "host")
+    monkeypatch.setattr(shell_server, "_workspace", [r"C:\work"])
+    monkeypatch.setattr(shell_server, "_command_argv", lambda command: ["cmd.exe", "/c", command])
+    monkeypatch.setattr(shell_server, "_check_blocked", lambda command: None)
+    monkeypatch.setattr(shell_server, "_check_paths", lambda command, roots: None)
+    monkeypatch.setattr(shell_server, "_check_remove_targets", lambda command, roots: None)
+    monkeypatch.setattr(shell_server.subprocess, "Popen", lambda *args, **kwargs: FakeProc())
+
+    result = shell_server.shell("long running", timeout=1)
+
+    assert result == "Error: command timed out after 1s and could not be terminated"

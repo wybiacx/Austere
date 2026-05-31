@@ -138,6 +138,7 @@ def _build_env(cwd: str, *, sandbox: bool) -> dict[str, str]:
 _MAX_OUTPUT_CHARS = 50_000
 _MAX_TIMEOUT_SANDBOX = 120
 _MAX_TIMEOUT_HOST = 600
+_TERMINATION_GRACE_SECONDS = 5
 
 if resource is None:
     _SANDBOX_RLIMITS = {}
@@ -429,6 +430,25 @@ def _set_limits(sandbox: bool) -> None:
             pass
 
 
+def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    if proc.poll() is None:
+        proc.kill()
+
+
+def _wait_after_terminate(proc: subprocess.Popen[str]) -> bool:
+    try:
+        proc.wait(timeout=_TERMINATION_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
 @mcp.tool()
 def bash(command: str, timeout: int = 30) -> str:
     """Execute a shell command and capture stdout, stderr, and exit code.
@@ -469,6 +489,7 @@ def bash(command: str, timeout: int = 30) -> str:
         proc = subprocess.Popen(
             command,
             shell=True,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -479,11 +500,9 @@ def bash(command: str, timeout: int = 30) -> str:
         try:
             stdout, stderr = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            proc.wait()
+            _terminate_process_group(proc)
+            if not _wait_after_terminate(proc):
+                return f"Error: command timed out after {timeout}s and could not be terminated"
             return f"Error: command timed out after {timeout}s"
         parts: list[str] = []
         if stdout:

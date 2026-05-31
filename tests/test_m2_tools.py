@@ -686,6 +686,7 @@ async def test_m2_mcp_provider_close_resets_state_even_when_aclose_raises():
 
 def test_m2_mcp_config_factory_builds_default_server_configs(monkeypatch):
     monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+    monkeypatch.setattr(mcp_config, "_default_execution_server_name", lambda: "bash")
 
     sandbox = create_default_mcp_server_configs(mode="sandbox")
     host = create_default_mcp_server_configs(mode="host", workspace=["/tmp/work"])
