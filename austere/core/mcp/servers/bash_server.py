@@ -433,10 +433,11 @@ def _set_limits(sandbox: bool) -> None:
 def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
     if proc.poll() is not None:
         return
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except OSError:
-        pass
+    if hasattr(os, "killpg"):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
     if proc.poll() is None:
         proc.kill()
 

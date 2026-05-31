@@ -198,6 +198,7 @@ def test_shell_server_timeout_does_not_wait_forever_when_termination_fails(monke
     monkeypatch.setattr(shell_server, "_check_paths", lambda command, roots: None)
     monkeypatch.setattr(shell_server, "_check_remove_targets", lambda command, roots: None)
     monkeypatch.setattr(shell_server.subprocess, "Popen", lambda *args, **kwargs: FakeProc())
+    monkeypatch.setattr(shell_server.subprocess, "run", lambda *args, **kwargs: None)
 
     result = shell_server.shell("long running", timeout=1)
 
