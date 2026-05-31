@@ -1,0 +1,360 @@
+"""Tool renderer registry + per-tool renderers."""
+
+from __future__ import annotations
+
+from rich.console import Group
+from rich.padding import Padding
+from rich.syntax import Syntax
+
+from austere.tui.tool_renderers import (
+    ToolRenderContext,
+    ToolRenderer,
+    _guess_lang,
+    _strip_exit_code,
+    get_renderer,
+    register,
+)
+
+
+def _render_to_text(recording_console, renderable) -> str:
+    if renderable is None:
+        return ""
+    recording_console.print(renderable)
+    return recording_console.export_text(clear=True)
+
+
+def _syntax_blocks(renderable) -> list[Syntax]:
+    blocks: list[Syntax] = []
+    if isinstance(renderable, Syntax):
+        return [renderable]
+    if isinstance(renderable, Group):
+        for child in renderable.renderables:
+            blocks.extend(_syntax_blocks(child))
+    elif isinstance(renderable, Padding):
+        blocks.extend(_syntax_blocks(renderable.renderable))
+    return blocks
+
+
+def test_registry_returns_generic_for_unknown():
+    renderer = get_renderer("definitely_not_registered")
+    assert isinstance(renderer, ToolRenderer)
+    assert renderer.name == "generic"
+
+
+def test_registry_finds_registered():
+    assert get_renderer("read_file").name == "read_file"
+    assert get_renderer("update_file").name == "update_file"
+    assert get_renderer("run_bash").name == "run_bash"
+    assert get_renderer("bash").name == "bash"
+
+
+def test_register_custom_renderer_overrides():
+    class CustomEcho(ToolRenderer):
+        name = "echo_custom"
+
+    register(CustomEcho())
+    assert get_renderer("echo_custom").name == "echo_custom"
+
+
+def test_render_context_from_payload_defaults():
+    ctx = ToolRenderContext.from_payload({})
+    assert ctx.name == "tool"
+    assert ctx.arguments == {}
+    assert ctx.status == ""
+    assert ctx.result_text == ""
+
+
+def test_render_context_from_payload_full():
+    ctx = ToolRenderContext.from_payload(
+        {"name": "read_file", "arguments": {"path": "x"}, "status": "ok", "text": "hi"}
+    )
+    assert ctx.name == "read_file"
+    assert ctx.arguments == {"path": "x"}
+    assert ctx.status == "ok"
+    assert ctx.result_text == "hi"
+
+
+def test_strip_exit_code_parses_trailing_marker():
+    code, body = _strip_exit_code("line one\nline two\n[exit code: 0]")
+    assert code == 0
+    assert "line one" in body
+    assert "[exit code" not in body
+
+
+def test_strip_exit_code_returns_none_when_missing():
+    code, body = _strip_exit_code("just text")
+    assert code is None
+    assert body == "just text"
+
+
+def test_read_file_call_renders_path(recording_console):
+    ctx = ToolRenderContext(
+        name="read_file",
+        arguments={"path": "austere.core/runtime/event.py", "offset": 10, "limit": 20},
+    )
+    out = _render_to_text(recording_console, get_renderer("read_file").render_call(ctx))
+    assert "tool · read_file · austere.core/runtime/event.py" in out
+    assert "austere.core/runtime/event.py" in out
+    assert "path:" not in out
+    assert "offset" not in out
+    assert "limit" not in out
+    assert "range" not in out
+
+
+def test_update_file_call_renders_path_without_args(recording_console):
+    ctx = ToolRenderContext(
+        name="update_file",
+        arguments={
+            "path": "src/main.rs",
+            "old_text": "a",
+            "new_text": "b",
+            "expected_replacements": 3,
+        },
+    )
+    out = _render_to_text(recording_console, get_renderer("update_file").render_call(ctx))
+    assert "tool · update_file · src/main.rs" in out
+    assert "path:" not in out
+    assert "expected:" not in out
+    assert "3" not in out
+
+
+def test_list_directory_call_renders_path_without_args(recording_console):
+    ctx = ToolRenderContext(
+        name="list_directory",
+        arguments={"path": ".", "recursive": True},
+    )
+    out = _render_to_text(recording_console, get_renderer("list_directory").render_call(ctx))
+    assert "tool · list_directory · ." in out
+    assert "recursive" not in out
+
+
+def test_read_file_quiet_on_ok(recording_console):
+    ctx = ToolRenderContext(name="read_file", status="ok", result_text="contents")
+    assert get_renderer("read_file").render_result(ctx) is None
+
+
+def test_read_file_renders_error(recording_console):
+    ctx = ToolRenderContext(name="read_file", status="error", result_text="no such file")
+    rendered = get_renderer("read_file").render_result(ctx)
+    out = _render_to_text(recording_console, rendered)
+    assert "no such file" in out
+
+
+def test_write_file_call_shows_path_without_content_preview(recording_console):
+    ctx = ToolRenderContext(
+        name="write_file",
+        arguments={"path": "foo.txt", "content": "hello\nworld\n"},
+    )
+    out = _render_to_text(recording_console, get_renderer("write_file").render_call(ctx))
+    assert "tool · write_file · foo.txt" in out
+    assert "path:" not in out
+    assert "chars" not in out
+    assert "lines" not in out
+    assert "hello" not in out
+    assert "world" not in out
+
+
+def test_write_file_approval_includes_full_content(recording_console):
+    ctx = ToolRenderContext(
+        name="write_file",
+        arguments={"path": "foo.txt", "content": "hello\nworld\nlast line"},
+    )
+    rendered = get_renderer("write_file").render_approval_detail(ctx)
+    out = _render_to_text(recording_console, rendered)
+    assert "foo.txt" not in out
+    assert "chars" not in out
+    assert "lines" not in out
+    assert "hello" in out
+    assert "world" in out
+    assert "last line" in out
+
+
+def test_write_file_approval_title_suffix_is_path():
+    ctx = ToolRenderContext(
+        name="write_file",
+        arguments={"path": "foo.txt", "content": "hello"},
+    )
+
+    assert get_renderer("write_file").approval_title_suffix(ctx) == "foo.txt"
+
+
+def test_write_file_approval_highlights_by_file_language():
+    ctx = ToolRenderContext(
+        name="write_file",
+        arguments={"path": "foo.py", "content": "def f():\n    return 1"},
+    )
+    rendered = get_renderer("write_file").render_approval_detail(ctx)
+    blocks = _syntax_blocks(rendered)
+
+    assert [block.lexer.name for block in blocks] == ["Python"]
+
+
+def test_write_file_approval_highlights_c_files():
+    ctx = ToolRenderContext(
+        name="write_file",
+        arguments={"path": "dfs.c", "content": "#include <stdio.h>\nint main(void) { return 0; }"},
+    )
+    rendered = get_renderer("write_file").render_approval_detail(ctx)
+    blocks = _syntax_blocks(rendered)
+
+    assert [block.lexer.name for block in blocks] == ["C"]
+
+
+def test_write_file_approval_highlights_makefile():
+    ctx = ToolRenderContext(
+        name="write_file",
+        arguments={"path": "Makefile", "content": "all:\n\tcc dfs.c -o dfs"},
+    )
+    rendered = get_renderer("write_file").render_approval_detail(ctx)
+    blocks = _syntax_blocks(rendered)
+
+    assert [block.lexer.name for block in blocks] == ["Makefile"]
+
+
+def test_guess_lang_covers_common_file_types():
+    cases = {
+        "Makefile": "make",
+        "build.mk": "make",
+        "Dockerfile": "dockerfile",
+        "main.rs": "rust",
+        "main.go": "go",
+        "Main.java": "java",
+        "app.cs": "csharp",
+        "index.html": "html",
+        "style.css": "css",
+        "query.sql": "sql",
+        "config.xml": "xml",
+        "script.rb": "ruby",
+        "main.swift": "swift",
+        "Main.kt": "kotlin",
+        "lib.ex": "elixir",
+        "main.zig": "zig",
+    }
+
+    for path, lang in cases.items():
+        assert _guess_lang(path) == lang
+
+
+def test_update_file_approval_includes_diff(recording_console):
+    ctx = ToolRenderContext(
+        name="update_file",
+        arguments={"path": "x.py", "old_text": "foo", "new_text": "bar"},
+    )
+    rendered = get_renderer("update_file").render_approval_detail(ctx)
+    out = _render_to_text(recording_console, rendered)
+    assert "x.py" not in out
+    assert "-foo" in out or "foo" in out
+    assert "+bar" in out or "bar" in out
+
+
+def test_update_file_approval_title_suffix_is_path():
+    ctx = ToolRenderContext(
+        name="update_file",
+        arguments={"path": "x.py", "old_text": "foo", "new_text": "bar"},
+    )
+
+    assert get_renderer("update_file").approval_title_suffix(ctx) == "x.py"
+
+
+def test_update_file_approval_includes_language_highlighted_before_after(recording_console):
+    ctx = ToolRenderContext(
+        name="update_file",
+        arguments={
+            "path": "x.py",
+            "old_text": "def f():\n    return 1",
+            "new_text": "def f():\n    return 2",
+        },
+    )
+    rendered = get_renderer("update_file").render_approval_detail(ctx)
+    blocks = _syntax_blocks(rendered)
+    out = _render_to_text(recording_console, rendered)
+
+    assert [block.lexer.name for block in blocks] == ["Python", "Python"]
+    assert "diff" in out
+    assert "before" in out
+    assert "after" in out
+    assert "return 1" in out
+    assert "return 2" in out
+
+
+def test_update_file_approval_highlights_c_files():
+    ctx = ToolRenderContext(
+        name="update_file",
+        arguments={
+            "path": "dfs.c",
+            "old_text": "int main(void) { return 0; }",
+            "new_text": "int main(void) { return 1; }",
+        },
+    )
+    rendered = get_renderer("update_file").render_approval_detail(ctx)
+    blocks = _syntax_blocks(rendered)
+
+    assert [block.lexer.name for block in blocks] == ["C", "C"]
+
+
+def test_update_file_approval_flags_missing_args(recording_console):
+    ctx = ToolRenderContext(name="update_file", arguments={"path": "x.py"})
+    rendered = get_renderer("update_file").render_approval_detail(ctx)
+    out = _render_to_text(recording_console, rendered)
+    assert "missing" in out
+
+
+def test_run_bash_result_extracts_exit_code(recording_console):
+    ctx = ToolRenderContext(
+        name="run_bash",
+        status="ok",
+        result_text="hello\n[exit code: 0]",
+        arguments={"command": "echo hello"},
+    )
+    rendered = get_renderer("run_bash").render_result(ctx)
+    out = _render_to_text(recording_console, rendered)
+    assert "exit 0" in out
+    assert "hello" in out
+
+
+def test_bash_approval_shows_full_long_command(recording_console):
+    command = "printf '%s\\n' " + " ".join(f"item_{i}" for i in range(30))
+    ctx = ToolRenderContext(
+        name="bash",
+        arguments={"command": command, "timeout": 120},
+    )
+
+    rendered = get_renderer("bash").render_approval_detail(ctx)
+    out = _render_to_text(recording_console, rendered)
+
+    assert "printf" in out
+    assert "item_29" in out
+    assert "timeout" not in out
+    assert "120" not in out
+    assert "chars" not in out
+    assert "<" not in out
+    assert "chars>" not in out
+
+
+def test_run_bash_non_zero_marks_error(recording_console):
+    ctx = ToolRenderContext(
+        name="run_bash",
+        status="ok",
+        result_text="boom\n[exit code: 1]",
+        arguments={"command": "false"},
+    )
+    rendered = get_renderer("run_bash").render_result(ctx)
+    out = _render_to_text(recording_console, rendered)
+    assert "exit 1" in out
+
+
+def test_calculator_result_shows_value(recording_console):
+    ctx = ToolRenderContext(name="calculator", status="ok", result_text="42")
+    rendered = get_renderer("calculator").render_result(ctx)
+    out = _render_to_text(recording_console, rendered)
+    assert "42" in out
+
+
+def test_generic_renderer_handles_unknown_tool(recording_console):
+    ctx = ToolRenderContext(name="mystery_tool", arguments={"foo": "bar"}, status="ok", result_text="done")
+    renderer = get_renderer("mystery_tool")
+    out_call = _render_to_text(recording_console, renderer.render_call(ctx))
+    out_result = _render_to_text(recording_console, renderer.render_result(ctx))
+    assert "mystery_tool" in out_call
+    assert "foo" in out_call
+    assert "ok" in out_result

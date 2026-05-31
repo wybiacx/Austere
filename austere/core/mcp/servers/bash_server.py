@@ -1,0 +1,537 @@
+"""
+MCP server for shell command execution: bash.
+
+Two modes:
+  sandbox (default): Isolated temp directory, network namespace isolation
+        (unshare --net), process group containment, resource limits,
+        restricted env, and path guardrails.
+  host: Works in --workspace directory, with resource limits, restricted env,
+        command blocklist, process group containment, and workspace path
+        guardrails.
+
+Usage:
+  python -m austere.core.mcp.servers.bash_server --mode sandbox
+  python -m austere.core.mcp.servers.bash_server --mode host --workspace /home/user/projects
+"""
+
+import argparse
+import os
+import re
+import resource
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("bash", log_level="WARNING")
+
+_mode: str = "sandbox"
+_workspace: list[str] = []
+_minimal_env: bool = False
+_env_allow: list[str] = []
+
+_DEFAULT_WHITELIST = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "SHELL",
+        "USER",
+        "LOGNAME",
+        "PWD",
+        "LANG",
+        "LC_ALL",
+        "TERM",
+        "VIRTUAL_ENV",
+        "CONDA_PREFIX",
+        "CONDA_DEFAULT_ENV",
+        "PYTHONPATH",
+        "PYTHONUNBUFFERED",
+        "NODE_PATH",
+        "NVM_DIR",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "GOPATH",
+        "JAVA_HOME",
+        "LD_LIBRARY_PATH",
+        "SSH_AUTH_SOCK",
+        "GPG_TTY",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XDG_CACHE_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "COLORTERM",
+        "NO_COLOR",
+        "EDITOR",
+        "VISUAL",
+        "PAGER",
+        "MAKEFLAGS",
+    }
+)
+
+_SENSITIVE_PATTERNS = re.compile(
+    r"_(?:API[_-]?KEY|API[_-]?SECRET|TOKEN|SECRET|PASSWORD|CREDENTIAL|SECRET[_-]?KEY|DSN|CONNECTION[_-]?STRING)",
+    re.IGNORECASE,
+)
+
+_SENSITIVE_EXACT = frozenset(
+    {
+        "ANTHROPIC_API_KEY",
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "DATABASE_URL",
+        "DB_URL",
+        "DATABASE_URL_PRIMARY",
+        "DATABASE_URL_REPLICA",
+        "DEEPSEEK_API_KEY",
+        "REDIS_URL",
+        "REDISCLOUD_URL",
+        "RABBITMQ_URL",
+        "MQ_URL",
+        "SENTRY_DSN",
+        "ELASTICSEARCH_URL",
+        "OPENSEARCH_URL",
+        "GCP_CREDENTIALS",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "TAVILY_API_KEY",
+        "AZURE_CONNECTION_STRING",
+        "AZURE_STORAGE_CONNECTION_STRING",
+    }
+)
+
+
+def _is_sensitive(name: str) -> bool:
+    if name in _SENSITIVE_EXACT:
+        return True
+    return bool(_SENSITIVE_PATTERNS.search(name))
+
+
+def _build_env(cwd: str, *, sandbox: bool) -> dict[str, str]:
+    if _minimal_env:
+        env = {k: v for k, v in os.environ.items() if k in _DEFAULT_WHITELIST or k in _env_allow}
+    else:
+        env = {k: v for k, v in os.environ.items() if not _is_sensitive(k)}
+
+    env["PWD"] = cwd
+    if sandbox:
+        env["HOME"] = cwd
+        env["TMPDIR"] = cwd
+    else:
+        env["HOME"] = cwd
+        env["TMPDIR"] = cwd
+    if "PATH" not in env:
+        env["PATH"] = "/usr/bin:/bin"
+    return env
+
+
+_MAX_OUTPUT_CHARS = 50_000
+_MAX_TIMEOUT_SANDBOX = 120
+_MAX_TIMEOUT_HOST = 600
+
+_SANDBOX_RLIMITS = {
+    resource.RLIMIT_CPU: (60, 60),
+    resource.RLIMIT_AS: (536870912, 536870912),
+    resource.RLIMIT_NOFILE: (256, 256),
+}
+
+_HOST_RLIMITS = {
+    resource.RLIMIT_CPU: (300, 300),
+    resource.RLIMIT_AS: (4294967296, 4294967296),  # 4 GB
+    resource.RLIMIT_NOFILE: (1024, 1024),
+}
+
+_UNSHARE_AVAILABLE = shutil.which("unshare") is not None
+
+
+def _wrap_command(command: str, sandbox: bool) -> str:
+    if sandbox and _UNSHARE_AVAILABLE:
+        return f"unshare --net bash -c {shlex.quote(command)}"
+    return command
+
+
+_BLOCKED = [
+    # Destructive filesystem outside normal workspace cleanup
+    "mkfs",
+    "mkswap",
+    "swapon",
+    "losetup",
+    "dd if=",
+    "of=/dev/sd",
+    "of=/dev/hd",
+    "of=/dev/xvd",
+    "of=/dev/nvme",
+    "> /dev/sd",
+    "> /dev/hd",
+    "> /dev/xvd",
+    "> /dev/nvme",
+    "chmod ",
+    "chown ",
+    "chgrp ",
+    "chattr ",
+    "fdisk ",
+    "parted ",
+    "sfdisk ",
+    # Privilege
+    "sudo ",
+    "su ",
+    "pkexec ",
+    "doas ",
+    # System
+    "shutdown",
+    "reboot",
+    "halt",
+    "poweroff",
+    "systemctl ",
+    "service ",
+    "init 0",
+    "init 6",
+    "telinit ",
+    "modprobe ",
+    "insmod ",
+    "rmmod ",
+    # Signal-based killing
+    "kill ",
+    "killall ",
+    "pkill ",
+    "xkill ",
+    # Firewall
+    "iptables",
+    "nft ",
+    "ufw ",
+    # Network backdoor / exfil
+    "nc ",
+    "ncat ",
+    "netcat",
+    "socat ",
+    "telnet ",
+    "ssh ",
+    "scp ",
+    "rsync ",
+    "/dev/tcp",
+    "/dev/udp",
+    # Downloaders
+    "wget ",
+    "curl ",
+    "fetch ",
+    "axel ",
+    "git clone",
+    "git pull",
+    # Fork bomb
+    ":(){",
+    "forkbomb",
+    # Mount
+    "mount ",
+    "umount ",
+    # Device mem
+    "/dev/mem",
+    "/dev/kmem",
+    # Overwrite system / user config
+    "> /etc/",
+    "> ~/",
+    ">> /etc/",
+    # Misc
+    "chroot ",
+    "pivot_root",
+    "setfacl ",
+    "setfattr ",
+    "write /dev",
+    "cat /dev/sd",
+    # Indirect execution / string-to-command channels. Static path / blocklist
+    # analysis cannot see through these — a path like /etc/passwd can be
+    # synthesized at runtime via printf "\x2f..." | xargs cat, or commands
+    # can arrive base64-encoded and be piped to `sh`. Block the common
+    # "decode-or-construct then execute" tools instead of trying to outsmart
+    # them statically. This does NOT close the class — see
+    # doc/v2_architecture.md §7 "Sandbox 威胁模型与硬化路线".
+    "xargs ",
+    "base64 -d",
+    "base64 --decode",
+    "xxd -r",
+    "xxd --revert",
+    "bash -c",
+    "sh -c",
+    "zsh -c",
+    "python -c",
+    "python3 -c",
+    "perl -e",
+    "perl -E",
+    "ruby -e",
+    "node -e",
+    "node -p",
+    "node --eval",
+    "eval ",
+]
+
+
+_BLOCKED_RE = re.compile("|".join(re.escape(p) for p in _BLOCKED), re.IGNORECASE)
+_ABS_PATH_RE = re.compile(r"(?<![\w:.-])/(?:[^\s'\"`;|&<>()]+)")
+_SHELL_SEPARATORS = {";", "&&", "||", "|"}
+
+_SAFE_PATHS: set[str] = {
+    "/dev/null",
+    "/dev/zero",
+    "/dev/stdin",
+    "/dev/stdout",
+    "/dev/stderr",
+    "/dev/random",
+    "/dev/urandom",
+}
+_SAFE_PATH_PREFIXES: tuple[str, ...] = (
+    "/dev/fd/",
+    "/proc/self/fd/",
+)
+
+
+def _check_blocked(command: str) -> None:
+    m = _BLOCKED_RE.search(command)
+    if m:
+        raise ValueError(f"command blocked for safety: '{m.group()}' matched in '{command[:120]}'")
+
+
+def _is_inside(path: str, root: str) -> bool:
+    path_real = os.path.realpath(os.path.expanduser(path))
+    root_real = os.path.realpath(os.path.expanduser(root))
+    return path_real == root_real or path_real.startswith(root_real + os.sep)
+
+
+def _is_safe_path(token: str) -> bool:
+    """Return True for well-known harmless absolute paths (e.g. /dev/null)."""
+    if token in _SAFE_PATHS:
+        return True
+    if token.startswith(_SAFE_PATH_PREFIXES):
+        return True
+    return False
+
+
+def _check_path_token(token: str, roots: list[str] | None) -> None:
+    if "$" in token:
+        raise ValueError(f"shell expansion is not allowed in paths: {token}")
+
+    if token.startswith("~"):
+        raise ValueError(f"home-directory paths are not allowed: {token}")
+
+    path_parts = [part for part in token.split("/") if part]
+    if ".." in path_parts:
+        raise ValueError(f"parent-directory traversal is not allowed: {token}")
+
+    if not os.path.isabs(token):
+        return
+
+    if _is_safe_path(token):
+        return
+
+    if roots is None:
+        raise ValueError(f"absolute paths are not allowed in bash sandbox mode: {token}")
+
+    if not any(_is_inside(token, root) for root in roots):
+        raise ValueError(f"path is outside allowed workspace: {token}")
+
+
+def _check_paths(command: str, roots: list[str] | None) -> None:
+    try:
+        tokens = shlex.split(command)
+    except ValueError as e:
+        raise ValueError(f"invalid shell syntax: {e}") from e
+
+    for token in tokens:
+        _check_path_token(token, roots)
+    for match in _ABS_PATH_RE.finditer(command):
+        _check_path_token(match.group(0), roots)
+
+
+def _is_rm_command(token: str) -> bool:
+    return token in {"rm", "rmdir"} or token.endswith("/rm") or token.endswith("/rmdir")
+
+
+def _has_glob(token: str) -> bool:
+    return any(char in token for char in "*?[")
+
+
+def _is_workspace_root(path: str, roots: list[str] | None) -> bool:
+    if roots is None:
+        return False
+    real = os.path.realpath(os.path.expanduser(path))
+    return any(real == os.path.realpath(os.path.expanduser(root)) for root in roots)
+
+
+def _check_rm_targets(command: str, roots: list[str] | None) -> None:
+    try:
+        tokens = shlex.split(command)
+    except ValueError as e:
+        raise ValueError(f"invalid shell syntax: {e}") from e
+
+    i = 0
+    while i < len(tokens):
+        if not _is_rm_command(tokens[i]):
+            i += 1
+            continue
+
+        i += 1
+        targets: list[str] = []
+        parse_options = True
+        while i < len(tokens) and tokens[i] not in _SHELL_SEPARATORS:
+            token = tokens[i]
+            if parse_options and token == "--":
+                parse_options = False
+                i += 1
+                continue
+            if parse_options and token.startswith("-") and token != "-":
+                i += 1
+                continue
+            targets.append(token)
+            i += 1
+
+        for target in targets:
+            if _has_glob(target):
+                raise ValueError(f"wildcard deletion targets are not allowed: {target}")
+
+            normalized = os.path.normpath(os.path.expanduser(target))
+            if normalized in {"", ".", os.sep}:
+                raise ValueError(f"refusing to delete unsafe target: {target}")
+            if os.path.basename(normalized) in {"", ".", ".."}:
+                raise ValueError(f"refusing to delete unsafe target: {target}")
+
+            if roots is not None:
+                resolved = normalized
+                if not os.path.isabs(resolved):
+                    resolved = os.path.join(roots[0], resolved)
+                if _is_workspace_root(resolved, roots):
+                    raise ValueError(f"refusing to delete workspace root: {target}")
+
+        if i < len(tokens) and tokens[i] in _SHELL_SEPARATORS:
+            i += 1
+
+
+def _set_limits(sandbox: bool) -> None:
+    os.umask(0o077)
+    limits = _SANDBOX_RLIMITS if sandbox else _HOST_RLIMITS
+    for rlimit, soft_hard in limits.items():
+        try:
+            resource.setrlimit(rlimit, soft_hard)
+        except (ValueError, OSError):
+            pass
+
+
+@mcp.tool()
+def bash(command: str, timeout: int = 30) -> str:
+    """Execute a shell command and capture stdout, stderr, and exit code.
+
+    Sandbox mode: runs in an isolated temp directory with tight resource limits.
+    Host mode: runs in the workspace directory with generous limits and a
+    safety blocklist.
+
+    Args:
+        command: Shell command to execute.
+        timeout: Maximum execution time in seconds (default 30, max 120 sandbox / 600 host).
+    """
+    if not command or not command.strip():
+        return "Error: empty command"
+
+    try:
+        _check_blocked(command)
+        _check_paths(command, None if _mode == "sandbox" else _workspace)
+        _check_rm_targets(command, None if _mode == "sandbox" else _workspace)
+    except ValueError as e:
+        return f"Error: {e}"
+
+    sandbox = _mode == "sandbox"
+    max_timeout = _MAX_TIMEOUT_SANDBOX if sandbox else _MAX_TIMEOUT_HOST
+    timeout = min(timeout, max_timeout)
+    command = _wrap_command(command, sandbox)
+
+    if sandbox:
+        cwd = tempfile.mkdtemp(prefix="austere_bash_")
+        should_cleanup = True
+    else:
+        cwd = _workspace[0]
+        should_cleanup = False
+
+    env = _build_env(cwd, sandbox=sandbox)
+
+    try:
+        proc = subprocess.Popen(
+            command,
+            shell=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd=cwd,
+            env=env,
+            preexec_fn=lambda: (os.setpgrp(), _set_limits(sandbox)),
+        )
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            proc.wait()
+            return f"Error: command timed out after {timeout}s"
+        parts: list[str] = []
+        if stdout:
+            parts.append(stdout.rstrip())
+        if stderr:
+            parts.append(f"[stderr]\n{stderr.rstrip()}")
+        parts.append(f"[exit code: {proc.returncode}]")
+        output = "\n".join(parts)
+        if len(output) > _MAX_OUTPUT_CHARS:
+            output = output[:_MAX_OUTPUT_CHARS] + f"\n[truncated to {_MAX_OUTPUT_CHARS} chars]"
+        return output
+    except FileNotFoundError as e:
+        return f"Error: {e}"
+    except Exception as e:
+        return f"Error: {e}"
+    finally:
+        if should_cleanup:
+            shutil.rmtree(cwd, ignore_errors=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="MCP bash server")
+    parser.add_argument(
+        "--mode",
+        choices=["sandbox", "host"],
+        default="sandbox",
+        help="sandbox: isolated temp dir. host: workspace directory with blocklist.",
+    )
+    parser.add_argument("--workspace", default="", help="Workspace directory for host mode (first entry used as CWD)")
+    parser.add_argument("--minimal-env", action="store_true", help="Only inherit whitelisted env vars")
+    parser.add_argument("--env-allow", action="append", default=[], help="Extra env vars to inherit (repeatable)")
+    args, _ = parser.parse_known_args()
+
+    global _mode, _workspace, _minimal_env, _env_allow
+    _mode = args.mode
+    _minimal_env = args.minimal_env
+    _env_allow = args.env_allow
+
+    if _mode == "host":
+        _workspace = [p.strip() for p in args.workspace.split(",") if p.strip()]
+        if not _workspace:
+            print("Error: --mode host requires --workspace", file=sys.stderr)
+            sys.exit(1)
+    elif _mode == "sandbox" and not _UNSHARE_AVAILABLE:
+        # sandbox mode promises network namespace isolation via `unshare --net`.
+        # If unshare is missing (e.g. macOS, minimal container images), we
+        # cannot deliver that promise — fail loudly instead of silently
+        # downgrading to a plain shell.
+        print(
+            "Error: --mode sandbox requires the `unshare` binary for network "
+            "isolation, but it was not found on PATH. Install util-linux "
+            "(Linux) or run with --mode host instead.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()

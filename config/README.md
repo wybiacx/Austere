@@ -43,7 +43,7 @@ austere --mcp-config config/mcp.servers.json
   "url": "http://127.0.0.1:8090/mcp",
   "default_risk": "dangerous",
   "headers": {
-    "X-Workspace": "agentic_learn"
+    "X-Workspace": "austere"
   }
 }
 ```
@@ -57,7 +57,7 @@ austere --mcp-config config/mcp.servers.json
       "name": "safe",
       "transport": "stdio",
       "command": "${AUSTERE_PYTHON}",
-      "args": ["-m", "core_v2.mcp.servers.safe_server"],
+      "args": ["-m", "austere.core.mcp.servers.safe_server"],
       "default_risk": "safe",
       "risk_overrides": {
         "web_search": "network"

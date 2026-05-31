@@ -1,0 +1,259 @@
+from __future__ import annotations
+
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import replace
+
+from austere.core.artifacts import Artifact, ArtifactRef
+from austere.core.context.builders import ContextBuilder, FullHistoryBuilder
+from austere.core.context.window import ContextWindow
+from austere.core.orchestration.graph import Graph
+from austere.core.orchestration.node import NodeContext, NodeResult
+from austere.core.orchestration.spec import CompiledGraph
+from austere.core.runtime.event import Event, EventKind
+from austere.core.runtime.run import Run, RunState
+from austere.core.runtime.step import Step, StepOutput
+from austere.core.tools.observation import ToolObservation
+
+
+class GraphEngine:
+    def __init__(self, context_builder: ContextBuilder | None = None, max_steps: int = 50):
+        self.context_builder = context_builder or FullHistoryBuilder()
+        self.max_steps = max_steps
+
+    async def run(
+        self,
+        graph: Graph | CompiledGraph,
+        run: Run,
+        *,
+        on_event: Callable[[Event], None] | None = None,
+        checkpoint: Callable[[Run], None] | None = None,
+    ) -> Run:
+        if run.state.done:
+            return run
+        compiled = graph if isinstance(graph, CompiledGraph) else CompiledGraph(graph=graph)
+        for key, value in compiled.initial_state.items():
+            run.state.data.setdefault(key, value)
+        graph_def = compiled.graph
+        context_builder = compiled.context_builder or self.context_builder
+        current = run.state.current_node or graph_def.entry
+        if run.state.current_node is None:
+            run.state.current_node = current
+            self._checkpoint(run, checkpoint)
+        for _ in range(self.max_steps):
+            try:
+                result = await self._run_node(
+                    graph_def,
+                    run,
+                    current,
+                    context_builder=context_builder,
+                    on_event=on_event,
+                )
+            except Exception:
+                self._checkpoint(run, checkpoint)
+                raise
+            next_node = self._next_node(graph_def, current, result, run)
+            run.state.iteration += 1
+            if result.stop or next_node is None:
+                run.state.current_node = None
+                run.state.done = True
+                self._emit(run, "", "", EventKind.RUN_COMPLETED, {}, on_event)
+                self._checkpoint(run, checkpoint)
+                return run
+            current = next_node
+            run.state.current_node = current
+            self._checkpoint(run, checkpoint)
+        raise RuntimeError(
+            f"graph exceeded max_steps={self.max_steps}. "
+            "Send a new prompt to redirect, or type /resume to keep running "
+            "from where it stopped."
+        )
+
+    async def _run_node(
+        self,
+        graph: Graph,
+        run: Run,
+        node_id: str,
+        *,
+        context_builder: ContextBuilder,
+        on_event: Callable[[Event], None] | None,
+    ) -> NodeResult:
+        node = graph.get_node(node_id)
+        step_id = str(uuid.uuid4())
+        window = await context_builder.build(run.memory, node_id=node_id, run_id=run.id)
+        events: list[Event] = []
+
+        def emit(kind: EventKind, payload: dict) -> None:
+            event = Event(run_id=run.id, step_id=step_id, node_id=node_id, kind=kind, payload=payload)
+            events.append(event)
+            run.events.append(event)
+            if on_event:
+                on_event(event)
+
+        emit(EventKind.NODE_STARTED, {})
+        started = time.monotonic()
+        try:
+            result = await node.run(
+                NodeContext(
+                    window=window,
+                    memory=run.memory,
+                    state=run.state,
+                    run_id=run.id,
+                    step_id=step_id,
+                    node_id=node_id,
+                    emit=emit,
+                )
+            )
+        except Exception as exc:
+            duration_ms = int((time.monotonic() - started) * 1000)
+            self._record_failure(run, step_id, node_id, window, events, emit, exc, duration_ms)
+            raise
+
+        duration_ms = int((time.monotonic() - started) * 1000)
+        self._persist_result(result, run, node_id, step_id)
+        self._update_pending_tools(result, run.state)
+        emit(EventKind.NODE_COMPLETED, {"stop": result.stop})
+        self._record_step(result, run, step_id, node_id, window, events, duration_ms)
+        return result
+
+    def _record_failure(
+        self,
+        run: Run,
+        step_id: str,
+        node_id: str,
+        window: ContextWindow,
+        events: list[Event],
+        emit: Callable[[EventKind, dict], None],
+        exc: Exception,
+        duration_ms: int,
+    ) -> None:
+        error_text = f"{type(exc).__name__}: {exc}"
+        emit(EventKind.NODE_FAILED, {"error": error_text})
+        run.state.done = False
+        run.state.steps.append(
+            Step(
+                id=step_id,
+                node_id=node_id,
+                inputs=window,
+                output=StepOutput(error=error_text),
+                usage=NodeResult().usage,
+                duration_ms=duration_ms,
+                events=events,
+            )
+        )
+
+    def _persist_result(
+        self,
+        result: NodeResult,
+        run: Run,
+        node_id: str,
+        step_id: str,
+    ) -> None:
+        meta = {"node_id": node_id, "step_id": step_id, "run_id": run.id}
+        if result.summary:
+            run.memory.append_summary(result.summary, metadata=meta)
+        else:
+            for message in result.messages:
+                run.memory.append_message(message, metadata=meta)
+        processed: list[ToolObservation] = []
+        for observation in result.tool_observations:
+            processed.append(self._process_artifacts(observation, run, node_id, step_id))
+        result.tool_observations = processed
+        for observation in processed:
+            run.memory.append_tool_observation(observation, metadata=meta)
+
+    def _process_artifacts(
+        self,
+        observation: ToolObservation,
+        run: Run,
+        node_id: str,
+        step_id: str,
+    ) -> ToolObservation:
+        if not observation.result.artifacts:
+            return observation
+        refs: list[ArtifactRef] = []
+        for artifact in observation.result.artifacts:
+            if isinstance(artifact, Artifact):
+                stored = run.artifacts.put(artifact)
+                ref = stored.to_ref()
+                run.memory.append_artifact_ref(
+                    ref,
+                    metadata={
+                        "node_id": node_id,
+                        "step_id": step_id,
+                        "run_id": run.id,
+                        "tool_call_id": observation.tool_call_id,
+                        "tool_name": observation.tool_name,
+                    },
+                )
+            else:
+                ref = artifact
+            refs.append(ref)
+        return replace(observation, result=replace(observation.result, artifacts=refs))
+
+    def _update_pending_tools(self, result: NodeResult, state: RunState) -> None:
+        if result.tool_calls:
+            state.pending_tool_calls = result.tool_calls
+        elif result.tool_observations:
+            state.pending_tool_calls = []
+
+    def _record_step(
+        self,
+        result: NodeResult,
+        run: Run,
+        step_id: str,
+        node_id: str,
+        window: ContextWindow,
+        events: list[Event],
+        duration_ms: int,
+    ) -> None:
+        run.state.steps.append(
+            Step(
+                id=step_id,
+                node_id=node_id,
+                inputs=window,
+                output=StepOutput(
+                    reasoning=result.reasoning,
+                    text=result.output_text,
+                    reasoning_details=result.reasoning_details,
+                    tool_calls=result.tool_calls,
+                    tool_observations=result.tool_observations,
+                    outcome=result.outcome,
+                ),
+                usage=result.usage,
+                duration_ms=duration_ms,
+                events=events,
+            )
+        )
+
+    def _next_node(self, graph: Graph, current: str, result: NodeResult, run: Run) -> str | None:
+        for route in graph.conditional_routes:
+            if route.source != current:
+                continue
+            matched, target = route.resolve(run, current, result)
+            if matched:
+                return target
+        return graph.default_next(current)
+
+    def _emit(
+        self,
+        run: Run,
+        step_id: str,
+        node_id: str,
+        kind: EventKind,
+        payload: dict,
+        on_event: Callable[[Event], None] | None,
+    ) -> None:
+        event = Event(run_id=run.id, step_id=step_id, node_id=node_id, kind=kind, payload=payload)
+        run.events.append(event)
+        if on_event:
+            on_event(event)
+
+    def _checkpoint(
+        self,
+        run: Run,
+        checkpoint: Callable[[Run], None] | None,
+    ) -> None:
+        if checkpoint:
+            checkpoint(run)

@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+from austere.core.context.builders.adaptive import (
+    COMPACT_SYSTEM_PROMPT,
+    COMPACT_TASK_MESSAGE,
+    AdaptiveHistoryBuilder,
+)
+from austere.core.context.token_counter import TiktokenCounter
+from austere.core.llm import BaseLLM
+from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder
+from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
+from austere.core.orchestration.nodes import ContextGateNode, LLMNode, SummarizeNode, ToolNode
+from austere.core.orchestration.spec import CompiledGraph
+from austere.core.runtime.run import Run
+from austere.core.tools.executor import ToolExecutor
+
+
+def _gate_route(_run: Run, _current: str, result) -> str:
+    if result.outcome == "compact":
+        return "compact"
+    return "llm"
+
+
+def _llm_route(run: Run, _current: str, _result) -> str | None:
+    if run.state.pending_tool_calls:
+        return "tools"
+    return None
+
+
+def build_react_graph(
+    llm: BaseLLM,
+    tool_executor: ToolExecutor,
+    *,
+    llm_context: AdaptiveHistoryBuilder | None = None,
+    compact_context: AdaptiveHistoryBuilder | None = None,
+) -> CompiledGraph:
+    if llm_context is None:
+        llm_context = AdaptiveHistoryBuilder(
+            token_budget=200000,
+            tools=tool_executor.schemas(),
+            token_counter=TiktokenCounter(),
+        )
+    if compact_context is None:
+        compact_context = AdaptiveHistoryBuilder(
+            token_budget=200000,
+            system_prompt=COMPACT_SYSTEM_PROMPT,
+            task_message=COMPACT_TASK_MESSAGE,
+            token_counter=TiktokenCounter(),
+        )
+
+    nodes = {
+        "gate": ContextGateNode("gate"),
+        "llm": LLMNode("llm", llm),
+        "tools": ToolNode("tools", tool_executor),
+        "compact": SummarizeNode("compact", llm),
+    }
+    graph = Graph(
+        nodes=nodes,
+        entry="gate",
+        conditional_routes=[
+            ConditionalRoute("gate", _gate_route, {"llm": "llm", "compact": "compact"}, name="gate_route"),
+            ConditionalRoute("llm", _llm_route, {"tools": "tools"}, name="llm_route"),
+        ],
+        edges=[
+            Edge("tools", "gate"),
+            Edge("compact", "gate"),
+        ],
+    )
+    context_builder = DispatchContextBuilder(
+        {
+            "gate": llm_context,
+            "llm": llm_context,
+            "tools": NullContextBuilder(),
+            "compact": compact_context,
+        }
+    )
+    return CompiledGraph(graph=graph, context_builder=context_builder)

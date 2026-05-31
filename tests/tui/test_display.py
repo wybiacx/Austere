@@ -1,0 +1,160 @@
+"""DisplayManager state transitions — single-Live coordinator."""
+
+from __future__ import annotations
+
+from austere.tui.display import DisplayManager, _stream_status_text, get_display
+
+
+def test_initial_mode_is_idle():
+    dm = DisplayManager()
+    assert dm.mode == "idle"
+
+
+def test_hide_when_idle_is_noop():
+    dm = DisplayManager()
+    dm.hide()
+    assert dm.mode == "idle"
+
+
+def test_feed_markdown_transitions_to_streaming(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("hello")
+    assert dm.mode == "streaming"
+    dm.hide()
+    assert dm.mode == "idle"
+
+
+def test_feed_markdown_accumulates_buffer(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("hello ")
+    dm.feed_markdown("world")
+    assert dm._md_buffer == "hello world"
+    dm.hide()
+
+
+def test_streaming_then_thinking_swaps_live(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("partial")
+    dm.show_thinking()
+    assert dm.mode == "streaming"
+    assert dm._md_buffer == "partial"
+    dm.hide()
+    assert dm.mode == "idle"
+
+
+def test_thinking_after_streaming_does_not_drop_markdown_buffer(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("first")
+    dm.show_thinking()
+    dm.feed_markdown(" second")
+
+    assert dm.mode == "streaming"
+    assert dm._md_buffer == "first second"
+    dm.hide()
+    assert "first second" in recording_console.export_text()
+
+
+def test_show_thinking_idempotent(recording_console):
+    dm = DisplayManager()
+    dm.show_thinking()
+    live_first = dm._live
+    dm.show_thinking()
+    assert dm._live is live_first
+
+
+def test_reset_clears_buffer(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("partial output")
+    dm.reset()
+    assert dm.mode == "idle"
+    assert dm._md_buffer == ""
+
+
+def test_print_compact_text_hides_first(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("streaming")
+    dm.print_compact_text("compact says")
+    assert dm.mode == "compact"
+
+
+def test_get_display_returns_singleton():
+    a = get_display()
+    b = get_display()
+    assert a is b
+
+
+def test_feed_markdown_empty_delta_is_noop(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("")
+    assert dm.mode == "idle"
+
+
+def test_stream_status_does_not_include_raw_markdown_body(recording_console):
+    dm = DisplayManager()
+    text = "# Title\n\n- item\n\nend"
+    dm.feed_markdown(text)
+
+    status = _stream_status_text(dm._md_buffer)
+    assert "responding" in status.plain
+    assert dm._md_buffer == "- item\n\nend"
+    dm.hide()
+    out = recording_console.export_text()
+    assert "Title" in out
+    assert "item" in out
+    assert "end" in out
+
+
+# ── streaming markdown finalization ──────────────────────────────────────────
+
+
+def test_feed_markdown_keeps_full_buffer_until_hide(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("First paragraph.\n\nSecond ")
+    assert dm._md_buffer == "Second "
+    dm.hide()
+    out = recording_console.export_text()
+    assert "First paragraph" in out
+    assert "Second" in out
+
+
+def test_feed_markdown_preserves_spacing_between_committed_paragraphs(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("First paragraph.\n\n")
+    dm.feed_markdown("Second paragraph.\n\n")
+    dm.hide()
+
+    out = recording_console.export_text()
+    lines = [line.rstrip() for line in out.splitlines()]
+    first = next(i for i, line in enumerate(lines) if line == "First paragraph.")
+    second = next(i for i, line in enumerate(lines) if line == "Second paragraph.")
+    assert "" in lines[first + 1 : second]
+
+
+def test_feed_markdown_keeps_code_block_intact(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("Intro line.\n\n```python\ndef f():\n\n    return 1\n")
+    assert "```" in dm._md_buffer
+    assert "Intro line" not in dm._md_buffer
+    dm.feed_markdown("```\n\ntrailing in progress")
+    assert dm._md_buffer == "trailing in progress"
+    dm.hide()
+
+
+def test_hide_commits_remaining_tail(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("Just a single line without trailing blank.")
+    assert dm._md_buffer == "Just a single line without trailing blank."
+    dm.hide()
+    out = recording_console.export_text()
+    assert "Just a single line" in out
+    assert dm._md_buffer == ""
+
+
+def test_hide_renders_loose_list_as_one_markdown_document(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("1. item title\n\n   continuation paragraph\n\n2. next item\n")
+    dm.hide()
+
+    lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
+    continuation = next(line for line in lines if "continuation paragraph" in line)
+    assert continuation.startswith("   ")

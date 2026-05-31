@@ -1,79 +1,189 @@
-import json
-from unittest.mock import AsyncMock
+"""v2 event dispatch — typed Event → DisplayManager + Console."""
 
-import pytest
+from __future__ import annotations
 
-from tui import events
-from tui.style import set_ui_status
-
-
-@pytest.mark.asyncio
-async def test_on_tool_approval_auto_mode_skips_prompt(monkeypatch):
-    set_ui_status(approval_auto=True)
-    select_prompt = AsyncMock()
-    monkeypatch.setattr(events, "select_prompt", select_prompt)
-
-    try:
-        result = await events.on_tool_approval("run_bash", '{"command": "ls"}')
-    finally:
-        set_ui_status(approval_auto=False)
-
-    assert result.approved is True
-    assert result.feedback == ""
-    select_prompt.assert_not_called()
+from austere.core.runtime.event import Event, EventKind
+from austere.tui import display as v2_display
+from austere.tui.events import on_event_v2, reset_event_stream_v2
 
 
-def test_format_tool_result_preview_limits_lines():
-    detail = "\n".join(f"line {i}" for i in range(1, 9))
-
-    preview = events.format_tool_result_preview(detail, max_lines=3)
-
-    assert "line 1" in preview.text
-    assert "line 3" in preview.text
-    assert "line 4" not in preview.text
-    assert "... (5 more lines)" in preview.text
+def _event(kind: EventKind, *, node_id: str = "llm", **payload) -> Event:
+    return Event(run_id="run-1", step_id="step-1", node_id=node_id, kind=kind, payload=payload)
 
 
-def test_format_tool_result_preview_extracts_exit_code():
-    preview = events.format_tool_result_preview("hello\n[exit code: 0]")
-
-    assert preview.text == "hello"
-    assert preview.exit_code == 0
-
-
-def test_format_tool_result_preview_extracts_nonzero_exit_code():
-    preview = events.format_tool_result_preview("failed\n[exit code: 42]")
-
-    assert preview.text == "failed"
-    assert preview.exit_code == 42
+def test_text_delta_feeds_display(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="hello"))
+    dm = v2_display.get_display()
+    assert dm._md_buffer == "hello"
+    assert dm.mode == "streaming"
 
 
-def test_format_tool_approval_detail_shows_full_bash_command():
-    command = "printf 'hello world' && " + "echo very-long-value " * 20
-    detail = events.format_tool_approval_detail("run_bash", json.dumps({"command": command}))
+def test_compact_text_delta_bypasses_markdown_stream(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, node_id="compact", text="abc"))
+    dm = v2_display.get_display()
+    assert dm.mode == "compact"
+    assert dm._md_buffer == ""
 
-    assert detail == f"run_bash command:\n{command}"
-    assert "..." not in detail
+
+def test_compact_completed_does_not_glue_to_stream_text(recording_console):
+    on_event_v2(_event(EventKind.NODE_STARTED, node_id="compact"))
+    on_event_v2(_event(EventKind.TEXT_DELTA, node_id="compact", text="summary text"))
+    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="compact"))
+
+    out = recording_console.export_text()
+    assert "summary text\ncompact" in out
 
 
-def test_format_tool_approval_detail_includes_bash_timeout():
-    detail = events.format_tool_approval_detail(
-        "run_bash",
-        '{"command": "sleep 5", "timeout": 10}',
+def test_thinking_delta_switches_to_thinking_mode(recording_console):
+    on_event_v2(_event(EventKind.THINKING_DELTA, text="reasoning"))
+    assert v2_display.get_display().mode == "thinking"
+
+
+def test_tool_call_started_hides_display_and_prints(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="streaming…"))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            name="read_file",
+            arguments={"path": "x.py"},
+        )
+    )
+    assert v2_display.get_display().mode == "idle"
+    out = recording_console.export_text()
+    assert "read_file" in out
+    assert "x.py" in out
+
+
+def test_tool_call_after_content_uses_single_blank_separator(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="confirm result:"))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            name="list_directory",
+            arguments={"path": "."},
+        )
     )
 
-    assert detail == "run_bash command timeout=10:\nsleep 5"
+    out = recording_console.export_text()
+    assert "\n\n\ntool · list_directory" not in out
+    assert "\n\ntool · list_directory" in out
 
 
-def test_format_tool_approval_detail_keeps_non_bash_preview():
-    detail = events.format_tool_approval_detail("calculator", '{"expression": "1 + 1"}')
+def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="read_file",
+            arguments={"path": "x.py"},
+            status="ok",
+            text="file contents",
+        )
+    )
+    out = recording_console.export_text()
+    assert "file contents" not in out
 
-    assert detail == "calculator(expression=1 + 1)"
+
+def test_tool_call_completed_renders_run_bash_output(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="run_bash",
+            arguments={"command": "echo hi"},
+            status="ok",
+            text="hi\n[exit code: 0]",
+        )
+    )
+    out = recording_console.export_text()
+    assert "exit 0" in out
+    assert "hi" in out
 
 
-def test_reasoning_delta_is_hidden(monkeypatch, capfd):
-    monkeypatch.setattr(events, "render_markdown_delta", lambda text: None)
+def test_tool_call_completed_renders_write_file_path(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="write_file",
+            arguments={"path": "x.py"},
+            status="ok",
+            text="wrote file",
+        )
+    )
+    out = recording_console.export_text()
+    assert "write_file" in out
+    assert "x.py" in out
+    assert "?" not in out
 
-    events.on_event_styled("React", "ReasoningDelta", "hidden reasoning")
 
-    assert "hidden reasoning" not in capfd.readouterr().out
+def test_tool_denied_renders_warning(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_DENIED,
+            name="run_bash",
+            text="user denied the action",
+        )
+    )
+    out = recording_console.export_text()
+    assert "denied" in out
+    assert "user denied" in out
+
+
+def test_policy_decided_allow_is_silent(recording_console):
+    on_event_v2(_event(EventKind.POLICY_DECIDED, decision="allow", name="read_file"))
+    assert recording_console.export_text() == ""
+
+
+def test_policy_decided_deny_renders(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.POLICY_DECIDED,
+            decision="deny",
+            name="dangerous_tool",
+            reason="blocked by policy",
+        )
+    )
+    out = recording_console.export_text()
+    assert "policy denied" in out
+    assert "blocked by policy" in out
+
+
+def test_node_started_silent_for_non_compact(recording_console):
+    on_event_v2(_event(EventKind.NODE_STARTED, node_id="llm"))
+    assert recording_console.export_text() == ""
+
+
+def test_node_started_renders_for_compact(recording_console):
+    on_event_v2(_event(EventKind.NODE_STARTED, node_id="compact"))
+    out = recording_console.export_text()
+    assert "compact" in out
+    assert "summarizing" in out
+
+
+def test_node_failed_renders_error(recording_console):
+    on_event_v2(_event(EventKind.NODE_FAILED, node_id="tools", error="boom"))
+    out = recording_console.export_text()
+    assert "tools" in out
+    assert "failed" in out
+    assert "boom" in out
+
+
+def test_content_event_is_silent(recording_console):
+    """CONTENT is intentionally NOT dispatched — TEXT_DELTA already rendered it."""
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="hello"))
+    on_event_v2(_event(EventKind.CONTENT, text="hello"))
+    v2_display.get_display().hide()
+    out = recording_console.export_text()
+    assert out.count("hello") <= 1
+
+
+def test_run_completed_hides_display(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="streaming…"))
+    on_event_v2(_event(EventKind.RUN_COMPLETED, node_id=""))
+    assert v2_display.get_display().mode == "idle"
+
+
+def test_reset_event_stream_clears_display(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="partial"))
+    reset_event_stream_v2()
+    dm = v2_display.get_display()
+    assert dm.mode == "idle"
+    assert dm._md_buffer == ""

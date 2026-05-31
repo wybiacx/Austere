@@ -1,18 +1,12 @@
 [project]
-name = "agentic-learn"
+name = "austere"
 version = "0.1.0"
-description = "Add your description here"
+description = "Austere LLM agent runtime and REPL"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "langchain-anthropic>=1.4.3",
-    "langchain-deepseek>=1.0.1",
-    "langchain-openai>=1.2.1",
-    "langgraph>=1.1.10",
     "mcp>=1.27.1",
-    "numpy>=2.4.4",
     "openai>=2.33.0",
-    "pandas>=3.0.2",
     "prompt-toolkit>=3.0.52",
     "python-dotenv>=1.2.2",
     "rich>=15.0.0",
@@ -32,13 +26,13 @@ requires = ["setuptools", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["app", "app.*", "core", "core.*", "core_v2", "core_v2.*", "tui", "tui.*", "demo", "demo.*"]
+include = ["austere", "austere.*"]
 
 [tool.uv]
 package = true
 
 [project.scripts]
-austere = "app.cli:main"
+austere = "austere.app.cli:main"
 
 [tool.ruff]
 line-length = 120
@@ -59,7 +53,6 @@ quote-style = "double"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-norecursedirs = ["tests/test_mcp"]
 markers = [
     "integration: tests that call the real DeepSeek API (requires DEEPSEEK_API_KEY)",
 ]

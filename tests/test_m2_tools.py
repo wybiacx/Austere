@@ -1,0 +1,976 @@
+from __future__ import annotations
+
+import json
+from contextlib import AsyncExitStack
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from austere.core.agents import build_react_graph
+from austere.core.artifacts import Artifact, ArtifactRef, InMemoryArtifactStore
+from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.llm import StreamChunk
+from austere.core.orchestration.engine import GraphEngine
+from austere.core.runtime.event import EventKind
+from austere.core.runtime.run import Run
+from austere.core.tools import ToolApprovalResult
+from austere.core.tools.executor import ToolExecutor
+from austere.core.tools.invocation import ToolInvocation
+from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
+from austere.core.tools.providers import (
+    MCPToolProvider,
+    RiskLevel,
+    create_default_mcp_server_configs,
+    load_mcp_server_configs,
+)
+from austere.core.tools.providers.local import LocalToolProvider
+from austere.core.tools.providers.mcp import MCPServerConfig
+
+
+class ToolThenFinalLLM:
+    def __init__(self, tool_name: str, args: str = '{"command": "run"}'):
+        self.calls = 0
+        self.tool_name = tool_name
+        self.args = args
+        self.messages_seen = []
+
+    async def generate_stream(self, messages, tools=None):
+        self.calls += 1
+        self.messages_seen.append(messages)
+        if self.calls == 1:
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="call_1")
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=self.tool_name)
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args=self.args)
+        else:
+            yield StreamChunk(delta_type="text", text="replanned")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+class RawToolCallLLM:
+    def __init__(self, tool_name: str, raw_args: str):
+        self.calls = 0
+        self.tool_name = tool_name
+        self.raw_args = raw_args
+
+    async def generate_stream(self, messages, tools=None):
+        self.calls += 1
+        if self.calls > 1:
+            yield StreamChunk(delta_type="text", text="done")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+            return
+        yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="call_1")
+        yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=self.tool_name)
+        yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args=self.raw_args)
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+class TwoToolThenFinalLLM:
+    def __init__(self):
+        self.calls = 0
+        self.messages_seen = []
+
+    async def generate_stream(self, messages, tools=None):
+        self.calls += 1
+        self.messages_seen.append(messages)
+        if self.calls == 1:
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="call_1")
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="bash")
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"command": "rm output.txt"}')
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_id="call_2")
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="echo")
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_args='{"command": "after"}')
+        else:
+            assert any(
+                message.get("role") == "tool" and "Do not delete files" in message.get("content", "")
+                for message in messages
+            )
+            assert any(
+                message.get("role") == "tool" and "skipped" in message.get("content", "") for message in messages
+            )
+            yield StreamChunk(delta_type="text", text="replanned")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+def _provider() -> LocalToolProvider:
+    provider = LocalToolProvider()
+    provider.register(
+        "bash",
+        "Run a command.",
+        {
+            "type": "object",
+            "properties": {"command": {"type": "string"}},
+            "required": ["command"],
+        },
+        lambda command: f"ran {command}",
+        risk=RiskLevel.RUNS_CODE,
+    )
+    provider.register(
+        "echo",
+        "Echo text.",
+        {
+            "type": "object",
+            "properties": {"command": {"type": "string"}},
+            "required": ["command"],
+        },
+        lambda command: command,
+    )
+    return provider
+
+
+def _approval_policy() -> PolicySet:
+    return PolicySet(
+        [
+            PolicyRule(
+                decision=PolicyDecision.REQUIRE_APPROVAL,
+                risks=frozenset({RiskLevel.RUNS_CODE}),
+                reason="code execution needs approval",
+                name="code_approval",
+            )
+        ]
+    )
+
+
+@pytest.mark.asyncio
+async def test_m2_tool_completed_event_preserves_arguments_for_tui_rendering():
+    executor = ToolExecutor(_provider())
+    events = []
+
+    await executor.execute(
+        ToolInvocation(
+            tool_name="echo",
+            arguments={"command": "hello"},
+            run_id="run-1",
+            node_id="tools",
+        ),
+        audit=events.append,
+    )
+
+    completed = [event for event in events if event.kind.value == EventKind.TOOL_CALL_COMPLETED.value]
+    assert completed
+    assert completed[-1].payload["arguments"] == {"command": "hello"}
+
+
+@pytest.mark.asyncio
+async def test_m2_approval_with_feedback_skips_remaining_tools_and_replans():
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "clean files"})
+    approvals = []
+
+    async def deny_with_feedback(invocation):
+        approvals.append(invocation)
+        return ToolApprovalResult(
+            approved=False,
+            feedback="Do not delete files; list candidates first.",
+            continue_batch=False,
+            continue_graph=True,
+        )
+
+    executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=deny_with_feedback)
+    run = Run(id="run_m2_feedback", memory=memory)
+    events = []
+
+    await GraphEngine(max_steps=10).run(
+        build_react_graph(TwoToolThenFinalLLM(), executor),
+        run,
+        on_event=events.append,
+    )
+
+    assert [approval.tool_name for approval in approvals] == ["bash"]
+    assert run.state.done is True
+    assert run.state.steps[-1].output.text == "replanned"
+    tool_observations = run.state.steps[2].output.tool_observations
+    assert tool_observations[0].result.status == "denied"
+    assert "Do not delete files" in tool_observations[0].result.text
+    assert tool_observations[1].result.metadata["skipped_after_denial"] is True
+    assert EventKind.APPROVAL_REQUIRED in {event.kind for event in events}
+    assert EventKind.POLICY_DECIDED in {event.kind for event in events}
+    assert EventKind.TOOL_DENIED in {event.kind for event in events}
+
+
+@pytest.mark.asyncio
+async def test_m2_approval_required_event_is_emitted_before_approval_callback():
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "run command"})
+    events = []
+    seen_before_callback = {}
+
+    def deny(_invocation):
+        seen_before_callback["approval_required"] = EventKind.APPROVAL_REQUIRED in {event.kind for event in events}
+        return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
+
+    executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=deny)
+    run = Run(id="run_m2_event_timing", memory=memory)
+
+    await GraphEngine(max_steps=10).run(
+        build_react_graph(ToolThenFinalLLM("bash"), executor),
+        run,
+        on_event=events.append,
+    )
+
+    assert seen_before_callback == {"approval_required": True}
+
+
+@pytest.mark.asyncio
+async def test_m2_approval_denial_without_feedback_stops_graph_after_tool_node():
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "run command"})
+
+    executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=lambda _inv: False)
+    run = Run(id="run_m2_stop", memory=memory)
+
+    await GraphEngine(max_steps=10).run(
+        build_react_graph(ToolThenFinalLLM("bash"), executor),
+        run,
+    )
+
+    assert run.state.done is True
+    assert [step.node_id for step in run.state.steps] == ["gate", "llm", "tools"]
+    observation = run.state.steps[-1].output.tool_observations[0]
+    assert observation.result.status == "denied"
+    assert observation.result.text == "User denied execution of tool 'bash'."
+
+
+@pytest.mark.asyncio
+async def test_m2_approval_feedback_does_not_force_graph_to_continue():
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "run command"})
+
+    def deny_with_feedback_and_stop(_invocation):
+        return ToolApprovalResult(
+            approved=False,
+            feedback="Explain this to the user.",
+            continue_batch=False,
+            continue_graph=False,
+        )
+
+    executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=deny_with_feedback_and_stop)
+    run = Run(id="run_m2_stop_with_feedback", memory=memory)
+
+    await GraphEngine(max_steps=10).run(
+        build_react_graph(ToolThenFinalLLM("bash"), executor),
+        run,
+    )
+
+    assert [step.node_id for step in run.state.steps] == ["gate", "llm", "tools"]
+    observation = run.state.steps[-1].output.tool_observations[0]
+    assert "Explain this to the user" in observation.result.text
+
+
+@pytest.mark.asyncio
+async def test_m2_policy_deny_does_not_request_approval_and_replans():
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "run command"})
+    approvals = []
+    policy = PolicySet(
+        [
+            PolicyRule(
+                decision=PolicyDecision.DENY,
+                tool_names=frozenset({"bash"}),
+                reason="blocked by policy",
+            )
+        ]
+    )
+    executor = ToolExecutor(_provider(), policy=policy, approval_callback=lambda inv: approvals.append(inv) or True)
+    run = Run(id="run_m2_policy_deny", memory=memory)
+
+    await GraphEngine(max_steps=10).run(
+        build_react_graph(ToolThenFinalLLM("bash"), executor),
+        run,
+    )
+
+    assert approvals == []
+    assert run.state.steps[-1].output.text == "replanned"
+    observation = run.state.steps[2].output.tool_observations[0]
+    assert observation.result.status == "denied"
+
+
+@pytest.mark.asyncio
+async def test_m2_policy_deny_can_stop_graph():
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "run command"})
+    policy = PolicySet(
+        [
+            PolicyRule(
+                decision=PolicyDecision.DENY,
+                tool_names=frozenset({"bash"}),
+                reason="hard block",
+                continue_graph=False,
+            )
+        ]
+    )
+    executor = ToolExecutor(_provider(), policy=policy)
+    run = Run(id="run_m2_policy_stop", memory=memory)
+
+    await GraphEngine(max_steps=10).run(
+        build_react_graph(ToolThenFinalLLM("bash"), executor),
+        run,
+    )
+
+    assert [step.node_id for step in run.state.steps] == ["gate", "llm", "tools"]
+
+
+@pytest.mark.asyncio
+async def test_m2_invalid_json_tool_call_emits_failure_event():
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "bad args"})
+    executor = ToolExecutor(_provider())
+    run = Run(id="run_m2_bad_json", memory=memory)
+    events = []
+
+    await GraphEngine(max_steps=10).run(
+        build_react_graph(RawToolCallLLM("echo", "{bad json"), executor),
+        run,
+        on_event=events.append,
+    )
+
+    assert EventKind.TOOL_INVOCATION_FAILED in {event.kind for event in events}
+    assert EventKind.TOOL_CALL_COMPLETED in {event.kind for event in events}
+    observation = run.state.steps[2].output.tool_observations[0]
+    assert observation.result.status == "error"
+    assert "Invalid JSON" in observation.result.text
+
+
+@pytest.mark.asyncio
+async def test_m2_tool_artifacts_are_stored_and_projected_as_summaries():
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "make artifact"})
+    provider = LocalToolProvider()
+    artifact = Artifact(name="report.txt", mime_type="text/plain", uri="/tmp/report.txt")
+    provider.register(
+        "make_artifact",
+        "Create an artifact.",
+        {"type": "object", "properties": {}, "required": []},
+        lambda: artifact,
+    )
+    executor = ToolExecutor(provider)
+    llm = ToolThenFinalLLM("make_artifact", "{}")
+    run = Run(id="run_m2_artifact", memory=memory)
+    events = []
+
+    await GraphEngine(max_steps=10).run(build_react_graph(llm, executor), run, on_event=events.append)
+
+    artifact_items = list(memory.items(kind=ItemKind.ARTIFACT))
+    tool_items = list(memory.items(kind=ItemKind.TOOL_RESULT))
+    assert len(artifact_items) == 1
+    assert artifact_items[0].content == artifact.to_ref()
+    assert tool_items[-1].content.result.artifacts == [artifact.to_ref()]
+    assert not hasattr(tool_items[-1].content.result.artifacts[0], "content")
+    assert run.artifacts.get(artifact.id) == artifact
+    assert "Artifacts:" in llm.messages_seen[-1][-1]["content"]
+    assert "report.txt" in llm.messages_seen[-1][-1]["content"]
+    event_kinds = [event.kind for event in events]
+    assert EventKind.POLICY_DECIDED in event_kinds
+    assert EventKind.TOOL_INVOCATION_STARTED in event_kinds
+    assert EventKind.TOOL_INVOCATION_COMPLETED in event_kinds
+
+
+class FakeMCPSession:
+    def __init__(self):
+        self.calls = []
+
+    async def list_tools(self):
+        return SimpleNamespace(
+            tools=[
+                SimpleNamespace(
+                    name="calculate",
+                    description="Calculate.",
+                    inputSchema={
+                        "type": "object",
+                        "properties": {"expression": {"type": "string"}},
+                        "required": ["expression"],
+                    },
+                )
+            ]
+        )
+
+    async def call_tool(self, name: str, arguments: dict):
+        self.calls.append((name, arguments))
+        return SimpleNamespace(content=[SimpleNamespace(text="4")], isError=False)
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_discovers_tools_and_invokes_session():
+    session = FakeMCPSession()
+    provider = MCPToolProvider(
+        [
+            MCPServerConfig(
+                name="safe",
+                command="unused",
+                risk_overrides={"calculate": RiskLevel.SAFE},
+            )
+        ],
+    )
+    provider._exit_stack = AsyncExitStack()
+    provider._sessions["safe"] = session
+    await provider._discover_tools(provider.server_configs[0], session)
+
+    definitions = provider.list()
+    result = await provider.invoke("calculate", {"expression": "2 + 2"})
+
+    assert definitions[0].name == "calculate"
+    assert definitions[0].provider == "mcp"
+    assert provider.schemas() == [
+        {
+            "type": "function",
+            "function": {
+                "name": "calculate",
+                "description": "Calculate.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"expression": {"type": "string"}},
+                    "required": ["expression"],
+                },
+            },
+        }
+    ]
+    assert result.status == "ok"
+    assert result.text == "4"
+    assert session.calls == [("calculate", {"expression": "2 + 2"})]
+
+
+def test_m2_mcp_provider_requires_connect_before_use():
+    provider = MCPToolProvider([{"name": "safe", "command": "unused"}])
+
+    with pytest.raises(RuntimeError, match="connect"):
+        provider.schemas()
+
+
+def test_m2_mcp_server_config_from_mapping_preserves_env_options():
+    config = MCPServerConfig.from_mapping(
+        {
+            "name": "bash",
+            "command": "python",
+            "minimal_env": True,
+            "env_allow": ["FOO", "BAR"],
+        }
+    )
+
+    assert config.minimal_env is True
+    assert config.env_allow == ["FOO", "BAR"]
+
+
+def test_m2_mcp_server_config_from_mapping_allows_http_without_command():
+    config = MCPServerConfig.from_mapping(
+        {
+            "name": "remote-filesystem",
+            "transport": "streamable-http",
+            "url": "http://127.0.0.1:8081/mcp",
+        }
+    )
+
+    assert config.command == ""
+    assert config.transport == "streamable-http"
+    assert config.url == "http://127.0.0.1:8081/mcp"
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_uses_server_default_risk_for_discovered_tools():
+    session = FakeMCPSession()
+    provider = MCPToolProvider(
+        [
+            MCPServerConfig(
+                name="remote",
+                command="unused",
+                default_risk=RiskLevel.RUNS_CODE,
+            )
+        ],
+    )
+    provider._exit_stack = AsyncExitStack()
+    provider._sessions["remote"] = session
+
+    await provider._discover_tools(provider.server_configs[0], session)
+
+    assert provider.list()[0].risk == RiskLevel.RUNS_CODE
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_uses_provider_default_risk_when_server_default_is_unset():
+    session = FakeMCPSession()
+    provider = MCPToolProvider(
+        [MCPServerConfig(name="remote", command="unused")],
+        default_risk=RiskLevel.DANGEROUS,
+    )
+    provider._exit_stack = AsyncExitStack()
+    provider._sessions["remote"] = session
+
+    await provider._discover_tools(provider.server_configs[0], session)
+
+    assert provider.list()[0].risk == RiskLevel.DANGEROUS
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_risk_overrides_server_default_risk():
+    session = FakeMCPSession()
+    provider = MCPToolProvider(
+        [
+            MCPServerConfig(
+                name="remote",
+                command="unused",
+                default_risk=RiskLevel.DANGEROUS,
+                risk_overrides={"calculate": RiskLevel.SAFE},
+            )
+        ],
+    )
+    provider._exit_stack = AsyncExitStack()
+    provider._sessions["remote"] = session
+
+    await provider._discover_tools(provider.server_configs[0], session)
+
+    assert provider.list()[0].risk == RiskLevel.SAFE
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_rejects_duplicate_discovered_tool_names():
+    provider = MCPToolProvider(
+        [
+            MCPServerConfig(name="first", command="unused"),
+            MCPServerConfig(name="second", command="unused"),
+        ],
+    )
+    provider._exit_stack = AsyncExitStack()
+
+    await provider._discover_tools(provider.server_configs[0], FakeMCPSession())
+
+    with pytest.raises(RuntimeError, match="Duplicate MCP tool name 'calculate'.*'first'.*'second'"):
+        await provider._discover_tools(provider.server_configs[1], FakeMCPSession())
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_connect_discovers_tools_and_closes(monkeypatch):
+    captured = {}
+    closed = {"stdio": False, "session": False}
+
+    class FakeStdioContext:
+        async def __aenter__(self):
+            return "read", "write"
+
+        async def __aexit__(self, exc_type, exc, tb):
+            closed["stdio"] = True
+
+    class FakeClientSession:
+        def __init__(self, read, write):
+            captured["session_args"] = (read, write)
+            self.calls = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            closed["session"] = True
+
+        async def initialize(self):
+            captured["initialized"] = True
+
+        async def list_tools(self):
+            return SimpleNamespace(
+                tools=[
+                    SimpleNamespace(
+                        name="calculate",
+                        description="Calculate.",
+                        inputSchema={"type": "object", "properties": {}},
+                    )
+                ]
+            )
+
+        async def call_tool(self, name: str, arguments: dict):
+            self.calls.append((name, arguments))
+            return SimpleNamespace(content=[SimpleNamespace(text="ok")], isError=False)
+
+    def fake_stdio_client(params):
+        captured["params"] = params
+        return FakeStdioContext()
+
+    monkeypatch.setattr("austere.core.tools.providers.mcp.stdio_client", fake_stdio_client)
+    monkeypatch.setattr("austere.core.tools.providers.mcp.ClientSession", FakeClientSession)
+
+    provider = MCPToolProvider([MCPServerConfig(name="safe", command="python", args=["-m", "server"])])
+    await provider.connect()
+
+    assert provider.schemas()[0]["function"]["name"] == "calculate"
+    assert captured["params"].command == "python"
+    assert captured["session_args"] == ("read", "write")
+    assert captured["initialized"] is True
+    result = await provider.invoke("calculate", {})
+    assert result.status == "ok"
+
+    await provider.close()
+    assert closed == {"stdio": True, "session": True}
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_unwraps_http_connect_error_from_exception_group(monkeypatch):
+    class FailingHTTPContext:
+        async def __aenter__(self):
+            raise ExceptionGroup("unhandled errors in a TaskGroup", [httpx.ConnectError("refused")])
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+    monkeypatch.setattr(
+        "austere.core.tools.providers.mcp.streamable_http_client",
+        lambda *args, **kwargs: FailingHTTPContext(),
+    )
+
+    provider = MCPToolProvider(
+        [
+            MCPServerConfig(
+                name="remote-filesystem",
+                transport="streamable-http",
+                url="http://127.0.0.1:59999/mcp",
+            )
+        ]
+    )
+
+    with pytest.raises(RuntimeError, match="Cannot reach MCP server 'remote-filesystem'"):
+        await provider.connect()
+
+    assert provider.connected is False
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_unwraps_http_timeout_from_exception_group(monkeypatch):
+    class FailingHTTPContext:
+        async def __aenter__(self):
+            raise ExceptionGroup("unhandled errors in a TaskGroup", [httpx.ReadTimeout("timed out")])
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+    monkeypatch.setattr(
+        "austere.core.tools.providers.mcp.streamable_http_client",
+        lambda *args, **kwargs: FailingHTTPContext(),
+    )
+
+    provider = MCPToolProvider(
+        [
+            MCPServerConfig(
+                name="remote-filesystem",
+                transport="streamable-http",
+                url="http://127.0.0.1:59999/mcp",
+            )
+        ]
+    )
+
+    with pytest.raises(RuntimeError, match="Timed out connecting to MCP server 'remote-filesystem'"):
+        await provider.connect()
+
+    assert provider.connected is False
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_close_resets_state_even_when_aclose_raises():
+    provider = MCPToolProvider([MCPServerConfig(name="safe", command="python")])
+
+    class FailingStack:
+        async def aclose(self):
+            raise RuntimeError("boom")
+
+    provider._exit_stack = FailingStack()
+    provider._sessions["safe"] = object()
+    provider._tool_map["t"] = "safe"
+    provider._schemas.append({"function": {"name": "t"}})
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await provider.close()
+
+    assert provider._exit_stack is None
+    assert provider._sessions == {}
+    assert provider._tool_map == {}
+    assert provider._schemas == []
+
+    # Second close on a now-reset provider is a no-op (not a double exception).
+    await provider.close()
+
+
+def test_m2_mcp_config_factory_builds_default_server_configs(monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+
+    sandbox = create_default_mcp_server_configs(mode="sandbox")
+    host = create_default_mcp_server_configs(mode="host", workspace=["/tmp/work"])
+
+    assert [config.name for config in sandbox] == ["safe"]
+    assert sandbox[0].args[:2] == ["-m", "austere.core.mcp.servers.safe_server"]
+    assert sandbox[0].env == {"TAVILY_API_KEY": "tvly-test"}
+    assert sandbox[0].risk_overrides["web_search"] == RiskLevel.NETWORK
+    assert [config.name for config in host] == ["safe", "filesystem", "bash"]
+    filesystem = next(config for config in host if config.name == "filesystem")
+    bash = next(config for config in host if config.name == "bash")
+    assert filesystem.args[:2] == ["-m", "austere.core.mcp.servers.filesystem_server"]
+    assert bash.args[:2] == ["-m", "austere.core.mcp.servers.bash_server"]
+    assert filesystem.risk_overrides["write_file"] == RiskLevel.WRITES_FS
+    assert filesystem.risk_overrides["update_file"] == RiskLevel.WRITES_FS
+    assert bash.risk_overrides["bash"] == RiskLevel.RUNS_CODE
+
+
+def test_m2_load_mcp_server_configs_loads_multiple_servers_with_independent_auth(monkeypatch, tmp_path):
+    monkeypatch.setenv("MCP_FS_TOKEN", "fs-token")
+    monkeypatch.setenv("MCP_BASH_TOKEN", "bash-token")
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "filesystem",
+                        "transport": "streamable-http",
+                        "url": "http://127.0.0.1:8081/mcp",
+                        "default_risk": "writes_fs",
+                        "auth": {"type": "bearer", "token_env": "MCP_FS_TOKEN"},
+                    },
+                    {
+                        "name": "bash",
+                        "transport": "streamable-http",
+                        "url": "http://127.0.0.1:8082/mcp",
+                        "default_risk": "runs_code",
+                        "auth": {"type": "bearer", "token_env": "MCP_BASH_TOKEN"},
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    configs = load_mcp_server_configs(config_path)
+
+    assert [config.name for config in configs] == ["filesystem", "bash"]
+    assert [config.headers for config in configs] == [
+        {"Authorization": "Bearer fs-token"},
+        {"Authorization": "Bearer bash-token"},
+    ]
+    assert configs[0].default_risk == RiskLevel.WRITES_FS
+    assert configs[1].default_risk == RiskLevel.RUNS_CODE
+
+
+def test_m2_load_mcp_server_configs_loads_mixed_stdio_and_http(monkeypatch, tmp_path):
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "safe",
+                        "transport": "stdio",
+                        "command": "python",
+                        "args": ["-m", "austere.core.mcp.servers.safe_server"],
+                        "default_risk": "safe",
+                        "env": {"TAVILY_API_KEY": "${TAVILY_API_KEY}", "OMITTED": "${MISSING_VAR}"},
+                        "risk_overrides": {"web_search": "network"},
+                    },
+                    {
+                        "name": "remote",
+                        "transport": "streamable-http",
+                        "url": "http://127.0.0.1:8083/mcp",
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    configs = load_mcp_server_configs(config_path)
+
+    assert configs[0].transport == "stdio"
+    assert configs[0].env == {"TAVILY_API_KEY": "tvly-test"}
+    assert configs[0].risk_overrides["web_search"] == RiskLevel.NETWORK
+    assert configs[1].transport == "streamable-http"
+    assert configs[1].default_risk == RiskLevel.DANGEROUS
+
+
+def test_m2_load_mcp_server_configs_expands_current_python_placeholder(tmp_path):
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "safe",
+                        "transport": "stdio",
+                        "command": "${AUSTERE_PYTHON}",
+                        "args": ["-m", "austere.core.mcp.servers.safe_server"],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    configs = load_mcp_server_configs(config_path)
+
+    assert configs[0].command
+    assert configs[0].command.endswith("python") or "python" in configs[0].command
+
+
+def test_m2_load_mcp_server_configs_expands_scalar_env_placeholders(monkeypatch, tmp_path):
+    monkeypatch.setenv("REMOTE_MCP_URL", "http://127.0.0.1:8081/mcp")
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "remote",
+                        "transport": "streamable-http",
+                        "url": "${REMOTE_MCP_URL}",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    configs = load_mcp_server_configs(config_path)
+
+    assert configs[0].url == "http://127.0.0.1:8081/mcp"
+
+
+def test_m2_load_mcp_server_configs_rejects_missing_scalar_env_placeholder(tmp_path):
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "remote",
+                        "transport": "streamable-http",
+                        "url": "${MISSING_REMOTE_MCP_URL}",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="MISSING_REMOTE_MCP_URL"):
+        load_mcp_server_configs(config_path)
+
+
+def test_m2_load_mcp_server_configs_requires_json_file(tmp_path):
+    config_path = tmp_path / "mcp.servers.toml"
+    config_path.write_text("", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="JSON"):
+        load_mcp_server_configs(config_path)
+
+
+def test_m2_load_mcp_server_configs_rejects_missing_auth_env(monkeypatch, tmp_path):
+    monkeypatch.delenv("MCP_FS_TOKEN", raising=False)
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "filesystem",
+                        "transport": "streamable-http",
+                        "url": "http://127.0.0.1:8081/mcp",
+                        "auth": {"type": "bearer", "token_env": "MCP_FS_TOKEN"},
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="MCP_FS_TOKEN"):
+        load_mcp_server_configs(config_path)
+
+
+def test_m2_load_mcp_server_configs_rejects_duplicate_server_names(tmp_path):
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {"name": "remote", "transport": "streamable-http", "url": "http://127.0.0.1:8081/mcp"},
+                    {"name": "remote", "transport": "streamable-http", "url": "http://127.0.0.1:8082/mcp"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="Duplicate MCP server name"):
+        load_mcp_server_configs(config_path)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"servers": []},
+        {"servers": "remote"},
+    ],
+)
+def test_m2_load_mcp_server_configs_requires_non_empty_servers_list(tmp_path, payload):
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="servers"):
+        load_mcp_server_configs(config_path)
+
+
+def test_m2_load_mcp_server_configs_rejects_unsupported_auth_type(tmp_path):
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "remote",
+                        "transport": "streamable-http",
+                        "url": "http://127.0.0.1:8081/mcp",
+                        "auth": {"type": "basic", "token_env": "MCP_TOKEN"},
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="unsupported auth.type"):
+        load_mcp_server_configs(config_path)
+
+
+@pytest.mark.parametrize(
+    ("server", "error"),
+    [
+        ({"name": "remote", "transport": "sse", "url": "http://127.0.0.1:8081/mcp"}, "unsupported transport"),
+        ({"name": "safe", "transport": "stdio"}, "must define 'command'"),
+        ({"name": "remote", "transport": "streamable-http"}, "must define 'url'"),
+    ],
+)
+def test_m2_load_mcp_server_configs_validates_server_shape(tmp_path, server, error):
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(json.dumps({"servers": [server]}), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=error):
+        load_mcp_server_configs(config_path)
+
+
+def test_m2_mcp_config_factory_requires_workspace_for_host_tools():
+    with pytest.raises(ValueError, match="workspace"):
+        create_default_mcp_server_configs(servers=["filesystem"], mode="host")
+
+
+def test_m2_in_memory_artifact_store_preserves_insertion_order():
+    store = InMemoryArtifactStore()
+    first = Artifact(name="first.txt")
+    second = Artifact(name="second.txt")
+
+    store.put(first)
+    store.put(second)
+
+    assert store.get(first.id) == first
+    assert store.ref(first.id) == first.to_ref()
+    assert store.list() == [first, second]
+
+
+def test_m2_artifact_ref_keeps_large_content_out_of_memory_items():
+    artifact = Artifact(name="large.txt", content="x" * 10_000)
+    ref = artifact.to_ref()
+
+    assert isinstance(ref, ArtifactRef)
+    assert ref.id == artifact.id
+    assert not hasattr(ref, "content")

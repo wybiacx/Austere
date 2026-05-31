@@ -1,43 +1,46 @@
-import sys
-from unittest.mock import AsyncMock
+from __future__ import annotations
 
-import pytest
-
-from tui import prompt
+from austere.tui.prompt import PROMPT_STYLE, _build_select_app
+from austere.tui.theme import PALETTE
 
 
-@pytest.mark.asyncio
-async def test_select_prompt_fallback_ignores_empty_input(monkeypatch):
-    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
-    monkeypatch.setattr(prompt, "read_prompt", AsyncMock(side_effect=["", "f"]))
+def _style_rules() -> dict[str, str]:
+    return dict(PROMPT_STYLE.style_rules)
 
-    result = await prompt.select_prompt(
-        "select",
+
+def test_select_prompt_menu_styles_use_default_background():
+    rules = _style_rules()
+
+    for name in ("menu", "menu.title", "menu.selected", "menu.item", "menu.marker", "menu.hint", "selected"):
+        style = rules[name]
+        assert "bg:default" in style
+        assert "noreverse" in style
+
+
+def test_select_prompt_menu_uses_prompt_accent():
+    rules = _style_rules()
+
+    for name in ("menu.title", "menu.selected", "menu.marker", "menu.hint", "selected"):
+        assert PALETTE["accent"] in rules[name]
+
+
+def test_bottom_toolbar_uses_prompt_accent():
+    rules = _style_rules()
+
+    for name in ("toolbar.key", "toolbar.sep"):
+        assert PALETTE["accent"] in rules[name]
+    assert PALETTE["accent"] not in rules["toolbar.value"]
+    assert "ansiwhite" in rules["toolbar.value"]
+    assert "ansiwhite" in rules["toolbar.hint"]
+
+
+def test_select_prompt_app_window_uses_menu_style():
+    app = _build_select_app(
+        "select an action",
         [
-            ("approve", "同意执行"),
-            ("deny", "拒绝执行"),
-            ("feedback", "拒绝并反馈"),
+            ("approve", "approve · execute the tool"),
+            ("deny", "deny · cancel this call"),
         ],
     )
 
-    assert result == "feedback"
-    assert prompt.read_prompt.await_count == 2
-
-
-def test_build_select_prompt_app_uses_current_prompt_toolkit_api():
-    app = prompt.build_select_prompt_app(
-        "select",
-        [
-            ("approve", "同意执行"),
-            ("deny", "拒绝执行"),
-            ("feedback", "拒绝并反馈"),
-        ],
-    )
-
-    assert app is not None
-
-
-def test_make_prompt_session_with_shift_tab_binding():
-    session = prompt.make_prompt_session()
-
-    assert session is not None
+    assert app.layout.container.style == "class:menu"

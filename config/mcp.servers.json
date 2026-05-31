@@ -24,7 +24,7 @@
       "name": "safe",
       "transport": "stdio",
       "command": "${AUSTERE_PYTHON}",
-      "args": ["-m", "core_v2.mcp.servers.safe_server"],
+      "args": ["-m", "austere.core.mcp.servers.safe_server"],
       "default_risk": "safe",
       "env": {
         "TAVILY_API_KEY": "${TAVILY_API_KEY}"
