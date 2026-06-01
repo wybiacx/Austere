@@ -74,7 +74,7 @@ tests/tui/            # TUI regression tests
 - **Slash-command screens cross the boundary as typed view models.** `Screens.print_messages` / `print_stats` / `print_tools` / `print_runs` / `print_summary` / `print_run_replay` take dataclasses from `austere.app.views` (`MessagesView`, `StatsView`, `ToolsView`, `RunsView`, `SummaryView`, `ReplayView`). Slash-command handlers in `repl.py` call `build_*_view(runtime|memory)` and pass the result through. `austere/tui/renderer.py` must not import or call `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs` — `tests/test_app_views.py` greps the renderer source to enforce this.
 - **User stop is a frontend signal, not a TUI dependency.** `Frontend.wait_for_stop_signal()` returns `StopSignal`; `repl.py` races it with the active runner, writes `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` into `RunState.data`, and cancels the graph task. Core nodes may read `austere.core.runtime.interrupts`, but app/runtime/orchestration code must not import TUI constants or key names.
 - **Approval auto/manual is a `PolicySet.auto_approve` field**, not a UI global. `ToolExecutor._approve` short-circuits on it; frontends flip it via `toggle_approval_auto()` against the same `PolicySet` instance the executor holds.
-- `RunState.current_node` is a persistence/resume contract: it means the next node to execute, or `None` when complete.
+- `RunState.current_node` is a persistence/resume contract: it means the next node to execute, the node that paused, or `None` when complete.
 - `RunState.pending_tool_calls` is the LLM-to-tool-node contract. If a turn stops after tool calls are emitted but before tool results are recorded, `AgentRuntimeV2.begin_turn()` must synthesize denied `ToolObservation`s before accepting a redirecting user prompt.
 - `NodeResult.message_metadata` is the lightweight way for a node to attach metadata to its own `messages` by index; `GraphEngine` merges that into `MemoryStore` metadata. Do not wrap messages in a parallel message abstraction or put memory metadata inside provider-shaped message dicts.
 - `AdaptiveHistoryBuilder` only projects context. LLM-backed summarization belongs in `SummarizeNode`.
@@ -83,7 +83,7 @@ tests/tui/            # TUI regression tests
 ## Current Graphs
 
 ```text
-ReAct:      gate -> [llm|compact], llm -> [tools|END], tools/compact -> gate
+ReAct:      gate -> [llm|compact], llm -> [tools|human], tools/compact/human -> gate
 PlanSolve:  planner -> executor <-> executor_tools -> summarizer
 Reflection: generator <-> generator_tools -> critic -> improver <-> improver_tools
 ```
@@ -98,8 +98,16 @@ Resume is node-boundary based:
 
 - before node execution, `current_node` points to the node about to run
 - after successful routing, `current_node` points to the next node
+- after graph pause, `current_node` points to the paused node
 - after graph completion, `current_node` is `None`
 - after node failure, `current_node` remains at the failed node
+
+For ReAct, a normal final LLM response routes to `HumanNode`, which marks
+`awaiting_human` and returns `NodeResult(pause=True)`. This is a waiting state,
+not graph completion: snapshots show `done=False` and `current_node="human"`.
+`/resume` continues executable incomplete runs, but waiting runs need the next
+ordinary user message; `AgentRuntimeV2.begin_turn()` marks `human_input_ready`
+and resumes through `human -> gate`.
 
 Do not serialize graph callables, LLM instances, providers, or approval callbacks into snapshots.
 

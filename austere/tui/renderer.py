@@ -68,7 +68,7 @@ def print_help() -> None:
         ("/tools", "list available tools"),
         ("/save", "save current run snapshot"),
         ("/runs", "list saved run snapshots"),
-        ("/resume [id|latest]", "load and continue an incomplete run"),
+        ("/resume [id|latest]", "load a run; continue if executable"),
         ("/approval", "toggle manual/auto approval (shift+tab)"),
     ]
     console.print()

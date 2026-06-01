@@ -148,7 +148,7 @@ uv run pytest
 | `/tools` | 列出可用工具 |
 | `/save` | 把当前 run 写到磁盘快照 |
 | `/runs` | 列出已保存的 run 快照 |
-| `/resume [ID\|latest]` | 加载快照并从 node boundary 继续 |
+| `/resume [ID\|latest]` | 加载快照；可执行的未完成 run 会从 node boundary 继续，waiting run 会等待下一条用户消息 |
 | `/approval` | 切换 manual / auto 审批模式 |
 | `/exit`, `/quit` | 退出 |
 
@@ -189,11 +189,11 @@ host 模式默认开三组本地 stdio server：POSIX 上是 `safe` / `filesyste
 ### Run 持久化
 
 ```bash
---resume                               # 加载最近的未完成 run 并继续
+--resume                               # 加载最近的 run；可执行时继续，waiting 时等待输入
 --resume <RUN_ID>                      # 加载指定 run
 ```
 
-snapshot 默认写在 `~/.austere/<run_id>/snapshot.json`。
+snapshot 默认写在 `~/.austere/<run_id>/snapshot.json`。ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human` pause：快照中 `done=false`、`current_node="human"`，`/runs` 会显示 `waiting`。这类 run 加载后不会自动 `/resume`，需要输入下一条普通消息继续对话。
 
 ### 环境变量
 
@@ -293,6 +293,7 @@ async def main():
     await runtime.start(approval_callback=frontend.request_tool_approval)
     run = await run_react_v2(runtime, "你的问题", frontend)
     print(list(run.memory.items()))
+    print(run.state.current_node)  # 普通最终回复后通常是 "human"，等待下一条用户输入
 
 
 asyncio.run(main())
@@ -302,7 +303,7 @@ asyncio.run(main())
 
 ## 已知限制
 
-- resume 粒度是 node boundary，不保证 LLM stream 中途恢复。
+- resume 粒度是 node boundary，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续，而不是直接 `/resume`。
 - 手动停止 LLM stream 会保存 partial assistant message 和 interrupted metadata，但恢复仍从下一个用户输入或 node boundary 语义继续，不做 token 级续写。
 - 危险工具调用还没有完整 invocation journal，因此不保证 mid-tool crash 的 exactly-once 语义。
 - bash sandbox 依赖 Linux `unshare --net` 做网络隔离；host 模式有路径检查、命令 blocklist、资源限制、敏感 env 过滤和输出截断，但不是完整文件系统沙箱。Windows 使用 `shell_server`/`shell` 工具，默认只支持 host 模式。

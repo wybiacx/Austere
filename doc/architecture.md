@@ -72,12 +72,15 @@ approval 面板是 `TerminalFrontend.request_tool_approval` 的一部分，不�
 
 - node 执行前，`RunState.current_node` 指向即将执行的 node
 - node 成功并完成路由后，`current_node` 指向下一个 node
+- graph pause 后，`current_node` 指向暂停的 node
 - graph 完成后，`current_node = None`
 - node 失败后，`current_node` 保持失败 node，供恢复时重试
 
 snapshot 不序列化 `CompiledGraph`、node callable、LLM/provider/executor 实例或 approval callback。恢复时由 app 层重新装配 graph，再把恢复出来的 `Run` 交给 `GraphEngine`。
 
-如果运行在 LLM 已经写出 tool calls、但 tool result 尚未写入时中断，`RunState.data[InterruptStateKey.CANCEL_REASON]` 会保存中断原因。下一次普通用户输入会由 `AgentRuntimeV2.begin_turn()` 为所有 pending tool calls 补 synthetic denied `ToolObservation`，让 OpenAI-shaped chat history 重新合法；`/resume` 则继续同一个未完成运行。
+如果运行在 LLM 已经写出 tool calls、但 tool result 尚未写入时中断，`RunState.data[InterruptStateKey.CANCEL_REASON]` 会保存中断原因。下一次普通用户输入会由 `AgentRuntimeV2.begin_turn()` 为所有 pending tool calls 补 synthetic denied `ToolObservation`，让 OpenAI-shaped chat history 重新合法；`/resume` 则继续同一个可执行的未完成运行。
+
+ReAct 的普通最终回复会路由到 `HumanNode`，暂停在 `current_node="human"` 并设置 `awaiting_human`。这是等待用户输入的 pause，不是完成状态：snapshot 中 `done=false`，`/runs` 显示 `waiting`。加载 waiting run 后，用户输入下一条普通消息时会设置 `human_input_ready`，再从 `human -> gate` 继续。
 
 LLM stream 阶段收到用户 stop 时，`LLMNode` 保存已生成的可见文本并附加停止 marker，同时通过 `NodeResult.message_metadata` 写入 `interrupted` / `partial` / `reason` / `canceled_by` 等 memory metadata。工具阶段收到用户 stop 时，`ToolNode` 保留已完成 observation，并把当前和剩余 tool calls 记录为 denied/canceled observation。
 

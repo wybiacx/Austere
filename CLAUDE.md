@@ -17,7 +17,7 @@ uv run ruff check .
 uv run ruff format .
 
 uv run python -m austere                                # default: deepseek + ReAct + MCP host mode
-uv run python -m austere --resume [RUN_ID|latest]       # resume from node boundary
+uv run python -m austere --resume [RUN_ID|latest]       # load a run; executable runs resume from node boundary
 uv run python -m austere --no-mcp                       # local bounded safe tools only
 uv run python -m austere --mcp-mode sandbox             # default safe-only sandbox server set
 uv run python -m austere --mcp-config config/mcp.servers.json
@@ -40,7 +40,7 @@ The repo is intentionally layered. Crossing these boundaries is the most common 
 
 - **`austere/core/`** — pure reusable runtime. No CLI or terminal code.
   - `runtime/`: `Run`, `RunState`, `Step`, typed `Event`/`EventKind`
-  - `orchestration/`: `Graph` (pure topology), `CompiledGraph`, `GraphEngine`, `Node` and concrete nodes (`ContextGateNode`, `LLMNode`, `ToolNode`, `SummarizeNode`)
+  - `orchestration/`: `Graph` (pure topology), `CompiledGraph`, `GraphEngine`, `Node` and concrete nodes (`ContextGateNode`, `LLMNode`, `ToolNode`, `SummarizeNode`, `HumanNode`)
   - `context/`: `MemoryStore`, `AdaptiveHistoryBuilder` (projection only — no summarization)
   - `llm/`: OpenAI-compatible adapter with DeepSeek/OpenRouter/local providers, `LLMFactory`
   - `tools/`: schema/call/result/observation types, `PolicySet`, `ToolExecutor`, local + MCP providers
@@ -54,8 +54,12 @@ The CLI currently wires **only ReAct**. PlanSolve and Reflection stay as reusabl
 
 ReAct graph topology:
 ```text
-gate -> [llm | compact],  llm -> [tools | END],  tools -> gate,  compact -> gate
+gate -> [llm | compact],  llm -> [tools | human],  tools/compact/human -> gate
 ```
+
+Current ReAct does not complete after a normal final LLM response. It routes
+to `HumanNode`, records a graph pause, and waits for the next ordinary user
+message before continuing.
 
 ## Load-Bearing Invariants
 
@@ -66,7 +70,8 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 - **TUI renderers consume view models, not runtime objects.** `austere/tui/renderer.py` may not read `runtime.*`, `memory.items()`, `executor.provider`, or `list_saved_runs`. Slash commands build a typed view model in `repl.py` (via `austere.app.views.build_*_view`) and pass it through `frontend.print_*`. `tests/test_app_views.py::test_tui_renderer_does_not_reach_into_runtime_or_memory_objects` greps the renderer source for forbidden tokens and fails if any reach-back returns.
 - **User stop stays UI-neutral.** `Frontend.wait_for_stop_signal()` returns `StopSignal`; `repl.py` races it against the active runner and records `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` in `RunState.data` before canceling the graph task. `LLMNode` and `ToolNode` read only `austere.core.runtime.interrupts`; never thread TUI key names or terminal details into core/app runtime code.
 - **Approval auto/manual is a `PolicySet` field, not UI state.** `ToolExecutor._approve()` short-circuits on `policy.auto_approve`. Frontends flip it via `toggle_approval_auto()`, which mutates the same `PolicySet` the executor consults. Never reintroduce a UI-side global for this.
-- **`RunState.current_node` is the node-boundary resume contract.** Before a node runs it points to that node; after successful routing it points to the next; on graph completion it's `None`; on failure it stays at the failed node.
+- **`RunState.current_node` is the node-boundary resume contract.** Before a node runs it points to that node; after successful routing it points to the next; on graph pause it points to the paused node; on graph completion it's `None`; on failure it stays at the failed node.
+- **ReAct waiting-human pause is not completion.** A normal final LLM response routes to `HumanNode`, which sets `awaiting_human` and returns `NodeResult(pause=True)`. Snapshots show `done=False` and `current_node="human"`; `/runs` reports this as `waiting`. `/resume` continues executable incomplete runs, but waiting runs need the next ordinary user message. `AgentRuntimeV2.begin_turn()` then marks `human_input_ready` and resumes through `human -> gate`.
 - **`RunState.pending_tool_calls` is the LLM→tool-node contract.** If a turn is interrupted after the LLM emits tool calls but before observations are recorded, `AgentRuntimeV2.begin_turn()` must synthesize denied `ToolObservation`s before accepting a redirecting user prompt — otherwise the OpenAI-shaped chat history becomes invalid.
 - **Message metadata belongs in memory metadata.** `NodeResult.message_metadata` maps result message indexes to metadata that `GraphEngine` merges into `MemoryStore`. Keep provider-shaped message dicts provider-shaped; do not add wrapper objects or embed metadata into message payloads.
 - **Snapshots never serialize callables.** No `CompiledGraph`, node callable, LLM/provider/executor instance, or approval callback. The app layer reassembles the graph on resume.
@@ -87,7 +92,7 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 
 ## Persistence
 
-`FileRunStore` writes `~/.austere/<run_id>/snapshot.json`. Resume is node-boundary based (see invariants above). Danger-tool calls do **not** yet have a full invocation journal — exactly-once semantics across mid-tool crashes are not guaranteed.
+`FileRunStore` writes `~/.austere/<run_id>/snapshot.json`. Resume is node-boundary based (see invariants above). ReAct waiting-human pauses are persisted as incomplete waiting runs, not completed runs. Danger-tool calls do **not** yet have a full invocation journal — exactly-once semantics across mid-tool crashes are not guaranteed.
 
 ## Verification Policy
 

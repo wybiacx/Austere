@@ -5,7 +5,7 @@ Usage:
   austere --no-mcp                     # local tools only
   austere --mcp-mode sandbox           # sandbox mode
   austere --provider openrouter
-  austere --resume                    # load latest saved run and continue if incomplete
+  austere --resume                    # load latest saved run; continue if executable
   austere --resume <run-id>           # load a specific saved run
   austere --mcp-workspace /foo,/bar    # custom workspace paths
   austere --mcp-config ./mcp.servers.json
@@ -102,7 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
         const="latest",
         default=None,
         metavar="RUN_ID",
-        help="Load a saved run snapshot and continue it if incomplete (default: latest)",
+        help="Load a saved run snapshot; executable incomplete runs continue, waiting runs await input",
     )
     return parser
 

@@ -28,20 +28,20 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - M3：实现 `AdaptiveHistoryBuilder`、`ContextGateNode`、`SummarizeNode` 和 compact route。
 - M4：typed runtime event 接入 Rich TUI，并通过 `austere` CLI 提供 ReAct REPL。
 - M5：实现 schema-versioned run snapshot、`FileRunStore`、node-boundary checkpoint/resume、`/runs`、`/save`、`/resume` 和 CLI `--resume`。
-- M5 后续硬化：pending tool calls 中断后记录 `InterruptStateKey.CANCEL_REASON`，下一次 redirect prompt 前合成 denied tool observations；snapshot 顶层事件去重，只保留 graph-level events；TUI 支持 `Esc` 停止当前轮。
+- M5 后续硬化：pending tool calls 中断后记录 `InterruptStateKey.CANCEL_REASON`，下一次 redirect prompt 前合成 denied tool observations；snapshot 顶层事件去重，只保留 graph-level events；TUI 支持 `Esc` 停止当前轮；ReAct 引入 `HumanNode` 和 graph pause，让普通最终回复后等待下一条用户输入。
 
 ## 当前核心原则
 
 - Memory 不等于 provider messages；`MemoryStore` 存真实记忆，`ContextBuilder` 负责投影。
 - Graph 是纯拓扑；`CompiledGraph` 承载 context builder、initial state 和 metadata。
 - node 间 tool call 主协议是 `RunState.pending_tool_calls`。
-- 普通新输入可以 redirect 一个未完成运行，但必须先补齐 pending tool calls 的 synthetic denied observations；`/resume` 才表示继续原任务。
+- 普通新输入可以 redirect 一个未完成运行，但必须先补齐 pending tool calls 的 synthetic denied observations；`/resume` 表示继续可执行的原任务。ReAct waiting-human pause 是例外：下一条普通用户消息才是继续入口。
 - `LLMNode` 只调用模型，不持有工具 executor。
 - `ToolNode` 只适配 graph/runtime 语义，工具策略统一交给 `ToolExecutor.execute()`。
 - tools 层发 `ToolAuditEvent`，由 `ToolNode` 适配成 runtime `EventKind`。
 - 大型工具结果进入 `Run.artifacts`，memory/context 只保留 `ArtifactRef` 和 summary。
 - compact 是显式 graph 路径，不是 context builder 的隐式副作用。
-- resume 粒度固定为 node boundary，`RunState.current_node` 永远表示下一次要执行的 node。
+- resume 粒度固定为 node boundary，`RunState.current_node` 表示下一次要执行的 node，或 graph pause 时的暂停 node。
 - 应用层 (`app/`) 不依赖具体 UI：通过 `austere.app.frontend.Frontend` Protocol 与前端解耦。`TerminalFrontend` 是终端实现，`NullFrontend` 是 headless/SDK 默认实现，使得 `run_react_v2` 等可以在无 UI 环境下执行。
 - 用户停止当前轮是 `Frontend.wait_for_stop_signal()` 返回的 UI-neutral `StopSignal`；app 层负责取消 graph task 并写入 `RunState.data`，core 节点只读取 `austere.core.runtime.interrupts` 中的状态枚举。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 的 view-model dataclass；tui renderer 不直接读 runtime/memory/provider/persistence 对象，第二种前端（Web/SDK）可以复用同一组 view model。
@@ -77,7 +77,7 @@ MCP 默认组合：host mode 在 POSIX 上启用 `safe`、`filesystem`、`bash`�
 ## 后续问题
 
 - 是否把 PlanSolve / Reflection 暴露为 CLI mode。
-- 是否引入 `HumanApprovalNode` 或 graph-level pause/resume。
+- 是否引入 `HumanApprovalNode`，以及是否把当前 ReAct `human` pause 扩展成更通用的多类人工输入节点。
 - 是否增加 tool invocation journal，尤其是 `WRITES_FS` / `RUNS_CODE` 崩溃后的 exactly-once 或人工确认语义。
 - artifact store 是否增加文件系统或对象存储后端。
 - compact 是否支持 rolling multi-summary 和更精细的 tool schema 预算策略。

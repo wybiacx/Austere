@@ -55,6 +55,8 @@ tests/
 
 当上一轮在 pending tool calls 尚未写入 tool result 时停止，`AgentRuntimeV2.begin_turn()` 会在下一次普通用户输入前把这些 pending calls 记录为 synthetic denied `ToolObservation`。这样既保留中断原因，也避免 OpenAI-compatible chat history 出现 assistant tool_calls 后没有 tool message 的非法序列。
 
+`NodeResult.pause` 是 graph-level pause 语义。GraphEngine 遇到 pause 时记录 `RUN_PAUSED`，保持 `done=false`，并让 `current_node` 指向暂停 node。ReAct 用 `HumanNode` 实现普通最终回复后的等待状态：`current_node="human"`、`data.awaiting_human=true`；下一条普通用户消息会设置 `human_input_ready`，再从 `human -> gate` 继续。
+
 ## Persistence 层
 
 `austere/core/persistence/` 定义 M5 的 snapshot 边界：
