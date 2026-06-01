@@ -8,7 +8,11 @@ command dispatch.
 
 from __future__ import annotations
 
-from austere.app.frontend import Frontend
+import asyncio
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
+
+from austere.app.frontend import Frontend, StopSignal
 from austere.app.runners import resume_react_v2, run_react_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.views import (
@@ -19,6 +23,7 @@ from austere.app.views import (
     build_summary_view,
     build_tools_view,
 )
+from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 
 
 async def repl_v2(
@@ -54,7 +59,11 @@ async def repl_v2(
         # same task instead of redirecting.
         frontend.print_blank()
         try:
-            await run_react_v2(runtime, user_input, frontend)
+            await _run_with_stop(
+                runtime,
+                frontend,
+                lambda user_input=user_input: run_react_v2(runtime, user_input, frontend),
+            )
         except Exception as exc:
             frontend.print_error(str(exc))
 
@@ -114,7 +123,7 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
             return None
         frontend.print_blank()
         try:
-            await resume_react_v2(runtime, frontend)
+            await _run_with_stop(runtime, frontend, lambda: resume_react_v2(runtime, frontend))
         except Exception as exc:
             frontend.print_error(str(exc))
         return None
@@ -138,7 +147,7 @@ async def _load_for_resume(runtime: AgentRuntimeV2, run_id: str, frontend: Front
     if runtime.can_resume():
         frontend.print_blank()
         try:
-            await resume_react_v2(runtime, frontend)
+            await _run_with_stop(runtime, frontend, lambda: resume_react_v2(runtime, frontend))
         except Exception as exc:
             frontend.print_error(str(exc))
         return
@@ -149,3 +158,50 @@ async def _load_for_resume(runtime: AgentRuntimeV2, run_id: str, frontend: Front
 def _print_exit_resume_hint(runtime: AgentRuntimeV2, frontend: Frontend) -> None:
     frontend.print_info(f"Goodbye. Current run id: {runtime.run.id}")
     frontend.print_info(f"You can resume this run with: austere --resume {runtime.run.id}")
+
+
+async def _run_with_stop(
+    runtime: AgentRuntimeV2,
+    frontend: Frontend,
+    run_factory: Callable[[], Awaitable[object]],
+) -> object | None:
+    run_task = asyncio.create_task(run_factory())
+    stop_task = asyncio.create_task(frontend.wait_for_stop_signal())
+    try:
+        done, _pending = await asyncio.wait(
+            {run_task, stop_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if stop_task in done and not run_task.done():
+            signal = stop_task.result()
+            _request_user_stop(runtime, signal)
+            run_task.cancel()
+            try:
+                result = await run_task
+            except asyncio.CancelledError:
+                result = None
+            frontend.print_info("stopped current turn.")
+            frontend.print_blank()
+            return result
+        if run_task in done:
+            return await run_task
+        return None
+    finally:
+        if not stop_task.done():
+            stop_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await stop_task
+        if not run_task.done():
+            run_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await run_task
+
+
+def _request_user_stop(runtime: AgentRuntimeV2, signal: StopSignal | None = None) -> None:
+    signal = signal or StopSignal()
+    runtime.run.state.data[InterruptStateKey.USER_STOP_REQUESTED.value] = True
+    runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] = signal.reason or InterruptReason.USER_STOP.value
+    try:
+        runtime.checkpoint_run(runtime.run)
+    except Exception:
+        pass

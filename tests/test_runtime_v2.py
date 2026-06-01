@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -7,9 +8,18 @@ import pytest
 from austere.app.config import ROLE_PROMPT
 from austere.app.runners import resume_react_v2, run_react_v2
 from austere.app.runtime import AgentRuntimeV2
+from austere.core.agents import build_react_graph
 from austere.core.artifacts import Artifact
 from austere.core.context.memory_store import ItemKind
 from austere.core.llm import StreamChunk
+from austere.core.orchestration.engine import GraphEngine
+from austere.core.orchestration.node import NodeContext
+from austere.core.orchestration.nodes.llm_node import LLMNode
+from austere.core.runtime.interrupts import (
+    InterruptMessage,
+    InterruptReason,
+    InterruptStateKey,
+)
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
@@ -57,6 +67,27 @@ class FinalOnlyLLM:
         yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
 
 
+class SlowStreamingLLM:
+    def __init__(self):
+        self.started = asyncio.Event()
+
+    async def generate_stream(self, messages, tools=None):
+        yield StreamChunk(delta_type="text", text="partial")
+        self.started.set()
+        await asyncio.sleep(30)
+
+
+class SlowNoTextLLM:
+    def __init__(self):
+        self.started = asyncio.Event()
+
+    async def generate_stream(self, messages, tools=None):
+        self.started.set()
+        await asyncio.sleep(30)
+        if False:
+            yield StreamChunk(delta_type="done")
+
+
 def test_runtime_v2_default_run_store_is_under_home_austere():
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
@@ -64,6 +95,106 @@ def test_runtime_v2_default_run_store_is_under_home_austere():
     )
 
     assert runtime.run_store.root == Path.home() / ".austere"
+
+
+@pytest.mark.asyncio
+async def test_llm_node_user_stop_suppresses_partial_message():
+    runtime = _make_runtime()
+    llm = SlowStreamingLLM()
+    node = LLMNode("llm", llm)
+    events = []
+    ctx = NodeContext(
+        window=await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id),
+        memory=runtime.memory,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="llm",
+        emit=lambda kind, payload: events.append((kind, payload)),
+    )
+
+    task = asyncio.create_task(node.run(ctx))
+    await llm.started.wait()
+    runtime.run.state.data[InterruptStateKey.USER_STOP_REQUESTED.value] = True
+    task.cancel()
+
+    result = await task
+
+    assert result.stop is True
+    assert len(result.messages) == 1
+    message = result.messages[0]
+    assert message["role"] == "assistant"
+    assert message["content"] == f"partial\n\n{InterruptMessage.USER_STOP.value}"
+    assert result.message_metadata == {
+        0: {
+            "interrupted": True,
+            "partial": True,
+            "reason": InterruptReason.USER_STOP.value,
+            "canceled_by": "user",
+        }
+    }
+    assert result.output_text == "partial"
+
+
+@pytest.mark.asyncio
+async def test_llm_node_user_stop_without_text_records_interruption_message():
+    runtime = _make_runtime()
+    llm = SlowNoTextLLM()
+    node = LLMNode("llm", llm)
+    ctx = NodeContext(
+        window=await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id),
+        memory=runtime.memory,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="llm",
+        emit=lambda _kind, _payload: None,
+    )
+
+    task = asyncio.create_task(node.run(ctx))
+    await llm.started.wait()
+    runtime.run.state.data[InterruptStateKey.USER_STOP_REQUESTED.value] = True
+    task.cancel()
+
+    result = await task
+
+    assert result.stop is True
+    assert result.messages == [{"role": "assistant", "content": InterruptMessage.USER_STOP.value}]
+    assert result.message_metadata == {
+        0: {
+            "interrupted": True,
+            "partial": False,
+            "reason": InterruptReason.USER_STOP.value,
+            "canceled_by": "user",
+        }
+    }
+    assert result.output_text == ""
+
+
+@pytest.mark.asyncio
+async def test_interrupted_message_metadata_is_persisted():
+    runtime = _make_runtime()
+    llm = SlowStreamingLLM()
+    runtime.llm = llm
+    runtime.begin_turn("start")
+    graph = build_react_graph(runtime.llm, runtime.executor)
+    engine = GraphEngine(max_steps=runtime.max_steps)
+
+    runtime.run.state.data[InterruptStateKey.USER_STOP_REQUESTED.value] = True
+    runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] = "frontend stop signal"
+    task = asyncio.create_task(engine.run(graph, runtime.run))
+    await llm.started.wait()
+    task.cancel()
+    await task
+
+    messages = [item for item in runtime.memory.items(kind=ItemKind.MESSAGE)]
+    interrupted = messages[-1]
+
+    assert interrupted.content["role"] == "assistant"
+    assert interrupted.metadata["interrupted"] is True
+    assert interrupted.metadata["partial"] is True
+    assert interrupted.metadata["reason"] == "frontend stop signal"
+    assert interrupted.metadata["canceled_by"] == "user"
 
 
 @pytest.mark.asyncio
@@ -255,7 +386,9 @@ def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
     runtime.run.state.pending_tool_calls = [
         ToolCall(id="call_1", name="bash", arguments='{"command": "cmake ."}'),
     ]
-    runtime.run.state.data["cancel_reason"] = "reached the max_steps limit (30) before the tool ran"
+    runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] = (
+        "reached the max_steps limit (30) before the tool ran"
+    )
 
     runtime.begin_turn("try a smaller scope instead")
 
@@ -275,7 +408,7 @@ def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
     assert items[-1].content == {"role": "user", "content": "try a smaller scope instead"}
     # pending_tool_calls and cancel_reason are consumed.
     assert runtime.run.state.pending_tool_calls == []
-    assert "cancel_reason" not in runtime.run.state.data
+    assert InterruptStateKey.CANCEL_REASON.value not in runtime.run.state.data
     # current_node is reset so the graph re-plans from the entry node.
     assert runtime.run.state.current_node is None
 
@@ -300,14 +433,14 @@ def test_begin_turn_falls_back_to_default_reason_when_unrecorded():
 
 def test_begin_turn_consumes_cancel_reason_even_without_pending_calls():
     runtime = _make_runtime()
-    runtime.run.state.data["cancel_reason"] = "stale reason from earlier failure"
+    runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] = "stale reason from earlier failure"
 
     runtime.begin_turn("fresh task")
 
     tool_items = [item for item in runtime.memory.items() if item.kind == ItemKind.TOOL_RESULT]
     assert tool_items == []
     # Stale cancel_reason is dropped so it can't leak into a future turn.
-    assert "cancel_reason" not in runtime.run.state.data
+    assert InterruptStateKey.CANCEL_REASON.value not in runtime.run.state.data
 
 
 class CalculatorLoopLLM:
@@ -335,7 +468,7 @@ async def test_run_react_v2_writes_cancel_reason_on_max_steps(monkeypatch):
     with pytest.raises(RuntimeError, match="max_steps"):
         await run_react_v2(runtime, "go")
 
-    reason = runtime.run.state.data.get("cancel_reason")
+    reason = runtime.run.state.data.get(InterruptStateKey.CANCEL_REASON.value)
     assert reason is not None
     assert "max_steps limit (4)" in reason
 
@@ -362,7 +495,7 @@ async def test_run_react_v2_autosaves_cancel_reason_on_max_steps(monkeypatch, tm
     )
     restored.load_run(runtime.run.id)
 
-    reason = restored.run.state.data.get("cancel_reason")
+    reason = restored.run.state.data.get(InterruptStateKey.CANCEL_REASON.value)
     assert reason is not None
     assert "max_steps limit (4)" in reason
     assert "pending tool call received a result" in reason

@@ -6,6 +6,8 @@ test_executor / test_policy for that path.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from austere.core.tools.invocation import ToolInvocation
@@ -25,6 +27,21 @@ def _invocation(tool_name: str = "run_bash", arguments=None) -> ToolInvocation:
         run_id="run-1",
         node_id="tools",
     )
+
+
+@pytest.mark.asyncio
+async def test_terminal_input_owner_blocks_and_releases_stop_listener():
+    frontend = _frontend()
+
+    async with frontend._own_terminal_input():
+        owned = asyncio.create_task(frontend._wait_until_terminal_input_owned())
+        await asyncio.wait_for(owned, timeout=1)
+
+        free = asyncio.create_task(frontend._wait_until_terminal_input_free())
+        await asyncio.sleep(0)
+        assert not free.done()
+
+    await asyncio.wait_for(free, timeout=1)
 
 
 @pytest.mark.asyncio

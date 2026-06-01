@@ -18,6 +18,7 @@ from austere.core.context.builders.adaptive import (
 from austere.core.context.memory_store import MemoryStore
 from austere.core.llm import LLMFactory
 from austere.core.persistence import FileRunStore, RunSnapshot, restore_run, snapshot_run
+from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.run import Run
 from austere.core.tools.builtins import build_local_provider
 from austere.core.tools.call import ToolCall
@@ -137,7 +138,8 @@ class AgentRuntimeV2:
         # ToolObservation for each unmatched call with the real reason so the
         # history stays legal and the model can see why its plan was cut off.
         pending = list(self.run.state.pending_tool_calls)
-        reason = self.run.state.data.pop("cancel_reason", None)
+        self.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
+        reason = self.run.state.data.pop(InterruptStateKey.CANCEL_REASON.value, None)
         if pending:
             self._record_canceled_tool_calls(pending, reason or _DEFAULT_CANCEL_REASON)
             self.run.state.pending_tool_calls = []

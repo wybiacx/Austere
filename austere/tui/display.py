@@ -193,6 +193,8 @@ class DisplayManager:
                 text.append("thinking", style="thinking")
                 text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
                 text.append(f"{elapsed:0.1f}s", style="muted")
+                text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+                text.append("Esc stop", style="muted")
                 self._spinner.update(text=text)
                 await asyncio.sleep(_THINKING_TICK)
         except asyncio.CancelledError:
@@ -203,6 +205,8 @@ def _stream_status_text(buffer: str) -> Text:
     text = Text("responding", style="thinking")
     text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
     text.append(f"{len(buffer):,} chars", style="muted")
+    text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+    text.append("Esc stop", style="muted")
     return text
 
 

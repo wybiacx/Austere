@@ -1,11 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
 from austere.core.llm import BaseLLM
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
+from austere.core.runtime.interrupts import (
+    InterruptMessage,
+    InterruptReason,
+    InterruptStateKey,
+)
 from austere.core.runtime.step import Usage
 from austere.core.tools.call import ToolCall
 
@@ -25,25 +31,42 @@ class LLMNode:
         usage: dict[str, Any] | None = None
         tools = ctx.window.tools
 
-        async for chunk in self.llm.generate_stream(ctx.window.messages, tools or None):
-            if chunk.delta_type == "text":
-                content += chunk.text
-                ctx.emit(EventKind.TEXT_DELTA, {"text": chunk.text})
-            elif chunk.delta_type == "reasoning":
-                reasoning += chunk.text
-                reasoning_field = reasoning_field or chunk.reasoning_field or "reasoning"
-                ctx.emit(EventKind.THINKING_DELTA, {"text": chunk.text, "field": chunk.reasoning_field})
-            elif chunk.delta_type == "tool_call":
-                tc = tool_calls.setdefault(
-                    chunk.tool_index,
-                    {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+        try:
+            async for chunk in self.llm.generate_stream(ctx.window.messages, tools or None):
+                if chunk.delta_type == "text":
+                    content += chunk.text
+                    ctx.emit(EventKind.TEXT_DELTA, {"text": chunk.text})
+                elif chunk.delta_type == "reasoning":
+                    reasoning += chunk.text
+                    reasoning_field = reasoning_field or chunk.reasoning_field or "reasoning"
+                    ctx.emit(EventKind.THINKING_DELTA, {"text": chunk.text, "field": chunk.reasoning_field})
+                elif chunk.delta_type == "tool_call":
+                    tc = tool_calls.setdefault(
+                        chunk.tool_index,
+                        {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                    )
+                    tc["id"] += chunk.tool_id
+                    tc["function"]["name"] += chunk.tool_name
+                    tc["function"]["arguments"] += chunk.tool_args
+                elif chunk.delta_type == "done":
+                    usage = chunk.usage
+                    reasoning_details = chunk.reasoning_details
+        except asyncio.CancelledError:
+            if ctx.state.data.get(InterruptStateKey.USER_STOP_REQUESTED.value):
+                reason = str(
+                    ctx.state.data.get(InterruptStateKey.CANCEL_REASON.value) or InterruptReason.USER_STOP.value
                 )
-                tc["id"] += chunk.tool_id
-                tc["function"]["name"] += chunk.tool_name
-                tc["function"]["arguments"] += chunk.tool_args
-            elif chunk.delta_type == "done":
-                usage = chunk.usage
-                reasoning_details = chunk.reasoning_details
+                message = _interrupted_message(content, reasoning, reasoning_field, reasoning_details)
+                return NodeResult(
+                    messages=[message],
+                    message_metadata={0: _interrupted_metadata(content, reason)},
+                    usage=Usage.from_dict(usage or {}),
+                    output_text=content,
+                    reasoning=reasoning,
+                    reasoning_details=reasoning_details,
+                    stop=True,
+                )
+            raise
 
         message: dict[str, Any] = {"role": "assistant", "content": content or None}
         if reasoning:
@@ -76,3 +99,34 @@ class LLMNode:
             tool_calls=pending_tool_calls,
             outcome=outcome,
         )
+
+
+def _interrupted_message(
+    content: str,
+    reasoning: str,
+    reasoning_field: str,
+    reasoning_details: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    stopped_content = _append_stop_marker(content)
+    message: dict[str, Any] = {"role": "assistant", "content": stopped_content}
+    if reasoning:
+        message[reasoning_field or "reasoning"] = reasoning
+    if reasoning_details:
+        message["reasoning_details"] = reasoning_details
+    return message
+
+
+def _append_stop_marker(content: str) -> str:
+    stripped = content.rstrip()
+    if not stripped:
+        return InterruptMessage.USER_STOP.value
+    return f"{stripped}\n\n{InterruptMessage.USER_STOP.value}"
+
+
+def _interrupted_metadata(content: str, reason: str) -> dict[str, Any]:
+    return {
+        "interrupted": True,
+        "partial": bool(content),
+        "reason": reason,
+        "canceled_by": "user",
+    }

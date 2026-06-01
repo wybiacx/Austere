@@ -154,8 +154,8 @@ class GraphEngine:
         if result.summary:
             run.memory.append_summary(result.summary, metadata=meta)
         else:
-            for message in result.messages:
-                run.memory.append_message(message, metadata=meta)
+            for index, message in enumerate(result.messages):
+                run.memory.append_message(message, metadata={**meta, **result.message_metadata.get(index, {})})
         processed: list[ToolObservation] = []
         for observation in result.tool_observations:
             processed.append(self._process_artifacts(observation, run, node_id, step_id))

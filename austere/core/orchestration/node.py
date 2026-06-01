@@ -27,6 +27,7 @@ class NodeContext:
 @dataclass
 class NodeResult:
     messages: list[dict[str, Any]] = field(default_factory=list)
+    message_metadata: dict[int, dict[str, Any]] = field(default_factory=dict)
     tool_observations: list[ToolObservation] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
     output_text: str = ""

@@ -148,12 +148,12 @@ POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 s
 `austere/app/frontend.py` 定义 `Frontend` Protocol，由五个子 Protocol 组合：
 
 - `EventSink`：`on_event` / `reset_event_stream` / `flush_display`，由 `runners.py` 使用
-- `PromptIO`：`read_prompt`
+- `PromptIO`：`read_prompt` / `wait_for_stop_signal`
 - `ApprovalUI`：`request_tool_approval`，由 `ToolExecutor` 通过 approval_callback 调用
 - `Screens`：`print_banner` / `print_help` / `print_messages` 等静态屏；除 banner 外都接受 `austere.app.views` 的 view-model dataclass
 - `StatusBar`：`set_status` / `is_approval_auto` / `toggle_approval_auto`
 
-`NullFrontend` 是所有方法 no-op 的 fail-safe 默认实现（`request_tool_approval` 返回 denied 而非 auto-approve）。`run_react_v2` 和 `resume_react_v2` 都把它作为默认值，因此无 UI 的 headless / SDK 调用零依赖。
+`StopSignal` 是 app↔frontend 的 UI-neutral 停止信号。`NullFrontend` 是所有方法 no-op 的 fail-safe 默认实现（`request_tool_approval` 返回 denied 而非 auto-approve，`wait_for_stop_signal` 永不返回）。`run_react_v2` 和 `resume_react_v2` 都把它作为默认值，因此无 UI 的 headless / SDK 调用零依赖。
 
 `austere/app/views.py` 定义 slash-command 屏的 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `ReplayView`）和对应 `build_*_view(runtime|memory)` 构造函数。`repl.py` 在调用 `frontend.print_*` 前先转换，把 `runtime.executor.provider.list()` / `runtime.list_saved_runs()` / `memory.items()` 这些"读 app/core 内部"的动作全部收敛到 app 层。
 
@@ -166,6 +166,7 @@ POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 s
 - `PromptSession`（lazy，per-instance；不再是模块全局）
 - 状态 dict（mode / provider / model / mcp 等 toolbar 字段；不再是模块全局 `UI_STATUS_V2`）
 - 一份 `PolicySet` 引用，用于 Shift+Tab 翻 `policy.auto_approve`（与 `ToolExecutor` 共享同一实例）
+- 终端输入所有权计数，用来让 Esc stop listener 在普通 prompt 或审批菜单读 stdin 时暂停，避免多个 reader 互相吞键
 
 其余 TUI 模块仍保留 TUI 内部职责：
 
@@ -179,6 +180,8 @@ POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 s
 - `CONTENT` 不渲染，避免和 `TEXT_DELTA` 重复
 
 approval 面板曾位于独立的 `tui/approval.py`，现已并入 `TerminalFrontend.request_tool_approval`。auto-approve 短路也已从 UI 层迁到 `ToolExecutor._approve`（基于 `PolicySet.auto_approve`）。
+
+运行中的轮次由 `TerminalFrontend.wait_for_stop_signal()` 监听 `Esc`。该方法只返回 `StopSignal`；真正的取消和状态写入在 `austere/app/repl.py`，状态键统一来自 `austere.core.runtime.interrupts.InterruptStateKey`。LLM 停止产生 partial assistant message + interrupted metadata；工具停止产生 denied/canceled `ToolObservation`。
 
 ## 当前测试
 

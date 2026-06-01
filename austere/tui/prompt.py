@@ -111,7 +111,7 @@ def _build_select_app(
         fragments.append(
             (
                 "class:menu.hint",
-                "  ↑↓ select  ·  Enter confirm  ·  Shift+Tab auto-approve  ·  Ctrl-C cancel",
+                "  ↑↓ select  ·  Enter confirm  ·  Shift+Tab auto-approve  ·  Esc/Ctrl-C cancel",
             )
         )
         return fragments
@@ -137,6 +137,7 @@ def _build_select_app(
         event.app.exit(result=choices[selected][0])
 
     @kb.add("c-c")
+    @kb.add("escape")
     def _cancel(event):
         event.app.exit(result=None)
 

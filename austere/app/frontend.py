@@ -14,12 +14,18 @@ REPL boundary where every concern is in scope.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 from austere.app.views import MessagesView, ReplayView, RunsView, StatsView, SummaryView, ToolsView
 from austere.core.runtime.event import Event
 from austere.core.tools.approval import ToolApprovalResult
 from austere.core.tools.invocation import ToolInvocation
+
+
+@dataclass(frozen=True)
+class StopSignal:
+    reason: str = "user requested to stop the current turn"
 
 
 @runtime_checkable
@@ -40,6 +46,8 @@ class EventSink(Protocol):
 @runtime_checkable
 class PromptIO(Protocol):
     async def read_prompt(self, label: str = "") -> str: ...
+
+    async def wait_for_stop_signal(self) -> StopSignal: ...
 
 
 @runtime_checkable
@@ -96,6 +104,9 @@ class NullFrontend:
     async def read_prompt(self, label: str = "") -> str:
         return ""
 
+    async def wait_for_stop_signal(self) -> StopSignal:
+        await _never()
+
     async def request_tool_approval(self, invocation: ToolInvocation) -> ToolApprovalResult:
         return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
 
@@ -140,6 +151,12 @@ class NullFrontend:
 
     def toggle_approval_auto(self) -> bool:
         return False
+
+
+async def _never() -> None:
+    import asyncio
+
+    await asyncio.Future()
 
 
 NULL_FRONTEND = NullFrontend()

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
 
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
+from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.observation import ToolObservation
@@ -64,7 +66,17 @@ class ToolNode:
                     tool_call_id=tool_call.id,
                 )
                 ctx.emit(EventKind.TOOL_CALL_STARTED, {"name": name, "arguments": arguments})
-                outcome = await self.executor.execute(invocation, audit=lambda event: self._emit_event(ctx, event))
+                try:
+                    outcome = await self.executor.execute(invocation, audit=lambda event: self._emit_event(ctx, event))
+                except asyncio.CancelledError:
+                    if not ctx.state.data.get(InterruptStateKey.USER_STOP_REQUESTED.value):
+                        raise
+                    reason = str(
+                        ctx.state.data.get(InterruptStateKey.CANCEL_REASON.value) or InterruptReason.USER_STOP.value
+                    )
+                    observations.append(self._cancel_tool_call(tool_call, arguments, reason))
+                    observations.extend(self._cancel_remaining(tool_calls[index + 1 :], reason))
+                    return NodeResult(tool_observations=observations, stop=True)
                 result = outcome.result
                 continue_batch = outcome.continue_batch
                 continue_graph = outcome.continue_graph
@@ -86,7 +98,7 @@ class ToolNode:
     def _emit_event(self, ctx: NodeContext, event: ToolAuditEvent) -> None:
         ctx.emit(_AUDIT_TO_EVENT[event.kind], event.payload)
 
-    def _cancel_remaining(self, tool_calls) -> list[ToolObservation]:
+    def _cancel_remaining(self, tool_calls, reason: str | None = None) -> list[ToolObservation]:
         observations: list[ToolObservation] = []
         for tool_call in tool_calls:
             raw_args = tool_call.arguments or "{}"
@@ -94,16 +106,23 @@ class ToolNode:
                 arguments = json.loads(raw_args)
             except json.JSONDecodeError:
                 arguments = {"_raw": raw_args}
-            observations.append(
-                ToolObservation(
-                    tool_call_id=tool_call.id,
-                    tool_name=tool_call.name,
-                    arguments=arguments,
-                    result=ToolResult(
-                        status="denied",
-                        text="Tool execution skipped because the current tool batch was stopped after denial.",
-                        metadata={"skipped_after_denial": True},
-                    ),
-                )
-            )
+            observations.append(self._cancel_tool_call(tool_call, arguments, reason))
         return observations
+
+    def _cancel_tool_call(self, tool_call, arguments: dict, reason: str | None = None) -> ToolObservation:
+        if reason is None:
+            text = "Tool execution skipped because the current tool batch was stopped after denial."
+            metadata = {"skipped_after_denial": True}
+        else:
+            text = f"Tool execution was canceled: {reason}"
+            metadata = {"canceled_by": "runtime", "reason": reason}
+        return ToolObservation(
+            tool_call_id=tool_call.id,
+            tool_name=tool_call.name,
+            arguments=arguments,
+            result=ToolResult(
+                status="denied",
+                text=text,
+                metadata=metadata,
+            ),
+        )

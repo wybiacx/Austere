@@ -14,15 +14,19 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from contextlib import asynccontextmanager, contextmanager, suppress
 from typing import Any
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
 from prompt_toolkit.history import InMemoryHistory
+from prompt_toolkit.input.defaults import create_input
 from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.keys import Keys
 from rich.panel import Panel
 from rich.text import Text
 
+from austere.app.frontend import StopSignal
 from austere.app.views import MessagesView, ReplayView, RunsView, StatsView, SummaryView, ToolsView
 from austere.core.runtime.event import Event
 from austere.core.tools.approval import ToolApprovalResult
@@ -36,6 +40,13 @@ from austere.tui.layout import section_rule
 from austere.tui.prompt import PROMPT_STYLE, V2CommandCompleter, _build_select_app
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
+
+try:
+    import termios
+    import tty
+except ModuleNotFoundError:  # pragma: no cover - Windows compatibility
+    termios = None
+    tty = None
 
 _DEFAULT_STATUS: dict[str, object] = {
     "mode": "react-v2",
@@ -52,6 +63,8 @@ class TerminalFrontend:
         self.policy = policy
         self._status: dict[str, object] = dict(_DEFAULT_STATUS)
         self._session: PromptSession | None = None
+        self._input_owner_depth = 0
+        self._input_owner_condition: asyncio.Condition | None = None
 
     # ── EventSink ──────────────────────────────────────────────────────────
 
@@ -79,10 +92,41 @@ class TerminalFrontend:
         if label:
             prompt_text.append(("class:muted", f"{label} "))
 
-        try:
-            return await session.prompt_async(prompt_text)
-        finally:
-            console.print(section_rule())
+        async with self._own_terminal_input():
+            try:
+                return await session.prompt_async(prompt_text)
+            finally:
+                console.print(section_rule())
+
+    async def wait_for_stop_signal(self) -> StopSignal:
+        if not sys.stdin.isatty():
+            await asyncio.Future()
+
+        while True:
+            await self._wait_until_terminal_input_free()
+            loop = asyncio.get_running_loop()
+            stopped = loop.create_future()
+            input_owned = asyncio.create_task(self._wait_until_terminal_input_owned())
+            input_obj = create_input()
+
+            def _on_input_ready(input_obj=input_obj, stopped=stopped) -> None:
+                for key_press in input_obj.read_keys():
+                    if key_press.key == Keys.Escape or key_press.data == "\x1b":
+                        if not stopped.done():
+                            stopped.set_result(StopSignal(reason="user pressed Esc to stop the current turn"))
+                        return
+
+            try:
+                with _cbreak_mode_preserve_sig(input_obj.fileno()), input_obj.attach(_on_input_ready):
+                    done, _pending = await asyncio.wait({stopped, input_owned}, return_when=asyncio.FIRST_COMPLETED)
+                    if stopped in done:
+                        return stopped.result()
+            finally:
+                input_obj.close()
+                if not input_owned.done():
+                    input_owned.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await input_owned
 
     # ── ApprovalUI ─────────────────────────────────────────────────────────
 
@@ -246,7 +290,8 @@ class TerminalFrontend:
             default_index,
             on_toggle_auto=self.toggle_approval_auto,
         )
-        return await app.run_async()
+        async with self._own_terminal_input():
+            return await app.run_async()
 
     async def _select_fallback(self, title: str, choices: list[tuple[str, str]]) -> str | None:
         labels = " ".join(f"[{value[0]}]{label}" for value, label in choices)
@@ -264,3 +309,59 @@ class TerminalFrontend:
                 return answer
             if answer in shortcuts:
                 return shortcuts[answer]
+
+    @asynccontextmanager
+    async def _own_terminal_input(self):
+        condition = self._terminal_input_condition()
+        async with condition:
+            self._input_owner_depth += 1
+            condition.notify_all()
+        try:
+            yield
+        finally:
+            async with condition:
+                self._input_owner_depth -= 1
+                condition.notify_all()
+
+    async def _wait_until_terminal_input_free(self) -> None:
+        condition = self._terminal_input_condition()
+        async with condition:
+            while self._input_owner_depth > 0:
+                await condition.wait()
+
+    async def _wait_until_terminal_input_owned(self) -> None:
+        condition = self._terminal_input_condition()
+        async with condition:
+            while self._input_owner_depth == 0:
+                await condition.wait()
+
+    def _terminal_input_condition(self) -> asyncio.Condition:
+        if self._input_owner_condition is None:
+            self._input_owner_condition = asyncio.Condition()
+        return self._input_owner_condition
+
+
+@contextmanager
+def _cbreak_mode_preserve_sig(fileno: int):
+    if termios is None or tty is None:
+        yield
+        return
+
+    try:
+        attrs_before = termios.tcgetattr(fileno)
+    except termios.error:
+        yield
+        return
+
+    try:
+        attrs = termios.tcgetattr(fileno)
+        attrs[tty.LFLAG] &= ~(termios.ECHO | termios.ICANON | termios.IEXTEN)
+        attrs[tty.IFLAG] &= ~(termios.IXON | termios.IXOFF | termios.ICRNL | termios.INLCR | termios.IGNCR)
+        attrs[tty.CC][termios.VMIN] = 1
+        termios.tcsetattr(fileno, termios.TCSANOW, attrs)
+        yield
+    finally:
+        try:
+            termios.tcsetattr(fileno, termios.TCSANOW, attrs_before)
+        except termios.error:
+            pass

@@ -36,7 +36,7 @@ austere/
 - `runtime.py`：`AgentRuntimeV2`，装配 LLM、provider、executor、run store、context builder 和 `PolicySet`
 - `runners.py`：ReAct 单轮执行和 resume 执行；签名为 `(runtime, user_input, frontend: EventSink = NULL_FRONTEND)`
 - `repl.py`：slash command REPL；接受 `frontend: Frontend`，所有用户可见输出/输入都走 frontend 方法
-- `frontend.py`：`Frontend` Protocol（拆成 `EventSink` / `PromptIO` / `ApprovalUI` / `Screens` / `StatusBar` 5 个子 Protocol）+ `NullFrontend` 默认实现
+- `frontend.py`：`Frontend` Protocol（拆成 `EventSink` / `PromptIO` / `ApprovalUI` / `Screens` / `StatusBar` 5 个子 Protocol）+ `StopSignal` + `NullFrontend` 默认实现
 - `views.py`：slash command 屏的 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `ReplayView`）和对应的 `build_*_view(runtime|memory)` 构造函数；`repl.py` 在调用 `frontend.print_*` 前先转换，使 tui renderer 不必读 runtime/memory 内部
 
 CLI 目前只接入 ReAct。PlanSolve 和 Reflection 保留为 `austere.core.agents` 下的 graph builder。
@@ -55,6 +55,8 @@ CLI 默认启用 MCP host mode，workspace 是当前目录。host mode 在 POSIX
 - `renderer.py`：banner、help、stats、messages、run replay 等静态屏函数（被 TerminalFrontend 的 `print_*` 方法包装）；只消费 `austere.app.views` 的 view-model dataclass，不读 `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`。`tests/test_app_views.py` 用 grep 守这条契约
 
 approval 面板是 `TerminalFrontend.request_tool_approval` 的一部分，不再是独立模块（旧 `tui/approval.py` 和 `tui/state.py` 已删除）。auto-approve 短路在 `ToolExecutor._approve` 中根据 `PolicySet.auto_approve` 完成，UI 只负责翻这个 flag。
+
+运行中的轮次可以按 `Esc` 请求停止。终端实现只把按键转成 `StopSignal`，app 层 `repl.py` 负责取消 graph task 并把 `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` 写入 `RunState.data`。TUI 的 stop listener 会在普通 prompt 或审批菜单持有终端输入时让出，避免两个 prompt_toolkit reader 同时消费 stdin；审批菜单中的 `Esc` / `Ctrl-C` 仍只表示取消当前审批。
 
 `EventKind.CONTENT` 不渲染，因为主输出已经通过 `TEXT_DELTA` 流式展示；再渲染会重复打印。`POLICY_DECIDED(allow)` 静默，`POLICY_DECIDED(require_approval|deny)` 会渲染策略提示；`APPROVAL_REQUIRED` 和 provider invocation 细节保持静默，避免和 tool call/result UI 重复。
 
@@ -75,7 +77,9 @@ approval 面板是 `TerminalFrontend.request_tool_approval` 的一部分，不�
 
 snapshot 不序列化 `CompiledGraph`、node callable、LLM/provider/executor 实例或 approval callback。恢复时由 app 层重新装配 graph，再把恢复出来的 `Run` 交给 `GraphEngine`。
 
-如果运行在 LLM 已经写出 tool calls、但 tool result 尚未写入时中断，`run.state.data["cancel_reason"]` 会保存中断原因。下一次普通用户输入会由 `AgentRuntimeV2.begin_turn()` 为所有 pending tool calls 补 synthetic denied `ToolObservation`，让 OpenAI-shaped chat history 重新合法；`/resume` 则继续同一个未完成运行。
+如果运行在 LLM 已经写出 tool calls、但 tool result 尚未写入时中断，`RunState.data[InterruptStateKey.CANCEL_REASON]` 会保存中断原因。下一次普通用户输入会由 `AgentRuntimeV2.begin_turn()` 为所有 pending tool calls 补 synthetic denied `ToolObservation`，让 OpenAI-shaped chat history 重新合法；`/resume` 则继续同一个未完成运行。
+
+LLM stream 阶段收到用户 stop 时，`LLMNode` 保存已生成的可见文本并附加停止 marker，同时通过 `NodeResult.message_metadata` 写入 `interrupted` / `partial` / `reason` / `canceled_by` 等 memory metadata。工具阶段收到用户 stop 时，`ToolNode` 保留已完成 observation，并把当前和剩余 tool calls 记录为 denied/canceled observation。
 
 ## 工具安全
 

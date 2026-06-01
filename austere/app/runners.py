@@ -8,6 +8,7 @@ from austere.app.frontend import NULL_FRONTEND, EventSink
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.agents import build_react_graph
 from austere.core.orchestration.engine import GraphEngine
+from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.run import Run
 
 
@@ -43,31 +44,39 @@ async def resume_react_v2(
 async def _execute_with_reason_capture(runtime: AgentRuntimeV2, run: Run, frontend: EventSink) -> None:
     """Run the graph and record why it stopped if it stops abnormally.
 
-    The reason is persisted in `run.state.data['cancel_reason']` so that the
-    next turn's `begin_turn()` can turn unmatched `pending_tool_calls` into a
-    truthful synthetic `ToolObservation(status="denied", text=reason)`.
+    The reason is persisted under `InterruptStateKey.CANCEL_REASON` so that
+    the next turn's `begin_turn()` can turn unmatched `pending_tool_calls`
+    into a truthful synthetic `ToolObservation(status="denied", text=reason)`.
     """
     try:
         await _run_current_react(runtime, run, frontend)
     except KeyboardInterrupt:
-        run.state.data["cancel_reason"] = "user pressed Ctrl+C before the pending tool call received a result"
+        run.state.data.setdefault(
+            InterruptStateKey.CANCEL_REASON.value,
+            "user pressed Ctrl+C before the pending tool call received a result",
+        )
         _checkpoint_cancel_reason(runtime, run)
         raise
     except asyncio.CancelledError:
-        run.state.data["cancel_reason"] = "execution was canceled before the pending tool call received a result"
+        run.state.data.setdefault(
+            InterruptStateKey.CANCEL_REASON.value,
+            "execution was canceled before the pending tool call received a result",
+        )
         _checkpoint_cancel_reason(runtime, run)
         raise
     except RuntimeError as exc:
         if "max_steps" in str(exc):
-            run.state.data["cancel_reason"] = (
+            run.state.data[InterruptStateKey.CANCEL_REASON.value] = (
                 f"reached the max_steps limit ({runtime.max_steps}) before the pending tool call received a result"
             )
         else:
-            run.state.data["cancel_reason"] = f"runtime error before the pending tool call received a result: {exc}"
+            run.state.data[InterruptStateKey.CANCEL_REASON.value] = (
+                f"runtime error before the pending tool call received a result: {exc}"
+            )
         _checkpoint_cancel_reason(runtime, run)
         raise
     except Exception as exc:
-        run.state.data["cancel_reason"] = (
+        run.state.data[InterruptStateKey.CANCEL_REASON.value] = (
             f"unexpected error before the pending tool call received a result: {type(exc).__name__}: {exc}"
         )
         _checkpoint_cancel_reason(runtime, run)

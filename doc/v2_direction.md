@@ -28,7 +28,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - M3：实现 `AdaptiveHistoryBuilder`、`ContextGateNode`、`SummarizeNode` 和 compact route。
 - M4：typed runtime event 接入 Rich TUI，并通过 `austere` CLI 提供 ReAct REPL。
 - M5：实现 schema-versioned run snapshot、`FileRunStore`、node-boundary checkpoint/resume、`/runs`、`/save`、`/resume` 和 CLI `--resume`。
-- M5 后续硬化：pending tool calls 中断后记录 `cancel_reason`，下一次 redirect prompt 前合成 denied tool observations；snapshot 顶层事件去重，只保留 graph-level events。
+- M5 后续硬化：pending tool calls 中断后记录 `InterruptStateKey.CANCEL_REASON`，下一次 redirect prompt 前合成 denied tool observations；snapshot 顶层事件去重，只保留 graph-level events；TUI 支持 `Esc` 停止当前轮。
 
 ## 当前核心原则
 
@@ -43,6 +43,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - compact 是显式 graph 路径，不是 context builder 的隐式副作用。
 - resume 粒度固定为 node boundary，`RunState.current_node` 永远表示下一次要执行的 node。
 - 应用层 (`app/`) 不依赖具体 UI：通过 `austere.app.frontend.Frontend` Protocol 与前端解耦。`TerminalFrontend` 是终端实现，`NullFrontend` 是 headless/SDK 默认实现，使得 `run_react_v2` 等可以在无 UI 环境下执行。
+- 用户停止当前轮是 `Frontend.wait_for_stop_signal()` 返回的 UI-neutral `StopSignal`；app 层负责取消 graph task 并写入 `RunState.data`，core 节点只读取 `austere.core.runtime.interrupts` 中的状态枚举。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 的 view-model dataclass；tui renderer 不直接读 runtime/memory/provider/persistence 对象，第二种前端（Web/SDK）可以复用同一组 view model。
 - approval auto/manual 是 `PolicySet.auto_approve` 字段，由 `ToolExecutor` 读取；前端只负责翻这个 flag，不再持有自己的审批模式全局状态。
 

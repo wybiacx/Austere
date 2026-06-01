@@ -49,3 +49,18 @@ def test_select_prompt_app_window_uses_menu_style():
     )
 
     assert app.layout.container.style == "class:menu"
+
+
+def test_select_prompt_binds_escape_to_cancel():
+    app = _build_select_app(
+        "select an action",
+        [
+            ("approve", "approve · execute the tool"),
+            ("deny", "deny · cancel this call"),
+        ],
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+
+    keys = [binding.keys for binding in app.key_bindings.bindings]
+    assert ("escape",) in keys

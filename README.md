@@ -9,7 +9,7 @@ $ austere
 ▎ austere
 ▎ deepseek · deepseek-v4-pro · mcp
 
-/help for commands · /exit to quit · shift+tab toggles approval
+/help for commands · /exit to quit · shift+tab toggles approval · esc stops a turn
 ────────────────────────────────────────────────────────────────
 
 › 帮我算一下 23 * 47
@@ -154,6 +154,8 @@ uv run pytest
 
 `Shift+Tab` 也能切换审批模式；在审批菜单里按一次会自动批准当前调用并把后续切到 auto。
 
+执行中的普通模型回复或工具调用可以按 `Esc` 请求停止当前轮。停止会保留已经生成的可见回复，并用结构化 metadata 标记为 interrupted；如果停止发生在工具调用中，已完成的工具结果会保留，当前和剩余工具调用会记录为 denied/canceled observation。审批菜单自己也支持 `Esc` / `Ctrl-C` 取消审批，不会和整轮 stop listener 抢终端输入。
+
 ## 配置
 
 ### Provider 和 model
@@ -247,6 +249,8 @@ austere/
 
 三层职责清晰：`core` 是可复用的运行时和图编排，`app` 装配运行时并通过 `Frontend` Protocol 跟 UI 交互，`tui` 是 Protocol 的终端实现。`app` 不直接 import `tui`，所以 headless / Web / SDK 嵌入都可以接同一份 `app` 跑通。
 
+用户停止当前轮的路径也遵守这条边界：`Frontend.wait_for_stop_signal()` 只返回 UI 无关的 stop signal；`repl.py` 负责取消正在运行的 graph task 并把原因写入 `RunState.data`；`LLMNode` / `ToolNode` 只读取 `austere.core.runtime.interrupts` 中定义的状态键，不依赖 TUI。
+
 CLI 当前只接 ReAct；PlanSolve 和 Reflection 作为 `austere.core.agents` 下的 graph builder 保留，可复用。
 
 更详细的内容：
@@ -298,5 +302,6 @@ asyncio.run(main())
 ## 已知限制
 
 - resume 粒度是 node boundary，不保证 LLM stream 中途恢复。
+- 手动停止 LLM stream 会保存 partial assistant message 和 interrupted metadata，但恢复仍从下一个用户输入或 node boundary 语义继续，不做 token 级续写。
 - 危险工具调用还没有完整 invocation journal，因此不保证 mid-tool crash 的 exactly-once 语义。
 - bash sandbox 依赖 Linux `unshare --net` 做网络隔离；host 模式有路径检查、命令 blocklist、资源限制、敏感 env 过滤和输出截断，但不是完整文件系统沙箱。Windows 使用 `shell_server`/`shell` 工具，默认只支持 host 模式。
