@@ -31,11 +31,11 @@ import asyncio
 import time
 
 from rich.live import Live
-from rich.markdown import Markdown
 from rich.spinner import Spinner
 from rich.text import Text
 
 from austere.tui.console import get_console
+from austere.tui.markdown import CompactMarkdown
 from austere.tui.markdown_stream import split_committable_markdown
 from austere.tui.theme import GLYPHS
 
@@ -52,6 +52,7 @@ class DisplayManager:
         self._thinking_started: float | None = None
         self._timer_task: asyncio.Task[None] | None = None
         self._compact_needs_newline = False
+        self._stream_has_blank_separator = False
 
     @property
     def mode(self) -> str:
@@ -93,6 +94,7 @@ class DisplayManager:
         if self._mode != "streaming":
             self._teardown_live()
             self._md_buffer = ""
+            self._stream_has_blank_separator = False
             self._live = Live(
                 Text(""),
                 console=get_console(),
@@ -108,9 +110,12 @@ class DisplayManager:
             self._md_buffer = commit.rest
             committed = commit.text
             if committed:
-                get_console().print(Markdown(committed))
+                get_console().print(CompactMarkdown(committed))
                 if committed.endswith("\n\n"):
                     get_console().line(1)
+                    self._stream_has_blank_separator = True
+                else:
+                    self._stream_has_blank_separator = False
         if self._live is not None:
             self._live.update(_stream_status_text(self._md_buffer))
 
@@ -147,15 +152,18 @@ class DisplayManager:
         self._md_buffer = ""
         self._mode = "idle"
         if final_markdown:
-            get_console().print(Markdown(final_markdown))
-        if was_streaming:
+            get_console().print(CompactMarkdown(final_markdown))
+            self._stream_has_blank_separator = False
+        if was_streaming and not self._stream_has_blank_separator:
             get_console().line(1)
+        self._stream_has_blank_separator = False
 
     def reset(self) -> None:
         """彻底清状态，REPL 每轮开始时调用。"""
         self.hide()
         self._md_buffer = ""
         self._compact_needs_newline = False
+        self._stream_has_blank_separator = False
 
     def shutdown(self) -> None:
         self.reset()

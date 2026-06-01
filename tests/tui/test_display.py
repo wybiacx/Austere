@@ -158,3 +158,31 @@ def test_hide_renders_loose_list_as_one_markdown_document(recording_console):
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
     continuation = next(line for line in lines if "continuation paragraph" in line)
     assert continuation.startswith("   ")
+
+
+def test_streaming_markdown_uses_compact_block_spacing(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown(
+        "Project analysis\n\n"
+        "---\n\n"
+        "## Files\n\n"
+        "| File | Purpose |\n"
+        "|---|---|\n"
+        "| sha256.cpp | implementation |\n\n"
+        "---\n\n"
+        "## API\n\n"
+        "- one-shot hash\n"
+        "- streaming hash\n"
+    )
+    dm.hide()
+
+    out = recording_console.export_text()
+    lines = [line.rstrip() for line in out.splitlines()]
+    assert "\n\n\n" not in out
+    assert "" not in lines[:3]
+    assert "Project analysis" in lines
+    assert "Files" in lines
+    assert "File        Purpose" in lines
+    assert "sha256.cpp  implementation" in lines
+    assert "API" in lines
+    assert " • one-shot hash" in lines
