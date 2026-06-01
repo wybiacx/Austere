@@ -16,7 +16,7 @@ def test_shell_server_marks_common_secret_env_names_sensitive():
     assert shell_server._is_sensitive("USERPROFILE") is False
 
 
-def test_shell_server_default_env_filters_sensitive_values(monkeypatch):
+def test_shell_server_default_env_uses_runtime_dirs(monkeypatch, tmp_path):
     monkeypatch.setattr(shell_server, "_minimal_env", False)
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
     monkeypatch.setenv("FOO_TOKEN", "secret")
@@ -24,16 +24,29 @@ def test_shell_server_default_env_filters_sensitive_values(monkeypatch):
     monkeypatch.setenv("USERPROFILE", r"C:\Users\real-user")
     monkeypatch.setenv("TEMP", r"C:\Users\real-user\AppData\Local\Temp")
     monkeypatch.setenv("TMP", r"C:\Users\real-user\AppData\Local\Temp")
+    runtime_dir = tmp_path / "runtime"
 
-    env = shell_server._build_env(r"C:\work")
+    env = shell_server._build_env(r"C:\work", runtime_dir=str(runtime_dir))
 
     assert "OPENAI_API_KEY" not in env
     assert "FOO_TOKEN" not in env
     assert env["SAFE_VALUE"] == "ok"
     assert env["PWD"] == r"C:\work"
-    assert env["USERPROFILE"] == r"C:\Users\real-user"
-    assert env["TEMP"] == r"C:\Users\real-user\AppData\Local\Temp"
-    assert env["TMP"] == r"C:\Users\real-user\AppData\Local\Temp"
+    assert env["USERPROFILE"] == str(runtime_dir / "home")
+    assert env["HOME"] == str(runtime_dir / "home")
+    assert env["TEMP"] == str(runtime_dir / "tmp")
+    assert env["TMP"] == str(runtime_dir / "tmp")
+    assert env["LOCALAPPDATA"] == str(runtime_dir / "localappdata")
+    assert env["APPDATA"] == str(runtime_dir / "appdata")
+    assert env["XDG_CACHE_HOME"] == str(runtime_dir / "cache")
+    assert env["XDG_CONFIG_HOME"] == str(runtime_dir / "config")
+    assert env["XDG_DATA_HOME"] == str(runtime_dir / "data")
+    assert env["TIKTOKEN_CACHE_DIR"] == str(runtime_dir / "cache" / "tiktoken")
+    assert env["DATA_GYM_CACHE_DIR"] == str(runtime_dir / "cache" / "tiktoken")
+    assert env["USERPROFILE"] != r"C:\Users\real-user"
+    assert env["TEMP"] != r"C:\Users\real-user\AppData\Local\Temp"
+    assert (runtime_dir / "home").is_dir()
+    assert (runtime_dir / "tmp").is_dir()
 
 
 def test_shell_server_blocks_indirect_execution_and_network_channels():
@@ -172,6 +185,40 @@ def test_shell_server_closes_child_stdin(monkeypatch):
 
     assert "[exit code: 0]" in result
     assert captured["stdin"] is subprocess.DEVNULL
+
+
+def test_shell_server_host_runtime_dir_is_cleaned(monkeypatch, tmp_path):
+    captured = {}
+    runtime_dir = tmp_path / "runtime"
+
+    class FakeProc:
+        pid = 123
+        returncode = 0
+
+        def communicate(self, timeout):
+            return "ok", ""
+
+    monkeypatch.setattr(shell_server, "_mode", "host")
+    monkeypatch.setattr(shell_server, "_workspace", [r"C:\work"])
+    monkeypatch.setattr(shell_server, "_command_argv", lambda command: ["cmd.exe", "/c", command])
+    monkeypatch.setattr(shell_server, "_check_blocked", lambda command: None)
+    monkeypatch.setattr(shell_server, "_check_paths", lambda command, roots: None)
+    monkeypatch.setattr(shell_server, "_check_remove_targets", lambda command, roots: None)
+    monkeypatch.setattr(shell_server.tempfile, "mkdtemp", lambda prefix: str(runtime_dir))
+
+    def fake_popen(*args, **kwargs):
+        captured.update(kwargs)
+        return FakeProc()
+
+    monkeypatch.setattr(shell_server.subprocess, "Popen", fake_popen)
+
+    result = shell_server.shell("echo ok")
+
+    assert "[exit code: 0]" in result
+    assert captured["cwd"] == r"C:\work"
+    assert captured["env"]["TEMP"] == str(runtime_dir / "tmp")
+    assert captured["env"]["USERPROFILE"] == str(runtime_dir / "home")
+    assert not runtime_dir.exists()
 
 
 def test_shell_server_timeout_does_not_wait_forever_when_termination_fails(monkeypatch):

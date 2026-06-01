@@ -31,15 +31,30 @@ def test_bash_server_default_env_filters_sensitive_values(monkeypatch, tmp_path)
     assert env["SAFE_VALUE"] == "ok"
 
 
-def test_bash_server_host_env_forces_home_and_tmpdir_to_workspace(monkeypatch, tmp_path):
+def test_bash_server_host_env_uses_runtime_dirs_outside_workspace(monkeypatch, tmp_path):
     monkeypatch.setattr(bash_server, "_minimal_env", False)
     monkeypatch.setenv("HOME", "/Users/real-user")
     monkeypatch.setenv("TMPDIR", "/var/folders/system-temp")
+    workspace = tmp_path / "workspace"
+    runtime_dir = tmp_path / "runtime"
+    workspace.mkdir()
 
-    env = bash_server._build_env(str(tmp_path), sandbox=False)
+    env = bash_server._build_env(str(workspace), sandbox=False, runtime_dir=str(runtime_dir))
 
-    assert env["HOME"] == str(tmp_path)
-    assert env["TMPDIR"] == str(tmp_path)
+    assert env["PWD"] == str(workspace)
+    assert env["HOME"] == str(runtime_dir / "home")
+    assert env["TMPDIR"] == str(runtime_dir / "tmp")
+    assert env["TMP"] == str(runtime_dir / "tmp")
+    assert env["TEMP"] == str(runtime_dir / "tmp")
+    assert env["XDG_CACHE_HOME"] == str(runtime_dir / "cache")
+    assert env["XDG_CONFIG_HOME"] == str(runtime_dir / "config")
+    assert env["XDG_DATA_HOME"] == str(runtime_dir / "data")
+    assert env["TIKTOKEN_CACHE_DIR"] == str(runtime_dir / "cache" / "tiktoken")
+    assert env["DATA_GYM_CACHE_DIR"] == str(runtime_dir / "cache" / "tiktoken")
+    assert env["HOME"] != str(workspace)
+    assert env["TMPDIR"] != str(workspace)
+    assert (runtime_dir / "home").is_dir()
+    assert (runtime_dir / "tmp").is_dir()
 
 
 def test_bash_server_rejects_shell_variable_paths_in_host_mode():
@@ -145,6 +160,41 @@ def test_bash_server_closes_child_stdin(monkeypatch, tmp_path):
 
     assert "[exit code: 0]" in result
     assert captured["stdin"] is subprocess.DEVNULL
+
+
+def test_bash_server_host_runtime_dir_is_cleaned(monkeypatch, tmp_path):
+    captured = {}
+    workspace = tmp_path / "workspace"
+    runtime_dir = tmp_path / "runtime"
+    workspace.mkdir()
+
+    class FakeProc:
+        pid = 123
+        returncode = 0
+
+        def communicate(self, timeout):
+            return "ok", ""
+
+    monkeypatch.setattr(bash_server, "_mode", "host")
+    monkeypatch.setattr(bash_server, "_workspace", [str(workspace)])
+    monkeypatch.setattr(bash_server, "_check_blocked", lambda command: None)
+    monkeypatch.setattr(bash_server, "_check_paths", lambda command, roots: None)
+    monkeypatch.setattr(bash_server, "_check_rm_targets", lambda command, roots: None)
+    monkeypatch.setattr(bash_server.tempfile, "mkdtemp", lambda prefix: str(runtime_dir))
+
+    def fake_popen(*args, **kwargs):
+        captured.update(kwargs)
+        return FakeProc()
+
+    monkeypatch.setattr(bash_server.subprocess, "Popen", fake_popen)
+
+    result = bash_server.bash("echo ok")
+
+    assert "[exit code: 0]" in result
+    assert captured["cwd"] == str(workspace)
+    assert captured["env"]["TMPDIR"] == str(runtime_dir / "tmp")
+    assert captured["env"]["HOME"] == str(runtime_dir / "home")
+    assert not runtime_dir.exists()
 
 
 def test_bash_server_timeout_does_not_wait_forever_when_termination_fails(monkeypatch, tmp_path):

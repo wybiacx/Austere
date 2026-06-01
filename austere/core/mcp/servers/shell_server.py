@@ -198,15 +198,34 @@ def _is_sensitive(name: str) -> bool:
     return bool(_SENSITIVE_PATTERNS.search(name))
 
 
-def _build_env(cwd: str) -> dict[str, str]:
+def _build_env(cwd: str, runtime_dir: str | None = None) -> dict[str, str]:
     if _minimal_env:
         env = {k: v for k, v in os.environ.items() if k.upper() in _DEFAULT_WHITELIST or k in _env_allow}
     else:
         env = {k: v for k, v in os.environ.items() if not _is_sensitive(k.upper())}
 
     env["PWD"] = cwd
-    env.setdefault("TEMP", tempfile.gettempdir())
-    env.setdefault("TMP", tempfile.gettempdir())
+    runtime_dir = runtime_dir or tempfile.gettempdir()
+    home_dir = os.path.join(runtime_dir, "home")
+    tmp_dir = os.path.join(runtime_dir, "tmp")
+    cache_dir = os.path.join(runtime_dir, "cache")
+    config_dir = os.path.join(runtime_dir, "config")
+    data_dir = os.path.join(runtime_dir, "data")
+    local_appdata_dir = os.path.join(runtime_dir, "localappdata")
+    appdata_dir = os.path.join(runtime_dir, "appdata")
+    for path in (home_dir, tmp_dir, cache_dir, config_dir, data_dir, local_appdata_dir, appdata_dir):
+        os.makedirs(path, exist_ok=True)
+    env["USERPROFILE"] = home_dir
+    env["HOME"] = home_dir
+    env["TEMP"] = tmp_dir
+    env["TMP"] = tmp_dir
+    env["LOCALAPPDATA"] = local_appdata_dir
+    env["APPDATA"] = appdata_dir
+    env["XDG_CACHE_HOME"] = cache_dir
+    env["XDG_CONFIG_HOME"] = config_dir
+    env["XDG_DATA_HOME"] = data_dir
+    env["TIKTOKEN_CACHE_DIR"] = os.path.join(cache_dir, "tiktoken")
+    env["DATA_GYM_CACHE_DIR"] = os.path.join(cache_dir, "tiktoken")
     if "PATH" not in env:
         env["PATH"] = os.environ.get("PATH", r"C:\Windows\System32;C:\Windows")
     return env
@@ -435,11 +454,12 @@ def shell(command: str, timeout: int = 30) -> str:
 
     timeout = min(timeout, _MAX_TIMEOUT_HOST)
     cwd = _workspace[0]
-    env = _build_env(cwd)
     argv = _command_argv(command)
     creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    runtime_dir = tempfile.mkdtemp(prefix="austere_shell_host_")
 
     try:
+        env = _build_env(cwd, runtime_dir=runtime_dir)
         proc = subprocess.Popen(
             argv,
             stdin=subprocess.DEVNULL,
@@ -473,6 +493,8 @@ def shell(command: str, timeout: int = 30) -> str:
         return f"Error: {exc}"
     except Exception as exc:
         return f"Error: {exc}"
+    finally:
+        shutil.rmtree(runtime_dir, ignore_errors=True)
 
 
 def main() -> None:

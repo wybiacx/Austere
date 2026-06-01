@@ -117,19 +117,30 @@ def _is_sensitive(name: str) -> bool:
     return bool(_SENSITIVE_PATTERNS.search(name))
 
 
-def _build_env(cwd: str, *, sandbox: bool) -> dict[str, str]:
+def _build_env(cwd: str, *, sandbox: bool, runtime_dir: str | None = None) -> dict[str, str]:
     if _minimal_env:
         env = {k: v for k, v in os.environ.items() if k in _DEFAULT_WHITELIST or k in _env_allow}
     else:
         env = {k: v for k, v in os.environ.items() if not _is_sensitive(k)}
 
     env["PWD"] = cwd
-    if sandbox:
-        env["HOME"] = cwd
-        env["TMPDIR"] = cwd
-    else:
-        env["HOME"] = cwd
-        env["TMPDIR"] = cwd
+    runtime_dir = runtime_dir or cwd
+    home_dir = os.path.join(runtime_dir, "home")
+    tmp_dir = os.path.join(runtime_dir, "tmp")
+    cache_dir = os.path.join(runtime_dir, "cache")
+    config_dir = os.path.join(runtime_dir, "config")
+    data_dir = os.path.join(runtime_dir, "data")
+    for path in (home_dir, tmp_dir, cache_dir, config_dir, data_dir):
+        os.makedirs(path, exist_ok=True)
+    env["HOME"] = home_dir
+    env["TMPDIR"] = tmp_dir
+    env["TMP"] = tmp_dir
+    env["TEMP"] = tmp_dir
+    env["XDG_CACHE_HOME"] = cache_dir
+    env["XDG_CONFIG_HOME"] = config_dir
+    env["XDG_DATA_HOME"] = data_dir
+    env["TIKTOKEN_CACHE_DIR"] = os.path.join(cache_dir, "tiktoken")
+    env["DATA_GYM_CACHE_DIR"] = os.path.join(cache_dir, "tiktoken")
     if "PATH" not in env:
         env["PATH"] = "/usr/bin:/bin"
     return env
@@ -479,14 +490,15 @@ def bash(command: str, timeout: int = 30) -> str:
 
     if sandbox:
         cwd = tempfile.mkdtemp(prefix="austere_bash_")
+        runtime_dir = cwd
         should_cleanup = True
     else:
         cwd = _workspace[0]
-        should_cleanup = False
-
-    env = _build_env(cwd, sandbox=sandbox)
+        runtime_dir = tempfile.mkdtemp(prefix="austere_bash_host_")
+        should_cleanup = True
 
     try:
+        env = _build_env(cwd, sandbox=sandbox, runtime_dir=runtime_dir)
         proc = subprocess.Popen(
             command,
             shell=True,
@@ -521,7 +533,7 @@ def bash(command: str, timeout: int = 30) -> str:
         return f"Error: {e}"
     finally:
         if should_cleanup:
-            shutil.rmtree(cwd, ignore_errors=True)
+            shutil.rmtree(runtime_dir, ignore_errors=True)
 
 
 def main():
