@@ -11,7 +11,7 @@ from austere.app.views import (
     build_summary_view,
     build_tools_view,
 )
-from austere.core.context.window import ContextWindow
+from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
@@ -78,7 +78,10 @@ def test_views_project_tools_runs_and_stats(tmp_path):
         Step(
             id="step_1",
             node_id="llm",
-            inputs=ContextWindow(),
+            inputs=ContextWindow(
+                estimated_tokens=75,
+                truncation_report=TruncationReport(original_tokens=75, final_tokens=75, overflow_tokens=0),
+            ),
             output=StepOutput(text="ok"),
             usage=Usage(total_tokens=42),
         )
@@ -97,6 +100,9 @@ def test_views_project_tools_runs_and_stats(tmp_path):
     assert stats.run_id == runtime.run.id
     assert stats.steps == 1
     assert stats.total_tokens == 42
+    assert stats.context_tokens == 75
+    assert stats.compact_at_tokens == 160000
+    assert stats.context_overflow_tokens == 0
     assert stats.steps_by_node == {"llm": 1}
 
 

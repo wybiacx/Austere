@@ -247,12 +247,18 @@ def print_stats(view: StatsView) -> None:
         ("memory items", str(view.memory_items)),
         ("artifacts", str(view.artifacts)),
         ("summaries", str(view.summaries)),
-        ("tokens", f"{view.total_tokens:,}"),
+        ("usage tokens", f"{view.total_tokens:,}"),
+        (
+            "context estimate",
+            f"latest={view.context_tokens:,}  compact_at={view.compact_at_tokens:,}",
+        ),
         (
             "context",
             f"budget={view.token_budget}  threshold={view.compact_threshold}",
         ),
     ]
+    if view.context_overflow_tokens:
+        pairs.append(("context overflow", f"{view.context_overflow_tokens:,}"))
     if view.steps_by_node:
         pairs.append(("steps by node", str(view.steps_by_node)))
 

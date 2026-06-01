@@ -80,6 +80,9 @@ class StatsView:
     artifacts: int
     summaries: int
     total_tokens: int
+    context_tokens: int
+    compact_at_tokens: int
+    context_overflow_tokens: int
     token_budget: int
     compact_threshold: float
     steps_by_node: dict[str, int] = field(default_factory=dict)
@@ -206,6 +209,9 @@ def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
     steps_by_node: dict[str, int] = {}
     for step in steps:
         steps_by_node[step.node_id] = steps_by_node.get(step.node_id, 0) + 1
+    context_step = _latest_context_step(steps)
+    context_tokens = context_step.inputs.estimated_tokens if context_step is not None else 0
+    report = context_step.inputs.truncation_report if context_step is not None else None
     return StatsView(
         run_id=run.id,
         steps=len(steps),
@@ -213,10 +219,23 @@ def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
         artifacts=len(run.artifacts.list()),
         summaries=sum(1 for _ in runtime.memory.items(kind=ItemKind.SUMMARY)),
         total_tokens=sum((step.usage.total_tokens if step.usage else 0) for step in steps),
+        context_tokens=context_tokens,
+        compact_at_tokens=int(runtime.token_budget * runtime.compact_threshold),
+        context_overflow_tokens=report.overflow_tokens if report is not None else 0,
         token_budget=runtime.token_budget,
         compact_threshold=runtime.compact_threshold,
         steps_by_node=steps_by_node,
     )
+
+
+def _latest_context_step(steps) -> Any | None:
+    for step in reversed(steps):
+        if step.node_id in {"gate", "llm"}:
+            return step
+    for step in reversed(steps):
+        if step.inputs.estimated_tokens:
+            return step
+    return None
 
 
 def build_replay_view(run_or_memory: Run | MemoryStore) -> ReplayView:
