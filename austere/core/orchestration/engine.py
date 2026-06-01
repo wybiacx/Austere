@@ -18,9 +18,20 @@ from austere.core.tools.observation import ToolObservation
 
 
 class GraphEngine:
-    def __init__(self, context_builder: ContextBuilder | None = None, max_steps: int = 50):
+    def __init__(
+        self,
+        context_builder: ContextBuilder | None = None,
+        max_auto_steps: int | None = None,
+        *,
+        max_steps: int | None = None,
+    ):
         self.context_builder = context_builder or FullHistoryBuilder()
-        self.max_steps = max_steps
+        if max_auto_steps is None:
+            max_auto_steps = 100 if max_steps is None else max_steps
+        elif max_steps is not None and max_steps != max_auto_steps:
+            raise ValueError("max_steps is deprecated; pass max_auto_steps instead")
+        self.max_auto_steps = max_auto_steps
+        self.max_steps = max_auto_steps
 
     async def run(
         self,
@@ -41,7 +52,7 @@ class GraphEngine:
         if run.state.current_node is None:
             run.state.current_node = current
             self._checkpoint(run, checkpoint)
-        for _ in range(self.max_steps):
+        for _ in range(self.max_auto_steps):
             try:
                 result = await self._run_node(
                     graph_def,
@@ -53,8 +64,14 @@ class GraphEngine:
             except Exception:
                 self._checkpoint(run, checkpoint)
                 raise
-            next_node = self._next_node(graph_def, current, result, run)
             run.state.iteration += 1
+            if result.pause:
+                run.state.current_node = current
+                run.state.done = False
+                self._emit(run, "", current, EventKind.RUN_PAUSED, {}, on_event)
+                self._checkpoint(run, checkpoint)
+                return run
+            next_node = self._next_node(graph_def, current, result, run)
             if result.stop or next_node is None:
                 run.state.current_node = None
                 run.state.done = True
@@ -65,7 +82,7 @@ class GraphEngine:
             run.state.current_node = current
             self._checkpoint(run, checkpoint)
         raise RuntimeError(
-            f"graph exceeded max_steps={self.max_steps}. "
+            f"graph exceeded max_auto_steps={self.max_auto_steps} before it paused, stopped, or completed. "
             "Send a new prompt to redirect, or type /resume to keep running "
             "from where it stopped."
         )

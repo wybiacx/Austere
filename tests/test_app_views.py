@@ -13,6 +13,7 @@ from austere.app.views import (
 )
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.runtime.event import Event, EventKind
+from austere.core.runtime.human import HumanStateKey
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.executor import ToolExecutor
@@ -104,6 +105,33 @@ def test_views_project_tools_runs_and_stats(tmp_path):
     assert stats.compact_at_tokens == 160000
     assert stats.context_overflow_tokens == 0
     assert stats.steps_by_node == {"llm": 1}
+
+
+def test_runs_view_marks_human_pause_as_waiting(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.run.state.current_node = "human"
+    runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
+    saved = runtime.save_run()
+
+    runs = build_runs_view(runtime)
+
+    assert [(run.run_id, run.graph_name, run.status, run.current_node) for run in runs.runs] == [
+        (saved.run_id, "react", "waiting", "human")
+    ]
+
+
+def test_runs_view_marks_human_input_ready_as_incomplete(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.run.state.current_node = "human"
+    runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
+    runtime.run.state.data[HumanStateKey.HUMAN_INPUT_READY.value] = True
+    saved = runtime.save_run()
+
+    runs = build_runs_view(runtime)
+
+    assert [(run.run_id, run.graph_name, run.status, run.current_node) for run in runs.runs] == [
+        (saved.run_id, "react", "incomplete", "human")
+    ]
 
 
 def test_replay_view_prefers_run_events_over_step_events():

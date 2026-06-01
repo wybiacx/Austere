@@ -446,7 +446,7 @@ async def _run_turn(
         run.state.data["force_compact"] = True
         state.force_compact = False
 
-    engine = GraphEngine(max_steps=max_steps)
+    engine = GraphEngine(max_auto_steps=max_steps)
     await engine.run(graph, run, on_event=_on_event)
     state.runs.append(run)
     print()
@@ -579,7 +579,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="austere.core ReAct playground (M3 compact gate)")
     parser.add_argument("--provider", default="deepseek", choices=["deepseek", "openrouter", "local"])
     parser.add_argument("--model", default=None, help="Model name")
-    parser.add_argument("--max-steps", type=int, default=60, help="Max graph steps per turn")
+    parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=100,
+        help="Max automatic node steps per turn before pause/stop/completion",
+    )
     parser.add_argument("--tools", default="local", choices=["local", "mcp"], help="Tool backend")
     parser.add_argument("--mcp-mode", default="sandbox", choices=["sandbox", "host"], help="MCP server mode")
     parser.add_argument("--mcp-servers", default=None, help="Comma-separated MCP servers: safe,filesystem,bash,shell")

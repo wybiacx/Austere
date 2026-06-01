@@ -10,6 +10,7 @@ from austere.core.context.memory_store import ItemKind
 from austere.core.llm import StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.nodes import COMPACT_SYSTEM_PROMPT, SummarizeNode
+from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.run import Run
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.observation import ToolObservation
@@ -301,8 +302,10 @@ async def test_m3_react_graph_compact_via_force_compact():
         on_event=events.append,
     )
 
-    assert result.state.done is True
-    assert [step.node_id for step in result.state.steps] == ["gate", "compact", "gate", "llm"]
+    assert result.state.done is False
+    assert result.state.current_node == "human"
+    assert is_awaiting_human(result.state) is True
+    assert [step.node_id for step in result.state.steps] == ["gate", "compact", "gate", "llm", "human"]
     assert llm.modes == ["compact", "llm"]
     summaries = list(memory.items(kind=ItemKind.SUMMARY))
     assert len(summaries) == 1
@@ -357,8 +360,19 @@ async def test_m3_react_graph_runs_tools_before_compact_when_force_set_by_tool()
         run,
     )
 
-    assert run.state.done is True
-    assert [step.node_id for step in run.state.steps] == ["gate", "llm", "tools", "gate", "compact", "gate", "llm"]
+    assert run.state.done is False
+    assert run.state.current_node == "human"
+    assert is_awaiting_human(run.state) is True
+    assert [step.node_id for step in run.state.steps] == [
+        "gate",
+        "llm",
+        "tools",
+        "gate",
+        "compact",
+        "gate",
+        "llm",
+        "human",
+    ]
     assert llm.modes == ["llm_tool", "compact", "llm_final"]
     summaries = list(memory.items(kind=ItemKind.SUMMARY))
     assert len(summaries) == 1
@@ -460,7 +474,7 @@ async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
         run,
     )
 
-    assert [step.node_id for step in run.state.steps] == ["gate", "compact", "gate", "llm"]
+    assert [step.node_id for step in run.state.steps] == ["gate", "compact", "gate", "llm", "human"]
     assert llm.modes == ["compact", "llm"]
     assert run.state.steps[0].inputs.truncation_report.overflow_tokens > 0
 
@@ -541,6 +555,6 @@ async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
         run,
     )
 
-    assert [step.node_id for step in run.state.steps] == ["gate", "compact", "gate", "llm"]
+    assert [step.node_id for step in run.state.steps] == ["gate", "compact", "gate", "llm", "human"]
     assert llm.modes == ["compact", "llm"]
     assert run.state.steps[0].inputs.truncation_report.overflow_tokens > 0

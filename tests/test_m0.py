@@ -9,6 +9,7 @@ from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.graph import Graph
 from austere.core.orchestration.node import NodeContext
 from austere.core.runtime.event import EventKind
+from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.run import Run
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
@@ -68,9 +69,11 @@ async def test_m0_react_graph_runs_llm_tool_loop():
 
     result = await GraphEngine(max_steps=10).run(graph, run, on_event=events.append)
 
-    assert result.state.done is True
+    assert result.state.done is False
+    assert result.state.current_node == "human"
+    assert is_awaiting_human(result.state) is True
     assert llm.tools_seen[0] == executor.schemas()
-    assert [step.node_id for step in result.state.steps] == ["gate", "llm", "tools", "gate", "llm"]
+    assert [step.node_id for step in result.state.steps] == ["gate", "llm", "tools", "gate", "llm", "human"]
     assert result.state.pending_tool_calls == []
     first_llm = result.state.steps[1]
     tool_step = result.state.steps[2]
@@ -92,6 +95,7 @@ async def test_m0_react_graph_runs_llm_tool_loop():
     assert items[-1].content == {"role": "assistant", "content": "done"}
     assert EventKind.TOOL_CALL_COMPLETED in {event.kind for event in events}
     assert EventKind.TEXT_DELTA in {event.kind for event in events}
+    assert EventKind.RUN_PAUSED in {event.kind for event in events}
 
 
 def test_memory_store_len_and_duplicate_ids():

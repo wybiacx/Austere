@@ -23,6 +23,7 @@ from austere.app.views import (
     build_summary_view,
     build_tools_view,
 )
+from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 
 
@@ -50,7 +51,7 @@ async def repl_v2(
                 return
             continue
 
-        # Incomplete runs (max_steps hit, Ctrl+C, etc.) used to require
+        # Incomplete runs (max_auto_steps hit, Ctrl+C, etc.) used to require
         # the user to choose /resume or /clear explicitly. AgentRuntimeV2
         # now handles a new prompt as a redirect: unmatched tool_calls
         # become synthetic denied observations carrying the real reason,
@@ -141,9 +142,15 @@ async def _load_for_resume(runtime: AgentRuntimeV2, run_id: str, frontend: Front
         frontend.print_error(str(exc))
         return
     status = "done" if snapshot.state.get("done") else "incomplete"
+    if is_waiting_for_human(runtime.run.state):
+        status = "waiting"
     node = snapshot.state.get("current_node") or "-"
     frontend.print_info(f"loaded run: {snapshot.run_id} ({status}, node={node})")
     frontend.print_run_replay(build_replay_view(runtime.run))
+    if is_waiting_for_human(runtime.run.state):
+        frontend.print_info("run is waiting for user input; type your next message to continue.")
+        frontend.print_blank()
+        return
     if runtime.can_resume():
         frontend.print_blank()
         try:

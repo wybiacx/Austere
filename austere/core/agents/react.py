@@ -9,7 +9,7 @@ from austere.core.context.token_counter import TiktokenCounter
 from austere.core.llm import BaseLLM
 from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
-from austere.core.orchestration.nodes import ContextGateNode, LLMNode, SummarizeNode, ToolNode
+from austere.core.orchestration.nodes import ContextGateNode, HumanNode, LLMNode, SummarizeNode, ToolNode
 from austere.core.orchestration.spec import CompiledGraph
 from austere.core.runtime.run import Run
 from austere.core.tools.executor import ToolExecutor
@@ -24,7 +24,7 @@ def _gate_route(_run: Run, _current: str, result) -> str:
 def _llm_route(run: Run, _current: str, _result) -> str | None:
     if run.state.pending_tool_calls:
         return "tools"
-    return None
+    return "human"
 
 
 def build_react_graph(
@@ -53,17 +53,19 @@ def build_react_graph(
         "llm": LLMNode("llm", llm),
         "tools": ToolNode("tools", tool_executor),
         "compact": SummarizeNode("compact", llm),
+        "human": HumanNode("human"),
     }
     graph = Graph(
         nodes=nodes,
         entry="gate",
         conditional_routes=[
             ConditionalRoute("gate", _gate_route, {"llm": "llm", "compact": "compact"}, name="gate_route"),
-            ConditionalRoute("llm", _llm_route, {"tools": "tools"}, name="llm_route"),
+            ConditionalRoute("llm", _llm_route, {"tools": "tools", "human": "human"}, name="llm_route"),
         ],
         edges=[
             Edge("tools", "gate"),
             Edge("compact", "gate"),
+            Edge("human", "gate"),
         ],
     )
     context_builder = DispatchContextBuilder(
@@ -72,6 +74,7 @@ def build_react_graph(
             "llm": llm_context,
             "tools": NullContextBuilder(),
             "compact": compact_context,
+            "human": NullContextBuilder(),
         }
     )
     return CompiledGraph(graph=graph, context_builder=context_builder)

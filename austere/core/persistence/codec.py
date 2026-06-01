@@ -32,7 +32,7 @@ def snapshot_run(
     """Convert a live Run into a versioned, JSON-serializable snapshot."""
     now = time.time()
     # Step-scoped events are persisted inside each Step. Persist only
-    # graph-level events (those not attached to a step, e.g. RUN_COMPLETED)
+    # graph-level events (those not attached to a step, e.g. RUN_COMPLETED/RUN_PAUSED)
     # at the top level — otherwise every event would be serialized twice and
     # the snapshot would grow linearly with two events per emit.
     run_events = getattr(run, "events", None) or []

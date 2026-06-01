@@ -196,6 +196,12 @@ def test_run_completed_hides_display(recording_console):
     assert v2_display.get_display().mode == "idle"
 
 
+def test_run_paused_hides_display(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="streaming…"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="human"))
+    assert v2_display.get_display().mode == "idle"
+
+
 def test_reset_event_stream_clears_display(recording_console):
     on_event_v2(_event(EventKind.TEXT_DELTA, text="partial"))
     reset_event_stream_v2()

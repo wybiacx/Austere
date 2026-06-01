@@ -18,6 +18,12 @@ from austere.core.context.builders.adaptive import (
 from austere.core.context.memory_store import MemoryStore
 from austere.core.llm import LLMFactory
 from austere.core.persistence import FileRunStore, RunSnapshot, restore_run, snapshot_run
+from austere.core.runtime.human import (
+    clear_human_state,
+    is_awaiting_human,
+    is_waiting_for_human,
+    mark_human_input_ready,
+)
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.run import Run
 from austere.core.tools.builtins import build_local_provider
@@ -57,7 +63,8 @@ class AgentRuntimeV2:
     mcp_mode: str = "sandbox"
     mcp_workspace: list[str] | None = None
     mcp_servers: list[str] | None = None
-    max_steps: int = 60
+    max_auto_steps: int | None = None
+    max_steps: int | None = None
     token_budget: int = 200000
     compact_threshold: float = 0.8
     force_compact: bool = False
@@ -80,6 +87,12 @@ class AgentRuntimeV2:
     approval_callback: object = field(init=False, default=None)
 
     def __post_init__(self) -> None:
+        if self.max_auto_steps is None:
+            self.max_auto_steps = 100 if self.max_steps is None else self.max_steps
+        elif self.max_steps is not None and self.max_steps != self.max_auto_steps:
+            raise ValueError("max_steps is deprecated; pass max_auto_steps instead")
+        if self.max_steps is not None:
+            self.max_auto_steps = self.max_steps
         self.run_store = FileRunStore(self.run_store_path)
         self.run = self._new_run()
         self.memory = self.run.memory
@@ -131,7 +144,7 @@ class AgentRuntimeV2:
 
     def begin_turn(self, user_input: str) -> Run:
         # If a previous turn left unmatched tool_calls in pending state (e.g.
-        # max_steps hit while current_node="tools", or the user pressed Ctrl+C
+        # max_auto_steps hit while current_node="tools", or the user pressed Ctrl+C
         # right after the LLM emitted tool_calls), the assistant message with
         # tool_calls is already in memory but has no matching tool result.
         # OpenAI-shaped chat APIs reject that. Synthesize a denied
@@ -140,12 +153,18 @@ class AgentRuntimeV2:
         pending = list(self.run.state.pending_tool_calls)
         self.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
         reason = self.run.state.data.pop(InterruptStateKey.CANCEL_REASON.value, None)
+        awaiting_human = is_awaiting_human(self.run.state)
         if pending:
             self._record_canceled_tool_calls(pending, reason or _DEFAULT_CANCEL_REASON)
             self.run.state.pending_tool_calls = []
         self.memory.append_message({"role": "user", "content": user_input})
         self.run.state.done = False
-        self.run.state.current_node = None
+        if awaiting_human:
+            mark_human_input_ready(self.run.state)
+            self.run.state.current_node = "human"
+        else:
+            clear_human_state(self.run.state)
+            self.run.state.current_node = None
         if self.force_compact:
             self.run.state.data["force_compact"] = True
             self.force_compact = False
@@ -177,7 +196,11 @@ class AgentRuntimeV2:
             )
 
     def can_resume(self) -> bool:
-        return not self.run.state.done and self.run.state.current_node is not None
+        return (
+            not self.run.state.done
+            and self.run.state.current_node is not None
+            and not is_waiting_for_human(self.run.state)
+        )
 
     def snapshot(self, *, graph_name: str = "react", graph_version: int = 1) -> RunSnapshot:
         return snapshot_run(

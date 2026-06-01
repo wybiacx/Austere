@@ -17,6 +17,7 @@ from austere.app.frontend import NullFrontend
 from austere.app.runners import run_react_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.llm import StreamChunk
+from austere.core.runtime.human import is_awaiting_human
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
 
@@ -62,6 +63,7 @@ async def test_run_react_v2_runs_with_null_frontend():
 
     run = await run_react_v2(runtime, "headless hello", NullFrontend())
 
-    assert run.state.done is True
-    assert run.state.current_node is None
-    assert [step.node_id for step in run.state.steps] == ["gate", "llm"]
+    assert run.state.done is False
+    assert run.state.current_node == "human"
+    assert is_awaiting_human(run.state) is True
+    assert [step.node_id for step in run.state.steps] == ["gate", "llm", "human"]

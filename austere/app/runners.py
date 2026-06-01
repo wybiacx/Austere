@@ -65,9 +65,10 @@ async def _execute_with_reason_capture(runtime: AgentRuntimeV2, run: Run, fronte
         _checkpoint_cancel_reason(runtime, run)
         raise
     except RuntimeError as exc:
-        if "max_steps" in str(exc):
+        if "max_auto_steps" in str(exc) or "max_steps" in str(exc):
             run.state.data[InterruptStateKey.CANCEL_REASON.value] = (
-                f"reached the max_steps limit ({runtime.max_steps}) before the pending tool call received a result"
+                f"reached the max_auto_steps limit ({runtime.max_auto_steps}) "
+                "before the run paused, stopped, or completed"
             )
         else:
             run.state.data[InterruptStateKey.CANCEL_REASON.value] = (
@@ -100,7 +101,7 @@ async def _run_current_react(runtime: AgentRuntimeV2, run: Run, frontend: EventS
         compact_context=compact_context,
     )
 
-    engine = GraphEngine(max_steps=runtime.max_steps)
+    engine = GraphEngine(max_auto_steps=runtime.max_auto_steps)
     await engine.run(
         graph,
         run,

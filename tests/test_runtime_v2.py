@@ -15,6 +15,7 @@ from austere.core.llm import StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.llm_node import LLMNode
+from austere.core.runtime.human import HumanStateKey, is_awaiting_human
 from austere.core.runtime.interrupts import (
     InterruptMessage,
     InterruptReason,
@@ -178,7 +179,7 @@ async def test_interrupted_message_metadata_is_persisted():
     runtime.llm = llm
     runtime.begin_turn("start")
     graph = build_react_graph(runtime.llm, runtime.executor)
-    engine = GraphEngine(max_steps=runtime.max_steps)
+    engine = GraphEngine(max_auto_steps=runtime.max_auto_steps)
 
     runtime.run.state.data[InterruptStateKey.USER_STOP_REQUESTED.value] = True
     runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] = "frontend stop signal"
@@ -271,7 +272,17 @@ async def test_runtime_v2_reuses_one_run_for_repl_session(monkeypatch):
 
     assert first is second is runtime.run
     assert second.artifacts.get(artifact.id) is artifact
-    assert [step.node_id for step in second.state.steps] == ["gate", "llm", "gate", "llm"]
+    assert [step.node_id for step in second.state.steps] == [
+        "gate",
+        "llm",
+        "human",
+        "human",
+        "gate",
+        "llm",
+        "human",
+    ]
+    assert second.state.current_node == "human"
+    assert is_awaiting_human(second.state) is True
 
 
 def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
@@ -337,8 +348,9 @@ async def test_runtime_v2_autosaves_checkpoints(monkeypatch, tmp_path):
     await run_react_v2(runtime, "persist automatically")
 
     loaded = runtime.run_store.load(runtime.run.id)
-    assert loaded.state["done"] is True
-    assert loaded.state["current_node"] is None
+    assert loaded.state["done"] is False
+    assert loaded.state["current_node"] == "human"
+    assert loaded.state["data"][HumanStateKey.AWAITING_HUMAN.value] is True
 
 
 @pytest.mark.asyncio
@@ -367,8 +379,10 @@ async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
     assert restored.can_resume() is True
     await resume_react_v2(restored)
 
-    assert restored.run.state.done is True
-    assert [step.node_id for step in restored.run.state.steps] == ["llm"]
+    assert restored.run.state.done is False
+    assert restored.run.state.current_node == "human"
+    assert is_awaiting_human(restored.run.state) is True
+    assert [step.node_id for step in restored.run.state.steps] == ["llm", "human"]
 
 
 def _make_runtime() -> AgentRuntimeV2:
@@ -387,7 +401,7 @@ def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
         ToolCall(id="call_1", name="bash", arguments='{"command": "cmake ."}'),
     ]
     runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] = (
-        "reached the max_steps limit (30) before the tool ran"
+        "reached the max_auto_steps limit (30) before the tool ran"
     )
 
     runtime.begin_turn("try a smaller scope instead")
@@ -400,7 +414,7 @@ def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
     assert observation.tool_name == "bash"
     assert observation.arguments == {"command": "cmake ."}
     assert observation.result.status == "denied"
-    assert "max_steps limit (30)" in observation.result.text
+    assert "max_auto_steps limit (30)" in observation.result.text
     assert observation.result.metadata["canceled_by"] == "runtime"
 
     # New user message must follow the synthetic tool result, so OpenAI-shaped
@@ -411,6 +425,21 @@ def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
     assert InterruptStateKey.CANCEL_REASON.value not in runtime.run.state.data
     # current_node is reset so the graph re-plans from the entry node.
     assert runtime.run.state.current_node is None
+
+
+def test_begin_turn_marks_human_input_ready_when_awaiting_human():
+    runtime = _make_runtime()
+    runtime.run.state.current_node = "human"
+    runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
+
+    runtime.begin_turn("continue")
+
+    assert list(runtime.memory.items())[-1].content == {"role": "user", "content": "continue"}
+    assert runtime.run.state.done is False
+    assert runtime.run.state.current_node == "human"
+    assert runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] is True
+    assert runtime.run.state.data[HumanStateKey.HUMAN_INPUT_READY.value] is True
+    assert runtime.can_resume() is True
 
 
 def test_begin_turn_falls_back_to_default_reason_when_unrecorded():
@@ -445,7 +474,7 @@ def test_begin_turn_consumes_cancel_reason_even_without_pending_calls():
 
 class CalculatorLoopLLM:
     """Always emits a calculator tool_call so the gate->llm->tools->gate loop
-    never reaches done. With a tight max_steps this trips RuntimeError after
+    never pauses. With a tight max_auto_steps this trips RuntimeError after
     a few graph steps."""
 
     async def generate_stream(self, messages, tools=None):
@@ -456,36 +485,36 @@ class CalculatorLoopLLM:
 
 
 @pytest.mark.asyncio
-async def test_run_react_v2_writes_cancel_reason_on_max_steps(monkeypatch):
+async def test_run_react_v2_writes_cancel_reason_on_max_auto_steps(monkeypatch):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,
-        max_steps=4,
+        max_auto_steps=4,
     )
     runtime.llm = CalculatorLoopLLM()
     runtime.executor = ToolExecutor(LocalToolProvider())
 
-    with pytest.raises(RuntimeError, match="max_steps"):
+    with pytest.raises(RuntimeError, match="max_auto_steps"):
         await run_react_v2(runtime, "go")
 
     reason = runtime.run.state.data.get(InterruptStateKey.CANCEL_REASON.value)
     assert reason is not None
-    assert "max_steps limit (4)" in reason
+    assert "max_auto_steps limit (4)" in reason
 
 
 @pytest.mark.asyncio
-async def test_run_react_v2_autosaves_cancel_reason_on_max_steps(monkeypatch, tmp_path):
+async def test_run_react_v2_autosaves_cancel_reason_on_max_auto_steps(monkeypatch, tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,
-        max_steps=4,
+        max_auto_steps=4,
         autosave=True,
         run_store_path=tmp_path / "runs",
     )
     runtime.llm = CalculatorLoopLLM()
     runtime.executor = ToolExecutor(LocalToolProvider())
 
-    with pytest.raises(RuntimeError, match="max_steps"):
+    with pytest.raises(RuntimeError, match="max_auto_steps"):
         await run_react_v2(runtime, "go")
 
     restored = AgentRuntimeV2(
@@ -497,5 +526,5 @@ async def test_run_react_v2_autosaves_cancel_reason_on_max_steps(monkeypatch, tm
 
     reason = restored.run.state.data.get(InterruptStateKey.CANCEL_REASON.value)
     assert reason is not None
-    assert "max_steps limit (4)" in reason
-    assert "pending tool call received a result" in reason
+    assert "max_auto_steps limit (4)" in reason
+    assert "paused, stopped, or completed" in reason

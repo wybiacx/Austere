@@ -278,7 +278,7 @@ async def test_m5_graph_engine_checkpoint_restores_next_node_boundary():
     )
     snapshots = []
 
-    with pytest.raises(RuntimeError, match="max_steps=1"):
+    with pytest.raises(RuntimeError, match="max_auto_steps=1"):
         await GraphEngine(max_steps=1).run(
             graph,
             run,

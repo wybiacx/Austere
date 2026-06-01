@@ -181,7 +181,7 @@ host 模式默认开三组本地 stdio server：POSIX 上是 `safe` / `filesyste
 ```bash
 --token-budget 200000                  # 触发 compact 的 token 预算
 --compact-threshold 0.8                # 达到 budget 的多少比例触发
---max-steps 60                         # 单轮 graph 最大步数
+--max-steps 100                        # 单轮自动执行节点预算，直到 pause/stop/completion
 --minimal-env                          # bash/shell 工具只透传白名单 env
 --env-allow PATH,VIRTUAL_ENV           # 与 --minimal-env 配合
 ```

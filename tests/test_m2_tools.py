@@ -16,6 +16,7 @@ from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.tool_node import ToolNode
 from austere.core.runtime.event import EventKind
+from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 from austere.core.runtime.run import Run
 from austere.core.tools import ToolApprovalResult
@@ -249,8 +250,10 @@ async def test_m2_approval_with_feedback_skips_remaining_tools_and_replans():
     )
 
     assert [approval.tool_name for approval in approvals] == ["bash"]
-    assert run.state.done is True
-    assert run.state.steps[-1].output.text == "replanned"
+    assert run.state.done is False
+    assert run.state.current_node == "human"
+    assert is_awaiting_human(run.state) is True
+    assert run.state.steps[-2].output.text == "replanned"
     tool_observations = run.state.steps[2].output.tool_observations
     assert tool_observations[0].result.status == "denied"
     assert "Do not delete files" in tool_observations[0].result.text
@@ -352,7 +355,10 @@ async def test_m2_policy_deny_does_not_request_approval_and_replans():
     )
 
     assert approvals == []
-    assert run.state.steps[-1].output.text == "replanned"
+    assert run.state.done is False
+    assert run.state.current_node == "human"
+    assert is_awaiting_human(run.state) is True
+    assert run.state.steps[-2].output.text == "replanned"
     observation = run.state.steps[2].output.tool_observations[0]
     assert observation.result.status == "denied"
 

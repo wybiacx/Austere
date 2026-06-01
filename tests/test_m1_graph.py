@@ -7,6 +7,7 @@ from austere.core.orchestration.context import DispatchContextBuilder, NullConte
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
 from austere.core.orchestration.node import NodeContext, NodeResult
+from austere.core.runtime.event import EventKind
 from austere.core.runtime.run import Run
 
 
@@ -20,6 +21,17 @@ class TextNode:
             messages=[{"role": "assistant", "content": self.text}],
             output_text=self.text,
         )
+
+
+class PauseThenContinueNode:
+    def __init__(self, id: str):
+        self.id = id
+
+    async def run(self, ctx: NodeContext) -> NodeResult:
+        if ctx.state.data.get("resume_pause"):
+            ctx.state.data.pop("resume_pause")
+            return NodeResult(output_text="continue")
+        return NodeResult(pause=True, output_text="pause")
 
 
 @pytest.mark.asyncio
@@ -85,6 +97,35 @@ async def test_conditional_route_can_end_without_taking_direct_fallback():
 
     assert run.state.done is True
     assert [step.node_id for step in run.state.steps] == ["start"]
+
+
+@pytest.mark.asyncio
+async def test_graph_pauses_without_following_default_edge():
+    run = Run(id="run_pause", memory=MemoryStore())
+    graph = Graph(
+        nodes={
+            "pause": PauseThenContinueNode("pause"),
+            "next": TextNode("next", "done"),
+        },
+        entry="pause",
+        edges=[Edge("pause", "next")],
+    )
+    events = []
+
+    await GraphEngine(max_steps=2).run(graph, run, on_event=events.append)
+
+    assert run.state.done is False
+    assert run.state.current_node == "pause"
+    assert [step.node_id for step in run.state.steps] == ["pause"]
+    assert EventKind.RUN_PAUSED in {event.kind for event in events}
+    assert EventKind.RUN_COMPLETED not in {event.kind for event in events}
+
+    run.state.data["resume_pause"] = True
+    await GraphEngine(max_steps=3).run(graph, run, on_event=events.append)
+
+    assert run.state.done is True
+    assert run.state.current_node is None
+    assert [step.node_id for step in run.state.steps] == ["pause", "pause", "next"]
 
 
 @pytest.mark.asyncio

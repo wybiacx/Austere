@@ -29,6 +29,7 @@ class EventKind(StrEnum):
 
     # Graph level
     PHASE_TRANSITION = "phase_transition"
+    RUN_PAUSED = "run_paused"
     RUN_COMPLETED = "run_completed"
 
     # Non-streaming fallback

@@ -83,8 +83,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-steps",
         type=int,
-        default=60,
-        help="Maximum graph steps per turn",
+        default=100,
+        help="Maximum automatic node steps per turn before pause/stop/completion",
     )
     parser.add_argument(
         "--minimal-env",
@@ -175,7 +175,7 @@ async def _run(
         use_mcp=use_mcp,
         mcp_mode=args.mcp_mode,
         mcp_workspace=workspace,
-        max_steps=args.max_steps,
+        max_auto_steps=args.max_steps,
         token_budget=args.token_budget,
         compact_threshold=args.compact_threshold,
         minimal_env=args.minimal_env,

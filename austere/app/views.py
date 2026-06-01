@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.runtime.event import Event
+from austere.core.runtime.human import HumanStateKey
 from austere.core.runtime.run import Run
 
 if TYPE_CHECKING:
@@ -191,11 +192,17 @@ def build_runs_view(runtime: AgentRuntimeV2) -> RunsView:
     rows: list[RunRow] = []
     for snapshot in runtime.list_saved_runs():
         state = snapshot.state
+        status = "done" if state.get("done") else "incomplete"
+        data = state.get("data") or {}
+        if bool(data.get(HumanStateKey.AWAITING_HUMAN.value)) and not bool(
+            data.get(HumanStateKey.HUMAN_INPUT_READY.value)
+        ):
+            status = "waiting"
         rows.append(
             RunRow(
                 run_id=snapshot.run_id,
                 graph_name=snapshot.graph.name or "-",
-                status="done" if state.get("done") else "incomplete",
+                status=status,
                 current_node=str(state.get("current_node") or "-"),
                 updated_at=snapshot.updated_at,
             )

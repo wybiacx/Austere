@@ -35,6 +35,7 @@ class NodeResult:
     reasoning_details: list[dict[str, Any]] | None = None
     tool_calls: list[ToolCall] = field(default_factory=list)
     stop: bool = False
+    pause: bool = False
     outcome: str = ""
     summary: str = ""
 

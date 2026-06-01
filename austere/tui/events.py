@@ -169,5 +169,6 @@ _HANDLERS = {
     EventKind.NODE_STARTED: _on_node_started,
     EventKind.NODE_COMPLETED: _on_node_completed,
     EventKind.NODE_FAILED: _on_node_failed,
+    EventKind.RUN_PAUSED: _on_run_completed,
     EventKind.RUN_COMPLETED: _on_run_completed,
 }
