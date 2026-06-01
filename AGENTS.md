@@ -34,6 +34,7 @@ After package installation or a refreshed editable install, the console script `
 | `DEEPSEEK_BASE_URL` | Optional DeepSeek-compatible base URL |
 | `OPENROUTER_API_KEY` | OpenRouter provider API key |
 | `OPENROUTER_BASE_URL` | Optional OpenRouter-compatible base URL |
+| `LOCAL_BASE_URL` | Optional local OpenAI-compatible base URL, defaults to `http://127.0.0.1:8000/v1` |
 | `TAVILY_API_KEY` | Optional key for the MCP `web_search` tool |
 | `MCP_FS_TOKEN` | Optional bearer token for HTTP filesystem MCP configs |
 | `MCP_BASH_TOKEN` | Optional bearer token for HTTP bash/shell MCP config examples |

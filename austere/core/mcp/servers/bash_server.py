@@ -78,7 +78,8 @@ _DEFAULT_WHITELIST = frozenset(
 )
 
 _SENSITIVE_PATTERNS = re.compile(
-    r"_(?:API[_-]?KEY|API[_-]?SECRET|TOKEN|SECRET|PASSWORD|CREDENTIAL|SECRET[_-]?KEY|DSN|CONNECTION[_-]?STRING)",
+    r"(?:^|[_-])(?:API[_-]?KEY|API[_-]?SECRET|ACCESS[_-]?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|"
+    r"CREDENTIALS|SECRET[_-]?KEY|DSN|CONNECTION[_-]?STRING)(?:$|[_-])",
     re.IGNORECASE,
 )
 
@@ -104,6 +105,11 @@ _SENSITIVE_EXACT = frozenset(
         "GOOGLE_APPLICATION_CREDENTIALS",
         "OPENAI_API_KEY",
         "OPENROUTER_API_KEY",
+        "API_KEY",
+        "TOKEN",
+        "PASSWORD",
+        "SECRET",
+        "DSN",
         "TAVILY_API_KEY",
         "AZURE_CONNECTION_STRING",
         "AZURE_STORAGE_CONNECTION_STRING",
@@ -354,6 +360,43 @@ def _check_path_token(token: str, roots: list[str] | None) -> None:
         raise ValueError(f"path is outside allowed workspace: {token}")
 
 
+def _is_option_token(token: str) -> bool:
+    return token.startswith("-") and token != "-"
+
+
+def _check_existing_relative_path(token: str, roots: list[str]) -> None:
+    if token in _SHELL_SEPARATORS or _is_option_token(token):
+        return
+    if any(char in token for char in "$*?[{}()<>`"):
+        return
+    candidate = token
+    if not os.path.isabs(candidate):
+        candidate = os.path.join(roots[0], candidate)
+    if not os.path.lexists(candidate):
+        return
+    if not any(_is_inside(candidate, root) for root in roots):
+        raise ValueError(f"path is outside allowed workspace: {token}")
+
+
+def _check_existing_relative_paths(command: str, roots: list[str] | None) -> None:
+    if roots is None:
+        return
+    try:
+        tokens = shlex.split(command)
+    except ValueError as e:
+        raise ValueError(f"invalid shell syntax: {e}") from e
+
+    at_command_start = True
+    for token in tokens:
+        if token in _SHELL_SEPARATORS:
+            at_command_start = True
+            continue
+        if at_command_start:
+            at_command_start = False
+            continue
+        _check_existing_relative_path(token, roots)
+
+
 def _check_paths(command: str, roots: list[str] | None) -> None:
     try:
         tokens = shlex.split(command)
@@ -364,6 +407,7 @@ def _check_paths(command: str, roots: list[str] | None) -> None:
         _check_path_token(token, roots)
     for match in _ABS_PATH_RE.finditer(command):
         _check_path_token(match.group(0), roots)
+    _check_existing_relative_paths(command, roots)
 
 
 def _is_rm_command(token: str) -> bool:

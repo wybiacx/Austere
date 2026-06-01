@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import inspect
 import os
 
 import pytest
 
 from austere.app.cli import _load_env_file, build_parser, main
+from austere.app.config import resolve_config
+from austere.core.llm.local_llm import LocalLLM
 
 
 def test_austere_module_entrypoint_exports_cli_main():
@@ -51,3 +54,25 @@ def test_austere_cli_rejects_mcp_config_with_no_mcp(monkeypatch):
 
     with pytest.raises(SystemExit):
         main()
+
+
+def test_local_provider_uses_local_base_url_env(monkeypatch):
+    monkeypatch.setenv("LOCAL_BASE_URL", "http://localhost:9999/v1")
+
+    config = resolve_config("local", "local-model")
+
+    assert config["base_url"] == "http://localhost:9999/v1"
+
+
+def test_local_provider_defaults_to_loopback_base_url(monkeypatch):
+    monkeypatch.delenv("LOCAL_BASE_URL", raising=False)
+
+    config = resolve_config("local", "local-model")
+
+    assert config["base_url"] == "http://127.0.0.1:8000/v1"
+
+
+def test_local_llm_does_not_define_base_url_default():
+    parameter = inspect.signature(LocalLLM).parameters["base_url"]
+
+    assert parameter.default is inspect.Signature.empty

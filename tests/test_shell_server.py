@@ -10,6 +10,10 @@ def test_shell_server_marks_common_secret_env_names_sensitive():
     assert shell_server._is_sensitive("DEEPSEEK_API_KEY") is True
     assert shell_server._is_sensitive("OPENROUTER_API_KEY") is True
     assert shell_server._is_sensitive("TAVILY_API_KEY") is True
+    assert shell_server._is_sensitive("API_KEY") is True
+    assert shell_server._is_sensitive("TOKEN") is True
+    assert shell_server._is_sensitive("PASSWORD") is True
+    assert shell_server._is_sensitive("SECRET") is True
     assert shell_server._is_sensitive("FOO_TOKEN") is True
     assert shell_server._is_sensitive("MY_DSN") is True
     assert shell_server._is_sensitive("PATH") is False
@@ -19,6 +23,10 @@ def test_shell_server_marks_common_secret_env_names_sensitive():
 def test_shell_server_default_env_uses_runtime_dirs(monkeypatch, tmp_path):
     monkeypatch.setattr(shell_server, "_minimal_env", False)
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
+    monkeypatch.setenv("API_KEY", "secret")
+    monkeypatch.setenv("TOKEN", "secret")
+    monkeypatch.setenv("PASSWORD", "secret")
+    monkeypatch.setenv("SECRET", "secret")
     monkeypatch.setenv("FOO_TOKEN", "secret")
     monkeypatch.setenv("SAFE_VALUE", "ok")
     monkeypatch.setenv("USERPROFILE", r"C:\Users\real-user")
@@ -29,6 +37,10 @@ def test_shell_server_default_env_uses_runtime_dirs(monkeypatch, tmp_path):
     env = shell_server._build_env(r"C:\work", runtime_dir=str(runtime_dir))
 
     assert "OPENAI_API_KEY" not in env
+    assert "API_KEY" not in env
+    assert "TOKEN" not in env
+    assert "PASSWORD" not in env
+    assert "SECRET" not in env
     assert "FOO_TOKEN" not in env
     assert env["SAFE_VALUE"] == "ok"
     assert env["PWD"] == r"C:\work"

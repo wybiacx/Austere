@@ -109,5 +109,7 @@ def resolve_config(provider: str, model: str | None) -> dict:
         llm_config["extra_body"] = {"reasoning": {"enabled": True}}
     elif provider == "deepseek":
         llm_config["base_url"] = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
+    elif provider == "local":
+        llm_config["base_url"] = os.getenv("LOCAL_BASE_URL", "http://127.0.0.1:8000/v1")
 
     return llm_config

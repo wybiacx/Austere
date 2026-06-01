@@ -12,6 +12,10 @@ def test_bash_server_marks_common_secret_env_names_sensitive():
     assert bash_server._is_sensitive("DEEPSEEK_API_KEY") is True
     assert bash_server._is_sensitive("OPENROUTER_API_KEY") is True
     assert bash_server._is_sensitive("TAVILY_API_KEY") is True
+    assert bash_server._is_sensitive("API_KEY") is True
+    assert bash_server._is_sensitive("TOKEN") is True
+    assert bash_server._is_sensitive("PASSWORD") is True
+    assert bash_server._is_sensitive("SECRET") is True
     assert bash_server._is_sensitive("FOO_TOKEN") is True
     assert bash_server._is_sensitive("MY_DSN") is True
     assert bash_server._is_sensitive("PATH") is False
@@ -21,12 +25,20 @@ def test_bash_server_marks_common_secret_env_names_sensitive():
 def test_bash_server_default_env_filters_sensitive_values(monkeypatch, tmp_path):
     monkeypatch.setattr(bash_server, "_minimal_env", False)
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
+    monkeypatch.setenv("API_KEY", "secret")
+    monkeypatch.setenv("TOKEN", "secret")
+    monkeypatch.setenv("PASSWORD", "secret")
+    monkeypatch.setenv("SECRET", "secret")
     monkeypatch.setenv("FOO_TOKEN", "secret")
     monkeypatch.setenv("SAFE_VALUE", "ok")
 
     env = bash_server._build_env(str(tmp_path), sandbox=False)
 
     assert "OPENAI_API_KEY" not in env
+    assert "API_KEY" not in env
+    assert "TOKEN" not in env
+    assert "PASSWORD" not in env
+    assert "SECRET" not in env
     assert "FOO_TOKEN" not in env
     assert env["SAFE_VALUE"] == "ok"
 
@@ -72,6 +84,31 @@ def test_bash_server_rejects_shell_variable_paths_in_host_mode():
             assert "shell expansion is not allowed" in str(exc)
         else:
             raise AssertionError(f"command was not rejected: {command}")
+
+
+def test_bash_server_rejects_symlinked_relative_path_outside_workspace(tmp_path):
+    workspace = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    workspace.mkdir()
+    outside.mkdir()
+    outside_file = outside / "secret.txt"
+    outside_file.write_text("secret", encoding="utf-8")
+    link = workspace / "leak"
+    try:
+        link.symlink_to(outside_file)
+    except OSError:
+        pytest.skip("symlink creation unavailable on this platform")
+
+    with pytest.raises(ValueError, match="outside allowed workspace"):
+        bash_server._check_paths("cat leak", [str(workspace)])
+
+
+def test_bash_server_allows_relative_path_inside_workspace(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "notes.txt").write_text("ok", encoding="utf-8")
+
+    bash_server._check_paths("cat notes.txt", [str(workspace)])
 
 
 def test_bash_server_blocks_indirect_execution_and_decode_channels():

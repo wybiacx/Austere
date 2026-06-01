@@ -64,7 +64,8 @@ _DEFAULT_WHITELIST = frozenset(
 )
 
 _SENSITIVE_PATTERNS = re.compile(
-    r"_(?:API[_-]?KEY|API[_-]?SECRET|TOKEN|SECRET|PASSWORD|CREDENTIAL|SECRET[_-]?KEY|DSN|CONNECTION[_-]?STRING)",
+    r"(?:^|[_-])(?:API[_-]?KEY|API[_-]?SECRET|ACCESS[_-]?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|"
+    r"CREDENTIALS|SECRET[_-]?KEY|DSN|CONNECTION[_-]?STRING)(?:$|[_-])",
     re.IGNORECASE,
 )
 
@@ -88,6 +89,11 @@ _SENSITIVE_EXACT = frozenset(
         "MCP_FS_TOKEN",
         "OPENAI_API_KEY",
         "OPENROUTER_API_KEY",
+        "API_KEY",
+        "TOKEN",
+        "PASSWORD",
+        "SECRET",
+        "DSN",
         "OPENSEARCH_URL",
         "RABBITMQ_URL",
         "REDIS_URL",

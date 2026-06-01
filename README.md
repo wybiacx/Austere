@@ -77,6 +77,8 @@ Austere 启动时会读取**当前工作目录**下的 `.env`，且 `.env` 中�
 ```dotenv
 DEEPSEEK_API_KEY=sk-...
 DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
+# local provider 可选：
+LOCAL_BASE_URL=http://127.0.0.1:8000/v1
 ```
 
 也可以直接设置 shell 环境变量：
@@ -203,12 +205,13 @@ snapshot 默认写在 `~/.austere/<run_id>/snapshot.json`。ReAct 的普通最�
 | `DEEPSEEK_BASE_URL` | 可选，默认 `https://api.deepseek.com/v1` |
 | `OPENROUTER_API_KEY` | OpenRouter API key |
 | `OPENROUTER_BASE_URL` | 可选，默认 `https://openrouter.ai/api/v1` |
+| `LOCAL_BASE_URL` | 可选，本地 OpenAI-compatible provider 地址，默认 `http://127.0.0.1:8000/v1` |
 | `TAVILY_API_KEY` | 可选，MCP `web_search` 工具用 |
 | `MCP_FS_TOKEN` | 可选，HTTP filesystem MCP server 的 bearer token |
 | `MCP_BASH_TOKEN` | 可选，HTTP bash/shell MCP server 示例使用的 bearer token |
 | `AUSTERE_PYTHON` | 可选，JSON MCP 配置中 stdio server 使用的 Python 命令；未设置时用当前解释器 |
 
-本地 vLLM provider 不需要真实 API key，默认 base URL 在 `austere/app/config.py`。
+本地 vLLM provider 不需要真实 API key。
 
 ## 项目结构和架构
 
