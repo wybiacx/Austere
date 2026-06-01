@@ -62,9 +62,29 @@ async def test_run_with_stop_marks_user_stop_and_cancels_turn(tmp_path):
 
     await _run_with_stop(runtime, frontend, long_turn)
 
-    assert runtime.run.state.data[InterruptStateKey.USER_STOP_REQUESTED.value] is True
+    assert InterruptStateKey.USER_STOP_REQUESTED.value not in runtime.run.state.data
     assert runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] == "test stop signal"
     assert "stopped current turn." in frontend.info_messages
+
+
+@pytest.mark.asyncio
+async def test_run_with_stop_autosave_clears_transient_user_stop(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.autosave = True
+    started = asyncio.Event()
+    frontend = StopFrontend(started)
+
+    async def long_turn():
+        started.set()
+        await asyncio.sleep(30)
+
+    await _run_with_stop(runtime, frontend, long_turn)
+
+    restored = _runtime(tmp_path)
+    restored.load_run(runtime.run.id)
+
+    assert InterruptStateKey.USER_STOP_REQUESTED.value not in restored.run.state.data
+    assert restored.run.state.data[InterruptStateKey.CANCEL_REASON.value] == "test stop signal"
 
 
 @pytest.mark.asyncio

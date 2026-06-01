@@ -45,6 +45,45 @@ async def test_terminal_input_owner_blocks_and_releases_stop_listener():
 
 
 @pytest.mark.asyncio
+async def test_terminal_input_owner_waits_for_active_stop_reader_to_detach():
+    frontend = _frontend()
+    entered = asyncio.Event()
+
+    async def acquire_terminal_input():
+        async with frontend._own_terminal_input():
+            entered.set()
+
+    async with frontend._own_stop_reader():
+        task = asyncio.create_task(acquire_terminal_input())
+        await asyncio.sleep(0)
+        assert not entered.is_set()
+
+        owned = asyncio.create_task(frontend._wait_until_terminal_input_owned())
+        await asyncio.wait_for(owned, timeout=1)
+
+    await asyncio.wait_for(entered.wait(), timeout=1)
+    await asyncio.wait_for(task, timeout=1)
+
+
+@pytest.mark.asyncio
+async def test_stop_reader_waits_for_active_terminal_input_to_release():
+    frontend = _frontend()
+    entered = asyncio.Event()
+
+    async def acquire_stop_reader():
+        async with frontend._own_stop_reader():
+            entered.set()
+
+    async with frontend._own_terminal_input():
+        task = asyncio.create_task(acquire_stop_reader())
+        await asyncio.sleep(0)
+        assert not entered.is_set()
+
+    await asyncio.wait_for(entered.wait(), timeout=1)
+    await asyncio.wait_for(task, timeout=1)
+
+
+@pytest.mark.asyncio
 async def test_approve_choice_returns_approved(recording_console, monkeypatch):
     async def fake_select(self, title, choices, default_index=0):
         return "approve"

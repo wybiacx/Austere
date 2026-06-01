@@ -167,6 +167,7 @@ async def _run_with_stop(
 ) -> object | None:
     run_task = asyncio.create_task(run_factory())
     stop_task = asyncio.create_task(frontend.wait_for_stop_signal())
+    stop_requested = False
     try:
         done, _pending = await asyncio.wait(
             {run_task, stop_task},
@@ -175,6 +176,7 @@ async def _run_with_stop(
         if stop_task in done and not run_task.done():
             signal = stop_task.result()
             _request_user_stop(runtime, signal)
+            stop_requested = True
             run_task.cancel()
             try:
                 result = await run_task
@@ -187,20 +189,32 @@ async def _run_with_stop(
             return await run_task
         return None
     finally:
-        if not stop_task.done():
-            stop_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await stop_task
-        if not run_task.done():
-            run_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await run_task
+        try:
+            if not stop_task.done():
+                stop_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await stop_task
+            if not run_task.done():
+                run_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await run_task
+        finally:
+            if stop_requested:
+                _clear_user_stop_request(runtime)
 
 
 def _request_user_stop(runtime: AgentRuntimeV2, signal: StopSignal | None = None) -> None:
     signal = signal or StopSignal()
     runtime.run.state.data[InterruptStateKey.USER_STOP_REQUESTED.value] = True
     runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] = signal.reason or InterruptReason.USER_STOP.value
+    try:
+        runtime.checkpoint_run(runtime.run)
+    except Exception:
+        pass
+
+
+def _clear_user_stop_request(runtime: AgentRuntimeV2) -> None:
+    runtime.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
     try:
         runtime.checkpoint_run(runtime.run)
     except Exception:

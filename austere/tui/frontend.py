@@ -64,6 +64,7 @@ class TerminalFrontend:
         self._status: dict[str, object] = dict(_DEFAULT_STATUS)
         self._session: PromptSession | None = None
         self._input_owner_depth = 0
+        self._stop_reader_depth = 0
         self._input_owner_condition: asyncio.Condition | None = None
 
     # ── EventSink ──────────────────────────────────────────────────────────
@@ -117,10 +118,14 @@ class TerminalFrontend:
                         return
 
             try:
-                with _cbreak_mode_preserve_sig(input_obj.fileno()), input_obj.attach(_on_input_ready):
-                    done, _pending = await asyncio.wait({stopped, input_owned}, return_when=asyncio.FIRST_COMPLETED)
-                    if stopped in done:
-                        return stopped.result()
+                async with self._own_stop_reader():
+                    with _cbreak_mode_preserve_sig(input_obj.fileno()), input_obj.attach(_on_input_ready):
+                        done, _pending = await asyncio.wait(
+                            {stopped, input_owned},
+                            return_when=asyncio.FIRST_COMPLETED,
+                        )
+                        if stopped in done:
+                            return stopped.result()
             finally:
                 input_obj.close()
                 if not input_owned.done():
@@ -316,11 +321,28 @@ class TerminalFrontend:
         async with condition:
             self._input_owner_depth += 1
             condition.notify_all()
+            while self._stop_reader_depth > 0:
+                await condition.wait()
         try:
             yield
         finally:
             async with condition:
                 self._input_owner_depth -= 1
+                condition.notify_all()
+
+    @asynccontextmanager
+    async def _own_stop_reader(self):
+        condition = self._terminal_input_condition()
+        async with condition:
+            while self._input_owner_depth > 0:
+                await condition.wait()
+            self._stop_reader_depth += 1
+            condition.notify_all()
+        try:
+            yield
+        finally:
+            async with condition:
+                self._stop_reader_depth -= 1
                 condition.notify_all()
 
     async def _wait_until_terminal_input_free(self) -> None:
