@@ -11,7 +11,7 @@ austere/
 └── tui/    # TerminalFrontend (Rich/prompt_toolkit) + display + renderers
 ```
 
-`app` 不直接 import `tui`：app 只依赖 `austere.app.frontend.Frontend` 这个 Protocol。`tui` 提供其唯一实现 `TerminalFrontend`，由 `cli.py` 装配传入。headless / SDK 嵌入使用 `NullFrontend`（`run_react_v2` / `resume_react_v2` 的默认值）。
+除 `austere/app/cli.py` 负责构造 `TerminalFrontend` 外，app 层不 import `tui`：app 只依赖 `austere.app.frontend.Frontend` 这个 Protocol。`tui` 提供终端实现 `TerminalFrontend`，由 `cli.py` 装配传入。headless / SDK 嵌入使用 `NullFrontend`（`run_react_v2` / `resume_react_v2` 的默认值）。
 
 ## Core
 

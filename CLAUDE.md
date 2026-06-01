@@ -11,21 +11,22 @@ uv sync                              # install / refresh deps
 uv run pytest                        # full test suite
 uv run pytest tests/tui              # only TUI tests
 uv run pytest tests/test_m1_graph.py # single file
-uv run pytest -k react_playground    # by keyword
+uv run pytest -k app_views           # by keyword
+uv run python tests/react_playground.py # interactive ReAct playground
 uv run ruff check .
 uv run ruff format .
 
 uv run python -m austere                                # default: deepseek + ReAct + MCP host mode
 uv run python -m austere --resume [RUN_ID|latest]       # resume from node boundary
 uv run python -m austere --no-mcp                       # local bounded safe tools only
-uv run python -m austere --mcp-mode sandbox             # Linux only; requires `unshare --net`
+uv run python -m austere --mcp-mode sandbox             # default safe-only sandbox server set
 uv run python -m austere --mcp-config config/mcp.servers.json
 uv run python -m austere --provider openrouter
 uv run python -m austere --provider local --model Qwen3.6-27B --no-mcp
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 ```
 
-Integration tests calling the real DeepSeek API are gated by the `integration` pytest marker (requires `DEEPSEEK_API_KEY`).
+The `integration` pytest marker is registered for tests that call the real DeepSeek API (requires `DEEPSEEK_API_KEY`).
 
 The CLI loads `.env` from the current working directory before resolving
 provider configuration, with `.env` values overriding existing system

@@ -12,10 +12,14 @@ austere --mcp-config config/mcp.servers.json
 
 ```json
 {
-  "name": "filesystem",
-  "transport": "streamable-http",
-  "url": "http://127.0.0.1:8081/mcp",
-  "default_risk": "writes_fs"
+  "servers": [
+    {
+      "name": "filesystem",
+      "transport": "streamable-http",
+      "url": "http://127.0.0.1:8081/mcp",
+      "default_risk": "writes_fs"
+    }
+  ]
 }
 ```
 
@@ -23,14 +27,18 @@ austere --mcp-config config/mcp.servers.json
 
 ```json
 {
-  "name": "remote-shell",
-  "transport": "streamable-http",
-  "url": "http://127.0.0.1:8082/mcp",
-  "default_risk": "runs_code",
-  "auth": {
-    "type": "bearer",
-    "token_env": "MCP_BASH_TOKEN"
-  }
+  "servers": [
+    {
+      "name": "remote-shell",
+      "transport": "streamable-http",
+      "url": "http://127.0.0.1:8082/mcp",
+      "default_risk": "runs_code",
+      "auth": {
+        "type": "bearer",
+        "token_env": "MCP_BASH_TOKEN"
+      }
+    }
+  ]
 }
 ```
 
@@ -38,13 +46,17 @@ austere --mcp-config config/mcp.servers.json
 
 ```json
 {
-  "name": "remote-tools",
-  "transport": "streamable-http",
-  "url": "http://127.0.0.1:8090/mcp",
-  "default_risk": "dangerous",
-  "headers": {
-    "X-Workspace": "austere"
-  }
+  "servers": [
+    {
+      "name": "remote-tools",
+      "transport": "streamable-http",
+      "url": "http://127.0.0.1:8090/mcp",
+      "default_risk": "dangerous",
+      "headers": {
+        "X-Workspace": "austere"
+      }
+    }
+  ]
 }
 ```
 

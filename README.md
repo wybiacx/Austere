@@ -247,7 +247,7 @@ austere/
 └── logging.py                 # logging 配置
 ```
 
-三层职责清晰：`core` 是可复用的运行时和图编排，`app` 装配运行时并通过 `Frontend` Protocol 跟 UI 交互，`tui` 是 Protocol 的终端实现。`app` 不直接 import `tui`，所以 headless / Web / SDK 嵌入都可以接同一份 `app` 跑通。
+三层职责清晰：`core` 是可复用的运行时和图编排，`app` 装配运行时并通过 `Frontend` Protocol 跟 UI 交互，`tui` 是 Protocol 的终端实现。除 CLI 入口 `austere/app/cli.py` 负责构造 `TerminalFrontend` 外，app 层不 import `tui`，所以 headless / Web / SDK 嵌入都可以接同一份 `app` 跑通。
 
 用户停止当前轮的路径也遵守这条边界：`Frontend.wait_for_stop_signal()` 只返回 UI 无关的 stop signal；`repl.py` 负责取消正在运行的 graph task 并把原因写入 `RunState.data`；`LLMNode` / `ToolNode` 只读取 `austere.core.runtime.interrupts` 中定义的状态键，不依赖 TUI。
 
@@ -267,7 +267,8 @@ CLI 当前只接 ReAct；PlanSolve 和 Reflection 作为 `austere.core.agents` �
 uv run pytest                          # 全套
 uv run pytest tests/tui                # 仅 TUI
 uv run pytest tests/test_m1_graph.py   # 单文件
-uv run pytest -k react_playground      # 按关键字
+uv run pytest -k app_views             # 按关键字
+uv run python tests/react_playground.py # 交互式 ReAct playground
 uv run ruff check .
 uv run ruff format .
 ```
@@ -291,7 +292,7 @@ async def main():
     )
     await runtime.start(approval_callback=frontend.request_tool_approval)
     run = await run_react_v2(runtime, "你的问题", frontend)
-    print(run.memory.items())
+    print(list(run.memory.items()))
 
 
 asyncio.run(main())
