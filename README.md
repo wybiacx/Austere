@@ -1,6 +1,6 @@
 # Austere
 
-一个跑在终端里的 LLM agent CLI，也是一个 runtime-first 的 agent 框架。CLI 模式开箱即用：DeepSeek/OpenRouter/本地模型 + ReAct + MCP（文件系统、平台 shell、自定义 server）。同一套核心也可以 headless 嵌入到任意 Python 程序，不强制依赖终端。
+一个跑在终端里的 LLM agent CLI，也是一个 runtime-first 的 agent 框架。CLI 模式开箱即用：DeepSeek/OpenRouter/本地模型 + plannable ReAct + MCP（文件系统、平台 shell、自定义 server）。普通对话仍是 ReAct 体验，也可以用 `/plan` 先让 planner 子图产出计划、人工审阅后再执行。同一套核心也可以 headless 嵌入到任意 Python 程序，不强制依赖终端。
 
 ```bash
 $ cd path/to/your/project    # 当前目录会成为 MCP 工具的 workspace
@@ -147,6 +147,7 @@ uv run pytest
 | `/stats` | 当前 run / step / token 统计 |
 | `/compact` | 下一轮强制 compact（`SummarizeNode` 压缩历史） |
 | `/summary` | 打印最近一次 summary |
+| `/plan <task>` | 先生成 Markdown 计划并进入审阅；批准后按计划执行，拒绝/聊天会回到 planner 修订 |
 | `/tools` | 列出可用工具 |
 | `/save` | 把当前 run 写到磁盘快照 |
 | `/runs` | 列出已保存的 run 快照 |
@@ -155,6 +156,8 @@ uv run pytest
 | `/exit`, `/quit` | 退出 |
 
 `Shift+Tab` 也能切换审批模式；在审批菜单里按一次会自动批准当前调用并把后续切到 auto。
+
+`/plan` 的审阅菜单独立于工具审批：可选 approve、reject with feedback、chat with planner。规划阶段会用普通 ReAct 的自适应上下文策略投影当前 `/plan` 之前的可见对话，并只暴露 safe / read-only 工具（例如只读文件工具），且继续遵守原始 `PolicySet`；写文件、执行代码、联网等工具不会在 planner 中可用。计划批准后，只有“用户批准的计划”会进入执行 agent 的 ReAct 上下文，planner 草稿、反馈和只读工具结果会作为 plan internal history 保留但不会污染执行上下文。
 
 执行中的普通模型回复或工具调用可以按 `Esc` 请求停止当前轮。停止会保留已经生成的可见回复，并用结构化 metadata 标记为 interrupted；如果停止发生在工具调用中，已完成的工具结果会保留，当前和剩余工具调用会记录为 denied/canceled observation。审批菜单自己也支持 `Esc` / `Ctrl-C` 取消审批，不会和整轮 stop listener 抢终端输入。
 
@@ -197,6 +200,8 @@ host 模式默认开三组本地 stdio server：POSIX 上是 `safe` / `filesyste
 
 snapshot 默认写在 `~/.austere/<run_id>/snapshot.json`。ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human` pause：快照中 `done=false`、`current_node="human"`，`/runs` 会显示 `waiting`。这类 run 加载后不会自动 `/resume`，需要输入下一条普通消息继续对话。
 
+规划审阅也是 node-boundary pause：`/plan` 生成草稿后会停在 `current_node="plan_review"` 等待前端审阅。`NullFrontend` 的 plan review 默认 defer，因此 headless 或恢复到审阅点时不会自动批准执行。普通新输入会取消仍 active 的 plan，并按普通 ReAct 输入继续。
+
 ### 环境变量
 
 | 变量 | 用途 |
@@ -222,14 +227,14 @@ austere/
 │   ├── cli.py                 # 命令行入口；装配 policy / runtime / TerminalFrontend
 │   ├── config.py              # provider / model / env 解析、role prompt
 │   ├── runtime.py             # AgentRuntimeV2：LLM + provider + executor + run store
-│   ├── runners.py             # run_react_v2 / resume_react_v2，单轮执行
+│   ├── runners.py             # run_react_v2 / run_plan_v2 / resume_react_v2，单轮执行
 │   ├── repl.py                # 交互循环和 slash command 分发
 │   ├── frontend.py            # Frontend Protocol + NullFrontend（app↔UI 唯一契约）
 │   └── views.py               # slash command 屏的 view-model dataclass
 ├── core/                      # 纯运行时，不依赖 CLI / TUI
-│   ├── runtime/               # Run / RunState / Step / typed Event
+│   ├── runtime/               # Run / RunState / Step / typed Event / plan state
 │   ├── orchestration/         # Graph / CompiledGraph / GraphEngine / Node
-│   ├── agents/                # ReAct 图 builder
+│   ├── agents/                # ReAct / plannable ReAct 图 builder
 │   ├── context/               # MemoryStore / ContextBuilder / token counter
 │   ├── llm/                   # OpenAI-compatible 适配器 + DeepSeek / OpenRouter / local provider
 │   ├── tools/                 # ToolProvider / ToolExecutor / PolicySet / approval / observation
@@ -254,7 +259,7 @@ austere/
 
 用户停止当前轮的路径也遵守这条边界：`Frontend.wait_for_stop_signal()` 只返回 UI 无关的 stop signal；`repl.py` 负责取消正在运行的 graph task 并把原因写入 `RunState.data`；`LLMNode` / `ToolNode` 只读取 `austere.core.runtime.interrupts` 中定义的状态键，不依赖 TUI。
 
-CLI 当前只接 ReAct；`austere.core.agents` 也只暴露 ReAct。其他 graph 范式应先作为外部示例或测试保留，等成为产品模式后再进入公开入口。
+CLI 当前的默认普通输入路径是 ReAct；`/plan <task>` 进入同一个 plannable ReAct 图的 planner 子图。`austere.core.agents` 同时暴露 `build_react_graph` 和 `build_plannable_react_graph`，新增产品入口应继续先保持 app/frontend 边界清晰。
 
 更详细的内容：
 
@@ -278,12 +283,12 @@ uv run ruff format .
 
 ### Headless 嵌入
 
-不需要终端，可以直接驱动 ReAct graph：
+不需要终端，可以直接驱动 plannable ReAct graph：
 
 ```python
 import asyncio
 from austere.app.frontend import NullFrontend
-from austere.app.runners import run_react_v2
+from austere.app.runners import run_plan_v2, run_react_v2
 from austere.app.runtime import AgentRuntimeV2
 
 
@@ -298,6 +303,9 @@ async def main():
     print(list(run.memory.items()))
     print(run.state.current_node)  # 普通最终回复后通常是 "human"，等待下一条用户输入
 
+    plan_run = await run_plan_v2(runtime, "先规划再实现这个任务", frontend)
+    print(plan_run.state.current_node)  # NullFrontend 默认 defer，通常停在 "plan_review"
+
 
 asyncio.run(main())
 ```
@@ -306,7 +314,7 @@ asyncio.run(main())
 
 ## 已知限制
 
-- resume 粒度是 node boundary，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续，而不是直接 `/resume`。
+- resume 粒度是 node boundary，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续，而不是直接 `/resume`。plan review pause 需要前端审阅回调，headless 默认 defer。
 - 手动停止 LLM stream 会保存 partial assistant message 和 interrupted metadata，但恢复仍从下一个用户输入或 node boundary 语义继续，不做 token 级续写。
 - 危险工具调用还没有完整 invocation journal，因此不保证 mid-tool crash 的 exactly-once 语义。
 - bash sandbox 依赖 Linux `unshare --net` 做网络隔离；host 模式有路径检查、命令 blocklist、资源限制、敏感 env 过滤和输出截断，但不是完整文件系统沙箱。Windows 使用 `shell_server`/`shell` 工具，默认只支持 host 模式。

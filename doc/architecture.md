@@ -11,15 +11,15 @@ austere/
 └── tui/    # TerminalFrontend (Rich/prompt_toolkit) + display + renderers
 ```
 
-除 `austere/app/cli.py` 负责构造 `TerminalFrontend` 外，app 层不 import `tui`：app 只依赖 `austere.app.frontend.Frontend` 这个 Protocol。`tui` 提供终端实现 `TerminalFrontend`，由 `cli.py` 装配传入。headless / SDK 嵌入使用 `NullFrontend`（`run_react_v2` / `resume_react_v2` 的默认值）。
+除 `austere/app/cli.py` 负责构造 `TerminalFrontend` 外，app 层不 import `tui`：app 只依赖 `austere.app.frontend.Frontend` 这个 Protocol。`tui` 提供终端实现 `TerminalFrontend`，由 `cli.py` 装配传入。headless / SDK 嵌入使用 `NullFrontend`（`run_react_v2` / `run_plan_v2` / `resume_react_v2` 的默认值或默认事件前端）。
 
 ## Core
 
 `austere.core` 是可复用运行时层：
 
-- `runtime/`：`Run`、`RunState`、`Step`、`StepOutput`、`Usage`、`Event`、`EventKind`
+- `runtime/`：`Run`、`RunState`、`Step`、`StepOutput`、`Usage`、`Event`、`EventKind`、plan review/state helper
 - `orchestration/`：`Graph`、`Edge`、`ConditionalRoute`、`CompiledGraph`、`GraphEngine`、`Node`
-- `orchestration/nodes/`：`ContextGateNode`、`LLMNode`、`ToolNode`、`SummarizeNode`
+- `orchestration/nodes/`：`ContextGateNode`、`LLMNode`、`ToolNode`、`SummarizeNode`、`HumanNode`、`PlanDraftNode`、`PlanToolNode`、`PlanReviewNode`
 - `context/`：`MemoryStore`、`ContextWindow`、`AdaptiveHistoryBuilder`、`FullHistoryBuilder`、token counter
 - `artifacts/`：`Artifact`、`ArtifactRef`、`ArtifactStore`、`InMemoryArtifactStore`
 - `llm/`：OpenAI-compatible adapter、DeepSeek/OpenRouter/local provider、`LLMFactory`
@@ -34,12 +34,12 @@ austere/
 - `cli.py`：`austere` 命令入口；唯一允许 `from austere.tui` 的 app 文件，负责装配 `TerminalFrontend`
 - `config.py`：provider/model/env 解析和 role prompt
 - `runtime.py`：`AgentRuntimeV2`，装配 LLM、provider、executor、run store、context builder 和 `PolicySet`
-- `runners.py`：ReAct 单轮执行和 resume 执行；签名为 `(runtime, user_input, frontend: EventSink = NULL_FRONTEND)`
+- `runners.py`：普通 ReAct、plan turn 和 resume 执行；`run_plan_v2` 从 `plan_draft` 入口启动 planner 子图
 - `repl.py`：slash command REPL；接受 `frontend: Frontend`，所有用户可见输出/输入都走 frontend 方法
-- `frontend.py`：`Frontend` Protocol（拆成 `EventSink` / `PromptIO` / `ApprovalUI` / `Screens` / `StatusBar` 5 个子 Protocol）+ `StopSignal` + `NullFrontend` 默认实现
+- `frontend.py`：`Frontend` Protocol（拆成 `EventSink` / `PromptIO` / `ApprovalUI` / `PlanReviewUI` / `Screens` / `StatusBar` 子 Protocol）+ `StopSignal` + `NullFrontend` 默认实现
 - `views.py`：slash command 屏的 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `ReplayView`）和对应的 `build_*_view(runtime|memory)` 构造函数；`repl.py` 在调用 `frontend.print_*` 前先转换，使 tui renderer 不必读 runtime/memory 内部
 
-CLI 目前只接入 ReAct，`austere.core.agents` 也只暴露 ReAct。其他 graph 范式应先作为外部示例或测试保留，等成为产品模式后再进入公开入口。
+CLI 的普通输入路径仍是 ReAct；`/plan <task>` 接入 plannable ReAct 的 planner 子图。`austere.core.agents` 同时暴露 `build_react_graph` 和 `build_plannable_react_graph`。
 
 CLI 默认启用 MCP host mode，workspace 是当前目录。host mode 在 POSIX 上默认挂 `safe`、`filesystem`、`bash`，在 Windows 上默认挂 `safe`、`filesystem`、`shell`。`--no-mcp` 切到本地安全工具；`--mcp-mode sandbox` 使用 sandbox 默认 MCP server 集；`--mcp-config` 加载用户 JSON server 配置。
 
@@ -54,11 +54,27 @@ CLI 默认启用 MCP host mode，workspace 是当前目录。host mode 在 POSIX
 - `prompt.py`：保留 `PROMPT_STYLE` / `V2CommandCompleter` / `_build_select_app` 等无状态数据与辅助；session 生命周期已收进 `TerminalFrontend`
 - `renderer.py`：banner、help、stats、messages、run replay 等静态屏函数（被 TerminalFrontend 的 `print_*` 方法包装）；只消费 `austere.app.views` 的 view-model dataclass，不读 `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`。`tests/test_app_views.py` 用 grep 守这条契约
 
-approval 面板是 `TerminalFrontend.request_tool_approval` 的一部分，不再是独立模块（旧 `tui/approval.py` 和 `tui/state.py` 已删除）。auto-approve 短路在 `ToolExecutor._approve` 中根据 `PolicySet.auto_approve` 完成，UI 只负责翻这个 flag。
+approval 面板是 `TerminalFrontend.request_tool_approval` 的一部分，不再是独立模块（旧 `tui/approval.py` 和 `tui/state.py` 已删除）。auto-approve 短路在 `ToolExecutor._approve` 中根据 `PolicySet.auto_approve` 完成，UI 只负责翻这个 flag。plan review 面板是独立的 `TerminalFrontend.request_plan_review`，只返回 approve/reject/chat/defer，不绑定 Shift+Tab auto-approve。
 
 运行中的轮次可以按 `Esc` 请求停止。终端实现只把按键转成 `StopSignal`，app 层 `repl.py` 负责取消 graph task 并把 `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` 写入 `RunState.data`。TUI 的 stop listener 会在普通 prompt 或审批菜单持有终端输入时让出，避免两个 prompt_toolkit reader 同时消费 stdin；审批菜单中的 `Esc` / `Ctrl-C` 仍只表示取消当前审批。
 
 `EventKind.CONTENT` 不渲染，因为主输出已经通过 `TEXT_DELTA` 流式展示；再渲染会重复打印。`POLICY_DECIDED(allow)` 静默，`POLICY_DECIDED(require_approval|deny)` 会渲染策略提示；`APPROVAL_REQUIRED` 和 provider invocation 细节保持静默，避免和 tool call/result UI 重复。
+
+## Plannable ReAct
+
+默认 runner 现在装配 `build_plannable_react_graph()`。普通用户输入从 `gate` 进入，行为等同 ReAct；`/plan <task>` 由 `AgentRuntimeV2.begin_plan_turn()` 追加带 `plan_internal=True` 的 `plan_request` 消息，并把 `current_node` 设为 `plan_draft`。
+
+planner 子图拓扑：
+
+```text
+plan_draft -> [plan_tools | plan_review]
+plan_tools -> plan_draft
+plan_review -> [gate | plan_draft | pause]
+```
+
+`PlanDraftNode` 使用 planner system prompt 生成 Markdown 计划；它的 context 先用普通 ReAct `llm` context builder（通常是 `AdaptiveHistoryBuilder`）投影 `/plan` 前的可见对话上下文，再包含当前 plan loop 的 request、draft、review feedback 和 `plan_tools` observation。如果模型请求工具，则进入 `PlanToolNode`。planner 的工具 provider 是 runtime provider 的只读视图，只列出 `SAFE` / `READS_FS` 工具，并继续走同一份 `PolicySet`。`PlanReviewNode` 调用 `Frontend.request_plan_review()`：approve 时把 approved plan 写入 `state.data["plan"]`，并追加一条 `react_context=True` / `plan_approved=True` 的 user message；reject/chat 会把反馈作为 plan-internal user message 写回并回到 `plan_draft`；defer 则暂停在 `plan_review`。
+
+ReAct context builder 会过滤 `plan_internal=True` 的 memory item，只保留显式带 `react_context=True` 的批准计划。因此执行 agent 看到的是“用户批准了以下计划”，不会看到 planner 草稿、审阅反馈或只读工具观察。
 
 ## 持久化和恢复
 
@@ -82,11 +98,13 @@ snapshot 不序列化 `CompiledGraph`、node callable、LLM/provider/executor �
 
 ReAct 的普通最终回复会路由到 `HumanNode`，暂停在 `current_node="human"` 并设置 `awaiting_human`。这是等待用户输入的 pause，不是完成状态：snapshot 中 `done=false`，`/runs` 显示 `waiting`。加载 waiting run 后，用户输入下一条普通消息时会设置 `human_input_ready`，再从 `human -> gate` 继续。
 
+plan review 也是 pause 状态：snapshot 可能停在 `current_node="plan_review"`，`state.data["plan"]["status"]` 为 `review` 或 `deferred`。恢复时不会序列化 review callback；app 层重新装配 graph，并通过当前 frontend 再次请求审阅。普通新输入会取消 active plan，然后作为普通 ReAct 输入继续。
+
 LLM stream 阶段收到用户 stop 时，`LLMNode` 保存已生成的可见文本并附加停止 marker，同时通过 `NodeResult.message_metadata` 写入 `interrupted` / `partial` / `reason` / `canceled_by` 等 memory metadata。工具阶段收到用户 stop 时，`ToolNode` 保留已完成 observation，并把当前和剩余 tool calls 记录为 denied/canceled observation。
 
 ## 工具安全
 
-工具策略统一在 `ToolExecutor.execute()` 中执行。默认 app policy 对 `WRITES_FS`、`RUNS_CODE`、`DANGEROUS` 风险工具请求人工审批。本地 `--no-mcp` provider 只暴露 calculator、current time、text_count、regex_match、json_parse、date_math、hash_text 这些 bounded safe tools。
+工具策略统一在 `ToolExecutor.execute()` 中执行。默认 app policy 对 `WRITES_FS`、`RUNS_CODE`、`DANGEROUS` 风险工具请求人工审批。本地 `--no-mcp` provider 只暴露 calculator、current time、text_count、regex_match、json_parse、date_math、hash_text 这些 bounded safe tools。planner 模式额外包一层只读 provider：即使基础 provider 有写文件、执行代码、网络或危险工具，planner 也不能列出或调用它们。
 
 MCP provider 支持 stdio 和 streamable-http transport，用户 JSON 配置支持 bearer auth、headers、环境变量占位、server default risk 和 per-tool risk override。
 

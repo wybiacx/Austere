@@ -6,6 +6,7 @@ from austere.app.frontend import NullFrontend
 from austere.app.repl import _handle_command
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.agents import build_plannable_react_graph
+from austere.core.context.builders.adaptive import SUMMARY_HEADER, AdaptiveHistoryBuilder
 from austere.core.context.memory_store import MemoryStore
 from austere.core.llm import StreamChunk
 from austere.core.orchestration.engine import GraphEngine
@@ -170,6 +171,66 @@ async def test_plan_messages_without_plan_request_fail_closed():
     assert len(window.messages) == 1
     assert "planner sub-agent" in window.messages[0]["content"]
     assert "ordinary react task" not in str(window.messages)
+
+
+@pytest.mark.asyncio
+async def test_plan_context_includes_prior_visible_history_before_plan_request(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.memory.append_message({"role": "user", "content": "Earlier requirement: keep the CLI stable"})
+    runtime.memory.append_message(
+        {"role": "assistant", "content": "Acknowledged"},
+        metadata={"node_id": "llm", "run_id": runtime.run.id},
+    )
+    runtime.memory.append_message(
+        {"role": "assistant", "content": "old hidden planner draft"},
+        metadata={"node_id": "plan_draft", "run_id": runtime.run.id, "plan_internal": True},
+    )
+    runtime.memory.append_message(
+        {"role": "user", "content": "The user approved this previous plan."},
+        metadata={
+            "node_id": "plan_review",
+            "run_id": runtime.run.id,
+            "plan_internal": True,
+            "react_context": True,
+        },
+    )
+    runtime.begin_plan_turn("plan the next change")
+    graph = build_plannable_react_graph(runtime.llm, runtime.executor)
+
+    window = await graph.context_builder.build(runtime.memory, node_id="plan_draft", run_id=runtime.run.id)
+    rendered = "\n".join(str(message.get("content") or "") for message in window.messages)
+
+    assert "planner sub-agent" in window.messages[0]["content"]
+    assert "Earlier requirement: keep the CLI stable" in rendered
+    assert "Acknowledged" in rendered
+    assert "The user approved this previous plan." in rendered
+    assert "plan the next change" in rendered
+    assert "old hidden planner draft" not in rendered
+
+
+@pytest.mark.asyncio
+async def test_plan_context_reuses_adaptive_prior_context_without_react_system(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.memory.append_message({"role": "user", "content": "old detail before summary"})
+    runtime.memory.append_summary("<summary>preserve summarized context</summary>")
+    runtime.memory.append_message({"role": "user", "content": "new detail after summary"})
+    runtime.begin_plan_turn("plan with adaptive context")
+    graph = build_plannable_react_graph(
+        runtime.llm,
+        runtime.executor,
+        llm_context=AdaptiveHistoryBuilder(token_budget=200000, system_prompt="REACT SYSTEM"),
+    )
+
+    window = await graph.context_builder.build(runtime.memory, node_id="plan_draft", run_id=runtime.run.id)
+    rendered = "\n".join(str(message.get("content") or "") for message in window.messages)
+
+    assert window.messages[0]["content"].startswith("You are Austere's planner sub-agent.")
+    assert "REACT SYSTEM" not in rendered
+    assert SUMMARY_HEADER in rendered
+    assert "preserve summarized context" in rendered
+    assert "new detail after summary" in rendered
+    assert "old detail before summary" not in rendered
+    assert "plan with adaptive context" in rendered
 
 
 @pytest.mark.asyncio

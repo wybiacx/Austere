@@ -6,9 +6,9 @@ from austere.core.agents.react import build_react_graph
 from austere.core.context.builders import ContextBuilder
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.token_counter import TiktokenCounter
-from austere.core.context.window import ContextWindow
+from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm import BaseLLM
-from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder, PolicyContextBuilder
+from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
 from austere.core.orchestration.node import NodeResult
 from austere.core.orchestration.nodes import PlanDraftNode, PlanReviewNode, PlanToolNode
@@ -112,6 +112,40 @@ class ReactPlanFilterContextBuilder(ContextBuilder):
         return await self.wrapped.build(_react_filtered_store(store), node_id=node_id, run_id=run_id)
 
 
+class PlanDraftContextBuilder(ContextBuilder):
+    def __init__(
+        self,
+        prior_context: ContextBuilder,
+        plan_executor: PlanningToolExecutor,
+        *,
+        token_counter: TiktokenCounter | None = None,
+    ):
+        self.prior_context = prior_context
+        self.plan_executor = plan_executor
+        self.token_counter = token_counter
+
+    async def build(
+        self,
+        store: MemoryStore,
+        *,
+        node_id: str,
+        run_id: str | None = None,
+    ) -> ContextWindow:
+        items = list(store.items())
+        start = _latest_plan_request_index(items, run_id)
+        messages: list[dict[str, Any]] = [{"role": "system", "content": PLAN_SYSTEM_PROMPT}]
+        if start is None:
+            tools = self.plan_executor.schemas()
+            return _plan_context_window(messages, tools, self.token_counter)
+
+        prior = _previous_context_store(items[:start], run_id)
+        prior_window = await self.prior_context.build(prior, node_id="llm", run_id=run_id)
+        messages.extend(_without_system_messages(prior_window.messages))
+        messages.extend(_plan_loop_messages(items[start:], run_id))
+        tools = self.plan_executor.schemas()
+        return _plan_context_window(messages, tools, self.token_counter)
+
+
 def _plan_draft_route(run: Run, _current: str, _result: NodeResult) -> str:
     if run.state.pending_tool_calls:
         return "tools"
@@ -130,8 +164,11 @@ def _matches_run(item_run_id: str | None, run_id: str | None) -> bool:
     return run_id is None or item_run_id == run_id
 
 
-def _plan_messages(store: MemoryStore, run_id: str | None) -> list[dict[str, Any]]:
-    items = list(store.items())
+def _matches_context_run(item_run_id: str | None, run_id: str | None) -> bool:
+    return run_id is None or item_run_id is None or item_run_id == run_id
+
+
+def _latest_plan_request_index(items: list, run_id: str | None) -> int | None:
     start: int | None = None
     for index, item in enumerate(items):
         if item.kind != ItemKind.MESSAGE:
@@ -141,11 +178,12 @@ def _plan_messages(store: MemoryStore, run_id: str | None) -> list[dict[str, Any
         if not _matches_run(item.metadata.get("run_id"), run_id):
             continue
         start = index
+    return start
 
-    messages: list[dict[str, Any]] = [{"role": "system", "content": PLAN_SYSTEM_PROMPT}]
-    if start is None:
-        return messages
-    for item in items[start:]:
+
+def _plan_loop_messages(items: list, run_id: str | None) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = []
+    for item in items:
         node_id = item.metadata.get("node_id")
         if not _matches_run(item.metadata.get("run_id"), run_id):
             continue
@@ -154,6 +192,40 @@ def _plan_messages(store: MemoryStore, run_id: str | None) -> list[dict[str, Any
         elif item.kind == ItemKind.TOOL_RESULT and node_id == "plan_tools":
             messages.append(item.content.to_message())
     return messages
+
+
+def _previous_context_store(items: list, run_id: str | None) -> MemoryStore:
+    store = MemoryStore()
+    for item in items:
+        if not _matches_context_run(item.metadata.get("run_id"), run_id):
+            continue
+        if _is_plan_internal_item(item):
+            continue
+        store.append(item)
+    return store
+
+
+def _without_system_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [message for message in messages if message.get("role") != "system"]
+
+
+def _plan_context_window(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]],
+    token_counter: TiktokenCounter | None,
+) -> ContextWindow:
+    tokens = token_counter.count(messages, tools) if token_counter else 0
+    return ContextWindow(
+        messages=messages,
+        tools=tools,
+        estimated_tokens=tokens,
+        truncation_report=TruncationReport(
+            original_tokens=tokens,
+            final_tokens=tokens,
+            overflow_tokens=0,
+            strategy="plan",
+        ),
+    )
 
 
 def _react_filtered_store(store: MemoryStore) -> MemoryStore:
@@ -229,9 +301,9 @@ def build_plannable_react_graph(
     context_builder = DispatchContextBuilder(
         {
             **_react_context_builders(react_context),
-            "plan_draft": PolicyContextBuilder(
-                build_messages=_plan_messages,
-                build_tools=lambda _store, _run_id: plan_executor.schemas(),
+            "plan_draft": PlanDraftContextBuilder(
+                _react_llm_context(react_context),
+                plan_executor,
                 token_counter=TiktokenCounter(),
             ),
             "plan_tools": NullContextBuilder(),
@@ -252,3 +324,10 @@ def _react_context_builders(react_context: DispatchContextBuilder) -> dict[str, 
         if builder is not None:
             builders[node_id] = ReactPlanFilterContextBuilder(builder)
     return builders
+
+
+def _react_llm_context(react_context: DispatchContextBuilder) -> ContextBuilder:
+    builder = react_context.builders.get("llm")
+    if builder is None:
+        raise TypeError("build_react_graph must register an llm context builder")
+    return builder

@@ -71,24 +71,30 @@ tests/tui/            # TUI regression tests
 - MCP local server module paths use `austere.core.mcp.servers.*`.
 - Provider/tool policy belongs in `austere/core/tools/`; TUI code should render typed runtime events instead of importing provider internals.
 - `ToolExecutor.execute()` is the single entry point for policy, approval, provider invocation, and audit events.
-- **App layer depends on `austere.app.frontend.Frontend` (a Protocol), not on `austere.tui.*` directly.** The only file in `austere/app/` allowed to `from austere.tui import …` is `cli.py`, which instantiates `TerminalFrontend`. `run_react_v2` / `resume_react_v2` default their `frontend` parameter to `NULL_FRONTEND` so headless / SDK callers work with zero UI coupling. A subprocess-isolated test (`tests/test_runners_headless.py`) asserts this invariant.
+- **App layer depends on `austere.app.frontend.Frontend` (a Protocol), not on `austere.tui.*` directly.** The only file in `austere/app/` allowed to `from austere.tui import …` is `cli.py`, which instantiates `TerminalFrontend`. `run_react_v2` / `run_plan_v2` / `resume_react_v2` default their `frontend` parameter to `NULL_FRONTEND` or an `EventSink` default so headless / SDK callers work with zero UI coupling. A subprocess-isolated test (`tests/test_runners_headless.py`) asserts this invariant.
+- **Plan review is a frontend protocol, not a tool approval shortcut.** `Frontend.request_plan_review()` returns `PlanReviewResult`; `NullFrontend` returns `defer`, and the TUI plan review menu must not toggle `PolicySet.auto_approve`. Do not reuse tool approval callbacks for approving plans.
 - **Slash-command screens cross the boundary as typed view models.** `Screens.print_messages` / `print_stats` / `print_tools` / `print_runs` / `print_summary` / `print_run_replay` take dataclasses from `austere.app.views` (`MessagesView`, `StatsView`, `ToolsView`, `RunsView`, `SummaryView`, `ReplayView`). Slash-command handlers in `repl.py` call `build_*_view(runtime|memory)` and pass the result through. `austere/tui/renderer.py` must not import or call `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs` — `tests/test_app_views.py` greps the renderer source to enforce this.
 - **User stop is a frontend signal, not a TUI dependency.** `Frontend.wait_for_stop_signal()` returns `StopSignal`; `repl.py` races it with the active runner, writes `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` into `RunState.data`, and cancels the graph task. Core nodes may read `austere.core.runtime.interrupts`, but app/runtime/orchestration code must not import TUI constants or key names.
 - **Approval auto/manual is a `PolicySet.auto_approve` field**, not a UI global. `ToolExecutor._approve` short-circuits on it; frontends flip it via `toggle_approval_auto()` against the same `PolicySet` instance the executor holds.
 - `RunState.current_node` is a persistence/resume contract: it means the next node to execute, the node that paused, or `None` when complete.
 - `RunState.pending_tool_calls` is the LLM-to-tool-node contract. If a turn stops after tool calls are emitted but before tool results are recorded, `AgentRuntimeV2.begin_turn()` must synthesize denied `ToolObservation`s before accepting a redirecting user prompt.
 - `NodeResult.message_metadata` is the lightweight way for a node to attach metadata to its own `messages` by index; `GraphEngine` merges that into `MemoryStore` metadata. Do not wrap messages in a parallel message abstraction or put memory metadata inside provider-shaped message dicts.
+- Plan-mode internals must stay marked as memory metadata (`plan_internal=True`) and filtered out of the ReAct context. The approved plan is reintroduced via a user message with `react_context=True` / `plan_approved=True`.
 - `AdaptiveHistoryBuilder` only projects context. LLM-backed summarization belongs in `SummarizeNode`.
 - `Graph` should stay pure topology. Runtime configuration belongs in `CompiledGraph` or app assembly.
 
 ## Current Graphs
 
 ```text
-ReAct:      gate -> [llm|compact], llm -> [tools|human], tools/compact/human -> gate
+ReAct:             gate -> [llm|compact], llm -> [tools|human], tools/compact/human -> gate
+Plannable ReAct:  plan_draft -> [plan_tools|plan_review], plan_tools -> plan_draft,
+                  plan_review -> [gate|plan_draft|pause], then normal ReAct
 ```
 
-The CLI and `austere.core.agents` currently expose ReAct only. Keep additional
-graph patterns as external examples or tests unless they become a product mode.
+Ordinary CLI input follows the ReAct path. `/plan <task>` calls
+`AgentRuntimeV2.begin_plan_turn()`, starts at `plan_draft`, and requires
+frontend review before execution. `austere.core.agents` exposes both
+`build_react_graph` and `build_plannable_react_graph`.
 
 ## Persistence
 
@@ -109,6 +115,12 @@ not graph completion: snapshots show `done=False` and `current_node="human"`.
 ordinary user message; `AgentRuntimeV2.begin_turn()` marks `human_input_ready`
 and resumes through `human -> gate`.
 
+For plan mode, generated drafts pause at `current_node="plan_review"` until a
+frontend returns approve/reject/chat/defer. Reject/chat feedback is stored as
+plan-internal memory and routes back to `plan_draft`; approve stores
+`state.data["plan"]["approved_plan"]` and resumes through `gate`. A normal new
+user prompt cancels an active plan as "redirected by ordinary user input".
+
 Do not serialize graph callables, LLM instances, providers, or approval callbacks into snapshots.
 
 Step-scoped events are stored on `Step.events`. Top-level snapshot events should stay graph-level only, with restore logic remaining backwards-compatible with older full event lists.
@@ -116,6 +128,7 @@ Step-scoped events are stored on `Step.events`. Top-level snapshot events should
 ## Tools / MCP Notes
 
 - Local no-MCP mode exposes bounded safe tools: calculator, current time, text count, regex, JSON parse, date math, and text hashing.
+- Planning tools are a read-only view of the runtime provider. The planner may see/invoke only `SAFE` and `READS_FS` tools, and those calls still pass through the original `PolicySet`; writes, code execution, network, and dangerous tools must be denied in plan mode even if present in the base provider.
 - MCP host mode defaults to `safe`, `filesystem`, and `bash` on POSIX, or `safe`, `filesystem`, and `shell` on Windows; sandbox mode defaults to `safe` only unless explicit configs are supplied.
 - User MCP config JSON supports `stdio` and `streamable-http`, bearer auth, env placeholders, server default risk, and per-tool risk overrides.
 - MCP bash tool name is `bash`; MCP Windows shell tool name is `shell`; TUI also has a `run_bash` renderer for compatibility with older/local tool names.
