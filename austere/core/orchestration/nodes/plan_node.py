@@ -15,7 +15,6 @@ from austere.core.runtime.plan import (
     get_plan_state,
     mark_plan_approved,
     mark_plan_canceled,
-    mark_plan_deferred,
     mark_plan_drafting,
     mark_plan_inspecting,
     store_plan_draft,
@@ -85,16 +84,15 @@ class PlanReviewNode:
                 outcome="revise",
             )
 
-        if action == PlanReviewAction.CANCEL:
-            mark_plan_canceled(ctx.state, feedback or "plan review canceled")
-            return NodeResult(stop=True, output_text="plan review canceled", outcome="canceled")
-
-        mark_plan_deferred(ctx.state)
-        return NodeResult(pause=True, output_text="plan review deferred", outcome="deferred")
+        mark_plan_canceled(ctx.state, feedback or "plan review canceled")
+        return NodeResult(stop=True, output_text="plan review canceled", outcome="canceled")
 
     async def _request_review(self, request: PlanReviewRequest) -> PlanReviewResult:
         if self.review_callback is None:
-            return PlanReviewResult(action=PlanReviewAction.DEFER)
+            return PlanReviewResult(
+                action=PlanReviewAction.CANCEL,
+                feedback="plan review unavailable",
+            )
         result = self.review_callback(request)
         if inspect.isawaitable(result):
             result = await result
@@ -105,7 +103,7 @@ def _coerce_action(action: PlanReviewAction | str) -> PlanReviewAction:
     try:
         return action if isinstance(action, PlanReviewAction) else PlanReviewAction(str(action))
     except ValueError:
-        return PlanReviewAction.DEFER
+        return PlanReviewAction.CANCEL
 
 
 def _feedback_message(kind: str, feedback: str) -> str:

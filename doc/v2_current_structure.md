@@ -110,7 +110,7 @@ plannable ReAct 在 `gate` / `llm` / `compact` 外包一层 `ReactPlanFilterCont
 ```text
 plan_draft -> [plan_tools | plan_review]
 plan_tools -> plan_draft
-plan_review -> [gate | plan_draft | pause]
+plan_review -> [gate | plan_draft | stop]
 ```
 
 `PlanToolNode` 使用 `PlanningToolExecutor`，它只允许 planner 看到和调用 `SAFE` / `READS_FS` 工具，并继续委托原 `PolicySet` 做 allow/deny/approval。
@@ -167,11 +167,11 @@ POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 s
 - `EventSink`：`on_event` / `reset_event_stream` / `flush_display`，由 `runners.py` 使用
 - `PromptIO`：`read_prompt` / `wait_for_stop_signal`
 - `ApprovalUI`：`request_tool_approval`，由 `ToolExecutor` 通过 approval_callback 调用
-- `PlanReviewUI`：`request_plan_review`，由 `PlanReviewNode` 调用，返回 approve/reject/chat/defer/cancel
+- `PlanReviewUI`：`request_plan_review`，由 `PlanReviewNode` 调用，返回 approve/reject/chat/cancel
 - `Screens`：`print_banner` / `print_help` / `print_messages` 等静态屏；除 banner 外都接受 `austere.app.views` 的 view-model dataclass
 - `StatusBar`：`set_status` / `is_approval_auto` / `toggle_approval_auto`
 
-`StopSignal` 是 app↔frontend 的 UI-neutral 停止信号。`NullFrontend` 是所有方法 no-op 的 fail-safe 默认实现（`request_tool_approval` 返回 denied 而非 auto-approve，`request_plan_review` 返回 defer，`wait_for_stop_signal` 永不返回）。`run_react_v2`、`run_plan_v2` 和 `resume_react_v2` 都支持无 UI 的 headless / SDK 调用。
+`StopSignal` 是 app↔frontend 的 UI-neutral 停止信号。`NullFrontend` 是所有方法 no-op 的 fail-safe 默认实现（`request_tool_approval` 返回 denied 而非 auto-approve，`request_plan_review` 返回 cancel，`wait_for_stop_signal` 永不返回）。`run_react_v2`、`run_plan_v2` 和 `resume_react_v2` 都支持无 UI 的 headless / SDK 调用。
 
 `austere/app/views.py` 定义 slash-command 屏的 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `ReplayView`）和对应 `build_*_view(runtime|memory)` 构造函数。`repl.py` 在调用 `frontend.print_*` 前先转换，把 `runtime.executor.provider.list()` / `runtime.list_saved_runs()` / `memory.items()` 这些"读 app/core 内部"的动作全部收敛到 app 层。
 

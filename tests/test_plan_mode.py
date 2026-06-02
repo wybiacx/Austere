@@ -337,13 +337,16 @@ def test_begin_plan_turn_sets_plan_state_and_plan_entry(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_plan_command_runs_until_review_defer(tmp_path):
+async def test_headless_plan_command_cancels_at_review(tmp_path):
     runtime = _runtime(tmp_path)
 
     await _handle_command("/plan draft a release plan", runtime, NullFrontend())
 
-    assert runtime.run.state.current_node == "plan_review"
+    assert runtime.run.state.done is True
+    assert runtime.run.state.current_node is None
     assert runtime.run.state.data["plan"]["current"] == "Plan\n1. Inspect\n2. Execute"
+    assert runtime.run.state.data["plan"]["status"] == "canceled"
+    assert runtime.run.state.data["plan"]["cancel_reason"] == "plan review unavailable"
 
 
 @pytest.mark.asyncio
@@ -365,24 +368,4 @@ async def test_plan_review_cancel_marks_plan_canceled_and_stops(tmp_path):
     assert runtime.run.state.current_node is None
     assert runtime.run.state.data["plan"]["status"] == "canceled"
     assert runtime.run.state.data["plan"]["cancel_reason"] == "user pressed escape"
-    assert runtime.can_resume() is False
-
-
-@pytest.mark.asyncio
-async def test_resume_deferred_plan_does_not_auto_review(tmp_path):
-    saved = _runtime(tmp_path)
-    saved.begin_plan_turn("resume this plan")
-    saved.run.state.current_node = "plan_review"
-    saved.run.state.data["plan"]["current"] = "Plan\n1. Resume"
-    saved.run.state.data["plan"]["version"] = 1
-    saved.run.state.data["plan"]["status"] = "deferred"
-    snapshot = saved.save_run()
-
-    runtime = _runtime(tmp_path)
-
-    await _handle_command(f"/resume {snapshot.run_id}", runtime, NullFrontend())
-
-    assert runtime.run.id == snapshot.run_id
-    assert runtime.run.state.current_node == "plan_review"
-    assert runtime.run.state.data["plan"]["status"] == "deferred"
     assert runtime.can_resume() is False

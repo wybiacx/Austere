@@ -112,7 +112,7 @@ async def _run_current_react(runtime: AgentRuntimeV2, run: Run, frontend: EventS
     graph = build_plannable_react_graph(
         runtime.llm,
         runtime.executor,
-        plan_review_callback=getattr(frontend, "request_plan_review", _defer_plan_review),
+        plan_review_callback=getattr(frontend, "request_plan_review", _cancel_plan_review),
         llm_context=llm_context,
         compact_context=compact_context,
     )
@@ -126,5 +126,5 @@ async def _run_current_react(runtime: AgentRuntimeV2, run: Run, frontend: EventS
     )
 
 
-async def _defer_plan_review(_request) -> PlanReviewResult:
-    return PlanReviewResult(action="defer")
+async def _cancel_plan_review(_request) -> PlanReviewResult:
+    return PlanReviewResult(action="cancel", feedback="plan review unavailable")

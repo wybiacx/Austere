@@ -69,10 +69,10 @@ planner 子图拓扑：
 ```text
 plan_draft -> [plan_tools | plan_review]
 plan_tools -> plan_draft
-plan_review -> [gate | plan_draft | pause]
+plan_review -> [gate | plan_draft | stop]
 ```
 
-`PlanDraftNode` 使用 planner system prompt 生成 Markdown 计划；它的 context 先用普通 ReAct `llm` context builder（通常是 `AdaptiveHistoryBuilder`）投影 `/plan` 前的可见对话上下文，再包含当前 plan loop 的 request、draft、review feedback 和 `plan_tools` observation。如果模型请求工具，则进入 `PlanToolNode`。planner 的工具 provider 是 runtime provider 的只读视图，只列出 `SAFE` / `READS_FS` 工具，并继续走同一份 `PolicySet`。`PlanReviewNode` 调用 `Frontend.request_plan_review()`：approve 时把 approved plan 写入 `state.data["plan"]`，并追加一条 `react_context=True` / `plan_approved=True` 的 user message；reject/chat 会把反馈作为 plan-internal user message 写回并回到 `plan_draft`；defer 暂停在 `plan_review`；cancel 标记计划 canceled 并结束当前图。
+`PlanDraftNode` 使用 planner system prompt 生成 Markdown 计划；它的 context 先用普通 ReAct `llm` context builder（通常是 `AdaptiveHistoryBuilder`）投影 `/plan` 前的可见对话上下文，再包含当前 plan loop 的 request、draft、review feedback 和 `plan_tools` observation。如果模型请求工具，则进入 `PlanToolNode`。planner 的工具 provider 是 runtime provider 的只读视图，只列出 `SAFE` / `READS_FS` 工具，并继续走同一份 `PolicySet`。`PlanReviewNode` 调用 `Frontend.request_plan_review()`：approve 时把 approved plan 写入 `state.data["plan"]`，并追加一条 `react_context=True` / `plan_approved=True` 的 user message；reject/chat 会把反馈作为 plan-internal user message 写回并回到 `plan_draft`；cancel 或未知 action 标记计划 canceled 并结束当前图。
 
 ReAct context builder 会过滤 `plan_internal=True` 的 memory item，只保留显式带 `react_context=True` 的批准计划。因此执行 agent 看到的是“用户批准了以下计划”，不会看到 planner 草稿、审阅反馈或只读工具观察。
 
@@ -98,7 +98,7 @@ snapshot 不序列化 `CompiledGraph`、node callable、LLM/provider/executor �
 
 ReAct 的普通最终回复会路由到 `HumanNode`，暂停在 `current_node="human"` 并设置 `awaiting_human`。这是等待用户输入的 pause，不是完成状态：snapshot 中 `done=false`，`/runs` 显示 `waiting`。加载 waiting run 后，用户输入下一条普通消息时会设置 `human_input_ready`，再从 `human -> gate` 继续。
 
-plan review 是 pause 状态：snapshot 可能停在 `current_node="plan_review"`、`state.data["plan"]["status"]="review"`。恢复时不会序列化 review callback；app 层重新装配 graph，并通过当前 frontend 再次请求审阅。TUI Esc/Ctrl-C 会返回 cancel，把计划标记为 `canceled` 并结束图；`deferred` 和 `canceled` 计划不会自动 resume 回 review。普通新输入会按普通 ReAct 输入继续。
+plan review 依赖当前 frontend 的审阅回调：snapshot 可能在 node boundary 停在 `current_node="plan_review"`、`state.data["plan"]["status"]="review"`。恢复时不会序列化 review callback；app 层重新装配 graph，并通过当前 frontend 再次请求审阅。TUI Esc/Ctrl-C 会返回 cancel，把计划标记为 `canceled` 并结束图；headless `NullFrontend` 也会返回 cancel，避免自动执行未审阅计划。普通新输入会按普通 ReAct 输入继续。
 
 LLM stream 阶段收到用户 stop 时，`LLMNode` 保存已生成的可见文本并附加停止 marker，同时通过 `NodeResult.message_metadata` 写入 `interrupted` / `partial` / `reason` / `canceled_by` 等 memory metadata。工具阶段收到用户 stop 时，`ToolNode` 保留已完成 observation，并把当前和剩余 tool calls 记录为 denied/canceled observation。
 

@@ -117,7 +117,7 @@ class NullFrontend:
         return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
 
     async def request_plan_review(self, request: PlanReviewRequest) -> PlanReviewResult:
-        return PlanReviewResult(action="defer")
+        return PlanReviewResult(action="cancel", feedback="plan review unavailable")
 
     def print_banner(self, provider: str, model: str, *, mcp: bool = False) -> None:
         return None

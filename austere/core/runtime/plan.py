@@ -13,7 +13,6 @@ class PlanReviewAction(StrEnum):
     APPROVE = "approve"
     REJECT = "reject"
     CHAT = "chat"
-    DEFER = "defer"
     CANCEL = "cancel"
 
 
@@ -88,13 +87,6 @@ def mark_plan_approved(state: Any, plan_text: str) -> dict[str, Any]:
     plan["status"] = "approved"
     plan["approved_plan"] = plan_text
     plan["current"] = plan_text
-    return plan
-
-
-def mark_plan_deferred(state: Any) -> dict[str, Any]:
-    plan = get_plan_state(state)
-    plan["active"] = True
-    plan["status"] = "deferred"
     return plan
 
 

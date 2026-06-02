@@ -72,7 +72,7 @@ tests/tui/            # TUI regression tests
 - Provider/tool policy belongs in `austere/core/tools/`; TUI code should render typed runtime events instead of importing provider internals.
 - `ToolExecutor.execute()` is the single entry point for policy, approval, provider invocation, and audit events.
 - **App layer depends on `austere.app.frontend.Frontend` (a Protocol), not on `austere.tui.*` directly.** The only file in `austere/app/` allowed to `from austere.tui import …` is `cli.py`, which instantiates `TerminalFrontend`. `run_react_v2` / `run_plan_v2` / `resume_react_v2` default their `frontend` parameter to `NULL_FRONTEND` or an `EventSink` default so headless / SDK callers work with zero UI coupling. A subprocess-isolated test (`tests/test_runners_headless.py`) asserts this invariant.
-- **Plan review is a frontend protocol, not a tool approval shortcut.** `Frontend.request_plan_review()` returns `PlanReviewResult`; `NullFrontend` returns `defer`, and the TUI plan review menu maps Esc/Ctrl-C to `cancel` without toggling `PolicySet.auto_approve`. Do not reuse tool approval callbacks for approving plans.
+- **Plan review is a frontend protocol, not a tool approval shortcut.** `Frontend.request_plan_review()` returns `PlanReviewResult`; `NullFrontend` returns `cancel` so headless runs never execute an unreviewed plan, and the TUI plan review menu maps Esc/Ctrl-C to `cancel` without toggling `PolicySet.auto_approve`. Do not reuse tool approval callbacks for approving plans.
 - **Slash-command screens cross the boundary as typed view models.** `Screens.print_messages` / `print_stats` / `print_tools` / `print_runs` / `print_summary` / `print_run_replay` take dataclasses from `austere.app.views` (`MessagesView`, `StatsView`, `ToolsView`, `RunsView`, `SummaryView`, `ReplayView`). Slash-command handlers in `repl.py` call `build_*_view(runtime|memory)` and pass the result through. `austere/tui/renderer.py` must not import or call `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs` — `tests/test_app_views.py` greps the renderer source to enforce this.
 - **User stop is a frontend signal, not a TUI dependency.** `Frontend.wait_for_stop_signal()` returns `StopSignal`; `repl.py` races it with the active runner, writes `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` into `RunState.data`, and cancels the graph task. Core nodes may read `austere.core.runtime.interrupts`, but app/runtime/orchestration code must not import TUI constants or key names.
 - **Approval auto/manual is a `PolicySet.auto_approve` field**, not a UI global. `ToolExecutor._approve` short-circuits on it; frontends flip it via `toggle_approval_auto()` against the same `PolicySet` instance the executor holds.
@@ -88,7 +88,7 @@ tests/tui/            # TUI regression tests
 ```text
 ReAct:             gate -> [llm|compact], llm -> [tools|human], tools/compact/human -> gate
 Plannable ReAct:  plan_draft -> [plan_tools|plan_review], plan_tools -> plan_draft,
-                  plan_review -> [gate|plan_draft|pause], then normal ReAct
+                  plan_review -> [gate|plan_draft|stop], then normal ReAct
 ```
 
 Ordinary CLI input follows the ReAct path. `/plan <task>` calls
@@ -115,13 +115,13 @@ not graph completion: snapshots show `done=False` and `current_node="human"`.
 ordinary user message; `AgentRuntimeV2.begin_turn()` marks `human_input_ready`
 and resumes through `human -> gate`.
 
-For plan mode, generated drafts pause at `current_node="plan_review"` until a
-frontend returns approve/reject/chat/defer. Reject/chat feedback is stored as
+For plan mode, generated drafts enter `current_node="plan_review"` and call the
+frontend review protocol. Reject/chat feedback is stored as
 plan-internal memory and routes back to `plan_draft`; approve stores
 `state.data["plan"]["approved_plan"]` and resumes through `gate`. A normal new
 user prompt cancels an active plan as "redirected by ordinary user input".
 Frontend cancel marks the plan canceled and stops the graph instead of pausing
-again at `plan_review`; deferred/canceled plans must not auto-resume review.
+again at `plan_review`; headless `NullFrontend` also returns cancel.
 
 Do not serialize graph callables, LLM instances, providers, or approval callbacks into snapshots.
 
