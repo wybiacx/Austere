@@ -10,7 +10,7 @@ from austere.core.context.builders.adaptive import SUMMARY_HEADER, AdaptiveHisto
 from austere.core.context.memory_store import MemoryStore
 from austere.core.llm import StreamChunk
 from austere.core.orchestration.engine import GraphEngine
-from austere.core.runtime.plan import PlanReviewResult, init_plan_state
+from austere.core.runtime.plan import PlanReviewAction, PlanReviewResult, init_plan_state
 from austere.core.runtime.run import Run
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
@@ -347,12 +347,35 @@ async def test_plan_command_runs_until_review_defer(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_resume_plan_review_requests_review_without_auto_approval(tmp_path):
+async def test_plan_review_cancel_marks_plan_canceled_and_stops(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.begin_plan_turn("cancel this plan")
+
+    graph = build_plannable_react_graph(
+        runtime.llm,
+        runtime.executor,
+        plan_review_callback=lambda _request: PlanReviewResult(
+            action=PlanReviewAction.CANCEL,
+            feedback="user pressed escape",
+        ),
+    )
+    await GraphEngine(max_steps=10).run(graph, runtime.run)
+
+    assert runtime.run.state.done is True
+    assert runtime.run.state.current_node is None
+    assert runtime.run.state.data["plan"]["status"] == "canceled"
+    assert runtime.run.state.data["plan"]["cancel_reason"] == "user pressed escape"
+    assert runtime.can_resume() is False
+
+
+@pytest.mark.asyncio
+async def test_resume_deferred_plan_does_not_auto_review(tmp_path):
     saved = _runtime(tmp_path)
     saved.begin_plan_turn("resume this plan")
     saved.run.state.current_node = "plan_review"
     saved.run.state.data["plan"]["current"] = "Plan\n1. Resume"
     saved.run.state.data["plan"]["version"] = 1
+    saved.run.state.data["plan"]["status"] = "deferred"
     snapshot = saved.save_run()
 
     runtime = _runtime(tmp_path)
@@ -362,3 +385,4 @@ async def test_resume_plan_review_requests_review_without_auto_approval(tmp_path
     assert runtime.run.id == snapshot.run_id
     assert runtime.run.state.current_node == "plan_review"
     assert runtime.run.state.data["plan"]["status"] == "deferred"
+    assert runtime.can_resume() is False

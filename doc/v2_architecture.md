@@ -94,7 +94,8 @@ tools/compact/human -> gate
 
 - approve：`state.data["plan"]` 标为 approved，并追加一条 `react_context=True` / `plan_approved=True` 的 user message，随后路由到 `gate` 执行。
 - reject/chat：把反馈写成 `plan_internal=True` 的 user message，路由回 `plan_draft` 修订。
-- defer/cancel/未知 action：暂停在 `plan_review`，等待之后恢复或用户重新输入。
+- defer/未知 action：暂停在 `plan_review`，等待之后恢复或用户重新输入。
+- cancel：标记计划 canceled 并结束当前图，不会自动 resume 回 review。
 
 ReAct 的 `gate` / `llm` / `compact` context builder 被 `ReactPlanFilterContextBuilder` 包装，会过滤 `plan_internal=True` 的 memory item。只有批准计划这条显式 `react_context=True` 消息进入执行上下文。
 

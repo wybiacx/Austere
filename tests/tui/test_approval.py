@@ -164,6 +164,20 @@ async def test_plan_review_approve_does_not_toggle_tool_auto_approval(recording_
 
 
 @pytest.mark.asyncio
+async def test_plan_review_escape_returns_cancel(recording_console, monkeypatch):
+    async def fake_select(self, *a, **kw):
+        assert kw["allow_auto_toggle"] is False
+        return None
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+
+    result = await _frontend().request_plan_review(PlanReviewRequest(plan_text="Plan", version=2, request="ship"))
+
+    assert result.action == "cancel"
+    assert result.feedback == "plan review canceled"
+
+
+@pytest.mark.asyncio
 async def test_update_file_approval_includes_diff(recording_console, monkeypatch):
     async def fake_select(self, *a, **kw):
         return "approve"

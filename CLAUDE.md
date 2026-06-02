@@ -73,7 +73,7 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 
 - **`ToolExecutor.execute()` is the single tool entry point.** All policy, approval, provider invocation, and audit events flow through it. Don't bypass it from nodes or the app layer.
 - **`Frontend` Protocol is the only app→tui contract.** App-layer files (`runners.py`, `repl.py`, `runtime.py`) must not import `austere.tui.*`. Only `cli.py` constructs `TerminalFrontend`. Headless callers pass `NullFrontend()` (or omit — it's the default for `run_react_v2`/`run_plan_v2`/`resume_react_v2` where applicable).
-- **Plan review is separate from tool approval.** `Frontend.request_plan_review()` returns `PlanReviewResult`. `NullFrontend` must defer instead of approve, and TUI plan review must not toggle `PolicySet.auto_approve` or reuse tool approval semantics.
+- **Plan review is separate from tool approval.** `Frontend.request_plan_review()` returns `PlanReviewResult`. `NullFrontend` must defer instead of approve, and TUI plan review must map Esc/Ctrl-C to `cancel` without toggling `PolicySet.auto_approve` or reuse tool approval semantics.
 - **TUI renderers consume view models, not runtime objects.** `austere/tui/renderer.py` may not read `runtime.*`, `memory.items()`, `executor.provider`, or `list_saved_runs`. Slash commands build a typed view model in `repl.py` (via `austere.app.views.build_*_view`) and pass it through `frontend.print_*`. `tests/test_app_views.py::test_tui_renderer_does_not_reach_into_runtime_or_memory_objects` greps the renderer source for forbidden tokens and fails if any reach-back returns.
 - **User stop stays UI-neutral.** `Frontend.wait_for_stop_signal()` returns `StopSignal`; `repl.py` races it against the active runner and records `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` in `RunState.data` before canceling the graph task. `LLMNode` and `ToolNode` read only `austere.core.runtime.interrupts`; never thread TUI key names or terminal details into core/app runtime code.
 - **Approval auto/manual is a `PolicySet` field, not UI state.** `ToolExecutor._approve()` short-circuits on `policy.auto_approve`. Frontends flip it via `toggle_approval_auto()`, which mutates the same `PolicySet` the executor consults. Never reintroduce a UI-side global for this.
@@ -101,7 +101,7 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 
 ## Persistence
 
-`FileRunStore` writes `~/.austere/<run_id>/snapshot.json`. Resume is node-boundary based (see invariants above). ReAct waiting-human pauses and plan-review pauses are persisted as incomplete waiting runs, not completed runs. Danger-tool calls do **not** yet have a full invocation journal — exactly-once semantics across mid-tool crashes are not guaranteed.
+`FileRunStore` writes `~/.austere/<run_id>/snapshot.json`. Resume is node-boundary based (see invariants above). ReAct waiting-human pauses and active plan-review pauses are persisted as incomplete waiting runs, not completed runs; canceled/deferred plans must not auto-resume into review. Danger-tool calls do **not** yet have a full invocation journal — exactly-once semantics across mid-tool crashes are not guaranteed.
 
 ## Verification Policy
 

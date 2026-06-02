@@ -231,6 +231,7 @@ class AgentRuntimeV2:
             not self.run.state.done
             and self.run.state.current_node is not None
             and not is_waiting_for_human(self.run.state)
+            and self.run.state.data.get("plan", {}).get("status") not in {"canceled", "deferred"}
         )
 
     def snapshot(self, *, graph_name: str = "plannable_react", graph_version: int = 1) -> RunSnapshot:

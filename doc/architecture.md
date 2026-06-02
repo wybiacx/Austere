@@ -54,7 +54,7 @@ CLI 默认启用 MCP host mode，workspace 是当前目录。host mode 在 POSIX
 - `prompt.py`：保留 `PROMPT_STYLE` / `V2CommandCompleter` / `_build_select_app` 等无状态数据与辅助；session 生命周期已收进 `TerminalFrontend`
 - `renderer.py`：banner、help、stats、messages、run replay 等静态屏函数（被 TerminalFrontend 的 `print_*` 方法包装）；只消费 `austere.app.views` 的 view-model dataclass，不读 `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`。`tests/test_app_views.py` 用 grep 守这条契约
 
-approval 面板是 `TerminalFrontend.request_tool_approval` 的一部分，不再是独立模块（旧 `tui/approval.py` 和 `tui/state.py` 已删除）。auto-approve 短路在 `ToolExecutor._approve` 中根据 `PolicySet.auto_approve` 完成，UI 只负责翻这个 flag。plan review 面板是独立的 `TerminalFrontend.request_plan_review`，只返回 approve/reject/chat/defer，不绑定 Shift+Tab auto-approve。
+approval 面板是 `TerminalFrontend.request_tool_approval` 的一部分，不再是独立模块（旧 `tui/approval.py` 和 `tui/state.py` 已删除）。auto-approve 短路在 `ToolExecutor._approve` 中根据 `PolicySet.auto_approve` 完成，UI 只负责翻这个 flag。plan review 面板是独立的 `TerminalFrontend.request_plan_review`，返回 approve/reject/chat/cancel，不绑定 Shift+Tab auto-approve。
 
 运行中的轮次可以按 `Esc` 请求停止。终端实现只把按键转成 `StopSignal`，app 层 `repl.py` 负责取消 graph task 并把 `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` 写入 `RunState.data`。TUI 的 stop listener 会在普通 prompt 或审批菜单持有终端输入时让出，避免两个 prompt_toolkit reader 同时消费 stdin；审批菜单中的 `Esc` / `Ctrl-C` 仍只表示取消当前审批。
 
@@ -72,7 +72,7 @@ plan_tools -> plan_draft
 plan_review -> [gate | plan_draft | pause]
 ```
 
-`PlanDraftNode` 使用 planner system prompt 生成 Markdown 计划；它的 context 先用普通 ReAct `llm` context builder（通常是 `AdaptiveHistoryBuilder`）投影 `/plan` 前的可见对话上下文，再包含当前 plan loop 的 request、draft、review feedback 和 `plan_tools` observation。如果模型请求工具，则进入 `PlanToolNode`。planner 的工具 provider 是 runtime provider 的只读视图，只列出 `SAFE` / `READS_FS` 工具，并继续走同一份 `PolicySet`。`PlanReviewNode` 调用 `Frontend.request_plan_review()`：approve 时把 approved plan 写入 `state.data["plan"]`，并追加一条 `react_context=True` / `plan_approved=True` 的 user message；reject/chat 会把反馈作为 plan-internal user message 写回并回到 `plan_draft`；defer 则暂停在 `plan_review`。
+`PlanDraftNode` 使用 planner system prompt 生成 Markdown 计划；它的 context 先用普通 ReAct `llm` context builder（通常是 `AdaptiveHistoryBuilder`）投影 `/plan` 前的可见对话上下文，再包含当前 plan loop 的 request、draft、review feedback 和 `plan_tools` observation。如果模型请求工具，则进入 `PlanToolNode`。planner 的工具 provider 是 runtime provider 的只读视图，只列出 `SAFE` / `READS_FS` 工具，并继续走同一份 `PolicySet`。`PlanReviewNode` 调用 `Frontend.request_plan_review()`：approve 时把 approved plan 写入 `state.data["plan"]`，并追加一条 `react_context=True` / `plan_approved=True` 的 user message；reject/chat 会把反馈作为 plan-internal user message 写回并回到 `plan_draft`；defer 暂停在 `plan_review`；cancel 标记计划 canceled 并结束当前图。
 
 ReAct context builder 会过滤 `plan_internal=True` 的 memory item，只保留显式带 `react_context=True` 的批准计划。因此执行 agent 看到的是“用户批准了以下计划”，不会看到 planner 草稿、审阅反馈或只读工具观察。
 
@@ -98,7 +98,7 @@ snapshot 不序列化 `CompiledGraph`、node callable、LLM/provider/executor �
 
 ReAct 的普通最终回复会路由到 `HumanNode`，暂停在 `current_node="human"` 并设置 `awaiting_human`。这是等待用户输入的 pause，不是完成状态：snapshot 中 `done=false`，`/runs` 显示 `waiting`。加载 waiting run 后，用户输入下一条普通消息时会设置 `human_input_ready`，再从 `human -> gate` 继续。
 
-plan review 也是 pause 状态：snapshot 可能停在 `current_node="plan_review"`，`state.data["plan"]["status"]` 为 `review` 或 `deferred`。恢复时不会序列化 review callback；app 层重新装配 graph，并通过当前 frontend 再次请求审阅。普通新输入会取消 active plan，然后作为普通 ReAct 输入继续。
+plan review 是 pause 状态：snapshot 可能停在 `current_node="plan_review"`、`state.data["plan"]["status"]="review"`。恢复时不会序列化 review callback；app 层重新装配 graph，并通过当前 frontend 再次请求审阅。TUI Esc/Ctrl-C 会返回 cancel，把计划标记为 `canceled` 并结束图；`deferred` 和 `canceled` 计划不会自动 resume 回 review。普通新输入会按普通 ReAct 输入继续。
 
 LLM stream 阶段收到用户 stop 时，`LLMNode` 保存已生成的可见文本并附加停止 marker，同时通过 `NodeResult.message_metadata` 写入 `interrupted` / `partial` / `reason` / `canceled_by` 等 memory metadata。工具阶段收到用户 stop 时，`ToolNode` 保留已完成 observation，并把当前和剩余 tool calls 记录为 denied/canceled observation。
 

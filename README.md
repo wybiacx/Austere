@@ -157,7 +157,7 @@ uv run pytest
 
 `Shift+Tab` 也能切换审批模式；在审批菜单里按一次会自动批准当前调用并把后续切到 auto。
 
-`/plan` 的审阅菜单独立于工具审批：可选 approve、reject with feedback、chat with planner。规划阶段会用普通 ReAct 的自适应上下文策略投影当前 `/plan` 之前的可见对话，并只暴露 safe / read-only 工具（例如只读文件工具），且继续遵守原始 `PolicySet`；写文件、执行代码、联网等工具不会在 planner 中可用。计划批准后，只有“用户批准的计划”会进入执行 agent 的 ReAct 上下文，planner 草稿、反馈和只读工具结果会作为 plan internal history 保留但不会污染执行上下文。
+`/plan` 的审阅菜单独立于工具审批：可选 approve、reject with feedback、chat with planner，按 `Esc` 会取消当前计划。规划阶段会用普通 ReAct 的自适应上下文策略投影当前 `/plan` 之前的可见对话，并只暴露 safe / read-only 工具（例如只读文件工具），且继续遵守原始 `PolicySet`；写文件、执行代码、联网等工具不会在 planner 中可用。计划批准后，只有“用户批准的计划”会进入执行 agent 的 ReAct 上下文，planner 草稿、反馈和只读工具结果会作为 plan internal history 保留但不会污染执行上下文。
 
 执行中的普通模型回复或工具调用可以按 `Esc` 请求停止当前轮。停止会保留已经生成的可见回复，并用结构化 metadata 标记为 interrupted；如果停止发生在工具调用中，已完成的工具结果会保留，当前和剩余工具调用会记录为 denied/canceled observation。审批菜单自己也支持 `Esc` / `Ctrl-C` 取消审批，不会和整轮 stop listener 抢终端输入。
 
@@ -200,7 +200,7 @@ host 模式默认开三组本地 stdio server：POSIX 上是 `safe` / `filesyste
 
 snapshot 默认写在 `~/.austere/<run_id>/snapshot.json`。ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human` pause：快照中 `done=false`、`current_node="human"`，`/runs` 会显示 `waiting`。这类 run 加载后不会自动 `/resume`，需要输入下一条普通消息继续对话。
 
-规划审阅也是 node-boundary pause：`/plan` 生成草稿后会停在 `current_node="plan_review"` 等待前端审阅。`NullFrontend` 的 plan review 默认 defer，因此 headless 或恢复到审阅点时不会自动批准执行。普通新输入会取消仍 active 的 plan，并按普通 ReAct 输入继续。
+规划审阅也是 node-boundary pause：`/plan` 生成草稿后会停在 `current_node="plan_review"` 等待前端审阅。`NullFrontend` 的 plan review 默认 defer，因此 headless 或恢复到审阅点时不会自动批准执行，也不会自动重新弹出 review。TUI 审阅菜单里按 `Esc` 会把计划标记为 canceled 并结束当前图；之后普通新输入会按普通 ReAct 输入继续。
 
 ### 环境变量
 

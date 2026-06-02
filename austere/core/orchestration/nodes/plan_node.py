@@ -14,6 +14,7 @@ from austere.core.runtime.plan import (
     PlanReviewResult,
     get_plan_state,
     mark_plan_approved,
+    mark_plan_canceled,
     mark_plan_deferred,
     mark_plan_drafting,
     mark_plan_inspecting,
@@ -83,6 +84,10 @@ class PlanReviewNode:
                 output_text=feedback,
                 outcome="revise",
             )
+
+        if action == PlanReviewAction.CANCEL:
+            mark_plan_canceled(ctx.state, feedback or "plan review canceled")
+            return NodeResult(stop=True, output_text="plan review canceled", outcome="canceled")
 
         mark_plan_deferred(ctx.state)
         return NodeResult(pause=True, output_text="plan review deferred", outcome="deferred")

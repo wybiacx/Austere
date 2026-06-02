@@ -167,7 +167,7 @@ POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 s
 - `EventSink`：`on_event` / `reset_event_stream` / `flush_display`，由 `runners.py` 使用
 - `PromptIO`：`read_prompt` / `wait_for_stop_signal`
 - `ApprovalUI`：`request_tool_approval`，由 `ToolExecutor` 通过 approval_callback 调用
-- `PlanReviewUI`：`request_plan_review`，由 `PlanReviewNode` 调用，返回 approve/reject/chat/defer
+- `PlanReviewUI`：`request_plan_review`，由 `PlanReviewNode` 调用，返回 approve/reject/chat/defer/cancel
 - `Screens`：`print_banner` / `print_help` / `print_messages` 等静态屏；除 banner 外都接受 `austere.app.views` 的 view-model dataclass
 - `StatusBar`：`set_status` / `is_approval_auto` / `toggle_approval_auto`
 
@@ -200,7 +200,7 @@ POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 s
 
 approval 面板曾位于独立的 `tui/approval.py`，现已并入 `TerminalFrontend.request_tool_approval`。auto-approve 短路也已从 UI 层迁到 `ToolExecutor._approve`（基于 `PolicySet.auto_approve`）。
 
-plan review 面板位于 `TerminalFrontend.request_plan_review`，用 Rich Markdown 展示当前计划版本，并通过 prompt_toolkit 菜单返回 approve、reject with feedback 或 chat with planner。这个菜单不绑定 Shift+Tab，避免把批准计划和工具 auto-approve 混为一类操作。
+plan review 面板位于 `TerminalFrontend.request_plan_review`，用 Rich Markdown 展示当前计划版本，并通过 prompt_toolkit 菜单返回 approve、reject with feedback 或 chat with planner；Esc/Ctrl-C 返回 cancel。这个菜单不绑定 Shift+Tab，避免把批准计划和工具 auto-approve 混为一类操作。
 
 运行中的轮次由 `TerminalFrontend.wait_for_stop_signal()` 监听 `Esc`。该方法只返回 `StopSignal`；真正的取消和状态写入在 `austere/app/repl.py`，状态键统一来自 `austere.core.runtime.interrupts.InterruptStateKey`。LLM 停止产生 partial assistant message + interrupted metadata；工具停止产生 denied/canceled `ToolObservation`。
 
