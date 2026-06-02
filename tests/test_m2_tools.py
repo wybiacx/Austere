@@ -33,6 +33,7 @@ from austere.core.tools.providers import (
 )
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig
+from austere.core.tools.shared.calc import calculator
 
 
 class ToolThenFinalLLM:
@@ -123,6 +124,12 @@ def _provider() -> LocalToolProvider:
         lambda command: command,
     )
     return provider
+
+
+def test_calculator_rejects_large_sequence_multiplication():
+    assert "multiplication result exceeds limit" in calculator("'x' * 100001")
+    assert "multiplication result exceeds limit" in calculator("[1] * 10001")
+    assert calculator("'x' * 3") == "xxx"
 
 
 @pytest.mark.asyncio

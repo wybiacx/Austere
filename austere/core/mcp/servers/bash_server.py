@@ -131,22 +131,29 @@ def _build_env(cwd: str, *, sandbox: bool, runtime_dir: str | None = None) -> di
 
     env["PWD"] = cwd
     runtime_dir = runtime_dir or cwd
-    home_dir = os.path.join(runtime_dir, "home")
     tmp_dir = os.path.join(runtime_dir, "tmp")
-    cache_dir = os.path.join(runtime_dir, "cache")
-    config_dir = os.path.join(runtime_dir, "config")
-    data_dir = os.path.join(runtime_dir, "data")
-    for path in (home_dir, tmp_dir, cache_dir, config_dir, data_dir):
+    tool_cache_dir = os.path.join(runtime_dir, "cache")
+    for path in (tmp_dir, tool_cache_dir):
         os.makedirs(path, exist_ok=True)
-    env["HOME"] = home_dir
+
+    if sandbox:
+        home_dir = os.path.join(runtime_dir, "home")
+        config_dir = os.path.join(runtime_dir, "config")
+        data_dir = os.path.join(runtime_dir, "data")
+        for path in (home_dir, config_dir, data_dir):
+            os.makedirs(path, exist_ok=True)
+        env["HOME"] = home_dir
+        env["XDG_CACHE_HOME"] = tool_cache_dir
+        env["XDG_CONFIG_HOME"] = config_dir
+        env["XDG_DATA_HOME"] = data_dir
+    elif "HOME" not in env:
+        env["HOME"] = os.path.expanduser("~")
+
     env["TMPDIR"] = tmp_dir
     env["TMP"] = tmp_dir
     env["TEMP"] = tmp_dir
-    env["XDG_CACHE_HOME"] = cache_dir
-    env["XDG_CONFIG_HOME"] = config_dir
-    env["XDG_DATA_HOME"] = data_dir
-    env["TIKTOKEN_CACHE_DIR"] = os.path.join(cache_dir, "tiktoken")
-    env["DATA_GYM_CACHE_DIR"] = os.path.join(cache_dir, "tiktoken")
+    env["TIKTOKEN_CACHE_DIR"] = os.path.join(tool_cache_dir, "tiktoken")
+    env["DATA_GYM_CACHE_DIR"] = os.path.join(tool_cache_dir, "tiktoken")
     if "PATH" not in env:
         env["PATH"] = "/usr/bin:/bin"
     return env
@@ -296,7 +303,11 @@ _BLOCKED = [
 ]
 
 
-_BLOCKED_RE = re.compile("|".join(re.escape(p) for p in _BLOCKED), re.IGNORECASE)
+def _blocked_pattern(pattern: str) -> str:
+    return r"\s+".join(re.escape(part) for part in pattern.split(" "))
+
+
+_BLOCKED_RE = re.compile("|".join(_blocked_pattern(p) for p in _BLOCKED), re.IGNORECASE)
 _ABS_PATH_RE = re.compile(r"(?<![\w:.-])/(?:[^\s'\"`;|&<>()]+)")
 _SHELL_SEPARATORS = {";", "&&", "||", "|"}
 
@@ -367,14 +378,23 @@ def _is_option_token(token: str) -> bool:
 def _check_existing_relative_path(token: str, roots: list[str]) -> None:
     if token in _SHELL_SEPARATORS or _is_option_token(token):
         return
-    if any(char in token for char in "$*?[{}()<>`"):
+    if any(char in token for char in "$<>`"):
         return
     candidate = token
     if not os.path.isabs(candidate):
         candidate = os.path.join(roots[0], candidate)
-    if not os.path.lexists(candidate):
+    if os.path.lexists(candidate):
+        if not any(_is_inside(candidate, root) for root in roots):
+            raise ValueError(f"path is outside allowed workspace: {token}")
         return
-    if not any(_is_inside(candidate, root) for root in roots):
+
+    parent = os.path.dirname(candidate) or roots[0]
+    while parent and not os.path.lexists(parent):
+        next_parent = os.path.dirname(parent)
+        if next_parent == parent:
+            break
+        parent = next_parent
+    if parent and os.path.lexists(parent) and not any(_is_inside(parent, root) for root in roots):
         raise ValueError(f"path is outside allowed workspace: {token}")
 
 
