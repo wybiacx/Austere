@@ -25,6 +25,14 @@ def test_compact_text_delta_bypasses_markdown_stream(recording_console):
     assert dm._md_buffer == ""
 
 
+def test_plan_draft_text_delta_does_not_stream_plan_body(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, node_id="plan_draft", text="Plan\n1. Do work"))
+    dm = v2_display.get_display()
+    assert dm.mode == "thinking"
+    assert dm._md_buffer == ""
+    assert "Do work" not in recording_console.export_text()
+
+
 def test_compact_completed_does_not_glue_to_stream_text(recording_console):
     on_event_v2(_event(EventKind.NODE_STARTED, node_id="compact"))
     on_event_v2(_event(EventKind.TEXT_DELTA, node_id="compact", text="summary text"))

@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
 from austere.app.frontend import Frontend, StopSignal
-from austere.app.runners import resume_react_v2, run_react_v2
+from austere.app.runners import resume_react_v2, run_plan_v2, run_react_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.views import (
     build_messages_view,
@@ -102,6 +102,18 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
         mode = "auto" if is_auto else "manual"
         frontend.print_info(f"approval mode: {mode}")
         frontend.print_blank()
+        return None
+    if cmd == "/plan":
+        task = user_input[len(parts[0]) :].strip()
+        if not task:
+            frontend.print_info("usage: /plan <task>")
+            frontend.print_blank()
+            return None
+        frontend.print_blank()
+        try:
+            await _run_with_stop(runtime, frontend, lambda task=task: run_plan_v2(runtime, task, frontend))
+        except Exception as exc:
+            frontend.print_error(str(exc))
         return None
     if cmd == "/tools":
         frontend.print_tools(build_tools_view(runtime))

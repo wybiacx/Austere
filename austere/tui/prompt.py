@@ -30,6 +30,7 @@ _V2_COMMANDS = [
     "/compact",
     "/summary",
     "/approval",
+    "/plan",
     "/tools",
     "/save",
     "/runs",
@@ -88,8 +89,8 @@ def _build_select_app(
 
     `on_toggle_auto` is invoked when the user presses Shift+Tab. When it returns
     True (i.e. the toggle flipped to auto), the menu exits with "approve" so
-    the in-flight approval is granted in one keystroke. When None, Shift+Tab
-    does nothing.
+    the in-flight tool approval is granted in one keystroke. When None,
+    Shift+Tab is not bound.
     """
     selected = max(0, min(default_index, len(choices) - 1))
     kb = KeyBindings()
@@ -108,12 +109,10 @@ def _build_select_app(
                 fragments.append(("class:menu.item", f" {label} "))
             fragments.append(("", "\n"))
         fragments.append(("", "\n"))
-        fragments.append(
-            (
-                "class:menu.hint",
-                "  ↑↓ select  ·  Enter confirm  ·  Shift+Tab auto-approve  ·  Esc/Ctrl-C cancel",
-            )
-        )
+        hint = "  ↑↓ select  ·  Enter confirm  ·  Esc/Ctrl-C cancel"
+        if on_toggle_auto is not None:
+            hint = "  ↑↓ select  ·  Enter confirm  ·  Shift+Tab auto-approve  ·  Esc/Ctrl-C cancel"
+        fragments.append(("class:menu.hint", hint))
         return fragments
 
     control = FormattedTextControl(get_fragments, focusable=True)
@@ -141,14 +140,14 @@ def _build_select_app(
     def _cancel(event):
         event.app.exit(result=None)
 
-    @kb.add("s-tab")
-    def _toggle(event):
-        if on_toggle_auto is None:
-            return
-        if on_toggle_auto():
-            event.app.exit(result="approve")
-        else:
-            event.app.invalidate()
+    if on_toggle_auto is not None:
+
+        @kb.add("s-tab")
+        def _toggle(event):
+            if on_toggle_auto():
+                event.app.exit(result="approve")
+            else:
+                event.app.invalidate()
 
     return Application(
         layout=Layout(Window(content=control, always_hide_cursor=True, style="class:menu")),

@@ -94,7 +94,7 @@ def test_views_project_tools_runs_and_stats(tmp_path):
 
     runs = build_runs_view(runtime)
     assert [(run.run_id, run.graph_name, run.status) for run in runs.runs] == [
-        (saved.run_id, "react", "incomplete")
+        (saved.run_id, "plannable_react", "incomplete")
     ]
 
     stats = build_stats_view(runtime)
@@ -116,7 +116,7 @@ def test_runs_view_marks_human_pause_as_waiting(tmp_path):
     runs = build_runs_view(runtime)
 
     assert [(run.run_id, run.graph_name, run.status, run.current_node) for run in runs.runs] == [
-        (saved.run_id, "react", "waiting", "human")
+        (saved.run_id, "plannable_react", "waiting", "human")
     ]
 
 
@@ -130,7 +130,7 @@ def test_runs_view_marks_human_input_ready_as_incomplete(tmp_path):
     runs = build_runs_view(runtime)
 
     assert [(run.run_id, run.graph_name, run.status, run.current_node) for run in runs.runs] == [
-        (saved.run_id, "react", "incomplete", "human")
+        (saved.run_id, "plannable_react", "incomplete", "human")
     ]
 
 

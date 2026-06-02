@@ -60,6 +60,8 @@ class MemoryStore:
             "tool_name": observation.tool_name,
             "arguments": observation.arguments,
         }
+        if observation.metadata:
+            merged_metadata.update(observation.metadata)
         if metadata:
             merged_metadata.update(metadata)
         return self.append(

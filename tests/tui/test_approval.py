@@ -10,6 +10,7 @@ import asyncio
 
 import pytest
 
+from austere.core.runtime.plan import PlanReviewRequest
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.policy import PolicySet
 from austere.tui import frontend as v2_frontend
@@ -122,6 +123,44 @@ async def test_feedback_choice_collects_message(recording_console, monkeypatch):
     assert result.approved is False
     assert result.feedback == "please retry without rm"
     assert result.continue_graph is True
+
+
+@pytest.mark.asyncio
+async def test_plan_review_reject_collects_feedback(recording_console, monkeypatch):
+    async def fake_select(self, *a, **kw):
+        assert kw["allow_auto_toggle"] is False
+        return "reject"
+
+    async def fake_read(self, label="you"):
+        return "  add retry logic  "
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "read_prompt", fake_read)
+
+    result = await _frontend().request_plan_review(
+        PlanReviewRequest(plan_text="Plan\n1. Call API", version=1, request="ship")
+    )
+
+    out = recording_console.export_text()
+    assert result.action == "reject"
+    assert result.feedback == "add retry logic"
+    assert "plan review" in out
+    assert "Call API" in out
+
+
+@pytest.mark.asyncio
+async def test_plan_review_approve_does_not_toggle_tool_auto_approval(recording_console, monkeypatch):
+    async def fake_select(self, *a, **kw):
+        assert kw["allow_auto_toggle"] is False
+        return "approve"
+
+    frontend = _frontend()
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+
+    result = await frontend.request_plan_review(PlanReviewRequest(plan_text="Plan", version=2, request="ship"))
+
+    assert result.action == "approve"
+    assert frontend.policy.auto_approve is False
 
 
 @pytest.mark.asyncio

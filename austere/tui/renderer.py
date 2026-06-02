@@ -65,6 +65,7 @@ def print_help() -> None:
         ("/stats", "run / step / token stats"),
         ("/compact", "force compact next turn"),
         ("/summary", "print latest summary"),
+        ("/plan <task>", "draft and review a plan before execution"),
         ("/tools", "list available tools"),
         ("/save", "save current run snapshot"),
         ("/runs", "list saved run snapshots"),

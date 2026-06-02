@@ -64,3 +64,19 @@ def test_select_prompt_binds_escape_to_cancel():
 
     keys = [binding.keys for binding in app.key_bindings.bindings]
     assert ("escape",) in keys
+
+
+def test_select_prompt_without_auto_toggle_does_not_bind_shift_tab():
+    app = _build_select_app(
+        "review plan",
+        [
+            ("approve", "approve · execute the approved plan"),
+            ("reject", "reject with feedback · revise the plan"),
+        ],
+        on_toggle_auto=None,
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+
+    keys = [binding.keys for binding in app.key_bindings.bindings]
+    assert ("s-tab",) not in keys

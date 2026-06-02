@@ -25,6 +25,7 @@ from austere.core.runtime.human import (
     mark_human_input_ready,
 )
 from austere.core.runtime.interrupts import InterruptStateKey
+from austere.core.runtime.plan import init_plan_state, mark_plan_canceled
 from austere.core.runtime.run import Run
 from austere.core.tools.builtins import build_local_provider
 from austere.core.tools.call import ToolCall
@@ -143,20 +144,10 @@ class AgentRuntimeV2:
         self.force_compact = False
 
     def begin_turn(self, user_input: str) -> Run:
-        # If a previous turn left unmatched tool_calls in pending state (e.g.
-        # max_auto_steps hit while current_node="tools", or the user pressed Ctrl+C
-        # right after the LLM emitted tool_calls), the assistant message with
-        # tool_calls is already in memory but has no matching tool result.
-        # OpenAI-shaped chat APIs reject that. Synthesize a denied
-        # ToolObservation for each unmatched call with the real reason so the
-        # history stays legal and the model can see why its plan was cut off.
-        pending = list(self.run.state.pending_tool_calls)
-        self.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
-        reason = self.run.state.data.pop(InterruptStateKey.CANCEL_REASON.value, None)
+        self._cancel_pending_tool_calls_before_new_input()
         awaiting_human = is_awaiting_human(self.run.state)
-        if pending:
-            self._record_canceled_tool_calls(pending, reason or _DEFAULT_CANCEL_REASON)
-            self.run.state.pending_tool_calls = []
+        if self.run.state.data.get("plan", {}).get("active"):
+            mark_plan_canceled(self.run.state, "redirected by ordinary user input")
         self.memory.append_message({"role": "user", "content": user_input})
         self.run.state.done = False
         if awaiting_human:
@@ -170,7 +161,51 @@ class AgentRuntimeV2:
             self.force_compact = False
         return self.run
 
-    def _record_canceled_tool_calls(self, calls: list[ToolCall], reason: str) -> None:
+    def begin_plan_turn(self, user_input: str) -> Run:
+        self._cancel_pending_tool_calls_before_new_input()
+        self.memory.append_message(
+            {"role": "user", "content": user_input},
+            metadata={"node_id": "plan_request", "run_id": self.run.id, "plan": True, "plan_internal": True},
+        )
+        init_plan_state(self.run.state, user_input)
+        self.run.state.done = False
+        clear_human_state(self.run.state)
+        self.run.state.current_node = "plan_draft"
+        if self.force_compact:
+            self.run.state.data["force_compact"] = True
+            self.force_compact = False
+        return self.run
+
+    def _cancel_pending_tool_calls_before_new_input(self) -> str | None:
+        # If a previous turn left unmatched tool_calls in pending state (e.g.
+        # max_auto_steps hit while current_node="tools", or the user pressed Ctrl+C
+        # right after the LLM emitted tool_calls), the assistant message with
+        # tool_calls is already in memory but has no matching tool result.
+        # OpenAI-shaped chat APIs reject that. Synthesize a denied
+        # ToolObservation for each unmatched call with the real reason so the
+        # history stays legal and the model can see why its plan was cut off.
+        pending = list(self.run.state.pending_tool_calls)
+        self.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
+        reason = self.run.state.data.pop(InterruptStateKey.CANCEL_REASON.value, None)
+        if pending:
+            self._record_canceled_tool_calls(pending, reason or _DEFAULT_CANCEL_REASON, self._pending_tool_node_id())
+            self.run.state.pending_tool_calls = []
+        return reason
+
+    def _pending_tool_node_id(self) -> str:
+        return self.run.state.current_node or "tools"
+
+    def _pending_tool_metadata(self, node_id: str) -> dict[str, object]:
+        metadata: dict[str, object] = {
+            "node_id": node_id,
+            "run_id": self.run.id,
+            "synthetic": True,
+        }
+        if node_id == "plan_tools":
+            metadata["plan_internal"] = True
+        return metadata
+
+    def _record_canceled_tool_calls(self, calls: list[ToolCall], reason: str, node_id: str) -> None:
         for call in calls:
             try:
                 arguments = json.loads(call.arguments or "{}")
@@ -188,11 +223,7 @@ class AgentRuntimeV2:
             )
             self.run.memory.append_tool_observation(
                 observation,
-                metadata={
-                    "node_id": "tools",
-                    "run_id": self.run.id,
-                    "synthetic": True,
-                },
+                metadata=self._pending_tool_metadata(node_id),
             )
 
     def can_resume(self) -> bool:
@@ -202,14 +233,14 @@ class AgentRuntimeV2:
             and not is_waiting_for_human(self.run.state)
         )
 
-    def snapshot(self, *, graph_name: str = "react", graph_version: int = 1) -> RunSnapshot:
+    def snapshot(self, *, graph_name: str = "plannable_react", graph_version: int = 1) -> RunSnapshot:
         return snapshot_run(
             self.run,
             graph_name=graph_name,
             graph_version=graph_version,
         )
 
-    def save_run(self, *, graph_name: str = "react", graph_version: int = 1) -> RunSnapshot:
+    def save_run(self, *, graph_name: str = "plannable_react", graph_version: int = 1) -> RunSnapshot:
         snapshot = self.snapshot(graph_name=graph_name, graph_version=graph_version)
         self.run_store.save(snapshot)
         return snapshot

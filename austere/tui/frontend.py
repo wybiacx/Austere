@@ -23,12 +23,14 @@ from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input.defaults import create_input
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
+from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.text import Text
 
 from austere.app.frontend import StopSignal
 from austere.app.views import MessagesView, ReplayView, RunsView, StatsView, SummaryView, ToolsView
 from austere.core.runtime.event import Event
+from austere.core.runtime.plan import PlanReviewAction, PlanReviewRequest, PlanReviewResult
 from austere.core.tools.approval import ToolApprovalResult
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.policy import PolicySet
@@ -189,6 +191,47 @@ class TerminalFrontend:
             )
         return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
 
+    async def request_plan_review(self, request: PlanReviewRequest) -> PlanReviewResult:
+        get_display().hide()
+
+        title = Text()
+        title.append("plan review", style="approval.title")
+        title.append("  ·  ", style="muted")
+        title.append(f"v{request.version}", style="approval.title")
+
+        panel = Panel(
+            Markdown(request.plan_text or "(empty plan)"),
+            title=title,
+            title_align="left",
+            border_style="approval.border",
+            padding=(1, 3),
+        )
+        console = get_console()
+        console.print()
+        console.print(panel)
+        console.print()
+
+        choice = await self._select_prompt(
+            "review plan",
+            [
+                ("approve", "approve · execute the approved plan"),
+                ("reject", "reject with feedback · revise the plan"),
+                ("chat", "chat with planner · ask or clarify"),
+            ],
+            allow_auto_toggle=False,
+        )
+
+        if choice == "approve":
+            return PlanReviewResult(action=PlanReviewAction.APPROVE)
+        if choice in {"reject", "chat"}:
+            label = "feedback " if choice == "reject" else "planner chat "
+            try:
+                feedback = (await self.read_prompt(label)).strip()
+            except (EOFError, KeyboardInterrupt):
+                feedback = ""
+            return PlanReviewResult(action=choice, feedback=feedback)
+        return PlanReviewResult(action=PlanReviewAction.DEFER)
+
     # ── Screens ────────────────────────────────────────────────────────────
 
     def print_banner(self, provider: str, model: str, *, mcp: bool = False) -> None:
@@ -282,6 +325,8 @@ class TerminalFrontend:
         title: str,
         choices: list[tuple[str, str]],
         default_index: int = 0,
+        *,
+        allow_auto_toggle: bool = True,
     ) -> str | None:
         if not choices:
             raise ValueError("_select_prompt requires at least one choice")
@@ -293,7 +338,7 @@ class TerminalFrontend:
             title,
             choices,
             default_index,
-            on_toggle_auto=self.toggle_approval_auto,
+            on_toggle_auto=self.toggle_approval_auto if allow_auto_toggle else None,
         )
         async with self._own_terminal_input():
             return await app.run_async()
