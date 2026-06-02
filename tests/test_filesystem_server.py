@@ -140,3 +140,18 @@ def test_list_directory_recursive_does_not_follow_symlink_outside_workspace(monk
         for child in outside.iterdir():
             child.unlink()
         outside.rmdir()
+
+
+def test_list_directory_recursive_includes_relative_paths(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+    (tmp_path / ".git" / "gk").mkdir(parents=True)
+    (tmp_path / ".git" / "gk" / "config").write_text("nested", encoding="utf-8")
+    (tmp_path / "config").write_text("root", encoding="utf-8")
+
+    result = filesystem_server.list_directory(".", recursive=True)
+    data = json.loads(result)
+    paths = {entry["path"] for entry in data["entries"]}
+
+    assert ".git/gk" in paths
+    assert ".git/gk/config" in paths
+    assert "config" in paths

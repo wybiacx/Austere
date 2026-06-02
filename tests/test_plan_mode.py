@@ -4,6 +4,7 @@ import pytest
 
 from austere.app.frontend import NullFrontend
 from austere.app.repl import _handle_command
+from austere.app.runners import resume_react_v2, run_plan_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.agents import build_plannable_react_graph
 from austere.core.context.builders.adaptive import SUMMARY_HEADER, AdaptiveHistoryBuilder
@@ -49,6 +50,16 @@ class FinalPlanLLM:
         else:
             yield StreamChunk(delta_type="text", text="done")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+class RecordingPlanReviewFrontend(NullFrontend):
+    def __init__(self, action: PlanReviewAction | str):
+        self.action = action
+        self.requests = []
+
+    async def request_plan_review(self, request):
+        self.requests.append(request)
+        return PlanReviewResult(action=self.action, feedback="test review response")
 
 
 def _provider(calls: list[str] | None = None) -> LocalToolProvider:
@@ -347,6 +358,48 @@ async def test_headless_plan_command_cancels_at_review(tmp_path):
     assert runtime.run.state.data["plan"]["current"] == "Plan\n1. Inspect\n2. Execute"
     assert runtime.run.state.data["plan"]["status"] == "canceled"
     assert runtime.run.state.data["plan"]["cancel_reason"] == "plan review unavailable"
+
+
+@pytest.mark.asyncio
+async def test_plan_review_defer_pauses_at_review_with_current_plan(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.begin_plan_turn("defer this plan")
+
+    graph = build_plannable_react_graph(
+        runtime.llm,
+        runtime.executor,
+        plan_review_callback=lambda _request: PlanReviewResult(
+            action=PlanReviewAction.DEFER,
+            feedback="user pressed escape",
+        ),
+    )
+    await GraphEngine(max_steps=10).run(graph, runtime.run)
+
+    assert runtime.run.state.done is False
+    assert runtime.run.state.current_node == "plan_review"
+    assert runtime.run.state.data["plan"]["status"] == "review"
+    assert runtime.run.state.data["plan"]["current"] == "Plan\n1. Inspect\n2. Execute"
+    assert runtime.can_resume() is True
+
+
+@pytest.mark.asyncio
+async def test_resume_deferred_plan_review_displays_same_plan_after_reload(tmp_path):
+    runtime = _runtime(tmp_path)
+    first_frontend = RecordingPlanReviewFrontend(PlanReviewAction.DEFER)
+
+    await run_plan_v2(runtime, "draft a release plan", first_frontend)
+    saved = runtime.save_run()
+
+    restored = _runtime(tmp_path)
+    restored.load_run(saved.run_id)
+    resume_frontend = RecordingPlanReviewFrontend(PlanReviewAction.DEFER)
+
+    await resume_react_v2(restored, resume_frontend)
+
+    assert first_frontend.requests[0].plan_text == "Plan\n1. Inspect\n2. Execute"
+    assert resume_frontend.requests[0].plan_text == first_frontend.requests[0].plan_text
+    assert restored.run.state.done is False
+    assert restored.run.state.current_node == "plan_review"
 
 
 @pytest.mark.asyncio

@@ -13,6 +13,7 @@ class PlanReviewAction(StrEnum):
     APPROVE = "approve"
     REJECT = "reject"
     CHAT = "chat"
+    DEFER = "defer"
     CANCEL = "cancel"
 
 

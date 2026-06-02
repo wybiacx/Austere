@@ -84,6 +84,9 @@ class PlanReviewNode:
                 outcome="revise",
             )
 
+        if action == PlanReviewAction.DEFER:
+            return NodeResult(pause=True, output_text="plan review deferred", outcome="deferred")
+
         mark_plan_canceled(ctx.state, feedback or "plan review canceled")
         return NodeResult(stop=True, output_text="plan review canceled", outcome="canceled")
 

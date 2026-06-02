@@ -230,7 +230,7 @@ class TerminalFrontend:
             except (EOFError, KeyboardInterrupt):
                 feedback = ""
             return PlanReviewResult(action=choice, feedback=feedback)
-        return PlanReviewResult(action=PlanReviewAction.CANCEL, feedback="plan review canceled")
+        return PlanReviewResult(action=PlanReviewAction.DEFER, feedback="plan review deferred")
 
     # ── Screens ────────────────────────────────────────────────────────────
 

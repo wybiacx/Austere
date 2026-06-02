@@ -318,11 +318,11 @@ def list_directory(path: str = ".", recursive: bool = False) -> str:
 
     max_depth = 3 if recursive else 1
     entries: list[dict] = []
-    _walk_dir(safe_path, entries, max_depth, current_depth=1)
+    _walk_dir(safe_path, entries, max_depth, current_depth=1, base_path=safe_path)
     return _json_result({"path": safe_path, "entries": entries})
 
 
-def _walk_dir(root: str, entries: list[dict], max_depth: int, current_depth: int) -> None:
+def _walk_dir(root: str, entries: list[dict], max_depth: int, current_depth: int, base_path: str) -> None:
     if current_depth > max_depth:
         return
     try:
@@ -339,15 +339,20 @@ def _walk_dir(root: str, entries: list[dict], max_depth: int, current_depth: int
                 is_dir = item.is_dir(follow_symlinks=False)
                 entry = {
                     "name": item.name,
+                    "path": _entry_relative_path(item.path, base_path),
                     "type": "symlink" if is_symlink else ("dir" if is_dir else "file"),
                     "size": st.st_size if st else 0,
                     "modified": datetime.datetime.fromtimestamp(st.st_mtime, tz=datetime.UTC).isoformat() if st else "",
                 }
                 entries.append(entry)
                 if is_dir and current_depth < max_depth:
-                    _walk_dir(item.path, entries, max_depth, current_depth + 1)
+                    _walk_dir(item.path, entries, max_depth, current_depth + 1, base_path)
     except PermissionError:
         pass
+
+
+def _entry_relative_path(path: str, base_path: str) -> str:
+    return _PATH.relpath(path, base_path).replace("\\", "/")
 
 
 @mcp.tool()
