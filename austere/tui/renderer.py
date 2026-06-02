@@ -9,6 +9,7 @@ from rich.text import Text
 
 from austere.app.views import (
     MessagesView,
+    ReplayApprovedPlan,
     ReplayEvent,
     ReplayMessage,
     ReplaySummary,
@@ -128,6 +129,9 @@ def _print_event_replay(view: ReplayView) -> None:
         if isinstance(entry, ReplayUserPrompt):
             get_display().hide()
             _print_replayed_user_prompt(entry.text)
+        elif isinstance(entry, ReplayApprovedPlan):
+            get_display().hide()
+            _print_replayed_approved_plan(entry.text)
         elif isinstance(entry, ReplayEvent):
             on_event_v2(entry.event)
 
@@ -145,6 +149,15 @@ def _print_replayed_user_prompt(content: str) -> None:
     console.print(first)
     for line in lines[1:]:
         console.print(Text(f"  {line}", style="body"))
+    console.print(section_rule())
+    console.print()
+
+
+def _print_replayed_approved_plan(plan_text: str) -> None:
+    console = get_console()
+    console.print()
+    console.print(section_rule("approved plan"))
+    console.print(Padding(Markdown(plan_text or "(empty plan)"), (0, 0, 1, 2)))
     console.print(section_rule())
     console.print()
 
@@ -172,6 +185,9 @@ def _print_memory_replay(view: ReplayView) -> None:
                             (0, 0, 1, 2),
                         )
                     )
+        elif isinstance(entry, ReplayApprovedPlan):
+            console.print(Text("approved plan", style="accent"))
+            console.print(Padding(Markdown(entry.text or "(empty plan)"), (0, 0, 1, 2)))
         elif isinstance(entry, ReplayToolResult):
             renderer = get_renderer(entry.tool_name)
             result = renderer.render_result(

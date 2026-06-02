@@ -11,6 +11,7 @@ from austere.app.views import (
     build_summary_view,
     build_tools_view,
 )
+from austere.core.context.memory_store import MemoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.human import HumanStateKey
@@ -172,6 +173,41 @@ def test_replay_view_prefers_run_events_over_step_events():
     assert view.event_backed is True
     assert [type(entry).__name__ for entry in view.entries] == ["ReplayUserPrompt", "ReplayEvent"]
     assert view.entries[1].event.payload["text"] == "from run events"
+
+
+def test_replay_view_projects_approved_plan_from_event_backed_run():
+    memory = MemoryStore()
+    user_id = memory.append_message({"role": "user", "content": "ship it"})
+    memory.get(user_id).ts = 1.0
+    approved_content = (
+        "The user approved this plan. Execute the task according to the approved plan:\n\n"
+        "Plan\n1. Build"
+    )
+    approved_id = memory.append_message(
+        {"role": "user", "content": approved_content},
+        metadata={"plan_approved": True, "approved_plan": "Plan\n1. Build"},
+    )
+    memory.get(approved_id).ts = 3.0
+    event = Event(
+        run_id="run_1",
+        step_id="step_1",
+        node_id="llm",
+        kind=EventKind.TEXT_DELTA,
+        payload={"text": "running"},
+        ts=2.0,
+    )
+    run = Run(id="run_1", memory=memory)
+    run.events.append(event)
+
+    view = build_replay_view(run)
+
+    assert view.event_backed is True
+    assert [type(entry).__name__ for entry in view.entries] == [
+        "ReplayUserPrompt",
+        "ReplayEvent",
+        "ReplayApprovedPlan",
+    ]
+    assert view.entries[2].text == "Plan\n1. Build"
 
 
 def test_tui_renderer_does_not_reach_into_runtime_or_memory_objects():

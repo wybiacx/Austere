@@ -69,7 +69,7 @@ class PlanReviewNode:
             mark_plan_approved(ctx.state, plan_text)
             return NodeResult(
                 messages=[{"role": "user", "content": APPROVED_PLAN_MESSAGE.format(plan_text=plan_text).strip()}],
-                message_metadata={0: {"react_context": True, "plan_approved": True}},
+                message_metadata={0: {"react_context": True, "plan_approved": True, "approved_plan": plan_text}},
                 output_text="plan approved",
                 outcome="approved",
             )
