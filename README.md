@@ -229,7 +229,7 @@ austere/
 ├── core/                      # 纯运行时，不依赖 CLI / TUI
 │   ├── runtime/               # Run / RunState / Step / typed Event
 │   ├── orchestration/         # Graph / CompiledGraph / GraphEngine / Node
-│   ├── agents/                # ReAct / PlanSolve / Reflection 图 builder
+│   ├── agents/                # ReAct 图 builder
 │   ├── context/               # MemoryStore / ContextBuilder / token counter
 │   ├── llm/                   # OpenAI-compatible 适配器 + DeepSeek / OpenRouter / local provider
 │   ├── tools/                 # ToolProvider / ToolExecutor / PolicySet / approval / observation
@@ -254,7 +254,7 @@ austere/
 
 用户停止当前轮的路径也遵守这条边界：`Frontend.wait_for_stop_signal()` 只返回 UI 无关的 stop signal；`repl.py` 负责取消正在运行的 graph task 并把原因写入 `RunState.data`；`LLMNode` / `ToolNode` 只读取 `austere.core.runtime.interrupts` 中定义的状态键，不依赖 TUI。
 
-CLI 当前只接 ReAct；PlanSolve 和 Reflection 作为 `austere.core.agents` 下的 graph builder 保留，可复用。
+CLI 当前只接 ReAct；`austere.core.agents` 也只暴露 ReAct。其他 graph 范式应先作为外部示例或测试保留，等成为产品模式后再进入公开入口。
 
 更详细的内容：
 

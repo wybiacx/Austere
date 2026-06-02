@@ -7,7 +7,7 @@
 ```text
 austere/
 ├── core/
-│   ├── agents/                 # ReAct / PlanSolve / Reflection graph builder
+│   ├── agents/                 # ReAct graph builder
 │   ├── artifacts/              # Artifact、ArtifactRef、ArtifactStore
 │   ├── context/                # MemoryStore、ContextWindow、ContextBuilder
 │   ├── llm/                    # OpenAI-compatible LLM adapter/provider

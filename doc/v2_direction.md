@@ -10,7 +10,7 @@ austere/tui/    # Rich/prompt_toolkit 终端交互
 
 ## 为什么需要 runtime-first
 
-早期学习型 agent 代码已经能展示 tool calling loop、流式输出、MCP 工具接入、REPL/TUI、PlanSolve、Reflection 等模式。但继续扩展复杂 agent 编排时，大型 Agent 类会暴露几个问题：
+早期学习型 agent 代码已经能展示 tool calling loop、流式输出、MCP 工具接入、REPL/TUI，以及多阶段 graph 等模式。但继续扩展复杂 agent 编排时，大型 Agent 类会暴露几个问题：
 
 - phase 固化在类方法中，不易组合、恢复或观测。
 - loop、tool policy、memory、event callback 混在一起。
@@ -23,7 +23,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 ## 已经落地的阶段
 
 - M0：跑通最小 ReAct graph。
-- M1：把 PlanSolve、Reflection 落到 `CompiledGraph + GraphEngine + LLMNode + ToolNode + ConditionalRoute`。
+- M1：把多节点条件路由、工具 loop 和 per-node context 落到 `CompiledGraph + GraphEngine + LLMNode + ToolNode + ConditionalRoute`。
 - M2：补齐 `PolicySet`、approval/denial、artifact refs、tool audit event、MCP provider。
 - M3：实现 `AdaptiveHistoryBuilder`、`ContextGateNode`、`SummarizeNode` 和 compact route。
 - M4：typed runtime event 接入 Rich TUI，并通过 `austere` CLI 提供 ReAct REPL。
@@ -76,7 +76,7 @@ MCP 默认组合：host mode 在 POSIX 上启用 `safe`、`filesystem`、`bash`�
 
 ## 后续问题
 
-- 是否把 PlanSolve / Reflection 暴露为 CLI mode。
+- 是否为特定多阶段 graph 增加产品化 CLI mode。
 - 是否引入 `HumanApprovalNode`，以及是否把当前 ReAct `human` pause 扩展成更通用的多类人工输入节点。
 - 是否增加 tool invocation journal，尤其是 `WRITES_FS` / `RUNS_CODE` 崩溃后的 exactly-once 或人工确认语义。
 - artifact store 是否增加文件系统或对象存储后端。

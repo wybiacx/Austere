@@ -85,11 +85,10 @@ tests/tui/            # TUI regression tests
 
 ```text
 ReAct:      gate -> [llm|compact], llm -> [tools|human], tools/compact/human -> gate
-PlanSolve:  planner -> executor <-> executor_tools -> summarizer
-Reflection: generator <-> generator_tools -> critic -> improver <-> improver_tools
 ```
 
-The CLI currently wires ReAct only. Keep PlanSolve and Reflection available as reusable graph builders unless explicitly adding a CLI mode.
+The CLI and `austere.core.agents` currently expose ReAct only. Keep additional
+graph patterns as external examples or tests unless they become a product mode.
 
 ## Persistence
 

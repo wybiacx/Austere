@@ -207,7 +207,7 @@ Windows 测试中，符号链接覆盖可能因为未开启 Developer Mode 或�
 ## 已知限制
 
 - CLI 当前只接 ReAct。
-- PlanSolve / Reflection 还没有 REPL mode。
+- CLI 当前只接 ReAct；其他 graph 范式还没有产品化入口。
 - resume 是 node-boundary，不保证 mid-stream 或 mid-tool exactly-once。
 - bash sandbox 依赖 `unshare --net`，并且不是完整文件系统隔离。
 - Windows `shell_server` 只支持 host 模式；真实 Windows 环境需要额外 smoke test 覆盖 PowerShell/cmd 启动和超时清理。

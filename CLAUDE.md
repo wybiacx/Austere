@@ -46,11 +46,13 @@ The repo is intentionally layered. Crossing these boundaries is the most common 
   - `tools/`: schema/call/result/observation types, `PolicySet`, `ToolExecutor`, local + MCP providers
   - `mcp/servers/`: `safe_server`, `filesystem_server`, `bash_server`, `shell_server` (stdio)
   - `persistence/`: snapshot codec + `FileRunStore`
-  - `agents/`: graph builders for ReAct, PlanSolve, Reflection
+  - `agents/`: ReAct graph builder
 - **`austere/app/`** — CLI, REPL, runtime assembly, graph runners. Only this layer wires providers, executors, run store, and frontends together. App code depends on `austere.app.frontend.Frontend` (a Protocol), never on `austere.tui.*` directly — the **only** place `from austere.tui` appears in `austere/app/` is `cli.py`, which constructs the concrete `TerminalFrontend`. `NullFrontend` is the default for headless/SDK use. Slash-command screens cross the boundary as typed view models from `austere.app.views` (`MessagesView`, `StatsView`, `ToolsView`, `RunsView`, `SummaryView`, `ReplayView`), built in `repl.py` from runtime/memory and consumed by the frontend without further reach-back.
 - **`austere/tui/`** — Rich + prompt_toolkit implementation of `Frontend` (`TerminalFrontend`), plus the streaming `DisplayManager`, approval panel, tool renderers, and static screens. Event-driven: renders typed `EventKind` payloads and `austere.app.views` dataclasses, never reaches into `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`.
 
-The CLI currently wires **only ReAct**. PlanSolve and Reflection stay as reusable builders unless explicitly adding a CLI mode.
+The CLI and `austere.core.agents` currently expose **only ReAct**. Keep other
+agent graph patterns as external examples or tests unless they become a product
+mode.
 
 ReAct graph topology:
 ```text
