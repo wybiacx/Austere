@@ -5,13 +5,13 @@ import operator
 _MAX_EXPRESSION_CHARS = 1_000
 _MAX_CONTAINER_ITEMS = 10_000
 _MAX_RANGE_ITEMS = 100_000
+_MAX_STRING_CHARS = 100_000
 _MAX_ABS_NUMBER = 1_000_000_000_000
 _MAX_POWER_EXPONENT = 1_000
 
 _BIN_OPS = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
-    ast.Mult: operator.mul,
     ast.Div: operator.truediv,
     ast.FloorDiv: operator.floordiv,
     ast.Mod: operator.mod,
@@ -57,10 +57,34 @@ def _check_number(value):
     return value
 
 
+def _check_string(value):
+    if isinstance(value, str) and len(value) > _MAX_STRING_CHARS:
+        raise ValueError(f"string result exceeds limit ({_MAX_STRING_CHARS} characters)")
+    return value
+
+
 def _check_container(value):
     if isinstance(value, (list, tuple, set)) and len(value) > _MAX_CONTAINER_ITEMS:
         raise ValueError(f"container exceeds limit ({_MAX_CONTAINER_ITEMS} items)")
     return value
+
+
+def _check_value(value):
+    return _check_container(_check_string(_check_number(value)))
+
+
+def _safe_mul(left, right):
+    if isinstance(left, (str, list, tuple)) and isinstance(right, int):
+        result_len = len(left) * max(right, 0)
+        limit = _MAX_STRING_CHARS if isinstance(left, str) else _MAX_CONTAINER_ITEMS
+        if result_len > limit:
+            raise ValueError(f"multiplication result exceeds limit ({limit} items)")
+    if isinstance(right, (str, list, tuple)) and isinstance(left, int):
+        result_len = len(right) * max(left, 0)
+        limit = _MAX_STRING_CHARS if isinstance(right, str) else _MAX_CONTAINER_ITEMS
+        if result_len > limit:
+            raise ValueError(f"multiplication result exceeds limit ({limit} items)")
+    return _check_value(operator.mul(left, right))
 
 
 def _safe_range(*args):
@@ -71,15 +95,15 @@ def _safe_range(*args):
 
 
 def _safe_sum(iterable, start=0):
-    return _check_number(sum(iterable, start))
+    return _check_value(sum(iterable, start))
 
 
 def _safe_pow(base, exp, mod=None):
     if isinstance(exp, (int, float)) and abs(exp) > _MAX_POWER_EXPONENT:
         raise ValueError(f"power exponent exceeds limit ({_MAX_POWER_EXPONENT})")
     if mod is None:
-        return _check_number(pow(base, exp))
-    return _check_number(pow(base, exp, mod))
+        return _check_value(pow(base, exp))
+    return _check_value(pow(base, exp, mod))
 
 
 _SAFE_FUNCS = {
@@ -103,7 +127,7 @@ _SAFE_FUNCS = {
     "all": all,
     "add": operator.add,
     "sub": operator.sub,
-    "mul": operator.mul,
+    "mul": _safe_mul,
     "truediv": operator.truediv,
     "floordiv": operator.floordiv,
     "mod": operator.mod,
@@ -116,7 +140,7 @@ class _SafeEval(ast.NodeVisitor):
 
     def visit_Constant(self, node):
         if isinstance(node.value, (int, float, str, bool, type(None))):
-            return _check_number(node.value)
+            return _check_value(node.value)
         raise ValueError(f"unsupported constant: {node.value!r}")
 
     def visit_Name(self, node):
@@ -131,18 +155,20 @@ class _SafeEval(ast.NodeVisitor):
         raise ValueError("only math constants can be read via attributes")
 
     def visit_BinOp(self, node):
+        if isinstance(node.op, ast.Mult):
+            return _safe_mul(self.visit(node.left), self.visit(node.right))
         if isinstance(node.op, ast.Pow):
             return _safe_pow(self.visit(node.left), self.visit(node.right))
         op = _BIN_OPS.get(type(node.op))
         if op is None:
             raise ValueError(f"unsupported operator: {type(node.op).__name__}")
-        return _check_number(op(self.visit(node.left), self.visit(node.right)))
+        return _check_value(op(self.visit(node.left), self.visit(node.right)))
 
     def visit_UnaryOp(self, node):
         op = _UNARY_OPS.get(type(node.op))
         if op is None:
             raise ValueError(f"unsupported unary operator: {type(node.op).__name__}")
-        return _check_number(op(self.visit(node.operand)))
+        return _check_value(op(self.visit(node.operand)))
 
     def visit_BoolOp(self, node):
         op = _BOOL_OPS.get(type(node.op))
@@ -176,7 +202,7 @@ class _SafeEval(ast.NodeVisitor):
             raise ValueError("keyword arguments are not supported")
         func = self._resolve_callable(node.func)
         args = [self.visit(arg) for arg in node.args]
-        return _check_container(_check_number(func(*args)))
+        return _check_value(func(*args))
 
     def _resolve_callable(self, node):
         if isinstance(node, ast.Name) and node.id in _SAFE_FUNCS:

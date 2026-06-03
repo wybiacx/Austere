@@ -95,6 +95,11 @@ class ReplayUserPrompt:
 
 
 @dataclass(frozen=True)
+class ReplayApprovedPlan:
+    text: str
+
+
+@dataclass(frozen=True)
 class ReplayEvent:
     event: Event
 
@@ -119,7 +124,7 @@ class ReplaySummary:
     text: str
 
 
-ReplayEntry = ReplayUserPrompt | ReplayEvent | ReplayMessage | ReplayToolResult | ReplaySummary
+ReplayEntry = ReplayUserPrompt | ReplayApprovedPlan | ReplayEvent | ReplayMessage | ReplayToolResult | ReplaySummary
 
 
 @dataclass(frozen=True)
@@ -263,7 +268,7 @@ def _build_run_replay_view(run: Run) -> ReplayView:
         sequence += 1
     for item in run.memory.items():
         if item.kind == ItemKind.MESSAGE and item.content.get("role") == "user":
-            entries.append((item.ts, sequence, ReplayUserPrompt(str(item.content.get("content") or ""))))
+            entries.append((item.ts, sequence, _replay_user_entry(item.content, item.metadata)))
             sequence += 1
 
     sorted_entries = tuple(entry for _ts, _sequence, entry in sorted(entries, key=lambda item: (item[0], item[1])))
@@ -276,13 +281,16 @@ def _build_memory_replay_view(memory: MemoryStore) -> ReplayView:
         if item.kind == ItemKind.MESSAGE:
             message = item.content
             role = str(message.get("role", ""))
-            entries.append(
-                ReplayMessage(
-                    role=role,
-                    text=str(message.get("content") or ""),
-                    tool_names=_tool_call_names(message),
+            if role == "user" and item.metadata.get("plan_approved"):
+                entries.append(_replay_user_entry(message, item.metadata))
+            else:
+                entries.append(
+                    ReplayMessage(
+                        role=role,
+                        text=str(message.get("content") or ""),
+                        tool_names=_tool_call_names(message),
+                    )
                 )
-            )
         elif item.kind == ItemKind.TOOL_RESULT:
             observation = item.content
             entries.append(
@@ -314,3 +322,20 @@ def _tool_call_names(message: dict[str, Any]) -> tuple[str, ...]:
         if name:
             names.append(str(name))
     return tuple(names)
+
+
+def _replay_user_entry(message: dict[str, Any], metadata: dict[str, Any]) -> ReplayUserPrompt | ReplayApprovedPlan:
+    text = str(message.get("content") or "")
+    if metadata.get("plan_approved"):
+        return ReplayApprovedPlan(text=_approved_plan_text(text, metadata))
+    return ReplayUserPrompt(text)
+
+
+def _approved_plan_text(text: str, metadata: dict[str, Any]) -> str:
+    plan_text = metadata.get("approved_plan")
+    if isinstance(plan_text, str) and plan_text:
+        return plan_text
+    marker = "The user approved this plan. Execute the task according to the approved plan:"
+    if text.startswith(marker):
+        return text[len(marker) :].strip()
+    return text

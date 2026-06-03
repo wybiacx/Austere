@@ -38,6 +38,9 @@ def _on_text_delta(event: Event) -> None:
     if not text:
         return
     display = get_display()
+    if event.node_id == "plan_draft":
+        display.show_thinking()
+        return
     if event.node_id == "compact":
         display.print_compact_text(text)
         return

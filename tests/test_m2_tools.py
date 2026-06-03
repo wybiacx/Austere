@@ -33,6 +33,7 @@ from austere.core.tools.providers import (
 )
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig
+from austere.core.tools.shared.calc import calculator
 
 
 class ToolThenFinalLLM:
@@ -123,6 +124,12 @@ def _provider() -> LocalToolProvider:
         lambda command: command,
     )
     return provider
+
+
+def test_calculator_rejects_large_sequence_multiplication():
+    assert "multiplication result exceeds limit" in calculator("'x' * 100001")
+    assert "multiplication result exceeds limit" in calculator("[1] * 10001")
+    assert calculator("'x' * 3") == "xxx"
 
 
 @pytest.mark.asyncio
@@ -514,7 +521,7 @@ def test_m2_mcp_provider_requires_connect_before_use():
         provider.schemas()
 
 
-def test_m2_mcp_server_config_from_mapping_preserves_env_options():
+def test_m2_mcp_server_config_from_mapping_ignores_unknown_fields():
     config = MCPServerConfig.from_mapping(
         {
             "name": "bash",
@@ -524,8 +531,8 @@ def test_m2_mcp_server_config_from_mapping_preserves_env_options():
         }
     )
 
-    assert config.minimal_env is True
-    assert config.env_allow == ["FOO", "BAR"]
+    assert config.name == "bash"
+    assert config.command == "python"
 
 
 def test_m2_mcp_server_config_from_mapping_allows_http_without_command():

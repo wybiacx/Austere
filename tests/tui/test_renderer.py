@@ -113,6 +113,56 @@ def test_run_replay_replays_user_prompts_and_step_events(recording_console):
     assert "assistant\n  bench done" not in output
 
 
+def test_run_replay_renders_approved_plan_as_plan_block(recording_console):
+    memory = MemoryStore()
+    approved_content = (
+        "The user approved this plan. Execute the task according to the approved plan:\n\n"
+        "Plan\n1. Build"
+    )
+    memory.append_message(
+        {"role": "user", "content": approved_content},
+        metadata={"plan_approved": True, "approved_plan": "Plan\n1. Build"},
+    )
+
+    print_run_replay(build_replay_view(memory))
+
+    output = recording_console.export_text()
+    assert "approved plan" in output
+    assert "Build" in output
+    assert "The user approved this plan" not in output
+
+
+def test_event_backed_run_replay_renders_approved_plan_as_plan_block(recording_console):
+    memory = MemoryStore()
+    approved_content = (
+        "The user approved this plan. Execute the task according to the approved plan:\n\n"
+        "Plan\n1. Build"
+    )
+    approved_id = memory.append_message(
+        {"role": "user", "content": approved_content},
+        metadata={"plan_approved": True, "approved_plan": "Plan\n1. Build"},
+    )
+    memory.get(approved_id).ts = 2.0
+    event = Event(
+        run_id="run_1",
+        step_id="step_1",
+        node_id="llm",
+        kind=EventKind.TEXT_DELTA,
+        payload={"text": "running"},
+        ts=1.0,
+    )
+    run = Run(id="run_1", memory=memory)
+    run.events.append(event)
+
+    print_run_replay(build_replay_view(run))
+
+    output = recording_console.export_text()
+    assert "running" in output
+    assert "approved plan" in output
+    assert "Build" in output
+    assert "The user approved this plan" not in output
+
+
 def test_run_replay_flushes_stream_before_next_user_prompt(recording_console):
     memory = MemoryStore()
     first_id = memory.append_message({"role": "user", "content": "first question"})

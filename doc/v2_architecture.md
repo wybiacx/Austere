@@ -26,6 +26,7 @@ austere/core/llm             LLM abstraction and providers
 - `tools/` 负责 tool schema、policy、approval、provider invoke 和结果规范化。
 - 除 `austere/app/cli.py` 负责构造 `TerminalFrontend` 外，app 层不 import `tui`：只依赖 `austere.app.frontend.Frontend` Protocol。`tui/frontend.py::TerminalFrontend` 是终端实现，`NullFrontend` 是 headless/SDK 默认实现。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 中的 view-model dataclass；`tui/renderer.py` 不允许读 `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`（meta-test 守契约）。
+- plan review 跨 app↔tui 的数据形状是 `PlanReviewRequest` / `PlanReviewResult`，由 `Frontend.request_plan_review()` 承载；它和工具 approval 是不同协议。
 - `tui` 只渲染 typed runtime event 和 view model，不实现 provider 策略。
 - `persistence/` 不序列化 graph/LLM/provider/executor。
 
@@ -54,6 +55,8 @@ user input
 
 ReAct 的普通最终回复会进入 `human` pause，而不是 graph completion。`HumanNode` 在没有新用户输入时写入 `awaiting_human` 并返回 `NodeResult(pause=True)`；GraphEngine 记录 `RUN_PAUSED`，snapshot 中保持 `done=false`、`current_node="human"`。下一条普通用户消息由 `AgentRuntimeV2.begin_turn()` 写入 memory，并把 `human_input_ready` 标记为 true，使 graph 从 `human -> gate` 继续。
 
+plan review 也使用 graph pause。`/plan <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；生成计划后停在 `plan_review` 等待 frontend。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。
+
 用户主动停止当前轮的信号从 `Frontend.wait_for_stop_signal()` 进入 app 层。`repl.py` race stop signal 和 graph runner；收到 stop 后写入 `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` 并取消 graph task。`LLMNode` 在流式生成阶段被取消时保存 partial assistant message 和 interrupted metadata；`ToolNode` 在工具阶段被取消时保留已完成 observation，并把当前/剩余工具调用记录为 denied/canceled observation。core 只依赖 `austere.core.runtime.interrupts` 中的 `StrEnum`，不认识 Esc、prompt_toolkit 或任何 TUI 细节。
 
 ## ReAct graph
@@ -69,6 +72,32 @@ human -> gate
 `gate` 使用和 `llm` 相同的 context policy 预估上下文。超过阈值或设置 `force_compact` 时进入 `compact`，由 `SummarizeNode` 调用 LLM 生成 summary。summary 写入 memory 后再回到 `gate`。
 
 `llm` 没有产生 tool call 时路由到 `human`。这会让交互式 ReAct 在每次最终回复后停下来等待下一条用户消息；此状态在 `/runs` 中显示为 `waiting`，加载后不自动继续执行。
+
+## Plannable ReAct graph
+
+`build_plannable_react_graph()` 在 ReAct 图外接一个 planner 子图。普通对话仍从 `gate` 进入；`/plan <task>` 从 `plan_draft` 进入。
+
+```text
+plan_draft -> [plan_tools | plan_review]
+plan_tools -> plan_draft
+plan_review -> [gate | plan_draft | stop]
+gate -> [llm | compact]
+llm -> [tools | human]
+tools/compact/human -> gate
+```
+
+`PlanDraftNode` 复用 `LLMNode`，但使用 planner system prompt 和专用 context builder。planner context 会先把最近一次 `plan_request` 之前的可见 memory 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`，因此已有 summary 时使用 latest summary + 之后的消息/工具结果），去掉其中的 ReAct system message 后，再投影当前 plan loop 的 planner request、draft/review feedback 以及 `plan_tools` observation。带 `plan_internal=True` 且没有 `react_context=True` 的旧 planner 记录不会进入这个前置上下文。
+
+`PlanToolNode` 复用 `ToolNode`，executor 包装 runtime provider 为 read-only planning provider：只允许 `RiskLevel.SAFE` 和 `RiskLevel.READS_FS` 工具出现在 schema 中，也只允许这些工具被 invoke。允许的只读工具仍继续经过原始 `PolicySet`，因此原策略可以继续 deny 或 require approval。
+
+`PlanReviewNode` 调用 `Frontend.request_plan_review()`：
+
+- approve：`state.data["plan"]` 标为 approved，并追加一条 `react_context=True` / `plan_approved=True` 的 user message，随后路由到 `gate` 执行。
+- reject/chat：把反馈写成 `plan_internal=True` 的 user message，路由回 `plan_draft` 修订。
+- cancel：标记计划 canceled 并结束当前图。
+- 未知 action：fail-closed 为 cancel，避免继续执行未确认计划。
+
+ReAct 的 `gate` / `llm` / `compact` context builder 被 `ReactPlanFilterContextBuilder` 包装，会过滤 `plan_internal=True` 的 memory item。只有批准计划这条显式 `react_context=True` 消息进入执行上下文。
 
 ## LLM 和 tool call 数据流
 
@@ -110,6 +139,8 @@ LLM stream chunks
 - `DANGEROUS`
 
 `PolicySet.auto_approve` 是 session-level override，由 frontend（如 Terminal Shift+Tab、`/approval` 命令）翻转。executor 和 frontend 共享同一 `PolicySet` 实例，因此切换即时生效，不需要 UI 全局变量。
+
+plan review 的 approve 不等于工具 auto-approve。TUI review 菜单不绑定 Shift+Tab，`NullFrontend.request_plan_review()` 默认返回 cancel，避免无 UI 场景自动执行未审阅计划。
 
 ## MCP Provider
 
@@ -177,6 +208,7 @@ codec 会保留 JSON-safe 值；bytes 用 base64；不可序列化对象降级�
 ## TUI event 策略
 
 - `TEXT_DELTA`：进入 streaming markdown display；compact 节点输出绕过 markdown stream，直接打印。
+- `plan_draft` 的 `TEXT_DELTA`：只显示 thinking spinner，不流式打印草稿；完整计划由 review 面板展示。
 - `THINKING_DELTA`：显示 spinner；如果已经开始 streaming，不打断可见 markdown buffer。
 - `TOOL_CALL_STARTED` / `TOOL_CALL_COMPLETED` / `TOOL_DENIED`：走 tool renderer registry。
 - `POLICY_DECIDED(allow)`：静默。
@@ -206,8 +238,7 @@ Windows 测试中，符号链接覆盖可能因为未开启 Developer Mode 或�
 
 ## 已知限制
 
-- CLI 当前只接 ReAct。
-- CLI 当前只接 ReAct；其他 graph 范式还没有产品化入口。
+- CLI 目前产品化了普通 ReAct 输入和 `/plan` planner 子图；其他 graph 范式还没有产品化入口。
 - resume 是 node-boundary，不保证 mid-stream 或 mid-tool exactly-once。
 - bash sandbox 依赖 `unshare --net`，并且不是完整文件系统隔离。
 - Windows `shell_server` 只支持 host 模式；真实 Windows 环境需要额外 smoke test 覆盖 PowerShell/cmd 启动和超时清理。

@@ -156,6 +156,7 @@ _BLOCKED_COMMAND_NAMES = frozenset(
         "bitsadmin",
         "bcdedit",
         "bootcfg",
+        "certutil",
         "curl",
         "diskpart",
         "dism",
@@ -169,6 +170,8 @@ _BLOCKED_COMMAND_NAMES = frozenset(
         "netsh",
         "netcat",
         "powercfg",
+        "powershell",
+        "pwsh",
         "reg",
         "regedit",
         "restart-computer",
@@ -187,7 +190,11 @@ _BLOCKED_COMMAND_NAMES = frozenset(
     }
 )
 
-_BLOCKED_RE = re.compile("|".join(re.escape(item) for item in _BLOCKED), re.IGNORECASE)
+def _blocked_pattern(pattern: str) -> str:
+    return r"\s+".join(re.escape(part) for part in pattern.split(" "))
+
+
+_BLOCKED_RE = re.compile("|".join(_blocked_pattern(item) for item in _BLOCKED), re.IGNORECASE)
 _WINDOWS_ABS_PATH_RE = re.compile(
     r"(?<![\w.-])(?:[A-Za-z]:[\\/][^\s'\"`;|&<>()]+|\\\\[^\s'\"`;|&<>()]+\\[^\s'\"`;|&<>()]+(?:\\[^\s'\"`;|&<>()]+)*)"
 )
@@ -212,26 +219,20 @@ def _build_env(cwd: str, runtime_dir: str | None = None) -> dict[str, str]:
 
     env["PWD"] = cwd
     runtime_dir = runtime_dir or tempfile.gettempdir()
-    home_dir = os.path.join(runtime_dir, "home")
     tmp_dir = os.path.join(runtime_dir, "tmp")
-    cache_dir = os.path.join(runtime_dir, "cache")
-    config_dir = os.path.join(runtime_dir, "config")
-    data_dir = os.path.join(runtime_dir, "data")
-    local_appdata_dir = os.path.join(runtime_dir, "localappdata")
-    appdata_dir = os.path.join(runtime_dir, "appdata")
-    for path in (home_dir, tmp_dir, cache_dir, config_dir, data_dir, local_appdata_dir, appdata_dir):
+    tool_cache_dir = os.path.join(runtime_dir, "cache")
+    for path in (tmp_dir, tool_cache_dir):
         os.makedirs(path, exist_ok=True)
-    env["USERPROFILE"] = home_dir
-    env["HOME"] = home_dir
+
+    if "USERPROFILE" not in env:
+        env["USERPROFILE"] = os.path.expanduser("~")
+    if "HOME" not in env:
+        env["HOME"] = env["USERPROFILE"]
+
     env["TEMP"] = tmp_dir
     env["TMP"] = tmp_dir
-    env["LOCALAPPDATA"] = local_appdata_dir
-    env["APPDATA"] = appdata_dir
-    env["XDG_CACHE_HOME"] = cache_dir
-    env["XDG_CONFIG_HOME"] = config_dir
-    env["XDG_DATA_HOME"] = data_dir
-    env["TIKTOKEN_CACHE_DIR"] = os.path.join(cache_dir, "tiktoken")
-    env["DATA_GYM_CACHE_DIR"] = os.path.join(cache_dir, "tiktoken")
+    env["TIKTOKEN_CACHE_DIR"] = os.path.join(tool_cache_dir, "tiktoken")
+    env["DATA_GYM_CACHE_DIR"] = os.path.join(tool_cache_dir, "tiktoken")
     if "PATH" not in env:
         env["PATH"] = os.environ.get("PATH", r"C:\Windows\System32;C:\Windows")
     return env
@@ -321,9 +322,44 @@ def _check_path_token(token: str, roots: list[str]) -> None:
         raise ValueError(f"path is outside allowed workspace: {token}")
 
 
+def _path_lexists(path: str) -> bool:
+    return os.path.lexists(_strip_extended_path_prefix(path))
+
+
+def _check_existing_relative_path(token: str, roots: list[str]) -> None:
+    if token in _SHELL_SEPARATORS:
+        return
+    if token.startswith("-") or _is_slash_option(token):
+        return
+    if any(char in token for char in "%$<>`"):
+        return
+    if _is_drive_relative(token):
+        raise ValueError(f"drive-relative paths are not allowed: {token}")
+
+    pathish = "\\" in token or "/" in token or bool(ntpath.splitdrive(token)[0])
+    if not pathish or ntpath.isabs(token):
+        return
+
+    candidate = ntpath.join(roots[0], token)
+    if _path_lexists(candidate):
+        if not any(_is_inside(candidate, root) for root in roots):
+            raise ValueError(f"path is outside allowed workspace: {token}")
+        return
+
+    parent = ntpath.dirname(candidate) or roots[0]
+    while parent and not _path_lexists(parent):
+        next_parent = ntpath.dirname(parent)
+        if next_parent == parent:
+            break
+        parent = next_parent
+    if parent and _path_lexists(parent) and not any(_is_inside(parent, root) for root in roots):
+        raise ValueError(f"path is outside allowed workspace: {token}")
+
+
 def _check_paths(command: str, roots: list[str]) -> None:
     for token in _tokenize(command):
         _check_path_token(token, roots)
+        _check_existing_relative_path(token, roots)
     for match in _WINDOWS_ABS_PATH_RE.finditer(command):
         _check_path_token(match.group(0), roots)
 

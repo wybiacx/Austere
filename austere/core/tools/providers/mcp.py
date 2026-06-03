@@ -26,8 +26,6 @@ class MCPServerConfig:
     default_risk: RiskLevel | None = None
     risk_overrides: dict[str, RiskLevel] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
-    minimal_env: bool = False
-    env_allow: list[str] = field(default_factory=list)
 
     @classmethod
     def from_mapping(
@@ -48,8 +46,6 @@ class MCPServerConfig:
             default_risk=_coerce_risk(config.get("default_risk", default_risk)),
             risk_overrides={name: _coerce_risk(risk) for name, risk in config.get("risk_overrides", {}).items()},
             metadata=dict(config.get("metadata", {})),
-            minimal_env=bool(config.get("minimal_env", False)),
-            env_allow=list(config.get("env_allow", [])),
         )
 
 

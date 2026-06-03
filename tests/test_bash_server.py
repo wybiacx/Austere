@@ -43,10 +43,13 @@ def test_bash_server_default_env_filters_sensitive_values(monkeypatch, tmp_path)
     assert env["SAFE_VALUE"] == "ok"
 
 
-def test_bash_server_host_env_uses_runtime_dirs_outside_workspace(monkeypatch, tmp_path):
+def test_bash_server_host_env_preserves_user_config_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(bash_server, "_minimal_env", False)
     monkeypatch.setenv("HOME", "/Users/real-user")
     monkeypatch.setenv("TMPDIR", "/var/folders/system-temp")
+    monkeypatch.setenv("XDG_CACHE_HOME", "/Users/real-user/.cache")
+    monkeypatch.setenv("XDG_CONFIG_HOME", "/Users/real-user/.config")
+    monkeypatch.setenv("XDG_DATA_HOME", "/Users/real-user/.local/share")
     workspace = tmp_path / "workspace"
     runtime_dir = tmp_path / "runtime"
     workspace.mkdir()
@@ -54,19 +57,36 @@ def test_bash_server_host_env_uses_runtime_dirs_outside_workspace(monkeypatch, t
     env = bash_server._build_env(str(workspace), sandbox=False, runtime_dir=str(runtime_dir))
 
     assert env["PWD"] == str(workspace)
-    assert env["HOME"] == str(runtime_dir / "home")
+    assert env["HOME"] == "/Users/real-user"
     assert env["TMPDIR"] == str(runtime_dir / "tmp")
     assert env["TMP"] == str(runtime_dir / "tmp")
     assert env["TEMP"] == str(runtime_dir / "tmp")
-    assert env["XDG_CACHE_HOME"] == str(runtime_dir / "cache")
-    assert env["XDG_CONFIG_HOME"] == str(runtime_dir / "config")
-    assert env["XDG_DATA_HOME"] == str(runtime_dir / "data")
+    assert env["XDG_CACHE_HOME"] == "/Users/real-user/.cache"
+    assert env["XDG_CONFIG_HOME"] == "/Users/real-user/.config"
+    assert env["XDG_DATA_HOME"] == "/Users/real-user/.local/share"
     assert env["TIKTOKEN_CACHE_DIR"] == str(runtime_dir / "cache" / "tiktoken")
     assert env["DATA_GYM_CACHE_DIR"] == str(runtime_dir / "cache" / "tiktoken")
     assert env["HOME"] != str(workspace)
     assert env["TMPDIR"] != str(workspace)
-    assert (runtime_dir / "home").is_dir()
+    assert not (runtime_dir / "home").exists()
     assert (runtime_dir / "tmp").is_dir()
+
+
+def test_bash_server_sandbox_env_uses_isolated_user_config_paths(monkeypatch, tmp_path):
+    monkeypatch.setattr(bash_server, "_minimal_env", False)
+    monkeypatch.setenv("HOME", "/Users/real-user")
+    runtime_dir = tmp_path / "runtime"
+
+    env = bash_server._build_env(str(runtime_dir), sandbox=True, runtime_dir=str(runtime_dir))
+
+    assert env["HOME"] == str(runtime_dir / "home")
+    assert env["XDG_CACHE_HOME"] == str(runtime_dir / "cache")
+    assert env["XDG_CONFIG_HOME"] == str(runtime_dir / "config")
+    assert env["XDG_DATA_HOME"] == str(runtime_dir / "data")
+    assert env["TMPDIR"] == str(runtime_dir / "tmp")
+    assert (runtime_dir / "home").is_dir()
+    assert (runtime_dir / "config").is_dir()
+    assert (runtime_dir / "data").is_dir()
 
 
 def test_bash_server_rejects_shell_variable_paths_in_host_mode():
@@ -101,6 +121,36 @@ def test_bash_server_rejects_symlinked_relative_path_outside_workspace(tmp_path)
 
     with pytest.raises(ValueError, match="outside allowed workspace"):
         bash_server._check_paths("cat leak", [str(workspace)])
+
+
+def test_bash_server_rejects_new_file_under_symlinked_relative_directory(tmp_path):
+    workspace = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    workspace.mkdir()
+    outside.mkdir()
+    link = workspace / "leak_dir"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation unavailable on this platform")
+
+    with pytest.raises(ValueError, match="outside allowed workspace"):
+        bash_server._check_paths("echo hi > leak_dir/new.txt", [str(workspace)])
+
+
+def test_bash_server_rejects_glob_under_symlinked_relative_directory(tmp_path):
+    workspace = tmp_path / "workspace"
+    outside = tmp_path / "outside"
+    workspace.mkdir()
+    outside.mkdir()
+    link = workspace / "leak_dir"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation unavailable on this platform")
+
+    with pytest.raises(ValueError, match="outside allowed workspace"):
+        bash_server._check_paths("cat leak_dir/*.txt", [str(workspace)])
 
 
 def test_bash_server_allows_relative_path_inside_workspace(tmp_path):
@@ -139,6 +189,22 @@ def test_bash_server_blocks_indirect_execution_and_decode_channels():
             assert "command blocked for safety" in str(exc)
         else:
             raise AssertionError(f"expected to block: {cmd}")
+
+
+def test_bash_server_blocks_dangerous_commands_with_non_space_whitespace():
+    for cmd in (
+        "curl\thttps://example.test/file",
+        "sudo\tid",
+        "chmod\t+x script.sh",
+        "git\tclone https://example.test/repo.git",
+        "base64\t-d payload.txt",
+    ):
+        try:
+            bash_server._check_blocked(cmd)
+        except ValueError as exc:
+            assert "command blocked for safety" in str(exc)
+        else:
+            raise AssertionError(f"expected to block: {cmd!r}")
 
 
 def test_bash_server_allows_common_legitimate_commands():
@@ -230,7 +296,7 @@ def test_bash_server_host_runtime_dir_is_cleaned(monkeypatch, tmp_path):
     assert "[exit code: 0]" in result
     assert captured["cwd"] == str(workspace)
     assert captured["env"]["TMPDIR"] == str(runtime_dir / "tmp")
-    assert captured["env"]["HOME"] == str(runtime_dir / "home")
+    assert captured["env"]["HOME"] != str(runtime_dir / "home")
     assert not runtime_dir.exists()
 
 

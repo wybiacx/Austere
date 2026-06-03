@@ -6,9 +6,10 @@ import asyncio
 
 from austere.app.frontend import NULL_FRONTEND, EventSink
 from austere.app.runtime import AgentRuntimeV2
-from austere.core.agents import build_react_graph
+from austere.core.agents import build_plannable_react_graph
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.interrupts import InterruptStateKey
+from austere.core.runtime.plan import PlanReviewResult
 from austere.core.runtime.run import Run
 
 
@@ -20,6 +21,20 @@ async def run_react_v2(
     try:
         frontend.reset_event_stream()
         run = runtime.begin_turn(user_input)
+        await _execute_with_reason_capture(runtime, run, frontend)
+    finally:
+        frontend.flush_display()
+    return run
+
+
+async def run_plan_v2(
+    runtime: AgentRuntimeV2,
+    user_input: str,
+    frontend: EventSink = NULL_FRONTEND,
+) -> Run:
+    try:
+        frontend.reset_event_stream()
+        run = runtime.begin_plan_turn(user_input)
         await _execute_with_reason_capture(runtime, run, frontend)
     finally:
         frontend.flush_display()
@@ -94,9 +109,10 @@ def _checkpoint_cancel_reason(runtime: AgentRuntimeV2, run: Run) -> None:
 
 async def _run_current_react(runtime: AgentRuntimeV2, run: Run, frontend: EventSink) -> None:
     llm_context, compact_context = runtime.build_context_builders()
-    graph = build_react_graph(
+    graph = build_plannable_react_graph(
         runtime.llm,
         runtime.executor,
+        plan_review_callback=getattr(frontend, "request_plan_review", _cancel_plan_review),
         llm_context=llm_context,
         compact_context=compact_context,
     )
@@ -108,3 +124,7 @@ async def _run_current_react(runtime: AgentRuntimeV2, run: Run, frontend: EventS
         on_event=frontend.on_event,
         checkpoint=runtime.checkpoint_run if runtime.autosave else None,
     )
+
+
+async def _cancel_plan_review(_request) -> PlanReviewResult:
+    return PlanReviewResult(action="cancel", feedback="plan review unavailable")
