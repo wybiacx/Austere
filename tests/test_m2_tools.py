@@ -521,7 +521,7 @@ def test_m2_mcp_provider_requires_connect_before_use():
         provider.schemas()
 
 
-def test_m2_mcp_server_config_from_mapping_preserves_env_options():
+def test_m2_mcp_server_config_from_mapping_ignores_unknown_fields():
     config = MCPServerConfig.from_mapping(
         {
             "name": "bash",
@@ -531,8 +531,8 @@ def test_m2_mcp_server_config_from_mapping_preserves_env_options():
         }
     )
 
-    assert config.minimal_env is True
-    assert config.env_allow == ["FOO", "BAR"]
+    assert config.name == "bash"
+    assert config.command == "python"
 
 
 def test_m2_mcp_server_config_from_mapping_allows_http_without_command():

@@ -238,8 +238,6 @@ def _bash_config(
         args=args,
         default_risk=RiskLevel.RUNS_CODE,
         risk_overrides={"bash": RiskLevel.RUNS_CODE},
-        minimal_env=minimal_env,
-        env_allow=list(env_allow or []),
     )
 
 
@@ -265,6 +263,4 @@ def _shell_config(
         args=args,
         default_risk=RiskLevel.RUNS_CODE,
         risk_overrides={"shell": RiskLevel.RUNS_CODE},
-        minimal_env=minimal_env,
-        env_allow=list(env_allow or []),
     )
