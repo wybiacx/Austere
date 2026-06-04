@@ -12,6 +12,7 @@ austere/core/agents          预置 graph builder
 austere/core/orchestration   Graph / Node / GraphEngine
 austere/core/runtime         Run / RunState / Step / Event
 austere/core/persistence     Snapshot / RunStore / codec
+austere/core/instructions    Instruction sources / bundles / resolver
 austere/core/prompts         Prompt catalog / profiles / assembler
 austere/core/context         MemoryStore / ContextBuilder / ContextWindow
 austere/core/artifacts       Artifact / ArtifactRef / ArtifactStore
@@ -23,6 +24,7 @@ austere/core/llm             LLM abstraction and providers
 
 - `agents/` 只装配 graph，不运行主循环。
 - `orchestration/` 推进 node，记录 step，更新 run state。
+- `instructions/` 负责把运行期环境、项目、用户指令归一化为 prompt layers。
 - `prompts/` 负责 prompt 文本 catalog、分层 profile 和 message 渲染。
 - `context/` 只负责 memory 到 context 的投影。
 - `tools/` 负责 tool schema、policy、approval、provider invoke 和结果规范化。
@@ -70,6 +72,8 @@ plan clarification/review 也使用 graph pause。`@planner <task>` 先写入 `p
 - `PromptAssembler` 按 `priority` 和定义顺序把 profile 渲染成 OpenAI-compatible messages。
 
 `ContextWindow` 仍然是 provider 调用边界，最终只包含 `messages` 和 `tools`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、memory message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.messages`。
+
+`austere.core.instructions` 是运行期指令入口：`InstructionSource` / `InstructionBundle` 把 environment、project、user preference 等外部指令归一化为 `PromptLayer`，再由 context builder 注入当前 prompt profile。`prompts/` 不负责读取 AGENTS.md 或 workspace 文件；文件发现和解析属于 future instruction source。
 
 ## ReAct graph
 

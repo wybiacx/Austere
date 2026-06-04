@@ -6,6 +6,13 @@ from austere.core.prompts.catalog import (
     COMPACT_SYSTEM_PROMPT,
     COMPACT_TASK_MESSAGE,
     PLAN_SYSTEM_PROMPT,
+    REACT_COMMUNICATION_PROMPT,
+    REACT_ENGINEERING_WORKFLOW_PROMPT,
+    REACT_FINAL_ANSWER_PROMPT,
+    REACT_IDENTITY_PROMPT,
+    REACT_SAFETY_PROMPT,
+    REACT_TOOL_USE_PROMPT,
+    REACT_TRUTH_AND_CONTEXT_PROMPT,
     ROLE_PROMPT,
 )
 from austere.core.prompts.model import PromptLayer, PromptProfile
@@ -33,6 +40,54 @@ def test_react_profile_renders_single_role_system_message():
 
     assert messages == [{"role": "system", "content": ROLE_PROMPT}]
     assert APP_ROLE_PROMPT == ROLE_PROMPT
+
+
+def test_react_profile_keeps_split_layer_order_available():
+    assembler = PromptAssembler(react_profile())
+
+    assert [layer.name for layer in assembler.ordered_layers()] == [
+        "react.identity",
+        "react.communication",
+        "react.truth_and_context",
+        "react.tool_use",
+        "react.engineering_workflow",
+        "react.safety",
+        "react.final_answer",
+    ]
+    assert assembler.render_profile_messages(merge_adjacent_roles=False) == [
+        {"role": "system", "content": REACT_IDENTITY_PROMPT},
+        {"role": "system", "content": REACT_COMMUNICATION_PROMPT},
+        {"role": "system", "content": REACT_TRUTH_AND_CONTEXT_PROMPT},
+        {"role": "system", "content": REACT_TOOL_USE_PROMPT},
+        {"role": "system", "content": REACT_ENGINEERING_WORKFLOW_PROMPT},
+        {"role": "system", "content": REACT_SAFETY_PROMPT},
+        {"role": "system", "content": REACT_FINAL_ANSWER_PROMPT},
+    ]
+
+
+def test_prompt_assembler_orders_extra_layers_with_profile_layers():
+    extra = (
+        PromptLayer(
+            name="instructions.project",
+            role="system",
+            content="Project rules.",
+            priority=55,
+            source="AGENTS.md",
+        ),
+    )
+
+    names = [layer.name for layer in PromptAssembler(react_profile()).ordered_layers(extra_layers=extra)]
+
+    assert names == [
+        "react.identity",
+        "react.communication",
+        "react.truth_and_context",
+        "react.tool_use",
+        "react.engineering_workflow",
+        "react.safety",
+        "instructions.project",
+        "react.final_answer",
+    ]
 
 
 def test_compact_profile_renders_system_then_task_message():

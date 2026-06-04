@@ -8,7 +8,7 @@ from austere.core.context.token_counter import TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.prompts.assembler import PromptAssembler
 from austere.core.prompts.catalog import COMPACT_SYSTEM_PROMPT, COMPACT_TASK_MESSAGE, SUMMARY_HEADER
-from austere.core.prompts.model import PromptProfile
+from austere.core.prompts.model import PromptLayer, PromptProfile
 
 __all__ = [
     "COMPACT_SYSTEM_PROMPT",
@@ -76,6 +76,8 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         prompt_profile: PromptProfile | None = None,
         # 分层 prompt profile。传入时优先使用 profile 渲染 prompt 层；
         # 未传入时保留 system_prompt/task_message 兼容路径。
+        instruction_layers: tuple[PromptLayer, ...] = (),
+        # 运行期解析出的 environment/project/user instruction layers。
     ):
         self.token_budget = token_budget
         self.system_prompt = system_prompt
@@ -84,6 +86,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         self.token_counter = token_counter
         self.compact_threshold = compact_threshold
         self.prompt_profile = prompt_profile
+        self.instruction_layers = instruction_layers
 
     async def build(
         self,
@@ -134,11 +137,15 @@ class AdaptiveHistoryBuilder(ContextBuilder):
 
     def _prompt_messages(self) -> list[dict[str, Any]]:
         if self.prompt_profile is not None:
-            return PromptAssembler(self.prompt_profile).render_profile_messages()
+            return PromptAssembler(self.prompt_profile).render_profile_messages(extra_layers=self.instruction_layers)
 
         messages: list[dict[str, Any]] = []
         if self.system_prompt:
             messages.append({"role": "system", "content": self.system_prompt})
+        if self.instruction_layers:
+            messages.extend(PromptAssembler(PromptProfile(name="instructions")).render_profile_messages(
+                extra_layers=self.instruction_layers
+            ))
         if self.task_message:
             messages.append({"role": "user", "content": self.task_message})
         return messages

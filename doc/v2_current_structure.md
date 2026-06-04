@@ -10,6 +10,7 @@ austere/
 │   ├── agents/                 # ReAct / plannable ReAct graph builder
 │   ├── artifacts/              # Artifact、ArtifactRef、ArtifactStore
 │   ├── context/                # MemoryStore、ContextWindow、ContextBuilder
+│   ├── instructions/           # instruction source、bundle、resolver
 │   ├── llm/                    # OpenAI-compatible LLM adapter/provider
 │   ├── mcp/servers/            # safe/filesystem/bash/shell stdio MCP server
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
@@ -79,6 +80,8 @@ snapshot 不保存 graph、node、route callable、LLM/provider/executor 实例�
 `MemoryStore` 保存真实记忆项，当前包括 message、tool result、artifact ref 和 summary。
 
 `austere/core/prompts/` 保存 prompt catalog、profile 和 assembler。ReAct、compact、planner 的 prompt 文本分别由 `react_profile()`、`compact_profile()`、`planner_profile()` 组装；最终仍渲染为 OpenAI-compatible messages 进入 `ContextWindow`。
+
+`austere/core/instructions/` 保存运行期指令的轻量模型和 resolver。它把 environment / project / user preference 等来源归一化为 `PromptLayer`，由 context builder 注入 prompt profile；它不直接读取 workspace 文件。
 
 `AdaptiveHistoryBuilder` 是 ReAct 默认 context builder：
 
