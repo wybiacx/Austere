@@ -101,6 +101,7 @@ tools/compact/human -> gate
 
 - approve：`state.data["plan"]` 标为 approved，并追加一条 `react_context=True` / `plan_approved=True` 的 user message，随后路由到 `gate` 执行。
 - reject/chat：把反馈写成 `plan_internal=True` 的 user message，路由回 `plan_draft` 修订。
+- defer：pause 在 `plan_review`，保留当前计划供 `/resume` 继续审阅。
 - cancel：标记计划 canceled 并结束当前图。
 - 未知 action：fail-closed 为 cancel，避免继续执行未确认计划。
 
@@ -147,7 +148,7 @@ LLM stream chunks
 
 `PolicySet.auto_approve` 是 session-level override，由 frontend（如 Terminal Shift+Tab、`/approval` 命令）翻转。executor 和 frontend 共享同一 `PolicySet` 实例，因此切换即时生效，不需要 UI 全局变量。
 
-plan clarification/review 不等于工具 auto-approve。TUI review 菜单不绑定 Shift+Tab，`NullFrontend.request_plan_clarification()` 默认返回 defer，`NullFrontend.request_plan_review()` 默认返回 cancel，避免无 UI 场景自动执行未审阅计划。
+plan clarification/review 不等于工具 auto-approve。TUI clarification/review 菜单不绑定 Shift+Tab，`NullFrontend.request_plan_clarification()` 默认返回 defer，`NullFrontend.request_plan_review()` 默认返回 cancel，避免无 UI 场景自动执行未审阅计划。
 
 ## MCP Provider
 

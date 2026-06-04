@@ -47,7 +47,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - 用户停止当前轮是 `Frontend.wait_for_stop_signal()` 返回的 UI-neutral `StopSignal`；app 层负责取消 graph task 并写入 `RunState.data`，core 节点只读取 `austere.core.runtime.interrupts` 中的状态枚举。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 的 view-model dataclass；tui renderer 不直接读 runtime/memory/provider/persistence 对象，第二种前端（Web/SDK）可以复用同一组 view model。
 - approval auto/manual 是 `PolicySet.auto_approve` 字段，由 `ToolExecutor` 读取；前端只负责翻这个 flag，不再持有自己的审批模式全局状态。
-- plan clarification 和 plan review 是独立前端协议，不复用工具 approval；`NullFrontend` 对 clarification 默认 defer、对 review 默认 cancel，TUI review 菜单不绑定 Shift+Tab auto-approve。
+- plan clarification 和 plan review 是独立前端协议，不复用工具 approval；`NullFrontend` 对 clarification 默认 defer、对 review 默认 cancel，TUI clarification/review 菜单不绑定 Shift+Tab auto-approve。
 - plan-mode 内部消息用 `plan_internal=True` metadata 保留在 memory 中，但执行 ReAct context 只接收 `react_context=True` 的批准计划。
 
 ## 当前默认体验
@@ -75,7 +75,7 @@ uv run python -m austere --provider local --model Qwen3.6-27B --no-mcp
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 ```
 
-REPL 中普通输入走 ReAct；`/plan <task>` 会先生成 Markdown 计划并请求审阅，批准后再执行。
+REPL 中普通输入走 ReAct；`/plan <task>` 会进入 planner 子图，必要时先请求澄清，再生成 Markdown 计划并请求审阅，批准后再执行。
 
 MCP 默认组合：host mode 在 POSIX 上启用 `safe`、`filesystem`、`bash`，在 Windows 上启用 `safe`、`filesystem`、`shell`；sandbox mode 默认只启用 `safe`。bash sandbox 依赖 Linux `unshare --net`，不可用时会失败而不是降级；Windows `shell_server` 当前只支持 host 模式。
 

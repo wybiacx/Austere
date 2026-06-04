@@ -147,7 +147,7 @@ uv run pytest
 | `/stats` | 当前 run / step / token 统计 |
 | `/compact` | 下一轮强制 compact（`SummarizeNode` 压缩历史） |
 | `/summary` | 打印最近一次 summary |
-| `/plan <task>` | 先生成 Markdown 计划并进入审阅；批准后按计划执行，拒绝/聊天会回到 planner 修订 |
+| `/plan <task>` | 先进入 planner；必要时请求澄清，再生成 Markdown 计划进入审阅；批准后按计划执行，澄清/拒绝/聊天会回到 planner 修订 |
 | `/tools` | 列出可用工具 |
 | `/save` | 把当前 run 写到磁盘快照 |
 | `/runs` | 列出已保存的 run 快照 |
@@ -157,7 +157,7 @@ uv run pytest
 
 `Shift+Tab` 也能切换审批模式；在审批菜单里按一次会自动批准当前调用并把后续切到 auto。
 
-`/plan` 的审阅菜单独立于工具审批：可选 approve、reject with feedback、chat with planner，按 `Esc` 会取消当前计划。规划阶段会用普通 ReAct 的自适应上下文策略投影当前 `/plan` 之前的可见对话，并只暴露 safe / read-only 工具（例如只读文件工具），且继续遵守原始 `PolicySet`；写文件、执行代码、联网等工具不会在 planner 中可用。计划批准后，只有“用户批准的计划”会进入执行 agent 的 ReAct 上下文，planner 草稿、反馈和只读工具结果会作为 plan internal history 保留但不会污染执行上下文。
+`/plan` 的澄清/审阅菜单独立于工具审批：澄清会一次性展示最多 3 个必要问题，空回答会 defer；审阅可选 approve、reject with feedback、chat with planner，按 `Esc` / `Ctrl-C` 会 defer 并保留在当前澄清或审阅节点，之后可 `/resume` 继续。规划阶段会用普通 ReAct 的自适应上下文策略投影当前 `/plan` 之前的可见对话，并只暴露 safe / read-only 工具（例如只读文件工具），且继续遵守原始 `PolicySet`；写文件、执行代码、联网等工具不会在 planner 中可用。planner 无工具调用时输出结构化 JSON decision：`clarify` 会进入澄清，`draft` 会把 Markdown plan 送入审阅。计划批准后，只有“用户批准的计划”会进入执行 agent 的 ReAct 上下文，planner 草稿、澄清回答、反馈和只读工具结果会作为 plan internal history 保留但不会污染执行上下文。
 
 执行中的普通模型回复或工具调用可以按 `Esc` 请求停止当前轮。停止会保留已经生成的可见回复，并用结构化 metadata 标记为 interrupted；如果停止发生在工具调用中，已完成的工具结果会保留，当前和剩余工具调用会记录为 denied/canceled observation。审批菜单自己也支持 `Esc` / `Ctrl-C` 取消审批，不会和整轮 stop listener 抢终端输入。
 
@@ -200,7 +200,7 @@ host 模式默认开三组本地 stdio server：POSIX 上是 `safe` / `filesyste
 
 snapshot 默认写在 `~/.austere/<run_id>/snapshot.json`。ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human` pause：快照中 `done=false`、`current_node="human"`，`/runs` 会显示 `waiting`。这类 run 加载后不会自动 `/resume`，需要输入下一条普通消息继续对话。
 
-规划审阅是独立的前端协议：`/plan` 生成草稿后进入 `current_node="plan_review"` 并请求前端审阅。`NullFrontend` 的 plan review 默认 cancel，因此 headless 场景不会自动批准执行未审阅计划。TUI 审阅菜单里按 `Esc` 会把计划标记为 canceled 并结束当前图；之后普通新输入会按普通 ReAct 输入继续。
+规划澄清/审阅是独立的前端协议：`/plan` 从 `plan_draft` 开始，planner 可先进入 `current_node="plan_clarify"` 请求必要澄清，再进入 `current_node="plan_review"` 请求前端审阅。`NullFrontend` 的 plan clarification 默认 defer，plan review 默认 cancel，因此 headless 场景不会自动批准执行未审阅计划。TUI 澄清空回答或 Ctrl-C、审阅 Esc/Ctrl-C 都会返回 defer 并保留当前 pause；之后可 `/resume` 继续，普通新输入会取消 active plan 并按普通 ReAct 输入继续。
 
 ### 环境变量
 
@@ -304,7 +304,7 @@ async def main():
     print(run.state.current_node)  # 普通最终回复后通常是 "human"，等待下一条用户输入
 
     plan_run = await run_plan_v2(runtime, "先规划再实现这个任务", frontend)
-    print(plan_run.state.current_node)  # NullFrontend 默认 cancel，通常为 None
+    print(plan_run.state.current_node)  # NullFrontend 澄清默认 defer，审阅默认 cancel
 
 
 asyncio.run(main())
@@ -314,7 +314,7 @@ asyncio.run(main())
 
 ## 已知限制
 
-- resume 粒度是 node boundary，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续，而不是直接 `/resume`。plan review 需要前端审阅回调，headless 默认 cancel。
+- resume 粒度是 node boundary，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续，而不是直接 `/resume`。plan clarification/review 需要前端回调，headless clarification 默认 defer、review 默认 cancel。
 - 手动停止 LLM stream 会保存 partial assistant message 和 interrupted metadata，但恢复仍从下一个用户输入或 node boundary 语义继续，不做 token 级续写。
 - 危险工具调用还没有完整 invocation journal，因此不保证 mid-tool crash 的 exactly-once 语义。
 - bash sandbox 依赖 Linux `unshare --net` 做网络隔离；host 模式有路径检查、命令 blocklist、资源限制、敏感 env 过滤和输出截断，但不是完整文件系统沙箱。Windows 使用 `shell_server`/`shell` 工具，默认只支持 host 模式。

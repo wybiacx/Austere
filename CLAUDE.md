@@ -40,7 +40,7 @@ The repo is intentionally layered. Crossing these boundaries is the most common 
 
 - **`austere/core/`** — pure reusable runtime. No CLI or terminal code.
   - `runtime/`: `Run`, `RunState`, `Step`, typed `Event`/`EventKind`
-  - `orchestration/`: `Graph` (pure topology), `CompiledGraph`, `GraphEngine`, `Node` and concrete nodes (`ContextGateNode`, `LLMNode`, `ToolNode`, `SummarizeNode`, `HumanNode`, `PlanDraftNode`, `PlanToolNode`, `PlanReviewNode`)
+  - `orchestration/`: `Graph` (pure topology), `CompiledGraph`, `GraphEngine`, `Node` and concrete nodes (`ContextGateNode`, `LLMNode`, `LLMStructNode`, `ToolNode`, `SummarizeNode`, `HumanNode`, `PlanDraftNode`, `PlanToolNode`, `PlanClarifyNode`, `PlanReviewNode`)
   - `context/`: `MemoryStore`, `AdaptiveHistoryBuilder` (projection only — no summarization)
   - `llm/`: OpenAI-compatible adapter with DeepSeek/OpenRouter/local providers, `LLMFactory`
   - `tools/`: schema/call/result/observation types, `PolicySet`, `ToolExecutor`, local + MCP providers
@@ -48,18 +48,20 @@ The repo is intentionally layered. Crossing these boundaries is the most common 
   - `persistence/`: snapshot codec + `FileRunStore`
   - `agents/`: ReAct and plannable ReAct graph builders
 - **`austere/app/`** — CLI, REPL, runtime assembly, graph runners. Only this layer wires providers, executors, run store, and frontends together. App code depends on `austere.app.frontend.Frontend` (a Protocol), never on `austere.tui.*` directly — the **only** place `from austere.tui` appears in `austere/app/` is `cli.py`, which constructs the concrete `TerminalFrontend`. `NullFrontend` is the default for headless/SDK use. Slash-command screens cross the boundary as typed view models from `austere.app.views` (`MessagesView`, `StatsView`, `ToolsView`, `RunsView`, `SummaryView`, `ReplayView`), built in `repl.py` from runtime/memory and consumed by the frontend without further reach-back.
-- **`austere/tui/`** — Rich + prompt_toolkit implementation of `Frontend` (`TerminalFrontend`), plus the streaming `DisplayManager`, tool approval panel, plan review panel, tool renderers, and static screens. Event-driven: renders typed `EventKind` payloads and `austere.app.views` dataclasses, never reaches into `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`.
+- **`austere/tui/`** — Rich + prompt_toolkit implementation of `Frontend` (`TerminalFrontend`), plus the streaming `DisplayManager`, tool approval panel, plan clarification/review panels, tool renderers, and static screens. Event-driven: renders typed `EventKind` payloads and `austere.app.views` dataclasses, never reaches into `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`.
 
 Ordinary CLI input follows ReAct. `/plan <task>` enters the planner subgraph in
-the plannable ReAct graph, asks the frontend to review the generated Markdown
-plan, and only routes into normal ReAct after approval. `austere.core.agents`
-exports both `build_react_graph` and `build_plannable_react_graph`.
+the plannable ReAct graph, may ask the frontend for necessary clarification,
+then asks the frontend to review the generated Markdown plan, and only routes
+into normal ReAct after approval. `austere.core.agents` exports both
+`build_react_graph` and `build_plannable_react_graph`.
 
 Plannable ReAct topology:
 ```text
-plan_draft -> [plan_tools | plan_review]
+plan_draft -> [plan_tools | plan_clarify | plan_review]
 plan_tools -> plan_draft
-plan_review -> [gate | plan_draft | pause]
+plan_clarify -> plan_draft
+plan_review -> [gate | plan_draft | stop]
 gate -> [llm | compact],  llm -> [tools | human],  tools/compact/human -> gate
 ```
 
@@ -73,13 +75,13 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 
 - **`ToolExecutor.execute()` is the single tool entry point.** All policy, approval, provider invocation, and audit events flow through it. Don't bypass it from nodes or the app layer.
 - **`Frontend` Protocol is the only app→tui contract.** App-layer files (`runners.py`, `repl.py`, `runtime.py`) must not import `austere.tui.*`. Only `cli.py` constructs `TerminalFrontend`. Headless callers pass `NullFrontend()` (or omit — it's the default for `run_react_v2`/`run_plan_v2`/`resume_react_v2` where applicable).
-- **Plan review is separate from tool approval.** `Frontend.request_plan_review()` returns `PlanReviewResult`. `NullFrontend` cancels so headless runs never execute an unreviewed plan, and TUI plan review maps Esc/Ctrl-C to `defer` (pause for later resume) without toggling `PolicySet.auto_approve` or reuse tool approval semantics.
+- **Plan clarification/review are separate from tool approval.** `Frontend.request_plan_clarification()` returns `PlanClarificationResult`; `NullFrontend` defers so headless runs pause at clarification. `Frontend.request_plan_review()` returns `PlanReviewResult`; `NullFrontend` cancels so headless runs never execute an unreviewed plan. TUI clarification/review maps empty input/Esc/Ctrl-C to `defer` (pause for later resume) without toggling `PolicySet.auto_approve` or reuse tool approval semantics.
 - **TUI renderers consume view models, not runtime objects.** `austere/tui/renderer.py` may not read `runtime.*`, `memory.items()`, `executor.provider`, or `list_saved_runs`. Slash commands build a typed view model in `repl.py` (via `austere.app.views.build_*_view`) and pass it through `frontend.print_*`. `tests/test_app_views.py::test_tui_renderer_does_not_reach_into_runtime_or_memory_objects` greps the renderer source for forbidden tokens and fails if any reach-back returns.
 - **User stop stays UI-neutral.** `Frontend.wait_for_stop_signal()` returns `StopSignal`; `repl.py` races it against the active runner and records `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` in `RunState.data` before canceling the graph task. `LLMNode` and `ToolNode` read only `austere.core.runtime.interrupts`; never thread TUI key names or terminal details into core/app runtime code.
 - **Approval auto/manual is a `PolicySet` field, not UI state.** `ToolExecutor._approve()` short-circuits on `policy.auto_approve`. Frontends flip it via `toggle_approval_auto()`, which mutates the same `PolicySet` the executor consults. Never reintroduce a UI-side global for this.
 - **`RunState.current_node` is the node-boundary resume contract.** Before a node runs it points to that node; after successful routing it points to the next; on graph pause it points to the paused node; on graph completion it's `None`; on failure it stays at the failed node.
 - **ReAct waiting-human pause is not completion.** A normal final LLM response routes to `HumanNode`, which sets `awaiting_human` and returns `NodeResult(pause=True)`. Snapshots show `done=False` and `current_node="human"`; `/runs` reports this as `waiting`. `/resume` continues executable incomplete runs, but waiting runs need the next ordinary user message. `AgentRuntimeV2.begin_turn()` then marks `human_input_ready` and resumes through `human -> gate`.
-- **Plan internals do not enter ReAct context.** Planner request/drafts/feedback/tool observations use `plan_internal=True`; `ReactPlanFilterContextBuilder` removes them from gate/llm/compact context. Approval emits a user-shaped message with `react_context=True` / `plan_approved=True` so the executor sees the approved plan and not the review history.
+- **Plan internals do not enter ReAct context.** Planner request/drafts/clarification answers/feedback/tool observations use `plan_internal=True`; `ReactPlanFilterContextBuilder` removes them from gate/llm/compact context. Approval emits a user-shaped message with `react_context=True` / `plan_approved=True` so the executor sees the approved plan and not the review history.
 - **`RunState.pending_tool_calls` is the LLM→tool-node contract.** If a turn is interrupted after the LLM emits tool calls but before observations are recorded, `AgentRuntimeV2.begin_turn()` must synthesize denied `ToolObservation`s before accepting a redirecting user prompt — otherwise the OpenAI-shaped chat history becomes invalid.
 - **Message metadata belongs in memory metadata.** `NodeResult.message_metadata` maps result message indexes to metadata that `GraphEngine` merges into `MemoryStore`. Keep provider-shaped message dicts provider-shaped; do not add wrapper objects or embed metadata into message payloads.
 - **Snapshots never serialize callables.** No `CompiledGraph`, node callable, LLM/provider/executor instance, or approval callback. The app layer reassembles the graph on resume.
@@ -101,7 +103,7 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 
 ## Persistence
 
-`FileRunStore` writes `~/.austere/<run_id>/snapshot.json`. Resume is node-boundary based (see invariants above). ReAct waiting-human pauses and active plan-review pauses are persisted as incomplete waiting runs, not completed runs; canceled/deferred plans must not auto-resume into review. Danger-tool calls do **not** yet have a full invocation journal — exactly-once semantics across mid-tool crashes are not guaranteed.
+`FileRunStore` writes `~/.austere/<run_id>/snapshot.json`. Resume is node-boundary based (see invariants above). ReAct waiting-human pauses and active plan clarification/review pauses are persisted as incomplete waiting runs, not completed runs; canceled plans must not auto-resume into review. Danger-tool calls do **not** yet have a full invocation journal — exactly-once semantics across mid-tool crashes are not guaranteed.
 
 ## Verification Policy
 

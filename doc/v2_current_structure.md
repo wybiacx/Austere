@@ -50,7 +50,7 @@ tests/
 - `RunState`：包含 iteration、steps、current_node、done、pending_tool_calls 和 data。
 - `Step`：记录一次 node 执行的 context、output、usage、duration 和 step events。
 - `Event`：typed event，用于 TUI 渲染、回放和 snapshot replay。
-- `plan.py`：`PlanReviewRequest` / `PlanReviewResult` / `PlanReviewAction` 和 `state.data["plan"]` helper。
+- `plan.py`：`PlanClarificationRequest` / `PlanClarificationResult` / `PlanClarificationAction`、`PlanReviewRequest` / `PlanReviewResult` / `PlanReviewAction` 和 `state.data["plan"]` helper。
 
 `pending_tool_calls` 是 `LLMNode` 和 `ToolNode` 之间的显式协议。LLM 产生 `ToolCall`，GraphEngine 写入 state；ToolNode 消费它们并产出 `ToolObservation`。
 
@@ -86,7 +86,7 @@ snapshot 不保存 graph、node、route callable、LLM/provider/executor 实例�
 
 当估算 token 超过 `token_budget * compact_threshold` 时，它只填充 `TruncationReport`，不自行截断、不调用 LLM、不写 memory。compact 由 `ContextGateNode -> SummarizeNode` 显式完成。
 
-plannable ReAct 在 `gate` / `llm` / `compact` 外包一层 `ReactPlanFilterContextBuilder`，过滤 `plan_internal=True` 的 memory item。planner 自己的 context builder 会先把最近一次 `plan_request` 之前的可见 memory 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`），去掉其中的 ReAct system message 后，再投影当前 planner request、draft/review feedback 和 `plan_tools` observation。
+plannable ReAct 在 `gate` / `llm` / `compact` 外包一层 `ReactPlanFilterContextBuilder`，过滤 `plan_internal=True` 的 memory item。planner 自己的 context builder 会先把最近一次 `plan_request` 之前的可见 memory 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`），去掉其中的 ReAct system message 后，再投影当前 planner request、draft/clarification answer/review feedback 和 `plan_tools` observation。
 
 ## Orchestration 层
 
@@ -169,7 +169,7 @@ POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 s
 - `PromptIO`：`read_prompt` / `wait_for_stop_signal`
 - `ApprovalUI`：`request_tool_approval`，由 `ToolExecutor` 通过 approval_callback 调用
 - `PlanClarificationUI`：`request_plan_clarification`，由 `PlanClarifyNode` 调用，返回 answer/defer/cancel
-- `PlanReviewUI`：`request_plan_review`，由 `PlanReviewNode` 调用，返回 approve/reject/chat/cancel
+- `PlanReviewUI`：`request_plan_review`，由 `PlanReviewNode` 调用，返回 approve/reject/chat/defer/cancel
 - `Screens`：`print_banner` / `print_help` / `print_messages` 等静态屏；除 banner 外都接受 `austere.app.views` 的 view-model dataclass
 - `StatusBar`：`set_status` / `is_approval_auto` / `toggle_approval_auto`
 
