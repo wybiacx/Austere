@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any
 
 from austere.core.prompts.model import PromptLayer, PromptRole
@@ -14,7 +16,10 @@ class InstructionSource:
     role: PromptRole = "system"
     source: str = ""
     tags: frozenset[str] = field(default_factory=frozenset)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
 
     def to_prompt_layer(self) -> PromptLayer:
         return PromptLayer(
@@ -30,7 +35,10 @@ class InstructionSource:
 @dataclass(frozen=True)
 class InstructionBundle:
     layers: tuple[PromptLayer, ...] = ()
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
 
     @classmethod
     def from_sources(

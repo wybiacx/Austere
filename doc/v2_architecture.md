@@ -73,7 +73,9 @@ plan clarification/review 也使用 graph pause。`@planner <task>` 先写入 `p
 
 `ContextWindow` 仍然是 provider 调用边界，最终只包含 `messages` 和 `tools`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、memory message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.messages`。
 
-`austere.core.instructions` 是运行期指令入口：`InstructionSource` / `InstructionBundle` 把 environment、project、user preference 等外部指令归一化为 `PromptLayer`，再由 context builder 注入当前 prompt profile。`prompts/` 不负责读取 AGENTS.md 或 workspace 文件；文件发现和解析属于 future instruction source。
+`austere.core.instructions` 是运行期指令入口：`InstructionSource` / `InstructionBundle` 把 environment、project、user preference 等外部指令归一化为 `PromptLayer`，再由 context builder 注入当前 prompt profile。默认 runtime source 会生成当前工作目录、MCP workspace、OS/Python、MCP 模式等稳定环境摘要，并读取工作目录/workspace 根目录中的 `CLAUDE.md`、`AGENTS.md`。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会注入 prompt。`prompts/` 不负责读取 workspace 文件，只保存静态 prompt 文本和 profile。
+
+ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers；planner 的 `PlanDraftContextBuilder` 也单独接收同一批 layers，因为它会从 prior ReAct context 中剔除 system messages；compact context 不注入项目指令。
 
 ## ReAct graph
 
@@ -103,7 +105,7 @@ llm -> [tools | human]
 tools/compact/human -> gate
 ```
 
-`PlanDraftNode` 使用 `LLMStructNode`、planner system prompt 和专用 context builder；`LLMStructNode` 调用 LLM 时传入 `response_format={"type":"json_object"}`。planner 无 tool call 时必须输出 JSON decision：`clarify` 会进入 `PlanClarifyNode` 向用户一次性提出最多 3 个苏格拉底式必要问题，`draft` 会把 JSON 中的 Markdown plan 送到 review。planner context 会先把最近一次 `plan_request` 之前的可见 memory 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`，因此已有 summary 时使用 latest summary + 之后的消息/工具结果），去掉其中的 ReAct system message 后，再投影当前 plan loop 的 planner request、draft/clarification answer/review feedback 以及 `plan_tools` observation。带 `plan_internal=True` 且没有 `react_context=True` 的旧 planner 记录不会进入这个前置上下文。
+`PlanDraftNode` 使用 `LLMStructNode`、planner system prompt、runtime instruction layers 和专用 context builder；`LLMStructNode` 调用 LLM 时传入 `response_format={"type":"json_object"}`。planner 无 tool call 时必须输出 JSON decision：`clarify` 会进入 `PlanClarifyNode` 向用户一次性提出最多 3 个苏格拉底式必要问题，`draft` 会把 JSON 中的 Markdown plan 送到 review。planner context 会先把最近一次 `plan_request` 之前的可见 memory 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`，因此已有 summary 时使用 latest summary + 之后的消息/工具结果），去掉其中的 ReAct system message 后，再投影当前 plan loop 的 planner request、draft/clarification answer/review feedback 以及 `plan_tools` observation。带 `plan_internal=True` 且没有 `react_context=True` 的旧 planner 记录不会进入这个前置上下文。
 
 `PlanToolNode` 复用 `ToolNode`，executor 包装 runtime provider 为 read-only planning provider：只允许 `RiskLevel.SAFE` 和 `RiskLevel.READS_FS` 工具出现在 schema 中，也只允许这些工具被 invoke。允许的只读工具仍继续经过原始 `PolicySet`，因此原策略可以继续 deny 或 require approval。
 

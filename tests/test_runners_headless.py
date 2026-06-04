@@ -16,6 +16,7 @@ import pytest
 from austere.app.frontend import NullFrontend
 from austere.app.runners import run_react_v2
 from austere.app.runtime import AgentRuntimeV2
+from austere.core.instructions import InstructionBundle
 from austere.core.llm import StreamChunk
 from austere.core.runtime.human import is_awaiting_human
 from austere.core.tools.executor import ToolExecutor
@@ -57,6 +58,7 @@ async def test_run_react_v2_runs_with_null_frontend():
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,
+        instructions=InstructionBundle(),
     )
     runtime.llm = _FinalOnlyLLM()
     runtime.executor = ToolExecutor(LocalToolProvider())

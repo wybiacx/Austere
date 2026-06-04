@@ -13,6 +13,7 @@ from austere.app.views import (
 )
 from austere.core.context.memory_store import MemoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
+from austere.core.instructions import InstructionBundle
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.human import HumanStateKey
 from austere.core.runtime.run import Run
@@ -29,6 +30,7 @@ def _runtime(tmp_path: Path | None = None) -> AgentRuntimeV2:
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,
         run_store_path=(tmp_path / "runs") if tmp_path else Path("/tmp/austere-test-runs"),
+        instructions=InstructionBundle(),
     )
     provider = LocalToolProvider()
     provider.register(

@@ -4,7 +4,13 @@ import pytest
 
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.memory_store import MemoryStore
-from austere.core.instructions import resolve_instructions, static_instruction
+from austere.core.instructions import (
+    EMPTY_INSTRUCTIONS,
+    project_instruction_sources,
+    resolve_instructions,
+    runtime_instruction_sources,
+    static_instruction,
+)
 from austere.core.prompts.catalog import REACT_FINAL_ANSWER_PROMPT, REACT_SAFETY_PROMPT
 from austere.core.prompts.profiles import react_profile
 
@@ -32,6 +38,71 @@ def test_resolve_instructions_turns_static_sources_into_prompt_layers():
     assert layer.priority == 80
     assert layer.source == "AGENTS.md"
     assert layer.tags == frozenset({"instructions", "static", "project"})
+
+
+def test_empty_instruction_bundle_metadata_is_immutable():
+    with pytest.raises(TypeError):
+        EMPTY_INSTRUCTIONS.metadata["mutated"] = True
+
+
+def test_project_instruction_sources_read_claude_and_agents_files(tmp_path):
+    (tmp_path / "CLAUDE.md").write_text("Claude rule.", encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text("Agent rule.", encoding="utf-8")
+
+    sources = project_instruction_sources(cwd=tmp_path)
+
+    assert [source.source for source in sources] == [
+        str(tmp_path / "CLAUDE.md"),
+        str(tmp_path / "AGENTS.md"),
+    ]
+    assert "Claude rule." in sources[0].content
+    assert "Agent rule." in sources[1].content
+    assert all("project" in source.tags for source in sources)
+
+
+def test_runtime_instruction_sources_include_environment_without_secret_values(tmp_path):
+    secret = "sk-test-secret-value"
+    sources = runtime_instruction_sources(
+        cwd=tmp_path,
+        llm_config={"provider": "deepseek", "model_name": "deepseek-v4-pro", "api_key": secret},
+        use_mcp=True,
+        mcp_mode="host",
+        workspaces=[tmp_path],
+        minimal_env=True,
+        env_allow=["PATH"],
+        execution_tools_enabled=True,
+    )
+
+    rendered = "\n".join(source.content for source in sources)
+
+    assert "Environment:" in rendered
+    assert "cwd:" in rendered
+    assert str(tmp_path) in rendered
+    assert "os:" in rendered
+    assert "python:" in rendered
+    assert "mcp: enabled (host)" in rendered
+    assert secret not in rendered
+    assert "deepseek-v4-pro" not in rendered
+    assert "API key" not in rendered
+    assert "shell env allowlist additions: PATH" in rendered
+
+
+def test_runtime_instruction_sources_omit_shell_env_without_execution_tools(tmp_path):
+    sources = runtime_instruction_sources(
+        cwd=tmp_path,
+        use_mcp=True,
+        mcp_mode="sandbox",
+        workspaces=[tmp_path],
+        minimal_env=True,
+        env_allow=["PATH"],
+        execution_tools_enabled=False,
+    )
+
+    rendered = "\n".join(source.content for source in sources)
+
+    assert "mcp: enabled (sandbox)" in rendered
+    assert "shell env:" not in rendered
+    assert "shell env allowlist additions" not in rendered
 
 
 @pytest.mark.asyncio

@@ -1,6 +1,15 @@
 from __future__ import annotations
 
+import os
+import platform
+import sys
+from pathlib import Path
+from typing import Any
+
 from austere.core.instructions.model import InstructionSource
+
+PROJECT_INSTRUCTION_FILENAMES = ("CLAUDE.md", "AGENTS.md")
+DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT = 60000
 
 
 def static_instruction(
@@ -18,3 +27,136 @@ def static_instruction(
         source=source,
         tags=frozenset({"static", *(tags or frozenset())}),
     )
+
+
+def environment_instruction(
+    *,
+    cwd: str | Path,
+    llm_config: dict[str, Any] | None = None,
+    use_mcp: bool = False,
+    mcp_mode: str = "sandbox",
+    workspaces: list[str | Path] | None = None,
+    minimal_env: bool = False,
+    env_allow: list[str] | None = None,
+    execution_tools_enabled: bool = False,
+    priority: int = 52,
+) -> InstructionSource:
+    cwd_path = _normalize_path(cwd)
+    workspace_paths = [_normalize_path(path) for path in (workspaces or [cwd_path])]
+    lines = [
+        "Environment:",
+        f"- cwd: {cwd_path}",
+        f"- os: {platform.system()} {platform.machine()}",
+        f"- python: {sys.version_info.major}.{sys.version_info.minor}",
+        f"- mcp: {'enabled' if use_mcp else 'disabled'} ({mcp_mode})",
+        f"- workspaces: {', '.join(str(path) for path in workspace_paths)}",
+    ]
+    if execution_tools_enabled:
+        lines.append(f"- shell env: {'minimal' if minimal_env else 'sensitive values filtered'}")
+        if env_allow:
+            lines.append(f"- shell env allowlist additions: {', '.join(env_allow)}")
+    return InstructionSource(
+        name="environment",
+        content="\n".join(lines),
+        priority=priority,
+        source="runtime.environment",
+        tags=frozenset({"environment", "runtime"}),
+    )
+
+
+def project_instruction_sources(
+    *,
+    cwd: str | Path,
+    workspaces: list[str | Path] | None = None,
+    filenames: tuple[str, ...] = PROJECT_INSTRUCTION_FILENAMES,
+    priority: int = 55,
+    char_limit: int = DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT,
+) -> tuple[InstructionSource, ...]:
+    roots = _instruction_roots(cwd, workspaces)
+    sources: list[InstructionSource] = []
+    for index, path in enumerate(_project_instruction_paths(roots, filenames), start=1):
+        content = _read_project_instruction(path, char_limit=char_limit)
+        if not content:
+            continue
+        sources.append(
+            InstructionSource(
+                name=f"project.{path.stem.lower()}.{index}",
+                content=f"Project Instructions from {path}:\n{content}",
+                priority=priority,
+                source=str(path),
+                tags=frozenset({"project", "file", path.name}),
+                metadata={"path": str(path)},
+            )
+        )
+    return tuple(sources)
+
+
+def runtime_instruction_sources(
+    *,
+    cwd: str | Path,
+    llm_config: dict[str, Any] | None = None,
+    use_mcp: bool = False,
+    mcp_mode: str = "sandbox",
+    workspaces: list[str | Path] | None = None,
+    minimal_env: bool = False,
+    env_allow: list[str] | None = None,
+    execution_tools_enabled: bool = False,
+) -> tuple[InstructionSource, ...]:
+    return (
+        environment_instruction(
+            cwd=cwd,
+            llm_config=llm_config,
+            use_mcp=use_mcp,
+            mcp_mode=mcp_mode,
+            workspaces=workspaces,
+            minimal_env=minimal_env,
+            env_allow=env_allow,
+            execution_tools_enabled=execution_tools_enabled,
+        ),
+        *project_instruction_sources(cwd=cwd, workspaces=workspaces),
+    )
+
+
+def _instruction_roots(cwd: str | Path, workspaces: list[str | Path] | None) -> tuple[Path, ...]:
+    roots = [_normalize_path(cwd)]
+    roots.extend(_normalize_path(path) for path in (workspaces or []))
+    return _dedupe_paths(roots)
+
+
+def _project_instruction_paths(roots: tuple[Path, ...], filenames: tuple[str, ...]) -> tuple[Path, ...]:
+    paths: list[Path] = []
+    for root in roots:
+        for filename in filenames:
+            path = root / filename
+            if path.is_file():
+                paths.append(path)
+    return _dedupe_paths(paths)
+
+
+def _read_project_instruction(path: Path, *, char_limit: int) -> str:
+    try:
+        content = path.read_text(encoding="utf-8").strip()
+    except UnicodeDecodeError:
+        content = path.read_text(errors="replace").strip()
+    except OSError:
+        return ""
+
+    if len(content) <= char_limit:
+        return content
+    return f"{content[:char_limit].rstrip()}\n\n[truncated after {char_limit} characters]"
+
+
+def _normalize_path(path: str | Path) -> Path:
+    return Path(path).expanduser().resolve(strict=False)
+
+
+def _dedupe_paths(paths: list[Path]) -> tuple[Path, ...]:
+    deduped: list[Path] = []
+    seen: set[str] = set()
+    for path in paths:
+        key = os.fspath(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(path)
+    return tuple(deduped)

@@ -11,8 +11,10 @@ from pathlib import Path
 from austere.core.context import TiktokenCounter
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.memory_store import MemoryStore
+from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
 from austere.core.llm import LLMFactory
 from austere.core.persistence import FileRunStore, RunSnapshot, restore_run, snapshot_run
+from austere.core.prompts.model import PromptLayer
 from austere.core.prompts.profiles import compact_profile, react_profile
 from austere.core.runtime.human import (
     clear_human_state,
@@ -38,6 +40,7 @@ from austere.core.tools.providers.base import ToolProvider
 from austere.core.tools.result import ToolResult
 
 _DEFAULT_CANCEL_REASON = "interrupted before execution"
+_EXECUTION_MCP_SERVERS = frozenset({"bash", "shell"})
 
 
 def _build_default_policy() -> PolicySet:
@@ -68,6 +71,8 @@ class AgentRuntimeV2:
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
     mcp_server_configs: list[MCPServerConfig] | None = None
+    instructions: InstructionBundle | None = None
+    instruction_cwd: str | Path | None = None
     autosave: bool = False
     run_store_path: str | Path = Path.home() / ".austere"
     # PolicySet is built eagerly so the frontend can share it (e.g. Shift+Tab
@@ -90,6 +95,8 @@ class AgentRuntimeV2:
             raise ValueError("max_steps is deprecated; pass max_auto_steps instead")
         if self.max_steps is not None:
             self.max_auto_steps = self.max_steps
+        if self.instructions is None:
+            self.instructions = self._resolve_runtime_instructions()
         self.run_store = FileRunStore(self.run_store_path)
         self.run = self._new_run()
         self.memory = self.run.memory
@@ -263,6 +270,42 @@ class AgentRuntimeV2:
         latest = max(snapshots, key=lambda snapshot: snapshot.updated_at)
         return self.load_run(latest.run_id)
 
+    @property
+    def instruction_layers(self) -> tuple[PromptLayer, ...]:
+        return self.instructions.layers if self.instructions is not None else ()
+
+    def _resolve_runtime_instructions(self) -> InstructionBundle:
+        cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
+        workspaces = self._instruction_workspaces(cwd)
+        sources = runtime_instruction_sources(
+            cwd=cwd,
+            llm_config=self.llm_config,
+            use_mcp=self.use_mcp,
+            mcp_mode=self.mcp_mode,
+            workspaces=workspaces,
+            minimal_env=self.minimal_env,
+            env_allow=self.env_allow,
+            execution_tools_enabled=self._execution_tools_enabled(),
+        )
+        return resolve_instructions(
+            sources,
+            metadata={"cwd": str(cwd), "workspaces": [str(path) for path in workspaces]},
+        )
+
+    def _instruction_workspaces(self, cwd: Path) -> list[Path]:
+        if self.mcp_workspace:
+            return [Path(path) for path in self.mcp_workspace]
+        return [cwd]
+
+    def _execution_tools_enabled(self) -> bool:
+        if not self.use_mcp:
+            return False
+        if self.mcp_server_configs is not None:
+            return any(config.name in _EXECUTION_MCP_SERVERS for config in self.mcp_server_configs)
+        if self.mcp_servers is not None:
+            return any(server in _EXECUTION_MCP_SERVERS for server in self.mcp_servers)
+        return self.mcp_mode == "host"
+
     def build_context_builders(self) -> tuple[AdaptiveHistoryBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()
         llm_context = AdaptiveHistoryBuilder(
@@ -270,6 +313,7 @@ class AgentRuntimeV2:
             token_counter=counter,
             compact_threshold=self.compact_threshold,
             prompt_profile=react_profile(),
+            instruction_layers=self.instruction_layers,
             tools=self.executor.schemas(),
         )
         compact_context = AdaptiveHistoryBuilder(

@@ -21,7 +21,7 @@ austere/
 ├── app/
 │   ├── cli.py                  # austere CLI；唯一装配 TerminalFrontend 的 app 文件
 │   ├── config.py               # provider/model/env config（ROLE_PROMPT 从 core.prompts 兼容导出）
-│   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet 字段）
+│   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet / InstructionBundle 字段）
 │   ├── runners.py              # run_react_v2 / run_plan_v2 / resume_react_v2，frontend 参数默认 NULL_FRONTEND/EventSink
 │   ├── repl.py                 # REPL loop 和 slash commands；接受 Frontend，调用 build_*_view 后传 view model
 │   ├── frontend.py             # Frontend Protocol（含 PlanClarificationUI / PlanReviewUI）+ NullFrontend
@@ -81,18 +81,19 @@ snapshot 不保存 graph、node、route callable、LLM/provider/executor 实例�
 
 `austere/core/prompts/` 保存 prompt catalog、profile 和 assembler。ReAct、compact、planner 的 prompt 文本分别由 `react_profile()`、`compact_profile()`、`planner_profile()` 组装；最终仍渲染为 OpenAI-compatible messages 进入 `ContextWindow`。
 
-`austere/core/instructions/` 保存运行期指令的轻量模型和 resolver。它把 environment / project / user preference 等来源归一化为 `PromptLayer`，由 context builder 注入 prompt profile；它不直接读取 workspace 文件。
+`austere/core/instructions/` 保存运行期指令的轻量模型、source 和 resolver。默认 source 会把当前工作目录、MCP workspace、OS/Python、MCP 模式等稳定环境摘要，以及工作目录/workspace 根目录中的 `CLAUDE.md`、`AGENTS.md` 归一化为 `PromptLayer`；只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会进入 prompt。
 
 `AdaptiveHistoryBuilder` 是 ReAct 默认 context builder：
 
-1. system prompt
-2. latest summary
-3. latest summary 之后的 message/tool-observation group
-4. tool schemas
+1. prompt profile 渲染出的 system/user prompt layers
+2. runtime instruction layers（ReAct 下合并进 system prompt）
+3. latest summary
+4. latest summary 之后的 message/tool-observation group
+5. tool schemas
 
 当估算 token 超过 `token_budget * compact_threshold` 时，它只填充 `TruncationReport`，不自行截断、不调用 LLM、不写 memory。compact 由 `ContextGateNode -> SummarizeNode` 显式完成。
 
-plannable ReAct 在 `gate` / `llm` / `compact` 外包一层 `ReactPlanFilterContextBuilder`，过滤 `plan_internal=True` 的 memory item。planner 自己的 context builder 会先把最近一次 `plan_request` 之前的可见 memory 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`），去掉其中的 ReAct system message 后，再投影当前 planner request、draft/clarification answer/review feedback 和 `plan_tools` observation。
+plannable ReAct 在 `gate` / `llm` / `compact` 外包一层 `ReactPlanFilterContextBuilder`，过滤 `plan_internal=True` 的 memory item。planner 自己的 context builder 会先渲染 planner profile 和 runtime instruction layers，再把最近一次 `plan_request` 之前的可见 memory 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`），去掉其中的 system message 后，再投影当前 planner request、draft/clarification answer/review feedback 和 `plan_tools` observation。
 
 ## Orchestration 层
 

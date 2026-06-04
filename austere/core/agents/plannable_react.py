@@ -15,6 +15,7 @@ from austere.core.orchestration.nodes import PlanClarifyNode, PlanDraftNode, Pla
 from austere.core.orchestration.nodes.plan_node import PlanClarificationCallback, PlanReviewCallback
 from austere.core.orchestration.spec import CompiledGraph
 from austere.core.prompts.assembler import PromptAssembler
+from austere.core.prompts.model import PromptLayer
 from austere.core.prompts.profiles import planner_profile
 from austere.core.runtime.run import Run
 from austere.core.tools.executor import ApprovalCallback, ToolExecutor
@@ -106,10 +107,12 @@ class PlanDraftContextBuilder(ContextBuilder):
         plan_executor: PlanningToolExecutor,
         *,
         token_counter: TiktokenCounter | None = None,
+        instruction_layers: tuple[PromptLayer, ...] = (),
     ):
         self.prior_context = prior_context
         self.plan_executor = plan_executor
         self.token_counter = token_counter
+        self.instruction_layers = instruction_layers
         self.prompt_profile = planner_profile()
 
     async def build(
@@ -121,7 +124,9 @@ class PlanDraftContextBuilder(ContextBuilder):
     ) -> ContextWindow:
         items = list(store.items())
         start = _latest_plan_request_index(items, run_id)
-        messages: list[dict[str, Any]] = PromptAssembler(self.prompt_profile).render_profile_messages()
+        messages: list[dict[str, Any]] = PromptAssembler(self.prompt_profile).render_profile_messages(
+            extra_layers=self.instruction_layers
+        )
         if start is None:
             tools = self.plan_executor.schemas()
             return _plan_context_window(messages, tools, self.token_counter)
@@ -243,6 +248,7 @@ def build_plannable_react_graph(
     plan_review_callback: PlanReviewCallback | None = None,
     llm_context=None,
     compact_context=None,
+    instruction_layers: tuple[PromptLayer, ...] = (),
 ) -> CompiledGraph:
     react = build_react_graph(
         llm,
@@ -300,6 +306,7 @@ def build_plannable_react_graph(
                 _react_llm_context(react_context),
                 plan_executor,
                 token_counter=TiktokenCounter(),
+                instruction_layers=instruction_layers,
             ),
             "plan_tools": NullContextBuilder(),
             "plan_clarify": NullContextBuilder(),

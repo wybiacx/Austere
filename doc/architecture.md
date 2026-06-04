@@ -21,6 +21,8 @@ austere/
 - `orchestration/`：`Graph`、`Edge`、`ConditionalRoute`、`CompiledGraph`、`GraphEngine`、`Node`
 - `orchestration/nodes/`：`ContextGateNode`、`LLMNode`、`LLMStructNode`、`ToolNode`、`SummarizeNode`、`HumanNode`、`PlanDraftNode`、`PlanToolNode`、`PlanClarifyNode`、`PlanReviewNode`
 - `context/`：`MemoryStore`、`ContextWindow`、`AdaptiveHistoryBuilder`、`FullHistoryBuilder`、token counter
+- `instructions/`：environment / project instruction source、`InstructionBundle`、resolver
+- `prompts/`：prompt catalog、profile、assembler
 - `artifacts/`：`Artifact`、`ArtifactRef`、`ArtifactStore`、`InMemoryArtifactStore`
 - `llm/`：OpenAI-compatible adapter、DeepSeek/OpenRouter/local provider、`LLMFactory`
 - `tools/`：tool schema、call、result、observation、policy、executor、local/MCP provider
@@ -32,7 +34,7 @@ austere/
 `austere.app` 是交互应用层：
 
 - `cli.py`：`austere` 命令入口；唯一允许 `from austere.tui` 的 app 文件，负责装配 `TerminalFrontend`
-- `config.py`：provider/model/env 解析和 role prompt
+- `config.py`：provider/model/env 解析
 - `runtime.py`：`AgentRuntimeV2`，装配 LLM、provider、executor、run store、context builder 和 `PolicySet`
 - `runners.py`：普通 ReAct、plan turn 和 resume 执行；`run_plan_v2` 从 `plan_draft` 入口启动 planner 子图
 - `repl.py`：slash command REPL；接受 `frontend: Frontend`，所有用户可见输出/输入都走 frontend 方法
@@ -42,6 +44,12 @@ austere/
 CLI 的普通输入路径仍是 ReAct；`@planner <task>` 接入 plannable ReAct 的 planner 子图，`/plan` 仅作为兼容别名保留。`austere.core.agents` 同时暴露 `build_react_graph` 和 `build_plannable_react_graph`。
 
 CLI 默认启用 MCP host mode，workspace 是当前目录。host mode 在 POSIX 上默认挂 `safe`、`filesystem`、`bash`，在 Windows 上默认挂 `safe`、`filesystem`、`shell`。`--no-mcp` 切到本地安全工具；`--mcp-mode sandbox` 使用 sandbox 默认 MCP server 集；`--mcp-config` 加载用户 JSON server 配置。
+
+## Prompt 和 Instructions
+
+`austere.core.prompts` 保存静态 prompt catalog、profile 和 assembler。`austere.core.instructions` 负责把运行期环境和项目指令归一化为 `PromptLayer`：默认包含当前工作目录、MCP workspace、OS/Python、MCP 模式等稳定环境说明，以及工作目录/workspace 根目录中的 `CLAUDE.md`、`AGENTS.md`。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会写入 prompt。
+
+`AgentRuntimeV2` 在装配 context builder 前解析 `InstructionBundle`。普通 ReAct 的 `gate` / `llm` 通过 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入；planner 的 `PlanDraftContextBuilder` 单独接收同一批 layers，因为 planner 会剔除 prior ReAct context 中的 system messages。compact context 不注入项目指令，摘要完成后下一轮会重新注入当前静态 instructions。
 
 ## TUI
 
@@ -73,7 +81,7 @@ plan_clarify -> plan_draft
 plan_review -> [gate | plan_draft | stop]
 ```
 
-`PlanDraftNode` 使用 planner system prompt 和 `LLMStructNode` 输出结构化 JSON decision；`LLMStructNode` 调用 LLM 时传入 `response_format={"type":"json_object"}`。需要用户澄清时路由到 `PlanClarifyNode`，可以计划时把 JSON 中的 Markdown plan 送到 review。它的 context 先用普通 ReAct `llm` context builder（通常是 `AdaptiveHistoryBuilder`）投影 `@planner` 前的可见对话上下文，再包含当前 plan loop 的 request、draft、clarification answer、review feedback 和 `plan_tools` observation。如果模型请求工具，则进入 `PlanToolNode`。planner 的工具 provider 是 runtime provider 的只读视图，只列出 `SAFE` / `READS_FS` 工具，并继续走同一份 `PolicySet`。`PlanClarifyNode` 调用 `Frontend.request_plan_clarification()`：answer 会作为 plan-internal user message 写回并回到 `plan_draft`；defer 会暂停在 `plan_clarify`；cancel 会标记计划 canceled 并结束当前图。`PlanReviewNode` 调用 `Frontend.request_plan_review()`：approve 时把 approved plan 写入 `state.data["plan"]`，并追加一条 `react_context=True` / `plan_approved=True` 的 user message；reject/chat 会把反馈作为 plan-internal user message 写回并回到 `plan_draft`；defer 会暂停在 `plan_review`；cancel 或未知 action 标记计划 canceled 并结束当前图。
+`PlanDraftNode` 使用 planner system prompt、runtime instruction layers 和 `LLMStructNode` 输出结构化 JSON decision；`LLMStructNode` 调用 LLM 时传入 `response_format={"type":"json_object"}`。需要用户澄清时路由到 `PlanClarifyNode`，可以计划时把 JSON 中的 Markdown plan 送到 review。它的 context 先用普通 ReAct `llm` context builder（通常是 `AdaptiveHistoryBuilder`）投影 `@planner` 前的可见对话上下文并去掉其中 system messages，再包含当前 plan loop 的 request、draft、clarification answer、review feedback 和 `plan_tools` observation。如果模型请求工具，则进入 `PlanToolNode`。planner 的工具 provider 是 runtime provider 的只读视图，只列出 `SAFE` / `READS_FS` 工具，并继续走同一份 `PolicySet`。`PlanClarifyNode` 调用 `Frontend.request_plan_clarification()`：answer 会作为 plan-internal user message 写回并回到 `plan_draft`；defer 会暂停在 `plan_clarify`；cancel 会标记计划 canceled 并结束当前图。`PlanReviewNode` 调用 `Frontend.request_plan_review()`：approve 时把 approved plan 写入 `state.data["plan"]`，并追加一条 `react_context=True` / `plan_approved=True` 的 user message；reject/chat 会把反馈作为 plan-internal user message 写回并回到 `plan_draft`；defer 会暂停在 `plan_review`；cancel 或未知 action 标记计划 canceled 并结束当前图。
 
 ReAct context builder 会过滤 `plan_internal=True` 的 memory item，只保留显式带 `react_context=True` 的批准计划。因此执行 agent 看到的是“用户批准了以下计划”，不会看到 planner 草稿、审阅反馈或只读工具观察。
 

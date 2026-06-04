@@ -9,6 +9,7 @@ from austere.app.frontend import NullFrontend, StopSignal
 from austere.app.repl import _handle_command, _run_with_stop
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.context.memory_store import MemoryStore
+from austere.core.instructions import InstructionBundle
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.run import Run
 
@@ -18,6 +19,7 @@ def _runtime(tmp_path) -> AgentRuntimeV2:
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,
         run_store_path=tmp_path / "runs",
+        instructions=InstructionBundle(),
     )
 
 

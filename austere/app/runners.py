@@ -116,6 +116,7 @@ async def _run_current_react(runtime: AgentRuntimeV2, run: Run, frontend: EventS
         plan_review_callback=getattr(frontend, "request_plan_review", _cancel_plan_review),
         llm_context=llm_context,
         compact_context=compact_context,
+        instruction_layers=runtime.instruction_layers,
     )
 
     engine = GraphEngine(max_auto_steps=runtime.max_auto_steps)

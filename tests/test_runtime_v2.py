@@ -12,11 +12,13 @@ from austere.core.agents import build_react_graph
 from austere.core.artifacts import Artifact
 from austere.core.context.memory_store import ItemKind
 from austere.core.context.window import ContextWindow
+from austere.core.instructions import InstructionBundle
 from austere.core.llm import StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.llm_node import LLMNode
 from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
+from austere.core.prompts.catalog import REACT_FINAL_ANSWER_PROMPT, REACT_IDENTITY_PROMPT
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import HumanStateKey, is_awaiting_human
 from austere.core.runtime.interrupts import (
@@ -35,6 +37,7 @@ async def test_runtime_v2_injects_role_prompt_once_before_summary():
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,
+        instructions=InstructionBundle(),
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
     runtime.memory.append_message({"role": "user", "content": "hello"})
@@ -52,6 +55,7 @@ async def test_runtime_v2_keeps_role_prompt_after_summary_compaction():
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,
+        instructions=InstructionBundle(),
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
     runtime.memory.append_summary("<summary>older conversation</summary>")
@@ -63,6 +67,66 @@ async def test_runtime_v2_keeps_role_prompt_after_summary_compaction():
     assert window.messages[0] == {"role": "system", "content": ROLE_PROMPT}
     assert "<summary>older conversation</summary>" in window.messages[1]["content"]
     assert window.messages[2] == {"role": "user", "content": "continue"}
+
+
+@pytest.mark.asyncio
+async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("Project rule: keep CLI stable.", encoding="utf-8")
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        use_mcp=False,
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+    )
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    runtime.memory.append_message({"role": "user", "content": "hello"})
+
+    llm_context, _compact_context = runtime.build_context_builders()
+    window = await llm_context.build(runtime.memory, node_id="llm", run_id="run-1")
+
+    system_messages = [message for message in window.messages if message.get("role") == "system"]
+    assert len(system_messages) == 1
+    system = system_messages[0]["content"]
+    assert REACT_IDENTITY_PROMPT in system
+    assert REACT_FINAL_ANSWER_PROMPT in system
+    assert "Environment:" in system
+    assert f"cwd: {tmp_path.resolve(strict=False)}" in system
+    assert "Project rule: keep CLI stable." in system
+    assert "not-needed" not in system
+    assert window.messages[1] == {"role": "user", "content": "hello"}
+
+
+def test_runtime_v2_marks_execution_tools_only_when_configured(tmp_path):
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        use_mcp=True,
+        mcp_mode="sandbox",
+        mcp_servers=["safe"],
+        instruction_cwd=tmp_path,
+    )
+
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+
+    assert "mcp: enabled (sandbox)" in rendered
+    assert "shell env:" not in rendered
+
+
+def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        use_mcp=True,
+        mcp_mode="host",
+        mcp_servers=["safe", "bash"],
+        minimal_env=True,
+        env_allow=["PATH"],
+        instruction_cwd=tmp_path,
+    )
+
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+
+    assert "mcp: enabled (host)" in rendered
+    assert "shell env: minimal" in rendered
+    assert "shell env allowlist additions: PATH" in rendered
 
 
 class FinalOnlyLLM:
@@ -425,6 +489,7 @@ def _make_runtime() -> AgentRuntimeV2:
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,
+        instructions=InstructionBundle(),
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
     return runtime

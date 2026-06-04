@@ -11,6 +11,7 @@ from austere.app.runtime import AgentRuntimeV2
 from austere.core.agents import build_plannable_react_graph
 from austere.core.context.builders.adaptive import SUMMARY_HEADER, AdaptiveHistoryBuilder
 from austere.core.context.memory_store import MemoryStore
+from austere.core.instructions import InstructionBundle, resolve_instructions, static_instruction
 from austere.core.llm import StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.plan import (
@@ -157,6 +158,7 @@ def _runtime(tmp_path, llm=None, calls: list[str] | None = None) -> AgentRuntime
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         use_mcp=False,
         run_store_path=tmp_path / "runs",
+        instructions=InstructionBundle(),
     )
     runtime.llm = llm or FinalPlanLLM()
     runtime.executor = ToolExecutor(_provider(calls))
@@ -362,6 +364,36 @@ async def test_plan_context_reuses_adaptive_prior_context_without_react_system(t
     assert "new detail after summary" in rendered
     assert "old detail before summary" not in rendered
     assert "plan with adaptive context" in rendered
+
+
+@pytest.mark.asyncio
+async def test_plan_context_injects_runtime_instructions(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.instructions = resolve_instructions(
+        [
+            static_instruction(
+                "project",
+                "Project rule: plan before editing shared runners.",
+                priority=55,
+                source="AGENTS.md",
+                tags=frozenset({"project"}),
+            )
+        ]
+    )
+    runtime.begin_plan_turn("plan the runner change")
+    llm_context, compact_context = runtime.build_context_builders()
+    graph = build_plannable_react_graph(
+        runtime.llm,
+        runtime.executor,
+        llm_context=llm_context,
+        compact_context=compact_context,
+        instruction_layers=runtime.instruction_layers,
+    )
+
+    window = await graph.context_builder.build(runtime.memory, node_id="plan_draft", run_id=runtime.run.id)
+
+    assert "planner sub-agent" in window.messages[0]["content"]
+    assert "Project rule: plan before editing shared runners." in window.messages[0]["content"]
 
 
 @pytest.mark.asyncio
