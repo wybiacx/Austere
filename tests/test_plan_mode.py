@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from austere.app.frontend import NullFrontend
@@ -11,7 +13,13 @@ from austere.core.context.builders.adaptive import SUMMARY_HEADER, AdaptiveHisto
 from austere.core.context.memory_store import MemoryStore
 from austere.core.llm import StreamChunk
 from austere.core.orchestration.engine import GraphEngine
-from austere.core.runtime.plan import PlanReviewAction, PlanReviewResult, init_plan_state
+from austere.core.runtime.plan import (
+    PlanClarificationAction,
+    PlanClarificationResult,
+    PlanReviewAction,
+    PlanReviewResult,
+    init_plan_state,
+)
 from austere.core.runtime.run import Run
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
@@ -24,9 +32,9 @@ class PlanningLLM:
     def __init__(self):
         self.calls = []
 
-    async def generate_stream(self, messages, tools=None):
+    async def generate_stream(self, messages, tools=None, **kwargs):
         system = messages[0]["content"]
-        self.calls.append((system, messages, tools))
+        self.calls.append((system, messages, tools, kwargs))
         if "planner sub-agent" in system:
             text = "\n".join(str(message.get("content") or "") for message in messages)
             if not any(message.get("role") == "tool" for message in messages) and "Plan review" not in text:
@@ -34,21 +42,61 @@ class PlanningLLM:
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="read_file")
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"path": "config.toml"}')
             elif "retry" in text:
-                yield StreamChunk(delta_type="text", text="Plan v2\n1. Read config\n2. Call API with retry")
+                yield StreamChunk(
+                    delta_type="text",
+                    text=_draft_decision("Plan v2\n1. Read config\n2. Call API with retry"),
+                )
             else:
-                yield StreamChunk(delta_type="text", text="Plan v1\n1. Read config\n2. Call API")
+                yield StreamChunk(delta_type="text", text=_draft_decision("Plan v1\n1. Read config\n2. Call API"))
         else:
             yield StreamChunk(delta_type="text", text="executing approved plan")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
 
 class FinalPlanLLM:
-    async def generate_stream(self, messages, tools=None):
+    async def generate_stream(self, messages, tools=None, **kwargs):
         system = messages[0]["content"]
         if "planner sub-agent" in system:
-            yield StreamChunk(delta_type="text", text="Plan\n1. Inspect\n2. Execute")
+            yield StreamChunk(delta_type="text", text=_draft_decision("Plan\n1. Inspect\n2. Execute"))
         else:
             yield StreamChunk(delta_type="text", text="done")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+class ClarifyingPlanLLM:
+    def __init__(self):
+        self.calls = []
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        system = messages[0]["content"]
+        self.calls.append((system, messages, tools, kwargs))
+        if "planner sub-agent" in system:
+            text = "\n".join(str(message.get("content") or "") for message in messages)
+            if not any(message.get("role") == "tool" for message in messages):
+                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="read_1")
+                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="read_file")
+                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"path": "config.toml"}')
+            elif "Plan clarification answer" not in text:
+                yield StreamChunk(
+                    delta_type="text",
+                    text=json.dumps(
+                        {
+                            "decision": "clarify",
+                            "questions": [
+                                {
+                                    "id": "q1",
+                                    "question": "What risk level should the migration prefer?",
+                                    "why": "Risk tolerance changes the rollout plan.",
+                                }
+                            ],
+                            "plan": "",
+                        }
+                    ),
+                )
+            else:
+                yield StreamChunk(delta_type="text", text=_draft_decision("Plan\n1. Inspect\n2. Roll out safely"))
+        else:
+            yield StreamChunk(delta_type="text", text="executing clarified plan")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
 
@@ -60,6 +108,21 @@ class RecordingPlanReviewFrontend(NullFrontend):
     async def request_plan_review(self, request):
         self.requests.append(request)
         return PlanReviewResult(action=self.action, feedback="test review response")
+
+
+class RecordingPlanClarificationFrontend(NullFrontend):
+    def __init__(self, action: PlanClarificationAction | str, answer: str = "prefer low risk"):
+        self.action = action
+        self.answer = answer
+        self.requests = []
+
+    async def request_plan_clarification(self, request):
+        self.requests.append(request)
+        return PlanClarificationResult(action=self.action, answer=self.answer, feedback="test clarification response")
+
+
+def _draft_decision(plan: str) -> str:
+    return json.dumps({"decision": "draft", "questions": [], "plan": plan})
 
 
 def _provider(calls: list[str] | None = None) -> LocalToolProvider:
@@ -141,6 +204,63 @@ async def test_plan_graph_loops_through_tools_review_feedback_and_approved_react
         "llm",
         "human",
     ]
+
+
+@pytest.mark.asyncio
+async def test_plan_graph_clarifies_before_first_draft_and_then_executes():
+    calls: list[str] = []
+    memory = MemoryStore()
+    memory.append_message(
+        {"role": "user", "content": "ship the migration"},
+        metadata={"node_id": "plan_request", "run_id": "run_clarify"},
+    )
+    run = Run(id="run_clarify", memory=memory)
+    run.state.current_node = "plan_draft"
+    init_plan_state(run.state, "ship the migration")
+    llm = ClarifyingPlanLLM()
+    clarification_frontend = RecordingPlanClarificationFrontend(PlanClarificationAction.ANSWER)
+    reviews = []
+
+    def review(request):
+        reviews.append(request)
+        return PlanReviewResult(action="approve")
+
+    graph = build_plannable_react_graph(
+        llm,
+        ToolExecutor(_provider(calls)),
+        plan_clarification_callback=clarification_frontend.request_plan_clarification,
+        plan_review_callback=review,
+    )
+
+    await GraphEngine(max_steps=20).run(graph, run)
+
+    assert calls == ["read:config.toml"]
+    assert clarification_frontend.requests[0].questions[0].question == "What risk level should the migration prefer?"
+    assert reviews[0].plan_text == "Plan\n1. Inspect\n2. Roll out safely"
+    assert run.state.data["plan"]["status"] == "approved"
+    assert [step.node_id for step in run.state.steps] == [
+        "plan_draft",
+        "plan_tools",
+        "plan_draft",
+        "plan_clarify",
+        "plan_draft",
+        "plan_review",
+        "gate",
+        "llm",
+        "human",
+    ]
+
+    planner_calls = [messages for system, messages, _tools, _kwargs in llm.calls if "planner sub-agent" in system]
+    planner_kwargs = [kwargs for system, _messages, _tools, kwargs in llm.calls if "planner sub-agent" in system]
+    final_planner_context = "\n".join(str(message.get("content") or "") for message in planner_calls[-1])
+    assert "prefer low risk" in final_planner_context
+    assert all(kwargs["response_format"] == {"type": "json_object"} for kwargs in planner_kwargs)
+
+    react_window = await graph.context_builder.build(run.memory, node_id="llm", run_id=run.id)
+    react_context = "\n".join(str(message.get("content") or "") for message in react_window.messages)
+    assert "Plan\n1. Inspect\n2. Roll out safely" in react_context
+    assert "prefer low risk" not in react_context
+    assert "What risk level should the migration prefer?" not in react_context
 
 
 @pytest.mark.asyncio
@@ -358,6 +478,118 @@ async def test_headless_plan_command_cancels_at_review(tmp_path):
     assert runtime.run.state.data["plan"]["current"] == "Plan\n1. Inspect\n2. Execute"
     assert runtime.run.state.data["plan"]["status"] == "canceled"
     assert runtime.run.state.data["plan"]["cancel_reason"] == "plan review unavailable"
+
+
+@pytest.mark.asyncio
+async def test_headless_plan_clarification_defers_at_clarify(tmp_path):
+    calls: list[str] = []
+    runtime = _runtime(tmp_path, llm=ClarifyingPlanLLM(), calls=calls)
+
+    await run_plan_v2(runtime, "ship the migration", NullFrontend())
+
+    assert calls == ["read:config.toml"]
+    assert runtime.run.state.done is False
+    assert runtime.run.state.current_node == "plan_clarify"
+    assert runtime.run.state.data["plan"]["status"] == "clarify"
+    assert runtime.run.state.data["plan"]["clarification_questions"][0]["question"] == (
+        "What risk level should the migration prefer?"
+    )
+    assert runtime.can_resume() is True
+
+
+@pytest.mark.asyncio
+async def test_plan_decision_invalid_json_retries_and_accepts_fenced_json(tmp_path):
+    class InvalidThenFencedJsonLLM:
+        def __init__(self):
+            self.planner_calls = 0
+
+        async def generate_stream(self, messages, tools=None, **kwargs):
+            system = messages[0]["content"]
+            if "planner sub-agent" in system:
+                self.planner_calls += 1
+                if self.planner_calls == 1:
+                    yield StreamChunk(delta_type="text", text="not json")
+                else:
+                    yield StreamChunk(
+                        delta_type="text",
+                        text='```json\n{"decision":"draft","questions":[],"plan":"Plan\\n1. Repair"}\n```',
+                    )
+            else:
+                yield StreamChunk(delta_type="text", text="done")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    reviews = []
+    runtime = _runtime(tmp_path, llm=InvalidThenFencedJsonLLM())
+    runtime.begin_plan_turn("repair parser output")
+    graph = build_plannable_react_graph(
+        runtime.llm,
+        runtime.executor,
+        plan_review_callback=lambda request: reviews.append(request) or PlanReviewResult(action="approve"),
+    )
+
+    await GraphEngine(max_steps=10).run(graph, runtime.run)
+
+    assert reviews[0].plan_text == "Plan\n1. Repair"
+    assert [step.output.outcome for step in runtime.run.state.steps[:2]] == ["retry", "review"]
+    rendered = "\n".join(
+        str(item.content.get("content") or "") for item in runtime.memory.items() if item.kind == "message"
+    )
+    assert "Planner output was not a valid structured decision." in rendered
+
+
+@pytest.mark.asyncio
+async def test_plan_decision_second_invalid_json_falls_back_to_raw_draft(tmp_path):
+    class AlwaysInvalidPlanLLM:
+        def __init__(self):
+            self.planner_calls = 0
+
+        async def generate_stream(self, messages, tools=None, **kwargs):
+            system = messages[0]["content"]
+            if "planner sub-agent" in system:
+                self.planner_calls += 1
+                text = "not json" if self.planner_calls == 1 else "Raw fallback plan"
+                yield StreamChunk(delta_type="text", text=text)
+            else:
+                yield StreamChunk(delta_type="text", text="done")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    reviews = []
+    runtime = _runtime(tmp_path, llm=AlwaysInvalidPlanLLM())
+    runtime.begin_plan_turn("fallback parser output")
+    graph = build_plannable_react_graph(
+        runtime.llm,
+        runtime.executor,
+        plan_review_callback=lambda request: reviews.append(request) or PlanReviewResult(action="approve"),
+    )
+
+    await GraphEngine(max_steps=10).run(graph, runtime.run)
+
+    assert reviews[0].plan_text == "Raw fallback plan"
+    assert runtime.run.state.data["plan"]["current"] == "Raw fallback plan"
+
+
+@pytest.mark.asyncio
+async def test_plan_decision_repeated_empty_structured_output_cancels(tmp_path):
+    class EmptyPlanLLM:
+        async def generate_stream(self, messages, tools=None, **kwargs):
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    reviews = []
+    runtime = _runtime(tmp_path, llm=EmptyPlanLLM())
+    runtime.begin_plan_turn("empty parser output")
+    graph = build_plannable_react_graph(
+        runtime.llm,
+        runtime.executor,
+        plan_review_callback=lambda request: reviews.append(request) or PlanReviewResult(action="approve"),
+    )
+
+    await GraphEngine(max_steps=10).run(graph, runtime.run)
+
+    assert reviews == []
+    assert runtime.run.state.done is True
+    assert runtime.run.state.current_node is None
+    assert runtime.run.state.data["plan"]["status"] == "canceled"
+    assert runtime.run.state.data["plan"]["cancel_reason"] == "planner returned empty structured output"
 
 
 @pytest.mark.asyncio

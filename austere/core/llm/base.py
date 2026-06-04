@@ -32,11 +32,11 @@ class BaseLLM(ABC):
         self.kwargs = kwargs
 
     @abstractmethod
-    async def generate(self, messages: list[dict], tools: list[dict] | None = None) -> LLMCallResult:
+    async def generate(self, messages: list[dict], tools: list[dict] | None = None, **kwargs) -> LLMCallResult:
         pass
 
     @abstractmethod
     async def generate_stream(
-        self, messages: list[dict], tools: list[dict] | None = None
+        self, messages: list[dict], tools: list[dict] | None = None, **kwargs
     ) -> AsyncIterator[StreamChunk]:
         pass

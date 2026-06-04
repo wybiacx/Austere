@@ -22,7 +22,7 @@ austere/
 │   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet 字段）
 │   ├── runners.py              # run_react_v2 / run_plan_v2 / resume_react_v2，frontend 参数默认 NULL_FRONTEND/EventSink
 │   ├── repl.py                 # REPL loop 和 slash commands；接受 Frontend，调用 build_*_view 后传 view model
-│   ├── frontend.py             # Frontend Protocol（含 PlanReviewUI）+ NullFrontend
+│   ├── frontend.py             # Frontend Protocol（含 PlanClarificationUI / PlanReviewUI）+ NullFrontend
 │   └── views.py                # slash-command 屏的 view-model dataclass + build_*_view 构造器
 ├── tui/
 │   ├── frontend.py             # TerminalFrontend（Frontend Protocol 的终端实现）
@@ -103,17 +103,18 @@ plannable ReAct 在 `gate` / `llm` / `compact` 外包一层 `ReactPlanFilterCont
 - 通过 conditional route / direct edge 选择下一 node
 - 在 node boundary 调用 checkpoint
 
-内置节点包括 `ContextGateNode`、`LLMNode`、`ToolNode`、`SummarizeNode`、`HumanNode`、`PlanDraftNode`、`PlanToolNode`、`PlanReviewNode`。
+内置节点包括 `ContextGateNode`、`LLMNode`、`LLMStructNode`、`ToolNode`、`SummarizeNode`、`HumanNode`、`PlanDraftNode`、`PlanToolNode`、`PlanClarifyNode`、`PlanReviewNode`。
 
 `austere/core/agents/plannable_react.py` 复用 ReAct 图，并新增 planner 子图：
 
 ```text
-plan_draft -> [plan_tools | plan_review]
+plan_draft -> [plan_tools | plan_clarify | plan_review]
 plan_tools -> plan_draft
+plan_clarify -> plan_draft
 plan_review -> [gate | plan_draft | stop]
 ```
 
-`PlanToolNode` 使用 `PlanningToolExecutor`，它只允许 planner 看到和调用 `SAFE` / `READS_FS` 工具，并继续委托原 `PolicySet` 做 allow/deny/approval。
+`PlanDraftNode` 通过 `LLMStructNode` 调用 planner LLM，并为该次调用传入 `response_format={"type":"json_object"}`。`PlanToolNode` 使用 `PlanningToolExecutor`，它只允许 planner 看到和调用 `SAFE` / `READS_FS` 工具，并继续委托原 `PolicySet` 做 allow/deny/approval。`PlanClarifyNode` 通过 frontend 协议在第一版 draft 前收集必要用户澄清，回答仍标记为 plan-internal。
 
 ## Tools 和 MCP
 
@@ -167,11 +168,12 @@ POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 s
 - `EventSink`：`on_event` / `reset_event_stream` / `flush_display`，由 `runners.py` 使用
 - `PromptIO`：`read_prompt` / `wait_for_stop_signal`
 - `ApprovalUI`：`request_tool_approval`，由 `ToolExecutor` 通过 approval_callback 调用
+- `PlanClarificationUI`：`request_plan_clarification`，由 `PlanClarifyNode` 调用，返回 answer/defer/cancel
 - `PlanReviewUI`：`request_plan_review`，由 `PlanReviewNode` 调用，返回 approve/reject/chat/cancel
 - `Screens`：`print_banner` / `print_help` / `print_messages` 等静态屏；除 banner 外都接受 `austere.app.views` 的 view-model dataclass
 - `StatusBar`：`set_status` / `is_approval_auto` / `toggle_approval_auto`
 
-`StopSignal` 是 app↔frontend 的 UI-neutral 停止信号。`NullFrontend` 是所有方法 no-op 的 fail-safe 默认实现（`request_tool_approval` 返回 denied 而非 auto-approve，`request_plan_review` 返回 cancel，`wait_for_stop_signal` 永不返回）。`run_react_v2`、`run_plan_v2` 和 `resume_react_v2` 都支持无 UI 的 headless / SDK 调用。
+`StopSignal` 是 app↔frontend 的 UI-neutral 停止信号。`NullFrontend` 是所有方法 no-op 的 fail-safe 默认实现（`request_tool_approval` 返回 denied 而非 auto-approve，`request_plan_clarification` 返回 defer，`request_plan_review` 返回 cancel，`wait_for_stop_signal` 永不返回）。`run_react_v2`、`run_plan_v2` 和 `resume_react_v2` 都支持无 UI 的 headless / SDK 调用。
 
 `austere/app/views.py` 定义 slash-command 屏的 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `ReplayView`）和对应 `build_*_view(runtime|memory)` 构造函数。`repl.py` 在调用 `frontend.print_*` 前先转换，把 `runtime.executor.provider.list()` / `runtime.list_saved_runs()` / `memory.items()` 这些"读 app/core 内部"的动作全部收敛到 app 层。
 
@@ -189,7 +191,7 @@ POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 s
 其余 TUI 模块仍保留 TUI 内部职责：
 
 - streaming `TEXT_DELTA` 进入 `DisplayManager.feed_markdown()`
-- `plan_draft` 的 `TEXT_DELTA` 只显示 thinking spinner；完整草稿由 plan review 面板展示
+- `plan_draft` 的 `TEXT_DELTA` 只显示 thinking spinner；澄清问题由 plan clarification 面板展示，完整草稿由 plan review 面板展示
 - `THINKING_DELTA` 显示 spinner，不打印原始 reasoning
 - tool call/result 通过 `tool_renderers.py` 注册表渲染
 - read-only filesystem 成功结果默认静默
@@ -200,7 +202,7 @@ POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 s
 
 approval 面板曾位于独立的 `tui/approval.py`，现已并入 `TerminalFrontend.request_tool_approval`。auto-approve 短路也已从 UI 层迁到 `ToolExecutor._approve`（基于 `PolicySet.auto_approve`）。
 
-plan review 面板位于 `TerminalFrontend.request_plan_review`，用 Rich Markdown 展示当前计划版本，并通过 prompt_toolkit 菜单返回 approve、reject with feedback 或 chat with planner；Esc/Ctrl-C 返回 cancel。这个菜单不绑定 Shift+Tab，避免把批准计划和工具 auto-approve 混为一类操作。
+plan clarification 面板位于 `TerminalFrontend.request_plan_clarification`，用 Rich Markdown 展示问题并读取一次性回答；空回答或 Ctrl-C 返回 defer。plan review 面板位于 `TerminalFrontend.request_plan_review`，用 Rich Markdown 展示当前计划版本，并通过 prompt_toolkit 菜单返回 approve、reject with feedback 或 chat with planner；Esc/Ctrl-C 返回 defer。这个菜单不绑定 Shift+Tab，避免把批准计划和工具 auto-approve 混为一类操作。
 
 运行中的轮次由 `TerminalFrontend.wait_for_stop_signal()` 监听 `Esc`。该方法只返回 `StopSignal`；真正的取消和状态写入在 `austere/app/repl.py`，状态键统一来自 `austere.core.runtime.interrupts.InterruptStateKey`。LLM 停止产生 partial assistant message + interrupted metadata；工具停止产生 denied/canceled `ToolObservation`。
 

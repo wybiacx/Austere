@@ -29,7 +29,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - M4：typed runtime event 接入 Rich TUI，并通过 `austere` CLI 提供 ReAct REPL。
 - M5：实现 schema-versioned run snapshot、`FileRunStore`、node-boundary checkpoint/resume、`/runs`、`/save`、`/resume` 和 CLI `--resume`。
 - M5 后续硬化：pending tool calls 中断后记录 `InterruptStateKey.CANCEL_REASON`，下一次 redirect prompt 前合成 denied tool observations；snapshot 顶层事件去重，只保留 graph-level events；TUI 支持 `Esc` 停止当前轮；ReAct 引入 `HumanNode` 和 graph pause，让普通最终回复后等待下一条用户输入。
-- M6：产品化 `/plan <task>` planner 子图；planner 只使用 safe/read-only tools，前端提供独立 plan review，approve 后把批准计划交给 ReAct 执行，reject/chat 回到 planner 修订。
+- M6：产品化 `/plan <task>` planner 子图；planner 只使用 safe/read-only tools，前端提供独立 clarification 和 plan review，approve 后把批准计划交给 ReAct 执行，clarify/reject/chat 回到 planner 修订。
 
 ## 当前核心原则
 
@@ -47,7 +47,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - 用户停止当前轮是 `Frontend.wait_for_stop_signal()` 返回的 UI-neutral `StopSignal`；app 层负责取消 graph task 并写入 `RunState.data`，core 节点只读取 `austere.core.runtime.interrupts` 中的状态枚举。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 的 view-model dataclass；tui renderer 不直接读 runtime/memory/provider/persistence 对象，第二种前端（Web/SDK）可以复用同一组 view model。
 - approval auto/manual 是 `PolicySet.auto_approve` 字段，由 `ToolExecutor` 读取；前端只负责翻这个 flag，不再持有自己的审批模式全局状态。
-- plan review 是独立前端协议，不复用工具 approval；`NullFrontend` 默认 cancel，TUI review 菜单不绑定 Shift+Tab auto-approve。
+- plan clarification 和 plan review 是独立前端协议，不复用工具 approval；`NullFrontend` 对 clarification 默认 defer、对 review 默认 cancel，TUI review 菜单不绑定 Shift+Tab auto-approve。
 - plan-mode 内部消息用 `plan_internal=True` metadata 保留在 memory 中，但执行 ReAct context 只接收 `react_context=True` 的批准计划。
 
 ## 当前默认体验

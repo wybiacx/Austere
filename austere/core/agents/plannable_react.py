@@ -11,8 +11,8 @@ from austere.core.llm import BaseLLM
 from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
 from austere.core.orchestration.node import NodeResult
-from austere.core.orchestration.nodes import PlanDraftNode, PlanReviewNode, PlanToolNode
-from austere.core.orchestration.nodes.plan_node import PlanReviewCallback
+from austere.core.orchestration.nodes import PlanClarifyNode, PlanDraftNode, PlanReviewNode, PlanToolNode
+from austere.core.orchestration.nodes.plan_node import PlanClarificationCallback, PlanReviewCallback
 from austere.core.orchestration.spec import CompiledGraph
 from austere.core.runtime.run import Run
 from austere.core.tools.executor import ApprovalCallback, ToolExecutor
@@ -29,11 +29,26 @@ You are in planning mode only: inspect read-only context when useful, but do not
 perform the actual implementation or make state changes.
 
 Rules:
-- Output only the current plan in Markdown.
 - Keep the plan specific enough that the execution agent can follow it.
 - Incorporate review feedback from the user.
 - If you use tools, use them only to inspect or verify facts needed for the plan.
 - Do not claim that implementation, tests, writes, or external actions have been done.
+- Before drafting, use safe/read-only tools to resolve facts that are discoverable
+  from the repository, system, or available context.
+- Ask Socratic clarification questions only for necessary information that the
+  user must decide, such as intent, constraints, priorities, risk tolerance, or
+  acceptance criteria. Do not ask the user to confirm facts you can inspect.
+- Ask at most 3 clarification questions per round. Make each question open but
+  specific, and include why the answer changes the plan.
+- If you can proceed with explicit assumptions, produce a draft plan and state
+  those assumptions in the plan instead of blocking for clarification.
+- When you do not call tools, output only one JSON object in this exact shape:
+
+Clarify:
+{"decision":"clarify","questions":[{"id":"q1","question":"...","why":"..."}],"plan":""}
+
+Draft:
+{"decision":"draft","questions":[],"plan":"Markdown plan..."}
 """
 
 _PLAN_ALLOWED_RISKS = frozenset({RiskLevel.SAFE, RiskLevel.READS_FS})
@@ -149,6 +164,10 @@ class PlanDraftContextBuilder(ContextBuilder):
 def _plan_draft_route(run: Run, _current: str, _result: NodeResult) -> str:
     if run.state.pending_tool_calls:
         return "tools"
+    if _result.outcome == "clarify":
+        return "clarify"
+    if _result.outcome == "retry":
+        return "retry"
     return "review"
 
 
@@ -187,7 +206,7 @@ def _plan_loop_messages(items: list, run_id: str | None) -> list[dict[str, Any]]
         node_id = item.metadata.get("node_id")
         if not _matches_run(item.metadata.get("run_id"), run_id):
             continue
-        if item.kind == ItemKind.MESSAGE and node_id in {"plan_request", "plan_draft", "plan_review"}:
+        if item.kind == ItemKind.MESSAGE and node_id in {"plan_request", "plan_draft", "plan_clarify", "plan_review"}:
             messages.append(item.content)
         elif item.kind == ItemKind.TOOL_RESULT and node_id == "plan_tools":
             messages.append(item.content.to_message())
@@ -247,6 +266,7 @@ def build_plannable_react_graph(
     llm: BaseLLM,
     tool_executor: ToolExecutor,
     *,
+    plan_clarification_callback: PlanClarificationCallback | None = None,
     plan_review_callback: PlanReviewCallback | None = None,
     llm_context=None,
     compact_context=None,
@@ -268,6 +288,7 @@ def build_plannable_react_graph(
         **react.graph.nodes,
         "plan_draft": PlanDraftNode("plan_draft", llm),
         "plan_tools": PlanToolNode("plan_tools", plan_executor),
+        "plan_clarify": PlanClarifyNode("plan_clarify", plan_clarification_callback),
         "plan_review": PlanReviewNode("plan_review", plan_review_callback),
     }
     graph = Graph(
@@ -278,7 +299,7 @@ def build_plannable_react_graph(
             ConditionalRoute(
                 "plan_draft",
                 _plan_draft_route,
-                {"tools": "plan_tools", "review": "plan_review"},
+                {"tools": "plan_tools", "clarify": "plan_clarify", "retry": "plan_draft", "review": "plan_review"},
                 name="plan_draft_route",
             ),
             ConditionalRoute(
@@ -291,6 +312,7 @@ def build_plannable_react_graph(
         edges=[
             *react.graph.edges,
             Edge("plan_tools", "plan_draft"),
+            Edge("plan_clarify", "plan_draft"),
         ],
         metadata={**react.graph.metadata, "plan_mode": True},
     )
@@ -307,6 +329,7 @@ def build_plannable_react_graph(
                 token_counter=TiktokenCounter(),
             ),
             "plan_tools": NullContextBuilder(),
+            "plan_clarify": NullContextBuilder(),
             "plan_review": NullContextBuilder(),
         }
     )

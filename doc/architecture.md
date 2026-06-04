@@ -17,9 +17,9 @@ austere/
 
 `austere.core` 是可复用运行时层：
 
-- `runtime/`：`Run`、`RunState`、`Step`、`StepOutput`、`Usage`、`Event`、`EventKind`、plan review/state helper
+- `runtime/`：`Run`、`RunState`、`Step`、`StepOutput`、`Usage`、`Event`、`EventKind`、plan clarification/review/state helper
 - `orchestration/`：`Graph`、`Edge`、`ConditionalRoute`、`CompiledGraph`、`GraphEngine`、`Node`
-- `orchestration/nodes/`：`ContextGateNode`、`LLMNode`、`ToolNode`、`SummarizeNode`、`HumanNode`、`PlanDraftNode`、`PlanToolNode`、`PlanReviewNode`
+- `orchestration/nodes/`：`ContextGateNode`、`LLMNode`、`LLMStructNode`、`ToolNode`、`SummarizeNode`、`HumanNode`、`PlanDraftNode`、`PlanToolNode`、`PlanClarifyNode`、`PlanReviewNode`
 - `context/`：`MemoryStore`、`ContextWindow`、`AdaptiveHistoryBuilder`、`FullHistoryBuilder`、token counter
 - `artifacts/`：`Artifact`、`ArtifactRef`、`ArtifactStore`、`InMemoryArtifactStore`
 - `llm/`：OpenAI-compatible adapter、DeepSeek/OpenRouter/local provider、`LLMFactory`
@@ -36,7 +36,7 @@ austere/
 - `runtime.py`：`AgentRuntimeV2`，装配 LLM、provider、executor、run store、context builder 和 `PolicySet`
 - `runners.py`：普通 ReAct、plan turn 和 resume 执行；`run_plan_v2` 从 `plan_draft` 入口启动 planner 子图
 - `repl.py`：slash command REPL；接受 `frontend: Frontend`，所有用户可见输出/输入都走 frontend 方法
-- `frontend.py`：`Frontend` Protocol（拆成 `EventSink` / `PromptIO` / `ApprovalUI` / `PlanReviewUI` / `Screens` / `StatusBar` 子 Protocol）+ `StopSignal` + `NullFrontend` 默认实现
+- `frontend.py`：`Frontend` Protocol（拆成 `EventSink` / `PromptIO` / `ApprovalUI` / `PlanClarificationUI` / `PlanReviewUI` / `Screens` / `StatusBar` 子 Protocol）+ `StopSignal` + `NullFrontend` 默认实现
 - `views.py`：slash command 屏的 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `ReplayView`）和对应的 `build_*_view(runtime|memory)` 构造函数；`repl.py` 在调用 `frontend.print_*` 前先转换，使 tui renderer 不必读 runtime/memory 内部
 
 CLI 的普通输入路径仍是 ReAct；`/plan <task>` 接入 plannable ReAct 的 planner 子图。`austere.core.agents` 同时暴露 `build_react_graph` 和 `build_plannable_react_graph`。
@@ -67,12 +67,13 @@ approval 面板是 `TerminalFrontend.request_tool_approval` 的一部分，不�
 planner 子图拓扑：
 
 ```text
-plan_draft -> [plan_tools | plan_review]
+plan_draft -> [plan_tools | plan_clarify | plan_review]
 plan_tools -> plan_draft
+plan_clarify -> plan_draft
 plan_review -> [gate | plan_draft | stop]
 ```
 
-`PlanDraftNode` 使用 planner system prompt 生成 Markdown 计划；它的 context 先用普通 ReAct `llm` context builder（通常是 `AdaptiveHistoryBuilder`）投影 `/plan` 前的可见对话上下文，再包含当前 plan loop 的 request、draft、review feedback 和 `plan_tools` observation。如果模型请求工具，则进入 `PlanToolNode`。planner 的工具 provider 是 runtime provider 的只读视图，只列出 `SAFE` / `READS_FS` 工具，并继续走同一份 `PolicySet`。`PlanReviewNode` 调用 `Frontend.request_plan_review()`：approve 时把 approved plan 写入 `state.data["plan"]`，并追加一条 `react_context=True` / `plan_approved=True` 的 user message；reject/chat 会把反馈作为 plan-internal user message 写回并回到 `plan_draft`；cancel 或未知 action 标记计划 canceled 并结束当前图。
+`PlanDraftNode` 使用 planner system prompt 和 `LLMStructNode` 输出结构化 JSON decision；`LLMStructNode` 调用 LLM 时传入 `response_format={"type":"json_object"}`。需要用户澄清时路由到 `PlanClarifyNode`，可以计划时把 JSON 中的 Markdown plan 送到 review。它的 context 先用普通 ReAct `llm` context builder（通常是 `AdaptiveHistoryBuilder`）投影 `/plan` 前的可见对话上下文，再包含当前 plan loop 的 request、draft、clarification answer、review feedback 和 `plan_tools` observation。如果模型请求工具，则进入 `PlanToolNode`。planner 的工具 provider 是 runtime provider 的只读视图，只列出 `SAFE` / `READS_FS` 工具，并继续走同一份 `PolicySet`。`PlanClarifyNode` 调用 `Frontend.request_plan_clarification()`：answer 会作为 plan-internal user message 写回并回到 `plan_draft`；defer 会暂停在 `plan_clarify`；cancel 会标记计划 canceled 并结束当前图。`PlanReviewNode` 调用 `Frontend.request_plan_review()`：approve 时把 approved plan 写入 `state.data["plan"]`，并追加一条 `react_context=True` / `plan_approved=True` 的 user message；reject/chat 会把反馈作为 plan-internal user message 写回并回到 `plan_draft`；cancel 或未知 action 标记计划 canceled 并结束当前图。
 
 ReAct context builder 会过滤 `plan_internal=True` 的 memory item，只保留显式带 `react_context=True` 的批准计划。因此执行 agent 看到的是“用户批准了以下计划”，不会看到 planner 草稿、审阅反馈或只读工具观察。
 
@@ -98,7 +99,7 @@ snapshot 不序列化 `CompiledGraph`、node callable、LLM/provider/executor �
 
 ReAct 的普通最终回复会路由到 `HumanNode`，暂停在 `current_node="human"` 并设置 `awaiting_human`。这是等待用户输入的 pause，不是完成状态：snapshot 中 `done=false`，`/runs` 显示 `waiting`。加载 waiting run 后，用户输入下一条普通消息时会设置 `human_input_ready`，再从 `human -> gate` 继续。
 
-plan review 依赖当前 frontend 的审阅回调：snapshot 可能在 node boundary 停在 `current_node="plan_review"`、`state.data["plan"]["status"]="review"`。恢复时不会序列化 review callback；app 层重新装配 graph，并通过当前 frontend 再次请求审阅。TUI Esc/Ctrl-C 会返回 cancel，把计划标记为 `canceled` 并结束图；headless `NullFrontend` 也会返回 cancel，避免自动执行未审阅计划。普通新输入会按普通 ReAct 输入继续。
+plan clarification/review 依赖当前 frontend 的回调：snapshot 可能在 node boundary 停在 `current_node="plan_clarify"` 或 `current_node="plan_review"`。恢复时不会序列化 callback；app 层重新装配 graph，并通过当前 frontend 再次请求澄清或审阅。TUI clarification 空回答或 Ctrl-C、review Esc/Ctrl-C 都会返回 defer 并保持 pause；headless `NullFrontend` 对 clarification 返回 defer、对 review 返回 cancel，避免无 UI 场景自动执行未审阅计划。普通新输入会按普通 ReAct 输入继续。
 
 LLM stream 阶段收到用户 stop 时，`LLMNode` 保存已生成的可见文本并附加停止 marker，同时通过 `NodeResult.message_metadata` 写入 `interrupted` / `partial` / `reason` / `canceled_by` 等 memory metadata。工具阶段收到用户 stop 时，`ToolNode` 保留已完成 observation，并把当前和剩余 tool calls 记录为 denied/canceled observation。
 

@@ -32,13 +32,14 @@ class OpenAICompatibleLLM(BaseLLM):
         )
 
     async def generate_stream(
-        self, messages: list[dict], tools: list[dict] | None = None
+        self, messages: list[dict], tools: list[dict] | None = None, **kwargs
     ) -> AsyncIterator[StreamChunk]:
         client_kwargs = {
             "model": self.model_name,
             "messages": messages,
             "stream": True,
             **self.kwargs,
+            **kwargs,
         }
         client_kwargs.setdefault("stream_options", {"include_usage": True})
 

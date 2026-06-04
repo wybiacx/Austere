@@ -30,7 +30,14 @@ from rich.text import Text
 from austere.app.frontend import StopSignal
 from austere.app.views import MessagesView, ReplayView, RunsView, StatsView, SummaryView, ToolsView
 from austere.core.runtime.event import Event
-from austere.core.runtime.plan import PlanReviewAction, PlanReviewRequest, PlanReviewResult
+from austere.core.runtime.plan import (
+    PlanClarificationAction,
+    PlanClarificationRequest,
+    PlanClarificationResult,
+    PlanReviewAction,
+    PlanReviewRequest,
+    PlanReviewResult,
+)
 from austere.core.tools.approval import ToolApprovalResult
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.policy import PolicySet
@@ -190,6 +197,42 @@ class TerminalFrontend:
                 continue_graph=True,
             )
         return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
+
+    async def request_plan_clarification(self, request: PlanClarificationRequest) -> PlanClarificationResult:
+        get_display().hide()
+
+        title = Text()
+        title.append("plan clarify", style="approval.title")
+        title.append("  ·  ", style="muted")
+        title.append(f"round {request.round}", style="approval.title")
+
+        lines: list[str] = []
+        for index, question in enumerate(request.questions, start=1):
+            lines.append(f"{index}. **{question.question}**")
+            if question.why:
+                lines.append(f"   - {question.why}")
+        panel = Panel(
+            Markdown("\n".join(lines) or "(no clarification questions)"),
+            title=title,
+            title_align="left",
+            border_style="approval.border",
+            padding=(1, 3),
+        )
+        console = get_console()
+        console.print()
+        console.print(panel)
+        console.print()
+
+        try:
+            answer = (await self.read_prompt("clarify")).strip()
+        except (EOFError, KeyboardInterrupt):
+            answer = ""
+        if not answer:
+            return PlanClarificationResult(
+                action=PlanClarificationAction.DEFER,
+                feedback="plan clarification deferred",
+            )
+        return PlanClarificationResult(action=PlanClarificationAction.ANSWER, answer=answer)
 
     async def request_plan_review(self, request: PlanReviewRequest) -> PlanReviewResult:
         get_display().hide()

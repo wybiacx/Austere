@@ -9,7 +9,7 @@ from austere.app.runtime import AgentRuntimeV2
 from austere.core.agents import build_plannable_react_graph
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.interrupts import InterruptStateKey
-from austere.core.runtime.plan import PlanReviewResult
+from austere.core.runtime.plan import PlanClarificationResult, PlanReviewResult
 from austere.core.runtime.run import Run
 
 
@@ -112,6 +112,7 @@ async def _run_current_react(runtime: AgentRuntimeV2, run: Run, frontend: EventS
     graph = build_plannable_react_graph(
         runtime.llm,
         runtime.executor,
+        plan_clarification_callback=getattr(frontend, "request_plan_clarification", _defer_plan_clarification),
         plan_review_callback=getattr(frontend, "request_plan_review", _cancel_plan_review),
         llm_context=llm_context,
         compact_context=compact_context,
@@ -128,3 +129,7 @@ async def _run_current_react(runtime: AgentRuntimeV2, run: Run, frontend: EventS
 
 async def _cancel_plan_review(_request) -> PlanReviewResult:
     return PlanReviewResult(action="cancel", feedback="plan review unavailable")
+
+
+async def _defer_plan_clarification(_request) -> PlanClarificationResult:
+    return PlanClarificationResult(action="defer", feedback="plan clarification unavailable")

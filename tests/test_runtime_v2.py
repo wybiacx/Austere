@@ -11,10 +11,13 @@ from austere.app.runtime import AgentRuntimeV2
 from austere.core.agents import build_react_graph
 from austere.core.artifacts import Artifact
 from austere.core.context.memory_store import ItemKind
+from austere.core.context.window import ContextWindow
 from austere.core.llm import StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.llm_node import LLMNode
+from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
+from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import HumanStateKey, is_awaiting_human
 from austere.core.runtime.interrupts import (
     InterruptMessage,
@@ -89,6 +92,16 @@ class SlowNoTextLLM:
             yield StreamChunk(delta_type="done")
 
 
+class RecordingStructLLM:
+    def __init__(self):
+        self.calls = []
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        self.calls.append((messages, tools, kwargs))
+        yield StreamChunk(delta_type="text", text='{"ok":true}')
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
+
+
 def test_runtime_v2_default_run_store_is_under_home_austere():
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
@@ -135,6 +148,29 @@ async def test_llm_node_user_stop_suppresses_partial_message():
         }
     }
     assert result.output_text == "partial"
+
+
+@pytest.mark.asyncio
+async def test_llm_struct_node_requests_json_object_response_format():
+    runtime = _make_runtime()
+    llm = RecordingStructLLM()
+    node = LLMStructNode("plan_draft", llm)
+    events = []
+    ctx = NodeContext(
+        window=ContextWindow(messages=[{"role": "system", "content": "Return JSON."}]),
+        memory=runtime.memory,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="plan_draft",
+        emit=lambda kind, payload: events.append((kind, payload)),
+    )
+
+    result = await node.run(ctx)
+
+    assert result.output_text == '{"ok":true}'
+    assert llm.calls[0][2]["response_format"] == {"type": "json_object"}
+    assert [kind for kind, _payload in events if kind in {EventKind.TEXT_DELTA, EventKind.CONTENT}] == []
 
 
 @pytest.mark.asyncio

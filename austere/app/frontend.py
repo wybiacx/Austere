@@ -19,7 +19,12 @@ from typing import Any, Protocol, runtime_checkable
 
 from austere.app.views import MessagesView, ReplayView, RunsView, StatsView, SummaryView, ToolsView
 from austere.core.runtime.event import Event
-from austere.core.runtime.plan import PlanReviewRequest, PlanReviewResult
+from austere.core.runtime.plan import (
+    PlanClarificationRequest,
+    PlanClarificationResult,
+    PlanReviewRequest,
+    PlanReviewResult,
+)
 from austere.core.tools.approval import ToolApprovalResult
 from austere.core.tools.invocation import ToolInvocation
 
@@ -57,6 +62,11 @@ class ApprovalUI(Protocol):
 
 
 @runtime_checkable
+class PlanClarificationUI(Protocol):
+    async def request_plan_clarification(self, request: PlanClarificationRequest) -> PlanClarificationResult: ...
+
+
+@runtime_checkable
 class PlanReviewUI(Protocol):
     async def request_plan_review(self, request: PlanReviewRequest) -> PlanReviewResult: ...
 
@@ -85,7 +95,7 @@ class StatusBar(Protocol):
     def toggle_approval_auto(self) -> bool: ...
 
 
-class Frontend(EventSink, PromptIO, ApprovalUI, PlanReviewUI, Screens, StatusBar, Protocol):
+class Frontend(EventSink, PromptIO, ApprovalUI, PlanClarificationUI, PlanReviewUI, Screens, StatusBar, Protocol):
     """Full frontend facade used by the REPL."""
 
 
@@ -115,6 +125,9 @@ class NullFrontend:
 
     async def request_tool_approval(self, invocation: ToolInvocation) -> ToolApprovalResult:
         return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
+
+    async def request_plan_clarification(self, request: PlanClarificationRequest) -> PlanClarificationResult:
+        return PlanClarificationResult(action="defer", feedback="plan clarification unavailable")
 
     async def request_plan_review(self, request: PlanReviewRequest) -> PlanReviewResult:
         return PlanReviewResult(action="cancel", feedback="plan review unavailable")
