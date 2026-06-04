@@ -14,11 +14,12 @@ austere/
 │   ├── mcp/servers/            # safe/filesystem/bash/shell stdio MCP server
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
 │   ├── persistence/            # RunSnapshot、RunStore、FileRunStore、codec
+│   ├── prompts/                # prompt catalog、profile、assembler
 │   ├── runtime/                # Run、RunState、Step、Event、plan state
 │   └── tools/                  # ToolProvider、ToolExecutor、PolicySet、MCP provider
 ├── app/
 │   ├── cli.py                  # austere CLI；唯一装配 TerminalFrontend 的 app 文件
-│   ├── config.py               # provider/model/env/role prompt
+│   ├── config.py               # provider/model/env config（ROLE_PROMPT 从 core.prompts 兼容导出）
 │   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet 字段）
 │   ├── runners.py              # run_react_v2 / run_plan_v2 / resume_react_v2，frontend 参数默认 NULL_FRONTEND/EventSink
 │   ├── repl.py                 # REPL loop 和 slash commands；接受 Frontend，调用 build_*_view 后传 view model
@@ -76,6 +77,8 @@ snapshot 不保存 graph、node、route callable、LLM/provider/executor 实例�
 ## Context 层
 
 `MemoryStore` 保存真实记忆项，当前包括 message、tool result、artifact ref 和 summary。
+
+`austere/core/prompts/` 保存 prompt catalog、profile 和 assembler。ReAct、compact、planner 的 prompt 文本分别由 `react_profile()`、`compact_profile()`、`planner_profile()` 组装；最终仍渲染为 OpenAI-compatible messages 进入 `ContextWindow`。
 
 `AdaptiveHistoryBuilder` 是 ReAct 默认 context builder：
 

@@ -11,6 +11,7 @@ from austere.core.llm import BaseLLM
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
 from austere.core.orchestration.nodes.tool_node import ToolNode
+from austere.core.prompts.catalog import APPROVED_PLAN_MESSAGE, PLAN_DECISION_REPAIR_MESSAGE
 from austere.core.runtime.plan import (
     PlanClarificationAction,
     PlanClarificationQuestion,
@@ -36,22 +37,6 @@ PlanClarificationCallback = Callable[
     [PlanClarificationRequest],
     PlanClarificationResult | Awaitable[PlanClarificationResult],
 ]
-
-APPROVED_PLAN_MESSAGE = """\
-The user approved this plan. Execute the task according to the approved plan:
-
-{plan_text}
-"""
-
-PLAN_DECISION_REPAIR_MESSAGE = """\
-Planner output was not a valid structured decision.
-
-Return only JSON using one of these shapes:
-{{"decision":"clarify","questions":[{{"id":"q1","question":"...","why":"..."}}],"plan":""}}
-{{"decision":"draft","questions":[],"plan":"Markdown plan..."}}
-
-Parser error: {error}
-"""
 
 
 class PlanDraftNode:

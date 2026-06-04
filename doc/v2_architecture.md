@@ -12,6 +12,7 @@ austere/core/agents          预置 graph builder
 austere/core/orchestration   Graph / Node / GraphEngine
 austere/core/runtime         Run / RunState / Step / Event
 austere/core/persistence     Snapshot / RunStore / codec
+austere/core/prompts         Prompt catalog / profiles / assembler
 austere/core/context         MemoryStore / ContextBuilder / ContextWindow
 austere/core/artifacts       Artifact / ArtifactRef / ArtifactStore
 austere/core/tools           Provider / Policy / Executor / Result
@@ -22,6 +23,7 @@ austere/core/llm             LLM abstraction and providers
 
 - `agents/` 只装配 graph，不运行主循环。
 - `orchestration/` 推进 node，记录 step，更新 run state。
+- `prompts/` 负责 prompt 文本 catalog、分层 profile 和 message 渲染。
 - `context/` 只负责 memory 到 context 的投影。
 - `tools/` 负责 tool schema、policy、approval、provider invoke 和结果规范化。
 - 除 `austere/app/cli.py` 负责构造 `TerminalFrontend` 外，app 层不 import `tui`：只依赖 `austere.app.frontend.Frontend` Protocol。`tui/frontend.py::TerminalFrontend` 是终端实现，`NullFrontend` 是 headless/SDK 默认实现。
@@ -58,6 +60,16 @@ ReAct 的普通最终回复会进入 `human` pause，而不是 graph completion�
 plan clarification/review 也使用 graph pause。`@planner <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；planner 可先停在 `plan_clarify` 等待必要澄清，再生成计划并停在 `plan_review` 等待 frontend。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。`/plan` 目前仅作为兼容别名保留。
 
 用户主动停止当前轮的信号从 `Frontend.wait_for_stop_signal()` 进入 app 层。`repl.py` race stop signal 和 graph runner；收到 stop 后写入 `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` 并取消 graph task。`LLMNode` 在流式生成阶段被取消时保存 partial assistant message 和 interrupted metadata；`ToolNode` 在工具阶段被取消时保留已完成 observation，并把当前/剩余工具调用记录为 denied/canceled observation。core 只依赖 `austere.core.runtime.interrupts` 中的 `StrEnum`，不认识 Esc、prompt_toolkit 或任何 TUI 细节。
+
+## Prompt 层
+
+`austere.core.prompts` 将 prompt 文本和分层渲染从 app config、context builder、agent graph 和 node 中收敛出来：
+
+- `catalog.py` 保存 ROLE、compact、planner、approved-plan、repair 等 prompt 文本。
+- `profiles.py` 定义 `react`、`compact`、`planner` 三类 profile，每个 profile 由有序 `PromptLayer` 组成。
+- `PromptAssembler` 按 `priority` 和定义顺序把 profile 渲染成 OpenAI-compatible messages。
+
+`ContextWindow` 仍然是 provider 调用边界，最终只包含 `messages` 和 `tools`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、memory message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.messages`。
 
 ## ReAct graph
 

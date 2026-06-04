@@ -14,42 +14,14 @@ from austere.core.orchestration.node import NodeResult
 from austere.core.orchestration.nodes import PlanClarifyNode, PlanDraftNode, PlanReviewNode, PlanToolNode
 from austere.core.orchestration.nodes.plan_node import PlanClarificationCallback, PlanReviewCallback
 from austere.core.orchestration.spec import CompiledGraph
+from austere.core.prompts.assembler import PromptAssembler
+from austere.core.prompts.profiles import planner_profile
 from austere.core.runtime.run import Run
 from austere.core.tools.executor import ApprovalCallback, ToolExecutor
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.policy import PolicyDecision, PolicyResult, PolicySet
 from austere.core.tools.providers.base import RiskLevel, ToolDefinition, ToolProvider
 from austere.core.tools.result import ToolResult
-
-PLAN_SYSTEM_PROMPT = """\
-You are Austere's planner sub-agent.
-
-Your job is to produce a concise, executable Markdown plan for the user's task.
-You are in planning mode only: inspect read-only context when useful, but do not
-perform the actual implementation or make state changes.
-
-Rules:
-- Keep the plan specific enough that the execution agent can follow it.
-- Incorporate review feedback from the user.
-- If you use tools, use them only to inspect or verify facts needed for the plan.
-- Do not claim that implementation, tests, writes, or external actions have been done.
-- Before drafting, use safe/read-only tools to resolve facts that are discoverable
-  from the repository, system, or available context.
-- Ask Socratic clarification questions only for necessary information that the
-  user must decide, such as intent, constraints, priorities, risk tolerance, or
-  acceptance criteria. Do not ask the user to confirm facts you can inspect.
-- Ask at most 3 clarification questions per round. Make each question open but
-  specific, and include why the answer changes the plan.
-- If you can proceed with explicit assumptions, produce a draft plan and state
-  those assumptions in the plan instead of blocking for clarification.
-- When you do not call tools, output only one JSON object in this exact shape:
-
-Clarify:
-{"decision":"clarify","questions":[{"id":"q1","question":"...","why":"..."}],"plan":""}
-
-Draft:
-{"decision":"draft","questions":[],"plan":"Markdown plan..."}
-"""
 
 _PLAN_ALLOWED_RISKS = frozenset({RiskLevel.SAFE, RiskLevel.READS_FS})
 
@@ -138,6 +110,7 @@ class PlanDraftContextBuilder(ContextBuilder):
         self.prior_context = prior_context
         self.plan_executor = plan_executor
         self.token_counter = token_counter
+        self.prompt_profile = planner_profile()
 
     async def build(
         self,
@@ -148,7 +121,7 @@ class PlanDraftContextBuilder(ContextBuilder):
     ) -> ContextWindow:
         items = list(store.items())
         start = _latest_plan_request_index(items, run_id)
-        messages: list[dict[str, Any]] = [{"role": "system", "content": PLAN_SYSTEM_PROMPT}]
+        messages: list[dict[str, Any]] = PromptAssembler(self.prompt_profile).render_profile_messages()
         if start is None:
             tools = self.plan_executor.schemas()
             return _plan_context_window(messages, tools, self.token_counter)

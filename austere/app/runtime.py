@@ -8,16 +8,12 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from austere.app.config import ROLE_PROMPT
 from austere.core.context import TiktokenCounter
-from austere.core.context.builders.adaptive import (
-    COMPACT_SYSTEM_PROMPT,
-    COMPACT_TASK_MESSAGE,
-    AdaptiveHistoryBuilder,
-)
+from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.memory_store import MemoryStore
 from austere.core.llm import LLMFactory
 from austere.core.persistence import FileRunStore, RunSnapshot, restore_run, snapshot_run
+from austere.core.prompts.profiles import compact_profile, react_profile
 from austere.core.runtime.human import (
     clear_human_state,
     is_awaiting_human,
@@ -273,14 +269,13 @@ class AgentRuntimeV2:
             token_budget=self.token_budget,
             token_counter=counter,
             compact_threshold=self.compact_threshold,
-            system_prompt=ROLE_PROMPT,
+            prompt_profile=react_profile(),
             tools=self.executor.schemas(),
         )
         compact_context = AdaptiveHistoryBuilder(
             token_budget=self.token_budget,
             token_counter=counter,
             compact_threshold=self.compact_threshold,
-            system_prompt=COMPACT_SYSTEM_PROMPT,
-            task_message=COMPACT_TASK_MESSAGE,
+            prompt_profile=compact_profile(),
         )
         return llm_context, compact_context

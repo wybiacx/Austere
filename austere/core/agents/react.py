@@ -1,16 +1,13 @@
 from __future__ import annotations
 
-from austere.core.context.builders.adaptive import (
-    COMPACT_SYSTEM_PROMPT,
-    COMPACT_TASK_MESSAGE,
-    AdaptiveHistoryBuilder,
-)
+from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.token_counter import TiktokenCounter
 from austere.core.llm import BaseLLM
 from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
 from austere.core.orchestration.nodes import ContextGateNode, HumanNode, LLMNode, SummarizeNode, ToolNode
 from austere.core.orchestration.spec import CompiledGraph
+from austere.core.prompts.profiles import compact_profile, react_profile
 from austere.core.runtime.run import Run
 from austere.core.tools.executor import ToolExecutor
 
@@ -37,14 +34,14 @@ def build_react_graph(
     if llm_context is None:
         llm_context = AdaptiveHistoryBuilder(
             token_budget=200000,
+            prompt_profile=react_profile(),
             tools=tool_executor.schemas(),
             token_counter=TiktokenCounter(),
         )
     if compact_context is None:
         compact_context = AdaptiveHistoryBuilder(
             token_budget=200000,
-            system_prompt=COMPACT_SYSTEM_PROMPT,
-            task_message=COMPACT_TASK_MESSAGE,
+            prompt_profile=compact_profile(),
             token_counter=TiktokenCounter(),
         )
 

@@ -6,41 +6,16 @@ from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.token_counter import TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
+from austere.core.prompts.assembler import PromptAssembler
+from austere.core.prompts.catalog import COMPACT_SYSTEM_PROMPT, COMPACT_TASK_MESSAGE, SUMMARY_HEADER
+from austere.core.prompts.model import PromptProfile
 
-SUMMARY_HEADER = (
-    "[CONVERSATION HISTORY SUMMARY]\nBelow is a summary of the previous conversation. Continue based on this context:\n"
-)
-
-COMPACT_SYSTEM_PROMPT = """\
-## ROLE
-You are a Conversation Compactor. Your ONLY job is to produce a structured summary of the conversation below.
-
-## CRITICAL
-- You are NOT continuing the conversation. You are COMPRESSING it.
-- Do NOT generate a reply, answer, or story.
-- Output ONLY the <summary> XML block, nothing else.
-
-## OUTPUT FORMAT
-<summary>
-  <user_intent>What the user asked for, with details and constraints preserved</user_intent>
-  <actions>
-    <action><tool>name</tool><purpose>why</purpose><result>key outcome</result></action>
-  </actions>
-  <current_state>Done, in progress, pending</current_state>
-  <decisions>Choices made and why</decisions>
-  <open_questions>Unresolved items</open_questions>
-</summary>
-
-## RULES
-- Include actual values, counts, paths, and error messages — be specific.
-- Omit redundant retries, trivial back-and-forth.
-- Output ONLY the <summary> tag — keep under 2000 tokens."""
-
-COMPACT_TASK_MESSAGE = """\
-The conversation below is too long for the context window. \
-Summarize it into a <summary> block following your system prompt.
-
-DO NOT continue the conversation. DO NOT reply to the user. Just output the <summary>."""
+__all__ = [
+    "COMPACT_SYSTEM_PROMPT",
+    "COMPACT_TASK_MESSAGE",
+    "SUMMARY_HEADER",
+    "AdaptiveHistoryBuilder",
+]
 
 
 def _project_items(items) -> list[dict[str, Any]]:
@@ -98,6 +73,9 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         compact_threshold: float = 0.8,
         # 触发 compact 的阈值比例。当 estimated_tokens > token_budget * compact_threshold 时，
         # TruncationReport.overflow_tokens > 0，route 函数据此路由到 compact 节点。
+        prompt_profile: PromptProfile | None = None,
+        # 分层 prompt profile。传入时优先使用 profile 渲染 prompt 层；
+        # 未传入时保留 system_prompt/task_message 兼容路径。
     ):
         self.token_budget = token_budget
         self.system_prompt = system_prompt
@@ -105,6 +83,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         self.tools = tools
         self.token_counter = token_counter
         self.compact_threshold = compact_threshold
+        self.prompt_profile = prompt_profile
 
     async def build(
         self,
@@ -113,12 +92,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         node_id: str,
         run_id: str | None = None,
     ) -> ContextWindow:
-        messages: list[dict[str, Any]] = []
-
-        if self.system_prompt:
-            messages.append({"role": "system", "content": self.system_prompt})
-        if self.task_message:
-            messages.append({"role": "user", "content": self.task_message})
+        messages = self._prompt_messages()
 
         latest = store.latest_summary()
         if latest and isinstance(latest.content, str):
@@ -127,7 +101,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         else:
             relevant_items = store.items()
 
-        if self.task_message:
+        if self._uses_flat_transcript():
             # Compact mode: dump history as flat text so the LLM reads it as data, not dialog
             text = _flatten_items(relevant_items)
             if text:
@@ -157,3 +131,19 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         if self.token_counter is None:
             return 0
         return self.token_counter.count(messages, tools)
+
+    def _prompt_messages(self) -> list[dict[str, Any]]:
+        if self.prompt_profile is not None:
+            return PromptAssembler(self.prompt_profile).render_profile_messages()
+
+        messages: list[dict[str, Any]] = []
+        if self.system_prompt:
+            messages.append({"role": "system", "content": self.system_prompt})
+        if self.task_message:
+            messages.append({"role": "user", "content": self.task_message})
+        return messages
+
+    def _uses_flat_transcript(self) -> bool:
+        if self.task_message:
+            return True
+        return self.prompt_profile is not None and self.prompt_profile.name == "compact"
