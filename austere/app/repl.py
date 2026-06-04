@@ -45,7 +45,7 @@ async def repl_v2(
         if not user_input:
             continue
 
-        if user_input.startswith("/"):
+        if _is_repl_command(user_input):
             result = await _handle_command(user_input, runtime, frontend)
             if result == "exit":
                 return
@@ -103,10 +103,10 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
         frontend.print_info(f"approval mode: {mode}")
         frontend.print_blank()
         return None
-    if cmd == "/plan":
+    if cmd in ("@planner", "/plan"):
         task = user_input[len(parts[0]) :].strip()
         if not task:
-            frontend.print_info("usage: /plan <task>")
+            frontend.print_info("usage: @planner <task>")
             frontend.print_blank()
             return None
         frontend.print_blank()
@@ -142,6 +142,11 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
         return None
     frontend.print_error(f"unknown command: {cmd}. type /help for available commands.")
     return None
+
+
+def _is_repl_command(user_input: str) -> bool:
+    cmd = user_input.lower().split()[0]
+    return user_input.startswith("/") or cmd == "@planner"
 
 
 async def _load_for_resume(runtime: AgentRuntimeV2, run_id: str, frontend: Frontend) -> None:

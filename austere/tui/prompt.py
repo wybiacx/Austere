@@ -30,7 +30,7 @@ _V2_COMMANDS = [
     "/compact",
     "/summary",
     "/approval",
-    "/plan",
+    "@planner",
     "/tools",
     "/save",
     "/runs",

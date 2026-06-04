@@ -46,7 +46,8 @@ def print_banner(
         meta.append("mcp", style="muted")
 
     hint = Text(
-        f"/help for commands {GLYPHS['label_sep']} /exit to quit {GLYPHS['label_sep']} shift+tab toggles approval",
+        f"/help for commands {GLYPHS['label_sep']} /exit to quit "
+        f"{GLYPHS['label_sep']} shift+tab approval {GLYPHS['label_sep']} ctrl+l clears input",
         style="muted",
     )
 
@@ -66,7 +67,7 @@ def print_help() -> None:
         ("/stats", "run / step / token stats"),
         ("/compact", "force compact next turn"),
         ("/summary", "print latest summary"),
-        ("/plan <task>", "draft and review a plan before execution"),
+        ("@planner <task>", "draft and review a plan before execution"),
         ("/tools", "list available tools"),
         ("/save", "save current run snapshot"),
         ("/runs", "list saved run snapshots"),

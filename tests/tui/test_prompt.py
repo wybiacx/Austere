@@ -3,6 +3,8 @@ from __future__ import annotations
 from prompt_toolkit.input import DummyInput
 from prompt_toolkit.output import DummyOutput
 
+from austere.core.tools.policy import PolicySet
+from austere.tui.frontend import TerminalFrontend
 from austere.tui.prompt import PROMPT_STYLE, _build_select_app
 from austere.tui.theme import PALETTE
 
@@ -35,6 +37,14 @@ def test_bottom_toolbar_uses_prompt_accent():
     assert PALETTE["accent"] not in rules["toolbar.value"]
     assert "ansiwhite" in rules["toolbar.value"]
     assert "ansiwhite" in rules["toolbar.hint"]
+
+
+def test_read_prompt_binds_input_shortcuts():
+    frontend = TerminalFrontend(PolicySet())
+
+    keys = [binding.keys for binding in frontend._read_prompt_keys().bindings]
+
+    assert ("c-l",) in keys
 
 
 def test_select_prompt_app_window_uses_menu_style():

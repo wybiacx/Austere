@@ -350,7 +350,7 @@ class TerminalFrontend:
             ("class:toolbar.key", "approval "),
             ("class:toolbar.value", approval),
             sep,
-            ("class:toolbar.hint", "Shift+Tab to toggle"),
+            ("class:toolbar.hint", "Shift+Tab approval  ·  Ctrl+L clear input"),
         ]
 
     def _read_prompt_keys(self) -> KeyBindings:
@@ -359,6 +359,11 @@ class TerminalFrontend:
         @kb.add("s-tab")
         def _toggle(event):
             self.toggle_approval_auto()
+            event.app.invalidate()
+
+        @kb.add("c-l")
+        def _clear_input(event):
+            event.current_buffer.reset()
             event.app.invalidate()
 
         return kb

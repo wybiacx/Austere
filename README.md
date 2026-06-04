@@ -1,6 +1,6 @@
 # Austere
 
-一个跑在终端里的 LLM agent CLI，也是一个 runtime-first 的 agent 框架。CLI 模式开箱即用：DeepSeek/OpenRouter/本地模型 + plannable ReAct + MCP（文件系统、平台 shell、自定义 server）。普通对话仍是 ReAct 体验，也可以用 `/plan` 先让 planner 子图产出计划、人工审阅后再执行。同一套核心也可以 headless 嵌入到任意 Python 程序，不强制依赖终端。
+一个跑在终端里的 LLM agent CLI，也是一个 runtime-first 的 agent 框架。CLI 模式开箱即用：DeepSeek/OpenRouter/本地模型 + plannable ReAct + MCP（文件系统、平台 shell、自定义 server）。普通对话仍是 ReAct 体验，也可以用 `@planner` 先让 planner 子图产出计划、人工审阅后再执行。同一套核心也可以 headless 嵌入到任意 Python 程序，不强制依赖终端。
 
 ```bash
 $ cd path/to/your/project    # 当前目录会成为 MCP 工具的 workspace
@@ -9,7 +9,7 @@ $ austere
 ▎ austere
 ▎ deepseek · deepseek-v4-pro · mcp
 
-/help for commands · /exit to quit · shift+tab toggles approval · esc stops a turn
+/help for commands · /exit to quit · shift+tab approval · ctrl+l clears input
 ────────────────────────────────────────────────────────────────
 
 › 帮我算一下 23 * 47
@@ -147,7 +147,7 @@ uv run pytest
 | `/stats` | 当前 run / step / token 统计 |
 | `/compact` | 下一轮强制 compact（`SummarizeNode` 压缩历史） |
 | `/summary` | 打印最近一次 summary |
-| `/plan <task>` | 先进入 planner；必要时请求澄清，再生成 Markdown 计划进入审阅；批准后按计划执行，澄清/拒绝/聊天会回到 planner 修订 |
+| `@planner <task>` | 先进入 planner；必要时请求澄清，再生成 Markdown 计划进入审阅；批准后按计划执行，澄清/拒绝/聊天会回到 planner 修订 |
 | `/tools` | 列出可用工具 |
 | `/save` | 把当前 run 写到磁盘快照 |
 | `/runs` | 列出已保存的 run 快照 |
@@ -155,9 +155,9 @@ uv run pytest
 | `/approval` | 切换 manual / auto 审批模式 |
 | `/exit`, `/quit` | 退出 |
 
-`Shift+Tab` 也能切换审批模式；在审批菜单里按一次会自动批准当前调用并把后续切到 auto。
+`Shift+Tab` 也能切换审批模式；在审批菜单里按一次会自动批准当前调用并把后续切到 auto。`Ctrl+L` 可清空当前输入框内容，不会清空对话；清空对话仍使用 `/clear`。
 
-`/plan` 的澄清/审阅菜单独立于工具审批：澄清会一次性展示最多 3 个必要问题，空回答会 defer；审阅可选 approve、reject with feedback、chat with planner，按 `Esc` / `Ctrl-C` 会 defer 并保留在当前澄清或审阅节点，之后可 `/resume` 继续。规划阶段会用普通 ReAct 的自适应上下文策略投影当前 `/plan` 之前的可见对话，并只暴露 safe / read-only 工具（例如只读文件工具），且继续遵守原始 `PolicySet`；写文件、执行代码、联网等工具不会在 planner 中可用。planner 无工具调用时输出结构化 JSON decision：`clarify` 会进入澄清，`draft` 会把 Markdown plan 送入审阅。计划批准后，只有“用户批准的计划”会进入执行 agent 的 ReAct 上下文，planner 草稿、澄清回答、反馈和只读工具结果会作为 plan internal history 保留但不会污染执行上下文。
+`@planner` 的澄清/审阅菜单独立于工具审批：澄清会一次性展示最多 3 个必要问题，空回答会 defer；审阅可选 approve、reject with feedback、chat with planner，按 `Esc` / `Ctrl-C` 会 defer 并保留在当前澄清或审阅节点，之后可 `/resume` 继续。规划阶段会用普通 ReAct 的自适应上下文策略投影当前 `@planner` 之前的可见对话，并只暴露 safe / read-only 工具（例如只读文件工具），且继续遵守原始 `PolicySet`；写文件、执行代码、联网等工具不会在 planner 中可用。planner 无工具调用时输出结构化 JSON decision：`clarify` 会进入澄清，`draft` 会把 Markdown plan 送入审阅。计划批准后，只有“用户批准的计划”会进入执行 agent 的 ReAct 上下文，planner 草稿、澄清回答、反馈和只读工具结果会作为 plan internal history 保留但不会污染执行上下文。
 
 执行中的普通模型回复或工具调用可以按 `Esc` 请求停止当前轮。停止会保留已经生成的可见回复，并用结构化 metadata 标记为 interrupted；如果停止发生在工具调用中，已完成的工具结果会保留，当前和剩余工具调用会记录为 denied/canceled observation。审批菜单自己也支持 `Esc` / `Ctrl-C` 取消审批，不会和整轮 stop listener 抢终端输入。
 
@@ -200,7 +200,7 @@ host 模式默认开三组本地 stdio server：POSIX 上是 `safe` / `filesyste
 
 snapshot 默认写在 `~/.austere/<run_id>/snapshot.json`。ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human` pause：快照中 `done=false`、`current_node="human"`，`/runs` 会显示 `waiting`。这类 run 加载后不会自动 `/resume`，需要输入下一条普通消息继续对话。
 
-规划澄清/审阅是独立的前端协议：`/plan` 从 `plan_draft` 开始，planner 可先进入 `current_node="plan_clarify"` 请求必要澄清，再进入 `current_node="plan_review"` 请求前端审阅。`NullFrontend` 的 plan clarification 默认 defer，plan review 默认 cancel，因此 headless 场景不会自动批准执行未审阅计划。TUI 澄清空回答或 Ctrl-C、审阅 Esc/Ctrl-C 都会返回 defer 并保留当前 pause；之后可 `/resume` 继续，普通新输入会取消 active plan 并按普通 ReAct 输入继续。
+规划澄清/审阅是独立的前端协议：`@planner` 从 `plan_draft` 开始，planner 可先进入 `current_node="plan_clarify"` 请求必要澄清，再进入 `current_node="plan_review"` 请求前端审阅。`NullFrontend` 的 plan clarification 默认 defer，plan review 默认 cancel，因此 headless 场景不会自动批准执行未审阅计划。TUI 澄清空回答或 Ctrl-C、审阅 Esc/Ctrl-C 都会返回 defer 并保留当前 pause；之后可 `/resume` 继续，普通新输入会取消 active plan 并按普通 ReAct 输入继续。
 
 ### 环境变量
 
@@ -259,7 +259,7 @@ austere/
 
 用户停止当前轮的路径也遵守这条边界：`Frontend.wait_for_stop_signal()` 只返回 UI 无关的 stop signal；`repl.py` 负责取消正在运行的 graph task 并把原因写入 `RunState.data`；`LLMNode` / `ToolNode` 只读取 `austere.core.runtime.interrupts` 中定义的状态键，不依赖 TUI。
 
-CLI 当前的默认普通输入路径是 ReAct；`/plan <task>` 进入同一个 plannable ReAct 图的 planner 子图。`austere.core.agents` 同时暴露 `build_react_graph` 和 `build_plannable_react_graph`，新增产品入口应继续先保持 app/frontend 边界清晰。
+CLI 当前的默认普通输入路径是 ReAct；`@planner <task>` 进入同一个 plannable ReAct 图的 planner 子图。`austere.core.agents` 同时暴露 `build_react_graph` 和 `build_plannable_react_graph`，新增产品入口应继续先保持 app/frontend 边界清晰。
 
 更详细的内容：
 

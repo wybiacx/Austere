@@ -471,7 +471,7 @@ def test_begin_plan_turn_sets_plan_state_and_plan_entry(tmp_path):
 async def test_headless_plan_command_cancels_at_review(tmp_path):
     runtime = _runtime(tmp_path)
 
-    await _handle_command("/plan draft a release plan", runtime, NullFrontend())
+    await _handle_command("@planner draft a release plan", runtime, NullFrontend())
 
     assert runtime.run.state.done is True
     assert runtime.run.state.current_node is None
