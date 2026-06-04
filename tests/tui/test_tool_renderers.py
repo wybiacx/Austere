@@ -119,14 +119,14 @@ def test_update_file_call_renders_path_without_args(recording_console):
     assert "3" not in out
 
 
-def test_list_directory_call_renders_recursive_path(recording_console):
+def test_list_directory_call_renders_depth_path(recording_console):
     ctx = ToolRenderContext(
         name="list_directory",
-        arguments={"path": ".", "recursive": True},
+        arguments={"path": ".", "depth": 3},
     )
     out = _render_to_text(recording_console, get_renderer("list_directory").render_call(ctx))
     assert "tool · list_directory · ." in out
-    assert "recursive" in out
+    assert "depth 3" in out
 
 
 def test_read_file_quiet_on_ok(recording_console):

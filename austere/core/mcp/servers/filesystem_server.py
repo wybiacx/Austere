@@ -301,13 +301,16 @@ def update_file(
 
 
 @mcp.tool()
-def list_directory(path: str = ".", recursive: bool = False) -> str:
-    """List directory contents with file metadata.
+def list_directory(path: str = ".", depth: int = 1) -> str:
+    """List directory contents in a compact tree format.
 
     Args:
         path: Directory path. Defaults to current directory.
-        recursive: Whether to recurse into subdirectories (max depth 3).
+        depth: Directory tree depth to include. Defaults to 1, max 3.
     """
+    if depth < 1 or depth > 3:
+        return "Error: depth must be between 1 and 3"
+
     try:
         safe_path = _resolve(path)
     except PermissionError as e:
@@ -316,43 +319,43 @@ def list_directory(path: str = ".", recursive: bool = False) -> str:
     if not os.path.isdir(safe_path):
         return f"Error: not a directory: {safe_path}"
 
-    max_depth = 3 if recursive else 1
-    entries: list[dict] = []
-    _walk_dir(safe_path, entries, max_depth, current_depth=1, base_path=safe_path)
-    return _json_result({"path": safe_path, "entries": entries})
+    return _format_directory_tree(safe_path, max_depth=depth)
 
 
-def _walk_dir(root: str, entries: list[dict], max_depth: int, current_depth: int, base_path: str) -> None:
+def _format_directory_tree(path: str, max_depth: int) -> str:
+    lines = [path]
+    _append_tree_entries(path, lines, prefix="", max_depth=max_depth, current_depth=1)
+    return "\n".join(lines)
+
+
+def _append_tree_entries(root: str, lines: list[str], prefix: str, max_depth: int, current_depth: int) -> None:
     if current_depth > max_depth:
         return
     try:
         with os.scandir(root) as it:
-            for item in sorted(
+            entries = sorted(
                 it,
                 key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower()),
-            ):
-                try:
-                    st = item.stat(follow_symlinks=False)
-                except OSError:
-                    st = None
-                is_symlink = item.is_symlink()
-                is_dir = item.is_dir(follow_symlinks=False)
-                entry = {
-                    "name": item.name,
-                    "path": _entry_relative_path(item.path, base_path),
-                    "type": "symlink" if is_symlink else ("dir" if is_dir else "file"),
-                    "size": st.st_size if st else 0,
-                    "modified": datetime.datetime.fromtimestamp(st.st_mtime, tz=datetime.UTC).isoformat() if st else "",
-                }
-                entries.append(entry)
-                if is_dir and current_depth < max_depth:
-                    _walk_dir(item.path, entries, max_depth, current_depth + 1, base_path)
+            )
     except PermissionError:
-        pass
+        return
+
+    for index, item in enumerate(entries):
+        is_last = index == len(entries) - 1
+        connector = "`-- " if is_last else "|-- "
+        lines.append(f"{prefix}{connector}{_tree_name(item)}")
+        if item.is_dir(follow_symlinks=False) and current_depth < max_depth:
+            child_prefix = f"{prefix}{'    ' if is_last else '|   '}"
+            _append_tree_entries(item.path, lines, child_prefix, max_depth, current_depth + 1)
 
 
-def _entry_relative_path(path: str, base_path: str) -> str:
-    return _PATH.relpath(path, base_path).replace("\\", "/")
+def _tree_name(item) -> str:
+    name = item.name
+    if item.is_dir(follow_symlinks=False):
+        return f"{name}/"
+    if item.is_symlink():
+        return f"{name}@"
+    return name
 
 
 @mcp.tool()

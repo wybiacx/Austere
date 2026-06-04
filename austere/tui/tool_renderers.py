@@ -122,8 +122,9 @@ class ListDirectoryRenderer(ToolRenderer):
 
     def render_call(self, ctx):
         path = str(ctx.arguments.get("path", "."))
-        if ctx.arguments.get("recursive"):
-            path = f"{path} (recursive)"
+        depth = ctx.arguments.get("depth", 1)
+        if depth != 1:
+            path = f"{path} (depth {depth})"
         return _tool_head(self.name, path)
 
 

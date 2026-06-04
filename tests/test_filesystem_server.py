@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import ntpath
 
 import pytest
@@ -113,7 +112,7 @@ def test_update_file_rejects_empty_old_text(monkeypatch, tmp_path):
     assert "old_text must be non-empty" in result
 
 
-def test_list_directory_recursive_does_not_follow_symlink_outside_workspace(monkeypatch, tmp_path):
+def test_list_directory_depth_does_not_follow_symlink_outside_workspace(monkeypatch, tmp_path):
     _use_host_workspace(monkeypatch, tmp_path)
     outside = tmp_path.parent / f"{tmp_path.name}_outside"
     outside.mkdir()
@@ -127,31 +126,48 @@ def test_list_directory_recursive_does_not_follow_symlink_outside_workspace(monk
                 pytest.skip("Windows symlink creation requires Developer Mode or elevated privileges")
             raise
 
-        result = filesystem_server.list_directory(".", recursive=True)
-        data = json.loads(result)
-        names = [entry["name"] for entry in data["entries"]]
-        types = {entry["name"]: entry["type"] for entry in data["entries"]}
+        result = filesystem_server.list_directory(".", depth=3)
 
-        assert "inside.txt" in names
-        assert "link_out" in names
-        assert types["link_out"] == "symlink"
-        assert "outside_secret.txt" not in names
+        assert result.startswith(str(tmp_path))
+        assert "inside.txt" in result
+        assert "link_out@" in result
+        assert "outside_secret.txt" not in result
     finally:
         for child in outside.iterdir():
             child.unlink()
         outside.rmdir()
 
 
-def test_list_directory_recursive_includes_relative_paths(monkeypatch, tmp_path):
+def test_list_directory_depth_includes_nested_paths(monkeypatch, tmp_path):
     _use_host_workspace(monkeypatch, tmp_path)
     (tmp_path / ".git" / "gk").mkdir(parents=True)
     (tmp_path / ".git" / "gk" / "config").write_text("nested", encoding="utf-8")
     (tmp_path / "config").write_text("root", encoding="utf-8")
 
-    result = filesystem_server.list_directory(".", recursive=True)
-    data = json.loads(result)
-    paths = {entry["path"] for entry in data["entries"]}
+    result = filesystem_server.list_directory(".", depth=3)
 
-    assert ".git/gk" in paths
-    assert ".git/gk/config" in paths
-    assert "config" in paths
+    assert result.startswith(str(tmp_path))
+    assert "|-- .git/" in result
+    assert "|   `-- gk/" in result
+    assert "|       `-- config" in result
+    assert "`-- config" in result
+
+
+def test_list_directory_returns_compact_tree(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "README.md").write_text("hello", encoding="utf-8")
+
+    result = filesystem_server.list_directory(".")
+
+    lines = result.splitlines()
+    assert lines[0] == str(tmp_path)
+    assert lines[1] == "|-- src/"
+    assert lines[2] == "`-- README.md"
+
+
+def test_list_directory_rejects_depth_outside_allowed_range(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+
+    assert filesystem_server.list_directory(".", depth=0) == "Error: depth must be between 1 and 3"
+    assert filesystem_server.list_directory(".", depth=4) == "Error: depth must be between 1 and 3"
