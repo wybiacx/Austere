@@ -59,7 +59,7 @@ user input
 
 ReAct 的普通最终回复会进入 `human` pause，而不是 graph completion。`HumanNode` 在没有新用户输入时写入 `awaiting_human` 并返回 `NodeResult(pause=True)`；GraphEngine 记录 `RUN_PAUSED`，snapshot 中保持 `done=false`、`current_node="human"`。下一条普通用户消息由 `AgentRuntimeV2.begin_turn()` 写入 memory，并把 `human_input_ready` 标记为 true，使 graph 从 `human -> gate` 继续。
 
-plan clarification/review 也使用 graph pause。`@planner <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；planner 可先停在 `plan_clarify` 等待必要澄清，再生成计划并停在 `plan_review` 等待 frontend。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。`/plan` 目前仅作为兼容别名保留。
+plan clarification/review 也使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；planner 可先停在 `plan_clarify` 等待必要澄清，再生成计划并停在 `plan_review` 等待 frontend。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。
 
 用户主动停止当前轮的信号从 `Frontend.wait_for_stop_signal()` 进入 app 层。`repl.py` race stop signal 和 graph runner；收到 stop 后写入 `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` 并取消 graph task。`LLMNode` 在流式生成阶段被取消时保存 partial assistant message 和 interrupted metadata；`ToolNode` 在工具阶段被取消时保留已完成 observation，并把当前/剩余工具调用记录为 denied/canceled observation。core 只依赖 `austere.core.runtime.interrupts` 中的 `StrEnum`，不认识 Esc、prompt_toolkit 或任何 TUI 细节。
 
@@ -93,7 +93,7 @@ human -> gate
 
 ## Plannable ReAct graph
 
-`build_plannable_react_graph()` 在 ReAct 图外接一个 planner 子图。普通对话仍从 `gate` 进入；`@planner <task>` 从 `plan_draft` 进入。
+`build_plannable_react_graph()` 在 ReAct 图外接一个 planner 子图。普通对话仍从 `gate` 进入；`@planner <task>` 和 `/plan <task>` 从 `plan_draft` 进入。
 
 ```text
 plan_draft -> [plan_tools | plan_clarify | plan_review]
@@ -264,7 +264,7 @@ Windows 测试中，符号链接覆盖可能因为未开启 Developer Mode 或�
 
 ## 已知限制
 
-- CLI 目前产品化了普通 ReAct 输入和 `@planner` planner 子图；其他 graph 范式还没有产品化入口。
+- CLI 目前产品化了普通 ReAct 输入和 planner 子图（`@planner` / `/plan`）；其他 graph 范式还没有产品化入口。
 - resume 是 node-boundary，不保证 mid-stream 或 mid-tool exactly-once。
 - bash sandbox 依赖 `unshare --net`，并且不是完整文件系统隔离。
 - Windows `shell_server` 只支持 host 模式；真实 Windows 环境需要额外 smoke test 覆盖 PowerShell/cmd 启动和超时清理。

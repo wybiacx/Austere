@@ -1,6 +1,6 @@
 # Austere 架构速览
 
-Austere 是从 `agentic_learn` 的 v2 runtime 原型拆分出来的独立项目。当前项目只保留 runtime-first 的 agent 框架、CLI/TUI、MCP 配置和相关测试，不再包含旧 v1 learning baseline。
+Austere 是一个独立的 runtime-first agent 框架和 CLI/TUI 项目。当前仓库聚焦可恢复的 graph runtime、工具/MCP 策略、终端交互、持久化和相关测试。
 
 ## 顶层结构
 
@@ -41,7 +41,7 @@ austere/
 - `frontend.py`：`Frontend` Protocol（拆成 `EventSink` / `PromptIO` / `ApprovalUI` / `PlanClarificationUI` / `PlanReviewUI` / `Screens` / `StatusBar` 子 Protocol）+ `StopSignal` + `NullFrontend` 默认实现
 - `views.py`：slash command 屏的 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `ReplayView`）和对应的 `build_*_view(runtime|memory)` 构造函数；`repl.py` 在调用 `frontend.print_*` 前先转换，使 tui renderer 不必读 runtime/memory 内部
 
-CLI 的普通输入路径仍是 ReAct；`@planner <task>` 接入 plannable ReAct 的 planner 子图，`/plan` 仅作为兼容别名保留。`austere.core.agents` 同时暴露 `build_react_graph` 和 `build_plannable_react_graph`。
+CLI 的普通输入路径仍是 ReAct；`@planner <task>` 和 `/plan <task>` 都接入 plannable ReAct 的 planner 子图。`austere.core.agents` 同时暴露 `build_react_graph` 和 `build_plannable_react_graph`。
 
 CLI 默认启用 MCP host mode，workspace 是当前目录。host mode 在 POSIX 上默认挂 `safe`、`filesystem`、`bash`，在 Windows 上默认挂 `safe`、`filesystem`、`shell`。`--no-mcp` 切到本地安全工具；`--mcp-mode sandbox` 使用 sandbox 默认 MCP server 集；`--mcp-config` 加载用户 JSON server 配置。
 
@@ -70,7 +70,7 @@ approval 面板是 `TerminalFrontend.request_tool_approval` 的一部分，不�
 
 ## Plannable ReAct
 
-默认 runner 现在装配 `build_plannable_react_graph()`。普通用户输入从 `gate` 进入，行为等同 ReAct；`@planner <task>` 由 `AgentRuntimeV2.begin_plan_turn()` 追加带 `plan_internal=True` 的 `plan_request` 消息，并把 `current_node` 设为 `plan_draft`。
+默认 runner 现在装配 `build_plannable_react_graph()`。普通用户输入从 `gate` 进入，行为等同 ReAct；`@planner <task>` / `/plan <task>` 由 `AgentRuntimeV2.begin_plan_turn()` 追加带 `plan_internal=True` 的 `plan_request` 消息，并把 `current_node` 设为 `plan_draft`。
 
 planner 子图拓扑：
 
@@ -81,7 +81,7 @@ plan_clarify -> plan_draft
 plan_review -> [gate | plan_draft | stop]
 ```
 
-`PlanDraftNode` 使用 planner system prompt、runtime instruction layers 和 `LLMStructNode` 输出结构化 JSON decision；`LLMStructNode` 调用 LLM 时传入 `response_format={"type":"json_object"}`。需要用户澄清时路由到 `PlanClarifyNode`，可以计划时把 JSON 中的 Markdown plan 送到 review。它的 context 先用普通 ReAct `llm` context builder（通常是 `AdaptiveHistoryBuilder`）投影 `@planner` 前的可见对话上下文并去掉其中 system messages，再包含当前 plan loop 的 request、draft、clarification answer、review feedback 和 `plan_tools` observation。如果模型请求工具，则进入 `PlanToolNode`。planner 的工具 provider 是 runtime provider 的只读视图，只列出 `SAFE` / `READS_FS` 工具，并继续走同一份 `PolicySet`。`PlanClarifyNode` 调用 `Frontend.request_plan_clarification()`：answer 会作为 plan-internal user message 写回并回到 `plan_draft`；defer 会暂停在 `plan_clarify`；cancel 会标记计划 canceled 并结束当前图。`PlanReviewNode` 调用 `Frontend.request_plan_review()`：approve 时把 approved plan 写入 `state.data["plan"]`，并追加一条 `react_context=True` / `plan_approved=True` 的 user message；reject/chat 会把反馈作为 plan-internal user message 写回并回到 `plan_draft`；defer 会暂停在 `plan_review`；cancel 或未知 action 标记计划 canceled 并结束当前图。
+`PlanDraftNode` 使用 planner system prompt、runtime instruction layers 和 `LLMStructNode` 输出结构化 JSON decision；`LLMStructNode` 调用 LLM 时传入 `response_format={"type":"json_object"}`。需要用户澄清时路由到 `PlanClarifyNode`，可以计划时把 JSON 中的 Markdown plan 送到 review。它的 context 先用普通 ReAct `llm` context builder（通常是 `AdaptiveHistoryBuilder`）投影进入 planner 前的可见对话上下文并去掉其中 system messages，再包含当前 plan loop 的 request、draft、clarification answer、review feedback 和 `plan_tools` observation。如果模型请求工具，则进入 `PlanToolNode`。planner 的工具 provider 是 runtime provider 的只读视图，只列出 `SAFE` / `READS_FS` 工具，并继续走同一份 `PolicySet`。`PlanClarifyNode` 调用 `Frontend.request_plan_clarification()`：answer 会作为 plan-internal user message 写回并回到 `plan_draft`；defer 会暂停在 `plan_clarify`；cancel 会标记计划 canceled 并结束当前图。`PlanReviewNode` 调用 `Frontend.request_plan_review()`：approve 时把 approved plan 写入 `state.data["plan"]`，并追加一条 `react_context=True` / `plan_approved=True` 的 user message；reject/chat 会把反馈作为 plan-internal user message 写回并回到 `plan_draft`；defer 会暂停在 `plan_review`；cancel 或未知 action 标记计划 canceled 并结束当前图。
 
 ReAct context builder 会过滤 `plan_internal=True` 的 memory item，只保留显式带 `react_context=True` 的批准计划。因此执行 agent 看到的是“用户批准了以下计划”，不会看到 planner 草稿、审阅反馈或只读工具观察。
 

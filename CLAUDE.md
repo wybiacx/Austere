@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Austere is a standalone runtime-first LLM agent framework and CLI REPL, extracted from the `agentic_learn` v2 prototype. See `AGENTS.md` for the full coding-agent guide and `doc/architecture.md` for the architecture overview.
+Austere is a standalone runtime-first LLM agent framework and CLI REPL. See `AGENTS.md` for the full coding-agent guide and `doc/architecture.md` for the architecture overview.
 
 ## Common Commands
 
@@ -50,11 +50,11 @@ The repo is intentionally layered. Crossing these boundaries is the most common 
 - **`austere/app/`** — CLI, REPL, runtime assembly, graph runners. Only this layer wires providers, executors, run store, and frontends together. App code depends on `austere.app.frontend.Frontend` (a Protocol), never on `austere.tui.*` directly — the **only** place `from austere.tui` appears in `austere/app/` is `cli.py`, which constructs the concrete `TerminalFrontend`. `NullFrontend` is the default for headless/SDK use. Slash-command screens cross the boundary as typed view models from `austere.app.views` (`MessagesView`, `StatsView`, `ToolsView`, `RunsView`, `SummaryView`, `ReplayView`), built in `repl.py` from runtime/memory and consumed by the frontend without further reach-back.
 - **`austere/tui/`** — Rich + prompt_toolkit implementation of `Frontend` (`TerminalFrontend`), plus the streaming `DisplayManager`, tool approval panel, plan clarification/review panels, tool renderers, and static screens. Event-driven: renders typed `EventKind` payloads and `austere.app.views` dataclasses, never reaches into `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`.
 
-Ordinary CLI input follows ReAct. `/plan <task>` enters the planner subgraph in
-the plannable ReAct graph, may ask the frontend for necessary clarification,
-then asks the frontend to review the generated Markdown plan, and only routes
-into normal ReAct after approval. `austere.core.agents` exports both
-`build_react_graph` and `build_plannable_react_graph`.
+Ordinary CLI input follows ReAct. `@planner <task>` and `/plan <task>` enter
+the planner subgraph in the plannable ReAct graph, may ask the frontend for
+necessary clarification, then ask the frontend to review the generated Markdown
+plan, and only route into normal ReAct after approval. `austere.core.agents`
+exports both `build_react_graph` and `build_plannable_react_graph`.
 
 Plannable ReAct topology:
 ```text

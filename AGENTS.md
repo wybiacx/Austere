@@ -92,9 +92,10 @@ Plannable ReAct:  plan_draft -> [plan_tools|plan_clarify|plan_review],
                   plan_review -> [gate|plan_draft|stop], then normal ReAct
 ```
 
-Ordinary CLI input follows the ReAct path. `/plan <task>` calls
-`AgentRuntimeV2.begin_plan_turn()`, starts at `plan_draft`, may pause for
-frontend clarification, and requires frontend review before execution.
+Ordinary CLI input follows the ReAct path. `@planner <task>` and
+`/plan <task>` call `AgentRuntimeV2.begin_plan_turn()`, start at `plan_draft`,
+may pause for frontend clarification, and require frontend review before
+execution.
 `austere.core.agents` exposes both `build_react_graph` and
 `build_plannable_react_graph`.
 
