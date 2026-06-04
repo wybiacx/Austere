@@ -47,14 +47,14 @@ CLI 默认启用 MCP host mode，workspace 是当前目录。host mode 在 POSIX
 
 `austere.tui` 是 `Frontend` Protocol 的终端实现：
 
-- `frontend.py`：`TerminalFrontend`，持有 `PromptSession`、status dict 和共享的 `PolicySet` 引用；Shift+Tab 翻 `policy.auto_approve`
+- `frontend.py`：`TerminalFrontend`，持有 `PromptSession`、status dict 和共享的 `PolicySet` 引用；Shift+Tab 循环切换 `policy.approval_mode`
 - `events.py`：按 `EventKind` 分发到 handler；由 `TerminalFrontend.on_event` 调用
 - `display.py`：Rich `Live` 管理 thinking spinner 和 streaming markdown（仍是 TUI 内部单例，受 Rich 单 Live 约束）
 - `tool_renderers.py`：工具调用和结果渲染注册表
 - `prompt.py`：保留 `PROMPT_STYLE` / `V2CommandCompleter` / `_build_select_app` 等无状态数据与辅助；session 生命周期已收进 `TerminalFrontend`
 - `renderer.py`：banner、help、stats、messages、run replay 等静态屏函数（被 TerminalFrontend 的 `print_*` 方法包装）；只消费 `austere.app.views` 的 view-model dataclass，不读 `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`。`tests/test_app_views.py` 用 grep 守这条契约
 
-approval 面板是 `TerminalFrontend.request_tool_approval` 的一部分，不再是独立模块（旧 `tui/approval.py` 和 `tui/state.py` 已删除）。auto-approve 短路在 `ToolExecutor._approve` 中根据 `PolicySet.auto_approve` 完成，UI 只负责翻这个 flag。plan clarification/review 面板分别是独立的 `TerminalFrontend.request_plan_clarification` / `TerminalFrontend.request_plan_review`，返回 answer/defer/cancel 或 approve/reject/chat/defer/cancel，不绑定 Shift+Tab auto-approve。
+approval 面板是 `TerminalFrontend.request_tool_approval` 的一部分，不再是独立模块（旧 `tui/approval.py` 和 `tui/state.py` 已删除）。auto-approve 短路在 `ToolExecutor._approve` 中根据 `PolicySet.approval_mode` 完成，支持 `manual` / `fs_auto` / `auto`，UI 只负责切换这个模式。plan clarification/review 面板分别是独立的 `TerminalFrontend.request_plan_clarification` / `TerminalFrontend.request_plan_review`，返回 answer/defer/cancel 或 approve/reject/chat/defer/cancel，不绑定 Shift+Tab auto-approve。
 
 运行中的轮次可以按 `Esc` 请求停止。终端实现只把按键转成 `StopSignal`，app 层 `repl.py` 负责取消 graph task 并把 `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` 写入 `RunState.data`。TUI 的 stop listener 会在普通 prompt 或审批菜单持有终端输入时让出，避免两个 prompt_toolkit reader 同时消费 stdin；审批菜单中的 `Esc` / `Ctrl-C` 仍只表示取消当前审批。
 

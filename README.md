@@ -152,10 +152,10 @@ uv run pytest
 | `/save` | 把当前 run 写到磁盘快照 |
 | `/runs` | 列出已保存的 run 快照 |
 | `/resume [ID\|latest]` | 加载快照；可执行的未完成 run 会从 node boundary 继续，waiting run 会等待下一条用户消息 |
-| `/approval` | 切换 manual / auto 审批模式 |
+| `/approval` | 循环切换 manual / fs auto / auto 审批模式 |
 | `/exit`, `/quit` | 退出 |
 
-`Shift+Tab` 也能切换审批模式；在审批菜单里按一次会自动批准当前调用并把后续切到 auto。`Ctrl+L` 可清空当前输入框内容，不会清空对话；清空对话仍使用 `/clear`。
+`Shift+Tab` 也能切换审批模式；在审批菜单里，如果切换后的模式覆盖当前工具调用，会自动批准当前调用。`Ctrl+L` 可清空当前输入框内容，不会清空对话；清空对话仍使用 `/clear`。
 
 `@planner` 的澄清/审阅菜单独立于工具审批：澄清会一次性展示最多 3 个必要问题，空回答会 defer；审阅可选 approve、reject with feedback、chat with planner，按 `Esc` / `Ctrl-C` 会 defer 并保留在当前澄清或审阅节点，之后可 `/resume` 继续。规划阶段会用普通 ReAct 的自适应上下文策略投影当前 `@planner` 之前的可见对话，并只暴露 safe / read-only 工具（例如只读文件工具），且继续遵守原始 `PolicySet`；写文件、执行代码、联网等工具不会在 planner 中可用。planner 无工具调用时输出结构化 JSON decision：`clarify` 会进入澄清，`draft` 会把 Markdown plan 送入审阅。计划批准后，只有“用户批准的计划”会进入执行 agent 的 ReAct 上下文，planner 草稿、澄清回答、反馈和只读工具结果会作为 plan internal history 保留但不会污染执行上下文。
 

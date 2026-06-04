@@ -46,7 +46,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - 应用层 (`app/`) 不依赖具体 UI：通过 `austere.app.frontend.Frontend` Protocol 与前端解耦。`TerminalFrontend` 是终端实现，`NullFrontend` 是 headless/SDK 默认实现，使得 `run_react_v2` 等可以在无 UI 环境下执行。
 - 用户停止当前轮是 `Frontend.wait_for_stop_signal()` 返回的 UI-neutral `StopSignal`；app 层负责取消 graph task 并写入 `RunState.data`，core 节点只读取 `austere.core.runtime.interrupts` 中的状态枚举。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 的 view-model dataclass；tui renderer 不直接读 runtime/memory/provider/persistence 对象，第二种前端（Web/SDK）可以复用同一组 view model。
-- approval auto/manual 是 `PolicySet.auto_approve` 字段，由 `ToolExecutor` 读取；前端只负责翻这个 flag，不再持有自己的审批模式全局状态。
+- approval 模式是 `PolicySet.approval_mode` 字段，由 `ToolExecutor` 读取；前端只负责在 `manual` / `fs_auto` / `auto` 间切换，不再持有自己的审批模式全局状态。
 - plan clarification 和 plan review 是独立前端协议，不复用工具 approval；`NullFrontend` 对 clarification 默认 defer、对 review 默认 cancel，TUI clarification/review 菜单不绑定 Shift+Tab auto-approve。
 - plan-mode 内部消息用 `plan_internal=True` metadata 保留在 memory 中，但执行 ReAct context 只接收 `react_context=True` 的批准计划。
 

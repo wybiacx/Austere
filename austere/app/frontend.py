@@ -91,8 +91,8 @@ class Screens(Protocol):
 @runtime_checkable
 class StatusBar(Protocol):
     def set_status(self, **kwargs: Any) -> None: ...
-    def is_approval_auto(self) -> bool: ...
-    def toggle_approval_auto(self) -> bool: ...
+    def approval_mode_label(self) -> str: ...
+    def cycle_approval_mode(self) -> str: ...
 
 
 class Frontend(EventSink, PromptIO, ApprovalUI, PlanClarificationUI, PlanReviewUI, Screens, StatusBar, Protocol):
@@ -168,11 +168,11 @@ class NullFrontend:
     def set_status(self, **kwargs: Any) -> None:
         return None
 
-    def is_approval_auto(self) -> bool:
-        return False
+    def approval_mode_label(self) -> str:
+        return "manual"
 
-    def toggle_approval_auto(self) -> bool:
-        return False
+    def cycle_approval_mode(self) -> str:
+        return self.approval_mode_label()
 
 
 async def _never() -> None:

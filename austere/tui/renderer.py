@@ -72,7 +72,7 @@ def print_help() -> None:
         ("/save", "save current run snapshot"),
         ("/runs", "list saved run snapshots"),
         ("/resume [id|latest]", "load a run; continue if executable"),
-        ("/approval", "toggle manual/auto approval (shift+tab)"),
+        ("/approval", "cycle approval mode: manual / fs auto / auto (shift+tab)"),
     ]
     console.print()
     console.print(section_rule("commands"))

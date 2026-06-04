@@ -75,7 +75,7 @@ class AgentRuntimeV2:
     autosave: bool = False
     run_store_path: str | Path = Path.home() / ".austere"
     # PolicySet is built eagerly so the frontend can share it (e.g. Shift+Tab
-    # flipping `policy.auto_approve` must update the same instance the
+    # cycling `policy.approval_mode` must update the same instance the
     # ToolExecutor consults).
     policy: PolicySet = field(default_factory=_build_default_policy)
 

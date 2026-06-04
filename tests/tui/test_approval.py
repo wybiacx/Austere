@@ -12,7 +12,8 @@ import pytest
 
 from austere.core.runtime.plan import PlanClarificationQuestion, PlanClarificationRequest, PlanReviewRequest
 from austere.core.tools.invocation import ToolInvocation
-from austere.core.tools.policy import PolicySet
+from austere.core.tools.policy import ApprovalMode, PolicySet
+from austere.core.tools.providers import RiskLevel
 from austere.tui import frontend as v2_frontend
 from austere.tui.frontend import TerminalFrontend
 
@@ -86,7 +87,7 @@ async def test_stop_reader_waits_for_active_terminal_input_to_release():
 
 @pytest.mark.asyncio
 async def test_approve_choice_returns_approved(recording_console, monkeypatch):
-    async def fake_select(self, title, choices, default_index=0):
+    async def fake_select(self, title, choices, default_index=0, **kw):
         return "approve"
 
     monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
@@ -128,7 +129,7 @@ async def test_feedback_choice_collects_message(recording_console, monkeypatch):
 @pytest.mark.asyncio
 async def test_plan_review_reject_collects_feedback(recording_console, monkeypatch):
     async def fake_select(self, *a, **kw):
-        assert kw["allow_auto_toggle"] is False
+        assert kw["allow_approval_mode_cycle"] is False
         return "reject"
 
     async def fake_read(self, label="you"):
@@ -149,9 +150,9 @@ async def test_plan_review_reject_collects_feedback(recording_console, monkeypat
 
 
 @pytest.mark.asyncio
-async def test_plan_review_approve_does_not_toggle_tool_auto_approval(recording_console, monkeypatch):
+async def test_plan_review_approve_does_not_cycle_tool_approval_mode(recording_console, monkeypatch):
     async def fake_select(self, *a, **kw):
-        assert kw["allow_auto_toggle"] is False
+        assert kw["allow_approval_mode_cycle"] is False
         return "approve"
 
     frontend = _frontend()
@@ -166,7 +167,7 @@ async def test_plan_review_approve_does_not_toggle_tool_auto_approval(recording_
 @pytest.mark.asyncio
 async def test_plan_review_escape_returns_defer(recording_console, monkeypatch):
     async def fake_select(self, *a, **kw):
-        assert kw["allow_auto_toggle"] is False
+        assert kw["allow_approval_mode_cycle"] is False
         return None
 
     monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
@@ -289,10 +290,47 @@ async def test_write_file_approval_title_includes_path(recording_console, monkey
 
 
 @pytest.mark.asyncio
-async def test_toggle_approval_auto_flips_policy():
+async def test_cycle_approval_mode_updates_policy():
     frontend = _frontend()
-    assert frontend.is_approval_auto() is False
-    assert frontend.toggle_approval_auto() is True
-    assert frontend.policy.auto_approve is True
-    assert frontend.toggle_approval_auto() is False
+    assert frontend.approval_mode_label() == "manual"
+
+    assert frontend.cycle_approval_mode() == "fs auto"
+    assert frontend.policy.approval_mode == ApprovalMode.FS_AUTO
     assert frontend.policy.auto_approve is False
+
+    assert frontend.cycle_approval_mode() == "auto"
+    assert frontend.policy.approval_mode == ApprovalMode.AUTO
+    assert frontend.policy.auto_approve is True
+
+    assert frontend.cycle_approval_mode() == "manual"
+    assert frontend.policy.approval_mode == ApprovalMode.MANUAL
+    assert frontend.policy.auto_approve is False
+
+
+def test_approval_toggle_for_invocation_approves_filesystem_writes_before_all_auto():
+    frontend = _frontend()
+    invocation = _invocation("write_file", {"path": "x.py", "content": "print(1)"})
+    invocation = ToolInvocation(
+        tool_name=invocation.tool_name,
+        arguments=invocation.arguments,
+        run_id=invocation.run_id,
+        node_id=invocation.node_id,
+        risk=RiskLevel.WRITES_FS,
+    )
+
+    assert frontend._cycle_approval_mode_for_invocation(invocation) is True
+    assert frontend.policy.approval_mode == ApprovalMode.FS_AUTO
+
+
+def test_approval_toggle_for_invocation_keeps_code_execution_manual_in_fs_auto():
+    frontend = _frontend()
+    invocation = ToolInvocation(
+        tool_name="bash",
+        arguments={"command": "echo hi"},
+        run_id="run-1",
+        node_id="tools",
+        risk=RiskLevel.RUNS_CODE,
+    )
+
+    assert frontend._cycle_approval_mode_for_invocation(invocation) is False
+    assert frontend.policy.approval_mode == ApprovalMode.FS_AUTO

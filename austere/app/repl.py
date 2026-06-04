@@ -98,8 +98,7 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
         frontend.print_summary(build_summary_view(runtime.memory))
         return None
     if cmd == "/approval":
-        is_auto = frontend.toggle_approval_auto()
-        mode = "auto" if is_auto else "manual"
+        mode = frontend.cycle_approval_mode()
         frontend.print_info(f"approval mode: {mode}")
         frontend.print_blank()
         return None

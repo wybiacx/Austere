@@ -23,7 +23,7 @@ from austere.core.tools import ToolApprovalResult
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.invocation import ToolInvocation
-from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
+from austere.core.tools.policy import ApprovalMode, PolicyDecision, PolicyRule, PolicySet
 from austere.core.tools.providers import (
     MCPToolProvider,
     RiskLevel,
@@ -211,6 +211,20 @@ def _approval_policy() -> PolicySet:
     )
 
 
+def _writes_and_runs_policy(*, approval_mode: ApprovalMode = ApprovalMode.MANUAL) -> PolicySet:
+    return PolicySet(
+        [
+            PolicyRule(
+                decision=PolicyDecision.REQUIRE_APPROVAL,
+                risks=frozenset({RiskLevel.WRITES_FS, RiskLevel.RUNS_CODE}),
+                reason="state changes and code execution need approval",
+                name="risky_approval",
+            )
+        ],
+        approval_mode=approval_mode,
+    )
+
+
 @pytest.mark.asyncio
 async def test_m2_tool_completed_event_preserves_arguments_for_tui_rendering():
     executor = ToolExecutor(_provider())
@@ -291,6 +305,67 @@ async def test_m2_approval_required_event_is_emitted_before_approval_callback():
     )
 
     assert seen_before_callback == {"approval_required": True}
+
+
+@pytest.mark.asyncio
+async def test_m2_fs_auto_approval_mode_auto_approves_filesystem_writes():
+    provider = LocalToolProvider()
+    provider.register(
+        "write_file",
+        "Write a file.",
+        {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "content": {"type": "string"},
+            },
+            "required": ["path", "content"],
+        },
+        lambda path, content: f"wrote {path}: {content}",
+        risk=RiskLevel.WRITES_FS,
+    )
+    approvals = []
+    executor = ToolExecutor(
+        provider,
+        policy=_writes_and_runs_policy(approval_mode=ApprovalMode.FS_AUTO),
+        approval_callback=lambda inv: approvals.append(inv) or False,
+    )
+
+    outcome = await executor.execute(
+        ToolInvocation(
+            tool_name="write_file",
+            arguments={"path": "x.py", "content": "print(1)"},
+            run_id="run-fs-auto",
+            node_id="tools",
+        )
+    )
+
+    assert approvals == []
+    assert outcome.result.status == "ok"
+    assert outcome.result.text == "wrote x.py: print(1)"
+
+
+@pytest.mark.asyncio
+async def test_m2_fs_auto_approval_mode_still_requires_code_execution_approval():
+    approvals = []
+    executor = ToolExecutor(
+        _provider(),
+        policy=_writes_and_runs_policy(approval_mode=ApprovalMode.FS_AUTO),
+        approval_callback=lambda inv: approvals.append(inv) or False,
+    )
+
+    outcome = await executor.execute(
+        ToolInvocation(
+            tool_name="bash",
+            arguments={"command": "echo hi"},
+            run_id="run-fs-auto",
+            node_id="tools",
+        )
+    )
+
+    assert [approval.tool_name for approval in approvals] == ["bash"]
+    assert approvals[0].risk == RiskLevel.RUNS_CODE
+    assert outcome.result.status == "denied"
 
 
 @pytest.mark.asyncio

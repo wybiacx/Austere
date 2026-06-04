@@ -136,7 +136,7 @@ LLM stream chunks
 
 1. 根据 `PolicySet` 做 allow / deny / require approval。
 2. deny 时返回 synthetic denied result，不调用 provider。
-3. require approval 时，先看 `PolicySet.auto_approve`：为 True 直接视为已批准，跳过 callback；为 False 才调用 approval callback。
+3. require approval 时，先看 `PolicySet.approval_mode`：`auto` 直接视为已批准；`fs_auto` 只对 `READS_FS` / `WRITES_FS` 短路批准；否则才调用 approval callback。
 4. approval allow 后调用 provider。
 5. 发出 invocation started/completed/failed audit event。
 
@@ -146,7 +146,7 @@ LLM stream chunks
 - `RUNS_CODE`
 - `DANGEROUS`
 
-`PolicySet.auto_approve` 是 session-level override，由 frontend（如 Terminal Shift+Tab、`/approval` 命令）翻转。executor 和 frontend 共享同一 `PolicySet` 实例，因此切换即时生效，不需要 UI 全局变量。
+`PolicySet.approval_mode` 是 session-level override，由 frontend（如 Terminal Shift+Tab、`/approval` 命令）在 `manual` / `fs_auto` / `auto` 间切换。executor 和 frontend 共享同一 `PolicySet` 实例，因此切换即时生效，不需要 UI 全局变量。
 
 plan clarification/review 不等于工具 auto-approve。TUI clarification/review 菜单不绑定 Shift+Tab，`NullFrontend.request_plan_clarification()` 默认返回 defer，`NullFrontend.request_plan_review()` 默认返回 cancel，避免无 UI 场景自动执行未审阅计划。
 

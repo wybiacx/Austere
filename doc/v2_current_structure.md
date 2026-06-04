@@ -171,7 +171,7 @@ POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 s
 - `PlanClarificationUI`：`request_plan_clarification`，由 `PlanClarifyNode` 调用，返回 answer/defer/cancel
 - `PlanReviewUI`：`request_plan_review`，由 `PlanReviewNode` 调用，返回 approve/reject/chat/defer/cancel
 - `Screens`：`print_banner` / `print_help` / `print_messages` 等静态屏；除 banner 外都接受 `austere.app.views` 的 view-model dataclass
-- `StatusBar`：`set_status` / `is_approval_auto` / `toggle_approval_auto`
+- `StatusBar`：`set_status` / `approval_mode_label` / `cycle_approval_mode`
 
 `StopSignal` 是 app↔frontend 的 UI-neutral 停止信号。`NullFrontend` 是所有方法 no-op 的 fail-safe 默认实现（`request_tool_approval` 返回 denied 而非 auto-approve，`request_plan_clarification` 返回 defer，`request_plan_review` 返回 cancel，`wait_for_stop_signal` 永不返回）。`run_react_v2`、`run_plan_v2` 和 `resume_react_v2` 都支持无 UI 的 headless / SDK 调用。
 
@@ -185,7 +185,7 @@ POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 s
 
 - `PromptSession`（lazy，per-instance；不再是模块全局）
 - 状态 dict（mode / provider / model / mcp 等 toolbar 字段；不再是模块全局 `UI_STATUS_V2`）
-- 一份 `PolicySet` 引用，用于 Shift+Tab 翻 `policy.auto_approve`（与 `ToolExecutor` 共享同一实例）
+- 一份 `PolicySet` 引用，用于 Shift+Tab 循环切换 `policy.approval_mode`（与 `ToolExecutor` 共享同一实例）
 - 终端输入所有权计数，用来让 Esc stop listener 在普通 prompt 或审批菜单读 stdin 时暂停，避免多个 reader 互相吞键
 
 其余 TUI 模块仍保留 TUI 内部职责：
@@ -200,7 +200,7 @@ POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 s
 - `POLICY_DECIDED(allow)` 静默，`POLICY_DECIDED(require_approval|deny)` 渲染提示
 - `CONTENT` 不渲染，避免和 `TEXT_DELTA` 重复
 
-approval 面板曾位于独立的 `tui/approval.py`，现已并入 `TerminalFrontend.request_tool_approval`。auto-approve 短路也已从 UI 层迁到 `ToolExecutor._approve`（基于 `PolicySet.auto_approve`）。
+approval 面板曾位于独立的 `tui/approval.py`，现已并入 `TerminalFrontend.request_tool_approval`。auto-approve 短路也已从 UI 层迁到 `ToolExecutor._approve`（基于 `PolicySet.approval_mode`，支持 `manual` / `fs_auto` / `auto`）。
 
 plan clarification 面板位于 `TerminalFrontend.request_plan_clarification`，用 Rich Markdown 展示问题并读取一次性回答；空回答或 Ctrl-C 返回 defer。plan review 面板位于 `TerminalFrontend.request_plan_review`，用 Rich Markdown 展示当前计划版本，并通过 prompt_toolkit 菜单返回 approve、reject with feedback 或 chat with planner；Esc/Ctrl-C 返回 defer。这个菜单不绑定 Shift+Tab，避免把批准计划和工具 auto-approve 混为一类操作。
 

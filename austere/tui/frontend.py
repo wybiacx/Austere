@@ -3,7 +3,7 @@
 Owns the per-session UI state that used to live in module-level globals:
 - `PromptSession` (previously `tui.prompt._session`)
 - Status fields shown in the bottom toolbar (previously `tui.state.UI_STATUS_V2`)
-- Approval-mode toggle, which mutates the shared `PolicySet.auto_approve`
+- Approval-mode toggle, which mutates the shared `PolicySet.approval_mode`
 
 The Rich `Console` and `DisplayManager` remain TUI-internal singletons because
 Rich requires a single Live owner per console; that limit is unrelated to the
@@ -40,7 +40,7 @@ from austere.core.runtime.plan import (
 )
 from austere.core.tools.approval import ToolApprovalResult
 from austere.core.tools.invocation import ToolInvocation
-from austere.core.tools.policy import PolicySet
+from austere.core.tools.policy import ApprovalMode, PolicySet
 from austere.tui import renderer as static_renderer
 from austere.tui.console import get_console
 from austere.tui.display import get_display, reset_display
@@ -145,8 +145,8 @@ class TerminalFrontend:
     # ── ApprovalUI ─────────────────────────────────────────────────────────
 
     async def request_tool_approval(self, invocation: ToolInvocation) -> ToolApprovalResult:
-        # auto-approve is handled upstream by ToolExecutor reading policy.auto_approve;
-        # if we got here, the user must explicitly decide.
+        # Auto-approval is handled upstream by ToolExecutor reading the shared
+        # policy. If we got here, the current mode does not cover this call.
         get_display().hide()
 
         ctx = ToolRenderContext(name=invocation.tool_name, arguments=invocation.arguments)
@@ -181,6 +181,7 @@ class TerminalFrontend:
                 ("deny", "deny · cancel this call"),
                 ("feedback", "deny + feedback · let the agent retry"),
             ],
+            approval_mode_callback=lambda: self._cycle_approval_mode_for_invocation(invocation),
         )
 
         if choice == "approve":
@@ -261,7 +262,7 @@ class TerminalFrontend:
                 ("reject", "reject with feedback · revise the plan"),
                 ("chat", "chat with planner · ask or clarify"),
             ],
-            allow_auto_toggle=False,
+            allow_approval_mode_cycle=False,
         )
 
         if choice == "approve":
@@ -315,11 +316,21 @@ class TerminalFrontend:
     def set_status(self, **kwargs: Any) -> None:
         self._status.update(kwargs)
 
-    def is_approval_auto(self) -> bool:
-        return self.policy.auto_approve
+    def approval_mode_label(self) -> str:
+        return _approval_mode_label(self.policy.approval_mode)
 
-    def toggle_approval_auto(self) -> bool:
-        self.policy.auto_approve = not self.policy.auto_approve
+    def cycle_approval_mode(self) -> str:
+        modes = (ApprovalMode.MANUAL, ApprovalMode.FS_AUTO, ApprovalMode.AUTO)
+        index = modes.index(self.policy.approval_mode)
+        self.policy.approval_mode = modes[(index + 1) % len(modes)]
+        return self.approval_mode_label()
+
+    def _cycle_approval_mode_for_invocation(self, invocation: ToolInvocation) -> bool:
+        self.cycle_approval_mode()
+        return self.policy.should_auto_approve(invocation)
+
+    def _cycle_approval_mode_for_menu(self) -> bool:
+        self.cycle_approval_mode()
         return self.policy.auto_approve
 
     # ── internals ──────────────────────────────────────────────────────────
@@ -338,7 +349,7 @@ class TerminalFrontend:
         return self._session
 
     def _bottom_toolbar(self):
-        approval = "auto" if self.policy.auto_approve else "manual"
+        approval = self.approval_mode_label()
         sep = ("class:toolbar.sep", "  ·  ")
         return [
             ("class:toolbar.key", "mode "),
@@ -358,7 +369,7 @@ class TerminalFrontend:
 
         @kb.add("s-tab")
         def _toggle(event):
-            self.toggle_approval_auto()
+            self.cycle_approval_mode()
             event.app.invalidate()
 
         @kb.add("c-l")
@@ -374,7 +385,8 @@ class TerminalFrontend:
         choices: list[tuple[str, str]],
         default_index: int = 0,
         *,
-        allow_auto_toggle: bool = True,
+        allow_approval_mode_cycle: bool = True,
+        approval_mode_callback=None,
     ) -> str | None:
         if not choices:
             raise ValueError("_select_prompt requires at least one choice")
@@ -386,7 +398,11 @@ class TerminalFrontend:
             title,
             choices,
             default_index,
-            on_toggle_auto=self.toggle_approval_auto if allow_auto_toggle else None,
+            on_cycle_approval_mode=approval_mode_callback
+            if approval_mode_callback is not None
+            else self._cycle_approval_mode_for_menu
+            if allow_approval_mode_cycle
+            else None,
         )
         async with self._own_terminal_input():
             return await app.run_async()
@@ -454,6 +470,12 @@ class TerminalFrontend:
         if self._input_owner_condition is None:
             self._input_owner_condition = asyncio.Condition()
         return self._input_owner_condition
+
+
+def _approval_mode_label(mode: ApprovalMode) -> str:
+    if mode == ApprovalMode.FS_AUTO:
+        return "fs auto"
+    return mode.value
 
 
 @contextmanager

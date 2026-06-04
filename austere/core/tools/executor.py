@@ -42,12 +42,14 @@ class ToolExecutor:
                 return definition
         return None
 
-    def evaluate_policy(self, invocation: ToolInvocation) -> PolicyResult:
+    def _enrich_invocation(self, invocation: ToolInvocation) -> ToolInvocation:
         definition = self.definition(invocation.tool_name)
-        enriched = invocation
         if definition:
-            enriched = replace(invocation, risk=definition.risk, provider=definition.provider)
-        return normalize_policy_result(self.policy.decide(enriched))
+            return replace(invocation, risk=definition.risk, provider=definition.provider)
+        return invocation
+
+    def evaluate_policy(self, invocation: ToolInvocation) -> PolicyResult:
+        return normalize_policy_result(self.policy.decide(self._enrich_invocation(invocation)))
 
     def _policy_metadata(self, decision: PolicyResult) -> dict[str, Any]:
         metadata = {
@@ -134,7 +136,7 @@ class ToolExecutor:
                     },
                 ),
             )
-            approved = await self._approve(invocation)
+            approved = await self._approve(self._enrich_invocation(invocation))
             if not approved.approved:
                 result = self._denied_by_approval(invocation, decision, approved)
                 self._record(events, audit, self._denied_event(invocation, result))
@@ -198,7 +200,7 @@ class ToolExecutor:
         return result, events
 
     async def _approve(self, invocation: ToolInvocation) -> ToolApprovalResult:
-        if self.policy.auto_approve:
+        if self.policy.should_auto_approve(invocation):
             return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
         if self.approval_callback is None:
             return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)

@@ -83,7 +83,7 @@ def test_select_prompt_without_auto_toggle_does_not_bind_shift_tab():
             ("approve", "approve · execute the approved plan"),
             ("reject", "reject with feedback · revise the plan"),
         ],
-        on_toggle_auto=None,
+        on_cycle_approval_mode=None,
         input=DummyInput(),
         output=DummyOutput(),
     )

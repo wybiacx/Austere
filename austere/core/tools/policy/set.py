@@ -14,6 +14,12 @@ class PolicyDecision(StrEnum):
     REQUIRE_APPROVAL = "require_approval"
 
 
+class ApprovalMode(StrEnum):
+    MANUAL = "manual"
+    FS_AUTO = "fs_auto"
+    AUTO = "auto"
+
+
 @dataclass(frozen=True)
 class PolicyResult:
     decision: PolicyDecision
@@ -56,16 +62,34 @@ class PolicySet:
         default_decision: PolicyDecision = PolicyDecision.ALLOW,
         default_reason: str = "",
         auto_approve: bool = False,
+        approval_mode: ApprovalMode | str | None = None,
     ):
         self.rules = rules or []
         self.default_decision = default_decision
         self.default_reason = default_reason
-        # Session-level override: when True, ToolExecutor short-circuits
-        # REQUIRE_APPROVAL decisions and treats them as approved without
-        # invoking the approval callback. Frontends flip this in response to
-        # the user (e.g. Shift+Tab) so the policy stays the single source of
-        # truth instead of a UI-layer global.
-        self.auto_approve = auto_approve
+        # Session-level approval mode. ToolExecutor consults this only after
+        # a rule has returned REQUIRE_APPROVAL, so DENY rules still win.
+        # Frontends flip this in response to the user (e.g. Shift+Tab) so the
+        # policy stays the single source of truth instead of a UI-layer global.
+        if approval_mode is None:
+            self.approval_mode = ApprovalMode.AUTO if auto_approve else ApprovalMode.MANUAL
+        else:
+            self.approval_mode = ApprovalMode(approval_mode)
+
+    @property
+    def auto_approve(self) -> bool:
+        return self.approval_mode == ApprovalMode.AUTO
+
+    @auto_approve.setter
+    def auto_approve(self, value: bool) -> None:
+        self.approval_mode = ApprovalMode.AUTO if value else ApprovalMode.MANUAL
+
+    def should_auto_approve(self, inv: ToolInvocation) -> bool:
+        if self.approval_mode == ApprovalMode.AUTO:
+            return True
+        if self.approval_mode == ApprovalMode.FS_AUTO:
+            return inv.risk in {RiskLevel.READS_FS, RiskLevel.WRITES_FS}
+        return False
 
     def decide(self, inv: ToolInvocation) -> PolicyResult:
         for rule in self.rules:
