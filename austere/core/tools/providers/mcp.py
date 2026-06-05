@@ -53,55 +53,30 @@ def _coerce_risk(value: RiskLevel | str) -> RiskLevel:
     return value if isinstance(value, RiskLevel) else RiskLevel(value)
 
 
-def _find_http_error(exc: BaseException) -> httpx.HTTPStatusError | None:
-    if isinstance(exc, httpx.HTTPStatusError):
+def _find_error[E: BaseException](exc: BaseException, error_type: type[E]) -> E | None:
+    """Recursively unwrap ExceptionGroups and __cause__ chains for error_type."""
+    if isinstance(exc, error_type):
         return exc
     if isinstance(exc, (BaseExceptionGroup, ExceptionGroup)):
         for sub in list(exc.exceptions):
-            found = _find_http_error(sub)
+            found = _find_error(sub, error_type)
             if found is not None:
                 return found
     if exc.__cause__ is not None:
-        return _find_http_error(exc.__cause__)
-    return None
-
-
-def _find_connect_error(exc: BaseException) -> httpx.ConnectError | None:
-    if isinstance(exc, httpx.ConnectError):
-        return exc
-    if isinstance(exc, (BaseExceptionGroup, ExceptionGroup)):
-        for sub in list(exc.exceptions):
-            found = _find_connect_error(sub)
-            if found is not None:
-                return found
-    if exc.__cause__ is not None:
-        return _find_connect_error(exc.__cause__)
-    return None
-
-
-def _find_timeout_error(exc: BaseException) -> httpx.TimeoutException | None:
-    if isinstance(exc, httpx.TimeoutException):
-        return exc
-    if isinstance(exc, (BaseExceptionGroup, ExceptionGroup)):
-        for sub in list(exc.exceptions):
-            found = _find_timeout_error(sub)
-            if found is not None:
-                return found
-    if exc.__cause__ is not None:
-        return _find_timeout_error(exc.__cause__)
+        return _find_error(exc.__cause__, error_type)
     return None
 
 
 def _raise_http_error(exc: Exception, config: MCPServerConfig) -> None:
-    http_err = _find_http_error(exc)
+    http_err = _find_error(exc, httpx.HTTPStatusError)
     if http_err is None:
-        connect_err = _find_connect_error(exc)
+        connect_err = _find_error(exc, httpx.ConnectError)
         if connect_err is not None:
             raise RuntimeError(
                 f"Cannot reach MCP server '{config.name}' at {config.url}. "
                 "Is the server running and reachable?"
             ) from connect_err
-        timeout_err = _find_timeout_error(exc)
+        timeout_err = _find_error(exc, httpx.TimeoutException)
         if timeout_err is not None:
             raise RuntimeError(
                 f"Timed out connecting to MCP server '{config.name}' at {config.url}. "
