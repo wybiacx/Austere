@@ -471,8 +471,8 @@ def test_shell_server_closes_child_stdin(monkeypatch):
         pid = 123
         returncode = 0
 
-        def communicate(self, timeout):
-            return "ok", ""
+        def wait(self, timeout=None):
+            return 0
 
     monkeypatch.setattr(shell_server, "_mode", "host")
     monkeypatch.setattr(shell_server, "_workspace", [r"C:\work"])
@@ -501,8 +501,8 @@ def test_shell_server_host_runtime_dir_is_cleaned(monkeypatch, tmp_path):
         pid = 123
         returncode = 0
 
-        def communicate(self, timeout):
-            return "ok", ""
+        def wait(self, timeout=None):
+            return 0
 
     monkeypatch.setattr(shell_server, "_mode", "host")
     monkeypatch.setattr(shell_server, "_workspace", [r"C:\work"])
@@ -533,9 +533,6 @@ def test_shell_server_timeout_does_not_wait_forever_when_termination_fails(monke
         pid = 123
         returncode = None
 
-        def communicate(self, timeout):
-            raise subprocess.TimeoutExpired(["cmd.exe"], timeout)
-
         def poll(self):
             return None
 
@@ -557,6 +554,45 @@ def test_shell_server_timeout_does_not_wait_forever_when_termination_fails(monke
     result = shell_server.shell("long running", "verify timeout handling", timeout=1)
 
     assert result == "Error: command timed out after 1s and could not be terminated"
+
+
+def test_shell_server_does_not_use_pipe_communicate_for_output_capture(monkeypatch, tmp_path):
+    captured = {}
+    runtime_dir = tmp_path / "runtime"
+
+    class FakeProc:
+        pid = 123
+        returncode = 0
+
+        def wait(self, timeout=None):
+            return 0
+
+        def communicate(self, timeout):
+            raise AssertionError("communicate should not be used for shell output capture")
+
+    monkeypatch.setattr(shell_server, "_mode", "host")
+    monkeypatch.setattr(shell_server, "_workspace", [r"C:\work"])
+    monkeypatch.setattr(shell_server, "_command_argv", lambda command: ["cmd.exe", "/c", command])
+    monkeypatch.setattr(shell_server, "_check_blocked", lambda command: None)
+    monkeypatch.setattr(shell_server, "_check_paths", lambda command, roots: None)
+    monkeypatch.setattr(shell_server, "_check_remove_targets", lambda command, roots: None)
+    monkeypatch.setattr(shell_server.tempfile, "mkdtemp", lambda prefix: str(runtime_dir))
+
+    def fake_popen(*args, **kwargs):
+        captured.update(kwargs)
+        stdout_file = kwargs["stdout"]
+        stdout_file.write("started\n")
+        stdout_file.flush()
+        return FakeProc()
+
+    monkeypatch.setattr(shell_server.subprocess, "Popen", fake_popen)
+
+    result = shell_server.shell("start server", "verify output capture does not wait on inherited pipes", timeout=1)
+
+    assert "started" in result
+    assert "[exit code: 0]" in result
+    assert captured["stdout"] is not subprocess.PIPE
+    assert captured["stderr"] is not subprocess.PIPE
 
 
 def test_shell_server_rejects_blank_explanation():
