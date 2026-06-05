@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import os
+import re
+import shlex
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -531,7 +535,7 @@ def test_bash_server_timeout_does_not_wait_forever_when_termination_fails(monkey
 
     result = bash_server.bash("long running", "verify timeout handling", timeout=1)
 
-    assert result == "Error: command timed out after 1s and could not be terminated"
+    assert result == "[timed out after 1s; process could not be terminated]"
 
 
 def test_bash_server_background_command_returns_without_waiting_for_child(monkeypatch, tmp_path):
@@ -556,3 +560,124 @@ def test_bash_server_background_command_returns_without_waiting_for_child(monkey
 def test_bash_server_rejects_blank_explanation():
     assert bash_server.bash("echo ok", "") == "Error: explanation is required and must be non-empty"
     assert bash_server.bash("echo ok", "   ") == "Error: explanation is required and must be non-empty"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_bash_run_in_background_lifecycle(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+
+    started = bash_server.bash(
+        "echo hello-bg; sleep 30",
+        "start a long-running background process",
+        run_in_background=True,
+    )
+    assert "started background task" in started
+    match = re.search(r"started background task '([0-9a-f]+)'", started)
+    assert match is not None
+    task_id = match.group(1)
+
+    # Output is captured incrementally; the launch call did not block on sleep.
+    output = ""
+    for _ in range(50):
+        output += bash_server.bash_output(task_id)
+        if "hello-bg" in output:
+            break
+        time.sleep(0.1)
+    assert "hello-bg" in output
+    assert "running" in bash_server.bash_output(task_id)
+
+    killed = bash_server.bash_kill(task_id)
+    assert "killed background task" in killed
+    assert "unknown background task" in bash_server.bash_output(task_id)
+
+
+def test_bash_output_unknown_task_id():
+    assert bash_server.bash_output("does-not-exist") == "Error: unknown background task 'does-not-exist'"
+    assert bash_server.bash_kill("does-not-exist") == "Error: unknown background task 'does-not-exist'"
+
+
+def test_set_limits_skips_cpu_cap_for_background(monkeypatch):
+    if bash_server.resource is None:
+        pytest.skip("resource module unavailable")
+
+    calls: list = []
+    monkeypatch.setattr(bash_server.resource, "setrlimit", lambda rlimit, vals: calls.append(rlimit))
+    monkeypatch.setattr(bash_server.os, "umask", lambda mask: 0)
+
+    bash_server._set_limits(sandbox=False, background=False)
+    assert bash_server.resource.RLIMIT_CPU in calls
+
+    calls.clear()
+    bash_server._set_limits(sandbox=False, background=True)
+    # Background tasks run indefinitely, so the CPU-time cap is dropped while
+    # the memory cap is kept.
+    assert bash_server.resource.RLIMIT_CPU not in calls
+    assert bash_server.resource.RLIMIT_AS in calls
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_bash_background_forces_unbuffered_python_output(tmp_path):
+    # trust lets the inline interpreter through; without PYTHONUNBUFFERED the
+    # single print would stay buffered in the child until exit and bash_output
+    # would see nothing during the sleep.
+    bash_server.configure(mode="host", workspace=[str(tmp_path)], trust=True)
+    code = "import time; print('py-line'); time.sleep(30)"
+    started = bash_server.bash(
+        f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}",
+        "verify background python output is unbuffered",
+        run_in_background=True,
+    )
+    match = re.search(r"started background task '([0-9a-f]+)'", started)
+    assert match is not None
+    task_id = match.group(1)
+
+    try:
+        output = ""
+        for _ in range(50):
+            output += bash_server.bash_output(task_id)
+            if "py-line" in output:
+                break
+            time.sleep(0.1)
+        assert "py-line" in output
+    finally:
+        bash_server.bash_kill(task_id)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_bash_kill_keeps_task_when_termination_unconfirmed(monkeypatch, tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("sleep 30", "start a background process", run_in_background=True)
+    match = re.search(r"started background task '([0-9a-f]+)'", started)
+    assert match is not None
+    task_id = match.group(1)
+
+    try:
+        # Simulate a process that does not die within the grace period.
+        monkeypatch.setattr(bash_server, "_terminate_process_group", lambda proc: None)
+        monkeypatch.setattr(bash_server, "_wait_after_terminate", lambda proc: False)
+
+        result = bash_server.bash_kill(task_id)
+        assert "still terminating" in result
+        # The task stays registered so it can be retried, inspected, and reaped.
+        assert task_id in bash_server._background_tasks
+        assert "unknown background task" not in bash_server.bash_output(task_id)
+    finally:
+        monkeypatch.undo()
+        bash_server.bash_kill(task_id)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_bash_kill_removes_task_directory(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("sleep 30", "start a background process", run_in_background=True)
+    match = re.search(r"started background task '([0-9a-f]+)'", started)
+    assert match is not None
+    task_id = match.group(1)
+
+    task_dir = bash_server._background_tasks[task_id].task_dir
+    assert os.path.isdir(task_dir)
+
+    result = bash_server.bash_kill(task_id)
+    assert "killed background task" in result
+    # A confirmed kill reclaims the task dir immediately, not at process exit.
+    assert not os.path.exists(task_dir)

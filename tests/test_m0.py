@@ -126,6 +126,39 @@ def test_local_provider_exposes_openai_tool_schemas():
 
 
 @pytest.mark.asyncio
+async def test_local_provider_offloads_sync_tools_to_thread():
+    import threading
+
+    main = threading.main_thread()
+    provider = LocalToolProvider()
+    provider.register(
+        "sync_thread",
+        "Report the executing thread for a sync tool.",
+        {"type": "object", "properties": {}},
+        lambda: threading.current_thread() is main,
+    )
+
+    async def _async_thread():
+        return threading.current_thread() is main
+
+    provider.register(
+        "async_thread",
+        "Report the executing thread for an async tool.",
+        {"type": "object", "properties": {}},
+        _async_thread,
+    )
+
+    sync_result = await provider.invoke("sync_thread", {})
+    async_result = await provider.invoke("async_thread", {})
+
+    # Sync tools (bash/shell block for the whole command timeout) are offloaded
+    # via asyncio.to_thread so the event loop stays free for the user stop
+    # signal; async tools keep running on the loop.
+    assert sync_result.data is False
+    assert async_result.data is True
+
+
+@pytest.mark.asyncio
 async def test_graph_engine_records_failed_node_step_and_event():
     run = Run(id="run_fail", memory=MemoryStore())
     graph = Graph(nodes={"fail": FailingNode()}, entry="fail")

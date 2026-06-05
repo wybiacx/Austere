@@ -32,6 +32,20 @@ def build_execution_provider(
             toolset.shell,
             risk=RiskLevel.RUNS_CODE,
         )
+        provider.register(
+            "shell_output",
+            "Read new output from a background shell task started with run_in_background.",
+            _task_id_schema(),
+            toolset.shell_output,
+            risk=RiskLevel.READS_FS,
+        )
+        provider.register(
+            "shell_kill",
+            "Stop a background shell task started with run_in_background.",
+            _task_id_schema(),
+            toolset.shell_kill,
+            risk=RiskLevel.RUNS_CODE,
+        )
         return provider
 
     from austere.core.tools.execution.posix import PosixExecutionToolset
@@ -51,6 +65,20 @@ def build_execution_provider(
         toolset.bash,
         risk=RiskLevel.RUNS_CODE,
     )
+    provider.register(
+        "bash_output",
+        "Read new output from a background bash task started with run_in_background.",
+        _task_id_schema(),
+        toolset.bash_output,
+        risk=RiskLevel.READS_FS,
+    )
+    provider.register(
+        "bash_kill",
+        "Stop a background bash task started with run_in_background.",
+        _task_id_schema(),
+        toolset.bash_kill,
+        risk=RiskLevel.RUNS_CODE,
+    )
     return provider
 
 
@@ -64,6 +92,22 @@ def _execution_schema() -> dict:
                 "description": "One short sentence stating why this command is being run.",
             },
             "timeout": {"type": "integer"},
+            "run_in_background": {
+                "type": "boolean",
+                "description": (
+                    "Start the command without waiting and return a task id; read its output with "
+                    "bash_output/shell_output and stop it with bash_kill/shell_kill. Use this for "
+                    "long-running processes such as dev servers and watchers."
+                ),
+            },
         },
         "required": ["command", "explanation"],
+    }
+
+
+def _task_id_schema() -> dict:
+    return {
+        "type": "object",
+        "properties": {"task_id": {"type": "string"}},
+        "required": ["task_id"],
     }

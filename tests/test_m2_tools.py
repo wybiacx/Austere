@@ -177,17 +177,19 @@ def test_composite_tool_provider_rejects_duplicate_tool_names():
 
 
 def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_path):
-    provider = build_first_party_provider(
-        FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)])
-    )
+    provider = build_first_party_provider(FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)]))
     definitions = {definition.name: definition for definition in provider.list()}
     execution_tool = "shell" if os.name == "nt" else "bash"
+    output_tool = "shell_output" if os.name == "nt" else "bash_output"
+    kill_tool = "shell_kill" if os.name == "nt" else "bash_kill"
 
     assert definitions["calculator"].risk == RiskLevel.SAFE
     assert definitions["web_search"].risk == RiskLevel.NETWORK
     assert definitions["read_file"].risk == RiskLevel.READS_FS
     assert definitions["write_file"].risk == RiskLevel.WRITES_FS
     assert definitions[execution_tool].risk == RiskLevel.RUNS_CODE
+    assert definitions[output_tool].risk == RiskLevel.READS_FS
+    assert definitions[kill_tool].risk == RiskLevel.RUNS_CODE
 
     grep_schema = next(schema for schema in provider.schemas() if schema["function"]["name"] == "grep")
     grep_parameters = grep_schema["function"]["parameters"]["properties"]
@@ -964,6 +966,10 @@ def test_m2_mcp_config_factory_builds_default_server_configs(monkeypatch):
     assert filesystem.risk_overrides["write_file"] == RiskLevel.WRITES_FS
     assert filesystem.risk_overrides["update_file"] == RiskLevel.WRITES_FS
     assert bash.risk_overrides["bash"] == RiskLevel.RUNS_CODE
+    # Background companion tools match the first-party risk levels: reading
+    # output is READS_FS (no execution-level approval), killing is RUNS_CODE.
+    assert bash.risk_overrides["bash_output"] == RiskLevel.READS_FS
+    assert bash.risk_overrides["bash_kill"] == RiskLevel.RUNS_CODE
 
 
 def test_m2_mcp_config_factory_passes_trust_flag_to_execution_servers(monkeypatch):
@@ -990,6 +996,8 @@ def test_m2_mcp_config_factory_uses_shell_default_on_windows(monkeypatch):
     shell = next(config for config in host if config.name == "shell")
     assert shell.args[:2] == ["-m", "austere.core.mcp.servers.shell_server"]
     assert shell.risk_overrides["shell"] == RiskLevel.RUNS_CODE
+    assert shell.risk_overrides["shell_output"] == RiskLevel.READS_FS
+    assert shell.risk_overrides["shell_kill"] == RiskLevel.RUNS_CODE
 
 
 def test_m2_mcp_config_factory_builds_explicit_shell_server_config():
@@ -998,6 +1006,8 @@ def test_m2_mcp_config_factory_builds_explicit_shell_server_config():
     assert [config.name for config in configs] == ["shell"]
     assert configs[0].args[:2] == ["-m", "austere.core.mcp.servers.shell_server"]
     assert configs[0].risk_overrides["shell"] == RiskLevel.RUNS_CODE
+    assert configs[0].risk_overrides["shell_output"] == RiskLevel.READS_FS
+    assert configs[0].risk_overrides["shell_kill"] == RiskLevel.RUNS_CODE
 
 
 def test_m2_load_mcp_server_configs_loads_multiple_servers_with_independent_auth(monkeypatch, tmp_path):

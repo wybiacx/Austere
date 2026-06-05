@@ -554,7 +554,7 @@ def test_shell_server_timeout_does_not_wait_forever_when_termination_fails(monke
 
     result = shell_server.shell("long running", "verify timeout handling", timeout=1)
 
-    assert result == "Error: command timed out after 1s and could not be terminated"
+    assert result == "[timed out after 1s; process could not be terminated]"
 
 
 def test_shell_server_does_not_use_pipe_communicate_for_output_capture(monkeypatch, tmp_path):

@@ -14,9 +14,26 @@ mcp = FastMCP("shell", log_level="WARNING")
 
 
 @mcp.tool()
-def shell(command: str, explanation: str, timeout: int = 30) -> str:
+def shell(command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
     """Execute a Windows shell command and capture stdout, stderr, and exit code."""
-    return windows.shell(command=command, explanation=explanation, timeout=timeout)
+    return windows.shell(
+        command=command,
+        explanation=explanation,
+        timeout=timeout,
+        run_in_background=run_in_background,
+    )
+
+
+@mcp.tool()
+def shell_output(task_id: str) -> str:
+    """Read new output from a background shell task started with run_in_background."""
+    return windows.shell_output(task_id)
+
+
+@mcp.tool()
+def shell_kill(task_id: str) -> str:
+    """Stop a background shell task started with run_in_background."""
+    return windows.shell_kill(task_id)
 
 
 def main() -> None:

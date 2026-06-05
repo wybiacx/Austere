@@ -13,9 +13,26 @@ mcp = FastMCP("bash", log_level="WARNING")
 
 
 @mcp.tool()
-def bash(command: str, explanation: str, timeout: int = 30) -> str:
+def bash(command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
     """Execute a POSIX shell command and capture stdout, stderr, and exit code."""
-    return posix.bash(command=command, explanation=explanation, timeout=timeout)
+    return posix.bash(
+        command=command,
+        explanation=explanation,
+        timeout=timeout,
+        run_in_background=run_in_background,
+    )
+
+
+@mcp.tool()
+def bash_output(task_id: str) -> str:
+    """Read new output from a background bash task started with run_in_background."""
+    return posix.bash_output(task_id)
+
+
+@mcp.tool()
+def bash_kill(task_id: str) -> str:
+    """Stop a background bash task started with run_in_background."""
+    return posix.bash_kill(task_id)
 
 
 def main() -> None:

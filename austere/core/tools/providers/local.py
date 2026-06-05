@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
 from collections.abc import Callable
 from typing import Any
@@ -42,9 +43,17 @@ class LocalToolProvider(ToolProvider):
     async def invoke(self, name: str, arguments: dict[str, Any]) -> ToolResult:
         if name not in self._tools:
             return ToolResult(status="error", text=f"unknown tool '{name}'")
-        result = self._tools[name](**arguments)
-        if inspect.isawaitable(result):
-            result = await result
+        func = self._tools[name]
+        if inspect.iscoroutinefunction(func):
+            result = await func(**arguments)
+        else:
+            # Synchronous tools (notably bash/shell) can block for the full
+            # command timeout. Run them off the event loop so the loop stays
+            # free to service the user stop signal and UI refreshes. to_thread
+            # propagates the current contextvars, so per-toolset state survives.
+            result = await asyncio.to_thread(func, **arguments)
+            if inspect.isawaitable(result):
+                result = await result
         if isinstance(result, ToolResult):
             return result
         if isinstance(result, Artifact):

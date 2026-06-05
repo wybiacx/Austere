@@ -26,6 +26,7 @@ isolated temp dir even under --trust, bounding the blast radius.
 
 """
 
+import atexit
 import os
 import re
 import shlex
@@ -33,6 +34,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import uuid
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -89,8 +91,22 @@ class PosixExecutionToolset:
         finally:
             _state_var.reset(token)
 
-    def bash(self, command: str, explanation: str, timeout: int = 30) -> str:
-        return self._call(bash, command=command, explanation=explanation, timeout=timeout)
+    def bash(self, command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
+        return self._call(
+            bash,
+            command=command,
+            explanation=explanation,
+            timeout=timeout,
+            run_in_background=run_in_background,
+        )
+
+    def bash_output(self, task_id: str) -> str:
+        # Background tasks live in a module-level registry, so output/kill do
+        # not depend on per-toolset state and need no context switch.
+        return bash_output(task_id)
+
+    def bash_kill(self, task_id: str) -> str:
+        return bash_kill(task_id)
 
 
 def _apply_config(
@@ -134,6 +150,7 @@ def configure(
         env_allow=env_allow,
         trust=trust,
     )
+
 
 _DEFAULT_WHITELIST = frozenset(
     {
@@ -780,12 +797,17 @@ def _check_rm_targets(command: str, roots: list[str] | None) -> None:
             i += 1
 
 
-def _set_limits(sandbox: bool) -> None:
+def _set_limits(sandbox: bool, *, background: bool = False) -> None:
     if resource is None:
         return
     os.umask(0o077)
     limits = _SANDBOX_RLIMITS if sandbox else _HOST_RLIMITS
     for rlimit, soft_hard in limits.items():
+        # Background tasks (dev servers, watchers) are meant to run
+        # indefinitely, so the wall-clock-proxy CPU-time cap would wrongly kill
+        # CPU-heavy ones. Keep the memory/fd caps; drop the CPU-time cap.
+        if background and rlimit == resource.RLIMIT_CPU:
+            continue
         try:
             resource.setrlimit(rlimit, soft_hard)
         except (ValueError, OSError):
@@ -812,7 +834,135 @@ def _wait_after_terminate(proc: subprocess.Popen[str]) -> bool:
     return True
 
 
-def bash(command: str, explanation: str, timeout: int = 30) -> str:
+def _read_streams(stdout_file, stderr_file) -> tuple[str, str]:
+    stdout_file.flush()
+    stderr_file.flush()
+    stdout_file.seek(0)
+    stderr_file.seek(0)
+    return stdout_file.read(), stderr_file.read()
+
+
+def _format_output(stdout: str, stderr: str, tail: str) -> str:
+    parts: list[str] = []
+    if stdout:
+        parts.append(stdout.rstrip())
+    if stderr:
+        parts.append(f"[stderr]\n{stderr.rstrip()}")
+    parts.append(tail)
+    output = "\n".join(parts)
+    if len(output) > _MAX_OUTPUT_CHARS:
+        output = output[:_MAX_OUTPUT_CHARS] + f"\n[truncated to {_MAX_OUTPUT_CHARS} chars]"
+    return output
+
+
+@dataclass
+class _BackgroundTask:
+    task_id: str
+    command: str
+    proc: subprocess.Popen[str]
+    log_path: str
+    task_dir: str
+    read_offset: int = 0
+
+
+# Background tasks outlive the single call that launched them, so they live in a
+# module-level registry with a stable log directory that is not removed until
+# the process exits (or the task is killed).
+_background_tasks: dict[str, _BackgroundTask] = {}
+_background_root_dir: str | None = None
+
+
+def _background_root() -> str:
+    global _background_root_dir
+    if _background_root_dir is None:
+        _background_root_dir = tempfile.mkdtemp(prefix="austere_bg_")
+        atexit.register(_shutdown_background_tasks)
+    return _background_root_dir
+
+
+def _shutdown_background_tasks() -> None:
+    for task in list(_background_tasks.values()):
+        _terminate_process_group(task.proc)
+    _background_tasks.clear()
+    if _background_root_dir is not None:
+        shutil.rmtree(_background_root_dir, ignore_errors=True)
+
+
+def _task_status(task: _BackgroundTask) -> str:
+    code = task.proc.poll()
+    return "running" if code is None else f"exited with code {code}"
+
+
+def _run_background(command: str, wrapped: str, state: _ExecutionState, sandbox: bool) -> str:
+    task_id = uuid.uuid4().hex[:12]
+    task_dir = os.path.join(_background_root(), task_id)
+    os.makedirs(task_dir, exist_ok=True)
+    cwd = task_dir if sandbox else state.workspace[0]
+    log_path = os.path.join(task_dir, "output.log")
+    try:
+        env = _build_env(cwd, sandbox=sandbox, runtime_dir=task_dir)
+        # Force unbuffered Python output so bash_output sees logs promptly
+        # instead of waiting for the child's full stdout buffer to flush.
+        env["PYTHONUNBUFFERED"] = "1"
+        with open(log_path, "w", encoding="utf-8", errors="replace") as log_file:
+            proc = subprocess.Popen(
+                wrapped,
+                shell=True,
+                stdin=subprocess.DEVNULL,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                text=True,
+                cwd=cwd,
+                env=env,
+                preexec_fn=lambda: (os.setpgrp(), _set_limits(sandbox, background=True)),
+            )
+    except Exception as e:
+        shutil.rmtree(task_dir, ignore_errors=True)
+        return f"Error: {e}"
+    _background_tasks[task_id] = _BackgroundTask(task_id, command, proc, log_path, task_dir)
+    return (
+        f"[started background task '{task_id}']\n"
+        f"command: {command}\n"
+        f"Use bash_output with task_id='{task_id}' to read new output, "
+        f"or bash_kill with task_id='{task_id}' to stop it."
+    )
+
+
+def bash_output(task_id: str) -> str:
+    """Return output produced since the last read for a background task."""
+    task = _background_tasks.get(task_id)
+    if task is None:
+        return f"Error: unknown background task '{task_id}'"
+    try:
+        with open(task.log_path, encoding="utf-8", errors="replace") as log_file:
+            log_file.seek(task.read_offset)
+            chunk = log_file.read()
+            task.read_offset = log_file.tell()
+    except OSError as e:
+        return f"Error: {e}"
+    return _format_output(chunk, "", f"[{_task_status(task)}]")
+
+
+def bash_kill(task_id: str) -> str:
+    """Terminate a background task started with run_in_background."""
+    task = _background_tasks.get(task_id)
+    if task is None:
+        return f"Error: unknown background task '{task_id}'"
+    _terminate_process_group(task.proc)
+    _wait_after_terminate(task.proc)
+    code = task.proc.poll()
+    if code is None:
+        # Not confirmed dead: keep the task registered so it can be retried,
+        # stay visible to bash_output, and still be reaped at exit.
+        return f"[background task '{task_id}' still terminating; retry bash_kill]"
+    _background_tasks.pop(task_id, None)
+    # The task is gone from the registry, so its log is no longer reachable via
+    # bash_output; reclaim the task dir now instead of waiting for process exit.
+    shutil.rmtree(task.task_dir, ignore_errors=True)
+    return f"[killed background task '{task_id}'; exit code {code}]"
+
+
+def bash(command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
     """Execute a shell command and capture stdout, stderr, and exit code.
 
     Sandbox mode: runs in an isolated temp directory with tight resource limits.
@@ -824,6 +974,10 @@ def bash(command: str, explanation: str, timeout: int = 30) -> str:
         explanation: One short sentence stating why this command is being run.
             Shown to the user during approval. Required.
         timeout: Maximum execution time in seconds (default 30, max 120 sandbox / 600 host).
+        run_in_background: If true, start the command and return a task id
+            immediately instead of waiting. Read its output with bash_output and
+            stop it with bash_kill. Use this for long-running processes such as
+            dev servers and watchers.
     """
     if not command or not command.strip():
         return "Error: empty command"
@@ -839,9 +993,14 @@ def bash(command: str, explanation: str, timeout: int = 30) -> str:
         return f"Error: {e}"
 
     sandbox = state.mode == "sandbox"
+    wrapped = _wrap_command(command, sandbox)
+
+    if run_in_background:
+        return _run_background(command, wrapped, state, sandbox)
+
     max_timeout = _MAX_TIMEOUT_SANDBOX if sandbox else _MAX_TIMEOUT_HOST
     timeout = min(timeout, max_timeout)
-    command = _wrap_command(command, sandbox)
+    command = wrapped
 
     if sandbox:
         cwd = tempfile.mkdtemp(prefix="austere_bash_")
@@ -875,26 +1034,16 @@ def bash(command: str, explanation: str, timeout: int = 30) -> str:
                 proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 _terminate_process_group(proc)
-                if not _wait_after_terminate(proc):
-                    return f"Error: command timed out after {timeout}s and could not be terminated"
-                return f"Error: command timed out after {timeout}s"
+                terminated = _wait_after_terminate(proc)
+                stdout, stderr = _read_streams(stdout_file, stderr_file)
+                if terminated:
+                    tail = f"[timed out after {timeout}s; process killed]"
+                else:
+                    tail = f"[timed out after {timeout}s; process could not be terminated]"
+                return _format_output(stdout, stderr, tail)
 
-            stdout_file.flush()
-            stderr_file.flush()
-            stdout_file.seek(0)
-            stderr_file.seek(0)
-            stdout = stdout_file.read()
-            stderr = stderr_file.read()
-        parts: list[str] = []
-        if stdout:
-            parts.append(stdout.rstrip())
-        if stderr:
-            parts.append(f"[stderr]\n{stderr.rstrip()}")
-        parts.append(f"[exit code: {proc.returncode}]")
-        output = "\n".join(parts)
-        if len(output) > _MAX_OUTPUT_CHARS:
-            output = output[:_MAX_OUTPUT_CHARS] + f"\n[truncated to {_MAX_OUTPUT_CHARS} chars]"
-        return output
+            stdout, stderr = _read_streams(stdout_file, stderr_file)
+        return _format_output(stdout, stderr, f"[exit code: {proc.returncode}]")
     except FileNotFoundError as e:
         return f"Error: {e}"
     except Exception as e:

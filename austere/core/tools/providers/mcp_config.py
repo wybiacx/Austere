@@ -242,7 +242,11 @@ def _bash_config(
         command=sys.executable,
         args=args,
         default_risk=RiskLevel.RUNS_CODE,
-        risk_overrides={"bash": RiskLevel.RUNS_CODE},
+        risk_overrides={
+            "bash": RiskLevel.RUNS_CODE,
+            "bash_output": RiskLevel.READS_FS,
+            "bash_kill": RiskLevel.RUNS_CODE,
+        },
     )
 
 
@@ -270,5 +274,9 @@ def _shell_config(
         command=sys.executable,
         args=args,
         default_risk=RiskLevel.RUNS_CODE,
-        risk_overrides={"shell": RiskLevel.RUNS_CODE},
+        risk_overrides={
+            "shell": RiskLevel.RUNS_CODE,
+            "shell_output": RiskLevel.READS_FS,
+            "shell_kill": RiskLevel.RUNS_CODE,
+        },
     )
