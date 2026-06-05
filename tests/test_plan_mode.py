@@ -156,7 +156,6 @@ def _provider(calls: list[str] | None = None) -> LocalToolProvider:
 def _runtime(tmp_path, llm=None, calls: list[str] | None = None) -> AgentRuntimeV2:
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         run_store_path=tmp_path / "runs",
         instructions=InstructionBundle(),
     )

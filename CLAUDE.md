@@ -16,13 +16,12 @@ uv run python tests/react_playground.py # interactive ReAct playground
 uv run ruff check .
 uv run ruff format .
 
-uv run python -m austere                                # default: deepseek + plannable ReAct + MCP host mode
+uv run python -m austere                                # default: deepseek + plannable ReAct + first-party host tools
 uv run python -m austere --resume [RUN_ID|latest]       # load a run; executable runs resume from node boundary
-uv run python -m austere --no-mcp                       # local bounded safe tools only
-uv run python -m austere --mcp-mode sandbox             # default safe-only sandbox server set
-uv run python -m austere --mcp-config config/mcp.servers.json
+uv run python -m austere --tool-mode sandbox            # built-in tools in sandbox mode
+uv run python -m austere --mcp-config config/mcp.servers.json  # add external MCP servers
 uv run python -m austere --provider openrouter
-uv run python -m austere --provider local --model Qwen3.6-27B --no-mcp
+uv run python -m austere --provider local --model Qwen3.6-27B
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 ```
 
@@ -91,16 +90,16 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 
 ## Tools / MCP Notes
 
-- `--no-mcp` exposes bounded local tools only: `calculator`, `get_current_time`, `text_count`, `regex_match`, `json_parse`, `date_math`, `hash_text`.
+- First-party tools are always built in-process (no MCP subprocess) and composed via `CompositeToolProvider`: safe tools (`calculator`, `get_current_time`, `text_count`, `regex_match`, `json_parse`, `date_math`, `hash_text`, `web_search`), filesystem tools, and the execution tool (`bash`/`shell`). `--mcp-config` adds external MCP servers alongside them. `web_search` is `NETWORK` risk and requires approval under the default policy.
 - Planner mode wraps the runtime provider in a read-only view: only `SAFE` and `READS_FS` tools are listed/invoked, and all allowed planner calls still pass through the same `PolicySet`. Never let planner mode write files, run code, perform network calls, or bypass policy because a tool exists in the base provider.
-- MCP host mode default servers: `safe`, `filesystem`, and `bash` on POSIX, or `safe`, `filesystem`, and `shell` on Windows. Sandbox mode defaults to `safe` only unless explicit configs are supplied.
-- Filesystem MCP read tools are `read_file`, `find_files`, `list_directory`, `grep`, and `file_info`; write tools are `write_file` and `update_file`.
-- MCP local server module paths live under `austere.core.mcp.servers.*`.
-- The POSIX MCP shell tool is named **`bash`**. The Windows MCP shell tool is named **`shell`**. The TUI keeps a `run_bash` renderer alongside `bash` for compatibility with the older/local name, and has a dedicated `shell` renderer for Windows commands.
-- Bash sandbox mode requires Linux `unshare --net`; on macOS or environments without it, use host mode or `--no-mcp` (the server intentionally exits rather than running without isolation).
+- `--tool-mode` (default `host`) selects host vs sandbox for the first-party filesystem and execution tools; safe tools are always available. The bash/shell MCP servers under `austere.core.mcp.servers.*` are now thin adapters that delegate to the same first-party modules.
+- Filesystem read tools are `read_file`, `find_files`, `list_directory`, `grep`, and `file_info`; write tools are `write_file` and `update_file`.
+- First-party tool module paths: safe tools under `austere.core.tools.safe_tools.*`, filesystem under `austere.core.tools.filesystem.*`, execution under `austere.core.tools.execution.*`; the matching MCP adapters live under `austere.core.mcp.servers.*`.
+- The POSIX execution tool is named **`bash`**. The Windows execution tool is named **`shell`**. The TUI keeps a `run_bash` renderer alongside `bash` for compatibility with the older/local name, and has a dedicated `shell` renderer for Windows commands.
+- Bash sandbox mode requires Linux `unshare --net`; on macOS or environments without it, use `--tool-mode host` (the execution tool intentionally fails to start rather than running without isolation).
 - `shell_server` is Windows-only and supports host mode only; it intentionally exits for sandbox mode because it does not provide OS-level isolation.
 - Bash/shell subprocesses close stdin, capture stdout/stderr through runtime temp files, and use bounded cleanup after timeouts; do not reintroduce direct PIPE+`communicate()` output handling or unbounded `wait()` calls in timeout paths. Background commands launched with `cmd &` / `command &` may continue after the shell wrapper exits; durable output should be redirected to a workspace log such as `> server.log 2>&1`.
-- The bash/shell blocklist is tiered. `_HARD_RED_LINE` (irreversible disk/boot damage, privilege escalation, fork bombs, mount/chroot, system-config overwrite) is refused unconditionally — match by **command name** when an `.exe`/path/quote variant could dodge a pattern (e.g. `cipher`). `_GUARDED` (networking, downloads, permission/service tweaks, indirect-execution channels) is refused by default but relaxed by `--trust` (CLI `--trust` → `mcp_trust` → server `--trust`). `--trust` is **not** a security boundary: once it allows inline interpreters the workspace path guardrail is best-effort (under `--trust` it also stops rejecting shell/env-var expansion — `$(...)`/`$VAR` on POSIX, `%VAR%`/`$env:` on Windows — so ordinary shell usage works, but it still rejects literal `$`-free out-of-workspace paths while runtime-constructed paths slip through), and host mode has no OS isolation — so real safety under trust is per-command human approval; sandbox mode still bounds the blast radius (`unshare --net` + isolated tmpdir) and stays strict on expansion. `--trust` is mutually exclusive with `--mcp-config` (custom configs carry their own per-server `--trust`). The TUI `TRUST` toolbar marker is derived from the resolved server args (`AgentRuntimeV2.execution_trust_active()`), not the raw CLI flag.
+- The bash/shell blocklist is tiered. `_HARD_RED_LINE` (irreversible disk/boot damage, privilege escalation, fork bombs, mount/chroot, system-config overwrite) is refused unconditionally — match by **command name** when an `.exe`/path/quote variant could dodge a pattern (e.g. `cipher`). `_GUARDED` (networking, downloads, permission/service tweaks, indirect-execution channels) is refused by default but relaxed by `--trust` (CLI `--trust` → runtime `tool_trust` → execution toolset). `--trust` is **not** a security boundary: once it allows inline interpreters the workspace path guardrail is best-effort (under `--trust` it also stops rejecting shell/env-var expansion — `$(...)`/`$VAR` on POSIX, `%VAR%`/`$env:` on Windows — so ordinary shell usage works, but it still rejects literal `$`-free out-of-workspace paths while runtime-constructed paths slip through), and host mode has no OS isolation — so real safety under trust is per-command human approval; sandbox mode still bounds the blast radius (`unshare --net` + isolated tmpdir) and stays strict on expansion. CLI `--trust` applies to the first-party execution tool; external `--mcp-config` servers carry their own per-server `--trust` in their args. The TUI `TRUST` toolbar marker is derived from `AgentRuntimeV2.execution_trust_active()` (resolved trust plus any trusted execution server args), not the raw CLI flag.
 - The bash/shell workspace path guard is role-aware static analysis, not a complete shell parser or filesystem sandbox. It distinguishes command-position executables, ordinary arguments, redirect targets, fd redirects, and non-path tokens. Command-position executables may be workspace launchers such as `.venv/bin/python` / `node_modules/.bin/*` even when they symlink to system interpreters, and host mode also permits literal absolute executables in command position. Ordinary file arguments, redirect targets, remove targets, and literal out-of-workspace absolute paths still stay workspace-checked. HTTP(S) URLs, fd redirects, and safe platform devices are not local file paths; `file://` URLs are local file access.
 - Default policy requires human approval for `WRITES_FS`, `RUNS_CODE`, and `DANGEROUS` tools. Approval UI shows reviewable content for `write_file`, `update_file`, `bash`/`run_bash`, and `shell`.
 

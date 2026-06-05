@@ -17,7 +17,6 @@ from austere.core.runtime.run import Run
 def _runtime(tmp_path) -> AgentRuntimeV2:
     return AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         run_store_path=tmp_path / "runs",
         instructions=InstructionBundle(),
     )

@@ -115,20 +115,16 @@ cd path/to/your/project                    # 切到想让 agent 操作的目标�
 uv run --project path/to/Austere austere   # 用 Austere 仓库的虚拟环境启动，但 workspace 仍是当前目录
 ```
 
-`--project` 只告诉 uv 使用 Austere 的虚拟环境；当前工作目录仍然是 `path/to/your/project`，所以 MCP workspace 仍会是你正在操作的项目目录。
+`--project` 只告诉 uv 使用 Austere 的虚拟环境；当前工作目录仍然是 `path/to/your/project`，所以默认 workspace 仍会是你正在操作的项目目录。
 
-启动后直接对话。`/exit` 退出，`/help` 看所有命令。当前 shell 的工作目录会被传给 MCP 的 filesystem / 平台执行工具作为 workspace。
-启动时也会把当前工作目录、MCP workspace、OS/Python、当前年月、MCP 模式等稳定环境说明，以及 workspace 中的 `CLAUDE.md` / `AGENTS.md` 项目指令注入到 ReAct 和 planner 的 system prompt；只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会被注入。
+启动后直接对话。`/exit` 退出，`/help` 看所有命令。当前 shell 的工作目录会被传给内建 filesystem / 平台执行工具作为 workspace。
+启动时也会把当前工作目录、workspace、OS/Python、当前年月、工具模式等稳定环境说明，以及 workspace 中的 `CLAUDE.md` / `AGENTS.md` 项目指令注入到 ReAct 和 planner 的 system prompt；只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会被注入。
 
-> 想先不接 MCP（不暴露文件系统和 shell）？加 `--no-mcp`，工具集会缩成 calculator / date / regex / hash 等 bounded safe 工具。
+默认不启动 MCP server；只有显式传 `--mcp-config` 时才会额外加载外部 MCP 工具。
 
 ### Windows 注意事项
 
-Windows host 模式默认启用 `safe` / `filesystem` / `shell`。`shell` 会优先使用 PowerShell（`pwsh` 或 `powershell.exe`），找不到时回退到 `cmd.exe`。Windows 不支持 `shell_server` sandbox；不想暴露文件系统和 shell 时使用：
-
-```powershell
-uv run --project path\to\Austere austere --no-mcp  # 用 Austere 仓库的虚拟环境启动，并关闭 filesystem/shell
-```
+Windows host 模式默认启用内建 `safe` / `filesystem` / `shell`。`shell` 会优先使用 PowerShell（`pwsh` 或 `powershell.exe`），找不到时回退到 `cmd.exe`。Windows 不支持 `shell` sandbox；需要隔离不可信任务时应避免在 Windows host shell 中执行。
 
 Windows 上运行测试：
 
@@ -171,19 +167,18 @@ uv run pytest
 --model <name>                         # 默认 deepseek-v4-pro
 ```
 
-### MCP
+### Tools / MCP
 
 ```bash
---no-mcp                               # 关掉 MCP，只用本地 bounded safe 工具
---mcp-mode host|sandbox                # 默认 host（workspace = 当前目录）
---mcp-workspace /foo,/bar              # 自定义 host 模式 workspace
---mcp-config ./mcp.servers.json        # 加载用户 MCP 配置（stdio + streamable-http）
---trust                                # 把 bash/shell blocklist 放宽到仅 hard red line（不可与 --mcp-config 同用）
+--tool-mode host|sandbox               # 内建工具模式，默认 host（workspace = 当前目录）
+--workspace /foo,/bar                  # 自定义 host 模式 workspace
+--mcp-config ./mcp.servers.json        # 追加外部 MCP 配置（stdio + streamable-http）
+--trust                                # 把内建 bash/shell blocklist 放宽到仅 hard red line
 ```
 
-host 模式默认开三组本地 stdio server：POSIX 上是 `safe` / `filesystem` / `bash`，Windows 上是 `safe` / `filesystem` / `shell`。sandbox 模式只开 `safe`。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不会静默降级）；Windows `shell_server` 只支持 host 模式，不提供 sandbox 隔离。
+host 模式默认启用内建 `safe` / `filesystem` / 平台执行工具：POSIX 上是 `bash`，Windows 上是 `shell`。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不会静默降级）；Windows `shell` 只支持 host 模式，不提供 sandbox 隔离。
 
-bash/shell 的命令 blocklist 分两级：**hard red line**（不可逆的磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置）始终拒绝，且按归一化命令名匹配，`.exe`/`.com`/全路径/引号变形都绕不过；**guarded 级**（联网、下载、权限/服务改动、间接执行通道）默认拒绝，但可用 `--trust` 放开。`--trust` **不是安全边界**：一旦放开内联解释器，workspace 路径守卫就退化为 best-effort，host 模式又没有 OS 级隔离，所以此时真正的防线是逐条人工审批——不可信任务请用 sandbox 模式。`--trust` 与 `--mcp-config` 互斥；TUI 底部的 `TRUST` 标记按实际生效的 server 参数推导，不是读 CLI flag。
+bash/shell 的命令 blocklist 分两级：**hard red line**（不可逆的磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置）始终拒绝，且按归一化命令名匹配，`.exe`/`.com`/全路径/引号变形都绕不过；**guarded 级**（联网、下载、权限/服务改动、间接执行通道）默认拒绝，但可用 `--trust` 放开。`--trust` **不是安全边界**：一旦放开内联解释器，workspace 路径守卫就退化为 best-effort，host 模式又没有 OS 级隔离，所以此时真正的防线是逐条人工审批——不可信任务请用 sandbox 模式。TUI 底部的 `TRUST` 标记按实际生效配置推导，不是读 CLI flag。
 
 bash/shell 的 workspace path guard 是 role-aware 的静态辅助防线，而不是完整 shell sandbox：命令位允许常见开发启动器（例如 workspace 内的 `.venv/bin/python` / `node_modules/.bin/*`，即使 symlink 到系统解释器），HTTP(S) URL、fd 重定向和平台安全设备不会被误当作文件路径；普通文件参数、重定向目标、删除目标和字面越界绝对路径仍按 workspace 边界校验。`file://` URL 按本地文件访问处理，不作为网络 URL 豁免。
 
@@ -250,7 +245,7 @@ austere/
 │   ├── prompts/               # prompt catalog、profile、assembler
 │   ├── llm/                   # OpenAI-compatible 适配器 + DeepSeek / OpenRouter / local provider
 │   ├── tools/                 # ToolProvider / ToolExecutor / PolicySet / approval / observation
-│   ├── mcp/servers/           # safe / filesystem / bash / shell 本地 stdio MCP server
+│   ├── mcp/servers/           # safe / filesystem / bash / shell 本地 stdio MCP adapter
 │   ├── artifacts/             # Artifact / ArtifactRef / ArtifactStore
 │   └── persistence/           # snapshot codec + FileRunStore
 ├── tui/                       # TerminalFrontend 实现，Rich + prompt_toolkit
@@ -308,7 +303,6 @@ async def main():
     frontend = NullFrontend()
     runtime = AgentRuntimeV2(
         llm_config={"provider": "deepseek", "model_name": "deepseek-v4-pro", "api_key": "..."},
-        use_mcp=False,
     )
     await runtime.start(approval_callback=frontend.request_tool_approval)
     run = await run_react_v2(runtime, "你的问题", frontend)

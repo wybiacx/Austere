@@ -2,17 +2,14 @@
 MCP server for safe tools: calculator, get_current_time, web_search,
 text_count, regex_match, json_parse, date_math, hash_text.
 
-These tools avoid filesystem/shell side effects and are computationally bounded
-except web_search, which performs a read-only Tavily API request.
-Core tool logic lives in austere.core.tools.shared; this module only provides the
-MCP FastMCP wrappers.
+This module only provides MCP FastMCP wrappers around first-party safe tools.
 """
 
-import os
 from datetime import UTC, datetime
 
 from mcp.server.fastmcp import FastMCP
 
+from austere.core.tools.safe_tools.web_search import web_search as _web_search
 from austere.core.tools.shared.calc import calculator
 from austere.core.tools.shared.regex import regex_match as _regex_match
 from austere.core.tools.shared.text_utils import (
@@ -29,10 +26,6 @@ from austere.core.tools.shared.text_utils import (
 )
 
 mcp = FastMCP("safe-tools", log_level="WARNING")
-
-_MAX_SEARCH_QUERY_CHARS = 500
-_MAX_SEARCH_RESULTS = 10
-
 
 # ── safe tools (delegating to shared) ──────────────────────────────────────────────
 
@@ -55,22 +48,6 @@ def get_current_time(format: str = "%Y-%m-%d %H:%M:%S %Z") -> str:
     return now.strftime(format)
 
 
-# ── web_search (unique to MCP, not in builtins) ────────────────────────────────────
-
-
-def _get_tavily_client():
-    api_key = os.getenv("TAVILY_API_KEY")
-    if not api_key:
-        raise RuntimeError("TAVILY_API_KEY not found in environment")
-
-    try:
-        from tavily import TavilyClient
-    except Exception as exc:
-        raise RuntimeError(f"failed to import TavilyClient: {exc}") from exc
-
-    return TavilyClient(api_key)
-
-
 @mcp.tool()
 def web_search(
     query: str,
@@ -86,50 +63,12 @@ def web_search(
         include_answer: Tavily answer mode: "basic" or "advanced".
         search_depth: Tavily search depth: "basic" or "advanced".
     """
-    query = query.strip()
-    if not query:
-        return "Error: query is required"
-    if len(query) > _MAX_SEARCH_QUERY_CHARS:
-        return f"Error: query exceeds {_MAX_SEARCH_QUERY_CHARS} characters"
-    if include_answer not in {"basic", "advanced"}:
-        return "Error: include_answer must be one of basic, advanced"
-    if search_depth not in {"basic", "advanced"}:
-        return "Error: search_depth must be one of basic, advanced"
-
-    max_results = max(1, min(max_results, _MAX_SEARCH_RESULTS))
-
-    try:
-        client = _get_tavily_client()
-        response = client.search(
-            query=query,
-            max_results=max_results,
-            include_answer=include_answer,
-            search_depth=search_depth,
-        )
-    except Exception as exc:
-        return f"Error: web search failed: {exc}"
-
-    parts: list[str] = []
-
-    answer = response.get("answer")
-    if answer:
-        parts.append(f"[Answer]\n{answer}")
-
-    results = response.get("results", [])
-    if results:
-        lines = []
-        for i, result in enumerate(results, 1):
-            title = result.get("title", "(no title)")
-            url = result.get("url", "")
-            content = result.get("content", "")
-            lines.append(f"{i}. {title}\n   URL: {url}\n   {content}")
-        parts.append("[Results]\n" + "\n".join(lines))
-
-    if parts:
-        return "\n\n".join(parts)
-    import json as _json
-
-    return _json.dumps(response, ensure_ascii=False, indent=2, sort_keys=True)
+    return _web_search(
+        query=query,
+        max_results=max_results,
+        include_answer=include_answer,
+        search_depth=search_depth,
+    )
 
 
 # ── shared tool wrappers ───────────────────────────────────────────────────────────

@@ -57,7 +57,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - provider: `deepseek`
 - model: `deepseek-v4-pro`（CLI parser 默认；`DEFAULT_MODELS` 只服务于传入 `model=None` 的代码路径）
 - MCP: 启用
-- MCP mode: `host`
+- tool mode: `host`
 - workspace: 当前目录
 - run store: `~/.austere`
 
@@ -67,17 +67,16 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 uv run python -m austere
 uv run python -m austere --resume
 uv run python -m austere --resume <RUN_ID>
-uv run python -m austere --no-mcp
-uv run python -m austere --mcp-mode sandbox
+uv run python -m austere --tool-mode sandbox
 uv run python -m austere --mcp-config config/mcp.servers.json
 uv run python -m austere --provider openrouter
-uv run python -m austere --provider local --model Qwen3.6-27B --no-mcp
+uv run python -m austere --provider local --model Qwen3.6-27B
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 ```
 
 REPL 中普通输入走 ReAct；`@planner <task>` 和 `/plan <task>` 会进入 planner 子图，必要时先请求澄清，再生成 Markdown 计划并请求审阅，批准后再执行。
 
-MCP 默认组合：host mode 在 POSIX 上启用 `safe`、`filesystem`、`bash`，在 Windows 上启用 `safe`、`filesystem`、`shell`；sandbox mode 默认只启用 `safe`。bash sandbox 依赖 Linux `unshare --net`，不可用时会失败而不是降级；Windows `shell_server` 当前只支持 host 模式。
+默认工具组合：host mode 在 POSIX 上启用内建 `safe`、`filesystem`、`bash`，在 Windows 上启用内建 `safe`、`filesystem`、`shell`；sandbox mode 仍走内建第一方 provider。外部 MCP 只在显式传入 `--mcp-config` 且配置中包含 server 时追加。bash sandbox 依赖 Linux `unshare --net`，不可用时会失败而不是降级；Windows `shell` 当前只支持 host 模式。
 
 ## 后续问题
 

@@ -5,12 +5,11 @@ import ntpath
 
 import pytest
 
-from austere.core.mcp.servers import filesystem_server
+from austere.core.tools.filesystem import toolset as filesystem_server
 
 
 def _use_host_workspace(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(filesystem_server, "_mode", "host")
-    monkeypatch.setattr(filesystem_server, "_workspace", [str(tmp_path)])
+    filesystem_server.configure(mode="host", workspace=[str(tmp_path)])
 
 
 def _use_windows_path_semantics(monkeypatch) -> None:

@@ -57,7 +57,6 @@ async def test_run_react_v2_runs_with_null_frontend():
     """A turn must complete end-to-end with no UI attached."""
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         instructions=InstructionBundle(),
     )
     runtime.llm = _FinalOnlyLLM()

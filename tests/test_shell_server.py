@@ -4,7 +4,12 @@ import subprocess
 
 import pytest
 
-from austere.core.mcp.servers import shell_server
+from austere.core.tools.execution import windows as shell_server
+
+
+@pytest.fixture(autouse=True)
+def reset_shell_server_state():
+    shell_server.configure(mode="host", workspace=[r"C:\work"], trust=False, minimal_env=False)
 
 
 def test_shell_server_marks_common_secret_env_names_sensitive():
@@ -23,7 +28,6 @@ def test_shell_server_marks_common_secret_env_names_sensitive():
 
 
 def test_shell_server_default_env_preserves_user_config_paths(monkeypatch, tmp_path):
-    monkeypatch.setattr(shell_server, "_minimal_env", False)
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
     monkeypatch.setenv("API_KEY", "secret")
     monkeypatch.setenv("TOKEN", "secret")
@@ -125,7 +129,7 @@ def test_shell_server_allows_common_legitimate_commands():
 def test_shell_server_trust_mode_relaxes_guarded_commands(monkeypatch):
     # --trust drops the guarded list (networking, downloads, registry/service/ACL
     # tweaks, inline scripts). Safety then relies on per-command approval + host isolation.
-    monkeypatch.setattr(shell_server, "_trust", True)
+    shell_server.configure(mode="host", workspace=[r"C:\work"], trust=True)
     for command in (
         "curl https://example.test/file",
         "Invoke-WebRequest https://example.test/file",
@@ -143,7 +147,7 @@ def test_shell_server_trust_mode_relaxes_guarded_commands(monkeypatch):
 def test_shell_server_trust_mode_still_blocks_hard_red_line(monkeypatch):
     # The hard red line holds even under --trust: disk/boot/backup destruction,
     # mounting, and privilege escalation.
-    monkeypatch.setattr(shell_server, "_trust", True)
+    shell_server.configure(mode="host", workspace=[r"C:\work"], trust=True)
     for command in (
         "diskpart /s script.txt",
         "format C: /q",
@@ -254,7 +258,7 @@ def test_shell_server_rejects_env_var_path_expansion_without_trust():
 
 
 def test_shell_server_trust_allows_env_var_path_expansion(monkeypatch):
-    monkeypatch.setattr(shell_server, "_trust", True)
+    shell_server.configure(mode="host", workspace=[r"C:\work"], trust=True)
     for command in (r"type %USERPROFILE%\notes.txt", r"echo $env:PATH"):
         shell_server._check_paths(command, [r"C:\work"])
 
@@ -474,8 +478,7 @@ def test_shell_server_closes_child_stdin(monkeypatch):
         def wait(self, timeout=None):
             return 0
 
-    monkeypatch.setattr(shell_server, "_mode", "host")
-    monkeypatch.setattr(shell_server, "_workspace", [r"C:\work"])
+    shell_server.configure(mode="host", workspace=[r"C:\work"])
     monkeypatch.setattr(shell_server, "_command_argv", lambda command: ["cmd.exe", "/c", command])
     monkeypatch.setattr(shell_server, "_check_blocked", lambda command: None)
     monkeypatch.setattr(shell_server, "_check_paths", lambda command, roots: None)
@@ -504,8 +507,7 @@ def test_shell_server_host_runtime_dir_is_cleaned(monkeypatch, tmp_path):
         def wait(self, timeout=None):
             return 0
 
-    monkeypatch.setattr(shell_server, "_mode", "host")
-    monkeypatch.setattr(shell_server, "_workspace", [r"C:\work"])
+    shell_server.configure(mode="host", workspace=[r"C:\work"])
     monkeypatch.setenv("USERPROFILE", r"C:\Users\real-user")
     monkeypatch.setattr(shell_server, "_command_argv", lambda command: ["cmd.exe", "/c", command])
     monkeypatch.setattr(shell_server, "_check_blocked", lambda command: None)
@@ -542,8 +544,7 @@ def test_shell_server_timeout_does_not_wait_forever_when_termination_fails(monke
         def wait(self, timeout=None):
             raise subprocess.TimeoutExpired(["cmd.exe"], timeout)
 
-    monkeypatch.setattr(shell_server, "_mode", "host")
-    monkeypatch.setattr(shell_server, "_workspace", [r"C:\work"])
+    shell_server.configure(mode="host", workspace=[r"C:\work"])
     monkeypatch.setattr(shell_server, "_command_argv", lambda command: ["cmd.exe", "/c", command])
     monkeypatch.setattr(shell_server, "_check_blocked", lambda command: None)
     monkeypatch.setattr(shell_server, "_check_paths", lambda command, roots: None)
@@ -570,8 +571,7 @@ def test_shell_server_does_not_use_pipe_communicate_for_output_capture(monkeypat
         def communicate(self, timeout):
             raise AssertionError("communicate should not be used for shell output capture")
 
-    monkeypatch.setattr(shell_server, "_mode", "host")
-    monkeypatch.setattr(shell_server, "_workspace", [r"C:\work"])
+    shell_server.configure(mode="host", workspace=[r"C:\work"])
     monkeypatch.setattr(shell_server, "_command_argv", lambda command: ["cmd.exe", "/c", command])
     monkeypatch.setattr(shell_server, "_check_blocked", lambda command: None)
     monkeypatch.setattr(shell_server, "_check_paths", lambda command, roots: None)

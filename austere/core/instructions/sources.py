@@ -36,12 +36,17 @@ def environment_instruction(
     llm_config: dict[str, Any] | None = None,
     use_mcp: bool = False,
     mcp_mode: str = "sandbox",
+    external_mcp_enabled: bool | None = None,
+    tool_mode: str | None = None,
     workspaces: list[str | Path] | None = None,
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
     execution_tools_enabled: bool = False,
     priority: int = 52,
 ) -> InstructionSource:
+    if external_mcp_enabled is None:
+        external_mcp_enabled = use_mcp
+    tool_mode = tool_mode or mcp_mode
     cwd_path = _normalize_path(cwd)
     workspace_paths = [_normalize_path(path) for path in (workspaces or [cwd_path])]
     lines = [
@@ -50,7 +55,9 @@ def environment_instruction(
         f"- os: {platform.system()} {platform.machine()}",
         f"- python: {sys.version_info.major}.{sys.version_info.minor}",
         f"- current month: {_current_month()}",
-        f"- mcp: {'enabled' if use_mcp else 'disabled'} ({mcp_mode})",
+        "- first-party tools: enabled",
+        f"- tool mode: {tool_mode}",
+        f"- external MCP: {'enabled' if external_mcp_enabled else 'disabled'}",
         f"- workspaces: {', '.join(str(path) for path in workspace_paths)}",
     ]
     if execution_tools_enabled:
@@ -99,6 +106,8 @@ def runtime_instruction_sources(
     llm_config: dict[str, Any] | None = None,
     use_mcp: bool = False,
     mcp_mode: str = "sandbox",
+    external_mcp_enabled: bool | None = None,
+    tool_mode: str | None = None,
     workspaces: list[str | Path] | None = None,
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
@@ -110,6 +119,8 @@ def runtime_instruction_sources(
             llm_config=llm_config,
             use_mcp=use_mcp,
             mcp_mode=mcp_mode,
+            external_mcp_enabled=external_mcp_enabled,
+            tool_mode=tool_mode,
             workspaces=workspaces,
             minimal_env=minimal_env,
             env_allow=env_allow,

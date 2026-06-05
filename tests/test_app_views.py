@@ -28,7 +28,6 @@ from austere.core.tools.result import ToolResult
 def _runtime(tmp_path: Path | None = None) -> AgentRuntimeV2:
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         run_store_path=(tmp_path / "runs") if tmp_path else Path("/tmp/austere-test-runs"),
         instructions=InstructionBundle(),
     )

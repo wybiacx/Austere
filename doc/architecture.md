@@ -26,7 +26,7 @@ austere/
 - `artifacts/`：`Artifact`、`ArtifactRef`、`ArtifactStore`、`InMemoryArtifactStore`
 - `llm/`：OpenAI-compatible adapter、DeepSeek/OpenRouter/local provider、`LLMFactory`
 - `tools/`：tool schema、call、result、observation、policy、executor、local/MCP provider
-- `mcp/servers/`：safe、filesystem、bash、shell 本地 stdio MCP server
+- `mcp/servers/`：safe、filesystem、bash、shell 本地 stdio MCP adapter
 - `persistence/`：run snapshot codec、`RunStore`、`FileRunStore`
 
 ## App
@@ -43,11 +43,11 @@ austere/
 
 CLI 的普通输入路径仍是 ReAct；`@planner <task>` 和 `/plan <task>` 都接入 plannable ReAct 的 planner 子图。`austere.core.agents` 同时暴露 `build_react_graph` 和 `build_plannable_react_graph`。
 
-CLI 默认启用 MCP host mode，workspace 是当前目录。host mode 在 POSIX 上默认挂 `safe`、`filesystem`、`bash`，在 Windows 上默认挂 `safe`、`filesystem`、`shell`。`--no-mcp` 切到本地安全工具；`--mcp-mode sandbox` 使用 sandbox 默认 MCP server 集；`--mcp-config` 加载用户 JSON server 配置；`--trust` 把 bash/shell blocklist 放宽到仅 hard red line（与 `--mcp-config` 互斥，详见工具策略一节）。
+CLI 默认启用内建 first-party host tools，workspace 是当前目录。host mode 在 POSIX 上默认暴露 `safe`、`filesystem`、`bash`，在 Windows 上默认暴露 `safe`、`filesystem`、`shell`。`--tool-mode sandbox` 切换内建工具模式；`--mcp-config` 追加用户 JSON MCP server 配置；`--trust` 把内建 bash/shell blocklist 放宽到仅 hard red line（详见工具策略一节）。
 
 ## Prompt 和 Instructions
 
-`austere.core.prompts` 保存静态 prompt catalog、profile 和 assembler。`austere.core.instructions` 负责把运行期环境和项目指令归一化为 `PromptLayer`：默认包含当前工作目录、MCP workspace、OS/Python、当前年月、MCP 模式等稳定环境说明，以及工作目录/workspace 根目录中的 `CLAUDE.md`、`AGENTS.md`。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会写入 prompt。
+`austere.core.prompts` 保存静态 prompt catalog、profile 和 assembler。`austere.core.instructions` 负责把运行期环境和项目指令归一化为 `PromptLayer`：默认包含当前工作目录、workspace、OS/Python、当前年月、内建工具模式、外部 MCP 状态等稳定环境说明，以及工作目录/workspace 根目录中的 `CLAUDE.md`、`AGENTS.md`。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会写入 prompt。
 
 `AgentRuntimeV2` 在装配 context builder 前解析 `InstructionBundle`。普通 ReAct 的 `gate` / `llm` 通过 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入；planner 的 `PlanDraftContextBuilder` 单独接收同一批 layers，因为 planner 会剔除 prior ReAct context 中的 system messages。compact context 不注入项目指令，摘要完成后下一轮会重新注入当前静态 instructions。
 
@@ -113,7 +113,7 @@ LLM stream 阶段收到用户 stop 时，`LLMNode` 保存已生成的可见文�
 
 ## 工具安全
 
-工具策略统一在 `ToolExecutor.execute()` 中执行。默认 app policy 对 `WRITES_FS`、`RUNS_CODE`、`DANGEROUS` 风险工具请求人工审批。本地 `--no-mcp` provider 只暴露 calculator、current time、text_count、regex_match、json_parse、date_math、hash_text 这些 bounded safe tools。planner 模式额外包一层只读 provider：即使基础 provider 有写文件、执行代码、网络或危险工具，planner 也不能列出或调用它们。
+工具策略统一在 `ToolExecutor.execute()` 中执行。默认 app policy 对 `WRITES_FS`、`RUNS_CODE`、`DANGEROUS` 风险工具请求人工审批。默认 first-party provider 暴露 safe、filesystem 和平台执行工具；planner 模式额外包一层只读 provider：即使基础 provider 有写文件、执行代码、网络或危险工具，planner 也不能列出或调用它们。
 
 MCP provider 支持 stdio 和 streamable-http transport，用户 JSON 配置支持 bearer auth、headers、环境变量占位、server default risk 和 per-tool risk override。
 
@@ -125,4 +125,4 @@ bash/shell 输出不会直接依赖 subprocess PIPE+`communicate()` 等待 EOF�
 
 bash/shell 的 workspace path guard 是 role-aware 的静态辅助防线：命令位允许 workspace 内启动器（如 `.venv/bin/python` / `node_modules/.bin/*`）即使 symlink 到系统解释器，host 模式也允许字面绝对 executable 作为命令位；普通文件参数、重定向目标、删除目标和字面越界绝对路径仍按 workspace 边界校验。HTTP(S) URL、fd 重定向和平台安全设备不会被当作文件路径；`file://` URL 按本地文件访问处理。
 
-命令 blocklist 分两级。`_HARD_RED_LINE`（不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置）无条件拒绝；当 `.exe`/`.com`/全路径/引号变形可能绕过模式时，按归一化命令名匹配（如 `format.com`、`cipher.exe`）。`_GUARDED`（联网、下载、权限/服务改动、间接执行通道）默认拒绝，由 `--trust` 放开（CLI `--trust` → `mcp_trust` → server `--trust`）。`--trust` **不是安全边界**：放开内联解释器后 workspace 路径守卫退化为 best-effort（运行时构造的越界路径会漏过），host 模式也没有 OS 级隔离，所以 trust 下真正的防线是逐条人工审批；sandbox 模式仍能限制爆炸半径。`--trust` 与 `--mcp-config` 互斥（自定义配置自带 per-server `--trust`），TUI 的 `TRUST` 标记由实际生效的 server 参数（`AgentRuntimeV2.execution_trust_active()`）推导，而非 CLI flag。
+命令 blocklist 分两级。`_HARD_RED_LINE`（不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置）无条件拒绝；当 `.exe`/`.com`/全路径/引号变形可能绕过模式时，按归一化命令名匹配（如 `format.com`、`cipher.exe`）。`_GUARDED`（联网、下载、权限/服务改动、间接执行通道）默认拒绝，由 `--trust` 放开 first-party execution。`--trust` **不是安全边界**：放开内联解释器后 workspace 路径守卫退化为 best-effort（运行时构造的越界路径会漏过），host 模式也没有 OS 级隔离，所以 trust 下真正的防线是逐条人工审批；sandbox 模式仍能限制爆炸半径。外部 MCP execution server 的 trust 由用户在 config args 中配置，TUI 的 `TRUST` 标记由实际生效的 first-party execution config 和外部 MCP execution server 参数（`AgentRuntimeV2.execution_trust_active()`）推导。

@@ -34,6 +34,20 @@ def test_austere_cli_accepts_mcp_config_path():
     assert args.mcp_config == "mcp.servers.json"
 
 
+def test_austere_cli_defaults_to_builtin_host_tools():
+    args = build_parser().parse_args([])
+
+    assert args.tool_mode == "host"
+    assert not hasattr(args, "no_mcp")
+
+
+def test_austere_cli_accepts_legacy_tool_aliases():
+    args = build_parser().parse_args(["--mcp-mode", "sandbox", "--mcp-workspace", "/tmp/work"])
+
+    assert args.tool_mode == "sandbox"
+    assert args.workspace == "/tmp/work"
+
+
 def test_austere_cli_loads_dotenv_over_system_env(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "system-value")
@@ -49,18 +63,16 @@ def test_austere_cli_rejects_removed_docker_mcp_flag():
         build_parser().parse_args(["--docker-mcp"])
 
 
-def test_austere_cli_rejects_mcp_config_with_no_mcp(monkeypatch):
-    monkeypatch.setattr("sys.argv", ["austere", "--no-mcp", "--mcp-config", "mcp.servers.json"])
-
+def test_austere_cli_rejects_removed_no_mcp_flag():
     with pytest.raises(SystemExit):
-        main()
+        build_parser().parse_args(["--no-mcp"])
 
 
-def test_austere_cli_rejects_trust_with_mcp_config(monkeypatch):
-    monkeypatch.setattr("sys.argv", ["austere", "--trust", "--mcp-config", "mcp.servers.json"])
+def test_austere_cli_accepts_trust_with_mcp_config():
+    args = build_parser().parse_args(["--trust", "--mcp-config", "mcp.servers.json"])
 
-    with pytest.raises(SystemExit):
-        main()
+    assert args.trust is True
+    assert args.mcp_config == "mcp.servers.json"
 
 
 def test_local_provider_uses_local_base_url_env(monkeypatch):

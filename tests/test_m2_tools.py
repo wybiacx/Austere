@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from contextlib import AsyncExitStack
 from types import SimpleNamespace
 
@@ -31,6 +32,8 @@ from austere.core.tools.providers import (
     load_mcp_server_configs,
     mcp_config,
 )
+from austere.core.tools.providers.composite import CompositeToolProvider
+from austere.core.tools.providers.first_party import FirstPartyToolConfig, build_first_party_provider
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig
 from austere.core.tools.shared.calc import calculator
@@ -130,6 +133,104 @@ def test_calculator_rejects_large_sequence_multiplication():
     assert "multiplication result exceeds limit" in calculator("'x' * 100001")
     assert "multiplication result exceeds limit" in calculator("[1] * 10001")
     assert calculator("'x' * 3") == "xxx"
+
+
+@pytest.mark.asyncio
+async def test_composite_tool_provider_routes_invocations_and_closes():
+    closed: list[str] = []
+    first = LocalToolProvider(provider_name="first")
+    first.register(
+        "one",
+        "First tool.",
+        {"type": "object", "properties": {}},
+        lambda: "first",
+    )
+    second = LocalToolProvider(provider_name="second")
+    second.register(
+        "two",
+        "Second tool.",
+        {"type": "object", "properties": {}},
+        lambda: "second",
+    )
+
+    async def close_second():
+        closed.append("second")
+
+    second.close = close_second
+    provider = CompositeToolProvider([first, second])
+
+    assert [definition.name for definition in provider.list()] == ["one", "two"]
+    assert await provider.invoke("one", {}) == await first.invoke("one", {})
+    assert (await provider.invoke("two", {})).text == "second"
+    await provider.close()
+    assert closed == ["second"]
+
+
+def test_composite_tool_provider_rejects_duplicate_tool_names():
+    first = LocalToolProvider()
+    second = LocalToolProvider()
+    for provider in (first, second):
+        provider.register("same", "Duplicate.", {"type": "object", "properties": {}}, lambda: "ok")
+
+    with pytest.raises(RuntimeError, match="Duplicate tool name 'same'"):
+        CompositeToolProvider([first, second])
+
+
+def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_path):
+    provider = build_first_party_provider(
+        FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)])
+    )
+    definitions = {definition.name: definition for definition in provider.list()}
+    execution_tool = "shell" if os.name == "nt" else "bash"
+
+    assert definitions["calculator"].risk == RiskLevel.SAFE
+    assert definitions["web_search"].risk == RiskLevel.NETWORK
+    assert definitions["read_file"].risk == RiskLevel.READS_FS
+    assert definitions["write_file"].risk == RiskLevel.WRITES_FS
+    assert definitions[execution_tool].risk == RiskLevel.RUNS_CODE
+
+    grep_schema = next(schema for schema in provider.schemas() if schema["function"]["name"] == "grep")
+    grep_parameters = grep_schema["function"]["parameters"]["properties"]
+    assert "max_file_size" not in grep_parameters
+
+
+@pytest.mark.asyncio
+async def test_first_party_filesystem_providers_keep_independent_workspaces(tmp_path):
+    first_root = tmp_path / "first"
+    second_root = tmp_path / "second"
+    first_root.mkdir()
+    second_root.mkdir()
+    first = build_first_party_provider(FirstPartyToolConfig(tool_mode="host", workspace=[str(first_root)]))
+    second = build_first_party_provider(FirstPartyToolConfig(tool_mode="host", workspace=[str(second_root)]))
+
+    await first.invoke("write_file", {"path": "note.txt", "content": "first"})
+    await second.invoke("write_file", {"path": "note.txt", "content": "second"})
+
+    first_result = await first.invoke("read_file", {"path": "note.txt"})
+    second_result = await second.invoke("read_file", {"path": "note.txt"})
+
+    assert "first" in first_result.text
+    assert "second" not in first_result.text
+    assert "second" in second_result.text
+    assert "first" not in second_result.text
+
+
+def test_mcp_filesystem_server_delegates_to_first_party_toolset(monkeypatch):
+    from austere.core.mcp.servers import filesystem_server
+
+    calls = []
+    monkeypatch.setattr(filesystem_server.toolset, "read_file", lambda **kwargs: calls.append(kwargs) or "ok")
+
+    assert filesystem_server.read_file("note.txt", offset=2) == "ok"
+    assert calls == [
+        {
+            "path": "note.txt",
+            "offset": 2,
+            "limit": -1,
+            "max_chars": filesystem_server.toolset._DEFAULT_MAX_CHARS,
+            "encoding": "utf-8",
+        }
+    ]
 
 
 @pytest.mark.asyncio

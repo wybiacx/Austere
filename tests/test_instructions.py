@@ -67,8 +67,8 @@ def test_runtime_instruction_sources_include_environment_without_secret_values(t
     sources = runtime_instruction_sources(
         cwd=tmp_path,
         llm_config={"provider": "deepseek", "model_name": "deepseek-v4-pro", "api_key": secret},
-        use_mcp=True,
-        mcp_mode="host",
+        external_mcp_enabled=True,
+        tool_mode="host",
         workspaces=[tmp_path],
         minimal_env=True,
         env_allow=["PATH"],
@@ -83,7 +83,9 @@ def test_runtime_instruction_sources_include_environment_without_secret_values(t
     assert "os:" in rendered
     assert "python:" in rendered
     assert re.search(r"current month: \d{4}-\d{2}", rendered)
-    assert "mcp: enabled (host)" in rendered
+    assert "first-party tools: enabled" in rendered
+    assert "tool mode: host" in rendered
+    assert "external MCP: enabled" in rendered
     assert secret not in rendered
     assert "deepseek-v4-pro" not in rendered
     assert "API key" not in rendered
@@ -93,8 +95,8 @@ def test_runtime_instruction_sources_include_environment_without_secret_values(t
 def test_runtime_instruction_sources_omit_shell_env_without_execution_tools(tmp_path):
     sources = runtime_instruction_sources(
         cwd=tmp_path,
-        use_mcp=True,
-        mcp_mode="sandbox",
+        external_mcp_enabled=False,
+        tool_mode="sandbox",
         workspaces=[tmp_path],
         minimal_env=True,
         env_allow=["PATH"],
@@ -103,7 +105,8 @@ def test_runtime_instruction_sources_omit_shell_env_without_execution_tools(tmp_
 
     rendered = "\n".join(source.content for source in sources)
 
-    assert "mcp: enabled (sandbox)" in rendered
+    assert "tool mode: sandbox" in rendered
+    assert "external MCP: disabled" in rendered
     assert "shell env:" not in rendered
     assert "shell env allowlist additions" not in rendered
 

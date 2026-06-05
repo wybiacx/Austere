@@ -37,7 +37,6 @@ from austere.core.tools.providers.mcp import MCPServerConfig
 async def test_runtime_v2_injects_role_prompt_once_before_summary():
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         instructions=InstructionBundle(),
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
@@ -55,7 +54,6 @@ async def test_runtime_v2_injects_role_prompt_once_before_summary():
 async def test_runtime_v2_keeps_role_prompt_after_summary_compaction():
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         instructions=InstructionBundle(),
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
@@ -75,7 +73,6 @@ async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path)
     (tmp_path / "AGENTS.md").write_text("Project rule: keep CLI stable.", encoding="utf-8")
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         instruction_cwd=tmp_path,
         mcp_workspace=[str(tmp_path)],
     )
@@ -97,27 +94,25 @@ async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path)
     assert window.messages[1] == {"role": "user", "content": "hello"}
 
 
-def test_runtime_v2_marks_execution_tools_only_when_configured(tmp_path):
+def test_runtime_v2_marks_first_party_tool_environment(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=True,
         mcp_mode="sandbox",
-        mcp_servers=["safe"],
         instruction_cwd=tmp_path,
     )
 
     rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
 
-    assert "mcp: enabled (sandbox)" in rendered
-    assert "shell env:" not in rendered
+    assert "first-party tools: enabled" in rendered
+    assert "tool mode: sandbox" in rendered
+    assert "external MCP: disabled" in rendered
+    assert "shell env: sensitive values filtered" in rendered
 
 
 def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=True,
         mcp_mode="host",
-        mcp_servers=["safe", "bash"],
         minimal_env=True,
         env_allow=["PATH"],
         instruction_cwd=tmp_path,
@@ -125,7 +120,8 @@ def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
 
     rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
 
-    assert "mcp: enabled (host)" in rendered
+    assert "tool mode: host" in rendered
+    assert "external MCP: disabled" in rendered
     assert "shell env: minimal" in rendered
     assert "shell env allowlist additions: PATH" in rendered
 
@@ -133,7 +129,6 @@ def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
 def test_runtime_v2_execution_trust_active_reflects_server_args(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=True,
         mcp_mode="host",
         instruction_cwd=tmp_path,
     )
@@ -201,7 +196,6 @@ class RecordingStructLLM:
 def test_runtime_v2_default_run_store_is_under_home_austere():
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
     )
 
     assert runtime.run_store.root == Path.home() / ".austere"
@@ -342,16 +336,11 @@ async def test_runtime_v2_uses_explicit_mcp_server_configs(monkeypatch):
         captured["configs"] = configs
         return LocalToolProvider()
 
-    monkeypatch.setattr(
-        "austere.app.runtime.create_default_mcp_server_configs",
-        lambda **kwargs: pytest.fail("unexpected"),
-    )
     monkeypatch.setattr("austere.app.runtime.build_mcp_provider", fake_build_provider)
     monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: object())
 
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=True,
         mcp_server_configs=explicit_configs,
     )
     await runtime.start(approval_callback=None)
@@ -360,39 +349,28 @@ async def test_runtime_v2_uses_explicit_mcp_server_configs(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_runtime_v2_falls_back_to_default_mcp_configs(monkeypatch):
-    captured = {}
+async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch, tmp_path):
+    async def fail_build_provider(configs):
+        pytest.fail("MCP provider should only be built from explicit configs")
 
-    def fake_default_configs(**kwargs):
-        captured["default_kwargs"] = kwargs
-        return [MCPServerConfig(name="safe", command="python")]
-
-    async def fake_build_provider(configs):
-        captured["configs"] = configs
-        return LocalToolProvider()
-
-    monkeypatch.setattr("austere.app.runtime.create_default_mcp_server_configs", fake_default_configs)
-    monkeypatch.setattr("austere.app.runtime.build_mcp_provider", fake_build_provider)
+    monkeypatch.setattr("austere.app.runtime.build_mcp_provider", fail_build_provider)
     monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: object())
 
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=True,
-        mcp_mode="host",
-        mcp_workspace=["/tmp/work"],
+        tool_mode="host",
+        mcp_workspace=[str(tmp_path)],
     )
     await runtime.start(approval_callback=None)
 
-    assert captured["default_kwargs"]["mode"] == "host"
-    assert captured["default_kwargs"]["workspace"] == ["/tmp/work"]
-    assert [config.name for config in captured["configs"]] == ["safe"]
+    names = {definition.name for definition in runtime.provider.list()}
+    assert {"calculator", "web_search", "read_file", "write_file", "bash"} <= names
 
 
 @pytest.mark.asyncio
 async def test_runtime_v2_reuses_one_run_for_repl_session(monkeypatch):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
     )
     runtime.llm = FinalOnlyLLM()
     runtime.executor = ToolExecutor(LocalToolProvider())
@@ -420,7 +398,6 @@ async def test_runtime_v2_reuses_one_run_for_repl_session(monkeypatch):
 def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         run_store_path=tmp_path / "runs",
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
@@ -430,7 +407,6 @@ def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
 
     restored = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         run_store_path=tmp_path / "runs",
     )
     loaded = restored.load_run(snapshot.run_id)
@@ -444,7 +420,6 @@ def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
 def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         run_store_path=tmp_path / "runs",
     )
     runtime.memory.append_message({"role": "user", "content": "older"})
@@ -456,7 +431,6 @@ def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
 
     restored = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         run_store_path=tmp_path / "runs",
     )
     loaded = restored.load_latest_run()
@@ -470,7 +444,6 @@ def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
 async def test_runtime_v2_autosaves_checkpoints(monkeypatch, tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         autosave=True,
         run_store_path=tmp_path / "runs",
     )
@@ -489,7 +462,6 @@ async def test_runtime_v2_autosaves_checkpoints(monkeypatch, tmp_path):
 async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         run_store_path=tmp_path / "runs",
     )
     runtime.llm = FinalOnlyLLM()
@@ -501,7 +473,6 @@ async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
 
     restored = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         run_store_path=tmp_path / "runs",
     )
     restored.llm = FinalOnlyLLM()
@@ -520,7 +491,6 @@ async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
 def _make_runtime() -> AgentRuntimeV2:
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         instructions=InstructionBundle(),
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
@@ -621,7 +591,6 @@ class CalculatorLoopLLM:
 async def test_run_react_v2_writes_cancel_reason_on_max_auto_steps(monkeypatch):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         max_auto_steps=4,
     )
     runtime.llm = CalculatorLoopLLM()
@@ -639,7 +608,6 @@ async def test_run_react_v2_writes_cancel_reason_on_max_auto_steps(monkeypatch):
 async def test_run_react_v2_autosaves_cancel_reason_on_max_auto_steps(monkeypatch, tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         max_auto_steps=4,
         autosave=True,
         run_store_path=tmp_path / "runs",
@@ -652,7 +620,6 @@ async def test_run_react_v2_autosaves_cancel_reason_on_max_auto_steps(monkeypatc
 
     restored = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        use_mcp=False,
         run_store_path=tmp_path / "runs",
     )
     restored.load_run(runtime.run.id)

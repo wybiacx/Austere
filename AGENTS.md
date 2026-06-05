@@ -15,11 +15,10 @@ uv run ruff format .
 uv run python -m austere
 uv run python -m austere --resume
 uv run python -m austere --resume <RUN_ID>
-uv run python -m austere --no-mcp
-uv run python -m austere --mcp-mode sandbox
+uv run python -m austere --tool-mode sandbox
 uv run python -m austere --mcp-config config/mcp.servers.json
 uv run python -m austere --provider openrouter
-uv run python -m austere --provider local --model Qwen3.6-27B --no-mcp
+uv run python -m austere --provider local --model Qwen3.6-27B
 uv run python -m austere --token-budget 16000 --compact-threshold 0.8
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 uv run python -m austere --trust   # relax the bash/shell blocklist to the hard red line only
@@ -135,14 +134,14 @@ Step-scoped events are stored on `Step.events`. Top-level snapshot events should
 
 ## Tools / MCP Notes
 
-- Local no-MCP mode exposes bounded safe tools: calculator, current time, text count, regex, JSON parse, date math, and text hashing.
+- Built-in safe tools expose calculator, current time, text count, regex, JSON parse, date math, text hashing, and optional web search.
 - Planning tools are a read-only view of the runtime provider. The planner may see/invoke only `SAFE` and `READS_FS` tools, and those calls still pass through the original `PolicySet`; writes, code execution, network, and dangerous tools must be denied in plan mode even if present in the base provider.
-- MCP host mode defaults to `safe`, `filesystem`, and `bash` on POSIX, or `safe`, `filesystem`, and `shell` on Windows; sandbox mode defaults to `safe` only unless explicit configs are supplied.
+- Austere defaults to built-in first-party `safe`, `filesystem`, and `bash` tools on POSIX, or `safe`, `filesystem`, and `shell` on Windows. MCP is enabled only when an explicit config is supplied.
 - Filesystem MCP read tools are `read_file`, `find_files`, `list_directory`, `grep`, and `file_info`; write tools are `write_file` and `update_file`.
 - User MCP config JSON supports `stdio` and `streamable-http`, bearer auth, env placeholders, server default risk, and per-tool risk overrides.
 - MCP bash tool name is `bash`; MCP Windows shell tool name is `shell`; TUI also has a `run_bash` renderer for compatibility with older/local tool names.
 - Bash sandbox mode requires Linux `unshare --net`. If `unshare` is missing, the bash server exits instead of silently running without network isolation.
-- The bash/shell command blocklist is tiered. A hard red line (irreversible disk/boot/backup damage, privilege escalation, fork bombs, mount/chroot, system-config overwrite) is always refused — red-line commands are matched by normalized command name so `.exe`/`.com`/full-path/quoted variants cannot dodge a pattern. A guarded tier (networking, downloads, permission/service tweaks, indirect-execution channels) is refused by default but relaxed by `--trust`. `--trust` is **not** a security boundary: inline interpreters make the path guardrail best-effort and host mode has no OS isolation, so safety then relies on per-command approval; use sandbox mode for untrusted work. `--trust` is mutually exclusive with `--mcp-config`, and the TUI `TRUST` marker is derived from the resolved server args, not the raw flag.
+- The bash/shell command blocklist is tiered. A hard red line (irreversible disk/boot/backup damage, privilege escalation, fork bombs, mount/chroot, system-config overwrite) is always refused — red-line commands are matched by normalized command name so `.exe`/`.com`/full-path/quoted variants cannot dodge a pattern. A guarded tier (networking, downloads, permission/service tweaks, indirect-execution channels) is refused by default but relaxed by `--trust`. `--trust` is **not** a security boundary: inline interpreters make the path guardrail best-effort and host mode has no OS isolation, so safety then relies on per-command approval; use sandbox mode for untrusted work. The TUI `TRUST` marker is derived from the resolved built-in execution config plus external MCP execution server args, not the raw flag alone.
 - The bash/shell workspace path guard is role-aware static analysis, not a full shell sandbox. Command-position executables may be workspace launchers such as `.venv/bin/python` / `node_modules/.bin/*` even when they symlink to system interpreters, and host mode also permits literal absolute executables in command position. Ordinary file arguments, redirect targets, remove targets, and literal out-of-workspace absolute paths still stay workspace-checked. HTTP(S) URLs, fd redirects, and safe platform devices are not treated as local file paths; `file://` URLs are treated as local file access.
 - Bash/shell subprocesses run with `stdin` closed, stdout/stderr captured via
   runtime temp files, and bounded timeout cleanup. Timeout handling must not

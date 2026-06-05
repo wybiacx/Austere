@@ -10,9 +10,10 @@ from austere.core.tools.result import ToolResult
 
 
 class LocalToolProvider(ToolProvider):
-    def __init__(self):
+    def __init__(self, *, provider_name: str = "local"):
         self._definitions: dict[str, ToolDefinition] = {}
         self._tools: dict[str, Callable[..., Any]] = {}
+        self.provider_name = provider_name
 
     def register(
         self,
@@ -28,7 +29,7 @@ class LocalToolProvider(ToolProvider):
             description=description,
             schema=parameters,
             risk=risk,
-            provider="local",
+            provider=self.provider_name,
         )
         self._tools[name] = func
 

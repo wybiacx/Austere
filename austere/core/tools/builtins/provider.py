@@ -18,8 +18,8 @@ from austere.core.tools.builtins.datetime_tool import CURRENT_TIME_SCHEMA, get_c
 from austere.core.tools.providers.local import LocalToolProvider
 
 
-def build_local_provider() -> LocalToolProvider:
-    provider = LocalToolProvider()
+def build_local_provider(*, provider_name: str = "local") -> LocalToolProvider:
+    provider = LocalToolProvider(provider_name=provider_name)
     provider.register(
         name="calculator",
         description=(

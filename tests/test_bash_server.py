@@ -5,7 +5,12 @@ import sys
 
 import pytest
 
-from austere.core.mcp.servers import bash_server
+from austere.core.tools.execution import posix as bash_server
+
+
+@pytest.fixture(autouse=True)
+def reset_bash_server_state(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)], trust=False, minimal_env=False)
 
 
 def test_bash_server_marks_common_secret_env_names_sensitive():
@@ -24,7 +29,6 @@ def test_bash_server_marks_common_secret_env_names_sensitive():
 
 
 def test_bash_server_default_env_filters_sensitive_values(monkeypatch, tmp_path):
-    monkeypatch.setattr(bash_server, "_minimal_env", False)
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
     monkeypatch.setenv("API_KEY", "secret")
     monkeypatch.setenv("TOKEN", "secret")
@@ -45,7 +49,6 @@ def test_bash_server_default_env_filters_sensitive_values(monkeypatch, tmp_path)
 
 
 def test_bash_server_host_env_preserves_user_config_paths(monkeypatch, tmp_path):
-    monkeypatch.setattr(bash_server, "_minimal_env", False)
     monkeypatch.setenv("HOME", "/Users/real-user")
     monkeypatch.setenv("TMPDIR", "/var/folders/system-temp")
     monkeypatch.setenv("XDG_CACHE_HOME", "/Users/real-user/.cache")
@@ -74,7 +77,6 @@ def test_bash_server_host_env_preserves_user_config_paths(monkeypatch, tmp_path)
 
 
 def test_bash_server_sandbox_env_uses_isolated_user_config_paths(monkeypatch, tmp_path):
-    monkeypatch.setattr(bash_server, "_minimal_env", False)
     monkeypatch.setenv("HOME", "/Users/real-user")
     runtime_dir = tmp_path / "runtime"
 
@@ -112,7 +114,7 @@ def test_bash_server_trust_allows_shell_expansion_but_keeps_literal_guard(monkey
     # expansion / command substitution is allowed (consistent with allowing
     # python -c). Literal ($-free) out-of-workspace paths are still rejected.
     roots = [str(tmp_path)]
-    monkeypatch.setattr(bash_server, "_trust", True)
+    bash_server.configure(mode="host", workspace=roots, trust=True)
 
     for command in (
         "wc -l $(find austere -name '*.py' | sort)",
@@ -383,7 +385,7 @@ def test_bash_server_blocks_dangerous_commands_with_non_space_whitespace():
 def test_bash_server_trust_mode_relaxes_guarded_commands(monkeypatch):
     # --trust drops the guarded list (networking, downloads, inline scripts,
     # permission tweaks). Safety then relies on per-command approval + isolation.
-    monkeypatch.setattr(bash_server, "_trust", True)
+    bash_server.configure(mode="host", workspace=["/tmp/workspace"], trust=True)
     for cmd in (
         "curl https://example.test/file",
         "wget https://example.test/file",
@@ -400,7 +402,7 @@ def test_bash_server_trust_mode_relaxes_guarded_commands(monkeypatch):
 def test_bash_server_trust_mode_still_blocks_hard_red_line(monkeypatch):
     # The hard red line holds even under --trust: irreversible disk/boot damage,
     # privilege escalation, fork bombs, system-config overwrite, mounting.
-    monkeypatch.setattr(bash_server, "_trust", True)
+    bash_server.configure(mode="host", workspace=["/tmp/workspace"], trust=True)
     for cmd in (
         "mkfs.ext4 /dev/sda1",
         "dd if=/dev/zero of=/dev/sda",
@@ -436,17 +438,14 @@ def test_bash_server_allows_common_legitimate_commands():
         bash_server._check_blocked(cmd)
 
 
-def test_bash_server_sandbox_mode_requires_unshare(monkeypatch, capsys):
+def test_bash_toolset_sandbox_mode_requires_unshare(monkeypatch):
     monkeypatch.setattr(bash_server, "_UNSHARE_AVAILABLE", False)
-    monkeypatch.setattr("sys.argv", ["bash_server", "--mode", "sandbox"])
 
-    with pytest.raises(SystemExit) as excinfo:
-        bash_server.main()
+    with pytest.raises(RuntimeError) as excinfo:
+        bash_server.configure(mode="sandbox")
 
-    assert excinfo.value.code == 1
-    err = capsys.readouterr().err
-    assert "unshare" in err
-    assert "sandbox" in err
+    assert "unshare" in str(excinfo.value)
+    assert "sandbox" in str(excinfo.value)
 
 
 def test_bash_server_closes_child_stdin(monkeypatch, tmp_path):
@@ -459,8 +458,7 @@ def test_bash_server_closes_child_stdin(monkeypatch, tmp_path):
         def wait(self, timeout=None):
             return 0
 
-    monkeypatch.setattr(bash_server, "_mode", "host")
-    monkeypatch.setattr(bash_server, "_workspace", [str(tmp_path)])
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
     monkeypatch.setattr(bash_server, "_check_blocked", lambda command: None)
     monkeypatch.setattr(bash_server, "_check_paths", lambda command, roots: None)
     monkeypatch.setattr(bash_server, "_check_rm_targets", lambda command, roots: None)
@@ -490,8 +488,7 @@ def test_bash_server_host_runtime_dir_is_cleaned(monkeypatch, tmp_path):
         def wait(self, timeout=None):
             return 0
 
-    monkeypatch.setattr(bash_server, "_mode", "host")
-    monkeypatch.setattr(bash_server, "_workspace", [str(workspace)])
+    bash_server.configure(mode="host", workspace=[str(workspace)])
     monkeypatch.setattr(bash_server, "_check_blocked", lambda command: None)
     monkeypatch.setattr(bash_server, "_check_paths", lambda command, roots: None)
     monkeypatch.setattr(bash_server, "_check_rm_targets", lambda command, roots: None)
@@ -526,8 +523,7 @@ def test_bash_server_timeout_does_not_wait_forever_when_termination_fails(monkey
         def wait(self, timeout=None):
             raise subprocess.TimeoutExpired(["bash"], timeout)
 
-    monkeypatch.setattr(bash_server, "_mode", "host")
-    monkeypatch.setattr(bash_server, "_workspace", [str(tmp_path)])
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
     monkeypatch.setattr(bash_server, "_check_blocked", lambda command: None)
     monkeypatch.setattr(bash_server, "_check_paths", lambda command, roots: None)
     monkeypatch.setattr(bash_server, "_check_rm_targets", lambda command, roots: None)
@@ -542,8 +538,7 @@ def test_bash_server_background_command_returns_without_waiting_for_child(monkey
     workspace = tmp_path / "workspace"
     workspace.mkdir()
 
-    monkeypatch.setattr(bash_server, "_mode", "host")
-    monkeypatch.setattr(bash_server, "_workspace", [str(workspace)])
+    bash_server.configure(mode="host", workspace=[str(workspace)])
     monkeypatch.setattr(bash_server, "_check_blocked", lambda command: None)
     monkeypatch.setattr(bash_server, "_check_paths", lambda command, roots: None)
     monkeypatch.setattr(bash_server, "_check_rm_targets", lambda command, roots: None)

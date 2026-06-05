@@ -25,18 +25,14 @@ from austere.core.runtime.human import (
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.plan import init_plan_state, mark_plan_canceled
 from austere.core.runtime.run import Run
-from austere.core.tools.builtins import build_local_provider
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
-from austere.core.tools.providers import (
-    MCPServerConfig,
-    RiskLevel,
-    build_mcp_provider,
-    create_default_mcp_server_configs,
-)
+from austere.core.tools.providers import MCPServerConfig, RiskLevel, build_mcp_provider
 from austere.core.tools.providers.base import ToolProvider
+from austere.core.tools.providers.composite import CompositeToolProvider
+from austere.core.tools.providers.first_party import FirstPartyToolConfig, build_first_party_provider
 from austere.core.tools.result import ToolResult
 
 _DEFAULT_CANCEL_REASON = "interrupted before execution"
@@ -48,8 +44,8 @@ def _build_default_policy() -> PolicySet:
         [
             PolicyRule(
                 decision=PolicyDecision.REQUIRE_APPROVAL,
-                risks=frozenset({RiskLevel.WRITES_FS, RiskLevel.RUNS_CODE, RiskLevel.DANGEROUS}),
-                reason="This tool can modify state or execute code.",
+                risks=frozenset({RiskLevel.WRITES_FS, RiskLevel.RUNS_CODE, RiskLevel.NETWORK, RiskLevel.DANGEROUS}),
+                reason="This tool can modify state, execute code, or reach the network.",
                 name="manual_approval_for_risky_tools",
             )
         ]
@@ -59,11 +55,12 @@ def _build_default_policy() -> PolicySet:
 @dataclass
 class AgentRuntimeV2:
     llm_config: dict
-    use_mcp: bool
-    mcp_mode: str = "sandbox"
+    tool_mode: str = "host"
+    mcp_mode: str | None = None
     mcp_workspace: list[str] | None = None
     mcp_servers: list[str] | None = None
-    mcp_trust: bool = False
+    tool_trust: bool = False
+    mcp_trust: bool | None = None
     max_auto_steps: int | None = None
     token_budget: int = 200000
     compact_threshold: float = 0.8
@@ -109,23 +106,23 @@ class AgentRuntimeV2:
     async def start(self, approval_callback) -> None:
         self.approval_callback = approval_callback
         self.llm = LLMFactory.create_llm(**self.llm_config)
-        if self.use_mcp:
-            if self.mcp_server_configs is not None:
-                configs = self.mcp_server_configs
-            else:
-                configs = create_default_mcp_server_configs(
-                    servers=self.mcp_servers,
-                    mode=self.mcp_mode,
-                    workspace=self.mcp_workspace,
-                    minimal_env=self.minimal_env,
-                    env_allow=self.env_allow,
-                    trust=self.mcp_trust,
-                )
-            self._active_configs = list(configs)
-            self.provider = await build_mcp_provider(configs)
-        else:
-            self._active_configs = []
-            self.provider = build_local_provider()
+        tool_mode = self._effective_tool_mode()
+        cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
+        first_party = build_first_party_provider(
+            FirstPartyToolConfig(
+                tool_mode=tool_mode,
+                workspace=[str(path) for path in self._instruction_workspaces(cwd)],
+                minimal_env=self.minimal_env,
+                env_allow=self.env_allow,
+                trust=self._effective_tool_trust(),
+            )
+        )
+        providers: list[ToolProvider] = [first_party]
+        self._active_configs = []
+        if self.mcp_server_configs:
+            self._active_configs = list(self.mcp_server_configs)
+            providers.append(await build_mcp_provider(self.mcp_server_configs))
+        self.provider = CompositeToolProvider(providers)
         self.executor = ToolExecutor(
             self.provider,
             policy=self.policy,
@@ -280,8 +277,8 @@ class AgentRuntimeV2:
         sources = runtime_instruction_sources(
             cwd=cwd,
             llm_config=self.llm_config,
-            use_mcp=self.use_mcp,
-            mcp_mode=self.mcp_mode,
+            external_mcp_enabled=bool(self.mcp_server_configs),
+            tool_mode=self._effective_tool_mode(),
             workspaces=workspaces,
             minimal_env=self.minimal_env,
             env_allow=self.env_allow,
@@ -298,13 +295,7 @@ class AgentRuntimeV2:
         return [cwd]
 
     def _execution_tools_enabled(self) -> bool:
-        if not self.use_mcp:
-            return False
-        if self.mcp_server_configs is not None:
-            return any(config.name in _EXECUTION_MCP_SERVERS for config in self.mcp_server_configs)
-        if self.mcp_servers is not None:
-            return any(server in _EXECUTION_MCP_SERVERS for server in self.mcp_servers)
-        return self.mcp_mode == "host"
+        return True
 
     def execution_trust_active(self) -> bool:
         """True if any effective bash/shell server runs with --trust.
@@ -313,10 +304,16 @@ class AgentRuntimeV2:
         custom configs), so it stays truthful whether trust came from the CLI
         flag or from a hand-rolled --mcp-config. Only meaningful post-start.
         """
-        return any(
+        return self._effective_tool_trust() or any(
             config.name in _EXECUTION_MCP_SERVERS and "--trust" in (config.args or [])
             for config in self._active_configs
         )
+
+    def _effective_tool_mode(self) -> str:
+        return self.mcp_mode or self.tool_mode
+
+    def _effective_tool_trust(self) -> bool:
+        return self.tool_trust if self.mcp_trust is None else self.mcp_trust
 
     def build_context_builders(self) -> tuple[AdaptiveHistoryBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()

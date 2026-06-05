@@ -12,12 +12,12 @@ austere/
 │   ├── context/                # MemoryStore、ContextWindow、ContextBuilder
 │   ├── instructions/           # instruction source、bundle、resolver
 │   ├── llm/                    # OpenAI-compatible LLM adapter/provider
-│   ├── mcp/servers/            # safe/filesystem/bash/shell stdio MCP server
+│   ├── mcp/servers/            # safe/filesystem/bash/shell stdio MCP adapters
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
 │   ├── persistence/            # RunSnapshot、RunStore、FileRunStore、codec
 │   ├── prompts/                # prompt catalog、profile、assembler
 │   ├── runtime/                # Run、RunState、Step、Event、plan state
-│   └── tools/                  # ToolProvider、ToolExecutor、PolicySet、MCP provider
+│   └── tools/                  # ToolProvider、ToolExecutor、PolicySet、first-party tools、MCP provider
 ├── app/
 │   ├── cli.py                  # austere CLI；唯一装配 TerminalFrontend 的 app 文件
 │   ├── config.py               # provider/model/env config（ROLE_PROMPT 从 core.prompts 兼容导出）
@@ -81,7 +81,7 @@ snapshot 不保存 graph、node、route callable、LLM/provider/executor 实例�
 
 `austere/core/prompts/` 保存 prompt catalog、profile 和 assembler。ReAct、compact、planner 的 prompt 文本分别由 `react_profile()`、`compact_profile()`、`planner_profile()` 组装；最终仍渲染为 OpenAI-compatible messages 进入 `ContextWindow`。
 
-`austere/core/instructions/` 保存运行期指令的轻量模型、source 和 resolver。默认 source 会把当前工作目录、MCP workspace、OS/Python、当前年月、MCP 模式等稳定环境摘要，以及工作目录/workspace 根目录中的 `CLAUDE.md`、`AGENTS.md` 归一化为 `PromptLayer`；只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会进入 prompt。
+`austere/core/instructions/` 保存运行期指令的轻量模型、source 和 resolver。默认 source 会把当前工作目录、workspace、OS/Python、当前年月、内建工具模式、外部 MCP 状态等稳定环境摘要，以及工作目录/workspace 根目录中的 `CLAUDE.md`、`AGENTS.md` 归一化为 `PromptLayer`；只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会进入 prompt。
 
 `AdaptiveHistoryBuilder` 是 ReAct 默认 context builder：
 
@@ -141,7 +141,15 @@ plan_review -> [gate | plan_draft | stop]
 - `ToolExecutionOutcome`
 - `PolicySet`
 
-默认 MCP stdio server：
+第一方工具按能力域拆分：
+
+```text
+austere.core.tools.safe_tools    # safe/web_search provider
+austere.core.tools.filesystem    # filesystem toolset + provider
+austere.core.tools.execution     # POSIX bash / Windows shell toolset + provider
+```
+
+第一方工具默认由内建 provider 暴露；这些 MCP stdio server module path 保留为外部兼容 adapter：
 
 ```text
 austere.core.mcp.servers.safe_server
@@ -152,7 +160,7 @@ austere.core.mcp.servers.shell_server
 
 默认 policy 会对 `WRITES_FS`、`RUNS_CODE`、`DANGEROUS` 风险工具请求审批。
 
-`--no-mcp` 的 `LocalToolProvider` 注册以下本地安全工具：
+内建 safe provider 注册以下 bounded safe 工具，并额外暴露 `web_search`（`NETWORK` 风险）：
 
 ```text
 calculator
@@ -162,13 +170,14 @@ regex_match
 json_parse
 date_math
 hash_text
+web_search
 ```
 
-`MCPToolProvider` 支持 stdio 和 streamable-http；配置加载器支持 `${ENV}`、`${AUSTERE_PYTHON}`、headers、bearer auth、server default risk 和 per-tool risk override。
+`MCPToolProvider` 仅在用户显式提供 `--mcp-config` 时追加外部工具，支持 stdio 和 streamable-http；配置加载器支持 `${ENV}`、`${AUSTERE_PYTHON}`、headers、bearer auth、server default risk 和 per-tool risk override。
 
-默认 filesystem MCP server 提供 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。配置工厂把前五个标为 `READS_FS`，把 `write_file` / `update_file` 标为 `WRITES_FS`。host 模式下相对路径以第一个 workspace 为根；sandbox 模式只接受相对路径，并限制在私有临时目录中。
+内建 filesystem provider 提供 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。前五个标为 `READS_FS`，`write_file` / `update_file` 标为 `WRITES_FS`。host 模式下相对路径以第一个 workspace 为根；sandbox 模式只接受相对路径，并限制在私有临时目录中。
 
-POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 schema 名称是 `shell`。TUI renderer registry 同时包含 `bash`、`shell` 和历史兼容名 `run_bash`。
+POSIX 执行工具的 schema 名称是 `bash`。Windows 执行工具的 schema 名称是 `shell`。TUI renderer registry 同时包含 `bash`、`shell` 和历史兼容名 `run_bash`。
 
 ## App 层 ↔ TUI 层的契约
 

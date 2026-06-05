@@ -73,7 +73,7 @@ plan clarification/review 也使用 graph pause。`@planner <task>` 和 `/plan <
 
 `ContextWindow` 仍然是 provider 调用边界，最终只包含 `messages` 和 `tools`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、memory message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.messages`。
 
-`austere.core.instructions` 是运行期指令入口：`InstructionSource` / `InstructionBundle` 把 environment、project、user preference 等外部指令归一化为 `PromptLayer`，再由 context builder 注入当前 prompt profile。默认 runtime source 会生成当前工作目录、MCP workspace、OS/Python、当前年月、MCP 模式等稳定环境摘要，并读取工作目录/workspace 根目录中的 `CLAUDE.md`、`AGENTS.md`。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会注入 prompt。`prompts/` 不负责读取 workspace 文件，只保存静态 prompt 文本和 profile。
+`austere.core.instructions` 是运行期指令入口：`InstructionSource` / `InstructionBundle` 把 environment、project、user preference 等外部指令归一化为 `PromptLayer`，再由 context builder 注入当前 prompt profile。默认 runtime source 会生成当前工作目录、workspace、OS/Python、当前年月、内建工具模式、外部 MCP 状态等稳定环境摘要，并读取工作目录/workspace 根目录中的 `CLAUDE.md`、`AGENTS.md`。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会注入 prompt。`prompts/` 不负责读取 workspace 文件，只保存静态 prompt 文本和 profile。
 
 ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers；planner 的 `PlanDraftContextBuilder` 也单独接收同一批 layers，因为它会从 prior ReAct context 中剔除 system messages；compact context 不注入项目指令。
 
@@ -178,7 +178,7 @@ plan clarification/review 不等于工具 auto-approve。TUI clarification/revie
 - per-tool risk overrides
 - duplicate tool name 检测
 
-默认本地 stdio server module path：
+兼容用本地 stdio MCP adapter module path：
 
 ```text
 austere.core.mcp.servers.safe_server
@@ -187,14 +187,14 @@ austere.core.mcp.servers.bash_server
 austere.core.mcp.servers.shell_server
 ```
 
-`load_mcp_server_configs()` 可从 `config/mcp.servers.json` 加载混合 stdio / streamable-http 配置。
+`load_mcp_server_configs()` 可从 `config/mcp.servers.json` 加载混合 stdio / streamable-http 配置；默认文件是空 skeleton，只有用户加入 server 条目时才追加外部 MCP 工具。
 
-默认 server 组合：
+默认 first-party 工具组合：
 
-- `host`：POSIX 为 `safe`、`filesystem`、`bash`；Windows 为 `safe`、`filesystem`、`shell`
-- `sandbox`：`safe`
+- `host`：POSIX 为内建 `safe`、`filesystem`、`bash`；Windows 为内建 `safe`、`filesystem`、`shell`
+- `sandbox`：内建 first-party provider 按 tool mode 配置 filesystem / execution
 
-用户 JSON 配置支持 server name 去重、`${ENV}` 标量/映射占位、`${AUSTERE_PYTHON}` 当前解释器占位、headers、bearer auth、server default risk 和 per-tool risk override。HTTP 连接错误、401 和 timeout 会被转成面向用户的 `RuntimeError`。
+用户 JSON 配置支持 server name 去重、`${ENV}` 标量/映射占位、`${AUSTERE_PYTHON}` 当前解释器占位、headers、bearer auth、server default risk 和 per-tool risk override。外部 MCP 工具名和第一方工具名共享 namespace，重复名称会启动失败。HTTP 连接错误、401 和 timeout 会被转成面向用户的 `RuntimeError`。
 
 filesystem MCP server 的工具集合：
 
@@ -210,9 +210,9 @@ update_file
 
 默认风险分级中，`read_file` / `find_files` / `list_directory` / `grep` / `file_info` 是 `READS_FS`，`write_file` / `update_file` 是 `WRITES_FS`。host 模式把相对路径解析到第一个 workspace，并通过 realpath 限制路径不能逃出允许 workspace；sandbox 模式只接受相对路径，并限制在私有临时目录中。
 
-## Local Provider
+## First-party Providers
 
-`--no-mcp` 使用 `LocalToolProvider`，当前注册的 bounded safe tools 是：
+Austere 默认使用内建 first-party provider，不启动本地 MCP server。safe provider 注册的 bounded safe tools 是：
 
 ```text
 calculator
@@ -222,9 +222,10 @@ regex_match
 json_parse
 date_math
 hash_text
+web_search
 ```
 
-这些工具主要用于算术、时间、文本统计、正则、JSON 检查、日期计算和哈希，不读写文件、不执行 shell。
+这些工具主要用于算术、时间、文本统计、正则、JSON 检查、日期计算、哈希和显式联网搜索；`web_search` 标为 `NETWORK` 风险。filesystem 和 bash/shell 也作为 first-party provider 直接接入 `ToolExecutor`，MCP server module path 只保留为 adapter。
 
 ## Artifacts
 
@@ -279,9 +280,9 @@ bash/shell 的命令 blocklist 分两级：
 - `_HARD_RED_LINE`：无条件拒绝，`--trust` 也不放开。涵盖不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置。当 `.exe` / `.com` / 全路径 / 引号变形可能绕过纯模式匹配时，红线按**归一化命令名**匹配（`_normalize_command_name` 会剥 `.com/.exe/.cmd/.bat/.ps1` 并取 basename），所以 `format.com C:`、`C:\Windows\System32\cipher.exe /w` 等都会命中。
 - `_GUARDED`：默认拒绝，`--trust` 放开。涵盖联网、下载、权限/服务/注册表/ACL 改动，以及间接执行通道（`bash -c`、`python -c`、`base64 -d`、`iex`、`powershell -Command` 等）。
 
-`--trust` 的传递链是 CLI `--trust` → `AgentRuntimeV2.mcp_trust` → `create_default_mcp_server_configs(trust=...)` → server `--trust` argv。它**不是安全边界**：一旦放开间接执行，静态的 `_check_paths` 看不穿运行时构造的路径，workspace 路径守卫退化为 best-effort。为与此一致，host+trust 下路径守卫也不再因 shell 展开报错（POSIX 的 `$(...)`/`$VAR`、Windows 的 `%VAR%`/`$env:` 放行，让 `wc $(find ...)`、`echo $HOME` 这类日常命令可用），但**字面**（无 `$`）的越界路径仍然拒绝；sandbox 模式（`roots is None`）对展开保持严格。host 模式又没有 OS 级隔离，因此 trust 下真正的防线是逐条人工审批——务必保持审批为 manual，不可信任务用 sandbox 模式（trust 下仍保留 `unshare --net` 和隔离临时目录，限制爆炸半径）。
+`--trust` 的传递链是 CLI `--trust` → `AgentRuntimeV2.tool_trust` → first-party execution provider。它**不是安全边界**：一旦放开间接执行，静态的 `_check_paths` 看不穿运行时构造的路径，workspace 路径守卫退化为 best-effort。为与此一致，host+trust 下路径守卫也不再因 shell 展开报错（POSIX 的 `$(...)`/`$VAR`、Windows 的 `%VAR%`/`$env:` 放行，让 `wc $(find ...)`、`echo $HOME` 这类日常命令可用），但**字面**（无 `$`）的越界路径仍然拒绝；sandbox 模式（`roots is None`）对展开保持严格。host 模式又没有 OS 级隔离，因此 trust 下真正的防线是逐条人工审批——务必保持审批为 manual，不可信任务用 sandbox 模式（trust 下仍保留 `unshare --net` 和隔离临时目录，限制爆炸半径）。
 
-`--trust` 与 `--mcp-config` 互斥：自定义 config 原样使用，trust 应写进各 server 自己的 args。TUI 底部的 `TRUST` 标记由 `AgentRuntimeV2.execution_trust_active()` 从实际生效的 server 参数推导，而不是读 CLI flag，因此默认配置和自定义配置两条路径都不会出现指示器假阳/假阴。
+外部 MCP execution server 的 trust 仍由用户在 config args 中显式配置。TUI 底部的 `TRUST` 标记由 `AgentRuntimeV2.execution_trust_active()` 从 first-party execution config 和外部 MCP execution server args 推导，而不是只读 CLI flag。
 
 ## Windows shell server
 

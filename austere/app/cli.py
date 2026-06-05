@@ -1,14 +1,13 @@
 """austere CLI — v2 ReAct REPL entry point.
 
 Usage:
-  austere                              # MCP host mode, workspace = cwd
-  austere --no-mcp                     # local tools only
-  austere --mcp-mode sandbox           # sandbox mode
+  austere                              # built-in host tools, workspace = cwd
+  austere --tool-mode sandbox          # sandbox mode
   austere --provider openrouter
   austere --resume                    # load latest saved run; continue if executable
   austere --resume <run-id>           # load a specific saved run
-  austere --mcp-workspace /foo,/bar    # custom workspace paths
-  austere --mcp-config ./mcp.servers.json
+  austere --workspace /foo,/bar        # custom workspace paths
+  austere --mcp-config ./mcp.servers.json  # add external MCP servers
   austere --token-budget 32000 --compact-threshold 0.7
 """
 
@@ -48,20 +47,26 @@ def build_parser() -> argparse.ArgumentParser:
         help="Model name (default: deepseek-v4-pro)",
     )
     parser.add_argument(
-        "--no-mcp",
-        action="store_true",
-        help="Use local tools instead of MCP servers",
+        "--tool-mode",
+        default="host",
+        choices=["sandbox", "host"],
+        help="Built-in tool mode (default: host)",
     )
     parser.add_argument(
         "--mcp-mode",
-        default="host",
+        dest="tool_mode",
         choices=["sandbox", "host"],
-        help="MCP tool mode (default: host)",
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--workspace",
+        default=None,
+        help="Comma-separated workspace paths for host mode (default: current directory)",
     )
     parser.add_argument(
         "--mcp-workspace",
-        default=None,
-        help="Comma-separated workspace paths for host mode (default: current directory)",
+        dest="workspace",
+        help=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--mcp-config",
@@ -104,8 +109,8 @@ def build_parser() -> argparse.ArgumentParser:
             "destruction, privilege escalation, fork bombs). Allows networking, downloads, and "
             "inline scripts. NOT a security boundary: inline interpreters make the path guardrail "
             "best-effort and host mode has no OS isolation, so safety then relies on per-command "
-            "approval — keep approval manual, or use sandbox mode for untrusted work. Cannot be "
-            "combined with --mcp-config."
+            "approval — keep approval manual, or use sandbox mode for untrusted work. Not a "
+            "substitute for manual approval."
         ),
     )
     parser.add_argument(
@@ -128,11 +133,10 @@ def main():
     _load_env_file()
     args = build_parser().parse_args()
 
-    use_mcp = not args.no_mcp
     workspace = None
-    if use_mcp and args.mcp_mode == "host":
-        if args.mcp_workspace:
-            workspace = [p.strip() for p in args.mcp_workspace.split(",") if p.strip()]
+    if args.tool_mode == "host":
+        if args.workspace:
+            workspace = [p.strip() for p in args.workspace.split(",") if p.strip()]
         else:
             workspace = [os.getcwd()]
 
@@ -141,18 +145,9 @@ def main():
         env_allow = [v.strip() for v in args.env_allow.split(",") if v.strip()]
 
     try:
-        if not use_mcp and args.mcp_config:
-            raise ValueError("--mcp-config cannot be used with --no-mcp")
-        if args.trust and args.mcp_config:
-            raise ValueError(
-                "--trust cannot be used with --mcp-config; a custom config is used as-is, "
-                "so put per-server '--trust' in that server's args instead."
-            )
-
         asyncio.run(
             _run(
                 args,
-                use_mcp=use_mcp,
                 workspace=workspace,
                 env_allow=env_allow,
             )
@@ -165,7 +160,6 @@ def main():
 async def _run(
     args: argparse.Namespace,
     *,
-    use_mcp: bool,
     workspace: list[str] | None,
     env_allow: list[str] | None,
 ) -> None:
@@ -183,16 +177,15 @@ async def _run(
         mode="react-v2",
         provider=args.provider,
         model=model_name,
-        mcp=use_mcp,
+        mcp=bool(args.mcp_config),
     )
 
     runtime = AgentRuntimeV2(
         llm_config=llm_config,
         policy=policy,
-        use_mcp=use_mcp,
-        mcp_mode=args.mcp_mode,
+        tool_mode=args.tool_mode,
         mcp_workspace=workspace,
-        mcp_trust=args.trust,
+        tool_trust=args.trust,
         max_auto_steps=args.max_steps,
         token_budget=args.token_budget,
         compact_threshold=args.compact_threshold,
@@ -206,7 +199,7 @@ async def _run(
         # Derive the TRUST indicator from the resolved server args, not the raw
         # CLI flag, so it stays truthful for default and custom-config runs alike.
         frontend.set_status(trust=runtime.execution_trust_active())
-        frontend.print_banner(args.provider, model_name, mcp=use_mcp)
+        frontend.print_banner(args.provider, model_name, mcp=bool(args.mcp_config))
         await repl_v2(runtime, frontend, resume_run_id=args.resume)
     finally:
         await runtime.close()

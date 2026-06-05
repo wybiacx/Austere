@@ -2,11 +2,20 @@
 
 `mcp.servers.json` is strict JSON, so it cannot contain comments. Keep examples and notes here, and keep the JSON file parseable.
 
-Run with:
+The checked-in `mcp.servers.json` is intentionally an empty skeleton. Austere
+already starts with first-party safe, filesystem, and execution tools; external
+MCP tools are appended only when this file contains server entries.
+
+Run after adding external, non-overlapping MCP tools:
 
 ```bash
 austere --mcp-config config/mcp.servers.json
 ```
+
+External MCP tool names share the same model-visible namespace as first-party
+tools. If an external server exposes names like `read_file`, `grep`, `bash`, or
+`web_search`, startup fails fast instead of silently giving the model ambiguous
+schemas.
 
 ## Streamable HTTP Without Auth
 
@@ -14,17 +23,10 @@ austere --mcp-config config/mcp.servers.json
 {
   "servers": [
     {
-      "name": "filesystem",
+      "name": "remote-tools",
       "transport": "streamable-http",
-      "url": "http://127.0.0.1:8081/mcp",
-      "default_risk": "writes_fs",
-      "risk_overrides": {
-        "read_file": "reads_fs",
-        "find_files": "reads_fs",
-        "list_directory": "reads_fs",
-        "grep": "reads_fs",
-        "file_info": "reads_fs"
-      }
+      "url": "http://127.0.0.1:8090/mcp",
+      "default_risk": "dangerous"
     }
   ]
 }
@@ -68,6 +70,11 @@ austere --mcp-config config/mcp.servers.json
 ```
 
 ## Mixed Local And HTTP Servers
+
+The local stdio servers below are compatibility adapters around Austere's
+first-party toolsets. Their default tool names overlap with the first-party
+tools, so this is an adapter reference, not a config to append to the default
+runtime unchanged.
 
 ```json
 {
