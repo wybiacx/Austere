@@ -305,6 +305,21 @@ def test_grep_honors_include_exclude_literal_and_context(monkeypatch, tmp_path):
     ]
 
 
+def test_grep_single_file_honors_include_and_exclude(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+    (tmp_path / "app.py").write_text("needle\n", encoding="utf-8")
+
+    include_miss = json.loads(filesystem_server.grep("needle", path="app.py", include="*.txt"))
+    excluded = json.loads(filesystem_server.grep("needle", path="app.py", exclude="*.py"))
+    included = json.loads(filesystem_server.grep("needle", path="app.py", include="*.py"))
+
+    assert include_miss["matched"] is False
+    assert include_miss["matches"] == []
+    assert excluded["matched"] is False
+    assert excluded["matches"] == []
+    assert [match["relative_path"] for match in included["matches"]] == ["app.py"]
+
+
 def test_grep_respects_max_depth(monkeypatch, tmp_path):
     _use_host_workspace(monkeypatch, tmp_path)
     (tmp_path / "top.txt").write_text("needle\n", encoding="utf-8")

@@ -43,6 +43,8 @@ def test_registry_returns_generic_for_unknown():
 
 def test_registry_finds_registered():
     assert get_renderer("read_file").name == "read_file"
+    assert get_renderer("find_files").name == "find_files"
+    assert get_renderer("read_many_files").name == "read_many_files"
     assert get_renderer("update_file").name == "update_file"
     assert get_renderer("run_bash").name == "run_bash"
     assert get_renderer("bash").name == "bash"
@@ -132,6 +134,12 @@ def test_list_directory_call_renders_depth_path(recording_console):
 def test_read_file_quiet_on_ok(recording_console):
     ctx = ToolRenderContext(name="read_file", status="ok", result_text="contents")
     assert get_renderer("read_file").render_result(ctx) is None
+
+
+def test_expanded_read_only_filesystem_tools_quiet_on_ok(recording_console):
+    for name in ("find_files", "read_many_files"):
+        ctx = ToolRenderContext(name=name, status="ok", result_text="contents")
+        assert get_renderer(name).render_result(ctx) is None
 
 
 def test_read_file_renders_error(recording_console):

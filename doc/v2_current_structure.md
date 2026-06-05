@@ -166,6 +166,8 @@ hash_text
 
 `MCPToolProvider` 支持 stdio 和 streamable-http；配置加载器支持 `${ENV}`、`${AUSTERE_PYTHON}`、headers、bearer auth、server default risk 和 per-tool risk override。
 
+默认 filesystem MCP server 提供 `read_file`、`find_files`、`read_many_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。配置工厂把前六个标为 `READS_FS`，把 `write_file` / `update_file` 标为 `WRITES_FS`。host 模式下相对路径以第一个 workspace 为根；sandbox 模式只接受相对路径，并限制在私有临时目录中。
+
 POSIX bash MCP 工具的 schema 名称是 `bash`。Windows shell MCP 工具的 schema 名称是 `shell`。TUI renderer registry 同时包含 `bash`、`shell` 和历史兼容名 `run_bash`。
 
 ## App 层 ↔ TUI 层的契约

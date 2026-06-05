@@ -4,7 +4,7 @@ find_files, read_many_files, list_directory, grep, file_info.
 
 Two modes:
   sandbox (default): Relative paths only, rooted in a private temp directory.
-  host: Paths restricted to --workspace directories. Writes are audited.
+  host: Paths restricted to --workspace directories.
 
 Usage:
   python -m austere.core.mcp.servers.filesystem_server --mode sandbox
@@ -195,8 +195,8 @@ def find_files(
     """Find files under a path using bounded glob matching.
 
     Args:
-        path: File or directory path to search.
-        include: Glob pattern for returned entries. Matches basename or relative path.
+        path: File or directory path to search. Sandbox mode accepts relative paths only.
+        include: Comma-separated glob patterns for returned entries. Matches basename or relative path.
         exclude: Comma-separated glob patterns to skip. Nothing is excluded by default; pass patterns like
             ".git/**,node_modules/**,.venv/**" to skip noisy paths.
         max_results: Maximum results to return, capped at 500.
@@ -284,7 +284,7 @@ def read_file(
     """Read the contents of a file, with optional line-range pagination.
 
     Args:
-        path: Absolute or relative path to the file.
+        path: File path to read. Host mode accepts absolute or relative paths; sandbox mode accepts relative paths only.
         offset: 1-based line number to start from. 0 means from the beginning.
         limit: Max lines to return. -1 means all lines.
         max_chars: Maximum characters to return (soft cap, truncated with notice).
@@ -340,7 +340,7 @@ def read_many_files(
     """Read multiple files with bounded per-file and total output limits.
 
     Args:
-        paths: File paths to read. Directories are rejected.
+        paths: File paths to read. Directories are rejected. Sandbox mode accepts relative paths only.
         max_files: Maximum number of input paths to process, capped at 50.
         max_chars_per_file: Maximum characters per file, capped at 100000.
         max_total_chars: Maximum total returned content characters, capped at 250000.
@@ -419,7 +419,8 @@ def write_file(path: str, content: str, encoding: str = "utf-8") -> str:
     """Write content to a file on the filesystem. Creates parent directories if needed.
 
     Args:
-        path: Absolute or relative path to the file.
+        path: File path to write. Host mode accepts absolute or relative paths; sandbox mode accepts relative paths
+            only.
         content: Content to write.
         encoding: File encoding, defaults to 'utf-8'.
     """
@@ -452,7 +453,8 @@ def update_file(
     existing files; use write_file for creating or replacing whole files.
 
     Args:
-        path: Absolute or relative path to the file.
+        path: File path to update. Host mode accepts absolute or relative paths; sandbox mode accepts relative paths
+            only.
         old_text: Exact text to replace. Must be non-empty.
         new_text: Replacement text.
         expected_replacements: Required number of non-overlapping matches. Defaults to 1.
@@ -588,7 +590,7 @@ def grep(
 
     Args:
         pattern: Python regular expression to search for, or literal text when literal=true.
-        path: File or directory to search in. Directories are recursed.
+        path: File or directory to search in. Directories are recursed. Sandbox mode accepts relative paths only.
         include: Comma-separated glob patterns for filenames or relative paths. Default "*".
         exclude: Comma-separated glob patterns to skip.
         max_matches: Maximum matches to return, capped at 100.
@@ -623,7 +625,14 @@ def grep(
     matches: list[dict] = []
     if os.path.isfile(safe_path):
         root = os.path.dirname(safe_path) or safe_path
-        _grep_file(safe_path, compiled, matches, max_matches, root=root, context_lines=context_lines)
+        rel_path = _relative_posix(safe_path, root)
+        basename = os.path.basename(safe_path)
+        if not _matches_exclude_glob(rel_path, basename, exclude_patterns) and _matches_any_glob(
+            rel_path,
+            basename,
+            include_patterns,
+        ):
+            _grep_file(safe_path, compiled, matches, max_matches, root=root, context_lines=context_lines)
     elif os.path.isdir(safe_path):
         root = safe_path
         _grep_dir(
@@ -775,7 +784,8 @@ def file_info(path: str) -> str:
     """Get detailed metadata about a file or directory.
 
     Args:
-        path: Absolute or relative path to the file or directory.
+        path: File or directory path. Host mode accepts absolute or relative paths; sandbox mode accepts relative paths
+            only.
     """
     try:
         safe_path = _resolve(path)
@@ -812,7 +822,7 @@ def main():
         "--mode",
         choices=["sandbox", "host"],
         default="sandbox",
-        help="sandbox: no path restrictions (for Docker). host: workspace-restricted (default: sandbox)",
+        help="sandbox: private temp root with relative paths only. host: workspace-restricted (default: sandbox)",
     )
     parser.add_argument("--workspace", default="", help="Comma-separated list of allowed paths (host mode only)")
     args, _ = parser.parse_known_args()

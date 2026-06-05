@@ -196,6 +196,21 @@ austere.core.mcp.servers.shell_server
 
 用户 JSON 配置支持 server name 去重、`${ENV}` 标量/映射占位、`${AUSTERE_PYTHON}` 当前解释器占位、headers、bearer auth、server default risk 和 per-tool risk override。HTTP 连接错误、401 和 timeout 会被转成面向用户的 `RuntimeError`。
 
+filesystem MCP server 的工具集合：
+
+```text
+read_file
+find_files
+read_many_files
+list_directory
+grep
+file_info
+write_file
+update_file
+```
+
+默认风险分级中，`read_file` / `find_files` / `read_many_files` / `list_directory` / `grep` / `file_info` 是 `READS_FS`，`write_file` / `update_file` 是 `WRITES_FS`。host 模式把相对路径解析到第一个 workspace，并通过 realpath 限制路径不能逃出允许 workspace；sandbox 模式只接受相对路径，并限制在私有临时目录中。
+
 ## Local Provider
 
 `--no-mcp` 使用 `LocalToolProvider`，当前注册的 bounded safe tools 是：

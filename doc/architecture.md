@@ -117,4 +117,6 @@ LLM stream 阶段收到用户 stop 时，`LLMNode` 保存已生成的可见文�
 
 MCP provider 支持 stdio 和 streamable-http transport，用户 JSON 配置支持 bearer auth、headers、环境变量占位、server default risk 和 per-tool risk override。
 
+filesystem MCP server 暴露 `read_file`、`find_files`、`read_many_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。默认配置把前六个标为 `READS_FS`，把 `write_file` / `update_file` 标为 `WRITES_FS`。host 模式把相对路径解析到第一个 workspace，并限制所有真实路径位于允许 workspace 内；sandbox 模式只接受相对路径，并限制在私有临时目录中。
+
 bash MCP server 提供多层防护：workspace path guard、命令 blocklist、rm 目标检查、资源限制、敏感环境过滤、关闭子进程 stdin、进程组清理、bounded timeout cleanup 和输出截断。sandbox 模式要求 Linux `unshare --net`，缺失时会启动失败；host 模式不承诺网络隔离。Windows 使用 `shell_server`/`shell`，通过 PowerShell/cmd 后端执行命令，具备敏感 env 过滤、workspace path guard、命令 blocklist、删除目标检查、关闭子进程 stdin、进程树超时清理、bounded timeout cleanup 和输出截断，但只支持 host 模式。它们都不是完整文件系统沙箱；更强隔离需要 mount/pid namespace 或 OS-specific sandbox。

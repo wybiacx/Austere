@@ -158,7 +158,7 @@ uv run pytest
 
 `Shift+Tab` 也能切换审批模式；在审批菜单里，如果切换后的模式覆盖当前工具调用，会自动批准当前调用。`Ctrl+L` 可清空当前输入框内容，不会清空对话；清空对话仍使用 `/clear`。
 
-`@planner` 的澄清/审阅菜单独立于工具审批：澄清会一次性展示最多 3 个必要问题，空回答会 defer；审阅可选 approve、reject with feedback、chat with planner，按 `Esc` / `Ctrl-C` 会 defer 并保留在当前澄清或审阅节点，之后可 `/resume` 继续。规划阶段会用普通 ReAct 的自适应上下文策略投影当前 `@planner` 之前的可见对话，并只暴露 safe / read-only 工具（例如只读文件工具），且继续遵守原始 `PolicySet`；写文件、执行代码、联网等工具不会在 planner 中可用。planner 无工具调用时输出结构化 JSON decision：`clarify` 会进入澄清，`draft` 会把 Markdown plan 送入审阅。计划批准后，只有“用户批准的计划”会进入执行 agent 的 ReAct 上下文，planner 草稿、澄清回答、反馈和只读工具结果会作为 plan internal history 保留但不会污染执行上下文。
+`@planner` 的澄清/审阅菜单独立于工具审批：澄清会一次性展示最多 3 个必要问题，空回答会 defer；审阅可选 approve、reject with feedback、chat with planner，按 `Esc` / `Ctrl-C` 会 defer 并保留在当前澄清或审阅节点，之后可 `/resume` 继续。规划阶段会用普通 ReAct 的自适应上下文策略投影当前 `@planner` 之前的可见对话，并只暴露 safe / read-only 工具（例如 filesystem 的 `read_file`、`find_files`、`read_many_files`、`list_directory`、`grep`、`file_info`），且继续遵守原始 `PolicySet`；写文件、执行代码、联网等工具不会在 planner 中可用。planner 无工具调用时输出结构化 JSON decision：`clarify` 会进入澄清，`draft` 会把 Markdown plan 送入审阅。计划批准后，只有“用户批准的计划”会进入执行 agent 的 ReAct 上下文，planner 草稿、澄清回答、反馈和只读工具结果会作为 plan internal history 保留但不会污染执行上下文。
 
 执行中的普通模型回复或工具调用可以按 `Esc` 请求停止当前轮。停止会保留已经生成的可见回复，并用结构化 metadata 标记为 interrupted；如果停止发生在工具调用中，已完成的工具结果会保留，当前和剩余工具调用会记录为 denied/canceled observation。审批菜单自己也支持 `Esc` / `Ctrl-C` 取消审批，不会和整轮 stop listener 抢终端输入。
 
@@ -181,6 +181,8 @@ uv run pytest
 ```
 
 host 模式默认开三组本地 stdio server：POSIX 上是 `safe` / `filesystem` / `bash`，Windows 上是 `safe` / `filesystem` / `shell`。sandbox 模式只开 `safe`。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不会静默降级）；Windows `shell_server` 只支持 host 模式，不提供 sandbox 隔离。
+
+默认 filesystem server 提供 `read_file`、`find_files`、`read_many_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。其中 `read_file` / `find_files` / `read_many_files` / `list_directory` / `grep` / `file_info` 标记为 `reads_fs`；`write_file` / `update_file` 标记为 `writes_fs`，默认需要审批。host 模式下相对路径以第一个 workspace 为根，绝对路径必须位于允许的 workspace 内；filesystem sandbox 模式只接受相对路径，并限制在私有临时目录中。
 
 ### Context 和限制
 

@@ -137,6 +137,7 @@ Step-scoped events are stored on `Step.events`. Top-level snapshot events should
 - Local no-MCP mode exposes bounded safe tools: calculator, current time, text count, regex, JSON parse, date math, and text hashing.
 - Planning tools are a read-only view of the runtime provider. The planner may see/invoke only `SAFE` and `READS_FS` tools, and those calls still pass through the original `PolicySet`; writes, code execution, network, and dangerous tools must be denied in plan mode even if present in the base provider.
 - MCP host mode defaults to `safe`, `filesystem`, and `bash` on POSIX, or `safe`, `filesystem`, and `shell` on Windows; sandbox mode defaults to `safe` only unless explicit configs are supplied.
+- Filesystem MCP read tools are `read_file`, `find_files`, `read_many_files`, `list_directory`, `grep`, and `file_info`; write tools are `write_file` and `update_file`.
 - User MCP config JSON supports `stdio` and `streamable-http`, bearer auth, env placeholders, server default risk, and per-tool risk overrides.
 - MCP bash tool name is `bash`; MCP Windows shell tool name is `shell`; TUI also has a `run_bash` renderer for compatibility with older/local tool names.
 - Bash sandbox mode requires Linux `unshare --net`. If `unshare` is missing, the bash server exits instead of silently running without network isolation.
