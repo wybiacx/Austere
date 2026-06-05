@@ -140,6 +140,13 @@ def test_bash_server_allows_http_urls_in_path_guard(tmp_path):
     bash_server._check_paths("curl https://example.test/path/with/slashes?next=/status", roots)
 
 
+def test_bash_server_allows_safe_redirect_target_before_command_separator(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    bash_server._check_paths("fuser -k 3099/tcp 2>/dev/null; sleep 1", [str(workspace)])
+
+
 def test_bash_server_rejects_file_urls_outside_workspace(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -234,7 +241,7 @@ def test_bash_server_rejects_attached_redirect_under_symlinked_relative_director
         pytest.skip("symlink creation unavailable on this platform")
 
     with pytest.raises(ValueError, match="outside allowed workspace"):
-        bash_server._check_paths("echo >leak_dir/new.txt", [str(workspace)])
+        bash_server._check_paths("echo hi>leak_dir/new.txt", [str(workspace)])
 
 
 def test_bash_server_does_not_treat_quoted_comparison_as_redirect(tmp_path):

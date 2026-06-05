@@ -490,6 +490,12 @@ def _is_fd_redirect(token: str) -> bool:
     return bool(_FD_REDIRECT_RE.fullmatch(token))
 
 
+def _tokenize_command(command: str) -> list[str]:
+    lexer = shlex.shlex(command, posix=True, punctuation_chars="|&;<>")
+    lexer.whitespace_split = True
+    return list(lexer)
+
+
 def _attached_redirect_target(token: str) -> str | None:
     if _is_fd_redirect(token):
         return None
@@ -618,7 +624,7 @@ def _iter_token_roles(tokens: list[str]):
 
 def _check_paths(command: str, roots: list[str] | None) -> None:
     try:
-        tokens = shlex.split(command)
+        tokens = _tokenize_command(command)
     except ValueError as e:
         raise ValueError(f"invalid shell syntax: {e}") from e
 
