@@ -456,8 +456,8 @@ def test_bash_server_closes_child_stdin(monkeypatch, tmp_path):
         pid = 123
         returncode = 0
 
-        def communicate(self, timeout):
-            return "ok", ""
+        def wait(self, timeout=None):
+            return 0
 
     monkeypatch.setattr(bash_server, "_mode", "host")
     monkeypatch.setattr(bash_server, "_workspace", [str(tmp_path)])
@@ -487,8 +487,8 @@ def test_bash_server_host_runtime_dir_is_cleaned(monkeypatch, tmp_path):
         pid = 123
         returncode = 0
 
-        def communicate(self, timeout):
-            return "ok", ""
+        def wait(self, timeout=None):
+            return 0
 
     monkeypatch.setattr(bash_server, "_mode", "host")
     monkeypatch.setattr(bash_server, "_workspace", [str(workspace)])
@@ -517,9 +517,6 @@ def test_bash_server_timeout_does_not_wait_forever_when_termination_fails(monkey
         pid = 123
         returncode = None
 
-        def communicate(self, timeout):
-            raise subprocess.TimeoutExpired(["bash"], timeout)
-
         def poll(self):
             return None
 
@@ -539,6 +536,26 @@ def test_bash_server_timeout_does_not_wait_forever_when_termination_fails(monkey
     result = bash_server.bash("long running", "verify timeout handling", timeout=1)
 
     assert result == "Error: command timed out after 1s and could not be terminated"
+
+
+def test_bash_server_background_command_returns_without_waiting_for_child(monkeypatch, tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    monkeypatch.setattr(bash_server, "_mode", "host")
+    monkeypatch.setattr(bash_server, "_workspace", [str(workspace)])
+    monkeypatch.setattr(bash_server, "_check_blocked", lambda command: None)
+    monkeypatch.setattr(bash_server, "_check_paths", lambda command, roots: None)
+    monkeypatch.setattr(bash_server, "_check_rm_targets", lambda command, roots: None)
+
+    result = bash_server.bash(
+        "sleep 5 & echo started",
+        "verify background process does not hold output capture open",
+        timeout=1,
+    )
+
+    assert "started" in result
+    assert "[exit code: 0]" in result
 
 
 def test_bash_server_rejects_blank_explanation():

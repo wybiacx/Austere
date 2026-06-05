@@ -774,24 +774,37 @@ def bash(command: str, explanation: str, timeout: int = 30) -> str:
 
     try:
         env = _build_env(cwd, sandbox=sandbox, runtime_dir=runtime_dir)
-        proc = subprocess.Popen(
-            command,
-            shell=True,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            cwd=cwd,
-            env=env,
-            preexec_fn=lambda: (os.setpgrp(), _set_limits(sandbox)),
-        )
-        try:
-            stdout, stderr = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _terminate_process_group(proc)
-            if not _wait_after_terminate(proc):
-                return f"Error: command timed out after {timeout}s and could not be terminated"
-            return f"Error: command timed out after {timeout}s"
+        stdout_path = os.path.join(runtime_dir, "stdout.txt")
+        stderr_path = os.path.join(runtime_dir, "stderr.txt")
+        with (
+            open(stdout_path, "w+", encoding="utf-8", errors="replace") as stdout_file,
+            open(stderr_path, "w+", encoding="utf-8", errors="replace") as stderr_file,
+        ):
+            proc = subprocess.Popen(
+                command,
+                shell=True,
+                stdin=subprocess.DEVNULL,
+                stdout=stdout_file,
+                stderr=stderr_file,
+                text=True,
+                cwd=cwd,
+                env=env,
+                preexec_fn=lambda: (os.setpgrp(), _set_limits(sandbox)),
+            )
+            try:
+                proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _terminate_process_group(proc)
+                if not _wait_after_terminate(proc):
+                    return f"Error: command timed out after {timeout}s and could not be terminated"
+                return f"Error: command timed out after {timeout}s"
+
+            stdout_file.flush()
+            stderr_file.flush()
+            stdout_file.seek(0)
+            stderr_file.seek(0)
+            stdout = stdout_file.read()
+            stderr = stderr_file.read()
         parts: list[str] = []
         if stdout:
             parts.append(stdout.rstrip())
