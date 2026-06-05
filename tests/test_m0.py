@@ -159,6 +159,38 @@ async def test_local_provider_offloads_sync_tools_to_thread():
 
 
 @pytest.mark.asyncio
+async def test_executor_attaches_preview_before_approval():
+    from austere.core.tools.approval import ToolApprovalResult
+    from austere.core.tools.invocation import ToolInvocation
+    from austere.core.tools.policy.set import PolicyDecision
+    from austere.core.tools.preview import ToolPreview
+
+    provider = LocalToolProvider()
+    provider.register(
+        "edit",
+        "Edit a file.",
+        {"type": "object", "properties": {}},
+        lambda: "ok",
+        preview=lambda: ToolPreview(tool="edit", path="p", kind="diff", diff="d", match_lines=(7,)),
+    )
+
+    seen: dict = {}
+
+    async def callback(invocation: ToolInvocation) -> ToolApprovalResult:
+        seen["preview"] = invocation.preview
+        return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
+
+    executor = ToolExecutor(provider, approval_callback=callback)
+    invocation = ToolInvocation(tool_name="edit", arguments={}, run_id="r", node_id="n")
+
+    await executor.execute(invocation, policy_result=PolicyDecision.REQUIRE_APPROVAL)
+
+    assert seen["preview"] is not None
+    assert seen["preview"].diff == "d"
+    assert seen["preview"].match_lines == (7,)
+
+
+@pytest.mark.asyncio
 async def test_graph_engine_records_failed_node_step_and_event():
     run = Run(id="run_fail", memory=MemoryStore())
     graph = Graph(nodes={"fail": FailingNode()}, entry="fail")

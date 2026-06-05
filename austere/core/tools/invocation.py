@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from austere.core.tools.preview import ToolPreview
 from austere.core.tools.providers.base import RiskLevel
 
 
@@ -16,3 +17,6 @@ class ToolInvocation:
     risk: RiskLevel | None = None
     provider: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
+    # Transient, approval-only: the provider's read-only preview of a mutating
+    # call. Attached by ToolExecutor before the approval prompt; never persisted.
+    preview: ToolPreview | None = None

@@ -18,9 +18,12 @@ import stat as stat_module
 import tempfile
 from collections import deque
 from collections.abc import Callable
+from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TypeVar
+
+from austere.core.tools.preview import ToolPreview
 
 T = TypeVar("T")
 
@@ -113,6 +116,30 @@ class FilesystemToolset:
             max_diff_chars=max_diff_chars,
             encoding=encoding,
         )
+
+    def preview_update(
+        self,
+        path: str,
+        old_text: str,
+        new_text: str,
+        expected_replacements: int = 1,
+        max_diff_chars: int = 20_000,
+        encoding: str = "utf-8",
+    ) -> ToolPreview:
+        return self._call(
+            preview_update,
+            path=path,
+            old_text=old_text,
+            new_text=new_text,
+            expected_replacements=expected_replacements,
+            max_diff_chars=max_diff_chars,
+            encoding=encoding,
+        )
+
+    def preview_write(
+        self, path: str, content: str, max_diff_chars: int = 20_000, encoding: str = "utf-8"
+    ) -> ToolPreview:
+        return self._call(preview_write, path=path, content=content, max_diff_chars=max_diff_chars, encoding=encoding)
 
     def list_directory(self, path: str = ".", depth: int = 1) -> str:
         return self._call(list_directory, path=path, depth=depth)
@@ -471,6 +498,83 @@ def write_file(path: str, content: str, encoding: str = "utf-8") -> str:
         return f"Error writing file: {e}"
 
 
+_DIFF_CONTEXT_LINES = 3
+
+
+def _match_start_lines(content: str, needle: str) -> list[int]:
+    """1-based start line numbers of each non-overlapping occurrence of needle."""
+    starts: list[int] = []
+    idx = content.find(needle)
+    while idx != -1:
+        starts.append(content.count("\n", 0, idx) + 1)
+        idx = content.find(needle, idx + len(needle))
+    return starts
+
+
+def _unified_file_diff(before: str, after: str, path: str, max_diff_chars: int) -> tuple[str, bool]:
+    """Whole-file unified diff so hunk headers carry real (1-based) line numbers."""
+    diff = "\n".join(
+        difflib.unified_diff(
+            before.splitlines(),
+            after.splitlines(),
+            fromfile=f"{path} (before)",
+            tofile=f"{path} (after)",
+            lineterm="",
+            n=_DIFF_CONTEXT_LINES,
+        )
+    )
+    truncated = max_diff_chars >= 0 and len(diff) > max_diff_chars
+    if truncated:
+        diff = diff[:max_diff_chars] + f"\n... [diff truncated to {max_diff_chars} chars]"
+    return diff, truncated
+
+
+def _describe_mismatch(content: str, old_text: str) -> str:
+    """Best-effort hint to help recover from a 0-match update_file call."""
+    hints: list[str] = []
+    if "\r\n" in content and "\r\n" not in old_text and "\n" in old_text:
+        hints.append("file uses CRLF (\\r\\n) line endings but old_text uses LF (\\n)")
+    first = next((line for line in old_text.splitlines() if line.strip()), "")
+    if first:
+        file_lines = content.splitlines()
+        close = difflib.get_close_matches(first, file_lines, n=1, cutoff=0.6)
+        if close:
+            lineno = file_lines.index(close[0]) + 1
+            snippet = close[0].strip()[:80]
+            hints.append(f"closest existing text is line {lineno}: {snippet!r} (check whitespace/indentation)")
+    return "; ".join(hints)
+
+
+def _validate_update_args(old_text: str, new_text: str, expected_replacements: int, max_diff_chars: int) -> str | None:
+    """Shared argument validation so preview and execution agree exactly."""
+    if not old_text:
+        return "old_text must be non-empty"
+    if old_text == new_text:
+        return "old_text and new_text are identical"
+    if expected_replacements < 1:
+        return "expected_replacements must be >= 1"
+    if max_diff_chars < 0:
+        return "max_diff_chars must be >= 0"
+    return None
+
+
+def _atomic_write(safe_path: str, data: str, encoding: str) -> None:
+    """Write via a same-directory temp file + atomic rename, preserving mode."""
+    directory = _PATH.dirname(safe_path) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=directory, prefix=".austere_tmp_")
+    try:
+        with os.fdopen(fd, "w", encoding=encoding) as f:
+            f.write(data)
+        with suppress(OSError):
+            os.chmod(tmp, stat_module.S_IMODE(os.stat(safe_path).st_mode))
+        os.replace(tmp, safe_path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
 def update_file(
     path: str,
     old_text: str,
@@ -493,14 +597,9 @@ def update_file(
         max_diff_chars: Maximum diff characters to return. Defaults to 20000.
         encoding: File encoding, defaults to 'utf-8'.
     """
-    if not old_text:
-        return "Error: old_text must be non-empty"
-    if old_text == new_text:
-        return "Error: old_text and new_text are identical"
-    if expected_replacements < 1:
-        return "Error: expected_replacements must be >= 1"
-    if max_diff_chars < 0:
-        return "Error: max_diff_chars must be >= 0"
+    error = _validate_update_args(old_text, new_text, expected_replacements, max_diff_chars)
+    if error:
+        return f"Error: {error}"
 
     try:
         safe_path = _resolve(path)
@@ -517,35 +616,111 @@ def update_file(
 
     match_count = content.count(old_text)
     if match_count != expected_replacements:
-        return (
+        msg = (
             "Error: expected "
             f"{expected_replacements} replacement(s) for old_text, found {match_count}. "
             "File was not changed."
         )
+        if match_count == 0:
+            hint = _describe_mismatch(content, old_text)
+            if hint:
+                msg += f" Hint: {hint}."
+        return msg
 
     updated = content.replace(old_text, new_text, expected_replacements)
-    diff = "\n".join(
-        difflib.unified_diff(
-            content.splitlines(),
-            updated.splitlines(),
-            fromfile=f"{safe_path} (before)",
-            tofile=f"{safe_path} (after)",
-            lineterm="",
-        )
-    )
-    truncated = len(diff) > max_diff_chars
-    if truncated:
-        diff = diff[:max_diff_chars] + f"\n... [diff truncated to {max_diff_chars} chars]"
+    diff, _ = _unified_file_diff(content, updated, safe_path, max_diff_chars)
 
     try:
-        with open(safe_path, "w", encoding=encoding) as f:
-            f.write(updated)
+        _atomic_write(safe_path, updated, encoding)
     except Exception as e:
         return f"Error writing file: {e}"
 
     return f"Successfully updated {safe_path}: {match_count} replacement(s), {len(content)} -> {len(updated)} chars" + (
         f"\n{diff}" if diff else "\n(no textual diff)"
     )
+
+
+def preview_update(
+    path: str,
+    old_text: str,
+    new_text: str,
+    expected_replacements: int = 1,
+    max_diff_chars: int = 20_000,
+    encoding: str = "utf-8",
+) -> ToolPreview:
+    """Read-only preview of update_file: real match count, line numbers, diff."""
+    error = _validate_update_args(old_text, new_text, expected_replacements, max_diff_chars)
+    if error:
+        return ToolPreview(tool="update_file", path=path, kind="error", error=error)
+
+    try:
+        safe_path = _resolve(path)
+    except PermissionError as e:
+        return ToolPreview(tool="update_file", path=path, kind="error", error=str(e))
+
+    try:
+        with open(safe_path, encoding=encoding) as f:
+            content = f.read()
+    except FileNotFoundError:
+        return ToolPreview(tool="update_file", path=safe_path, kind="error", error="file not found")
+    except Exception as e:
+        return ToolPreview(tool="update_file", path=safe_path, kind="error", error=str(e))
+
+    match_count = content.count(old_text)
+    if match_count != expected_replacements:
+        error = f"expected {expected_replacements} replacement(s), found {match_count}"
+        if match_count == 0:
+            hint = _describe_mismatch(content, old_text)
+            if hint:
+                error += f"; {hint}"
+        return ToolPreview(
+            tool="update_file",
+            path=safe_path,
+            kind="error",
+            match_count=match_count,
+            expected=expected_replacements,
+            error=error,
+        )
+
+    updated = content.replace(old_text, new_text, expected_replacements)
+    diff, truncated = _unified_file_diff(content, updated, safe_path, max_diff_chars)
+    return ToolPreview(
+        tool="update_file",
+        path=safe_path,
+        kind="diff",
+        diff=diff,
+        match_count=match_count,
+        expected=expected_replacements,
+        match_lines=tuple(_match_start_lines(content, old_text)),
+        truncated=truncated,
+    )
+
+
+def preview_write(path: str, content: str, max_diff_chars: int = 20_000, encoding: str = "utf-8") -> ToolPreview:
+    """Read-only preview of write_file: new file body, or diff against existing."""
+    try:
+        safe_path = _resolve(path)
+    except PermissionError as e:
+        return ToolPreview(tool="write_file", path=path, kind="error", error=str(e))
+
+    try:
+        with open(safe_path, encoding=encoding) as f:
+            existing = f.read()
+    except FileNotFoundError:
+        return ToolPreview(tool="write_file", path=safe_path, kind="create", content=content)
+    except Exception:
+        # Unreadable existing file (binary / wrong encoding): treat as overwrite, no diff.
+        return ToolPreview(tool="write_file", path=safe_path, kind="overwrite")
+
+    if existing == content:
+        return ToolPreview(
+            tool="write_file",
+            path=safe_path,
+            kind="overwrite",
+            error="new content is identical to the existing file",
+        )
+    diff, truncated = _unified_file_diff(existing, content, safe_path, max_diff_chars)
+    return ToolPreview(tool="write_file", path=safe_path, kind="overwrite", diff=diff, truncated=truncated)
 
 
 def list_directory(path: str = ".", depth: int = 1) -> str:

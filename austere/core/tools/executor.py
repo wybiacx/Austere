@@ -48,6 +48,19 @@ class ToolExecutor:
             return replace(invocation, risk=definition.risk, provider=definition.provider)
         return invocation
 
+    async def _with_preview(self, invocation: ToolInvocation) -> ToolInvocation:
+        """Attach the provider's read-only preview for the approval UI (best effort)."""
+        preview_fn = getattr(self.provider, "preview", None)
+        if preview_fn is None:
+            return invocation
+        try:
+            preview = await preview_fn(invocation.tool_name, invocation.arguments)
+        except Exception:
+            return invocation
+        if preview is None:
+            return invocation
+        return replace(invocation, preview=preview)
+
     def evaluate_policy(self, invocation: ToolInvocation) -> PolicyResult:
         return normalize_policy_result(self.policy.decide(self._enrich_invocation(invocation)))
 
@@ -136,7 +149,7 @@ class ToolExecutor:
                     },
                 ),
             )
-            approved = await self._approve(self._enrich_invocation(invocation))
+            approved = await self._approve(await self._with_preview(self._enrich_invocation(invocation)))
             if not approved.approved:
                 result = self._denied_by_approval(invocation, decision, approved)
                 self._record(events, audit, self._denied_event(invocation, result))

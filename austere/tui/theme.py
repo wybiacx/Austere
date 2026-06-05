@@ -46,9 +46,9 @@ ATELIER_THEME = Theme(
         "left_rule.danger": PALETTE["danger"],
         "code": f"{PALETTE['code_fg']}",
         "inline_code": f"{PALETTE['warning']} bold",
-        # diff 也走 ANSI（仅在 approval 时渲染 update_file 用），自适应终端
-        "diff.add": "green bold",
-        "diff.remove": "red bold",
+        # diff: 字体保持原色，整行用背景色标记（GitHub 风格）；+ 绿底，- 红底。
+        "diff.add": "default on #133524",
+        "diff.remove": "default on #3f1717",
         "diff.hunk": "yellow bold",
         "diff.header": "bold",
         "diff.context": "default",

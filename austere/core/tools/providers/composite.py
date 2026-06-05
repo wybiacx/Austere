@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import inspect
 
+from austere.core.tools.preview import ToolPreview
 from austere.core.tools.providers.base import ToolDefinition, ToolProvider
 from austere.core.tools.result import ToolResult
 
@@ -33,6 +34,13 @@ class CompositeToolProvider(ToolProvider):
         if provider is None:
             return ToolResult(status="error", text=f"unknown tool '{name}'")
         return await provider.invoke(name, arguments)
+
+    async def preview(self, name: str, arguments: dict) -> ToolPreview | None:
+        provider = self._tool_map.get(name)
+        preview = getattr(provider, "preview", None)
+        if preview is None:
+            return None
+        return await preview(name, arguments)
 
     async def close(self) -> None:
         for provider in reversed(self.providers):

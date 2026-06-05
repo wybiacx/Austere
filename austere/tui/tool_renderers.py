@@ -25,6 +25,7 @@ from austere.tui.layout import (
 from austere.tui.theme import GLYPHS
 
 _RESULT_PREVIEW_LINES = 12
+_APPROVAL_PREVIEW_LINES = 40
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
 
 
@@ -36,6 +37,9 @@ class ToolRenderContext:
     arguments: dict[str, Any] = field(default_factory=dict)
     status: str = ""
     result_text: str = ""
+    # 审批阶段由 ToolInvocation.preview 透传的只读预览（带真实行号 diff）。
+    # 仅审批路径有值；timeline 渲染（from_payload）始终为 None。
+    preview: Any = None
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> ToolRenderContext:
@@ -173,15 +177,22 @@ class WriteFileRenderer(ToolRenderer):
         if not isinstance(content, str):
             return Text("missing argument: content", style="danger")
 
-        code = Syntax(
-            content,
-            _guess_lang(path),
-            theme="ansi_dark",
-            background_color="default",
-            line_numbers=False,
-            word_wrap=False,
-        )
-        return code
+        preview = ctx.preview
+        # Overwriting an existing file: show a line-numbered diff against the
+        # current contents so the reviewer can catch an accidental clobber.
+        if preview is not None and getattr(preview, "tool", "") == "write_file":
+            if preview.kind == "error":
+                return Text(preview.error or "preview unavailable", style="danger")
+            if preview.kind == "overwrite":
+                header = Text("overwrite existing file", style="muted")
+                if not preview.diff:
+                    note = preview.error or "(no textual diff)"
+                    return Group(header, Text(""), Text(note, style="muted"))
+                return Group(header, Text(""), _render_review_diff(preview.diff))
+            # kind == "create": fall through to the new-content preview below.
+
+        header = Text("new file", style="muted")
+        return Group(header, Text(""), _capped_code(content, _guess_lang(path)))
 
     def approval_title_suffix(self, ctx):
         return str(ctx.arguments.get("path", "") or "")
@@ -202,10 +213,8 @@ class UpdateFileRenderer(ToolRenderer):
         return _tool_head(self.name, path)
 
     def render_approval_detail(self, ctx):
-        path = str(ctx.arguments.get("path", "?"))
         old_text = ctx.arguments.get("old_text")
         new_text = ctx.arguments.get("new_text")
-
         if not isinstance(old_text, str) or not isinstance(new_text, str):
             missing = [
                 key
@@ -214,48 +223,25 @@ class UpdateFileRenderer(ToolRenderer):
             ]
             return Text(f"missing arguments: {', '.join(missing) or 'old_text/new_text'}", style="danger")
 
-        import difflib
+        preview = ctx.preview
+        # Preferred: a file-grounded preview with real line numbers and the true
+        # match count, so the reviewer sees exactly what will be applied.
+        if preview is not None and getattr(preview, "tool", "") == "update_file":
+            if preview.kind == "error":
+                return Text(f"will not apply: {preview.error}", style="danger")
+            count = preview.match_count
+            header = Text()
+            header.append(f"{count} replacement(s)", style="warning" if count > 1 else "muted")
+            if preview.match_lines:
+                lines = ", ".join(str(n) for n in preview.match_lines)
+                header.append(f" · at line {lines}", style="muted")
+            return Group(header, Text(""), _render_review_diff(preview.diff))
 
-        diff_context = max(len(old_text.splitlines()), len(new_text.splitlines()))
-        diff_lines = list(
-            difflib.unified_diff(
-                old_text.splitlines(),
-                new_text.splitlines(),
-                fromfile="before",
-                tofile="after",
-                lineterm="",
-                n=diff_context,
-            )
-        )
-        diff = _render_diff_lines(diff_lines)
-        lang = _guess_lang(path)
-        before = Syntax(
-            old_text,
-            lang,
-            theme="ansi_dark",
-            background_color="default",
-            line_numbers=False,
-            word_wrap=False,
-        )
-        after = Syntax(
-            new_text,
-            lang,
-            theme="ansi_dark",
-            background_color="default",
-            line_numbers=False,
-            word_wrap=False,
-        )
-        detail = Group(
-            Text("diff", style="muted"),
-            diff,
-            Text(""),
-            Text("before", style="muted"),
-            before,
-            Text(""),
-            Text("after", style="muted"),
-            after,
-        )
-        return detail
+        # Fallback (no preview, e.g. headless attach failed): diff the raw
+        # arguments. Real line numbers are unavailable, so this is best-effort.
+        diff_lines = _arg_diff_lines(old_text, new_text)
+        header = Text("diff (no file context)", style="muted")
+        return Group(header, Text(""), _render_review_diff("\n".join(diff_lines)))
 
     def approval_title_suffix(self, ctx):
         path = str(ctx.arguments.get("path", "") or "")
@@ -268,7 +254,14 @@ class UpdateFileRenderer(ToolRenderer):
         if ctx.status != "ok":
             return _result_block("update_file", ctx.status, ctx.result_text, kind="error")
         path = str(ctx.arguments.get("path", "?"))
-        return status_line("ok", "update_file", extra=path)
+        head = status_line("ok", "update_file", extra=path)
+        # The tool returns "<summary>\n<diff>"; surface the diff in the timeline
+        # so auto-approved edits still leave a visible record of what changed.
+        parts = ctx.result_text.split("\n", 1)
+        diff_text = parts[1] if len(parts) > 1 else ""
+        if not diff_text.strip() or diff_text.strip() == "(no textual diff)":
+            return head
+        return Group(head, Text(""), left_ruled(_render_review_diff(diff_text), rule_style="left_rule.tool"))
 
 
 # ── execution ────────────────────────────────────────────────────────────────
@@ -575,25 +568,106 @@ def _result_block(
     return Group(head, Text(""), left_ruled(Group(*parts), rule_style=rule_style))
 
 
-def _render_diff_lines(lines: list[str]) -> RenderableType:
-    if not lines:
-        return Text("(no textual diff)", style="muted")
-    out = Text()
-    for i, line in enumerate(lines):
-        if line.startswith(("--- ", "+++ ")):
-            style = "diff.header"
-        elif line.startswith("@@"):
-            style = "diff.hunk"
-        elif line.startswith("+"):
-            style = "diff.add"
+def _arg_diff_lines(old_text: str, new_text: str) -> list[str]:
+    import difflib
+
+    return list(
+        difflib.unified_diff(
+            old_text.splitlines(),
+            new_text.splitlines(),
+            fromfile="before",
+            tofile="after",
+            lineterm="",
+            n=3,
+        )
+    )
+
+
+_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def _parse_unified_rows(diff_text: str) -> list[tuple[str, str, str, str]]:
+    """Parse a unified diff into (old_no, new_no, sign, text) rows.
+
+    `sign` is "+", "-", " " (context) or "gap" (hunk boundary marker). Line
+    numbers come from the hunk headers, so they are the real file line numbers.
+    """
+    rows: list[tuple[str, str, str, str]] = []
+    old_no = new_no = 0
+    in_hunk = False
+    for line in diff_text.splitlines():
+        if line.startswith("@@"):
+            match = _HUNK_RE.match(line)
+            if match:
+                if rows:
+                    rows.append(("", "", "gap", ""))
+                old_no, new_no = int(match.group(1)), int(match.group(2))
+                in_hunk = True
+            continue
+        if not in_hunk or line.startswith(("--- ", "+++ ")):
+            continue
+        if line.startswith("+"):
+            rows.append(("", str(new_no), "+", line[1:]))
+            new_no += 1
         elif line.startswith("-"):
-            style = "diff.remove"
+            rows.append((str(old_no), "", "-", line[1:]))
+            old_no += 1
         else:
-            style = "diff.context"
-        out.append(line, style=style)
-        if i != len(lines) - 1:
+            text = line[1:] if line.startswith(" ") else line
+            rows.append((str(old_no), str(new_no), " ", text))
+            old_no += 1
+            new_no += 1
+    return rows
+
+
+def _line_no(old_no: str, new_no: str, sign: str) -> str:
+    """Single-column line number: old number for removals, new number otherwise."""
+    return old_no if sign == "-" else new_no
+
+
+def _render_review_diff(diff_text: str, cap: int = _APPROVAL_PREVIEW_LINES) -> RenderableType:
+    """Render a unified diff as a line-numbered, color-coded review (git-style).
+
+    One gutter column holds the line number; removed lines are red and show the
+    old number, added lines are green and show the new number.
+    """
+    rows = _parse_unified_rows(diff_text)
+    if not rows:
+        return Text("(no textual diff)", style="muted")
+    width = max(1, *(len(_line_no(old, new, sign)) for old, new, sign, _ in rows))
+    shown = rows[:cap]
+    out = Text()
+    for index, (old_no, new_no, sign, text) in enumerate(shown):
+        if index:
             out.append("\n")
+        if sign == "gap":
+            out.append(f"{'⋮':>{width}}", style="diff.hunk")
+            continue
+        body_style = {"+": "diff.add", "-": "diff.remove"}.get(sign, "diff.context")
+        out.append(f"{_line_no(old_no, new_no, sign):>{width}} ", style="muted")
+        out.append(f"{sign} ", style=body_style)
+        out.append(text, style=body_style)
+    omitted = len(rows) - len(shown)
+    if omitted > 0:
+        out.append(f"\n… {omitted} more diff line(s)", style="muted")
     return out
+
+
+def _capped_code(text: str, lang: str, cap: int = _APPROVAL_PREVIEW_LINES) -> RenderableType:
+    lines = text.splitlines()
+    shown = "\n".join(lines[:cap])
+    code = Syntax(
+        shown,
+        lang,
+        theme="ansi_dark",
+        background_color="default",
+        line_numbers=False,
+        word_wrap=False,
+    )
+    omitted = len(lines) - min(len(lines), cap)
+    if omitted > 0:
+        return Group(code, Text(f"… {omitted} more line(s)", style="muted"))
+    return code
 
 
 def _guess_lang(path: str) -> str:

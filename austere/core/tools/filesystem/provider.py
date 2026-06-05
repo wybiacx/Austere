@@ -90,6 +90,7 @@ def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolPr
         },
         toolset.write_file,
         risk=RiskLevel.WRITES_FS,
+        preview=toolset.preview_write,
     )
     provider.register(
         "update_file",
@@ -108,5 +109,6 @@ def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolPr
         },
         toolset.update_file,
         risk=RiskLevel.WRITES_FS,
+        preview=toolset.preview_update,
     )
     return provider

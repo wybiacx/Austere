@@ -112,6 +112,97 @@ def test_update_file_rejects_empty_old_text(monkeypatch, tmp_path):
     assert "old_text must be non-empty" in result
 
 
+def test_update_file_zero_match_returns_recovery_hint(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+    target = tmp_path / "note.txt"
+    target.write_text("def hello():\n    return 1\n", encoding="utf-8")
+
+    # Two spaces after def: not a substring, so 0 matches, but very close.
+    result = filesystem_server.update_file("note.txt", "def  hello():", "def hi():")
+
+    assert target.read_text(encoding="utf-8") == "def hello():\n    return 1\n"
+    assert "found 0" in result
+    assert "Hint:" in result
+    assert "closest existing text is line 1" in result
+
+
+def test_update_file_writes_atomically_preserving_mode(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+    target = tmp_path / "note.txt"
+    target.write_text("hello\n", encoding="utf-8")
+    target.chmod(0o640)
+    mode_before = target.stat().st_mode
+
+    filesystem_server.update_file("note.txt", "hello", "hi")
+
+    assert target.read_text(encoding="utf-8") == "hi\n"
+    assert target.stat().st_mode == mode_before
+    # No stray temp files left behind in the directory.
+    assert [p.name for p in tmp_path.iterdir()] == ["note.txt"]
+
+
+def test_preview_update_reports_match_lines_and_diff(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+    target = tmp_path / "note.txt"
+    target.write_text("a\nfoo\nb\nfoo\n", encoding="utf-8")
+
+    preview = filesystem_server.preview_update("note.txt", "foo", "bar", expected_replacements=2)
+
+    assert preview.kind == "diff"
+    assert preview.match_count == 2
+    assert preview.match_lines == (2, 4)
+    assert "-foo" in preview.diff
+    assert "+bar" in preview.diff
+    # Preview is read-only: file is untouched.
+    assert target.read_text(encoding="utf-8") == "a\nfoo\nb\nfoo\n"
+
+
+def test_preview_update_mismatch_is_error_with_hint(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+    target = tmp_path / "note.txt"
+    target.write_text("def hello():\n    return 1\n", encoding="utf-8")
+
+    preview = filesystem_server.preview_update("note.txt", "def  hello():", "def hi():")
+
+    assert preview.kind == "error"
+    assert preview.match_count == 0
+    assert "found 0" in preview.error
+    assert "closest existing text" in preview.error
+
+
+def test_preview_update_mirrors_execution_arg_validation(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+    target = tmp_path / "note.txt"
+    target.write_text("hello\n", encoding="utf-8")
+
+    # A bad max_diff_chars must be rejected at preview time too, so the approval
+    # UI never shows a diff for a call that execution will refuse.
+    preview = filesystem_server.preview_update("note.txt", "hello", "hi", max_diff_chars=-1)
+    execution = filesystem_server.update_file("note.txt", "hello", "hi", max_diff_chars=-1)
+
+    assert preview.kind == "error"
+    assert "max_diff_chars must be >= 0" in preview.error
+    assert "max_diff_chars must be >= 0" in execution
+    assert target.read_text(encoding="utf-8") == "hello\n"
+
+
+def test_preview_write_create_vs_overwrite(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+
+    create = filesystem_server.preview_write("new.txt", "fresh\n")
+    assert create.kind == "create"
+    assert create.content == "fresh\n"
+
+    target = tmp_path / "exist.txt"
+    target.write_text("old\n", encoding="utf-8")
+    overwrite = filesystem_server.preview_write("exist.txt", "new\n")
+    assert overwrite.kind == "overwrite"
+    assert "-old" in overwrite.diff
+    assert "+new" in overwrite.diff
+    # Read-only.
+    assert target.read_text(encoding="utf-8") == "old\n"
+
+
 def test_list_directory_depth_does_not_follow_symlink_outside_workspace(monkeypatch, tmp_path):
     _use_host_workspace(monkeypatch, tmp_path)
     outside = tmp_path.parent / f"{tmp_path.name}_outside"

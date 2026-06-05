@@ -150,7 +150,11 @@ class TerminalFrontend:
         # policy. If we got here, the current mode does not cover this call.
         get_display().hide()
 
-        ctx = ToolRenderContext(name=invocation.tool_name, arguments=invocation.arguments)
+        ctx = ToolRenderContext(
+            name=invocation.tool_name,
+            arguments=invocation.arguments,
+            preview=invocation.preview,
+        )
         renderer = get_renderer(invocation.tool_name)
         detail = renderer.render_approval_detail(ctx)
 

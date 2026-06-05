@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from austere.core.artifacts import Artifact
+from austere.core.tools.preview import ToolPreview
 from austere.core.tools.providers.base import RiskLevel, ToolDefinition, ToolProvider
 from austere.core.tools.result import ToolResult
 
@@ -14,6 +15,7 @@ class LocalToolProvider(ToolProvider):
     def __init__(self, *, provider_name: str = "local"):
         self._definitions: dict[str, ToolDefinition] = {}
         self._tools: dict[str, Callable[..., Any]] = {}
+        self._previews: dict[str, Callable[..., ToolPreview]] = {}
         self.provider_name = provider_name
 
     def register(
@@ -24,6 +26,7 @@ class LocalToolProvider(ToolProvider):
         func: Callable[..., Any],
         *,
         risk: RiskLevel = RiskLevel.SAFE,
+        preview: Callable[..., ToolPreview] | None = None,
     ) -> None:
         self._definitions[name] = ToolDefinition(
             name=name,
@@ -33,6 +36,8 @@ class LocalToolProvider(ToolProvider):
             provider=self.provider_name,
         )
         self._tools[name] = func
+        if preview is not None:
+            self._previews[name] = preview
 
     def list(self) -> list[ToolDefinition]:
         return list(self._definitions.values())
@@ -59,3 +64,14 @@ class LocalToolProvider(ToolProvider):
         if isinstance(result, Artifact):
             return ToolResult(status="ok", text=result.summary(), data=result, artifacts=[result])
         return ToolResult(status="ok", text=str(result), data=result)
+
+    async def preview(self, name: str, arguments: dict[str, Any]) -> ToolPreview | None:
+        func = self._previews.get(name)
+        if func is None:
+            return None
+        # Preview reads the target file; offload like invoke so it never blocks
+        # the event loop, and so a bad-arguments TypeError never aborts approval.
+        try:
+            return await asyncio.to_thread(func, **arguments)
+        except Exception:
+            return None

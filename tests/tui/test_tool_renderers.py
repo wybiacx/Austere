@@ -6,10 +6,12 @@ from rich.console import Group
 from rich.padding import Padding
 from rich.syntax import Syntax
 
+from austere.core.tools.preview import ToolPreview
 from austere.tui.tool_renderers import (
     ToolRenderContext,
     ToolRenderer,
     _guess_lang,
+    _render_review_diff,
     _strip_exit_code,
     get_renderer,
     register,
@@ -263,40 +265,114 @@ def test_update_file_approval_title_suffix_is_path():
     assert get_renderer("update_file").approval_title_suffix(ctx) == "x.py"
 
 
-def test_update_file_approval_includes_language_highlighted_before_after(recording_console):
+def test_update_file_approval_uses_preview_diff_with_match_info(recording_console):
+    preview = ToolPreview(
+        tool="update_file",
+        path="/ws/x.py",
+        kind="diff",
+        diff="--- /ws/x.py (before)\n+++ /ws/x.py (after)\n@@ -1,2 +1,2 @@\n def f():\n-    return 1\n+    return 2",
+        match_count=1,
+        expected=1,
+        match_lines=(2,),
+    )
     ctx = ToolRenderContext(
         name="update_file",
-        arguments={
-            "path": "x.py",
-            "old_text": "def f():\n    return 1",
-            "new_text": "def f():\n    return 2",
-        },
+        arguments={"path": "x.py", "old_text": "    return 1", "new_text": "    return 2"},
+        preview=preview,
     )
-    rendered = get_renderer("update_file").render_approval_detail(ctx)
-    blocks = _syntax_blocks(rendered)
-    out = _render_to_text(recording_console, rendered)
+    out = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))
 
-    assert [block.lexer.name for block in blocks] == ["Python", "Python"]
-    assert "diff" in out
-    assert "before" in out
-    assert "after" in out
+    assert "1 replacement(s)" in out
+    assert "line 2" in out
     assert "return 1" in out
     assert "return 2" in out
 
 
-def test_update_file_approval_highlights_c_files():
+def test_review_diff_renders_real_line_numbers(recording_console):
+    diff = "--- f (before)\n+++ f (after)\n@@ -10,3 +10,3 @@\n ctx\n-    removed\n+    added\n more\n"
+    out = _render_to_text(recording_console, _render_review_diff(diff))
+
+    assert "removed" in out
+    assert "added" in out
+    # Hunk header line numbers are tracked through context/add/remove rows.
+    assert "10" in out
+    assert "11" in out
+
+
+def test_update_file_approval_flags_multiple_replacements(recording_console):
+    preview = ToolPreview(
+        tool="update_file",
+        path="/ws/x.py",
+        kind="diff",
+        diff="@@ -1 +1 @@\n-a\n+b",
+        match_count=3,
+        expected=3,
+        match_lines=(2, 5, 9),
+    )
     ctx = ToolRenderContext(
         name="update_file",
-        arguments={
-            "path": "dfs.c",
-            "old_text": "int main(void) { return 0; }",
-            "new_text": "int main(void) { return 1; }",
-        },
+        arguments={"path": "x.py", "old_text": "a", "new_text": "b"},
+        preview=preview,
     )
-    rendered = get_renderer("update_file").render_approval_detail(ctx)
-    blocks = _syntax_blocks(rendered)
+    out = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))
 
-    assert [block.lexer.name for block in blocks] == ["C", "C"]
+    assert "3 replacement(s)" in out
+    assert "line 2, 5, 9" in out
+
+
+def test_update_file_approval_shows_preview_error(recording_console):
+    preview = ToolPreview(
+        tool="update_file",
+        path="/ws/x.py",
+        kind="error",
+        match_count=0,
+        expected=1,
+        error="expected 1 replacement(s), found 0; closest existing text is line 4",
+    )
+    ctx = ToolRenderContext(
+        name="update_file",
+        arguments={"path": "x.py", "old_text": "foo", "new_text": "bar"},
+        preview=preview,
+    )
+    out = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))
+
+    assert "will not apply" in out
+    assert "found 0" in out
+
+
+def test_update_file_result_shows_diff(recording_console):
+    ctx = ToolRenderContext(
+        name="update_file",
+        status="ok",
+        result_text=(
+            "Successfully updated /ws/x.py: 1 replacement(s), 10 -> 10 chars\n--- a\n+++ b\n@@ -1 +1 @@\n-foo\n+bar"
+        ),
+        arguments={"path": "x.py"},
+    )
+    out = _render_to_text(recording_console, get_renderer("update_file").render_result(ctx))
+
+    assert "update_file" in out
+    assert "foo" in out
+    assert "bar" in out
+
+
+def test_write_file_approval_shows_overwrite_diff(recording_console):
+    preview = ToolPreview(
+        tool="write_file",
+        path="/ws/x.py",
+        kind="overwrite",
+        diff="--- /ws/x.py (before)\n+++ /ws/x.py (after)\n@@ -1 +1 @@\n-old\n+new",
+    )
+    ctx = ToolRenderContext(
+        name="write_file",
+        arguments={"path": "x.py", "content": "new\n"},
+        preview=preview,
+    )
+    out = _render_to_text(recording_console, get_renderer("write_file").render_approval_detail(ctx))
+
+    assert "overwrite" in out
+    assert "old" in out
+    assert "new" in out
 
 
 def test_update_file_approval_flags_missing_args(recording_console):
