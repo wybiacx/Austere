@@ -128,19 +128,6 @@ class FindFilesRenderer(ToolRenderer):
         return _tool_head(self.name, path)
 
 
-class ReadManyFilesRenderer(ToolRenderer):
-    name = "read_many_files"
-    quiet_result_on_ok = True
-
-    def render_call(self, ctx):
-        paths = ctx.arguments.get("paths", [])
-        if isinstance(paths, list):
-            extra = f"{len(paths)} file(s)"
-        else:
-            extra = "paths"
-        return _tool_head(self.name, extra)
-
-
 class ListDirectoryRenderer(ToolRenderer):
     name = "list_directory"
     quiet_result_on_ok = True
@@ -497,7 +484,6 @@ def _register_builtins() -> None:
     for renderer in (
         ReadFileRenderer(),
         FindFilesRenderer(),
-        ReadManyFilesRenderer(),
         ListDirectoryRenderer(),
         GrepRenderer(),
         FileInfoRenderer(),

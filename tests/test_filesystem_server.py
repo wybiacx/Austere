@@ -231,48 +231,6 @@ def test_find_files_can_return_matching_directories(monkeypatch, tmp_path):
     ]
 
 
-def test_read_many_files_returns_structured_results_and_errors(monkeypatch, tmp_path):
-    _use_host_workspace(monkeypatch, tmp_path)
-    (tmp_path / "one.txt").write_text("one\n", encoding="utf-8")
-    (tmp_path / "two.txt").write_text("two long", encoding="utf-8")
-    (tmp_path / "dir").mkdir()
-
-    result = json.loads(
-        filesystem_server.read_many_files(
-            ["one.txt", "two.txt", "missing.txt", "dir"],
-            max_chars_per_file=3,
-            max_total_chars=6,
-        )
-    )
-
-    assert result["count_processed"] == 4
-    assert result["results"][0]["status"] == "ok"
-    assert result["results"][0]["content"] == "one"
-    assert result["results"][0]["truncated"] is True
-    assert result["results"][0]["returned_line_count"] == 1
-    assert "line_count" not in result["results"][0]
-    assert "char_count" not in result["results"][0]
-    assert result["results"][1]["status"] == "ok"
-    assert result["results"][1]["content"] == "two"
-    assert result["results"][2]["status"] == "error"
-    assert result["results"][2]["error"] == "file not found"
-    assert result["results"][3]["status"] == "error"
-    assert result["results"][3]["error"] == "path is a directory"
-
-
-def test_read_many_files_caps_processed_input(monkeypatch, tmp_path):
-    _use_host_workspace(monkeypatch, tmp_path)
-    (tmp_path / "one.txt").write_text("one", encoding="utf-8")
-    (tmp_path / "two.txt").write_text("two", encoding="utf-8")
-
-    result = json.loads(filesystem_server.read_many_files(["one.txt", "two.txt"], max_files=1))
-
-    assert result["count_requested"] == 2
-    assert result["count_processed"] == 1
-    assert result["truncated_input"] is True
-    assert [entry["path"] for entry in result["results"]] == [str(tmp_path / "one.txt")]
-
-
 def test_grep_honors_include_exclude_literal_and_context(monkeypatch, tmp_path):
     _use_host_workspace(monkeypatch, tmp_path)
     (tmp_path / "src").mkdir()

@@ -201,7 +201,6 @@ filesystem MCP server 的工具集合：
 ```text
 read_file
 find_files
-read_many_files
 list_directory
 grep
 file_info
@@ -209,7 +208,7 @@ write_file
 update_file
 ```
 
-默认风险分级中，`read_file` / `find_files` / `read_many_files` / `list_directory` / `grep` / `file_info` 是 `READS_FS`，`write_file` / `update_file` 是 `WRITES_FS`。host 模式把相对路径解析到第一个 workspace，并通过 realpath 限制路径不能逃出允许 workspace；sandbox 模式只接受相对路径，并限制在私有临时目录中。
+默认风险分级中，`read_file` / `find_files` / `list_directory` / `grep` / `file_info` 是 `READS_FS`，`write_file` / `update_file` 是 `WRITES_FS`。host 模式把相对路径解析到第一个 workspace，并通过 realpath 限制路径不能逃出允许 workspace；sandbox 模式只接受相对路径，并限制在私有临时目录中。
 
 ## Local Provider
 

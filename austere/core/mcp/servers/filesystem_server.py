@@ -1,6 +1,6 @@
 """
 MCP server for filesystem operations: read_file, write_file, update_file,
-find_files, read_many_files, list_directory, grep, file_info.
+find_files, list_directory, grep, file_info.
 
 Two modes:
   sandbox (default): Relative paths only, rooted in a private temp directory.
@@ -141,9 +141,6 @@ def _resolve(path: str) -> str:
 _DEFAULT_MAX_CHARS = 50_000
 _FIND_FILES_MAX_RESULTS = 500
 _FIND_FILES_MAX_DEPTH = 10
-_READ_MANY_MAX_FILES = 50
-_READ_MANY_MAX_CHARS_PER_FILE = 100_000
-_READ_MANY_MAX_TOTAL_CHARS = 250_000
 
 
 def _json_result(data) -> str:
@@ -327,91 +324,6 @@ def read_file(
     if truncated:
         header += f" [truncated to {max_chars} chars]"
     return f"{header}\n{result}"
-
-
-@mcp.tool()
-def read_many_files(
-    paths: list[str],
-    max_files: int = 20,
-    max_chars_per_file: int = 20_000,
-    max_total_chars: int = 100_000,
-    encoding: str = "utf-8",
-) -> str:
-    """Read multiple files with bounded per-file and total output limits.
-
-    Args:
-        paths: File paths to read. Directories are rejected. Sandbox mode accepts relative paths only.
-        max_files: Maximum number of input paths to process, capped at 50.
-        max_chars_per_file: Maximum characters per file, capped at 100000.
-        max_total_chars: Maximum total returned content characters, capped at 250000.
-        encoding: File encoding, defaults to 'utf-8'.
-    """
-    if not isinstance(paths, list) or not paths:
-        return "Error: paths must be a non-empty list"
-    if max_files < 1:
-        return "Error: max_files must be >= 1"
-    if max_chars_per_file < 0:
-        return "Error: max_chars_per_file must be >= 0"
-    if max_total_chars < 0:
-        return "Error: max_total_chars must be >= 0"
-
-    max_files = min(max_files, _READ_MANY_MAX_FILES)
-    max_chars_per_file = min(max_chars_per_file, _READ_MANY_MAX_CHARS_PER_FILE)
-    max_total_chars = min(max_total_chars, _READ_MANY_MAX_TOTAL_CHARS)
-    selected_paths = paths[:max_files]
-    remaining_total = max_total_chars
-    results: list[dict] = []
-    truncated_input = len(paths) > len(selected_paths)
-
-    for raw_path in selected_paths:
-        if not isinstance(raw_path, str) or not raw_path:
-            results.append({"path": raw_path, "status": "error", "error": "path must be a non-empty string"})
-            continue
-        try:
-            safe_path = _resolve(raw_path)
-        except PermissionError as e:
-            results.append({"path": raw_path, "status": "error", "error": str(e)})
-            continue
-        if os.path.isdir(safe_path):
-            results.append({"path": safe_path, "status": "error", "error": "path is a directory"})
-            continue
-        limit = max(0, min(max_chars_per_file, remaining_total))
-        try:
-            size_bytes = os.path.getsize(safe_path)
-            with open(safe_path, encoding=encoding) as f:
-                content = f.read(limit + 1)
-        except FileNotFoundError:
-            results.append({"path": safe_path, "status": "error", "error": "file not found"})
-            continue
-        except Exception as e:
-            results.append({"path": safe_path, "status": "error", "error": f"Error reading file: {e}"})
-            continue
-
-        returned = content[:limit]
-        truncated = len(content) > len(returned)
-        remaining_total -= len(returned)
-        results.append(
-            {
-                "path": safe_path,
-                "status": "ok",
-                "size_bytes": size_bytes,
-                "returned_line_count": returned.count("\n") + (1 if returned and not returned.endswith("\n") else 0),
-                "returned_chars": len(returned),
-                "truncated": truncated,
-                "content": returned,
-            }
-        )
-
-    return _json_result(
-        {
-            "count_requested": len(paths),
-            "count_processed": len(selected_paths),
-            "truncated_input": truncated_input,
-            "max_chars_per_file": max_chars_per_file,
-            "max_total_chars": max_total_chars,
-            "results": results,
-        }
-    )
 
 
 @mcp.tool()

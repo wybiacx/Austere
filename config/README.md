@@ -21,7 +21,6 @@ austere --mcp-config config/mcp.servers.json
       "risk_overrides": {
         "read_file": "reads_fs",
         "find_files": "reads_fs",
-        "read_many_files": "reads_fs",
         "list_directory": "reads_fs",
         "grep": "reads_fs",
         "file_info": "reads_fs"
@@ -91,7 +90,6 @@ austere --mcp-config config/mcp.servers.json
       "risk_overrides": {
         "read_file": "reads_fs",
         "find_files": "reads_fs",
-        "read_many_files": "reads_fs",
         "list_directory": "reads_fs",
         "grep": "reads_fs",
         "file_info": "reads_fs"

@@ -94,6 +94,7 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 - `--no-mcp` exposes bounded local tools only: `calculator`, `get_current_time`, `text_count`, `regex_match`, `json_parse`, `date_math`, `hash_text`.
 - Planner mode wraps the runtime provider in a read-only view: only `SAFE` and `READS_FS` tools are listed/invoked, and all allowed planner calls still pass through the same `PolicySet`. Never let planner mode write files, run code, perform network calls, or bypass policy because a tool exists in the base provider.
 - MCP host mode default servers: `safe`, `filesystem`, and `bash` on POSIX, or `safe`, `filesystem`, and `shell` on Windows. Sandbox mode defaults to `safe` only unless explicit configs are supplied.
+- Filesystem MCP read tools are `read_file`, `find_files`, `list_directory`, `grep`, and `file_info`; write tools are `write_file` and `update_file`.
 - MCP local server module paths live under `austere.core.mcp.servers.*`.
 - The POSIX MCP shell tool is named **`bash`**. The Windows MCP shell tool is named **`shell`**. The TUI keeps a `run_bash` renderer alongside `bash` for compatibility with the older/local name, and has a dedicated `shell` renderer for Windows commands.
 - Bash sandbox mode requires Linux `unshare --net`; on macOS or environments without it, use host mode or `--no-mcp` (the server intentionally exits rather than running without isolation).
