@@ -299,7 +299,7 @@ async def test_policy_context_graph_runs_tool_loop_and_filters_history_by_run_id
     )
     run = Run(id="run_work", memory=memory)
 
-    await GraphEngine(max_steps=10).run(_build_work_graph(WorkGraphLLM(), _executor()), run)
+    await GraphEngine(max_auto_steps=10).run(_build_work_graph(WorkGraphLLM(), _executor()), run)
 
     assert run.state.done is True
     assert [step.node_id for step in run.state.steps] == [
@@ -321,7 +321,7 @@ async def test_conditional_routes_can_reenter_tool_phase_for_multiple_rounds():
     run = Run(id="run_review", memory=memory)
     llm = ReviewGraphLLM()
 
-    await GraphEngine(max_steps=20).run(_build_review_graph(llm, _executor(), rewrite_rounds=2), run)
+    await GraphEngine(max_auto_steps=20).run(_build_review_graph(llm, _executor(), rewrite_rounds=2), run)
 
     assert run.state.done is True
     assert run.state.data["rewrite_rounds"] == 2

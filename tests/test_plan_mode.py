@@ -186,7 +186,7 @@ async def test_plan_graph_loops_through_tools_review_feedback_and_approved_react
 
     graph = build_plannable_react_graph(PlanningLLM(), ToolExecutor(_provider(calls)), plan_review_callback=review)
 
-    await GraphEngine(max_steps=20).run(graph, run)
+    await GraphEngine(max_auto_steps=20).run(graph, run)
 
     assert calls == ["read:config.toml"]
     assert [review.plan_text for review in reviews] == [
@@ -234,7 +234,7 @@ async def test_plan_graph_clarifies_before_first_draft_and_then_executes():
         plan_review_callback=review,
     )
 
-    await GraphEngine(max_steps=20).run(graph, run)
+    await GraphEngine(max_auto_steps=20).run(graph, run)
 
     assert calls == ["read:config.toml"]
     assert clarification_frontend.requests[0].questions[0].question == "What risk level should the migration prefer?"
@@ -281,7 +281,7 @@ async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
         ToolCall(id="write_1", name="write_file", arguments='{"path": "x.py"}', raw={})
     ]
 
-    await GraphEngine(max_steps=5).run(graph, runtime.run)
+    await GraphEngine(max_auto_steps=5).run(graph, runtime.run)
 
     observations = [
         item.content
@@ -419,7 +419,7 @@ async def test_planner_respects_original_tool_policy_for_readonly_tools():
     )
     graph = build_plannable_react_graph(PlanningLLM(), ToolExecutor(_provider(calls), policy=policy))
 
-    await GraphEngine(max_steps=10).run(graph, run)
+    await GraphEngine(max_auto_steps=10).run(graph, run)
 
     observations = [
         item.content
@@ -452,7 +452,7 @@ async def test_react_context_after_approval_filters_plan_internal_history():
 
     graph = build_plannable_react_graph(PlanningLLM(), ToolExecutor(_provider(calls)), plan_review_callback=review)
 
-    await GraphEngine(max_steps=20).run(graph, run)
+    await GraphEngine(max_auto_steps=20).run(graph, run)
     run.memory.append_message(
         {"role": "assistant", "content": "kept despite plan-prefixed node"},
         metadata={"node_id": "plan_external", "run_id": run.id},
@@ -559,7 +559,7 @@ async def test_plan_decision_invalid_json_retries_and_accepts_fenced_json(tmp_pa
         plan_review_callback=lambda request: reviews.append(request) or PlanReviewResult(action="approve"),
     )
 
-    await GraphEngine(max_steps=10).run(graph, runtime.run)
+    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
 
     assert reviews[0].plan_text == "Plan\n1. Repair"
     assert [step.output.outcome for step in runtime.run.state.steps[:2]] == ["retry", "review"]
@@ -594,7 +594,7 @@ async def test_plan_decision_second_invalid_json_falls_back_to_raw_draft(tmp_pat
         plan_review_callback=lambda request: reviews.append(request) or PlanReviewResult(action="approve"),
     )
 
-    await GraphEngine(max_steps=10).run(graph, runtime.run)
+    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
 
     assert reviews[0].plan_text == "Raw fallback plan"
     assert runtime.run.state.data["plan"]["current"] == "Raw fallback plan"
@@ -615,7 +615,7 @@ async def test_plan_decision_repeated_empty_structured_output_cancels(tmp_path):
         plan_review_callback=lambda request: reviews.append(request) or PlanReviewResult(action="approve"),
     )
 
-    await GraphEngine(max_steps=10).run(graph, runtime.run)
+    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
 
     assert reviews == []
     assert runtime.run.state.done is True
@@ -637,7 +637,7 @@ async def test_plan_review_defer_pauses_at_review_with_current_plan(tmp_path):
             feedback="user pressed escape",
         ),
     )
-    await GraphEngine(max_steps=10).run(graph, runtime.run)
+    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
 
     assert runtime.run.state.done is False
     assert runtime.run.state.current_node == "plan_review"
@@ -679,7 +679,7 @@ async def test_plan_review_cancel_marks_plan_canceled_and_stops(tmp_path):
             feedback="user pressed escape",
         ),
     )
-    await GraphEngine(max_steps=10).run(graph, runtime.run)
+    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
 
     assert runtime.run.state.done is True
     assert runtime.run.state.current_node is None

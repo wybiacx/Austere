@@ -21,17 +21,10 @@ class GraphEngine:
     def __init__(
         self,
         context_builder: ContextBuilder | None = None,
-        max_auto_steps: int | None = None,
-        *,
-        max_steps: int | None = None,
+        max_auto_steps: int = 100,
     ):
         self.context_builder = context_builder or FullHistoryBuilder()
-        if max_auto_steps is None:
-            max_auto_steps = 100 if max_steps is None else max_steps
-        elif max_steps is not None and max_steps != max_auto_steps:
-            raise ValueError("max_steps is deprecated; pass max_auto_steps instead")
         self.max_auto_steps = max_auto_steps
-        self.max_steps = max_auto_steps
 
     async def run(
         self,

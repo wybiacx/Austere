@@ -67,7 +67,7 @@ async def test_m0_react_graph_runs_llm_tool_loop():
     graph = build_react_graph(llm, executor)
     events = []
 
-    result = await GraphEngine(max_steps=10).run(graph, run, on_event=events.append)
+    result = await GraphEngine(max_auto_steps=10).run(graph, run, on_event=events.append)
 
     assert result.state.done is False
     assert result.state.current_node == "human"
@@ -132,7 +132,7 @@ async def test_graph_engine_records_failed_node_step_and_event():
     events = []
 
     with pytest.raises(RuntimeError, match="boom"):
-        await GraphEngine(max_steps=1).run(graph, run, on_event=events.append)
+        await GraphEngine(max_auto_steps=1).run(graph, run, on_event=events.append)
 
     assert run.state.done is False
     assert run.state.current_node == "fail"

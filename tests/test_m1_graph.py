@@ -58,7 +58,7 @@ async def test_conditional_edges_see_latest_step_and_memory_before_routing():
         ],
     )
 
-    await GraphEngine(max_steps=3).run(graph, run)
+    await GraphEngine(max_auto_steps=3).run(graph, run)
 
     assert seen == {"current": "start", "step_text": "go", "memory_text": "go"}
     assert [step.node_id for step in run.state.steps] == ["start", "chosen"]
@@ -73,7 +73,7 @@ async def test_graph_stops_when_no_edge_matches():
         conditional_routes=[ConditionalRoute("start", lambda _run, _current, _result: None, {"missing": "missing"})],
     )
 
-    await GraphEngine(max_steps=2).run(graph, run)
+    await GraphEngine(max_auto_steps=2).run(graph, run)
 
     assert run.state.done is True
     assert run.state.current_node is None
@@ -93,7 +93,7 @@ async def test_conditional_route_can_end_without_taking_direct_fallback():
         edges=[Edge("start", "fallback")],
     )
 
-    await GraphEngine(max_steps=2).run(graph, run)
+    await GraphEngine(max_auto_steps=2).run(graph, run)
 
     assert run.state.done is True
     assert [step.node_id for step in run.state.steps] == ["start"]
@@ -112,7 +112,7 @@ async def test_graph_pauses_without_following_default_edge():
     )
     events = []
 
-    await GraphEngine(max_steps=2).run(graph, run, on_event=events.append)
+    await GraphEngine(max_auto_steps=2).run(graph, run, on_event=events.append)
 
     assert run.state.done is False
     assert run.state.current_node == "pause"
@@ -121,7 +121,7 @@ async def test_graph_pauses_without_following_default_edge():
     assert EventKind.RUN_COMPLETED not in {event.kind for event in events}
 
     run.state.data["resume_pause"] = True
-    await GraphEngine(max_steps=3).run(graph, run, on_event=events.append)
+    await GraphEngine(max_auto_steps=3).run(graph, run, on_event=events.append)
 
     assert run.state.done is True
     assert run.state.current_node is None

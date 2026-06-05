@@ -258,7 +258,7 @@ async def test_m3_graph_engine_persists_summary_to_memory():
     run = Run(id="run_summary", memory=memory)
     run.state.data["force_compact"] = True
 
-    await GraphEngine(max_steps=5).run(
+    await GraphEngine(max_auto_steps=5).run(
         build_react_graph(SummaryOnlyLLM(), executor),
         run,
     )
@@ -296,7 +296,7 @@ async def test_m3_react_graph_compact_via_force_compact():
     events = []
 
     llm = CompactLLM()
-    result = await GraphEngine(max_steps=10).run(
+    result = await GraphEngine(max_auto_steps=10).run(
         build_react_graph(llm, executor),
         run,
         on_event=events.append,
@@ -355,7 +355,7 @@ async def test_m3_react_graph_runs_tools_before_compact_when_force_set_by_tool()
 
     llm = ToolThenCompactLLM()
 
-    await GraphEngine(max_steps=10).run(
+    await GraphEngine(max_auto_steps=10).run(
         build_react_graph(llm, executor),
         run,
     )
@@ -412,7 +412,7 @@ async def test_m3_react_graph_compact_triggered_by_token_threshold():
         task_message=COMPACT_TASK_MESSAGE,
     )
 
-    await GraphEngine(max_steps=10).run(
+    await GraphEngine(max_auto_steps=10).run(
         build_react_graph(
             SingleCallLLM(),
             executor,
@@ -454,7 +454,7 @@ async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
     llm = RejectOversizedLLM()
     run = Run(id="run_gate_precompact", memory=memory)
 
-    await GraphEngine(max_steps=10).run(
+    await GraphEngine(max_auto_steps=10).run(
         build_react_graph(
             llm,
             executor,
@@ -535,7 +535,7 @@ async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
     assert summary_with_tools_tokens <= token_budget
     assert with_tools_tokens > token_budget
 
-    await GraphEngine(max_steps=10).run(
+    await GraphEngine(max_auto_steps=10).run(
         build_react_graph(
             llm,
             executor,

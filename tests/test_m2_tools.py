@@ -264,7 +264,7 @@ async def test_m2_approval_with_feedback_skips_remaining_tools_and_replans():
     run = Run(id="run_m2_feedback", memory=memory)
     events = []
 
-    await GraphEngine(max_steps=10).run(
+    await GraphEngine(max_auto_steps=10).run(
         build_react_graph(TwoToolThenFinalLLM(), executor),
         run,
         on_event=events.append,
@@ -298,7 +298,7 @@ async def test_m2_approval_required_event_is_emitted_before_approval_callback():
     executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=deny)
     run = Run(id="run_m2_event_timing", memory=memory)
 
-    await GraphEngine(max_steps=10).run(
+    await GraphEngine(max_auto_steps=10).run(
         build_react_graph(ToolThenFinalLLM("bash"), executor),
         run,
         on_event=events.append,
@@ -376,7 +376,7 @@ async def test_m2_approval_denial_without_feedback_stops_graph_after_tool_node()
     executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=lambda _inv: False)
     run = Run(id="run_m2_stop", memory=memory)
 
-    await GraphEngine(max_steps=10).run(
+    await GraphEngine(max_auto_steps=10).run(
         build_react_graph(ToolThenFinalLLM("bash"), executor),
         run,
     )
@@ -404,7 +404,7 @@ async def test_m2_approval_feedback_does_not_force_graph_to_continue():
     executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=deny_with_feedback_and_stop)
     run = Run(id="run_m2_stop_with_feedback", memory=memory)
 
-    await GraphEngine(max_steps=10).run(
+    await GraphEngine(max_auto_steps=10).run(
         build_react_graph(ToolThenFinalLLM("bash"), executor),
         run,
     )
@@ -431,7 +431,7 @@ async def test_m2_policy_deny_does_not_request_approval_and_replans():
     executor = ToolExecutor(_provider(), policy=policy, approval_callback=lambda inv: approvals.append(inv) or True)
     run = Run(id="run_m2_policy_deny", memory=memory)
 
-    await GraphEngine(max_steps=10).run(
+    await GraphEngine(max_auto_steps=10).run(
         build_react_graph(ToolThenFinalLLM("bash"), executor),
         run,
     )
@@ -462,7 +462,7 @@ async def test_m2_policy_deny_can_stop_graph():
     executor = ToolExecutor(_provider(), policy=policy)
     run = Run(id="run_m2_policy_stop", memory=memory)
 
-    await GraphEngine(max_steps=10).run(
+    await GraphEngine(max_auto_steps=10).run(
         build_react_graph(ToolThenFinalLLM("bash"), executor),
         run,
     )
@@ -478,7 +478,7 @@ async def test_m2_invalid_json_tool_call_emits_failure_event():
     run = Run(id="run_m2_bad_json", memory=memory)
     events = []
 
-    await GraphEngine(max_steps=10).run(
+    await GraphEngine(max_auto_steps=10).run(
         build_react_graph(RawToolCallLLM("echo", "{bad json"), executor),
         run,
         on_event=events.append,
@@ -508,7 +508,7 @@ async def test_m2_tool_artifacts_are_stored_and_projected_as_summaries():
     run = Run(id="run_m2_artifact", memory=memory)
     events = []
 
-    await GraphEngine(max_steps=10).run(build_react_graph(llm, executor), run, on_event=events.append)
+    await GraphEngine(max_auto_steps=10).run(build_react_graph(llm, executor), run, on_event=events.append)
 
     artifact_items = list(memory.items(kind=ItemKind.ARTIFACT))
     tool_items = list(memory.items(kind=ItemKind.TOOL_RESULT))

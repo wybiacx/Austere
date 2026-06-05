@@ -279,7 +279,7 @@ async def test_m5_graph_engine_checkpoint_restores_next_node_boundary():
     snapshots = []
 
     with pytest.raises(RuntimeError, match="max_auto_steps=1"):
-        await GraphEngine(max_steps=1).run(
+        await GraphEngine(max_auto_steps=1).run(
             graph,
             run,
             checkpoint=lambda current_run: snapshots.append(snapshot_run(current_run)),
@@ -288,7 +288,7 @@ async def test_m5_graph_engine_checkpoint_restores_next_node_boundary():
     assert snapshots[-1].state["current_node"] == "middle"
     restored = restore_run(snapshots[-1])
 
-    await GraphEngine(max_steps=5).run(graph, restored)
+    await GraphEngine(max_auto_steps=5).run(graph, restored)
 
     assert restored.state.done is True
     assert [step.node_id for step in restored.state.steps] == ["start", "middle", "end"]
@@ -303,9 +303,9 @@ async def test_m5_graph_engine_completed_run_does_not_rerun():
     graph = Graph(nodes={"only": node}, entry="only")
     run = Run(id="run_done", memory=MemoryStore())
 
-    await GraphEngine(max_steps=2).run(graph, run)
+    await GraphEngine(max_auto_steps=2).run(graph, run)
     restored = restore_run(snapshot_run(run))
-    await GraphEngine(max_steps=2).run(graph, restored)
+    await GraphEngine(max_auto_steps=2).run(graph, restored)
 
     assert node.calls == 1
     assert [step.node_id for step in restored.state.steps] == ["only"]
@@ -318,7 +318,7 @@ async def test_m5_failed_node_snapshot_retries_same_node():
     snapshots = []
 
     with pytest.raises(RuntimeError, match="boom"):
-        await GraphEngine(max_steps=2).run(
+        await GraphEngine(max_auto_steps=2).run(
             graph,
             run,
             checkpoint=lambda current_run: snapshots.append(snapshot_run(current_run)),
@@ -328,7 +328,7 @@ async def test_m5_failed_node_snapshot_retries_same_node():
     assert snapshots[-1].state["done"] is False
     restored = restore_run(snapshots[-1])
 
-    await GraphEngine(max_steps=2).run(graph, restored)
+    await GraphEngine(max_auto_steps=2).run(graph, restored)
 
     assert restored.state.done is True
     assert [step.node_id for step in restored.state.steps] == ["fail", "fail"]

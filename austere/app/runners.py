@@ -80,7 +80,7 @@ async def _execute_with_reason_capture(runtime: AgentRuntimeV2, run: Run, fronte
         _checkpoint_cancel_reason(runtime, run)
         raise
     except RuntimeError as exc:
-        if "max_auto_steps" in str(exc) or "max_steps" in str(exc):
+        if "max_auto_steps" in str(exc):
             run.state.data[InterruptStateKey.CANCEL_REASON.value] = (
                 f"reached the max_auto_steps limit ({runtime.max_auto_steps}) "
                 "before the run paused, stopped, or completed"

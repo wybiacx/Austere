@@ -64,7 +64,6 @@ class AgentRuntimeV2:
     mcp_workspace: list[str] | None = None
     mcp_servers: list[str] | None = None
     max_auto_steps: int | None = None
-    max_steps: int | None = None
     token_budget: int = 200000
     compact_threshold: float = 0.8
     force_compact: bool = False
@@ -90,11 +89,7 @@ class AgentRuntimeV2:
 
     def __post_init__(self) -> None:
         if self.max_auto_steps is None:
-            self.max_auto_steps = 100 if self.max_steps is None else self.max_steps
-        elif self.max_steps is not None and self.max_steps != self.max_auto_steps:
-            raise ValueError("max_steps is deprecated; pass max_auto_steps instead")
-        if self.max_steps is not None:
-            self.max_auto_steps = self.max_steps
+            self.max_auto_steps = 100
         if self.instructions is None:
             self.instructions = self._resolve_runtime_instructions()
         self.run_store = FileRunStore(self.run_store_path)
