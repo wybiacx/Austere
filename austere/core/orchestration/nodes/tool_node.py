@@ -33,6 +33,12 @@ class ToolNode:
         stop_after_batch = False
         tool_calls = list(ctx.state.pending_tool_calls)
         for index, tool_call in enumerate(tool_calls):
+            # Default to continuing; only a real executor outcome (the else
+            # branch below) can stop the batch/graph. The JSON-decode failure
+            # path never sets these, so initialize them explicitly instead of
+            # relying on "error" != "denied" to keep them unread.
+            continue_batch = True
+            continue_graph = True
             name = tool_call.name
             raw_args = tool_call.arguments or "{}"
             try:

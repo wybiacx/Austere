@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import time
 from enum import Enum
 from typing import Any
@@ -18,6 +19,8 @@ from austere.core.tools.observation import ToolObservation
 from austere.core.tools.result import ToolResult
 
 _ENCODING_KEY = "__austere.core_persistence_encoding__"
+
+_LOG = logging.getLogger(__name__)
 
 
 def snapshot_run(
@@ -470,6 +473,10 @@ def _decode_value(value: Any) -> Any:
         if encoding == "tuple":
             return tuple(_decode_value(item) for item in value.get("items", []))
         if encoding == "repr":
+            _LOG.warning(
+                "Dropping non-serializable snapshot value of type %s; restored as None.",
+                value.get("python_type", "<unknown>"),
+            )
             return None
         return {key: _decode_value(item) for key, item in value.items()}
     return value
