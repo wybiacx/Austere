@@ -187,6 +187,8 @@ bash/shell 的命令 blocklist 分两级：**hard red line**（不可逆的磁�
 
 bash/shell 的 workspace path guard 是 role-aware 的静态辅助防线，而不是完整 shell sandbox：命令位允许常见开发启动器（例如 workspace 内的 `.venv/bin/python` / `node_modules/.bin/*`，即使 symlink 到系统解释器），HTTP(S) URL、fd 重定向和平台安全设备不会被误当作文件路径；普通文件参数、重定向目标、删除目标和字面越界绝对路径仍按 workspace 边界校验。`file://` URL 按本地文件访问处理，不作为网络 URL 豁免。
 
+bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 runtime 临时文件，再在 shell wrapper 退出后读取和截断结果；timeout 仍作用于 wrapper，超时路径会清理进程组/进程树。用 `cmd &` / `command &` 正常启动的后台任务不会因为工具等待 stdout/stderr EOF 而卡住，wrapper 退出后可继续运行；如果需要稳定查看后台输出，请显式重定向到 workspace 内日志文件，例如 `> server.log 2>&1`。
+
 默认 filesystem server 提供 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。其中 `read_file` / `find_files` / `list_directory` / `grep` / `file_info` 标记为 `reads_fs`；`write_file` / `update_file` 标记为 `writes_fs`，默认需要审批。host 模式下相对路径以第一个 workspace 为根，绝对路径必须位于允许的 workspace 内；filesystem sandbox 模式只接受相对路径，并限制在私有临时目录中。
 
 ### Context 和限制

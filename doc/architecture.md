@@ -119,7 +119,9 @@ MCP provider 支持 stdio 和 streamable-http transport，用户 JSON 配置支�
 
 filesystem MCP server 暴露 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。默认配置把前五个标为 `READS_FS`，把 `write_file` / `update_file` 标为 `WRITES_FS`。host 模式把相对路径解析到第一个 workspace，并限制所有真实路径位于允许 workspace 内；sandbox 模式只接受相对路径，并限制在私有临时目录中。
 
-bash MCP server 提供多层防护：workspace path guard、命令 blocklist、rm 目标检查、资源限制、敏感环境过滤、关闭子进程 stdin、进程组清理、bounded timeout cleanup 和输出截断。sandbox 模式要求 Linux `unshare --net`，缺失时会启动失败；host 模式不承诺网络隔离。Windows 使用 `shell_server`/`shell`，通过 PowerShell/cmd 后端执行命令，具备敏感 env 过滤、workspace path guard、命令 blocklist、删除目标检查、关闭子进程 stdin、进程树超时清理、bounded timeout cleanup 和输出截断，但只支持 host 模式。它们都不是完整文件系统沙箱；更强隔离需要 mount/pid namespace 或 OS-specific sandbox。
+bash MCP server 提供多层防护：workspace path guard、命令 blocklist、rm 目标检查、资源限制、敏感环境过滤、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程组清理、bounded timeout cleanup 和输出截断。sandbox 模式要求 Linux `unshare --net`，缺失时会启动失败；host 模式不承诺网络隔离。Windows 使用 `shell_server`/`shell`，通过 PowerShell/cmd 后端执行命令，具备敏感 env 过滤、workspace path guard、命令 blocklist、删除目标检查、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程树超时清理、bounded timeout cleanup 和输出截断，但只支持 host 模式。它们都不是完整文件系统沙箱；更强隔离需要 mount/pid namespace 或 OS-specific sandbox。
+
+bash/shell 输出不会直接依赖 subprocess PIPE+`communicate()` 等待 EOF，而是由 shell wrapper 写入 runtime 临时文件，退出后读取并截断。因此 `cmd &` / `command &` 正常启动的后台任务即使继承 stdout/stderr 句柄，也不会阻塞工具结果；wrapper 正常退出后后台任务可继续运行。需要持续查看后台输出时，应把日志显式重定向到 workspace 内文件，例如 `> server.log 2>&1`。timeout 仍针对 shell wrapper 生效，超时清理继续覆盖 POSIX 进程组或 Windows 进程树。
 
 bash/shell 的 workspace path guard 是 role-aware 的静态辅助防线：命令位允许 workspace 内启动器（如 `.venv/bin/python` / `node_modules/.bin/*`）即使 symlink 到系统解释器，host 模式也允许字面绝对 executable 作为命令位；普通文件参数、重定向目标、删除目标和字面越界绝对路径仍按 workspace 边界校验。HTTP(S) URL、fd 重定向和平台安全设备不会被当作文件路径；`file://` URL 按本地文件访问处理。
 

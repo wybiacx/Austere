@@ -144,8 +144,12 @@ Step-scoped events are stored on `Step.events`. Top-level snapshot events should
 - Bash sandbox mode requires Linux `unshare --net`. If `unshare` is missing, the bash server exits instead of silently running without network isolation.
 - The bash/shell command blocklist is tiered. A hard red line (irreversible disk/boot/backup damage, privilege escalation, fork bombs, mount/chroot, system-config overwrite) is always refused — red-line commands are matched by normalized command name so `.exe`/`.com`/full-path/quoted variants cannot dodge a pattern. A guarded tier (networking, downloads, permission/service tweaks, indirect-execution channels) is refused by default but relaxed by `--trust`. `--trust` is **not** a security boundary: inline interpreters make the path guardrail best-effort and host mode has no OS isolation, so safety then relies on per-command approval; use sandbox mode for untrusted work. `--trust` is mutually exclusive with `--mcp-config`, and the TUI `TRUST` marker is derived from the resolved server args, not the raw flag.
 - The bash/shell workspace path guard is role-aware static analysis, not a full shell sandbox. Command-position executables may be workspace launchers such as `.venv/bin/python` / `node_modules/.bin/*` even when they symlink to system interpreters, and host mode also permits literal absolute executables in command position. Ordinary file arguments, redirect targets, remove targets, and literal out-of-workspace absolute paths still stay workspace-checked. HTTP(S) URLs, fd redirects, and safe platform devices are not treated as local file paths; `file://` URLs are treated as local file access.
-- Bash/shell subprocesses run with `stdin` closed and bounded timeout cleanup;
-  timeout handling must not block forever while waiting for process shutdown.
+- Bash/shell subprocesses run with `stdin` closed, stdout/stderr captured via
+  runtime temp files, and bounded timeout cleanup. Timeout handling must not
+  block forever while waiting for process shutdown; shell-wrapper timeouts clean
+  the process group/process tree. Background tasks started with `cmd &` /
+  `command &` may keep running after the wrapper exits, but durable output should
+  be redirected explicitly to a workspace log such as `> server.log 2>&1`.
 - Windows test runs may skip symlink-specific filesystem coverage when Developer
   Mode/elevated privileges are unavailable. Keep platform behavior tests
   explicit: skip only tests that require real platform capabilities, and use
