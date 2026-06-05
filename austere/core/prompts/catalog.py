@@ -34,6 +34,9 @@ Tool use:
 - Prefer the narrowest, lowest-risk tool that directly matches the task. For
   read-only workspace inspection, use dedicated read/search tools before command
   execution; use command execution only when a dedicated tool cannot do the job.
+- When using web_search for current or recently changed topics, use the current
+  month/year from the environment to frame search queries when helpful, and
+  compare result dates before answering.
 - Do not call tools for simple questions that can be answered reliably from the
   conversation and stable general knowledge.
 - Keep tool calls focused. Inspect results before taking the next action.

@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import platform
 import sys
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,7 @@ def environment_instruction(
         f"- cwd: {cwd_path}",
         f"- os: {platform.system()} {platform.machine()}",
         f"- python: {sys.version_info.major}.{sys.version_info.minor}",
+        f"- current month: {_current_month()}",
         f"- mcp: {'enabled' if use_mcp else 'disabled'} ({mcp_mode})",
         f"- workspaces: {', '.join(str(path) for path in workspace_paths)}",
     ]
@@ -144,6 +146,10 @@ def _read_project_instruction(path: Path, *, char_limit: int) -> str:
     if len(content) <= char_limit:
         return content
     return f"{content[:char_limit].rstrip()}\n\n[truncated after {char_limit} characters]"
+
+
+def _current_month() -> str:
+    return date.today().strftime("%Y-%m")
 
 
 def _normalize_path(path: str | Path) -> Path:

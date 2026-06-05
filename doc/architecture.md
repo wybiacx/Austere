@@ -47,7 +47,7 @@ CLI 默认启用 MCP host mode，workspace 是当前目录。host mode 在 POSIX
 
 ## Prompt 和 Instructions
 
-`austere.core.prompts` 保存静态 prompt catalog、profile 和 assembler。`austere.core.instructions` 负责把运行期环境和项目指令归一化为 `PromptLayer`：默认包含当前工作目录、MCP workspace、OS/Python、MCP 模式等稳定环境说明，以及工作目录/workspace 根目录中的 `CLAUDE.md`、`AGENTS.md`。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会写入 prompt。
+`austere.core.prompts` 保存静态 prompt catalog、profile 和 assembler。`austere.core.instructions` 负责把运行期环境和项目指令归一化为 `PromptLayer`：默认包含当前工作目录、MCP workspace、OS/Python、当前年月、MCP 模式等稳定环境说明，以及工作目录/workspace 根目录中的 `CLAUDE.md`、`AGENTS.md`。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会写入 prompt。
 
 `AgentRuntimeV2` 在装配 context builder 前解析 `InstructionBundle`。普通 ReAct 的 `gate` / `llm` 通过 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入；planner 的 `PlanDraftContextBuilder` 单独接收同一批 layers，因为 planner 会剔除 prior ReAct context 中的 system messages。compact context 不注入项目指令，摘要完成后下一轮会重新注入当前静态 instructions。
 

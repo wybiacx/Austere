@@ -81,7 +81,7 @@ snapshot 不保存 graph、node、route callable、LLM/provider/executor 实例�
 
 `austere/core/prompts/` 保存 prompt catalog、profile 和 assembler。ReAct、compact、planner 的 prompt 文本分别由 `react_profile()`、`compact_profile()`、`planner_profile()` 组装；最终仍渲染为 OpenAI-compatible messages 进入 `ContextWindow`。
 
-`austere/core/instructions/` 保存运行期指令的轻量模型、source 和 resolver。默认 source 会把当前工作目录、MCP workspace、OS/Python、MCP 模式等稳定环境摘要，以及工作目录/workspace 根目录中的 `CLAUDE.md`、`AGENTS.md` 归一化为 `PromptLayer`；只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会进入 prompt。
+`austere/core/instructions/` 保存运行期指令的轻量模型、source 和 resolver。默认 source 会把当前工作目录、MCP workspace、OS/Python、当前年月、MCP 模式等稳定环境摘要，以及工作目录/workspace 根目录中的 `CLAUDE.md`、`AGENTS.md` 归一化为 `PromptLayer`；只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会进入 prompt。
 
 `AdaptiveHistoryBuilder` 是 ReAct 默认 context builder：
 

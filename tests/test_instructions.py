@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
@@ -80,6 +82,7 @@ def test_runtime_instruction_sources_include_environment_without_secret_values(t
     assert str(tmp_path) in rendered
     assert "os:" in rendered
     assert "python:" in rendered
+    assert re.search(r"current month: \d{4}-\d{2}", rendered)
     assert "mcp: enabled (host)" in rendered
     assert secret not in rendered
     assert "deepseek-v4-pro" not in rendered

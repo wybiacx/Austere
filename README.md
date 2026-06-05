@@ -118,7 +118,7 @@ uv run --project path/to/Austere austere   # 用 Austere 仓库的虚拟环境�
 `--project` 只告诉 uv 使用 Austere 的虚拟环境；当前工作目录仍然是 `path/to/your/project`，所以 MCP workspace 仍会是你正在操作的项目目录。
 
 启动后直接对话。`/exit` 退出，`/help` 看所有命令。当前 shell 的工作目录会被传给 MCP 的 filesystem / 平台执行工具作为 workspace。
-启动时也会把当前工作目录、MCP workspace、OS/Python、MCP 模式等稳定环境说明，以及 workspace 中的 `CLAUDE.md` / `AGENTS.md` 项目指令注入到 ReAct 和 planner 的 system prompt；只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会被注入。
+启动时也会把当前工作目录、MCP workspace、OS/Python、当前年月、MCP 模式等稳定环境说明，以及 workspace 中的 `CLAUDE.md` / `AGENTS.md` 项目指令注入到 ReAct 和 planner 的 system prompt；只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会被注入。
 
 > 想先不接 MCP（不暴露文件系统和 shell）？加 `--no-mcp`，工具集会缩成 calculator / date / regex / hash 等 bounded safe 工具。
 
