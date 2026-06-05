@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
+
 from austere.core.mcp.servers import shell_server
 
 
@@ -205,6 +207,26 @@ def test_shell_server_rejects_drive_relative_paths():
 
 def test_shell_server_allows_slash_style_cmd_options():
     shell_server._check_paths("dir /s", [r"C:\work"])
+
+
+def test_shell_server_rejects_env_var_path_expansion_without_trust():
+    for command in (r"type %USERPROFILE%\secrets.txt", r"type $env:USERPROFILE\secrets.txt"):
+        try:
+            shell_server._check_paths(command, [r"C:\work"])
+        except ValueError as exc:
+            assert "environment-variable path expansion is not allowed" in str(exc)
+        else:
+            raise AssertionError(f"expected env-var expansion to be rejected: {command}")
+
+
+def test_shell_server_trust_allows_env_var_path_expansion(monkeypatch):
+    monkeypatch.setattr(shell_server, "_trust", True)
+    for command in (r"type %USERPROFILE%\notes.txt", r"echo $env:PATH"):
+        shell_server._check_paths(command, [r"C:\work"])
+
+    # Literal out-of-workspace paths stay blocked even under trust.
+    with pytest.raises(ValueError, match="outside allowed workspace"):
+        shell_server._check_paths(r"type C:\Windows\System32\drivers\etc\hosts", [r"C:\work"])
 
 
 def test_shell_server_rejects_windows_root_relative_paths():

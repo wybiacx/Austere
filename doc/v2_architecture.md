@@ -275,7 +275,7 @@ bash/shell 的命令 blocklist 分两级：
 - `_HARD_RED_LINE`：无条件拒绝，`--trust` 也不放开。涵盖不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置。当 `.exe` / `.com` / 全路径 / 引号变形可能绕过纯模式匹配时，红线按**归一化命令名**匹配（`_normalize_command_name` 会剥 `.com/.exe/.cmd/.bat/.ps1` 并取 basename），所以 `format.com C:`、`C:\Windows\System32\cipher.exe /w` 等都会命中。
 - `_GUARDED`：默认拒绝，`--trust` 放开。涵盖联网、下载、权限/服务/注册表/ACL 改动，以及间接执行通道（`bash -c`、`python -c`、`base64 -d`、`iex`、`powershell -Command` 等）。
 
-`--trust` 的传递链是 CLI `--trust` → `AgentRuntimeV2.mcp_trust` → `create_default_mcp_server_configs(trust=...)` → server `--trust` argv。它**不是安全边界**：一旦放开间接执行，静态的 `_check_paths` 看不穿运行时构造的路径，workspace 路径守卫退化为 best-effort（只挡字面写出的越界路径）；host 模式又没有 OS 级隔离，因此 trust 下真正的防线是逐条人工审批——务必保持审批为 manual，不可信任务用 sandbox 模式（trust 下仍保留 `unshare --net` 和隔离临时目录，限制爆炸半径）。
+`--trust` 的传递链是 CLI `--trust` → `AgentRuntimeV2.mcp_trust` → `create_default_mcp_server_configs(trust=...)` → server `--trust` argv。它**不是安全边界**：一旦放开间接执行，静态的 `_check_paths` 看不穿运行时构造的路径，workspace 路径守卫退化为 best-effort。为与此一致，host+trust 下路径守卫也不再因 shell 展开报错（POSIX 的 `$(...)`/`$VAR`、Windows 的 `%VAR%`/`$env:` 放行，让 `wc $(find ...)`、`echo $HOME` 这类日常命令可用），但**字面**（无 `$`）的越界路径仍然拒绝；sandbox 模式（`roots is None`）对展开保持严格。host 模式又没有 OS 级隔离，因此 trust 下真正的防线是逐条人工审批——务必保持审批为 manual，不可信任务用 sandbox 模式（trust 下仍保留 `unshare --net` 和隔离临时目录，限制爆炸半径）。
 
 `--trust` 与 `--mcp-config` 互斥：自定义 config 原样使用，trust 应写进各 server 自己的 args。TUI 底部的 `TRUST` 标记由 `AgentRuntimeV2.execution_trust_active()` 从实际生效的 server 参数推导，而不是读 CLI flag，因此默认配置和自定义配置两条路径都不会出现指示器假阳/假阴。
 

@@ -106,6 +106,30 @@ def test_bash_server_rejects_shell_variable_paths_in_host_mode():
             raise AssertionError(f"command was not rejected: {command}")
 
 
+def test_bash_server_trust_allows_shell_expansion_but_keeps_literal_guard(monkeypatch, tmp_path):
+    # host + --trust concedes the path guardrail is best-effort, so shell
+    # expansion / command substitution is allowed (consistent with allowing
+    # python -c). Literal ($-free) out-of-workspace paths are still rejected.
+    roots = [str(tmp_path)]
+    monkeypatch.setattr(bash_server, "_trust", True)
+
+    for command in (
+        "wc -l $(find austere -name '*.py' | sort)",
+        "echo $HOME",
+        'echo "total: $count"',
+        "cat $HOME/.ssh/id_rsa",
+    ):
+        bash_server._check_paths(command, roots)
+
+    # A literal path outside the workspace stays blocked even under trust.
+    with pytest.raises(ValueError, match="outside allowed workspace"):
+        bash_server._check_paths("cat /etc/passwd", roots)
+
+    # Sandbox mode (roots=None) stays strict regardless of trust.
+    with pytest.raises(ValueError, match="shell expansion is not allowed"):
+        bash_server._check_paths("echo $HOME", None)
+
+
 def test_bash_server_rejects_symlinked_relative_path_outside_workspace(tmp_path):
     workspace = tmp_path / "workspace"
     outside = tmp_path / "outside"

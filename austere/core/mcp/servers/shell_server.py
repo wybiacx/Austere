@@ -14,9 +14,11 @@ unless --trust is passed.
 
 --trust is NOT a security boundary. Once it allows inline interpreters
 (powershell -Command, iex, …) the workspace path guardrail becomes best-effort:
-it catches literally-written out-of-workspace paths but not runtime-constructed
-ones. This server is host-only with no OS-level isolation, so under --trust the
-only real control is per-command human approval — keep approval manual.
+under --trust it also stops rejecting env-var expansion (%VAR%, $env:) so
+ordinary shell usage works, and it catches literally-written out-of-workspace
+paths but not runtime-constructed ones. This server is host-only with no
+OS-level isolation, so under --trust the only real control is per-command human
+approval — keep approval manual.
 
 Usage:
   python -m austere.core.mcp.servers.shell_server --mode host --workspace C:\\Users\\you\\project
@@ -350,9 +352,13 @@ def _check_path_token(token: str, roots: list[str]) -> None:
         return
     if _is_slash_option(token):
         return
-    if re.search(r"%[^%]+%", token):
-        raise ValueError(f"environment-variable path expansion is not allowed: {token}")
-    if "$env:" in token.lower():
+    if re.search(r"%[^%]+%", token) or "$env:" in token.lower():
+        # Under --trust, allow environment-variable expansion: trust concedes
+        # the path guardrail is best-effort and permits inline interpreters, so
+        # blocking %VAR% / $env: while allowing powershell -Command is
+        # inconsistent. Literal out-of-workspace paths are still rejected below.
+        if _trust:
+            return
         raise ValueError(f"environment-variable path expansion is not allowed: {token}")
     if _is_drive_relative(token):
         raise ValueError(f"drive-relative paths are not allowed: {token}")

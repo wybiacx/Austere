@@ -15,9 +15,11 @@ always refused; a guarded tier (networking, downloads, permission tweaks,
 indirect-execution channels) is refused unless --trust is passed.
 
 --trust is NOT a security boundary. Once it allows inline interpreters (python
--c, bash -c, …) the workspace path guardrail becomes best-effort: it still
-catches literally-written out-of-workspace paths, but a runtime-constructed path
-slips through. In host mode there is no OS-level isolation, so under --trust the
+-c, bash -c, …) the workspace path guardrail becomes best-effort: under --trust
+it also stops rejecting shell expansion ($(...), $VAR) so ordinary shell usage
+works, and it still rejects literal ($-free) out-of-workspace paths but a
+runtime-constructed path slips through. In host mode there is no OS-level
+isolation, so under --trust the
 only real control is per-command human approval — keep approval manual. For
 untrusted automation use sandbox mode, which retains `unshare --net` and an
 isolated temp dir even under --trust, bounding the blast radius.
@@ -381,6 +383,14 @@ def _is_safe_path(token: str) -> bool:
 
 def _check_path_token(token: str, roots: list[str] | None) -> None:
     if "$" in token:
+        # Under host --trust, allow shell expansion / command substitution.
+        # Trust already concedes the path guardrail is best-effort (it cannot
+        # resolve runtime expansion) and permits inline interpreters, so
+        # rejecting benign $(...) / $VAR while allowing python -c is
+        # inconsistent. Literal ($-free) out-of-workspace paths are still
+        # rejected below. Sandbox mode (roots is None) stays strict.
+        if _trust and roots is not None:
+            return
         raise ValueError(f"shell expansion is not allowed in paths: {token}")
 
     if token.startswith("~"):
