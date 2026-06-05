@@ -39,6 +39,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from urllib.parse import unquote, urlparse
 
 from mcp.server.fastmcp import FastMCP
 
@@ -338,7 +339,14 @@ def _blocked_pattern(pattern: str) -> str:
 _HARD_RED_LINE_RE = re.compile("|".join(_blocked_pattern(p) for p in _HARD_RED_LINE), re.IGNORECASE)
 _GUARDED_RE = re.compile("|".join(_blocked_pattern(p) for p in _GUARDED), re.IGNORECASE)
 _ABS_PATH_RE = re.compile(r"(?<![\w:.-])/(?:[^\s'\"`;|&<>()]+)")
-_SHELL_SEPARATORS = {";", "&&", "||", "|"}
+_HTTP_URL_RE = re.compile(r"https?://[^\s'\"`;|&<>()]+", re.IGNORECASE)
+_SHELL_PATH_EXPANSION_RE = re.compile(r"\$\(|\$\{|\$[A-Za-z_]")
+_SHELL_SEPARATORS = {";", "&&", "||", "|", "&"}
+_COMMAND_WRAPPERS = {"command", "exec", "nohup"}
+_ENV_COMMANDS = {"env"}
+_REDIRECT_OPERATORS = {"<", ">", ">>", ">|", "<>", "&>", "&>>"}
+_FD_REDIRECT_RE = re.compile(r"^(?:\d*)[<>]&-?$|^(?:\d*)[<>]&\d+$")
+_ATTACHED_REDIRECT_RE = re.compile(r"^(?:\d*)(?:>\||<>|>>?|<)(.+)$|^&>>(.+)$|^&>(.+)$")
 
 _SAFE_PATHS: set[str] = {
     "/dev/null",
@@ -381,8 +389,19 @@ def _is_safe_path(token: str) -> bool:
     return False
 
 
-def _check_path_token(token: str, roots: list[str] | None) -> None:
-    if "$" in token:
+def _is_http_url_token(token: str) -> bool:
+    return bool(_HTTP_URL_RE.fullmatch(token))
+
+
+def _is_within_http_url(command: str, start: int) -> bool:
+    for match in _HTTP_URL_RE.finditer(command):
+        if match.start() <= start < match.end():
+            return True
+    return False
+
+
+def _check_shell_expansion(token: str, roots: list[str] | None) -> None:
+    if _SHELL_PATH_EXPANSION_RE.search(token):
         # Under host --trust, allow shell expansion / command substitution.
         # Trust already concedes the path guardrail is best-effort (it cannot
         # resolve runtime expansion) and permits inline interpreters, so
@@ -393,6 +412,8 @@ def _check_path_token(token: str, roots: list[str] | None) -> None:
             return
         raise ValueError(f"shell expansion is not allowed in paths: {token}")
 
+
+def _check_path_shape(token: str) -> None:
     if token.startswith("~"):
         raise ValueError(f"home-directory paths are not allowed: {token}")
 
@@ -400,25 +421,136 @@ def _check_path_token(token: str, roots: list[str] | None) -> None:
     if ".." in path_parts:
         raise ValueError(f"parent-directory traversal is not allowed: {token}")
 
-    if not os.path.isabs(token):
-        return
 
+def _is_lexically_inside(path: str, root: str) -> bool:
+    path_abs = os.path.abspath(os.path.expanduser(path))
+    root_abs = os.path.abspath(os.path.expanduser(root))
+    return path_abs == root_abs or path_abs.startswith(root_abs + os.sep)
+
+
+def _check_absolute_path(token: str, roots: list[str] | None, *, allow_host_command: bool = False) -> None:
     if _is_safe_path(token):
         return
 
     if roots is None:
         raise ValueError(f"absolute paths are not allowed in bash sandbox mode: {token}")
 
+    if allow_host_command:
+        return
+
     if not any(_is_inside(token, root) for root in roots):
         raise ValueError(f"path is outside allowed workspace: {token}")
+
+
+def _file_url_path(token: str) -> str | None:
+    parsed = urlparse(token)
+    if parsed.scheme.lower() != "file":
+        return None
+    if parsed.netloc and parsed.netloc.lower() != "localhost":
+        return "/" + parsed.netloc + unquote(parsed.path)
+    return unquote(parsed.path)
+
+
+def _check_file_url(token: str, roots: list[str] | None) -> bool:
+    path = _file_url_path(token)
+    if path is None:
+        return False
+    if not path:
+        raise ValueError(f"file URL path is empty: {token}")
+    _check_strict_path_token(path, roots)
+    return True
+
+
+def _check_embedded_absolute_paths(token: str, roots: list[str] | None) -> None:
+    for match in _ABS_PATH_RE.finditer(token):
+        if _is_within_http_url(token, match.start()):
+            continue
+        _check_absolute_path(match.group(0), roots)
 
 
 def _is_option_token(token: str) -> bool:
     return token.startswith("-") and token != "-"
 
 
+def _command_name(token: str) -> str:
+    return os.path.basename(token)
+
+
+def _is_env_assignment(token: str) -> bool:
+    name, sep, _value = token.partition("=")
+    return bool(sep and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name))
+
+
+def _is_command_wrapper(token: str) -> bool:
+    name = _command_name(token)
+    return name in _COMMAND_WRAPPERS or name in _ENV_COMMANDS
+
+
+def _is_fd_redirect(token: str) -> bool:
+    return bool(_FD_REDIRECT_RE.fullmatch(token))
+
+
+def _attached_redirect_target(token: str) -> str | None:
+    if _is_fd_redirect(token):
+        return None
+    match = _ATTACHED_REDIRECT_RE.fullmatch(token)
+    if not match:
+        return None
+    target = next(group for group in match.groups() if group)
+    if target.startswith("&") and (target[1:].isdigit() or target == "&-"):
+        return None
+    return target
+
+
+def _check_command_token(token: str, roots: list[str] | None) -> None:
+    if _is_http_url_token(token):
+        return
+    if _check_file_url(token, roots):
+        return
+
+    _check_shell_expansion(token, roots)
+    _check_path_shape(token)
+
+    if os.path.isabs(token):
+        _check_absolute_path(token, roots, allow_host_command=roots is not None)
+        return
+
+    _check_embedded_absolute_paths(token, roots)
+
+    if "/" in token and roots is not None:
+        candidate = os.path.join(roots[0], token)
+        if not any(_is_lexically_inside(candidate, root) for root in roots):
+            raise ValueError(f"path is outside allowed workspace: {token}")
+
+
+def _check_strict_path_token(token: str, roots: list[str] | None) -> None:
+    if token in _SHELL_SEPARATORS:
+        return
+    if _is_http_url_token(token):
+        return
+    if _check_file_url(token, roots):
+        return
+
+    _check_shell_expansion(token, roots)
+    _check_path_shape(token)
+    if _is_option_token(token):
+        _check_embedded_absolute_paths(token, roots)
+        return
+
+    if os.path.isabs(token):
+        _check_absolute_path(token, roots)
+        return
+
+    if roots is not None:
+        _check_existing_relative_path(token, roots)
+
+
 def _check_existing_relative_path(token: str, roots: list[str]) -> None:
     if token in _SHELL_SEPARATORS or _is_option_token(token):
+        return
+    if _is_http_url_token(token):
+        return
+    if os.path.isabs(token) and _is_safe_path(token):
         return
     if any(char in token for char in "$<>`"):
         return
@@ -440,23 +572,48 @@ def _check_existing_relative_path(token: str, roots: list[str]) -> None:
         raise ValueError(f"path is outside allowed workspace: {token}")
 
 
-def _check_existing_relative_paths(command: str, roots: list[str] | None) -> None:
-    if roots is None:
-        return
-    try:
-        tokens = shlex.split(command)
-    except ValueError as e:
-        raise ValueError(f"invalid shell syntax: {e}") from e
-
+def _iter_token_roles(tokens: list[str]):
     at_command_start = True
+    expecting_wrapped_command = False
+    expecting_redirect_target = False
     for token in tokens:
         if token in _SHELL_SEPARATORS:
             at_command_start = True
+            expecting_wrapped_command = False
+            expecting_redirect_target = False
+            yield "non_path", token
+            continue
+        if expecting_redirect_target:
+            expecting_redirect_target = False
+            yield "redirect_target", token
+            continue
+        if token in _REDIRECT_OPERATORS:
+            expecting_redirect_target = True
+            yield "non_path", token
+            continue
+        if _is_fd_redirect(token):
+            yield "fd_redirect", token
+            continue
+        attached_redirect_target = _attached_redirect_target(token)
+        if attached_redirect_target is not None:
+            yield "redirect_target", attached_redirect_target
             continue
         if at_command_start:
+            if _is_env_assignment(token):
+                yield "non_path", token
+                continue
             at_command_start = False
+            expecting_wrapped_command = _is_command_wrapper(token)
+            yield "command", token
             continue
-        _check_existing_relative_path(token, roots)
+        if expecting_wrapped_command:
+            if _is_option_token(token) or _is_env_assignment(token):
+                yield "non_path", token
+                continue
+            expecting_wrapped_command = _is_command_wrapper(token)
+            yield "command", token
+            continue
+        yield "argument", token
 
 
 def _check_paths(command: str, roots: list[str] | None) -> None:
@@ -465,11 +622,13 @@ def _check_paths(command: str, roots: list[str] | None) -> None:
     except ValueError as e:
         raise ValueError(f"invalid shell syntax: {e}") from e
 
-    for token in tokens:
-        _check_path_token(token, roots)
-    for match in _ABS_PATH_RE.finditer(command):
-        _check_path_token(match.group(0), roots)
-    _check_existing_relative_paths(command, roots)
+    for role, token in _iter_token_roles(tokens):
+        if role in {"non_path", "fd_redirect"}:
+            continue
+        if role == "command":
+            _check_command_token(token, roots)
+            continue
+        _check_strict_path_token(token, roots)
 
 
 def _is_rm_command(token: str) -> bool:

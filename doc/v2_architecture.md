@@ -268,6 +268,8 @@ Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果�
 
 如果 sandbox 模式找不到 `unshare`，server 会打印错误并退出。这是故意的：sandbox 模式不能静默降级成普通 shell。
 
+路径 guardrail 是 role-aware 的静态辅助防线，而不是完整 shell parser。它区分命令位、普通参数、重定向目标、fd 重定向和非路径 token：命令位允许 workspace 内启动器（例如 `.venv/bin/python` / `node_modules/.bin/*`）即使 symlink 到系统解释器，host 模式也允许字面绝对 executable 作为命令位；普通文件参数、重定向目标、删除目标和字面越界绝对路径仍按 workspace 边界校验。HTTP(S) URL、fd 重定向和平台安全设备不会被当作文件路径；`file://` URL 按本地文件访问处理。
+
 ### 命令 blocklist 分级与 `--trust`
 
 bash/shell 的命令 blocklist 分两级：

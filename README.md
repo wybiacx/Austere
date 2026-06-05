@@ -185,6 +185,8 @@ host 模式默认开三组本地 stdio server：POSIX 上是 `safe` / `filesyste
 
 bash/shell 的命令 blocklist 分两级：**hard red line**（不可逆的磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置）始终拒绝，且按归一化命令名匹配，`.exe`/`.com`/全路径/引号变形都绕不过；**guarded 级**（联网、下载、权限/服务改动、间接执行通道）默认拒绝，但可用 `--trust` 放开。`--trust` **不是安全边界**：一旦放开内联解释器，workspace 路径守卫就退化为 best-effort，host 模式又没有 OS 级隔离，所以此时真正的防线是逐条人工审批——不可信任务请用 sandbox 模式。`--trust` 与 `--mcp-config` 互斥；TUI 底部的 `TRUST` 标记按实际生效的 server 参数推导，不是读 CLI flag。
 
+bash/shell 的 workspace path guard 是 role-aware 的静态辅助防线，而不是完整 shell sandbox：命令位允许常见开发启动器（例如 workspace 内的 `.venv/bin/python` / `node_modules/.bin/*`，即使 symlink 到系统解释器），HTTP(S) URL、fd 重定向和平台安全设备不会被误当作文件路径；普通文件参数、重定向目标、删除目标和字面越界绝对路径仍按 workspace 边界校验。`file://` URL 按本地文件访问处理，不作为网络 URL 豁免。
+
 默认 filesystem server 提供 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。其中 `read_file` / `find_files` / `list_directory` / `grep` / `file_info` 标记为 `reads_fs`；`write_file` / `update_file` 标记为 `writes_fs`，默认需要审批。host 模式下相对路径以第一个 workspace 为根，绝对路径必须位于允许的 workspace 内；filesystem sandbox 模式只接受相对路径，并限制在私有临时目录中。
 
 ### Context 和限制

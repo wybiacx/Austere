@@ -177,6 +177,10 @@ def test_shell_server_rejects_absolute_paths_outside_workspace():
         raise AssertionError("expected outside absolute path to be rejected")
 
 
+def test_shell_server_allows_host_absolute_executable_in_command_position():
+    shell_server._check_paths(r"C:\Python312\python.exe server.py", [r"C:\work"])
+
+
 def test_shell_server_allows_absolute_paths_inside_workspace():
     shell_server._check_paths(r"type C:\work\notes.txt", [r"C:\work"])
 
@@ -207,6 +211,36 @@ def test_shell_server_rejects_drive_relative_paths():
 
 def test_shell_server_allows_slash_style_cmd_options():
     shell_server._check_paths("dir /s", [r"C:\work"])
+
+
+def test_shell_server_allows_http_urls_in_path_guard():
+    shell_server._check_paths(
+        'curl -s -o NUL -w "%{http_code}" http://localhost:3099/',
+        [r"C:\work"],
+    )
+    shell_server._check_paths(
+        "Invoke-WebRequest https://example.test/path/with/slashes?next=/status",
+        [r"C:\work"],
+    )
+
+
+def test_shell_server_rejects_file_urls_outside_workspace():
+    with pytest.raises(ValueError, match="outside allowed workspace"):
+        shell_server._check_paths("curl file:///C:/Windows/win.ini", [r"C:\work"])
+
+
+def test_shell_server_rejects_absolute_paths_inside_options():
+    for command in (
+        r"python script.py --config=C:\Windows\win.ini",
+        r"powershell -File script.ps1 -LiteralPath:C:\Windows\win.ini",
+    ):
+        with pytest.raises(ValueError, match="outside allowed workspace"):
+            shell_server._check_paths(command, [r"C:\work"])
+
+
+def test_shell_server_rejects_absolute_paths_inside_wrapped_command_strings():
+    with pytest.raises(ValueError, match="outside allowed workspace"):
+        shell_server._check_paths(r'cmd /c "type C:\Windows\win.ini"', [r"C:\work"])
 
 
 def test_shell_server_rejects_env_var_path_expansion_without_trust():
@@ -268,6 +302,39 @@ def test_shell_server_rejects_new_file_under_symlinked_relative_directory(monkey
         raise AssertionError("expected symlinked relative parent to be rejected")
 
 
+def test_shell_server_rejects_attached_redirect_under_symlinked_relative_directory(monkeypatch):
+    roots = [r"C:\work"]
+    original_canonical = shell_server._canonical
+    existing = {
+        original_canonical(r"C:\work"),
+        original_canonical(r"C:\work\leak"),
+    }
+    canonical_map = {
+        original_canonical(r"C:\work\leak"): original_canonical(r"C:\outside"),
+    }
+
+    def fake_lexists(path: str) -> bool:
+        return original_canonical(path) in existing
+
+    def fake_canonical(path: str) -> str:
+        normalized = original_canonical(path)
+        return canonical_map.get(normalized, normalized)
+
+    monkeypatch.setattr(shell_server, "_path_lexists", fake_lexists)
+    monkeypatch.setattr(shell_server, "_canonical", fake_canonical)
+
+    try:
+        shell_server._check_paths(r"echo >leak\new.txt", roots)
+    except ValueError as exc:
+        assert "outside allowed workspace" in str(exc)
+    else:
+        raise AssertionError("expected attached symlinked relative parent to be rejected")
+
+
+def test_shell_server_does_not_treat_quoted_comparison_as_redirect():
+    shell_server._check_paths(r'echo "literal > C:\Windows\win.ini"', [r"C:\work"])
+
+
 def test_shell_server_rejects_glob_under_symlinked_relative_directory(monkeypatch):
     roots = [r"C:\work"]
     original_canonical = shell_server._canonical
@@ -295,6 +362,87 @@ def test_shell_server_rejects_glob_under_symlinked_relative_directory(monkeypatc
         assert "outside allowed workspace" in str(exc)
     else:
         raise AssertionError("expected symlinked relative glob parent to be rejected")
+
+
+def test_shell_server_allows_symlinked_relative_executable_after_cmd_wrapper(monkeypatch):
+    roots = [r"C:\work"]
+    original_canonical = shell_server._canonical
+    existing = {
+        original_canonical(r"C:\work"),
+        original_canonical(r"C:\work\.venv\Scripts\python.exe"),
+    }
+    canonical_map = {
+        original_canonical(r"C:\work\.venv\Scripts\python.exe"): original_canonical(r"C:\Python312\python.exe"),
+    }
+
+    def fake_lexists(path: str) -> bool:
+        return original_canonical(path) in existing
+
+    def fake_canonical(path: str) -> str:
+        normalized = original_canonical(path)
+        return canonical_map.get(normalized, normalized)
+
+    monkeypatch.setattr(shell_server, "_path_lexists", fake_lexists)
+    monkeypatch.setattr(shell_server, "_canonical", fake_canonical)
+
+    shell_server._check_paths(r"cmd /c .venv\Scripts\python.exe server.py", roots)
+
+
+def test_shell_server_allows_symlinked_relative_executable_in_command_position(monkeypatch):
+    roots = [r"C:\work"]
+    original_canonical = shell_server._canonical
+    existing = {
+        original_canonical(r"C:\work"),
+        original_canonical(r"C:\work\.venv\Scripts\python.exe"),
+    }
+    canonical_map = {
+        original_canonical(r"C:\work\.venv\Scripts\python.exe"): original_canonical(r"C:\Python312\python.exe"),
+    }
+
+    def fake_lexists(path: str) -> bool:
+        return original_canonical(path) in existing
+
+    def fake_canonical(path: str) -> str:
+        normalized = original_canonical(path)
+        return canonical_map.get(normalized, normalized)
+
+    monkeypatch.setattr(shell_server, "_path_lexists", fake_lexists)
+    monkeypatch.setattr(shell_server, "_canonical", fake_canonical)
+
+    shell_server._check_paths(r".venv\Scripts\python.exe server.py", roots)
+
+
+def test_shell_server_rejects_symlinked_relative_executable_as_file_argument(monkeypatch):
+    roots = [r"C:\work"]
+    original_canonical = shell_server._canonical
+    existing = {
+        original_canonical(r"C:\work"),
+        original_canonical(r"C:\work\.venv\Scripts\python.exe"),
+    }
+    canonical_map = {
+        original_canonical(r"C:\work\.venv\Scripts\python.exe"): original_canonical(r"C:\Python312\python.exe"),
+    }
+
+    def fake_lexists(path: str) -> bool:
+        return original_canonical(path) in existing
+
+    def fake_canonical(path: str) -> str:
+        normalized = original_canonical(path)
+        return canonical_map.get(normalized, normalized)
+
+    monkeypatch.setattr(shell_server, "_path_lexists", fake_lexists)
+    monkeypatch.setattr(shell_server, "_canonical", fake_canonical)
+
+    with pytest.raises(ValueError, match="outside allowed workspace"):
+        shell_server._check_paths(r"type .venv\Scripts\python.exe", roots)
+
+
+def test_shell_server_checks_redirect_targets():
+    shell_server._check_paths(r"echo hi > out.log 2>&1", [r"C:\work"])
+    shell_server._check_paths(r"echo hi > NUL", [r"C:\work"])
+
+    with pytest.raises(ValueError, match="outside allowed workspace"):
+        shell_server._check_paths(r"echo hi > C:\Windows\win.ini", [r"C:\work"])
 
 
 def test_shell_server_rejects_workspace_root_deletion():

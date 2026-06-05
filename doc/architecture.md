@@ -121,4 +121,6 @@ filesystem MCP server 暴露 `read_file`、`find_files`、`list_directory`、`gr
 
 bash MCP server 提供多层防护：workspace path guard、命令 blocklist、rm 目标检查、资源限制、敏感环境过滤、关闭子进程 stdin、进程组清理、bounded timeout cleanup 和输出截断。sandbox 模式要求 Linux `unshare --net`，缺失时会启动失败；host 模式不承诺网络隔离。Windows 使用 `shell_server`/`shell`，通过 PowerShell/cmd 后端执行命令，具备敏感 env 过滤、workspace path guard、命令 blocklist、删除目标检查、关闭子进程 stdin、进程树超时清理、bounded timeout cleanup 和输出截断，但只支持 host 模式。它们都不是完整文件系统沙箱；更强隔离需要 mount/pid namespace 或 OS-specific sandbox。
 
+bash/shell 的 workspace path guard 是 role-aware 的静态辅助防线：命令位允许 workspace 内启动器（如 `.venv/bin/python` / `node_modules/.bin/*`）即使 symlink 到系统解释器，host 模式也允许字面绝对 executable 作为命令位；普通文件参数、重定向目标、删除目标和字面越界绝对路径仍按 workspace 边界校验。HTTP(S) URL、fd 重定向和平台安全设备不会被当作文件路径；`file://` URL 按本地文件访问处理。
+
 命令 blocklist 分两级。`_HARD_RED_LINE`（不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置）无条件拒绝；当 `.exe`/`.com`/全路径/引号变形可能绕过模式时，按归一化命令名匹配（如 `format.com`、`cipher.exe`）。`_GUARDED`（联网、下载、权限/服务改动、间接执行通道）默认拒绝，由 `--trust` 放开（CLI `--trust` → `mcp_trust` → server `--trust`）。`--trust` **不是安全边界**：放开内联解释器后 workspace 路径守卫退化为 best-effort（运行时构造的越界路径会漏过），host 模式也没有 OS 级隔离，所以 trust 下真正的防线是逐条人工审批；sandbox 模式仍能限制爆炸半径。`--trust` 与 `--mcp-config` 互斥（自定义配置自带 per-server `--trust`），TUI 的 `TRUST` 标记由实际生效的 server 参数（`AgentRuntimeV2.execution_trust_active()`）推导，而非 CLI flag。
