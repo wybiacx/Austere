@@ -298,18 +298,28 @@ class RunBashRenderer(ToolRenderer):
         return Group(head, Text(""), left_ruled(code, rule_style="left_rule.tool"))
 
     def render_approval_detail(self, ctx):
+        return self._approval_detail(ctx, "bash")
+
+    def _approval_detail(self, ctx: ToolRenderContext, lang: str) -> RenderableType:
         command = ctx.arguments.get("command")
         if not isinstance(command, str) or command == "":
             return Text("missing argument: command", style="danger")
 
         return Syntax(
             command,
-            "bash",
+            lang,
             theme="ansi_dark",
             background_color="default",
             line_numbers=False,
             word_wrap=True,
         )
+
+    def approval_title_suffix(self, ctx):
+        explanation = ctx.arguments.get("explanation")
+        if isinstance(explanation, str) and explanation.strip():
+            # Collapse newlines/whitespace so the single-line panel title stays clean.
+            return " ".join(explanation.split())
+        return ""
 
     def render_result(self, ctx):
         exit_code, body_text = _strip_exit_code(ctx.result_text)
@@ -348,18 +358,7 @@ class ShellRenderer(RunBashRenderer):
         return Group(head, Text(""), left_ruled(code, rule_style="left_rule.tool"))
 
     def render_approval_detail(self, ctx):
-        command = ctx.arguments.get("command")
-        if not isinstance(command, str) or command == "":
-            return Text("missing argument: command", style="danger")
-
-        return Syntax(
-            command,
-            "powershell",
-            theme="ansi_dark",
-            background_color="default",
-            line_numbers=False,
-            word_wrap=True,
-        )
+        return self._approval_detail(ctx, "powershell")
 
     def render_result(self, ctx):
         exit_code, body_text = _strip_exit_code(ctx.result_text)

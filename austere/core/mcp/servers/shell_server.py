@@ -472,7 +472,7 @@ def _wait_after_terminate(proc: subprocess.Popen[str]) -> bool:
 
 
 @mcp.tool()
-def shell(command: str, timeout: int = 30) -> str:
+def shell(command: str, explanation: str, timeout: int = 30) -> str:
     """Execute a Windows shell command and capture stdout, stderr, and exit code.
 
     Host mode runs in the configured workspace directory with a restricted
@@ -480,10 +480,14 @@ def shell(command: str, timeout: int = 30) -> str:
 
     Args:
         command: Shell command to execute.
+        explanation: One short sentence stating why this command is being run.
+            Shown to the user during approval. Required.
         timeout: Maximum execution time in seconds (default 30, max 600 host).
     """
     if not command or not command.strip():
         return "Error: empty command"
+    if not explanation or not explanation.strip():
+        return "Error: explanation is required and must be non-empty"
     if _mode != "host":
         return "Error: shell sandbox mode is not supported on Windows; run with --mode host"
 

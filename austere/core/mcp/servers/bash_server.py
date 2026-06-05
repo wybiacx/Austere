@@ -526,7 +526,7 @@ def _wait_after_terminate(proc: subprocess.Popen[str]) -> bool:
 
 
 @mcp.tool()
-def bash(command: str, timeout: int = 30) -> str:
+def bash(command: str, explanation: str, timeout: int = 30) -> str:
     """Execute a shell command and capture stdout, stderr, and exit code.
 
     Sandbox mode: runs in an isolated temp directory with tight resource limits.
@@ -535,10 +535,14 @@ def bash(command: str, timeout: int = 30) -> str:
 
     Args:
         command: Shell command to execute.
+        explanation: One short sentence stating why this command is being run.
+            Shown to the user during approval. Required.
         timeout: Maximum execution time in seconds (default 30, max 120 sandbox / 600 host).
     """
     if not command or not command.strip():
         return "Error: empty command"
+    if not explanation or not explanation.strip():
+        return "Error: explanation is required and must be non-empty"
 
     try:
         _check_blocked(command)

@@ -271,7 +271,7 @@ def test_shell_server_closes_child_stdin(monkeypatch):
 
     monkeypatch.setattr(shell_server.subprocess, "Popen", fake_popen)
 
-    result = shell_server.shell("echo ok")
+    result = shell_server.shell("echo ok", "smoke test")
 
     assert "[exit code: 0]" in result
     assert captured["stdin"] is subprocess.DEVNULL
@@ -303,7 +303,7 @@ def test_shell_server_host_runtime_dir_is_cleaned(monkeypatch, tmp_path):
 
     monkeypatch.setattr(shell_server.subprocess, "Popen", fake_popen)
 
-    result = shell_server.shell("echo ok")
+    result = shell_server.shell("echo ok", "smoke test")
 
     assert "[exit code: 0]" in result
     assert captured["cwd"] == r"C:\work"
@@ -338,6 +338,11 @@ def test_shell_server_timeout_does_not_wait_forever_when_termination_fails(monke
     monkeypatch.setattr(shell_server.subprocess, "Popen", lambda *args, **kwargs: FakeProc())
     monkeypatch.setattr(shell_server.subprocess, "run", lambda *args, **kwargs: None)
 
-    result = shell_server.shell("long running", timeout=1)
+    result = shell_server.shell("long running", "verify timeout handling", timeout=1)
 
     assert result == "Error: command timed out after 1s and could not be terminated"
+
+
+def test_shell_server_rejects_blank_explanation():
+    assert shell_server.shell("echo ok", "") == "Error: explanation is required and must be non-empty"
+    assert shell_server.shell("echo ok", "   ") == "Error: explanation is required and must be non-empty"
