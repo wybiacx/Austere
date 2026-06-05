@@ -178,9 +178,12 @@ uv run pytest
 --mcp-mode host|sandbox                # 默认 host（workspace = 当前目录）
 --mcp-workspace /foo,/bar              # 自定义 host 模式 workspace
 --mcp-config ./mcp.servers.json        # 加载用户 MCP 配置（stdio + streamable-http）
+--trust                                # 把 bash/shell blocklist 放宽到仅 hard red line（不可与 --mcp-config 同用）
 ```
 
 host 模式默认开三组本地 stdio server：POSIX 上是 `safe` / `filesystem` / `bash`，Windows 上是 `safe` / `filesystem` / `shell`。sandbox 模式只开 `safe`。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不会静默降级）；Windows `shell_server` 只支持 host 模式，不提供 sandbox 隔离。
+
+bash/shell 的命令 blocklist 分两级：**hard red line**（不可逆的磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置）始终拒绝，且按归一化命令名匹配，`.exe`/`.com`/全路径/引号变形都绕不过；**guarded 级**（联网、下载、权限/服务改动、间接执行通道）默认拒绝，但可用 `--trust` 放开。`--trust` **不是安全边界**：一旦放开内联解释器，workspace 路径守卫就退化为 best-effort，host 模式又没有 OS 级隔离，所以此时真正的防线是逐条人工审批——不可信任务请用 sandbox 模式。`--trust` 与 `--mcp-config` 互斥；TUI 底部的 `TRUST` 标记按实际生效的 server 参数推导，不是读 CLI flag。
 
 默认 filesystem server 提供 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。其中 `read_file` / `find_files` / `list_directory` / `grep` / `file_info` 标记为 `reads_fs`；`write_file` / `update_file` 标记为 `writes_fs`，默认需要审批。host 模式下相对路径以第一个 workspace 为根，绝对路径必须位于允许的 workspace 内；filesystem sandbox 模式只接受相对路径，并限制在私有临时目录中。
 
@@ -323,3 +326,4 @@ asyncio.run(main())
 - 手动停止 LLM stream 会保存 partial assistant message 和 interrupted metadata，但恢复仍从下一个用户输入或 node boundary 语义继续，不做 token 级续写。
 - 危险工具调用还没有完整 invocation journal，因此不保证 mid-tool crash 的 exactly-once 语义。
 - bash sandbox 依赖 Linux `unshare --net` 做网络隔离；host 模式有路径检查、命令 blocklist、资源限制、敏感 env 过滤和输出截断，但不是完整文件系统沙箱。Windows 使用 `shell_server`/`shell` 工具，默认只支持 host 模式。
+- `--trust` 把 blocklist 放宽到仅 hard red line，它**不是安全边界**：放开内联解释器后路径守卫只剩 best-effort（运行时构造的越界路径会漏过），host 模式没有 OS 隔离，所以 trust 下的实际防线是逐条人工审批；不可信自动化应使用 sandbox 模式（trust 下仍保留 `unshare --net` 与隔离临时目录）。

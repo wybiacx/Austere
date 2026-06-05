@@ -268,6 +268,17 @@ Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果�
 
 如果 sandbox 模式找不到 `unshare`，server 会打印错误并退出。这是故意的：sandbox 模式不能静默降级成普通 shell。
 
+### 命令 blocklist 分级与 `--trust`
+
+bash/shell 的命令 blocklist 分两级：
+
+- `_HARD_RED_LINE`：无条件拒绝，`--trust` 也不放开。涵盖不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置。当 `.exe` / `.com` / 全路径 / 引号变形可能绕过纯模式匹配时，红线按**归一化命令名**匹配（`_normalize_command_name` 会剥 `.com/.exe/.cmd/.bat/.ps1` 并取 basename），所以 `format.com C:`、`C:\Windows\System32\cipher.exe /w` 等都会命中。
+- `_GUARDED`：默认拒绝，`--trust` 放开。涵盖联网、下载、权限/服务/注册表/ACL 改动，以及间接执行通道（`bash -c`、`python -c`、`base64 -d`、`iex`、`powershell -Command` 等）。
+
+`--trust` 的传递链是 CLI `--trust` → `AgentRuntimeV2.mcp_trust` → `create_default_mcp_server_configs(trust=...)` → server `--trust` argv。它**不是安全边界**：一旦放开间接执行，静态的 `_check_paths` 看不穿运行时构造的路径，workspace 路径守卫退化为 best-effort（只挡字面写出的越界路径）；host 模式又没有 OS 级隔离，因此 trust 下真正的防线是逐条人工审批——务必保持审批为 manual，不可信任务用 sandbox 模式（trust 下仍保留 `unshare --net` 和隔离临时目录，限制爆炸半径）。
+
+`--trust` 与 `--mcp-config` 互斥：自定义 config 原样使用，trust 应写进各 server 自己的 args。TUI 底部的 `TRUST` 标记由 `AgentRuntimeV2.execution_trust_active()` 从实际生效的 server 参数推导，而不是读 CLI flag，因此默认配置和自定义配置两条路径都不会出现指示器假阳/假阴。
+
 ## Windows shell server
 
 `austere.core.mcp.servers.shell_server` 是 Windows 专用的执行 server，工具名为 `shell`。它只支持 `host` 模式，以第一个 workspace 为 cwd，过滤敏感 env，使用命令 blocklist、删除目标检查、workspace 绝对路径 guardrail、关闭子进程 stdin、进程树超时清理、bounded timeout cleanup 和输出截断。后端自动选择 `pwsh` / `powershell.exe` / `cmd.exe`，也可通过 `--backend` 指定。
@@ -281,4 +292,5 @@ Windows 测试中，符号链接覆盖可能因为未开启 Developer Mode 或�
 - CLI 目前产品化了普通 ReAct 输入和 planner 子图（`@planner` / `/plan`）；其他 graph 范式还没有产品化入口。
 - resume 是 node-boundary，不保证 mid-stream 或 mid-tool exactly-once。
 - bash sandbox 依赖 `unshare --net`，并且不是完整文件系统隔离。
+- `--trust` 放宽 blocklist 后路径守卫只剩 best-effort（运行时构造的路径会漏），host 模式无 OS 隔离，trust 下安全依赖人工审批而非静态防护。
 - Windows `shell_server` 只支持 host 模式；真实 Windows 环境需要额外 smoke test 覆盖 PowerShell/cmd 启动和超时清理。

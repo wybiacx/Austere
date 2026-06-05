@@ -43,7 +43,7 @@ austere/
 
 CLI 的普通输入路径仍是 ReAct；`@planner <task>` 和 `/plan <task>` 都接入 plannable ReAct 的 planner 子图。`austere.core.agents` 同时暴露 `build_react_graph` 和 `build_plannable_react_graph`。
 
-CLI 默认启用 MCP host mode，workspace 是当前目录。host mode 在 POSIX 上默认挂 `safe`、`filesystem`、`bash`，在 Windows 上默认挂 `safe`、`filesystem`、`shell`。`--no-mcp` 切到本地安全工具；`--mcp-mode sandbox` 使用 sandbox 默认 MCP server 集；`--mcp-config` 加载用户 JSON server 配置。
+CLI 默认启用 MCP host mode，workspace 是当前目录。host mode 在 POSIX 上默认挂 `safe`、`filesystem`、`bash`，在 Windows 上默认挂 `safe`、`filesystem`、`shell`。`--no-mcp` 切到本地安全工具；`--mcp-mode sandbox` 使用 sandbox 默认 MCP server 集；`--mcp-config` 加载用户 JSON server 配置；`--trust` 把 bash/shell blocklist 放宽到仅 hard red line（与 `--mcp-config` 互斥，详见工具策略一节）。
 
 ## Prompt 和 Instructions
 
@@ -120,3 +120,5 @@ MCP provider 支持 stdio 和 streamable-http transport，用户 JSON 配置支�
 filesystem MCP server 暴露 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。默认配置把前五个标为 `READS_FS`，把 `write_file` / `update_file` 标为 `WRITES_FS`。host 模式把相对路径解析到第一个 workspace，并限制所有真实路径位于允许 workspace 内；sandbox 模式只接受相对路径，并限制在私有临时目录中。
 
 bash MCP server 提供多层防护：workspace path guard、命令 blocklist、rm 目标检查、资源限制、敏感环境过滤、关闭子进程 stdin、进程组清理、bounded timeout cleanup 和输出截断。sandbox 模式要求 Linux `unshare --net`，缺失时会启动失败；host 模式不承诺网络隔离。Windows 使用 `shell_server`/`shell`，通过 PowerShell/cmd 后端执行命令，具备敏感 env 过滤、workspace path guard、命令 blocklist、删除目标检查、关闭子进程 stdin、进程树超时清理、bounded timeout cleanup 和输出截断，但只支持 host 模式。它们都不是完整文件系统沙箱；更强隔离需要 mount/pid namespace 或 OS-specific sandbox。
+
+命令 blocklist 分两级。`_HARD_RED_LINE`（不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置）无条件拒绝；当 `.exe`/`.com`/全路径/引号变形可能绕过模式时，按归一化命令名匹配（如 `format.com`、`cipher.exe`）。`_GUARDED`（联网、下载、权限/服务改动、间接执行通道）默认拒绝，由 `--trust` 放开（CLI `--trust` → `mcp_trust` → server `--trust`）。`--trust` **不是安全边界**：放开内联解释器后 workspace 路径守卫退化为 best-effort（运行时构造的越界路径会漏过），host 模式也没有 OS 级隔离，所以 trust 下真正的防线是逐条人工审批；sandbox 模式仍能限制爆炸半径。`--trust` 与 `--mcp-config` 互斥（自定义配置自带 per-server `--trust`），TUI 的 `TRUST` 标记由实际生效的 server 参数（`AgentRuntimeV2.execution_trust_active()`）推导，而非 CLI flag。

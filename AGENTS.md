@@ -22,6 +22,7 @@ uv run python -m austere --provider openrouter
 uv run python -m austere --provider local --model Qwen3.6-27B --no-mcp
 uv run python -m austere --token-budget 16000 --compact-threshold 0.8
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
+uv run python -m austere --trust   # relax the bash/shell blocklist to the hard red line only
 ```
 
 After package installation or a refreshed editable install, the console script `austere` maps to `austere.app.cli:main`; `uv run austere --help` should print the same CLI help.
@@ -141,6 +142,7 @@ Step-scoped events are stored on `Step.events`. Top-level snapshot events should
 - User MCP config JSON supports `stdio` and `streamable-http`, bearer auth, env placeholders, server default risk, and per-tool risk overrides.
 - MCP bash tool name is `bash`; MCP Windows shell tool name is `shell`; TUI also has a `run_bash` renderer for compatibility with older/local tool names.
 - Bash sandbox mode requires Linux `unshare --net`. If `unshare` is missing, the bash server exits instead of silently running without network isolation.
+- The bash/shell command blocklist is tiered. A hard red line (irreversible disk/boot/backup damage, privilege escalation, fork bombs, mount/chroot, system-config overwrite) is always refused — red-line commands are matched by normalized command name so `.exe`/`.com`/full-path/quoted variants cannot dodge a pattern. A guarded tier (networking, downloads, permission/service tweaks, indirect-execution channels) is refused by default but relaxed by `--trust`. `--trust` is **not** a security boundary: inline interpreters make the path guardrail best-effort and host mode has no OS isolation, so safety then relies on per-command approval; use sandbox mode for untrusted work. `--trust` is mutually exclusive with `--mcp-config`, and the TUI `TRUST` marker is derived from the resolved server args, not the raw flag.
 - Bash/shell subprocesses run with `stdin` closed and bounded timeout cleanup;
   timeout handling must not block forever while waiting for process shutdown.
 - Windows test runs may skip symlink-specific filesystem coverage when Developer
