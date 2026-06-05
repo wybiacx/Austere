@@ -644,7 +644,8 @@ def _render_review_diff(diff_text: str, cap: int = _APPROVAL_PREVIEW_LINES) -> R
             out.append(f"{'⋮':>{width}}", style="diff.hunk")
             continue
         body_style = {"+": "diff.add", "-": "diff.remove"}.get(sign, "diff.context")
-        out.append(f"{_line_no(old_no, new_no, sign):>{width}} ", style="muted")
+        gutter_style = {"+": "diff.add.gutter", "-": "diff.remove.gutter"}.get(sign, "muted")
+        out.append(f"{_line_no(old_no, new_no, sign):>{width}} ", style=gutter_style)
         out.append(f"{sign} ", style=body_style)
         out.append(text, style=body_style)
     omitted = len(rows) - len(shown)

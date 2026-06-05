@@ -299,6 +299,17 @@ def test_review_diff_renders_real_line_numbers(recording_console):
     assert "11" in out
 
 
+def test_review_diff_styles_added_and_removed_gutters():
+    diff = "@@ -1 +1 @@\n-old\n+new"
+    rendered = _render_review_diff(diff)
+    styles = [str(span.style) for span in rendered.spans]
+
+    assert "diff.remove.gutter" in styles
+    assert "diff.remove" in styles
+    assert "diff.add.gutter" in styles
+    assert "diff.add" in styles
+
+
 def test_update_file_approval_flags_multiple_replacements(recording_console):
     preview = ToolPreview(
         tool="update_file",

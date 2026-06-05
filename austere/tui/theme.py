@@ -46,9 +46,11 @@ ATELIER_THEME = Theme(
         "left_rule.danger": PALETTE["danger"],
         "code": f"{PALETTE['code_fg']}",
         "inline_code": f"{PALETTE['warning']} bold",
-        # diff: 字体保持原色，整行用背景色标记（GitHub 风格）；+ 绿底，- 红底。
-        "diff.add": "default on #133524",
-        "diff.remove": "default on #3f1717",
+        # diff: 用低饱和暗色背景标记增删行，避免审批面板里过亮刺眼。
+        "diff.add": "default on #003806",
+        "diff.add.gutter": f"{PALETTE['muted']} on #003806",
+        "diff.remove": "default on #590000",
+        "diff.remove.gutter": f"{PALETTE['muted']} on #590000",
         "diff.hunk": "yellow bold",
         "diff.header": "bold",
         "diff.context": "default",
