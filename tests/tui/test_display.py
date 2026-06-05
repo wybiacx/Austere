@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from austere.tui.display import DisplayManager, _stream_status_text, get_display
+from austere.tui.display import (
+    _STREAM_STATUS_WORDS,
+    DisplayManager,
+    _choose_stream_status_word,
+    _stream_status_text,
+    get_display,
+)
 
 
 def test_initial_mode_is_idle():
@@ -20,6 +26,8 @@ def test_feed_markdown_transitions_to_streaming(recording_console):
     dm = DisplayManager()
     dm.feed_markdown("hello")
     assert dm.mode == "streaming"
+    assert dm._spinner is not None
+    assert dm._stream_status_word in _STREAM_STATUS_WORDS
     dm.hide()
     assert dm.mode == "idle"
 
@@ -94,14 +102,42 @@ def test_stream_status_does_not_include_raw_markdown_body(recording_console):
     text = "# Title\n\n- item\n\nend"
     dm.feed_markdown(text)
 
-    status = _stream_status_text(dm._md_buffer)
-    assert "responding" in status.plain
+    status = _stream_status_text("composing", 1.2)
+    assert "composing" in status.plain
+    assert "1.2s" in status.plain
+    assert "chars" not in status.plain
     assert dm._md_buffer == "- item\n\nend"
     dm.hide()
     out = recording_console.export_text()
     assert "Title" in out
     assert "item" in out
     assert "end" in out
+
+
+def test_stream_status_word_rotates_after_ten_seconds(monkeypatch):
+    calls = iter(["composing", "weaving"])
+    monkeypatch.setattr("austere.tui.display.random.choice", lambda choices: next(calls))
+
+    dm = DisplayManager()
+    dm._reset_stream_status(100.0)
+
+    assert dm._stream_status_label(109.9) == "composing"
+    assert dm._stream_status_label(110.0) == "weaving"
+    assert dm._stream_status_next_rotate == 120.0
+
+
+def test_choose_stream_status_word_avoids_current(monkeypatch):
+    captured = []
+
+    def fake_choice(choices):
+        captured.extend(choices)
+        return choices[0]
+
+    monkeypatch.setattr("austere.tui.display.random.choice", fake_choice)
+    word = _choose_stream_status_word("composing")
+
+    assert word in _STREAM_STATUS_WORDS
+    assert "composing" not in captured
 
 
 # ── streaming markdown finalization ──────────────────────────────────────────

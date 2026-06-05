@@ -28,6 +28,7 @@ remaining tail as Markdown.
 from __future__ import annotations
 
 import asyncio
+import random
 import time
 
 from rich.live import Live
@@ -41,6 +42,16 @@ from austere.tui.theme import GLYPHS
 
 _REFRESH_PER_SECOND = 10
 _THINKING_TICK = 0.15
+_STREAM_STATUS_ROTATE_SECONDS = 10.0
+_STREAM_STATUS_WORDS = (
+    "scribbling",
+    "drafting",
+    "composing",
+    "weaving",
+    "shaping",
+    "spooling",
+    "unfolding",
+)
 
 
 class DisplayManager:
@@ -50,6 +61,9 @@ class DisplayManager:
         self._md_buffer: str = ""
         self._spinner: Spinner | None = None
         self._thinking_started: float | None = None
+        self._streaming_started: float | None = None
+        self._stream_status_word: str = ""
+        self._stream_status_next_rotate: float = 0.0
         self._timer_task: asyncio.Task[None] | None = None
         self._compact_needs_newline = False
         self._stream_has_blank_separator = False
@@ -95,8 +109,16 @@ class DisplayManager:
             self._teardown_live()
             self._md_buffer = ""
             self._stream_has_blank_separator = False
+            now = time.time()
+            self._streaming_started = now
+            self._reset_stream_status(now)
+            self._spinner = Spinner(
+                GLYPHS["spinner"],
+                text=_stream_status_text(self._stream_status_word, 0.0),
+                style="thinking",
+            )
             self._live = Live(
-                Text(""),
+                self._spinner,
                 console=get_console(),
                 transient=True,
                 refresh_per_second=_REFRESH_PER_SECOND,
@@ -104,6 +126,7 @@ class DisplayManager:
             )
             self._live.start()
             self._mode = "streaming"
+            self._start_timer()
         self._md_buffer += delta
         commit = split_committable_markdown(self._md_buffer)
         if commit is not None:
@@ -116,8 +139,10 @@ class DisplayManager:
                     self._stream_has_blank_separator = True
                 else:
                     self._stream_has_blank_separator = False
-        if self._live is not None:
-            self._live.update(_stream_status_text(self._md_buffer))
+        if self._spinner is not None:
+            now = time.time()
+            elapsed = now - (self._streaming_started or now)
+            self._spinner.update(text=_stream_status_text(self._stream_status_label(now), elapsed))
 
     def print_compact_text(self, text: str) -> None:
         """compact 节点输出不进 markdown 流，直接逐字打印。"""
@@ -180,39 +205,64 @@ class DisplayManager:
             self._live = None
         self._spinner = None
         self._thinking_started = None
+        self._streaming_started = None
+        self._stream_status_word = ""
+        self._stream_status_next_rotate = 0.0
 
     def _start_timer(self) -> None:
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        self._timer_task = loop.create_task(self._tick_thinking())
+        self._timer_task = loop.create_task(self._tick_status())
 
     def _cancel_timer(self) -> None:
         if self._timer_task is not None and not self._timer_task.done():
             self._timer_task.cancel()
         self._timer_task = None
 
-    async def _tick_thinking(self) -> None:
+    async def _tick_status(self) -> None:
         try:
-            while self._mode == "thinking" and self._spinner is not None:
-                elapsed = time.time() - (self._thinking_started or time.time())
-                text = Text()
-                text.append("thinking", style="thinking")
-                text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
-                text.append(f"{elapsed:0.1f}s", style="muted")
-                text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
-                text.append("Esc stop", style="muted")
-                self._spinner.update(text=text)
+            while self._mode in {"thinking", "streaming"} and self._spinner is not None:
+                if self._mode == "thinking":
+                    elapsed = time.time() - (self._thinking_started or time.time())
+                    text = Text()
+                    text.append("thinking", style="thinking")
+                    text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+                    text.append(f"{elapsed:0.1f}s", style="muted")
+                    text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+                    text.append("Esc stop", style="muted")
+                    self._spinner.update(text=text)
+                else:
+                    now = time.time()
+                    elapsed = now - (self._streaming_started or now)
+                    self._spinner.update(text=_stream_status_text(self._stream_status_label(now), elapsed))
                 await asyncio.sleep(_THINKING_TICK)
         except asyncio.CancelledError:
             pass
 
+    def _reset_stream_status(self, now: float) -> None:
+        self._stream_status_word = _choose_stream_status_word()
+        self._stream_status_next_rotate = now + _STREAM_STATUS_ROTATE_SECONDS
 
-def _stream_status_text(buffer: str) -> Text:
-    text = Text("responding", style="thinking")
+    def _stream_status_label(self, now: float) -> str:
+        if not self._stream_status_word:
+            self._reset_stream_status(now)
+        elif now >= self._stream_status_next_rotate:
+            self._stream_status_word = _choose_stream_status_word(self._stream_status_word)
+            self._stream_status_next_rotate = now + _STREAM_STATUS_ROTATE_SECONDS
+        return self._stream_status_word
+
+
+def _choose_stream_status_word(current: str | None = None) -> str:
+    choices = [word for word in _STREAM_STATUS_WORDS if word != current]
+    return random.choice(choices or list(_STREAM_STATUS_WORDS))
+
+
+def _stream_status_text(label: str, elapsed: float) -> Text:
+    text = Text(label, style="thinking")
     text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
-    text.append(f"{len(buffer):,} chars", style="muted")
+    text.append(f"{elapsed:0.1f}s", style="muted")
     text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
     text.append("Esc stop", style="muted")
     return text
