@@ -260,7 +260,7 @@ codec 会保留 JSON-safe 值；bytes 用 base64；不可序列化对象降级�
 - `CONTENT`：不渲染，避免重复打印。
 - `RUN_PAUSED` / `RUN_COMPLETED`：收尾 streaming display。
 
-Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果默认静默；`write_file`、`update_file`、`bash`、兼容名 `run_bash`、以及 Windows `shell` 在 approval/result 阶段有专门渲染。
+Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果默认静默；`write_file`、`update_file`、`bash`、兼容名 `run_bash`、以及 Windows `shell` 在 approval/result 阶段有专门渲染。`write_file` / `update_file` 的审批渲染优先消费 `ToolInvocation.preview`（`ToolExecutor` 审批前经 provider `preview()` 钩子附加的只读 `ToolPreview`，仅审批期存在、不进快照），把基于真实文件的 diff 渲染成带行号的 GitHub 风格 review（删除暗红底、新增暗绿底、字体原色）；没有 preview 时回退到参数级 diff（标注 “no file context”）。预览与执行复用同一套校验/diff 逻辑，保证审批所见即执行所做。
 
 ## Bash sandbox
 

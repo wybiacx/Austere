@@ -213,7 +213,7 @@ POSIX 执行工具的 schema 名称是 `bash`。Windows 执行工具的 schema �
 - `THINKING_DELTA` 显示 spinner，不打印原始 reasoning
 - tool call/result 通过 `tool_renderers.py` 注册表渲染
 - read-only filesystem 成功结果默认静默
-- `write_file` / `update_file` 的完整内容或 diff 只在 approval 阶段展示
+- `write_file` / `update_file` 在 approval 阶段展示基于真实文件计算的 `ToolPreview`（带行号、GitHub 风格的彩色 review diff：删除行暗红底、新增行暗绿底、字体保持原色），preview 由 `ToolExecutor` 在审批前通过 provider 的 `preview()` 钩子附加、仅审批期存在、不写入快照；`update_file` 的 result 阶段也会展示 diff，使 auto-approve 的修改在 timeline 留痕
 - `bash` / `run_bash` / `shell` 在 approval 阶段展示完整命令，result 阶段解析尾部 `[exit code: N]`
 - `POLICY_DECIDED(allow)` 静默，`POLICY_DECIDED(require_approval|deny)` 渲染提示
 - `CONTENT` 不渲染，避免和 `TEXT_DELTA` 重复
