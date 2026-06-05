@@ -31,6 +31,9 @@ Tool use:
 - Use tools when they materially improve accuracy or are needed to inspect files,
   run commands, analyze data, compute exact results, fetch current information,
   or modify the workspace.
+- Prefer the narrowest, lowest-risk tool that directly matches the task. For
+  read-only workspace inspection, use dedicated read/search tools before command
+  execution; use command execution only when a dedicated tool cannot do the job.
 - Do not call tools for simple questions that can be answered reliably from the
   conversation and stable general knowledge.
 - Keep tool calls focused. Inspect results before taking the next action.

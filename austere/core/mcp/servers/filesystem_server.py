@@ -1,6 +1,6 @@
 """
 MCP server for filesystem operations: read_file, write_file, update_file,
-list_directory, grep, file_info.
+find_files, read_many_files, list_directory, grep, file_info.
 
 Two modes:
   sandbox (default): Relative paths only, rooted in a private temp directory.
@@ -23,6 +23,7 @@ import shutil
 import stat as stat_module
 import sys
 import tempfile
+from collections import deque
 
 from mcp.server.fastmcp import FastMCP
 
@@ -138,10 +139,138 @@ def _resolve(path: str) -> str:
 
 
 _DEFAULT_MAX_CHARS = 50_000
+_FIND_FILES_MAX_RESULTS = 500
+_FIND_FILES_MAX_DEPTH = 10
+_READ_MANY_MAX_FILES = 50
+_READ_MANY_MAX_CHARS_PER_FILE = 100_000
+_READ_MANY_MAX_TOTAL_CHARS = 250_000
 
 
 def _json_result(data) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+def _relative_posix(path: str, root: str) -> str:
+    rel = os.path.relpath(path, root)
+    if rel == ".":
+        return "."
+    return rel.replace(os.sep, "/")
+
+
+def _split_globs(patterns: str) -> list[str]:
+    return [pattern.strip() for pattern in patterns.split(",") if pattern.strip()]
+
+
+def _matches_any_glob(rel_path: str, basename: str, patterns: list[str]) -> bool:
+    if not patterns:
+        return False
+    return any(fnmatch.fnmatch(rel_path, pattern) or fnmatch.fnmatch(basename, pattern) for pattern in patterns)
+
+
+def _matches_exclude_glob(rel_path: str, basename: str, patterns: list[str]) -> bool:
+    if _matches_any_glob(rel_path, basename, patterns):
+        return True
+    for pattern in patterns:
+        if not pattern.endswith("/**"):
+            continue
+        prefix = pattern[:-3].rstrip("/")
+        if rel_path == prefix or rel_path.startswith(f"{prefix}/"):
+            return True
+    return False
+
+
+def _should_skip_dir(dirname: str, rel_path: str, exclude_patterns: list[str]) -> bool:
+    return _matches_exclude_glob(rel_path, dirname, exclude_patterns)
+
+
+@mcp.tool()
+def find_files(
+    path: str = ".",
+    include: str = "*",
+    exclude: str = "",
+    max_results: int = 100,
+    max_depth: int = 5,
+    include_dirs: bool = False,
+) -> str:
+    """Find files under a path using bounded glob matching.
+
+    Args:
+        path: File or directory path to search.
+        include: Glob pattern for returned entries. Matches basename or relative path.
+        exclude: Comma-separated glob patterns to skip. Nothing is excluded by default; pass patterns like
+            ".git/**,node_modules/**,.venv/**" to skip noisy paths.
+        max_results: Maximum results to return, capped at 500.
+        max_depth: Directory traversal depth from the root, clamped to 1..10. 1 searches only the root directory.
+        include_dirs: Whether matching directories should be returned in addition to files.
+    """
+    if max_depth < 1:
+        return "Error: max_depth must be >= 1"
+
+    try:
+        safe_path = _resolve(path)
+    except PermissionError as e:
+        return f"Error: {e}"
+
+    max_results = max(1, min(max_results, _FIND_FILES_MAX_RESULTS))
+    max_depth = min(max_depth, _FIND_FILES_MAX_DEPTH)
+    include_patterns = _split_globs(include) or ["*"]
+    exclude_patterns = _split_globs(exclude)
+
+    root = safe_path if os.path.isdir(safe_path) else os.path.dirname(safe_path) or safe_path
+    results: list[dict] = []
+    truncated = False
+
+    def add_match(full_path: str, *, entry_type: str) -> None:
+        nonlocal truncated
+        if len(results) >= max_results:
+            truncated = True
+            return
+        rel_path = _relative_posix(full_path, root)
+        basename = os.path.basename(full_path)
+        if _matches_exclude_glob(rel_path, basename, exclude_patterns):
+            return
+        if not _matches_any_glob(rel_path, basename, include_patterns):
+            return
+        results.append({"path": full_path, "relative_path": rel_path, "type": entry_type})
+
+    if os.path.isfile(safe_path):
+        add_match(safe_path, entry_type="file")
+    elif os.path.isdir(safe_path):
+        for dirpath, dirnames, filenames in os.walk(safe_path):
+            rel_dir = _relative_posix(dirpath, safe_path)
+            depth = 0 if rel_dir == "." else rel_dir.count("/") + 1
+            if depth >= max_depth - 1:
+                dirnames.clear()
+            original_dirnames = sorted(dirnames)
+            dirnames[:] = []
+            for dirname in original_dirnames:
+                rel_child = _relative_posix(os.path.join(dirpath, dirname), safe_path)
+                if not _should_skip_dir(dirname, rel_child, exclude_patterns):
+                    dirnames.append(dirname)
+            if include_dirs and rel_dir != ".":
+                add_match(dirpath, entry_type="dir")
+                if truncated:
+                    break
+            for filename in sorted(filenames):
+                add_match(os.path.join(dirpath, filename), entry_type="file")
+                if truncated:
+                    break
+            if truncated:
+                break
+    else:
+        return f"Error: path not found: {safe_path}"
+
+    return _json_result(
+        {
+            "root": root,
+            "include": include_patterns,
+            "exclude": exclude_patterns,
+            "max_depth": max_depth,
+            "count_returned": len(results),
+            "truncated": truncated,
+            "results": results,
+        }
+    )
 
 
 @mcp.tool()
@@ -198,6 +327,91 @@ def read_file(
     if truncated:
         header += f" [truncated to {max_chars} chars]"
     return f"{header}\n{result}"
+
+
+@mcp.tool()
+def read_many_files(
+    paths: list[str],
+    max_files: int = 20,
+    max_chars_per_file: int = 20_000,
+    max_total_chars: int = 100_000,
+    encoding: str = "utf-8",
+) -> str:
+    """Read multiple files with bounded per-file and total output limits.
+
+    Args:
+        paths: File paths to read. Directories are rejected.
+        max_files: Maximum number of input paths to process, capped at 50.
+        max_chars_per_file: Maximum characters per file, capped at 100000.
+        max_total_chars: Maximum total returned content characters, capped at 250000.
+        encoding: File encoding, defaults to 'utf-8'.
+    """
+    if not isinstance(paths, list) or not paths:
+        return "Error: paths must be a non-empty list"
+    if max_files < 1:
+        return "Error: max_files must be >= 1"
+    if max_chars_per_file < 0:
+        return "Error: max_chars_per_file must be >= 0"
+    if max_total_chars < 0:
+        return "Error: max_total_chars must be >= 0"
+
+    max_files = min(max_files, _READ_MANY_MAX_FILES)
+    max_chars_per_file = min(max_chars_per_file, _READ_MANY_MAX_CHARS_PER_FILE)
+    max_total_chars = min(max_total_chars, _READ_MANY_MAX_TOTAL_CHARS)
+    selected_paths = paths[:max_files]
+    remaining_total = max_total_chars
+    results: list[dict] = []
+    truncated_input = len(paths) > len(selected_paths)
+
+    for raw_path in selected_paths:
+        if not isinstance(raw_path, str) or not raw_path:
+            results.append({"path": raw_path, "status": "error", "error": "path must be a non-empty string"})
+            continue
+        try:
+            safe_path = _resolve(raw_path)
+        except PermissionError as e:
+            results.append({"path": raw_path, "status": "error", "error": str(e)})
+            continue
+        if os.path.isdir(safe_path):
+            results.append({"path": safe_path, "status": "error", "error": "path is a directory"})
+            continue
+        limit = max(0, min(max_chars_per_file, remaining_total))
+        try:
+            size_bytes = os.path.getsize(safe_path)
+            with open(safe_path, encoding=encoding) as f:
+                content = f.read(limit + 1)
+        except FileNotFoundError:
+            results.append({"path": safe_path, "status": "error", "error": "file not found"})
+            continue
+        except Exception as e:
+            results.append({"path": safe_path, "status": "error", "error": f"Error reading file: {e}"})
+            continue
+
+        returned = content[:limit]
+        truncated = len(content) > len(returned)
+        remaining_total -= len(returned)
+        results.append(
+            {
+                "path": safe_path,
+                "status": "ok",
+                "size_bytes": size_bytes,
+                "returned_line_count": returned.count("\n") + (1 if returned and not returned.endswith("\n") else 0),
+                "returned_chars": len(returned),
+                "truncated": truncated,
+                "content": returned,
+            }
+        )
+
+    return _json_result(
+        {
+            "count_requested": len(paths),
+            "count_processed": len(selected_paths),
+            "truncated_input": truncated_input,
+            "max_chars_per_file": max_chars_per_file,
+            "max_total_chars": max_total_chars,
+            "results": results,
+        }
+    )
 
 
 @mcp.tool()
@@ -363,36 +577,65 @@ def grep(
     pattern: str,
     path: str = ".",
     include: str = "*",
+    exclude: str = "",
     max_matches: int = 50,
+    max_depth: int = 5,
     ignore_case: bool = False,
+    literal: bool = False,
+    context_lines: int = 0,
 ) -> str:
-    """Search for a regex pattern in files.
+    """Search workspace files with bounded, structured results.
 
     Args:
-        pattern: Python regular expression to search for.
+        pattern: Python regular expression to search for, or literal text when literal=true.
         path: File or directory to search in. Directories are recursed.
-        include: Glob pattern to filter filenames (e.g. "*.py"). Default "*".
+        include: Comma-separated glob patterns for filenames or relative paths. Default "*".
+        exclude: Comma-separated glob patterns to skip.
         max_matches: Maximum matches to return, capped at 100.
+        max_depth: Directory traversal depth from the root, capped at 10. 1 searches only the root directory.
         ignore_case: Case-insensitive matching.
+        literal: Escape pattern and search as literal text instead of regex.
+        context_lines: Number of surrounding lines to return before and after each match, capped at 3.
     """
+    if max_depth < 1:
+        return "Error: max_depth must be >= 1"
+    if context_lines < 0:
+        return "Error: context_lines must be >= 0"
+
     try:
         safe_path = _resolve(path)
     except PermissionError as e:
         return f"Error: {e}"
 
     max_matches = max(1, min(max_matches, 100))
+    max_depth = min(max_depth, _FIND_FILES_MAX_DEPTH)
+    context_lines = min(context_lines, 3)
     flags = re.IGNORECASE if ignore_case else 0
+    compiled_pattern = re.escape(pattern) if literal else pattern
+    include_patterns = _split_globs(include) or ["*"]
+    exclude_patterns = _split_globs(exclude)
 
     try:
-        compiled = re.compile(pattern, flags)
+        compiled = re.compile(compiled_pattern, flags)
     except re.error as e:
         return f"Error: invalid regex: {e}"
 
     matches: list[dict] = []
     if os.path.isfile(safe_path):
-        _grep_file(safe_path, compiled, matches, max_matches)
+        root = os.path.dirname(safe_path) or safe_path
+        _grep_file(safe_path, compiled, matches, max_matches, root=root, context_lines=context_lines)
     elif os.path.isdir(safe_path):
-        _grep_dir(safe_path, compiled, include, matches, max_matches)
+        root = safe_path
+        _grep_dir(
+            safe_path,
+            compiled,
+            include_patterns,
+            exclude_patterns,
+            matches,
+            max_matches,
+            max_depth=max_depth,
+            context_lines=context_lines,
+        )
     else:
         return f"Error: path not found: {safe_path}"
 
@@ -400,7 +643,12 @@ def grep(
     return _json_result(
         {
             "pattern": pattern,
+            "literal": literal,
             "path": safe_path,
+            "include": include_patterns,
+            "exclude": exclude_patterns,
+            "max_depth": max_depth,
+            "context_lines": context_lines,
             "matched": bool(matches),
             "match_count_returned": len(matches),
             "truncated": truncated,
@@ -409,42 +657,115 @@ def grep(
     )
 
 
-def _grep_file(filepath: str, compiled: re.Pattern, matches: list[dict], max_matches: int) -> None:
+def _grep_file(
+    filepath: str,
+    compiled: re.Pattern,
+    matches: list[dict],
+    max_matches: int,
+    *,
+    root: str,
+    context_lines: int = 0,
+) -> None:
     try:
         with open(filepath, encoding="utf-8", errors="replace") as f:
-            for lineno, line in enumerate(f, 1):
-                if compiled.search(line):
-                    matches.append(
-                        {
-                            "file": filepath,
-                            "line": lineno,
-                            "text": line.rstrip("\n")[:500],
-                        }
-                    )
-                    if len(matches) >= max_matches:
-                        return
+            if context_lines == 0:
+                _grep_file_streaming(filepath, root, f, compiled, matches, max_matches)
+            else:
+                _grep_file_streaming_with_context(filepath, root, f, compiled, matches, max_matches, context_lines)
     except (PermissionError, OSError):
         pass
+
+
+def _line_item(lineno: int, line: str) -> dict:
+    return {"line": lineno, "text": line.rstrip("\n")[:500]}
+
+
+def _match_item(filepath: str, root: str, lineno: int, line: str) -> dict:
+    return {
+        "file": filepath,
+        "relative_path": _relative_posix(filepath, root),
+        "line": lineno,
+        "text": line.rstrip("\n")[:500],
+    }
+
+
+def _grep_file_streaming(
+    filepath: str,
+    root: str,
+    file_obj,
+    compiled: re.Pattern,
+    matches: list[dict],
+    max_matches: int,
+) -> None:
+    for lineno, line in enumerate(file_obj, 1):
+        if compiled.search(line):
+            matches.append(_match_item(filepath, root, lineno, line))
+            if len(matches) >= max_matches:
+                return
+
+
+def _grep_file_streaming_with_context(
+    filepath: str,
+    root: str,
+    file_obj,
+    compiled: re.Pattern,
+    matches: list[dict],
+    max_matches: int,
+    context_lines: int,
+) -> None:
+    before = deque(maxlen=context_lines)
+    pending: list[dict] = []
+    accepting_matches = True
+    for lineno, line in enumerate(file_obj, 1):
+        current = _line_item(lineno, line)
+        for item in list(pending):
+            if lineno - item["line"] <= context_lines:
+                item["context"].append(current)
+            else:
+                pending.remove(item)
+
+        if not accepting_matches and not pending:
+            return
+
+        if accepting_matches and compiled.search(line):
+            item = _match_item(filepath, root, lineno, line)
+            item["context"] = [*before, current]
+            matches.append(item)
+            pending.append(item)
+            if len(matches) >= max_matches:
+                accepting_matches = False
+        before.append(current)
 
 
 def _grep_dir(
     root: str,
     compiled: re.Pattern,
-    include: str,
+    include_patterns: list[str],
+    exclude_patterns: list[str],
     matches: list[dict],
     max_matches: int,
     max_depth: int = 5,
+    context_lines: int = 0,
 ) -> None:
     for dirpath, dirnames, filenames in os.walk(root):
-        depth = dirpath[len(root) :].count(os.sep)
-        if depth >= max_depth:
+        rel_dir = _relative_posix(dirpath, root)
+        depth = 0 if rel_dir == "." else rel_dir.count("/") + 1
+        if depth >= max_depth - 1:
             dirnames.clear()
-        dirnames.sort()
+        original_dirnames = sorted(dirnames)
+        dirnames[:] = []
+        for dirname in original_dirnames:
+            rel_child = _relative_posix(os.path.join(dirpath, dirname), root)
+            if not _should_skip_dir(dirname, rel_child, exclude_patterns):
+                dirnames.append(dirname)
         for fname in sorted(filenames):
-            if not fnmatch.fnmatch(fname, include):
-                continue
             filepath = os.path.join(dirpath, fname)
-            _grep_file(filepath, compiled, matches, max_matches)
+            rel_path = _relative_posix(filepath, root)
+            if _matches_exclude_glob(rel_path, fname, exclude_patterns):
+                continue
+            if not _matches_any_glob(rel_path, fname, include_patterns):
+                continue
+            _grep_file(filepath, compiled, matches, max_matches, root=root, context_lines=context_lines)
             if len(matches) >= max_matches:
                 return
 

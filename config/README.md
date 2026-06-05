@@ -17,7 +17,15 @@ austere --mcp-config config/mcp.servers.json
       "name": "filesystem",
       "transport": "streamable-http",
       "url": "http://127.0.0.1:8081/mcp",
-      "default_risk": "writes_fs"
+      "default_risk": "writes_fs",
+      "risk_overrides": {
+        "read_file": "reads_fs",
+        "find_files": "reads_fs",
+        "read_many_files": "reads_fs",
+        "list_directory": "reads_fs",
+        "grep": "reads_fs",
+        "file_info": "reads_fs"
+      }
     }
   ]
 }
@@ -79,7 +87,15 @@ austere --mcp-config config/mcp.servers.json
       "name": "filesystem",
       "transport": "streamable-http",
       "url": "http://127.0.0.1:8081/mcp",
-      "default_risk": "writes_fs"
+      "default_risk": "writes_fs",
+      "risk_overrides": {
+        "read_file": "reads_fs",
+        "find_files": "reads_fs",
+        "read_many_files": "reads_fs",
+        "list_directory": "reads_fs",
+        "grep": "reads_fs",
+        "file_info": "reads_fs"
+      }
     },
     {
       "name": "bash",

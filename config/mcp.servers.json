@@ -8,6 +8,16 @@
       "auth": {
         "type": "bearer",
         "token_env": "MCP_FS_TOKEN"
+      },
+      "risk_overrides": {
+        "read_file": "reads_fs",
+        "find_files": "reads_fs",
+        "read_many_files": "reads_fs",
+        "write_file": "writes_fs",
+        "update_file": "writes_fs",
+        "list_directory": "reads_fs",
+        "grep": "reads_fs",
+        "file_info": "reads_fs"
       }
     },
     {
