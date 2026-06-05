@@ -146,9 +146,20 @@ Step-scoped events are stored on `Step.events`. Top-level snapshot events should
 - Bash/shell subprocesses run with `stdin` closed, stdout/stderr captured via
   runtime temp files, and bounded timeout cleanup. Timeout handling must not
   block forever while waiting for process shutdown; shell-wrapper timeouts clean
-  the process group/process tree. Background tasks started with `cmd &` /
-  `command &` may keep running after the wrapper exits, but durable output should
-  be redirected explicitly to a workspace log such as `> server.log 2>&1`.
+  the process group/process tree and return the partial output captured so far.
+  Synchronous tools run off the event loop via `asyncio.to_thread` in
+  `LocalToolProvider.invoke`, so a blocking command never freezes the loop and
+  the user stop signal stays responsive — keep blocking tools synchronous and
+  let the provider thread them.
+- Execution tools support `run_in_background`: the command starts and returns a
+  task id immediately instead of blocking. `bash_output`/`shell_output`
+  (`READS_FS`) read incremental output and report status; `bash_kill`/
+  `shell_kill` (`RUNS_CODE`) stop a task. Tasks live in a module-level registry
+  with a stable log dir cleaned at process exit (`atexit`) or on a confirmed
+  kill (a still-terminating task is kept so it can be retried/inspected/reaped).
+  Background processes drop the CPU-time rlimit (it would wrongly kill CPU-heavy
+  long runners) and force `PYTHONUNBUFFERED=1`. Prefer this over the
+  `cmd & > log` workaround for dev servers and watchers.
 - Windows test runs may skip symlink-specific filesystem coverage when Developer
   Mode/elevated privileges are unavailable. Keep platform behavior tests
   explicit: skip only tests that require real platform capabilities, and use

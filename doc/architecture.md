@@ -113,7 +113,7 @@ LLM stream 阶段收到用户 stop 时，`LLMNode` 保存已生成的可见文�
 
 ## 工具安全
 
-工具策略统一在 `ToolExecutor.execute()` 中执行。默认 app policy 对 `WRITES_FS`、`RUNS_CODE`、`DANGEROUS` 风险工具请求人工审批。默认 first-party provider 暴露 safe、filesystem 和平台执行工具；planner 模式额外包一层只读 provider：即使基础 provider 有写文件、执行代码、网络或危险工具，planner 也不能列出或调用它们。
+工具策略统一在 `ToolExecutor.execute()` 中执行。默认 app policy 对 `WRITES_FS`、`RUNS_CODE`、`NETWORK`、`DANGEROUS` 风险工具请求人工审批。默认 first-party provider 暴露 safe、filesystem 和平台执行工具；planner 模式额外包一层只读 provider：即使基础 provider 有写文件、执行代码、网络或危险工具，planner 也不能列出或调用它们。
 
 MCP provider 支持 stdio 和 streamable-http transport，用户 JSON 配置支持 bearer auth、headers、环境变量占位、server default risk 和 per-tool risk override。
 

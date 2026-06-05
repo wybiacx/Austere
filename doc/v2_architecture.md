@@ -227,6 +227,8 @@ web_search
 
 这些工具主要用于算术、时间、文本统计、正则、JSON 检查、日期计算、哈希和显式联网搜索；`web_search` 标为 `NETWORK` 风险。filesystem 和 bash/shell 也作为 first-party provider 直接接入 `ToolExecutor`，MCP server module path 只保留为 adapter。
 
+执行工具除前台同步执行外，还支持 `run_in_background`：立即返回 task id 而不阻塞，由 `bash_output` / `shell_output`（`READS_FS`，读增量日志和状态）和 `bash_kill` / `shell_kill`（`RUNS_CODE`，停止任务）管理。后台任务登记在模块级 registry，日志目录在进程退出（`atexit`）或确认 kill 后回收；确认 kill 指进程 `poll()` 已返回退出码，still-terminating 的任务会保留以便重试/查看/兜底回收。后台进程去掉 CPU 时间 rlimit（否则会误杀 CPU 密集的长任务）并强制 `PYTHONUNBUFFERED=1`。`LocalToolProvider.invoke` 通过 `asyncio.to_thread` 把同步工具放到事件循环外执行，长命令不会阻塞 loop（用户停止信号保持可响应），async 工具仍在 loop 上运行；前台命令超时会返回已捕获的部分输出。
+
 ## Artifacts
 
 工具结果可能包含大型内容。GraphEngine 会把完整 `Artifact` 放入 `Run.artifacts`，memory 和 context 中只保留 `ArtifactRef` 与 summary。这样可以保留可追踪性，同时避免把大对象直接塞进 LLM context。

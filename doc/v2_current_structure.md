@@ -158,7 +158,7 @@ austere.core.mcp.servers.bash_server
 austere.core.mcp.servers.shell_server
 ```
 
-默认 policy 会对 `WRITES_FS`、`RUNS_CODE`、`DANGEROUS` 风险工具请求审批。
+默认 policy 会对 `WRITES_FS`、`RUNS_CODE`、`NETWORK`、`DANGEROUS` 风险工具请求审批。
 
 内建 safe provider 注册以下 bounded safe 工具，并额外暴露 `web_search`（`NETWORK` 风险）：
 
@@ -177,7 +177,7 @@ web_search
 
 内建 filesystem provider 提供 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。前五个标为 `READS_FS`，`write_file` / `update_file` 标为 `WRITES_FS`。host 模式下相对路径以第一个 workspace 为根；sandbox 模式只接受相对路径，并限制在私有临时目录中。
 
-POSIX 执行工具的 schema 名称是 `bash`。Windows 执行工具的 schema 名称是 `shell`。TUI renderer registry 同时包含 `bash`、`shell` 和历史兼容名 `run_bash`。
+POSIX 执行工具的 schema 名称是 `bash`。Windows 执行工具的 schema 名称是 `shell`。TUI renderer registry 同时包含 `bash`、`shell` 和历史兼容名 `run_bash`。执行工具还支持 `run_in_background`（后台启动并返回 task id），配套 `bash_output` / `shell_output`（`READS_FS`）读增量日志、`bash_kill` / `shell_kill`（`RUNS_CODE`）停止任务。
 
 ## App 层 ↔ TUI 层的契约
 
