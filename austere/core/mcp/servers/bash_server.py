@@ -9,9 +9,23 @@ Two modes:
         command blocklist, process group containment, and workspace path
         guardrails.
 
+The command blocklist is tiered: a hard red line (irreversible disk/boot damage,
+privilege escalation, fork bombs, mount/chroot, system-config overwrite) is
+always refused; a guarded tier (networking, downloads, permission tweaks,
+indirect-execution channels) is refused unless --trust is passed.
+
+--trust is NOT a security boundary. Once it allows inline interpreters (python
+-c, bash -c, …) the workspace path guardrail becomes best-effort: it still
+catches literally-written out-of-workspace paths, but a runtime-constructed path
+slips through. In host mode there is no OS-level isolation, so under --trust the
+only real control is per-command human approval — keep approval manual. For
+untrusted automation use sandbox mode, which retains `unshare --net` and an
+isolated temp dir even under --trust, bounding the blast radius.
+
 Usage:
   python -m austere.core.mcp.servers.bash_server --mode sandbox
   python -m austere.core.mcp.servers.bash_server --mode host --workspace /home/user/projects
+  python -m austere.core.mcp.servers.bash_server --mode host --workspace /proj --trust
 """
 
 import argparse
@@ -37,6 +51,7 @@ _mode: str = "sandbox"
 _workspace: list[str] = []
 _minimal_env: bool = False
 _env_allow: list[str] = []
+_trust: bool = False
 
 _DEFAULT_WHITELIST = frozenset(
     {
@@ -189,8 +204,11 @@ def _wrap_command(command: str, sandbox: bool) -> str:
     return command
 
 
-_BLOCKED = [
-    # Destructive filesystem outside normal workspace cleanup
+# Hard red line: patterns refused even with --trust. These cause host-level
+# irreversible damage or escape the sandbox/path guardrails entirely, so no
+# trust level should let them through.
+_HARD_RED_LINE = [
+    # Irreversible disk / partition destruction
     "mkfs",
     "mkswap",
     "swapon",
@@ -204,19 +222,46 @@ _BLOCKED = [
     "> /dev/hd",
     "> /dev/xvd",
     "> /dev/nvme",
-    "chmod ",
-    "chown ",
-    "chgrp ",
-    "chattr ",
     "fdisk ",
     "parted ",
     "sfdisk ",
-    # Privilege
+    "write /dev",
+    "cat /dev/sd",
+    # Device memory
+    "/dev/mem",
+    "/dev/kmem",
+    # Privilege escalation (defeats isolation / path guardrails once it succeeds)
     "sudo ",
     "su ",
     "pkexec ",
     "doas ",
-    # System
+    # Fork bomb
+    ":(){",
+    "forkbomb",
+    # Mount / root pivot
+    "mount ",
+    "umount ",
+    "chroot ",
+    "pivot_root",
+    # Overwrite system / user config
+    "> /etc/",
+    "> ~/",
+    ">> /etc/",
+]
+
+# Guarded: blocked by default, allowed under --trust. These are risky but a
+# legitimate need exists in a trusted workspace (networking, package installs,
+# inline scripts). Under --trust the real safety boundary is per-command
+# approval plus sandbox/host isolation — NOT this list.
+_GUARDED = [
+    # File permission / attribute changes
+    "chmod ",
+    "chown ",
+    "chgrp ",
+    "chattr ",
+    "setfacl ",
+    "setfattr ",
+    # System control
     "shutdown",
     "reboot",
     "halt",
@@ -256,33 +301,14 @@ _BLOCKED = [
     "axel ",
     "git clone",
     "git pull",
-    # Fork bomb
-    ":(){",
-    "forkbomb",
-    # Mount
-    "mount ",
-    "umount ",
-    # Device mem
-    "/dev/mem",
-    "/dev/kmem",
-    # Overwrite system / user config
-    "> /etc/",
-    "> ~/",
-    ">> /etc/",
-    # Misc
-    "chroot ",
-    "pivot_root",
-    "setfacl ",
-    "setfattr ",
-    "write /dev",
-    "cat /dev/sd",
     # Indirect execution / string-to-command channels. Static path / blocklist
     # analysis cannot see through these — a path like /etc/passwd can be
     # synthesized at runtime via printf "\x2f..." | xargs cat, or commands
     # can arrive base64-encoded and be piped to `sh`. Block the common
     # "decode-or-construct then execute" tools instead of trying to outsmart
     # them statically. This does NOT close the class — see
-    # doc/v2_architecture.md §7 "Sandbox 威胁模型与硬化路线".
+    # doc/v2_architecture.md §7 "Sandbox 威胁模型与硬化路线". Once --trust lifts
+    # this group the rest of the guarded list is bypassable too, by design.
     "xargs ",
     "base64 -d",
     "base64 --decode",
@@ -307,7 +333,8 @@ def _blocked_pattern(pattern: str) -> str:
     return r"\s+".join(re.escape(part) for part in pattern.split(" "))
 
 
-_BLOCKED_RE = re.compile("|".join(_blocked_pattern(p) for p in _BLOCKED), re.IGNORECASE)
+_HARD_RED_LINE_RE = re.compile("|".join(_blocked_pattern(p) for p in _HARD_RED_LINE), re.IGNORECASE)
+_GUARDED_RE = re.compile("|".join(_blocked_pattern(p) for p in _GUARDED), re.IGNORECASE)
 _ABS_PATH_RE = re.compile(r"(?<![\w:.-])/(?:[^\s'\"`;|&<>()]+)")
 _SHELL_SEPARATORS = {";", "&&", "||", "|"}
 
@@ -327,7 +354,12 @@ _SAFE_PATH_PREFIXES: tuple[str, ...] = (
 
 
 def _check_blocked(command: str) -> None:
-    m = _BLOCKED_RE.search(command)
+    m = _HARD_RED_LINE_RE.search(command)
+    if m:
+        raise ValueError(f"command blocked (hard red line): '{m.group()}' matched in '{command[:120]}'")
+    if _trust:
+        return
+    m = _GUARDED_RE.search(command)
     if m:
         raise ValueError(f"command blocked for safety: '{m.group()}' matched in '{command[:120]}'")
 
@@ -615,12 +647,24 @@ def main():
     parser.add_argument("--workspace", default="", help="Workspace directory for host mode (first entry used as CWD)")
     parser.add_argument("--minimal-env", action="store_true", help="Only inherit whitelisted env vars")
     parser.add_argument("--env-allow", action="append", default=[], help="Extra env vars to inherit (repeatable)")
+    parser.add_argument(
+        "--trust",
+        action="store_true",
+        help=(
+            "Relax the blocklist to the hard red line only (irreversible disk damage, "
+            "privilege escalation, fork bombs, system-config overwrite). Allows networking, "
+            "downloads, and inline scripts. NOT a security boundary: inline interpreters make "
+            "the path guardrail best-effort; in host mode (no OS isolation) safety then relies "
+            "on per-command approval. Sandbox mode still bounds the blast radius under --trust."
+        ),
+    )
     args, _ = parser.parse_known_args()
 
-    global _mode, _workspace, _minimal_env, _env_allow
+    global _mode, _workspace, _minimal_env, _env_allow, _trust
     _mode = args.mode
     _minimal_env = args.minimal_env
     _env_allow = args.env_allow
+    _trust = args.trust
 
     if _mode == "host":
         _workspace = [p.strip() for p in args.workspace.split(",") if p.strip()]

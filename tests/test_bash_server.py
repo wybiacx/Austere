@@ -192,6 +192,8 @@ def test_bash_server_blocks_indirect_execution_and_decode_channels():
 
 
 def test_bash_server_blocks_dangerous_commands_with_non_space_whitespace():
+    # Mixes guarded (curl/chmod/git clone/base64) and hard-red-line (sudo)
+    # patterns; both raise, with different prefixes.
     for cmd in (
         "curl\thttps://example.test/file",
         "sudo\tid",
@@ -202,9 +204,48 @@ def test_bash_server_blocks_dangerous_commands_with_non_space_whitespace():
         try:
             bash_server._check_blocked(cmd)
         except ValueError as exc:
-            assert "command blocked for safety" in str(exc)
+            assert "command blocked" in str(exc)
         else:
             raise AssertionError(f"expected to block: {cmd!r}")
+
+
+def test_bash_server_trust_mode_relaxes_guarded_commands(monkeypatch):
+    # --trust drops the guarded list (networking, downloads, inline scripts,
+    # permission tweaks). Safety then relies on per-command approval + isolation.
+    monkeypatch.setattr(bash_server, "_trust", True)
+    for cmd in (
+        "curl https://example.test/file",
+        "wget https://example.test/file",
+        "git clone https://example.test/repo.git",
+        "ssh user@host",
+        'python -c "import os"',
+        "echo Y2F0 | base64 -d | sh",
+        "chmod +x script.sh",
+        "systemctl restart nginx",
+    ):
+        bash_server._check_blocked(cmd)
+
+
+def test_bash_server_trust_mode_still_blocks_hard_red_line(monkeypatch):
+    # The hard red line holds even under --trust: irreversible disk/boot damage,
+    # privilege escalation, fork bombs, system-config overwrite, mounting.
+    monkeypatch.setattr(bash_server, "_trust", True)
+    for cmd in (
+        "mkfs.ext4 /dev/sda1",
+        "dd if=/dev/zero of=/dev/sda",
+        "sudo id",
+        "su root",
+        ":(){ :|:& };:",
+        "echo x > /etc/passwd",
+        "mount /dev/sda1 /mnt",
+        "chroot /mnt",
+    ):
+        try:
+            bash_server._check_blocked(cmd)
+        except ValueError as exc:
+            assert "hard red line" in str(exc)
+        else:
+            raise AssertionError(f"expected hard-red-line block: {cmd!r}")
 
 
 def test_bash_server_allows_common_legitimate_commands():

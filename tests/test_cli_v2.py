@@ -56,6 +56,13 @@ def test_austere_cli_rejects_mcp_config_with_no_mcp(monkeypatch):
         main()
 
 
+def test_austere_cli_rejects_trust_with_mcp_config(monkeypatch):
+    monkeypatch.setattr("sys.argv", ["austere", "--trust", "--mcp-config", "mcp.servers.json"])
+
+    with pytest.raises(SystemExit):
+        main()
+
+
 def test_local_provider_uses_local_base_url_env(monkeypatch):
     monkeypatch.setenv("LOCAL_BASE_URL", "http://localhost:9999/v1")
 

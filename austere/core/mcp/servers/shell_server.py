@@ -7,8 +7,20 @@ Two modes:
   host: Works in --workspace directory, with restricted env, command blocklist,
         process-tree timeout cleanup, and workspace path guardrails.
 
+The command blocklist is tiered: a hard red line (disk/boot/backup destruction,
+mounting, privilege escalation) is always refused; a guarded tier (networking,
+downloads, registry/service/ACL tweaks, indirect-execution channels) is refused
+unless --trust is passed.
+
+--trust is NOT a security boundary. Once it allows inline interpreters
+(powershell -Command, iex, …) the workspace path guardrail becomes best-effort:
+it catches literally-written out-of-workspace paths but not runtime-constructed
+ones. This server is host-only with no OS-level isolation, so under --trust the
+only real control is per-command human approval — keep approval manual.
+
 Usage:
   python -m austere.core.mcp.servers.shell_server --mode host --workspace C:\\Users\\you\\project
+  python -m austere.core.mcp.servers.shell_server --mode host --workspace C:\\proj --trust
 """
 
 from __future__ import annotations
@@ -31,6 +43,7 @@ _workspace: list[str] = []
 _minimal_env: bool = False
 _env_allow: list[str] = []
 _backend: str = "auto"
+_trust: bool = False
 
 _DEFAULT_WHITELIST = frozenset(
     {
@@ -103,18 +116,30 @@ _SENSITIVE_EXACT = frozenset(
     }
 )
 
-_BLOCKED = [
-    # Privilege, system state, and machine configuration.
-    "add-computer",
+# Hard red line: refused even with --trust. Irreversible disk/boot/backup
+# destruction, mounting, and privilege escalation — no trust level lets these
+# through.
+_HARD_RED_LINE = [
     "bcdedit",
     "bootcfg",
     "cipher /w",
     "diskpart",
-    "dism ",
     "format ",
+    "mountvol",
+    "runas ",
+    "wbadmin",
+]
+
+# Guarded: blocked by default, allowed under --trust. Risky but legitimately
+# needed in a trusted workspace (networking, downloads, service/registry/ACL
+# tweaks, inline scripts). Under --trust the real boundary is per-command
+# approval plus host isolation — NOT this list.
+_GUARDED = [
+    # System state and machine configuration.
+    "add-computer",
+    "dism ",
     "gpupdate",
     "icacls ",
-    "mountvol",
     "net localgroup",
     "net user",
     "netsh",
@@ -122,13 +147,11 @@ _BLOCKED = [
     "reg ",
     "regedit",
     "restart-computer",
-    "runas ",
     "sc ",
     "set-acl",
     "shutdown",
     "stop-computer",
     "takeown",
-    "wbadmin",
     "wevtutil",
     # Network and remote execution.
     "certutil -urlcache",
@@ -136,7 +159,8 @@ _BLOCKED = [
     "invoke-webrequest",
     "iwr ",
     "netcat",
-    # Indirect execution / encoded commands.
+    # Indirect execution / encoded commands. Once --trust lifts this group the
+    # rest of the guarded list is bypassable too, by design.
     "-encodedcommand",
     " -enc ",
     "frombase64string",
@@ -150,21 +174,34 @@ _BLOCKED = [
     "pwsh -encodedcommand",
 ]
 
-_BLOCKED_COMMAND_NAMES = frozenset(
+_HARD_RED_LINE_COMMAND_NAMES = frozenset(
+    {
+        "bcdedit",
+        "bootcfg",
+        # `cipher` is only destructive via /w (wipe free space), but the
+        # pattern form ("cipher /w") is defeated by the cipher.exe / full-path
+        # invocations. Ban the command name outright so every form is refused;
+        # this also blocks non-wipe cipher modes, an acceptable cost for a red
+        # line that must hold even under --trust.
+        "cipher",
+        "diskpart",
+        "format",
+        "mountvol",
+        "runas",
+        "wbadmin",
+    }
+)
+
+_GUARDED_COMMAND_NAMES = frozenset(
     {
         "add-computer",
         "bitsadmin",
-        "bcdedit",
-        "bootcfg",
         "certutil",
         "curl",
-        "diskpart",
         "dism",
-        "format",
         "ftp",
         "gpupdate",
         "icacls",
-        "mountvol",
         "nc",
         "ncat",
         "netsh",
@@ -175,7 +212,6 @@ _BLOCKED_COMMAND_NAMES = frozenset(
         "reg",
         "regedit",
         "restart-computer",
-        "runas",
         "sc",
         "scp",
         "set-acl",
@@ -184,7 +220,6 @@ _BLOCKED_COMMAND_NAMES = frozenset(
         "stop-computer",
         "takeown",
         "telnet",
-        "wbadmin",
         "wevtutil",
         "wget",
     }
@@ -194,7 +229,8 @@ def _blocked_pattern(pattern: str) -> str:
     return r"\s+".join(re.escape(part) for part in pattern.split(" "))
 
 
-_BLOCKED_RE = re.compile("|".join(_blocked_pattern(item) for item in _BLOCKED), re.IGNORECASE)
+_HARD_RED_LINE_RE = re.compile("|".join(_blocked_pattern(item) for item in _HARD_RED_LINE), re.IGNORECASE)
+_GUARDED_RE = re.compile("|".join(_blocked_pattern(item) for item in _GUARDED), re.IGNORECASE)
 _WINDOWS_ABS_PATH_RE = re.compile(
     r"(?<![\w.-])(?:[A-Za-z]:[\\/][^\s'\"`;|&<>()]+|\\\\[^\s'\"`;|&<>()]+\\[^\s'\"`;|&<>()]+(?:\\[^\s'\"`;|&<>()]+)*)"
 )
@@ -264,12 +300,21 @@ def _is_inside(path: str, root: str) -> bool:
 
 
 def _check_blocked(command: str) -> None:
-    match = _BLOCKED_RE.search(command)
+    match = _HARD_RED_LINE_RE.search(command)
+    if match:
+        raise ValueError(f"command blocked (hard red line): '{match.group()}' matched in '{command[:120]}'")
+    for token in _tokenize(command):
+        command_name = _normalize_command_name(token)
+        if command_name in _HARD_RED_LINE_COMMAND_NAMES:
+            raise ValueError(f"command blocked (hard red line): '{token}' matched in '{command[:120]}'")
+    if _trust:
+        return
+    match = _GUARDED_RE.search(command)
     if match:
         raise ValueError(f"command blocked for safety: '{match.group()}' matched in '{command[:120]}'")
     for token in _tokenize(command):
         command_name = _normalize_command_name(token)
-        if command_name in _BLOCKED_COMMAND_NAMES:
+        if command_name in _GUARDED_COMMAND_NAMES:
             raise ValueError(f"command blocked for safety: '{token}' matched in '{command[:120]}'")
 
 
@@ -289,7 +334,9 @@ def _is_drive_relative(token: str) -> bool:
 
 def _normalize_command_name(token: str) -> str:
     command_name = ntpath.basename(token).lower()
-    if command_name.endswith((".exe", ".cmd", ".bat", ".ps1")):
+    # Strip the executable launcher extensions (PATHEXT) so blocklist
+    # command-name matching is not dodged by e.g. format.com / cipher.exe.
+    if command_name.endswith((".com", ".exe", ".cmd", ".bat", ".ps1")):
         command_name = command_name.rsplit(".", 1)[0]
     return command_name
 
@@ -560,6 +607,16 @@ def main() -> None:
         default="auto",
         help="Windows shell backend",
     )
+    parser.add_argument(
+        "--trust",
+        action="store_true",
+        help=(
+            "Relax the blocklist to the hard red line only (disk/boot/backup destruction, "
+            "privilege escalation). Allows networking, downloads, and inline scripts. NOT a "
+            "security boundary: inline interpreters make the path guardrail best-effort and this "
+            "host-only server has no OS isolation, so safety then relies on per-command approval."
+        ),
+    )
     args, _ = parser.parse_known_args()
 
     if os.name != "nt":
@@ -569,11 +626,12 @@ def main() -> None:
         print("Error: shell_server does not support sandbox mode; run with --mode host.", file=sys.stderr)
         sys.exit(1)
 
-    global _mode, _workspace, _minimal_env, _env_allow, _backend
+    global _mode, _workspace, _minimal_env, _env_allow, _backend, _trust
     _mode = args.mode
     _minimal_env = args.minimal_env
     _env_allow = args.env_allow
     _backend = args.backend
+    _trust = args.trust
 
     _workspace = [p.strip() for p in args.workspace.split(",") if p.strip()]
     if not _workspace:

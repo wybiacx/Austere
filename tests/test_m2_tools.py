@@ -865,6 +865,21 @@ def test_m2_mcp_config_factory_builds_default_server_configs(monkeypatch):
     assert bash.risk_overrides["bash"] == RiskLevel.RUNS_CODE
 
 
+def test_m2_mcp_config_factory_passes_trust_flag_to_execution_servers(monkeypatch):
+    monkeypatch.setattr(mcp_config, "_default_execution_server_name", lambda: "bash")
+
+    without_trust = create_default_mcp_server_configs(mode="host", workspace=["/tmp/work"])
+    with_trust = create_default_mcp_server_configs(mode="host", workspace=["/tmp/work"], trust=True)
+
+    bash_off = next(config for config in without_trust if config.name == "bash")
+    bash_on = next(config for config in with_trust if config.name == "bash")
+    assert "--trust" not in bash_off.args
+    assert "--trust" in bash_on.args
+    # Trust only relaxes the execution server, not safe/filesystem.
+    filesystem_on = next(config for config in with_trust if config.name == "filesystem")
+    assert "--trust" not in filesystem_on.args
+
+
 def test_m2_mcp_config_factory_uses_shell_default_on_windows(monkeypatch):
     monkeypatch.setattr(mcp_config, "_default_execution_server_name", lambda: "shell")
 

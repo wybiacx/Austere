@@ -63,6 +63,7 @@ class AgentRuntimeV2:
     mcp_mode: str = "sandbox"
     mcp_workspace: list[str] | None = None
     mcp_servers: list[str] | None = None
+    mcp_trust: bool = False
     max_auto_steps: int | None = None
     token_budget: int = 200000
     compact_threshold: float = 0.8
@@ -86,6 +87,7 @@ class AgentRuntimeV2:
     provider: ToolProvider = field(init=False, default=None)
     executor: ToolExecutor = field(init=False, default=None)
     approval_callback: object = field(init=False, default=None)
+    _active_configs: list[MCPServerConfig] = field(init=False, default_factory=list)
 
     def __post_init__(self) -> None:
         if self.max_auto_steps is None:
@@ -117,9 +119,12 @@ class AgentRuntimeV2:
                     workspace=self.mcp_workspace,
                     minimal_env=self.minimal_env,
                     env_allow=self.env_allow,
+                    trust=self.mcp_trust,
                 )
+            self._active_configs = list(configs)
             self.provider = await build_mcp_provider(configs)
         else:
+            self._active_configs = []
             self.provider = build_local_provider()
         self.executor = ToolExecutor(
             self.provider,
@@ -300,6 +305,18 @@ class AgentRuntimeV2:
         if self.mcp_servers is not None:
             return any(server in _EXECUTION_MCP_SERVERS for server in self.mcp_servers)
         return self.mcp_mode == "host"
+
+    def execution_trust_active(self) -> bool:
+        """True if any effective bash/shell server runs with --trust.
+
+        Derived from the actual server args (after start() resolves default vs
+        custom configs), so it stays truthful whether trust came from the CLI
+        flag or from a hand-rolled --mcp-config. Only meaningful post-start.
+        """
+        return any(
+            config.name in _EXECUTION_MCP_SERVERS and "--trust" in (config.args or [])
+            for config in self._active_configs
+        )
 
     def build_context_builders(self) -> tuple[AdaptiveHistoryBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()

@@ -62,6 +62,7 @@ _DEFAULT_STATUS: dict[str, object] = {
     "provider": "",
     "model": "",
     "mcp": False,
+    "trust": False,
 }
 
 
@@ -351,7 +352,7 @@ class TerminalFrontend:
     def _bottom_toolbar(self):
         approval = self.approval_mode_label()
         sep = ("class:toolbar.sep", "  ·  ")
-        return [
+        toolbar = [
             ("class:toolbar.key", "mode "),
             ("class:toolbar.value", str(self._status.get("mode", "react-v2"))),
             sep,
@@ -360,9 +361,14 @@ class TerminalFrontend:
             sep,
             ("class:toolbar.key", "approval "),
             ("class:toolbar.value", approval),
-            sep,
-            ("class:toolbar.hint", "Shift+Tab approval  ·  Ctrl+L clear input"),
         ]
+        if self._status.get("trust"):
+            # Trust mode relaxes the bash/shell blocklist to the hard red line
+            # only; make that persistently visible so the user approves with
+            # appropriate caution.
+            toolbar += [sep, ("class:toolbar.warn", "TRUST")]
+        toolbar += [sep, ("class:toolbar.hint", "Shift+Tab approval  ·  Ctrl+L clear input")]
+        return toolbar
 
     def _read_prompt_keys(self) -> KeyBindings:
         kb = KeyBindings()

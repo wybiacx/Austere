@@ -120,6 +120,52 @@ def test_shell_server_allows_common_legitimate_commands():
         shell_server._check_blocked(command)
 
 
+def test_shell_server_trust_mode_relaxes_guarded_commands(monkeypatch):
+    # --trust drops the guarded list (networking, downloads, registry/service/ACL
+    # tweaks, inline scripts). Safety then relies on per-command approval + host isolation.
+    monkeypatch.setattr(shell_server, "_trust", True)
+    for command in (
+        "curl https://example.test/file",
+        "Invoke-WebRequest https://example.test/file",
+        "ssh.exe host.example",
+        "powershell -Command Get-ChildItem",
+        "iex $payload",
+        r"reg.exe add HKCU\Software\Austere /v x /d y",
+        "sc.exe stop Spooler",
+        r"icacls.exe C:\work /grant Everyone:F",
+        "shutdown /s",
+    ):
+        shell_server._check_blocked(command)
+
+
+def test_shell_server_trust_mode_still_blocks_hard_red_line(monkeypatch):
+    # The hard red line holds even under --trust: disk/boot/backup destruction,
+    # mounting, and privilege escalation.
+    monkeypatch.setattr(shell_server, "_trust", True)
+    for command in (
+        "diskpart /s script.txt",
+        "format C: /q",
+        "runas /user:Administrator cmd",
+        "bcdedit /set nx AlwaysOn",
+        "mountvol X: \\\\?\\Volume{guid}\\",
+        "wbadmin delete backup",
+        "cipher /w:C",
+        # .exe / .com / full-path / quoted variants must not dodge the red line
+        # (caught via command-name match, not the bare pattern).
+        "cipher.exe /w:C",
+        r"C:\Windows\System32\cipher.exe /w:C",
+        '"cipher.exe" /w:C',
+        "format.com C: /q",
+        r"C:\Windows\System32\format.com C: /q",
+    ):
+        try:
+            shell_server._check_blocked(command)
+        except ValueError as exc:
+            assert "hard red line" in str(exc)
+        else:
+            raise AssertionError(f"expected hard-red-line block: {command!r}")
+
+
 def test_shell_server_rejects_absolute_paths_outside_workspace():
     try:
         shell_server._check_paths(r"type C:\Windows\win.ini", [r"C:\work"])

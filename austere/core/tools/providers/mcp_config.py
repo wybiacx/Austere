@@ -21,6 +21,7 @@ def create_default_mcp_server_configs(
     workspace: list[str] | None = None,
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
+    trust: bool = False,
 ) -> list[MCPServerConfig]:
     if servers is None:
         servers = ["safe"] if mode == "sandbox" else ["safe", "filesystem", _default_execution_server_name()]
@@ -35,9 +36,9 @@ def create_default_mcp_server_configs(
         elif name == "filesystem":
             configs.append(_filesystem_config(mode, workspace))
         elif name == "bash":
-            configs.append(_bash_config(mode, workspace, minimal_env=minimal_env, env_allow=env_allow))
+            configs.append(_bash_config(mode, workspace, minimal_env=minimal_env, env_allow=env_allow, trust=trust))
         elif name == "shell":
-            configs.append(_shell_config(mode, workspace, minimal_env=minimal_env, env_allow=env_allow))
+            configs.append(_shell_config(mode, workspace, minimal_env=minimal_env, env_allow=env_allow, trust=trust))
         else:
             raise ValueError(f"Unknown MCP server: {name!r}. Available: safe, filesystem, bash, shell")
     return configs
@@ -223,6 +224,7 @@ def _bash_config(
     *,
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
+    trust: bool = False,
 ) -> MCPServerConfig:
     args = ["-m", "austere.core.mcp.servers.bash_server", "--mode", mode]
     if mode == "host":
@@ -233,6 +235,8 @@ def _bash_config(
         args.append("--minimal-env")
     for var in env_allow or []:
         args.extend(["--env-allow", var])
+    if trust:
+        args.append("--trust")
     return MCPServerConfig(
         name="bash",
         command=sys.executable,
@@ -248,6 +252,7 @@ def _shell_config(
     *,
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
+    trust: bool = False,
 ) -> MCPServerConfig:
     args = ["-m", "austere.core.mcp.servers.shell_server", "--mode", mode]
     if mode == "host":
@@ -258,6 +263,8 @@ def _shell_config(
         args.append("--minimal-env")
     for var in env_allow or []:
         args.extend(["--env-allow", var])
+    if trust:
+        args.append("--trust")
     return MCPServerConfig(
         name="shell",
         command=sys.executable,

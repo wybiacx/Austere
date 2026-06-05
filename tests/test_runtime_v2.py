@@ -28,6 +28,7 @@ from austere.core.runtime.interrupts import (
 )
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
+from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig
 
@@ -127,6 +128,37 @@ def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
     assert "mcp: enabled (host)" in rendered
     assert "shell env: minimal" in rendered
     assert "shell env allowlist additions: PATH" in rendered
+
+
+def test_runtime_v2_execution_trust_active_reflects_server_args(tmp_path):
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        use_mcp=True,
+        mcp_mode="host",
+        instruction_cwd=tmp_path,
+    )
+
+    # No configs resolved yet (pre-start) → not trusted.
+    assert runtime.execution_trust_active() is False
+
+    base = {"command": "python", "default_risk": RiskLevel.RUNS_CODE}
+    # Derived from the actual --trust arg on the execution server, not any flag.
+    runtime._active_configs = [
+        MCPServerConfig(name="safe", args=["-m", "safe"], **base),
+        MCPServerConfig(name="bash", args=["-m", "bash", "--mode", "host"], **base),
+    ]
+    assert runtime.execution_trust_active() is False
+
+    runtime._active_configs = [
+        MCPServerConfig(name="bash", args=["-m", "bash", "--mode", "host", "--trust"], **base),
+    ]
+    assert runtime.execution_trust_active() is True
+
+    # --trust on a non-execution server must not flip the indicator.
+    runtime._active_configs = [
+        MCPServerConfig(name="safe", args=["-m", "safe", "--trust"], **base),
+    ]
+    assert runtime.execution_trust_active() is False
 
 
 class FinalOnlyLLM:

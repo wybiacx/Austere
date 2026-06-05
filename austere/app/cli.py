@@ -97,6 +97,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Extra env vars to inherit (comma-separated), only meaningful with --minimal-env",
     )
     parser.add_argument(
+        "--trust",
+        action="store_true",
+        help=(
+            "Relax the bash/shell blocklist to the hard red line only (irreversible disk/boot "
+            "destruction, privilege escalation, fork bombs). Allows networking, downloads, and "
+            "inline scripts. NOT a security boundary: inline interpreters make the path guardrail "
+            "best-effort and host mode has no OS isolation, so safety then relies on per-command "
+            "approval — keep approval manual, or use sandbox mode for untrusted work. Cannot be "
+            "combined with --mcp-config."
+        ),
+    )
+    parser.add_argument(
         "--resume",
         nargs="?",
         const="latest",
@@ -131,6 +143,11 @@ def main():
     try:
         if not use_mcp and args.mcp_config:
             raise ValueError("--mcp-config cannot be used with --no-mcp")
+        if args.trust and args.mcp_config:
+            raise ValueError(
+                "--trust cannot be used with --mcp-config; a custom config is used as-is, "
+                "so put per-server '--trust' in that server's args instead."
+            )
 
         asyncio.run(
             _run(
@@ -175,6 +192,7 @@ async def _run(
         use_mcp=use_mcp,
         mcp_mode=args.mcp_mode,
         mcp_workspace=workspace,
+        mcp_trust=args.trust,
         max_auto_steps=args.max_steps,
         token_budget=args.token_budget,
         compact_threshold=args.compact_threshold,
@@ -185,6 +203,9 @@ async def _run(
     )
     try:
         await runtime.start(approval_callback=frontend.request_tool_approval)
+        # Derive the TRUST indicator from the resolved server args, not the raw
+        # CLI flag, so it stays truthful for default and custom-config runs alike.
+        frontend.set_status(trust=runtime.execution_trust_active())
         frontend.print_banner(args.provider, model_name, mcp=use_mcp)
         await repl_v2(runtime, frontend, resume_run_id=args.resume)
     finally:
