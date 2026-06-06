@@ -23,6 +23,7 @@ from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.input.defaults import create_input
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
+from rich import box
 from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.text import Text
@@ -64,6 +65,7 @@ _DEFAULT_STATUS: dict[str, object] = {
     "mcp": False,
     "trust": False,
 }
+_NO_VERTICAL_PANEL_BOX = box.Box("────\n    \n────\n    \n────\n────\n    \n────\n")
 
 
 class TerminalFrontend:
@@ -171,8 +173,9 @@ class TerminalFrontend:
             detail,
             title=title,
             title_align="left",
+            box=_NO_VERTICAL_PANEL_BOX,
             border_style="approval.border",
-            padding=(1, 3),
+            padding=(0, 1),
         )
         console = get_console()
         console.print()
@@ -221,8 +224,9 @@ class TerminalFrontend:
             Markdown("\n".join(lines) or "(no clarification questions)"),
             title=title,
             title_align="left",
+            box=_NO_VERTICAL_PANEL_BOX,
             border_style="approval.border",
-            padding=(1, 3),
+            padding=(0, 1),
         )
         console = get_console()
         console.print()
@@ -252,8 +256,9 @@ class TerminalFrontend:
             Markdown(request.plan_text or "(empty plan)"),
             title=title,
             title_align="left",
+            box=_NO_VERTICAL_PANEL_BOX,
             border_style="approval.border",
-            padding=(1, 3),
+            padding=(0, 1),
         )
         console = get_console()
         console.print()

@@ -287,6 +287,12 @@ async def test_write_file_approval_title_includes_path(recording_console, monkey
     assert "write_file" in out
     assert "dfs.c" in out
     assert "int main" in out
+    assert "│" not in out
+    assert "╭" not in out
+    assert "╰" not in out
+    lines = out.splitlines()
+    title_index = next(index for index, line in enumerate(lines) if "approval required" in line)
+    assert lines[title_index + 1].strip() == "new file"
 
 
 @pytest.mark.asyncio
