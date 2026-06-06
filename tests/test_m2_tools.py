@@ -24,6 +24,7 @@ from austere.core.tools import ToolApprovalResult
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.invocation import ToolInvocation
+from austere.core.tools.outcome import ToolAuditKind
 from austere.core.tools.policy import ApprovalMode, PolicyDecision, PolicyRule, PolicySet
 from austere.core.tools.providers import (
     MCPToolProvider,
@@ -446,6 +447,11 @@ async def test_m2_fs_auto_approval_mode_auto_approves_filesystem_writes():
     assert approvals == []
     assert outcome.result.status == "ok"
     assert outcome.result.text == "wrote x.py: print(1)"
+    event_kinds = {event.kind for event in outcome.events}
+    assert ToolAuditKind.APPROVAL_REQUIRED not in event_kinds
+    policy_event = next(event for event in outcome.events if event.kind == ToolAuditKind.POLICY_DECIDED)
+    assert policy_event.payload["auto_approved"] is True
+    assert policy_event.payload["approval_mode"] == "fs_auto"
 
 
 @pytest.mark.asyncio
@@ -469,6 +475,11 @@ async def test_m2_fs_auto_approval_mode_still_requires_code_execution_approval()
     assert [approval.tool_name for approval in approvals] == ["bash"]
     assert approvals[0].risk == RiskLevel.RUNS_CODE
     assert outcome.result.status == "denied"
+    event_kinds = {event.kind for event in outcome.events}
+    assert ToolAuditKind.APPROVAL_REQUIRED in event_kinds
+    policy_event = next(event for event in outcome.events if event.kind == ToolAuditKind.POLICY_DECIDED)
+    assert policy_event.payload["auto_approved"] is False
+    assert policy_event.payload["approval_mode"] == "fs_auto"
 
 
 @pytest.mark.asyncio

@@ -169,6 +169,23 @@ def test_policy_decided_deny_renders(recording_console):
     assert "blocked by policy" in out
 
 
+def test_policy_decided_auto_approved_renders_short_status(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.POLICY_DECIDED,
+            decision="require_approval",
+            name="write_file",
+            auto_approved=True,
+            approval_mode="fs_auto",
+            reason="state changes and code execution need approval",
+        )
+    )
+    out = recording_console.export_text()
+    assert "policy · write_file · auto approved · fs auto" in out
+    assert "review required" not in out
+    assert "state changes and code execution need approval" not in out
+
+
 def test_node_started_silent_for_non_compact(recording_console):
     on_event_v2(_event(EventKind.NODE_STARTED, node_id="llm"))
     assert recording_console.export_text() == ""

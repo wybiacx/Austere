@@ -109,7 +109,14 @@ class ToolExecutor:
         policy_result: PolicyDecision | PolicyResult | None = None,
         audit: ToolAuditSink | None = None,
     ) -> ToolExecutionOutcome:
-        decision = normalize_policy_result(policy_result) if policy_result else self.evaluate_policy(invocation)
+        enriched_invocation = self._enrich_invocation(invocation)
+        decision = (
+            normalize_policy_result(policy_result) if policy_result else self.evaluate_policy(enriched_invocation)
+        )
+        auto_approved = (
+            decision.decision == PolicyDecision.REQUIRE_APPROVAL
+            and self.policy.should_auto_approve(enriched_invocation)
+        )
         events: list[ToolAuditEvent] = []
         self._record(
             events,
@@ -121,6 +128,8 @@ class ToolExecutor:
                     "decision": decision.decision.value,
                     "reason": decision.reason,
                     "rule": decision.rule_name,
+                    "auto_approved": auto_approved,
+                    "approval_mode": self.policy.approval_mode.value,
                 },
             ),
         )
@@ -136,20 +145,23 @@ class ToolExecutor:
                 continue_graph=decision.continue_graph,
             )
         if decision.decision == PolicyDecision.REQUIRE_APPROVAL:
-            self._record(
-                events,
-                audit,
-                ToolAuditEvent(
-                    ToolAuditKind.APPROVAL_REQUIRED,
-                    {
-                        "name": invocation.tool_name,
-                        "arguments": invocation.arguments,
-                        "reason": decision.reason,
-                        "rule": decision.rule_name,
-                    },
-                ),
-            )
-            approved = await self._approve(await self._with_preview(self._enrich_invocation(invocation)))
+            if auto_approved:
+                approved = ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
+            else:
+                self._record(
+                    events,
+                    audit,
+                    ToolAuditEvent(
+                        ToolAuditKind.APPROVAL_REQUIRED,
+                        {
+                            "name": invocation.tool_name,
+                            "arguments": invocation.arguments,
+                            "reason": decision.reason,
+                            "rule": decision.rule_name,
+                        },
+                    ),
+                )
+                approved = await self._approve(await self._with_preview(enriched_invocation))
             if not approved.approved:
                 result = self._denied_by_approval(invocation, decision, approved)
                 self._record(events, audit, self._denied_event(invocation, result))

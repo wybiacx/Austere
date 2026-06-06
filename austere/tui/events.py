@@ -99,6 +99,17 @@ def _on_policy_decided(event: Event) -> None:
     get_display().hide()
 
     name = str(event.payload.get("name", "tool"))
+    if decision == "require_approval" and event.payload.get("auto_approved"):
+        approval_mode = str(event.payload.get("approval_mode", "") or "").replace("_", " ")
+        suffix = f" {GLYPHS['label_sep']} {approval_mode}" if approval_mode else ""
+        get_console().print(
+            Text(
+                f"policy {GLYPHS['label_sep']} {name} {GLYPHS['label_sep']} auto approved{suffix}",
+                style="warning",
+            )
+        )
+        return
+
     reason = event.payload.get("reason", "") or event.payload.get("rule", "")
     label_style, rule_style, title = {
         "require_approval": ("warning", "left_rule.warning", "review required"),
