@@ -189,7 +189,7 @@ class WriteFileRenderer(ToolRenderer):
                 if not preview.diff:
                     note = preview.error or "(no textual diff)"
                     return Group(header, Text(""), Text(note, style="muted"))
-                return Group(header, Text(""), _render_review_diff(preview.diff))
+                return Group(header, Text(""), _render_review_diff(preview.diff, lang=_guess_lang(path)))
             # kind == "create": fall through to the new-content preview below.
 
         header = Text("new file", style="muted")
@@ -214,6 +214,7 @@ class UpdateFileRenderer(ToolRenderer):
         return _tool_head(self.name, path)
 
     def render_approval_detail(self, ctx):
+        path = str(ctx.arguments.get("path", "?"))
         old_text = ctx.arguments.get("old_text")
         new_text = ctx.arguments.get("new_text")
         if not isinstance(old_text, str) or not isinstance(new_text, str):
@@ -236,13 +237,14 @@ class UpdateFileRenderer(ToolRenderer):
             if preview.match_lines:
                 lines = ", ".join(str(n) for n in preview.match_lines)
                 header.append(f" · at line {lines}", style="muted")
-            return Group(header, Text(""), _render_review_diff(preview.diff))
+            preview_path = str(getattr(preview, "path", "") or path)
+            return Group(header, Text(""), _render_review_diff(preview.diff, lang=_guess_lang(preview_path)))
 
         # Fallback (no preview, e.g. headless attach failed): diff the raw
         # arguments. Real line numbers are unavailable, so this is best-effort.
         diff_lines = _arg_diff_lines(old_text, new_text)
         header = Text("diff (no file context)", style="muted")
-        return Group(header, Text(""), _render_review_diff("\n".join(diff_lines)))
+        return Group(header, Text(""), _render_review_diff("\n".join(diff_lines), lang=_guess_lang(path)))
 
     def approval_title_suffix(self, ctx):
         path = str(ctx.arguments.get("path", "") or "")
@@ -262,7 +264,11 @@ class UpdateFileRenderer(ToolRenderer):
         diff_text = parts[1] if len(parts) > 1 else ""
         if not diff_text.strip() or diff_text.strip() == "(no textual diff)":
             return head
-        return Group(head, Text(""), left_ruled(_render_review_diff(diff_text), rule_style="left_rule.tool"))
+        return Group(
+            head,
+            Text(""),
+            left_ruled(_render_review_diff(diff_text, lang=_guess_lang(path)), rule_style="left_rule.tool"),
+        )
 
 
 # ── execution ────────────────────────────────────────────────────────────────
@@ -626,7 +632,7 @@ def _line_no(old_no: str, new_no: str, sign: str) -> str:
     return old_no if sign == "-" else new_no
 
 
-def _render_review_diff(diff_text: str, cap: int = _APPROVAL_PREVIEW_LINES) -> RenderableType:
+def _render_review_diff(diff_text: str, cap: int = _APPROVAL_PREVIEW_LINES, lang: str = "text") -> RenderableType:
     """Render a unified diff as a line-numbered, color-coded review (git-style).
 
     One gutter column holds the line number; removed lines are red and show the
@@ -651,13 +657,31 @@ def _render_review_diff(diff_text: str, cap: int = _APPROVAL_PREVIEW_LINES) -> R
         table.add_row(
             Text(_line_no(old_no, new_no, sign), style=gutter_style),
             Text(sign, style=body_style),
-            Text(text, style=body_style),
+            _highlight_diff_text(text, lang),
             style=row_style,
         )
     omitted = len(rows) - len(shown)
     if omitted > 0:
         return Group(table, Text(f"… {omitted} more diff line(s)", style="muted"))
     return table
+
+
+def _highlight_diff_text(text: str, lang: str) -> Text:
+    if not text:
+        return Text("")
+    if lang == "text":
+        return Text(text)
+    highlighted = Syntax(
+        text,
+        lang,
+        theme="ansi_dark",
+        background_color=None,
+        line_numbers=False,
+        word_wrap=True,
+    ).highlight(text)
+    if highlighted.plain.endswith("\n"):
+        highlighted.rstrip_end(1)
+    return highlighted
 
 
 def _capped_code(text: str, lang: str, cap: int = _APPROVAL_PREVIEW_LINES) -> RenderableType:
@@ -668,7 +692,7 @@ def _capped_code(text: str, lang: str, cap: int = _APPROVAL_PREVIEW_LINES) -> Re
         lang,
         theme="ansi_dark",
         background_color="default",
-        line_numbers=False,
+        line_numbers=True,
         word_wrap=False,
     )
     omitted = len(lines) - min(len(lines), cap)

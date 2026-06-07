@@ -178,6 +178,18 @@ def test_write_file_approval_includes_full_content(recording_console):
     assert "last line" in out
 
 
+def test_write_file_approval_shows_line_numbers(recording_console):
+    ctx = ToolRenderContext(
+        name="write_file",
+        arguments={"path": "foo.py", "content": "def f():\n    return 1"},
+    )
+
+    out = _render_to_text(recording_console, get_renderer("write_file").render_approval_detail(ctx))
+
+    assert "1 def f():" in out
+    assert "2     return 1" in out
+
+
 def test_write_file_approval_title_suffix_is_path():
     ctx = ToolRenderContext(
         name="write_file",
@@ -286,6 +298,30 @@ def test_update_file_approval_uses_preview_diff_with_match_info(recording_consol
     assert "line 2" in out
     assert "return 1" in out
     assert "return 2" in out
+
+
+def test_update_file_approval_syntax_highlights_diff_body(recording_console):
+    preview = ToolPreview(
+        tool="update_file",
+        path="/ws/x.py",
+        kind="diff",
+        diff="@@ -1 +1 @@\n-def old_name():\n+def new_name():",
+        match_count=1,
+        expected=1,
+        match_lines=(1,),
+    )
+    ctx = ToolRenderContext(
+        name="update_file",
+        arguments={"path": "x.py", "old_text": "def old_name():", "new_text": "def new_name():"},
+        preview=preview,
+    )
+    rendered = get_renderer("update_file").render_approval_detail(ctx)
+    lines = recording_console.render_lines(rendered, recording_console.options, pad=False)
+    segments = [segment for line in lines for segment in line if segment.text == "def"]
+    styles = [str(segment.style) for segment in segments]
+
+    assert any("bright_blue" in style and "#590000" in style for style in styles)
+    assert any("bright_blue" in style and "#003806" in style for style in styles)
 
 
 def test_review_diff_renders_real_line_numbers(recording_console):
