@@ -13,3 +13,6 @@ wheels/
 .pytest_cache/
 .ruff_cache/
 .claude/
+
+# Understand Anything generated graph/cache
+.understand-anything/
