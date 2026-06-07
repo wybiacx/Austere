@@ -210,6 +210,7 @@ def _filesystem_config(mode: str, workspace: list[str] | None) -> MCPServerConfi
             "read_file": RiskLevel.READS_FS,
             "find_files": RiskLevel.READS_FS,
             "write_file": RiskLevel.WRITES_FS,
+            "preview_update_file": RiskLevel.READS_FS,
             "update_file": RiskLevel.WRITES_FS,
             "list_directory": RiskLevel.READS_FS,
             "grep": RiskLevel.READS_FS,

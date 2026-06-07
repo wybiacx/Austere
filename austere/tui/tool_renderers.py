@@ -258,18 +258,21 @@ class UpdateFileRenderer(ToolRenderer):
         if ctx.status != "ok":
             return _result_block("update_file", ctx.status, ctx.result_text, kind="error")
         path = str(ctx.arguments.get("path", "?"))
-        head = status_line("ok", "update_file", extra=path)
-        # The tool returns "<summary>\n<diff>"; surface the diff in the timeline
-        # so auto-approved edits still leave a visible record of what changed.
-        parts = ctx.result_text.split("\n", 1)
-        diff_text = parts[1] if len(parts) > 1 else ""
-        if not diff_text.strip() or diff_text.strip() == "(no textual diff)":
-            return head
-        return Group(
-            head,
-            Text(""),
-            left_ruled(_render_review_diff(diff_text, lang=_guess_lang(path)), rule_style="left_rule.tool"),
-        )
+        return _render_update_diff_result("update_file", path, ctx.result_text)
+
+
+class PreviewUpdateFileRenderer(ToolRenderer):
+    name = "preview_update_file"
+
+    def render_call(self, ctx):
+        path = str(ctx.arguments.get("path", "?"))
+        return _tool_head(self.name, path)
+
+    def render_result(self, ctx):
+        if ctx.status != "ok":
+            return _result_block("preview_update_file", ctx.status, ctx.result_text, kind="error")
+        path = str(ctx.arguments.get("path", "?"))
+        return _render_update_diff_result("preview_update_file", path, ctx.result_text)
 
 
 # ── execution ────────────────────────────────────────────────────────────────
@@ -488,6 +491,7 @@ def _register_builtins() -> None:
         GrepRenderer(),
         FileInfoRenderer(),
         WriteFileRenderer(),
+        PreviewUpdateFileRenderer(),
         UpdateFileRenderer(),
         RunBashRenderer(),
         BashAliasRenderer(),
@@ -574,6 +578,19 @@ def _result_block(
         parts.append(Text(f"… {omitted} more line(s)", style="muted"))
 
     return Group(head, Text(""), left_ruled(Group(*parts), rule_style=rule_style))
+
+
+def _render_update_diff_result(name: str, path: str, result_text: str):
+    head = status_line("ok", name, extra=path)
+    parts = result_text.split("\n", 1)
+    diff_text = parts[1] if len(parts) > 1 else ""
+    if not diff_text.strip() or diff_text.strip() == "(no textual diff)":
+        return head
+    return Group(
+        head,
+        Text(""),
+        left_ruled(_render_review_diff(diff_text, lang=_guess_lang(path)), rule_style="left_rule.tool"),
+    )
 
 
 def _arg_update_diff_lines(edits: list[object]) -> list[str]:

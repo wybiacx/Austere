@@ -4,6 +4,28 @@ from austere.core.tools.filesystem.toolset import FilesystemToolset
 from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
 
+_UPDATE_FILE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "path": {"type": "string"},
+        "edits": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "old_text": {"type": "string"},
+                    "new_text": {"type": "string"},
+                    "expected_replacements": {"type": "integer"},
+                },
+                "required": ["old_text", "new_text"],
+            },
+        },
+        "max_diff_chars": {"type": "integer"},
+        "encoding": {"type": "string"},
+    },
+    "required": ["path", "edits"],
+}
+
 
 def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolProvider:
     toolset = FilesystemToolset(mode=mode, workspace=workspace)
@@ -93,29 +115,16 @@ def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolPr
         preview=toolset.preview_write,
     )
     provider.register(
+        "preview_update_file",
+        "Preview exact text replacements for an existing file without writing.",
+        _UPDATE_FILE_SCHEMA,
+        toolset.preview_update_file,
+        risk=RiskLevel.READS_FS,
+    )
+    provider.register(
         "update_file",
         "Update an existing file by applying exact text replacements and return a unified diff.",
-        {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "edits": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "old_text": {"type": "string"},
-                            "new_text": {"type": "string"},
-                            "expected_replacements": {"type": "integer"},
-                        },
-                        "required": ["old_text", "new_text"],
-                    },
-                },
-                "max_diff_chars": {"type": "integer"},
-                "encoding": {"type": "string"},
-            },
-            "required": ["path", "edits"],
-        },
+        _UPDATE_FILE_SCHEMA,
         toolset.update_file,
         risk=RiskLevel.WRITES_FS,
         preview=toolset.preview_update,

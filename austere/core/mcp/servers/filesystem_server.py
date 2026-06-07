@@ -52,6 +52,22 @@ def write_file(path: str, content: str, encoding: str = "utf-8") -> str:
 
 
 @mcp.tool()
+def preview_update_file(
+    path: str,
+    edits: list[dict[str, Any]],
+    max_diff_chars: int = 20_000,
+    encoding: str = "utf-8",
+) -> str:
+    """Preview exact text replacements in an existing file without writing."""
+    return toolset.preview_update_file(
+        path=path,
+        edits=edits,
+        max_diff_chars=max_diff_chars,
+        encoding=encoding,
+    )
+
+
+@mcp.tool()
 def update_file(
     path: str,
     edits: list[dict[str, Any]],

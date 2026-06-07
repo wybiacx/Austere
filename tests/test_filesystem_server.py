@@ -159,6 +159,44 @@ def test_update_file_batch_rejects_overlapping_matches_without_write(monkeypatch
     assert "File was not changed" in result
 
 
+def test_preview_update_file_returns_diff_without_writing(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+    target = tmp_path / "note.txt"
+    target.write_text("alpha\nmiddle\nbeta\n", encoding="utf-8")
+
+    result = filesystem_server.preview_update_file(
+        "note.txt",
+        [
+            {"old_text": "alpha", "new_text": "ALPHA"},
+            {"old_text": "beta", "new_text": "BETA"},
+        ],
+    )
+
+    assert target.read_text(encoding="utf-8") == "alpha\nmiddle\nbeta\n"
+    assert "Preview update" in result
+    assert "2 edit(s), 2 replacement(s)" in result
+    assert "-alpha" in result
+    assert "+ALPHA" in result
+    assert "-beta" in result
+    assert "+BETA" in result
+
+
+def test_preview_update_file_mismatch_returns_hint_without_writing(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+    target = tmp_path / "note.txt"
+    target.write_text("def hello():\n    return 1\n", encoding="utf-8")
+
+    result = filesystem_server.preview_update_file(
+        "note.txt",
+        [{"old_text": "def  hello():", "new_text": "def hi():"}],
+    )
+
+    assert target.read_text(encoding="utf-8") == "def hello():\n    return 1\n"
+    assert "edit 1 old_text matched 0 time(s)" in result
+    assert "Hint:" in result
+    assert "closest existing text is line 1" in result
+
+
 def test_update_file_rejects_empty_old_text(monkeypatch, tmp_path):
     _use_host_workspace(monkeypatch, tmp_path)
     target = tmp_path / "note.txt"

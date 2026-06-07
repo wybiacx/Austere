@@ -219,6 +219,8 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert definitions["web_search"].risk == RiskLevel.NETWORK
     assert definitions["read_file"].risk == RiskLevel.READS_FS
     assert definitions["write_file"].risk == RiskLevel.WRITES_FS
+    assert definitions["preview_update_file"].risk == RiskLevel.READS_FS
+    assert definitions["update_file"].risk == RiskLevel.WRITES_FS
     assert definitions[execution_tool].risk == RiskLevel.RUNS_CODE
     assert definitions[output_tool].risk == RiskLevel.READS_FS
     assert definitions[kill_tool].risk == RiskLevel.RUNS_CODE
@@ -254,8 +256,14 @@ def test_mcp_filesystem_server_delegates_to_first_party_toolset(monkeypatch):
 
     calls = []
     monkeypatch.setattr(filesystem_server.toolset, "read_file", lambda **kwargs: calls.append(kwargs) or "ok")
+    monkeypatch.setattr(
+        filesystem_server.toolset,
+        "preview_update_file",
+        lambda **kwargs: calls.append(kwargs) or "preview ok",
+    )
 
     assert filesystem_server.read_file("note.txt", offset=2) == "ok"
+    assert filesystem_server.preview_update_file("note.txt", [{"old_text": "a", "new_text": "b"}]) == "preview ok"
     assert calls == [
         {
             "path": "note.txt",
@@ -263,7 +271,13 @@ def test_mcp_filesystem_server_delegates_to_first_party_toolset(monkeypatch):
             "limit": -1,
             "max_chars": filesystem_server.toolset._DEFAULT_MAX_CHARS,
             "encoding": "utf-8",
-        }
+        },
+        {
+            "path": "note.txt",
+            "edits": [{"old_text": "a", "new_text": "b"}],
+            "max_diff_chars": 20_000,
+            "encoding": "utf-8",
+        },
     ]
 
 
@@ -1083,6 +1097,7 @@ def test_m2_mcp_config_factory_builds_default_server_configs(monkeypatch):
     assert bash.args[:2] == ["-m", "austere.core.mcp.servers.bash_server"]
     assert filesystem.risk_overrides["find_files"] == RiskLevel.READS_FS
     assert filesystem.risk_overrides["write_file"] == RiskLevel.WRITES_FS
+    assert filesystem.risk_overrides["preview_update_file"] == RiskLevel.READS_FS
     assert filesystem.risk_overrides["update_file"] == RiskLevel.WRITES_FS
     assert bash.risk_overrides["bash"] == RiskLevel.RUNS_CODE
     # Background companion tools match the first-party risk levels: reading

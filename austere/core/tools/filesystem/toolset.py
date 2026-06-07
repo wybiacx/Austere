@@ -139,6 +139,21 @@ class FilesystemToolset:
             encoding=encoding,
         )
 
+    def preview_update_file(
+        self,
+        path: str,
+        edits: list[dict[str, Any]],
+        max_diff_chars: int = 20_000,
+        encoding: str = "utf-8",
+    ) -> str:
+        return self._call(
+            preview_update_file,
+            path=path,
+            edits=edits,
+            max_diff_chars=max_diff_chars,
+            encoding=encoding,
+        )
+
     def preview_update(
         self,
         path: str,
@@ -784,6 +799,27 @@ def _atomic_write(safe_path: str, data: str, encoding: str) -> None:
         raise
 
 
+def _format_update_result(prefix: str, prepared: _PreparedUpdate) -> str:
+    summary = (
+        f"{prefix} {prepared.safe_path}: {prepared.edit_count} edit(s), "
+        f"{prepared.match_count} replacement(s), {len(prepared.content)} -> {len(prepared.updated)} chars"
+    )
+    return summary + (f"\n{prepared.preview.diff}" if prepared.preview.diff else "\n(no textual diff)")
+
+
+def preview_update_file(
+    path: str,
+    edits: list[dict[str, Any]],
+    max_diff_chars: int = 20_000,
+    encoding: str = "utf-8",
+) -> str:
+    """Preview exact text replacements for an existing file without writing."""
+    prepared = _prepare_update(path, edits, max_diff_chars, encoding)
+    if prepared.message:
+        return prepared.message
+    return _format_update_result("Preview update", prepared)
+
+
 def update_file(
     path: str,
     edits: list[dict[str, Any]],
@@ -811,11 +847,7 @@ def update_file(
     except Exception as e:
         return f"Error writing file: {e}"
 
-    summary = (
-        f"Successfully updated {prepared.safe_path}: {prepared.edit_count} edit(s), "
-        f"{prepared.match_count} replacement(s), {len(prepared.content)} -> {len(prepared.updated)} chars"
-    )
-    return summary + (f"\n{prepared.preview.diff}" if prepared.preview.diff else "\n(no textual diff)")
+    return _format_update_result("Successfully updated", prepared)
 
 
 def preview_update(

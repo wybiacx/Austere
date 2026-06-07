@@ -46,6 +46,7 @@ def test_registry_returns_generic_for_unknown():
 def test_registry_finds_registered():
     assert get_renderer("read_file").name == "read_file"
     assert get_renderer("find_files").name == "find_files"
+    assert get_renderer("preview_update_file").name == "preview_update_file"
     assert get_renderer("update_file").name == "update_file"
     assert get_renderer("run_bash").name == "run_bash"
     assert get_renderer("bash").name == "bash"
@@ -118,6 +119,20 @@ def test_update_file_call_renders_path_without_args(recording_console):
     assert "path:" not in out
     assert "expected:" not in out
     assert "3" not in out
+
+
+def test_preview_update_file_call_renders_path_without_args(recording_console):
+    ctx = ToolRenderContext(
+        name="preview_update_file",
+        arguments={
+            "path": "src/main.rs",
+            "edits": [{"old_text": "a", "new_text": "b"}],
+        },
+    )
+    out = _render_to_text(recording_console, get_renderer("preview_update_file").render_call(ctx))
+    assert "tool · preview_update_file · src/main.rs" in out
+    assert "old_text" not in out
+    assert "new_text" not in out
 
 
 def test_list_directory_call_renders_depth_path(recording_console):
@@ -447,6 +462,20 @@ def test_update_file_result_shows_diff(recording_console):
     out = _render_to_text(recording_console, get_renderer("update_file").render_result(ctx))
 
     assert "update_file" in out
+    assert "foo" in out
+    assert "bar" in out
+
+
+def test_preview_update_file_result_shows_diff(recording_console):
+    ctx = ToolRenderContext(
+        name="preview_update_file",
+        status="ok",
+        result_text=("Preview update /ws/x.py: 1 edit(s), 1 replacement(s), 10 -> 10 chars\n@@ -1 +1 @@\n-foo\n+bar"),
+        arguments={"path": "x.py"},
+    )
+    out = _render_to_text(recording_console, get_renderer("preview_update_file").render_result(ctx))
+
+    assert "preview_update_file" in out
     assert "foo" in out
     assert "bar" in out
 
