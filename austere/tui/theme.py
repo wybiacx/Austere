@@ -46,11 +46,13 @@ ATELIER_THEME = Theme(
         "left_rule.danger": PALETTE["danger"],
         "code": f"{PALETTE['code_fg']}",
         "inline_code": f"{PALETTE['warning']} bold",
-        # diff: 用低饱和暗色背景标记增删行，避免审批面板里过亮刺眼。
+        # diff: 增删行用低饱和背景；行内真正变化的片段再用更亮背景强调。
         "diff.add": "default on #003806",
         "diff.add.gutter": f"{PALETTE['muted']} on #003806",
+        "diff.add.emphasis": "on #0a7a17",
         "diff.remove": "default on #590000",
         "diff.remove.gutter": f"{PALETTE['muted']} on #590000",
+        "diff.remove.emphasis": "on #a81818",
         "diff.hunk": "yellow bold",
         "diff.header": "bold",
         "diff.context": "default",

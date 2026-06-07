@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 from dataclasses import dataclass, field
@@ -28,6 +29,7 @@ from austere.tui.theme import GLYPHS
 _RESULT_PREVIEW_LINES = 12
 _APPROVAL_PREVIEW_LINES = 40
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
+_DIFF_TOKEN_RE = re.compile(r"\w+|\s+|[^\w\s]+", re.UNICODE)
 
 
 @dataclass
@@ -271,8 +273,7 @@ class PreviewUpdateFileRenderer(ToolRenderer):
     def render_result(self, ctx):
         if ctx.status != "ok":
             return _result_block("preview_update_file", ctx.status, ctx.result_text, kind="error")
-        path = str(ctx.arguments.get("path", "?"))
-        return _render_update_diff_result("preview_update_file", path, ctx.result_text)
+        return None
 
 
 # ── execution ────────────────────────────────────────────────────────────────
@@ -674,29 +675,116 @@ def _render_review_diff(diff_text: str, cap: int = _APPROVAL_PREVIEW_LINES, lang
     rows = _parse_unified_rows(diff_text)
     if not rows:
         return Text("(no textual diff)", style="muted")
+    emphasis_spans = _diff_emphasis_spans(rows)
     width = max(1, *(len(_line_no(old, new, sign)) for old, new, sign, _ in rows))
     shown = rows[:cap]
     table = Table.grid(padding=(0, 1), expand=True)
     table.add_column(width=width, justify="right", no_wrap=True)
     table.add_column(width=1, no_wrap=True)
     table.add_column(ratio=1, overflow="fold")
-    for old_no, new_no, sign, text in shown:
+    for index, (old_no, new_no, sign, text) in enumerate(shown):
         if sign == "gap":
             table.add_row(Text("⋮", style="diff.hunk"), Text(""), Text(""))
             continue
         body_style = {"+": "diff.add", "-": "diff.remove"}.get(sign, "diff.context")
         gutter_style = {"+": "diff.add.gutter", "-": "diff.remove.gutter"}.get(sign, "muted")
         row_style = body_style if sign in {"+", "-"} else None
+        body = _highlight_diff_text(text, lang)
+        emphasis_style = {"+": "diff.add.emphasis", "-": "diff.remove.emphasis"}.get(sign)
+        if emphasis_style:
+            for start, end in emphasis_spans.get(index, ()):
+                body.stylize(emphasis_style, start, end)
         table.add_row(
             Text(_line_no(old_no, new_no, sign), style=gutter_style),
             Text(sign, style=body_style),
-            _highlight_diff_text(text, lang),
+            body,
             style=row_style,
         )
     omitted = len(rows) - len(shown)
     if omitted > 0:
         return Group(table, Text(f"… {omitted} more diff line(s)", style="muted"))
     return table
+
+
+def _diff_emphasis_spans(rows: list[tuple[str, str, str, str]]) -> dict[int, list[tuple[int, int]]]:
+    spans: dict[int, list[tuple[int, int]]] = {}
+    index = 0
+    while index < len(rows):
+        sign = rows[index][2]
+        if sign not in {"+", "-"}:
+            index += 1
+            continue
+
+        block_start = index
+        while index < len(rows) and rows[index][2] in {"+", "-"}:
+            index += 1
+        changed = list(enumerate(rows[block_start:index], start=block_start))
+        removals = [(row_index, text) for row_index, (_, _, row_sign, text) in changed if row_sign == "-"]
+        additions = [(row_index, text) for row_index, (_, _, row_sign, text) in changed if row_sign == "+"]
+        if not removals or not additions:
+            for row_index, (_, _, _, text) in changed:
+                if text:
+                    spans.setdefault(row_index, []).append((0, len(text)))
+            continue
+
+        pair_count = min(len(removals), len(additions))
+        for offset in range(pair_count):
+            old_index, old_text = removals[offset]
+            new_index, new_text = additions[offset]
+            old_spans, new_spans = _changed_text_spans(old_text, new_text)
+            if old_spans:
+                spans[old_index] = old_spans
+            if new_spans:
+                spans[new_index] = new_spans
+        for row_index, text in removals[pair_count:] + additions[pair_count:]:
+            if text:
+                spans.setdefault(row_index, []).append((0, len(text)))
+    return spans
+
+
+def _changed_text_spans(old_text: str, new_text: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    old_spans: list[tuple[int, int]] = []
+    new_spans: list[tuple[int, int]] = []
+    old_tokens = _diff_tokens(old_text)
+    new_tokens = _diff_tokens(new_text)
+    matcher = difflib.SequenceMatcher(
+        a=[token for token, _, _ in old_tokens],
+        b=[token for token, _, _ in new_tokens],
+        autojunk=False,
+    )
+    for tag, old_start, old_end, new_start, new_end in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        old_spans.extend(_token_spans(old_tokens, old_start, old_end))
+        new_spans.extend(_token_spans(new_tokens, new_start, new_end))
+    return _merge_spans(old_spans), _merge_spans(new_spans)
+
+
+def _diff_tokens(text: str) -> list[tuple[str, int, int]]:
+    return [(match.group(0), match.start(), match.end()) for match in _DIFF_TOKEN_RE.finditer(text)]
+
+
+def _token_spans(tokens: list[tuple[str, int, int]], start: int, end: int) -> list[tuple[int, int]]:
+    selected = tokens[start:end]
+    if not selected:
+        return []
+    non_space = [(token_start, token_end) for token, token_start, token_end in selected if not token.isspace()]
+    if non_space:
+        return non_space
+    return [(selected[0][1], selected[-1][2])]
+
+
+def _merge_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    if not spans:
+        return []
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if not merged or start > merged[-1][1]:
+            merged.append((start, end))
+            continue
+        previous_start, previous_end = merged[-1]
+        merged[-1] = (previous_start, max(previous_end, end))
+    return merged
 
 
 def _highlight_diff_text(text: str, lang: str) -> Text:
