@@ -210,6 +210,8 @@ update_file
 
 默认风险分级中，`read_file` / `find_files` / `list_directory` / `grep` / `file_info` 是 `READS_FS`，`write_file` / `update_file` 是 `WRITES_FS`。host 模式把相对路径解析到第一个 workspace，并通过 realpath 限制路径不能逃出允许 workspace；sandbox 模式只接受相对路径，并限制在私有临时目录中。
 
+`update_file` 的写入契约是 `path` 加 `edits` 列表。每个 edit 包含精确匹配的 `old_text`、替换用的 `new_text` 和可选 `expected_replacements`（默认 1）；所有 edit 都先基于原始文件内容统一校验，任一匹配数不符或不同 edit 的匹配区间重叠都会拒绝整个调用，文件保持不变。校验通过后再一次性重建内容并原子写入，因此不会出现部分 edit 已落盘或前一个 edit 的 `new_text` 被后一个 edit 级联替换。
+
 ## First-party Providers
 
 Austere 默认使用内建 first-party provider，不启动本地 MCP server。safe provider 注册的 bounded safe tools 是：
@@ -260,7 +262,7 @@ codec 会保留 JSON-safe 值；bytes 用 base64；不可序列化对象降级�
 - `CONTENT`：不渲染，避免重复打印。
 - `RUN_PAUSED` / `RUN_COMPLETED`：收尾 streaming display。
 
-Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果默认静默；`write_file`、`update_file`、`bash`、兼容名 `run_bash`、以及 Windows `shell` 在 approval/result 阶段有专门渲染。`write_file` / `update_file` 的审批渲染优先消费 `ToolInvocation.preview`（`ToolExecutor` 审批前经 provider `preview()` 钩子附加的只读 `ToolPreview`，仅审批期存在、不进快照），把基于真实文件的 diff 渲染成带行号的 GitHub 风格 review（删除暗红底、新增暗绿底、字体原色）；没有 preview 时回退到参数级 diff（标注 “no file context”）。预览与执行复用同一套校验/diff 逻辑，保证审批所见即执行所做。
+Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果默认静默；`write_file`、`update_file`、`bash`、兼容名 `run_bash`、以及 Windows `shell` 在 approval/result 阶段有专门渲染。`write_file` / `update_file` 的审批渲染优先消费 `ToolInvocation.preview`（`ToolExecutor` 审批前经 provider `preview()` 钩子附加的只读 `ToolPreview`，仅审批期存在、不进快照），把基于真实文件的 diff 渲染成带行号的 GitHub 风格 review（删除暗红底、新增暗绿底、字体原色）；没有 preview 时回退到参数级 diff（标注 “no file context”，`update_file` 会按 `edits` 逐块生成 fallback diff）。预览与执行复用同一套校验/diff 逻辑，保证审批所见即执行所做。
 
 ## Bash sandbox
 

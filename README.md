@@ -188,7 +188,7 @@ bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 ru
 
 默认 filesystem server 提供 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。其中 `read_file` / `find_files` / `list_directory` / `grep` / `file_info` 标记为 `reads_fs`；`write_file` / `update_file` 标记为 `writes_fs`，默认需要审批。host 模式下相对路径以第一个 workspace 为根，绝对路径必须位于允许的 workspace 内；filesystem sandbox 模式只接受相对路径，并限制在私有临时目录中。
 
-`update_file` 按 `old_text` 精确匹配替换（匹配次数须等于 `expected_replacements`），采用原子写（临时文件 + rename，保留权限），0 匹配时返回包含最接近行 / CRLF 提示的 `Hint:` 便于自我纠正。审批 `write_file` / `update_file` 时，会基于真实文件计算一份只读预览，并以带行号、GitHub 风格的彩色 diff 呈现（删除行暗红底、新增行暗绿底，字体保持原色），保证审批所见即执行所做；`update_file` 成功结果也会在 timeline 展示 diff。
+`update_file` 接收 `edits` 列表，每个 edit 按 `old_text` 精确匹配替换为 `new_text`（匹配次数须等于该 edit 的 `expected_replacements`，默认 1）。所有 edit 都基于原始文件内容校验，重叠匹配会被拒绝；通过后采用原子写（临时文件 + rename，保留权限），0 匹配时返回包含最接近行 / CRLF 提示的 `Hint:` 便于自我纠正。审批 `write_file` / `update_file` 时，会基于真实文件计算一份只读预览，并以带行号、GitHub 风格的彩色 diff 呈现（删除行暗红底、新增行暗绿底，字体保持原色），保证审批所见即执行所做；`update_file` 成功结果也会在 timeline 展示 diff。
 
 ### Context 和限制
 

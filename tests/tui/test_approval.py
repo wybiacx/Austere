@@ -255,7 +255,7 @@ async def test_update_file_approval_includes_diff(recording_console, monkeypatch
 
     invocation = ToolInvocation(
         tool_name="update_file",
-        arguments={"path": "x.py", "old_text": "foo", "new_text": "bar"},
+        arguments={"path": "x.py", "edits": [{"old_text": "foo", "new_text": "bar"}]},
         run_id="run-1",
         node_id="tools",
     )

@@ -203,8 +203,10 @@ async def test_executor_policy_deny_skips_preflight():
         "Edit a file.",
         {"type": "object", "properties": {}},
         lambda: "ok",
-        preflight=lambda: calls.__setitem__("preflight", calls["preflight"] + 1)
-        or ToolPreflight(tool="edit", status="invalid", message="Error: no match"),
+        preflight=lambda: (
+            calls.__setitem__("preflight", calls["preflight"] + 1)
+            or ToolPreflight(tool="edit", status="invalid", message="Error: no match")
+        ),
     )
 
     outcome = await ToolExecutor(provider).execute(
@@ -234,7 +236,7 @@ async def test_executor_preflight_invalid_skips_approval_and_invoke():
             status="invalid",
             preview=ToolPreview(tool="edit", path="p", kind="error", error="expected 1 replacement(s), found 0"),
             message=(
-                "Error: update_file could not apply because old_text matched 0 time(s); expected 1. "
+                "Error: update_file could not apply because edit 1 old_text matched 0 time(s); expected 1. "
                 "File was not changed. Use read_file on this path to inspect the current content, "
                 "then retry with exact old_text."
             ),

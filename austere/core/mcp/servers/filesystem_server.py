@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
@@ -53,18 +54,14 @@ def write_file(path: str, content: str, encoding: str = "utf-8") -> str:
 @mcp.tool()
 def update_file(
     path: str,
-    old_text: str,
-    new_text: str,
-    expected_replacements: int = 1,
+    edits: list[dict[str, Any]],
     max_diff_chars: int = 20_000,
     encoding: str = "utf-8",
 ) -> str:
-    """Replace exact text in an existing file and return a unified diff."""
+    """Apply exact text replacements in an existing file and return a unified diff."""
     return toolset.update_file(
         path=path,
-        old_text=old_text,
-        new_text=new_text,
-        expected_replacements=expected_replacements,
+        edits=edits,
         max_diff_chars=max_diff_chars,
         encoding=encoding,
     )

@@ -215,15 +215,9 @@ class UpdateFileRenderer(ToolRenderer):
 
     def render_approval_detail(self, ctx):
         path = str(ctx.arguments.get("path", "?"))
-        old_text = ctx.arguments.get("old_text")
-        new_text = ctx.arguments.get("new_text")
-        if not isinstance(old_text, str) or not isinstance(new_text, str):
-            missing = [
-                key
-                for key in ("old_text", "new_text")
-                if not isinstance(ctx.arguments.get(key), str) or ctx.arguments.get(key) == ""
-            ]
-            return Text(f"missing arguments: {', '.join(missing) or 'old_text/new_text'}", style="danger")
+        edits = ctx.arguments.get("edits")
+        if not isinstance(edits, list) or not edits:
+            return Text("missing arguments: edits", style="danger")
 
         preview = ctx.preview
         # Preferred: a file-grounded preview with real line numbers and the true
@@ -232,8 +226,12 @@ class UpdateFileRenderer(ToolRenderer):
             if preview.kind == "error":
                 return Text(f"will not apply: {preview.error}", style="danger")
             count = preview.match_count
+            edit_count = getattr(preview, "edit_count", 0)
             header = Text()
-            header.append(f"{count} replacement(s)", style="warning" if count > 1 else "muted")
+            if edit_count > 1:
+                header.append(f"{edit_count} edit(s), {count} replacement(s)", style="warning")
+            else:
+                header.append(f"{count} replacement(s)", style="warning" if count > 1 else "muted")
             if preview.match_lines:
                 lines = ", ".join(str(n) for n in preview.match_lines)
                 header.append(f" · at line {lines}", style="muted")
@@ -242,16 +240,19 @@ class UpdateFileRenderer(ToolRenderer):
 
         # Fallback (no preview, e.g. headless attach failed): diff the raw
         # arguments. Real line numbers are unavailable, so this is best-effort.
-        diff_lines = _arg_diff_lines(old_text, new_text)
+        diff_lines = _arg_update_diff_lines(edits)
+        if not diff_lines:
+            return Text("missing arguments: edits", style="danger")
         header = Text("diff (no file context)", style="muted")
         return Group(header, Text(""), _render_review_diff("\n".join(diff_lines), lang=_guess_lang(path)))
 
     def approval_title_suffix(self, ctx):
         path = str(ctx.arguments.get("path", "") or "")
-        expected = ctx.arguments.get("expected_replacements", 1)
-        if expected == 1:
+        edits = ctx.arguments.get("edits")
+        edit_count = len(edits) if isinstance(edits, list) else 0
+        if edit_count <= 1:
             return path
-        return f"{path} · expected {expected}" if path else f"expected {expected}"
+        return f"{path} · {edit_count} edits" if path else f"{edit_count} edits"
 
     def render_result(self, ctx):
         if ctx.status != "ok":
@@ -575,15 +576,30 @@ def _result_block(
     return Group(head, Text(""), left_ruled(Group(*parts), rule_style=rule_style))
 
 
-def _arg_diff_lines(old_text: str, new_text: str) -> list[str]:
+def _arg_update_diff_lines(edits: list[object]) -> list[str]:
+    lines: list[str] = []
+    for index, edit in enumerate(edits, start=1):
+        if not isinstance(edit, dict):
+            return []
+        old_text = edit.get("old_text")
+        new_text = edit.get("new_text")
+        if not isinstance(old_text, str) or not isinstance(new_text, str):
+            return []
+        if lines:
+            lines.append("")
+        lines.extend(_arg_diff_lines(old_text, new_text, fromfile=f"edit {index} before", tofile=f"edit {index} after"))
+    return lines
+
+
+def _arg_diff_lines(old_text: str, new_text: str, *, fromfile: str = "before", tofile: str = "after") -> list[str]:
     import difflib
 
     return list(
         difflib.unified_diff(
             old_text.splitlines(),
             new_text.splitlines(),
-            fromfile="before",
-            tofile="after",
+            fromfile=fromfile,
+            tofile=tofile,
             lineterm="",
             n=3,
         )

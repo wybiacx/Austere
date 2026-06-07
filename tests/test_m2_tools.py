@@ -116,7 +116,7 @@ class PreflightErrorBatchLLM:
             yield StreamChunk(
                 delta_type="tool_call",
                 tool_index=0,
-                tool_args='{"path": "x.txt", "old_text": "missing", "new_text": "replacement"}',
+                tool_args='{"path": "x.txt", "edits": [{"old_text": "missing", "new_text": "replacement"}]}',
             )
             yield StreamChunk(delta_type="tool_call", tool_index=1, tool_id="call_2")
             yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="echo")
@@ -451,7 +451,7 @@ async def test_m2_preflight_invalid_returns_error_observation_without_stopping_b
     approvals = []
     provider = LocalToolProvider()
 
-    def edit_tool(path, old_text, new_text):
+    def edit_tool(path, edits):
         raise AssertionError("preflight invalid edit must not invoke provider")
 
     provider.register(
@@ -461,19 +461,28 @@ async def test_m2_preflight_invalid_returns_error_observation_without_stopping_b
             "type": "object",
             "properties": {
                 "path": {"type": "string"},
-                "old_text": {"type": "string"},
-                "new_text": {"type": "string"},
+                "edits": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "old_text": {"type": "string"},
+                            "new_text": {"type": "string"},
+                        },
+                        "required": ["old_text", "new_text"],
+                    },
+                },
             },
-            "required": ["path", "old_text", "new_text"],
+            "required": ["path", "edits"],
         },
         edit_tool,
         risk=RiskLevel.WRITES_FS,
-        preflight=lambda path, old_text, new_text: ToolPreflight(
+        preflight=lambda path, edits: ToolPreflight(
             tool="edit",
             status="invalid",
             preview=ToolPreview(tool="edit", path=path, kind="error", error="expected 1 replacement(s), found 0"),
             message=(
-                "Error: update_file could not apply because old_text matched 0 time(s); expected 1. "
+                "Error: update_file could not apply because edit 1 old_text matched 0 time(s); expected 1. "
                 "File was not changed. Use read_file on this path to inspect the current content, "
                 "then retry with exact old_text."
             ),

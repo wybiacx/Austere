@@ -94,18 +94,27 @@ def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolPr
     )
     provider.register(
         "update_file",
-        "Update an existing file by replacing exact text and return a unified diff.",
+        "Update an existing file by applying exact text replacements and return a unified diff.",
         {
             "type": "object",
             "properties": {
                 "path": {"type": "string"},
-                "old_text": {"type": "string"},
-                "new_text": {"type": "string"},
-                "expected_replacements": {"type": "integer"},
+                "edits": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "old_text": {"type": "string"},
+                            "new_text": {"type": "string"},
+                            "expected_replacements": {"type": "integer"},
+                        },
+                        "required": ["old_text", "new_text"],
+                    },
+                },
                 "max_diff_chars": {"type": "integer"},
                 "encoding": {"type": "string"},
             },
-            "required": ["path", "old_text", "new_text"],
+            "required": ["path", "edits"],
         },
         toolset.update_file,
         risk=RiskLevel.WRITES_FS,

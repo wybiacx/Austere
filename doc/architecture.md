@@ -62,7 +62,7 @@ CLI 默认启用内建 first-party host tools，workspace 是当前目录。host
 - `prompt.py`：保留 `PROMPT_STYLE` / `V2CommandCompleter` / `_build_select_app` 等无状态数据与辅助；session 生命周期已收进 `TerminalFrontend`
 - `renderer.py`：banner、help、stats、messages、run replay 等静态屏函数（被 TerminalFrontend 的 `print_*` 方法包装）；只消费 `austere.app.views` 的 view-model dataclass，不读 `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`。`tests/test_app_views.py` 用 grep 守这条契约
 
-approval 面板是 `TerminalFrontend.request_tool_approval` 的一部分，不再是独立模块（旧 `tui/approval.py` 和 `tui/state.py` 已删除）。auto-approve 短路在 `ToolExecutor._approve` 中根据 `PolicySet.approval_mode` 完成，支持 `manual` / `fs_auto` / `auto`，UI 只负责切换这个模式。需要审批时，`ToolExecutor` 会先经 provider 的可选 `preview(name, args)` 钩子取得只读 `ToolPreview`（`austere.core.tools.preview`）并附加到 `ToolInvocation.preview`——best-effort、仅审批期存在、不进 snapshot；`update_file` / `write_file` 的 preview 复用工具自身的校验与 diff 逻辑（保证审批所见即执行所做），TUI 据此渲染基于真实文件、带行号的 GitHub 风格 review diff。plan clarification/review 面板分别是独立的 `TerminalFrontend.request_plan_clarification` / `TerminalFrontend.request_plan_review`，返回 answer/defer/cancel 或 approve/reject/chat/defer/cancel，不绑定 Shift+Tab auto-approve。
+approval 面板是 `TerminalFrontend.request_tool_approval` 的一部分，不再是独立模块（旧 `tui/approval.py` 和 `tui/state.py` 已删除）。auto-approve 短路在 `ToolExecutor._approve` 中根据 `PolicySet.approval_mode` 完成，支持 `manual` / `fs_auto` / `auto`，UI 只负责切换这个模式。需要审批时，`ToolExecutor` 会先经 provider 的可选 `preview(name, args)` 钩子取得只读 `ToolPreview`（`austere.core.tools.preview`）并附加到 `ToolInvocation.preview`——best-effort、仅审批期存在、不进 snapshot；`update_file` / `write_file` 的 preview 复用工具自身的校验与 diff 逻辑（保证审批所见即执行所做），TUI 据此渲染基于真实文件、带行号的 GitHub 风格 review diff。`update_file` 没有 preview 时按 `edits` 逐块渲染参数级 fallback diff。plan clarification/review 面板分别是独立的 `TerminalFrontend.request_plan_clarification` / `TerminalFrontend.request_plan_review`，返回 answer/defer/cancel 或 approve/reject/chat/defer/cancel，不绑定 Shift+Tab auto-approve。
 
 运行中的轮次可以按 `Esc` 请求停止。终端实现只把按键转成 `StopSignal`，app 层 `repl.py` 负责取消 graph task 并把 `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` 写入 `RunState.data`。TUI 的 stop listener 会在普通 prompt 或审批菜单持有终端输入时让出，避免两个 prompt_toolkit reader 同时消费 stdin；审批菜单中的 `Esc` / `Ctrl-C` 仍只表示取消当前审批。
 
@@ -117,7 +117,7 @@ LLM stream 阶段收到用户 stop 时，`LLMNode` 保存已生成的可见文�
 
 MCP provider 支持 stdio 和 streamable-http transport，用户 JSON 配置支持 bearer auth、headers、环境变量占位、server default risk 和 per-tool risk override。
 
-filesystem MCP server 暴露 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。默认配置把前五个标为 `READS_FS`，把 `write_file` / `update_file` 标为 `WRITES_FS`。host 模式把相对路径解析到第一个 workspace，并限制所有真实路径位于允许 workspace 内；sandbox 模式只接受相对路径，并限制在私有临时目录中。
+filesystem MCP server 暴露 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。默认配置把前五个标为 `READS_FS`，把 `write_file` / `update_file` 标为 `WRITES_FS`。host 模式把相对路径解析到第一个 workspace，并限制所有真实路径位于允许 workspace 内；sandbox 模式只接受相对路径，并限制在私有临时目录中。`update_file` 接收 `path` 和 `edits` 列表，所有 edit 基于原始文件统一校验，匹配数不符或区间重叠时整体拒绝；通过后一次性原子写入。
 
 bash MCP server 提供多层防护：workspace path guard、命令 blocklist、rm 目标检查、资源限制、敏感环境过滤、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程组清理、bounded timeout cleanup 和输出截断。sandbox 模式要求 Linux `unshare --net`，缺失时会启动失败；host 模式不承诺网络隔离。Windows 使用 `shell_server`/`shell`，通过 PowerShell/cmd 后端执行命令，具备敏感 env 过滤、workspace path guard、命令 blocklist、删除目标检查、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程树超时清理、bounded timeout cleanup 和输出截断，但只支持 host 模式。它们都不是完整文件系统沙箱；更强隔离需要 mount/pid namespace 或 OS-specific sandbox。
 

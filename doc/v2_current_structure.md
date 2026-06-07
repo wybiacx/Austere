@@ -175,7 +175,7 @@ web_search
 
 `MCPToolProvider` 仅在用户显式提供 `--mcp-config` 时追加外部工具，支持 stdio 和 streamable-http；配置加载器支持 `${ENV}`、`${AUSTERE_PYTHON}`、headers、bearer auth、server default risk 和 per-tool risk override。
 
-内建 filesystem provider 提供 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。前五个标为 `READS_FS`，`write_file` / `update_file` 标为 `WRITES_FS`。host 模式下相对路径以第一个 workspace 为根；sandbox 模式只接受相对路径，并限制在私有临时目录中。
+内建 filesystem provider 提供 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`write_file`、`update_file`。前五个标为 `READS_FS`，`write_file` / `update_file` 标为 `WRITES_FS`。host 模式下相对路径以第一个 workspace 为根；sandbox 模式只接受相对路径，并限制在私有临时目录中。`update_file` 的 schema 只接受 `path` 和 `edits` 列表；每个 edit 包含 `old_text`、`new_text` 和可选 `expected_replacements`，所有 edit 基于原始文件统一校验，匹配数不符或区间重叠时整体拒绝且不写文件。
 
 POSIX 执行工具的 schema 名称是 `bash`。Windows 执行工具的 schema 名称是 `shell`。TUI renderer registry 同时包含 `bash`、`shell` 和历史兼容名 `run_bash`。执行工具还支持 `run_in_background`（后台启动并返回 task id），配套 `bash_output` / `shell_output`（`READS_FS`）读增量日志、`bash_kill` / `shell_kill`（`RUNS_CODE`）停止任务。
 
@@ -213,7 +213,7 @@ POSIX 执行工具的 schema 名称是 `bash`。Windows 执行工具的 schema �
 - `THINKING_DELTA` 显示 spinner，不打印原始 reasoning
 - tool call/result 通过 `tool_renderers.py` 注册表渲染
 - read-only filesystem 成功结果默认静默
-- `write_file` / `update_file` 在 approval 阶段展示基于真实文件计算的 `ToolPreview`（带行号、GitHub 风格的彩色 review diff：删除行暗红底、新增行暗绿底、字体保持原色），preview 由 `ToolExecutor` 在审批前通过 provider 的 `preview()` 钩子附加、仅审批期存在、不写入快照；`update_file` 的 result 阶段也会展示 diff，使 auto-approve 的修改在 timeline 留痕
+- `write_file` / `update_file` 在 approval 阶段展示基于真实文件计算的 `ToolPreview`（带行号、GitHub 风格的彩色 review diff：删除行暗红底、新增行暗绿底、字体保持原色），preview 由 `ToolExecutor` 在审批前通过 provider 的 `preview()` 钩子附加、仅审批期存在、不写入快照；`update_file` 没有 preview 时按 `edits` 逐块生成参数级 fallback diff，result 阶段也会展示 diff，使 auto-approve 的修改在 timeline 留痕
 - `bash` / `run_bash` / `shell` 在 approval 阶段展示完整命令，result 阶段解析尾部 `[exit code: N]`
 - `POLICY_DECIDED(allow)` 静默，`POLICY_DECIDED(require_approval|deny)` 渲染提示
 - `CONTENT` 不渲染，避免和 `TEXT_DELTA` 重复

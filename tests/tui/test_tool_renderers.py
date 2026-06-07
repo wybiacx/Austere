@@ -110,9 +110,7 @@ def test_update_file_call_renders_path_without_args(recording_console):
         name="update_file",
         arguments={
             "path": "src/main.rs",
-            "old_text": "a",
-            "new_text": "b",
-            "expected_replacements": 3,
+            "edits": [{"old_text": "a", "new_text": "b", "expected_replacements": 3}],
         },
     )
     out = _render_to_text(recording_console, get_renderer("update_file").render_call(ctx))
@@ -259,7 +257,7 @@ def test_guess_lang_covers_common_file_types():
 def test_update_file_approval_includes_diff(recording_console):
     ctx = ToolRenderContext(
         name="update_file",
-        arguments={"path": "x.py", "old_text": "foo", "new_text": "bar"},
+        arguments={"path": "x.py", "edits": [{"old_text": "foo", "new_text": "bar"}]},
     )
     rendered = get_renderer("update_file").render_approval_detail(ctx)
     out = _render_to_text(recording_console, rendered)
@@ -271,7 +269,7 @@ def test_update_file_approval_includes_diff(recording_console):
 def test_update_file_approval_title_suffix_is_path():
     ctx = ToolRenderContext(
         name="update_file",
-        arguments={"path": "x.py", "old_text": "foo", "new_text": "bar"},
+        arguments={"path": "x.py", "edits": [{"old_text": "foo", "new_text": "bar"}]},
     )
 
     assert get_renderer("update_file").approval_title_suffix(ctx) == "x.py"
@@ -289,7 +287,7 @@ def test_update_file_approval_uses_preview_diff_with_match_info(recording_consol
     )
     ctx = ToolRenderContext(
         name="update_file",
-        arguments={"path": "x.py", "old_text": "    return 1", "new_text": "    return 2"},
+        arguments={"path": "x.py", "edits": [{"old_text": "    return 1", "new_text": "    return 2"}]},
         preview=preview,
     )
     out = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))
@@ -312,7 +310,7 @@ def test_update_file_approval_syntax_highlights_diff_body(recording_console):
     )
     ctx = ToolRenderContext(
         name="update_file",
-        arguments={"path": "x.py", "old_text": "def old_name():", "new_text": "def new_name():"},
+        arguments={"path": "x.py", "edits": [{"old_text": "def old_name():", "new_text": "def new_name():"}]},
         preview=preview,
     )
     rendered = get_renderer("update_file").render_approval_detail(ctx)
@@ -380,13 +378,41 @@ def test_update_file_approval_flags_multiple_replacements(recording_console):
     )
     ctx = ToolRenderContext(
         name="update_file",
-        arguments={"path": "x.py", "old_text": "a", "new_text": "b"},
+        arguments={"path": "x.py", "edits": [{"old_text": "a", "new_text": "b", "expected_replacements": 3}]},
         preview=preview,
     )
     out = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))
 
     assert "3 replacement(s)" in out
     assert "line 2, 5, 9" in out
+
+
+def test_update_file_approval_flags_multiple_edits(recording_console):
+    preview = ToolPreview(
+        tool="update_file",
+        path="/ws/x.py",
+        kind="diff",
+        diff="@@ -1,3 +1,3 @@\n-a\n+A\n b\n-c\n+C",
+        edit_count=2,
+        match_count=2,
+        expected=2,
+        match_lines=(1, 3),
+    )
+    ctx = ToolRenderContext(
+        name="update_file",
+        arguments={
+            "path": "x.py",
+            "edits": [
+                {"old_text": "a", "new_text": "A"},
+                {"old_text": "c", "new_text": "C"},
+            ],
+        },
+        preview=preview,
+    )
+    out = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))
+
+    assert "2 edit(s), 2 replacement(s)" in out
+    assert "line 1, 3" in out
 
 
 def test_update_file_approval_shows_preview_error(recording_console):
@@ -400,7 +426,7 @@ def test_update_file_approval_shows_preview_error(recording_console):
     )
     ctx = ToolRenderContext(
         name="update_file",
-        arguments={"path": "x.py", "old_text": "foo", "new_text": "bar"},
+        arguments={"path": "x.py", "edits": [{"old_text": "foo", "new_text": "bar"}]},
         preview=preview,
     )
     out = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))

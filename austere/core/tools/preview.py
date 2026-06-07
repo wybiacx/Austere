@@ -27,6 +27,7 @@ class ToolPreview:
     kind: str
     diff: str = ""
     content: str = ""
+    edit_count: int = 0
     match_count: int = 0
     expected: int = 1
     match_lines: tuple[int, ...] = field(default_factory=tuple)
