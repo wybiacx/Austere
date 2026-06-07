@@ -14,6 +14,7 @@ from typing import Any
 from rich.console import Group, RenderableType
 from rich.markdown import Markdown
 from rich.syntax import Syntax
+from rich.table import Table
 from rich.text import Text
 
 from austere.tui.layout import (
@@ -636,22 +637,27 @@ def _render_review_diff(diff_text: str, cap: int = _APPROVAL_PREVIEW_LINES) -> R
         return Text("(no textual diff)", style="muted")
     width = max(1, *(len(_line_no(old, new, sign)) for old, new, sign, _ in rows))
     shown = rows[:cap]
-    out = Text()
-    for index, (old_no, new_no, sign, text) in enumerate(shown):
-        if index:
-            out.append("\n")
+    table = Table.grid(padding=(0, 1), expand=True)
+    table.add_column(width=width, justify="right", no_wrap=True)
+    table.add_column(width=1, no_wrap=True)
+    table.add_column(ratio=1, overflow="fold")
+    for old_no, new_no, sign, text in shown:
         if sign == "gap":
-            out.append(f"{'⋮':>{width}}", style="diff.hunk")
+            table.add_row(Text("⋮", style="diff.hunk"), Text(""), Text(""))
             continue
         body_style = {"+": "diff.add", "-": "diff.remove"}.get(sign, "diff.context")
         gutter_style = {"+": "diff.add.gutter", "-": "diff.remove.gutter"}.get(sign, "muted")
-        out.append(f"{_line_no(old_no, new_no, sign):>{width}} ", style=gutter_style)
-        out.append(f"{sign} ", style=body_style)
-        out.append(text, style=body_style)
+        row_style = body_style if sign in {"+", "-"} else None
+        table.add_row(
+            Text(_line_no(old_no, new_no, sign), style=gutter_style),
+            Text(sign, style=body_style),
+            Text(text, style=body_style),
+            style=row_style,
+        )
     omitted = len(rows) - len(shown)
     if omitted > 0:
-        out.append(f"\n… {omitted} more diff line(s)", style="muted")
-    return out
+        return Group(table, Text(f"… {omitted} more diff line(s)", style="muted"))
+    return table
 
 
 def _capped_code(text: str, lang: str, cap: int = _APPROVAL_PREVIEW_LINES) -> RenderableType:

@@ -299,15 +299,37 @@ def test_review_diff_renders_real_line_numbers(recording_console):
     assert "11" in out
 
 
-def test_review_diff_styles_added_and_removed_gutters():
-    diff = "@@ -1 +1 @@\n-old\n+new"
-    rendered = _render_review_diff(diff)
-    styles = [str(span.style) for span in rendered.spans]
+def test_review_diff_wraps_long_lines_without_mixing_gutter(recording_console):
+    recording_console.width = 32
+    diff = "@@ -1 +1 @@\n-" + ("old_" * 20) + "\n+" + ("new_" * 20)
 
-    assert "diff.remove.gutter" in styles
-    assert "diff.remove" in styles
-    assert "diff.add.gutter" in styles
-    assert "diff.add" in styles
+    out = _render_to_text(recording_console, _render_review_diff(diff))
+    lines = out.splitlines()
+
+    assert lines[0].startswith("1 - old_")
+    assert lines[1].startswith("    old_")
+    assert lines[1][0].isspace()
+    assert not lines[1].lstrip().startswith(("-", "+"))
+    assert lines[3].startswith("1 + new_")
+    assert lines[4].startswith("    new_")
+    assert lines[4][0].isspace()
+    assert not lines[4].lstrip().startswith(("-", "+"))
+
+
+def test_review_diff_styles_full_changed_rows(recording_console):
+    recording_console.width = 32
+    rendered = _render_review_diff("@@ -1 +1 @@\n-" + ("old_" * 20) + "\n+" + ("new_" * 20))
+    lines = recording_console.render_lines(rendered, recording_console.options, pad=False)
+
+    removed_lines = [line for line in lines if "old_" in "".join(segment.text for segment in line)]
+    added_lines = [line for line in lines if "new_" in "".join(segment.text for segment in line)]
+
+    assert len(removed_lines) > 1
+    assert len(added_lines) > 1
+    for line in removed_lines:
+        assert all("#590000" in str(segment.style) for segment in line if segment.text)
+    for line in added_lines:
+        assert all("#003806" in str(segment.style) for segment in line if segment.text)
 
 
 def test_update_file_approval_flags_multiple_replacements(recording_console):
