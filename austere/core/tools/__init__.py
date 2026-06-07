@@ -5,6 +5,7 @@ from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.outcome import ToolAuditEvent, ToolExecutionOutcome
+from austere.core.tools.preview import ToolPreflight, ToolPreview
 from austere.core.tools.result import ToolResult
 
 __all__ = [
@@ -15,6 +16,8 @@ __all__ = [
     "ToolExecutionOutcome",
     "ToolInvocation",
     "ToolObservation",
+    "ToolPreflight",
+    "ToolPreview",
     "ToolResult",
     "build_local_provider",
 ]

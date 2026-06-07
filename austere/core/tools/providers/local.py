@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from austere.core.artifacts import Artifact
-from austere.core.tools.preview import ToolPreview
+from austere.core.tools.preview import ToolPreflight, ToolPreview
 from austere.core.tools.providers.base import RiskLevel, ToolDefinition, ToolProvider
 from austere.core.tools.result import ToolResult
 
@@ -16,6 +16,7 @@ class LocalToolProvider(ToolProvider):
         self._definitions: dict[str, ToolDefinition] = {}
         self._tools: dict[str, Callable[..., Any]] = {}
         self._previews: dict[str, Callable[..., ToolPreview]] = {}
+        self._preflights: dict[str, Callable[..., ToolPreflight]] = {}
         self.provider_name = provider_name
 
     def register(
@@ -27,6 +28,7 @@ class LocalToolProvider(ToolProvider):
         *,
         risk: RiskLevel = RiskLevel.SAFE,
         preview: Callable[..., ToolPreview] | None = None,
+        preflight: Callable[..., ToolPreflight] | None = None,
     ) -> None:
         self._definitions[name] = ToolDefinition(
             name=name,
@@ -38,6 +40,8 @@ class LocalToolProvider(ToolProvider):
         self._tools[name] = func
         if preview is not None:
             self._previews[name] = preview
+        if preflight is not None:
+            self._preflights[name] = preflight
 
     def list(self) -> list[ToolDefinition]:
         return list(self._definitions.values())
@@ -71,6 +75,15 @@ class LocalToolProvider(ToolProvider):
             return None
         # Preview reads the target file; offload like invoke so it never blocks
         # the event loop, and so a bad-arguments TypeError never aborts approval.
+        try:
+            return await asyncio.to_thread(func, **arguments)
+        except Exception:
+            return None
+
+    async def preflight(self, name: str, arguments: dict[str, Any]) -> ToolPreflight | None:
+        func = self._preflights.get(name)
+        if func is None:
+            return None
         try:
             return await asyncio.to_thread(func, **arguments)
         except Exception:

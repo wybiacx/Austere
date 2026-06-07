@@ -14,6 +14,7 @@ to the enriched invocation only for the duration of the approval prompt).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 
 @dataclass(frozen=True)
@@ -31,3 +32,11 @@ class ToolPreview:
     match_lines: tuple[int, ...] = field(default_factory=tuple)
     truncated: bool = False
     error: str = ""
+
+
+@dataclass(frozen=True)
+class ToolPreflight:
+    tool: str
+    status: Literal["ok", "invalid"]
+    preview: ToolPreview | None = None
+    message: str = ""

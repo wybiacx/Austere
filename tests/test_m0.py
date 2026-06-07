@@ -191,6 +191,147 @@ async def test_executor_attaches_preview_before_approval():
 
 
 @pytest.mark.asyncio
+async def test_executor_policy_deny_skips_preflight():
+    from austere.core.tools.invocation import ToolInvocation
+    from austere.core.tools.policy.set import PolicyDecision
+    from austere.core.tools.preview import ToolPreflight
+
+    calls = {"preflight": 0}
+    provider = LocalToolProvider()
+    provider.register(
+        "edit",
+        "Edit a file.",
+        {"type": "object", "properties": {}},
+        lambda: "ok",
+        preflight=lambda: calls.__setitem__("preflight", calls["preflight"] + 1)
+        or ToolPreflight(tool="edit", status="invalid", message="Error: no match"),
+    )
+
+    outcome = await ToolExecutor(provider).execute(
+        ToolInvocation(tool_name="edit", arguments={}, run_id="r", node_id="n"),
+        policy_result=PolicyDecision.DENY,
+    )
+
+    assert calls["preflight"] == 0
+    assert outcome.result.status == "denied"
+
+
+@pytest.mark.asyncio
+async def test_executor_preflight_invalid_skips_approval_and_invoke():
+    from austere.core.tools.invocation import ToolInvocation
+    from austere.core.tools.policy.set import PolicyDecision
+    from austere.core.tools.preview import ToolPreflight, ToolPreview
+
+    calls = {"approval": 0, "invoke": 0}
+    provider = LocalToolProvider()
+    provider.register(
+        "edit",
+        "Edit a file.",
+        {"type": "object", "properties": {}},
+        lambda: calls.__setitem__("invoke", calls["invoke"] + 1) or "ok",
+        preflight=lambda: ToolPreflight(
+            tool="edit",
+            status="invalid",
+            preview=ToolPreview(tool="edit", path="p", kind="error", error="expected 1 replacement(s), found 0"),
+            message=(
+                "Error: update_file could not apply because old_text matched 0 time(s); expected 1. "
+                "File was not changed. Use read_file on this path to inspect the current content, "
+                "then retry with exact old_text."
+            ),
+        ),
+    )
+
+    def approve(_invocation):
+        calls["approval"] += 1
+        return True
+
+    outcome = await ToolExecutor(provider, approval_callback=approve).execute(
+        ToolInvocation(tool_name="edit", arguments={}, run_id="r", node_id="n"),
+        policy_result=PolicyDecision.REQUIRE_APPROVAL,
+    )
+
+    assert calls == {"approval": 0, "invoke": 0}
+    assert outcome.result.status == "error"
+    assert "File was not changed" in outcome.result.text
+    assert "Use read_file on this path" in outcome.result.text
+    assert outcome.result.metadata["preflight_status"] == "invalid"
+
+
+@pytest.mark.asyncio
+async def test_executor_preflight_ok_reuses_preview_for_manual_approval():
+    from austere.core.tools.approval import ToolApprovalResult
+    from austere.core.tools.invocation import ToolInvocation
+    from austere.core.tools.policy.set import PolicyDecision
+    from austere.core.tools.preview import ToolPreflight, ToolPreview
+
+    preview = ToolPreview(tool="edit", path="p", kind="diff", diff="d", match_lines=(3,))
+    provider = LocalToolProvider()
+    provider.register(
+        "edit",
+        "Edit a file.",
+        {"type": "object", "properties": {}},
+        lambda: "ok",
+        preview=lambda: ToolPreview(tool="edit", path="p", kind="diff", diff="fallback"),
+        preflight=lambda: ToolPreflight(tool="edit", status="ok", preview=preview),
+    )
+    seen = {}
+
+    async def callback(invocation: ToolInvocation) -> ToolApprovalResult:
+        seen["preview"] = invocation.preview
+        return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
+
+    await ToolExecutor(provider, approval_callback=callback).execute(
+        ToolInvocation(tool_name="edit", arguments={}, run_id="r", node_id="n"),
+        policy_result=PolicyDecision.REQUIRE_APPROVAL,
+    )
+
+    assert seen["preview"] is preview
+
+
+@pytest.mark.asyncio
+async def test_executor_preflight_ok_auto_approval_invokes_without_callback():
+    from austere.core.tools.invocation import ToolInvocation
+    from austere.core.tools.policy import ApprovalMode, PolicyDecision, PolicyRule, PolicySet
+    from austere.core.tools.preview import ToolPreflight, ToolPreview
+    from austere.core.tools.providers import RiskLevel
+
+    calls = {"approval": 0, "invoke": 0}
+    provider = LocalToolProvider()
+    provider.register(
+        "edit",
+        "Edit a file.",
+        {"type": "object", "properties": {}},
+        lambda: calls.__setitem__("invoke", calls["invoke"] + 1) or "ok",
+        risk=RiskLevel.WRITES_FS,
+        preflight=lambda: ToolPreflight(
+            tool="edit",
+            status="ok",
+            preview=ToolPreview(tool="edit", path="p", kind="diff", diff="d"),
+        ),
+    )
+    policy = PolicySet(
+        [
+            PolicyRule(
+                decision=PolicyDecision.REQUIRE_APPROVAL,
+                risks=frozenset({RiskLevel.WRITES_FS}),
+                name="writes",
+            )
+        ],
+        approval_mode=ApprovalMode.FS_AUTO,
+    )
+
+    outcome = await ToolExecutor(
+        provider,
+        policy=policy,
+        approval_callback=lambda _invocation: calls.__setitem__("approval", calls["approval"] + 1) or False,
+    ).execute(ToolInvocation(tool_name="edit", arguments={}, run_id="r", node_id="n"))
+
+    assert calls == {"approval": 0, "invoke": 1}
+    assert outcome.result.status == "ok"
+    assert outcome.result.text == "ok"
+
+
+@pytest.mark.asyncio
 async def test_graph_engine_records_failed_node_step_and_event():
     run = Run(id="run_fail", memory=MemoryStore())
     graph = Graph(nodes={"fail": FailingNode()}, entry="fail")

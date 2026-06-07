@@ -104,6 +104,33 @@ class TwoToolThenFinalLLM:
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
 
+class PreflightErrorBatchLLM:
+    def __init__(self):
+        self.calls = 0
+
+    async def generate_stream(self, messages, tools=None):
+        self.calls += 1
+        if self.calls == 1:
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="call_1")
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="edit")
+            yield StreamChunk(
+                delta_type="tool_call",
+                tool_index=0,
+                tool_args='{"path": "x.txt", "old_text": "missing", "new_text": "replacement"}',
+            )
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_id="call_2")
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="echo")
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_args='{"command": "after"}')
+        else:
+            assert any(
+                message.get("role") == "tool" and "Use read_file on this path" in message.get("content", "")
+                for message in messages
+            )
+            assert any(message.get("role") == "tool" and message.get("content") == "after" for message in messages)
+            yield StreamChunk(delta_type="text", text="replanned")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
 def _provider() -> LocalToolProvider:
     provider = LocalToolProvider()
     provider.register(
@@ -138,6 +165,8 @@ def test_calculator_rejects_large_sequence_multiplication():
 
 @pytest.mark.asyncio
 async def test_composite_tool_provider_routes_invocations_and_closes():
+    from austere.core.tools.preview import ToolPreflight
+
     closed: list[str] = []
     first = LocalToolProvider(provider_name="first")
     first.register(
@@ -145,6 +174,7 @@ async def test_composite_tool_provider_routes_invocations_and_closes():
         "First tool.",
         {"type": "object", "properties": {}},
         lambda: "first",
+        preflight=lambda: ToolPreflight(tool="one", status="ok"),
     )
     second = LocalToolProvider(provider_name="second")
     second.register(
@@ -162,6 +192,7 @@ async def test_composite_tool_provider_routes_invocations_and_closes():
 
     assert [definition.name for definition in provider.list()] == ["one", "two"]
     assert await provider.invoke("one", {}) == await first.invoke("one", {})
+    assert await provider.preflight("one", {}) == ToolPreflight(tool="one", status="ok")
     assert (await provider.invoke("two", {})).text == "second"
     await provider.close()
     assert closed == ["second"]
@@ -409,6 +440,74 @@ async def test_m2_approval_required_event_is_emitted_before_approval_callback():
     )
 
     assert seen_before_callback == {"approval_required": True}
+
+
+@pytest.mark.asyncio
+async def test_m2_preflight_invalid_returns_error_observation_without_stopping_batch():
+    from austere.core.tools.preview import ToolPreflight, ToolPreview
+
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "edit then continue"})
+    approvals = []
+    provider = LocalToolProvider()
+
+    def edit_tool(path, old_text, new_text):
+        raise AssertionError("preflight invalid edit must not invoke provider")
+
+    provider.register(
+        "edit",
+        "Edit a file.",
+        {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "old_text": {"type": "string"},
+                "new_text": {"type": "string"},
+            },
+            "required": ["path", "old_text", "new_text"],
+        },
+        edit_tool,
+        risk=RiskLevel.WRITES_FS,
+        preflight=lambda path, old_text, new_text: ToolPreflight(
+            tool="edit",
+            status="invalid",
+            preview=ToolPreview(tool="edit", path=path, kind="error", error="expected 1 replacement(s), found 0"),
+            message=(
+                "Error: update_file could not apply because old_text matched 0 time(s); expected 1. "
+                "File was not changed. Use read_file on this path to inspect the current content, "
+                "then retry with exact old_text."
+            ),
+        ),
+    )
+    provider.register(
+        "echo",
+        "Echo text.",
+        {
+            "type": "object",
+            "properties": {"command": {"type": "string"}},
+            "required": ["command"],
+        },
+        lambda command: command,
+    )
+    executor = ToolExecutor(
+        provider,
+        policy=_writes_and_runs_policy(),
+        approval_callback=lambda inv: approvals.append(inv) or False,
+    )
+    run = Run(id="run_m2_preflight_error", memory=memory)
+
+    await GraphEngine(max_auto_steps=10).run(
+        build_react_graph(PreflightErrorBatchLLM(), executor),
+        run,
+    )
+
+    observations = run.state.steps[2].output.tool_observations
+    assert [observation.result.status for observation in observations] == ["error", "ok"]
+    assert "File was not changed" in observations[0].result.text
+    assert "Use read_file on this path" in observations[0].result.text
+    assert observations[1].result.text == "after"
+    assert approvals == []
+    assert run.state.current_node == "human"
 
 
 @pytest.mark.asyncio

@@ -61,6 +61,27 @@ class ToolExecutor:
             return invocation
         return replace(invocation, preview=preview)
 
+    async def _preflight(self, invocation: ToolInvocation):
+        preflight_fn = getattr(self.provider, "preflight", None)
+        if preflight_fn is None:
+            return None
+        try:
+            return await preflight_fn(invocation.tool_name, invocation.arguments)
+        except Exception:
+            return None
+
+    def _preflight_invalid_result(self, invocation: ToolInvocation, decision: PolicyResult, message: str) -> ToolResult:
+        text = message or f"Error: tool '{invocation.tool_name}' failed preflight validation."
+        return ToolResult(
+            status="error",
+            text=text,
+            error=text,
+            metadata={
+                **self._policy_metadata(decision),
+                "preflight_status": "invalid",
+            },
+        )
+
     def evaluate_policy(self, invocation: ToolInvocation) -> PolicyResult:
         return normalize_policy_result(self.policy.decide(self._enrich_invocation(invocation)))
 
@@ -144,6 +165,25 @@ class ToolExecutor:
                 continue_batch=decision.continue_batch,
                 continue_graph=decision.continue_graph,
             )
+
+        preflight = await self._preflight(enriched_invocation)
+        approval_invocation = enriched_invocation
+        if preflight is not None:
+            if preflight.status == "invalid":
+                result = self._preflight_invalid_result(enriched_invocation, decision, preflight.message)
+                self._record(events, audit, self._invocation_finished_event(enriched_invocation, result))
+                self._record(events, audit, self._completed_event(enriched_invocation, result))
+                return ToolExecutionOutcome(
+                    invocation=invocation,
+                    policy=decision,
+                    result=result,
+                    events=events,
+                    continue_batch=True,
+                    continue_graph=True,
+                )
+            if preflight.preview is not None:
+                approval_invocation = replace(enriched_invocation, preview=preflight.preview)
+
         if decision.decision == PolicyDecision.REQUIRE_APPROVAL:
             if auto_approved:
                 approved = ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
@@ -161,7 +201,9 @@ class ToolExecutor:
                         },
                     ),
                 )
-                approved = await self._approve(await self._with_preview(enriched_invocation))
+                if approval_invocation.preview is None:
+                    approval_invocation = await self._with_preview(approval_invocation)
+                approved = await self._approve(approval_invocation)
             if not approved.approved:
                 result = self._denied_by_approval(invocation, decision, approved)
                 self._record(events, audit, self._denied_event(invocation, result))

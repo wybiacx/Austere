@@ -23,7 +23,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TypeVar
 
-from austere.core.tools.preview import ToolPreview
+from austere.core.tools.preview import ToolPreflight, ToolPreview
 
 T = TypeVar("T")
 
@@ -128,6 +128,25 @@ class FilesystemToolset:
     ) -> ToolPreview:
         return self._call(
             preview_update,
+            path=path,
+            old_text=old_text,
+            new_text=new_text,
+            expected_replacements=expected_replacements,
+            max_diff_chars=max_diff_chars,
+            encoding=encoding,
+        )
+
+    def preflight_update(
+        self,
+        path: str,
+        old_text: str,
+        new_text: str,
+        expected_replacements: int = 1,
+        max_diff_chars: int = 20_000,
+        encoding: str = "utf-8",
+    ) -> ToolPreflight:
+        return self._call(
+            preflight_update,
             path=path,
             old_text=old_text,
             new_text=new_text,
@@ -558,6 +577,91 @@ def _validate_update_args(old_text: str, new_text: str, expected_replacements: i
     return None
 
 
+def _update_mismatch_message(expected_replacements: int, match_count: int, content: str, old_text: str) -> str:
+    msg = (
+        f"Error: update_file could not apply because old_text matched {match_count} time(s); "
+        f"expected {expected_replacements}. File was not changed. "
+    )
+    if match_count == 0:
+        msg += "Use read_file on this path to inspect the current content, then retry with exact old_text."
+        hint = _describe_mismatch(content, old_text)
+        if hint:
+            msg += f" Hint: {hint}."
+    else:
+        msg += (
+            "Use read_file on this path to inspect the current content, then retry with a more specific old_text "
+            "that uniquely identifies the intended replacement or set expected_replacements to the intended count."
+        )
+    return msg
+
+
+def _prepare_update_preview(
+    path: str,
+    old_text: str,
+    new_text: str,
+    expected_replacements: int,
+    max_diff_chars: int,
+    encoding: str,
+) -> tuple[ToolPreview, str]:
+    error = _validate_update_args(old_text, new_text, expected_replacements, max_diff_chars)
+    if error:
+        return ToolPreview(tool="update_file", path=path, kind="error", error=error), f"Error: {error}"
+
+    try:
+        safe_path = _resolve(path)
+    except PermissionError as e:
+        return ToolPreview(tool="update_file", path=path, kind="error", error=str(e)), f"Error: {e}"
+
+    try:
+        with open(safe_path, encoding=encoding) as f:
+            content = f.read()
+    except FileNotFoundError:
+        return (
+            ToolPreview(tool="update_file", path=safe_path, kind="error", error="file not found"),
+            f"Error: file not found: {safe_path}",
+        )
+    except Exception as e:
+        return (
+            ToolPreview(tool="update_file", path=safe_path, kind="error", error=str(e)),
+            f"Error reading file: {e}",
+        )
+
+    match_count = content.count(old_text)
+    if match_count != expected_replacements:
+        error = f"expected {expected_replacements} replacement(s), found {match_count}"
+        if match_count == 0:
+            hint = _describe_mismatch(content, old_text)
+            if hint:
+                error += f"; {hint}"
+        return (
+            ToolPreview(
+                tool="update_file",
+                path=safe_path,
+                kind="error",
+                match_count=match_count,
+                expected=expected_replacements,
+                error=error,
+            ),
+            _update_mismatch_message(expected_replacements, match_count, content, old_text),
+        )
+
+    updated = content.replace(old_text, new_text, expected_replacements)
+    diff, truncated = _unified_file_diff(content, updated, safe_path, max_diff_chars)
+    return (
+        ToolPreview(
+            tool="update_file",
+            path=safe_path,
+            kind="diff",
+            diff=diff,
+            match_count=match_count,
+            expected=expected_replacements,
+            match_lines=tuple(_match_start_lines(content, old_text)),
+            truncated=truncated,
+        ),
+        "",
+    )
+
+
 def _atomic_write(safe_path: str, data: str, encoding: str) -> None:
     """Write via a same-directory temp file + atomic rename, preserving mode."""
     directory = _PATH.dirname(safe_path) or "."
@@ -616,16 +720,7 @@ def update_file(
 
     match_count = content.count(old_text)
     if match_count != expected_replacements:
-        msg = (
-            "Error: expected "
-            f"{expected_replacements} replacement(s) for old_text, found {match_count}. "
-            "File was not changed."
-        )
-        if match_count == 0:
-            hint = _describe_mismatch(content, old_text)
-            if hint:
-                msg += f" Hint: {hint}."
-        return msg
+        return _update_mismatch_message(expected_replacements, match_count, content, old_text)
 
     updated = content.replace(old_text, new_text, expected_replacements)
     diff, _ = _unified_file_diff(content, updated, safe_path, max_diff_chars)
@@ -649,51 +744,30 @@ def preview_update(
     encoding: str = "utf-8",
 ) -> ToolPreview:
     """Read-only preview of update_file: real match count, line numbers, diff."""
-    error = _validate_update_args(old_text, new_text, expected_replacements, max_diff_chars)
-    if error:
-        return ToolPreview(tool="update_file", path=path, kind="error", error=error)
+    preview, _ = _prepare_update_preview(path, old_text, new_text, expected_replacements, max_diff_chars, encoding)
+    return preview
 
-    try:
-        safe_path = _resolve(path)
-    except PermissionError as e:
-        return ToolPreview(tool="update_file", path=path, kind="error", error=str(e))
 
-    try:
-        with open(safe_path, encoding=encoding) as f:
-            content = f.read()
-    except FileNotFoundError:
-        return ToolPreview(tool="update_file", path=safe_path, kind="error", error="file not found")
-    except Exception as e:
-        return ToolPreview(tool="update_file", path=safe_path, kind="error", error=str(e))
-
-    match_count = content.count(old_text)
-    if match_count != expected_replacements:
-        error = f"expected {expected_replacements} replacement(s), found {match_count}"
-        if match_count == 0:
-            hint = _describe_mismatch(content, old_text)
-            if hint:
-                error += f"; {hint}"
-        return ToolPreview(
-            tool="update_file",
-            path=safe_path,
-            kind="error",
-            match_count=match_count,
-            expected=expected_replacements,
-            error=error,
-        )
-
-    updated = content.replace(old_text, new_text, expected_replacements)
-    diff, truncated = _unified_file_diff(content, updated, safe_path, max_diff_chars)
-    return ToolPreview(
-        tool="update_file",
-        path=safe_path,
-        kind="diff",
-        diff=diff,
-        match_count=match_count,
-        expected=expected_replacements,
-        match_lines=tuple(_match_start_lines(content, old_text)),
-        truncated=truncated,
+def preflight_update(
+    path: str,
+    old_text: str,
+    new_text: str,
+    expected_replacements: int = 1,
+    max_diff_chars: int = 20_000,
+    encoding: str = "utf-8",
+) -> ToolPreflight:
+    """Read-only gate for update_file before approval or execution."""
+    preview, message = _prepare_update_preview(
+        path,
+        old_text,
+        new_text,
+        expected_replacements,
+        max_diff_chars,
+        encoding,
     )
+    if message:
+        return ToolPreflight(tool="update_file", status="invalid", preview=preview, message=message)
+    return ToolPreflight(tool="update_file", status="ok", preview=preview)
 
 
 def preview_write(path: str, content: str, max_diff_chars: int = 20_000, encoding: str = "utf-8") -> ToolPreview:

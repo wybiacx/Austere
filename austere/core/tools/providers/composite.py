@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import inspect
 
-from austere.core.tools.preview import ToolPreview
+from austere.core.tools.preview import ToolPreflight, ToolPreview
 from austere.core.tools.providers.base import ToolDefinition, ToolProvider
 from austere.core.tools.result import ToolResult
 
@@ -41,6 +41,13 @@ class CompositeToolProvider(ToolProvider):
         if preview is None:
             return None
         return await preview(name, arguments)
+
+    async def preflight(self, name: str, arguments: dict) -> ToolPreflight | None:
+        provider = self._tool_map.get(name)
+        preflight = getattr(provider, "preflight", None)
+        if preflight is None:
+            return None
+        return await preflight(name, arguments)
 
     async def close(self) -> None:
         for provider in reversed(self.providers):

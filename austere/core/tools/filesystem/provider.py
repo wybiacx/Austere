@@ -110,5 +110,6 @@ def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolPr
         toolset.update_file,
         risk=RiskLevel.WRITES_FS,
         preview=toolset.preview_update,
+        preflight=toolset.preflight_update,
     )
     return provider
