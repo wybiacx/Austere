@@ -20,6 +20,27 @@ def resolve_model_name(provider: str, model: str | None) -> str:
     return model or DEFAULT_MODELS[provider]
 
 
+_DEEPSEEK_THINKING_TYPES = frozenset({"enabled", "disabled"})
+_DEEPSEEK_REASONING_EFFORTS = frozenset({"high", "max"})
+_DEEPSEEK_REASONING_EFFORT_ALIASES = {"low": "high", "medium": "high", "xhigh": "max"}
+_OPENROUTER_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
+
+
+def _normalize_env(name: str) -> str | None:
+    value = os.getenv(name)
+    if value is None:
+        return None
+    return value.strip().lower()
+
+
+def _resolve_deepseek_reasoning_effort(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    if raw in _DEEPSEEK_REASONING_EFFORTS:
+        return raw
+    return _DEEPSEEK_REASONING_EFFORT_ALIASES.get(raw)
+
+
 def resolve_config(provider: str, model: str | None) -> dict:
     provider = provider.lower()
     model_name = resolve_model_name(provider, model)
@@ -44,9 +65,19 @@ def resolve_config(provider: str, model: str | None) -> dict:
     }
     if provider == "openrouter":
         llm_config["base_url"] = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
-        llm_config["extra_body"] = {"reasoning": {"enabled": True}}
+        reasoning_effort = _normalize_env("OPENROUTER_REASONING_EFFORT")
+        if reasoning_effort in _OPENROUTER_REASONING_EFFORTS:
+            llm_config["extra_body"] = {"reasoning": {"effort": reasoning_effort}}
+        else:
+            llm_config["extra_body"] = {"reasoning": {"enabled": True}}
     elif provider == "deepseek":
         llm_config["base_url"] = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
+        thinking_type = _normalize_env("DEEPSEEK_THINKING_TYPE")
+        if thinking_type in _DEEPSEEK_THINKING_TYPES:
+            llm_config["extra_body"] = {"thinking": {"type": thinking_type}}
+        reasoning_effort = _resolve_deepseek_reasoning_effort(_normalize_env("DEEPSEEK_REASONING_EFFORT"))
+        if reasoning_effort is not None:
+            llm_config["reasoning_effort"] = reasoning_effort
     elif provider == "local":
         llm_config["base_url"] = os.getenv("LOCAL_BASE_URL", "http://127.0.0.1:8000/v1")
 

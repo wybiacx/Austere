@@ -95,3 +95,81 @@ def test_local_llm_does_not_define_base_url_default():
     parameter = inspect.signature(LocalLLM).parameters["base_url"]
 
     assert parameter.default is inspect.Signature.empty
+
+
+@pytest.fixture
+def deepseek_env(monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.delenv("DEEPSEEK_THINKING_TYPE", raising=False)
+    monkeypatch.delenv("DEEPSEEK_REASONING_EFFORT", raising=False)
+
+
+@pytest.fixture
+def openrouter_env(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.delenv("OPENROUTER_REASONING_EFFORT", raising=False)
+
+
+def test_deepseek_default_has_no_reasoning_overrides(deepseek_env):
+    config = resolve_config("deepseek", None)
+
+    assert "extra_body" not in config
+    assert "reasoning_effort" not in config
+
+
+def test_deepseek_thinking_type_disabled_sets_extra_body(deepseek_env, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_THINKING_TYPE", " disabled ")
+
+    config = resolve_config("deepseek", None)
+
+    assert config["extra_body"] == {"thinking": {"type": "disabled"}}
+
+
+def test_deepseek_reasoning_effort_mapping(deepseek_env, monkeypatch):
+    cases = {
+        "low": "high",
+        "medium": "high",
+        "high": "high",
+        "max": "max",
+        "xhigh": "max",
+    }
+    for raw, expected in cases.items():
+        monkeypatch.setenv("DEEPSEEK_REASONING_EFFORT", raw)
+        config = resolve_config("deepseek", None)
+        assert config["reasoning_effort"] == expected
+
+
+def test_deepseek_invalid_reasoning_envs_are_ignored(deepseek_env, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_THINKING_TYPE", "maybe")
+    monkeypatch.setenv("DEEPSEEK_REASONING_EFFORT", "turbo")
+
+    config = resolve_config("deepseek", None)
+
+    assert "extra_body" not in config
+    assert "reasoning_effort" not in config
+
+
+def test_openrouter_default_keeps_reasoning_enabled(openrouter_env):
+    config = resolve_config("openrouter", None)
+
+    assert config["extra_body"] == {"reasoning": {"enabled": True}}
+
+
+@pytest.mark.parametrize(
+    "effort",
+    ["none", "minimal", "low", "medium", "high", "xhigh"],
+)
+def test_openrouter_reasoning_effort_sets_extra_body(openrouter_env, monkeypatch, effort):
+    monkeypatch.setenv("OPENROUTER_REASONING_EFFORT", f" {effort.upper()} ")
+
+    config = resolve_config("openrouter", None)
+
+    assert config["extra_body"] == {"reasoning": {"effort": effort}}
+
+
+def test_openrouter_invalid_reasoning_effort_keeps_default(openrouter_env, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_REASONING_EFFORT", "turbo")
+
+    config = resolve_config("openrouter", None)
+
+    assert config["extra_body"] == {"reasoning": {"enabled": True}}
