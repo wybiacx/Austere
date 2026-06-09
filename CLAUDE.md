@@ -32,6 +32,12 @@ provider configuration, with `.env` values overriding existing system
 environment variables. When running Austere from a separate target workspace
 without activating the repo venv, use `uv run --project /path/to/Austere austere`
 so uv uses Austere's environment while the target workspace stays as `cwd`.
+Provider reasoning can be tuned through env vars resolved in
+`austere.app.config.resolve_config`: `DEEPSEEK_THINKING_TYPE=enabled|disabled`,
+`DEEPSEEK_REASONING_EFFORT=high|max` (with `low`/`medium` mapped to `high` and
+`xhigh` mapped to `max`), and
+`OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh`. Invalid values
+are ignored and fall back to provider defaults.
 
 ## Architecture: Three Layers
 

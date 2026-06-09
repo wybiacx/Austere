@@ -20,7 +20,7 @@ austere/
 │   └── tools/                  # ToolProvider、ToolExecutor、PolicySet、first-party tools、MCP provider
 ├── app/
 │   ├── cli.py                  # austere CLI；唯一装配 TerminalFrontend 的 app 文件
-│   ├── config.py               # provider/model/env config（ROLE_PROMPT 从 core.prompts 兼容导出）
+│   ├── config.py               # provider/model/env config，含 DeepSeek/OpenRouter reasoning env 解析
 │   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet / InstructionBundle 字段）
 │   ├── runners.py              # run_react_v2 / run_plan_v2 / resume_react_v2，frontend 参数默认 NULL_FRONTEND/EventSink
 │   ├── repl.py                 # REPL loop 和 slash commands；接受 Frontend，调用 build_*_view 后传 view model

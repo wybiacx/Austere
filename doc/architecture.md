@@ -34,7 +34,7 @@ austere/
 `austere.app` 是交互应用层：
 
 - `cli.py`：`austere` 命令入口；唯一允许 `from austere.tui` 的 app 文件，负责装配 `TerminalFrontend`
-- `config.py`：provider/model/env 解析
+- `config.py`：provider/model/env 解析；同时把 DeepSeek/OpenRouter reasoning 环境变量归一化为 OpenAI-compatible 请求参数
 - `runtime.py`：`AgentRuntimeV2`，装配 LLM、provider、executor、run store、context builder 和 `PolicySet`
 - `runners.py`：普通 ReAct、plan turn 和 resume 执行；`run_plan_v2` 从 `plan_draft` 入口启动 planner 子图
 - `repl.py`：slash command REPL；接受 `frontend: Frontend`，所有用户可见输出/输入都走 frontend 方法
@@ -42,6 +42,8 @@ austere/
 - `views.py`：slash command 屏的 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `ReplayView`）和对应的 `build_*_view(runtime|memory)` 构造函数；`repl.py` 在调用 `frontend.print_*` 前先转换，使 tui renderer 不必读 runtime/memory 内部
 
 CLI 的普通输入路径仍是 ReAct；`@planner <task>` 和 `/plan <task>` 都接入 plannable ReAct 的 planner 子图。`austere.core.agents` 同时暴露 `build_react_graph` 和 `build_plannable_react_graph`。
+
+Provider 配置在 `austere.app.config.resolve_config()` 中集中解析：DeepSeek 可用 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 写入 `extra_body.thinking.type`，可用 `DEEPSEEK_REASONING_EFFORT=high|max` 设置 `reasoning_effort`（`low` / `medium` 映射到 `high`，`xhigh` 映射到 `max`）；OpenRouter 可用 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 写入 `extra_body.reasoning.effort`，未设置或无效时保持默认 reasoning enabled。
 
 CLI 默认启用内建 first-party host tools，workspace 是当前目录。host mode 在 POSIX 上默认暴露 `safe`、`filesystem`、`bash`，在 Windows 上默认暴露 `safe`、`filesystem`、`shell`。`--tool-mode sandbox` 切换内建工具模式；`--mcp-config` 追加用户 JSON MCP server 配置；`--trust` 把内建 bash/shell blocklist 放宽到仅 hard red line（详见工具策略一节）。
 

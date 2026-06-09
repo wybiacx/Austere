@@ -61,6 +61,8 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - workspace: 当前目录
 - run store: `~/.austere`
 
+Provider reasoning override 通过启动环境控制：DeepSeek 支持 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max`（兼容 `low` / `medium` -> `high`，`xhigh` -> `max`）；OpenRouter 支持 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh`。无效值会被忽略并回到 provider 默认行为。
+
 常用命令：
 
 ```bash

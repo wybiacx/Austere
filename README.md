@@ -77,6 +77,14 @@ Austere 启动时会读取**当前工作目录**下的 `.env`，且 `.env` 中�
 ```dotenv
 DEEPSEEK_API_KEY=sk-...
 DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
+# DeepSeek reasoning overrides are optional:
+# DEEPSEEK_THINKING_TYPE=disabled
+# DEEPSEEK_REASONING_EFFORT=max
+
+# OpenRouter provider:
+# OPENROUTER_API_KEY=sk-or-...
+# OPENROUTER_REASONING_EFFORT=medium
+
 # local provider 可选：
 LOCAL_BASE_URL=http://127.0.0.1:8000/v1
 ```
@@ -167,6 +175,8 @@ uv run pytest
 --model <name>                         # 默认 deepseek-v4-pro
 ```
 
+Provider 的推理参数通过环境变量控制。DeepSeek 支持 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 写入 `extra_body.thinking.type`，并支持 `DEEPSEEK_REASONING_EFFORT=high|max`；兼容别名 `low` / `medium` 会映射为 `high`，`xhigh` 会映射为 `max`。OpenRouter 支持 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 写入 `extra_body.reasoning.effort`；未设置或无效时继续使用默认 `{"reasoning": {"enabled": true}}`。
+
 ### Tools / MCP
 
 ```bash
@@ -217,8 +227,11 @@ snapshot 默认写在 `~/.austere/<run_id>/snapshot.json`。ReAct 的普通最�
 |---|---|
 | `DEEPSEEK_API_KEY` | DeepSeek API key（默认 provider 必需） |
 | `DEEPSEEK_BASE_URL` | 可选，默认 `https://api.deepseek.com/v1` |
+| `DEEPSEEK_THINKING_TYPE` | 可选，DeepSeek thinking 开关；支持 `enabled` / `disabled` |
+| `DEEPSEEK_REASONING_EFFORT` | 可选，DeepSeek reasoning effort；支持 `high` / `max`，兼容 `low` / `medium` / `xhigh` 映射 |
 | `OPENROUTER_API_KEY` | OpenRouter API key |
 | `OPENROUTER_BASE_URL` | 可选，默认 `https://openrouter.ai/api/v1` |
+| `OPENROUTER_REASONING_EFFORT` | 可选，OpenRouter reasoning effort；支持 `none` / `minimal` / `low` / `medium` / `high` / `xhigh` |
 | `LOCAL_BASE_URL` | 可选，本地 OpenAI-compatible provider 地址，默认 `http://127.0.0.1:8000/v1` |
 | `TAVILY_API_KEY` | 可选，`web_search` 工具用 |
 | `MCP_FS_TOKEN` | 可选，HTTP filesystem MCP server 的 bearer token |

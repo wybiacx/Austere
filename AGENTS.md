@@ -32,8 +32,11 @@ After package installation or a refreshed editable install, the console script `
 |---|---|
 | `DEEPSEEK_API_KEY` | DeepSeek provider API key |
 | `DEEPSEEK_BASE_URL` | Optional DeepSeek-compatible base URL |
+| `DEEPSEEK_THINKING_TYPE` | Optional DeepSeek thinking type, `enabled` or `disabled` |
+| `DEEPSEEK_REASONING_EFFORT` | Optional DeepSeek reasoning effort; `high`/`max`, with `low`/`medium` mapped to `high` and `xhigh` mapped to `max` |
 | `OPENROUTER_API_KEY` | OpenRouter provider API key |
 | `OPENROUTER_BASE_URL` | Optional OpenRouter-compatible base URL |
+| `OPENROUTER_REASONING_EFFORT` | Optional OpenRouter reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, or `xhigh` |
 | `LOCAL_BASE_URL` | Optional local OpenAI-compatible base URL, defaults to `http://127.0.0.1:8000/v1` |
 | `TAVILY_API_KEY` | Optional key for the MCP `web_search` tool |
 | `MCP_FS_TOKEN` | Optional bearer token for HTTP filesystem MCP configs |
@@ -42,6 +45,8 @@ After package installation or a refreshed editable install, the console script `
 
 The CLI parser's default model is `deepseek-v4-pro`. `austere.app.config.DEFAULT_MODELS`
 is only used by code paths that pass `model=None`.
+Provider reasoning overrides are resolved in `austere.app.config.resolve_config`.
+Invalid reasoning env values are ignored and fall back to provider defaults.
 
 At CLI startup, Austere loads `.env` from the current working directory with
 override enabled, so `.env` values take precedence over already-set system

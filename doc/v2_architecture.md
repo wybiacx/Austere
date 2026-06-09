@@ -28,6 +28,7 @@ austere/core/llm             LLM abstraction and providers
 - `prompts/` 负责 prompt 文本 catalog、分层 profile 和 message 渲染。
 - `context/` 只负责 memory 到 context 的投影。
 - `tools/` 负责 tool schema、policy、approval、provider invoke 和结果规范化。
+- provider/model/env 解析集中在 `austere.app.config`；DeepSeek/OpenRouter reasoning env vars 在 app 层归一化为 OpenAI-compatible 请求参数，core LLM adapter 只透传已解析的调用参数。
 - 除 `austere/app/cli.py` 负责构造 `TerminalFrontend` 外，app 层不 import `tui`：只依赖 `austere.app.frontend.Frontend` Protocol。`tui/frontend.py::TerminalFrontend` 是终端实现，`NullFrontend` 是 headless/SDK 默认实现。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 中的 view-model dataclass；`tui/renderer.py` 不允许读 `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`（meta-test 守契约）。
 - plan clarification/review 跨 app↔tui 的数据形状是 `PlanClarificationRequest` / `PlanClarificationResult` 和 `PlanReviewRequest` / `PlanReviewResult`，由 `Frontend.request_plan_clarification()` / `Frontend.request_plan_review()` 承载；它们和工具 approval 是不同协议。
