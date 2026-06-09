@@ -32,11 +32,42 @@ def test_select_prompt_menu_uses_prompt_accent():
 def test_bottom_toolbar_uses_prompt_accent():
     rules = _style_rules()
 
-    for name in ("toolbar.key", "toolbar.sep"):
+    for name in ("toolbar.key", "toolbar.sep", "toolbar.trust"):
         assert PALETTE["accent"] in rules[name]
     assert PALETTE["accent"] not in rules["toolbar.value"]
     assert "ansiwhite" in rules["toolbar.value"]
     assert "ansiwhite" in rules["toolbar.hint"]
+
+
+def test_bottom_toolbar_shows_model_reasoning_and_lowercase_trust():
+    frontend = TerminalFrontend(PolicySet())
+    frontend.set_status(model="deepseek-v4-pro", reasoning="high", trust=True)
+
+    fragments = frontend._bottom_toolbar()
+    text = "".join(fragment for _style, fragment in fragments)
+
+    assert ("class:toolbar.key", "mode ") not in fragments
+    assert "mode react-v2" not in text
+    assert "provider" not in text
+    assert "model deepseek-v4-pro" in text
+    assert "deepseek-v4-pro high" in text
+    assert "deepseek-v4-pro  ·  high" not in text
+    assert "thinking" not in text
+    assert "trust" in text
+    assert "TRUST" not in text
+    assert "shift+tab approval" not in text
+    assert "ctrl+l clear input" not in text
+    assert "Shift+Tab" not in text
+    assert "Ctrl+L" not in text
+
+
+def test_bottom_toolbar_shows_lowercase_non_trust():
+    frontend = TerminalFrontend(PolicySet())
+
+    fragments = frontend._bottom_toolbar()
+    text = "".join(fragment for _style, fragment in fragments)
+
+    assert "non-trust" in text
 
 
 def test_read_prompt_binds_input_shortcuts():

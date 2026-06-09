@@ -32,15 +32,16 @@ def print_banner(
     model: str,
     *,
     mcp: bool = False,
+    reasoning: str = "default",
 ) -> None:
     console = get_console()
 
     title = Text("austere", style="banner.title")
 
     meta = Text()
-    meta.append(provider, style="banner.meta")
-    meta.append(f" {GLYPHS['label_sep']} ", style="muted")
     meta.append(model, style="banner.meta")
+    meta.append(f" {GLYPHS['label_sep']} ", style="muted")
+    meta.append(reasoning, style="banner.meta")
     if mcp:
         meta.append(f" {GLYPHS['label_sep']} ", style="muted")
         meta.append("mcp", style="muted")

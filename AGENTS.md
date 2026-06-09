@@ -32,21 +32,22 @@ After package installation or a refreshed editable install, the console script `
 |---|---|
 | `DEEPSEEK_API_KEY` | DeepSeek provider API key |
 | `DEEPSEEK_BASE_URL` | Optional DeepSeek-compatible base URL |
-| `DEEPSEEK_THINKING_TYPE` | Optional DeepSeek thinking type, `enabled` or `disabled` |
-| `DEEPSEEK_REASONING_EFFORT` | Optional DeepSeek reasoning effort; `high`/`max`, with `low`/`medium` mapped to `high` and `xhigh` mapped to `max` |
+| `DEEPSEEK_THINKING_TYPE` | Optional DeepSeek thinking type, `enabled` or `disabled`; defaults to `enabled`; `disabled` omits reasoning effort |
+| `DEEPSEEK_REASONING_EFFORT` | Optional DeepSeek reasoning effort; defaults to `high`; supports `high`/`max`, with `low`/`medium` mapped to `high` and `xhigh` mapped to `max` |
 | `OPENROUTER_API_KEY` | OpenRouter provider API key |
 | `OPENROUTER_BASE_URL` | Optional OpenRouter-compatible base URL |
-| `OPENROUTER_REASONING_EFFORT` | Optional OpenRouter reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, or `xhigh` |
+| `OPENROUTER_REASONING_EFFORT` | Optional OpenRouter reasoning effort; defaults to `medium`; supports `none`, `minimal`, `low`, `medium`, `high`, or `xhigh` |
 | `LOCAL_BASE_URL` | Optional local OpenAI-compatible base URL, defaults to `http://127.0.0.1:8000/v1` |
 | `TAVILY_API_KEY` | Optional key for the MCP `web_search` tool |
 | `MCP_FS_TOKEN` | Optional bearer token for HTTP filesystem MCP configs |
 | `MCP_BASH_TOKEN` | Optional bearer token for HTTP bash/shell MCP config examples |
 | `AUSTERE_PYTHON` | Optional Python command/path for JSON stdio MCP configs |
 
-The CLI parser's default model is `deepseek-v4-pro`. `austere.app.config.DEFAULT_MODELS`
-is only used by code paths that pass `model=None`.
+The CLI parser leaves `--model` unset by default and resolves provider-specific
+defaults via `austere.app.config.DEFAULT_MODELS`: DeepSeek uses `deepseek-v4-pro`,
+OpenRouter uses `openai/gpt-5.4-mini`, and local uses `Qwen3.6-27B`.
 Provider reasoning overrides are resolved in `austere.app.config.resolve_config`.
-Invalid reasoning env values are ignored and fall back to provider defaults.
+Invalid reasoning env values are ignored and fall back to provider defaults. For DeepSeek, the app default is thinking `enabled` with reasoning effort `high`; thinking `disabled` sends no reasoning effort. For OpenRouter, the app default reasoning effort is `medium`.
 
 At CLI startup, Austere loads `.env` from the current working directory with
 override enabled, so `.env` values take precedence over already-set system
@@ -147,7 +148,7 @@ Step-scoped events are stored on `Step.events`. Top-level snapshot events should
 - User MCP config JSON supports `stdio` and `streamable-http`, bearer auth, env placeholders, server default risk, and per-tool risk overrides.
 - MCP bash tool name is `bash`; MCP Windows shell tool name is `shell`; TUI also has a `run_bash` renderer for compatibility with older/local tool names.
 - Bash sandbox mode requires Linux `unshare --net`. If `unshare` is missing, the bash server exits instead of silently running without network isolation.
-- The bash/shell command blocklist is tiered. A hard red line (irreversible disk/boot/backup damage, privilege escalation, fork bombs, mount/chroot, system-config overwrite) is always refused — red-line commands are matched by normalized command name so `.exe`/`.com`/full-path/quoted variants cannot dodge a pattern. A guarded tier (networking, downloads, permission/service tweaks, indirect-execution channels) is refused by default but relaxed by `--trust`. `--trust` is **not** a security boundary: inline interpreters make the path guardrail best-effort and host mode has no OS isolation, so safety then relies on per-command approval; use sandbox mode for untrusted work. The TUI `TRUST` marker is derived from the resolved built-in execution config plus external MCP execution server args, not the raw flag alone.
+- The bash/shell command blocklist is tiered. A hard red line (irreversible disk/boot/backup damage, privilege escalation, fork bombs, mount/chroot, system-config overwrite) is always refused — red-line commands are matched by normalized command name so `.exe`/`.com`/full-path/quoted variants cannot dodge a pattern. A guarded tier (networking, downloads, permission/service tweaks, indirect-execution channels) is refused by default but relaxed by `--trust`. `--trust` is **not** a security boundary: inline interpreters make the path guardrail best-effort and host mode has no OS isolation, so safety then relies on per-command approval; use sandbox mode for untrusted work. The TUI `trust` / `non-trust` marker is derived from the resolved built-in execution config plus external MCP execution server args, not the raw flag alone.
 - The bash/shell workspace path guard is role-aware static analysis, not a full shell sandbox. Command-position executables may be workspace launchers such as `.venv/bin/python` / `node_modules/.bin/*` even when they symlink to system interpreters, and host mode also permits literal absolute executables in command position. Ordinary file arguments, redirect targets, remove targets, and literal out-of-workspace absolute paths still stay workspace-checked. HTTP(S) URLs, fd redirects, and safe platform devices are not treated as local file paths; `file://` URLs are treated as local file access.
 - Bash/shell subprocesses run with `stdin` closed, stdout/stderr captured via
   runtime temp files, and bounded timeout cleanup. Timeout handling must not

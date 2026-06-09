@@ -22,7 +22,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from austere.app.config import resolve_config, resolve_model_name
+from austere.app.config import resolve_config, resolve_model_name, resolve_reasoning_display
 from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2, _build_default_policy
 from austere.core.tools.providers import load_mcp_server_configs
@@ -43,8 +43,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--model",
-        default="deepseek-v4-pro",
-        help="Model name (default: deepseek-v4-pro)",
+        default=None,
+        help="Model name (default: provider-specific)",
     )
     parser.add_argument(
         "--tool-mode",
@@ -173,10 +173,11 @@ async def _run(
 
     model_name = resolve_model_name(args.provider, args.model)
     llm_config = resolve_config(args.provider, model_name)
+    reasoning_display = resolve_reasoning_display(llm_config)
     frontend.set_status(
         mode="react-v2",
-        provider=args.provider,
         model=model_name,
+        reasoning=reasoning_display,
         mcp=bool(args.mcp_config),
     )
 
@@ -196,10 +197,10 @@ async def _run(
     )
     try:
         await runtime.start(approval_callback=frontend.request_tool_approval)
-        # Derive the TRUST indicator from the resolved server args, not the raw
+        # Derive the trust indicator from the resolved server args, not the raw
         # CLI flag, so it stays truthful for default and custom-config runs alike.
         frontend.set_status(trust=runtime.execution_trust_active())
-        frontend.print_banner(args.provider, model_name, mcp=bool(args.mcp_config))
+        frontend.print_banner(args.provider, model_name, mcp=bool(args.mcp_config), reasoning=reasoning_display)
         await repl_v2(runtime, frontend, resume_run_id=args.resume)
     finally:
         await runtime.close()

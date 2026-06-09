@@ -55,13 +55,13 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 `Austere` CLI 默认：
 
 - provider: `deepseek`
-- model: `deepseek-v4-pro`（CLI parser 默认；`DEFAULT_MODELS` 只服务于传入 `model=None` 的代码路径）
+- model: provider-specific 默认；DeepSeek 为 `deepseek-v4-pro`，OpenRouter 为 `openai/gpt-5.4-mini`，local 为 `Qwen3.6-27B`
 - MCP: 启用
 - tool mode: `host`
 - workspace: 当前目录
 - run store: `~/.austere`
 
-Provider reasoning override 通过启动环境控制：DeepSeek 支持 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max`（兼容 `low` / `medium` -> `high`，`xhigh` -> `max`）；OpenRouter 支持 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh`。无效值会被忽略并回到 provider 默认行为。
+Provider reasoning override 通过启动环境控制：DeepSeek 默认 thinking `enabled` 且 reasoning effort 为 `high`，支持 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max` 覆盖（兼容 `low` / `medium` -> `high`，`xhigh` -> `max`），thinking 为 `disabled` 时不传 reasoning effort；OpenRouter 默认 reasoning effort 为 `medium`，支持 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 覆盖。无效值会被忽略并回到 provider 默认行为。
 
 常用命令：
 

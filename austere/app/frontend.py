@@ -75,7 +75,7 @@ class PlanReviewUI(Protocol):
 class Screens(Protocol):
     """Static REPL screens. Slash-command views are typed view models from `austere.app.views`."""
 
-    def print_banner(self, provider: str, model: str, *, mcp: bool = False) -> None: ...
+    def print_banner(self, provider: str, model: str, *, mcp: bool = False, reasoning: str = "default") -> None: ...
     def print_help(self) -> None: ...
     def print_messages(self, view: MessagesView) -> None: ...
     def print_stats(self, view: StatsView) -> None: ...
@@ -132,7 +132,7 @@ class NullFrontend:
     async def request_plan_review(self, request: PlanReviewRequest) -> PlanReviewResult:
         return PlanReviewResult(action="cancel", feedback="plan review unavailable")
 
-    def print_banner(self, provider: str, model: str, *, mcp: bool = False) -> None:
+    def print_banner(self, provider: str, model: str, *, mcp: bool = False, reasoning: str = "default") -> None:
         return None
 
     def print_help(self) -> None:

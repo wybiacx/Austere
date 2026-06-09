@@ -7,7 +7,7 @@ $ cd path/to/your/project    # 当前目录会成为 MCP 工具的 workspace
 $ austere
 
 ▎ austere
-▎ deepseek · deepseek-v4-pro · mcp
+▎ deepseek-v4-pro · high · mcp
 
 /help for commands · /exit to quit · shift+tab approval · ctrl+l clears input
 ────────────────────────────────────────────────────────────────
@@ -172,10 +172,10 @@ uv run pytest
 
 ```bash
 --provider deepseek|openrouter|local   # 默认 deepseek
---model <name>                         # 默认 deepseek-v4-pro
+--model <name>                         # 默认按 provider 选择
 ```
 
-Provider 的推理参数通过环境变量控制。DeepSeek 支持 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 写入 `extra_body.thinking.type`，并支持 `DEEPSEEK_REASONING_EFFORT=high|max`；兼容别名 `low` / `medium` 会映射为 `high`，`xhigh` 会映射为 `max`。OpenRouter 支持 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 写入 `extra_body.reasoning.effort`；未设置或无效时继续使用默认 `{"reasoning": {"enabled": true}}`。
+Provider 的推理参数通过环境变量控制。DeepSeek 默认写入 `extra_body.thinking.type=enabled`，并默认设置 `reasoning_effort=high`；可用 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max` 覆盖，兼容别名 `low` / `medium` 会映射为 `high`，`xhigh` 会映射为 `max`；当 thinking 为 `disabled` 时不传 `reasoning_effort`。OpenRouter 默认写入 `extra_body.reasoning.effort=medium`；可用 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 覆盖，未设置或无效时回到默认 `medium`。
 
 ### Tools / MCP
 
@@ -188,7 +188,7 @@ Provider 的推理参数通过环境变量控制。DeepSeek 支持 `DEEPSEEK_THI
 
 host 模式默认启用内建 `safe` / `filesystem` / 平台执行工具：POSIX 上是 `bash`，Windows 上是 `shell`。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不会静默降级）；Windows `shell` 只支持 host 模式，不提供 sandbox 隔离。
 
-bash/shell 的命令 blocklist 分两级：**hard red line**（不可逆的磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置）始终拒绝，且按归一化命令名匹配，`.exe`/`.com`/全路径/引号变形都绕不过；**guarded 级**（联网、下载、权限/服务改动、间接执行通道）默认拒绝，但可用 `--trust` 放开。`--trust` **不是安全边界**：一旦放开内联解释器，workspace 路径守卫就退化为 best-effort，host 模式又没有 OS 级隔离，所以此时真正的防线是逐条人工审批——不可信任务请用 sandbox 模式。TUI 底部的 `TRUST` 标记按实际生效配置推导，不是读 CLI flag。
+bash/shell 的命令 blocklist 分两级：**hard red line**（不可逆的磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置）始终拒绝，且按归一化命令名匹配，`.exe`/`.com`/全路径/引号变形都绕不过；**guarded 级**（联网、下载、权限/服务改动、间接执行通道）默认拒绝，但可用 `--trust` 放开。`--trust` **不是安全边界**：一旦放开内联解释器，workspace 路径守卫就退化为 best-effort，host 模式又没有 OS 级隔离，所以此时真正的防线是逐条人工审批——不可信任务请用 sandbox 模式。TUI 底部的 `trust` / `non-trust` 标记按实际生效配置推导，不是读 CLI flag。
 
 bash/shell 的 workspace path guard 是 role-aware 的静态辅助防线，而不是完整 shell sandbox：命令位允许常见开发启动器（例如 workspace 内的 `.venv/bin/python` / `node_modules/.bin/*`，即使 symlink 到系统解释器），HTTP(S) URL、fd 重定向和平台安全设备不会被误当作文件路径；普通文件参数、重定向目标、删除目标和字面越界绝对路径仍按 workspace 边界校验。`file://` URL 按本地文件访问处理，不作为网络 URL 豁免。
 
@@ -227,11 +227,11 @@ snapshot 默认写在 `~/.austere/<run_id>/snapshot.json`。ReAct 的普通最�
 |---|---|
 | `DEEPSEEK_API_KEY` | DeepSeek API key（默认 provider 必需） |
 | `DEEPSEEK_BASE_URL` | 可选，默认 `https://api.deepseek.com/v1` |
-| `DEEPSEEK_THINKING_TYPE` | 可选，DeepSeek thinking 开关；支持 `enabled` / `disabled` |
-| `DEEPSEEK_REASONING_EFFORT` | 可选，DeepSeek reasoning effort；支持 `high` / `max`，兼容 `low` / `medium` / `xhigh` 映射 |
+| `DEEPSEEK_THINKING_TYPE` | 可选，DeepSeek thinking 开关；支持 `enabled` / `disabled`，默认 `enabled`；`disabled` 时不传 reasoning effort |
+| `DEEPSEEK_REASONING_EFFORT` | 可选，DeepSeek reasoning effort；默认 `high`；支持 `high` / `max`，兼容 `low` / `medium` / `xhigh` 映射 |
 | `OPENROUTER_API_KEY` | OpenRouter API key |
 | `OPENROUTER_BASE_URL` | 可选，默认 `https://openrouter.ai/api/v1` |
-| `OPENROUTER_REASONING_EFFORT` | 可选，OpenRouter reasoning effort；支持 `none` / `minimal` / `low` / `medium` / `high` / `xhigh` |
+| `OPENROUTER_REASONING_EFFORT` | 可选，OpenRouter reasoning effort；默认 `medium`；支持 `none` / `minimal` / `low` / `medium` / `high` / `xhigh` |
 | `LOCAL_BASE_URL` | 可选，本地 OpenAI-compatible provider 地址，默认 `http://127.0.0.1:8000/v1` |
 | `TAVILY_API_KEY` | 可选，`web_search` 工具用 |
 | `MCP_FS_TOKEN` | 可选，HTTP filesystem MCP server 的 bearer token |

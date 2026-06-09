@@ -288,7 +288,7 @@ bash/shell 的命令 blocklist 分两级：
 
 `--trust` 的传递链是 CLI `--trust` → `AgentRuntimeV2.tool_trust` → first-party execution provider。它**不是安全边界**：一旦放开间接执行，静态的 `_check_paths` 看不穿运行时构造的路径，workspace 路径守卫退化为 best-effort。为与此一致，host+trust 下路径守卫也不再因 shell 展开报错（POSIX 的 `$(...)`/`$VAR`、Windows 的 `%VAR%`/`$env:` 放行，让 `wc $(find ...)`、`echo $HOME` 这类日常命令可用），但**字面**（无 `$`）的越界路径仍然拒绝；sandbox 模式（`roots is None`）对展开保持严格。host 模式又没有 OS 级隔离，因此 trust 下真正的防线是逐条人工审批——务必保持审批为 manual，不可信任务用 sandbox 模式（trust 下仍保留 `unshare --net` 和隔离临时目录，限制爆炸半径）。
 
-外部 MCP execution server 的 trust 仍由用户在 config args 中显式配置。TUI 底部的 `TRUST` 标记由 `AgentRuntimeV2.execution_trust_active()` 从 first-party execution config 和外部 MCP execution server args 推导，而不是只读 CLI flag。
+外部 MCP execution server 的 trust 仍由用户在 config args 中显式配置。TUI 底部的 `trust` / `non-trust` 标记由 `AgentRuntimeV2.execution_trust_active()` 从 first-party execution config 和外部 MCP execution server args 推导，而不是只读 CLI flag。
 
 ## Windows shell server
 

@@ -4,10 +4,16 @@ import os
 
 from austere.core.prompts.catalog import ROLE_PROMPT
 
-__all__ = ["DEFAULT_MODELS", "ROLE_PROMPT", "resolve_config", "resolve_model_name"]
+__all__ = [
+    "DEFAULT_MODELS",
+    "ROLE_PROMPT",
+    "resolve_config",
+    "resolve_model_name",
+    "resolve_reasoning_display",
+]
 
 DEFAULT_MODELS = {
-    "deepseek": "deepseek-v4-flash",
+    "deepseek": "deepseek-v4-pro",
     "openrouter": "openai/gpt-5.4-mini",
     "local": "Qwen3.6-27B",
 }
@@ -33,12 +39,12 @@ def _normalize_env(name: str) -> str | None:
     return value.strip().lower()
 
 
-def _resolve_deepseek_reasoning_effort(raw: str | None) -> str | None:
+def _resolve_deepseek_reasoning_effort(raw: str | None) -> str:
     if raw is None:
-        return None
+        return "high"
     if raw in _DEEPSEEK_REASONING_EFFORTS:
         return raw
-    return _DEEPSEEK_REASONING_EFFORT_ALIASES.get(raw)
+    return _DEEPSEEK_REASONING_EFFORT_ALIASES.get(raw, "high")
 
 
 def resolve_config(provider: str, model: str | None) -> dict:
@@ -69,16 +75,58 @@ def resolve_config(provider: str, model: str | None) -> dict:
         if reasoning_effort in _OPENROUTER_REASONING_EFFORTS:
             llm_config["extra_body"] = {"reasoning": {"effort": reasoning_effort}}
         else:
-            llm_config["extra_body"] = {"reasoning": {"enabled": True}}
+            llm_config["extra_body"] = {"reasoning": {"effort": "medium"}}
     elif provider == "deepseek":
         llm_config["base_url"] = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
         thinking_type = _normalize_env("DEEPSEEK_THINKING_TYPE")
-        if thinking_type in _DEEPSEEK_THINKING_TYPES:
-            llm_config["extra_body"] = {"thinking": {"type": thinking_type}}
-        reasoning_effort = _resolve_deepseek_reasoning_effort(_normalize_env("DEEPSEEK_REASONING_EFFORT"))
-        if reasoning_effort is not None:
+        if thinking_type not in _DEEPSEEK_THINKING_TYPES:
+            thinking_type = "enabled"
+        llm_config["extra_body"] = {"thinking": {"type": thinking_type}}
+        if thinking_type != "disabled":
+            reasoning_effort = _resolve_deepseek_reasoning_effort(_normalize_env("DEEPSEEK_REASONING_EFFORT"))
             llm_config["reasoning_effort"] = reasoning_effort
     elif provider == "local":
         llm_config["base_url"] = os.getenv("LOCAL_BASE_URL", "http://127.0.0.1:8000/v1")
 
     return llm_config
+
+
+def resolve_reasoning_display(llm_config: dict) -> str:
+    """Return a compact, user-facing reasoning/thinking setting summary."""
+    extra_body = llm_config.get("extra_body")
+    if isinstance(extra_body, dict):
+        thinking = extra_body.get("thinking")
+        if isinstance(thinking, dict):
+            thinking_type = thinking.get("type")
+            if thinking_type == "disabled":
+                return "none"
+
+    reasoning_effort = llm_config.get("reasoning_effort")
+    if reasoning_effort:
+        return str(reasoning_effort)
+
+    if not isinstance(extra_body, dict):
+        return "default"
+
+    reasoning = extra_body.get("reasoning")
+    if isinstance(reasoning, dict):
+        effort = reasoning.get("effort")
+        if effort:
+            return str(effort)
+        enabled = reasoning.get("enabled")
+        if enabled is True:
+            return "auto"
+        if enabled is False:
+            return "off"
+
+    thinking = extra_body.get("thinking")
+    if isinstance(thinking, dict):
+        thinking_type = thinking.get("type")
+        if thinking_type == "enabled":
+            return "auto"
+        if thinking_type == "disabled":
+            return "off"
+        if thinking_type:
+            return str(thinking_type)
+
+    return "default"

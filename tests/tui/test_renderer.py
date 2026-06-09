@@ -8,7 +8,17 @@ from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.result import ToolResult
-from austere.tui.renderer import print_run_replay
+from austere.tui.renderer import print_banner, print_run_replay
+
+
+def test_banner_shows_model_and_reasoning_without_provider(recording_console):
+    print_banner("openrouter", "openai/gpt-5.4-mini", reasoning="high")
+
+    output = recording_console.export_text()
+    assert "austere" in output
+    assert "openai/gpt-5.4-mini" in output
+    assert "high" in output
+    assert "openrouter" not in output
 
 
 def test_replay_uses_tool_renderer_quiet_results(recording_console):

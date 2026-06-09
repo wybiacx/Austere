@@ -202,7 +202,7 @@ POSIX 执行工具的 schema 名称是 `bash`。Windows 执行工具的 schema �
 `austere/tui/frontend.py::TerminalFrontend` 是 `Frontend` 的终端实现，持有：
 
 - `PromptSession`（lazy，per-instance；不再是模块全局）
-- 状态 dict（mode / provider / model / mcp 等 toolbar 字段；不再是模块全局 `UI_STATUS_V2`）
+- 状态 dict（model / reasoning / mcp / trust 等 toolbar 字段；不再是模块全局 `UI_STATUS_V2`）
 - 一份 `PolicySet` 引用，用于 Shift+Tab 循环切换 `policy.approval_mode`（与 `ToolExecutor` 共享同一实例）
 - 终端输入所有权计数，用来让 Esc stop listener 在普通 prompt 或审批菜单读 stdin 时暂停，避免多个 reader 互相吞键
 

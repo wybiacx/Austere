@@ -54,7 +54,7 @@ PROMPT_STYLE = Style.from_dict(
         "toolbar.key": f"{PALETTE['accent']} bold",
         "toolbar.value": "ansiwhite bold",
         "toolbar.sep": f"{PALETTE['accent']}",
-        "toolbar.warn": "ansiyellow bold",
+        "toolbar.trust": f"{PALETTE['accent']} bold",
         "toolbar.hint": "ansiwhite",
         # 关键：覆盖 prompt_toolkit 自带的默认背景反色。
         # bottom-toolbar 默认是 'reverse'，会在深色终端上变白底。

@@ -60,8 +60,8 @@ except ModuleNotFoundError:  # pragma: no cover - Windows compatibility
 
 _DEFAULT_STATUS: dict[str, object] = {
     "mode": "react-v2",
-    "provider": "",
     "model": "",
+    "reasoning": "default",
     "mcp": False,
     "trust": False,
 }
@@ -288,8 +288,8 @@ class TerminalFrontend:
 
     # ── Screens ────────────────────────────────────────────────────────────
 
-    def print_banner(self, provider: str, model: str, *, mcp: bool = False) -> None:
-        static_renderer.print_banner(provider, model, mcp=mcp)
+    def print_banner(self, provider: str, model: str, *, mcp: bool = False, reasoning: str = "default") -> None:
+        static_renderer.print_banner(provider, model, mcp=mcp, reasoning=reasoning)
 
     def print_help(self) -> None:
         static_renderer.print_help()
@@ -362,21 +362,18 @@ class TerminalFrontend:
         approval = self.approval_mode_label()
         sep = ("class:toolbar.sep", "  ·  ")
         toolbar = [
-            ("class:toolbar.key", "mode "),
-            ("class:toolbar.value", str(self._status.get("mode", "react-v2"))),
-            sep,
-            ("class:toolbar.key", "provider "),
-            ("class:toolbar.value", str(self._status.get("provider", ""))),
+            ("class:toolbar.key", "model "),
+            ("class:toolbar.value", str(self._status.get("model", ""))),
+            ("class:toolbar.sep", " "),
+            ("class:toolbar.value", str(self._status.get("reasoning", "default"))),
             sep,
             ("class:toolbar.key", "approval "),
             ("class:toolbar.value", approval),
         ]
-        if self._status.get("trust"):
-            # Trust mode relaxes the bash/shell blocklist to the hard red line
-            # only; make that persistently visible so the user approves with
-            # appropriate caution.
-            toolbar += [sep, ("class:toolbar.warn", "TRUST")]
-        toolbar += [sep, ("class:toolbar.hint", "Shift+Tab approval  ·  Ctrl+L clear input")]
+        # Trust mode relaxes the bash/shell blocklist to the hard red line only;
+        # show the resolved state persistently so approvals have the right context.
+        trust_label = "trust" if self._status.get("trust") else "non-trust"
+        toolbar += [sep, ("class:toolbar.trust", trust_label)]
         return toolbar
 
     def _read_prompt_keys(self) -> KeyBindings:

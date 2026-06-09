@@ -6,7 +6,7 @@ import os
 import pytest
 
 from austere.app.cli import _load_env_file, build_parser, main
-from austere.app.config import resolve_config
+from austere.app.config import resolve_config, resolve_model_name, resolve_reasoning_display
 from austere.core.llm.local_llm import LocalLLM
 
 
@@ -75,6 +75,19 @@ def test_austere_cli_accepts_trust_with_mcp_config():
     assert args.mcp_config == "mcp.servers.json"
 
 
+def test_austere_cli_model_default_is_provider_specific():
+    args = build_parser().parse_args(["--provider", "openrouter"])
+
+    assert args.model is None
+    assert resolve_model_name(args.provider, args.model) == "openai/gpt-5.4-mini"
+
+
+def test_provider_specific_default_models():
+    assert resolve_model_name("deepseek", None) == "deepseek-v4-pro"
+    assert resolve_model_name("openrouter", None) == "openai/gpt-5.4-mini"
+    assert resolve_model_name("local", None) == "Qwen3.6-27B"
+
+
 def test_local_provider_uses_local_base_url_env(monkeypatch):
     monkeypatch.setenv("LOCAL_BASE_URL", "http://localhost:9999/v1")
 
@@ -110,11 +123,12 @@ def openrouter_env(monkeypatch):
     monkeypatch.delenv("OPENROUTER_REASONING_EFFORT", raising=False)
 
 
-def test_deepseek_default_has_no_reasoning_overrides(deepseek_env):
+def test_deepseek_default_enables_thinking_with_high_effort(deepseek_env):
     config = resolve_config("deepseek", None)
 
-    assert "extra_body" not in config
-    assert "reasoning_effort" not in config
+    assert config["extra_body"] == {"thinking": {"type": "enabled"}}
+    assert config["reasoning_effort"] == "high"
+    assert resolve_reasoning_display(config) == "high"
 
 
 def test_deepseek_thinking_type_disabled_sets_extra_body(deepseek_env, monkeypatch):
@@ -123,6 +137,19 @@ def test_deepseek_thinking_type_disabled_sets_extra_body(deepseek_env, monkeypat
     config = resolve_config("deepseek", None)
 
     assert config["extra_body"] == {"thinking": {"type": "disabled"}}
+    assert "reasoning_effort" not in config
+    assert resolve_reasoning_display(config) == "none"
+
+
+def test_deepseek_disabled_omits_reasoning_effort_even_when_env_is_set(deepseek_env, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_THINKING_TYPE", "disabled")
+    monkeypatch.setenv("DEEPSEEK_REASONING_EFFORT", "max")
+
+    config = resolve_config("deepseek", None)
+
+    assert config["extra_body"] == {"thinking": {"type": "disabled"}}
+    assert "reasoning_effort" not in config
+    assert resolve_reasoning_display(config) == "none"
 
 
 def test_deepseek_reasoning_effort_mapping(deepseek_env, monkeypatch):
@@ -137,22 +164,25 @@ def test_deepseek_reasoning_effort_mapping(deepseek_env, monkeypatch):
         monkeypatch.setenv("DEEPSEEK_REASONING_EFFORT", raw)
         config = resolve_config("deepseek", None)
         assert config["reasoning_effort"] == expected
+        assert resolve_reasoning_display(config) == expected
 
 
-def test_deepseek_invalid_reasoning_envs_are_ignored(deepseek_env, monkeypatch):
+def test_deepseek_invalid_reasoning_envs_fall_back_to_defaults(deepseek_env, monkeypatch):
     monkeypatch.setenv("DEEPSEEK_THINKING_TYPE", "maybe")
     monkeypatch.setenv("DEEPSEEK_REASONING_EFFORT", "turbo")
 
     config = resolve_config("deepseek", None)
 
-    assert "extra_body" not in config
-    assert "reasoning_effort" not in config
+    assert config["extra_body"] == {"thinking": {"type": "enabled"}}
+    assert config["reasoning_effort"] == "high"
+    assert resolve_reasoning_display(config) == "high"
 
 
-def test_openrouter_default_keeps_reasoning_enabled(openrouter_env):
+def test_openrouter_default_uses_medium_reasoning_effort(openrouter_env):
     config = resolve_config("openrouter", None)
 
-    assert config["extra_body"] == {"reasoning": {"enabled": True}}
+    assert config["extra_body"] == {"reasoning": {"effort": "medium"}}
+    assert resolve_reasoning_display(config) == "medium"
 
 
 @pytest.mark.parametrize(
@@ -165,6 +195,7 @@ def test_openrouter_reasoning_effort_sets_extra_body(openrouter_env, monkeypatch
     config = resolve_config("openrouter", None)
 
     assert config["extra_body"] == {"reasoning": {"effort": effort}}
+    assert resolve_reasoning_display(config) == effort
 
 
 def test_openrouter_invalid_reasoning_effort_keeps_default(openrouter_env, monkeypatch):
@@ -172,4 +203,5 @@ def test_openrouter_invalid_reasoning_effort_keeps_default(openrouter_env, monke
 
     config = resolve_config("openrouter", None)
 
-    assert config["extra_body"] == {"reasoning": {"enabled": True}}
+    assert config["extra_body"] == {"reasoning": {"effort": "medium"}}
+    assert resolve_reasoning_display(config) == "medium"

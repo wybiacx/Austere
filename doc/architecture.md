@@ -43,7 +43,7 @@ austere/
 
 CLI 的普通输入路径仍是 ReAct；`@planner <task>` 和 `/plan <task>` 都接入 plannable ReAct 的 planner 子图。`austere.core.agents` 同时暴露 `build_react_graph` 和 `build_plannable_react_graph`。
 
-Provider 配置在 `austere.app.config.resolve_config()` 中集中解析：DeepSeek 可用 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 写入 `extra_body.thinking.type`，可用 `DEEPSEEK_REASONING_EFFORT=high|max` 设置 `reasoning_effort`（`low` / `medium` 映射到 `high`，`xhigh` 映射到 `max`）；OpenRouter 可用 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 写入 `extra_body.reasoning.effort`，未设置或无效时保持默认 reasoning enabled。
+Provider 配置在 `austere.app.config.resolve_config()` 中集中解析：DeepSeek 默认写入 `extra_body.thinking.type=enabled` 并设置 `reasoning_effort=high`，也可用 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max` 覆盖（`low` / `medium` 映射到 `high`，`xhigh` 映射到 `max`）；thinking 为 `disabled` 时不传 `reasoning_effort`。OpenRouter 默认写入 `extra_body.reasoning.effort=medium`，也可用 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 覆盖，未设置或无效时回到默认 `medium`。
 
 CLI 默认启用内建 first-party host tools，workspace 是当前目录。host mode 在 POSIX 上默认暴露 `safe`、`filesystem`、`bash`，在 Windows 上默认暴露 `safe`、`filesystem`、`shell`。`--tool-mode sandbox` 切换内建工具模式；`--mcp-config` 追加用户 JSON MCP server 配置；`--trust` 把内建 bash/shell blocklist 放宽到仅 hard red line（详见工具策略一节）。
 
@@ -127,4 +127,4 @@ bash/shell 输出不会直接依赖 subprocess PIPE+`communicate()` 等待 EOF�
 
 bash/shell 的 workspace path guard 是 role-aware 的静态辅助防线：命令位允许 workspace 内启动器（如 `.venv/bin/python` / `node_modules/.bin/*`）即使 symlink 到系统解释器，host 模式也允许字面绝对 executable 作为命令位；普通文件参数、重定向目标、删除目标和字面越界绝对路径仍按 workspace 边界校验。HTTP(S) URL、fd 重定向和平台安全设备不会被当作文件路径；`file://` URL 按本地文件访问处理。
 
-命令 blocklist 分两级。`_HARD_RED_LINE`（不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置）无条件拒绝；当 `.exe`/`.com`/全路径/引号变形可能绕过模式时，按归一化命令名匹配（如 `format.com`、`cipher.exe`）。`_GUARDED`（联网、下载、权限/服务改动、间接执行通道）默认拒绝，由 `--trust` 放开 first-party execution。`--trust` **不是安全边界**：放开内联解释器后 workspace 路径守卫退化为 best-effort（运行时构造的越界路径会漏过），host 模式也没有 OS 级隔离，所以 trust 下真正的防线是逐条人工审批；sandbox 模式仍能限制爆炸半径。外部 MCP execution server 的 trust 由用户在 config args 中配置，TUI 的 `TRUST` 标记由实际生效的 first-party execution config 和外部 MCP execution server 参数（`AgentRuntimeV2.execution_trust_active()`）推导。
+命令 blocklist 分两级。`_HARD_RED_LINE`（不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置）无条件拒绝；当 `.exe`/`.com`/全路径/引号变形可能绕过模式时，按归一化命令名匹配（如 `format.com`、`cipher.exe`）。`_GUARDED`（联网、下载、权限/服务改动、间接执行通道）默认拒绝，由 `--trust` 放开 first-party execution。`--trust` **不是安全边界**：放开内联解释器后 workspace 路径守卫退化为 best-effort（运行时构造的越界路径会漏过），host 模式也没有 OS 级隔离，所以 trust 下真正的防线是逐条人工审批；sandbox 模式仍能限制爆炸半径。外部 MCP execution server 的 trust 由用户在 config args 中配置，TUI 的 `trust` / `non-trust` 标记由实际生效的 first-party execution config 和外部 MCP execution server 参数（`AgentRuntimeV2.execution_trust_active()`）推导。
