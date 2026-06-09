@@ -16,3 +16,4 @@ wheels/
 
 # Understand Anything generated graph/cache
 .understand-anything/
+issues/
