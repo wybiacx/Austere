@@ -10,6 +10,7 @@ from austere.core.context.memory_store import ItemKind
 from austere.core.llm import StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.nodes import COMPACT_SYSTEM_PROMPT, SummarizeNode
+from austere.core.prompts.model import PromptLayer
 from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.run import Run
 from austere.core.tools.executor import ToolExecutor
@@ -140,6 +141,29 @@ async def test_m3_full_history_fills_estimated_tokens():
 # ── AdaptiveHistoryBuilder ───────────────────────────────────────────────────
 
 
+def _tool_call(call_id: str, name: str = "calc") -> dict:
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": "{}"},
+    }
+
+
+def _tool_observation(call_id: str, name: str = "calc", text: str = "4") -> ToolObservation:
+    return ToolObservation(
+        tool_call_id=call_id,
+        tool_name=name,
+        arguments={},
+        result=ToolResult(status="ok", text=text),
+    )
+
+
+async def _adaptive_messages(store: MemoryStore) -> list[dict]:
+    builder = AdaptiveHistoryBuilder(token_budget=10000)
+    window = await builder.build(store, node_id="test", run_id="r1")
+    return window.messages
+
+
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_includes_system_prompt():
     counter = TiktokenCounter()
@@ -207,6 +231,207 @@ async def test_m3_adaptive_builder_includes_tool_observations():
     store.append_tool_observation(observation)
     window = await builder.build(store, node_id="test", run_id="r1")
     assert any(msg.get("role") == "tool" for msg in window.messages)
+
+
+@pytest.mark.asyncio
+async def test_m3_adaptive_builder_strips_reasoning_from_plain_assistant_history():
+    store = MemoryStore()
+    store.append_message({"role": "user", "content": "hello"})
+    store.append_message(
+        {
+            "role": "assistant",
+            "content": "answer",
+            "reasoning": "hidden",
+            "reasoning_content": "hidden deepseek",
+            "reasoning_details": [{"type": "summary", "text": "hidden details"}],
+        }
+    )
+
+    messages = await _adaptive_messages(store)
+
+    assert messages == [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "answer"}]
+
+
+@pytest.mark.asyncio
+async def test_m3_adaptive_builder_strips_reasoning_from_historical_tool_turn():
+    store = MemoryStore()
+    store.append_message({"role": "user", "content": "calculate"})
+    store.append_message(
+        {
+            "role": "assistant",
+            "content": None,
+            "reasoning_content": "need a tool",
+            "tool_calls": [_tool_call("call_1")],
+        }
+    )
+    store.append_tool_observation(_tool_observation("call_1"))
+    store.append_message({"role": "assistant", "content": "answer", "reasoning_content": "final thought"})
+    store.append_message({"role": "user", "content": "next task"})
+
+    messages = await _adaptive_messages(store)
+
+    assert messages[1] == {"role": "assistant", "content": None, "tool_calls": [_tool_call("call_1")]}
+    assert messages[2]["role"] == "tool"
+    assert messages[2]["tool_call_id"] == "call_1"
+    assert messages[3] == {"role": "assistant", "content": "answer"}
+
+
+@pytest.mark.asyncio
+async def test_m3_adaptive_builder_preserves_current_tool_call_reasoning_after_tool_result():
+    store = MemoryStore()
+    store.append_message({"role": "user", "content": "old task"})
+    store.append_message({"role": "assistant", "content": "old answer", "reasoning_content": "old hidden"})
+    store.append_message({"role": "user", "content": "calculate"})
+    store.append_message(
+        {
+            "role": "assistant",
+            "content": None,
+            "reasoning_content": "need a tool",
+            "tool_calls": [_tool_call("call_1")],
+        }
+    )
+    store.append_tool_observation(_tool_observation("call_1"))
+
+    messages = await _adaptive_messages(store)
+
+    assert messages[1] == {"role": "assistant", "content": "old answer"}
+    assert messages[3] == {
+        "role": "assistant",
+        "content": None,
+        "reasoning_content": "need a tool",
+        "tool_calls": [_tool_call("call_1")],
+    }
+    assert messages[4]["role"] == "tool"
+
+
+@pytest.mark.asyncio
+async def test_m3_adaptive_builder_preserves_current_tool_reasoning_after_summary():
+    store = MemoryStore()
+    store.append_message({"role": "user", "content": "calculate"})
+    store.append_summary("current task: calculate")
+    store.append_message(
+        {
+            "role": "assistant",
+            "content": None,
+            "reasoning_content": "need a tool after compaction",
+            "tool_calls": [_tool_call("call_1")],
+        }
+    )
+    store.append_tool_observation(_tool_observation("call_1"))
+
+    messages = await _adaptive_messages(store)
+
+    assert messages[0]["role"] == "user"
+    assert SUMMARY_HEADER in messages[0]["content"]
+    assert messages[1] == {
+        "role": "assistant",
+        "content": None,
+        "reasoning_content": "need a tool after compaction",
+        "tool_calls": [_tool_call("call_1")],
+    }
+    assert messages[2]["role"] == "tool"
+
+
+@pytest.mark.asyncio
+async def test_m3_adaptive_builder_does_not_treat_user_instruction_as_turn_boundary():
+    builder = AdaptiveHistoryBuilder(
+        token_budget=10000,
+        instruction_layers=(
+            PromptLayer(name="instructions.user", role="user", content="Follow project instructions."),
+        ),
+    )
+    store = MemoryStore()
+    store.append_message(
+        {
+            "role": "assistant",
+            "content": None,
+            "reasoning_content": "orphaned tool thought",
+            "tool_calls": [_tool_call("call_1")],
+        }
+    )
+    store.append_tool_observation(_tool_observation("call_1"))
+
+    window = await builder.build(store, node_id="test", run_id="r1")
+
+    assert window.messages[0] == {"role": "user", "content": "Follow project instructions."}
+    assert window.messages[1] == {"role": "assistant", "content": None, "tool_calls": [_tool_call("call_1")]}
+    assert window.messages[2]["role"] == "tool"
+
+
+@pytest.mark.asyncio
+async def test_m3_adaptive_builder_preserves_current_multistep_tool_call_reasoning():
+    store = MemoryStore()
+    store.append_message({"role": "user", "content": "calculate twice"})
+    store.append_message(
+        {
+            "role": "assistant",
+            "content": None,
+            "reasoning": "first thought",
+            "tool_calls": [_tool_call("call_1")],
+        }
+    )
+    store.append_tool_observation(_tool_observation("call_1"))
+    store.append_message(
+        {
+            "role": "assistant",
+            "content": None,
+            "reasoning_content": "second thought",
+            "reasoning_details": [{"type": "text", "text": "detail"}],
+            "tool_calls": [_tool_call("call_2")],
+        }
+    )
+    store.append_tool_observation(_tool_observation("call_2"))
+
+    messages = await _adaptive_messages(store)
+
+    assert messages[1]["reasoning"] == "first thought"
+    assert messages[3]["reasoning_content"] == "second thought"
+    assert messages[3]["reasoning_details"] == [{"type": "text", "text": "detail"}]
+
+
+@pytest.mark.asyncio
+async def test_m3_adaptive_builder_strips_current_final_answer_reasoning():
+    store = MemoryStore()
+    store.append_message({"role": "user", "content": "calculate"})
+    store.append_message(
+        {
+            "role": "assistant",
+            "content": None,
+            "reasoning_content": "need a tool",
+            "tool_calls": [_tool_call("call_1")],
+        }
+    )
+    store.append_tool_observation(_tool_observation("call_1"))
+    store.append_message({"role": "assistant", "content": "answer", "reasoning_content": "final thought"})
+
+    messages = await _adaptive_messages(store)
+
+    assert messages[1] == {"role": "assistant", "content": None, "tool_calls": [_tool_call("call_1")]}
+    assert messages[2]["role"] == "tool"
+    assert messages[3] == {"role": "assistant", "content": "answer"}
+
+
+@pytest.mark.asyncio
+async def test_m3_adaptive_builder_reasoning_projection_does_not_mutate_memory():
+    store = MemoryStore()
+    message = {
+        "role": "assistant",
+        "content": "answer",
+        "reasoning": "hidden",
+        "reasoning_content": "hidden deepseek",
+        "reasoning_details": [{"type": "summary", "text": "hidden details"}],
+    }
+    store.append_message({"role": "user", "content": "hello"})
+    store.append_message(message)
+
+    messages = await _adaptive_messages(store)
+
+    assert messages[1] == {"role": "assistant", "content": "answer"}
+    stored_messages = [item.content for item in store.items(kind=ItemKind.MESSAGE)]
+    assert stored_messages[1] is message
+    assert stored_messages[1]["reasoning"] == "hidden"
+    assert stored_messages[1]["reasoning_content"] == "hidden deepseek"
+    assert stored_messages[1]["reasoning_details"] == [{"type": "summary", "text": "hidden details"}]
 
 
 # ── SummarizeNode ────────────────────────────────────────────────────────────

@@ -17,15 +17,80 @@ __all__ = [
     "AdaptiveHistoryBuilder",
 ]
 
+_REASONING_KEYS = frozenset(("reasoning", "reasoning_content", "reasoning_details"))
 
-def _project_items(items) -> list[dict[str, Any]]:
+
+def _project_items(
+    items,
+    *,
+    prefix_messages: list[dict[str, Any]] | None = None,
+    preserve_current_tool_reasoning: bool = True,
+) -> list[dict[str, Any]]:
     messages: list[dict[str, Any]] = []
     for item in items:
         if item.kind == ItemKind.MESSAGE:
-            messages.append(item.content)
+            messages.append(dict(item.content))
         elif item.kind == ItemKind.TOOL_RESULT:
             messages.append(item.content.to_message())
-    return messages
+
+    prefix = prefix_messages or []
+    indexed_messages = [*prefix, *messages]
+    current_user_index = _latest_user_index(indexed_messages)
+    has_active_tool_chain = (
+        preserve_current_tool_reasoning
+        and current_user_index is not None
+        and _current_turn_has_active_tool_chain(indexed_messages, current_user_index)
+    )
+    message_offset = len(prefix)
+
+    return [
+        message
+        if _should_preserve_reasoning(message, index + message_offset, current_user_index, has_active_tool_chain)
+        else _strip_reasoning(message)
+        for index, message in enumerate(messages)
+    ]
+
+
+def _strip_reasoning(message: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in message.items() if key not in _REASONING_KEYS}
+
+
+def _latest_user_index(messages: list[dict[str, Any]]) -> int | None:
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].get("role") == "user":
+            return index
+    return None
+
+
+def _current_turn_has_active_tool_chain(messages: list[dict[str, Any]], current_user_index: int) -> bool:
+    seen_tool_call = False
+    active_tool_chain = False
+    for message in messages[current_user_index + 1 :]:
+        role = message.get("role")
+        if role == "assistant":
+            if message.get("tool_calls"):
+                seen_tool_call = True
+                active_tool_chain = True
+            else:
+                active_tool_chain = False
+        elif role == "tool" and seen_tool_call:
+            active_tool_chain = True
+    return seen_tool_call and active_tool_chain
+
+
+def _should_preserve_reasoning(
+    message: dict[str, Any],
+    index: int,
+    current_user_index: int | None,
+    has_active_tool_chain: bool,
+) -> bool:
+    return (
+        has_active_tool_chain
+        and current_user_index is not None
+        and index > current_user_index
+        and message.get("role") == "assistant"
+        and bool(message.get("tool_calls"))
+    )
 
 
 def _flatten_items(items) -> str:
@@ -96,10 +161,13 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         run_id: str | None = None,
     ) -> ContextWindow:
         messages = self._prompt_messages()
+        turn_prefix_messages: list[dict[str, Any]] = []
 
         latest = store.latest_summary()
         if latest and isinstance(latest.content, str):
-            messages.append({"role": "user", "content": SUMMARY_HEADER + latest.content})
+            summary_message = {"role": "user", "content": SUMMARY_HEADER + latest.content}
+            messages.append(summary_message)
+            turn_prefix_messages.append(summary_message)
             relevant_items = store.items_after(latest.id)
         else:
             relevant_items = store.items()
@@ -110,7 +178,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
             if text:
                 messages.append({"role": "user", "content": text})
         else:
-            messages.extend(_project_items(relevant_items))
+            messages.extend(_project_items(relevant_items, prefix_messages=turn_prefix_messages))
 
         tokens = self._count(messages, self.tools)
         truncated = 0
@@ -143,9 +211,11 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         if self.system_prompt:
             messages.append({"role": "system", "content": self.system_prompt})
         if self.instruction_layers:
-            messages.extend(PromptAssembler(PromptProfile(name="instructions")).render_profile_messages(
-                extra_layers=self.instruction_layers
-            ))
+            messages.extend(
+                PromptAssembler(PromptProfile(name="instructions")).render_profile_messages(
+                    extra_layers=self.instruction_layers
+                )
+            )
         if self.task_message:
             messages.append({"role": "user", "content": self.task_message})
         return messages
