@@ -1,0 +1,193 @@
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import austere
+from austere.api import AustereConfigurationError
+from austere.api.results import _result_from_run
+from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
+from austere.core.context.memory_store import MemoryStore
+from austere.core.llm import LLMFactory, StreamChunk
+from austere.core.runtime.run import Run
+from austere.core.tools.policy import ApprovalMode
+
+
+class _FinalOnlyLLM:
+    def __init__(self, text: str = "ok"):
+        self.text = text
+
+    async def generate_stream(self, messages, tools=None):
+        yield StreamChunk(delta_type="text", text=self.text)
+        yield StreamChunk(delta_type="done", usage={"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3})
+
+
+class _CountingLLM:
+    def __init__(self):
+        self.count = 0
+
+    async def generate_stream(self, messages, tools=None):
+        self.count += 1
+        yield StreamChunk(delta_type="text", text=f"ok-{self.count}")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+class _WriteToolLLM:
+    async def generate_stream(self, messages, tools=None):
+        yield StreamChunk(
+            delta_type="tool_call",
+            tool_index=0,
+            tool_id="call-write",
+            tool_name="write_file",
+            tool_args='{"path":"blocked.txt","content":"blocked"}',
+        )
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+class _AnswerThenWriteToolLLM:
+    def __init__(self):
+        self.count = 0
+
+    async def generate_stream(self, messages, tools=None):
+        self.count += 1
+        if self.count == 1:
+            yield StreamChunk(delta_type="text", text="previous answer")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+            return
+        yield StreamChunk(
+            delta_type="tool_call",
+            tool_index=0,
+            tool_id="call-write",
+            tool_name="write_file",
+            tool_args='{"path":"blocked.txt","content":"blocked"}',
+        )
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+def test_import_austere_does_not_import_tui():
+    code = (
+        "import sys; "
+        "import austere; "
+        "leaked = sorted(m for m in sys.modules if m.startswith('austere.tui')); "
+        "print(repr(leaked))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert eval(result.stdout.strip()) == []
+
+
+@pytest.mark.asyncio
+async def test_ask_returns_structured_result(monkeypatch):
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _FinalOnlyLLM()))
+
+    result = await austere.ask("hello", provider="local", run_store="memory")
+
+    assert isinstance(result, austere.AskResult)
+    assert result.answer == "ok"
+    assert result.status == "completed"
+    assert result.usage.total_tokens == 3
+    assert [message.role for message in result.messages] == ["user", "assistant"]
+
+
+@pytest.mark.asyncio
+async def test_client_reuses_run_and_memory(monkeypatch):
+    llm = _CountingLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+
+    async with austere.Client(provider="local", run_store="memory") as client:
+        first = await client.ask("first")
+        second = await client.ask("second")
+
+    assert first.run_id == second.run_id
+    assert first.answer == "ok-1"
+    assert second.answer == "ok-2"
+    assert [message.content for message in second.messages] == ["first", "ok-1", "second", "ok-2"]
+
+
+@pytest.mark.asyncio
+async def test_default_approval_denies_risky_tools(monkeypatch, tmp_path):
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _WriteToolLLM()))
+
+    result = await austere.ask("write a file", provider="local", workspace=tmp_path, run_store="memory")
+
+    assert result.status == "stopped"
+    assert result.tool_calls[0].name == "write_file"
+    assert result.tool_calls[0].status == "denied"
+    assert not (tmp_path / "blocked.txt").exists()
+
+
+@pytest.mark.asyncio
+async def test_client_turn_with_denied_tool_does_not_reuse_previous_answer(monkeypatch, tmp_path):
+    llm = _AnswerThenWriteToolLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+
+    async with austere.Client(provider="local", workspace=tmp_path, run_store="memory") as client:
+        first = await client.ask("first")
+        second = await client.ask("write a file")
+
+    assert first.answer == "previous answer"
+    assert first.status == "completed"
+    assert second.answer == ""
+    assert second.status == "stopped"
+    assert second.tool_calls[0].status == "denied"
+    assert not (tmp_path / "blocked.txt").exists()
+
+
+def test_headless_runtime_maps_approval_mode(tmp_path):
+    fs_auto = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="local", workspace=tmp_path, run_store="memory", approval="fs_auto")
+    )
+    auto = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="local", workspace=tmp_path, run_store="memory", approval="auto")
+    )
+
+    assert fs_auto.policy.approval_mode == ApprovalMode.FS_AUTO
+    assert auto.policy.approval_mode == ApprovalMode.AUTO
+
+
+def test_workspace_does_not_change_cwd_and_updates_metadata(tmp_path):
+    cwd = Path.cwd()
+    other = tmp_path / "other"
+    other.mkdir()
+
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="local", workspace=[tmp_path, other], run_store="memory")
+    )
+
+    assert Path.cwd() == cwd
+    assert runtime.instruction_cwd == tmp_path
+    metadata = runtime._snapshot_metadata()
+    assert metadata["workspaces"] == [str(tmp_path.resolve(strict=False)), str(other.resolve(strict=False))]
+
+
+@pytest.mark.asyncio
+async def test_missing_api_key_raises_configuration_error(monkeypatch):
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+
+    with pytest.raises(AustereConfigurationError) as exc:
+        await austere.ask("hello", provider="deepseek", run_store="memory")
+
+    assert "DEEPSEEK_API_KEY not found in environment" in str(exc.value)
+
+
+def test_result_extraction_filters_plan_internal_messages():
+    run = Run(id="run-1", memory=MemoryStore())
+    run.memory.append_message({"role": "user", "content": "visible"})
+    run.memory.append_message(
+        {"role": "assistant", "content": "hidden"},
+        metadata={"plan_internal": True},
+    )
+    run.memory.append_message({"role": "assistant", "content": "shown"})
+
+    result = _result_from_run(run)
+
+    assert result.answer == "shown"
+    assert [message.content for message in result.messages] == ["visible", "shown"]

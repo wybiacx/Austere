@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from dotenv import load_dotenv
+
+from austere.app.config import resolve_config, resolve_model_name
+from austere.app.runtime import AgentRuntimeV2, _build_default_policy
+from austere.core.persistence import FileRunStore, RunSnapshot, RunStore, SavedRunRecord, SQLiteRunStore
+from austere.core.tools.policy import ApprovalMode
+from austere.core.tools.providers import load_mcp_server_configs
+
+ToolMode = Literal["host", "sandbox"]
+ApprovalSetting = Literal["deny", "fs_auto", "auto"]
+RunStoreSetting = Literal["sqlite", "file", "memory"]
+ProviderSetting = Literal["deepseek", "openrouter", "local"]
+
+
+@dataclass(frozen=True)
+class HeadlessRuntimeConfig:
+    provider: ProviderSetting = "deepseek"
+    model: str | None = None
+    workspace: str | Path | Sequence[str | Path] | None = None
+    tool_mode: ToolMode = "host"
+    approval: ApprovalSetting = "deny"
+    trust: bool = False
+    max_steps: int = 100
+    token_budget: int = 200000
+    compact_threshold: float = 0.8
+    minimal_env: bool = False
+    env_allow: Sequence[str] | None = None
+    mcp_config: str | Path | None = None
+    run_store: RunStoreSetting = "sqlite"
+    run_store_path: str | Path | None = None
+    autosave: bool = True
+    env_file: str | Path | None = None
+
+
+class InMemoryRunStore:
+    def __init__(self) -> None:
+        self._snapshots: dict[str, RunSnapshot] = {}
+
+    def save(self, snapshot: RunSnapshot) -> None:
+        self._snapshots[snapshot.run_id] = snapshot
+
+    def load(self, run_id: str) -> RunSnapshot:
+        return self._snapshots[run_id]
+
+    def list(self) -> list[RunSnapshot]:
+        return list(self._snapshots.values())
+
+    def list_records(self) -> list[SavedRunRecord]:
+        return [_memory_record(snapshot) for snapshot in self._snapshots.values()]
+
+    def delete(self, run_id: str) -> None:
+        self._snapshots.pop(run_id, None)
+
+
+def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
+    if config.env_file is not None:
+        load_dotenv(dotenv_path=Path(config.env_file).expanduser(), override=True)
+
+    workspaces = _normalize_workspaces(config.workspace)
+    model_name = resolve_model_name(config.provider, config.model)
+    llm_config = resolve_config(config.provider, model_name)
+    policy = _build_default_policy()
+    policy.approval_mode = _approval_mode(config.approval)
+    run_store_path = (
+        Path(config.run_store_path).expanduser() if config.run_store_path is not None else Path.home() / ".austere"
+    )
+
+    return AgentRuntimeV2(
+        llm_config=llm_config,
+        policy=policy,
+        tool_mode=config.tool_mode,
+        mcp_workspace=[str(path) for path in workspaces],
+        instruction_cwd=workspaces[0],
+        tool_trust=config.trust,
+        max_auto_steps=config.max_steps,
+        token_budget=config.token_budget,
+        compact_threshold=config.compact_threshold,
+        minimal_env=config.minimal_env,
+        env_allow=list(config.env_allow or []),
+        autosave=config.autosave,
+        run_store_path=run_store_path,
+        run_store=_build_run_store(config.run_store, run_store_path),
+        mcp_server_configs=load_mcp_server_configs(str(config.mcp_config)) if config.mcp_config else None,
+    )
+
+
+def _normalize_workspaces(workspace: str | Path | Sequence[str | Path] | None) -> list[Path]:
+    if workspace is None:
+        return [Path.cwd()]
+    if isinstance(workspace, str | Path):
+        values: Sequence[str | Path] = [workspace]
+    else:
+        values = workspace
+    paths = [Path(value).expanduser() for value in values]
+    if not paths:
+        return [Path.cwd()]
+    return paths
+
+
+def _approval_mode(approval: ApprovalSetting) -> ApprovalMode:
+    if approval == "deny":
+        return ApprovalMode.MANUAL
+    if approval == "fs_auto":
+        return ApprovalMode.FS_AUTO
+    if approval == "auto":
+        return ApprovalMode.AUTO
+    raise ValueError(f"unknown approval setting: {approval}")
+
+
+def _build_run_store(kind: RunStoreSetting, path: Path) -> RunStore | None:
+    if kind == "memory":
+        return InMemoryRunStore()
+    if kind == "file":
+        return None
+    if kind == "sqlite":
+        legacy_store = FileRunStore(path)
+        return SQLiteRunStore(path, legacy_store=legacy_store)
+    raise ValueError(f"unknown run store: {kind}")
+
+
+def _memory_record(snapshot: RunSnapshot) -> SavedRunRecord:
+    state = snapshot.state
+    data = state.get("data") or {}
+    status = "done" if state.get("done") else "incomplete"
+    if bool(data.get("awaiting_human")) and not bool(data.get("human_input_ready")):
+        status = "waiting"
+    metadata = snapshot.graph.metadata or {}
+    workspaces = metadata.get("workspaces") if isinstance(metadata.get("workspaces"), list) else []
+    workspace_values = tuple(str(path) for path in workspaces)
+    return SavedRunRecord(
+        run_id=snapshot.run_id,
+        graph_name=snapshot.graph.name or "-",
+        status=status,
+        current_node=str(state.get("current_node") or "-"),
+        created_at=snapshot.created_at,
+        updated_at=snapshot.updated_at,
+        workspace=workspace_values[0] if workspace_values else "",
+        snapshot_path=Path("<memory>") / snapshot.run_id,
+        workspaces=workspace_values,
+    )

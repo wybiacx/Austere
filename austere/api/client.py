@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Sequence
+from pathlib import Path
+
+from austere.api.errors import AustereConfigurationError, AustereExecutionError
+from austere.api.results import _result_from_run
+from austere.api.types import AskResult
+from austere.app.factory import (
+    ApprovalSetting,
+    HeadlessRuntimeConfig,
+    ProviderSetting,
+    RunStoreSetting,
+    ToolMode,
+    build_headless_runtime,
+)
+from austere.app.frontend import NULL_FRONTEND
+from austere.app.runners import run_react_v2
+from austere.app.runtime import AgentRuntimeV2
+
+
+async def ask(
+    prompt: str,
+    *,
+    workspace: str | Path | Sequence[str | Path] | None = None,
+    provider: ProviderSetting = "deepseek",
+    model: str | None = None,
+    tool_mode: ToolMode = "host",
+    approval: ApprovalSetting = "deny",
+    trust: bool = False,
+    max_steps: int = 100,
+    token_budget: int = 200000,
+    compact_threshold: float = 0.8,
+    minimal_env: bool = False,
+    env_allow: Sequence[str] | None = None,
+    mcp_config: str | Path | None = None,
+    run_store: RunStoreSetting = "sqlite",
+    run_store_path: str | Path | None = None,
+    autosave: bool = True,
+    env_file: str | Path | None = None,
+) -> AskResult:
+    async with Client(
+        workspace=workspace,
+        provider=provider,
+        model=model,
+        tool_mode=tool_mode,
+        approval=approval,
+        trust=trust,
+        max_steps=max_steps,
+        token_budget=token_budget,
+        compact_threshold=compact_threshold,
+        minimal_env=minimal_env,
+        env_allow=env_allow,
+        mcp_config=mcp_config,
+        run_store=run_store,
+        run_store_path=run_store_path,
+        autosave=autosave,
+        env_file=env_file,
+    ) as client:
+        return await client.ask(prompt)
+
+
+class Client:
+    def __init__(
+        self,
+        *,
+        workspace: str | Path | Sequence[str | Path] | None = None,
+        provider: ProviderSetting = "deepseek",
+        model: str | None = None,
+        tool_mode: ToolMode = "host",
+        approval: ApprovalSetting = "deny",
+        trust: bool = False,
+        max_steps: int = 100,
+        token_budget: int = 200000,
+        compact_threshold: float = 0.8,
+        minimal_env: bool = False,
+        env_allow: Sequence[str] | None = None,
+        mcp_config: str | Path | None = None,
+        run_store: RunStoreSetting = "sqlite",
+        run_store_path: str | Path | None = None,
+        autosave: bool = True,
+        env_file: str | Path | None = None,
+    ) -> None:
+        self._config = HeadlessRuntimeConfig(
+            workspace=workspace,
+            provider=provider,
+            model=model,
+            tool_mode=tool_mode,
+            approval=approval,
+            trust=trust,
+            max_steps=max_steps,
+            token_budget=token_budget,
+            compact_threshold=compact_threshold,
+            minimal_env=minimal_env,
+            env_allow=env_allow,
+            mcp_config=mcp_config,
+            run_store=run_store,
+            run_store_path=run_store_path,
+            autosave=autosave,
+            env_file=env_file,
+        )
+        self._runtime: AgentRuntimeV2 | None = None
+        self._closed = False
+
+    @property
+    def run_id(self) -> str | None:
+        return self._runtime.run.id if self._runtime is not None else None
+
+    async def __aenter__(self) -> Client:
+        await self.start()
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.close()
+
+    async def start(self) -> None:
+        if self._runtime is not None:
+            return
+        try:
+            runtime = build_headless_runtime(self._config)
+        except (RuntimeError, ValueError, OSError) as exc:
+            raise AustereConfigurationError(str(exc)) from exc
+        try:
+            await runtime.start(approval_callback=NULL_FRONTEND.request_tool_approval)
+        except (RuntimeError, ValueError, OSError) as exc:
+            raise AustereConfigurationError(str(exc)) from exc
+        self._runtime = runtime
+        self._closed = False
+
+    async def close(self) -> None:
+        if self._runtime is None or self._closed:
+            return
+        try:
+            await self._runtime.close()
+        finally:
+            self._closed = True
+            self._runtime = None
+
+    async def ask(self, prompt: str) -> AskResult:
+        runtime = self._require_runtime()
+        start_step = len(runtime.run.state.steps)
+        try:
+            run = await run_react_v2(runtime, prompt, NULL_FRONTEND)
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            raise
+        except Exception as exc:
+            run_id = runtime.run.id
+            raise AustereExecutionError(
+                f"Austere SDK run {run_id} failed: {type(exc).__name__}: {exc}",
+                run_id=run_id,
+            ) from exc
+        return _result_from_run(run, start_step_index=start_step)
+
+    def _require_runtime(self) -> AgentRuntimeV2:
+        if self._runtime is None:
+            raise AustereConfigurationError("Austere Client is not started; use 'async with Client(...)'.")
+        return self._runtime

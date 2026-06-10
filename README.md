@@ -130,6 +130,31 @@ uv run --project path/to/Austere austere   # 用 Austere 仓库的虚拟环境�
 
 默认不启动 MCP server；只有显式传 `--mcp-config` 时才会额外加载外部 MCP 工具。
 
+## Python SDK
+
+Headless 嵌入可以直接使用公共 SDK API，不需要手动装配 runtime、frontend、policy 或 run store：
+
+```python
+import austere
+
+result = await austere.ask(
+    "帮我分析这个项目",
+    workspace="./my-project",
+    provider="deepseek",
+)
+print(result.answer)
+```
+
+多轮调用可以复用同一个 `Client`：
+
+```python
+async with austere.Client(workspace="./my-project", provider="deepseek") as client:
+    first = await client.ask("分析项目结构")
+    second = await client.ask("继续看测试覆盖")
+```
+
+SDK 默认不加载 `.env`；如果需要和 CLI 一样从文件加载环境变量，显式传 `env_file=".env"`。SDK 默认 `approval="deny"`，需要审批的写文件、执行命令、联网等高风险工具会被拒绝；可显式使用 `approval="fs_auto"` 或 `approval="auto"` 放宽。
+
 ### Windows 注意事项
 
 Windows host 模式默认启用内建 `safe` / `filesystem` / `shell`。`shell` 会优先使用 PowerShell（`pwsh` 或 `powershell.exe`），找不到时回退到 `cmd.exe`。Windows 不支持 `shell` sandbox；需要隔离不可信任务时应避免在 Windows host shell 中执行。
