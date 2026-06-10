@@ -58,11 +58,11 @@ current working directory, and its `.env` is the one loaded.
 ## Package Layout
 
 ```text
-austere/core/         # runtime, graph orchestration, context, LLM, tools, MCP, persistence
+austere/core/         # runtime, graph orchestration, context, LLM (adapter/router/recording), tools, MCP, persistence
 austere/api/          # public Python SDK (ask, Client, result types, errors)
 austere/app/          # CLI, REPL loop, runtime assembly, graph runners
 austere/app/factory   # headless runtime factory used by SDK / embedding
-austere/app/frontend  # Frontend Protocol + NullFrontend (app's only contract for any UI)
+austere/app/frontend  # Frontend Protocol (EventSink/PromptIO/RunSelectionUI/ApprovalUI/…) + NullFrontend
 austere/app/views     # Typed view models for slash-command screens (MessagesView, StatsView, ...)
 austere/tui/          # TerminalFrontend (Rich/prompt_toolkit), display, renderers
 config/               # MCP config examples
@@ -81,7 +81,7 @@ tests/tui/            # TUI regression tests
 - MCP local server module paths use `austere.core.mcp.servers.*`.
 - Provider/tool policy belongs in `austere/core/tools/`; TUI code should render typed runtime events instead of importing provider internals.
 - `ToolExecutor.execute()` is the single entry point for policy, approval, provider invocation, and audit events.
-- **App layer depends on `austere.app.frontend.Frontend` (a Protocol), not on `austere.tui.*` directly.** The only file in `austere/app/` allowed to `from austere.tui import …` is `cli.py`, which instantiates `TerminalFrontend`. `run_react_v2` / `run_plan_v2` / `resume_react_v2` default their `frontend` parameter to `NULL_FRONTEND` or an `EventSink` default so headless / SDK callers work with zero UI coupling. A subprocess-isolated test (`tests/test_runners_headless.py`) asserts this invariant.
+- **App layer depends on `austere.app.frontend.Frontend` (a Protocol), not on `austere.tui.*` directly.** The only file in `austere/app/` allowed to `from austere.tui import …` is `cli.py`, which instantiates `TerminalFrontend`. `run_react_v2` / `run_plan_v2` / `resume_react_v2` default their `frontend` parameter to `NULL_FRONTEND` or an `EventSink` default so headless / SDK callers work with zero UI coupling. A subprocess-isolated test (`tests/test_runners_headless.py`) asserts this invariant. `Frontend` composes sub-Protocols: `EventSink`, `PromptIO`, `RunSelectionUI`, `ApprovalUI`, `PlanClarificationUI`, `PlanReviewUI`, `Screens`, `StatusBar`.
 - **Plan clarification/review are frontend protocols, not tool approval shortcuts.** `Frontend.request_plan_clarification()` returns `PlanClarificationResult`; `NullFrontend` returns `defer` so headless runs pause at clarification. `Frontend.request_plan_review()` returns `PlanReviewResult`; `NullFrontend` returns `cancel` so headless runs never execute an unreviewed plan, and the TUI clarification/review prompts map empty input/Esc/Ctrl-C to `defer` without toggling `PolicySet.auto_approve`. Do not reuse tool approval callbacks for clarifying or approving plans.
 - **Slash-command screens cross the boundary as typed view models.** `Screens.print_messages` / `print_stats` / `print_tools` / `print_runs` / `print_summary` / `print_run_replay` take dataclasses from `austere.app.views` (`MessagesView`, `StatsView`, `ToolsView`, `RunsView`, `SummaryView`, `ReplayView`). Slash-command handlers in `repl.py` call `build_*_view(runtime|memory)` and pass the result through. `austere/tui/renderer.py` must not import or call `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs` / `list_saved_run_records` — `tests/test_app_views.py` greps the renderer source to enforce this.
 - **User stop is a frontend signal, not a TUI dependency.** `Frontend.wait_for_stop_signal()` returns `StopSignal`; `repl.py` races it with the active runner, writes `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` into `RunState.data`, and cancels the graph task. Core nodes may read `austere.core.runtime.interrupts`, but app/runtime/orchestration code must not import TUI constants or key names.
@@ -110,6 +110,94 @@ may pause for frontend clarification, and require frontend review before
 execution.
 `austere.core.agents` exposes both `build_react_graph` and
 `build_plannable_react_graph`.
+
+## Prompt & Instructions
+
+`austere.core.prompts` stores static prompt catalog, profiles, and the assembler
+that renders profile layers into OpenAI-compatible messages. Three profiles exist:
+`react`, `compact`, and `planner`, each composed of ordered `PromptLayer`s.
+
+`austere.core.instructions` normalizes runtime environment and project context
+into `PromptLayer`s via `InstructionSource` / `InstructionBundle`. Default sources
+include: current working directory, workspaces, OS/Python version, date, tool mode,
+external MCP status, and the contents of `CLAUDE.md` / `AGENTS.md` from the
+workspace roots. Shell environment strategy is only injected when bash/shell tools
+are actually enabled. Environment variable values and API keys are never injected
+into prompts.
+
+`AgentRuntimeV2` resolves the `InstructionBundle` before building context builders.
+ReAct `gate` / `llm` receive instructions via `AdaptiveHistoryBuilder(instruction_layers=...)`;
+planner's `PlanDraftContextBuilder` receives the same layers separately since it
+strips prior ReAct system messages. Compact context does not inject project instructions
+— after summarization the next turn re-injects the current static instructions.
+
+## LLM Layer
+
+### ModelRouter
+
+Nodes acquire their LLM through a `ModelRouter` rather than holding a direct
+`BaseLLM` reference:
+
+```python
+class ModelRouter(Protocol):
+    async def acquire(self, node_id: str, purpose: str) -> BaseLLM: ...
+```
+
+`SingleModelRouter` always returns the same LLM, preserving the single-model
+behavior. `node_id` and `purpose` (e.g. `"react"`, `"compact"`, `"planner"`)
+are reserved for future multi-model routing (compact on a cheap model, planner
+on a JSON-mode-strong model, main ReAct on a high-capability model).
+
+`BaseLLM` now exposes a `capabilities: ModelCapabilities` property covering
+`tool_calling`, `json_mode`, `reasoning`, `vision`, `stream_usage`, and
+`context_window`. Nodes and graph builders should consult capabilities rather
+than hard-coding provider-specific assumptions.
+
+### Raw Record/Replay
+
+`austere.core.llm.recording.OpenAICompatibleRecordingLLM` wraps an
+`OpenAICompatibleLLM` and intercepts at the raw SDK `model_dump()` boundary:
+
+- **record** mode saves raw `chat.completion` responses or streaming chunks to a
+  JSON fixture while forwarding them to the real provider.
+- **replay** mode consumes a fixture without accessing the real API, feeding raw
+  dicts through the same parser functions (`parse_chat_completion_response`,
+  `parse_chat_completion_stream_chunk`, `finish_chat_completion_stream`).
+
+This is test infrastructure, not a user-facing feature. Fixtures store request
+summaries (roles, counts, tool names, kwarg keys, JSON mode flag) and raw provider
+output; they never store API keys, base URLs, user messages, system prompts, tool
+results, or tool schemas. Strict replay validates `provider` / `model` / `method` /
+`request_hash` per entry and errors on mismatch or exhaustion.
+
+CLI: `--llm-record <NAME>` / `--llm-replay <NAME>` / `--llm-fixture-dir <DIR>` /
+`--llm-record-overwrite`. Detailed format and testing patterns in
+`doc/llm_record_replay.md`.
+
+## SDK API
+
+External embedding should prefer `austere.ask` / `austere.Client` over direct
+`AgentRuntimeV2` / runner / frontend assembly:
+
+```python
+import austere
+
+# One-shot
+result = await austere.ask("analyze this project", workspace="./my-project")
+print(result.answer, result.status, result.tool_calls)
+
+# Multi-turn
+async with austere.Client(workspace="./my-project", provider="deepseek") as client:
+    first = await client.ask("analyze the structure")
+    second = await client.ask("now check test coverage")
+    print(first.run_id == second.run_id)  # True — same underlying run
+```
+
+`austere.api.types` defines frozen dataclasses: `AskResult`, `SDKMessage`,
+`SDKToolCall`, `SDKArtifact`, `SDKUsage`. `austere.api.errors` defines
+`AustereAPIError` → `AustereConfigurationError` / `AustereExecutionError`.
+The SDK layer uses `austere.app.factory.build_headless_runtime()` for assembly
+and must not leak CLI/TUI concepts.
 
 ## Persistence
 

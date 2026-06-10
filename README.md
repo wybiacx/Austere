@@ -357,10 +357,10 @@ CLI 当前的默认普通输入路径是 ReAct；`@planner <task>` 进入同一�
 更详细的内容：
 
 - [`AGENTS.md`](AGENTS.md) — coding-agent 指南、架构约束清单
-- [`doc/architecture.md`](doc/architecture.md) — 架构速览
-- [`doc/v2_architecture.md`](doc/v2_architecture.md) — 分层和关键机制
-- [`doc/v2_current_structure.md`](doc/v2_current_structure.md) — 代码结构详细
-- [`doc/v2_direction.md`](doc/v2_direction.md) — 设计方向
+- [`doc/v2_architecture.md`](doc/v2_architecture.md) — 分层、数据流与关键机制详解
+- [`doc/v2_current_structure.md`](doc/v2_current_structure.md) — 代码目录索引
+- [`doc/v2_direction.md`](doc/v2_direction.md) — 设计方向与里程碑
+- [`doc/llm_record_replay.md`](doc/llm_record_replay.md) — LLM 录制回放机制
 
 ## 开发
 
