@@ -11,7 +11,7 @@ from austere.app.runners import resume_react_v2, run_react_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.agents import build_react_graph
 from austere.core.artifacts import Artifact
-from austere.core.context.memory_store import ItemKind
+from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
@@ -19,6 +19,8 @@ from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.llm_node import LLMNode
 from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
+from austere.core.orchestration.nodes.tool_node import ToolNode
+from austere.core.persistence import SQLiteRunStore, SQLiteToolInvocationJournal, snapshot_run
 from austere.core.prompts.catalog import REACT_FINAL_ANSWER_PROMPT, REACT_IDENTITY_PROMPT
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import HumanStateKey, is_awaiting_human
@@ -27,11 +29,18 @@ from austere.core.runtime.interrupts import (
     InterruptReason,
     InterruptStateKey,
 )
+from austere.core.runtime.run import Run
+from austere.core.runtime.step import Step, StepOutput, Usage
+from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
+from austere.core.tools.journal import ToolInvocationRecord, ToolInvocationStatus
+from austere.core.tools.observation import ToolObservation
+from austere.core.tools.policy import PolicyDecision, PolicyResult
 from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig
+from austere.core.tools.result import ToolResult
 
 
 @pytest.mark.asyncio
@@ -642,6 +651,45 @@ def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
     assert runtime.run.state.current_node is None
 
 
+@pytest.mark.asyncio
+async def test_begin_turn_clears_recovered_stop_after_batch_marker_before_new_task():
+    runtime = _make_runtime()
+    runtime.run.state.current_node = "tools"
+    runtime.run.state.pending_tool_calls = [ToolCall(id="old_call", name="echo", arguments='{"command": "old"}')]
+    runtime.run.state.data[RECOVERED_TOOL_STOP_AFTER_BATCH_KEY] = ["tools"]
+
+    runtime.begin_turn("new unrelated task")
+
+    assert RECOVERED_TOOL_STOP_AFTER_BATCH_KEY not in runtime.run.state.data
+    provider = LocalToolProvider()
+    provider.register(
+        "echo",
+        "Echo.",
+        {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]},
+        lambda command: command,
+    )
+    runtime.executor = ToolExecutor(provider)
+    runtime.run.state.current_node = "tools"
+    runtime.run.state.pending_tool_calls = [ToolCall(id="new_call", name="echo", arguments='{"command": "new"}')]
+    node = ToolNode("tools", runtime.executor)
+    ctx = NodeContext(
+        window=await GraphEngine().context_builder.build(runtime.memory, node_id="tools", run_id=runtime.run.id),
+        memory=runtime.memory,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="new_step",
+        node_id="tools",
+        emit=lambda _kind, _payload: None,
+    )
+
+    result = await node.run(ctx)
+
+    assert result.stop is False
+    assert [(observation.tool_call_id, observation.result.status) for observation in result.tool_observations] == [
+        ("new_call", "ok")
+    ]
+
+
 def test_begin_turn_marks_human_input_ready_when_awaiting_human():
     runtime = _make_runtime()
     runtime.run.state.current_node = "human"
@@ -740,3 +788,532 @@ async def test_run_react_v2_autosaves_cancel_reason_on_max_auto_steps(monkeypatc
     assert reason is not None
     assert "max_auto_steps limit (4)" in reason
     assert "paused, stopped, or completed" in reason
+
+
+def _runtime_for_sqlite_journal(tmp_path, store: SQLiteRunStore) -> AgentRuntimeV2:
+    return AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instructions=InstructionBundle(),
+        run_store_path=tmp_path / "runs",
+        run_store=store,
+    )
+
+
+def _save_pending_tool_run(store: SQLiteRunStore, run_id: str, *, call_id: str = "call_1") -> None:
+    run = Run(id=run_id, memory=MemoryStore())
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [ToolCall(id=call_id, name="bash", arguments='{"command": "touch x"}')]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+
+
+def test_runtime_load_marks_started_tool_invocation_unknown_and_clears_pending(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    _save_pending_tool_run(store, "run_unknown")
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_unknown:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_unknown",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "touch x"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="local",
+        )
+    )
+    journal.record_started(invocation_id)
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_unknown")
+
+    restored = runtime.tool_journal.get(invocation_id)
+    assert restored.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH
+    assert runtime.run.state.pending_tool_calls == []
+    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    assert len(tool_items) == 1
+    observation = tool_items[0].content
+    assert observation.tool_call_id == "call_1"
+    assert observation.result.status == "error"
+    assert "may have executed" in observation.result.text
+    assert any(event.kind == EventKind.TOOL_INVOCATION_UNKNOWN for event in runtime.run.events)
+
+
+def test_runtime_load_recovers_completed_journal_result_missing_from_memory(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    _save_pending_tool_run(store, "run_completed")
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_completed:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_completed",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "touch x"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="local",
+        )
+    )
+    journal.record_started(invocation_id)
+    journal.record_finished(invocation_id, ToolResult(status="ok", text="created"))
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_completed")
+
+    assert runtime.run.state.pending_tool_calls == []
+    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    assert len(tool_items) == 1
+    observation = tool_items[0].content
+    assert observation.result.status == "ok"
+    assert observation.result.text == "created"
+    assert tool_items[0].metadata["recovered_from_journal"] is True
+
+
+def test_runtime_load_keeps_planned_unstarted_invocation_pending(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    _save_pending_tool_run(store, "run_planned")
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_planned:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_planned",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "touch x"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="local",
+        )
+    )
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_planned")
+
+    assert [call.id for call in runtime.run.state.pending_tool_calls] == ["call_1"]
+    assert list(runtime.memory.items(kind=ItemKind.TOOL_RESULT)) == []
+
+
+def test_runtime_load_replays_denied_continue_batch_false_for_remaining_pending_tools(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="run_denied_batch", memory=MemoryStore())
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [
+        ToolCall(id="call_1", name="bash", arguments='{"command": "deny"}'),
+        ToolCall(id="call_2", name="echo", arguments='{"command": "skip"}'),
+    ]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_denied_batch:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_denied_batch",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "deny"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="local",
+        )
+    )
+    journal.record_policy_decided(
+        invocation_id,
+        PolicyResult(
+            decision=PolicyDecision.DENY,
+            reason="stop batch",
+            rule_name="deny_bash",
+            continue_batch=False,
+            continue_graph=True,
+        ),
+    )
+    journal.record_finished(invocation_id, ToolResult(status="denied", text="denied"))
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_denied_batch")
+
+    assert runtime.run.state.pending_tool_calls == []
+    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    assert [item.content.tool_call_id for item in tool_items] == ["call_1", "call_2"]
+    skipped = tool_items[1].content
+    assert skipped.result.status == "denied"
+    assert skipped.result.metadata["skipped_after_denial"] is True
+    assert runtime.can_resume() is True
+
+
+def test_runtime_load_replays_denied_continue_graph_false_as_stopped_run(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    _save_pending_tool_run(store, "run_denied_graph")
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_denied_graph:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_denied_graph",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "touch x"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="local",
+        )
+    )
+    journal.record_policy_decided(
+        invocation_id,
+        PolicyResult(
+            decision=PolicyDecision.DENY,
+            reason="stop graph",
+            rule_name="deny_bash",
+            continue_batch=False,
+            continue_graph=False,
+        ),
+    )
+    journal.record_finished(invocation_id, ToolResult(status="denied", text="denied"))
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_denied_graph")
+
+    assert runtime.run.state.pending_tool_calls == []
+    assert runtime.run.state.current_node is None
+    assert runtime.run.state.done is True
+    assert runtime.can_resume() is False
+
+
+@pytest.mark.asyncio
+async def test_runtime_load_replays_continue_graph_false_after_remaining_batch_tools(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="run_stop_after_batch", memory=MemoryStore())
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [
+        ToolCall(id="call_1", name="bash", arguments='{"command": "deny"}'),
+        ToolCall(id="call_2", name="echo", arguments='{"command": "still-run"}'),
+    ]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_stop_after_batch:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_stop_after_batch",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "deny"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="local",
+        )
+    )
+    journal.record_policy_decided(
+        invocation_id,
+        PolicyResult(
+            decision=PolicyDecision.DENY,
+            reason="finish batch then stop",
+            rule_name="deny_bash",
+            continue_batch=True,
+            continue_graph=False,
+        ),
+    )
+    journal.record_finished(invocation_id, ToolResult(status="denied", text="denied"))
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_stop_after_batch")
+
+    assert [call.id for call in runtime.run.state.pending_tool_calls] == ["call_2"]
+    assert runtime.run.state.current_node == "tools"
+    assert runtime.run.state.done is False
+    provider = LocalToolProvider()
+    provider.register(
+        "echo",
+        "Echo.",
+        {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]},
+        lambda command: command,
+    )
+    node = ToolNode("tools", ToolExecutor(provider))
+    ctx = NodeContext(
+        window=await GraphEngine().context_builder.build(runtime.memory, node_id="tools", run_id=runtime.run.id),
+        memory=runtime.memory,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="resume_step",
+        node_id="tools",
+        emit=lambda _kind, _payload: None,
+    )
+
+    result = await node.run(ctx)
+
+    assert result.stop is True
+    assert [(observation.tool_call_id, observation.result.status) for observation in result.tool_observations] == [
+        ("call_2", "ok")
+    ]
+
+
+def test_runtime_load_ignores_historical_denied_batch_control_already_in_memory(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    memory = MemoryStore()
+    memory.append_tool_observation(
+        ToolObservation(
+            tool_call_id="old_call_1",
+            tool_name="bash",
+            arguments={"command": "old"},
+            result=ToolResult(status="denied", text="old denied"),
+        ),
+        metadata={"node_id": "tools", "step_id": "old_step", "run_id": "run_history_batch"},
+    )
+    run = Run(id="run_history_batch", memory=memory)
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [
+        ToolCall(id="new_call_1", name="echo", arguments='{"command": "one"}'),
+        ToolCall(id="new_call_2", name="echo", arguments='{"command": "two"}'),
+    ]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    old_invocation_id = "run_history_batch:old_step:old_call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=old_invocation_id,
+            run_id="run_history_batch",
+            step_id="old_step",
+            node_id="tools",
+            tool_call_id="old_call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "old"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="local",
+        )
+    )
+    journal.record_policy_decided(
+        old_invocation_id,
+        PolicyResult(
+            decision=PolicyDecision.DENY,
+            reason="old stop batch",
+            rule_name="old_deny",
+            continue_batch=False,
+            continue_graph=True,
+        ),
+    )
+    journal.record_finished(old_invocation_id, ToolResult(status="denied", text="old denied"))
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_history_batch")
+
+    assert [call.id for call in runtime.run.state.pending_tool_calls] == ["new_call_1", "new_call_2"]
+    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    assert [item.content.tool_call_id for item in tool_items] == ["old_call_1"]
+
+
+def test_runtime_load_ignores_historical_denied_graph_stop_already_in_memory(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    memory = MemoryStore()
+    memory.append_tool_observation(
+        ToolObservation(
+            tool_call_id="old_call_1",
+            tool_name="bash",
+            arguments={"command": "old"},
+            result=ToolResult(status="denied", text="old denied"),
+        ),
+        metadata={"node_id": "tools", "step_id": "old_step", "run_id": "run_history_graph"},
+    )
+    run = Run(id="run_history_graph", memory=memory)
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [ToolCall(id="new_call_1", name="echo", arguments='{"command": "new"}')]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    old_invocation_id = "run_history_graph:old_step:old_call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=old_invocation_id,
+            run_id="run_history_graph",
+            step_id="old_step",
+            node_id="tools",
+            tool_call_id="old_call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "old"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="local",
+        )
+    )
+    journal.record_policy_decided(
+        old_invocation_id,
+        PolicyResult(
+            decision=PolicyDecision.DENY,
+            reason="old stop graph",
+            rule_name="old_deny",
+            continue_batch=False,
+            continue_graph=False,
+        ),
+    )
+    journal.record_finished(old_invocation_id, ToolResult(status="denied", text="old denied"))
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_history_graph")
+
+    assert [call.id for call in runtime.run.state.pending_tool_calls] == ["new_call_1"]
+    assert runtime.run.state.current_node == "tools"
+    assert runtime.run.state.done is False
+    assert runtime.can_resume() is True
+
+
+def test_runtime_load_matches_journal_observations_by_step_when_tool_call_id_is_reused(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    memory = MemoryStore()
+    memory.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="echo",
+            arguments={"command": "old"},
+            result=ToolResult(status="ok", text="old"),
+        ),
+        metadata={"node_id": "tools", "step_id": "old_step", "run_id": "run_reused_call_id"},
+    )
+    run = Run(id="run_reused_call_id", memory=memory)
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [ToolCall(id="call_1", name="echo", arguments='{"command": "new"}')]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_reused_call_id:new_step:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_reused_call_id",
+            step_id="new_step",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="echo",
+            arguments={"command": "new"},
+            risk=RiskLevel.SAFE,
+            provider="local",
+        )
+    )
+    journal.record_started(invocation_id)
+    journal.record_finished(invocation_id, ToolResult(status="ok", text="new"))
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_reused_call_id")
+
+    assert runtime.run.state.pending_tool_calls == []
+    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    assert [(item.content.tool_call_id, item.metadata.get("step_id")) for item in tool_items] == [
+        ("call_1", "old_step"),
+        ("call_1", "new_step"),
+    ]
+    assert tool_items[-1].metadata["invocation_id"] == invocation_id
+    assert tool_items[-1].content.result.text == "new"
+
+
+def test_runtime_load_does_not_clear_current_pending_for_historical_missing_observation(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="run_historical_missing", memory=MemoryStore())
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [ToolCall(id="call_1", name="echo", arguments='{"command": "new"}')]
+    run.state.steps.append(
+        Step(
+            id="old_step",
+            node_id="tools",
+            inputs=ContextWindow(),
+            output=StepOutput(),
+            usage=Usage(),
+        )
+    )
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    old_invocation_id = "run_historical_missing:old_step:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=old_invocation_id,
+            run_id="run_historical_missing",
+            step_id="old_step",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="echo",
+            arguments={"command": "old"},
+            risk=RiskLevel.SAFE,
+            provider="local",
+        )
+    )
+    journal.record_started(old_invocation_id)
+    journal.record_finished(old_invocation_id, ToolResult(status="ok", text="old"))
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_historical_missing")
+
+    assert [call.id for call in runtime.run.state.pending_tool_calls] == ["call_1"]
+    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    assert [(item.content.tool_call_id, item.metadata.get("step_id")) for item in tool_items] == [
+        ("call_1", "old_step")
+    ]
+    assert tool_items[0].content.result.text == "old"
+
+
+def test_runtime_load_does_not_replay_historical_missing_denial_for_current_pending(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="run_historical_denial", memory=MemoryStore())
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [ToolCall(id="call_1", name="echo", arguments='{"command": "new"}')]
+    run.state.steps.append(
+        Step(
+            id="old_step",
+            node_id="tools",
+            inputs=ContextWindow(),
+            output=StepOutput(),
+            usage=Usage(),
+        )
+    )
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    old_invocation_id = "run_historical_denial:old_step:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=old_invocation_id,
+            run_id="run_historical_denial",
+            step_id="old_step",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="echo",
+            arguments={"command": "old"},
+            risk=RiskLevel.SAFE,
+            provider="local",
+        )
+    )
+    journal.record_policy_decided(
+        old_invocation_id,
+        PolicyResult(
+            decision=PolicyDecision.DENY,
+            reason="old stop graph",
+            rule_name="old_deny",
+            continue_batch=False,
+            continue_graph=False,
+        ),
+    )
+    journal.record_finished(old_invocation_id, ToolResult(status="denied", text="old denied"))
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_historical_denial")
+
+    assert [call.id for call in runtime.run.state.pending_tool_calls] == ["call_1"]
+    assert runtime.run.state.current_node == "tools"
+    assert runtime.run.state.done is False
+    assert runtime.can_resume() is True
+    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    assert [(item.content.tool_call_id, item.metadata.get("step_id")) for item in tool_items] == [
+        ("call_1", "old_step")
+    ]

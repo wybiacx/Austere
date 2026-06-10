@@ -92,6 +92,26 @@ def _on_tool_denied(event: Event) -> None:
     )
 
 
+def _on_tool_invocation_unknown(event: Event) -> None:
+    get_display().hide()
+    payload = event.payload
+    name = str(payload.get("name", "") or "tool")
+    risk = str(payload.get("risk", "") or "unknown risk")
+    reason = str(payload.get("reason", "") or "tool result is unknown")
+    body = Text(
+        f"{reason}. This call will not be retried automatically.",
+        style="warning",
+    )
+    get_console().print(
+        labeled_block(
+            f"tool {GLYPHS['label_sep']} {name} {GLYPHS['label_sep']} unknown after crash {GLYPHS['label_sep']} {risk}",
+            body,
+            label_style="warning",
+            rule_style="left_rule.warning",
+        )
+    )
+
+
 def _on_policy_decided(event: Event) -> None:
     decision = event.payload.get("decision", "")
     if decision == "allow":
@@ -179,6 +199,7 @@ _HANDLERS = {
     EventKind.TOOL_CALL_STARTED: _on_tool_call_started,
     EventKind.TOOL_CALL_COMPLETED: _on_tool_call_completed,
     EventKind.TOOL_DENIED: _on_tool_denied,
+    EventKind.TOOL_INVOCATION_UNKNOWN: _on_tool_invocation_unknown,
     EventKind.POLICY_DECIDED: _on_policy_decided,
     EventKind.NODE_STARTED: _on_node_started,
     EventKind.NODE_COMPLETED: _on_node_completed,

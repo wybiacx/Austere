@@ -1,0 +1,1 @@
+RECOVERED_TOOL_STOP_AFTER_BATCH_KEY = "recovered_tool_stop_after_batch_node_ids"

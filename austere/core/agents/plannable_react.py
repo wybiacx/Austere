@@ -20,6 +20,7 @@ from austere.core.prompts.profiles import planner_profile
 from austere.core.runtime.run import Run
 from austere.core.tools.executor import ApprovalCallback, ToolExecutor
 from austere.core.tools.invocation import ToolInvocation
+from austere.core.tools.journal import ToolInvocationJournal
 from austere.core.tools.policy import PolicyDecision, PolicyResult, PolicySet
 from austere.core.tools.providers.base import RiskLevel, ToolDefinition, ToolProvider
 from austere.core.tools.result import ToolResult
@@ -64,8 +65,9 @@ class PlanningToolExecutor(ToolExecutor):
         *,
         policy: PolicySet,
         approval_callback: ApprovalCallback | None,
+        journal: ToolInvocationJournal | None = None,
     ):
-        super().__init__(provider, policy=policy, approval_callback=approval_callback)
+        super().__init__(provider, policy=policy, approval_callback=approval_callback, journal=journal)
         self._base_provider = provider.provider
 
     def evaluate_policy(self, invocation: ToolInvocation) -> PolicyResult:
@@ -261,6 +263,7 @@ def build_plannable_react_graph(
         plan_provider,
         policy=tool_executor.policy,
         approval_callback=tool_executor.approval_callback,
+        journal=tool_executor.journal,
     )
 
     nodes = {

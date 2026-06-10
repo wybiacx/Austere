@@ -21,6 +21,7 @@ class EventKind(StrEnum):
     TOOL_INVOCATION_STARTED = "tool_invocation_started"
     TOOL_INVOCATION_COMPLETED = "tool_invocation_completed"
     TOOL_INVOCATION_FAILED = "tool_invocation_failed"
+    TOOL_INVOCATION_UNKNOWN = "tool_invocation_unknown"
 
     # Node lifecycle
     NODE_STARTED = "node_started"

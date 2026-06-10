@@ -11,11 +11,13 @@ from typing import Any
 
 from austere.core.context.memory_store import ItemKind
 from austere.core.persistence.codec import (
+    _decode_tool_result,
     _encode_artifact,
     _encode_event,
     _encode_memory_item,
     _encode_run_state,
     _encode_step,
+    _encode_tool_result,
     _encode_value,
 )
 from austere.core.persistence.errors import SnapshotVersionError
@@ -28,6 +30,17 @@ from austere.core.persistence.store import (
     validate_run_id,
 )
 from austere.core.runtime.run import Run
+from austere.core.tools.journal import (
+    ToolInvocationRecord,
+    ToolInvocationStatus,
+    decode_approval_result,
+    decode_policy_result,
+    encode_approval_result,
+    encode_policy_result,
+    finished_status,
+)
+from austere.core.tools.providers.base import RiskLevel
+from austere.core.tools.result import ToolResult
 
 
 @dataclass
@@ -321,11 +334,43 @@ class SQLiteRunStore:
                     payload_json TEXT NOT NULL,
                     PRIMARY KEY (run_id, scope, position)
                 );
+                CREATE TABLE IF NOT EXISTS tool_invocations (
+                    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                    invocation_id TEXT PRIMARY KEY,
+                    step_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    tool_call_id TEXT NOT NULL,
+                    batch_index INTEGER NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    arguments_json TEXT NOT NULL,
+                    risk TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    policy_json TEXT NOT NULL,
+                    approval_json TEXT NOT NULL,
+                    result_json TEXT NOT NULL,
+                    attempt INTEGER NOT NULL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    started_at REAL,
+                    finished_at REAL
+                );
+                CREATE TABLE IF NOT EXISTS tool_invocation_events (
+                    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                    invocation_id TEXT NOT NULL REFERENCES tool_invocations(invocation_id) ON DELETE CASCADE,
+                    position INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    ts REAL NOT NULL,
+                    PRIMARY KEY (invocation_id, position)
+                );
                 CREATE INDEX IF NOT EXISTS idx_runs_updated_at ON runs(updated_at);
                 CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status);
                 CREATE INDEX IF NOT EXISTS idx_memory_run_position ON memory_items(run_id, position);
                 CREATE INDEX IF NOT EXISTS idx_steps_run_position ON steps(run_id, position);
                 CREATE INDEX IF NOT EXISTS idx_events_run_scope_position ON events(run_id, scope, position);
+                CREATE INDEX IF NOT EXISTS idx_tool_invocations_run_status
+                    ON tool_invocations(run_id, status);
                 """
             )
 
@@ -759,6 +804,364 @@ def _json_load(value: Any, default: Any) -> Any:
     if value is None:
         return default
     return json.loads(value)
+
+
+class SQLiteToolInvocationJournal:
+    def __init__(self, root: Path | str | None = None, db_name: str = "runs.sqlite3") -> None:
+        if root is None:
+            root = Path.home() / ".austere"
+        root_path = Path(root).expanduser()
+        if root_path.suffix in {".db", ".sqlite", ".sqlite3"}:
+            self.db_path = root_path
+        else:
+            self.db_path = root_path / db_name
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_db()
+
+    def record_planned(self, record: ToolInvocationRecord) -> None:
+        try:
+            with self._connection() as conn:
+                existing = conn.execute(
+                    "SELECT status FROM tool_invocations WHERE invocation_id = ?",
+                    (record.invocation_id,),
+                ).fetchone()
+                if existing is not None and str(existing["status"]) != ToolInvocationStatus.PLANNED.value:
+                    return
+                conn.execute(
+                    """
+                    INSERT INTO tool_invocations (
+                        run_id, invocation_id, step_id, node_id, tool_call_id, batch_index, tool_name,
+                        arguments_json, risk, provider, status, policy_json, approval_json, result_json,
+                        attempt, created_at, updated_at, started_at, finished_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(invocation_id) DO UPDATE SET
+                        run_id=excluded.run_id,
+                        step_id=excluded.step_id,
+                        node_id=excluded.node_id,
+                        tool_call_id=excluded.tool_call_id,
+                        batch_index=excluded.batch_index,
+                        tool_name=excluded.tool_name,
+                        arguments_json=excluded.arguments_json,
+                        risk=excluded.risk,
+                        provider=excluded.provider,
+                        status=excluded.status,
+                        policy_json=excluded.policy_json,
+                        approval_json=excluded.approval_json,
+                        result_json=excluded.result_json,
+                        attempt=excluded.attempt,
+                        updated_at=excluded.updated_at,
+                        started_at=excluded.started_at,
+                        finished_at=excluded.finished_at
+                    """,
+                    _record_params(record),
+                )
+                self._append_event(
+                    conn,
+                    record.run_id,
+                    record.invocation_id,
+                    record.status,
+                    {"tool_name": record.tool_name},
+                )
+        except sqlite3.IntegrityError as exc:
+            if "FOREIGN KEY" not in str(exc).upper():
+                raise
+
+    def record_policy_decided(self, invocation_id: str, policy) -> None:
+        self._update(invocation_id, ToolInvocationStatus.POLICY_DECIDED, policy_json=encode_policy_result(policy))
+
+    def record_approval_required(self, invocation_id: str) -> None:
+        self._update(invocation_id, ToolInvocationStatus.APPROVAL_REQUIRED)
+
+    def record_approval_decided(self, invocation_id: str, approval) -> None:
+        status = ToolInvocationStatus.APPROVED if approval.approved else ToolInvocationStatus.DENIED
+        self._update(invocation_id, status, approval_json=encode_approval_result(approval))
+
+    def record_started(self, invocation_id: str) -> None:
+        now = time.time()
+        self._update(invocation_id, ToolInvocationStatus.STARTED, started_at=now, updated_at=now)
+
+    def record_finished(self, invocation_id: str, result: ToolResult) -> None:
+        now = time.time()
+        self._update(
+            invocation_id,
+            finished_status(result),
+            result_json=_encode_tool_result(result),
+            finished_at=now,
+            updated_at=now,
+        )
+
+    def record_canceled(self, invocation_id: str, reason: str) -> None:
+        result = ToolResult(status="denied", text=f"Tool execution was canceled: {reason}", metadata={"reason": reason})
+        now = time.time()
+        self._update(
+            invocation_id,
+            ToolInvocationStatus.CANCELED,
+            result_json=_encode_tool_result(result),
+            finished_at=now,
+            updated_at=now,
+        )
+
+    def mark_unknown_after_crash(self, run_id: str) -> list[ToolInvocationRecord]:
+        marked: list[ToolInvocationRecord] = []
+        with self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT *
+                FROM tool_invocations
+                WHERE run_id = ? AND status = ?
+                ORDER BY created_at, batch_index
+                """,
+                (run_id, ToolInvocationStatus.STARTED.value),
+            ).fetchall()
+            for row in rows:
+                result = ToolResult(
+                    status="error",
+                    text="Tool may have executed, but Austere crashed before the result was persisted.",
+                    metadata={"unknown_after_crash": True},
+                )
+                now = time.time()
+                conn.execute(
+                    """
+                    UPDATE tool_invocations
+                    SET status = ?, result_json = ?, updated_at = ?, finished_at = ?
+                    WHERE invocation_id = ?
+                    """,
+                    (
+                        ToolInvocationStatus.UNKNOWN_AFTER_CRASH.value,
+                        _json_dump(_encode_tool_result(result)),
+                        now,
+                        now,
+                        str(row["invocation_id"]),
+                    ),
+                )
+                self._append_event(
+                    conn,
+                    run_id,
+                    str(row["invocation_id"]),
+                    ToolInvocationStatus.UNKNOWN_AFTER_CRASH,
+                    {},
+                )
+                marked.append(
+                    ToolInvocationRecord(
+                        invocation_id=str(row["invocation_id"]),
+                        run_id=str(row["run_id"]),
+                        step_id=str(row["step_id"]),
+                        node_id=str(row["node_id"]),
+                        tool_call_id=str(row["tool_call_id"]),
+                        batch_index=int(row["batch_index"]),
+                        tool_name=str(row["tool_name"]),
+                        arguments=_json_load(row["arguments_json"], {}) or {},
+                        risk=RiskLevel(str(row["risk"])) if row["risk"] else None,
+                        provider=str(row["provider"]),
+                        status=ToolInvocationStatus.UNKNOWN_AFTER_CRASH,
+                        policy=decode_policy_result(_json_load(row["policy_json"], {})),
+                        approval=decode_approval_result(_json_load(row["approval_json"], {})),
+                        result=result,
+                        attempt=int(row["attempt"]),
+                        created_at=float(row["created_at"]),
+                        updated_at=now,
+                        started_at=float(row["started_at"]) if row["started_at"] is not None else None,
+                        finished_at=now,
+                    )
+                )
+        return marked
+
+    def open_invocations(self, run_id: str) -> list[ToolInvocationRecord]:
+        statuses = [
+            ToolInvocationStatus.PLANNED.value,
+            ToolInvocationStatus.POLICY_DECIDED.value,
+            ToolInvocationStatus.APPROVAL_REQUIRED.value,
+            ToolInvocationStatus.APPROVED.value,
+            ToolInvocationStatus.STARTED.value,
+        ]
+        placeholders = ", ".join("?" for _ in statuses)
+        with self._connection() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT *
+                FROM tool_invocations
+                WHERE run_id = ? AND status IN ({placeholders})
+                ORDER BY created_at, batch_index
+                """,
+                (run_id, *statuses),
+            ).fetchall()
+        return [_record_from_invocation_row(row) for row in rows]
+
+    def records_for_run(self, run_id: str) -> list[ToolInvocationRecord]:
+        with self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT *
+                FROM tool_invocations
+                WHERE run_id = ?
+                ORDER BY created_at, batch_index
+                """,
+                (run_id,),
+            ).fetchall()
+        return [_record_from_invocation_row(row) for row in rows]
+
+    def get(self, invocation_id: str) -> ToolInvocationRecord | None:
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM tool_invocations WHERE invocation_id = ?",
+                (invocation_id,),
+            ).fetchone()
+        return _record_from_invocation_row(row) if row is not None else None
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        conn = self._connect()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def _init_db(self) -> None:
+        with self._connection() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS tool_invocations (
+                    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                    invocation_id TEXT PRIMARY KEY,
+                    step_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    tool_call_id TEXT NOT NULL,
+                    batch_index INTEGER NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    arguments_json TEXT NOT NULL,
+                    risk TEXT NOT NULL,
+                    provider TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    policy_json TEXT NOT NULL,
+                    approval_json TEXT NOT NULL,
+                    result_json TEXT NOT NULL,
+                    attempt INTEGER NOT NULL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    started_at REAL,
+                    finished_at REAL
+                );
+                CREATE TABLE IF NOT EXISTS tool_invocation_events (
+                    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                    invocation_id TEXT NOT NULL REFERENCES tool_invocations(invocation_id) ON DELETE CASCADE,
+                    position INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    ts REAL NOT NULL,
+                    PRIMARY KEY (invocation_id, position)
+                );
+                CREATE INDEX IF NOT EXISTS idx_tool_invocations_run_status
+                    ON tool_invocations(run_id, status);
+                """
+            )
+
+    def _update(self, invocation_id: str, status: ToolInvocationStatus, **fields: Any) -> None:
+        if not fields:
+            fields = {}
+        fields.setdefault("updated_at", time.time())
+        assignments = ["status = ?"]
+        values: list[Any] = [status.value]
+        json_fields = {"policy_json", "approval_json", "result_json"}
+        for key, value in fields.items():
+            assignments.append(f"{key} = ?")
+            values.append(_json_dump(value) if key in json_fields else value)
+        values.append(invocation_id)
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT run_id FROM tool_invocations WHERE invocation_id = ?",
+                (invocation_id,),
+            ).fetchone()
+            if row is None:
+                return
+            conn.execute(
+                f"UPDATE tool_invocations SET {', '.join(assignments)} WHERE invocation_id = ?",
+                tuple(values),
+            )
+            self._append_event(conn, str(row["run_id"]), invocation_id, status, {})
+
+    def _append_event(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        invocation_id: str,
+        status: ToolInvocationStatus,
+        payload: dict[str, Any],
+    ) -> None:
+        row = conn.execute(
+            "SELECT COUNT(*) AS count FROM tool_invocation_events WHERE invocation_id = ?",
+            (invocation_id,),
+        ).fetchone()
+        position = int(row["count"] if row is not None else 0)
+        conn.execute(
+            """
+            INSERT INTO tool_invocation_events (run_id, invocation_id, position, status, payload_json, ts)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (run_id, invocation_id, position, status.value, _json_dump(_encode_value(payload)), time.time()),
+        )
+
+
+def _record_params(record: ToolInvocationRecord) -> tuple[Any, ...]:
+    return (
+        record.run_id,
+        record.invocation_id,
+        record.step_id,
+        record.node_id,
+        record.tool_call_id,
+        record.batch_index,
+        record.tool_name,
+        _json_dump(_encode_value(record.arguments)),
+        record.risk.value if record.risk is not None else "",
+        record.provider,
+        record.status.value,
+        _json_dump(encode_policy_result(record.policy)),
+        _json_dump(encode_approval_result(record.approval)),
+        _json_dump(_encode_tool_result(record.result)) if record.result is not None else _json_dump({}),
+        record.attempt,
+        record.created_at,
+        record.updated_at,
+        record.started_at,
+        record.finished_at,
+    )
+
+
+def _record_from_invocation_row(row: sqlite3.Row) -> ToolInvocationRecord:
+    risk_value = str(row["risk"] or "")
+    return ToolInvocationRecord(
+        invocation_id=str(row["invocation_id"]),
+        run_id=str(row["run_id"]),
+        step_id=str(row["step_id"]),
+        node_id=str(row["node_id"]),
+        tool_call_id=str(row["tool_call_id"]),
+        batch_index=int(row["batch_index"]),
+        tool_name=str(row["tool_name"]),
+        arguments=_json_load(row["arguments_json"], {}) or {},
+        risk=RiskLevel(risk_value) if risk_value else None,
+        provider=str(row["provider"]),
+        status=ToolInvocationStatus(str(row["status"])),
+        policy=decode_policy_result(_json_load(row["policy_json"], {})),
+        approval=decode_approval_result(_json_load(row["approval_json"], {})),
+        result=_decode_optional_tool_result(_json_load(row["result_json"], {})),
+        attempt=int(row["attempt"]),
+        created_at=float(row["created_at"]),
+        updated_at=float(row["updated_at"]),
+        started_at=float(row["started_at"]) if row["started_at"] is not None else None,
+        finished_at=float(row["finished_at"]) if row["finished_at"] is not None else None,
+    )
+
+
+def _decode_optional_tool_result(data: dict[str, Any]) -> ToolResult | None:
+    if not data:
+        return None
+    return _decode_tool_result(data)
 
 
 def _status_from_state(state: dict[str, Any]) -> str:

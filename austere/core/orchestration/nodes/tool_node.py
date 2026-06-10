@@ -6,8 +6,14 @@ import json
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
+from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.invocation import ToolInvocation
+from austere.core.tools.journal import (
+    ToolInvocationRecord,
+    ToolInvocationStatus,
+    build_invocation_id,
+)
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.outcome import ToolAuditEvent, ToolAuditKind
 from austere.core.tools.result import ToolResult
@@ -30,7 +36,7 @@ class ToolNode:
 
     async def run(self, ctx: NodeContext) -> NodeResult:
         observations: list[ToolObservation] = []
-        stop_after_batch = False
+        stop_after_batch = self._consume_recovered_stop_after_batch(ctx)
         tool_calls = list(ctx.state.pending_tool_calls)
         for index, tool_call in enumerate(tool_calls):
             # Default to continuing; only a real executor outcome (the else
@@ -71,16 +77,41 @@ class ToolNode:
                     node_id=ctx.node_id,
                     tool_call_id=tool_call.id,
                 )
+                invocation_id = build_invocation_id(
+                    run_id=ctx.run_id,
+                    step_id=ctx.step_id,
+                    tool_call_id=tool_call.id,
+                    batch_index=index,
+                )
+                enriched = self.executor._enrich_invocation(invocation)
+                self.executor.journal.record_planned(
+                    ToolInvocationRecord(
+                        invocation_id=invocation_id,
+                        run_id=ctx.run_id,
+                        step_id=ctx.step_id,
+                        node_id=ctx.node_id,
+                        tool_call_id=tool_call.id,
+                        batch_index=index,
+                        tool_name=name,
+                        arguments=arguments,
+                        risk=enriched.risk,
+                        provider=enriched.provider,
+                    )
+                )
                 ctx.emit(EventKind.TOOL_CALL_STARTED, {"name": name, "arguments": arguments})
                 try:
-                    outcome = await self.executor.execute(invocation, audit=lambda event: self._emit_event(ctx, event))
+                    outcome = await self.executor.execute(
+                        invocation,
+                        audit=lambda event: self._emit_event(ctx, event),
+                        invocation_id=invocation_id,
+                    )
                 except asyncio.CancelledError:
                     if not ctx.state.data.get(InterruptStateKey.USER_STOP_REQUESTED.value):
                         raise
                     reason = str(
                         ctx.state.data.get(InterruptStateKey.CANCEL_REASON.value) or InterruptReason.USER_STOP.value
                     )
-                    observations.append(self._cancel_tool_call(tool_call, arguments, reason))
+                    observations.append(self._cancel_current_tool_call(tool_call, arguments, invocation_id, reason))
                     observations.extend(self._cancel_remaining(tool_calls[index + 1 :], reason))
                     return NodeResult(tool_observations=observations, stop=True)
                 result = outcome.result
@@ -103,6 +134,17 @@ class ToolNode:
 
     def _emit_event(self, ctx: NodeContext, event: ToolAuditEvent) -> None:
         ctx.emit(_AUDIT_TO_EVENT[event.kind], event.payload)
+
+    def _consume_recovered_stop_after_batch(self, ctx: NodeContext) -> bool:
+        node_ids = ctx.state.data.get(RECOVERED_TOOL_STOP_AFTER_BATCH_KEY)
+        if not isinstance(node_ids, list) or ctx.node_id not in node_ids:
+            return False
+        remaining = [node_id for node_id in node_ids if node_id != ctx.node_id]
+        if remaining:
+            ctx.state.data[RECOVERED_TOOL_STOP_AFTER_BATCH_KEY] = remaining
+        else:
+            ctx.state.data.pop(RECOVERED_TOOL_STOP_AFTER_BATCH_KEY, None)
+        return True
 
     def _cancel_remaining(self, tool_calls, reason: str | None = None) -> list[ToolObservation]:
         observations: list[ToolObservation] = []
@@ -131,4 +173,32 @@ class ToolNode:
                 text=text,
                 metadata=metadata,
             ),
+        )
+
+    def _cancel_current_tool_call(
+        self,
+        tool_call,
+        arguments: dict,
+        invocation_id: str,
+        reason: str,
+    ) -> ToolObservation:
+        record = self.executor.journal.get(invocation_id)
+        if record is None or record.status != ToolInvocationStatus.STARTED:
+            self.executor.journal.record_canceled(invocation_id, reason)
+            return self._cancel_tool_call(tool_call, arguments, reason)
+
+        result = ToolResult(
+            status="error",
+            text=(
+                f"Tool execution was interrupted after it may have started: {reason}. "
+                "The tool may have executed, but no result was persisted."
+            ),
+            metadata={"interrupted_after_start": True, "reason": reason},
+        )
+        self.executor.journal.record_finished(invocation_id, result)
+        return ToolObservation(
+            tool_call_id=tool_call.id,
+            tool_name=tool_call.name,
+            arguments=arguments,
+            result=result,
         )

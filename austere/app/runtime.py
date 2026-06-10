@@ -10,7 +10,7 @@ from pathlib import Path
 
 from austere.core.context import TiktokenCounter
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
 from austere.core.llm import LLMFactory, LLMRecordingConfig, ModelRouter, SingleModelRouter
 from austere.core.llm.recording import OpenAICompatibleRecordingLLM, default_llm_kwargs
@@ -20,11 +20,14 @@ from austere.core.persistence import (
     RunSnapshot,
     RunStore,
     SavedRunRecord,
+    SQLiteRunStore,
+    SQLiteToolInvocationJournal,
     restore_run,
     snapshot_run,
 )
 from austere.core.prompts.model import PromptLayer
 from austere.core.prompts.profiles import compact_profile, react_profile
+from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.human import (
     clear_human_state,
     is_awaiting_human,
@@ -34,8 +37,15 @@ from austere.core.runtime.human import (
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.plan import init_plan_state, mark_plan_canceled
 from austere.core.runtime.run import Run
+from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
+from austere.core.tools.journal import (
+    NullToolInvocationJournal,
+    ToolInvocationJournal,
+    ToolInvocationRecord,
+    ToolInvocationStatus,
+)
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from austere.core.tools.providers import MCPServerConfig, RiskLevel, build_mcp_provider
@@ -83,6 +93,7 @@ class AgentRuntimeV2:
     autosave: bool = False
     run_store_path: str | Path = Path.home() / ".austere"
     run_store: RunStore | None = None
+    tool_journal: ToolInvocationJournal | None = None
     resume_command_base: tuple[str, ...] = ("austere",)
     # PolicySet is built eagerly so the frontend can share it (e.g. Shift+Tab
     # cycling `policy.approval_mode` must update the same instance the
@@ -106,6 +117,8 @@ class AgentRuntimeV2:
             self.instructions = self._resolve_runtime_instructions()
         if self.run_store is None:
             self.run_store = FileRunStore(self.run_store_path)
+        if self.tool_journal is None:
+            self.tool_journal = self._build_tool_journal()
         self.run = self._new_run()
         self.memory = self.run.memory
 
@@ -142,6 +155,7 @@ class AgentRuntimeV2:
             self.provider,
             policy=self.policy,
             approval_callback=approval_callback,
+            journal=self.tool_journal,
         )
 
     async def close(self) -> None:
@@ -242,6 +256,7 @@ class AgentRuntimeV2:
         if pending:
             self._record_canceled_tool_calls(pending, reason or _DEFAULT_CANCEL_REASON, self._pending_tool_node_id())
             self.run.state.pending_tool_calls = []
+            self.run.state.data.pop(RECOVERED_TOOL_STOP_AFTER_BATCH_KEY, None)
         return reason
 
     def _pending_tool_node_id(self) -> str:
@@ -342,6 +357,7 @@ class AgentRuntimeV2:
         self.memory = self.run.memory
         self.force_compact = False
         self.latest_run_used_workspace_fallback = False
+        self._reconcile_tool_journal_after_load()
         return snapshot
 
     def load_latest_run(self) -> RunSnapshot:
@@ -427,6 +443,192 @@ class AgentRuntimeV2:
 
     def _effective_tool_trust(self) -> bool:
         return self.tool_trust if self.mcp_trust is None else self.mcp_trust
+
+    def _build_tool_journal(self) -> ToolInvocationJournal:
+        if isinstance(self.run_store, SQLiteRunStore):
+            return SQLiteToolInvocationJournal(self.run_store.db_path)
+        return NullToolInvocationJournal()
+
+    def _reconcile_tool_journal_after_load(self) -> None:
+        journal = self.tool_journal or NullToolInvocationJournal()
+        unknown_records = journal.mark_unknown_after_crash(self.run.id)
+        terminal_records = [
+            record
+            for record in journal.records_for_run(self.run.id)
+            if record.status
+            in {
+                ToolInvocationStatus.COMPLETED,
+                ToolInvocationStatus.FAILED,
+                ToolInvocationStatus.DENIED,
+                ToolInvocationStatus.CANCELED,
+                ToolInvocationStatus.UNKNOWN_AFTER_CRASH,
+            }
+            and record.result is not None
+        ]
+        recovered_records = [
+            record for record in terminal_records if self._append_journal_observation_if_missing(record)
+        ]
+        current_pending_records = self._current_pending_recovered_records(recovered_records)
+        skipped_call_ids, stop_graph = self._apply_recovered_denial_controls(current_pending_records)
+        terminal_call_ids = {record.tool_call_id for record in current_pending_records} | skipped_call_ids
+        if terminal_call_ids:
+            self.run.state.pending_tool_calls = [
+                call for call in self.run.state.pending_tool_calls if call.id not in terminal_call_ids
+            ]
+        if stop_graph:
+            self.run.state.pending_tool_calls = []
+            self.run.state.current_node = None
+            self.run.state.done = True
+        for record in unknown_records:
+            self._record_unknown_tool_event(record)
+
+    def _append_journal_observation_if_missing(self, record: ToolInvocationRecord) -> bool:
+        if record.result is None or self._has_tool_observation_for_record(record):
+            return False
+        observation = ToolObservation(
+            tool_call_id=record.tool_call_id,
+            tool_name=record.tool_name,
+            arguments=record.arguments,
+            result=record.result,
+            metadata={"recovered_from_journal": True, "invocation_id": record.invocation_id},
+        )
+        metadata: dict[str, object] = {
+            "node_id": record.node_id,
+            "step_id": record.step_id,
+            "run_id": record.run_id,
+            "recovered_from_journal": True,
+        }
+        if record.node_id == "plan_tools":
+            metadata["plan_internal"] = True
+        self.run.memory.append_tool_observation(observation, metadata=metadata)
+        return True
+
+    def _current_pending_recovered_records(
+        self,
+        recovered_records: list[ToolInvocationRecord],
+    ) -> list[ToolInvocationRecord]:
+        persisted_step_ids = {step.id for step in self.run.state.steps}
+        pending_node_id = self._pending_tool_node_id()
+        pending = list(self.run.state.pending_tool_calls)
+        return [
+            record
+            for record in recovered_records
+            if record.step_id not in persisted_step_ids
+            and record.node_id == pending_node_id
+            and any(self._record_matches_pending_tool_call(record, call) for call in pending)
+        ]
+
+    def _record_matches_pending_tool_call(self, record: ToolInvocationRecord, call: ToolCall) -> bool:
+        return (
+            record.tool_call_id == call.id
+            and record.tool_name == call.name
+            and record.arguments == self._tool_call_arguments(call)
+        )
+
+    def _tool_call_arguments(self, call: ToolCall) -> dict:
+        try:
+            return json.loads(call.arguments or "{}")
+        except json.JSONDecodeError:
+            return {"_raw": call.arguments}
+
+    def _apply_recovered_denial_controls(self, terminal_records: list[ToolInvocationRecord]) -> tuple[set[str], bool]:
+        skipped_call_ids: set[str] = set()
+        stop_graph = False
+        pending = list(self.run.state.pending_tool_calls)
+        pending_call_ids = {call.id for call in pending}
+        terminal_call_ids = {record.tool_call_id for record in terminal_records}
+        for record in sorted(terminal_records, key=lambda item: (item.node_id, item.batch_index, item.created_at)):
+            if record.tool_call_id not in pending_call_ids:
+                continue
+            if record.status != ToolInvocationStatus.DENIED:
+                continue
+            if record.result is None or record.result.status != "denied":
+                continue
+            continue_batch, continue_graph = self._recovered_denial_controls(record)
+            remaining = self._pending_calls_after_record(pending, record)
+            remaining_to_run = [
+                call for call in remaining if call.id not in terminal_call_ids and call.id not in skipped_call_ids
+            ]
+            if not continue_batch:
+                for call in remaining_to_run:
+                    self._record_skipped_after_denial_call(call, record.node_id)
+                    skipped_call_ids.add(call.id)
+                if not continue_graph:
+                    stop_graph = True
+                break
+            if not continue_graph:
+                if remaining_to_run:
+                    self._mark_recovered_stop_after_batch(record.node_id)
+                else:
+                    stop_graph = True
+        return skipped_call_ids, stop_graph
+
+    def _recovered_denial_controls(self, record: ToolInvocationRecord) -> tuple[bool, bool]:
+        if record.approval is not None and not record.approval.approved:
+            return record.approval.continue_batch, record.approval.continue_graph
+        if record.policy is not None and record.policy.decision == PolicyDecision.DENY:
+            return record.policy.continue_batch, record.policy.continue_graph
+        return False, True
+
+    def _pending_calls_after_record(self, pending: list[ToolCall], record: ToolInvocationRecord) -> list[ToolCall]:
+        for index, call in enumerate(pending):
+            if call.id == record.tool_call_id:
+                return pending[index + 1 :]
+        return [call for index, call in enumerate(pending) if index > record.batch_index]
+
+    def _record_skipped_after_denial_call(self, call: ToolCall, node_id: str) -> None:
+        try:
+            arguments = json.loads(call.arguments or "{}")
+        except json.JSONDecodeError:
+            arguments = {"_raw": call.arguments}
+        observation = ToolObservation(
+            tool_call_id=call.id,
+            tool_name=call.name,
+            arguments=arguments,
+            result=ToolResult(
+                status="denied",
+                text="Tool execution skipped because the current tool batch was stopped after denial.",
+                metadata={"skipped_after_denial": True, "recovered_from_journal": True},
+            ),
+        )
+        self.run.memory.append_tool_observation(
+            observation,
+            metadata={**self._pending_tool_metadata(node_id), "recovered_from_journal": True},
+        )
+
+    def _mark_recovered_stop_after_batch(self, node_id: str) -> None:
+        node_ids = self.run.state.data.get(RECOVERED_TOOL_STOP_AFTER_BATCH_KEY)
+        if not isinstance(node_ids, list):
+            node_ids = []
+        if node_id not in node_ids:
+            node_ids.append(node_id)
+        self.run.state.data[RECOVERED_TOOL_STOP_AFTER_BATCH_KEY] = node_ids
+
+    def _has_tool_observation_for_record(self, record: ToolInvocationRecord) -> bool:
+        for item in self.run.memory.items(kind=ItemKind.TOOL_RESULT):
+            metadata = item.metadata
+            if metadata.get("invocation_id") == record.invocation_id:
+                return True
+            if metadata.get("tool_call_id") != record.tool_call_id:
+                continue
+            if metadata.get("step_id") == record.step_id and metadata.get("node_id") == record.node_id:
+                return True
+        return False
+
+    def _record_unknown_tool_event(self, record: ToolInvocationRecord) -> None:
+        event = Event(
+            run_id=self.run.id,
+            step_id="",
+            node_id=record.node_id,
+            kind=EventKind.TOOL_INVOCATION_UNKNOWN,
+            payload={
+                "name": record.tool_name,
+                "tool_call_id": record.tool_call_id,
+                "risk": record.risk.value if record.risk is not None else "",
+                "reason": "tool may have executed, but the result was not persisted before the crash",
+            },
+        )
+        self.run.events.append(event)
 
     def build_context_builders(self) -> tuple[AdaptiveHistoryBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()

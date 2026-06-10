@@ -9,12 +9,20 @@ from austere.app.views import build_replay_view
 from austere.core.artifacts import Artifact
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow
-from austere.core.persistence import FileRunStore, SQLiteRunStore, restore_run, snapshot_run
+from austere.core.persistence import (
+    FileRunStore,
+    SQLiteRunStore,
+    SQLiteToolInvocationJournal,
+    restore_run,
+    snapshot_run,
+)
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.human import HumanStateKey
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
+from austere.core.tools.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.observation import ToolObservation
+from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.result import ToolResult
 
 
@@ -112,6 +120,70 @@ def test_sqlite_run_store_round_trips_run_state_memory_steps_events_and_artifact
     assert store.list() == []
     with pytest.raises(FileNotFoundError):
         store.load("run_sqlite")
+
+
+def test_sqlite_tool_invocation_journal_round_trips_and_appends_events(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("run_journal")
+    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    record = ToolInvocationRecord(
+        invocation_id="run_journal:step_1:call_1:1",
+        run_id="run_journal",
+        step_id="step_1",
+        node_id="tools",
+        tool_call_id="call_1",
+        batch_index=0,
+        tool_name="make_artifact",
+        arguments={"format": "txt"},
+        risk=RiskLevel.WRITES_FS,
+        provider="local",
+    )
+
+    journal.record_planned(record)
+    journal.record_started(record.invocation_id)
+    journal.record_finished(record.invocation_id, ToolResult(status="ok", text="done"))
+
+    restored = journal.get(record.invocation_id)
+    assert restored is not None
+    assert restored.status == ToolInvocationStatus.COMPLETED
+    assert restored.result.text == "done"
+    assert restored.risk == RiskLevel.WRITES_FS
+    assert restored.arguments == {"format": "txt"}
+
+    with sqlite3.connect(store.db_path) as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM tool_invocation_events WHERE invocation_id = ?",
+            (record.invocation_id,),
+        ).fetchone()[0]
+    assert count == 3
+
+
+def test_sqlite_tool_invocation_journal_cascades_when_run_is_deleted(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("run_journal_delete")
+    store.save_checkpoint(run, graph_name="react")
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id="run_journal_delete:step_1:call_1:1",
+            run_id="run_journal_delete",
+            step_id="step_1",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="make_artifact",
+            arguments={"format": "txt"},
+        )
+    )
+
+    store.delete("run_journal_delete")
+
+    with sqlite3.connect(store.db_path) as conn:
+        invocation_count = conn.execute("SELECT COUNT(*) FROM tool_invocations").fetchone()[0]
+        event_count = conn.execute("SELECT COUNT(*) FROM tool_invocation_events").fetchone()[0]
+    assert invocation_count == 0
+    assert event_count == 0
 
 
 def test_sqlite_run_store_records_done_waiting_and_incomplete_statuses(tmp_path):

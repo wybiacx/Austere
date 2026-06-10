@@ -3,6 +3,13 @@ from austere.core.tools.builtins import build_local_provider
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.invocation import ToolInvocation
+from austere.core.tools.journal import (
+    InMemoryToolInvocationJournal,
+    NullToolInvocationJournal,
+    ToolInvocationJournal,
+    ToolInvocationRecord,
+    ToolInvocationStatus,
+)
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.outcome import ToolAuditEvent, ToolExecutionOutcome
 from austere.core.tools.preview import ToolPreflight, ToolPreview
@@ -15,9 +22,14 @@ __all__ = [
     "ToolExecutor",
     "ToolExecutionOutcome",
     "ToolInvocation",
+    "ToolInvocationJournal",
+    "ToolInvocationRecord",
+    "ToolInvocationStatus",
     "ToolObservation",
     "ToolPreflight",
     "ToolPreview",
     "ToolResult",
+    "InMemoryToolInvocationJournal",
+    "NullToolInvocationJournal",
     "build_local_provider",
 ]

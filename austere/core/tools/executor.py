@@ -8,6 +8,7 @@ from typing import Any
 
 from austere.core.tools.approval import ToolApprovalResult
 from austere.core.tools.invocation import ToolInvocation
+from austere.core.tools.journal import NullToolInvocationJournal, ToolInvocationJournal
 from austere.core.tools.outcome import ToolAuditEvent, ToolAuditKind, ToolAuditSink, ToolExecutionOutcome
 from austere.core.tools.policy.set import (
     PolicyDecision,
@@ -28,10 +29,12 @@ class ToolExecutor:
         provider: ToolProvider,
         policy: PolicySet | None = None,
         approval_callback: ApprovalCallback | None = None,
+        journal: ToolInvocationJournal | None = None,
     ):
         self.provider = provider
         self.policy = policy or PolicySet()
         self.approval_callback = approval_callback
+        self.journal = journal or NullToolInvocationJournal()
 
     def schemas(self) -> list[dict[str, Any]]:
         return self.provider.schemas()
@@ -129,11 +132,15 @@ class ToolExecutor:
         *,
         policy_result: PolicyDecision | PolicyResult | None = None,
         audit: ToolAuditSink | None = None,
+        journal: ToolInvocationJournal | None = None,
+        invocation_id: str | None = None,
     ) -> ToolExecutionOutcome:
+        invocation_journal = journal or self.journal
         enriched_invocation = self._enrich_invocation(invocation)
         decision = (
             normalize_policy_result(policy_result) if policy_result else self.evaluate_policy(enriched_invocation)
         )
+        self._journal_policy_decided(invocation_journal, invocation_id, decision)
         auto_approved = (
             decision.decision == PolicyDecision.REQUIRE_APPROVAL
             and self.policy.should_auto_approve(enriched_invocation)
@@ -156,6 +163,7 @@ class ToolExecutor:
         )
         if decision.decision == PolicyDecision.DENY:
             result = self._denied_by_policy(invocation, decision)
+            self._journal_finished(invocation_journal, invocation_id, result)
             self._record(events, audit, self._denied_event(invocation, result))
             return ToolExecutionOutcome(
                 invocation=invocation,
@@ -171,6 +179,7 @@ class ToolExecutor:
         if preflight is not None:
             if preflight.status == "invalid":
                 result = self._preflight_invalid_result(enriched_invocation, decision, preflight.message)
+                self._journal_finished(invocation_journal, invocation_id, result)
                 self._record(events, audit, self._invocation_finished_event(enriched_invocation, result))
                 self._record(events, audit, self._completed_event(enriched_invocation, result))
                 return ToolExecutionOutcome(
@@ -187,7 +196,9 @@ class ToolExecutor:
         if decision.decision == PolicyDecision.REQUIRE_APPROVAL:
             if auto_approved:
                 approved = ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
+                self._journal_approval_decided(invocation_journal, invocation_id, approved)
             else:
+                self._journal_approval_required(invocation_journal, invocation_id)
                 self._record(
                     events,
                     audit,
@@ -204,8 +215,10 @@ class ToolExecutor:
                 if approval_invocation.preview is None:
                     approval_invocation = await self._with_preview(approval_invocation)
                 approved = await self._approve(approval_invocation)
+                self._journal_approval_decided(invocation_journal, invocation_id, approved)
             if not approved.approved:
                 result = self._denied_by_approval(invocation, decision, approved)
+                self._journal_finished(invocation_journal, invocation_id, result)
                 self._record(events, audit, self._denied_event(invocation, result))
                 return ToolExecutionOutcome(
                     invocation=invocation,
@@ -217,7 +230,9 @@ class ToolExecutor:
                     continue_graph=approved.continue_graph,
                 )
 
+        self._journal_started(invocation_journal, invocation_id)
         result, invoke_events = await self._invoke_provider(invocation, policy_result=decision, audit=audit)
+        self._journal_finished(invocation_journal, invocation_id, result)
         events.extend(invoke_events)
         self._record(events, audit, self._completed_event(invocation, result))
         return ToolExecutionOutcome(
@@ -334,3 +349,38 @@ class ToolExecutor:
         events.append(event)
         if audit:
             audit(event)
+
+    def _journal_policy_decided(
+        self,
+        journal: ToolInvocationJournal,
+        invocation_id: str | None,
+        decision: PolicyResult,
+    ) -> None:
+        if invocation_id:
+            journal.record_policy_decided(invocation_id, decision)
+
+    def _journal_approval_required(self, journal: ToolInvocationJournal, invocation_id: str | None) -> None:
+        if invocation_id:
+            journal.record_approval_required(invocation_id)
+
+    def _journal_approval_decided(
+        self,
+        journal: ToolInvocationJournal,
+        invocation_id: str | None,
+        approval: ToolApprovalResult,
+    ) -> None:
+        if invocation_id:
+            journal.record_approval_decided(invocation_id, approval)
+
+    def _journal_started(self, journal: ToolInvocationJournal, invocation_id: str | None) -> None:
+        if invocation_id:
+            journal.record_started(invocation_id)
+
+    def _journal_finished(
+        self,
+        journal: ToolInvocationJournal,
+        invocation_id: str | None,
+        result: ToolResult,
+    ) -> None:
+        if invocation_id:
+            journal.record_finished(invocation_id, result)
