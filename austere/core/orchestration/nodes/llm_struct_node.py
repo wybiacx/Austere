@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
+from austere.core.context.messages import is_legal_chat_message
 from austere.core.llm import ModelRouter
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
@@ -100,7 +101,7 @@ class LLMStructNode:
 
         outcome = self.outcome_extractor(content) if self.outcome_extractor else ""
         return NodeResult(
-            messages=[message],
+            messages=[message] if is_legal_chat_message(message) else [],
             usage=Usage.from_dict(usage or {}),
             output_text=content,
             reasoning=reasoning,

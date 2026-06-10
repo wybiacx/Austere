@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
+from austere.core.context.messages import is_legal_chat_message
 from austere.core.llm import ModelRouter
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
@@ -95,12 +96,13 @@ class LLMNode:
         if pending_tool_calls:
             message["tool_calls"] = [tc.to_openai_tool_call() for tc in pending_tool_calls]
         else:
-            ctx.emit(EventKind.CONTENT, {"text": content})
+            if content:
+                ctx.emit(EventKind.CONTENT, {"text": content})
 
         outcome = self.outcome_extractor(content) if self.outcome_extractor else ""
 
         return NodeResult(
-            messages=[message],
+            messages=[message] if is_legal_chat_message(message) else [],
             usage=Usage.from_dict(usage or {}),
             output_text=content,
             reasoning=reasoning,

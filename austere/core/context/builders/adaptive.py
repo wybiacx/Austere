@@ -4,6 +4,7 @@ from typing import Any
 
 from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.context.messages import is_legal_chat_message
 from austere.core.context.token_counter import TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.prompts.assembler import PromptAssembler
@@ -43,12 +44,13 @@ def _project_items(
     )
     message_offset = len(prefix)
 
-    return [
-        message
-        if _should_preserve_reasoning(message, index + message_offset, current_user_index, has_active_tool_chain)
-        else _strip_reasoning(message)
-        for index, message in enumerate(messages)
-    ]
+    projected: list[dict[str, Any]] = []
+    for index, message in enumerate(messages):
+        if not _should_preserve_reasoning(message, index + message_offset, current_user_index, has_active_tool_chain):
+            message = _strip_reasoning(message)
+        if is_legal_chat_message(message):
+            projected.append(message)
+    return projected
 
 
 def _strip_reasoning(message: dict[str, Any]) -> dict[str, Any]:

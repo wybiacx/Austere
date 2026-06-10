@@ -253,6 +253,24 @@ async def test_m3_adaptive_builder_strips_reasoning_from_plain_assistant_history
 
 
 @pytest.mark.asyncio
+async def test_m3_adaptive_builder_drops_reasoning_only_assistant_history():
+    store = MemoryStore()
+    store.append_message({"role": "user", "content": "hello"})
+    store.append_message(
+        {
+            "role": "assistant",
+            "content": None,
+            "reasoning_content": "hidden answer that must not be replayed",
+        }
+    )
+    store.append_message({"role": "user", "content": "next"})
+
+    messages = await _adaptive_messages(store)
+
+    assert messages == [{"role": "user", "content": "hello"}, {"role": "user", "content": "next"}]
+
+
+@pytest.mark.asyncio
 async def test_m3_adaptive_builder_strips_reasoning_from_historical_tool_turn():
     store = MemoryStore()
     store.append_message({"role": "user", "content": "calculate"})

@@ -199,6 +199,12 @@ class SlowNoTextLLM:
             yield StreamChunk(delta_type="done")
 
 
+class ReasoningOnlyLLM:
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        yield StreamChunk(delta_type="reasoning", text="hidden plan", reasoning_field="reasoning_content")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
+
+
 class RecordingStructLLM:
     def __init__(self):
         self.calls = []
@@ -311,6 +317,49 @@ async def test_llm_node_user_stop_without_text_records_interruption_message():
             "canceled_by": "user",
         }
     }
+    assert result.output_text == ""
+
+
+@pytest.mark.asyncio
+async def test_llm_node_reasoning_only_response_does_not_persist_empty_assistant_message():
+    runtime = _make_runtime()
+    node = LLMNode("llm", SingleModelRouter(ReasoningOnlyLLM()))
+    ctx = NodeContext(
+        window=await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id),
+        memory=runtime.memory,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="llm",
+        emit=lambda _kind, _payload: None,
+    )
+
+    result = await node.run(ctx)
+
+    assert result.messages == []
+    assert result.reasoning == "hidden plan"
+    assert result.output_text == ""
+
+
+@pytest.mark.asyncio
+async def test_llm_struct_node_reasoning_only_response_does_not_persist_empty_assistant_message():
+    runtime = _make_runtime()
+    llm = ReasoningOnlyLLM()
+    node = LLMStructNode("plan_draft", SingleModelRouter(llm))
+    ctx = NodeContext(
+        window=ContextWindow(messages=[{"role": "system", "content": "Return JSON."}]),
+        memory=runtime.memory,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="plan_draft",
+        emit=lambda _kind, _payload: None,
+    )
+
+    result = await node.run(ctx)
+
+    assert result.messages == []
+    assert result.reasoning == "hidden plan"
     assert result.output_text == ""
 
 
