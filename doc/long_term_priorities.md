@@ -47,7 +47,7 @@ class ModelRouter(Protocol):
 
 持久化格式是最难晚改的部分之一。
 
-当前 `FileRunStore` 每次 checkpoint 都写完整 JSON snapshot。短期简单可靠，但长期会遇到几个问题：
+当前 `FileRunStore` 每次 checkpoint 都写完整 JSON snapshot，并通过轻量 `SavedRunRecord` 扫描支持 `/runs`、workspace-aware latest resume 和坏快照 reporting。短期简单可靠，但长期会遇到几个问题：
 
 - autosave 每步写完整 run，随着 step、event、artifact 增长会浪费 IO。
 - `~/.austere` 下的历史 run 越多，schema migration 越难。

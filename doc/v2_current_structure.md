@@ -69,9 +69,10 @@ Plan mode 也使用 `RunState.data`：`begin_plan_turn()` 初始化 `data["plan"
 - `RunSnapshot` 是 schema-versioned 的持久化对象。
 - `snapshot_run()` 把 live `Run` 投影成 JSON-safe snapshot。
 - `restore_run()` 从 snapshot 重建 `Run`。
-- `FileRunStore` 默认写入 `~/.austere/<run_id>/snapshot.json`。
+- `SavedRunRecord` 是轻量列表投影，包含状态、节点、summary、workspace 和坏快照错误。
+- `FileRunStore` 默认写入 `~/.austere/<run_id>/snapshot.json`，`list_records()` 从 JSON snapshot 扫描 record，`load()` 对坏 snapshot 抛 `SnapshotDecodeError` / `SnapshotVersionError`。
 
-snapshot 不保存 graph、node、route callable、LLM/provider/executor 实例或 approval callback。恢复时由 app 层重新装配 graph。
+snapshot 不保存 graph、node、route callable、LLM/provider/executor 实例或 approval callback。恢复时由 app 层重新装配 graph。snapshot 的 graph metadata 会保存当前 `cwd`、完整 workspace 列表和工具模式，供 `/resume latest` 优先选择当前 workspace 的最近 run；没有匹配时才回退到全局最近 run。
 
 新 snapshot 只在顶层 `events` 中保存 graph-level events；step-scoped events 保存在各自 `Step.events`。restore 逻辑仍兼容旧 snapshot 中顶层保存完整事件列表的格式。
 

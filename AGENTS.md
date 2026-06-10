@@ -79,11 +79,12 @@ tests/tui/            # TUI regression tests
 - `ToolExecutor.execute()` is the single entry point for policy, approval, provider invocation, and audit events.
 - **App layer depends on `austere.app.frontend.Frontend` (a Protocol), not on `austere.tui.*` directly.** The only file in `austere/app/` allowed to `from austere.tui import …` is `cli.py`, which instantiates `TerminalFrontend`. `run_react_v2` / `run_plan_v2` / `resume_react_v2` default their `frontend` parameter to `NULL_FRONTEND` or an `EventSink` default so headless / SDK callers work with zero UI coupling. A subprocess-isolated test (`tests/test_runners_headless.py`) asserts this invariant.
 - **Plan clarification/review are frontend protocols, not tool approval shortcuts.** `Frontend.request_plan_clarification()` returns `PlanClarificationResult`; `NullFrontend` returns `defer` so headless runs pause at clarification. `Frontend.request_plan_review()` returns `PlanReviewResult`; `NullFrontend` returns `cancel` so headless runs never execute an unreviewed plan, and the TUI clarification/review prompts map empty input/Esc/Ctrl-C to `defer` without toggling `PolicySet.auto_approve`. Do not reuse tool approval callbacks for clarifying or approving plans.
-- **Slash-command screens cross the boundary as typed view models.** `Screens.print_messages` / `print_stats` / `print_tools` / `print_runs` / `print_summary` / `print_run_replay` take dataclasses from `austere.app.views` (`MessagesView`, `StatsView`, `ToolsView`, `RunsView`, `SummaryView`, `ReplayView`). Slash-command handlers in `repl.py` call `build_*_view(runtime|memory)` and pass the result through. `austere/tui/renderer.py` must not import or call `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs` — `tests/test_app_views.py` greps the renderer source to enforce this.
+- **Slash-command screens cross the boundary as typed view models.** `Screens.print_messages` / `print_stats` / `print_tools` / `print_runs` / `print_summary` / `print_run_replay` take dataclasses from `austere.app.views` (`MessagesView`, `StatsView`, `ToolsView`, `RunsView`, `SummaryView`, `ReplayView`). Slash-command handlers in `repl.py` call `build_*_view(runtime|memory)` and pass the result through. `austere/tui/renderer.py` must not import or call `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs` / `list_saved_run_records` — `tests/test_app_views.py` greps the renderer source to enforce this.
 - **User stop is a frontend signal, not a TUI dependency.** `Frontend.wait_for_stop_signal()` returns `StopSignal`; `repl.py` races it with the active runner, writes `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` into `RunState.data`, and cancels the graph task. Core nodes may read `austere.core.runtime.interrupts`, but app/runtime/orchestration code must not import TUI constants or key names.
-- **Approval auto/manual is a `PolicySet.auto_approve` field**, not a UI global. `ToolExecutor._approve` short-circuits on it; frontends flip it via `toggle_approval_auto()` against the same `PolicySet` instance the executor holds.
+- **Approval mode is a `PolicySet.approval_mode` field**, not a UI global. `ToolExecutor._approve` uses `policy.should_auto_approve(invocation)`; frontends cycle `manual` / `fs_auto` / `auto` against the same `PolicySet` instance the executor holds. `auto_approve` remains compatibility sugar for `approval_mode == auto`.
 - `RunState.current_node` is a persistence/resume contract: it means the next node to execute, the node that paused, or `None` when complete.
 - `RunState.pending_tool_calls` is the LLM-to-tool-node contract. If a turn stops after tool calls are emitted but before tool results are recorded, `AgentRuntimeV2.begin_turn()` must synthesize denied `ToolObservation`s before accepting a redirecting user prompt.
+- Saved-run listing should use `FileRunStore.list_records()` / `SavedRunRecord`, not eager full restore. `/runs` displays recent records, including `corrupted` snapshots; `list()` skips corrupted snapshots, while direct `load()` surfaces `SnapshotDecodeError` / `SnapshotVersionError`.
 - `NodeResult.message_metadata` is the lightweight way for a node to attach metadata to its own `messages` by index; `GraphEngine` merges that into `MemoryStore` metadata. Do not wrap messages in a parallel message abstraction or put memory metadata inside provider-shaped message dicts.
 - Plan-mode internals must stay marked as memory metadata (`plan_internal=True`) and filtered out of the ReAct context. The approved plan is reintroduced via a user message with `react_context=True` / `plan_approved=True`.
 - `AdaptiveHistoryBuilder` only projects context. LLM-backed summarization belongs in `SummarizeNode`.
@@ -108,6 +109,16 @@ execution.
 ## Persistence
 
 `FileRunStore` writes snapshots under `~/.austere/<run_id>/snapshot.json`.
+Snapshots include graph metadata for the current `cwd`, the full workspace list,
+and the effective tool mode. `AgentRuntimeV2.load_latest_run()` first looks for
+the newest saved run whose recorded workspaces intersect the current workspaces;
+if no workspace match exists, it falls back to the global latest run and records
+that fallback for the REPL warning.
+
+`SavedRunRecord` is the lightweight projection for `/runs`, latest selection,
+`/delete-run <run_id>`, and `/prune-runs --done`. Records include status
+(`done`, `waiting`, `incomplete`, or `corrupted`), current node, summary,
+primary workspace, all workspaces, snapshot path, and any decode/version error.
 
 Resume is node-boundary based:
 

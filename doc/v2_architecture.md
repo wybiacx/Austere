@@ -243,7 +243,7 @@ web_search
 
 - schema version
 - run id
-- graph identity
+- graph identity 和 metadata（当前 `cwd`、完整 workspace 列表、工具模式）
 - state
 - memory
 - artifacts
@@ -251,6 +251,10 @@ web_search
 - events
 
 codec 会保留 JSON-safe 值；bytes 用 base64；不可序列化对象降级为 metadata + `None`。恢复上下文主要依赖 tool result text、status、metadata 和 artifact refs，因此这种降级不会破坏常规恢复。
+
+`FileRunStore` 仍以 `~/.austere/<run_id>/snapshot.json` 保存完整 JSON snapshot。列表类操作走 `SavedRunRecord` 轻量投影：`list()` 跳过无法解码或 schema 不兼容的 snapshot，`list_records()` 则把它们标为 `corrupted` 并保留错误文本，供 `/runs` 展示和用户清理。直接 `load()` 坏 snapshot 会抛 `SnapshotDecodeError`；schema 版本不支持会抛 `SnapshotVersionError`。
+
+`/resume latest` 和 CLI `--resume` 使用 snapshot graph metadata 做 workspace-aware 选择：优先加载与当前 workspace 集合有交集的最近 run，找不到匹配才回退到全局最近 run 并提示 fallback。`/runs` 默认展示最近 5 条 record，包含状态、节点、summary 和主 workspace；`/delete-run <run_id>` 删除指定 snapshot，`/prune-runs --done` 只删除已完成 run，保留 waiting、incomplete 和 corrupted。
 
 ## TUI event 策略
 

@@ -155,8 +155,10 @@ uv run pytest
 | `@planner <task>` | 先进入 planner；必要时请求澄清，再生成 Markdown 计划进入审阅；批准后按计划执行，澄清/拒绝/聊天会回到 planner 修订 |
 | `/tools` | 列出可用工具 |
 | `/save` | 把当前 run 写到磁盘快照 |
-| `/runs` | 列出已保存的 run 快照 |
+| `/runs` | 列出最近的已保存 run 快照，包含状态、节点、summary、workspace 和坏快照错误 |
 | `/resume [ID\|latest]` | 加载快照；可执行的未完成 run 会从 node boundary 继续，waiting run 会等待下一条用户消息 |
+| `/delete-run <ID>` | 删除指定 run 快照；不接受 `latest` 别名 |
+| `/prune-runs --done` | 删除所有已完成 run 快照，保留 waiting / incomplete / corrupted |
 | `/approval` | 循环切换 manual / fs auto / auto 审批模式 |
 | `/exit`, `/quit` | 退出 |
 
@@ -248,7 +250,9 @@ bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 ru
 --resume <RUN_ID>                      # 加载指定 run
 ```
 
-snapshot 默认写在 `~/.austere/<run_id>/snapshot.json`。ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human` pause：快照中 `done=false`、`current_node="human"`，`/runs` 会显示 `waiting`。这类 run 加载后不会自动 `/resume`，需要输入下一条普通消息继续对话。
+snapshot 默认写在 `~/.austere/<run_id>/snapshot.json`。保存时会记录当前 `cwd`、完整 workspace 列表和工具模式；`--resume` / `/resume latest` 会优先加载与当前 workspace 匹配的最近 run，找不到匹配时才回退到全局最近 run，并在 REPL 中提示 fallback。`/runs` 读取轻量记录而不是恢复完整运行，默认展示最近 5 条，包含状态、当前节点、summary、主 workspace；无法解码或 schema 不兼容的 snapshot 会显示为 `corrupted`，不会阻断列表。
+
+ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human` pause：快照中 `done=false`、`current_node="human"`，`/runs` 会显示 `waiting`。这类 run 加载后不会自动 `/resume`，需要输入下一条普通消息继续对话。已完成的历史 run 可以用 `/prune-runs --done` 清理；单个 run 可以用 `/delete-run <RUN_ID>` 删除。
 
 规划澄清/审阅是独立的前端协议：`@planner` 从 `plan_draft` 开始，planner 可先进入 `current_node="plan_clarify"` 请求必要澄清，再进入 `current_node="plan_review"` 请求前端审阅。`NullFrontend` 的 plan clarification 默认 defer，plan review 默认 cancel，因此 headless 场景不会自动批准执行未审阅计划。TUI 澄清空回答或 Ctrl-C、审阅 Esc/Ctrl-C 都会返回 defer 并保留当前 pause；之后可 `/resume` 继续，普通新输入会取消 active plan 并按普通 ReAct 输入继续。
 

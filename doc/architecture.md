@@ -95,6 +95,8 @@ ReAct context builder 会过滤 `plan_internal=True` 的 memory item，只保留
 ~/.austere/<run_id>/snapshot.json
 ```
 
+snapshot 的 graph metadata 会记录当前 `cwd`、完整 workspace 列表和工具模式。`/resume latest` / `--resume` 先在保存 metadata 的 workspace 中查找与当前 workspace 有交集的最近 run；没有命中时才回退到全局最近 run，并在 REPL 中提示用户。
+
 恢复粒度是 node boundary：
 
 - node 执行前，`RunState.current_node` 指向即将执行的 node
@@ -104,6 +106,8 @@ ReAct context builder 会过滤 `plan_internal=True` 的 memory item，只保留
 - node 失败后，`current_node` 保持失败 node，供恢复时重试
 
 snapshot 不序列化 `CompiledGraph`、node callable、LLM/provider/executor 实例或 approval callback。恢复时由 app 层重新装配 graph，再把恢复出来的 `Run` 交给 `GraphEngine`。
+
+`FileRunStore.list_records()` 提供轻量 `SavedRunRecord` 投影，供 `/runs`、`/prune-runs --done` 和 workspace-aware latest 选择使用。record 包含 run id、graph、状态、当前节点、更新时间、summary、主 workspace、完整 workspaces，以及坏快照的错误文本。无法解码或 schema 不兼容的 snapshot 在 record 中标为 `corrupted`；直接 `load()` 同一 run 会抛 `SnapshotDecodeError` 或 `SnapshotVersionError`。
 
 如果运行在 LLM 已经写出 tool calls、但 tool result 尚未写入时中断，`RunState.data[InterruptStateKey.CANCEL_REASON]` 会保存中断原因。下一次普通用户输入会由 `AgentRuntimeV2.begin_turn()` 为所有 pending tool calls 补 synthetic denied `ToolObservation`，让 OpenAI-shaped chat history 重新合法；`/resume` 则继续同一个可执行的未完成运行。
 
