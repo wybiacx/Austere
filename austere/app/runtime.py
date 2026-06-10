@@ -340,6 +340,9 @@ class AgentRuntimeV2:
     def list_saved_run_records(self) -> list[SavedRunRecord]:
         return self.run_store.list_records()
 
+    def list_resumable_run_records(self, *, limit: int) -> list[SavedRunRecord]:
+        return self.run_store.list_resumable_records(tuple(self._current_workspace_keys()), limit=limit)
+
     def delete_saved_run(self, run_id: str) -> None:
         self.run_store.delete(run_id)
 

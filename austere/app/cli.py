@@ -6,7 +6,7 @@ Usage:
   austere --provider openrouter
   austere --resume                    # load latest saved run; continue if executable
   austere --resume <run-id>           # load a specific saved run
-  austere --run-store file            # use legacy JSON snapshot persistence
+  austere --run-store file            # use JSON snapshot persistence
   austere --workspace /foo,/bar        # custom workspace paths
   austere --mcp-config ./mcp.servers.json  # add external MCP servers
   austere --token-budget 32000 --compact-threshold 0.7
@@ -27,7 +27,7 @@ from austere.app.config import resolve_config, resolve_model_name, resolve_reaso
 from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2, _build_default_policy
 from austere.core.llm import LLMRecordingConfig
-from austere.core.persistence import FileRunStore, RunStore, SQLiteRunStore
+from austere.core.persistence import RunStore, SQLiteRunStore
 from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging
 from austere.tui.frontend import TerminalFrontend
@@ -273,8 +273,7 @@ def _run_store(args: argparse.Namespace) -> RunStore | None:
     path = Path(args.run_store_path).expanduser()
     if args.run_store == "file":
         return None
-    legacy_store = FileRunStore(path)
-    return SQLiteRunStore(path, legacy_store=legacy_store)
+    return SQLiteRunStore(path)
 
 
 def _resume_command_base(args: argparse.Namespace) -> tuple[str, ...]:

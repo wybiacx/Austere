@@ -5,11 +5,14 @@ import time
 
 import pytest
 
+from austere.app import repl as repl_module
 from austere.app.frontend import NullFrontend, StopSignal
 from austere.app.repl import _handle_command, _print_exit_resume_hint, _run_with_stop
 from austere.app.runtime import AgentRuntimeV2
+from austere.app.views import RunsView
 from austere.core.context.memory_store import MemoryStore
 from austere.core.instructions import InstructionBundle
+from austere.core.runtime.human import HumanStateKey
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.run import Run
 from austere.core.tools.call import ToolCall
@@ -66,6 +69,17 @@ class RecordingFrontend(NullFrontend):
         self.error_messages.append(message)
 
 
+class SelectingFrontend(RecordingFrontend):
+    def __init__(self, selected_run_id: str | None):
+        super().__init__()
+        self.selected_run_id = selected_run_id
+        self.selection_view: RunsView | None = None
+
+    async def request_run_selection(self, view: RunsView) -> str | None:
+        self.selection_view = view
+        return self.selected_run_id
+
+
 def test_print_exit_resume_hint_includes_runtime_resume_command_base(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.run.id = "run-hint"
@@ -76,10 +90,20 @@ def test_print_exit_resume_hint_includes_runtime_resume_command_base(tmp_path):
 
     expected_resume = f"austere --run-store sqlite --run-store-path {tmp_path / 'runs'} --resume run-hint"
     assert frontend.info_messages == [
-        "Goodbye. Current run id: run-hint",
-        "You can resume this run with:",
+        "Goodbye. You can resume this run with:",
         expected_resume,
     ]
+
+
+@pytest.mark.asyncio
+async def test_bare_exit_command_exits(tmp_path):
+    runtime = _runtime(tmp_path)
+    frontend = RecordingFrontend()
+
+    result = await _handle_command("exit", runtime, frontend)
+
+    assert result == "exit"
+    assert frontend.info_messages[0] == "Goodbye. You can resume this run with:"
 
 
 @pytest.mark.asyncio
@@ -183,6 +207,136 @@ async def test_resume_command_latest_loads_latest_saved_run(tmp_path):
 
     assert runtime.run.id == newer.run_id
     assert list(runtime.memory.items())[0].content == {"role": "user", "content": "newer"}
+
+
+@pytest.mark.asyncio
+async def test_resume_command_without_id_resumes_current_run_before_saved_selection(tmp_path, monkeypatch):
+    saved_runtime = _runtime(tmp_path)
+    saved_runtime.run.state.current_node = "human"
+    saved_runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
+    saved_runtime.memory.append_message({"role": "user", "content": "saved"})
+    saved = saved_runtime.save_run()
+
+    runtime = _runtime(tmp_path)
+    runtime.run.state.current_node = "llm"
+    frontend = SelectingFrontend(saved.run_id)
+    resumed = False
+
+    async def fake_resume(runtime_arg, frontend_arg):
+        nonlocal resumed
+        resumed = True
+        assert runtime_arg is runtime
+        assert frontend_arg is frontend
+
+    monkeypatch.setattr(repl_module, "resume_react_v2", fake_resume)
+
+    await _handle_command("/resume", runtime, frontend)
+
+    assert resumed is True
+    assert frontend.selection_view is None
+    assert runtime.run.id != saved.run_id
+
+
+@pytest.mark.asyncio
+async def test_resume_command_without_id_selects_saved_run(tmp_path):
+    saved_runtime = _runtime(tmp_path)
+    saved_runtime.run.state.current_node = "human"
+    saved_runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
+    saved_runtime.memory.append_message({"role": "user", "content": "older"})
+    older = saved_runtime.save_run()
+    time.sleep(0.001)
+
+    saved_runtime.run = Run(id="unresumable-run", memory=MemoryStore())
+    saved_runtime.memory = saved_runtime.run.memory
+    saved_runtime.memory.append_message({"role": "user", "content": "saved without node"})
+    saved_runtime.save_run()
+    time.sleep(0.001)
+
+    saved_runtime.run = Run(id="done-run", memory=MemoryStore())
+    saved_runtime.memory = saved_runtime.run.memory
+    saved_runtime.run.state.done = True
+    saved_runtime.memory.append_message({"role": "user", "content": "done"})
+    saved_runtime.save_run()
+    time.sleep(0.001)
+
+    saved_runtime.run = Run(id="newer-run", memory=MemoryStore())
+    saved_runtime.memory = saved_runtime.run.memory
+    saved_runtime.run.state.current_node = "human"
+    saved_runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
+    saved_runtime.memory.append_message({"role": "user", "content": "newer"})
+    newer = saved_runtime.save_run()
+
+    runtime = _runtime(tmp_path)
+    frontend = SelectingFrontend(newer.run_id)
+
+    await _handle_command("/resume", runtime, frontend)
+
+    assert frontend.selection_view is not None
+    assert [run.run_id for run in frontend.selection_view.runs] == [newer.run_id, older.run_id]
+    assert runtime.run.id == newer.run_id
+    assert list(runtime.memory.items())[0].content == {"role": "user", "content": "newer"}
+
+
+@pytest.mark.asyncio
+async def test_resume_command_without_id_shows_only_current_workspace_runs(tmp_path):
+    saved_workspace = tmp_path / "saved"
+    current_workspace = tmp_path / "current"
+    saved_workspace.mkdir()
+    current_workspace.mkdir()
+    other_runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+        instruction_cwd=saved_workspace,
+        instructions=InstructionBundle(),
+    )
+    other_runtime.run.state.current_node = "human"
+    other_runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
+    other_runtime.memory.append_message({"role": "user", "content": "elsewhere"})
+    other_runtime.save_run()
+
+    current_runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+        instruction_cwd=current_workspace,
+        instructions=InstructionBundle(),
+    )
+    current_runtime.run.state.current_node = "human"
+    current_runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
+    current_runtime.memory.append_message({"role": "user", "content": "current"})
+    current = current_runtime.save_run()
+
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+        instruction_cwd=current_workspace,
+        instructions=InstructionBundle(),
+    )
+    frontend = SelectingFrontend(current.run_id)
+
+    await _handle_command("/resume", runtime, frontend)
+
+    assert frontend.selection_view is not None
+    assert [run.run_id for run in frontend.selection_view.runs] == [current.run_id]
+    assert runtime.run.id == current.run_id
+
+
+@pytest.mark.asyncio
+async def test_resume_command_without_resumable_runs_reports_empty(tmp_path):
+    saved_runtime = _runtime(tmp_path)
+    saved_runtime.run.state.done = True
+    saved_runtime.memory.append_message({"role": "user", "content": "done"})
+    saved_runtime.save_run()
+
+    runtime = _runtime(tmp_path)
+    frontend = SelectingFrontend(None)
+
+    await _handle_command("/resume", runtime, frontend)
+
+    assert frontend.selection_view is None
+    assert (
+        "no saved incomplete or waiting runs to resume. Use /resume <run_id> or /resume latest."
+        in frontend.info_messages
+    )
 
 
 @pytest.mark.asyncio

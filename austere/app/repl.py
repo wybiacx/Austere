@@ -19,6 +19,7 @@ from austere.app.runtime import AgentRuntimeV2
 from austere.app.views import (
     build_messages_view,
     build_replay_view,
+    build_resumable_runs_view,
     build_runs_view,
     build_stats_view,
     build_summary_view,
@@ -74,7 +75,7 @@ async def repl_v2(
 async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Frontend) -> str | None:
     cmd = user_input.lower().split()[0]
     parts = user_input.split()
-    if cmd in ("/exit", "/quit"):
+    if cmd in ("/exit", "/quit", "exit", "quit") and len(parts) == 1:
         _print_exit_resume_hint(runtime, frontend)
         return "exit"
     if cmd == "/help":
@@ -153,23 +154,35 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
         if len(parts) >= 2:
             await _load_for_resume(runtime, parts[1], frontend)
             return None
-        if not runtime.can_resume():
-            frontend.print_info("no loaded incomplete run to resume. Use /resume <run_id> or /resume latest.")
+        if runtime.can_resume():
+            frontend.print_blank()
+            try:
+                await _run_with_stop(runtime, frontend, lambda: resume_react_v2(runtime, frontend))
+            except Exception as exc:
+                frontend.print_error(str(exc))
+            return None
+        runs = build_resumable_runs_view(runtime)
+        if not runs.runs:
+            frontend.print_info(
+                "no saved incomplete or waiting runs to resume. Use /resume <run_id> or /resume latest."
+            )
             frontend.print_blank()
             return None
-        frontend.print_blank()
-        try:
-            await _run_with_stop(runtime, frontend, lambda: resume_react_v2(runtime, frontend))
-        except Exception as exc:
-            frontend.print_error(str(exc))
+        selected_run_id = await frontend.request_run_selection(runs)
+        if selected_run_id is None:
+            frontend.print_info("resume canceled.")
+            frontend.print_blank()
+            return None
+        await _load_for_resume(runtime, selected_run_id, frontend)
         return None
     frontend.print_error(f"unknown command: {cmd}. type /help for available commands.")
     return None
 
 
 def _is_repl_command(user_input: str) -> bool:
-    cmd = user_input.lower().split()[0]
-    return user_input.startswith("/") or cmd == "@planner"
+    parts = user_input.lower().split()
+    cmd = parts[0]
+    return user_input.startswith("/") or cmd == "@planner" or (cmd in {"exit", "quit"} and len(parts) == 1)
 
 
 async def _load_for_resume(runtime: AgentRuntimeV2, run_id: str, frontend: Frontend) -> None:
@@ -232,9 +245,8 @@ def _missing_pending_tools(runtime: AgentRuntimeV2) -> list[str]:
 
 
 def _print_exit_resume_hint(runtime: AgentRuntimeV2, frontend: Frontend) -> None:
-    frontend.print_info(f"Goodbye. Current run id: {runtime.run.id}")
     command = shlex.join([*runtime.resume_command_base, "--resume", runtime.run.id])
-    frontend.print_info("You can resume this run with:")
+    frontend.print_info("Goodbye. You can resume this run with:")
     frontend.print_info(command)
 
 

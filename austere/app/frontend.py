@@ -57,6 +57,11 @@ class PromptIO(Protocol):
 
 
 @runtime_checkable
+class RunSelectionUI(Protocol):
+    async def request_run_selection(self, view: RunsView) -> str | None: ...
+
+
+@runtime_checkable
 class ApprovalUI(Protocol):
     async def request_tool_approval(self, invocation: ToolInvocation) -> ToolApprovalResult: ...
 
@@ -95,7 +100,17 @@ class StatusBar(Protocol):
     def cycle_approval_mode(self) -> str: ...
 
 
-class Frontend(EventSink, PromptIO, ApprovalUI, PlanClarificationUI, PlanReviewUI, Screens, StatusBar, Protocol):
+class Frontend(
+    EventSink,
+    PromptIO,
+    RunSelectionUI,
+    ApprovalUI,
+    PlanClarificationUI,
+    PlanReviewUI,
+    Screens,
+    StatusBar,
+    Protocol,
+):
     """Full frontend facade used by the REPL."""
 
 
@@ -122,6 +137,9 @@ class NullFrontend:
 
     async def wait_for_stop_signal(self) -> StopSignal:
         await _never()
+
+    async def request_run_selection(self, view: RunsView) -> str | None:
+        return None
 
     async def request_tool_approval(self, invocation: ToolInvocation) -> ToolApprovalResult:
         return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)

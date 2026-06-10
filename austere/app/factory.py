@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 from austere.app.config import resolve_config, resolve_model_name
 from austere.app.runtime import AgentRuntimeV2, _build_default_policy
-from austere.core.persistence import FileRunStore, RunSnapshot, RunStore, SavedRunRecord, SQLiteRunStore
+from austere.core.persistence import RunSnapshot, RunStore, SavedRunRecord, SQLiteRunStore
 from austere.core.tools.policy import ApprovalMode
 from austere.core.tools.providers import load_mcp_server_configs
 
@@ -54,6 +54,16 @@ class InMemoryRunStore:
 
     def list_records(self) -> list[SavedRunRecord]:
         return [_memory_record(snapshot) for snapshot in self._snapshots.values()]
+
+    def list_resumable_records(self, workspace_keys: tuple[str, ...], *, limit: int) -> list[SavedRunRecord]:
+        records = [
+            record
+            for record in self.list_records()
+            if (record.status == "waiting" or (record.status == "incomplete" and record.current_node != "-"))
+            and _memory_record_matches_workspace_keys(record, workspace_keys)
+        ]
+        records.sort(key=lambda record: record.updated_at, reverse=True)
+        return records[:limit]
 
     def delete(self, run_id: str) -> None:
         self._snapshots.pop(run_id, None)
@@ -120,8 +130,7 @@ def _build_run_store(kind: RunStoreSetting, path: Path) -> RunStore | None:
     if kind == "file":
         return None
     if kind == "sqlite":
-        legacy_store = FileRunStore(path)
-        return SQLiteRunStore(path, legacy_store=legacy_store)
+        return SQLiteRunStore(path)
     raise ValueError(f"unknown run store: {kind}")
 
 
@@ -144,4 +153,14 @@ def _memory_record(snapshot: RunSnapshot) -> SavedRunRecord:
         workspace=workspace_values[0] if workspace_values else "",
         snapshot_path=Path("<memory>") / snapshot.run_id,
         workspaces=workspace_values,
+    )
+
+
+def _memory_record_matches_workspace_keys(record: SavedRunRecord, workspace_keys: tuple[str, ...]) -> bool:
+    if not workspace_keys:
+        return True
+    record_workspaces = record.workspaces or ((record.workspace,) if record.workspace else ())
+    return any(
+        str(Path(workspace).expanduser().resolve(strict=False)) in workspace_keys
+        for workspace in record_workspaces
     )

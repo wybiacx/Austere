@@ -10,6 +10,7 @@ import asyncio
 
 import pytest
 
+from austere.app.views import RunRow, RunsView
 from austere.core.runtime.plan import PlanClarificationQuestion, PlanClarificationRequest, PlanReviewRequest
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.policy import ApprovalMode, PolicySet
@@ -95,6 +96,52 @@ async def test_approve_choice_returns_approved(recording_console, monkeypatch):
     assert result.approved is True
     assert result.continue_batch is True
     assert result.continue_graph is True
+
+
+@pytest.mark.asyncio
+async def test_run_selection_uses_latest_top_run_as_default(recording_console, monkeypatch):
+    captured = {}
+
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        captured["title"] = title
+        captured["choices"] = choices
+        captured["default_index"] = default_index
+        captured["kwargs"] = kw
+        return "newer-run"
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    view = RunsView(
+        runs=(
+            RunRow(
+                run_id="newer-run",
+                graph_name="react",
+                status="incomplete",
+                current_node="llm",
+                updated_at=2,
+                summary="newer",
+            ),
+            RunRow(
+                run_id="older-run",
+                graph_name="react",
+                status="waiting",
+                current_node="human",
+                updated_at=1,
+                summary="older",
+            ),
+        )
+    )
+
+    result = await _frontend().request_run_selection(view)
+
+    assert result == "newer-run"
+    assert captured["title"] == "select run to resume"
+    assert [value for value, _label in captured["choices"]] == ["newer-run", "older-run"]
+    assert captured["choices"][0][1].startswith("newer-ru · ")
+    assert captured["choices"][0][1].endswith(" · newer")
+    assert "incomplete" not in captured["choices"][0][1]
+    assert "node=" not in captured["choices"][0][1]
+    assert captured["default_index"] == 0
+    assert captured["kwargs"]["allow_approval_mode_cycle"] is False
 
 
 @pytest.mark.asyncio

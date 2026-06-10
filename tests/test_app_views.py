@@ -166,8 +166,8 @@ def test_runs_view_shows_only_recent_runs_with_summary(tmp_path):
     runs = build_runs_view(runtime)
 
     assert len(runs.runs) == 5
-    assert [run.run_id for run in runs.runs] == list(reversed(saved_ids[-5:]))
-    assert runs.runs[0].summary == "summary 11"
+    assert [run.run_id for run in runs.runs] == saved_ids[-5:]
+    assert runs.runs[-1].summary == "summary 11"
     assert all(run.summary for run in runs.runs)
 
 

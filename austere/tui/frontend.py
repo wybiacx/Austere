@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from contextlib import asynccontextmanager, contextmanager, suppress
+from datetime import datetime
 from typing import Any
 
 from prompt_toolkit import PromptSession
@@ -29,7 +30,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from austere.app.frontend import StopSignal
-from austere.app.views import MessagesView, ReplayView, RunsView, StatsView, SummaryView, ToolsView
+from austere.app.views import MessagesView, ReplayView, RunRow, RunsView, StatsView, SummaryView, ToolsView
 from austere.core.runtime.event import Event
 from austere.core.runtime.plan import (
     PlanClarificationAction,
@@ -144,6 +145,18 @@ class TerminalFrontend:
                     input_owned.cancel()
                     with suppress(asyncio.CancelledError):
                         await input_owned
+
+    async def request_run_selection(self, view: RunsView) -> str | None:
+        get_display().hide()
+        choices = [(run.run_id, _run_selection_label(run)) for run in view.runs]
+        if not choices:
+            return None
+        return await self._select_prompt(
+            "select run to resume",
+            choices,
+            default_index=0,
+            allow_approval_mode_cycle=False,
+        )
 
     # ── ApprovalUI ─────────────────────────────────────────────────────────
 
@@ -488,6 +501,17 @@ def _approval_mode_label(mode: ApprovalMode) -> str:
     if mode == ApprovalMode.FS_AUTO:
         return "fs auto"
     return mode.value
+
+
+def _run_selection_label(run: RunRow) -> str:
+    summary = f" · {run.summary[:70]}" if run.summary else ""
+    return f"{run.run_id[:8]} · {_format_time(run.updated_at)}{summary}"
+
+
+def _format_time(ts: float) -> str:
+    if ts <= 0:
+        return "-"
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
 
 
 @contextmanager

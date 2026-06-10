@@ -23,10 +23,10 @@ from austere.core.persistence.codec import (
 from austere.core.persistence.errors import SnapshotVersionError
 from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot, SnapshotGraph
 from austere.core.persistence.store import (
-    RunStore,
     SavedRunRecord,
     _compact_text,
     _record_from_snapshot,
+    _record_matches_workspace_keys,
     validate_run_id,
 )
 from austere.core.runtime.run import Run
@@ -46,7 +46,6 @@ from austere.core.tools.result import ToolResult
 @dataclass
 class SQLiteRunStore:
     root: Path | str = Path.home() / ".austere"
-    legacy_store: RunStore | None = None
     db_name: str = "runs.sqlite3"
 
     def __post_init__(self) -> None:
@@ -181,14 +180,7 @@ class SQLiteRunStore:
 
     def load(self, run_id: str) -> RunSnapshot:
         validate_run_id(run_id)
-        try:
-            return self._load_sqlite(run_id)
-        except FileNotFoundError:
-            if self.legacy_store is None:
-                raise
-        snapshot = self.legacy_store.load(run_id)
-        self.save(snapshot)
-        return snapshot
+        return self._load_sqlite(run_id)
 
     def list(self) -> list[RunSnapshot]:
         snapshots: list[RunSnapshot] = []
@@ -198,15 +190,10 @@ class SQLiteRunStore:
                 snapshots.append(self._load_sqlite(run_id))
             except (FileNotFoundError, SnapshotVersionError):
                 continue
-        if self.legacy_store is not None:
-            for snapshot in self.legacy_store.list():
-                if snapshot.run_id not in sqlite_ids:
-                    snapshots.append(snapshot)
         return snapshots
 
     def list_records(self) -> list[SavedRunRecord]:
         records: list[SavedRunRecord] = []
-        sqlite_ids: set[str] = set()
         with self._connection() as conn:
             rows = conn.execute(
                 """
@@ -218,40 +205,65 @@ class SQLiteRunStore:
                 """
             ).fetchall()
         for row in rows:
-            sqlite_ids.add(str(row["run_id"]))
-            schema_version = int(row["schema_version"])
-            status = row["status"]
-            error = ""
-            if schema_version != SNAPSHOT_SCHEMA_VERSION:
-                status = "corrupted"
-                error = f"unsupported snapshot schema version: {schema_version}"
-            records.append(
-                SavedRunRecord(
-                    run_id=str(row["run_id"]),
-                    graph_name=str(row["graph_name"] or "-"),
-                    status=status,
-                    current_node=str(row["current_node"] or "-"),
-                    created_at=float(row["created_at"] or 0.0),
-                    updated_at=float(row["updated_at"] or 0.0),
-                    workspace=str(row["workspace"] or ""),
-                    snapshot_path=self.db_path,
-                    workspaces=tuple(str(path) for path in _json_load(row["workspaces_json"], [])),
-                    summary=str(row["summary"] or ""),
-                    error=error,
-                )
-            )
-        if self.legacy_store is not None:
-            for record in self.legacy_store.list_records():
-                if record.run_id not in sqlite_ids:
-                    records.append(record)
+            records.append(self._record_from_row(row))
+        return records
+
+    def list_resumable_records(self, workspace_keys: tuple[str, ...], *, limit: int) -> list[SavedRunRecord]:
+        if limit <= 0:
+            return []
+        records: list[SavedRunRecord] = []
+        with self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT run_id, schema_version, graph_name, status, current_node, created_at, updated_at,
+                       workspace, workspaces_json, summary
+                FROM runs
+                WHERE deleted_at IS NULL
+                  AND schema_version = ?
+                  AND (
+                    status = 'waiting'
+                    OR (status = 'incomplete' AND current_node IS NOT NULL AND current_node NOT IN ('', '-'))
+                  )
+                ORDER BY updated_at DESC
+                """,
+                (SNAPSHOT_SCHEMA_VERSION,),
+            ).fetchall()
+        for row in rows:
+            record = self._record_from_row(row)
+            if record.current_node == "-":
+                continue
+            if not _record_matches_workspace_keys(record, workspace_keys):
+                continue
+            records.append(record)
+            if len(records) >= limit:
+                break
         return records
 
     def delete(self, run_id: str) -> None:
         validate_run_id(run_id)
         with self._connection() as conn:
             conn.execute("DELETE FROM runs WHERE run_id = ?", (run_id,))
-        if self.legacy_store is not None:
-            self.legacy_store.delete(run_id)
+
+    def _record_from_row(self, row: sqlite3.Row) -> SavedRunRecord:
+        schema_version = int(row["schema_version"])
+        status = row["status"]
+        error = ""
+        if schema_version != SNAPSHOT_SCHEMA_VERSION:
+            status = "corrupted"
+            error = f"unsupported snapshot schema version: {schema_version}"
+        return SavedRunRecord(
+            run_id=str(row["run_id"]),
+            graph_name=str(row["graph_name"] or "-"),
+            status=status,
+            current_node=str(row["current_node"] or "-"),
+            created_at=float(row["created_at"] or 0.0),
+            updated_at=float(row["updated_at"] or 0.0),
+            workspace=str(row["workspace"] or ""),
+            snapshot_path=self.db_path,
+            workspaces=tuple(str(path) for path in _json_load(row["workspaces_json"], [])),
+            summary=str(row["summary"] or ""),
+            error=error,
+        )
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
@@ -366,6 +378,7 @@ class SQLiteRunStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_runs_updated_at ON runs(updated_at);
                 CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status);
+                CREATE INDEX IF NOT EXISTS idx_runs_status_updated_at ON runs(status, updated_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_memory_run_position ON memory_items(run_id, position);
                 CREATE INDEX IF NOT EXISTS idx_steps_run_position ON steps(run_id, position);
                 CREATE INDEX IF NOT EXISTS idx_events_run_scope_position ON events(run_id, scope, position);

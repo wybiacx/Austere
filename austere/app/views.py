@@ -198,9 +198,23 @@ def build_tools_view(runtime: AgentRuntimeV2) -> ToolsView:
 
 
 def build_runs_view(runtime: AgentRuntimeV2) -> RunsView:
-    rows: list[RunRow] = []
     records = sorted(runtime.list_saved_run_records(), key=lambda record: record.updated_at, reverse=True)
-    for record in records[:RECENT_RUNS_LIMIT]:
+    return _build_runs_view_from_records(records[:RECENT_RUNS_LIMIT], newest_first=False)
+
+
+def build_resumable_runs_view(runtime: AgentRuntimeV2) -> RunsView:
+    return _build_runs_view_from_records(
+        runtime.list_resumable_run_records(limit=RECENT_RUNS_LIMIT),
+        newest_first=True,
+    )
+
+
+def _build_runs_view_from_records(records, *, newest_first: bool) -> RunsView:
+    rows: list[RunRow] = []
+    recent_records = list(records[:RECENT_RUNS_LIMIT])
+    if not newest_first:
+        recent_records.reverse()
+    for record in recent_records:
         rows.append(
             RunRow(
                 run_id=record.run_id,

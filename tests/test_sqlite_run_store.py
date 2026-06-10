@@ -10,7 +10,6 @@ from austere.core.artifacts import Artifact
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.persistence import (
-    FileRunStore,
     SQLiteRunStore,
     SQLiteToolInvocationJournal,
     restore_run,
@@ -120,6 +119,53 @@ def test_sqlite_run_store_round_trips_run_state_memory_steps_events_and_artifact
     assert store.list() == []
     with pytest.raises(FileNotFoundError):
         store.load("run_sqlite")
+
+
+def test_sqlite_run_store_lists_resumable_records_from_sqlite(tmp_path):
+    workspace = tmp_path / "workspace"
+    other_workspace = tmp_path / "other"
+    workspace.mkdir()
+    other_workspace.mkdir()
+    store = SQLiteRunStore(tmp_path / "sqlite")
+
+    older = _make_run("older_waiting")
+    older.state.current_node = "human"
+    older.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
+    store.save(
+        snapshot_run(
+            older,
+            graph_name="react",
+            graph_metadata={"workspaces": [str(workspace.resolve())]},
+        )
+    )
+    newer = _make_run("newer_incomplete")
+    newer.state.current_node = "llm"
+    store.save(
+        snapshot_run(
+            newer,
+            graph_name="react",
+            graph_metadata={"workspaces": [str(workspace.resolve())]},
+        )
+    )
+    done = _make_run("done")
+    done.state.done = True
+    store.save(snapshot_run(done, graph_name="react", graph_metadata={"workspaces": [str(workspace.resolve())]}))
+    elsewhere = _make_run("elsewhere")
+    elsewhere.state.current_node = "llm"
+    store.save(
+        snapshot_run(
+            elsewhere,
+            graph_name="react",
+            graph_metadata={"workspaces": [str(other_workspace.resolve())]},
+        )
+    )
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute("UPDATE runs SET updated_at = 1 WHERE run_id = 'older_waiting'")
+        conn.execute("UPDATE runs SET updated_at = 2 WHERE run_id = 'newer_incomplete'")
+
+    records = store.list_resumable_records((str(workspace.resolve()),), limit=5)
+
+    assert [record.run_id for record in records] == ["newer_incomplete", "older_waiting"]
 
 
 def test_sqlite_tool_invocation_journal_round_trips_and_appends_events(tmp_path):
@@ -233,42 +279,8 @@ def test_sqlite_run_store_rolls_back_failed_save(monkeypatch, tmp_path):
         store.load("partial")
 
 
-def test_sqlite_run_store_lazy_loads_and_migrates_legacy_snapshots(tmp_path):
-    legacy = FileRunStore(tmp_path / "legacy")
-    legacy_snapshot = snapshot_run(_make_run("legacy_run"), graph_name="react")
-    legacy.save(legacy_snapshot)
-    bad_dir = tmp_path / "legacy" / "bad-run"
-    bad_dir.mkdir(parents=True)
-    (bad_dir / "snapshot.json").write_text("{bad", encoding="utf-8")
-    store = SQLiteRunStore(tmp_path / "sqlite", legacy_store=legacy)
-
-    records = {record.run_id: record for record in store.list_records()}
-    assert records["legacy_run"].status == "incomplete"
-    assert records["bad-run"].status == "corrupted"
-
-    loaded = store.load("legacy_run")
-
-    assert loaded.run_id == "legacy_run"
-    with sqlite3.connect(store.db_path) as conn:
-        assert conn.execute("SELECT COUNT(*) FROM runs WHERE run_id = 'legacy_run'").fetchone()[0] == 1
-
-
-def test_sqlite_run_store_prefers_sqlite_record_over_legacy_duplicate(tmp_path):
-    legacy = FileRunStore(tmp_path / "legacy")
-    legacy.save(snapshot_run(_make_run("same"), graph_name="legacy"))
-    store = SQLiteRunStore(tmp_path / "sqlite", legacy_store=legacy)
-    store.save(snapshot_run(_make_run("same"), graph_name="sqlite"))
-
-    records = [record for record in store.list_records() if record.run_id == "same"]
-
-    assert len(records) == 1
-    assert records[0].graph_name == "sqlite"
-
-
 def test_sqlite_run_store_marks_unsupported_schema_version_as_corrupted(tmp_path):
-    legacy = FileRunStore(tmp_path / "legacy")
-    legacy.save(snapshot_run(_make_run("old_schema"), graph_name="legacy"))
-    store = SQLiteRunStore(tmp_path / "sqlite", legacy_store=legacy)
+    store = SQLiteRunStore(tmp_path / "sqlite")
     store.save(snapshot_run(_make_run("old_schema"), graph_name="sqlite"))
     with sqlite3.connect(store.db_path) as conn:
         conn.execute("UPDATE runs SET schema_version = 999 WHERE run_id = 'old_schema'")

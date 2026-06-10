@@ -37,7 +37,6 @@ def test_austere_cli_run_store_defaults_to_sqlite(tmp_path):
     assert args.run_store == "sqlite"
     assert isinstance(store, SQLiteRunStore)
     assert store.db_path == tmp_path / "runs" / "runs.sqlite3"
-    assert store.legacy_store is not None
     assert _resume_command_base(args) == ("austere", "--run-store-path", str(tmp_path / "runs"))
 
 
@@ -68,7 +67,6 @@ def test_austere_cli_accepts_sqlite_run_store(tmp_path):
 
     assert isinstance(store, SQLiteRunStore)
     assert store.db_path == tmp_path / "runs" / "runs.sqlite3"
-    assert store.legacy_store is not None
     assert _resume_command_base(args) == (
         "austere",
         "--run-store-path",

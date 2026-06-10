@@ -62,6 +62,8 @@ class RunStore(Protocol):
 
     def list_records(self) -> list[SavedRunRecord]: ...
 
+    def list_resumable_records(self, workspace_keys: tuple[str, ...], *, limit: int) -> list[SavedRunRecord]: ...
+
     def delete(self, run_id: str) -> None: ...
 
 
@@ -132,6 +134,16 @@ class FileRunStore:
         for path in sorted(self.root.glob("*/snapshot.json")):
             records.append(self._record_from_path(path))
         return records
+
+    def list_resumable_records(self, workspace_keys: tuple[str, ...], *, limit: int) -> list[SavedRunRecord]:
+        records = [
+            record
+            for record in self.list_records()
+            if (record.status == "waiting" or (record.status == "incomplete" and record.current_node != "-"))
+            and _record_matches_workspace_keys(record, workspace_keys)
+        ]
+        records.sort(key=lambda record: record.updated_at, reverse=True)
+        return records[:limit]
 
     def delete(self, run_id: str) -> None:
         run_dir = self._run_dir(run_id)
@@ -208,6 +220,16 @@ def _record_from_snapshot(snapshot: RunSnapshot, path: Path) -> SavedRunRecord:
         snapshot_path=path,
         workspaces=_snapshot_workspaces(snapshot),
         summary=_snapshot_summary(snapshot),
+    )
+
+
+def _record_matches_workspace_keys(record: SavedRunRecord, workspace_keys: tuple[str, ...]) -> bool:
+    if not workspace_keys:
+        return True
+    record_workspaces = record.workspaces or ((record.workspace,) if record.workspace else ())
+    return any(
+        str(Path(workspace).expanduser().resolve(strict=False)) in workspace_keys
+        for workspace in record_workspaces
     )
 
 
