@@ -108,9 +108,10 @@ fixture 不应保存：
 - API key
 - base URL
 - 环境变量值
-- 完整请求正文
+- 用户消息、system prompt、tool results、tool schema、完整 kwargs
+- 完整 provider 请求正文
 
-`request_hash` 会基于完整请求内容计算，用来发现 prompt/tools/kwargs 变化；`request_summary` 只保存角色、数量、tool 名称、kwargs key 和 JSON mode 标记，供人工查看。错误信息只打印 provider、model、method、request hash 和 fixture hash，不应打印 prompt 或密钥。
+`request_hash` 会基于完整请求内容计算，用来发现 prompt/tools/kwargs 变化；`request_summary` 只保存角色、数量、tool 名称、kwargs key 和 JSON mode 标记，供人工查看。错误信息只打印 provider、model、method、request hash 和 fixture hash，不应打印 prompt 或密钥。未来如果需要完整会话复现，应由 run cassette/test harness 显式记录用户 transcript，而不是从 provider-shaped messages 中反推。
 
 raw provider 输出会保存模型返回的文本、reasoning、tool call 和 usage。这些是回放 provider 行为所需数据，提交 fixture 前应确认内容不包含用户秘密或生产数据。
 

@@ -107,7 +107,7 @@ plannable ReAct 在 `gate` / `llm` / `compact` 外包一层 `ReactPlanFilterCont
 
 `recording.py` 在这个 raw 边界实现 LLM record/replay。record 模式保存 raw `chat.completion` response 或 streaming chunk；replay 模式不访问真实 API，也不实例化真实 OpenAI client，但仍把 raw dict 交给同一套 parser。它是测试基础设施：录制文件本身只是固定 API cassette，价值来自 pytest 用这些 raw fixture 回归 DeepSeek `reasoning_content`、OpenAI-style `reasoning`、tool call 分片、usage-only chunk、planner JSON mode 和 runtime 状态机等行为。
 
-CLI 通过 `--llm-record` / `--llm-replay` / `--llm-fixture-dir` 暴露这套能力。fixture 只保存请求摘要和 raw provider 输出，不保存 API key、base URL、环境变量值或完整请求正文。详细格式见 `doc/llm_record_replay.md`。
+CLI 通过 `--llm-record` / `--llm-replay` / `--llm-fixture-dir` 暴露这套能力。fixture 只保存请求摘要和 raw provider 输出，不保存 API key、base URL、环境变量值、用户消息、system prompt、tool results、tool schema 或完整 provider 请求正文。详细格式见 `doc/llm_record_replay.md`。
 
 ## Orchestration 层
 

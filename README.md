@@ -206,7 +206,7 @@ uv run austere --provider deepseek --llm-replay planner-basic
 
 默认 fixture 路径是 `tests/fixtures/llm/<FIXTURE>.json`。record 模式需要真实 provider 配置和 API key；replay 模式允许缺少 provider API key，并使用占位 key。严格回放按调用顺序校验 provider、model、method 和 request hash；如果 prompt、tools、JSON mode 或模型参数变化导致 request hash 不匹配，会报错而不是静默使用错误响应。
 
-fixture 中只保存请求摘要（消息角色、消息数量、tool 名称、kwargs key、是否 JSON mode）和 raw provider 输出；不保存 API key、base URL、环境变量值或完整请求正文。更多维护规则见 `doc/llm_record_replay.md`。
+fixture 中只保存请求摘要（消息角色、消息数量、tool 名称、kwargs key、是否 JSON mode）和 raw provider 输出；不保存 API key、base URL、环境变量值、用户消息、system prompt、tool results、tool schema 或完整 provider 请求正文。更多维护规则见 `doc/llm_record_replay.md`。
 
 ### Tools / MCP
 

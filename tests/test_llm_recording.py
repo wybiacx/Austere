@@ -349,7 +349,13 @@ def test_committed_raw_fixtures_do_not_store_full_requests():
         "request_hash",
         "request_summary",
     }
-    allowed_summary_keys = {"json_mode", "kwargs_keys", "message_count", "message_roles", "tool_names"}
+    allowed_summary_keys = {
+        "json_mode",
+        "kwargs_keys",
+        "message_count",
+        "message_roles",
+        "tool_names",
+    }
 
     for path in sorted(_LLM_FIXTURE_DIR.glob("*.json")):
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -379,6 +385,20 @@ async def test_recorded_basic_fixture_replays_all_entries_through_wrapper():
     for entry in data["entries"]:
         chunks = [asdict(chunk) async for chunk in llm.generate_stream([{"role": "user", "content": "dummy"}])]
         assert chunks == entry["expected_parsed_chunks"]
+
+
+def test_recorded_basic_fixture_covers_tool_call_path():
+    data = json.loads((_LLM_FIXTURE_DIR / "basic_test.json").read_text(encoding="utf-8"))
+    tool_call_chunks = [
+        chunk
+        for entry in data["entries"]
+        for chunk in entry.get("expected_parsed_chunks") or []
+        if chunk.get("delta_type") == "tool_call"
+    ]
+
+    assert tool_call_chunks
+    assert "".join(chunk.get("tool_name") or "" for chunk in tool_call_chunks) == "list_directory"
+    assert "/Users/wybiacx/Project/Austere" in "".join(chunk.get("tool_args") or "" for chunk in tool_call_chunks)
 
 
 @pytest.mark.asyncio
