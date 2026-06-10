@@ -3,6 +3,8 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
+from austere.core.llm.capabilities import ModelCapabilities
+
 
 @dataclass
 class StreamChunk:
@@ -25,11 +27,24 @@ class LLMCallResult:
 
 
 class BaseLLM(ABC):
-    def __init__(self, model_name: str, api_key: str, base_url: str, **kwargs):
+    def __init__(
+        self,
+        model_name: str,
+        api_key: str,
+        base_url: str,
+        *,
+        capabilities: ModelCapabilities | None = None,
+        **kwargs,
+    ):
         self.model_name = model_name
         self.api_key = api_key
         self.base_url = base_url
         self.kwargs = kwargs
+        self._capabilities = capabilities or ModelCapabilities()
+
+    @property
+    def capabilities(self) -> ModelCapabilities:
+        return self._capabilities
 
     @abstractmethod
     async def generate(self, messages: list[dict], tools: list[dict] | None = None, **kwargs) -> LLMCallResult:

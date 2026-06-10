@@ -13,7 +13,7 @@ from austere.core.artifacts import Artifact
 from austere.core.context.memory_store import ItemKind
 from austere.core.context.window import ContextWindow
 from austere.core.instructions import InstructionBundle
-from austere.core.llm import StreamChunk
+from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.llm_node import LLMNode
@@ -205,7 +205,7 @@ def test_runtime_v2_default_run_store_is_under_home_austere():
 async def test_llm_node_user_stop_suppresses_partial_message():
     runtime = _make_runtime()
     llm = SlowStreamingLLM()
-    node = LLMNode("llm", llm)
+    node = LLMNode("llm", SingleModelRouter(llm))
     events = []
     ctx = NodeContext(
         window=await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id),
@@ -244,7 +244,7 @@ async def test_llm_node_user_stop_suppresses_partial_message():
 async def test_llm_struct_node_requests_json_object_response_format():
     runtime = _make_runtime()
     llm = RecordingStructLLM()
-    node = LLMStructNode("plan_draft", llm)
+    node = LLMStructNode("plan_draft", SingleModelRouter(llm))
     events = []
     ctx = NodeContext(
         window=ContextWindow(messages=[{"role": "system", "content": "Return JSON."}]),
@@ -267,7 +267,7 @@ async def test_llm_struct_node_requests_json_object_response_format():
 async def test_llm_node_user_stop_without_text_records_interruption_message():
     runtime = _make_runtime()
     llm = SlowNoTextLLM()
-    node = LLMNode("llm", llm)
+    node = LLMNode("llm", SingleModelRouter(llm))
     ctx = NodeContext(
         window=await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id),
         memory=runtime.memory,
@@ -302,9 +302,9 @@ async def test_llm_node_user_stop_without_text_records_interruption_message():
 async def test_interrupted_message_metadata_is_persisted():
     runtime = _make_runtime()
     llm = SlowStreamingLLM()
-    runtime.llm = llm
+    runtime.model_router = SingleModelRouter(llm)
     runtime.begin_turn("start")
-    graph = build_react_graph(runtime.llm, runtime.executor)
+    graph = build_react_graph(runtime.model_router, runtime.executor)
     engine = GraphEngine(max_auto_steps=runtime.max_auto_steps)
 
     runtime.run.state.data[InterruptStateKey.USER_STOP_REQUESTED.value] = True
@@ -372,7 +372,7 @@ async def test_runtime_v2_reuses_one_run_for_repl_session(monkeypatch):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
     )
-    runtime.llm = FinalOnlyLLM()
+    runtime.model_router = SingleModelRouter(FinalOnlyLLM())
     runtime.executor = ToolExecutor(LocalToolProvider())
 
     first = await run_react_v2(runtime, "first")
@@ -447,7 +447,7 @@ async def test_runtime_v2_autosaves_checkpoints(monkeypatch, tmp_path):
         autosave=True,
         run_store_path=tmp_path / "runs",
     )
-    runtime.llm = FinalOnlyLLM()
+    runtime.model_router = SingleModelRouter(FinalOnlyLLM())
     runtime.executor = ToolExecutor(LocalToolProvider())
 
     await run_react_v2(runtime, "persist automatically")
@@ -464,7 +464,7 @@ async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         run_store_path=tmp_path / "runs",
     )
-    runtime.llm = FinalOnlyLLM()
+    runtime.model_router = SingleModelRouter(FinalOnlyLLM())
     runtime.executor = ToolExecutor(LocalToolProvider())
     runtime.memory.append_message({"role": "user", "content": "resume this"})
     runtime.run.state.current_node = "llm"
@@ -475,7 +475,7 @@ async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         run_store_path=tmp_path / "runs",
     )
-    restored.llm = FinalOnlyLLM()
+    restored.model_router = SingleModelRouter(FinalOnlyLLM())
     restored.executor = ToolExecutor(LocalToolProvider())
     restored.load_run(saved.run_id)
 
@@ -593,7 +593,7 @@ async def test_run_react_v2_writes_cancel_reason_on_max_auto_steps(monkeypatch):
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         max_auto_steps=4,
     )
-    runtime.llm = CalculatorLoopLLM()
+    runtime.model_router = SingleModelRouter(CalculatorLoopLLM())
     runtime.executor = ToolExecutor(LocalToolProvider())
 
     with pytest.raises(RuntimeError, match="max_auto_steps"):
@@ -612,7 +612,7 @@ async def test_run_react_v2_autosaves_cancel_reason_on_max_auto_steps(monkeypatc
         autosave=True,
         run_store_path=tmp_path / "runs",
     )
-    runtime.llm = CalculatorLoopLLM()
+    runtime.model_router = SingleModelRouter(CalculatorLoopLLM())
     runtime.executor = ToolExecutor(LocalToolProvider())
 
     with pytest.raises(RuntimeError, match="max_auto_steps"):

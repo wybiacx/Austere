@@ -7,7 +7,7 @@ from austere.core.context import MemoryStore, TiktokenCounter
 from austere.core.context.builders.adaptive import COMPACT_TASK_MESSAGE, SUMMARY_HEADER, AdaptiveHistoryBuilder
 from austere.core.context.builders.full_history import FullHistoryBuilder
 from austere.core.context.memory_store import ItemKind
-from austere.core.llm import StreamChunk
+from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.nodes import COMPACT_SYSTEM_PROMPT, SummarizeNode
 from austere.core.prompts.model import PromptLayer
@@ -448,7 +448,7 @@ async def test_m3_summarize_node_returns_summary_field():
     from austere.core.context.window import ContextWindow
     from austere.core.orchestration.node import NodeContext
 
-    node = SummarizeNode("compact", SummaryLLM())
+    node = SummarizeNode("compact", SingleModelRouter(SummaryLLM()))
     ctx = NodeContext(
         window=ContextWindow(messages=[{"role": "system", "content": COMPACT_SYSTEM_PROMPT}]),
         memory=MemoryStore(),
@@ -484,7 +484,7 @@ async def test_m3_graph_engine_persists_summary_to_memory():
     run.state.data["force_compact"] = True
 
     await GraphEngine(max_auto_steps=5).run(
-        build_react_graph(SummaryOnlyLLM(), executor),
+        build_react_graph(SingleModelRouter(SummaryOnlyLLM()), executor),
         run,
     )
 
@@ -522,7 +522,7 @@ async def test_m3_react_graph_compact_via_force_compact():
 
     llm = CompactLLM()
     result = await GraphEngine(max_auto_steps=10).run(
-        build_react_graph(llm, executor),
+        build_react_graph(SingleModelRouter(llm), executor),
         run,
         on_event=events.append,
     )
@@ -581,7 +581,7 @@ async def test_m3_react_graph_runs_tools_before_compact_when_force_set_by_tool()
     llm = ToolThenCompactLLM()
 
     await GraphEngine(max_auto_steps=10).run(
-        build_react_graph(llm, executor),
+        build_react_graph(SingleModelRouter(llm), executor),
         run,
     )
 
@@ -639,7 +639,7 @@ async def test_m3_react_graph_compact_triggered_by_token_threshold():
 
     await GraphEngine(max_auto_steps=10).run(
         build_react_graph(
-            SingleCallLLM(),
+            SingleModelRouter(SingleCallLLM()),
             executor,
             llm_context=llm_builder,
             compact_context=compact_builder,
@@ -681,7 +681,7 @@ async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
 
     await GraphEngine(max_auto_steps=10).run(
         build_react_graph(
-            llm,
+            SingleModelRouter(llm),
             executor,
             llm_context=AdaptiveHistoryBuilder(
                 token_budget=100,
@@ -762,7 +762,7 @@ async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
 
     await GraphEngine(max_auto_steps=10).run(
         build_react_graph(
-            llm,
+            SingleModelRouter(llm),
             executor,
             llm_context=AdaptiveHistoryBuilder(
                 token_budget=token_budget,

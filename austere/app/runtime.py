@@ -12,7 +12,7 @@ from austere.core.context import TiktokenCounter
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.memory_store import MemoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
-from austere.core.llm import LLMFactory, LLMRecordingConfig
+from austere.core.llm import LLMFactory, LLMRecordingConfig, ModelRouter, SingleModelRouter
 from austere.core.llm.recording import OpenAICompatibleRecordingLLM, default_llm_kwargs
 from austere.core.persistence import FileRunStore, RunSnapshot, restore_run, snapshot_run
 from austere.core.prompts.model import PromptLayer
@@ -82,7 +82,8 @@ class AgentRuntimeV2:
     run: Run = field(init=False)
     memory: MemoryStore = field(init=False)
     run_store: FileRunStore = field(init=False)
-    llm: object = field(init=False, default=None)
+    model_router: ModelRouter = field(init=False, default=None)
+    _llm: object = field(init=False, default=None)
     provider: ToolProvider = field(init=False, default=None)
     executor: ToolExecutor = field(init=False, default=None)
     approval_callback: object = field(init=False, default=None)
@@ -107,7 +108,8 @@ class AgentRuntimeV2:
 
     async def start(self, approval_callback) -> None:
         self.approval_callback = approval_callback
-        self.llm = self._create_llm()
+        self._llm = self._create_llm()
+        self.model_router = SingleModelRouter(self._llm)
         tool_mode = self._effective_tool_mode()
         cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
         first_party = build_first_party_provider(
@@ -133,7 +135,7 @@ class AgentRuntimeV2:
 
     async def close(self) -> None:
         replay_error: Exception | None = None
-        assert_replay_complete = getattr(self.llm, "assert_replay_complete", None)
+        assert_replay_complete = getattr(getattr(self, "_llm", None), "assert_replay_complete", None)
         if assert_replay_complete is not None:
             try:
                 assert_replay_complete()

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.token_counter import TiktokenCounter
-from austere.core.llm import BaseLLM
+from austere.core.llm import ModelRouter
 from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
 from austere.core.orchestration.nodes import ContextGateNode, HumanNode, LLMNode, SummarizeNode, ToolNode
@@ -25,7 +25,7 @@ def _llm_route(run: Run, _current: str, _result) -> str | None:
 
 
 def build_react_graph(
-    llm: BaseLLM,
+    model_router: ModelRouter,
     tool_executor: ToolExecutor,
     *,
     llm_context: AdaptiveHistoryBuilder | None = None,
@@ -47,9 +47,9 @@ def build_react_graph(
 
     nodes = {
         "gate": ContextGateNode("gate"),
-        "llm": LLMNode("llm", llm),
+        "llm": LLMNode("llm", model_router, purpose="react"),
         "tools": ToolNode("tools", tool_executor),
-        "compact": SummarizeNode("compact", llm),
+        "compact": SummarizeNode("compact", model_router, purpose="compact"),
         "human": HumanNode("human"),
     }
     graph = Graph(

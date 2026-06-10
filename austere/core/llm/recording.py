@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk
+from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.llm.openai_compatible import (
     OpenAICompatibleLLM,
     StreamParseState,
@@ -47,9 +48,16 @@ class OpenAICompatibleRecordingLLM(BaseLLM):
         model_name: str,
         config: LLMRecordingConfig,
         wrapped: OpenAICompatibleLLM | None = None,
+        capabilities: ModelCapabilities | None = None,
         default_kwargs: dict[str, Any] | None = None,
     ):
-        super().__init__(model_name=model_name, api_key="replay-not-needed", base_url="", **(default_kwargs or {}))
+        super().__init__(
+            model_name=model_name,
+            api_key="replay-not-needed",
+            base_url="",
+            capabilities=capabilities or (wrapped.capabilities if wrapped is not None else None),
+            **(default_kwargs or {}),
+        )
         if config.mode not in {"record", "replay"}:
             raise ValueError(f"unsupported LLM recording mode: {config.mode}")
         if config.mode == "record" and wrapped is None:

@@ -12,7 +12,7 @@ import pytest
 from austere.core.agents import build_react_graph
 from austere.core.artifacts import Artifact, ArtifactRef, InMemoryArtifactStore
 from austere.core.context.memory_store import ItemKind, MemoryStore
-from austere.core.llm import StreamChunk
+from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.tool_node import ToolNode
@@ -414,7 +414,7 @@ async def test_m2_approval_with_feedback_skips_remaining_tools_and_replans():
     events = []
 
     await GraphEngine(max_auto_steps=10).run(
-        build_react_graph(TwoToolThenFinalLLM(), executor),
+        build_react_graph(SingleModelRouter(TwoToolThenFinalLLM()), executor),
         run,
         on_event=events.append,
     )
@@ -448,7 +448,7 @@ async def test_m2_approval_required_event_is_emitted_before_approval_callback():
     run = Run(id="run_m2_event_timing", memory=memory)
 
     await GraphEngine(max_auto_steps=10).run(
-        build_react_graph(ToolThenFinalLLM("bash"), executor),
+        build_react_graph(SingleModelRouter(ToolThenFinalLLM("bash")), executor),
         run,
         on_event=events.append,
     )
@@ -520,7 +520,7 @@ async def test_m2_preflight_invalid_returns_error_observation_without_stopping_b
     run = Run(id="run_m2_preflight_error", memory=memory)
 
     await GraphEngine(max_auto_steps=10).run(
-        build_react_graph(PreflightErrorBatchLLM(), executor),
+        build_react_graph(SingleModelRouter(PreflightErrorBatchLLM()), executor),
         run,
     )
 
@@ -613,7 +613,7 @@ async def test_m2_approval_denial_without_feedback_stops_graph_after_tool_node()
     run = Run(id="run_m2_stop", memory=memory)
 
     await GraphEngine(max_auto_steps=10).run(
-        build_react_graph(ToolThenFinalLLM("bash"), executor),
+        build_react_graph(SingleModelRouter(ToolThenFinalLLM("bash")), executor),
         run,
     )
 
@@ -641,7 +641,7 @@ async def test_m2_approval_feedback_does_not_force_graph_to_continue():
     run = Run(id="run_m2_stop_with_feedback", memory=memory)
 
     await GraphEngine(max_auto_steps=10).run(
-        build_react_graph(ToolThenFinalLLM("bash"), executor),
+        build_react_graph(SingleModelRouter(ToolThenFinalLLM("bash")), executor),
         run,
     )
 
@@ -668,7 +668,7 @@ async def test_m2_policy_deny_does_not_request_approval_and_replans():
     run = Run(id="run_m2_policy_deny", memory=memory)
 
     await GraphEngine(max_auto_steps=10).run(
-        build_react_graph(ToolThenFinalLLM("bash"), executor),
+        build_react_graph(SingleModelRouter(ToolThenFinalLLM("bash")), executor),
         run,
     )
 
@@ -699,7 +699,7 @@ async def test_m2_policy_deny_can_stop_graph():
     run = Run(id="run_m2_policy_stop", memory=memory)
 
     await GraphEngine(max_auto_steps=10).run(
-        build_react_graph(ToolThenFinalLLM("bash"), executor),
+        build_react_graph(SingleModelRouter(ToolThenFinalLLM("bash")), executor),
         run,
     )
 
@@ -715,7 +715,7 @@ async def test_m2_invalid_json_tool_call_emits_failure_event():
     events = []
 
     await GraphEngine(max_auto_steps=10).run(
-        build_react_graph(RawToolCallLLM("echo", "{bad json"), executor),
+        build_react_graph(SingleModelRouter(RawToolCallLLM("echo", "{bad json")), executor),
         run,
         on_event=events.append,
     )
@@ -744,7 +744,11 @@ async def test_m2_tool_artifacts_are_stored_and_projected_as_summaries():
     run = Run(id="run_m2_artifact", memory=memory)
     events = []
 
-    await GraphEngine(max_auto_steps=10).run(build_react_graph(llm, executor), run, on_event=events.append)
+    await GraphEngine(max_auto_steps=10).run(
+        build_react_graph(SingleModelRouter(llm), executor),
+        run,
+        on_event=events.append,
+    )
 
     artifact_items = list(memory.items(kind=ItemKind.ARTIFACT))
     tool_items = list(memory.items(kind=ItemKind.TOOL_RESULT))

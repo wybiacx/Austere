@@ -7,7 +7,7 @@ from austere.core.context.builders import ContextBuilder
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.token_counter import TiktokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
-from austere.core.llm import BaseLLM
+from austere.core.llm import ModelRouter
 from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
 from austere.core.orchestration.node import NodeResult
@@ -241,7 +241,7 @@ def _is_plan_internal_item(item) -> bool:
 
 
 def build_plannable_react_graph(
-    llm: BaseLLM,
+    model_router: ModelRouter,
     tool_executor: ToolExecutor,
     *,
     plan_clarification_callback: PlanClarificationCallback | None = None,
@@ -251,7 +251,7 @@ def build_plannable_react_graph(
     instruction_layers: tuple[PromptLayer, ...] = (),
 ) -> CompiledGraph:
     react = build_react_graph(
-        llm,
+        model_router,
         tool_executor,
         llm_context=llm_context,
         compact_context=compact_context,
@@ -265,7 +265,7 @@ def build_plannable_react_graph(
 
     nodes = {
         **react.graph.nodes,
-        "plan_draft": PlanDraftNode("plan_draft", llm),
+        "plan_draft": PlanDraftNode("plan_draft", model_router),
         "plan_tools": PlanToolNode("plan_tools", plan_executor),
         "plan_clarify": PlanClarifyNode("plan_clarify", plan_clarification_callback),
         "plan_review": PlanReviewNode("plan_review", plan_review_callback),

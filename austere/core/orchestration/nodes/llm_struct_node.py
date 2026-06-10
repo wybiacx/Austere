@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
-from austere.core.llm import BaseLLM
+from austere.core.llm import ModelRouter
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.interrupts import InterruptMessage, InterruptReason, InterruptStateKey
@@ -17,9 +17,17 @@ JSON_OBJECT_RESPONSE_FORMAT = {"type": "json_object"}
 class LLMStructNode:
     """LLM node for machine-readable JSON-object assistant output."""
 
-    def __init__(self, id: str, llm: BaseLLM, *, outcome_extractor: Callable[[str], str] | None = None):
+    def __init__(
+        self,
+        id: str,
+        model_router: ModelRouter,
+        *,
+        purpose: str = "structured_json",
+        outcome_extractor: Callable[[str], str] | None = None,
+    ):
         self.id = id
-        self.llm = llm
+        self.model_router = model_router
+        self.purpose = purpose
         self.outcome_extractor = outcome_extractor
 
     async def run(self, ctx: NodeContext) -> NodeResult:
@@ -32,7 +40,8 @@ class LLMStructNode:
         tools = ctx.window.tools
 
         try:
-            async for chunk in self.llm.generate_stream(
+            llm = await self.model_router.acquire(self.id, self.purpose)
+            async for chunk in llm.generate_stream(
                 ctx.window.messages,
                 tools or None,
                 response_format=JSON_OBJECT_RESPONSE_FORMAT,

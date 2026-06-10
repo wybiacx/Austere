@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any
 
-from austere.core.llm import BaseLLM
+from austere.core.llm import ModelRouter
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
 from austere.core.orchestration.nodes.tool_node import ToolNode
@@ -40,9 +40,9 @@ PlanClarificationCallback = Callable[
 
 
 class PlanDraftNode:
-    def __init__(self, id: str, llm: BaseLLM):
+    def __init__(self, id: str, model_router: ModelRouter):
         self.id = id
-        self._llm_node = LLMStructNode(id, llm)
+        self._llm_node = LLMStructNode(id, model_router, purpose="plan_json")
 
     async def run(self, ctx: NodeContext) -> NodeResult:
         mark_plan_drafting(ctx.state)

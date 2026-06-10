@@ -44,7 +44,7 @@ from austere.core.context.builders.adaptive import (
     AdaptiveHistoryBuilder,
 )
 from austere.core.context.memory_store import ItemKind, MemoryStore
-from austere.core.llm import LLMFactory
+from austere.core.llm import LLMFactory, SingleModelRouter
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
@@ -440,7 +440,12 @@ async def _run_turn(
         system_prompt=COMPACT_SYSTEM_PROMPT,
         task_message=COMPACT_TASK_MESSAGE,
     )
-    graph = build_react_graph(llm, executor, llm_context=llm_context, compact_context=compact_context)
+    graph = build_react_graph(
+        SingleModelRouter(llm),
+        executor,
+        llm_context=llm_context,
+        compact_context=compact_context,
+    )
 
     if state.force_compact:
         run.state.data["force_compact"] = True

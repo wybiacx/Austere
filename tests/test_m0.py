@@ -4,7 +4,7 @@ import pytest
 
 from austere.core.agents import build_react_graph
 from austere.core.context.memory_store import ItemKind, MemoryStore
-from austere.core.llm import StreamChunk
+from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.graph import Graph
 from austere.core.orchestration.node import NodeContext
@@ -64,7 +64,7 @@ async def test_m0_react_graph_runs_llm_tool_loop():
     run = Run(id="run_1", memory=memory)
     executor = ToolExecutor(_provider())
     llm = FakeStreamingLLM()
-    graph = build_react_graph(llm, executor)
+    graph = build_react_graph(SingleModelRouter(llm), executor)
     events = []
 
     result = await GraphEngine(max_auto_steps=10).run(graph, run, on_event=events.append)

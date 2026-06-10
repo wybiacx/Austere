@@ -5,6 +5,7 @@ from typing import Any
 import openai
 
 from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk
+from austere.core.llm.capabilities import ModelCapabilities
 
 
 @dataclass
@@ -106,8 +107,16 @@ def finish_chat_completion_stream(state: StreamParseState) -> StreamChunk:
 
 
 class OpenAICompatibleLLM(BaseLLM):
-    def __init__(self, model_name: str, api_key: str, base_url: str, **kwargs):
-        super().__init__(model_name, api_key, base_url, **kwargs)
+    def __init__(
+        self,
+        model_name: str,
+        api_key: str,
+        base_url: str,
+        *,
+        capabilities: ModelCapabilities | None = None,
+        **kwargs,
+    ):
+        super().__init__(model_name, api_key, base_url, capabilities=capabilities, **kwargs)
         self.client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url)
 
     async def generate(self, messages: list[dict], tools: list[dict] | None = None, **kwargs) -> LLMCallResult:

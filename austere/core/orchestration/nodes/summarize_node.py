@@ -1,21 +1,23 @@
 from __future__ import annotations
 
-from austere.core.llm import BaseLLM
+from austere.core.llm import ModelRouter
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.step import Usage
 
 
 class SummarizeNode:
-    def __init__(self, id: str, llm: BaseLLM):
+    def __init__(self, id: str, model_router: ModelRouter, *, purpose: str = "compact"):
         self.id = id
-        self.llm = llm
+        self.model_router = model_router
+        self.purpose = purpose
 
     async def run(self, ctx: NodeContext) -> NodeResult:
         content = ""
         usage: dict | None = None
+        llm = await self.model_router.acquire(self.id, self.purpose)
 
-        async for chunk in self.llm.generate_stream(ctx.window.messages, None):
+        async for chunk in llm.generate_stream(ctx.window.messages, None):
             if chunk.delta_type == "text":
                 content += chunk.text
                 ctx.emit(EventKind.TEXT_DELTA, {"text": chunk.text})

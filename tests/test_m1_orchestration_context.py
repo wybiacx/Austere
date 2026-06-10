@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from austere.core.context.memory_store import MemoryStore
-from austere.core.llm import StreamChunk
+from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.context import (
     DispatchContextBuilder,
     NullContextBuilder,
@@ -142,10 +142,10 @@ def _finish_messages(store: MemoryStore, run_id: str | None) -> list[dict]:
 def _build_work_graph(llm: WorkGraphLLM, tool_executor: ToolExecutor) -> CompiledGraph:
     graph = Graph(
         nodes={
-            "prepare": LLMNode("prepare", llm, outcome_extractor=_ready_outcome),
-            "work": LLMNode("work", llm, outcome_extractor=_done_outcome),
+            "prepare": LLMNode("prepare", SingleModelRouter(llm), outcome_extractor=_ready_outcome),
+            "work": LLMNode("work", SingleModelRouter(llm), outcome_extractor=_done_outcome),
             "work_tools": ToolNode("work_tools", tool_executor),
-            "finish": LLMNode("finish", llm),
+            "finish": LLMNode("finish", SingleModelRouter(llm)),
         },
         entry="prepare",
         conditional_routes=[
@@ -227,10 +227,10 @@ def _build_review_graph(
 ) -> CompiledGraph:
     graph = Graph(
         nodes={
-            "draft": LLMNode("draft", llm, outcome_extractor=_done_outcome),
+            "draft": LLMNode("draft", SingleModelRouter(llm), outcome_extractor=_done_outcome),
             "draft_tools": ToolNode("draft_tools", tool_executor),
-            "review": LLMNode("review", llm),
-            "rewrite": LLMNode("rewrite", llm, outcome_extractor=_done_outcome),
+            "review": LLMNode("review", SingleModelRouter(llm)),
+            "rewrite": LLMNode("rewrite", SingleModelRouter(llm), outcome_extractor=_done_outcome),
             "rewrite_tools": ToolNode("rewrite_tools", tool_executor),
         },
         entry="draft",

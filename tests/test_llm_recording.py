@@ -10,6 +10,7 @@ from austere.app.cli import build_parser
 from austere.app.config import resolve_config
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.instructions import InstructionBundle
+from austere.core.llm import ModelCapabilities
 from austere.core.llm.openai_compatible import (
     StreamParseState,
     finish_chat_completion_stream,
@@ -213,6 +214,44 @@ def test_record_overwrite_clears_existing_fixture_immediately(tmp_path):
 
     data = json.loads((fixture_dir / "stream.json").read_text(encoding="utf-8"))
     assert data == {"schema_version": 1, "fixture": "stream", "entries": []}
+
+
+def test_recording_llm_inherits_wrapped_capabilities_in_record_mode(tmp_path):
+    capabilities = ModelCapabilities(tool_calling=True, json_mode=True, context_window=64000)
+    wrapped = _FakeWrappedLLM([], capabilities=capabilities)
+
+    llm = OpenAICompatibleRecordingLLM(
+        provider="deepseek",
+        model_name="model",
+        config=LLMRecordingConfig(
+            mode="record",
+            fixture_name="stream",
+            fixture_dir=tmp_path / "fixtures",
+        ),
+        wrapped=wrapped,
+    )
+
+    assert llm.capabilities == capabilities
+
+
+def test_recording_llm_accepts_explicit_capabilities_in_replay_mode(tmp_path):
+    capabilities = ModelCapabilities(json_mode=True, context_window=32000)
+    fixture_dir = tmp_path / "fixtures"
+    _write_fixture(fixture_dir / "stream.json", [])
+
+    llm = OpenAICompatibleRecordingLLM(
+        provider="deepseek",
+        model_name="model",
+        config=LLMRecordingConfig(
+            mode="replay",
+            fixture_name="stream",
+            fixture_dir=fixture_dir,
+            strict=False,
+        ),
+        capabilities=capabilities,
+    )
+
+    assert llm.capabilities == capabilities
 
 
 @pytest.mark.asyncio
@@ -496,8 +535,8 @@ async def test_runtime_replay_starts_without_provider_api_key(monkeypatch, tmp_p
 
     await runtime.start(approval_callback=None)
     try:
-        assert isinstance(runtime.llm, OpenAICompatibleRecordingLLM)
-        assert runtime.llm.wrapped is None
+        assert isinstance(runtime._llm, OpenAICompatibleRecordingLLM)
+        assert runtime._llm.wrapped is None
     finally:
         await runtime.close()
 
@@ -505,7 +544,7 @@ async def test_runtime_replay_starts_without_provider_api_key(monkeypatch, tmp_p
 @pytest.mark.asyncio
 async def test_runtime_close_closes_provider_when_replay_has_unused_entries(tmp_path):
     runtime = _RuntimeWithCloseSpy()
-    runtime.llm = _UnusedReplayLLM()
+    runtime._llm = _UnusedReplayLLM()
     runtime.provider = _AsyncCloseProvider()
 
     with pytest.raises(RuntimeError, match="unused"):
@@ -518,8 +557,11 @@ class _FakeWrappedLLM:
     model_name = "model"
     kwargs = {"temperature": 0.3}
     client = None
+    capabilities = ModelCapabilities()
 
-    def __init__(self, raw_chunks: list[dict]):
+    def __init__(self, raw_chunks: list[dict], *, capabilities: ModelCapabilities | None = None):
+        if capabilities is not None:
+            self.capabilities = capabilities
         self.client = _FakeClient(raw_chunks)
 
 

@@ -110,7 +110,7 @@ def _checkpoint_cancel_reason(runtime: AgentRuntimeV2, run: Run) -> None:
 async def _run_current_react(runtime: AgentRuntimeV2, run: Run, frontend: EventSink) -> None:
     llm_context, compact_context = runtime.build_context_builders()
     graph = build_plannable_react_graph(
-        runtime.llm,
+        runtime.model_router,
         runtime.executor,
         plan_clarification_callback=getattr(frontend, "request_plan_clarification", _defer_plan_clarification),
         plan_review_callback=getattr(frontend, "request_plan_review", _cancel_plan_review),

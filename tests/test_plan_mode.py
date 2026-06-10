@@ -12,7 +12,7 @@ from austere.core.agents import build_plannable_react_graph
 from austere.core.context.builders.adaptive import SUMMARY_HEADER, AdaptiveHistoryBuilder
 from austere.core.context.memory_store import MemoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, static_instruction
-from austere.core.llm import StreamChunk
+from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.plan import (
     PlanClarificationAction,
@@ -159,7 +159,7 @@ def _runtime(tmp_path, llm=None, calls: list[str] | None = None) -> AgentRuntime
         run_store_path=tmp_path / "runs",
         instructions=InstructionBundle(),
     )
-    runtime.llm = llm or FinalPlanLLM()
+    runtime.model_router = SingleModelRouter(llm or FinalPlanLLM())
     runtime.executor = ToolExecutor(_provider(calls))
     return runtime
 
@@ -183,7 +183,11 @@ async def test_plan_graph_loops_through_tools_review_feedback_and_approved_react
             return PlanReviewResult(action="reject", feedback="add retry logic")
         return PlanReviewResult(action="approve")
 
-    graph = build_plannable_react_graph(PlanningLLM(), ToolExecutor(_provider(calls)), plan_review_callback=review)
+    graph = build_plannable_react_graph(
+        SingleModelRouter(PlanningLLM()),
+        ToolExecutor(_provider(calls)),
+        plan_review_callback=review,
+    )
 
     await GraphEngine(max_auto_steps=20).run(graph, run)
 
@@ -227,7 +231,7 @@ async def test_plan_graph_clarifies_before_first_draft_and_then_executes():
         return PlanReviewResult(action="approve")
 
     graph = build_plannable_react_graph(
-        llm,
+        SingleModelRouter(llm),
         ToolExecutor(_provider(calls)),
         plan_clarification_callback=clarification_frontend.request_plan_clarification,
         plan_review_callback=review,
@@ -269,7 +273,7 @@ async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
     calls: list[str] = []
     runtime = _runtime(tmp_path, calls=calls)
     runtime.begin_plan_turn("inspect safely")
-    graph = build_plannable_react_graph(runtime.llm, runtime.executor)
+    graph = build_plannable_react_graph(runtime.model_router, runtime.executor)
     window = await graph.context_builder.build(runtime.memory, node_id="plan_draft", run_id=runtime.run.id)
 
     tool_names = [schema["function"]["name"] for schema in window.tools or []]
@@ -296,7 +300,7 @@ async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
 async def test_plan_messages_without_plan_request_fail_closed():
     memory = MemoryStore()
     memory.append_message({"role": "user", "content": "ordinary react task"})
-    graph = build_plannable_react_graph(FinalPlanLLM(), ToolExecutor(_provider()))
+    graph = build_plannable_react_graph(SingleModelRouter(FinalPlanLLM()), ToolExecutor(_provider()))
 
     window = await graph.context_builder.build(memory, node_id="plan_draft", run_id="run_missing_plan")
 
@@ -327,7 +331,7 @@ async def test_plan_context_includes_prior_visible_history_before_plan_request(t
         },
     )
     runtime.begin_plan_turn("plan the next change")
-    graph = build_plannable_react_graph(runtime.llm, runtime.executor)
+    graph = build_plannable_react_graph(runtime.model_router, runtime.executor)
 
     window = await graph.context_builder.build(runtime.memory, node_id="plan_draft", run_id=runtime.run.id)
     rendered = "\n".join(str(message.get("content") or "") for message in window.messages)
@@ -348,7 +352,7 @@ async def test_plan_context_reuses_adaptive_prior_context_without_react_system(t
     runtime.memory.append_message({"role": "user", "content": "new detail after summary"})
     runtime.begin_plan_turn("plan with adaptive context")
     graph = build_plannable_react_graph(
-        runtime.llm,
+        runtime.model_router,
         runtime.executor,
         llm_context=AdaptiveHistoryBuilder(token_budget=200000, system_prompt="REACT SYSTEM"),
     )
@@ -382,7 +386,7 @@ async def test_plan_context_injects_runtime_instructions(tmp_path):
     runtime.begin_plan_turn("plan the runner change")
     llm_context, compact_context = runtime.build_context_builders()
     graph = build_plannable_react_graph(
-        runtime.llm,
+        runtime.model_router,
         runtime.executor,
         llm_context=llm_context,
         compact_context=compact_context,
@@ -416,7 +420,7 @@ async def test_planner_respects_original_tool_policy_for_readonly_tools():
             )
         ]
     )
-    graph = build_plannable_react_graph(PlanningLLM(), ToolExecutor(_provider(calls), policy=policy))
+    graph = build_plannable_react_graph(SingleModelRouter(PlanningLLM()), ToolExecutor(_provider(calls), policy=policy))
 
     await GraphEngine(max_auto_steps=10).run(graph, run)
 
@@ -449,7 +453,11 @@ async def test_react_context_after_approval_filters_plan_internal_history():
             return PlanReviewResult(action="reject", feedback="add retry logic")
         return PlanReviewResult(action="approve")
 
-    graph = build_plannable_react_graph(PlanningLLM(), ToolExecutor(_provider(calls)), plan_review_callback=review)
+    graph = build_plannable_react_graph(
+        SingleModelRouter(PlanningLLM()),
+        ToolExecutor(_provider(calls)),
+        plan_review_callback=review,
+    )
 
     await GraphEngine(max_auto_steps=20).run(graph, run)
     run.memory.append_message(
@@ -553,7 +561,7 @@ async def test_plan_decision_invalid_json_retries_and_accepts_fenced_json(tmp_pa
     runtime = _runtime(tmp_path, llm=InvalidThenFencedJsonLLM())
     runtime.begin_plan_turn("repair parser output")
     graph = build_plannable_react_graph(
-        runtime.llm,
+        runtime.model_router,
         runtime.executor,
         plan_review_callback=lambda request: reviews.append(request) or PlanReviewResult(action="approve"),
     )
@@ -588,7 +596,7 @@ async def test_plan_decision_second_invalid_json_falls_back_to_raw_draft(tmp_pat
     runtime = _runtime(tmp_path, llm=AlwaysInvalidPlanLLM())
     runtime.begin_plan_turn("fallback parser output")
     graph = build_plannable_react_graph(
-        runtime.llm,
+        runtime.model_router,
         runtime.executor,
         plan_review_callback=lambda request: reviews.append(request) or PlanReviewResult(action="approve"),
     )
@@ -609,7 +617,7 @@ async def test_plan_decision_repeated_empty_structured_output_cancels(tmp_path):
     runtime = _runtime(tmp_path, llm=EmptyPlanLLM())
     runtime.begin_plan_turn("empty parser output")
     graph = build_plannable_react_graph(
-        runtime.llm,
+        runtime.model_router,
         runtime.executor,
         plan_review_callback=lambda request: reviews.append(request) or PlanReviewResult(action="approve"),
     )
@@ -629,7 +637,7 @@ async def test_plan_review_defer_pauses_at_review_with_current_plan(tmp_path):
     runtime.begin_plan_turn("defer this plan")
 
     graph = build_plannable_react_graph(
-        runtime.llm,
+        runtime.model_router,
         runtime.executor,
         plan_review_callback=lambda _request: PlanReviewResult(
             action=PlanReviewAction.DEFER,
@@ -671,7 +679,7 @@ async def test_plan_review_cancel_marks_plan_canceled_and_stops(tmp_path):
     runtime.begin_plan_turn("cancel this plan")
 
     graph = build_plannable_react_graph(
-        runtime.llm,
+        runtime.model_router,
         runtime.executor,
         plan_review_callback=lambda _request: PlanReviewResult(
             action=PlanReviewAction.CANCEL,
