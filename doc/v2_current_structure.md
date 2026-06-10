@@ -14,7 +14,7 @@ austere/
 │   ├── llm/                    # BaseLLM、OpenAI-compatible adapter/provider、raw record/replay
 │   ├── mcp/servers/            # safe/filesystem/bash/shell stdio MCP adapters
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
-│   ├── persistence/            # RunSnapshot、RunStore、FileRunStore、codec
+│   ├── persistence/            # RunSnapshot、RunStore、SQLiteRunStore、FileRunStore、codec
 │   ├── prompts/                # prompt catalog、profile、assembler
 │   ├── runtime/                # Run、RunState、Step、Event、plan state
 │   └── tools/                  # ToolProvider、ToolExecutor、PolicySet、first-party tools、MCP provider
@@ -70,7 +70,9 @@ Plan mode 也使用 `RunState.data`：`begin_plan_turn()` 初始化 `data["plan"
 - `snapshot_run()` 把 live `Run` 投影成 JSON-safe snapshot。
 - `restore_run()` 从 snapshot 重建 `Run`。
 - `SavedRunRecord` 是轻量列表投影，包含状态、节点、summary、workspace 和坏快照错误。
-- `FileRunStore` 默认写入 `~/.austere/<run_id>/snapshot.json`，`list_records()` 从 JSON snapshot 扫描 record，`load()` 对坏 snapshot 抛 `SnapshotDecodeError` / `SnapshotVersionError`。
+- `SQLiteRunStore` 是默认后端，写入 `~/.austere/runs.sqlite3`；它把 run metadata、state、memory item、artifact、step、event 分表保存，autosave checkpoint 通过 `IncrementalRunStore.save_checkpoint()` 增量追加新 runtime 行。
+- `FileRunStore` 是 legacy / 可选后端，写入 `~/.austere/<run_id>/snapshot.json`；默认 sqlite 后端仍会读取 legacy JSON snapshot 并可懒迁移。
+- `list_records()` 返回 `SavedRunRecord` 轻量投影；SQLite 后端从索引表读取，File 后端从 JSON snapshot 扫描。坏 snapshot / schema 不兼容记录会标记为 `corrupted`，直接 `load()` 会抛 `SnapshotDecodeError` / `SnapshotVersionError`。
 
 snapshot 不保存 graph、node、route callable、LLM/provider/executor 实例或 approval callback。恢复时由 app 层重新装配 graph。snapshot 的 graph metadata 会保存当前 `cwd`、完整 workspace 列表和工具模式，供 `/resume latest` 优先选择当前 workspace 的最近 run；没有匹配时才回退到全局最近 run。
 

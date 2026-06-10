@@ -45,16 +45,18 @@ class ModelRouter(Protocol):
 
 ## 3. 增量 Snapshot / SQLite Run Store
 
+状态：已落地。当前默认后端为 `SQLiteRunStore`，`FileRunStore` 保留为 legacy / 可选后端。
+
 持久化格式是最难晚改的部分之一。
 
-当前 `FileRunStore` 每次 checkpoint 都写完整 JSON snapshot，并通过轻量 `SavedRunRecord` 扫描支持 `/runs`、workspace-aware latest resume 和坏快照 reporting。短期简单可靠，但长期会遇到几个问题：
+此前 `FileRunStore` 每次 checkpoint 都写完整 JSON snapshot，并通过轻量 `SavedRunRecord` 扫描支持 `/runs`、workspace-aware latest resume 和坏快照 reporting。短期简单可靠，但长期会遇到几个问题：
 
 - autosave 每步写完整 run，随着 step、event、artifact 增长会浪费 IO。
 - `~/.austere` 下的历史 run 越多，schema migration 越难。
 - `/runs`、replay、按状态查询、按时间查询都更适合索引存储。
 - 多模态、大 artifact、tool journal 会进一步放大 snapshot 体积。
 
-建议新增 `SQLiteRunStore`，不立刻删除 `FileRunStore`：
+已新增 `SQLiteRunStore`，不删除 `FileRunStore`：
 
 - run 元数据、state、step、event、memory item 分表存储。
 - step/event 采用 append-only 写入。

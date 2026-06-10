@@ -29,6 +29,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - M4：typed runtime event 接入 Rich TUI，并通过 `austere` CLI 提供 ReAct REPL。
 - M5：实现 schema-versioned run snapshot、`FileRunStore`、node-boundary checkpoint/resume、`/runs`、`/save`、`/resume` 和 CLI `--resume`。
 - M5 后续硬化：pending tool calls 中断后记录 `InterruptStateKey.CANCEL_REASON`，下一次 redirect prompt 前合成 denied tool observations；snapshot 顶层事件去重，只保留 graph-level events；TUI 支持 `Esc` 停止当前轮；ReAct 引入 `HumanNode` 和 graph pause，让普通最终回复后等待下一条用户输入；saved-run 列表、删除、done pruning、workspace-aware latest resume 和坏快照 reporting 已落地。
+- M5 持久化演进：`SQLiteRunStore` 成为默认后端，写入 `~/.austere/runs.sqlite3`；autosave checkpoint 走增量写入，`/runs` 从 SQLite 索引记录读取。`FileRunStore` 保留为 `--run-store file` 的 legacy JSON 后端，旧 `~/.austere/<run_id>/snapshot.json` 可作为 migration 源懒加载。
 - M6：产品化 planner 子图（`@planner <task>` / `/plan <task>`）；planner 只使用 safe/read-only tools，前端提供独立 clarification 和 plan review，approve 后把批准计划交给 ReAct 执行，clarify/reject/chat 回到 planner 修订。
 
 ## 当前核心原则
@@ -59,7 +60,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - MCP: 启用
 - tool mode: `host`
 - workspace: 当前目录
-- run store: `~/.austere`
+- run store: 默认 `sqlite`，数据库为 `~/.austere/runs.sqlite3`；可用 `--run-store file` 切回 legacy JSON snapshot
 
 Provider reasoning override 通过启动环境控制：DeepSeek 默认 thinking `enabled` 且 reasoning effort 为 `high`，支持 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max` 覆盖（兼容 `low` / `medium` -> `high`，`xhigh` -> `max`），thinking 为 `disabled` 时不传 reasoning effort；OpenRouter 默认 reasoning effort 为 `medium`，支持 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 覆盖。无效值会被忽略并回到 provider 默认行为。
 

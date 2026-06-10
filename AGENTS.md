@@ -84,7 +84,7 @@ tests/tui/            # TUI regression tests
 - **Approval mode is a `PolicySet.approval_mode` field**, not a UI global. `ToolExecutor._approve` uses `policy.should_auto_approve(invocation)`; frontends cycle `manual` / `fs_auto` / `auto` against the same `PolicySet` instance the executor holds. `auto_approve` remains compatibility sugar for `approval_mode == auto`.
 - `RunState.current_node` is a persistence/resume contract: it means the next node to execute, the node that paused, or `None` when complete.
 - `RunState.pending_tool_calls` is the LLM-to-tool-node contract. If a turn stops after tool calls are emitted but before tool results are recorded, `AgentRuntimeV2.begin_turn()` must synthesize denied `ToolObservation`s before accepting a redirecting user prompt.
-- Saved-run listing should use `FileRunStore.list_records()` / `SavedRunRecord`, not eager full restore. `/runs` displays recent records, including `corrupted` snapshots; `list()` skips corrupted snapshots, while direct `load()` surfaces `SnapshotDecodeError` / `SnapshotVersionError`.
+- Saved-run listing should use `RunStore.list_records()` / `SavedRunRecord`, not eager full restore. SQLite is the default run store and should serve `/runs` from indexed metadata; `FileRunStore` remains the legacy JSON backend. `/runs` displays recent records, including `corrupted` snapshots/records; `list()` skips corrupted snapshots, while direct `load()` surfaces `SnapshotDecodeError` / `SnapshotVersionError`.
 - `NodeResult.message_metadata` is the lightweight way for a node to attach metadata to its own `messages` by index; `GraphEngine` merges that into `MemoryStore` metadata. Do not wrap messages in a parallel message abstraction or put memory metadata inside provider-shaped message dicts.
 - Plan-mode internals must stay marked as memory metadata (`plan_internal=True`) and filtered out of the ReAct context. The approved plan is reintroduced via a user message with `react_context=True` / `plan_approved=True`.
 - `AdaptiveHistoryBuilder` only projects context. LLM-backed summarization belongs in `SummarizeNode`.
@@ -108,12 +108,20 @@ execution.
 
 ## Persistence
 
-`FileRunStore` writes snapshots under `~/.austere/<run_id>/snapshot.json`.
-Snapshots include graph metadata for the current `cwd`, the full workspace list,
-and the effective tool mode. `AgentRuntimeV2.load_latest_run()` first looks for
-the newest saved run whose recorded workspaces intersect the current workspaces;
-if no workspace match exists, it falls back to the global latest run and records
-that fallback for the REPL warning.
+`SQLiteRunStore` is the default persistence backend and writes
+`~/.austere/runs.sqlite3`; `FileRunStore` remains available via
+`--run-store file` and writes legacy snapshots under
+`~/.austere/<run_id>/snapshot.json`. SQLite stores run metadata, state, memory
+items, artifacts, steps, and events in separate tables. Autosave checkpoints use
+`IncrementalRunStore.save_checkpoint()` so new runtime rows are appended while
+state and indexed run metadata are updated. Legacy JSON snapshots are still a
+migration source and may be lazily loaded into SQLite.
+
+Snapshots/records include graph metadata for the current `cwd`, the full
+workspace list, and the effective tool mode. `AgentRuntimeV2.load_latest_run()`
+first looks for the newest saved run whose recorded workspaces intersect the
+current workspaces; if no workspace match exists, it falls back to the global
+latest run and records that fallback for the REPL warning.
 
 `SavedRunRecord` is the lightweight projection for `/runs`, latest selection,
 `/delete-run <run_id>`, and `/prune-runs --done`. Records include status

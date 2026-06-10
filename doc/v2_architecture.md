@@ -11,7 +11,7 @@ austere/tui        TerminalFrontend：typed event + view model -> terminal UI
 austere/core/agents          预置 graph builder
 austere/core/orchestration   Graph / Node / GraphEngine
 austere/core/runtime         Run / RunState / Step / Event
-austere/core/persistence     Snapshot / RunStore / codec
+austere/core/persistence     Snapshot / RunStore / SQLiteRunStore / FileRunStore / codec
 austere/core/instructions    Instruction sources / bundles / resolver
 austere/core/prompts         Prompt catalog / profiles / assembler
 austere/core/context         MemoryStore / ContextBuilder / ContextWindow
@@ -252,9 +252,11 @@ web_search
 
 codec 会保留 JSON-safe 值；bytes 用 base64；不可序列化对象降级为 metadata + `None`。恢复上下文主要依赖 tool result text、status、metadata 和 artifact refs，因此这种降级不会破坏常规恢复。
 
-`FileRunStore` 仍以 `~/.austere/<run_id>/snapshot.json` 保存完整 JSON snapshot。列表类操作走 `SavedRunRecord` 轻量投影：`list()` 跳过无法解码或 schema 不兼容的 snapshot，`list_records()` 则把它们标为 `corrupted` 并保留错误文本，供 `/runs` 展示和用户清理。直接 `load()` 坏 snapshot 会抛 `SnapshotDecodeError`；schema 版本不支持会抛 `SnapshotVersionError`。
+默认 `SQLiteRunStore` 以 `~/.austere/runs.sqlite3` 保存 run。它把 run metadata、state、memory item、artifact、step 和 event 分表存储，并为更新时间、状态、position 建索引；autosave checkpoint 通过 `IncrementalRunStore.save_checkpoint()` 增量追加新 runtime 行，同时更新 state 和 record metadata。`FileRunStore` 仍可通过 `--run-store file` 使用，并以 `~/.austere/<run_id>/snapshot.json` 保存完整 JSON snapshot。
 
-`/resume latest` 和 CLI `--resume` 使用 snapshot graph metadata 做 workspace-aware 选择：优先加载与当前 workspace 集合有交集的最近 run，找不到匹配才回退到全局最近 run 并提示 fallback。`/runs` 默认展示最近 5 条 record，包含状态、节点、summary 和主 workspace；`/delete-run <run_id>` 删除指定 snapshot，`/prune-runs --done` 只删除已完成 run，保留 waiting、incomplete 和 corrupted。
+SQLite 后端继续把 JSON snapshot 作为 legacy migration 源：`load()` 找不到 SQLite run 时会回退 legacy store，成功后写入 SQLite；`list_records()` 合并 SQLite record 和 legacy record，同 run id 时 SQLite 优先。列表类操作走 `SavedRunRecord` 轻量投影：`list()` 跳过无法解码或 schema 不兼容的 snapshot/record，`list_records()` 则把它们标为 `corrupted` 并保留错误文本，供 `/runs` 展示和用户清理。直接 `load()` 坏 snapshot 会抛 `SnapshotDecodeError`；schema 版本不支持会抛 `SnapshotVersionError`。
+
+`/resume latest` 和 CLI `--resume` 使用 snapshot / record graph metadata 做 workspace-aware 选择：优先加载与当前 workspace 集合有交集的最近 run，找不到匹配才回退到全局最近 run 并提示 fallback。`/runs` 默认展示最近 5 条 record，包含状态、节点、summary 和主 workspace；`/delete-run <run_id>` 删除指定 saved run，`/prune-runs --done` 只删除已完成 run，保留 waiting、incomplete 和 corrupted。
 
 ## TUI event 策略
 

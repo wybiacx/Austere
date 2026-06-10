@@ -248,9 +248,14 @@ bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 ru
 ```bash
 --resume                               # 加载最近的 run；可执行时继续，waiting 时等待输入
 --resume <RUN_ID>                      # 加载指定 run
+--run-store sqlite                     # 默认：使用 SQLite run store
+--run-store file                       # 使用 legacy JSON snapshot run store
+--run-store-path ~/.austere            # run store 目录；sqlite 默认写 runs.sqlite3
 ```
 
-snapshot 默认写在 `~/.austere/<run_id>/snapshot.json`。保存时会记录当前 `cwd`、完整 workspace 列表和工具模式；`--resume` / `/resume latest` 会优先加载与当前 workspace 匹配的最近 run，找不到匹配时才回退到全局最近 run，并在 REPL 中提示 fallback。`/runs` 读取轻量记录而不是恢复完整运行，默认展示最近 5 条，包含状态、当前节点、summary、主 workspace；无法解码或 schema 不兼容的 snapshot 会显示为 `corrupted`，不会阻断列表。
+run 持久化默认使用 SQLite，数据库位于 `~/.austere/runs.sqlite3`。`SQLiteRunStore` 将 run metadata、state、memory item、artifact、step 和 event 分表保存；autosave checkpoint 会增量追加新 memory/step/event/artifact 行，并更新 run state 与索引元数据。`--run-store file` 可切回 legacy JSON snapshot 后端，写入 `~/.austere/<run_id>/snapshot.json`。默认 sqlite 后端仍会把旧 JSON snapshot 作为 migration 源：加载或列出时保留 legacy 记录，按 run id 命中旧记录后会懒迁移到 SQLite。
+
+保存时会记录当前 `cwd`、完整 workspace 列表和工具模式；`--resume` / `/resume latest` 会优先加载与当前 workspace 匹配的最近 run，找不到匹配时才回退到全局最近 run，并在 REPL 中提示 fallback。`/runs` 读取 `SavedRunRecord` 轻量记录而不是恢复完整运行；SQLite 后端优先走索引表，默认展示最近 5 条，包含状态、当前节点、summary、主 workspace；无法解码或 schema 不兼容的 legacy snapshot 或 SQLite record 会显示为 `corrupted`，不会阻断列表。
 
 ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human` pause：快照中 `done=false`、`current_node="human"`，`/runs` 会显示 `waiting`。这类 run 加载后不会自动 `/resume`，需要输入下一条普通消息继续对话。已完成的历史 run 可以用 `/prune-runs --done` 清理；单个 run 可以用 `/delete-run <RUN_ID>` 删除。
 
@@ -299,7 +304,7 @@ austere/
 │   ├── tools/                 # ToolProvider / ToolExecutor / PolicySet / approval / observation
 │   ├── mcp/servers/           # safe / filesystem / bash / shell 本地 stdio MCP adapter
 │   ├── artifacts/             # Artifact / ArtifactRef / ArtifactStore
-│   └── persistence/           # snapshot codec + FileRunStore
+│   └── persistence/           # snapshot codec + SQLiteRunStore / FileRunStore
 ├── tui/                       # TerminalFrontend 实现，Rich + prompt_toolkit
 │   ├── frontend.py            # TerminalFrontend（Frontend 的终端实现）
 │   ├── console.py             # 唯一的 Rich Console 实例
