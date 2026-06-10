@@ -11,7 +11,9 @@ from austere.app.config import resolve_config
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import ModelCapabilities
+from austere.core.llm.errors import LLMStreamInterrupted
 from austere.core.llm.openai_compatible import (
+    OpenAICompatibleLLM,
     StreamParseState,
     finish_chat_completion_stream,
     parse_chat_completion_response,
@@ -141,6 +143,68 @@ def test_raw_non_stream_parser_preserves_message_and_usage():
 
 
 @pytest.mark.asyncio
+async def test_openai_compatible_stream_wraps_transport_disconnect():
+    llm = OpenAICompatibleLLM(
+        model_name="model",
+        api_key="not-needed",
+        base_url="http://127.0.0.1/v1",
+    )
+    llm.client = _FakeClient(
+        [
+            {
+                "choices": [
+                    {
+                        "delta": {"content": "partial"},
+                        "finish_reason": None,
+                    }
+                ]
+            },
+            RemoteProtocolError("peer closed connection without sending complete message body"),
+        ]
+    )
+
+    chunks = []
+    with pytest.raises(LLMStreamInterrupted, match="peer closed connection"):
+        async for chunk in llm.generate_stream([{"role": "user", "content": "hello"}]):
+            chunks.append(chunk)
+
+    assert len(chunks) == 1
+    assert chunks[0].delta_type == "text"
+    assert chunks[0].text == "partial"
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_stream_preserves_transport_error_before_stream_created():
+    llm = OpenAICompatibleLLM(
+        model_name="model",
+        api_key="not-needed",
+        base_url="http://127.0.0.1/v1",
+    )
+    llm.client = _FakeClient(RemoteProtocolError("connect failed"))
+
+    with pytest.raises(RemoteProtocolError, match="connect failed"):
+        [_ async for _ in llm.generate_stream([{"role": "user", "content": "hello"}])]
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_stream_preserves_transport_error_before_model_delta():
+    llm = OpenAICompatibleLLM(
+        model_name="model",
+        api_key="not-needed",
+        base_url="http://127.0.0.1/v1",
+    )
+    llm.client = _FakeClient(
+        [
+            {"choices": []},
+            RemoteProtocolError("stream failed before model output"),
+        ]
+    )
+
+    with pytest.raises(RemoteProtocolError, match="stream failed before model output"):
+        [_ async for _ in llm.generate_stream([{"role": "user", "content": "hello"}])]
+
+
+@pytest.mark.asyncio
 async def test_record_stream_yields_parsed_chunks_and_writes_raw_fixture(tmp_path):
     fixture_dir = tmp_path / "fixtures"
     llm = OpenAICompatibleRecordingLLM(
@@ -182,6 +246,23 @@ async def test_record_stream_yields_parsed_chunks_and_writes_raw_fixture(tmp_pat
     fixture = json.loads((fixture_dir / "stream.json").read_text(encoding="utf-8"))
     assert fixture["entries"][0]["raw_stream_chunks"][0]["choices"][0]["delta"] == {"reasoning_content": "think"}
     assert "secret prompt" not in json.dumps(fixture["entries"][0]["request_summary"], ensure_ascii=False)
+
+
+@pytest.mark.asyncio
+async def test_record_stream_preserves_transport_error_before_stream_created(tmp_path):
+    llm = OpenAICompatibleRecordingLLM(
+        provider="deepseek",
+        model_name="model",
+        config=LLMRecordingConfig(
+            mode="record",
+            fixture_name="stream",
+            fixture_dir=tmp_path / "fixtures",
+        ),
+        wrapped=_FakeWrappedLLM(RemoteProtocolError("connect failed")),
+    )
+
+    with pytest.raises(RemoteProtocolError, match="connect failed"):
+        [_ async for _ in llm.generate_stream([{"role": "user", "content": "hello"}])]
 
 
 def test_record_overwrite_clears_existing_fixture_immediately(tmp_path):
@@ -559,29 +640,34 @@ class _FakeWrappedLLM:
     client = None
     capabilities = ModelCapabilities()
 
-    def __init__(self, raw_chunks: list[dict], *, capabilities: ModelCapabilities | None = None):
+    def __init__(self, raw_chunks: list[dict] | Exception, *, capabilities: ModelCapabilities | None = None):
         if capabilities is not None:
             self.capabilities = capabilities
         self.client = _FakeClient(raw_chunks)
 
 
 class _FakeClient:
-    def __init__(self, raw_chunks: list[dict]):
+    def __init__(self, raw_chunks: list[dict] | Exception):
         self.chat = _FakeChat(raw_chunks)
 
 
 class _FakeChat:
-    def __init__(self, raw_chunks: list[dict]):
+    def __init__(self, raw_chunks: list[dict] | Exception):
         self.completions = _FakeCompletions(raw_chunks)
 
 
 class _FakeCompletions:
-    def __init__(self, raw_chunks: list[dict]):
+    def __init__(self, raw_chunks: list[dict] | Exception):
         self.raw_chunks = raw_chunks
 
     async def create(self, **_kwargs):
+        if isinstance(self.raw_chunks, Exception):
+            raise self.raw_chunks
+
         async def _stream():
             for raw in self.raw_chunks:
+                if isinstance(raw, Exception):
+                    raise raw
                 yield _RawObject(raw)
 
         return _stream()
@@ -593,6 +679,13 @@ class _RawObject:
 
     def model_dump(self) -> dict:
         return self.raw
+
+
+class RemoteProtocolError(Exception):
+    pass
+
+
+RemoteProtocolError.__module__ = "httpx"
 
 
 class _UnusedReplayLLM:

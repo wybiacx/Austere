@@ -15,6 +15,7 @@ from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
+from austere.core.llm.errors import LLMStreamInterrupted
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.llm_node import LLMNode
@@ -205,6 +206,19 @@ class ReasoningOnlyLLM:
         yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
 
 
+class InterruptedStreamLLM:
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        yield StreamChunk(delta_type="text", text="partial")
+        raise LLMStreamInterrupted("peer closed connection without sending complete message body")
+
+
+class ConnectFailingLLM:
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        raise RuntimeError("connect failed")
+        if False:
+            yield StreamChunk(delta_type="done")
+
+
 class RecordingStructLLM:
     def __init__(self):
         self.calls = []
@@ -361,6 +375,58 @@ async def test_llm_struct_node_reasoning_only_response_does_not_persist_empty_as
     assert result.messages == []
     assert result.reasoning == "hidden plan"
     assert result.output_text == ""
+
+
+@pytest.mark.asyncio
+async def test_llm_node_stream_interrupt_records_partial_message_instead_of_failing():
+    runtime = _make_runtime()
+    node = LLMNode("llm", SingleModelRouter(InterruptedStreamLLM()))
+    ctx = NodeContext(
+        window=await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id),
+        memory=runtime.memory,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="llm",
+        emit=lambda _kind, _payload: None,
+    )
+
+    result = await node.run(ctx)
+
+    assert result.stop is True
+    assert result.messages == [
+        {
+            "role": "assistant",
+            "content": f"partial\n\n{InterruptMessage.STREAM_INTERRUPTED.value}",
+        }
+    ]
+    assert result.message_metadata == {
+        0: {
+            "interrupted": True,
+            "partial": True,
+            "reason": "peer closed connection without sending complete message body",
+            "source": "provider_stream",
+        }
+    }
+    assert result.output_text == "partial"
+
+
+@pytest.mark.asyncio
+async def test_llm_node_preserves_stream_setup_failures_as_node_errors():
+    runtime = _make_runtime()
+    node = LLMNode("llm", SingleModelRouter(ConnectFailingLLM()))
+    ctx = NodeContext(
+        window=await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id),
+        memory=runtime.memory,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="llm",
+        emit=lambda _kind, _payload: None,
+    )
+
+    with pytest.raises(RuntimeError, match="connect failed"):
+        await node.run(ctx)
 
 
 @pytest.mark.asyncio

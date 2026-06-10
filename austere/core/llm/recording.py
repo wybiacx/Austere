@@ -15,8 +15,11 @@ from austere.core.llm.openai_compatible import (
     StreamParseState,
     build_chat_completion_kwargs,
     finish_chat_completion_stream,
+    is_model_stream_delta,
+    is_stream_transport_error,
     parse_chat_completion_response,
     parse_chat_completion_stream_chunk,
+    stream_interrupted_error,
 )
 
 SCHEMA_VERSION = 1
@@ -133,12 +136,19 @@ class OpenAICompatibleRecordingLLM(BaseLLM):
         raw_chunks: list[dict[str, Any]] = []
         parsed_chunks: list[dict[str, Any]] = []
         state = StreamParseState(reasoning_details=[])
-        async for sdk_chunk in stream:
-            raw = sdk_chunk.model_dump()
-            raw_chunks.append(raw)
-            for chunk in parse_chat_completion_stream_chunk(raw, state):
-                parsed_chunks.append(asdict(chunk))
-                yield chunk
+        yielded_model_delta = False
+        try:
+            async for sdk_chunk in stream:
+                raw = sdk_chunk.model_dump()
+                raw_chunks.append(raw)
+                for chunk in parse_chat_completion_stream_chunk(raw, state):
+                    parsed_chunks.append(asdict(chunk))
+                    yielded_model_delta = yielded_model_delta or is_model_stream_delta(chunk)
+                    yield chunk
+        except Exception as exc:
+            if yielded_model_delta and is_stream_transport_error(exc):
+                raise stream_interrupted_error(exc) from exc
+            raise
         done = finish_chat_completion_stream(state)
         parsed_chunks.append(asdict(done))
         self._append_record_entry(

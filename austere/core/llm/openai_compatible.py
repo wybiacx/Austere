@@ -6,6 +6,22 @@ import openai
 
 from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk
 from austere.core.llm.capabilities import ModelCapabilities
+from austere.core.llm.errors import LLMStreamInterrupted
+
+_TRANSPORT_ERROR_NAMES = frozenset(
+    (
+        "RemoteProtocolError",
+        "ReadError",
+        "ReadTimeout",
+        "ConnectError",
+        "ConnectTimeout",
+        "PoolTimeout",
+        "WriteError",
+        "WriteTimeout",
+        "APIConnectionError",
+        "APITimeoutError",
+    )
+)
 
 
 @dataclass
@@ -106,6 +122,21 @@ def finish_chat_completion_stream(state: StreamParseState) -> StreamChunk:
     )
 
 
+def is_stream_transport_error(exc: Exception) -> bool:
+    cls = type(exc)
+    root_module = cls.__module__.split(".", 1)[0]
+    return cls.__name__ in _TRANSPORT_ERROR_NAMES and root_module in {"httpx", "httpcore", "openai"}
+
+
+def stream_interrupted_error(exc: Exception) -> LLMStreamInterrupted:
+    message = str(exc) or type(exc).__name__
+    return LLMStreamInterrupted(message)
+
+
+def is_model_stream_delta(chunk: StreamChunk) -> bool:
+    return chunk.delta_type in {"text", "reasoning", "tool_call"}
+
+
 class OpenAICompatibleLLM(BaseLLM):
     def __init__(
         self,
@@ -143,8 +174,15 @@ class OpenAICompatibleLLM(BaseLLM):
         )
         stream = await self.client.chat.completions.create(**client_kwargs)
         state = StreamParseState(reasoning_details=[])
-        async for chunk in stream:
-            for parsed in parse_chat_completion_stream_chunk(chunk.model_dump(), state):
-                yield parsed
+        yielded_model_delta = False
+        try:
+            async for chunk in stream:
+                for parsed in parse_chat_completion_stream_chunk(chunk.model_dump(), state):
+                    yielded_model_delta = yielded_model_delta or is_model_stream_delta(parsed)
+                    yield parsed
+        except Exception as exc:
+            if yielded_model_delta and is_stream_transport_error(exc):
+                raise stream_interrupted_error(exc) from exc
+            raise
 
         yield finish_chat_completion_stream(state)

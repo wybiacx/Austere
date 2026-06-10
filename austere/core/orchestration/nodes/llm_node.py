@@ -6,6 +6,7 @@ from typing import Any
 
 from austere.core.context.messages import is_legal_chat_message
 from austere.core.llm import ModelRouter
+from austere.core.llm.errors import LLMStreamInterrupted
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.interrupts import (
@@ -77,6 +78,18 @@ class LLMNode:
                     stop=True,
                 )
             raise
+        except LLMStreamInterrupted as exc:
+            reason = str(exc) or InterruptReason.STREAM_INTERRUPTED.value
+            message = _stream_interrupted_message(content, reasoning, reasoning_field, reasoning_details)
+            return NodeResult(
+                messages=[message],
+                message_metadata={0: _stream_interrupted_metadata(content, reason)},
+                usage=Usage.from_dict(usage or {}),
+                output_text=content,
+                reasoning=reasoning,
+                reasoning_details=reasoning_details,
+                stop=True,
+            )
 
         message: dict[str, Any] = {"role": "assistant", "content": content or None}
         if reasoning:
@@ -140,4 +153,34 @@ def _interrupted_metadata(content: str, reason: str) -> dict[str, Any]:
         "partial": bool(content),
         "reason": reason,
         "canceled_by": "user",
+    }
+
+
+def _stream_interrupted_message(
+    content: str,
+    reasoning: str,
+    reasoning_field: str,
+    reasoning_details: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    message: dict[str, Any] = {"role": "assistant", "content": _append_stream_interrupted_marker(content)}
+    if reasoning:
+        message[reasoning_field or "reasoning"] = reasoning
+    if reasoning_details:
+        message["reasoning_details"] = reasoning_details
+    return message
+
+
+def _append_stream_interrupted_marker(content: str) -> str:
+    stripped = content.rstrip()
+    if not stripped:
+        return InterruptMessage.STREAM_INTERRUPTED.value
+    return f"{stripped}\n\n{InterruptMessage.STREAM_INTERRUPTED.value}"
+
+
+def _stream_interrupted_metadata(content: str, reason: str) -> dict[str, Any]:
+    return {
+        "interrupted": True,
+        "partial": bool(content),
+        "reason": reason,
+        "source": "provider_stream",
     }
