@@ -59,7 +59,9 @@ current working directory, and its `.env` is the one loaded.
 
 ```text
 austere/core/         # runtime, graph orchestration, context, LLM, tools, MCP, persistence
+austere/api/          # public Python SDK (ask, Client, result types, errors)
 austere/app/          # CLI, REPL loop, runtime assembly, graph runners
+austere/app/factory   # headless runtime factory used by SDK / embedding
 austere/app/frontend  # Frontend Protocol + NullFrontend (app's only contract for any UI)
 austere/app/views     # Typed view models for slash-command screens (MessagesView, StatsView, ...)
 austere/tui/          # TerminalFrontend (Rich/prompt_toolkit), display, renderers
@@ -72,7 +74,9 @@ tests/tui/            # TUI regression tests
 ## Architecture Boundaries
 
 - Runtime, graph, context, tools, LLM, MCP, artifacts, and persistence code belongs under `austere/core/`.
+- Public Python SDK code belongs under `austere/api/`; keep top-level `austere` exports stable and prefer `austere.ask` / `austere.Client` for external embedding examples.
 - CLI parsing, REPL commands, runtime assembly, and graph runners belong under `austere/app/`.
+- Headless runtime assembly shared by SDK / embedding belongs in `austere/app/factory.py`, not in TUI or public SDK modules.
 - Terminal rendering, approval panel, prompt input, static screens, and tool renderers belong under `austere/tui/`.
 - MCP local server module paths use `austere.core.mcp.servers.*`.
 - Provider/tool policy belongs in `austere/core/tools/`; TUI code should render typed runtime events instead of importing provider internals.

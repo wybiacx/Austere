@@ -67,9 +67,9 @@ class ModelRouter(Protocol):
 
 ## 4. SDK 简化 API + Public API 边界
 
-Headless 能力已经存在，但目前外部嵌入仍需要理解 `AgentRuntimeV2`、runner、frontend、policy、workspace、provider config 等内部概念。长期看，需要明确哪些接口是稳定产品边界，哪些只是内部 runtime 实现。
+状态：已落地第一版。公共 SDK 边界位于 `austere/api/`，顶层 `austere` 包 re-export `ask`、`Client`、结构化 result types 和 SDK 错误类型。
 
-建议新增薄封装，例如 `austere/api.py`：
+Headless 能力已经存在，但外部嵌入不应被迫理解 `AgentRuntimeV2`、runner、frontend、policy、workspace、provider config 等内部概念。当前薄封装提供稳定入口：
 
 ```python
 import austere
@@ -77,14 +77,15 @@ import austere
 result = await austere.ask("帮我分析这个项目", workspace="./my-project")
 ```
 
-第一版可以保持克制：
+第一版保持克制：
 
 - 默认使用 `NullFrontend`。
 - 暴露常用 provider、model、workspace、tool mode、approval policy 参数。
 - 返回结构化结果：answer、run_id、status、messages、tool_calls、artifacts、usage。
 - 对 SDK 用户提供清晰错误信息，而不是直接泄漏 CLI/TUI 语义。
+- 多轮场景可复用 `austere.Client`，底层由 `austere.app.factory.build_headless_runtime()` 统一装配 headless runtime。
 
-这个方向主要新增 app/API 层代码，能倒逼 public API 边界变清楚，也为 CI/CD script、其他工具集成和未来 Web/daemon 模式打基础。
+这个方向已经倒逼 public API 边界变清楚，也为 CI/CD script、其他工具集成和未来 Web/daemon 模式打基础。后续仍可继续扩展 resume/load existing run、streaming event callback、计划模式 SDK review callback 等更高阶入口。
 
 ## 5. Tool Invocation Journal
 

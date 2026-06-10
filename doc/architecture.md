@@ -6,10 +6,13 @@ Austere 是一个独立的 runtime-first agent 框架和 CLI/TUI 项目。当前
 
 ```text
 austere/
+├── api/    # public Python SDK: ask / Client / result types / errors
 ├── core/   # runtime、graph、context、LLM、tools、MCP、persistence
-├── app/    # CLI、REPL loop、runtime 装配、graph runner、Frontend Protocol
+├── app/    # CLI、REPL loop、runtime 装配、graph runner、Frontend Protocol、SDK factory
 └── tui/    # TerminalFrontend (Rich/prompt_toolkit) + display + renderers
 ```
+
+`austere.api` 是稳定公共 SDK 边界，提供 `austere.ask`、`austere.Client`、结构化 result types 和 SDK 错误类型；它通过 `austere.app.factory` 装配 headless runtime，外部用户不需要直接理解 `AgentRuntimeV2`、runner、frontend 或 policy。
 
 除 `austere/app/cli.py` 负责构造 `TerminalFrontend` 外，app 层不 import `tui`：app 只依赖 `austere.app.frontend.Frontend` 这个 Protocol。`tui` 提供终端实现 `TerminalFrontend`，由 `cli.py` 装配传入。headless / SDK 嵌入使用 `NullFrontend`（`run_react_v2` / `run_plan_v2` / `resume_react_v2` 的默认值或默认事件前端）。
 
@@ -35,6 +38,7 @@ austere/
 
 - `cli.py`：`austere` 命令入口；唯一允许 `from austere.tui` 的 app 文件，负责装配 `TerminalFrontend`
 - `config.py`：provider/model/env 解析；同时把 DeepSeek/OpenRouter reasoning 环境变量归一化为 OpenAI-compatible 请求参数
+- `factory.py`：headless runtime factory；供 `austere.api` 和其他嵌入场景复用 CLI 同源的 provider/workspace/tool/policy/run store 装配逻辑
 - `runtime.py`：`AgentRuntimeV2`，装配 LLM、provider、executor、run store、context builder 和 `PolicySet`
 - `runners.py`：普通 ReAct、plan turn 和 resume 执行；`run_plan_v2` 从 `plan_draft` 入口启动 planner 子图
 - `repl.py`：slash command REPL；接受 `frontend: Frontend`，所有用户可见输出/输入都走 frontend 方法

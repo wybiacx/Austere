@@ -310,9 +310,11 @@ ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human
 ```text
 austere/
 ├── __main__.py                # `python -m austere` 入口
+├── api/                       # 公共 Python SDK：Client / ask / result types / errors
 ├── app/                       # CLI / REPL / runtime 装配
 │   ├── cli.py                 # 命令行入口；装配 policy / runtime / TerminalFrontend
 │   ├── config.py              # provider / model / env 解析
+│   ├── factory.py             # headless runtime factory，供 SDK / 嵌入调用
 │   ├── runtime.py             # AgentRuntimeV2：LLM + provider + executor + run store
 │   ├── runners.py             # run_react_v2 / run_plan_v2 / resume_react_v2，单轮执行
 │   ├── repl.py                # 交互循环和 slash command 分发
@@ -344,7 +346,7 @@ austere/
 └── logging.py                 # logging 配置
 ```
 
-三层职责清晰：`core` 是可复用的运行时和图编排，`app` 装配运行时并通过 `Frontend` Protocol 跟 UI 交互，`tui` 是 Protocol 的终端实现。除 CLI 入口 `austere/app/cli.py` 负责构造 `TerminalFrontend` 外，app 层不 import `tui`，所以 headless / Web / SDK 嵌入都可以接同一份 `app` 跑通。
+分层职责清晰：`core` 是可复用的运行时和图编排，`app` 装配运行时并通过 `Frontend` Protocol 跟 UI 交互，`tui` 是 Protocol 的终端实现，`api` 是公共 Python SDK 边界。除 CLI 入口 `austere/app/cli.py` 负责构造 `TerminalFrontend` 外，app 层不 import `tui`，所以 headless / Web / SDK 嵌入都可以接同一份 `app` 跑通。
 
 用户停止当前轮的路径也遵守这条边界：`Frontend.wait_for_stop_signal()` 只返回 UI 无关的 stop signal；`repl.py` 负责取消正在运行的 graph task 并把原因写入 `RunState.data`；`LLMNode` / `ToolNode` 只读取 `austere.core.runtime.interrupts` 中定义的状态键，不依赖 TUI。
 
@@ -372,7 +374,37 @@ uv run ruff format .
 
 ### Headless 嵌入
 
-不需要终端，可以直接驱动 plannable ReAct graph：
+普通 headless 嵌入应优先使用公共 SDK API，不需要手动装配 runtime、frontend、policy 或 run store：
+
+```python
+import asyncio
+import austere
+
+
+async def main():
+    result = await austere.ask(
+        "你的问题",
+        workspace=".",
+        provider="deepseek",
+        approval="deny",
+    )
+    print(result.answer)
+    print(result.status)
+
+
+asyncio.run(main())
+```
+
+需要复用同一个 run / memory 时使用 `Client`：
+
+```python
+async with austere.Client(workspace=".", provider="deepseek") as client:
+    first = await client.ask("分析项目结构")
+    second = await client.ask("继续看测试覆盖")
+    print(first.run_id, second.run_id)
+```
+
+低层 graph runner 仍可用于测试或自定义 frontend/runtime 装配：
 
 ```python
 import asyncio
