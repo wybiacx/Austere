@@ -89,11 +89,13 @@ result = await austere.ask("帮我分析这个项目", workspace="./my-project")
 
 ## 5. Tool Invocation Journal
 
+状态：已落地第一版。SQLite 后端将 journal 写入 `runs.sqlite3` 的 tool invocation 表，File 后端写入每个 run 目录下的 `tool_invocations.jsonl` sidecar。
+
 工具执行可靠性是长期 agent 的核心能力，尤其是 `WRITES_FS`、`RUNS_CODE`、`NETWORK` 和 `DANGEROUS` 工具。
 
-当前 resume 粒度是 node boundary；如果工具调用中途崩溃，系统很难准确判断它是未开始、已经开始但结果未知，还是已经完成但结果未持久化。长期看，这会影响恢复、安全审计和用户信任。
+当前 resume 粒度仍是 node boundary；tool invocation journal 补上了 tool call 内部状态，让系统能区分未开始、已经开始但结果未知、以及已经完成但结果未持久化。长期看，这会影响恢复、安全审计和用户信任。
 
-建议引入 invocation journal，记录工具调用生命周期：
+已引入 invocation journal，记录工具调用生命周期：
 
 - planned
 - policy_decided
@@ -102,9 +104,9 @@ result = await austere.ask("帮我分析这个项目", workspace="./my-project")
 - completed / failed
 - unknown_after_crash
 
-journal 应与 `ToolExecutor`、`ToolNode`、persistence、replay 和 TUI 审批展示联动。对高风险工具，恢复时应能明确提示用户“这个调用可能已经执行过”，而不是盲目重试。
+journal 已与 `ToolExecutor`、`ToolNode`、persistence 和 TUI 事件联动。对高风险工具，恢复时能明确提示用户“这个调用可能已经执行过”，而不是盲目重试。
 
-这比新增具体工具更基础。具体工具可以随时增加，但 once-only / at-least-once / unknown-state 语义如果晚做，会被历史 run 和现有 snapshot 格式绑住。
+后续重点不再是是否有 journal，而是继续强化 once-only / at-least-once / unknown-state 的用户确认、重放视图、外部副作用审计和可能的手动 resolve 流程。
 
 ## 暂不进入 Top 5 的方向
 
@@ -122,7 +124,7 @@ LLM 录制回放
   -> Provider Capability + ModelRouter
   -> SQLite 增量 RunStore
   -> SDK 简化 API
-  -> Tool Invocation Journal
+  -> Tool Invocation Journal（已落地第一版）
 ```
 
 这条路径先补测试和接口地基，再处理持久化和外部 API，最后强化工具执行恢复语义。后续多模态、更多 provider、Web/daemon、通用 subgraph 和更强 sandbox 都会更容易落地。

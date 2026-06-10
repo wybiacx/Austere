@@ -88,6 +88,7 @@ tests/tui/            # TUI regression tests
 - **Approval mode is a `PolicySet.approval_mode` field**, not a UI global. `ToolExecutor._approve` uses `policy.should_auto_approve(invocation)`; frontends cycle `manual` / `fs_auto` / `auto` against the same `PolicySet` instance the executor holds. `auto_approve` remains compatibility sugar for `approval_mode == auto`.
 - `RunState.current_node` is a persistence/resume contract: it means the next node to execute, the node that paused, or `None` when complete.
 - `RunState.pending_tool_calls` is the LLM-to-tool-node contract. If a turn stops after tool calls are emitted but before tool results are recorded, `AgentRuntimeV2.begin_turn()` must synthesize denied `ToolObservation`s before accepting a redirecting user prompt.
+- Tool invocation journal is the tool-node crash-recovery contract. `ToolNode` records planned calls before execution and `ToolExecutor.execute()` records policy, approval, started, and terminal states. SQLite stores this in `tool_invocations` / `tool_invocation_events`; `FileRunStore` uses `tool_invocations.jsonl` beside `snapshot.json`. On load, started calls become `unknown_after_crash`, completed terminal results missing from memory are restored as tool observations, and recovered denied calls must preserve `continue_batch` / `continue_graph` semantics.
 - Saved-run listing should use `RunStore.list_records()` / `SavedRunRecord`, not eager full restore. SQLite is the default run store and should serve `/runs` from indexed metadata; `FileRunStore` remains the legacy JSON backend. `/runs` displays recent records, including `corrupted` snapshots/records; `list()` skips corrupted snapshots, while direct `load()` surfaces `SnapshotDecodeError` / `SnapshotVersionError`.
 - `NodeResult.message_metadata` is the lightweight way for a node to attach metadata to its own `messages` by index; `GraphEngine` merges that into `MemoryStore` metadata. Do not wrap messages in a parallel message abstraction or put memory metadata inside provider-shaped message dicts.
 - Plan-mode internals must stay marked as memory metadata (`plan_internal=True`) and filtered out of the ReAct context. The approved plan is reintroduced via a user message with `react_context=True` / `plan_approved=True`.
@@ -116,7 +117,9 @@ execution.
 `~/.austere/runs.sqlite3`; `FileRunStore` remains available via
 `--run-store file` and writes legacy snapshots under
 `~/.austere/<run_id>/snapshot.json`. SQLite stores run metadata, state, memory
-items, artifacts, steps, and events in separate tables. Autosave checkpoints use
+items, artifacts, steps, events, and tool invocation journal rows in separate
+tables. `FileRunStore` stores the same journal as an append-only sidecar at
+`~/.austere/<run_id>/tool_invocations.jsonl`. Autosave checkpoints use
 `IncrementalRunStore.save_checkpoint()` so new runtime rows are appended while
 state and indexed run metadata are updated. Legacy JSON snapshots are still a
 migration source and may be lazily loaded into SQLite.
@@ -160,6 +163,8 @@ node; frontend cancel marks the plan canceled and stops the graph. Headless
 Do not serialize graph callables, LLM instances, providers, or approval callbacks into snapshots.
 
 Step-scoped events are stored on `Step.events`. Top-level snapshot events should stay graph-level only, with restore logic remaining backwards-compatible with older full event lists.
+
+Tool invocation journal records `planned`, policy decision, approval required/approved/denied, `started`, terminal result, cancel, and `unknown_after_crash`. Recovery must never blindly retry a `STARTED` call after a crash; it marks the call unknown and emits a warning event. If a terminal result reached the journal but not memory, load recovery appends the missing `ToolObservation` and clears only matching pending calls from the current unfinished batch.
 
 ## Tools / MCP Notes
 

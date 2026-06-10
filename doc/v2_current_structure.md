@@ -77,13 +77,15 @@ Plan mode 也使用 `RunState.data`：`begin_plan_turn()` 初始化 `data["plan"
 - `snapshot_run()` 把 live `Run` 投影成 JSON-safe snapshot。
 - `restore_run()` 从 snapshot 重建 `Run`。
 - `SavedRunRecord` 是轻量列表投影，包含状态、节点、summary、workspace 和坏快照错误。
-- `SQLiteRunStore` 是默认后端，写入 `~/.austere/runs.sqlite3`；它把 run metadata、state、memory item、artifact、step、event 分表保存，autosave checkpoint 通过 `IncrementalRunStore.save_checkpoint()` 增量追加新 runtime 行。
-- `FileRunStore` 是 legacy / 可选后端，写入 `~/.austere/<run_id>/snapshot.json`；默认 sqlite 后端仍会读取 legacy JSON snapshot 并可懒迁移。
+- `SQLiteRunStore` 是默认后端，写入 `~/.austere/runs.sqlite3`；它把 run metadata、state、memory item、artifact、step、event 和 tool invocation journal 分表保存，autosave checkpoint 通过 `IncrementalRunStore.save_checkpoint()` 增量追加新 runtime 行。
+- `FileRunStore` 是 legacy / 可选后端，写入 `~/.austere/<run_id>/snapshot.json`；它的 tool invocation journal 写入同目录 `tool_invocations.jsonl` sidecar；默认 sqlite 后端仍会读取 legacy JSON snapshot 并可懒迁移。
 - `list_records()` 返回 `SavedRunRecord` 轻量投影；SQLite 后端从索引表读取，File 后端从 JSON snapshot 扫描。坏 snapshot / schema 不兼容记录会标记为 `corrupted`，直接 `load()` 会抛 `SnapshotDecodeError` / `SnapshotVersionError`。
 
 snapshot 不保存 graph、node、route callable、LLM/provider/executor 实例或 approval callback。恢复时由 app 层重新装配 graph。snapshot 的 graph metadata 会保存当前 `cwd`、完整 workspace 列表和工具模式，供 `/resume latest` 优先选择当前 workspace 的最近 run；没有匹配时才回退到全局最近 run。
 
 新 snapshot 只在顶层 `events` 中保存 graph-level events；step-scoped events 保存在各自 `Step.events`。restore 逻辑仍兼容旧 snapshot 中顶层保存完整事件列表的格式。
+
+`austere/core/tools/journal.py` 定义 tool invocation journal 的公共记录和状态；SQLite 和 File 后端分别实现持久化。恢复时，started 但无结果的调用标为 `unknown_after_crash`，terminal journal 结果可补回缺失的 `ToolObservation`，未 started 的 pending call 保持可 `/resume`。
 
 ## Context 层
 

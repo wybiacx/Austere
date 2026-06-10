@@ -278,9 +278,11 @@ bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 ru
 --run-store-path ~/.austere            # run store 目录；sqlite 默认写 runs.sqlite3
 ```
 
-run 持久化默认使用 SQLite，数据库位于 `~/.austere/runs.sqlite3`。`SQLiteRunStore` 将 run metadata、state、memory item、artifact、step 和 event 分表保存；autosave checkpoint 会增量追加新 memory/step/event/artifact 行，并更新 run state 与索引元数据。`--run-store file` 可切回 legacy JSON snapshot 后端，写入 `~/.austere/<run_id>/snapshot.json`。默认 sqlite 后端仍会把旧 JSON snapshot 作为 migration 源：加载或列出时保留 legacy 记录，按 run id 命中旧记录后会懒迁移到 SQLite。
+run 持久化默认使用 SQLite，数据库位于 `~/.austere/runs.sqlite3`。`SQLiteRunStore` 将 run metadata、state、memory item、artifact、step、event 和 tool invocation journal 分表保存；autosave checkpoint 会增量追加新 memory/step/event/artifact 行，并更新 run state 与索引元数据。`--run-store file` 可切回 legacy JSON snapshot 后端，写入 `~/.austere/<run_id>/snapshot.json`，对应工具调用 journal 以 sidecar JSONL 写入 `~/.austere/<run_id>/tool_invocations.jsonl`。默认 sqlite 后端仍会把旧 JSON snapshot 作为 migration 源：加载或列出时保留 legacy 记录，按 run id 命中旧记录后会懒迁移到 SQLite。
 
 保存时会记录当前 `cwd`、完整 workspace 列表和工具模式；`--resume` / `/resume latest` 会优先加载与当前 workspace 匹配的最近 run，找不到匹配时才回退到全局最近 run，并在 REPL 中提示 fallback。`/runs` 读取 `SavedRunRecord` 轻量记录而不是恢复完整运行；SQLite 后端优先走索引表，默认展示最近 5 条，包含状态、当前节点、summary、主 workspace；无法解码或 schema 不兼容的 legacy snapshot 或 SQLite record 会显示为 `corrupted`，不会阻断列表。
+
+工具调用 journal 记录 `planned`、policy/approval 决策、`started`、完成/失败/拒绝/取消等状态。恢复时，已开始但没有持久化结果的调用会被标记为 `unknown_after_crash` 并补入 tool observation，避免盲目重试；已完成但尚未写入 memory 的调用会从 journal 恢复结果；尚未开始的 pending 调用仍可在 `/resume` 中继续。拒绝工具的 `continue_batch` / `continue_graph` 控制语义也会在恢复时保留。
 
 ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human` pause：快照中 `done=false`、`current_node="human"`，`/runs` 会显示 `waiting`。这类 run 加载后不会自动 `/resume`，需要输入下一条普通消息继续对话。已完成的历史 run 可以用 `/prune-runs --done` 清理；单个 run 可以用 `/delete-run <RUN_ID>` 删除。
 
@@ -436,6 +438,6 @@ asyncio.run(main())
 
 - resume 粒度是 node boundary，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续，而不是直接 `/resume`。plan clarification/review 需要前端回调，headless clarification 默认 defer、review 默认 cancel。
 - 手动停止 LLM stream 会保存 partial assistant message 和 interrupted metadata，但恢复仍从下一个用户输入或 node boundary 语义继续，不做 token 级续写。
-- 危险工具调用还没有完整 invocation journal，因此不保证 mid-tool crash 的 exactly-once 语义。
+- 工具调用 journal 能区分未开始、已完成但未写入 memory、以及已开始但结果未知的调用；它会避免自动重试 unknown 调用，但仍不保证外部副作用工具的 exactly-once 语义。
 - bash sandbox 依赖 Linux `unshare --net` 做网络隔离；host 模式有路径检查、命令 blocklist、资源限制、敏感 env 过滤和输出截断，但不是完整文件系统沙箱。Windows 使用 `shell_server`/`shell` 工具，默认只支持 host 模式。
 - `--trust` 把 blocklist 放宽到仅 hard red line，它**不是安全边界**：放开内联解释器后路径守卫只剩 best-effort（运行时构造的越界路径会漏过），host 模式没有 OS 隔离，所以 trust 下的实际防线是逐条人工审批；不可信自动化应使用 sandbox 模式（trust 下仍保留 `unshare --net` 与隔离临时目录）。

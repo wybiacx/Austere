@@ -99,10 +99,16 @@ ReAct context builder 会过滤 `plan_internal=True` 的 memory item，只保留
 ~/.austere/runs.sqlite3
 ```
 
-SQLite schema 将 run metadata、state、memory item、artifact、step 和 event 分表保存，并为 `/runs`、状态和时间查询保留索引。autosave checkpoint 走 `IncrementalRunStore.save_checkpoint()`：每个 node boundary 更新 run state 和 metadata，并只追加新 memory/step/event/artifact 行。`FileRunStore` 仍可通过 `--run-store file` 使用，写入 legacy JSON snapshot：
+SQLite schema 将 run metadata、state、memory item、artifact、step、event 和 tool invocation journal 分表保存，并为 `/runs`、状态和时间查询保留索引。autosave checkpoint 走 `IncrementalRunStore.save_checkpoint()`：每个 node boundary 更新 run state 和 metadata，并只追加新 memory/step/event/artifact 行。`FileRunStore` 仍可通过 `--run-store file` 使用，写入 legacy JSON snapshot：
 
 ```text
 ~/.austere/<run_id>/snapshot.json
+```
+
+File 后端的工具调用 journal 写在同目录 sidecar：
+
+```text
+~/.austere/<run_id>/tool_invocations.jsonl
 ```
 
 默认 sqlite 后端会把旧 JSON snapshot 作为 migration 源继续支持：直接加载旧 run 时会读取 legacy snapshot 并写入 SQLite；列表中同 run id 的 SQLite 记录优先于 legacy 记录。
@@ -122,6 +128,8 @@ snapshot 不序列化 `CompiledGraph`、node callable、LLM/provider/executor �
 `RunStore.list_records()` 提供轻量 `SavedRunRecord` 投影，供 `/runs`、`/prune-runs --done` 和 workspace-aware latest 选择使用。SQLite 后端从索引表读取 record，File 后端从 JSON snapshot 扫描 record。record 包含 run id、graph、状态、当前节点、更新时间、summary、主 workspace、完整 workspaces，以及坏快照/坏记录的错误文本。无法解码或 schema 不兼容的 snapshot / record 在 record 中标为 `corrupted`；直接 `load()` 同一 run 会抛 `SnapshotDecodeError` 或 `SnapshotVersionError`。
 
 如果运行在 LLM 已经写出 tool calls、但 tool result 尚未写入时中断，`RunState.data[InterruptStateKey.CANCEL_REASON]` 会保存中断原因。下一次普通用户输入会由 `AgentRuntimeV2.begin_turn()` 为所有 pending tool calls 补 synthetic denied `ToolObservation`，让 OpenAI-shaped chat history 重新合法；`/resume` 则继续同一个可执行的未完成运行。
+
+工具执行本身由 invocation journal 记录生命周期：`planned`、policy decision、approval required/approved/denied、`started`、completed/failed/denied/canceled，以及 `unknown_after_crash`。`ToolNode` 在执行前写 planned，`ToolExecutor.execute()` 是后续 policy、approval、provider invoke 和 terminal 状态的唯一入口。恢复时，如果调用已经 `started` 但没有 terminal result，会标记为 `unknown_after_crash` 并补入 warning observation；如果 terminal result 已进 journal 但还没进入 memory，会恢复缺失的 `ToolObservation`；尚未开始的 pending call 保留给 `/resume`。被拒绝工具的 `continue_batch` / `continue_graph` 语义会随 journal 恢复。
 
 ReAct 的普通最终回复会路由到 `HumanNode`，暂停在 `current_node="human"` 并设置 `awaiting_human`。这是等待用户输入的 pause，不是完成状态：snapshot 中 `done=false`，`/runs` 显示 `waiting`。加载 waiting run 后，用户输入下一条普通消息时会设置 `human_input_ready`，再从 `human -> gate` 继续。
 

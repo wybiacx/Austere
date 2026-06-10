@@ -31,6 +31,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - M5：实现 schema-versioned run snapshot、`FileRunStore`、node-boundary checkpoint/resume、`/runs`、`/save`、`/resume` 和 CLI `--resume`。
 - M5 后续硬化：pending tool calls 中断后记录 `InterruptStateKey.CANCEL_REASON`，下一次 redirect prompt 前合成 denied tool observations；snapshot 顶层事件去重，只保留 graph-level events；TUI 支持 `Esc` 停止当前轮；ReAct 引入 `HumanNode` 和 graph pause，让普通最终回复后等待下一条用户输入；saved-run 列表、删除、done pruning、workspace-aware latest resume 和坏快照 reporting 已落地。
 - M5 持久化演进：`SQLiteRunStore` 成为默认后端，写入 `~/.austere/runs.sqlite3`；autosave checkpoint 走增量写入，`/runs` 从 SQLite 索引记录读取。`FileRunStore` 保留为 `--run-store file` 的 legacy JSON 后端，旧 `~/.austere/<run_id>/snapshot.json` 可作为 migration 源懒加载。
+- Tool invocation journal 第一版：`ToolNode` / `ToolExecutor` 记录 planned、policy/approval、started 和 terminal 状态；SQLite 后端写入数据库表，File 后端写入 `tool_invocations.jsonl` sidecar；恢复可补 missing terminal observations、标记 `unknown_after_crash`，并保留拒绝路径的 batch/graph 控制语义。
 - M6：产品化 planner 子图（`@planner <task>` / `/plan <task>`）；planner 只使用 safe/read-only tools，前端提供独立 clarification 和 plan review，approve 后把批准计划交给 ReAct 执行，clarify/reject/chat 回到 planner 修订。
 - SDK 第一版：新增 `austere/api/` 公共边界，提供 `austere.ask`、`austere.Client`、结构化 result types 和 SDK 错误类型；`austere.app.factory` 负责复用 app 层配置装配 headless runtime。
 
@@ -88,7 +89,7 @@ REPL 中普通输入走 ReAct；`@planner <task>` 和 `/plan <task>` 会进入 p
 
 - 是否继续为更多特定多阶段 graph 增加产品化 CLI mode，或把当前 planner 入口抽象成通用 subgraph entrypoint。
 - 是否引入 `HumanApprovalNode`，以及是否把当前 ReAct `human` pause 扩展成更通用的多类人工输入节点。
-- 是否增加 tool invocation journal，尤其是 `WRITES_FS` / `RUNS_CODE` 崩溃后的 exactly-once 或人工确认语义。
+- 是否继续扩展 tool invocation journal 的人工 resolve、审计视图和外部副作用 exactly-once / at-least-once 用户确认语义。
 - artifact store 是否增加文件系统或对象存储后端。
 - compact 是否支持 rolling multi-summary 和更精细的 tool schema 预算策略。
 - bash sandbox 是否升级到真正的文件系统隔离；Windows shell 是否引入 OS-specific sandbox。
