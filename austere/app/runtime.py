@@ -16,6 +16,7 @@ from austere.core.llm import LLMFactory, LLMRecordingConfig, ModelRouter, Single
 from austere.core.llm.recording import OpenAICompatibleRecordingLLM, default_llm_kwargs
 from austere.core.persistence import (
     FileRunStore,
+    FileToolInvocationJournal,
     IncrementalRunStore,
     RunSnapshot,
     RunStore,
@@ -447,6 +448,8 @@ class AgentRuntimeV2:
     def _build_tool_journal(self) -> ToolInvocationJournal:
         if isinstance(self.run_store, SQLiteRunStore):
             return SQLiteToolInvocationJournal(self.run_store.db_path)
+        if isinstance(self.run_store, FileRunStore):
+            return FileToolInvocationJournal(self.run_store.root)
         return NullToolInvocationJournal()
 
     def _reconcile_tool_journal_after_load(self) -> None:

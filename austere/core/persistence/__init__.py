@@ -11,10 +11,17 @@ from austere.core.persistence.snapshot import (
     SnapshotGraph,
 )
 from austere.core.persistence.sqlite_store import SQLiteRunStore, SQLiteToolInvocationJournal
-from austere.core.persistence.store import FileRunStore, IncrementalRunStore, RunStore, SavedRunRecord
+from austere.core.persistence.store import (
+    FileRunStore,
+    FileToolInvocationJournal,
+    IncrementalRunStore,
+    RunStore,
+    SavedRunRecord,
+)
 
 __all__ = [
     "FileRunStore",
+    "FileToolInvocationJournal",
     "IncrementalRunStore",
     "PersistenceError",
     "RunSnapshot",

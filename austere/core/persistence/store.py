@@ -3,13 +3,34 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
-from austere.core.persistence.codec import snapshot_from_dict, snapshot_to_dict
+from austere.core.persistence.codec import (
+    _decode_tool_result,
+    _decode_value,
+    _encode_tool_result,
+    _encode_value,
+    snapshot_from_dict,
+    snapshot_to_dict,
+)
 from austere.core.persistence.errors import SnapshotDecodeError, SnapshotVersionError
 from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot
+from austere.core.tools.approval import ToolApprovalResult
+from austere.core.tools.journal import (
+    ToolInvocationRecord,
+    ToolInvocationStatus,
+    decode_approval_result,
+    decode_policy_result,
+    encode_approval_result,
+    encode_policy_result,
+    finished_status,
+)
+from austere.core.tools.policy import PolicyResult
+from austere.core.tools.providers.base import RiskLevel
+from austere.core.tools.result import ToolResult
 
 RunStatus = Literal["done", "waiting", "incomplete", "corrupted"]
 
@@ -116,10 +137,13 @@ class FileRunStore:
         run_dir = self._run_dir(run_id)
         snapshot = run_dir / "snapshot.json"
         tmp = run_dir / "snapshot.json.tmp"
+        journal = run_dir / "tool_invocations.jsonl"
         if snapshot.exists():
             snapshot.unlink()
         if tmp.exists():
             tmp.unlink()
+        if journal.exists():
+            journal.unlink()
         try:
             run_dir.rmdir()
         except FileNotFoundError:
@@ -234,3 +258,203 @@ def validate_run_id(run_id: str) -> None:
         raise ValueError(f"invalid run id: {run_id!r}")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", run_id):
         raise ValueError(f"invalid run id: {run_id!r}")
+
+
+@dataclass
+class FileToolInvocationJournal:
+    root: Path | str = Path.home() / ".austere"
+
+    def __post_init__(self) -> None:
+        self.root = Path(self.root).expanduser()
+
+    def record_planned(self, record: ToolInvocationRecord) -> None:
+        existing = self.get(record.invocation_id)
+        if existing is not None:
+            return
+        self._append(record)
+
+    def record_policy_decided(self, invocation_id: str, policy: PolicyResult) -> None:
+        self._update(invocation_id, ToolInvocationStatus.POLICY_DECIDED, policy=policy)
+
+    def record_approval_required(self, invocation_id: str) -> None:
+        self._update(invocation_id, ToolInvocationStatus.APPROVAL_REQUIRED)
+
+    def record_approval_decided(self, invocation_id: str, approval: ToolApprovalResult) -> None:
+        status = ToolInvocationStatus.APPROVED if approval.approved else ToolInvocationStatus.DENIED
+        self._update(invocation_id, status, approval=approval)
+
+    def record_started(self, invocation_id: str) -> None:
+        now = time.time()
+        self._update(invocation_id, ToolInvocationStatus.STARTED, started_at=now, updated_at=now)
+
+    def record_finished(self, invocation_id: str, result: ToolResult) -> None:
+        now = time.time()
+        self._update(
+            invocation_id,
+            finished_status(result),
+            result=result,
+            finished_at=now,
+            updated_at=now,
+        )
+
+    def record_canceled(self, invocation_id: str, reason: str) -> None:
+        result = ToolResult(status="denied", text=f"Tool execution was canceled: {reason}", metadata={"reason": reason})
+        now = time.time()
+        self._update(
+            invocation_id,
+            ToolInvocationStatus.CANCELED,
+            result=result,
+            finished_at=now,
+            updated_at=now,
+        )
+
+    def mark_unknown_after_crash(self, run_id: str) -> list[ToolInvocationRecord]:
+        marked: list[ToolInvocationRecord] = []
+        for record in self.records_for_run(run_id):
+            if record.status != ToolInvocationStatus.STARTED:
+                continue
+            now = time.time()
+            result = ToolResult(
+                status="error",
+                text="Tool may have executed, but Austere crashed before the result was persisted.",
+                metadata={"unknown_after_crash": True},
+            )
+            updated = replace(
+                record,
+                status=ToolInvocationStatus.UNKNOWN_AFTER_CRASH,
+                result=result,
+                updated_at=now,
+                finished_at=now,
+            )
+            self._append(updated)
+            marked.append(updated)
+        return marked
+
+    def open_invocations(self, run_id: str) -> list[ToolInvocationRecord]:
+        open_statuses = {
+            ToolInvocationStatus.PLANNED,
+            ToolInvocationStatus.POLICY_DECIDED,
+            ToolInvocationStatus.APPROVAL_REQUIRED,
+            ToolInvocationStatus.APPROVED,
+            ToolInvocationStatus.STARTED,
+        }
+        return [record for record in self.records_for_run(run_id) if record.status in open_statuses]
+
+    def records_for_run(self, run_id: str) -> list[ToolInvocationRecord]:
+        records: dict[str, ToolInvocationRecord] = {}
+        for record in self._read_records(run_id):
+            records[record.invocation_id] = record
+        return sorted(records.values(), key=lambda record: (record.created_at, record.batch_index))
+
+    def get(self, invocation_id: str) -> ToolInvocationRecord | None:
+        run_id = _run_id_from_invocation_id(invocation_id)
+        if run_id is None:
+            return None
+        for record in self.records_for_run(run_id):
+            if record.invocation_id == invocation_id:
+                return record
+        return None
+
+    def _update(self, invocation_id: str, status: ToolInvocationStatus, **changes: Any) -> None:
+        record = self.get(invocation_id)
+        if record is None:
+            return
+        changes.setdefault("updated_at", time.time())
+        self._append(replace(record, status=status, **changes))
+
+    def _append(self, record: ToolInvocationRecord) -> None:
+        path = self._journal_path(record.run_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(_encode_invocation_record(record), ensure_ascii=False, sort_keys=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(line)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def _read_records(self, run_id: str) -> list[ToolInvocationRecord]:
+        path = self._journal_path(run_id)
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            return []
+        records: list[ToolInvocationRecord] = []
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                records.append(_decode_invocation_record(json.loads(line)))
+            except Exception:
+                continue
+        return records
+
+    def _journal_path(self, run_id: str) -> Path:
+        validate_run_id(run_id)
+        root = self.root.resolve(strict=False)
+        run_dir = (root / run_id).resolve(strict=False)
+        try:
+            run_dir.relative_to(root)
+        except ValueError as exc:
+            raise ValueError(f"invalid run id: {run_id!r}") from exc
+        return run_dir / "tool_invocations.jsonl"
+
+
+def _run_id_from_invocation_id(invocation_id: str) -> str | None:
+    run_id, sep, _rest = invocation_id.partition(":")
+    if not sep:
+        return None
+    try:
+        validate_run_id(run_id)
+    except ValueError:
+        return None
+    return run_id
+
+
+def _encode_invocation_record(record: ToolInvocationRecord) -> dict[str, Any]:
+    return {
+        "invocation_id": record.invocation_id,
+        "run_id": record.run_id,
+        "step_id": record.step_id,
+        "node_id": record.node_id,
+        "tool_call_id": record.tool_call_id,
+        "batch_index": record.batch_index,
+        "tool_name": record.tool_name,
+        "arguments": _encode_value(record.arguments),
+        "risk": record.risk.value if record.risk is not None else "",
+        "provider": record.provider,
+        "status": record.status.value,
+        "policy": encode_policy_result(record.policy),
+        "approval": encode_approval_result(record.approval),
+        "result": _encode_tool_result(record.result) if record.result is not None else {},
+        "attempt": record.attempt,
+        "created_at": record.created_at,
+        "updated_at": record.updated_at,
+        "started_at": record.started_at,
+        "finished_at": record.finished_at,
+    }
+
+
+def _decode_invocation_record(data: dict[str, Any]) -> ToolInvocationRecord:
+    risk_value = str(data.get("risk") or "")
+    result_data = data.get("result") or {}
+    return ToolInvocationRecord(
+        invocation_id=str(data["invocation_id"]),
+        run_id=str(data["run_id"]),
+        step_id=str(data.get("step_id", "")),
+        node_id=str(data.get("node_id", "")),
+        tool_call_id=str(data.get("tool_call_id", "")),
+        batch_index=int(data.get("batch_index", 0)),
+        tool_name=str(data.get("tool_name", "")),
+        arguments=_decode_value(data.get("arguments", {})) or {},
+        risk=RiskLevel(risk_value) if risk_value else None,
+        provider=str(data.get("provider", "")),
+        status=ToolInvocationStatus(str(data.get("status", ToolInvocationStatus.PLANNED.value))),
+        policy=decode_policy_result(data.get("policy") or {}),
+        approval=decode_approval_result(data.get("approval") or {}),
+        result=_decode_tool_result(result_data) if result_data else None,
+        attempt=int(data.get("attempt", 1)),
+        created_at=float(data.get("created_at", 0.0)),
+        updated_at=float(data.get("updated_at", 0.0)),
+        started_at=float(data["started_at"]) if data.get("started_at") is not None else None,
+        finished_at=float(data["finished_at"]) if data.get("finished_at") is not None else None,
+    )

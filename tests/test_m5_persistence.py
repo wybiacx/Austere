@@ -12,6 +12,7 @@ from austere.core.orchestration.graph import Edge, Graph
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.persistence import (
     FileRunStore,
+    FileToolInvocationJournal,
     SnapshotDecodeError,
     SnapshotVersionError,
     restore_run,
@@ -23,7 +24,9 @@ from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.call import ToolCall
+from austere.core.tools.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.observation import ToolObservation
+from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.result import ToolResult
 
 
@@ -183,6 +186,86 @@ def test_m5_file_run_store_saves_loads_lists_and_deletes(tmp_path):
 
     store.delete("run_m5")
     assert store.list() == []
+
+
+def test_m5_file_tool_invocation_journal_round_trips_lifecycle(tmp_path):
+    journal = FileToolInvocationJournal(tmp_path / "runs")
+    record = ToolInvocationRecord(
+        invocation_id="run_file_journal:step_1:call_1:1",
+        run_id="run_file_journal",
+        step_id="step_1",
+        node_id="tools",
+        tool_call_id="call_1",
+        batch_index=0,
+        tool_name="bash",
+        arguments={"command": "echo ok"},
+        risk=RiskLevel.RUNS_CODE,
+        provider="local",
+    )
+
+    journal.record_planned(record)
+    journal.record_started(record.invocation_id)
+    journal.record_finished(record.invocation_id, ToolResult(status="ok", text="ok"))
+
+    restored = journal.get(record.invocation_id)
+    assert restored is not None
+    assert restored.status == ToolInvocationStatus.COMPLETED
+    assert restored.result.text == "ok"
+    assert restored.arguments == {"command": "echo ok"}
+    assert restored.risk == RiskLevel.RUNS_CODE
+    assert [item.invocation_id for item in journal.records_for_run("run_file_journal")] == [record.invocation_id]
+
+    journal_path = tmp_path / "runs" / "run_file_journal" / "tool_invocations.jsonl"
+    assert len(journal_path.read_text(encoding="utf-8").splitlines()) == 3
+
+
+def test_m5_file_tool_invocation_journal_marks_started_unknown_after_crash(tmp_path):
+    journal = FileToolInvocationJournal(tmp_path / "runs")
+    record = ToolInvocationRecord(
+        invocation_id="run_file_unknown:step_1:call_1:1",
+        run_id="run_file_unknown",
+        step_id="step_1",
+        node_id="tools",
+        tool_call_id="call_1",
+        batch_index=0,
+        tool_name="bash",
+        arguments={"command": "touch x"},
+        risk=RiskLevel.RUNS_CODE,
+        provider="local",
+    )
+    journal.record_planned(record)
+    journal.record_started(record.invocation_id)
+
+    marked = journal.mark_unknown_after_crash("run_file_unknown")
+
+    assert [record.invocation_id for record in marked] == ["run_file_unknown:step_1:call_1:1"]
+    restored = journal.get(record.invocation_id)
+    assert restored.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH
+    assert restored.result.status == "error"
+    assert restored.result.metadata["unknown_after_crash"] is True
+
+
+def test_m5_file_run_store_delete_removes_tool_invocation_sidecar(tmp_path):
+    store = FileRunStore(tmp_path / "runs")
+    snapshot = snapshot_run(Run(id="run_with_journal", memory=MemoryStore()), graph_name="react")
+    store.save(snapshot)
+    journal = FileToolInvocationJournal(tmp_path / "runs")
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id="run_with_journal:step_1:call_1:1",
+            run_id="run_with_journal",
+            step_id="step_1",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "echo ok"},
+        )
+    )
+
+    store.delete("run_with_journal")
+
+    assert not (tmp_path / "runs" / "run_with_journal").exists()
 
 
 def test_m5_file_run_store_lists_records_and_marks_corrupted_snapshots(tmp_path):

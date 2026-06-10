@@ -20,7 +20,13 @@ from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.llm_node import LLMNode
 from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
 from austere.core.orchestration.nodes.tool_node import ToolNode
-from austere.core.persistence import SQLiteRunStore, SQLiteToolInvocationJournal, snapshot_run
+from austere.core.persistence import (
+    FileRunStore,
+    FileToolInvocationJournal,
+    SQLiteRunStore,
+    SQLiteToolInvocationJournal,
+    snapshot_run,
+)
 from austere.core.prompts.catalog import REACT_FINAL_ANSWER_PROMPT, REACT_IDENTITY_PROMPT
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import HumanStateKey, is_awaiting_human
@@ -840,6 +846,47 @@ def test_runtime_load_marks_started_tool_invocation_unknown_and_clears_pending(t
     assert observation.result.status == "error"
     assert "may have executed" in observation.result.text
     assert any(event.kind == EventKind.TOOL_INVOCATION_UNKNOWN for event in runtime.run.events)
+
+
+def test_runtime_load_uses_file_tool_invocation_journal_for_file_run_store(tmp_path):
+    store = FileRunStore(tmp_path / "runs")
+    run = Run(id="run_file_runtime", memory=MemoryStore())
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [ToolCall(id="call_1", name="bash", arguments='{"command": "touch x"}')]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = FileToolInvocationJournal(tmp_path / "runs")
+    invocation_id = "run_file_runtime:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_file_runtime",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "touch x"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="local",
+        )
+    )
+    journal.record_started(invocation_id)
+
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instructions=InstructionBundle(),
+        run_store_path=tmp_path / "runs",
+        run_store=store,
+    )
+    runtime.load_run("run_file_runtime")
+
+    assert isinstance(runtime.tool_journal, FileToolInvocationJournal)
+    assert runtime.run.state.pending_tool_calls == []
+    restored = runtime.tool_journal.get(invocation_id)
+    assert restored.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH
+    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    assert len(tool_items) == 1
+    assert tool_items[0].content.result.metadata["unknown_after_crash"] is True
 
 
 def test_runtime_load_recovers_completed_journal_result_missing_from_memory(tmp_path):
