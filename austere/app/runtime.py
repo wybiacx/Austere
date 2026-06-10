@@ -14,7 +14,7 @@ from austere.core.context.memory_store import MemoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
 from austere.core.llm import LLMFactory, LLMRecordingConfig, ModelRouter, SingleModelRouter
 from austere.core.llm.recording import OpenAICompatibleRecordingLLM, default_llm_kwargs
-from austere.core.persistence import FileRunStore, RunSnapshot, restore_run, snapshot_run
+from austere.core.persistence import FileRunStore, RunSnapshot, SavedRunRecord, restore_run, snapshot_run
 from austere.core.prompts.model import PromptLayer
 from austere.core.prompts.profiles import compact_profile, react_profile
 from austere.core.runtime.human import (
@@ -88,6 +88,7 @@ class AgentRuntimeV2:
     executor: ToolExecutor = field(init=False, default=None)
     approval_callback: object = field(init=False, default=None)
     _active_configs: list[MCPServerConfig] = field(init=False, default_factory=list)
+    latest_run_used_workspace_fallback: bool = field(init=False, default=False)
 
     def __post_init__(self) -> None:
         if self.max_auto_steps is None:
@@ -280,6 +281,7 @@ class AgentRuntimeV2:
             self.run,
             graph_name=graph_name,
             graph_version=graph_version,
+            graph_metadata=self._snapshot_metadata(),
         )
 
     def save_run(self, *, graph_name: str = "plannable_react", graph_version: int = 1) -> RunSnapshot:
@@ -294,19 +296,45 @@ class AgentRuntimeV2:
     def list_saved_runs(self) -> list[RunSnapshot]:
         return self.run_store.list()
 
+    def list_saved_run_records(self) -> list[SavedRunRecord]:
+        return self.run_store.list_records()
+
+    def delete_saved_run(self, run_id: str) -> None:
+        self.run_store.delete(run_id)
+
+    def prune_done_runs(self) -> int:
+        count = 0
+        for record in self.list_saved_run_records():
+            if record.status != "done":
+                continue
+            self.run_store.delete(record.run_id)
+            count += 1
+        return count
+
     def load_run(self, run_id: str) -> RunSnapshot:
         snapshot = self.run_store.load(run_id)
         self.run = restore_run(snapshot)
         self.memory = self.run.memory
         self.force_compact = False
+        self.latest_run_used_workspace_fallback = False
         return snapshot
 
     def load_latest_run(self) -> RunSnapshot:
-        snapshots = self.list_saved_runs()
-        if not snapshots:
+        records = [record for record in self.list_saved_run_records() if record.status != "corrupted"]
+        if not records:
             raise FileNotFoundError("no saved runs")
-        latest = max(snapshots, key=lambda snapshot: snapshot.updated_at)
-        return self.load_run(latest.run_id)
+        current_workspaces = set(self._current_workspace_keys())
+        workspace_matches = [
+            record
+            for record in records
+            if any(self._normalize_workspace_key(workspace) in current_workspaces for workspace in record.workspaces)
+        ]
+        candidates = workspace_matches or records
+        latest = max(candidates, key=lambda record: record.updated_at)
+        used_fallback = not bool(workspace_matches)
+        snapshot = self.load_run(latest.run_id)
+        self.latest_run_used_workspace_fallback = used_fallback
+        return snapshot
 
     @property
     def instruction_layers(self) -> tuple[PromptLayer, ...]:
@@ -334,6 +362,25 @@ class AgentRuntimeV2:
         if self.mcp_workspace:
             return [Path(path) for path in self.mcp_workspace]
         return [cwd]
+
+    def _snapshot_metadata(self) -> dict[str, object]:
+        cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
+        workspaces = self._instruction_workspaces(cwd)
+        return {
+            "cwd": str(cwd.resolve(strict=False)),
+            "workspaces": [str(path.resolve(strict=False)) for path in workspaces],
+            "tool_mode": self._effective_tool_mode(),
+        }
+
+    def _current_workspace_keys(self) -> list[str]:
+        metadata = self._snapshot_metadata()
+        workspaces = metadata.get("workspaces")
+        if isinstance(workspaces, list) and workspaces:
+            return [self._normalize_workspace_key(str(path)) for path in workspaces]
+        return [self._normalize_workspace_key(str(metadata.get("cwd", "")))]
+
+    def _normalize_workspace_key(self, path: str) -> str:
+        return str(Path(path).expanduser().resolve(strict=False))
 
     def _execution_tools_enabled(self) -> bool:
         return True

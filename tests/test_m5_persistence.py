@@ -12,6 +12,7 @@ from austere.core.orchestration.graph import Edge, Graph
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.persistence import (
     FileRunStore,
+    SnapshotDecodeError,
     SnapshotVersionError,
     restore_run,
     snapshot_run,
@@ -181,6 +182,75 @@ def test_m5_file_run_store_saves_loads_lists_and_deletes(tmp_path):
     assert [item.run_id for item in store.list()] == ["run_m5"]
 
     store.delete("run_m5")
+    assert store.list() == []
+
+
+def test_m5_file_run_store_lists_records_and_marks_corrupted_snapshots(tmp_path):
+    store = FileRunStore(tmp_path / "runs")
+    snapshot = snapshot_run(_make_run(), graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    store.save(snapshot)
+    bad_dir = tmp_path / "runs" / "bad-run"
+    bad_dir.mkdir(parents=True)
+    (bad_dir / "snapshot.json").write_text("{not json", encoding="utf-8")
+
+    records = store.list_records()
+
+    assert [(record.run_id, record.status) for record in records] == [
+        ("bad-run", "corrupted"),
+        ("run_m5", "incomplete"),
+    ]
+    assert records[0].error
+    assert records[1].graph_name == "react"
+    assert records[1].workspace == "/workspace"
+    assert records[1].workspaces == ("/workspace",)
+    assert records[1].summary == "<summary>report created</summary>"
+    assert [snapshot.run_id for snapshot in store.list()] == ["run_m5"]
+
+
+def test_m5_file_run_store_record_summary_falls_back_to_first_user_message(tmp_path):
+    store = FileRunStore(tmp_path / "runs")
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "please inspect the parser\nand summarize risks"})
+    snapshot = snapshot_run(Run(id="run_summary_fallback", memory=memory), graph_name="react")
+    store.save(snapshot)
+
+    records = store.list_records()
+
+    assert records[0].summary == "please inspect the parser and summarize risks"
+
+
+def test_m5_file_run_store_load_reports_decode_and_version_errors(tmp_path):
+    store = FileRunStore(tmp_path / "runs")
+    bad_dir = tmp_path / "runs" / "bad-json"
+    bad_dir.mkdir(parents=True)
+    (bad_dir / "snapshot.json").write_text("{bad", encoding="utf-8")
+
+    with pytest.raises(SnapshotDecodeError, match="failed to read saved run"):
+        store.load("bad-json")
+
+    version_dir = tmp_path / "runs" / "bad-version"
+    version_dir.mkdir(parents=True)
+    version_snapshot = snapshot_to_dict(snapshot_run(_make_run()))
+    version_snapshot["run_id"] = "bad-version"
+    version_snapshot["schema_version"] = 999
+    (version_dir / "snapshot.json").write_text(json.dumps(version_snapshot), encoding="utf-8")
+
+    with pytest.raises(SnapshotVersionError, match="unsupported snapshot schema version"):
+        store.load("bad-version")
+
+
+def test_m5_file_run_store_delete_does_not_remove_unknown_files(tmp_path):
+    store = FileRunStore(tmp_path / "runs")
+    snapshot = snapshot_run(_make_run(), graph_name="react")
+    store.save(snapshot)
+    run_dir = tmp_path / "runs" / "run_m5"
+    extra = run_dir / "keep.txt"
+    extra.write_text("do not delete", encoding="utf-8")
+
+    store.delete("run_m5")
+
+    assert extra.exists()
+    assert run_dir.exists()
     assert store.list() == []
 
 

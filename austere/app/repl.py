@@ -23,6 +23,7 @@ from austere.app.views import (
     build_summary_view,
     build_tools_view,
 )
+from austere.core.persistence import PersistenceError
 from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 
@@ -125,6 +126,28 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
     if cmd == "/runs":
         frontend.print_runs(build_runs_view(runtime))
         return None
+    if cmd == "/delete-run":
+        if len(parts) != 2 or parts[1].lower() == "latest":
+            frontend.print_info("usage: /delete-run <run_id>")
+            frontend.print_blank()
+            return None
+        try:
+            runtime.delete_saved_run(parts[1])
+        except ValueError as exc:
+            frontend.print_error(str(exc))
+            return None
+        frontend.print_info(f"deleted run: {parts[1]}")
+        frontend.print_blank()
+        return None
+    if cmd == "/prune-runs":
+        if len(parts) != 2 or parts[1] != "--done":
+            frontend.print_info("usage: /prune-runs --done")
+            frontend.print_blank()
+            return None
+        count = runtime.prune_done_runs()
+        frontend.print_info(f"deleted {count} completed run(s).")
+        frontend.print_blank()
+        return None
     if cmd == "/resume":
         if len(parts) >= 2:
             await _load_for_resume(runtime, parts[1], frontend)
@@ -157,11 +180,18 @@ async def _load_for_resume(runtime: AgentRuntimeV2, run_id: str, frontend: Front
     except ValueError as exc:
         frontend.print_error(str(exc))
         return
+    except PersistenceError as exc:
+        frontend.print_error(f"saved run could not be loaded: {exc}")
+        return
     status = "done" if snapshot.state.get("done") else "incomplete"
     if is_waiting_for_human(runtime.run.state):
         status = "waiting"
     node = snapshot.state.get("current_node") or "-"
     frontend.print_info(f"loaded run: {snapshot.run_id} ({status}, node={node})")
+    if run_id == "latest" and runtime.latest_run_used_workspace_fallback:
+        frontend.print_info("no saved run matched the current workspace; loaded the latest saved run globally.")
+    for warning in _resume_warnings(runtime, snapshot):
+        frontend.print_info(f"warning: {warning}")
     frontend.print_run_replay(build_replay_view(runtime.run))
     if is_waiting_for_human(runtime.run.state):
         frontend.print_info("run is waiting for user input; type your next message to continue.")
@@ -176,6 +206,28 @@ async def _load_for_resume(runtime: AgentRuntimeV2, run_id: str, frontend: Front
         return
     frontend.print_info("run is already complete; nothing to resume.")
     frontend.print_blank()
+
+
+def _resume_warnings(runtime: AgentRuntimeV2, snapshot) -> list[str]:
+    warnings: list[str] = []
+    if snapshot.graph.name and snapshot.graph.name != "plannable_react":
+        warnings.append(f"snapshot graph is {snapshot.graph.name!r}; current graph is 'plannable_react'")
+    if snapshot.graph.version != 1:
+        warnings.append(f"snapshot graph version is {snapshot.graph.version}; current graph version is 1")
+    missing_tools = _missing_pending_tools(runtime)
+    if missing_tools:
+        warnings.append(f"pending tool call(s) reference unavailable tool(s): {', '.join(missing_tools)}")
+    return warnings
+
+
+def _missing_pending_tools(runtime: AgentRuntimeV2) -> list[str]:
+    executor = getattr(runtime, "executor", None)
+    provider = getattr(executor, "provider", None)
+    if provider is None:
+        return []
+    available = {definition.name for definition in provider.list()}
+    names = sorted({call.name for call in runtime.run.state.pending_tool_calls if call.name not in available})
+    return names
 
 
 def _print_exit_resume_hint(runtime: AgentRuntimeV2, frontend: Frontend) -> None:

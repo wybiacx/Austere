@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from rich.console import Group
 from rich.markdown import Markdown
 from rich.padding import Padding
@@ -73,6 +75,8 @@ def print_help() -> None:
         ("/save", "save current run snapshot"),
         ("/runs", "list saved run snapshots"),
         ("/resume [id|latest]", "load a run; continue if executable"),
+        ("/delete-run <id>", "delete a saved run snapshot"),
+        ("/prune-runs --done", "delete completed run snapshots"),
         ("/approval", "cycle approval mode: manual / fs auto / auto (shift+tab)"),
     ]
     console.print()
@@ -245,14 +249,22 @@ def print_runs(view: RunsView) -> None:
     console.print(section_rule(f"runs · {len(view.runs)}"))
     if not view.runs:
         console.print(Text("no saved runs.", style="muted"))
-    for run in view.runs:
+    for index, run in enumerate(view.runs):
+        if index:
+            console.print(section_rule())
         pairs = [
             ("run", run.run_id),
             ("graph", run.graph_name),
             ("status", run.status),
             ("node", run.current_node),
-            ("updated", f"{run.updated_at:.0f}"),
+            ("updated", _format_time(run.updated_at)),
         ]
+        if run.summary:
+            pairs.append(("summary", run.summary))
+        if run.workspace:
+            pairs.append(("workspace", run.workspace))
+        if run.error:
+            pairs.append(("error", run.error))
         console.print(key_value_lines(pairs, key_style="muted", val_style="body"))
     console.print(section_rule())
     console.print()
@@ -307,3 +319,9 @@ def print_blank() -> None:
 
 def print_group(*renderables) -> None:
     get_console().print(Group(*renderables))
+
+
+def _format_time(ts: float) -> str:
+    if ts <= 0:
+        return "-"
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")

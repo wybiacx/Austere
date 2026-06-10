@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 
 import pytest
@@ -417,6 +418,22 @@ def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
     assert [item.run_id for item in restored.list_saved_runs()] == [snapshot.run_id]
 
 
+def test_runtime_v2_save_run_records_workspace_metadata(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+        instruction_cwd=workspace,
+    )
+
+    snapshot = runtime.save_run()
+
+    assert snapshot.graph.metadata["cwd"] == str(workspace.resolve())
+    assert snapshot.graph.metadata["workspaces"] == [str(workspace.resolve())]
+    assert snapshot.graph.metadata["tool_mode"] == "host"
+
+
 def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
@@ -438,6 +455,101 @@ def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
     assert loaded.run_id == newer.run_id
     assert loaded.run_id != older.run_id
     assert list(restored.memory.items())[0].content == {"role": "user", "content": "newer"}
+
+
+def test_runtime_v2_loads_latest_matching_current_workspace_before_global_latest(tmp_path):
+    first_workspace = tmp_path / "first"
+    second_workspace = tmp_path / "second"
+    first_workspace.mkdir()
+    second_workspace.mkdir()
+    first = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+        instruction_cwd=first_workspace,
+    )
+    first.memory.append_message({"role": "user", "content": "first"})
+    first_saved = first.save_run()
+    time.sleep(0.001)
+
+    second = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+        instruction_cwd=second_workspace,
+    )
+    second.memory.append_message({"role": "user", "content": "second"})
+    second.save_run()
+
+    restored = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+        instruction_cwd=first_workspace,
+    )
+    loaded = restored.load_latest_run()
+
+    assert loaded.run_id == first_saved.run_id
+    assert restored.latest_run_used_workspace_fallback is False
+    assert list(restored.memory.items())[0].content == {"role": "user", "content": "first"}
+
+
+def test_runtime_v2_loads_latest_matching_non_primary_workspace_before_global_latest(tmp_path):
+    primary_workspace = tmp_path / "primary"
+    shared_workspace = tmp_path / "shared"
+    other_workspace = tmp_path / "other"
+    primary_workspace.mkdir()
+    shared_workspace.mkdir()
+    other_workspace.mkdir()
+    matching = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+        instruction_cwd=primary_workspace,
+        mcp_workspace=[str(primary_workspace), str(shared_workspace)],
+    )
+    matching.memory.append_message({"role": "user", "content": "shared"})
+    matching_saved = matching.save_run()
+    time.sleep(0.001)
+
+    global_latest = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+        instruction_cwd=other_workspace,
+    )
+    global_latest.memory.append_message({"role": "user", "content": "other"})
+    global_latest.save_run()
+
+    restored = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+        instruction_cwd=shared_workspace,
+    )
+    loaded = restored.load_latest_run()
+
+    assert loaded.run_id == matching_saved.run_id
+    assert restored.latest_run_used_workspace_fallback is False
+    assert list(restored.memory.items())[0].content == {"role": "user", "content": "shared"}
+
+
+def test_runtime_v2_load_latest_falls_back_to_global_latest_when_workspace_has_no_match(tmp_path):
+    saved_workspace = tmp_path / "saved"
+    other_workspace = tmp_path / "other"
+    saved_workspace.mkdir()
+    other_workspace.mkdir()
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+        instruction_cwd=saved_workspace,
+    )
+    runtime.memory.append_message({"role": "user", "content": "global"})
+    saved = runtime.save_run()
+
+    restored = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+        instruction_cwd=other_workspace,
+    )
+    loaded = restored.load_latest_run()
+
+    assert loaded.run_id == saved.run_id
+    assert restored.latest_run_used_workspace_fallback is True
 
 
 @pytest.mark.asyncio

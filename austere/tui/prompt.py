@@ -35,6 +35,8 @@ _V2_COMMANDS = [
     "/save",
     "/runs",
     "/resume",
+    "/delete-run",
+    "/prune-runs",
 ]
 
 
