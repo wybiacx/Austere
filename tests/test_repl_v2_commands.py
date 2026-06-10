@@ -6,7 +6,7 @@ import time
 import pytest
 
 from austere.app.frontend import NullFrontend, StopSignal
-from austere.app.repl import _handle_command, _run_with_stop
+from austere.app.repl import _handle_command, _print_exit_resume_hint, _run_with_stop
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.context.memory_store import MemoryStore
 from austere.core.instructions import InstructionBundle
@@ -64,6 +64,22 @@ class RecordingFrontend(NullFrontend):
 
     def print_error(self, message: str) -> None:
         self.error_messages.append(message)
+
+
+def test_print_exit_resume_hint_includes_runtime_resume_command_base(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.run.id = "run-hint"
+    runtime.resume_command_base = ("austere", "--run-store", "sqlite", "--run-store-path", str(tmp_path / "runs"))
+    frontend = RecordingFrontend()
+
+    _print_exit_resume_hint(runtime, frontend)
+
+    expected_resume = f"austere --run-store sqlite --run-store-path {tmp_path / 'runs'} --resume run-hint"
+    assert frontend.info_messages == [
+        "Goodbye. Current run id: run-hint",
+        "You can resume this run with:",
+        expected_resume,
+    ]
 
 
 @pytest.mark.asyncio

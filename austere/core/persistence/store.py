@@ -5,13 +5,16 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 from austere.core.persistence.codec import snapshot_from_dict, snapshot_to_dict
 from austere.core.persistence.errors import SnapshotDecodeError, SnapshotVersionError
 from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot
 
 RunStatus = Literal["done", "waiting", "incomplete", "corrupted"]
+
+if TYPE_CHECKING:
+    from austere.core.runtime.run import Run
 
 
 @dataclass(frozen=True)
@@ -39,6 +42,18 @@ class RunStore(Protocol):
     def list_records(self) -> list[SavedRunRecord]: ...
 
     def delete(self, run_id: str) -> None: ...
+
+
+@runtime_checkable
+class IncrementalRunStore(RunStore, Protocol):
+    def save_checkpoint(
+        self,
+        run: Run,
+        *,
+        graph_name: str = "",
+        graph_version: int = 1,
+        graph_metadata: dict | None = None,
+    ) -> None: ...
 
 
 @dataclass
@@ -126,10 +141,7 @@ class FileRunStore:
         return self._run_dir(run_id) / "snapshot.json"
 
     def _validate_run_id(self, run_id: str) -> None:
-        if not run_id or run_id in {".", ".."}:
-            raise ValueError(f"invalid run id: {run_id!r}")
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+", run_id):
-            raise ValueError(f"invalid run id: {run_id!r}")
+        validate_run_id(run_id)
 
     def _record_from_path(self, path: Path) -> SavedRunRecord:
         run_id = path.parent.name
@@ -215,3 +227,10 @@ def _compact_text(text: str, limit: int = 160) -> str:
     if len(compact) <= limit:
         return compact
     return compact[: limit - 1].rstrip() + "…"
+
+
+def validate_run_id(run_id: str) -> None:
+    if not run_id or run_id in {".", ".."}:
+        raise ValueError(f"invalid run id: {run_id!r}")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", run_id):
+        raise ValueError(f"invalid run id: {run_id!r}")

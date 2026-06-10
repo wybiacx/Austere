@@ -5,9 +5,10 @@ import os
 
 import pytest
 
-from austere.app.cli import _load_env_file, build_parser, main
+from austere.app.cli import _load_env_file, _resume_command_base, _run_store, build_parser, main
 from austere.app.config import resolve_config, resolve_model_name, resolve_reasoning_display
 from austere.core.llm.local_llm import LocalLLM
+from austere.core.persistence import SQLiteRunStore
 
 
 def test_austere_module_entrypoint_exports_cli_main():
@@ -26,6 +27,53 @@ def test_austere_cli_resume_accepts_run_id():
     args = build_parser().parse_args(["--resume", "run-123"])
 
     assert args.resume == "run-123"
+
+
+def test_austere_cli_run_store_defaults_to_sqlite(tmp_path):
+    args = build_parser().parse_args(["--run-store-path", str(tmp_path / "runs")])
+
+    store = _run_store(args)
+
+    assert args.run_store == "sqlite"
+    assert isinstance(store, SQLiteRunStore)
+    assert store.db_path == tmp_path / "runs" / "runs.sqlite3"
+    assert store.legacy_store is not None
+    assert _resume_command_base(args) == ("austere", "--run-store-path", str(tmp_path / "runs"))
+
+
+def test_austere_cli_default_resume_command_uses_implicit_sqlite_backend():
+    args = build_parser().parse_args([])
+
+    assert _resume_command_base(args) == ("austere",)
+
+
+def test_austere_cli_accepts_file_run_store(tmp_path):
+    args = build_parser().parse_args(["--run-store", "file", "--run-store-path", str(tmp_path / "runs")])
+
+    assert args.run_store == "file"
+    assert _run_store(args) is None
+    assert _resume_command_base(args) == (
+        "austere",
+        "--run-store",
+        "file",
+        "--run-store-path",
+        str(tmp_path / "runs"),
+    )
+
+
+def test_austere_cli_accepts_sqlite_run_store(tmp_path):
+    args = build_parser().parse_args(["--run-store", "sqlite", "--run-store-path", str(tmp_path / "runs")])
+
+    store = _run_store(args)
+
+    assert isinstance(store, SQLiteRunStore)
+    assert store.db_path == tmp_path / "runs" / "runs.sqlite3"
+    assert store.legacy_store is not None
+    assert _resume_command_base(args) == (
+        "austere",
+        "--run-store-path",
+        str(tmp_path / "runs"),
+    )
 
 
 def test_austere_cli_accepts_mcp_config_path():

@@ -6,6 +6,7 @@ Usage:
   austere --provider openrouter
   austere --resume                    # load latest saved run; continue if executable
   austere --resume <run-id>           # load a specific saved run
+  austere --run-store file            # use legacy JSON snapshot persistence
   austere --workspace /foo,/bar        # custom workspace paths
   austere --mcp-config ./mcp.servers.json  # add external MCP servers
   austere --token-budget 32000 --compact-threshold 0.7
@@ -26,6 +27,7 @@ from austere.app.config import resolve_config, resolve_model_name, resolve_reaso
 from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2, _build_default_policy
 from austere.core.llm import LLMRecordingConfig
+from austere.core.persistence import FileRunStore, RunStore, SQLiteRunStore
 from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging
 from austere.tui.frontend import TerminalFrontend
@@ -121,6 +123,17 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="RUN_ID",
         help="Load a saved run snapshot; executable incomplete runs continue, waiting runs await input",
+    )
+    parser.add_argument(
+        "--run-store",
+        default="sqlite",
+        choices=["file", "sqlite"],
+        help="Run persistence backend (default: sqlite)",
+    )
+    parser.add_argument(
+        "--run-store-path",
+        default=str(Path.home() / ".austere"),
+        help="Run persistence directory (default: ~/.austere)",
     )
     llm_recording = parser.add_mutually_exclusive_group()
     llm_recording.add_argument(
@@ -219,6 +232,9 @@ async def _run(
         env_allow=env_allow or [],
         llm_recording=llm_recording,
         autosave=True,
+        run_store_path=args.run_store_path,
+        run_store=_run_store(args),
+        resume_command_base=_resume_command_base(args),
         mcp_server_configs=load_mcp_server_configs(args.mcp_config) if args.mcp_config else None,
     )
     try:
@@ -251,6 +267,24 @@ def _llm_recording_config(args: argparse.Namespace) -> LLMRecordingConfig | None
             fixture_dir=args.llm_fixture_dir,
         )
     return None
+
+
+def _run_store(args: argparse.Namespace) -> RunStore | None:
+    path = Path(args.run_store_path).expanduser()
+    if args.run_store == "file":
+        return None
+    legacy_store = FileRunStore(path)
+    return SQLiteRunStore(path, legacy_store=legacy_store)
+
+
+def _resume_command_base(args: argparse.Namespace) -> tuple[str, ...]:
+    command = ["austere"]
+    if args.run_store != "sqlite":
+        command.extend(["--run-store", args.run_store])
+    default_path = str(Path.home() / ".austere")
+    if args.run_store_path != default_path:
+        command.extend(["--run-store-path", args.run_store_path])
+    return tuple(command)
 
 
 if __name__ == "__main__":

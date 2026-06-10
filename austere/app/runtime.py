@@ -14,7 +14,15 @@ from austere.core.context.memory_store import MemoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
 from austere.core.llm import LLMFactory, LLMRecordingConfig, ModelRouter, SingleModelRouter
 from austere.core.llm.recording import OpenAICompatibleRecordingLLM, default_llm_kwargs
-from austere.core.persistence import FileRunStore, RunSnapshot, SavedRunRecord, restore_run, snapshot_run
+from austere.core.persistence import (
+    FileRunStore,
+    IncrementalRunStore,
+    RunSnapshot,
+    RunStore,
+    SavedRunRecord,
+    restore_run,
+    snapshot_run,
+)
 from austere.core.prompts.model import PromptLayer
 from austere.core.prompts.profiles import compact_profile, react_profile
 from austere.core.runtime.human import (
@@ -74,6 +82,8 @@ class AgentRuntimeV2:
     llm_recording: LLMRecordingConfig | None = None
     autosave: bool = False
     run_store_path: str | Path = Path.home() / ".austere"
+    run_store: RunStore | None = None
+    resume_command_base: tuple[str, ...] = ("austere",)
     # PolicySet is built eagerly so the frontend can share it (e.g. Shift+Tab
     # cycling `policy.approval_mode` must update the same instance the
     # ToolExecutor consults).
@@ -81,7 +91,6 @@ class AgentRuntimeV2:
 
     run: Run = field(init=False)
     memory: MemoryStore = field(init=False)
-    run_store: FileRunStore = field(init=False)
     model_router: ModelRouter = field(init=False, default=None)
     _llm: object = field(init=False, default=None)
     provider: ToolProvider = field(init=False, default=None)
@@ -95,7 +104,8 @@ class AgentRuntimeV2:
             self.max_auto_steps = 100
         if self.instructions is None:
             self.instructions = self._resolve_runtime_instructions()
-        self.run_store = FileRunStore(self.run_store_path)
+        if self.run_store is None:
+            self.run_store = FileRunStore(self.run_store_path)
         self.run = self._new_run()
         self.memory = self.run.memory
 
@@ -289,9 +299,24 @@ class AgentRuntimeV2:
         self.run_store.save(snapshot)
         return snapshot
 
-    def checkpoint_run(self, _run: Run | None = None) -> None:
+    def checkpoint_run(
+        self,
+        _run: Run | None = None,
+        *,
+        graph_name: str = "plannable_react",
+        graph_version: int = 1,
+    ) -> None:
         if self.autosave:
-            self.save_run()
+            run = _run or self.run
+            if isinstance(self.run_store, IncrementalRunStore):
+                self.run_store.save_checkpoint(
+                    run,
+                    graph_name=graph_name,
+                    graph_version=graph_version,
+                    graph_metadata=self._snapshot_metadata(),
+                )
+            else:
+                self.save_run(graph_name=graph_name, graph_version=graph_version)
 
     def list_saved_runs(self) -> list[RunSnapshot]:
         return self.run_store.list()

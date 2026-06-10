@@ -1,0 +1,339 @@
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from austere.app.runtime import AgentRuntimeV2
+from austere.app.views import build_replay_view
+from austere.core.artifacts import Artifact
+from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.context.window import ContextWindow
+from austere.core.persistence import FileRunStore, SQLiteRunStore, restore_run, snapshot_run
+from austere.core.runtime.event import Event, EventKind
+from austere.core.runtime.human import HumanStateKey
+from austere.core.runtime.run import Run
+from austere.core.runtime.step import Step, StepOutput, Usage
+from austere.core.tools.observation import ToolObservation
+from austere.core.tools.result import ToolResult
+
+
+def _make_run(run_id: str = "run_sqlite") -> Run:
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "make report"})
+    artifact = Artifact(
+        id="artifact_1",
+        name="report.txt",
+        mime_type="text/plain",
+        uri="/tmp/report.txt",
+        content=b"report bytes",
+        metadata={"source": "test"},
+    )
+    observation = ToolObservation(
+        tool_call_id="call_1",
+        tool_name="make_artifact",
+        arguments={"format": "txt"},
+        result=ToolResult(
+            status="ok",
+            text="created report",
+            data={"path": "/tmp/report.txt"},
+            artifacts=[artifact.to_ref()],
+            duration_ms=12,
+            metadata={"policy_decision": "allow"},
+        ),
+    )
+    memory.append_artifact_ref(artifact.to_ref(), metadata={"node_id": "tools", "run_id": run_id})
+    memory.append_tool_observation(observation, metadata={"node_id": "tools", "step_id": "step_1", "run_id": run_id})
+    memory.append_summary("<summary>report created</summary>")
+
+    step_event = Event(
+        run_id=run_id,
+        step_id="step_1",
+        node_id="tools",
+        kind=EventKind.TOOL_CALL_COMPLETED,
+        payload={"name": "make_artifact", "arguments": {"format": "txt"}},
+        ts=123.0,
+    )
+    graph_event = Event(
+        run_id=run_id,
+        step_id="",
+        node_id="",
+        kind=EventKind.RUN_PAUSED,
+        payload={},
+        ts=200.0,
+    )
+    step = Step(
+        id="step_1",
+        node_id="tools",
+        inputs=ContextWindow(messages=[{"role": "user", "content": "make report"}]),
+        output=StepOutput(tool_observations=[observation]),
+        usage=Usage(prompt_tokens=10, completion_tokens=2, total_tokens=12),
+        duration_ms=20,
+        events=[step_event],
+    )
+    run = Run(id=run_id, memory=memory)
+    run.artifacts.put(artifact)
+    run.state.current_node = "llm"
+    run.state.steps.append(step)
+    run.events.extend([step_event, graph_event])
+    return run
+
+
+def test_sqlite_run_store_round_trips_run_state_memory_steps_events_and_artifacts(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    snapshot = snapshot_run(_make_run(), graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+
+    store.save(snapshot)
+    loaded = store.load("run_sqlite")
+    restored = restore_run(loaded)
+
+    assert loaded.graph.name == "react"
+    assert restored.state.current_node == "llm"
+    assert [item.kind for item in restored.memory.items()] == [
+        ItemKind.MESSAGE,
+        ItemKind.ARTIFACT,
+        ItemKind.TOOL_RESULT,
+        ItemKind.SUMMARY,
+    ]
+    assert restored.artifacts.get("artifact_1").content == b"report bytes"
+    assert restored.state.steps[0].events[0].kind == EventKind.TOOL_CALL_COMPLETED
+    assert [event.kind for event in restored.events] == [EventKind.TOOL_CALL_COMPLETED, EventKind.RUN_PAUSED]
+
+    records = store.list_records()
+    assert [(record.run_id, record.graph_name, record.status) for record in records] == [
+        ("run_sqlite", "react", "incomplete")
+    ]
+    assert records[0].workspace == "/workspace"
+    assert records[0].workspaces == ("/workspace",)
+    assert records[0].summary == "<summary>report created</summary>"
+    assert [item.run_id for item in store.list()] == ["run_sqlite"]
+
+    store.delete("run_sqlite")
+    assert store.list() == []
+    with pytest.raises(FileNotFoundError):
+        store.load("run_sqlite")
+
+
+def test_sqlite_run_store_records_done_waiting_and_incomplete_statuses(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    done = _make_run("done")
+    done.state.done = True
+    done.state.current_node = None
+    waiting = _make_run("waiting")
+    waiting.state.current_node = "human"
+    waiting.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
+    incomplete = _make_run("incomplete")
+
+    store.save(snapshot_run(done))
+    store.save(snapshot_run(waiting))
+    store.save(snapshot_run(incomplete))
+
+    statuses = {record.run_id: record.status for record in store.list_records()}
+
+    assert statuses == {
+        "done": "done",
+        "waiting": "waiting",
+        "incomplete": "incomplete",
+    }
+
+
+def test_sqlite_run_store_rejects_path_like_run_ids(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+
+    for run_id in ("../outside", "/tmp/outside", "nested/run", ".", ""):
+        with pytest.raises(ValueError, match="invalid run id"):
+            store.load(run_id)
+
+
+def test_sqlite_run_store_rolls_back_failed_save(monkeypatch, tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    snapshot = snapshot_run(_make_run("partial"))
+
+    def fail(_conn, _snapshot):
+        raise RuntimeError("fail after run metadata")
+
+    monkeypatch.setattr(store, "_save_memory_items", fail)
+
+    with pytest.raises(RuntimeError, match="fail after run metadata"):
+        store.save(snapshot)
+
+    with pytest.raises(FileNotFoundError):
+        store.load("partial")
+
+
+def test_sqlite_run_store_lazy_loads_and_migrates_legacy_snapshots(tmp_path):
+    legacy = FileRunStore(tmp_path / "legacy")
+    legacy_snapshot = snapshot_run(_make_run("legacy_run"), graph_name="react")
+    legacy.save(legacy_snapshot)
+    bad_dir = tmp_path / "legacy" / "bad-run"
+    bad_dir.mkdir(parents=True)
+    (bad_dir / "snapshot.json").write_text("{bad", encoding="utf-8")
+    store = SQLiteRunStore(tmp_path / "sqlite", legacy_store=legacy)
+
+    records = {record.run_id: record for record in store.list_records()}
+    assert records["legacy_run"].status == "incomplete"
+    assert records["bad-run"].status == "corrupted"
+
+    loaded = store.load("legacy_run")
+
+    assert loaded.run_id == "legacy_run"
+    with sqlite3.connect(store.db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runs WHERE run_id = 'legacy_run'").fetchone()[0] == 1
+
+
+def test_sqlite_run_store_prefers_sqlite_record_over_legacy_duplicate(tmp_path):
+    legacy = FileRunStore(tmp_path / "legacy")
+    legacy.save(snapshot_run(_make_run("same"), graph_name="legacy"))
+    store = SQLiteRunStore(tmp_path / "sqlite", legacy_store=legacy)
+    store.save(snapshot_run(_make_run("same"), graph_name="sqlite"))
+
+    records = [record for record in store.list_records() if record.run_id == "same"]
+
+    assert len(records) == 1
+    assert records[0].graph_name == "sqlite"
+
+
+def test_sqlite_run_store_marks_unsupported_schema_version_as_corrupted(tmp_path):
+    legacy = FileRunStore(tmp_path / "legacy")
+    legacy.save(snapshot_run(_make_run("old_schema"), graph_name="legacy"))
+    store = SQLiteRunStore(tmp_path / "sqlite", legacy_store=legacy)
+    store.save(snapshot_run(_make_run("old_schema"), graph_name="sqlite"))
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute("UPDATE runs SET schema_version = 999 WHERE run_id = 'old_schema'")
+
+    records = [record for record in store.list_records() if record.run_id == "old_schema"]
+
+    assert len(records) == 1
+    assert records[0].status == "corrupted"
+    assert "unsupported snapshot schema version: 999" in records[0].error
+    assert records[0].graph_name == "sqlite"
+
+
+def test_sqlite_run_store_incremental_checkpoint_appends_new_runtime_rows(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("checkpoint")
+
+    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    run.memory.append_message({"role": "user", "content": "second"})
+    run_event = Event(
+        run_id="checkpoint",
+        step_id="",
+        node_id="",
+        kind=EventKind.RUN_COMPLETED,
+        payload={},
+        ts=300.0,
+    )
+    run.events.append(run_event)
+    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+
+    restored = restore_run(store.load("checkpoint"))
+
+    assert [item.content for item in restored.memory.items(kind=ItemKind.MESSAGE)] == [
+        {"role": "user", "content": "make report"},
+        {"role": "user", "content": "second"},
+    ]
+    assert [event.kind for event in restored.events] == [
+        EventKind.TOOL_CALL_COMPLETED,
+        EventKind.RUN_PAUSED,
+        EventKind.RUN_COMPLETED,
+    ]
+    assert store.list_records()[0].summary == "<summary>report created</summary>"
+
+
+def test_agent_runtime_v2_checkpoint_uses_incremental_sqlite_store(tmp_path):
+    class CheckpointOnlySQLiteRunStore(SQLiteRunStore):
+        def save(self, snapshot):
+            raise AssertionError("full snapshot save should not be used for checkpoints")
+
+    store = CheckpointOnlySQLiteRunStore(tmp_path / "runs")
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        autosave=True,
+        run_store=store,
+    )
+    runtime.memory.append_message({"role": "user", "content": "checkpoint only"})
+
+    runtime.checkpoint_run()
+    loaded = restore_run(store.load(runtime.run.id))
+
+    assert list(loaded.memory.items())[0].content == {"role": "user", "content": "checkpoint only"}
+
+
+def test_agent_runtime_v2_uses_injected_sqlite_store_and_latest_workspace_match(tmp_path):
+    first_workspace = tmp_path / "first"
+    second_workspace = tmp_path / "second"
+    first_workspace.mkdir()
+    second_workspace.mkdir()
+    store = SQLiteRunStore(tmp_path / "runs")
+    first = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=first_workspace,
+        run_store=store,
+    )
+    first.memory.append_message({"role": "user", "content": "first"})
+    first_saved = first.save_run()
+    second = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=second_workspace,
+        run_store=store,
+    )
+    second.memory.append_message({"role": "user", "content": "second"})
+    second.save_run()
+
+    restored = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=first_workspace,
+        run_store=SQLiteRunStore(tmp_path / "runs"),
+    )
+    loaded = restored.load_latest_run()
+
+    assert loaded.run_id == first_saved.run_id
+    assert restored.latest_run_used_workspace_fallback is False
+    assert list(restored.memory.items())[0].content == {"role": "user", "content": "first"}
+
+
+def test_agent_runtime_v2_latest_skips_unsupported_sqlite_schema_version(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = SQLiteRunStore(tmp_path / "runs")
+    bad = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=workspace,
+        run_store=store,
+    )
+    bad.memory.append_message({"role": "user", "content": "bad"})
+    bad_saved = bad.save_run()
+    good = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=workspace,
+        run_store=store,
+    )
+    good.memory.append_message({"role": "user", "content": "good"})
+    good_saved = good.save_run()
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute(
+            "UPDATE runs SET schema_version = 999, updated_at = updated_at + 100 WHERE run_id = ?",
+            (bad_saved.run_id,),
+        )
+
+    restored = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=workspace,
+        run_store=SQLiteRunStore(tmp_path / "runs"),
+    )
+    loaded = restored.load_latest_run()
+
+    assert loaded.run_id == good_saved.run_id
+    assert list(restored.memory.items())[0].content == {"role": "user", "content": "good"}
+
+
+def test_sqlite_restored_run_replay_remains_event_backed(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    snapshot = snapshot_run(_make_run("replay"))
+    store.save(snapshot)
+    run = restore_run(store.load("replay"))
+
+    view = build_replay_view(run)
+
+    assert view.event_backed is True
+    assert [event.kind for event in run.events] == [EventKind.TOOL_CALL_COMPLETED, EventKind.RUN_PAUSED]

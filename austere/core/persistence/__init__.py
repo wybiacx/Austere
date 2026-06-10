@@ -10,10 +10,12 @@ from austere.core.persistence.snapshot import (
     RunSnapshot,
     SnapshotGraph,
 )
-from austere.core.persistence.store import FileRunStore, RunStore, SavedRunRecord
+from austere.core.persistence.sqlite_store import SQLiteRunStore
+from austere.core.persistence.store import FileRunStore, IncrementalRunStore, RunStore, SavedRunRecord
 
 __all__ = [
     "FileRunStore",
+    "IncrementalRunStore",
     "PersistenceError",
     "RunSnapshot",
     "RunStore",
@@ -22,6 +24,7 @@ __all__ = [
     "SnapshotDecodeError",
     "SnapshotGraph",
     "SnapshotVersionError",
+    "SQLiteRunStore",
     "restore_run",
     "snapshot_from_dict",
     "snapshot_run",

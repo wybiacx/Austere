@@ -9,6 +9,7 @@ command dispatch.
 from __future__ import annotations
 
 import asyncio
+import shlex
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
@@ -232,7 +233,9 @@ def _missing_pending_tools(runtime: AgentRuntimeV2) -> list[str]:
 
 def _print_exit_resume_hint(runtime: AgentRuntimeV2, frontend: Frontend) -> None:
     frontend.print_info(f"Goodbye. Current run id: {runtime.run.id}")
-    frontend.print_info(f"You can resume this run with: austere --resume {runtime.run.id}")
+    command = shlex.join([*runtime.resume_command_base, "--resume", runtime.run.id])
+    frontend.print_info("You can resume this run with:")
+    frontend.print_info(command)
 
 
 async def _run_with_stop(
