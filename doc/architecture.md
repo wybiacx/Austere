@@ -99,7 +99,7 @@ ReAct context builder 会过滤 `plan_internal=True` 的 memory item，只保留
 ~/.austere/runs.sqlite3
 ```
 
-SQLite schema 将 run metadata、state、memory item、artifact、step、event 和 tool invocation journal 分表保存，并为 `/runs`、状态和时间查询保留索引。autosave checkpoint 走 `IncrementalRunStore.save_checkpoint()`：每个 node boundary 更新 run state 和 metadata，并只追加新 memory/step/event/artifact 行。`FileRunStore` 仍可通过 `--run-store file` 使用，写入 legacy JSON snapshot：
+SQLite schema 将 run metadata、state、memory item、artifact、step、event 和 tool invocation journal 分表保存，并为 `/runs`、状态和时间查询保留索引。autosave checkpoint 走 `IncrementalRunStore.save_checkpoint()`：每个 node boundary 更新 run state 和 metadata，并只追加新 memory/step/event/artifact 行。`FileRunStore` 仍可通过 `--run-store file` 显式使用，写入 JSON snapshot：
 
 ```text
 ~/.austere/<run_id>/snapshot.json
@@ -111,9 +111,9 @@ File 后端的工具调用 journal 写在同目录 sidecar：
 ~/.austere/<run_id>/tool_invocations.jsonl
 ```
 
-默认 sqlite 后端会把旧 JSON snapshot 作为 migration 源继续支持：直接加载旧 run 时会读取 legacy snapshot 并写入 SQLite；列表中同 run id 的 SQLite 记录优先于 legacy 记录。
+SQLite 与 file 后端互不自动迁移；选择哪个后端，就只读取该后端保存的 runs。
 
-snapshot / record 的 graph metadata 会记录当前 `cwd`、完整 workspace 列表和工具模式。`/resume latest` / `--resume` 先在保存 metadata 的 workspace 中查找与当前 workspace 有交集的最近 run；没有命中时才回退到全局最近 run，并在 REPL 中提示用户。
+snapshot / record 的 graph metadata 会记录当前 `cwd`、完整 workspace 列表和工具模式。`/resume latest` / `--resume` 先在保存 metadata 的 workspace 中查找与当前 workspace 有交集的最近 run；没有命中时才回退到全局最近 run，并在 REPL 中提示用户。交互式无参数 `/resume` 会先继续当前已加载的可执行 run；当前 run 不能直接继续时，才展示当前 workspace 的可恢复 saved-run 选择器。
 
 恢复粒度是 node boundary：
 
@@ -125,7 +125,7 @@ snapshot / record 的 graph metadata 会记录当前 `cwd`、完整 workspace �
 
 snapshot 不序列化 `CompiledGraph`、node callable、LLM/provider/executor 实例或 approval callback。恢复时由 app 层重新装配 graph，再把恢复出来的 `Run` 交给 `GraphEngine`。
 
-`RunStore.list_records()` 提供轻量 `SavedRunRecord` 投影，供 `/runs`、`/prune-runs --done` 和 workspace-aware latest 选择使用。SQLite 后端从索引表读取 record，File 后端从 JSON snapshot 扫描 record。record 包含 run id、graph、状态、当前节点、更新时间、summary、主 workspace、完整 workspaces，以及坏快照/坏记录的错误文本。无法解码或 schema 不兼容的 snapshot / record 在 record 中标为 `corrupted`；直接 `load()` 同一 run 会抛 `SnapshotDecodeError` 或 `SnapshotVersionError`。
+`RunStore.list_records()` 提供轻量 `SavedRunRecord` 投影，供 `/runs`、`/prune-runs --done` 和 workspace-aware latest 选择使用；`RunStore.list_resumable_records(workspace_keys, limit=...)` 专供无参数 `/resume` 的 saved-run 选择。SQLite 后端从索引表读取 record，File 后端从 JSON snapshot 扫描 record。record 包含 run id、graph、状态、当前节点、更新时间、summary、主 workspace、完整 workspaces，以及坏快照/坏记录的错误文本。无法解码或 schema 不兼容的 snapshot / record 在 record 中标为 `corrupted`；直接 `load()` 同一 run 会抛 `SnapshotDecodeError` 或 `SnapshotVersionError`。
 
 如果运行在 LLM 已经写出 tool calls、但 tool result 尚未写入时中断，`RunState.data[InterruptStateKey.CANCEL_REASON]` 会保存中断原因。下一次普通用户输入会由 `AgentRuntimeV2.begin_turn()` 为所有 pending tool calls 补 synthetic denied `ToolObservation`，让 OpenAI-shaped chat history 重新合法；`/resume` 则继续同一个可执行的未完成运行。
 

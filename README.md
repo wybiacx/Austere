@@ -181,7 +181,7 @@ uv run pytest
 | `/tools` | 列出可用工具 |
 | `/save` | 把当前 run 写到磁盘快照 |
 | `/runs` | 列出最近的已保存 run 快照，包含状态、节点、summary、workspace 和坏快照错误 |
-| `/resume [ID\|latest]` | 加载快照；可执行的未完成 run 会从 node boundary 继续，waiting run 会等待下一条用户消息 |
+| `/resume [ID\|latest]` | 无参数时先继续当前可执行 run，否则选择当前 workspace 的可恢复 saved run；指定 ID/latest 时加载快照并在可执行时继续 |
 | `/delete-run <ID>` | 删除指定 run 快照；不接受 `latest` 别名 |
 | `/prune-runs --done` | 删除所有已完成 run 快照，保留 waiting / incomplete / corrupted |
 | `/approval` | 循环切换 manual / fs auto / auto 审批模式 |
@@ -274,13 +274,13 @@ bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 ru
 --resume                               # 加载最近的 run；可执行时继续，waiting 时等待输入
 --resume <RUN_ID>                      # 加载指定 run
 --run-store sqlite                     # 默认：使用 SQLite run store
---run-store file                       # 使用 legacy JSON snapshot run store
+--run-store file                       # 使用 JSON snapshot run store
 --run-store-path ~/.austere            # run store 目录；sqlite 默认写 runs.sqlite3
 ```
 
-run 持久化默认使用 SQLite，数据库位于 `~/.austere/runs.sqlite3`。`SQLiteRunStore` 将 run metadata、state、memory item、artifact、step、event 和 tool invocation journal 分表保存；autosave checkpoint 会增量追加新 memory/step/event/artifact 行，并更新 run state 与索引元数据。`--run-store file` 可切回 legacy JSON snapshot 后端，写入 `~/.austere/<run_id>/snapshot.json`，对应工具调用 journal 以 sidecar JSONL 写入 `~/.austere/<run_id>/tool_invocations.jsonl`。默认 sqlite 后端仍会把旧 JSON snapshot 作为 migration 源：加载或列出时保留 legacy 记录，按 run id 命中旧记录后会懒迁移到 SQLite。
+run 持久化默认使用 SQLite，数据库位于 `~/.austere/runs.sqlite3`。`SQLiteRunStore` 将 run metadata、state、memory item、artifact、step、event 和 tool invocation journal 分表保存；autosave checkpoint 会增量追加新 memory/step/event/artifact 行，并更新 run state 与索引元数据。`--run-store file` 可切到独立 JSON snapshot 后端，写入 `~/.austere/<run_id>/snapshot.json`，对应工具调用 journal 以 sidecar JSONL 写入 `~/.austere/<run_id>/tool_invocations.jsonl`。SQLite 与 file 后端互不自动迁移；选择哪个后端，就只读取该后端保存的 runs。
 
-保存时会记录当前 `cwd`、完整 workspace 列表和工具模式；`--resume` / `/resume latest` 会优先加载与当前 workspace 匹配的最近 run，找不到匹配时才回退到全局最近 run，并在 REPL 中提示 fallback。`/runs` 读取 `SavedRunRecord` 轻量记录而不是恢复完整运行；SQLite 后端优先走索引表，默认展示最近 5 条，包含状态、当前节点、summary、主 workspace；无法解码或 schema 不兼容的 legacy snapshot 或 SQLite record 会显示为 `corrupted`，不会阻断列表。
+保存时会记录当前 `cwd`、完整 workspace 列表和工具模式；`--resume` / `/resume latest` 会优先加载与当前 workspace 匹配的最近 run，找不到匹配时才回退到全局最近 run，并在 REPL 中提示 fallback。交互式 `/resume` 无参数时会先继续当前已加载的可执行 run；如果当前 run 不能直接继续，则通过 `RunStore.list_resumable_records()` 列出当前 workspace 中最近的 waiting 或可执行 incomplete saved runs 供选择。`/runs` 读取 `SavedRunRecord` 轻量记录而不是恢复完整运行；SQLite 后端走索引表，默认展示最近 5 条，包含状态、当前节点、summary、主 workspace；无法解码或 schema 不兼容的 JSON snapshot 或 SQLite record 会显示为 `corrupted`，不会阻断列表。
 
 工具调用 journal 记录 `planned`、policy/approval 决策、`started`、完成/失败/拒绝/取消等状态。恢复时，已开始但没有持久化结果的调用会被标记为 `unknown_after_crash` 并补入 tool observation，避免盲目重试；已完成但尚未写入 memory 的调用会从 journal 恢复结果；尚未开始的 pending 调用仍可在 `/resume` 中继续。拒绝工具的 `continue_batch` / `continue_graph` 控制语义也会在恢复时保留。
 

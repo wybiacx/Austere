@@ -89,7 +89,7 @@ tests/tui/            # TUI regression tests
 - `RunState.current_node` is a persistence/resume contract: it means the next node to execute, the node that paused, or `None` when complete.
 - `RunState.pending_tool_calls` is the LLM-to-tool-node contract. If a turn stops after tool calls are emitted but before tool results are recorded, `AgentRuntimeV2.begin_turn()` must synthesize denied `ToolObservation`s before accepting a redirecting user prompt.
 - Tool invocation journal is the tool-node crash-recovery contract. `ToolNode` records planned calls before execution and `ToolExecutor.execute()` records policy, approval, started, and terminal states. SQLite stores this in `tool_invocations` / `tool_invocation_events`; `FileRunStore` uses `tool_invocations.jsonl` beside `snapshot.json`. On load, started calls become `unknown_after_crash`, completed terminal results missing from memory are restored as tool observations, and recovered denied calls must preserve `continue_batch` / `continue_graph` semantics.
-- Saved-run listing should use `RunStore.list_records()` / `SavedRunRecord`, not eager full restore. SQLite is the default run store and should serve `/runs` from indexed metadata; `FileRunStore` remains the legacy JSON backend. `/runs` displays recent records, including `corrupted` snapshots/records; `list()` skips corrupted snapshots, while direct `load()` surfaces `SnapshotDecodeError` / `SnapshotVersionError`.
+- Saved-run listing should use `RunStore.list_records()` / `SavedRunRecord`, not eager full restore. Bare `/resume` saved-run selection should use `RunStore.list_resumable_records(workspace_keys, limit=...)` so SQLite can query indexed metadata instead of loading every run. SQLite is the default run store and should serve `/runs` from indexed metadata; `FileRunStore` remains the explicit JSON snapshot backend. `/runs` displays recent records, including `corrupted` snapshots/records; `list()` skips corrupted snapshots, while direct `load()` surfaces `SnapshotDecodeError` / `SnapshotVersionError`.
 - `NodeResult.message_metadata` is the lightweight way for a node to attach metadata to its own `messages` by index; `GraphEngine` merges that into `MemoryStore` metadata. Do not wrap messages in a parallel message abstraction or put memory metadata inside provider-shaped message dicts.
 - Plan-mode internals must stay marked as memory metadata (`plan_internal=True`) and filtered out of the ReAct context. The approved plan is reintroduced via a user message with `react_context=True` / `plan_approved=True`.
 - `AdaptiveHistoryBuilder` only projects context. LLM-backed summarization belongs in `SummarizeNode`.
@@ -115,14 +115,14 @@ execution.
 
 `SQLiteRunStore` is the default persistence backend and writes
 `~/.austere/runs.sqlite3`; `FileRunStore` remains available via
-`--run-store file` and writes legacy snapshots under
+`--run-store file` and writes JSON snapshots under
 `~/.austere/<run_id>/snapshot.json`. SQLite stores run metadata, state, memory
 items, artifacts, steps, events, and tool invocation journal rows in separate
 tables. `FileRunStore` stores the same journal as an append-only sidecar at
 `~/.austere/<run_id>/tool_invocations.jsonl`. Autosave checkpoints use
 `IncrementalRunStore.save_checkpoint()` so new runtime rows are appended while
-state and indexed run metadata are updated. Legacy JSON snapshots are still a
-migration source and may be lazily loaded into SQLite.
+state and indexed run metadata are updated. SQLite and file backends are
+independent; there is no automatic JSON-to-SQLite migration path.
 
 Snapshots/records include graph metadata for the current `cwd`, the full
 workspace list, and the effective tool mode. `AgentRuntimeV2.load_latest_run()`
@@ -131,7 +131,8 @@ current workspaces; if no workspace match exists, it falls back to the global
 latest run and records that fallback for the REPL warning.
 
 `SavedRunRecord` is the lightweight projection for `/runs`, latest selection,
-`/delete-run <run_id>`, and `/prune-runs --done`. Records include status
+bare `/resume` saved-run selection, `/delete-run <run_id>`, and
+`/prune-runs --done`. Records include status
 (`done`, `waiting`, `incomplete`, or `corrupted`), current node, summary,
 primary workspace, all workspaces, snapshot path, and any decode/version error.
 
@@ -148,7 +149,9 @@ For ReAct, a normal final LLM response routes to `HumanNode`, which marks
 not graph completion: snapshots show `done=False` and `current_node="human"`.
 `/resume` continues executable incomplete runs, but waiting runs need the next
 ordinary user message; `AgentRuntimeV2.begin_turn()` marks `human_input_ready`
-and resumes through `human -> gate`.
+and resumes through `human -> gate`. Bare `/resume` first continues the current
+loaded run when `runtime.can_resume()` is true; otherwise it shows a frontend
+selection of resumable saved runs for the current workspace.
 
 For plan mode, planner JSON decisions either enter `current_node="plan_clarify"`
 for frontend clarification or store a Markdown draft and enter

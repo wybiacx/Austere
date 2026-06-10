@@ -45,7 +45,7 @@ class ModelRouter(Protocol):
 
 ## 3. 增量 Snapshot / SQLite Run Store
 
-状态：已落地。当前默认后端为 `SQLiteRunStore`，`FileRunStore` 保留为 legacy / 可选后端。
+状态：已落地。当前默认后端为 `SQLiteRunStore`，`FileRunStore` 保留为显式选择的 JSON snapshot 后端。
 
 持久化格式是最难晚改的部分之一。
 
@@ -60,8 +60,8 @@ class ModelRouter(Protocol):
 
 - run 元数据、state、step、event、memory item 分表存储。
 - step/event 采用 append-only 写入。
-- JSON snapshot 作为旧格式 migration 源继续支持。
-- `/runs` 优先走 SQLite 索引查询。
+- JSON snapshot 仍可通过 `--run-store file` 显式使用，但不会自动迁移到 SQLite。
+- `/runs` 和无参数 `/resume` 的 saved-run 选择优先走 SQLite 索引查询。
 
 这项应该早做，因为它会影响 resume、autosave、replay、tool journal 和 artifact store 的长期形状。
 
