@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict, deque
+from collections.abc import Iterator
 from typing import Any
 
 from austere.api.types import AskResult, SDKArtifact, SDKMessage, SDKToolCall, SDKUsage
@@ -74,11 +76,14 @@ def _message_text(message: dict[str, Any]) -> str:
 
 
 def _tool_calls(steps: list[Step]) -> list[SDKToolCall]:
-    observations = _observations_by_id(steps)
+    observations = _observation_queues(steps)
+    used_observation_ids: set[int] = set()
     calls: list[SDKToolCall] = []
     for step in steps:
         for call in step.output.tool_calls:
-            observation = observations.get(call.id)
+            observation_id, observation = _pop_observation(observations, call.id)
+            if observation_id is not None:
+                used_observation_ids.add(observation_id)
             calls.append(
                 SDKToolCall(
                     id=call.id,
@@ -90,31 +95,46 @@ def _tool_calls(steps: list[Step]) -> list[SDKToolCall]:
                     node_id=step.node_id,
                 )
             )
-    observed_call_ids = {call.id for call in calls}
-    for step in steps:
-        for observation in step.output.tool_observations:
-            if observation.tool_call_id in observed_call_ids:
-                continue
-            calls.append(
-                SDKToolCall(
-                    id=observation.tool_call_id,
-                    name=observation.tool_name,
-                    arguments=observation.arguments,
-                    status=observation.result.status,
-                    result_text=observation.result.text,
-                    error=observation.result.error,
-                    node_id=step.node_id,
-                )
+    for observation_id, step, observation in _iter_observations(steps):
+        if observation_id in used_observation_ids:
+            continue
+        calls.append(
+            SDKToolCall(
+                id=observation.tool_call_id,
+                name=observation.tool_name,
+                arguments=observation.arguments,
+                status=observation.result.status,
+                result_text=observation.result.text,
+                error=observation.result.error,
+                node_id=step.node_id,
             )
+        )
     return calls
 
 
-def _observations_by_id(steps: list[Step]) -> dict[str, ToolObservation]:
-    observations: dict[str, ToolObservation] = {}
+def _iter_observations(steps: list[Step]) -> Iterator[tuple[int, Step, ToolObservation]]:
+    observation_id = 0
     for step in steps:
         for observation in step.output.tool_observations:
-            observations[observation.tool_call_id] = observation
+            yield observation_id, step, observation
+            observation_id += 1
+
+
+def _observation_queues(steps: list[Step]) -> dict[str, deque[tuple[int, ToolObservation]]]:
+    observations: dict[str, deque[tuple[int, ToolObservation]]] = defaultdict(deque)
+    for observation_id, _step, observation in _iter_observations(steps):
+        observations[observation.tool_call_id].append((observation_id, observation))
     return observations
+
+
+def _pop_observation(
+    observations: dict[str, deque[tuple[int, ToolObservation]]],
+    tool_call_id: str,
+) -> tuple[int | None, ToolObservation | None]:
+    queue = observations.get(tool_call_id)
+    if not queue:
+        return None, None
+    return queue.popleft()
 
 
 def _decode_arguments(arguments: str) -> dict[str, Any]:

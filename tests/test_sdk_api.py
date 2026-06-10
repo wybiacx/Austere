@@ -11,9 +11,14 @@ from austere.api import AustereConfigurationError
 from austere.api.results import _result_from_run
 from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 from austere.core.context.memory_store import MemoryStore
+from austere.core.context.window import ContextWindow
 from austere.core.llm import LLMFactory, StreamChunk
 from austere.core.runtime.run import Run
+from austere.core.runtime.step import Step, StepOutput, Usage
+from austere.core.tools.call import ToolCall
+from austere.core.tools.observation import ToolObservation
 from austere.core.tools.policy import ApprovalMode
+from austere.core.tools.result import ToolResult
 
 
 class _FinalOnlyLLM:
@@ -191,3 +196,72 @@ def test_result_extraction_filters_plan_internal_messages():
 
     assert result.answer == "shown"
     assert [message.content for message in result.messages] == ["visible", "shown"]
+
+
+def test_result_extraction_matches_reused_tool_call_ids_by_order():
+    run = Run(id="run-reused-call-id", memory=MemoryStore())
+    run.state.steps.extend(
+        [
+            Step(
+                id="llm-1",
+                node_id="llm",
+                inputs=ContextWindow(),
+                output=StepOutput(
+                    tool_calls=[
+                        ToolCall(id="call_1", name="echo", arguments='{"command":"first"}'),
+                    ]
+                ),
+                usage=Usage(),
+            ),
+            Step(
+                id="tools-1",
+                node_id="tools",
+                inputs=ContextWindow(),
+                output=StepOutput(
+                    tool_observations=[
+                        ToolObservation(
+                            tool_call_id="call_1",
+                            tool_name="echo",
+                            arguments={"command": "first"},
+                            result=ToolResult(status="ok", text="first result"),
+                        )
+                    ]
+                ),
+                usage=Usage(),
+            ),
+            Step(
+                id="llm-2",
+                node_id="llm",
+                inputs=ContextWindow(),
+                output=StepOutput(
+                    tool_calls=[
+                        ToolCall(id="call_1", name="echo", arguments='{"command":"second"}'),
+                    ]
+                ),
+                usage=Usage(),
+            ),
+            Step(
+                id="tools-2",
+                node_id="tools",
+                inputs=ContextWindow(),
+                output=StepOutput(
+                    tool_observations=[
+                        ToolObservation(
+                            tool_call_id="call_1",
+                            tool_name="echo",
+                            arguments={"command": "second"},
+                            result=ToolResult(status="ok", text="second result"),
+                        )
+                    ]
+                ),
+                usage=Usage(),
+            ),
+        ]
+    )
+
+    result = _result_from_run(run)
+
+    assert [(call.id, call.arguments, call.result_text) for call in result.tool_calls] == [
+        ("call_1", {"command": "first"}, "first result"),
+        ("call_1", {"command": "second"}, "second result"),
+    ]
