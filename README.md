@@ -177,6 +177,37 @@ uv run pytest
 
 Provider 的推理参数通过环境变量控制。DeepSeek 默认写入 `extra_body.thinking.type=enabled`，并默认设置 `reasoning_effort=high`；可用 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max` 覆盖，兼容别名 `low` / `medium` 会映射为 `high`，`xhigh` 会映射为 `max`；当 thinking 为 `disabled` 时不传 `reasoning_effort`。OpenRouter 默认写入 `extra_body.reasoning.effort=medium`；可用 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 覆盖，未设置或无效时回到默认 `medium`。
 
+### LLM record/replay
+
+```bash
+--llm-record <FIXTURE>                 # 录制 raw OpenAI-compatible LLM response/chunk
+--llm-replay <FIXTURE>                 # 从 fixture 回放，不访问真实 API
+--llm-fixture-dir tests/fixtures/llm   # fixture 目录
+--llm-record-overwrite                 # 覆盖已有录制文件
+```
+
+record/replay 是测试基础设施，不是用户侧功能增强。录制文件本质上是一盘固定的 LLM API cassette：单独录下来价值有限，真正的用途是把 fixture 接进 pytest，让 CI 在不访问真实 API 的情况下重跑 adapter、planner、tool-call 聚合和 runtime 路径。
+
+录制边界在 OpenAI-compatible raw response/chunk 层：fixture 保存 SDK `model_dump()` 后的原始 `chat.completion` response 或 streaming chunk，而不是保存已经解析后的 `StreamChunk`。回放时不访问网络、不需要 provider API key，但仍会把 raw dict 交给同一套 adapter parser，因此能覆盖 `reasoning_content`、`reasoning`、`tool_calls`、stream usage、JSON mode 等字段映射。
+
+录制一次真实运行：
+
+```bash
+uv run austere --provider deepseek --llm-record planner-basic
+```
+
+手动回放同一 fixture 可以复现一条固定模型输出，适合调试：
+
+```bash
+uv run austere --provider deepseek --llm-replay planner-basic
+```
+
+更常见的长期用法是把 committed fixture 写进 pytest：从 `raw_stream_chunks` 重新解析并断言 `expected_parsed_chunks`，或者用 replay LLM 跑一条 ReAct/planner 路径并断言 run state、tool observations、pending tool calls 和 memory。这样后续重构 provider adapter、context builder、planner、tool-call 聚合时，真实 API 样本会成为回归网。
+
+默认 fixture 路径是 `tests/fixtures/llm/<FIXTURE>.json`。record 模式需要真实 provider 配置和 API key；replay 模式允许缺少 provider API key，并使用占位 key。严格回放按调用顺序校验 provider、model、method 和 request hash；如果 prompt、tools、JSON mode 或模型参数变化导致 request hash 不匹配，会报错而不是静默使用错误响应。
+
+fixture 中只保存请求摘要（消息角色、消息数量、tool 名称、kwargs key、是否 JSON mode）和 raw provider 输出；不保存 API key、base URL、环境变量值或完整请求正文。更多维护规则见 `doc/llm_record_replay.md`。
+
 ### Tools / MCP
 
 ```bash

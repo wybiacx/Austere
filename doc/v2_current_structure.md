@@ -11,7 +11,7 @@ austere/
 │   ├── artifacts/              # Artifact、ArtifactRef、ArtifactStore
 │   ├── context/                # MemoryStore、ContextWindow、ContextBuilder
 │   ├── instructions/           # instruction source、bundle、resolver
-│   ├── llm/                    # OpenAI-compatible LLM adapter/provider
+│   ├── llm/                    # BaseLLM、OpenAI-compatible adapter/provider、raw record/replay
 │   ├── mcp/servers/            # safe/filesystem/bash/shell stdio MCP adapters
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
 │   ├── persistence/            # RunSnapshot、RunStore、FileRunStore、codec
@@ -94,6 +94,20 @@ snapshot 不保存 graph、node、route callable、LLM/provider/executor 实例�
 当估算 token 超过 `token_budget * compact_threshold` 时，它只填充 `TruncationReport`，不自行截断、不调用 LLM、不写 memory。compact 由 `ContextGateNode -> SummarizeNode` 显式完成。
 
 plannable ReAct 在 `gate` / `llm` / `compact` 外包一层 `ReactPlanFilterContextBuilder`，过滤 `plan_internal=True` 的 memory item。planner 自己的 context builder 会先渲染 planner profile 和 runtime instruction layers，再把最近一次 `plan_request` 之前的可见 memory 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`），去掉其中的 system message 后，再投影当前 planner request、draft/clarification answer/review feedback 和 `plan_tools` observation。
+
+## LLM 层
+
+`austere/core/llm/` 定义 `BaseLLM`、`LLMCallResult`、`StreamChunk`、provider factory 和 OpenAI-compatible provider adapter。DeepSeek、OpenRouter 和 local provider 当前都继承 `OpenAICompatibleLLM`。
+
+`openai_compatible.py` 把 SDK response/chunk 先转换成 raw dict，再通过纯函数解析：
+
+- `parse_chat_completion_response()`
+- `parse_chat_completion_stream_chunk()`
+- `finish_chat_completion_stream()`
+
+`recording.py` 在这个 raw 边界实现 LLM record/replay。record 模式保存 raw `chat.completion` response 或 streaming chunk；replay 模式不访问真实 API，也不实例化真实 OpenAI client，但仍把 raw dict 交给同一套 parser。它是测试基础设施：录制文件本身只是固定 API cassette，价值来自 pytest 用这些 raw fixture 回归 DeepSeek `reasoning_content`、OpenAI-style `reasoning`、tool call 分片、usage-only chunk、planner JSON mode 和 runtime 状态机等行为。
+
+CLI 通过 `--llm-record` / `--llm-replay` / `--llm-fixture-dir` 暴露这套能力。fixture 只保存请求摘要和 raw provider 输出，不保存 API key、base URL、环境变量值或完整请求正文。详细格式见 `doc/llm_record_replay.md`。
 
 ## Orchestration 层
 

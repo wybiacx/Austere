@@ -1,0 +1,574 @@
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from pathlib import Path
+
+import pytest
+
+from austere.app.cli import build_parser
+from austere.app.config import resolve_config
+from austere.app.runtime import AgentRuntimeV2
+from austere.core.instructions import InstructionBundle
+from austere.core.llm.openai_compatible import (
+    StreamParseState,
+    finish_chat_completion_stream,
+    parse_chat_completion_response,
+    parse_chat_completion_stream_chunk,
+)
+from austere.core.llm.recording import LLMRecordingConfig, OpenAICompatibleRecordingLLM
+
+_LLM_FIXTURE_DIR = Path(__file__).parent / "fixtures" / "llm"
+
+
+def test_raw_stream_parser_preserves_deepseek_reasoning_content_field():
+    state = StreamParseState(reasoning_details=[])
+    chunks = parse_chat_completion_stream_chunk(
+        {
+            "choices": [
+                {
+                    "delta": {"reasoning_content": "thinking"},
+                    "finish_reason": None,
+                }
+            ]
+        },
+        state,
+    )
+
+    assert len(chunks) == 1
+    assert chunks[0].delta_type == "reasoning"
+    assert chunks[0].text == "thinking"
+    assert chunks[0].reasoning_field == "reasoning_content"
+
+
+def test_raw_stream_parser_preserves_openai_reasoning_field():
+    state = StreamParseState(reasoning_details=[])
+    chunks = parse_chat_completion_stream_chunk(
+        {
+            "choices": [
+                {
+                    "delta": {"reasoning": "thinking"},
+                    "finish_reason": None,
+                }
+            ]
+        },
+        state,
+    )
+
+    assert len(chunks) == 1
+    assert chunks[0].delta_type == "reasoning"
+    assert chunks[0].text == "thinking"
+    assert chunks[0].reasoning_field == "reasoning"
+
+
+def test_raw_stream_parser_does_not_treat_unknown_thinking_as_reasoning():
+    state = StreamParseState(reasoning_details=[])
+    chunks = parse_chat_completion_stream_chunk(
+        {
+            "choices": [
+                {
+                    "delta": {"thinking": "provider-specific"},
+                    "finish_reason": None,
+                }
+            ]
+        },
+        state,
+    )
+
+    assert chunks == []
+
+
+def test_raw_stream_parser_handles_tool_calls_usage_and_reasoning_details():
+    state = StreamParseState(reasoning_details=[])
+    first = parse_chat_completion_stream_chunk(
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "reasoning_details": [{"type": "summary", "text": "detail"}],
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_1",
+                                "type": "function",
+                                "function": {"name": "echo", "arguments": '{"text":"hi"}'},
+                            }
+                        ],
+                    },
+                    "finish_reason": None,
+                }
+            ]
+        },
+        state,
+    )
+    second = parse_chat_completion_stream_chunk(
+        {
+            "choices": [{"delta": {}, "finish_reason": "tool_calls"}],
+            "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5},
+        },
+        state,
+    )
+    done = finish_chat_completion_stream(state)
+
+    assert second == []
+    assert first[0].delta_type == "tool_call"
+    assert first[0].tool_id == "call_1"
+    assert first[0].tool_name == "echo"
+    assert first[0].tool_args == '{"text":"hi"}'
+    assert done.finish_reason == "tool_calls"
+    assert done.reasoning_details == [{"type": "summary", "text": "detail"}]
+    assert done.usage == {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5}
+
+
+def test_raw_non_stream_parser_preserves_message_and_usage():
+    result = parse_chat_completion_response(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": '{"ok":true}',
+                    }
+                }
+            ],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3},
+        }
+    )
+
+    assert result.message_raw == {"role": "assistant", "content": '{"ok":true}'}
+    assert result.usage == {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}
+
+
+@pytest.mark.asyncio
+async def test_record_stream_yields_parsed_chunks_and_writes_raw_fixture(tmp_path):
+    fixture_dir = tmp_path / "fixtures"
+    llm = OpenAICompatibleRecordingLLM(
+        provider="deepseek",
+        model_name="model",
+        config=LLMRecordingConfig(
+            mode="record",
+            fixture_name="stream",
+            fixture_dir=fixture_dir,
+        ),
+        wrapped=_FakeWrappedLLM(
+            [
+                {
+                    "choices": [
+                        {
+                            "delta": {"reasoning_content": "think"},
+                            "finish_reason": None,
+                        }
+                    ]
+                },
+                {
+                    "choices": [
+                        {
+                            "delta": {"content": "answer"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"total_tokens": 4},
+                },
+            ]
+        ),
+        default_kwargs={"temperature": 0.3},
+    )
+
+    chunks = [chunk async for chunk in llm.generate_stream([{"role": "user", "content": "secret prompt"}])]
+
+    assert [chunk.delta_type for chunk in chunks] == ["reasoning", "text", "done"]
+    assert chunks[0].reasoning_field == "reasoning_content"
+    fixture = json.loads((fixture_dir / "stream.json").read_text(encoding="utf-8"))
+    assert fixture["entries"][0]["raw_stream_chunks"][0]["choices"][0]["delta"] == {"reasoning_content": "think"}
+    assert "secret prompt" not in json.dumps(fixture["entries"][0]["request_summary"], ensure_ascii=False)
+
+
+def test_record_overwrite_clears_existing_fixture_immediately(tmp_path):
+    fixture_dir = tmp_path / "fixtures"
+    _write_fixture(
+        fixture_dir / "stream.json",
+        [
+            {
+                "provider": "deepseek",
+                "model": "old",
+                "method": "generate_stream",
+                "request_hash": "old",
+                "request_summary": {},
+                "raw_stream_chunks": [],
+            }
+        ],
+    )
+
+    OpenAICompatibleRecordingLLM(
+        provider="deepseek",
+        model_name="model",
+        config=LLMRecordingConfig(
+            mode="record",
+            fixture_name="stream",
+            fixture_dir=fixture_dir,
+            overwrite=True,
+        ),
+        wrapped=_FakeWrappedLLM([]),
+    )
+
+    data = json.loads((fixture_dir / "stream.json").read_text(encoding="utf-8"))
+    assert data == {"schema_version": 1, "fixture": "stream", "entries": []}
+
+
+@pytest.mark.asyncio
+async def test_replay_stream_uses_raw_parser_without_real_client(tmp_path):
+    fixture_dir = tmp_path / "fixtures"
+    _write_fixture(
+        fixture_dir / "stream.json",
+        [
+            {
+                "provider": "deepseek",
+                "model": "model",
+                "method": "generate_stream",
+                "request_hash": "ignored",
+                "request_summary": {},
+                "raw_stream_chunks": [
+                    {
+                        "choices": [
+                            {
+                                "delta": {"reasoning_content": "think"},
+                                "finish_reason": None,
+                            }
+                        ]
+                    },
+                    {
+                        "choices": [
+                            {
+                                "delta": {"content": "answer"},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                        "usage": {"total_tokens": 4},
+                    },
+                ],
+            }
+        ],
+    )
+    llm = OpenAICompatibleRecordingLLM(
+        provider="deepseek",
+        model_name="model",
+        config=LLMRecordingConfig(
+            mode="replay",
+            fixture_name="stream",
+            fixture_dir=fixture_dir,
+            strict=False,
+        ),
+        default_kwargs={"temperature": 0.3},
+    )
+
+    chunks = [chunk async for chunk in llm.generate_stream([{"role": "user", "content": "hello"}])]
+
+    assert [asdict(chunk) for chunk in chunks] == [
+        {
+            "delta_type": "reasoning",
+            "text": "think",
+            "tool_index": 0,
+            "tool_id": "",
+            "tool_name": "",
+            "tool_args": "",
+            "reasoning_field": "reasoning_content",
+            "reasoning_details": None,
+            "usage": None,
+            "finish_reason": "",
+        },
+        {
+            "delta_type": "text",
+            "text": "answer",
+            "tool_index": 0,
+            "tool_id": "",
+            "tool_name": "",
+            "tool_args": "",
+            "reasoning_field": "",
+            "reasoning_details": None,
+            "usage": None,
+            "finish_reason": "",
+        },
+        {
+            "delta_type": "done",
+            "text": "",
+            "tool_index": 0,
+            "tool_id": "",
+            "tool_name": "",
+            "tool_args": "",
+            "reasoning_field": "",
+            "reasoning_details": None,
+            "usage": {"total_tokens": 4},
+            "finish_reason": "stop",
+        },
+    ]
+
+
+@pytest.mark.asyncio
+async def test_committed_raw_fixture_replays_through_parser():
+    llm = OpenAICompatibleRecordingLLM(
+        provider="deepseek",
+        model_name="fixture-model",
+        config=LLMRecordingConfig(
+            mode="replay",
+            fixture_name="raw_reasoning_content",
+            fixture_dir=_LLM_FIXTURE_DIR,
+            strict=False,
+        ),
+        default_kwargs={},
+    )
+
+    chunks = [chunk async for chunk in llm.generate_stream([{"role": "user", "content": "hello"}])]
+
+    assert chunks[0].delta_type == "reasoning"
+    assert chunks[0].reasoning_field == "reasoning_content"
+    assert chunks[1].text == "raw answer"
+
+
+def test_committed_raw_fixtures_match_recorded_parsed_chunks():
+    checked = 0
+    for path in sorted(_LLM_FIXTURE_DIR.glob("*.json")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for index, entry in enumerate(data.get("entries") or []):
+            expected = entry.get("expected_parsed_chunks")
+            if not expected:
+                continue
+            assert _parse_recorded_stream_entry(entry) == expected, f"{path.name} entry {index}"
+            checked += 1
+
+    assert checked
+
+
+def test_committed_raw_fixtures_do_not_store_full_requests():
+    allowed_entry_keys = {
+        "expected_parsed_chunks",
+        "method",
+        "model",
+        "provider",
+        "raw_response",
+        "raw_stream_chunks",
+        "request_hash",
+        "request_summary",
+    }
+    allowed_summary_keys = {"json_mode", "kwargs_keys", "message_count", "message_roles", "tool_names"}
+
+    for path in sorted(_LLM_FIXTURE_DIR.glob("*.json")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for entry in data.get("entries") or []:
+            assert set(entry) <= allowed_entry_keys
+            assert set(entry.get("request_summary") or {}) <= allowed_summary_keys
+            assert "messages" not in entry
+            assert "tools" not in entry
+            assert "kwargs" not in entry
+
+
+@pytest.mark.asyncio
+async def test_recorded_basic_fixture_replays_all_entries_through_wrapper():
+    data = json.loads((_LLM_FIXTURE_DIR / "basic_test.json").read_text(encoding="utf-8"))
+    llm = OpenAICompatibleRecordingLLM(
+        provider="deepseek",
+        model_name="deepseek-v4-pro",
+        config=LLMRecordingConfig(
+            mode="replay",
+            fixture_name="basic_test",
+            fixture_dir=_LLM_FIXTURE_DIR,
+            strict=False,
+        ),
+        default_kwargs={},
+    )
+
+    for entry in data["entries"]:
+        chunks = [asdict(chunk) async for chunk in llm.generate_stream([{"role": "user", "content": "dummy"}])]
+        assert chunks == entry["expected_parsed_chunks"]
+
+
+@pytest.mark.asyncio
+async def test_strict_replay_mismatch_does_not_leak_prompt(tmp_path):
+    fixture_dir = tmp_path / "fixtures"
+    _write_fixture(
+        fixture_dir / "stream.json",
+        [
+            {
+                "provider": "deepseek",
+                "model": "model",
+                "method": "generate_stream",
+                "request_hash": "not-the-real-hash",
+                "request_summary": {},
+                "raw_stream_chunks": [],
+            }
+        ],
+    )
+    llm = OpenAICompatibleRecordingLLM(
+        provider="deepseek",
+        model_name="model",
+        config=LLMRecordingConfig(mode="replay", fixture_name="stream", fixture_dir=fixture_dir),
+        default_kwargs={"temperature": 0.3},
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        [_ async for _ in llm.generate_stream([{"role": "user", "content": "secret prompt"}])]
+
+    message = str(exc_info.value)
+    assert "request_hash" in message
+    assert "secret prompt" not in message
+
+
+@pytest.mark.asyncio
+async def test_strict_replay_reports_unused_entries(tmp_path):
+    fixture_dir = tmp_path / "fixtures"
+    _write_fixture(
+        fixture_dir / "stream.json",
+        [
+            {
+                "provider": "deepseek",
+                "model": "model",
+                "method": "generate_stream",
+                "request_hash": "ignored",
+                "request_summary": {},
+                "raw_stream_chunks": [],
+            }
+        ],
+    )
+    llm = OpenAICompatibleRecordingLLM(
+        provider="deepseek",
+        model_name="model",
+        config=LLMRecordingConfig(
+            mode="replay",
+            fixture_name="stream",
+            fixture_dir=fixture_dir,
+            strict=True,
+        ),
+        default_kwargs={"temperature": 0.3},
+    )
+
+    with pytest.raises(RuntimeError, match="unused"):
+        llm.assert_replay_complete()
+
+
+def test_cli_llm_record_and_replay_are_mutually_exclusive():
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["--llm-record", "one", "--llm-replay", "two"])
+
+
+def test_replay_config_can_skip_missing_api_key(monkeypatch):
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+
+    config = resolve_config("deepseek", None, require_api_key=False)
+
+    assert config["api_key"] == "replay-not-needed"
+
+
+@pytest.mark.asyncio
+async def test_runtime_replay_starts_without_provider_api_key(monkeypatch, tmp_path):
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    fixture_dir = tmp_path / "fixtures"
+    _write_fixture(fixture_dir / "empty.json", [])
+
+    runtime = AgentRuntimeV2(
+        llm_config=resolve_config("deepseek", None, require_api_key=False),
+        instructions=InstructionBundle(),
+        llm_recording=LLMRecordingConfig(
+            mode="replay",
+            fixture_name="empty",
+            fixture_dir=fixture_dir,
+            strict=False,
+        ),
+    )
+
+    await runtime.start(approval_callback=None)
+    try:
+        assert isinstance(runtime.llm, OpenAICompatibleRecordingLLM)
+        assert runtime.llm.wrapped is None
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_runtime_close_closes_provider_when_replay_has_unused_entries(tmp_path):
+    runtime = _RuntimeWithCloseSpy()
+    runtime.llm = _UnusedReplayLLM()
+    runtime.provider = _AsyncCloseProvider()
+
+    with pytest.raises(RuntimeError, match="unused"):
+        await runtime.close()
+
+    assert runtime.provider.closed is True
+
+
+class _FakeWrappedLLM:
+    model_name = "model"
+    kwargs = {"temperature": 0.3}
+    client = None
+
+    def __init__(self, raw_chunks: list[dict]):
+        self.client = _FakeClient(raw_chunks)
+
+
+class _FakeClient:
+    def __init__(self, raw_chunks: list[dict]):
+        self.chat = _FakeChat(raw_chunks)
+
+
+class _FakeChat:
+    def __init__(self, raw_chunks: list[dict]):
+        self.completions = _FakeCompletions(raw_chunks)
+
+
+class _FakeCompletions:
+    def __init__(self, raw_chunks: list[dict]):
+        self.raw_chunks = raw_chunks
+
+    async def create(self, **_kwargs):
+        async def _stream():
+            for raw in self.raw_chunks:
+                yield _RawObject(raw)
+
+        return _stream()
+
+
+class _RawObject:
+    def __init__(self, raw: dict):
+        self.raw = raw
+
+    def model_dump(self) -> dict:
+        return self.raw
+
+
+class _UnusedReplayLLM:
+    def assert_replay_complete(self) -> None:
+        raise RuntimeError("unused entries")
+
+
+class _AsyncCloseProvider:
+    def __init__(self):
+        self.closed = False
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+class _RuntimeWithCloseSpy:
+    close = AgentRuntimeV2.close
+
+
+def _write_fixture(path: Path, entries: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "fixture": path.stem,
+                "entries": entries,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+
+def _parse_recorded_stream_entry(entry: dict) -> list[dict]:
+    state = StreamParseState(reasoning_details=[])
+    chunks = []
+    for raw in entry.get("raw_stream_chunks") or []:
+        chunks.extend(asdict(chunk) for chunk in parse_chat_completion_stream_chunk(raw, state))
+    chunks.append(asdict(finish_chat_completion_stream(state)))
+    return chunks

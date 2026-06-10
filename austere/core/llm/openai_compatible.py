@@ -1,8 +1,108 @@
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import Any
 
 import openai
 
 from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk
+
+
+@dataclass
+class StreamParseState:
+    reasoning_details: list[Any]
+    finish_reason: str = ""
+    usage: dict[str, Any] | None = None
+
+
+def build_chat_completion_kwargs(
+    *,
+    model_name: str,
+    default_kwargs: dict[str, Any],
+    messages: list[dict],
+    tools: list[dict] | None = None,
+    stream: bool = False,
+    call_kwargs: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    client_kwargs = {
+        "model": model_name,
+        "messages": messages,
+        **default_kwargs,
+        **(call_kwargs or {}),
+    }
+    if stream:
+        client_kwargs["stream"] = True
+        client_kwargs.setdefault("stream_options", {"include_usage": True})
+    if tools is not None:
+        client_kwargs["tools"] = tools
+    return client_kwargs
+
+
+def parse_chat_completion_response(raw: dict[str, Any]) -> LLMCallResult:
+    choices = raw.get("choices") or []
+    message = {}
+    if choices:
+        message = dict(choices[0].get("message") or {})
+    return LLMCallResult(
+        usage=dict(raw.get("usage") or {}),
+        message_raw=message,
+    )
+
+
+def parse_chat_completion_stream_chunk(
+    raw: dict[str, Any],
+    state: StreamParseState,
+) -> list[StreamChunk]:
+    chunks: list[StreamChunk] = []
+    if raw.get("usage"):
+        state.usage = dict(raw["usage"])
+
+    choices = raw.get("choices") or []
+    if not choices:
+        return chunks
+
+    choice = choices[0]
+    delta = choice.get("delta") or {}
+    finish_reason = choice.get("finish_reason")
+
+    reasoning_content = delta.get("reasoning_content")
+    reasoning = delta.get("reasoning")
+    if reasoning_content:
+        chunks.append(StreamChunk(delta_type="reasoning", text=reasoning_content, reasoning_field="reasoning_content"))
+    elif reasoning:
+        chunks.append(StreamChunk(delta_type="reasoning", text=reasoning, reasoning_field="reasoning"))
+
+    reasoning_details = delta.get("reasoning_details")
+    if reasoning_details:
+        state.reasoning_details.extend(reasoning_details)
+
+    content = delta.get("content")
+    if content:
+        chunks.append(StreamChunk(delta_type="text", text=content))
+
+    for tool_call in delta.get("tool_calls") or []:
+        function = tool_call.get("function") or {}
+        chunks.append(
+            StreamChunk(
+                delta_type="tool_call",
+                tool_index=int(tool_call.get("index") or 0),
+                tool_id=str(tool_call.get("id") or ""),
+                tool_name=str(function.get("name") or ""),
+                tool_args=str(function.get("arguments") or ""),
+            )
+        )
+
+    if finish_reason is not None:
+        state.finish_reason = str(finish_reason)
+    return chunks
+
+
+def finish_chat_completion_stream(state: StreamParseState) -> StreamChunk:
+    return StreamChunk(
+        delta_type="done",
+        finish_reason=state.finish_reason,
+        reasoning_details=state.reasoning_details if state.reasoning_details else None,
+        usage=state.usage,
+    )
 
 
 class OpenAICompatibleLLM(BaseLLM):
@@ -11,81 +111,31 @@ class OpenAICompatibleLLM(BaseLLM):
         self.client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url)
 
     async def generate(self, messages: list[dict], tools: list[dict] | None = None, **kwargs) -> LLMCallResult:
-        client_kwargs = {
-            "model": self.model_name,
-            "messages": messages,
-            **self.kwargs,
-            **kwargs,
-        }
-
-        if tools is not None:
-            client_kwargs["tools"] = tools
-
-        response = await self.client.chat.completions.create(**client_kwargs)
-
-        msg = response.choices[0].message
-        usage = response.usage.model_dump() if response.usage else {}
-
-        return LLMCallResult(
-            usage=usage,
-            message_raw=msg.model_dump(),
+        client_kwargs = build_chat_completion_kwargs(
+            model_name=self.model_name,
+            default_kwargs=self.kwargs,
+            messages=messages,
+            tools=tools,
+            call_kwargs=kwargs,
         )
+        response = await self.client.chat.completions.create(**client_kwargs)
+        return parse_chat_completion_response(response.model_dump())
 
     async def generate_stream(
         self, messages: list[dict], tools: list[dict] | None = None, **kwargs
     ) -> AsyncIterator[StreamChunk]:
-        client_kwargs = {
-            "model": self.model_name,
-            "messages": messages,
-            "stream": True,
-            **self.kwargs,
-            **kwargs,
-        }
-        client_kwargs.setdefault("stream_options", {"include_usage": True})
-
-        if tools is not None:
-            client_kwargs["tools"] = tools
-
-        stream = await self.client.chat.completions.create(**client_kwargs)
-        reasoning_details_acc = []
-        final_finish_reason = ""
-        final_usage = None
-        async for chunk in stream:
-            if chunk.usage:
-                final_usage = chunk.usage.model_dump()
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta
-            finish_reason = chunk.choices[0].finish_reason
-
-            reasoning_content = getattr(delta, "reasoning_content", None)
-            reasoning = getattr(delta, "reasoning", None)
-            if reasoning_content:
-                yield StreamChunk(delta_type="reasoning", text=reasoning_content, reasoning_field="reasoning_content")
-            elif reasoning:
-                yield StreamChunk(delta_type="reasoning", text=reasoning, reasoning_field="reasoning")
-
-            rd = getattr(delta, "reasoning_details", None)
-            if rd:
-                reasoning_details_acc.extend(rd)
-
-            if delta.content:
-                yield StreamChunk(delta_type="text", text=delta.content)
-            if delta.tool_calls:
-                for tc in delta.tool_calls:
-                    yield StreamChunk(
-                        delta_type="tool_call",
-                        tool_index=tc.index,
-                        tool_id=tc.id or "",
-                        tool_name=tc.function.name or "" if tc.function else "",
-                        tool_args=tc.function.arguments or "" if tc.function else "",
-                    )
-            if finish_reason is not None:
-                final_finish_reason = finish_reason
-
-        yield StreamChunk(
-            delta_type="done",
-            finish_reason=final_finish_reason,
-            reasoning_details=reasoning_details_acc if reasoning_details_acc else None,
-            usage=final_usage,
+        client_kwargs = build_chat_completion_kwargs(
+            model_name=self.model_name,
+            default_kwargs=self.kwargs,
+            messages=messages,
+            tools=tools,
+            stream=True,
+            call_kwargs=kwargs,
         )
+        stream = await self.client.chat.completions.create(**client_kwargs)
+        state = StreamParseState(reasoning_details=[])
+        async for chunk in stream:
+            for parsed in parse_chat_completion_stream_chunk(chunk.model_dump(), state):
+                yield parsed
+
+        yield finish_chat_completion_stream(state)

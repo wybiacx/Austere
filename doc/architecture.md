@@ -24,7 +24,7 @@ austere/
 - `instructions/`：environment / project instruction source、`InstructionBundle`、resolver
 - `prompts/`：prompt catalog、profile、assembler
 - `artifacts/`：`Artifact`、`ArtifactRef`、`ArtifactStore`、`InMemoryArtifactStore`
-- `llm/`：OpenAI-compatible adapter、DeepSeek/OpenRouter/local provider、`LLMFactory`
+- `llm/`：`BaseLLM`、OpenAI-compatible adapter、raw record/replay、DeepSeek/OpenRouter/local provider、`LLMFactory`
 - `tools/`：tool schema、call、result、observation、policy、executor、local/MCP provider
 - `mcp/servers/`：safe、filesystem、bash、shell 本地 stdio MCP adapter
 - `persistence/`：run snapshot codec、`RunStore`、`FileRunStore`

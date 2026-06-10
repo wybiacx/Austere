@@ -12,7 +12,8 @@ from austere.core.context import TiktokenCounter
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.memory_store import MemoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
-from austere.core.llm import LLMFactory
+from austere.core.llm import LLMFactory, LLMRecordingConfig
+from austere.core.llm.recording import OpenAICompatibleRecordingLLM, default_llm_kwargs
 from austere.core.persistence import FileRunStore, RunSnapshot, restore_run, snapshot_run
 from austere.core.prompts.model import PromptLayer
 from austere.core.prompts.profiles import compact_profile, react_profile
@@ -70,6 +71,7 @@ class AgentRuntimeV2:
     mcp_server_configs: list[MCPServerConfig] | None = None
     instructions: InstructionBundle | None = None
     instruction_cwd: str | Path | None = None
+    llm_recording: LLMRecordingConfig | None = None
     autosave: bool = False
     run_store_path: str | Path = Path.home() / ".austere"
     # PolicySet is built eagerly so the frontend can share it (e.g. Shift+Tab
@@ -105,7 +107,7 @@ class AgentRuntimeV2:
 
     async def start(self, approval_callback) -> None:
         self.approval_callback = approval_callback
-        self.llm = LLMFactory.create_llm(**self.llm_config)
+        self.llm = self._create_llm()
         tool_mode = self._effective_tool_mode()
         cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
         first_party = build_first_party_provider(
@@ -130,18 +132,55 @@ class AgentRuntimeV2:
         )
 
     async def close(self) -> None:
+        replay_error: Exception | None = None
+        assert_replay_complete = getattr(self.llm, "assert_replay_complete", None)
+        if assert_replay_complete is not None:
+            try:
+                assert_replay_complete()
+            except Exception as exc:
+                replay_error = exc
         close = getattr(self.provider, "close", None)
         if close is None:
+            if replay_error is not None:
+                raise replay_error
             return
 
-        result = close()
-        if inspect.isawaitable(result):
-            await result
+        try:
+            result = close()
+            if inspect.isawaitable(result):
+                await result
+        finally:
+            if replay_error is not None:
+                raise replay_error
 
     def clear_memory(self) -> None:
         self.run = self._new_run()
         self.memory = self.run.memory
         self.force_compact = False
+
+    def _create_llm(self) -> object:
+        recording = self.llm_recording
+        if recording is None or not recording.enabled:
+            return LLMFactory.create_llm(**self.llm_config)
+
+        provider = str(self.llm_config["provider"])
+        model_name = str(self.llm_config["model_name"])
+        kwargs = default_llm_kwargs(self.llm_config)
+        if recording.mode == "replay":
+            return OpenAICompatibleRecordingLLM(
+                provider=provider,
+                model_name=model_name,
+                config=recording,
+                default_kwargs=kwargs,
+            )
+
+        return OpenAICompatibleRecordingLLM(
+            provider=provider,
+            model_name=model_name,
+            config=recording,
+            wrapped=LLMFactory.create_llm(**self.llm_config),
+            default_kwargs=kwargs,
+        )
 
     def begin_turn(self, user_input: str) -> Run:
         self._cancel_pending_tool_calls_before_new_input()

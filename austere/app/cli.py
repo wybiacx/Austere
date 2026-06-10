@@ -25,6 +25,7 @@ from dotenv import load_dotenv
 from austere.app.config import resolve_config, resolve_model_name, resolve_reasoning_display
 from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2, _build_default_policy
+from austere.core.llm import LLMRecordingConfig
 from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging
 from austere.tui.frontend import TerminalFrontend
@@ -121,6 +122,29 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="RUN_ID",
         help="Load a saved run snapshot; executable incomplete runs continue, waiting runs await input",
     )
+    llm_recording = parser.add_mutually_exclusive_group()
+    llm_recording.add_argument(
+        "--llm-record",
+        default=None,
+        metavar="FIXTURE",
+        help="Record raw OpenAI-compatible LLM responses into a named fixture",
+    )
+    llm_recording.add_argument(
+        "--llm-replay",
+        default=None,
+        metavar="FIXTURE",
+        help="Replay raw OpenAI-compatible LLM responses from a named fixture",
+    )
+    parser.add_argument(
+        "--llm-fixture-dir",
+        default="tests/fixtures/llm",
+        help="Directory for LLM record/replay fixtures (default: tests/fixtures/llm)",
+    )
+    parser.add_argument(
+        "--llm-record-overwrite",
+        action="store_true",
+        help="Overwrite an existing LLM recording fixture",
+    )
     return parser
 
 
@@ -172,7 +196,8 @@ async def _run(
     frontend = TerminalFrontend(policy)
 
     model_name = resolve_model_name(args.provider, args.model)
-    llm_config = resolve_config(args.provider, model_name)
+    llm_recording = _llm_recording_config(args)
+    llm_config = resolve_config(args.provider, model_name, require_api_key=not _is_llm_replay(args))
     reasoning_display = resolve_reasoning_display(llm_config)
     frontend.set_status(
         mode="react-v2",
@@ -192,6 +217,7 @@ async def _run(
         compact_threshold=args.compact_threshold,
         minimal_env=args.minimal_env,
         env_allow=env_allow or [],
+        llm_recording=llm_recording,
         autosave=True,
         mcp_server_configs=load_mcp_server_configs(args.mcp_config) if args.mcp_config else None,
     )
@@ -204,6 +230,27 @@ async def _run(
         await repl_v2(runtime, frontend, resume_run_id=args.resume)
     finally:
         await runtime.close()
+
+
+def _is_llm_replay(args: argparse.Namespace) -> bool:
+    return bool(getattr(args, "llm_replay", None))
+
+
+def _llm_recording_config(args: argparse.Namespace) -> LLMRecordingConfig | None:
+    if args.llm_record:
+        return LLMRecordingConfig(
+            mode="record",
+            fixture_name=args.llm_record,
+            fixture_dir=args.llm_fixture_dir,
+            overwrite=args.llm_record_overwrite,
+        )
+    if args.llm_replay:
+        return LLMRecordingConfig(
+            mode="replay",
+            fixture_name=args.llm_replay,
+            fixture_dir=args.llm_fixture_dir,
+        )
+    return None
 
 
 if __name__ == "__main__":

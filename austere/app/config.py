@@ -47,7 +47,7 @@ def _resolve_deepseek_reasoning_effort(raw: str | None) -> str:
     return _DEEPSEEK_REASONING_EFFORT_ALIASES.get(raw, "high")
 
 
-def resolve_config(provider: str, model: str | None) -> dict:
+def resolve_config(provider: str, model: str | None, *, require_api_key: bool = True) -> dict:
     provider = provider.lower()
     model_name = resolve_model_name(provider, model)
 
@@ -60,8 +60,10 @@ def resolve_config(provider: str, model: str | None) -> dict:
     else:
         raise ValueError(f"Unknown provider: {provider}")
 
-    if not api_key:
+    if not api_key and require_api_key:
         raise RuntimeError(f"{provider.upper()}_API_KEY not found in environment")
+    if not api_key:
+        api_key = "replay-not-needed"
 
     llm_config: dict = {
         "provider": provider,
