@@ -137,6 +137,10 @@ def test_compact_profile_renders_system_then_task_message():
     assert "dense but complete" in rendered
     assert "Preserve continuity over brevity" in rendered
     assert "modified files" in rendered
+    assert "User feedback signals" in rendered
+    assert "non-functional requests as real completed tasks" in rendered
+    assert "Summarize non-task or relationship context instead of discarding it" in rendered
+    assert "do not discard turns solely because they are not functional" in rendered
     assert "Do not compress away details" in rendered
     assert "<summary>" not in rendered
 

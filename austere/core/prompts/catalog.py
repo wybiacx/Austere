@@ -144,7 +144,7 @@ conversation below.
 
 ## CRITICAL
 - You are NOT continuing the conversation. You are COMPRESSING it.
-- Do NOT generate a reply, answer, or story.
+- Do NOT continue the conversation or create any new reply, answer, story, joke, explanation, or task output.
 - Output ONLY the summary body, nothing else.
 - Use plain Markdown text. Do NOT use XML, HTML, JSON, code fences, or metadata tags.
 - Preserve continuity over brevity: the next assistant should be able to resume work without rereading the original
@@ -154,10 +154,12 @@ conversation below.
 Use these labels when relevant:
 User intent: what the user asked for, with details and constraints preserved.
 Actions:
-- tool or action name: why it was used; key outcome.
+- tool, reply, or completed user request: why it happened; key outcome.
 Current state: done, in progress, or pending.
 Decisions: choices made and why.
 Open questions: unresolved items.
+User feedback signals: objections, corrections, challenges, jokes, satisfaction, frustration, or other interaction
+signals that show what the user cared about.
 Continuation notes: concrete files, commands, tests, failures, TODOs, assumptions, and user preferences needed to
 continue.
 
@@ -168,7 +170,16 @@ continue.
 - Preserve modified files, important code locations, pending edits, failed attempts, and why a path was chosen or
   abandoned.
 - Preserve unresolved risks, blockers, and next steps. If none exist, say so briefly.
-- Omit redundant retries, trivial back-and-forth.
+- Treat user-initiated non-functional requests as real completed tasks. If the prior conversation included stories,
+  explanations, translations, style changes, jokes, brainstorming, or conversational requests, summarize the request,
+  constraints, response gist, and any follow-up reaction, even when no files, commands, or tools were involved.
+- Summarize non-task or relationship context instead of discarding it. Compress greetings, casual conversation,
+  humor, tone preferences, and rapport into brief notes when they affect continuity, user preference, or trust.
+- Preserve user feedback signals with higher priority than they may appear to deserve from topic alone. If the user
+  questions, challenges, corrects, jokes, pushes back, or reacts strongly to prior output, keep what triggered it and
+  what preference or concern it reveals.
+- Compress redundant retries and trivial back-and-forth; do not discard turns solely because they are not functional
+  engineering work.
 - Do not compress away details that could change the next action or final answer.
 - Keep under 2000 tokens."""
 
