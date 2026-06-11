@@ -8,9 +8,11 @@ memory, provider, or persistence objects.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, Literal
 
 from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.persistence import RunCheckpoint
 from austere.core.runtime.event import Event
 from austere.core.runtime.run import Run
 
@@ -18,6 +20,7 @@ if TYPE_CHECKING:
     from austere.app.runtime import AgentRuntimeV2
 
 RECENT_RUNS_LIMIT = 5
+RollbackScope = Literal["conversation", "all"]
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,19 @@ class RunRow:
 @dataclass(frozen=True)
 class RunsView:
     runs: tuple[RunRow, ...]
+
+
+@dataclass(frozen=True)
+class CheckpointRow:
+    checkpoint_id: str
+    created_at: float
+    summary: str
+    label: str
+
+
+@dataclass(frozen=True)
+class CheckpointsView:
+    checkpoints: tuple[CheckpointRow, ...]
 
 
 @dataclass(frozen=True)
@@ -208,6 +224,49 @@ def build_resumable_runs_view(runtime: AgentRuntimeV2) -> RunsView:
         runtime.list_resumable_run_records(limit=RECENT_RUNS_LIMIT),
         newest_first=True,
     )
+
+
+def build_checkpoints_view(runtime: AgentRuntimeV2) -> CheckpointsView:
+    all_checkpoints = runtime.list_checkpoints()
+    hidden_checkpoint_id = _current_rollback_baseline_checkpoint_id(all_checkpoints)
+    checkpoints = [
+        checkpoint
+        for checkpoint in all_checkpoints
+        if checkpoint.kind == "turn_start" and checkpoint.checkpoint_id != hidden_checkpoint_id
+    ]
+    checkpoints.sort(key=lambda checkpoint: checkpoint.sequence, reverse=True)
+    return CheckpointsView(checkpoints=tuple(build_checkpoint_row(checkpoint) for checkpoint in checkpoints))
+
+
+def _current_rollback_baseline_checkpoint_id(checkpoints: list[RunCheckpoint]) -> str | None:
+    if not checkpoints or checkpoints[-1].kind != "rollback_result":
+        return None
+    rollback_sequence = checkpoints[-1].sequence
+    for checkpoint in reversed(checkpoints[:-1]):
+        if checkpoint.kind == "turn_start" and checkpoint.sequence < rollback_sequence:
+            return checkpoint.checkpoint_id
+    return None
+
+
+def build_checkpoint_row(checkpoint: RunCheckpoint) -> CheckpointRow:
+    summary = " ".join(checkpoint.summary.split())[:70]
+    created = _format_checkpoint_time(checkpoint.created_at)
+    if summary:
+        label = f"回到发送「{summary}」之前 · {created}"
+    else:
+        label = f"回到下一次用户输入之前 · {created}"
+    return CheckpointRow(
+        checkpoint_id=checkpoint.checkpoint_id,
+        created_at=checkpoint.created_at,
+        summary=summary,
+        label=label,
+    )
+
+
+def _format_checkpoint_time(ts: float) -> str:
+    if ts <= 0:
+        return "-"
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
 
 
 def _build_runs_view_from_records(records, *, newest_first: bool) -> RunsView:

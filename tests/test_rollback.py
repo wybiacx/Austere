@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import sqlite3
 import time
+from dataclasses import replace
 
 import pytest
 
 from austere.app.factory import InMemoryRunStore
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.context.memory_store import MemoryStore
+from austere.core.context.window import ContextWindow
 from austere.core.persistence import (
     FileMutationOperation,
     FileRunStore,
@@ -15,10 +18,13 @@ from austere.core.persistence import (
     WorkspaceMutation,
     snapshot_run,
 )
+from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
+from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.approval import ToolApprovalResult
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.journal import ToolInvocationRecord
+from austere.core.tools.observation import ToolObservation
 from austere.core.tools.policy import PolicyDecision, PolicyResult
 from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.result import ToolResult
@@ -223,6 +229,243 @@ async def test_runtime_rollback_prunes_future_checkpoints_and_mutations(tmp_path
     assert future.checkpoint_id not in {item.checkpoint_id for item in checkpoints}
     assert runtime.latest_turn_checkpoint().checkpoint_id == checkpoint.checkpoint_id
     assert runtime.run_store.list_workspace_mutations(runtime.run.id, after_sequence=checkpoint.sequence) == []
+
+
+@pytest.mark.asyncio
+async def test_runtime_rollback_conversation_only_keeps_files_and_prunes_history(tmp_path):
+    runtime = await _started_runtime(tmp_path)
+    runtime.memory.append_message({"role": "user", "content": "before"})
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    await runtime.executor.execute(
+        ToolInvocation(
+            tool_name="write_file",
+            arguments={"path": "created.txt", "content": "new"},
+            run_id=runtime.run.id,
+            node_id="tools",
+            step_id="step_1",
+            tool_call_id="call_1",
+        ),
+        policy_result=PolicyDecision.ALLOW,
+        invocation_id=f"{runtime.run.id}:step_1:call_1:1",
+    )
+    runtime.memory.append_message({"role": "user", "content": "after"})
+    future = runtime.create_run_checkpoint(kind="turn_start")
+    assert future is not None
+    created = tmp_path / "workspace" / "created.txt"
+
+    result = runtime.rollback(checkpoint.checkpoint_id, restore_workspace=False)
+
+    assert result.applied is True
+    assert result.restored_paths == ()
+    assert created.read_text(encoding="utf-8") == "new"
+    assert [item.content for item in runtime.memory.items()] == [{"role": "user", "content": "before"}]
+    checkpoints = runtime.list_checkpoints()
+    assert [item.kind for item in checkpoints] == ["turn_start", "rollback_result"]
+    assert future.checkpoint_id not in {item.checkpoint_id for item in checkpoints}
+    assert runtime.run_store.list_workspace_mutations(runtime.run.id, after_sequence=checkpoint.sequence) == []
+
+
+@pytest.mark.asyncio
+async def test_runtime_rollback_replaces_saved_sqlite_projection_before_resume(tmp_path):
+    runtime = await _started_runtime(tmp_path)
+    runtime.memory.append_message({"role": "user", "content": "before"})
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    observation = ToolObservation(
+        tool_call_id="future_call",
+        tool_name="write_file",
+        arguments={"path": "future.txt", "content": "future"},
+        result=ToolResult(status="ok", text="future result"),
+    )
+    runtime.memory.append_tool_observation(
+        observation,
+        metadata={"node_id": "tools", "step_id": "future_step", "run_id": runtime.run.id},
+    )
+    step_event = Event(
+        run_id=runtime.run.id,
+        step_id="future_step",
+        node_id="tools",
+        kind=EventKind.TOOL_CALL_COMPLETED,
+        payload={"name": "write_file"},
+        ts=123.0,
+    )
+    runtime.run.state.steps.append(
+        Step(
+            id="future_step",
+            node_id="tools",
+            inputs=ContextWindow(messages=[]),
+            output=StepOutput(tool_observations=[observation]),
+            usage=Usage(),
+            events=[step_event],
+        )
+    )
+    runtime.run.events.append(
+        Event(
+            run_id=runtime.run.id,
+            step_id="",
+            node_id="",
+            kind=EventKind.RUN_PAUSED,
+            payload={},
+            ts=124.0,
+        )
+    )
+    future = runtime.create_run_checkpoint(kind="turn_start", summary="future")
+    assert future is not None
+
+    result = runtime.rollback(checkpoint.checkpoint_id, restore_workspace=False)
+
+    assert result.applied is True
+    restored = AgentRuntimeV2(
+        llm_config={
+            "provider": "local",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1:11434/v1",
+        },
+        instruction_cwd=tmp_path / "workspace",
+        mcp_workspace=[str(tmp_path / "workspace")],
+        run_store=runtime.run_store,
+    )
+    restored.load_run(runtime.run.id)
+    assert [item.content for item in restored.memory.items()] == [{"role": "user", "content": "before"}]
+    assert restored.run.state.steps == []
+    assert restored.run.events == []
+    assert future.checkpoint_id not in {item.checkpoint_id for item in restored.list_checkpoints()}
+
+
+@pytest.mark.asyncio
+async def test_runtime_rollback_synchronizes_active_memory_and_sqlite_projection(tmp_path):
+    runtime = await _started_runtime(tmp_path)
+    runtime.memory.append_message({"role": "user", "content": "before"})
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    runtime.memory.append_message({"role": "user", "content": "after"})
+    future = runtime.create_run_checkpoint(kind="turn_start", summary="future")
+    assert future is not None
+
+    result = runtime.rollback(checkpoint.checkpoint_id, restore_workspace=False)
+
+    assert result.applied is True
+    assert runtime.memory is runtime.run.memory
+    assert [item.content for item in runtime.memory.items()] == [{"role": "user", "content": "before"}]
+    assert [item.content for item in runtime.run.memory.items()] == [{"role": "user", "content": "before"}]
+    saved = runtime.run_store.load(runtime.run.id)
+    assert [item["content"] for item in saved.memory] == [{"role": "user", "content": "before"}]
+    assert isinstance(runtime.run_store, SQLiteRunStore)
+    with sqlite3.connect(runtime.run_store.db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT position, kind, content_json
+            FROM memory_items
+            WHERE run_id = ?
+            ORDER BY position
+            """,
+            (runtime.run.id,),
+        ).fetchall()
+    assert len(rows) == 1
+    assert rows[0][0] == 0
+    assert rows[0][1] == "message"
+    assert '"before"' in rows[0][2]
+    assert '"after"' not in rows[0][2]
+
+
+@pytest.mark.asyncio
+async def test_runtime_rollback_prunes_future_tool_journal_records(tmp_path):
+    runtime = await _started_runtime(tmp_path)
+    runtime.memory.append_message({"role": "user", "content": "before"})
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    invocation_id = f"{runtime.run.id}:future_step:future_call:1"
+    runtime.tool_journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id=runtime.run.id,
+            step_id="future_step",
+            node_id="tools",
+            tool_call_id="future_call",
+            batch_index=0,
+            tool_name="update_file",
+            arguments={"path": "notes.txt"},
+            created_at=checkpoint.created_at + 1.0,
+        )
+    )
+    runtime.tool_journal.record_started(invocation_id)
+    runtime.tool_journal.record_finished(invocation_id, ToolResult(status="ok", text="stale future result"))
+
+    result = runtime.rollback(checkpoint.checkpoint_id, restore_workspace=False)
+
+    assert result.applied is True
+    assert runtime.tool_journal.get(invocation_id) is None
+    restored = AgentRuntimeV2(
+        llm_config={
+            "provider": "local",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1:11434/v1",
+        },
+        instruction_cwd=tmp_path / "workspace",
+        mcp_workspace=[str(tmp_path / "workspace")],
+        run_store=runtime.run_store,
+    )
+    restored.load_run(runtime.run.id)
+
+    assert [item.content for item in restored.memory.items()] == [{"role": "user", "content": "before"}]
+
+
+@pytest.mark.asyncio
+async def test_runtime_load_syncs_memory_to_latest_rollback_result(tmp_path):
+    runtime = await _started_runtime(tmp_path)
+    runtime.memory.append_message({"role": "user", "content": "before"})
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    observation = ToolObservation(
+        tool_call_id="stale_call",
+        tool_name="update_file",
+        arguments={"path": "notes.txt"},
+        result=ToolResult(status="ok", text="stale update"),
+    )
+    runtime.memory.append_tool_observation(
+        observation,
+        metadata={"node_id": "tools", "step_id": "stale_step", "run_id": runtime.run.id},
+    )
+    stale_item = runtime.snapshot().memory[-1]
+
+    result = runtime.rollback(checkpoint.checkpoint_id, restore_workspace=False)
+
+    assert result.applied is True
+    rollback_checkpoint = runtime.list_checkpoints()[-1]
+    assert rollback_checkpoint.kind == "rollback_result"
+    runtime.memory.append_message({"role": "user", "content": "after rollback"})
+    after_item = runtime.snapshot().memory[-1]
+    dirty_snapshot = replace(
+        runtime.snapshot(),
+        memory=[*rollback_checkpoint.snapshot.memory, stale_item, after_item],
+    )
+    runtime.run_store.save(dirty_snapshot)
+    restored = AgentRuntimeV2(
+        llm_config={
+            "provider": "local",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1:11434/v1",
+        },
+        instruction_cwd=tmp_path / "workspace",
+        mcp_workspace=[str(tmp_path / "workspace")],
+        run_store=runtime.run_store,
+    )
+
+    restored.load_run(runtime.run.id)
+
+    assert [item.content for item in restored.memory.items()] == [
+        {"role": "user", "content": "before"},
+        {"role": "user", "content": "after rollback"},
+    ]
+    reloaded = restored.run_store.load(runtime.run.id)
+    assert [item["content"] for item in reloaded.memory] == [
+        {"role": "user", "content": "before"},
+        {"role": "user", "content": "after rollback"},
+    ]
 
 
 @pytest.mark.asyncio

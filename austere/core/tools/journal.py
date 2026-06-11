@@ -68,6 +68,8 @@ class ToolInvocationJournal(Protocol):
 
     def records_for_run(self, run_id: str) -> list[ToolInvocationRecord]: ...
 
+    def prune_after(self, run_id: str, *, created_after: float) -> None: ...
+
     def get(self, invocation_id: str) -> ToolInvocationRecord | None: ...
 
 
@@ -121,6 +123,9 @@ class NullToolInvocationJournal:
 
     def records_for_run(self, run_id: str) -> list[ToolInvocationRecord]:
         return []
+
+    def prune_after(self, run_id: str, *, created_after: float) -> None:
+        return None
 
     def get(self, invocation_id: str) -> ToolInvocationRecord | None:
         return None
@@ -212,6 +217,12 @@ class InMemoryToolInvocationJournal:
 
     def records_for_run(self, run_id: str) -> list[ToolInvocationRecord]:
         return [record for record in self.records.values() if record.run_id == run_id]
+
+    def prune_after(self, run_id: str, *, created_after: float) -> None:
+        for invocation_id, record in list(self.records.items()):
+            if record.run_id == run_id and record.created_at > created_after:
+                self.records.pop(invocation_id, None)
+                self.events.pop(invocation_id, None)
 
     def get(self, invocation_id: str) -> ToolInvocationRecord | None:
         return self.records.get(invocation_id)

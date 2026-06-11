@@ -141,9 +141,11 @@ Rollback uses a separate checkpoint stream from node-boundary resume. Runtime
 creates `turn_start` checkpoints before ordinary and planner user input,
 `node_boundary` checkpoints during autosave, `manual_save` checkpoints on
 explicit save, and `rollback_result` checkpoints after a successful rollback.
-`/checkpoints` lists these checkpoints for the current run. `/rollback` restores
-the selected checkpoint snapshot and replays reversible workspace mutations in
-reverse order.
+`/checkpoints` lists user-visible conversation rollback points (`turn_start`)
+for the current run; `node_boundary` stays internal for autosave/resume and is
+not shown by default. `/rollback` restores the selected checkpoint snapshot and
+can either keep workspace files unchanged or replay reversible workspace
+mutations in reverse order.
 
 Only first-party filesystem `write_file` and `update_file` currently record
 exactly reversible workspace mutations: path, operation kind, before/after

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from os import terminal_size
+from types import SimpleNamespace
 
 import pytest
 from prompt_toolkit.input import DummyInput
@@ -116,16 +117,52 @@ def test_read_prompt_binds_input_shortcuts():
     keys = [binding.keys for binding in frontend._read_prompt_keys().bindings]
 
     assert ("c-l",) in keys
+    assert ("escape", "escape") not in keys
+
+
+def test_read_prompt_binds_rollback_shortcut_when_enabled():
+    frontend = TerminalFrontend(PolicySet())
+
+    keys = [
+        binding.keys
+        for binding in frontend._read_prompt_keys(allow_rollback_shortcut=True).bindings
+    ]
+
+    assert ("c-l",) in keys
+    assert ("escape", "escape") in keys
+
+
+def test_read_prompt_double_escape_returns_rollback_command():
+    frontend = TerminalFrontend(PolicySet())
+    binding = next(
+        binding
+        for binding in frontend._read_prompt_keys(allow_rollback_shortcut=True).bindings
+        if binding.keys == ("escape", "escape")
+    )
+    result = {}
+
+    def exit_app(*, result: str) -> None:
+        result_holder["result"] = result
+
+    result_holder = result
+    event = SimpleNamespace(app=SimpleNamespace(exit=exit_app))
+
+    binding.handler(event)
+
+    assert result["result"] == "/rollback"
 
 
 @pytest.mark.asyncio
 async def test_read_prompt_rules_print_without_transcript_margin(recording_console, monkeypatch):
+    captured_keys = []
+
     class TtyStdin:
         def isatty(self) -> bool:
             return True
 
     class FakeSession:
-        async def prompt_async(self, prompt_text):
+        async def prompt_async(self, prompt_text, **kwargs):
+            captured_keys.append([binding.keys for binding in kwargs["key_bindings"].bindings])
             return "hello"
 
     @asynccontextmanager
@@ -138,6 +175,9 @@ async def test_read_prompt_rules_print_without_transcript_margin(recording_conso
     monkeypatch.setattr(frontend, "_own_terminal_input", lambda: fake_terminal_input())
 
     assert await frontend.read_prompt() == "hello"
+    assert ("escape", "escape") not in captured_keys[-1]
+    assert await frontend.read_prompt(allow_rollback_shortcut=True) == "hello"
+    assert ("escape", "escape") in captured_keys[-1]
     lines = [line for line in recording_console.export_text().splitlines() if line]
     assert lines
     assert all(line.startswith("─") for line in lines)

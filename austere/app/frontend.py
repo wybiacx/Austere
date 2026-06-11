@@ -17,7 +17,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
-from austere.app.views import MessagesView, ReplayView, RunsView, StatsView, SummaryView, ToolsView
+from austere.app.views import (
+    CheckpointsView,
+    MessagesView,
+    ReplayView,
+    RollbackScope,
+    RunsView,
+    StatsView,
+    SummaryView,
+    ToolsView,
+)
 from austere.core.runtime.event import Event
 from austere.core.runtime.plan import (
     PlanClarificationRequest,
@@ -51,7 +60,7 @@ class EventSink(Protocol):
 
 @runtime_checkable
 class PromptIO(Protocol):
-    async def read_prompt(self, label: str = "") -> str: ...
+    async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False) -> str: ...
 
     async def wait_for_stop_signal(self) -> StopSignal: ...
 
@@ -59,6 +68,12 @@ class PromptIO(Protocol):
 @runtime_checkable
 class RunSelectionUI(Protocol):
     async def request_run_selection(self, view: RunsView) -> str | None: ...
+
+
+@runtime_checkable
+class RollbackUI(Protocol):
+    async def request_checkpoint_selection(self, view: CheckpointsView) -> str | None: ...
+    async def request_rollback_scope(self) -> RollbackScope | None: ...
 
 
 @runtime_checkable
@@ -104,6 +119,7 @@ class Frontend(
     EventSink,
     PromptIO,
     RunSelectionUI,
+    RollbackUI,
     ApprovalUI,
     PlanClarificationUI,
     PlanReviewUI,
@@ -132,13 +148,19 @@ class NullFrontend:
     def flush_display(self) -> None:
         return None
 
-    async def read_prompt(self, label: str = "") -> str:
+    async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False) -> str:
         return ""
 
     async def wait_for_stop_signal(self) -> StopSignal:
         await _never()
 
     async def request_run_selection(self, view: RunsView) -> str | None:
+        return None
+
+    async def request_checkpoint_selection(self, view: CheckpointsView) -> str | None:
+        return None
+
+    async def request_rollback_scope(self) -> RollbackScope | None:
         return None
 
     async def request_tool_approval(self, invocation: ToolInvocation) -> ToolApprovalResult:

@@ -50,7 +50,8 @@ def print_banner(
 
     hint = Text(
         f"/help for commands {GLYPHS['label_sep']} /exit to quit "
-        f"{GLYPHS['label_sep']} shift+tab approval {GLYPHS['label_sep']} ctrl+l clears input",
+        f"{GLYPHS['label_sep']} shift+tab approval {GLYPHS['label_sep']} ctrl+l clears input "
+        f"{GLYPHS['label_sep']} esc esc rollback",
         style="muted",
     )
 
@@ -75,8 +76,8 @@ def print_help() -> None:
         ("/tools", "list available tools"),
         ("/save", "save current run snapshot"),
         ("/runs", "list saved run snapshots"),
-        ("/checkpoints", "list rollback checkpoints for current run"),
-        ("/rollback [id|--last-turn]", "restore conversation and reversible file changes"),
+        ("/checkpoints", "list conversation rollback points"),
+        ("/rollback [id|--last-turn]", "choose a rollback point and scope"),
         ("/resume [id|latest]", "load a run; continue if executable"),
         ("/delete-run <id>", "delete a saved run snapshot"),
         ("/prune-runs --done", "delete completed run snapshots"),

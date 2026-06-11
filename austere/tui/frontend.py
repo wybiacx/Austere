@@ -30,7 +30,17 @@ from rich.panel import Panel
 from rich.text import Text
 
 from austere.app.frontend import StopSignal
-from austere.app.views import MessagesView, ReplayView, RunRow, RunsView, StatsView, SummaryView, ToolsView
+from austere.app.views import (
+    CheckpointsView,
+    MessagesView,
+    ReplayView,
+    RollbackScope,
+    RunRow,
+    RunsView,
+    StatsView,
+    SummaryView,
+    ToolsView,
+)
 from austere.core.runtime.event import Event
 from austere.core.runtime.plan import (
     PlanClarificationAction,
@@ -98,7 +108,7 @@ class TerminalFrontend:
 
     # ── PromptIO ───────────────────────────────────────────────────────────
 
-    async def read_prompt(self, label: str = "") -> str:
+    async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False) -> str:
         if not sys.stdin.isatty():
             prefix = f"{GLYPHS['prompt_prefix']} {label} " if label else f"{GLYPHS['prompt_prefix']} "
             return await asyncio.to_thread(input, prefix)
@@ -114,7 +124,10 @@ class TerminalFrontend:
 
         async with self._own_terminal_input():
             try:
-                return await session.prompt_async(prompt_text)
+                return await session.prompt_async(
+                    prompt_text,
+                    key_bindings=self._read_prompt_keys(allow_rollback_shortcut=allow_rollback_shortcut),
+                )
             finally:
                 with without_output_margin(console):
                     console.print(section_rule())
@@ -164,6 +177,42 @@ class TerminalFrontend:
             default_index=0,
             allow_approval_mode_cycle=False,
         )
+
+    async def request_checkpoint_selection(self, view: CheckpointsView) -> str | None:
+        get_display().hide()
+        choices = [(str(index), checkpoint.label) for index, checkpoint in enumerate(view.checkpoints, start=1)]
+        if not choices:
+            return None
+        selected = await self._select_prompt(
+            "select rollback point",
+            choices,
+            default_index=0,
+            allow_approval_mode_cycle=False,
+        )
+        if selected is None:
+            return None
+        try:
+            return view.checkpoints[int(selected) - 1].checkpoint_id
+        except (ValueError, IndexError):
+            return None
+
+    async def request_rollback_scope(self) -> RollbackScope | None:
+        get_display().hide()
+        selected = await self._select_prompt(
+            "select rollback scope",
+            [
+                ("1", "conversation only · keep workspace files"),
+                ("2", "conversation + files · restore tracked file changes"),
+                ("3", "cancel"),
+            ],
+            default_index=0,
+            allow_approval_mode_cycle=False,
+        )
+        if selected == "1":
+            return "conversation"
+        if selected == "2":
+            return "all"
+        return None
 
     # ── ApprovalUI ─────────────────────────────────────────────────────────
 
@@ -374,7 +423,6 @@ class TerminalFrontend:
                 complete_while_typing=True,
                 style=PROMPT_STYLE,
                 bottom_toolbar=self._bottom_toolbar,
-                key_bindings=self._read_prompt_keys(),
             )
         return self._session
 
@@ -411,7 +459,7 @@ class TerminalFrontend:
             ]
         return toolbar
 
-    def _read_prompt_keys(self) -> KeyBindings:
+    def _read_prompt_keys(self, *, allow_rollback_shortcut: bool = False) -> KeyBindings:
         kb = KeyBindings()
 
         @kb.add("s-tab")
@@ -423,6 +471,12 @@ class TerminalFrontend:
         def _clear_input(event):
             event.current_buffer.reset()
             event.app.invalidate()
+
+        if allow_rollback_shortcut:
+
+            @kb.add("escape", "escape")
+            def _rollback_shortcut(event):
+                event.app.exit(result="/rollback")
 
         return kb
 

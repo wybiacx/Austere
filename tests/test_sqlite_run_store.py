@@ -124,6 +124,29 @@ def test_sqlite_run_store_round_trips_run_state_memory_steps_events_and_artifact
         store.load("run_sqlite")
 
 
+def test_sqlite_run_store_save_replaces_snapshot_projection_rows(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    store.save(snapshot_run(_make_run("replace_projection"), graph_name="react"))
+    clean_memory = MemoryStore()
+    clean_memory.append_message({"role": "user", "content": "clean"})
+    clean_run = Run(id="replace_projection", memory=clean_memory)
+    clean_run.state.current_node = "human"
+
+    store.save(snapshot_run(clean_run, graph_name="react"))
+
+    loaded = store.load("replace_projection")
+    assert [item["content"] for item in loaded.memory] == [{"role": "user", "content": "clean"}]
+    assert loaded.artifacts == []
+    assert loaded.steps == []
+    assert loaded.events == []
+    with sqlite3.connect(store.db_path) as conn:
+        counts = {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table} WHERE run_id = ?", ("replace_projection",)).fetchone()[0]
+            for table in ("memory_items", "artifacts", "steps", "events")
+        }
+    assert counts == {"memory_items": 1, "artifacts": 0, "steps": 0, "events": 0}
+
+
 def test_sqlite_run_store_lists_resumable_records_from_sqlite(tmp_path):
     workspace = tmp_path / "workspace"
     other_workspace = tmp_path / "other"

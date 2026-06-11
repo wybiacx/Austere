@@ -581,6 +581,19 @@ class FileToolInvocationJournal:
             records[record.invocation_id] = record
         return sorted(records.values(), key=lambda record: (record.created_at, record.batch_index))
 
+    def prune_after(self, run_id: str, *, created_after: float) -> None:
+        kept = [record for record in self._read_records(run_id) if record.created_at <= created_after]
+        path = self._journal_path(run_id)
+        if not kept:
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines = [json.dumps(_encode_invocation_record(record), ensure_ascii=False, sort_keys=True) for record in kept]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
     def get(self, invocation_id: str) -> ToolInvocationRecord | None:
         run_id = _run_id_from_invocation_id(invocation_id)
         if run_id is None:

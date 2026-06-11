@@ -113,10 +113,7 @@ class SQLiteRunStore:
                 """,
                 (snapshot.run_id, _json_dump(snapshot.state)),
             )
-            self._save_memory_items(conn, snapshot)
-            self._save_artifacts(conn, snapshot)
-            self._save_steps(conn, snapshot)
-            self._save_events(conn, snapshot)
+            self._replace_snapshot_projection(conn, snapshot)
 
     def save_checkpoint(
         self,
@@ -631,6 +628,14 @@ class SQLiteRunStore:
                 ),
             )
         self._delete_missing(conn, "memory_items", "item_id", snapshot.run_id, item_ids)
+
+    def _replace_snapshot_projection(self, conn: sqlite3.Connection, snapshot: RunSnapshot) -> None:
+        for table in ("events", "steps", "memory_items", "artifacts"):
+            conn.execute(f"DELETE FROM {table} WHERE run_id = ?", (snapshot.run_id,))
+        self._save_memory_items(conn, snapshot)
+        self._save_artifacts(conn, snapshot)
+        self._save_steps(conn, snapshot)
+        self._save_events(conn, snapshot)
 
     def _load_memory_items(self, conn: sqlite3.Connection, run_id: str) -> list[dict[str, Any]]:
         rows = conn.execute(
@@ -1177,6 +1182,13 @@ class SQLiteToolInvocationJournal:
                 (run_id,),
             ).fetchall()
         return [_record_from_invocation_row(row) for row in rows]
+
+    def prune_after(self, run_id: str, *, created_after: float) -> None:
+        with self._connection() as conn:
+            conn.execute(
+                "DELETE FROM tool_invocations WHERE run_id = ? AND created_at > ?",
+                (run_id, created_after),
+            )
 
     def get(self, invocation_id: str) -> ToolInvocationRecord | None:
         with self._connection() as conn:

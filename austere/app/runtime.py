@@ -234,7 +234,7 @@ class AgentRuntimeV2:
         if self.run.state.data.get("plan", {}).get("active"):
             mark_plan_canceled(self.run.state, "redirected by ordinary user input")
         self.clear_resume_graph()
-        self.create_run_checkpoint(kind="turn_start")
+        self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
         self.memory.append_message({"role": "user", "content": user_input})
         self.run.state.done = False
         if awaiting_human:
@@ -262,7 +262,7 @@ class AgentRuntimeV2:
     def begin_plan_turn(self, user_input: str) -> Run:
         self._cancel_pending_tool_calls_before_new_input()
         self.clear_resume_graph()
-        self.create_run_checkpoint(kind="turn_start")
+        self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
         self.memory.append_message(
             {"role": "user", "content": user_input},
             metadata={"node_id": "plan_request", "run_id": self.run.id, "plan": True, "plan_internal": True},
@@ -406,6 +406,7 @@ class AgentRuntimeV2:
         graph_version: int = 1,
         snapshot: RunSnapshot | None = None,
         projection_saved: bool = False,
+        summary: str | None = None,
     ) -> RunCheckpoint | None:
         if not self.autosave and kind != "manual_save":
             return None
@@ -420,7 +421,7 @@ class AgentRuntimeV2:
             kind=kind,
             snapshot=snapshot,
             graph_metadata=dict(snapshot.graph.metadata or {}),
-            summary=self._checkpoint_summary(snapshot),
+            summary=summary if summary is not None else self._checkpoint_summary(snapshot),
         )
         self.run_store.save_run_checkpoint(checkpoint)
         self._active_checkpoint_id = checkpoint.checkpoint_id
@@ -442,6 +443,9 @@ class AgentRuntimeV2:
                         return " ".join(text.split())[:160]
         return ""
 
+    def _input_checkpoint_summary(self, user_input: str) -> str:
+        return " ".join(user_input.split())[:160]
+
     def list_checkpoints(self, run_id: str | None = None) -> list[RunCheckpoint]:
         return self.run_store.list_run_checkpoints(run_id or self.run.id)
 
@@ -460,15 +464,32 @@ class AgentRuntimeV2:
             unknown_side_effects=tuple(self._unknown_side_effects_after(checkpoint)),
         )
 
-    def rollback(self, checkpoint_id: str, *, force: bool = False) -> RollbackResult:
+    def rollback(
+        self,
+        checkpoint_id: str,
+        *,
+        restore_workspace: bool = True,
+        force: bool = False,
+    ) -> RollbackResult:
         checkpoint = self.run_store.load_run_checkpoint(self.run.id, checkpoint_id)
         mutations = self.run_store.list_workspace_mutations(self.run.id, after_sequence=checkpoint.sequence)
-        result = apply_rollback(
-            checkpoint,
-            mutations,
-            force=force,
-            unknown_side_effects=tuple(self._unknown_side_effects_after(checkpoint)),
-        )
+        unknown_side_effects = tuple(self._unknown_side_effects_after(checkpoint))
+        if restore_workspace:
+            result = apply_rollback(
+                checkpoint,
+                mutations,
+                force=force,
+                unknown_side_effects=unknown_side_effects,
+            )
+        else:
+            result = RollbackResult(
+                preview=build_rollback_preview(
+                    checkpoint,
+                    mutations,
+                    unknown_side_effects=unknown_side_effects,
+                ),
+                applied=True,
+            )
         if not result.applied:
             return result
         rollback_snapshot = replace(checkpoint.snapshot, updated_at=time.time())
@@ -476,6 +497,7 @@ class AgentRuntimeV2:
         self.memory = self.run.memory
         self.force_compact = False
         self.run_store.prune_rollback_history(checkpoint.run_id, from_sequence=checkpoint.sequence)
+        self.tool_journal.prune_after(checkpoint.run_id, created_after=checkpoint.created_at)
         self.run_store.save(rollback_snapshot)
         self.create_run_checkpoint(kind="rollback_result", snapshot=rollback_snapshot, projection_saved=True)
         return result
@@ -542,14 +564,39 @@ class AgentRuntimeV2:
 
     def load_run(self, run_id: str) -> RunSnapshot:
         snapshot = self.run_store.load(run_id)
+        checkpoints = self.run_store.list_run_checkpoints(snapshot.run_id)
+        snapshot = self._sync_loaded_snapshot_to_latest_rollback(snapshot, checkpoints)
         self.run = restore_run(snapshot)
         self.memory = self.run.memory
         self.force_compact = False
         self.latest_run_used_workspace_fallback = False
-        checkpoints = self.run_store.list_run_checkpoints(self.run.id)
         self._active_checkpoint_id = checkpoints[-1].checkpoint_id if checkpoints else ""
         self._reconcile_tool_journal_after_load()
         return snapshot
+
+    def _sync_loaded_snapshot_to_latest_rollback(
+        self,
+        snapshot: RunSnapshot,
+        checkpoints: list[RunCheckpoint],
+    ) -> RunSnapshot:
+        rollback_checkpoint = next(
+            (checkpoint for checkpoint in reversed(checkpoints) if checkpoint.kind == "rollback_result"),
+            None,
+        )
+        if rollback_checkpoint is None:
+            return snapshot
+        baseline_ids = {str(item.get("id", "")) for item in rollback_checkpoint.snapshot.memory}
+        repaired_memory = [
+            item
+            for item in snapshot.memory
+            if str(item.get("id", "")) in baseline_ids
+            or float(item.get("ts", 0.0)) >= rollback_checkpoint.created_at
+        ]
+        if len(repaired_memory) == len(snapshot.memory):
+            return snapshot
+        repaired = replace(snapshot, memory=repaired_memory, updated_at=time.time())
+        self.run_store.save(repaired)
+        return repaired
 
     def load_latest_run(self) -> RunSnapshot:
         records = [record for record in self.list_saved_run_records() if record.status != "corrupted"]
