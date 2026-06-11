@@ -40,6 +40,7 @@ async def repl_v2(
         await _load_for_resume(runtime, resume_run_id, frontend)
     while True:
         try:
+            _refresh_context_status(runtime, frontend)
             user_input = (await frontend.read_prompt()).strip()
         except (EOFError, KeyboardInterrupt):
             _print_exit_resume_hint(runtime, frontend)
@@ -248,6 +249,15 @@ def _print_exit_resume_hint(runtime: AgentRuntimeV2, frontend: Frontend) -> None
     command = shlex.join([*runtime.resume_command_base, "--resume", runtime.run.id])
     frontend.print_info("Goodbye. You can resume this run with:")
     frontend.print_info(command)
+
+
+def _refresh_context_status(runtime: AgentRuntimeV2, frontend: Frontend) -> None:
+    stats = build_stats_view(runtime)
+    frontend.set_status(
+        context_tokens=stats.context_tokens,
+        context_limit_tokens=stats.compact_at_tokens,
+        context_overflow_tokens=stats.context_overflow_tokens,
+    )
 
 
 async def _run_with_stop(

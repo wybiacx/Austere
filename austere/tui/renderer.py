@@ -280,6 +280,10 @@ def print_stats(view: StatsView) -> None:
         ("summaries", str(view.summaries)),
         ("usage tokens", f"{view.total_tokens:,}"),
         (
+            "last reported prompt tokens",
+            f"{view.last_reported_prompt_tokens:,}" if view.last_reported_prompt_tokens is not None else "-",
+        ),
+        (
             "context estimate",
             f"latest={view.context_tokens:,}  compact_at={view.compact_at_tokens:,}",
         ),

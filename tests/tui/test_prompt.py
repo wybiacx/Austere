@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from os import terminal_size
+
 from prompt_toolkit.input import DummyInput
 from prompt_toolkit.output import DummyOutput
 
 from austere.core.tools.policy import PolicySet
-from austere.tui.frontend import TerminalFrontend
+from austere.tui.frontend import TerminalFrontend, _context_status_fragments
 from austere.tui.prompt import PROMPT_STYLE, _build_select_app
 from austere.tui.theme import PALETTE
 
@@ -68,6 +70,41 @@ def test_bottom_toolbar_shows_lowercase_non_trust():
     text = "".join(fragment for _style, fragment in fragments)
 
     assert "non-trust" in text
+
+
+def test_bottom_toolbar_shows_context_usage_on_the_right(monkeypatch):
+    monkeypatch.setattr("austere.tui.frontend.shutil.get_terminal_size", lambda fallback: terminal_size((100, 24)))
+    frontend = TerminalFrontend(PolicySet())
+    frontend.set_status(
+        model="deepseek-v4-pro",
+        reasoning="max",
+        context_tokens=8177,
+        context_limit_tokens=800000,
+    )
+
+    fragments = frontend._bottom_toolbar()
+    text = "".join(fragment for _style, fragment in fragments)
+
+    assert "ctx ▰▱▱▱▱▱▱▱ 1%" in text
+    assert "8.2k" not in text
+    assert fragments[-4:] == [
+        ("class:toolbar.key", "ctx "),
+        ("class:toolbar.ctx.low", "▰"),
+        ("class:toolbar.ctx.empty", "▱▱▱▱▱▱▱"),
+        ("class:toolbar.value", " 1%"),
+    ]
+    assert fragments[-5][1].startswith("  ")
+    assert len(text) == 96
+
+
+def test_context_status_fragments_include_danger_marker_on_overflow():
+    assert _context_status_fragments(810000, 800000, 10000) == [
+        ("class:toolbar.key", "ctx "),
+        ("class:toolbar.ctx.danger", "▰▰▰▰▰▰▰▰"),
+        ("class:toolbar.ctx.empty", ""),
+        ("class:toolbar.value", " 101%"),
+        ("class:toolbar.ctx.danger", "!"),
+    ]
 
 
 def test_read_prompt_binds_input_shortcuts():

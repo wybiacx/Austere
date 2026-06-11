@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from austere.app.views import build_replay_view
+from austere.app.views import StatsView, build_replay_view
 from austere.core.context.memory_store import MemoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.runtime.event import Event, EventKind
@@ -8,7 +8,7 @@ from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.result import ToolResult
-from austere.tui.renderer import print_banner, print_run_replay
+from austere.tui.renderer import print_banner, print_run_replay, print_stats
 
 
 def test_banner_shows_model_and_reasoning_without_provider(recording_console):
@@ -19,6 +19,31 @@ def test_banner_shows_model_and_reasoning_without_provider(recording_console):
     assert "openai/gpt-5.4-mini" in output
     assert "high" in output
     assert "openrouter" not in output
+
+
+def test_print_stats_shows_last_reported_prompt_tokens(recording_console):
+    print_stats(
+        StatsView(
+            run_id="run_1",
+            steps=1,
+            memory_items=2,
+            artifacts=0,
+            summaries=0,
+            total_tokens=12345,
+            last_reported_prompt_tokens=8612,
+            context_tokens=8177,
+            compact_at_tokens=800000,
+            context_overflow_tokens=0,
+            token_budget=1000000,
+            compact_threshold=0.8,
+        )
+    )
+
+    output = recording_console.export_text()
+    assert "usage tokens" in output
+    assert "12,345" in output
+    assert "last reported prompt tokens" in output
+    assert "8,612" in output
 
 
 def test_replay_uses_tool_renderer_quiet_results(recording_console):

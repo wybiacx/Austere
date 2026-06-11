@@ -7,14 +7,16 @@ import pytest
 
 from austere.app import repl as repl_module
 from austere.app.frontend import NullFrontend, StopSignal
-from austere.app.repl import _handle_command, _print_exit_resume_hint, _run_with_stop
+from austere.app.repl import _handle_command, _print_exit_resume_hint, _refresh_context_status, _run_with_stop
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.views import RunsView
 from austere.core.context.memory_store import MemoryStore
+from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.instructions import InstructionBundle
 from austere.core.runtime.human import HumanStateKey
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.run import Run
+from austere.core.runtime.step import Step, StepOutput
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
@@ -61,12 +63,16 @@ class RecordingFrontend(NullFrontend):
     def __init__(self):
         self.info_messages: list[str] = []
         self.error_messages: list[str] = []
+        self.status: dict[str, object] = {}
 
     def print_info(self, message: str) -> None:
         self.info_messages.append(message)
 
     def print_error(self, message: str) -> None:
         self.error_messages.append(message)
+
+    def set_status(self, **kwargs) -> None:
+        self.status.update(kwargs)
 
 
 class SelectingFrontend(RecordingFrontend):
@@ -93,6 +99,31 @@ def test_print_exit_resume_hint_includes_runtime_resume_command_base(tmp_path):
         "Goodbye. You can resume this run with:",
         expected_resume,
     ]
+
+
+def test_refresh_context_status_uses_stats_view_values(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.run.state.steps.append(
+        Step(
+            id="step_1",
+            node_id="llm",
+            inputs=ContextWindow(
+                estimated_tokens=75,
+                truncation_report=TruncationReport(original_tokens=90, final_tokens=75, overflow_tokens=15),
+            ),
+            output=StepOutput(text="ok"),
+            usage=None,
+        )
+    )
+    frontend = RecordingFrontend()
+
+    _refresh_context_status(runtime, frontend)
+
+    assert frontend.status == {
+        "context_tokens": 75,
+        "context_limit_tokens": 160000,
+        "context_overflow_tokens": 15,
+    }
 
 
 @pytest.mark.asyncio

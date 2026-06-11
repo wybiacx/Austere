@@ -13,6 +13,7 @@ app/tui decoupling and stays out of the protocol.
 from __future__ import annotations
 
 import asyncio
+import shutil
 import sys
 from contextlib import asynccontextmanager, contextmanager, suppress
 from datetime import datetime
@@ -65,8 +66,12 @@ _DEFAULT_STATUS: dict[str, object] = {
     "reasoning": "default",
     "mcp": False,
     "trust": False,
+    "context_tokens": 0,
+    "context_limit_tokens": 0,
+    "context_overflow_tokens": 0,
 }
 _NO_VERTICAL_PANEL_BOX = box.Box("────\n    \n────\n    \n────\n────\n    \n────\n")
+_CONTEXT_STATUS_RIGHT_PADDING = 4
 
 
 class TerminalFrontend:
@@ -374,7 +379,7 @@ class TerminalFrontend:
     def _bottom_toolbar(self):
         approval = self.approval_mode_label()
         sep = ("class:toolbar.sep", "  ·  ")
-        toolbar = [
+        toolbar: list[tuple[str, str]] = [
             ("class:toolbar.key", "model "),
             ("class:toolbar.value", str(self._status.get("model", ""))),
             ("class:toolbar.sep", " "),
@@ -387,6 +392,21 @@ class TerminalFrontend:
         # show the resolved state persistently so approvals have the right context.
         trust_label = "trust" if self._status.get("trust") else "non-trust"
         toolbar += [sep, ("class:toolbar.trust", trust_label)]
+        context = _context_status_fragments(
+            self._status.get("context_tokens"),
+            self._status.get("context_limit_tokens"),
+            self._status.get("context_overflow_tokens"),
+        )
+        if context:
+            width = shutil.get_terminal_size((80, 24)).columns
+            used = sum(len(fragment) for _style, fragment in toolbar) + sum(
+                len(fragment) for _style, fragment in context
+            )
+            target_width = max(0, width - _CONTEXT_STATUS_RIGHT_PADDING)
+            toolbar += [
+                ("", " " * max(2, target_width - used)),
+                *context,
+            ]
         return toolbar
 
     def _read_prompt_keys(self) -> KeyBindings:
@@ -512,6 +532,49 @@ def _format_time(ts: float) -> str:
     if ts <= 0:
         return "-"
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+
+
+def _context_status_fragments(
+    context_tokens: object,
+    context_limit_tokens: object,
+    overflow_tokens: object = 0,
+) -> list[tuple[str, str]]:
+    used = _coerce_nonnegative_int(context_tokens)
+    limit = _coerce_nonnegative_int(context_limit_tokens)
+    overflow = _coerce_nonnegative_int(overflow_tokens)
+    if limit <= 0:
+        return []
+    ratio = used / limit
+    segments = 8
+    filled = max(1, min(segments, int(ratio * segments + 0.999))) if used else 0
+    level = _context_status_level(ratio, overflow)
+    fragments = [
+        ("class:toolbar.key", "ctx "),
+        (f"class:toolbar.ctx.{level}", "▰" * filled),
+        ("class:toolbar.ctx.empty", "▱" * (segments - filled)),
+        ("class:toolbar.value", f" {min(999, round(ratio * 100))}%"),
+    ]
+    if overflow > 0 or ratio >= 1:
+        fragments.append(("class:toolbar.ctx.danger", "!"))
+    return fragments
+
+
+def _context_status_level(ratio: float, overflow_tokens: int) -> str:
+    if overflow_tokens > 0 or ratio >= 1:
+        return "danger"
+    if ratio >= 0.8:
+        return "high"
+    if ratio >= 0.5:
+        return "mid"
+    return "low"
+
+
+def _coerce_nonnegative_int(value: object) -> int:
+    try:
+        number = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0
+    return max(0, number)
 
 
 @contextmanager

@@ -86,7 +86,7 @@ def test_views_project_tools_runs_and_stats(tmp_path):
                 truncation_report=TruncationReport(original_tokens=75, final_tokens=75, overflow_tokens=0),
             ),
             output=StepOutput(text="ok"),
-            usage=Usage(total_tokens=42),
+            usage=Usage(prompt_tokens=31, completion_tokens=11, total_tokens=42),
         )
     )
     saved = runtime.save_run()
@@ -103,10 +103,29 @@ def test_views_project_tools_runs_and_stats(tmp_path):
     assert stats.run_id == runtime.run.id
     assert stats.steps == 1
     assert stats.total_tokens == 42
+    assert stats.last_reported_prompt_tokens == 31
     assert stats.context_tokens == 75
     assert stats.compact_at_tokens == 160000
     assert stats.context_overflow_tokens == 0
     assert stats.steps_by_node == {"llm": 1}
+
+
+def test_stats_last_reported_prompt_tokens_skips_unreported_usage(tmp_path):
+    runtime = _runtime(tmp_path)
+    for index, usage in enumerate((Usage(prompt_tokens=31, total_tokens=42), Usage())):
+        runtime.run.state.steps.append(
+            Step(
+                id=f"step_{index}",
+                node_id="llm",
+                inputs=ContextWindow(estimated_tokens=75 + index),
+                output=StepOutput(text="ok"),
+                usage=usage,
+            )
+        )
+
+    stats = build_stats_view(runtime)
+
+    assert stats.last_reported_prompt_tokens == 31
 
 
 def test_runs_view_marks_human_pause_as_waiting(tmp_path):

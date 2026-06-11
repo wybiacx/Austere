@@ -85,6 +85,7 @@ class StatsView:
     artifacts: int
     summaries: int
     total_tokens: int
+    last_reported_prompt_tokens: int | None
     context_tokens: int
     compact_at_tokens: int
     context_overflow_tokens: int
@@ -246,6 +247,7 @@ def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
         artifacts=len(run.artifacts.list()),
         summaries=sum(1 for _ in runtime.memory.items(kind=ItemKind.SUMMARY)),
         total_tokens=sum((step.usage.total_tokens if step.usage else 0) for step in steps),
+        last_reported_prompt_tokens=_latest_reported_prompt_tokens(steps),
         context_tokens=context_tokens,
         compact_at_tokens=int(runtime.token_budget * runtime.compact_threshold),
         context_overflow_tokens=report.overflow_tokens if report is not None else 0,
@@ -262,6 +264,14 @@ def _latest_context_step(steps) -> Any | None:
     for step in reversed(steps):
         if step.inputs.estimated_tokens:
             return step
+    return None
+
+
+def _latest_reported_prompt_tokens(steps) -> int | None:
+    for step in reversed(steps):
+        usage = step.usage
+        if usage and usage.prompt_tokens:
+            return usage.prompt_tokens
     return None
 
 

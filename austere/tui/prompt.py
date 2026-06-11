@@ -58,6 +58,11 @@ PROMPT_STYLE = Style.from_dict(
         "toolbar.sep": f"{PALETTE['accent']}",
         "toolbar.trust": f"{PALETTE['accent']} bold",
         "toolbar.hint": "ansiwhite",
+        "toolbar.ctx.empty": PALETTE["subtle"],
+        "toolbar.ctx.low": f"{PALETTE['success']} bold",
+        "toolbar.ctx.mid": f"{PALETTE['warning']} bold",
+        "toolbar.ctx.high": f"{PALETTE['warning']} bold",
+        "toolbar.ctx.danger": f"{PALETTE['danger']} bold",
         # 关键：覆盖 prompt_toolkit 自带的默认背景反色。
         # bottom-toolbar 默认是 'reverse'，会在深色终端上变白底。
         # completion-menu 默认是 lightgray 底，需要彻底清掉。
