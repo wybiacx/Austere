@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from austere.core.context.memory_store import ItemKind
+from austere.core.persistence.checkpoint import RunCheckpoint, WorkspaceMutation
 from austere.core.persistence.codec import (
     _decode_tool_result,
     _encode_artifact,
@@ -25,6 +26,10 @@ from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapsh
 from austere.core.persistence.store import (
     SavedRunRecord,
     _compact_text,
+    _decode_checkpoint,
+    _decode_workspace_mutation,
+    _encode_checkpoint,
+    _encode_workspace_mutation,
     _record_from_snapshot,
     _record_matches_workspace_keys,
     validate_run_id,
@@ -244,6 +249,140 @@ class SQLiteRunStore:
         with self._connection() as conn:
             conn.execute("DELETE FROM runs WHERE run_id = ?", (run_id,))
 
+    def save_run_checkpoint(self, checkpoint: RunCheckpoint) -> None:
+        validate_run_id(checkpoint.run_id)
+        with self._connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO run_checkpoints (
+                    run_id, checkpoint_id, sequence, kind, created_at, summary,
+                    graph_metadata_json, snapshot_json
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(run_id, checkpoint_id) DO UPDATE SET
+                    sequence=excluded.sequence,
+                    kind=excluded.kind,
+                    created_at=excluded.created_at,
+                    summary=excluded.summary,
+                    graph_metadata_json=excluded.graph_metadata_json,
+                    snapshot_json=excluded.snapshot_json
+                """,
+                (
+                    checkpoint.run_id,
+                    checkpoint.checkpoint_id,
+                    checkpoint.sequence,
+                    checkpoint.kind,
+                    checkpoint.created_at,
+                    checkpoint.summary,
+                    _json_dump(_encode_value(checkpoint.graph_metadata)),
+                    _json_dump(_encode_checkpoint(checkpoint)),
+                ),
+            )
+
+    def list_run_checkpoints(self, run_id: str) -> list[RunCheckpoint]:
+        validate_run_id(run_id)
+        with self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT snapshot_json
+                FROM run_checkpoints
+                WHERE run_id = ?
+                ORDER BY sequence
+                """,
+                (run_id,),
+            ).fetchall()
+        checkpoints: list[RunCheckpoint] = []
+        for row in rows:
+            try:
+                checkpoints.append(_decode_checkpoint(_json_load(row["snapshot_json"], {})))
+            except Exception:
+                continue
+        return checkpoints
+
+    def load_run_checkpoint(self, run_id: str, checkpoint_id: str) -> RunCheckpoint:
+        validate_run_id(run_id)
+        with self._connection() as conn:
+            row = conn.execute(
+                """
+                SELECT snapshot_json
+                FROM run_checkpoints
+                WHERE run_id = ? AND checkpoint_id = ?
+                """,
+                (run_id, checkpoint_id),
+            ).fetchone()
+        if row is None:
+            raise FileNotFoundError(checkpoint_id)
+        return _decode_checkpoint(_json_load(row["snapshot_json"], {}))
+
+    def record_workspace_mutation(self, mutation: WorkspaceMutation) -> None:
+        validate_run_id(mutation.run_id)
+        with self._connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO workspace_mutations (
+                    run_id, mutation_id, checkpoint_id, step_id, invocation_id,
+                    tool_name, operations_json, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(mutation_id) DO NOTHING
+                """,
+                (
+                    mutation.run_id,
+                    mutation.mutation_id,
+                    mutation.checkpoint_id,
+                    mutation.step_id,
+                    mutation.invocation_id,
+                    mutation.tool_name,
+                    _json_dump(_encode_workspace_mutation(mutation)),
+                    mutation.created_at,
+                ),
+            )
+
+    def list_workspace_mutations(self, run_id: str, *, after_sequence: int = -1) -> list[WorkspaceMutation]:
+        validate_run_id(run_id)
+        with self._connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT m.operations_json
+                FROM workspace_mutations AS m
+                JOIN run_checkpoints AS c
+                  ON c.run_id = m.run_id AND c.checkpoint_id = m.checkpoint_id
+                WHERE m.run_id = ? AND c.sequence >= ?
+                ORDER BY m.created_at
+                """,
+                (run_id, after_sequence),
+            ).fetchall()
+        mutations: list[WorkspaceMutation] = []
+        for row in rows:
+            try:
+                mutations.append(_decode_workspace_mutation(_json_load(row["operations_json"], {})))
+            except Exception:
+                continue
+        return mutations
+
+    def prune_rollback_history(self, run_id: str, *, from_sequence: int) -> None:
+        validate_run_id(run_id)
+        with self._connection() as conn:
+            conn.execute(
+                """
+                DELETE FROM workspace_mutations
+                WHERE run_id = ?
+                  AND checkpoint_id IN (
+                    SELECT checkpoint_id
+                    FROM run_checkpoints
+                    WHERE run_id = ? AND sequence >= ?
+                  )
+                """,
+                (run_id, run_id, from_sequence),
+            )
+            conn.execute(
+                """
+                DELETE FROM run_checkpoints
+                WHERE run_id = ? AND sequence > ?
+                """,
+                (run_id, from_sequence),
+            )
+
     def _record_from_row(self, row: sqlite3.Row) -> SavedRunRecord:
         schema_version = int(row["schema_version"])
         status = row["status"]
@@ -376,6 +515,27 @@ class SQLiteRunStore:
                     ts REAL NOT NULL,
                     PRIMARY KEY (invocation_id, position)
                 );
+                CREATE TABLE IF NOT EXISTS run_checkpoints (
+                    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                    checkpoint_id TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    summary TEXT NOT NULL,
+                    graph_metadata_json TEXT NOT NULL,
+                    snapshot_json TEXT NOT NULL,
+                    PRIMARY KEY (run_id, checkpoint_id)
+                );
+                CREATE TABLE IF NOT EXISTS workspace_mutations (
+                    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                    mutation_id TEXT PRIMARY KEY,
+                    checkpoint_id TEXT NOT NULL,
+                    step_id TEXT NOT NULL,
+                    invocation_id TEXT NOT NULL,
+                    tool_name TEXT NOT NULL,
+                    operations_json TEXT NOT NULL,
+                    created_at REAL NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS idx_runs_updated_at ON runs(updated_at);
                 CREATE INDEX IF NOT EXISTS idx_runs_status ON runs(status);
                 CREATE INDEX IF NOT EXISTS idx_runs_status_updated_at ON runs(status, updated_at DESC);
@@ -384,6 +544,10 @@ class SQLiteRunStore:
                 CREATE INDEX IF NOT EXISTS idx_events_run_scope_position ON events(run_id, scope, position);
                 CREATE INDEX IF NOT EXISTS idx_tool_invocations_run_status
                     ON tool_invocations(run_id, status);
+                CREATE INDEX IF NOT EXISTS idx_run_checkpoints_run_sequence
+                    ON run_checkpoints(run_id, sequence);
+                CREATE INDEX IF NOT EXISTS idx_workspace_mutations_run_checkpoint
+                    ON workspace_mutations(run_id, checkpoint_id);
                 """
             )
 

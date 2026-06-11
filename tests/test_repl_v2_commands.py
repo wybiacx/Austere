@@ -123,6 +123,15 @@ class SelectingFrontend(RecordingFrontend):
         return self.selected_run_id
 
 
+class PromptingFrontend(RecordingFrontend):
+    def __init__(self, answers: list[str]):
+        super().__init__()
+        self.answers = list(answers)
+
+    async def read_prompt(self, label: str = "") -> str:
+        return self.answers.pop(0) if self.answers else ""
+
+
 def test_print_exit_resume_hint_includes_runtime_resume_command_base(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.run.id = "run-hint"
@@ -172,6 +181,37 @@ async def test_bare_exit_command_exits(tmp_path):
 
     assert result == "exit"
     assert frontend.info_messages[0] == "Goodbye. You can resume this run with:"
+
+
+@pytest.mark.asyncio
+async def test_checkpoints_command_lists_current_run_checkpoints(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.autosave = True
+    runtime.create_run_checkpoint(kind="turn_start")
+    frontend = RecordingFrontend()
+
+    await _handle_command("/checkpoints", runtime, frontend)
+
+    assert frontend.info_messages[0] == "checkpoints:"
+    assert "turn_start" in frontend.info_messages[1]
+
+
+@pytest.mark.asyncio
+async def test_rollback_last_turn_restores_checkpoint_snapshot(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.autosave = True
+    runtime.memory.append_message({"role": "user", "content": "before"})
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    runtime.memory.append_message({"role": "user", "content": "after"})
+    frontend = PromptingFrontend(["yes"])
+
+    await _handle_command("/rollback --last-turn", runtime, frontend)
+
+    assert [item.content for item in runtime.memory.items(kind=ItemKind.MESSAGE)] == [
+        {"role": "user", "content": "before"}
+    ]
+    assert any("rollback applied" in message for message in frontend.info_messages)
 
 
 @pytest.mark.asyncio

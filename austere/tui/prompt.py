@@ -34,6 +34,8 @@ _V2_COMMANDS = [
     "/tools",
     "/save",
     "/runs",
+    "/checkpoints",
+    "/rollback",
     "/resume",
     "/delete-run",
     "/prune-runs",

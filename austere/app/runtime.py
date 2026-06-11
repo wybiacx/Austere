@@ -18,6 +18,7 @@ from austere.core.persistence import (
     FileRunStore,
     FileToolInvocationJournal,
     IncrementalRunStore,
+    RunCheckpoint,
     RunSnapshot,
     RunStore,
     SavedRunRecord,
@@ -37,6 +38,7 @@ from austere.core.runtime.human import (
 )
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.plan import init_plan_state, mark_plan_canceled
+from austere.core.runtime.rollback import RollbackPreview, RollbackResult, apply_rollback, build_rollback_preview
 from austere.core.runtime.run import Run
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
 from austere.core.tools.call import ToolCall
@@ -113,6 +115,7 @@ class AgentRuntimeV2:
     approval_callback: object = field(init=False, default=None)
     _active_configs: list[MCPServerConfig] = field(init=False, default_factory=list)
     latest_run_used_workspace_fallback: bool = field(init=False, default=False)
+    _active_checkpoint_id: str = field(init=False, default="")
 
     def __post_init__(self) -> None:
         if self.max_auto_steps is None:
@@ -160,6 +163,8 @@ class AgentRuntimeV2:
             policy=self.policy,
             approval_callback=approval_callback,
             journal=self.tool_journal,
+            mutation_recorder=self.run_store,
+            checkpoint_id_provider=self.active_checkpoint_id,
         )
 
     async def close(self) -> None:
@@ -188,6 +193,7 @@ class AgentRuntimeV2:
         self.run = self._new_run()
         self.memory = self.run.memory
         self.force_compact = False
+        self._active_checkpoint_id = ""
 
     def _create_llm(self) -> object:
         recording = self.llm_recording
@@ -219,6 +225,7 @@ class AgentRuntimeV2:
         if self.run.state.data.get("plan", {}).get("active"):
             mark_plan_canceled(self.run.state, "redirected by ordinary user input")
         self.clear_resume_graph()
+        self.create_run_checkpoint(kind="turn_start")
         self.memory.append_message({"role": "user", "content": user_input})
         self.run.state.done = False
         if awaiting_human:
@@ -246,6 +253,7 @@ class AgentRuntimeV2:
     def begin_plan_turn(self, user_input: str) -> Run:
         self._cancel_pending_tool_calls_before_new_input()
         self.clear_resume_graph()
+        self.create_run_checkpoint(kind="turn_start")
         self.memory.append_message(
             {"role": "user", "content": user_input},
             metadata={"node_id": "plan_request", "run_id": self.run.id, "plan": True, "plan_internal": True},
@@ -328,8 +336,17 @@ class AgentRuntimeV2:
             self.run.state.data.pop(_LEGACY_ACTIVE_GRAPH_KEY, None)
 
     def snapshot(self, *, graph_name: str = "plannable_react", graph_version: int = 1) -> RunSnapshot:
+        return self._snapshot_run(self.run, graph_name=graph_name, graph_version=graph_version)
+
+    def _snapshot_run(
+        self,
+        run: Run,
+        *,
+        graph_name: str = "plannable_react",
+        graph_version: int = 1,
+    ) -> RunSnapshot:
         return snapshot_run(
-            self.run,
+            run,
             graph_name=graph_name,
             graph_version=graph_version,
             graph_metadata=self._snapshot_metadata(),
@@ -338,6 +355,7 @@ class AgentRuntimeV2:
     def save_run(self, *, graph_name: str = "plannable_react", graph_version: int = 1) -> RunSnapshot:
         snapshot = self.snapshot(graph_name=graph_name, graph_version=graph_version)
         self.run_store.save(snapshot)
+        self.create_run_checkpoint(kind="manual_save", snapshot=snapshot, projection_saved=True)
         return snapshot
 
     def checkpoint_run(
@@ -349,6 +367,7 @@ class AgentRuntimeV2:
     ) -> None:
         if self.autosave:
             run = _run or self.run
+            snapshot: RunSnapshot | None = None
             if isinstance(self.run_store, IncrementalRunStore):
                 self.run_store.save_checkpoint(
                     run,
@@ -357,7 +376,114 @@ class AgentRuntimeV2:
                     graph_metadata=self._snapshot_metadata(),
                 )
             else:
-                self.save_run(graph_name=graph_name, graph_version=graph_version)
+                snapshot = self._snapshot_run(run, graph_name=graph_name, graph_version=graph_version)
+                self.run_store.save(snapshot)
+            self.create_run_checkpoint(
+                kind="node_boundary",
+                graph_name=graph_name,
+                graph_version=graph_version,
+                snapshot=snapshot,
+                projection_saved=True,
+            )
+
+    def active_checkpoint_id(self) -> str:
+        return self._active_checkpoint_id
+
+    def create_run_checkpoint(
+        self,
+        *,
+        kind: str,
+        graph_name: str = "plannable_react",
+        graph_version: int = 1,
+        snapshot: RunSnapshot | None = None,
+        projection_saved: bool = False,
+    ) -> RunCheckpoint | None:
+        if not self.autosave and kind != "manual_save":
+            return None
+        snapshot = snapshot or self.snapshot(graph_name=graph_name, graph_version=graph_version)
+        if not projection_saved:
+            self.run_store.save(snapshot)
+        sequence = self._next_checkpoint_sequence(snapshot.run_id)
+        checkpoint = RunCheckpoint(
+            checkpoint_id=f"{sequence:06d}-{uuid.uuid4().hex[:8]}",
+            run_id=snapshot.run_id,
+            sequence=sequence,
+            kind=kind,
+            snapshot=snapshot,
+            graph_metadata=dict(snapshot.graph.metadata or {}),
+            summary=self._checkpoint_summary(snapshot),
+        )
+        self.run_store.save_run_checkpoint(checkpoint)
+        self._active_checkpoint_id = checkpoint.checkpoint_id
+        return checkpoint
+
+    def _next_checkpoint_sequence(self, run_id: str) -> int:
+        checkpoints = self.run_store.list_run_checkpoints(run_id)
+        if not checkpoints:
+            return 1
+        return max(checkpoint.sequence for checkpoint in checkpoints) + 1
+
+    def _checkpoint_summary(self, snapshot: RunSnapshot) -> str:
+        for item in reversed(snapshot.memory):
+            if item.get("kind") == "message":
+                content = item.get("content")
+                if isinstance(content, dict) and content.get("role") == "user":
+                    text = content.get("content")
+                    if isinstance(text, str) and text.strip():
+                        return " ".join(text.split())[:160]
+        return ""
+
+    def list_checkpoints(self, run_id: str | None = None) -> list[RunCheckpoint]:
+        return self.run_store.list_run_checkpoints(run_id or self.run.id)
+
+    def latest_turn_checkpoint(self) -> RunCheckpoint | None:
+        for checkpoint in reversed(self.list_checkpoints()):
+            if checkpoint.kind == "turn_start":
+                return checkpoint
+        return None
+
+    def preview_rollback(self, checkpoint_id: str) -> RollbackPreview:
+        checkpoint = self.run_store.load_run_checkpoint(self.run.id, checkpoint_id)
+        mutations = self.run_store.list_workspace_mutations(self.run.id, after_sequence=checkpoint.sequence)
+        return build_rollback_preview(
+            checkpoint,
+            mutations,
+            unknown_side_effects=tuple(self._unknown_side_effects_after(checkpoint)),
+        )
+
+    def rollback(self, checkpoint_id: str, *, force: bool = False) -> RollbackResult:
+        checkpoint = self.run_store.load_run_checkpoint(self.run.id, checkpoint_id)
+        mutations = self.run_store.list_workspace_mutations(self.run.id, after_sequence=checkpoint.sequence)
+        result = apply_rollback(
+            checkpoint,
+            mutations,
+            force=force,
+            unknown_side_effects=tuple(self._unknown_side_effects_after(checkpoint)),
+        )
+        if not result.applied:
+            return result
+        self.run = restore_run(checkpoint.snapshot)
+        self.memory = self.run.memory
+        self.force_compact = False
+        self.run_store.prune_rollback_history(checkpoint.run_id, from_sequence=checkpoint.sequence)
+        self.run_store.save(checkpoint.snapshot)
+        self.create_run_checkpoint(kind="rollback_result", snapshot=checkpoint.snapshot, projection_saved=True)
+        return result
+
+    def _unknown_side_effects_after(self, checkpoint: RunCheckpoint) -> list[str]:
+        records = self.tool_journal.records_for_run(checkpoint.run_id)
+        unknown: list[str] = []
+        for record in records:
+            if record.created_at <= checkpoint.created_at:
+                continue
+            if record.tool_name in {"write_file", "update_file"} and record.provider == "first_party":
+                continue
+            if record.risk in {RiskLevel.RUNS_CODE, RiskLevel.NETWORK, RiskLevel.DANGEROUS}:
+                unknown.append(record.tool_name)
+                continue
+            if record.risk == RiskLevel.WRITES_FS and record.provider != "first_party":
+                unknown.append(record.tool_name)
+        return sorted(set(unknown))
 
     def list_saved_runs(self) -> list[RunSnapshot]:
         return self.run_store.list()
@@ -386,6 +512,8 @@ class AgentRuntimeV2:
         self.memory = self.run.memory
         self.force_compact = False
         self.latest_run_used_workspace_fallback = False
+        checkpoints = self.run_store.list_run_checkpoints(self.run.id)
+        self._active_checkpoint_id = checkpoints[-1].checkpoint_id if checkpoints else ""
         self._reconcile_tool_journal_after_load()
         return snapshot
 

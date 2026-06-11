@@ -13,6 +13,7 @@ class ToolInvocation:
     arguments: dict[str, Any]
     run_id: str
     node_id: str
+    step_id: str = ""
     tool_call_id: str = ""
     risk: RiskLevel | None = None
     provider: str = ""

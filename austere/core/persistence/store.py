@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
+from austere.core.persistence.checkpoint import FileMutationOperation, RunCheckpoint, WorkspaceMutation
 from austere.core.persistence.codec import (
     _decode_tool_result,
     _decode_value,
@@ -65,6 +66,18 @@ class RunStore(Protocol):
     def list_resumable_records(self, workspace_keys: tuple[str, ...], *, limit: int) -> list[SavedRunRecord]: ...
 
     def delete(self, run_id: str) -> None: ...
+
+    def save_run_checkpoint(self, checkpoint: RunCheckpoint) -> None: ...
+
+    def list_run_checkpoints(self, run_id: str) -> list[RunCheckpoint]: ...
+
+    def load_run_checkpoint(self, run_id: str, checkpoint_id: str) -> RunCheckpoint: ...
+
+    def record_workspace_mutation(self, mutation: WorkspaceMutation) -> None: ...
+
+    def list_workspace_mutations(self, run_id: str, *, after_sequence: int = -1) -> list[WorkspaceMutation]: ...
+
+    def prune_rollback_history(self, run_id: str, *, from_sequence: int) -> None: ...
 
 
 @runtime_checkable
@@ -150,18 +163,117 @@ class FileRunStore:
         snapshot = run_dir / "snapshot.json"
         tmp = run_dir / "snapshot.json.tmp"
         journal = run_dir / "tool_invocations.jsonl"
+        mutations = run_dir / "workspace_mutations.jsonl"
+        checkpoints = run_dir / "checkpoints"
         if snapshot.exists():
             snapshot.unlink()
         if tmp.exists():
             tmp.unlink()
         if journal.exists():
             journal.unlink()
+        if mutations.exists():
+            mutations.unlink()
+        if checkpoints.exists():
+            for path in checkpoints.glob("*.json"):
+                path.unlink()
+            try:
+                checkpoints.rmdir()
+            except OSError:
+                pass
         try:
             run_dir.rmdir()
         except FileNotFoundError:
             return
         except OSError:
             return
+
+    def save_run_checkpoint(self, checkpoint: RunCheckpoint) -> None:
+        checkpoint_dir = self._run_dir(checkpoint.run_id) / "checkpoints"
+        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        target = checkpoint_dir / f"{checkpoint.sequence:06d}-{checkpoint.checkpoint_id}.json"
+        tmp = target.with_suffix(".json.tmp")
+        tmp.write_text(
+            json.dumps(_encode_checkpoint(checkpoint), ensure_ascii=False, indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+        os.replace(tmp, target)
+
+    def list_run_checkpoints(self, run_id: str) -> list[RunCheckpoint]:
+        checkpoint_dir = self._run_dir(run_id) / "checkpoints"
+        if not checkpoint_dir.exists():
+            return []
+        checkpoints: list[RunCheckpoint] = []
+        for path in sorted(checkpoint_dir.glob("*.json")):
+            try:
+                checkpoints.append(_decode_checkpoint(json.loads(path.read_text(encoding="utf-8"))))
+            except Exception:
+                continue
+        return sorted(checkpoints, key=lambda checkpoint: checkpoint.sequence)
+
+    def load_run_checkpoint(self, run_id: str, checkpoint_id: str) -> RunCheckpoint:
+        for checkpoint in self.list_run_checkpoints(run_id):
+            if checkpoint.checkpoint_id == checkpoint_id:
+                return checkpoint
+        raise FileNotFoundError(checkpoint_id)
+
+    def record_workspace_mutation(self, mutation: WorkspaceMutation) -> None:
+        path = self._mutation_path(mutation.run_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(_encode_workspace_mutation(mutation), ensure_ascii=False, sort_keys=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(line)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def list_workspace_mutations(self, run_id: str, *, after_sequence: int = -1) -> list[WorkspaceMutation]:
+        checkpoint_sequences = {
+            checkpoint.checkpoint_id: checkpoint.sequence for checkpoint in self.list_run_checkpoints(run_id)
+        }
+        try:
+            lines = self._mutation_path(run_id).read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            return []
+        mutations: list[WorkspaceMutation] = []
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                mutation = _decode_workspace_mutation(json.loads(line))
+            except Exception:
+                continue
+            if checkpoint_sequences.get(mutation.checkpoint_id, -1) >= after_sequence:
+                mutations.append(mutation)
+        return sorted(mutations, key=lambda mutation: mutation.created_at)
+
+    def prune_rollback_history(self, run_id: str, *, from_sequence: int) -> None:
+        checkpoint_dir = self._run_dir(run_id) / "checkpoints"
+        if checkpoint_dir.exists():
+            for checkpoint in self.list_run_checkpoints(run_id):
+                if checkpoint.sequence <= from_sequence:
+                    continue
+                for path in checkpoint_dir.glob(f"*-{checkpoint.checkpoint_id}.json"):
+                    path.unlink()
+        checkpoint_sequences = {
+            checkpoint.checkpoint_id: checkpoint.sequence for checkpoint in self.list_run_checkpoints(run_id)
+        }
+        kept = [
+            mutation
+            for mutation in self._all_workspace_mutations(run_id)
+            if 0 <= checkpoint_sequences.get(mutation.checkpoint_id, -1) < from_sequence
+        ]
+        path = self._mutation_path(run_id)
+        if not kept:
+            if path.exists():
+                path.unlink()
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".jsonl.tmp")
+        with tmp.open("w", encoding="utf-8") as handle:
+            for mutation in kept:
+                handle.write(json.dumps(_encode_workspace_mutation(mutation), ensure_ascii=False, sort_keys=True))
+                handle.write("\n")
+        os.replace(tmp, path)
 
     def _run_dir(self, run_id: str) -> Path:
         self._validate_run_id(run_id)
@@ -175,6 +287,24 @@ class FileRunStore:
 
     def _snapshot_path(self, run_id: str) -> Path:
         return self._run_dir(run_id) / "snapshot.json"
+
+    def _mutation_path(self, run_id: str) -> Path:
+        return self._run_dir(run_id) / "workspace_mutations.jsonl"
+
+    def _all_workspace_mutations(self, run_id: str) -> list[WorkspaceMutation]:
+        try:
+            lines = self._mutation_path(run_id).read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            return []
+        mutations: list[WorkspaceMutation] = []
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                mutations.append(_decode_workspace_mutation(json.loads(line)))
+            except Exception:
+                continue
+        return sorted(mutations, key=lambda mutation: mutation.created_at)
 
     def _validate_run_id(self, run_id: str) -> None:
         validate_run_id(run_id)
@@ -273,6 +403,87 @@ def _compact_text(text: str, limit: int = 160) -> str:
     if len(compact) <= limit:
         return compact
     return compact[: limit - 1].rstrip() + "…"
+
+
+def _encode_checkpoint(checkpoint: RunCheckpoint) -> dict[str, Any]:
+    return {
+        "checkpoint_id": checkpoint.checkpoint_id,
+        "run_id": checkpoint.run_id,
+        "sequence": checkpoint.sequence,
+        "kind": checkpoint.kind,
+        "created_at": checkpoint.created_at,
+        "summary": checkpoint.summary,
+        "graph_metadata": _encode_value(checkpoint.graph_metadata),
+        "snapshot": snapshot_to_dict(checkpoint.snapshot),
+    }
+
+
+def _decode_checkpoint(data: dict[str, Any]) -> RunCheckpoint:
+    return RunCheckpoint(
+        checkpoint_id=str(data["checkpoint_id"]),
+        run_id=str(data["run_id"]),
+        sequence=int(data["sequence"]),
+        kind=data["kind"],
+        created_at=float(data.get("created_at", 0.0)),
+        summary=str(data.get("summary", "")),
+        graph_metadata=_decode_value(data.get("graph_metadata", {})) or {},
+        snapshot=snapshot_from_dict(data["snapshot"]),
+    )
+
+
+def _encode_workspace_mutation(mutation: WorkspaceMutation) -> dict[str, Any]:
+    return {
+        "mutation_id": mutation.mutation_id,
+        "run_id": mutation.run_id,
+        "checkpoint_id": mutation.checkpoint_id,
+        "step_id": mutation.step_id,
+        "invocation_id": mutation.invocation_id,
+        "tool_name": mutation.tool_name,
+        "created_at": mutation.created_at,
+        "operations": [_encode_file_operation(operation) for operation in mutation.operations],
+    }
+
+
+def _decode_workspace_mutation(data: dict[str, Any]) -> WorkspaceMutation:
+    return WorkspaceMutation(
+        mutation_id=str(data["mutation_id"]),
+        run_id=str(data["run_id"]),
+        checkpoint_id=str(data["checkpoint_id"]),
+        step_id=str(data.get("step_id", "")),
+        invocation_id=str(data.get("invocation_id", "")),
+        tool_name=str(data.get("tool_name", "")),
+        created_at=float(data.get("created_at", 0.0)),
+        operations=tuple(_decode_file_operation(operation) for operation in data.get("operations", [])),
+    )
+
+
+def _encode_file_operation(operation: FileMutationOperation) -> dict[str, Any]:
+    return {
+        "path": operation.path,
+        "operation_type": operation.operation_type,
+        "existed_before": operation.existed_before,
+        "before_hash": operation.before_hash,
+        "after_hash": operation.after_hash,
+        "before_content": _encode_value(operation.before_content),
+        "before_mode": operation.before_mode,
+        "after_mode": operation.after_mode,
+        "encoding": operation.encoding,
+    }
+
+
+def _decode_file_operation(data: dict[str, Any]) -> FileMutationOperation:
+    before_content = _decode_value(data.get("before_content"))
+    return FileMutationOperation(
+        path=str(data["path"]),
+        operation_type=data["operation_type"],
+        existed_before=bool(data.get("existed_before", False)),
+        before_hash=str(data.get("before_hash", "")),
+        after_hash=str(data.get("after_hash", "")),
+        before_content=before_content if isinstance(before_content, bytes) else None,
+        before_mode=int(data["before_mode"]) if data.get("before_mode") is not None else None,
+        after_mode=int(data["after_mode"]) if data.get("after_mode") is not None else None,
+        encoding=str(data.get("encoding", "utf-8")),
+    )
 
 
 def validate_run_id(run_id: str) -> None:

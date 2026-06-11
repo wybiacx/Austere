@@ -11,10 +11,13 @@ from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.graph import Edge, Graph
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.persistence import (
+    FileMutationOperation,
     FileRunStore,
     FileToolInvocationJournal,
+    RunCheckpoint,
     SnapshotDecodeError,
     SnapshotVersionError,
+    WorkspaceMutation,
     restore_run,
     snapshot_run,
     snapshot_to_dict,
@@ -217,6 +220,50 @@ def test_m5_file_tool_invocation_journal_round_trips_lifecycle(tmp_path):
 
     journal_path = tmp_path / "runs" / "run_file_journal" / "tool_invocations.jsonl"
     assert len(journal_path.read_text(encoding="utf-8").splitlines()) == 3
+
+
+def test_file_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_path):
+    store = FileRunStore(tmp_path / "runs")
+    run = _make_run()
+    snapshot = snapshot_run(run, graph_name="react")
+    store.save(snapshot)
+    checkpoint = RunCheckpoint(
+        checkpoint_id="cp_file",
+        run_id=run.id,
+        sequence=1,
+        kind="turn_start",
+        snapshot=snapshot,
+        summary="make report",
+    )
+    store.save_run_checkpoint(checkpoint)
+    store.record_workspace_mutation(
+        WorkspaceMutation(
+            mutation_id="mut_file",
+            run_id=run.id,
+            checkpoint_id=checkpoint.checkpoint_id,
+            step_id="step_1",
+            invocation_id="inv_1",
+            tool_name="update_file",
+            operations=(
+                FileMutationOperation(
+                    path=str(tmp_path / "report.txt"),
+                    operation_type="update",
+                    existed_before=True,
+                    before_hash="before",
+                    after_hash="after",
+                    before_content=b"old",
+                    before_mode=0o644,
+                    after_mode=0o644,
+                ),
+            ),
+        )
+    )
+
+    assert store.load_run_checkpoint(run.id, "cp_file").checkpoint_id == "cp_file"
+    mutation = store.list_workspace_mutations(run.id, after_sequence=0)[0]
+
+    assert mutation.tool_name == "update_file"
+    assert mutation.operations[0].before_content == b"old"
 
 
 def test_m5_file_tool_invocation_journal_marks_started_unknown_after_crash(tmp_path):

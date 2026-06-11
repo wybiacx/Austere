@@ -10,12 +10,14 @@ import atexit
 import datetime
 import difflib
 import fnmatch
+import hashlib
 import json
 import os
 import re
 import shutil
 import stat as stat_module
 import tempfile
+import uuid
 from collections import deque
 from collections.abc import Callable
 from contextlib import suppress
@@ -23,6 +25,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
+from austere.core.persistence.checkpoint import FileMutationOperation, WorkspaceMutation
+from austere.core.tools.execution_context import get_tool_execution_context
 from austere.core.tools.preview import ToolPreflight, ToolPreview
 
 T = TypeVar("T")
@@ -523,6 +527,68 @@ def read_file(
     return f"{header}\n{result}"
 
 
+@dataclass(frozen=True)
+class _FileSnapshot:
+    exists: bool
+    content: bytes | None = None
+    digest: str = ""
+    mode: int | None = None
+
+
+def _file_digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _snapshot_file(path: str) -> _FileSnapshot:
+    try:
+        with open(path, "rb") as handle:
+            content = handle.read()
+        return _FileSnapshot(
+            exists=True,
+            content=content,
+            digest=_file_digest(content),
+            mode=stat_module.S_IMODE(os.stat(path).st_mode),
+        )
+    except FileNotFoundError:
+        return _FileSnapshot(exists=False)
+
+
+def _record_file_mutation(
+    *,
+    tool_name: str,
+    safe_path: str,
+    before: _FileSnapshot,
+    after: _FileSnapshot,
+    operation_type: str,
+    encoding: str,
+) -> None:
+    context = get_tool_execution_context()
+    if context is None or context.mutation_recorder is None or not context.checkpoint_id:
+        return
+    operation = FileMutationOperation(
+        path=safe_path,
+        operation_type=operation_type,
+        existed_before=before.exists,
+        before_hash=before.digest,
+        after_hash=after.digest,
+        before_content=before.content,
+        before_mode=before.mode,
+        after_mode=after.mode,
+        encoding=encoding,
+    )
+    mutation = WorkspaceMutation(
+        mutation_id=str(uuid.uuid4()),
+        run_id=context.run_id,
+        checkpoint_id=context.checkpoint_id,
+        step_id=context.step_id,
+        invocation_id=context.invocation_id,
+        tool_name=tool_name,
+        operations=(operation,),
+    )
+    with suppress(Exception):
+        context.mutation_recorder.record_workspace_mutation(mutation)
+
+
 def write_file(path: str, content: str, encoding: str = "utf-8") -> str:
     """Write content to a file on the filesystem. Creates parent directories if needed.
 
@@ -538,9 +604,20 @@ def write_file(path: str, content: str, encoding: str = "utf-8") -> str:
         return f"Error: {e}"
 
     try:
+        before = _snapshot_file(safe_path)
         os.makedirs(os.path.dirname(safe_path) or ".", exist_ok=True)
         with open(safe_path, "w", encoding=encoding) as f:
             f.write(content)
+        after = _snapshot_file(safe_path)
+        operation_type = "overwrite" if before.exists else "create"
+        _record_file_mutation(
+            tool_name="write_file",
+            safe_path=safe_path,
+            before=before,
+            after=after,
+            operation_type=operation_type,
+            encoding=encoding,
+        )
         return f"Successfully wrote {len(content)} bytes to {safe_path}"
     except Exception as e:
         return f"Error writing file: {e}"
@@ -843,7 +920,17 @@ def update_file(
         return prepared.message
 
     try:
+        before = _snapshot_file(prepared.safe_path)
         _atomic_write(prepared.safe_path, prepared.updated, encoding)
+        after = _snapshot_file(prepared.safe_path)
+        _record_file_mutation(
+            tool_name="update_file",
+            safe_path=prepared.safe_path,
+            before=before,
+            after=after,
+            operation_type="update",
+            encoding=encoding,
+        )
     except Exception as e:
         return f"Error writing file: {e}"
 

@@ -12,6 +12,7 @@ import asyncio
 import shlex
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from datetime import datetime
 
 from austere.app.frontend import Frontend, StopSignal
 from austere.app.runners import (
@@ -141,6 +142,12 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
     if cmd == "/runs":
         frontend.print_runs(build_runs_view(runtime))
         return None
+    if cmd == "/checkpoints":
+        _print_checkpoints(runtime, frontend)
+        return None
+    if cmd == "/rollback":
+        await _handle_rollback(parts, runtime, frontend)
+        return None
     if cmd == "/delete-run":
         if len(parts) != 2 or parts[1].lower() == "latest":
             frontend.print_info("usage: /delete-run <run_id>")
@@ -190,6 +197,101 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
         return None
     frontend.print_error(f"unknown command: {cmd}. type /help for available commands.")
     return None
+
+
+async def _handle_rollback(parts: list[str], runtime: AgentRuntimeV2, frontend: Frontend) -> None:
+    force = "--force" in parts
+    args = [part for part in parts[1:] if part != "--force"]
+    if len(args) > 1:
+        frontend.print_info("usage: /rollback [checkpoint_id|--last-turn] [--force]")
+        frontend.print_blank()
+        return
+    if args and args[0] == "--last-turn":
+        checkpoint = runtime.latest_turn_checkpoint()
+        if checkpoint is None:
+            frontend.print_info("no turn_start checkpoint is available.")
+            frontend.print_blank()
+            return
+        checkpoint_id = checkpoint.checkpoint_id
+    elif args:
+        checkpoint_id = args[0]
+    else:
+        checkpoints = runtime.list_checkpoints()
+        if not checkpoints:
+            frontend.print_info("no checkpoints are available for the current run.")
+            frontend.print_blank()
+            return
+        _print_checkpoints(runtime, frontend)
+        checkpoint_id = (await frontend.read_prompt("checkpoint id")).strip()
+        if not checkpoint_id:
+            frontend.print_info("rollback canceled.")
+            frontend.print_blank()
+            return
+
+    try:
+        preview = runtime.preview_rollback(checkpoint_id)
+    except FileNotFoundError:
+        frontend.print_error(f"checkpoint not found: {checkpoint_id}")
+        return
+    _print_rollback_preview(preview, frontend)
+    if preview.conflicts and not force:
+        frontend.print_info("rollback blocked by conflicts. Re-run with --force only if overwriting is intended.")
+        frontend.print_blank()
+        return
+    answer = (await frontend.read_prompt("type yes to rollback")).strip().lower()
+    if answer != "yes":
+        frontend.print_info("rollback canceled.")
+        frontend.print_blank()
+        return
+    result = runtime.rollback(checkpoint_id, force=force)
+    if not result.applied:
+        frontend.print_error("rollback failed.")
+        for error in result.errors:
+            frontend.print_error(error)
+        frontend.print_blank()
+        return
+    frontend.print_info(f"rollback applied: {len(result.restored_paths)} file operation(s) restored.")
+    frontend.print_blank()
+
+
+def _print_checkpoints(runtime: AgentRuntimeV2, frontend: Frontend) -> None:
+    checkpoints = runtime.list_checkpoints()
+    if not checkpoints:
+        frontend.print_info("no checkpoints are available for the current run.")
+        frontend.print_blank()
+        return
+    frontend.print_info("checkpoints:")
+    for checkpoint in checkpoints:
+        created = _format_time(checkpoint.created_at)
+        summary = f" · {checkpoint.summary}" if checkpoint.summary else ""
+        frontend.print_info(
+            f"{checkpoint.checkpoint_id} · #{checkpoint.sequence} · {checkpoint.kind} · {created}{summary}"
+        )
+    frontend.print_blank()
+
+
+def _print_rollback_preview(preview, frontend: Frontend) -> None:
+    frontend.print_info(
+        f"rollback target: {preview.checkpoint.checkpoint_id} "
+        f"(#{preview.checkpoint.sequence}, {preview.checkpoint.kind})"
+    )
+    if not preview.changes:
+        frontend.print_info("file changes: none")
+    else:
+        frontend.print_info("file changes:")
+        for change in preview.changes:
+            suffix = f" · conflict: {change.conflict}" if change.conflict else ""
+            frontend.print_info(f"- {change.action}: {change.path}{suffix}")
+    if preview.unknown_side_effects:
+        tools = ", ".join(preview.unknown_side_effects)
+        frontend.print_info(f"warning: unknown external side effects after checkpoint: {tools}")
+    frontend.print_blank()
+
+
+def _format_time(ts: float) -> str:
+    if ts <= 0:
+        return "-"
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _is_repl_command(user_input: str) -> bool:

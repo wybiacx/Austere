@@ -9,7 +9,14 @@ from dotenv import load_dotenv
 
 from austere.app.config import resolve_config, resolve_model_name
 from austere.app.runtime import AgentRuntimeV2, _build_default_policy
-from austere.core.persistence import RunSnapshot, RunStore, SavedRunRecord, SQLiteRunStore
+from austere.core.persistence import (
+    RunCheckpoint,
+    RunSnapshot,
+    RunStore,
+    SavedRunRecord,
+    SQLiteRunStore,
+    WorkspaceMutation,
+)
 from austere.core.tools.policy import ApprovalMode
 from austere.core.tools.providers import load_mcp_server_configs
 
@@ -42,6 +49,8 @@ class HeadlessRuntimeConfig:
 class InMemoryRunStore:
     def __init__(self) -> None:
         self._snapshots: dict[str, RunSnapshot] = {}
+        self._checkpoints: dict[str, list[RunCheckpoint]] = {}
+        self._mutations: dict[str, list[WorkspaceMutation]] = {}
 
     def save(self, snapshot: RunSnapshot) -> None:
         self._snapshots[snapshot.run_id] = snapshot
@@ -67,6 +76,53 @@ class InMemoryRunStore:
 
     def delete(self, run_id: str) -> None:
         self._snapshots.pop(run_id, None)
+        self._checkpoints.pop(run_id, None)
+        self._mutations.pop(run_id, None)
+
+    def save_run_checkpoint(self, checkpoint: RunCheckpoint) -> None:
+        checkpoints = self._checkpoints.setdefault(checkpoint.run_id, [])
+        self._checkpoints[checkpoint.run_id] = [
+            existing for existing in checkpoints if existing.checkpoint_id != checkpoint.checkpoint_id
+        ]
+        self._checkpoints[checkpoint.run_id].append(checkpoint)
+        self._checkpoints[checkpoint.run_id].sort(key=lambda item: item.sequence)
+
+    def list_run_checkpoints(self, run_id: str) -> list[RunCheckpoint]:
+        return list(self._checkpoints.get(run_id, []))
+
+    def load_run_checkpoint(self, run_id: str, checkpoint_id: str) -> RunCheckpoint:
+        for checkpoint in self.list_run_checkpoints(run_id):
+            if checkpoint.checkpoint_id == checkpoint_id:
+                return checkpoint
+        raise FileNotFoundError(checkpoint_id)
+
+    def record_workspace_mutation(self, mutation: WorkspaceMutation) -> None:
+        mutations = self._mutations.setdefault(mutation.run_id, [])
+        if not any(existing.mutation_id == mutation.mutation_id for existing in mutations):
+            mutations.append(mutation)
+
+    def list_workspace_mutations(self, run_id: str, *, after_sequence: int = -1) -> list[WorkspaceMutation]:
+        checkpoint_sequences = {
+            checkpoint.checkpoint_id: checkpoint.sequence for checkpoint in self.list_run_checkpoints(run_id)
+        }
+        return [
+            mutation
+            for mutation in self._mutations.get(run_id, [])
+            if checkpoint_sequences.get(mutation.checkpoint_id, -1) >= after_sequence
+        ]
+
+    def prune_rollback_history(self, run_id: str, *, from_sequence: int) -> None:
+        checkpoint_sequences = {
+            checkpoint.checkpoint_id: checkpoint.sequence for checkpoint in self.list_run_checkpoints(run_id)
+        }
+        self._mutations[run_id] = [
+            mutation
+            for mutation in self._mutations.get(run_id, [])
+            if 0 <= checkpoint_sequences.get(mutation.checkpoint_id, -1) < from_sequence
+        ]
+        self._checkpoints[run_id] = [
+            checkpoint for checkpoint in self._checkpoints.get(run_id, []) if checkpoint.sequence <= from_sequence
+        ]
 
 
 def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:

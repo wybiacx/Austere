@@ -75,6 +75,7 @@ class ToolNode:
                     arguments=arguments,
                     run_id=ctx.run_id,
                     node_id=ctx.node_id,
+                    step_id=ctx.step_id,
                     tool_call_id=tool_call.id,
                 )
                 invocation_id = build_invocation_id(

@@ -4,9 +4,14 @@ import inspect
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from austere.core.tools.approval import ToolApprovalResult
+from austere.core.tools.execution_context import (
+    ToolExecutionContext,
+    reset_tool_execution_context,
+    set_tool_execution_context,
+)
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.journal import NullToolInvocationJournal, ToolInvocationJournal
 from austere.core.tools.outcome import ToolAuditEvent, ToolAuditKind, ToolAuditSink, ToolExecutionOutcome
@@ -19,6 +24,9 @@ from austere.core.tools.policy.set import (
 from austere.core.tools.providers.base import ToolDefinition, ToolProvider
 from austere.core.tools.result import ToolResult
 
+if TYPE_CHECKING:
+    from austere.core.persistence.checkpoint import WorkspaceMutationRecorder
+
 ApprovalResponse = bool | ToolApprovalResult
 ApprovalCallback = Callable[[ToolInvocation], ApprovalResponse | Awaitable[ApprovalResponse]]
 
@@ -30,11 +38,15 @@ class ToolExecutor:
         policy: PolicySet | None = None,
         approval_callback: ApprovalCallback | None = None,
         journal: ToolInvocationJournal | None = None,
+        mutation_recorder: WorkspaceMutationRecorder | None = None,
+        checkpoint_id_provider: Callable[[], str] | None = None,
     ):
         self.provider = provider
         self.policy = policy or PolicySet()
         self.approval_callback = approval_callback
         self.journal = journal or NullToolInvocationJournal()
+        self.mutation_recorder = mutation_recorder
+        self.checkpoint_id_provider = checkpoint_id_provider
 
     def schemas(self) -> list[dict[str, Any]]:
         return self.provider.schemas()
@@ -231,7 +243,12 @@ class ToolExecutor:
                 )
 
         self._journal_started(invocation_journal, invocation_id)
-        result, invoke_events = await self._invoke_provider(invocation, policy_result=decision, audit=audit)
+        result, invoke_events = await self._invoke_provider(
+            invocation,
+            policy_result=decision,
+            audit=audit,
+            invocation_id=invocation_id,
+        )
         self._journal_finished(invocation_journal, invocation_id, result)
         events.extend(invoke_events)
         self._record(events, audit, self._completed_event(invocation, result))
@@ -250,6 +267,7 @@ class ToolExecutor:
         *,
         policy_result: PolicyDecision | PolicyResult | None = None,
         audit: ToolAuditSink | None = None,
+        invocation_id: str | None = None,
     ) -> tuple[ToolResult, list[ToolAuditEvent]]:
         decision = normalize_policy_result(policy_result) if policy_result else self.evaluate_policy(invocation)
         metadata = self._policy_metadata(decision)
@@ -263,6 +281,20 @@ class ToolExecutor:
             ),
         )
         started = time.monotonic()
+        token = None
+        if invocation_id is not None and self.checkpoint_id_provider is not None:
+            checkpoint_id = self.checkpoint_id_provider()
+            if checkpoint_id:
+                token = set_tool_execution_context(
+                    ToolExecutionContext(
+                        run_id=invocation.run_id,
+                        step_id=invocation.step_id,
+                        node_id=invocation.node_id,
+                        invocation_id=invocation_id,
+                        checkpoint_id=checkpoint_id,
+                        mutation_recorder=self.mutation_recorder,
+                    )
+                )
         try:
             result = await self.provider.invoke(invocation.tool_name, invocation.arguments)
         except Exception as exc:
@@ -275,6 +307,9 @@ class ToolExecutor:
             )
             self._record(events, audit, self._invocation_finished_event(invocation, result))
             return result, events
+        finally:
+            if token is not None:
+                reset_tool_execution_context(token)
         if result.duration_ms == 0:
             result.duration_ms = int((time.monotonic() - started) * 1000)
         result.metadata = {**metadata, **result.metadata}

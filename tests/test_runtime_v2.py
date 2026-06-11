@@ -548,6 +548,33 @@ def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
     assert [item.run_id for item in restored.list_saved_runs()] == [snapshot.run_id]
 
 
+def test_runtime_save_run_creates_manual_save_checkpoint(tmp_path):
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store=FileRunStore(tmp_path / "runs"),
+    )
+    runtime.memory.append_message({"role": "user", "content": "manual save"})
+
+    runtime.save_run()
+
+    checkpoints = runtime.list_checkpoints()
+    assert [checkpoint.kind for checkpoint in checkpoints] == ["manual_save"]
+
+
+def test_file_run_store_autosave_checkpoint_does_not_create_manual_save(tmp_path):
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        autosave=True,
+        run_store=FileRunStore(tmp_path / "runs"),
+    )
+    runtime.memory.append_message({"role": "user", "content": "autosave"})
+
+    runtime.checkpoint_run()
+
+    checkpoints = runtime.list_checkpoints()
+    assert [checkpoint.kind for checkpoint in checkpoints] == ["node_boundary"]
+
+
 def test_runtime_v2_save_run_records_workspace_metadata(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

@@ -10,8 +10,11 @@ from austere.core.artifacts import Artifact
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.persistence import (
+    FileMutationOperation,
+    RunCheckpoint,
     SQLiteRunStore,
     SQLiteToolInvocationJournal,
+    WorkspaceMutation,
     restore_run,
     snapshot_run,
 )
@@ -322,6 +325,58 @@ def test_sqlite_run_store_incremental_checkpoint_appends_new_runtime_rows(tmp_pa
         EventKind.RUN_COMPLETED,
     ]
     assert store.list_records()[0].summary == "<summary>report created</summary>"
+
+
+def test_sqlite_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("rollback_sqlite")
+    snapshot = snapshot_run(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    store.save(snapshot)
+    checkpoint = RunCheckpoint(
+        checkpoint_id="cp_1",
+        run_id=run.id,
+        sequence=1,
+        kind="turn_start",
+        snapshot=snapshot,
+        graph_metadata={"workspaces": ["/workspace"]},
+        summary="make report",
+        created_at=10.0,
+    )
+    store.save_run_checkpoint(checkpoint)
+    mutation = WorkspaceMutation(
+        mutation_id="mut_1",
+        run_id=run.id,
+        checkpoint_id="cp_1",
+        step_id="step_1",
+        invocation_id="inv_1",
+        tool_name="write_file",
+        operations=(
+            FileMutationOperation(
+                path="/workspace/report.txt",
+                operation_type="create",
+                existed_before=False,
+                before_hash="",
+                after_hash="abc",
+                before_content=None,
+                before_mode=None,
+                after_mode=0o644,
+            ),
+        ),
+        created_at=11.0,
+    )
+    store.record_workspace_mutation(mutation)
+
+    assert store.load_run_checkpoint(run.id, "cp_1").summary == "make report"
+    assert store.list_run_checkpoints(run.id)[0].checkpoint_id == "cp_1"
+    restored_mutation = store.list_workspace_mutations(run.id, after_sequence=0)[0]
+
+    assert restored_mutation.mutation_id == "mut_1"
+    assert restored_mutation.operations[0].path == "/workspace/report.txt"
+
+    store.delete(run.id)
+
+    assert store.list_run_checkpoints(run.id) == []
+    assert store.list_workspace_mutations(run.id) == []
 
 
 def test_agent_runtime_v2_checkpoint_uses_incremental_sqlite_store(tmp_path):

@@ -74,6 +74,8 @@ def print_help() -> None:
         ("/tools", "list available tools"),
         ("/save", "save current run snapshot"),
         ("/runs", "list saved run snapshots"),
+        ("/checkpoints", "list rollback checkpoints for current run"),
+        ("/rollback [id|--last-turn]", "restore conversation and reversible file changes"),
         ("/resume [id|latest]", "load a run; continue if executable"),
         ("/delete-run <id>", "delete a saved run snapshot"),
         ("/prune-runs --done", "delete completed run snapshots"),
