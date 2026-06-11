@@ -6,10 +6,12 @@ from austere.core.prompts.catalog import ROLE_PROMPT
 
 __all__ = [
     "DEFAULT_MODELS",
+    "DEFAULT_TOKEN_BUDGETS",
     "ROLE_PROMPT",
     "resolve_config",
     "resolve_model_name",
     "resolve_reasoning_display",
+    "resolve_token_budget",
 ]
 
 DEFAULT_MODELS = {
@@ -18,12 +20,27 @@ DEFAULT_MODELS = {
     "local": "Qwen3.6-27B",
 }
 
+DEFAULT_TOKEN_BUDGETS = {
+    "deepseek": 1_000_000,
+    "openrouter": 200_000,
+    "local": 200_000,
+}
+
 
 def resolve_model_name(provider: str, model: str | None) -> str:
     provider = provider.lower()
     if provider not in DEFAULT_MODELS:
         raise ValueError(f"Unknown provider: {provider}")
     return model or DEFAULT_MODELS[provider]
+
+
+def resolve_token_budget(provider: str, token_budget: int | None) -> int:
+    if token_budget is not None:
+        return token_budget
+    provider = provider.lower()
+    if provider not in DEFAULT_TOKEN_BUDGETS:
+        raise ValueError(f"Unknown provider: {provider}")
+    return DEFAULT_TOKEN_BUDGETS[provider]
 
 
 _DEEPSEEK_THINKING_TYPES = frozenset({"enabled", "disabled"})

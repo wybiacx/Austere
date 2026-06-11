@@ -23,7 +23,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from austere.app.config import resolve_config, resolve_model_name, resolve_reasoning_display
+from austere.app.config import resolve_config, resolve_model_name, resolve_reasoning_display, resolve_token_budget
 from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2, _build_default_policy
 from austere.core.llm import LLMRecordingConfig
@@ -79,13 +79,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--token-budget",
         type=int,
-        default=200000,
-        help="Context token budget before compact triggers",
+        default=None,
+        help="Context token budget before compact triggers (default: provider-specific)",
     )
     parser.add_argument(
         "--compact-threshold",
         type=float,
-        default=0.8,
+        default=0.9,
         help="Fraction of token budget that triggers compact (0.0-1.0)",
     )
     parser.add_argument(
@@ -209,6 +209,7 @@ async def _run(
     frontend = TerminalFrontend(policy)
 
     model_name = resolve_model_name(args.provider, args.model)
+    token_budget = resolve_token_budget(args.provider, args.token_budget)
     llm_recording = _llm_recording_config(args)
     llm_config = resolve_config(args.provider, model_name, require_api_key=not _is_llm_replay(args))
     reasoning_display = resolve_reasoning_display(llm_config)
@@ -226,7 +227,7 @@ async def _run(
         mcp_workspace=workspace,
         tool_trust=args.trust,
         max_auto_steps=args.max_steps,
-        token_budget=args.token_budget,
+        token_budget=token_budget,
         compact_threshold=args.compact_threshold,
         minimal_env=args.minimal_env,
         env_allow=env_allow or [],

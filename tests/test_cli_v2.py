@@ -6,7 +6,7 @@ import os
 import pytest
 
 from austere.app.cli import _load_env_file, _resume_command_base, _run_store, build_parser, main
-from austere.app.config import resolve_config, resolve_model_name, resolve_reasoning_display
+from austere.app.config import resolve_config, resolve_model_name, resolve_reasoning_display, resolve_token_budget
 from austere.core.llm.local_llm import LocalLLM
 from austere.core.persistence import SQLiteRunStore
 
@@ -87,6 +87,12 @@ def test_austere_cli_defaults_to_builtin_host_tools():
     assert not hasattr(args, "no_mcp")
 
 
+def test_austere_cli_defaults_compact_threshold_to_ninety_percent():
+    args = build_parser().parse_args([])
+
+    assert args.compact_threshold == 0.9
+
+
 def test_austere_cli_accepts_legacy_tool_aliases():
     args = build_parser().parse_args(["--mcp-mode", "sandbox", "--mcp-workspace", "/tmp/work"])
 
@@ -126,6 +132,22 @@ def test_austere_cli_model_default_is_provider_specific():
 
     assert args.model is None
     assert resolve_model_name(args.provider, args.model) == "openai/gpt-5.4-mini"
+
+
+def test_austere_cli_token_budget_default_is_provider_specific():
+    deepseek = build_parser().parse_args(["--provider", "deepseek"])
+    openrouter = build_parser().parse_args(["--provider", "openrouter"])
+
+    assert deepseek.token_budget is None
+    assert openrouter.token_budget is None
+    assert resolve_token_budget(deepseek.provider, deepseek.token_budget) == 1_000_000
+    assert resolve_token_budget(openrouter.provider, openrouter.token_budget) == 200_000
+
+
+def test_austere_cli_token_budget_explicit_value_wins():
+    args = build_parser().parse_args(["--provider", "deepseek", "--token-budget", "32000"])
+
+    assert resolve_token_budget(args.provider, args.token_budget) == 32_000
 
 
 def test_provider_specific_default_models():
