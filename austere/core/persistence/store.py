@@ -468,6 +468,7 @@ def _encode_file_operation(operation: FileMutationOperation) -> dict[str, Any]:
         "before_mode": operation.before_mode,
         "after_mode": operation.after_mode,
         "encoding": operation.encoding,
+        "created_dirs": list(operation.created_dirs),
     }
 
 
@@ -483,6 +484,7 @@ def _decode_file_operation(data: dict[str, Any]) -> FileMutationOperation:
         before_mode=int(data["before_mode"]) if data.get("before_mode") is not None else None,
         after_mode=int(data["after_mode"]) if data.get("after_mode") is not None else None,
         encoding=str(data.get("encoding", "utf-8")),
+        created_dirs=tuple(str(path) for path in data.get("created_dirs", [])),
     )
 
 

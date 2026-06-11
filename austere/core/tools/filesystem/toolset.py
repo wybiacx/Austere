@@ -23,11 +23,13 @@ from collections.abc import Callable
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, TypeVar
 
 from austere.core.persistence.checkpoint import FileMutationOperation, WorkspaceMutation
 from austere.core.tools.execution_context import get_tool_execution_context
 from austere.core.tools.preview import ToolPreflight, ToolPreview
+from austere.core.tools.result import ToolResult
 
 T = TypeVar("T")
 
@@ -125,7 +127,7 @@ class FilesystemToolset:
     ) -> str:
         return self._call(read_file, path=path, offset=offset, limit=limit, max_chars=max_chars, encoding=encoding)
 
-    def write_file(self, path: str, content: str, encoding: str = "utf-8") -> str:
+    def write_file(self, path: str, content: str, encoding: str = "utf-8") -> str | ToolResult:
         return self._call(write_file, path=path, content=content, encoding=encoding)
 
     def update_file(
@@ -134,7 +136,7 @@ class FilesystemToolset:
         edits: list[dict[str, Any]],
         max_diff_chars: int = 20_000,
         encoding: str = "utf-8",
-    ) -> str:
+    ) -> str | ToolResult:
         return self._call(
             update_file,
             path=path,
@@ -561,10 +563,11 @@ def _record_file_mutation(
     after: _FileSnapshot,
     operation_type: str,
     encoding: str,
-) -> None:
+    created_dirs: tuple[str, ...] = (),
+) -> bool:
     context = get_tool_execution_context()
     if context is None or context.mutation_recorder is None or not context.checkpoint_id:
-        return
+        return False
     operation = FileMutationOperation(
         path=safe_path,
         operation_type=operation_type,
@@ -575,6 +578,7 @@ def _record_file_mutation(
         before_mode=before.mode,
         after_mode=after.mode,
         encoding=encoding,
+        created_dirs=created_dirs,
     )
     mutation = WorkspaceMutation(
         mutation_id=str(uuid.uuid4()),
@@ -585,11 +589,51 @@ def _record_file_mutation(
         tool_name=tool_name,
         operations=(operation,),
     )
-    with suppress(Exception):
-        context.mutation_recorder.record_workspace_mutation(mutation)
+    context.mutation_recorder.record_workspace_mutation(mutation)
+    return True
 
 
-def write_file(path: str, content: str, encoding: str = "utf-8") -> str:
+def _created_parent_dirs(safe_path: str) -> tuple[str, ...]:
+    created: list[str] = []
+    current = Path(safe_path).parent
+    while current != current.parent and not current.exists():
+        created.append(str(current))
+        current = current.parent
+    return tuple(created)
+
+
+def _tracked_tool_result(text: str) -> ToolResult:
+    return ToolResult(status="ok", text=text, data=text, metadata={"rollback_tracked": True})
+
+
+def _rollback_tracking_failed_result(tool_name: str, safe_path: str, exc: Exception) -> ToolResult:
+    text = (
+        f"Error: {tool_name} changed {safe_path}, but rollback tracking failed. "
+        f"The file change may need manual rollback. Cause: {exc}"
+    )
+    return ToolResult(
+        status="error",
+        text=text,
+        error=text,
+        metadata={
+            "rollback_tracking_failed": True,
+            "path": safe_path,
+        },
+    )
+
+
+def _rollback_no_change_result(text: str) -> str | ToolResult:
+    if get_tool_execution_context() is None:
+        return text
+    return ToolResult(
+        status="error",
+        text=text,
+        error=text,
+        metadata={"rollback_no_change": True},
+    )
+
+
+def write_file(path: str, content: str, encoding: str = "utf-8") -> str | ToolResult:
     """Write content to a file on the filesystem. Creates parent directories if needed.
 
     Args:
@@ -601,26 +645,34 @@ def write_file(path: str, content: str, encoding: str = "utf-8") -> str:
     try:
         safe_path = _resolve(path)
     except PermissionError as e:
-        return f"Error: {e}"
+        return _rollback_no_change_result(f"Error: {e}")
 
     try:
         before = _snapshot_file(safe_path)
+        created_dirs = _created_parent_dirs(safe_path) if not before.exists else ()
         os.makedirs(os.path.dirname(safe_path) or ".", exist_ok=True)
         with open(safe_path, "w", encoding=encoding) as f:
             f.write(content)
         after = _snapshot_file(safe_path)
         operation_type = "overwrite" if before.exists else "create"
-        _record_file_mutation(
+    except Exception as e:
+        return f"Error writing file: {e}"
+
+    try:
+        tracked = _record_file_mutation(
             tool_name="write_file",
             safe_path=safe_path,
             before=before,
             after=after,
             operation_type=operation_type,
             encoding=encoding,
+            created_dirs=created_dirs,
         )
-        return f"Successfully wrote {len(content)} bytes to {safe_path}"
     except Exception as e:
-        return f"Error writing file: {e}"
+        return _rollback_tracking_failed_result("write_file", safe_path, e)
+
+    text = f"Successfully wrote {len(content)} bytes to {safe_path}"
+    return _tracked_tool_result(text) if tracked else text
 
 
 _DIFF_CONTEXT_LINES = 3
@@ -902,7 +954,7 @@ def update_file(
     edits: list[dict[str, Any]],
     max_diff_chars: int = 20_000,
     encoding: str = "utf-8",
-) -> str:
+) -> str | ToolResult:
     """Update an existing file by applying exact text replacements and return a unified diff.
 
     Required arguments are path and edits. Use this for edits to
@@ -917,13 +969,17 @@ def update_file(
     """
     prepared = _prepare_update(path, edits, max_diff_chars, encoding)
     if prepared.message:
-        return prepared.message
+        return _rollback_no_change_result(prepared.message)
 
     try:
         before = _snapshot_file(prepared.safe_path)
         _atomic_write(prepared.safe_path, prepared.updated, encoding)
         after = _snapshot_file(prepared.safe_path)
-        _record_file_mutation(
+    except Exception as e:
+        return f"Error writing file: {e}"
+
+    try:
+        tracked = _record_file_mutation(
             tool_name="update_file",
             safe_path=prepared.safe_path,
             before=before,
@@ -932,9 +988,10 @@ def update_file(
             encoding=encoding,
         )
     except Exception as e:
-        return f"Error writing file: {e}"
+        return _rollback_tracking_failed_result("update_file", prepared.safe_path, e)
 
-    return _format_update_result("Successfully updated", prepared)
+    text = _format_update_result("Successfully updated", prepared)
+    return _tracked_tool_result(text) if tracked else text
 
 
 def preview_update(

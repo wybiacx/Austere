@@ -33,6 +33,7 @@ class FileMutationOperation:
     before_mode: int | None = None
     after_mode: int | None = None
     encoding: str = "utf-8"
+    created_dirs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

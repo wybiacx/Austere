@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import inspect
 import json
+import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from austere.core.context import TiktokenCounter
@@ -62,6 +63,14 @@ _EXECUTION_MCP_SERVERS = frozenset({"bash", "shell"})
 RESUME_GRAPH_KEY = "resume_graph"
 _LEGACY_ACTIVE_GRAPH_KEY = "active_graph"
 MANUAL_COMPACT_GRAPH = "manual_compact"
+_PRE_START_TOOL_STATUSES = frozenset(
+    {
+        ToolInvocationStatus.PLANNED,
+        ToolInvocationStatus.POLICY_DECIDED,
+        ToolInvocationStatus.APPROVAL_REQUIRED,
+        ToolInvocationStatus.APPROVED,
+    }
+)
 
 
 def _build_default_policy() -> PolicySet:
@@ -462,21 +471,38 @@ class AgentRuntimeV2:
         )
         if not result.applied:
             return result
-        self.run = restore_run(checkpoint.snapshot)
+        rollback_snapshot = replace(checkpoint.snapshot, updated_at=time.time())
+        self.run = restore_run(rollback_snapshot)
         self.memory = self.run.memory
         self.force_compact = False
         self.run_store.prune_rollback_history(checkpoint.run_id, from_sequence=checkpoint.sequence)
-        self.run_store.save(checkpoint.snapshot)
-        self.create_run_checkpoint(kind="rollback_result", snapshot=checkpoint.snapshot, projection_saved=True)
+        self.run_store.save(rollback_snapshot)
+        self.create_run_checkpoint(kind="rollback_result", snapshot=rollback_snapshot, projection_saved=True)
         return result
 
     def _unknown_side_effects_after(self, checkpoint: RunCheckpoint) -> list[str]:
         records = self.tool_journal.records_for_run(checkpoint.run_id)
+        tracked_filesystem_invocations = self._tracked_filesystem_invocation_ids_after(checkpoint)
         unknown: list[str] = []
         for record in records:
             if record.created_at <= checkpoint.created_at:
                 continue
+            if record.status in _PRE_START_TOOL_STATUSES:
+                continue
             if record.tool_name in {"write_file", "update_file"} and record.provider == "first_party":
+                metadata = record.result.metadata if record.result is not None else {}
+                if metadata.get("rollback_tracking_failed") is True:
+                    unknown.append(record.tool_name)
+                    continue
+                if (
+                    metadata.get("rollback_tracked") is True
+                    or metadata.get("rollback_no_change") is True
+                    or metadata.get("preflight_status") == "invalid"
+                    or record.invocation_id in tracked_filesystem_invocations
+                    or record.status in {ToolInvocationStatus.DENIED, ToolInvocationStatus.CANCELED}
+                ):
+                    continue
+                unknown.append(record.tool_name)
                 continue
             if record.risk in {RiskLevel.RUNS_CODE, RiskLevel.NETWORK, RiskLevel.DANGEROUS}:
                 unknown.append(record.tool_name)
@@ -484,6 +510,14 @@ class AgentRuntimeV2:
             if record.risk == RiskLevel.WRITES_FS and record.provider != "first_party":
                 unknown.append(record.tool_name)
         return sorted(set(unknown))
+
+    def _tracked_filesystem_invocation_ids_after(self, checkpoint: RunCheckpoint) -> set[str]:
+        mutations = self.run_store.list_workspace_mutations(checkpoint.run_id, after_sequence=checkpoint.sequence)
+        return {
+            mutation.invocation_id
+            for mutation in mutations
+            if mutation.tool_name in {"write_file", "update_file"} and mutation.invocation_id
+        }
 
     def list_saved_runs(self) -> list[RunSnapshot]:
         return self.run_store.list()

@@ -146,6 +146,7 @@ def _restore_operation(operation: FileMutationOperation) -> None:
             path.unlink()
         except FileNotFoundError:
             pass
+        _remove_created_dirs(operation.created_dirs)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     data = operation.before_content or b""
@@ -165,3 +166,11 @@ def _restore_operation(operation: FileMutationOperation) -> None:
 
 def _digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _remove_created_dirs(created_dirs: tuple[str, ...]) -> None:
+    for directory in created_dirs:
+        try:
+            Path(directory).rmdir()
+        except (FileNotFoundError, OSError):
+            pass
