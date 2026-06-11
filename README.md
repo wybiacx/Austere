@@ -181,6 +181,8 @@ uv run pytest
 | `/tools` | 列出可用工具 |
 | `/save` | 把当前 run 写到磁盘快照 |
 | `/runs` | 列出最近的已保存 run 快照，包含状态、节点、summary、workspace 和坏快照错误 |
+| `/checkpoints` | 列出当前 run 可回滚的 checkpoint |
+| `/rollback [ID\|--last-turn] [--force]` | 预览并回滚到指定 checkpoint；`--last-turn` 回到最近一轮用户输入前，`--force` 允许覆盖冲突文件 |
 | `/resume [ID\|latest]` | 无参数时先继续当前可执行 run，否则选择当前 workspace 的可恢复 saved run；指定 ID/latest 时加载快照并在可执行时继续 |
 | `/delete-run <ID>` | 删除指定 run 快照；不接受 `latest` 别名 |
 | `/prune-runs --done` | 删除所有已完成 run 快照，保留 waiting / incomplete / corrupted |
@@ -254,7 +256,7 @@ bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 ru
 
 对于 dev server、watcher 等需要持续运行的命令，使用 `run_in_background`：命令启动后立即返回 task id 而不阻塞，再用 `bash_output` / `shell_output`（`reads_fs`，读增量输出和状态）和 `bash_kill` / `shell_kill`（`runs_code`，停止任务）管理；后台任务登记在模块级 registry，日志目录在进程退出或确认 kill 后回收，后台进程会去掉 CPU 时间上限并强制 `PYTHONUNBUFFERED=1`。这优于旧的 `cmd & > server.log 2>&1` 写法。
 
-默认 filesystem server 提供 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`preview_update_file`、`write_file`、`update_file`。其中 `read_file` / `find_files` / `list_directory` / `grep` / `file_info` / `preview_update_file` 标记为 `reads_fs`；`write_file` / `update_file` 标记为 `writes_fs`，默认需要审批。host 模式下相对路径以第一个 workspace 为根，绝对路径必须位于允许的 workspace 内；filesystem sandbox 模式只接受相对路径，并限制在私有临时目录中。
+默认 filesystem server 提供 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`preview_update_file`、`write_file`、`update_file`。其中 `read_file` / `find_files` / `list_directory` / `grep` / `file_info` / `preview_update_file` 标记为 `reads_fs`；`write_file` / `update_file` 标记为 `writes_fs`，默认需要审批。host 模式下相对路径以第一个 workspace 为根，绝对路径必须位于允许的 workspace 内；filesystem sandbox 模式只接受相对路径，并限制在私有临时目录中。`write_file` / `update_file` 成功执行时会记录 workspace mutation，供 `/rollback` 恢复文件内容。
 
 `preview_update_file` / `update_file` 都接收 `edits` 列表，每个 edit 按 `old_text` 精确匹配替换为 `new_text`（匹配次数须等于该 edit 的 `expected_replacements`，默认 1）。所有 edit 都基于原始文件内容校验，重叠匹配会被拒绝，0 匹配时返回包含最接近行 / CRLF 提示的 `Hint:` 便于自我纠正。`preview_update_file` 只返回将产生的 diff 且不写文件；`update_file` 校验通过后采用原子写（临时文件 + rename，保留权限）。审批 `write_file` / `update_file` 时，会基于真实文件计算一份只读预览，并以带行号、GitHub 风格的彩色 diff 呈现（删除行暗红底、新增行暗绿底，字体保持原色），保证审批所见即执行所做；`preview_update_file` / `update_file` 成功结果也会在 timeline 展示 diff。
 
@@ -278,11 +280,13 @@ bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 ru
 --run-store-path ~/.austere            # run store 目录；sqlite 默认写 runs.sqlite3
 ```
 
-run 持久化默认使用 SQLite，数据库位于 `~/.austere/runs.sqlite3`。`SQLiteRunStore` 将 run metadata、state、memory item、artifact、step、event 和 tool invocation journal 分表保存；autosave checkpoint 会增量追加新 memory/step/event/artifact 行，并更新 run state 与索引元数据。`--run-store file` 可切到独立 JSON snapshot 后端，写入 `~/.austere/<run_id>/snapshot.json`，对应工具调用 journal 以 sidecar JSONL 写入 `~/.austere/<run_id>/tool_invocations.jsonl`。SQLite 与 file 后端互不自动迁移；选择哪个后端，就只读取该后端保存的 runs。
+run 持久化默认使用 SQLite，数据库位于 `~/.austere/runs.sqlite3`。`SQLiteRunStore` 将 run metadata、state、memory item、artifact、step、event、rollback checkpoint、workspace mutation 和 tool invocation journal 分表保存；autosave checkpoint 会增量追加新 memory/step/event/artifact 行，并更新 run state 与索引元数据。`--run-store file` 可切到独立 JSON snapshot 后端，写入 `~/.austere/<run_id>/snapshot.json`，对应工具调用 journal 以 sidecar JSONL 写入 `~/.austere/<run_id>/tool_invocations.jsonl`，rollback checkpoint 写入 `~/.austere/<run_id>/checkpoints/`，workspace mutation 写入 `~/.austere/<run_id>/workspace_mutations.jsonl`。SQLite 与 file 后端互不自动迁移；选择哪个后端，就只读取该后端保存的 runs。
 
 保存时会记录当前 `cwd`、完整 workspace 列表和工具模式；`--resume` / `/resume latest` 会优先加载与当前 workspace 匹配的最近 run，找不到匹配时才回退到全局最近 run，并在 REPL 中提示 fallback。交互式 `/resume` 无参数时会先继续当前已加载的可执行 run；如果当前 run 不能直接继续，则通过 `RunStore.list_resumable_records()` 列出当前 workspace 中最近的 waiting 或可执行 incomplete saved runs 供选择。`/runs` 读取 `SavedRunRecord` 轻量记录而不是恢复完整运行；SQLite 后端走索引表，默认展示最近 5 条，包含状态、当前节点、summary、主 workspace；无法解码或 schema 不兼容的 JSON snapshot 或 SQLite record 会显示为 `corrupted`，不会阻断列表。
 
 工具调用 journal 记录 `planned`、policy/approval 决策、`started`、完成/失败/拒绝/取消等状态。恢复时，已开始但没有持久化结果的调用会被标记为 `unknown_after_crash` 并补入 tool observation，避免盲目重试；已完成但尚未写入 memory 的调用会从 journal 恢复结果；尚未开始的 pending 调用仍可在 `/resume` 中继续。拒绝工具的 `continue_batch` / `continue_graph` 控制语义也会在恢复时保留。
+
+每次普通用户输入或 planner 输入开始前会创建 `turn_start` rollback checkpoint；autosave node boundary、手动 `/save` 和 rollback 成功也会创建对应 checkpoint。`/checkpoints` 展示当前 run 的 checkpoint 列表；`/rollback` 会先预览将删除或恢复的 first-party filesystem 文件变更，并要求输入 `yes` 确认。当前精确可逆范围是内建 filesystem 的 `write_file` / `update_file`；如果 checkpoint 后执行过 `runs_code`、`network`、`dangerous` 或第三方写文件工具，预览会显示 unknown external side effects，但不会尝试回滚这些外部副作用。文件内容已被用户或外部进程改动时会阻止回滚，除非显式传 `--force`。成功 rollback 后会恢复 conversation snapshot，并清理被回滚时间线之后的 checkpoint / mutation，避免后续 `/rollback --last-turn` 指向旧时间线。
 
 ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human` pause：快照中 `done=false`、`current_node="human"`，`/runs` 会显示 `waiting`。这类 run 加载后不会自动 `/resume`，需要输入下一条普通消息继续对话。已完成的历史 run 可以用 `/prune-runs --done` 清理；单个 run 可以用 `/delete-run <RUN_ID>` 删除。
 
@@ -323,7 +327,7 @@ austere/
 │   ├── frontend.py            # Frontend Protocol + NullFrontend（app↔UI 唯一契约）
 │   └── views.py               # slash command 屏的 view-model dataclass
 ├── core/                      # 纯运行时，不依赖 CLI / TUI
-│   ├── runtime/               # Run / RunState / Step / typed Event / plan state
+│   ├── runtime/               # Run / RunState / Step / typed Event / plan state / rollback
 │   ├── orchestration/         # Graph / CompiledGraph / GraphEngine / Node
 │   ├── agents/                # ReAct / plannable ReAct 图 builder
 │   ├── context/               # MemoryStore / ContextBuilder / token counter
@@ -333,7 +337,7 @@ austere/
 │   ├── tools/                 # ToolProvider / ToolExecutor / PolicySet / approval / observation
 │   ├── mcp/servers/           # safe / filesystem / bash / shell 本地 stdio MCP adapter
 │   ├── artifacts/             # Artifact / ArtifactRef / ArtifactStore
-│   └── persistence/           # snapshot codec + SQLiteRunStore / FileRunStore
+│   └── persistence/           # snapshot codec + checkpoint/mutation data + SQLiteRunStore / FileRunStore
 ├── tui/                       # TerminalFrontend 实现，Rich + prompt_toolkit
 │   ├── frontend.py            # TerminalFrontend（Frontend 的终端实现）
 │   ├── console.py             # 唯一的 Rich Console 实例
@@ -437,6 +441,7 @@ asyncio.run(main())
 ## 已知限制
 
 - resume 粒度是 node boundary，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续，而不是直接 `/resume`。plan clarification/review 需要前端回调，headless clarification 默认 defer、review 默认 cancel。
+- rollback 只能精确撤销 first-party filesystem `write_file` / `update_file` 记录到的 workspace mutation；执行命令、网络、危险工具或第三方写入造成的外部副作用只会提示为 unknown side effects。
 - 手动停止 LLM stream 会保存 partial assistant message 和 interrupted metadata，但恢复仍从下一个用户输入或 node boundary 语义继续，不做 token 级续写。
 - 工具调用 journal 能区分未开始、已完成但未写入 memory、以及已开始但结果未知的调用；它会避免自动重试 unknown 调用，但仍不保证外部副作用工具的 exactly-once 语义。
 - bash sandbox 依赖 Linux `unshare --net` 做网络隔离；host 模式有路径检查、命令 blocklist、资源限制、敏感 env 过滤和输出截断，但不是完整文件系统沙箱。Windows 使用 `shell_server`/`shell` 工具，默认只支持 host 模式。

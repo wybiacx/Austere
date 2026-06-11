@@ -20,9 +20,9 @@ austere/
 │   ├── llm/                    # BaseLLM、OpenAI-compatible adapter/provider、raw record/replay
 │   ├── mcp/servers/            # safe/filesystem/bash/shell stdio MCP adapters
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
-│   ├── persistence/            # RunSnapshot、RunStore、SQLiteRunStore、FileRunStore、codec
+│   ├── persistence/            # RunSnapshot、rollback checkpoint/mutation、RunStore、SQLiteRunStore、FileRunStore、codec
 │   ├── prompts/                # prompt catalog、profile、assembler
-│   ├── runtime/                # Run、RunState、Step、Event、plan state
+│   ├── runtime/                # Run、RunState、Step、Event、plan state、rollback
 │   └── tools/                  # ToolProvider、ToolExecutor、PolicySet、first-party tools、MCP provider
 ├── app/
 │   ├── cli.py                  # austere CLI；唯一装配 TerminalFrontend 的 app 文件

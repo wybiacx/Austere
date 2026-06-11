@@ -11,8 +11,8 @@ austere/tui        TerminalFrontend：typed event + view model -> terminal UI
 ────────────────────────────────────────────
 austere/core/agents          预置 graph builder
 austere/core/orchestration   Graph / Node / GraphEngine
-austere/core/runtime         Run / RunState / Step / Event
-austere/core/persistence     Snapshot / RunStore / SQLiteRunStore / FileRunStore / codec
+austere/core/runtime         Run / RunState / Step / Event / rollback
+austere/core/persistence     Snapshot / checkpoint / RunStore / SQLiteRunStore / FileRunStore / codec
 austere/core/instructions    Instruction sources / bundles / resolver
 austere/core/prompts         Prompt catalog / profiles / assembler
 austere/core/context         MemoryStore / ContextBuilder / ContextWindow
@@ -255,13 +255,15 @@ web_search
 
 codec 会保留 JSON-safe 值；bytes 用 base64；不可序列化对象降级为 metadata + `None`。恢复上下文主要依赖 tool result text、status、metadata 和 artifact refs，因此这种降级不会破坏常规恢复。
 
-默认 `SQLiteRunStore` 以 `~/.austere/runs.sqlite3` 保存 run。它把 run metadata、state、memory item、artifact、step、event 和 tool invocation journal 分表存储，并为更新时间、状态、position 建索引；autosave checkpoint 通过 `IncrementalRunStore.save_checkpoint()` 增量追加新 runtime 行，同时更新 state 和 record metadata。`FileRunStore` 仍可通过 `--run-store file` 显式使用，并以 `~/.austere/<run_id>/snapshot.json` 保存完整 JSON snapshot；对应 tool invocation journal 以 append-only JSONL sidecar 写入 `~/.austere/<run_id>/tool_invocations.jsonl`。SQLite 与 file 后端互不自动迁移。
+默认 `SQLiteRunStore` 以 `~/.austere/runs.sqlite3` 保存 run。它把 run metadata、state、memory item、artifact、step、event、rollback checkpoint、workspace mutation 和 tool invocation journal 分表存储，并为更新时间、状态、position 建索引；autosave checkpoint 通过 `IncrementalRunStore.save_checkpoint()` 增量追加新 runtime 行，同时更新 state 和 record metadata。`FileRunStore` 仍可通过 `--run-store file` 显式使用，并以 `~/.austere/<run_id>/snapshot.json` 保存完整 JSON snapshot；对应 tool invocation journal 以 append-only JSONL sidecar 写入 `~/.austere/<run_id>/tool_invocations.jsonl`，rollback checkpoint 写入 `~/.austere/<run_id>/checkpoints/`，workspace mutation 写入 `~/.austere/<run_id>/workspace_mutations.jsonl`。SQLite 与 file 后端互不自动迁移。
 
 列表类操作走 `SavedRunRecord` 轻量投影：`list()` 跳过无法解码或 schema 不兼容的 snapshot/record，`list_records()` 则把它们标为 `corrupted` 并保留错误文本，供 `/runs` 展示和用户清理。`list_resumable_records(workspace_keys, limit=...)` 专供无参数 `/resume` 的 saved-run 选择，筛出当前 workspace 中的 waiting / executable incomplete 记录；SQLite 后端从索引表查询，避免恢复完整 run。直接 `load()` 坏 snapshot 会抛 `SnapshotDecodeError`；schema 版本不支持会抛 `SnapshotVersionError`。
 
 `/resume latest` 和 CLI `--resume` 使用 snapshot / record graph metadata 做 workspace-aware 选择：优先加载与当前 workspace 集合有交集的最近 run，找不到匹配才回退到全局最近 run 并提示 fallback。交互式无参数 `/resume` 先继续当前已加载的可执行 run；当前 run 不可直接继续时，才展示当前 workspace 的可恢复 saved-run 选择器。`/runs` 默认展示最近 5 条 record，包含状态、节点、summary 和主 workspace；`/delete-run <run_id>` 删除指定 saved run，`/prune-runs --done` 只删除已完成 run，保留 waiting、incomplete 和 corrupted。
 
 Tool invocation journal 是 node-boundary resume 的补充，而不是替代。它记录每个 tool call 的 planned、policy/approval、started 和 terminal 状态。恢复时，`STARTED` 但无 terminal result 的调用会变成 `unknown_after_crash`，不会自动重试；terminal result 已落 journal 但未落 memory 的调用会补 `ToolObservation`；还未 started 的 pending call 仍由 `/resume` 继续。拒绝路径的 `continue_batch` / `continue_graph` 会在恢复时重放，避免 batch 或 graph 控制语义丢失。
+
+Rollback checkpoint 是面向用户撤销的独立时间线，不是 graph resume 指针。`AgentRuntimeV2` 在普通用户输入和 planner 输入前创建 `turn_start` checkpoint，在 autosave node boundary、手动 save、rollback 成功后创建对应 checkpoint。`ToolExecutor.execute()` 在 provider invoke 期间设置 `ToolExecutionContext`，内建 filesystem 的 `write_file` / `update_file` 借此记录 workspace mutation。`/rollback` 先预览 mutation：若当前文件内容不等于记录的 post-change hash，则标记冲突；无冲突或用户传 `--force` 后按反向顺序恢复 previous bytes 或删除新建文件。checkpoint 之后的非第一方 filesystem 写入、`RUNS_CODE`、`NETWORK`、`DANGEROUS` journal 记录会作为 unknown external side effects 展示。成功 rollback 会恢复 checkpoint snapshot，并 prune 目标 sequence 之后的 checkpoint/mutation，避免旧时间线继续参与 `/rollback --last-turn`。
 
 ## TUI event 策略
 
@@ -313,6 +315,7 @@ Windows 测试中，符号链接覆盖可能因为未开启 Developer Mode 或�
 
 - CLI 目前产品化了普通 ReAct 输入和 planner 子图（`@planner` / `/plan`）；其他 graph 范式还没有产品化入口。
 - resume 是 node-boundary；tool invocation journal 能恢复或标记 mid-tool crash 状态，但外部副作用仍不保证 exactly-once。
+- rollback 只精确回滚 first-party filesystem `write_file` / `update_file` 的 workspace mutation；命令、网络、危险工具和第三方写入只能作为 unknown side effects 提醒用户。
 - bash sandbox 依赖 `unshare --net`，并且不是完整文件系统隔离。
 - `--trust` 放宽 blocklist 后路径守卫只剩 best-effort（运行时构造的路径会漏），host 模式无 OS 隔离，trust 下安全依赖人工审批而非静态防护。
 - Windows `shell_server` 只支持 host 模式；真实 Windows 环境需要额外 smoke test 覆盖 PowerShell/cmd 启动和超时清理。

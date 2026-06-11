@@ -113,9 +113,12 @@ and must not leak CLI/TUI concepts.
 `~/.austere/runs.sqlite3`. `FileRunStore` remains available via
 `--run-store file` and writes JSON snapshots under
 `~/.austere/<run_id>/snapshot.json`. SQLite stores run metadata, state, memory
-items, artifacts, steps, events, and tool invocation journal rows in separate
-tables. `FileRunStore` stores the same journal as an append-only sidecar at
-`~/.austere/<run_id>/tool_invocations.jsonl`.
+items, artifacts, steps, events, rollback checkpoints, workspace mutations, and
+tool invocation journal rows in separate tables. `FileRunStore` stores the same
+journal as an append-only sidecar at
+`~/.austere/<run_id>/tool_invocations.jsonl`, rollback checkpoints under
+`~/.austere/<run_id>/checkpoints/`, and workspace mutations in
+`~/.austere/<run_id>/workspace_mutations.jsonl`.
 
 Autosave checkpoints use `IncrementalRunStore.save_checkpoint()` so new runtime
 rows are appended while state and indexed run metadata are updated. SQLite and
@@ -133,6 +136,24 @@ bare `/resume` saved-run selection, `/delete-run <run_id>`, and
 `/prune-runs --done`. Records include status (`done`, `waiting`, `incomplete`,
 or `corrupted`), current node, summary, primary workspace, all workspaces,
 snapshot path, and decode/version errors.
+
+Rollback uses a separate checkpoint stream from node-boundary resume. Runtime
+creates `turn_start` checkpoints before ordinary and planner user input,
+`node_boundary` checkpoints during autosave, `manual_save` checkpoints on
+explicit save, and `rollback_result` checkpoints after a successful rollback.
+`/checkpoints` lists these checkpoints for the current run. `/rollback` restores
+the selected checkpoint snapshot and replays reversible workspace mutations in
+reverse order.
+
+Only first-party filesystem `write_file` and `update_file` currently record
+exactly reversible workspace mutations: path, operation kind, before/after
+hashes, previous bytes, and file mode. Rollback detects file conflicts by
+comparing current content to the recorded post-change hash and refuses to apply
+unless the user supplies `--force`. Tool journal records after the checkpoint
+are scanned for `RUNS_CODE`, `NETWORK`, `DANGEROUS`, or non-first-party
+filesystem writes and reported as unknown external side effects. Successful
+rollback prunes future rollback checkpoints and mutations from the reverted
+timeline.
 
 Resume is node-boundary based:
 

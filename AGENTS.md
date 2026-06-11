@@ -109,6 +109,10 @@ tests/tui/            # TUI regression tests
 - SQLite is the default run store; use `RunStore.list_records()` /
   `SavedRunRecord` for listings, and `list_resumable_records()` for bare
   `/resume` selection.
+- Rollback checkpoints (`turn_start`, `node_boundary`, `manual_save`,
+  `rollback_result`) are separate from the node-boundary resume contract.
+  `/rollback` restores checkpoint snapshots and only exactly reverts
+  first-party filesystem `write_file` / `update_file` workspace mutations.
 - Tool invocation journal is the crash-recovery contract. Never blindly retry a
   started call after a crash; recover it as unknown and restore terminal results
   that reached the journal but not memory.
@@ -123,6 +127,8 @@ tests/tui/            # TUI regression tests
   execution, network, and dangerous tools must be denied in plan mode.
 - Filesystem writes are `write_file` and `update_file`; `preview_update_file`
   must remain read-only and use the same validation path as execution.
+  Successful first-party filesystem writes must record rollback mutation data
+  through `ToolExecutor.execute()`'s active tool execution context.
 - Tool previews must be side-effect free and best-effort.
 - Bash/shell sandbox mode requires Linux `unshare --net`; if unavailable, fail
   rather than silently running without network isolation.

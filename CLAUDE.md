@@ -79,6 +79,7 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 - **`RunState.current_node` is the node-boundary resume contract.** Before a node runs it points to that node; after successful routing it points to the next; on graph pause it points to the paused node; on graph completion it's `None`; on failure it stays at the failed node.
 - **ReAct waiting-human pause is not completion.** A normal final LLM response routes to `HumanNode`, which sets `awaiting_human` and returns `NodeResult(pause=True)`. Snapshots show `done=False` and `current_node="human"`; `/runs` reports this as `waiting`. Bare `/resume` first continues the current loaded run when `runtime.can_resume()` is true; otherwise it shows a frontend selection of resumable saved runs for the current workspace.
 - **Saved-run metadata drives listing and latest selection.** Snapshots/records store graph metadata for `cwd`, full workspaces, and tool mode. `/runs` uses `SavedRunRecord` from `RunStore.list_records()`; bare `/resume` saved-run selection uses `RunStore.list_resumable_records(workspace_keys, limit=...)`. SQLite is the default run store; `FileRunStore` remains the explicit JSON snapshot backend.
+- **Rollback checkpoints are separate from node-boundary resume.** `turn_start`, `node_boundary`, `manual_save`, and `rollback_result` checkpoints snapshot conversation/runtime state for `/checkpoints` and `/rollback`. Workspace mutations recorded for first-party `write_file` / `update_file` are the only exactly reversible file side effects; other risky tools are surfaced as unknown side effects.
 - **Plan internals do not enter ReAct context.** Planner request/drafts/clarification answers/feedback/tool observations use `plan_internal=True`; `ReactPlanFilterContextBuilder` removes them from gate/llm/compact context.
 - **`RunState.pending_tool_calls` is the LLM→tool-node contract.** If a turn is interrupted after the LLM emits tool calls but before observations are recorded, `AgentRuntimeV2.begin_turn()` must synthesize denied `ToolObservation`s before accepting a redirecting user prompt.
 - **Tool invocation journal is the tool crash-recovery contract.** `ToolNode` records planned calls before execution and `ToolExecutor.execute()` records policy, approval, started, and terminal states. Recovery may restore missing terminal observations or mark started calls `unknown_after_crash`, but must not blindly retry.
@@ -94,6 +95,7 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 - Planner mode wraps the runtime provider in a read-only view: only `SAFE` and `READS_FS` tools are listed/invoked, and all allowed planner calls still pass through the same `PolicySet`. Never let planner mode write files, run code, perform network calls, or bypass policy.
 - `--tool-mode` (default `host`) selects host vs sandbox for first-party filesystem and execution tools. Bash sandbox mode requires Linux `unshare --net`; on macOS or environments without it, use `--tool-mode host`.
 - Filesystem read tools: `read_file`, `find_files`, `list_directory`, `grep`, `file_info`, `preview_update_file`; write tools: `write_file`, `update_file`. `preview_update_file` and `update_file` share the same `old_text` edit validation, reject overlapping matches, and on a 0-match miss return a recovery `Hint:`. `update_file` writes atomically (temp file + `os.replace`, preserving mode).
+- First-party `write_file` and `update_file` record before/after hashes, previous bytes, and mode in the active tool execution context so `/rollback` can restore or delete files. Do not bypass `ToolExecutor.execute()` or the context will not be available.
 - Execution tools support `run_in_background`: returns a task id immediately. Companion tools `bash_output`/`shell_output` (`READS_FS`) read output; `bash_kill`/`shell_kill` (`RUNS_CODE`) stop a task.
 - The bash/shell blocklist is tiered. `_HARD_RED_LINE` is refused unconditionally. `_GUARDED` is refused by default but relaxed by `--trust`. `--trust` is **not** a security boundary: host mode has no OS isolation; real safety under trust is per-command human approval.
 - Synchronous tool execution is offloaded via `asyncio.to_thread` in `LocalToolProvider.invoke`, so a blocking command never freezes the event loop.
@@ -102,11 +104,13 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 
 ## Persistence
 
-`SQLiteRunStore` is the default persistence backend (`~/.austere/runs.sqlite3`). `FileRunStore` remains available via `--run-store file`. SQLite and file backends are independent; there is no automatic JSON-to-SQLite migration path.
+`SQLiteRunStore` is the default persistence backend (`~/.austere/runs.sqlite3`). `FileRunStore` remains available via `--run-store file`. SQLite and file backends are independent; there is no automatic JSON-to-SQLite migration path. Both backends persist rollback checkpoints and workspace mutations; successful rollback prunes future checkpoint history from the reverted timeline.
 
 Resume is node-boundary based (see invariants above). `SavedRunRecord` is the lightweight list projection for `/runs`, bare `/resume` saved-run selection, `/delete-run`, `/prune-runs --done`, and workspace-aware latest selection.
 
 The tool invocation journal records `planned`, policy decision, approval required/approved/denied, `started`, terminal result, cancel, and `unknown_after_crash`. On load, `STARTED` calls are marked unknown and surfaced to the user instead of retried; terminal journal results missing from memory are restored as `ToolObservation`s. External side effects still cannot be guaranteed exactly-once.
+
+`/rollback` restores the selected checkpoint snapshot and applies reversible workspace mutations in reverse order. It refuses conflicts unless `--force` is supplied, and warns about non-filesystem side effects discovered from the tool invocation journal.
 
 ## Verification Policy
 

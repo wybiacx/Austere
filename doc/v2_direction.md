@@ -32,6 +32,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - M5 后续硬化：pending tool calls 中断后记录 `InterruptStateKey.CANCEL_REASON`，下一次 redirect prompt 前合成 denied tool observations；snapshot 顶层事件去重，只保留 graph-level events；TUI 支持 `Esc` 停止当前轮；ReAct 引入 `HumanNode` 和 graph pause，让普通最终回复后等待下一条用户输入；saved-run 列表、删除、done pruning、workspace-aware latest resume 和坏快照 reporting 已落地。
 - M5 持久化演进：`SQLiteRunStore` 成为默认后端，写入 `~/.austere/runs.sqlite3`；autosave checkpoint 走增量写入，`/runs` 与无参数 `/resume` 的 saved-run 选择从 SQLite 索引记录读取。`FileRunStore` 保留为 `--run-store file` 的显式 JSON snapshot 后端；SQLite 与 file 后端互不自动迁移。
 - Tool invocation journal 第一版：`ToolNode` / `ToolExecutor` 记录 planned、policy/approval、started 和 terminal 状态；SQLite 后端写入数据库表，File 后端写入 `tool_invocations.jsonl` sidecar；恢复可补 missing terminal observations、标记 `unknown_after_crash`，并保留拒绝路径的 batch/graph 控制语义。
+- Rollback 第一版：新增 `/checkpoints` 和 `/rollback [checkpoint_id|--last-turn] [--force]`，checkpoint snapshot 可恢复 conversation/runtime state；内建 filesystem `write_file` / `update_file` 记录 workspace mutation，支持预览冲突、反向恢复文件内容，并对非可逆外部副作用给出 warning。
 - M6：产品化 planner 子图（`@planner <task>` / `/plan <task>`）；planner 只使用 safe/read-only tools，前端提供独立 clarification 和 plan review，approve 后把批准计划交给 ReAct 执行，clarify/reject/chat 回到 planner 修订。
 - SDK 第一版：新增 `austere/api/` 公共边界，提供 `austere.ask`、`austere.Client`、结构化 result types 和 SDK 错误类型；`austere.app.factory` 负责复用 app 层配置装配 headless runtime。
 
@@ -47,6 +48,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - 大型工具结果进入 `Run.artifacts`，memory/context 只保留 `ArtifactRef` 和 summary。
 - compact 是显式 graph 路径，不是 context builder 的隐式副作用。
 - resume 粒度固定为 node boundary，`RunState.current_node` 表示下一次要执行的 node，或 graph pause 时的暂停 node。
+- rollback checkpoint 是用户撤销时间线，独立于 `current_node` resume 指针；成功 rollback 会恢复 snapshot 并清理被回滚时间线之后的 checkpoint/mutation。
 - 应用层 (`app/`) 不依赖具体 UI：通过 `austere.app.frontend.Frontend` Protocol 与前端解耦。`TerminalFrontend` 是终端实现，`NullFrontend` 是 headless/SDK 默认实现，使得 `run_react_v2` 等可以在无 UI 环境下执行。
 - 公共 SDK 边界在 `austere/api/`；外部嵌入优先使用 `austere.ask` / `austere.Client`，避免直接依赖 `AgentRuntimeV2`、runner、frontend、policy 等内部装配细节。
 - 用户停止当前轮是 `Frontend.wait_for_stop_signal()` 返回的 UI-neutral `StopSignal`；app 层负责取消 graph task 并写入 `RunState.data`，core 节点只读取 `austere.core.runtime.interrupts` 中的状态枚举。
