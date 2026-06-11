@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 
 from austere.app.frontend import NULL_FRONTEND, EventSink
-from austere.app.runtime import AgentRuntimeV2
-from austere.core.agents import build_plannable_react_graph
+from austere.app.runtime import MANUAL_COMPACT_GRAPH, AgentRuntimeV2
+from austere.core.agents import build_manual_compact_graph, build_plannable_react_graph
 from austere.core.orchestration.engine import GraphEngine
+from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.plan import PlanClarificationResult, PlanReviewResult
 from austere.core.runtime.run import Run
@@ -56,28 +58,86 @@ async def resume_react_v2(
     return run
 
 
-async def _execute_with_reason_capture(runtime: AgentRuntimeV2, run: Run, frontend: EventSink) -> None:
+async def run_manual_compact_v2(
+    runtime: AgentRuntimeV2,
+    frontend: EventSink = NULL_FRONTEND,
+) -> Run:
+    try:
+        frontend.reset_event_stream()
+        run = runtime.begin_manual_compact()
+        await _execute_with_reason_capture(
+            runtime,
+            run,
+            frontend,
+            _run_manual_compact,
+            graph_name=MANUAL_COMPACT_GRAPH,
+        )
+        if is_waiting_for_human(run.state):
+            runtime.clear_resume_graph(MANUAL_COMPACT_GRAPH)
+            runtime.checkpoint_run(run, graph_name=MANUAL_COMPACT_GRAPH)
+    finally:
+        frontend.flush_display()
+    return run
+
+
+async def resume_manual_compact_v2(
+    runtime: AgentRuntimeV2,
+    frontend: EventSink = NULL_FRONTEND,
+) -> Run:
+    try:
+        frontend.reset_event_stream()
+        run = runtime.run
+        if not runtime.can_resume():
+            return run
+        await _execute_with_reason_capture(
+            runtime,
+            run,
+            frontend,
+            _run_manual_compact,
+            graph_name=MANUAL_COMPACT_GRAPH,
+        )
+        if is_waiting_for_human(run.state):
+            runtime.clear_resume_graph(MANUAL_COMPACT_GRAPH)
+            runtime.checkpoint_run(run, graph_name=MANUAL_COMPACT_GRAPH)
+    finally:
+        frontend.flush_display()
+    return run
+
+
+RunGraph = Callable[[AgentRuntimeV2, Run, EventSink], Awaitable[None]]
+
+
+async def _execute_with_reason_capture(
+    runtime: AgentRuntimeV2,
+    run: Run,
+    frontend: EventSink,
+    run_graph: RunGraph | None = None,
+    *,
+    graph_name: str = "plannable_react",
+) -> None:
     """Run the graph and record why it stopped if it stops abnormally.
 
     The reason is persisted under `InterruptStateKey.CANCEL_REASON` so that
     the next turn's `begin_turn()` can turn unmatched `pending_tool_calls`
     into a truthful synthetic `ToolObservation(status="denied", text=reason)`.
     """
+    if run_graph is None:
+        run_graph = _run_current_react
     try:
-        await _run_current_react(runtime, run, frontend)
+        await run_graph(runtime, run, frontend)
     except KeyboardInterrupt:
         run.state.data.setdefault(
             InterruptStateKey.CANCEL_REASON.value,
             "user pressed Ctrl+C before the pending tool call received a result",
         )
-        _checkpoint_cancel_reason(runtime, run)
+        _checkpoint_cancel_reason(runtime, run, graph_name=graph_name)
         raise
     except asyncio.CancelledError:
         run.state.data.setdefault(
             InterruptStateKey.CANCEL_REASON.value,
             "execution was canceled before the pending tool call received a result",
         )
-        _checkpoint_cancel_reason(runtime, run)
+        _checkpoint_cancel_reason(runtime, run, graph_name=graph_name)
         raise
     except RuntimeError as exc:
         if "max_auto_steps" in str(exc):
@@ -89,19 +149,19 @@ async def _execute_with_reason_capture(runtime: AgentRuntimeV2, run: Run, fronte
             run.state.data[InterruptStateKey.CANCEL_REASON.value] = (
                 f"runtime error before the pending tool call received a result: {exc}"
             )
-        _checkpoint_cancel_reason(runtime, run)
+        _checkpoint_cancel_reason(runtime, run, graph_name=graph_name)
         raise
     except Exception as exc:
         run.state.data[InterruptStateKey.CANCEL_REASON.value] = (
             f"unexpected error before the pending tool call received a result: {type(exc).__name__}: {exc}"
         )
-        _checkpoint_cancel_reason(runtime, run)
+        _checkpoint_cancel_reason(runtime, run, graph_name=graph_name)
         raise
 
 
-def _checkpoint_cancel_reason(runtime: AgentRuntimeV2, run: Run) -> None:
+def _checkpoint_cancel_reason(runtime: AgentRuntimeV2, run: Run, *, graph_name: str = "plannable_react") -> None:
     try:
-        runtime.checkpoint_run(run)
+        runtime.checkpoint_run(run, graph_name=graph_name)
     except Exception:
         # Preserve the original execution failure; this save is best-effort.
         pass
@@ -125,6 +185,23 @@ async def _run_current_react(runtime: AgentRuntimeV2, run: Run, frontend: EventS
         run,
         on_event=frontend.on_event,
         checkpoint=runtime.checkpoint_run if runtime.autosave else None,
+    )
+
+
+async def _run_manual_compact(runtime: AgentRuntimeV2, run: Run, frontend: EventSink) -> None:
+    _llm_context, compact_context = runtime.build_context_builders()
+    graph = build_manual_compact_graph(runtime.model_router, compact_context=compact_context)
+    engine = GraphEngine(max_auto_steps=runtime.max_auto_steps)
+    checkpoint = None
+    if runtime.autosave:
+        def checkpoint(run: Run) -> None:
+            runtime.checkpoint_run(run, graph_name=MANUAL_COMPACT_GRAPH)
+
+    await engine.run(
+        graph,
+        run,
+        on_event=frontend.on_event,
+        checkpoint=checkpoint,
     )
 
 

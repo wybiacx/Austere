@@ -14,8 +14,14 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 
 from austere.app.frontend import Frontend, StopSignal
-from austere.app.runners import resume_react_v2, run_plan_v2, run_react_v2
-from austere.app.runtime import AgentRuntimeV2
+from austere.app.runners import (
+    resume_manual_compact_v2,
+    resume_react_v2,
+    run_manual_compact_v2,
+    run_plan_v2,
+    run_react_v2,
+)
+from austere.app.runtime import MANUAL_COMPACT_GRAPH, AgentRuntimeV2
 from austere.app.views import (
     build_messages_view,
     build_replay_view,
@@ -28,6 +34,7 @@ from austere.app.views import (
 from austere.core.persistence import PersistenceError
 from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
+from austere.core.runtime.run import Run
 
 
 async def repl_v2(
@@ -94,9 +101,14 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
         frontend.print_stats(build_stats_view(runtime))
         return None
     if cmd == "/compact":
-        runtime.force_compact = True
-        frontend.print_info("will compact conversation on next turn.")
         frontend.print_blank()
+        try:
+            result = await _run_with_stop(runtime, frontend, lambda: run_manual_compact_v2(runtime, frontend))
+            if isinstance(result, Run) and is_waiting_for_human(result.state):
+                frontend.print_info("conversation compacted.")
+                frontend.print_blank()
+        except Exception as exc:
+            frontend.print_error(str(exc))
         return None
     if cmd == "/summary":
         frontend.print_summary(build_summary_view(runtime.memory))
@@ -158,7 +170,7 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
         if runtime.can_resume():
             frontend.print_blank()
             try:
-                await _run_with_stop(runtime, frontend, lambda: resume_react_v2(runtime, frontend))
+                await _run_with_stop(runtime, frontend, lambda: _resume_current_run(runtime, frontend))
             except Exception as exc:
                 frontend.print_error(str(exc))
             return None
@@ -215,7 +227,7 @@ async def _load_for_resume(runtime: AgentRuntimeV2, run_id: str, frontend: Front
     if runtime.can_resume():
         frontend.print_blank()
         try:
-            await _run_with_stop(runtime, frontend, lambda: resume_react_v2(runtime, frontend))
+            await _run_with_stop(runtime, frontend, lambda: _resume_current_run(runtime, frontend))
         except Exception as exc:
             frontend.print_error(str(exc))
         return
@@ -225,14 +237,24 @@ async def _load_for_resume(runtime: AgentRuntimeV2, run_id: str, frontend: Front
 
 def _resume_warnings(runtime: AgentRuntimeV2, snapshot) -> list[str]:
     warnings: list[str] = []
-    if snapshot.graph.name and snapshot.graph.name != "plannable_react":
-        warnings.append(f"snapshot graph is {snapshot.graph.name!r}; current graph is 'plannable_react'")
+    supported_graphs = {"plannable_react", MANUAL_COMPACT_GRAPH}
+    if snapshot.graph.name and snapshot.graph.name not in supported_graphs:
+        warnings.append(
+            f"snapshot graph is {snapshot.graph.name!r}; current supported graphs are "
+            f"{', '.join(sorted(supported_graphs))}"
+        )
     if snapshot.graph.version != 1:
         warnings.append(f"snapshot graph version is {snapshot.graph.version}; current graph version is 1")
     missing_tools = _missing_pending_tools(runtime)
     if missing_tools:
         warnings.append(f"pending tool call(s) reference unavailable tool(s): {', '.join(missing_tools)}")
     return warnings
+
+
+async def _resume_current_run(runtime: AgentRuntimeV2, frontend: Frontend) -> Run:
+    if runtime.is_resume_graph(MANUAL_COMPACT_GRAPH):
+        return await resume_manual_compact_v2(runtime, frontend)
+    return await resume_react_v2(runtime, frontend)
 
 
 def _missing_pending_tools(runtime: AgentRuntimeV2) -> list[str]:

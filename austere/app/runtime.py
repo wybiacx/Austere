@@ -57,6 +57,9 @@ from austere.core.tools.result import ToolResult
 
 _DEFAULT_CANCEL_REASON = "interrupted before execution"
 _EXECUTION_MCP_SERVERS = frozenset({"bash", "shell"})
+RESUME_GRAPH_KEY = "resume_graph"
+_LEGACY_ACTIVE_GRAPH_KEY = "active_graph"
+MANUAL_COMPACT_GRAPH = "manual_compact"
 
 
 def _build_default_policy() -> PolicySet:
@@ -215,6 +218,7 @@ class AgentRuntimeV2:
         awaiting_human = is_awaiting_human(self.run.state)
         if self.run.state.data.get("plan", {}).get("active"):
             mark_plan_canceled(self.run.state, "redirected by ordinary user input")
+        self.clear_resume_graph()
         self.memory.append_message({"role": "user", "content": user_input})
         self.run.state.done = False
         if awaiting_human:
@@ -228,8 +232,20 @@ class AgentRuntimeV2:
             self.force_compact = False
         return self.run
 
+    def begin_manual_compact(self) -> Run:
+        self._cancel_pending_tool_calls_before_new_input(
+            "manual /compact requested before pending tool execution completed"
+        )
+        self.force_compact = False
+        self.run.state.done = False
+        clear_human_state(self.run.state)
+        self.run.state.current_node = "compact"
+        self.run.state.data[RESUME_GRAPH_KEY] = MANUAL_COMPACT_GRAPH
+        return self.run
+
     def begin_plan_turn(self, user_input: str) -> Run:
         self._cancel_pending_tool_calls_before_new_input()
+        self.clear_resume_graph()
         self.memory.append_message(
             {"role": "user", "content": user_input},
             metadata={"node_id": "plan_request", "run_id": self.run.id, "plan": True, "plan_internal": True},
@@ -243,7 +259,7 @@ class AgentRuntimeV2:
             self.force_compact = False
         return self.run
 
-    def _cancel_pending_tool_calls_before_new_input(self) -> str | None:
+    def _cancel_pending_tool_calls_before_new_input(self, default_reason: str = _DEFAULT_CANCEL_REASON) -> str | None:
         # If a previous turn left unmatched tool_calls in pending state (e.g.
         # max_auto_steps hit while current_node="tools", or the user pressed Ctrl+C
         # right after the LLM emitted tool_calls), the assistant message with
@@ -255,7 +271,7 @@ class AgentRuntimeV2:
         self.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
         reason = self.run.state.data.pop(InterruptStateKey.CANCEL_REASON.value, None)
         if pending:
-            self._record_canceled_tool_calls(pending, reason or _DEFAULT_CANCEL_REASON, self._pending_tool_node_id())
+            self._record_canceled_tool_calls(pending, reason or default_reason, self._pending_tool_node_id())
             self.run.state.pending_tool_calls = []
             self.run.state.data.pop(RECOVERED_TOOL_STOP_AFTER_BATCH_KEY, None)
         return reason
@@ -301,6 +317,15 @@ class AgentRuntimeV2:
             and not is_waiting_for_human(self.run.state)
             and self.run.state.data.get("plan", {}).get("status") != "canceled"
         )
+
+    def is_resume_graph(self, graph_name: str) -> bool:
+        data = self.run.state.data
+        return data.get(RESUME_GRAPH_KEY) == graph_name or data.get(_LEGACY_ACTIVE_GRAPH_KEY) == graph_name
+
+    def clear_resume_graph(self, graph_name: str | None = None) -> None:
+        if graph_name is None or self.is_resume_graph(graph_name):
+            self.run.state.data.pop(RESUME_GRAPH_KEY, None)
+            self.run.state.data.pop(_LEGACY_ACTIVE_GRAPH_KEY, None)
 
     def snapshot(self, *, graph_name: str = "plannable_react", graph_version: int = 1) -> RunSnapshot:
         return snapshot_run(

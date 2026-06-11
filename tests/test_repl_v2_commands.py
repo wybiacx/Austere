@@ -8,12 +8,15 @@ import pytest
 from austere.app import repl as repl_module
 from austere.app.frontend import NullFrontend, StopSignal
 from austere.app.repl import _handle_command, _print_exit_resume_hint, _refresh_context_status, _run_with_stop
-from austere.app.runtime import AgentRuntimeV2
+from austere.app.runners import run_manual_compact_v2
+from austere.app.runtime import MANUAL_COMPACT_GRAPH, RESUME_GRAPH_KEY, AgentRuntimeV2
 from austere.app.views import RunsView
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.builders.adaptive import COMPACT_SYSTEM_PROMPT
+from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.instructions import InstructionBundle
-from austere.core.runtime.human import HumanStateKey
+from austere.core.llm import SingleModelRouter, StreamChunk
+from austere.core.runtime.human import HumanStateKey, is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput
@@ -28,6 +31,40 @@ def _runtime(tmp_path) -> AgentRuntimeV2:
         run_store_path=tmp_path / "runs",
         instructions=InstructionBundle(),
     )
+
+
+class CompactOnlyLLM:
+    def __init__(self, summary: str = "manual summary"):
+        self.summary = summary
+        self.modes: list[str] = []
+        self.transcripts: list[str] = []
+
+    async def generate_stream(self, messages, tools=None):
+        if messages and messages[0].get("content") == COMPACT_SYSTEM_PROMPT:
+            self.modes.append("compact")
+            self.transcripts.append("\n".join(str(message.get("content") or "") for message in messages))
+            yield StreamChunk(delta_type="text", text=f"<summary>{self.summary}</summary>")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
+            return
+        self.modes.append("llm")
+        yield StreamChunk(delta_type="text", text="unexpected")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
+
+
+class BlockingCompactLLM:
+    def __init__(self):
+        self.started = asyncio.Event()
+
+    async def generate_stream(self, messages, tools=None):
+        if messages and messages[0].get("content") == COMPACT_SYSTEM_PROMPT:
+            self.started.set()
+            await asyncio.sleep(30)
+            yield StreamChunk(delta_type="text", text="<summary>unreachable</summary>")
+
+
+def _install_compact_llm(runtime: AgentRuntimeV2, llm: CompactOnlyLLM) -> None:
+    runtime.model_router = SingleModelRouter(llm)
+    runtime.executor = ToolExecutor(LocalToolProvider())
 
 
 class StopFrontend(NullFrontend):
@@ -135,6 +172,115 @@ async def test_bare_exit_command_exits(tmp_path):
 
     assert result == "exit"
     assert frontend.info_messages[0] == "Goodbye. You can resume this run with:"
+
+
+@pytest.mark.asyncio
+async def test_compact_command_runs_immediately_and_waits_for_human(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.memory.append_message({"role": "user", "content": "existing request"})
+    llm = CompactOnlyLLM("manual compacted")
+    _install_compact_llm(runtime, llm)
+    frontend = RecordingFrontend()
+
+    await _handle_command("/compact", runtime, frontend)
+
+    assert [item.content for item in runtime.memory.items(kind=ItemKind.MESSAGE)] == [
+        {"role": "user", "content": "existing request"}
+    ]
+    assert [item.content for item in runtime.memory.items(kind=ItemKind.SUMMARY)] == ["manual compacted"]
+    assert [step.node_id for step in runtime.run.state.steps] == ["compact", "human"]
+    assert runtime.run.state.current_node == "human"
+    assert is_waiting_for_human(runtime.run.state) is True
+    assert llm.modes == ["compact"]
+    assert runtime.is_resume_graph(MANUAL_COMPACT_GRAPH) is False
+    assert "conversation compacted." in frontend.info_messages
+
+
+@pytest.mark.asyncio
+async def test_compact_command_stop_does_not_print_compacted(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    started = asyncio.Event()
+    frontend = StopFrontend(started)
+
+    async def fake_manual_compact(runtime_arg, frontend_arg):
+        assert runtime_arg is runtime
+        assert frontend_arg is frontend
+        started.set()
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(repl_module, "run_manual_compact_v2", fake_manual_compact)
+
+    await _handle_command("/compact", runtime, frontend)
+
+    assert "stopped current turn." in frontend.info_messages
+    assert "conversation compacted." not in frontend.info_messages
+    assert list(runtime.memory.items(kind=ItemKind.SUMMARY)) == []
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_cancels_pending_tools_before_summary(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.memory.append_message(
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [ToolCall(id="call_1", name="echo", arguments='{"text": "pending"}').to_openai_tool_call()],
+        }
+    )
+    runtime.run.state.pending_tool_calls = [ToolCall(id="call_1", name="echo", arguments='{"text": "pending"}')]
+    runtime.run.state.current_node = "tools"
+    llm = CompactOnlyLLM("pending canceled")
+    _install_compact_llm(runtime, llm)
+
+    await run_manual_compact_v2(runtime, NullFrontend())
+
+    observations = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    assert len(observations) == 1
+    assert observations[0].content.result.status == "denied"
+    assert (
+        observations[0].content.result.text
+        == "Tool execution was canceled: manual /compact requested before pending tool execution completed"
+    )
+    assert runtime.run.state.pending_tool_calls == []
+    assert [item.content for item in runtime.memory.items(kind=ItemKind.SUMMARY)] == ["pending canceled"]
+    assert "manual /compact requested before pending tool execution completed" in llm.transcripts[0]
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_clears_deferred_force_compact(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.memory.append_message({"role": "user", "content": "existing"})
+    runtime.force_compact = True
+    llm = CompactOnlyLLM("forced flag cleared")
+    _install_compact_llm(runtime, llm)
+
+    await run_manual_compact_v2(runtime, NullFrontend())
+
+    assert runtime.force_compact is False
+    assert runtime.run.state.data.get("force_compact") is None
+    assert runtime.is_resume_graph(MANUAL_COMPACT_GRAPH) is False
+    assert [step.node_id for step in runtime.run.state.steps] == ["compact", "human"]
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_cancel_preserves_resume_graph(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.memory.append_message({"role": "user", "content": "existing"})
+    llm = BlockingCompactLLM()
+    _install_compact_llm(runtime, llm)
+
+    task = asyncio.create_task(run_manual_compact_v2(runtime, NullFrontend()))
+    await llm.started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert runtime.is_resume_graph(MANUAL_COMPACT_GRAPH) is True
+    assert runtime.run.state.current_node == "compact"
+    assert runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] == (
+        "execution was canceled before the pending tool call received a result"
+    )
+    assert list(runtime.memory.items(kind=ItemKind.SUMMARY)) == []
 
 
 @pytest.mark.asyncio
@@ -266,6 +412,55 @@ async def test_resume_command_without_id_resumes_current_run_before_saved_select
     assert resumed is True
     assert frontend.selection_view is None
     assert runtime.run.id != saved.run_id
+
+
+@pytest.mark.asyncio
+async def test_resume_command_dispatches_manual_compact_run(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    runtime.run.state.current_node = "compact"
+    runtime.run.state.data[RESUME_GRAPH_KEY] = MANUAL_COMPACT_GRAPH
+    frontend = RecordingFrontend()
+    manual_resumed = False
+    react_resumed = False
+
+    async def fake_manual_resume(runtime_arg, frontend_arg):
+        nonlocal manual_resumed
+        manual_resumed = True
+        assert runtime_arg is runtime
+        assert frontend_arg is frontend
+        return runtime.run
+
+    async def fake_react_resume(runtime_arg, frontend_arg):
+        nonlocal react_resumed
+        react_resumed = True
+        return runtime.run
+
+    monkeypatch.setattr(repl_module, "resume_manual_compact_v2", fake_manual_resume)
+    monkeypatch.setattr(repl_module, "resume_react_v2", fake_react_resume)
+
+    await _handle_command("/resume", runtime, frontend)
+
+    assert manual_resumed is True
+    assert react_resumed is False
+
+
+@pytest.mark.asyncio
+async def test_resume_command_continues_manual_compact_to_human(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.memory.append_message({"role": "user", "content": "existing"})
+    runtime.run.state.current_node = "compact"
+    runtime.run.state.data[RESUME_GRAPH_KEY] = MANUAL_COMPACT_GRAPH
+    llm = CompactOnlyLLM("resumed manual compact")
+    _install_compact_llm(runtime, llm)
+
+    await _handle_command("/resume", runtime, NullFrontend())
+
+    assert [step.node_id for step in runtime.run.state.steps] == ["compact", "human"]
+    assert [item.content for item in runtime.memory.items(kind=ItemKind.SUMMARY)] == ["resumed manual compact"]
+    assert runtime.run.state.current_node == "human"
+    assert is_waiting_for_human(runtime.run.state) is True
+    assert runtime.is_resume_graph(MANUAL_COMPACT_GRAPH) is False
+    assert llm.modes == ["compact"]
 
 
 @pytest.mark.asyncio

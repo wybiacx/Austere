@@ -75,3 +75,32 @@ def build_react_graph(
         }
     )
     return CompiledGraph(graph=graph, context_builder=context_builder)
+
+
+def build_manual_compact_graph(
+    model_router: ModelRouter,
+    *,
+    compact_context: AdaptiveHistoryBuilder | None = None,
+) -> CompiledGraph:
+    if compact_context is None:
+        compact_context = AdaptiveHistoryBuilder(
+            token_budget=200000,
+            prompt_profile=compact_profile(),
+            token_counter=TiktokenCounter(),
+        )
+
+    graph = Graph(
+        nodes={
+            "compact": SummarizeNode("compact", model_router, purpose="compact"),
+            "human": HumanNode("human"),
+        },
+        entry="compact",
+        edges=[Edge("compact", "human")],
+    )
+    context_builder = DispatchContextBuilder(
+        {
+            "compact": compact_context,
+            "human": NullContextBuilder(),
+        }
+    )
+    return CompiledGraph(graph=graph, context_builder=context_builder)
