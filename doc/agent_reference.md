@@ -47,8 +47,8 @@ exist: `react`, `compact`, and `planner`, each composed of ordered
 
 `austere.core.instructions` normalizes runtime environment and project context
 into `PromptLayer`s via `InstructionSource` / `InstructionBundle`. Default
-sources include current working directory, workspaces, OS/Python version, date,
-tool mode, external MCP status, and the contents of `AGENTS.md` from the
+sources include the current workspace, workspace roots, OS/Python version,
+date, tool mode, external MCP status, and the contents of `AGENTS.md` from the
 workspace roots. Shell environment strategy is only injected when
 bash/shell tools are enabled. Environment variable values and API keys are
 never injected into prompts.
