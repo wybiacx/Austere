@@ -49,9 +49,10 @@ def environment_instruction(
     tool_mode = tool_mode or mcp_mode
     cwd_path = _normalize_path(cwd)
     workspace_paths = [_normalize_path(path) for path in (workspaces or [cwd_path])]
+    current_workspace = workspace_paths[0]
     lines = [
         "Environment:",
-        f"- cwd: {cwd_path}",
+        f"- current workspace: {current_workspace}",
         f"- os: {platform.system()} {platform.machine()}",
         f"- python: {sys.version_info.major}.{sys.version_info.minor}",
         f"- current date: {_current_date()}",
@@ -59,9 +60,21 @@ def environment_instruction(
         "- first-party tools: enabled",
         f"- tool mode: {tool_mode}",
         f"- external MCP: {'enabled' if external_mcp_enabled else 'disabled'}",
-        f"- workspaces: {', '.join(str(path) for path in workspace_paths)}",
+        f"- workspace roots: {', '.join(str(path) for path in workspace_paths)}",
     ]
     if execution_tools_enabled:
+        if tool_mode == "host":
+            current_dir_example = ".\\benchmark.exe" if platform.system() == "Windows" else "./benchmark"
+            lines.append(
+                "- workspace paths: relative paths in filesystem tools and shell commands resolve from the current "
+                "workspace. Commands already start at the workspace root; run workspace-root commands directly "
+                f"(for example, {current_dir_example}) without cd."
+            )
+        else:
+            lines.append(
+                "- tool paths: sandboxed filesystem and bash tools use isolated temporary directories; prefer relative "
+                "paths within each tool root."
+            )
         lines.append(f"- shell env: {'minimal' if minimal_env else 'sensitive values filtered'}")
         if env_allow:
             lines.append(f"- shell env allowlist additions: {', '.join(env_allow)}")

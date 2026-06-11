@@ -27,8 +27,11 @@ def build_execution_provider(
         provider = LocalToolProvider(provider_name="first_party")
         provider.register(
             "shell",
-            "Execute a Windows shell command and capture stdout, stderr, and exit code.",
-            _execution_schema(),
+            (
+                "Execute a Windows shell command from the tool-managed working directory and capture stdout, stderr, "
+                "and exit code."
+            ),
+            _execution_schema(current_dir_example=".\\benchmark.exe"),
             toolset.shell,
             risk=RiskLevel.RUNS_CODE,
         )
@@ -60,8 +63,8 @@ def build_execution_provider(
     provider = LocalToolProvider(provider_name="first_party")
     provider.register(
         "bash",
-        "Execute a shell command and capture stdout, stderr, and exit code.",
-        _execution_schema(),
+        "Execute a shell command from the tool-managed working directory and capture stdout, stderr, and exit code.",
+        _execution_schema(current_dir_example="./benchmark"),
         toolset.bash,
         risk=RiskLevel.RUNS_CODE,
     )
@@ -82,11 +85,18 @@ def build_execution_provider(
     return provider
 
 
-def _execution_schema() -> dict:
+def _execution_schema(*, current_dir_example: str) -> dict:
     return {
         "type": "object",
         "properties": {
-            "command": {"type": "string"},
+            "command": {
+                "type": "string",
+                "description": (
+                    "Command to execute from the tool-managed working directory. Use relative paths "
+                    "from that directory. If the command is in the current directory, run it directly "
+                    f"(for example, {current_dir_example}) without cd."
+                ),
+            },
             "explanation": {
                 "type": "string",
                 "description": "One short sentence stating why this command is being run.",

@@ -256,10 +256,30 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert definitions[execution_tool].risk == RiskLevel.RUNS_CODE
     assert definitions[output_tool].risk == RiskLevel.READS_FS
     assert definitions[kill_tool].risk == RiskLevel.RUNS_CODE
+    assert "tool-managed working directory" in definitions[execution_tool].description
+
+    execution_schema = next(schema for schema in provider.schemas() if schema["function"]["name"] == execution_tool)
+    command_description = execution_schema["function"]["parameters"]["properties"]["command"]["description"]
+    assert "tool-managed working directory" in command_description
+    assert "relative paths" in command_description
+    if os.name == "nt":
+        assert ".\\benchmark.exe" in command_description
+        assert "./benchmark" not in command_description
+    else:
+        assert "./benchmark" in command_description
+    assert "without cd" in command_description
 
     grep_schema = next(schema for schema in provider.schemas() if schema["function"]["name"] == "grep")
     grep_parameters = grep_schema["function"]["parameters"]["properties"]
     assert "max_file_size" not in grep_parameters
+
+    list_directory_schema = next(
+        schema for schema in provider.schemas() if schema["function"]["name"] == "list_directory"
+    )
+    list_directory_path = list_directory_schema["function"]["parameters"]["properties"]["path"]["description"]
+    assert "relative to the current workspace" in list_directory_path
+    assert "absolute path under any workspace root" in list_directory_path
+    assert "Use . for the current workspace" in list_directory_path
 
 
 @pytest.mark.asyncio

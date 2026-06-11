@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import platform
 import re
 
 import pytest
@@ -77,7 +78,7 @@ def test_runtime_instruction_sources_include_environment_without_secret_values(t
     rendered = "\n".join(source.content for source in sources)
 
     assert "Environment:" in rendered
-    assert "cwd:" in rendered
+    assert "current workspace:" in rendered
     assert str(tmp_path) in rendered
     assert "os:" in rendered
     assert "python:" in rendered
@@ -89,7 +90,34 @@ def test_runtime_instruction_sources_include_environment_without_secret_values(t
     assert secret not in rendered
     assert "deepseek-v4-pro" not in rendered
     assert "API key" not in rendered
+    assert "cwd:" not in rendered
+    assert "workspace roots:" in rendered
+    assert "relative paths in filesystem tools and shell commands resolve from the current workspace" in rendered
+    assert "Commands already start at the workspace root" in rendered
+    if platform.system() == "Windows":
+        assert ".\\benchmark.exe" in rendered
+        assert "./benchmark" not in rendered
+    else:
+        assert "./benchmark" in rendered
+    assert "without cd" in rendered
     assert "shell env allowlist additions: PATH" in rendered
+
+
+def test_runtime_instruction_sources_describe_sandbox_shell_cwd(tmp_path):
+    sources = runtime_instruction_sources(
+        cwd=tmp_path,
+        external_mcp_enabled=False,
+        tool_mode="sandbox",
+        workspaces=[tmp_path],
+        minimal_env=False,
+        execution_tools_enabled=True,
+    )
+
+    rendered = "\n".join(source.content for source in sources)
+
+    assert "tool mode: sandbox" in rendered
+    assert "sandboxed filesystem and bash tools use isolated temporary directories" in rendered
+    assert "relative paths in filesystem tools and shell commands resolve from the current workspace" not in rendered
 
 
 def test_runtime_instruction_sources_omit_shell_env_without_execution_tools(tmp_path):

@@ -105,7 +105,8 @@ async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path)
     assert REACT_IDENTITY_PROMPT in system
     assert REACT_FINAL_ANSWER_PROMPT in system
     assert "Environment:" in system
-    assert f"cwd: {tmp_path.resolve(strict=False)}" in system
+    assert f"current workspace: {tmp_path.resolve(strict=False)}" in system
+    assert "cwd:" not in system
     assert "Project rule: keep CLI stable." in system
     assert "not-needed" not in system
     assert window.messages[1] == {"role": "user", "content": "hello"}
