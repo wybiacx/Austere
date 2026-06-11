@@ -59,10 +59,17 @@ def test_react_profile_language_rule_covers_user_visible_tool_text():
     messages = PromptAssembler(react_profile()).render_profile_messages()
     rendered = messages[0]["content"]
 
-    assert "all user-visible text" in rendered
-    assert "tool" in rendered
-    assert "call explanations" in rendered
-    assert "approval reasons" in rendered
+    assert "Output language policy" in rendered
+    assert "mixed-language requests" in rendered
+    assert "natural-language instruction" in rendered
+    assert "Do not switch to English" in rendered
+    assert "technical words" in rendered
+    assert "reports" in rendered
+    assert "review findings" in rendered
+    assert "tool-call" in rendered
+    assert "English report templates" in rendered
+    assert "provides an English template" in rendered
+    assert "approval explanations" in rendered
     assert "executable commands" in rendered
 
 
@@ -150,9 +157,16 @@ def test_planner_profile_language_rule_covers_user_visible_planner_text():
     messages = PromptAssembler(planner_profile()).render_profile_messages()
     rendered = messages[0]["content"]
 
+    assert "Output language policy" in rendered
     assert "same language the user used" in rendered
-    assert "all user-visible" in rendered
+    assert "mixed-language requests" in rendered
+    assert "natural-language instruction" in rendered
+    assert "Do not switch to English" in rendered
+    assert "technical words" in rendered
     assert "plan text" in rendered
     assert "clarification questions" in rendered
-    assert "tool call explanations" in rendered
+    assert "headings" in rendered
+    assert "tool-call" in rendered
+    assert "English report templates" in rendered
+    assert "provides an English template" in rendered
     assert "executable commands" in rendered
