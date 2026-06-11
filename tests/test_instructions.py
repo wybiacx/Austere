@@ -47,18 +47,17 @@ def test_empty_instruction_bundle_metadata_is_immutable():
         EMPTY_INSTRUCTIONS.metadata["mutated"] = True
 
 
-def test_project_instruction_sources_read_claude_and_agents_files(tmp_path):
+def test_project_instruction_sources_read_agents_file_only(tmp_path):
     (tmp_path / "CLAUDE.md").write_text("Claude rule.", encoding="utf-8")
     (tmp_path / "AGENTS.md").write_text("Agent rule.", encoding="utf-8")
 
     sources = project_instruction_sources(cwd=tmp_path)
 
     assert [source.source for source in sources] == [
-        str(tmp_path / "CLAUDE.md"),
         str(tmp_path / "AGENTS.md"),
     ]
-    assert "Claude rule." in sources[0].content
-    assert "Agent rule." in sources[1].content
+    assert "Agent rule." in sources[0].content
+    assert "Claude rule." not in sources[0].content
     assert all("project" in source.tags for source in sources)
 
 
@@ -82,7 +81,8 @@ def test_runtime_instruction_sources_include_environment_without_secret_values(t
     assert str(tmp_path) in rendered
     assert "os:" in rendered
     assert "python:" in rendered
-    assert re.search(r"current month: \d{4}-\d{2}", rendered)
+    assert re.search(r"current date: \d{4}-\d{2}-\d{2}", rendered)
+    assert re.search(r"timezone: UTC[+-]\d{2}:\d{2}", rendered)
     assert "first-party tools: enabled" in rendered
     assert "tool mode: host" in rendered
     assert "external MCP: enabled" in rendered

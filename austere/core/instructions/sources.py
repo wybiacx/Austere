@@ -3,13 +3,13 @@ from __future__ import annotations
 import os
 import platform
 import sys
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from austere.core.instructions.model import InstructionSource
 
-PROJECT_INSTRUCTION_FILENAMES = ("CLAUDE.md", "AGENTS.md")
+PROJECT_INSTRUCTION_FILENAMES = ("AGENTS.md",)
 DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT = 60000
 
 
@@ -54,7 +54,8 @@ def environment_instruction(
         f"- cwd: {cwd_path}",
         f"- os: {platform.system()} {platform.machine()}",
         f"- python: {sys.version_info.major}.{sys.version_info.minor}",
-        f"- current month: {_current_month()}",
+        f"- current date: {_current_date()}",
+        f"- timezone: {_current_timezone()}",
         "- first-party tools: enabled",
         f"- tool mode: {tool_mode}",
         f"- external MCP: {'enabled' if external_mcp_enabled else 'disabled'}",
@@ -159,8 +160,19 @@ def _read_project_instruction(path: Path, *, char_limit: int) -> str:
     return f"{content[:char_limit].rstrip()}\n\n[truncated after {char_limit} characters]"
 
 
-def _current_month() -> str:
-    return date.today().strftime("%Y-%m")
+def _current_date() -> str:
+    return datetime.now().astimezone().date().isoformat()
+
+
+def _current_timezone() -> str:
+    offset = datetime.now().astimezone().utcoffset()
+    if offset is None:
+        return "unknown"
+    total_minutes = int(offset.total_seconds() // 60)
+    sign = "+" if total_minutes >= 0 else "-"
+    total_minutes = abs(total_minutes)
+    hours, minutes = divmod(total_minutes, 60)
+    return f"UTC{sign}{hours:02d}:{minutes:02d}"
 
 
 def _normalize_path(path: str | Path) -> Path:

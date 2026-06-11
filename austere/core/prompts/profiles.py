@@ -6,6 +6,7 @@ from austere.core.prompts.catalog import (
     PLAN_SYSTEM_PROMPT,
     REACT_COMMUNICATION_PROMPT,
     REACT_ENGINEERING_WORKFLOW_PROMPT,
+    REACT_EXECUTION_PROMPT,
     REACT_FINAL_ANSWER_PROMPT,
     REACT_IDENTITY_PROMPT,
     REACT_SAFETY_PROMPT,
@@ -50,6 +51,14 @@ def react_profile() -> PromptProfile:
                 priority=30,
                 source="austere.core.prompts.catalog.REACT_TOOL_USE_PROMPT",
                 tags=frozenset({"react", "tools"}),
+            ),
+            PromptLayer(
+                name="react.execution",
+                role="system",
+                content=REACT_EXECUTION_PROMPT,
+                priority=35,
+                source="austere.core.prompts.catalog.REACT_EXECUTION_PROMPT",
+                tags=frozenset({"react", "execution"}),
             ),
             PromptLayer(
                 name="react.engineering_workflow",

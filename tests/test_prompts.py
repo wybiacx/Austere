@@ -8,6 +8,7 @@ from austere.core.prompts.catalog import (
     PLAN_SYSTEM_PROMPT,
     REACT_COMMUNICATION_PROMPT,
     REACT_ENGINEERING_WORKFLOW_PROMPT,
+    REACT_EXECUTION_PROMPT,
     REACT_FINAL_ANSWER_PROMPT,
     REACT_IDENTITY_PROMPT,
     REACT_SAFETY_PROMPT,
@@ -42,6 +43,29 @@ def test_react_profile_renders_single_role_system_message():
     assert APP_ROLE_PROMPT == ROLE_PROMPT
 
 
+def test_react_profile_refuses_hidden_prompt_disclosure():
+    messages = PromptAssembler(react_profile()).render_profile_messages()
+    rendered = messages[0]["content"]
+
+    assert "this conversation's" in rendered
+    assert "active system prompts" in rendered
+    assert "refuse briefly" in rendered
+    assert "safety" in rendered
+    assert "visible" in rendered
+    assert "repository code" in rendered
+
+
+def test_react_profile_language_rule_covers_user_visible_tool_text():
+    messages = PromptAssembler(react_profile()).render_profile_messages()
+    rendered = messages[0]["content"]
+
+    assert "all user-visible text" in rendered
+    assert "tool" in rendered
+    assert "call explanations" in rendered
+    assert "approval reasons" in rendered
+    assert "executable commands" in rendered
+
+
 def test_react_profile_keeps_split_layer_order_available():
     assembler = PromptAssembler(react_profile())
 
@@ -50,6 +74,7 @@ def test_react_profile_keeps_split_layer_order_available():
         "react.communication",
         "react.truth_and_context",
         "react.tool_use",
+        "react.execution",
         "react.engineering_workflow",
         "react.safety",
         "react.final_answer",
@@ -59,6 +84,7 @@ def test_react_profile_keeps_split_layer_order_available():
         {"role": "system", "content": REACT_COMMUNICATION_PROMPT},
         {"role": "system", "content": REACT_TRUTH_AND_CONTEXT_PROMPT},
         {"role": "system", "content": REACT_TOOL_USE_PROMPT},
+        {"role": "system", "content": REACT_EXECUTION_PROMPT},
         {"role": "system", "content": REACT_ENGINEERING_WORKFLOW_PROMPT},
         {"role": "system", "content": REACT_SAFETY_PROMPT},
         {"role": "system", "content": REACT_FINAL_ANSWER_PROMPT},
@@ -83,6 +109,7 @@ def test_prompt_assembler_orders_extra_layers_with_profile_layers():
         "react.communication",
         "react.truth_and_context",
         "react.tool_use",
+        "react.execution",
         "react.engineering_workflow",
         "react.safety",
         "instructions.project",
@@ -105,3 +132,27 @@ def test_planner_profile_does_not_include_react_system_prompt():
 
     assert messages == [{"role": "system", "content": PLAN_SYSTEM_PROMPT}]
     assert ROLE_PROMPT not in rendered
+
+
+def test_planner_profile_refuses_hidden_prompt_disclosure():
+    messages = PromptAssembler(planner_profile()).render_profile_messages()
+    rendered = messages[0]["content"]
+
+    assert "this conversation's" in rendered
+    assert "active system prompts" in rendered
+    assert "refuse briefly" in rendered
+    assert "safety" in rendered
+    assert "visible" in rendered
+    assert "repository code" in rendered
+
+
+def test_planner_profile_language_rule_covers_user_visible_planner_text():
+    messages = PromptAssembler(planner_profile()).render_profile_messages()
+    rendered = messages[0]["content"]
+
+    assert "same language the user used" in rendered
+    assert "all user-visible" in rendered
+    assert "plan text" in rendered
+    assert "clarification questions" in rendered
+    assert "tool call explanations" in rendered
+    assert "executable commands" in rendered
