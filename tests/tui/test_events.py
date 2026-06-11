@@ -58,13 +58,13 @@ def test_tool_call_started_hides_display_and_prints(recording_console):
     on_event_v2(
         _event(
             EventKind.TOOL_CALL_STARTED,
-            name="read_file",
+            name="write_file",
             arguments={"path": "x.py"},
         )
     )
     assert v2_display.get_display().mode == "idle"
     out = recording_console.export_text()
-    assert "read_file" in out
+    assert "write_file" in out
     assert "x.py" in out
 
 
@@ -77,6 +77,17 @@ def test_tool_call_after_content_uses_single_blank_separator(recording_console):
             arguments={"path": "."},
         )
     )
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="list_directory",
+            arguments={"path": "."},
+            status="ok",
+            text=".",
+        )
+    )
+    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
     out = recording_console.export_text()
     assert "\n\n\ntool · list_directory" not in out
@@ -92,6 +103,17 @@ def test_tool_call_after_committed_paragraph_uses_single_blank_separator(recordi
             arguments={"path": "."},
         )
     )
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="list_directory",
+            arguments={"path": "."},
+            status="ok",
+            text=".",
+        )
+    )
+    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
     out = recording_console.export_text()
     assert "\n\n\ntool · list_directory" not in out
@@ -110,6 +132,129 @@ def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):
     )
     out = recording_console.export_text()
     assert "file contents" not in out
+
+
+def test_read_only_tool_batch_is_summarized_on_node_completed(recording_console):
+    calls = [
+        ("list_directory", {"path": "/Users/me/project", "depth": 3}, "."),
+        ("read_file", {"path": "/Users/me/project/benchmark.cpp"}, "bench"),
+        ("read_file", {"path": "/Users/me/project/mergesort.cpp"}, "merge"),
+        ("read_file", {"path": "/Users/me/project/quicksort.cpp"}, "quick"),
+        ("read_file", {"path": "/Users/me/project/shuffle.cpp"}, "shuffle"),
+    ]
+    for name, arguments, text in calls:
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name=name,
+                arguments=arguments,
+                status="ok",
+                text=text,
+            )
+        )
+    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+
+    out = recording_console.export_text()
+    assert "tools · read-only · 5 calls" in out
+    assert "/Users/me/project/" in out
+    assert "├─ list_directory · depth 3" in out
+    assert "└─ read_file · benchmark.cpp, mergesort.cpp, quicksort.cpp, shuffle.cpp" in out
+    assert out.count("tool · read_file") == 0
+    assert "▎" not in out
+
+
+def test_read_only_tool_error_flushes_prior_batch_and_renders_error(recording_console):
+    ok_calls = [
+        ("read_file", {"path": "/repo/a.py"}, "a"),
+        ("read_file", {"path": "/repo/b.py"}, "b"),
+    ]
+    for name, arguments, text in ok_calls:
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name=name,
+                arguments=arguments,
+                status="ok",
+                text=text,
+            )
+        )
+    failed_args = {"path": "/repo/missing.py"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=failed_args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="read_file",
+            arguments=failed_args,
+            status="error",
+            text="no such file",
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "tools · read-only · 2 calls" in out
+    assert "/repo/" in out
+    assert "└─ read_file · a.py, b.py" in out
+    assert "tool · read_file · /repo/missing.py" in out
+    assert "no such file" in out
+
+
+def test_non_read_only_tool_start_flushes_pending_read_only_batch(recording_console):
+    for path in ("/repo/a.py", "/repo/b.py"):
+        args = {"path": path}
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name="read_file",
+                arguments=args,
+                status="ok",
+                text=path,
+            )
+        )
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="write_file", arguments={"path": "x.py"}))
+
+    out = recording_console.export_text()
+    assert "tools · read-only · 2 calls" in out
+    assert out.index("tools · read-only · 2 calls") < out.index("tool · write_file · x.py")
+
+
+def test_read_only_tool_batch_groups_mixed_roots_and_parameters(recording_console):
+    calls = [
+        ("grep", {"path": "src", "pattern": "TODO"}, "src/app.py:1:TODO"),
+        ("find_files", {"path": "tests", "include": "*.py"}, "tests/test_app.py"),
+        ("list_directory", {"path": "doc"}, "doc/README.md"),
+        ("file_info", {"path": "src/app.py"}, "info"),
+        ("file_info", {"path": "src/config.py"}, "info"),
+    ]
+    for name, arguments, text in calls:
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name=name,
+                arguments=arguments,
+                status="ok",
+                text=text,
+            )
+        )
+    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+
+    out = recording_console.export_text()
+    assert "tools · read-only · 5 calls" in out
+    assert "src/" in out
+    assert "grep · TODO" in out
+    assert "file_info · app.py, config.py" in out
+    assert "tests/" in out
+    assert "find_files · *.py" in out
+    assert "doc/" in out
+    assert "list_directory" in out
 
 
 def test_tool_call_completed_renders_run_bash_output(recording_console):

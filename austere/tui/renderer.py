@@ -130,7 +130,7 @@ def print_run_replay(view: ReplayView) -> None:
 
 def _print_event_replay(view: ReplayView) -> None:
     from austere.tui.display import get_display
-    from austere.tui.events import on_event_v2, reset_event_stream_v2
+    from austere.tui.events import flush_event_stream_v2, on_event_v2, reset_event_stream_v2
 
     reset_event_stream_v2()
 
@@ -144,6 +144,7 @@ def _print_event_replay(view: ReplayView) -> None:
         elif isinstance(entry, ReplayEvent):
             on_event_v2(entry.event)
 
+    flush_event_stream_v2()
     get_display().hide()
 
 

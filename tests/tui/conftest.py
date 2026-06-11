@@ -7,7 +7,7 @@ from io import StringIO
 import pytest
 
 from austere.tui import console as v2_console
-from austere.tui import display as v2_display
+from austere.tui.events import reset_event_stream_v2
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def recording_console() -> v2_console.AustereConsole:
 
 @pytest.fixture(autouse=True)
 def reset_v2_display():
-    """Make sure DisplayManager singleton is fresh for every test."""
-    v2_display.reset_display()
+    """Make sure event/display state is fresh for every test."""
+    reset_event_stream_v2()
     yield
-    v2_display.reset_display()
+    reset_event_stream_v2()

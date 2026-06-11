@@ -9,6 +9,11 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from os import path as os_path
+from typing import Any
+
+from rich.console import Group, RenderableType
 from rich.text import Text
 
 from austere.core.runtime.event import Event, EventKind
@@ -17,6 +22,33 @@ from austere.tui.display import get_display, reset_display
 from austere.tui.layout import labeled_block, section_rule
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
+
+_READ_ONLY_BATCH_TOOLS = frozenset(
+    {
+        "read_file",
+        "list_directory",
+        "grep",
+        "find_files",
+        "file_info",
+        "preview_update_file",
+    }
+)
+_PATH_GROUP_TOOLS = frozenset({"read_file", "file_info", "preview_update_file"})
+_SUMMARY_ITEM_LIMIT = 5
+
+
+@dataclass
+class _ReadOnlyToolCall:
+    name: str
+    arguments: dict[str, Any]
+    status: str = "started"
+
+
+@dataclass
+class _ReadOnlyTreeItem:
+    root: str
+    name: str
+    detail: str = ""
 
 
 def on_event_v2(event: Event) -> None:
@@ -27,7 +59,13 @@ def on_event_v2(event: Event) -> None:
 
 
 def reset_event_stream_v2() -> None:
+    _reset_read_only_batch()
     reset_display()
+
+
+def flush_event_stream_v2() -> None:
+    _flush_read_only_batch()
+    get_display().reset()
 
 
 # ── streaming ────────────────────────────────────────────────────────────────
@@ -37,6 +75,7 @@ def _on_text_delta(event: Event) -> None:
     text = event.payload.get("text", "")
     if not text:
         return
+    _flush_read_only_batch()
     display = get_display()
     if event.node_id == "plan_draft":
         display.show_thinking()
@@ -49,6 +88,7 @@ def _on_text_delta(event: Event) -> None:
 
 
 def _on_thinking_delta(_event: Event) -> None:
+    _flush_read_only_batch()
     get_display().show_thinking()
 
 
@@ -58,29 +98,50 @@ def _on_thinking_delta(_event: Event) -> None:
 def _on_tool_call_started(event: Event) -> None:
     get_display().hide()
     ctx = ToolRenderContext.from_payload(event.payload)
-    renderable = get_renderer(ctx.name).render_call(ctx)
-    console = get_console()
-    console.print(renderable)
-    console.print()
+    if _is_read_only_batch_tool(ctx.name):
+        _read_only_batch.append(_ReadOnlyToolCall(name=ctx.name, arguments=dict(ctx.arguments)))
+        return
+    _flush_read_only_batch()
+    _print_tool_renderable(get_renderer(ctx.name).render_call(ctx))
 
 
 def _on_tool_call_completed(event: Event) -> None:
     get_display().hide()
     ctx = ToolRenderContext.from_payload(event.payload)
+
+    if _is_read_only_batch_tool(ctx.name):
+        ok = ctx.status == "ok" or ctx.status == ""
+        index = _find_read_only_batch_call(ctx)
+        if ok:
+            if index is not None:
+                _read_only_batch[index].status = "ok"
+            return
+        if index is not None:
+            _read_only_batch.pop(index)
+        _flush_read_only_batch()
+        _print_tool_renderable(get_renderer(ctx.name).render_call(ctx))
+        _print_tool_result(ctx)
+        return
+
+    _flush_read_only_batch()
+    _print_tool_result(ctx)
+
+
+def _print_tool_result(ctx: ToolRenderContext) -> None:
     renderable = get_renderer(ctx.name).render_result(ctx)
     if renderable is None:
-        # quiet（read_file 等成功路径）：不打额外空行，
-        # _on_tool_call_started 已经留过 1 空行作收尾
+        # quiet success paths are represented by the call line or the read-only
+        # batch summary, so they do not need another result block.
         return
-    console = get_console()
-    console.print(renderable)
-    console.print()
+    _print_tool_renderable(renderable)
 
 
 def _on_tool_denied(event: Event) -> None:
     get_display().hide()
     payload = event.payload
     name = str(payload.get("name", "") or "tool")
+    _remove_read_only_batch_call(name, payload.get("arguments", {}))
+    _flush_read_only_batch()
     text = str(payload.get("text", "") or "")
     body = Text(text or "(no reason)", style="warning")
     get_console().print(
@@ -95,6 +156,7 @@ def _on_tool_denied(event: Event) -> None:
 
 def _on_tool_invocation_unknown(event: Event) -> None:
     get_display().hide()
+    _flush_read_only_batch()
     payload = event.payload
     name = str(payload.get("name", "") or "tool")
     risk = str(payload.get("risk", "") or "unknown risk")
@@ -118,6 +180,7 @@ def _on_policy_decided(event: Event) -> None:
     if decision == "allow":
         return
     get_display().hide()
+    _flush_read_only_batch()
 
     name = str(event.payload.get("name", "tool"))
     if decision == "require_approval" and event.payload.get("auto_approved"):
@@ -152,6 +215,8 @@ def _on_policy_decided(event: Event) -> None:
 
 
 def _on_node_started(event: Event) -> None:
+    if event.node_id != "tools":
+        _flush_read_only_batch()
     if event.node_id != "compact":
         return
     get_display().hide()
@@ -161,6 +226,7 @@ def _on_node_started(event: Event) -> None:
 
 
 def _on_node_completed(event: Event) -> None:
+    _flush_read_only_batch()
     if event.node_id != "compact":
         return
     get_display().hide()
@@ -171,6 +237,7 @@ def _on_node_completed(event: Event) -> None:
 
 def _on_node_failed(event: Event) -> None:
     get_display().hide()
+    _flush_read_only_batch()
     node = event.node_id or "node"
     err = str(event.payload.get("error", "") or "")
     body = Text(err or "(no error message)", style="danger")
@@ -188,7 +255,134 @@ def _on_node_failed(event: Event) -> None:
 
 
 def _on_run_completed(_event: Event) -> None:
+    _flush_read_only_batch()
     get_display().hide()
+
+
+_read_only_batch: list[_ReadOnlyToolCall] = []
+
+
+def _is_read_only_batch_tool(name: str) -> bool:
+    return name in _READ_ONLY_BATCH_TOOLS
+
+
+def _reset_read_only_batch() -> None:
+    _read_only_batch.clear()
+
+
+def _flush_read_only_batch() -> None:
+    if not _read_only_batch:
+        return
+    entries = list(_read_only_batch)
+    _read_only_batch.clear()
+
+    ok_entries = [entry for entry in entries if entry.status == "ok"]
+    pending_entries = [entry for entry in entries if entry.status != "ok"]
+
+    if ok_entries:
+        _print_tool_renderable(_render_read_only_batch(ok_entries))
+    for entry in pending_entries:
+        ctx = ToolRenderContext(name=entry.name, arguments=entry.arguments)
+        _print_tool_renderable(get_renderer(entry.name).render_call(ctx))
+
+
+def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
+    if len(entries) == 1:
+        entry = entries[0]
+        ctx = ToolRenderContext(name=entry.name, arguments=entry.arguments)
+        return get_renderer(entry.name).render_call(ctx)
+
+    head = Text()
+    head.append("tools", style="label.tool")
+    head.append(f" {GLYPHS['label_sep']} ", style="muted")
+    head.append("read-only", style="label.tool")
+    head.append(f" {GLYPHS['label_sep']} ", style="muted")
+    head.append(f"{len(entries)} calls", style="muted")
+
+    body = Text()
+    for group_index, (root, rows) in enumerate(_read_only_tree_groups(entries)):
+        if group_index:
+            body.append("\n")
+        body.append("  ")
+        body.append(root, style="muted")
+        for row_index, (name, detail) in enumerate(rows):
+            body.append("\n  ")
+            body.append("└─" if row_index == len(rows) - 1 else "├─", style="subtle")
+            body.append(" ")
+            body.append(name, style="label.tool")
+            if detail:
+                body.append(f" {GLYPHS['label_sep']} ", style="muted")
+                body.append(detail, style="muted")
+    return Group(head, body)
+
+
+def _read_only_tree_groups(entries: list[_ReadOnlyToolCall]) -> list[tuple[str, list[tuple[str, str]]]]:
+    groups: dict[str, dict[str, list[str]]] = {}
+    for entry in entries:
+        item = _read_only_tree_item(entry)
+        groups.setdefault(item.root, {}).setdefault(item.name, []).append(item.detail)
+
+    tree: list[tuple[str, list[tuple[str, str]]]] = []
+    for root, tool_details in groups.items():
+        rows = [(name, _join_items(details)) for name, details in tool_details.items()]
+        tree.append((root, rows))
+    return tree
+
+
+def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
+    path = str(entry.arguments.get("path", ".") or ".")
+    if entry.name in _PATH_GROUP_TOOLS:
+        parent = os_path.dirname(path)
+        leaf = os_path.basename(path) or path
+        return _ReadOnlyTreeItem(root=_tree_root(parent or "."), name=entry.name, detail=leaf)
+    if entry.name == "list_directory":
+        depth = entry.arguments.get("depth", 1)
+        detail = f"depth {depth}" if depth != 1 else ""
+        return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=detail)
+    if entry.name == "find_files":
+        include = str(entry.arguments.get("include", "*") or "*")
+        detail = include if include != "*" else ""
+        return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=detail)
+    if entry.name == "grep":
+        pattern = str(entry.arguments.get("pattern", "") or "")
+        return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=pattern)
+    return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name)
+
+
+def _tree_root(path: str) -> str:
+    if path in {"", "."}:
+        return "."
+    return path if path.endswith("/") else f"{path}/"
+
+
+def _join_items(items: Any) -> str:
+    values = [str(item) for item in items if str(item)]
+    if len(values) <= _SUMMARY_ITEM_LIMIT:
+        return ", ".join(values)
+    shown = ", ".join(values[:_SUMMARY_ITEM_LIMIT])
+    return f"{shown}, +{len(values) - _SUMMARY_ITEM_LIMIT} more"
+
+
+def _find_read_only_batch_call(ctx: ToolRenderContext) -> int | None:
+    for index in range(len(_read_only_batch) - 1, -1, -1):
+        entry = _read_only_batch[index]
+        if entry.name == ctx.name and entry.arguments == ctx.arguments and entry.status == "started":
+            return index
+    return None
+
+
+def _remove_read_only_batch_call(name: str, arguments: Any) -> None:
+    if not isinstance(arguments, dict):
+        arguments = {}
+    index = _find_read_only_batch_call(ToolRenderContext(name=name, arguments=arguments))
+    if index is not None:
+        _read_only_batch.pop(index)
+
+
+def _print_tool_renderable(renderable: RenderableType) -> None:
+    console = get_console()
+    console.print(renderable)
+    console.print()
 
 
 # 注意：EventKind.CONTENT 不在此映射中。v2 LLMNode 在流式输出 TEXT_DELTA 之后

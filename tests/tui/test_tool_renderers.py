@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from rich.console import Group
 from rich.padding import Padding
 from rich.syntax import Syntax
@@ -54,6 +56,12 @@ def test_registry_finds_registered():
     assert get_renderer("run_bash").name == "run_bash"
     assert get_renderer("bash").name == "bash"
     assert get_renderer("shell").name == "shell"
+    assert get_renderer("text_count").name == "text_count"
+    assert get_renderer("regex_match").name == "regex_match"
+    assert get_renderer("json_parse").name == "json_parse"
+    assert get_renderer("date_math").name == "date_math"
+    assert get_renderer("hash_text").name == "hash_text"
+    assert get_renderer("web_search").name == "web_search"
 
 
 def test_register_custom_renderer_overrides():
@@ -630,6 +638,145 @@ def test_calculator_result_shows_value(recording_console):
     rendered = get_renderer("calculator").render_result(ctx)
     out = _render_to_text(recording_console, rendered)
     assert "42" in out
+    assert "▎" not in out
+
+
+def test_calculator_call_is_single_line(recording_console):
+    ctx = ToolRenderContext(name="calculator", arguments={"expression": "2 + 2"})
+    out = _render_to_text(recording_console, get_renderer("calculator").render_call(ctx))
+    assert "tool · calculator · 2 + 2" in out
+    assert "▎" not in out
+
+
+def test_get_current_time_call_with_format_is_single_line(recording_console):
+    ctx = ToolRenderContext(name="get_current_time", arguments={"format": "%Y-%m-%d"})
+    out = _render_to_text(recording_console, get_renderer("get_current_time").render_call(ctx))
+    assert "tool · get_current_time · format %Y-%m-%d" in out
+    assert "▎" not in out
+
+
+def test_text_count_result_is_summary_line(recording_console):
+    result = json.dumps({"characters": 12, "words": 3, "lines": 2, "substring_occurrences": 1})
+    ctx = ToolRenderContext(name="text_count", status="ok", result_text=result)
+    out = _render_to_text(recording_console, get_renderer("text_count").render_result(ctx))
+    assert "tool · text_count · ok · 12 chars · 3 words · 2 lines · substring 1" in out
+    assert "{" not in out
+
+
+def test_date_math_result_is_summary_line(recording_console):
+    result = json.dumps(
+        {
+            "operation": "add_days",
+            "input": "2026-06-11",
+            "days": 7,
+            "result": "2026-06-18",
+            "weekday": "Thursday",
+        }
+    )
+    ctx = ToolRenderContext(name="date_math", status="ok", result_text=result)
+    out = _render_to_text(recording_console, get_renderer("date_math").render_result(ctx))
+    assert "2026-06-11 + 7d = 2026-06-18" in out
+    assert "Thursday" in out
+    assert "{" not in out
+
+
+def test_hash_text_hides_input_and_shows_digest(recording_console):
+    secret = "secret payload"
+    call_ctx = ToolRenderContext(name="hash_text", arguments={"text": secret, "algorithm": "sha256"})
+    out_call = _render_to_text(recording_console, get_renderer("hash_text").render_call(call_ctx))
+    assert "sha256" in out_call
+    assert "14 bytes" in out_call
+    assert secret not in out_call
+
+    result = json.dumps({"algorithm": "sha256", "bytes": 14, "hex": "abc123"})
+    result_ctx = ToolRenderContext(name="hash_text", status="ok", result_text=result)
+    out_result = _render_to_text(recording_console, get_renderer("hash_text").render_result(result_ctx))
+    assert "tool · hash_text · ok · sha256 · 14 bytes" in out_result
+    assert "abc123" in out_result
+
+
+def test_json_parse_result_omits_pretty_wrapper(recording_console):
+    result = json.dumps(
+        {
+            "valid": True,
+            "type": "dict",
+            "path": "items.0.name",
+            "value": "alpha",
+            "pretty": "{\n  \"items\": [\n    {\"name\": \"alpha\"}\n  ]\n}",
+        }
+    )
+    call_ctx = ToolRenderContext(name="json_parse", arguments={"text": '{"secret": true}', "path": "items.0.name"})
+    out_call = _render_to_text(recording_console, get_renderer("json_parse").render_call(call_ctx))
+    assert "json_parse" in out_call
+    assert "path items.0.name" in out_call
+    assert "secret" not in out_call
+
+    result_ctx = ToolRenderContext(name="json_parse", status="ok", result_text=result)
+    out_result = _render_to_text(recording_console, get_renderer("json_parse").render_result(result_ctx))
+    assert "tool · json_parse · ok · dict · items.0.name" in out_result
+    assert "value · alpha" in out_result
+    assert "pretty" not in out_result
+
+
+def test_regex_match_hides_input_text_and_summarizes_matches(recording_console):
+    call_ctx = ToolRenderContext(
+        name="regex_match",
+        arguments={"pattern": "foo\\d+", "text": "secret foo1", "ignore_case": True},
+    )
+    out_call = _render_to_text(recording_console, get_renderer("regex_match").render_call(call_ctx))
+    assert "/foo\\d+/" in out_call
+    assert "11 chars" in out_call
+    assert "ignore case" in out_call
+    assert "secret" not in out_call
+
+    result = json.dumps(
+        {
+            "matched": True,
+            "match_count_returned": 1,
+            "truncated": False,
+            "matches": [{"span": [7, 11], "match": "foo1", "groups": [], "groupdict": {}}],
+        }
+    )
+    result_ctx = ToolRenderContext(name="regex_match", status="ok", result_text=result)
+    out_result = _render_to_text(recording_console, get_renderer("regex_match").render_result(result_ctx))
+    assert "tool · regex_match · ok · 1 match" in out_result
+    assert "7..11 foo1" in out_result
+
+
+def test_web_search_result_is_compact_summary(recording_console):
+    text = (
+        "[Answer]\nAustere is a project.\n\n"
+        "[Results]\n"
+        "1. Austere docs\n"
+        "   URL: https://example.com/docs\n"
+        "   Content snippet\n"
+        "2. Repo\n"
+        "   URL: https://github.com/example/austere\n"
+        "   Content snippet"
+    )
+    ctx = ToolRenderContext(name="web_search", status="ok", result_text=text)
+    out = _render_to_text(recording_console, get_renderer("web_search").render_result(ctx))
+    assert "tool · web_search · ok · 2 results" in out
+    assert "answer · Austere is a project." in out
+    assert "Austere docs · example.com" in out
+    assert "Repo · github.com" in out
+
+
+def test_safe_renderer_error_paths_use_error_blocks(recording_console):
+    cases = [
+        ("text_count", "Error: text exceeds 100000 characters"),
+        ("date_math", "Error: operation must be one of add_days, diff_days, weekday"),
+        ("hash_text", "Error: algorithm must be one of sha256, sha1, md5, blake2b"),
+        ("json_parse", "Error: Expecting value"),
+        ("regex_match", "Error: regex timed out (2s limit)"),
+        ("web_search", "Error: web search failed: TAVILY_API_KEY not found in environment"),
+    ]
+    for name, result_text in cases:
+        rendered = get_renderer(name).render_result(ToolRenderContext(name=name, status="ok", result_text=result_text))
+        out = _render_to_text(recording_console, rendered)
+        assert f"tool · {name} · error" in out
+        assert "Error:" in out
+        assert "▎" in out
 
 
 def test_generic_renderer_handles_unknown_tool(recording_console):

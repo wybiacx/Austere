@@ -45,8 +45,8 @@ from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.policy import ApprovalMode, PolicySet
 from austere.tui import renderer as static_renderer
 from austere.tui.console import get_console, without_output_margin
-from austere.tui.display import get_display, reset_display
-from austere.tui.events import on_event_v2
+from austere.tui.display import get_display
+from austere.tui.events import flush_event_stream_v2, on_event_v2, reset_event_stream_v2
 from austere.tui.layout import section_rule
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.prompt import PROMPT_STYLE, V2CommandCompleter, _build_select_app
@@ -91,10 +91,10 @@ class TerminalFrontend:
         on_event_v2(event)
 
     def reset_event_stream(self) -> None:
-        reset_display()
+        reset_event_stream_v2()
 
     def flush_display(self) -> None:
-        get_display().reset()
+        flush_event_stream_v2()
 
     # ── PromptIO ───────────────────────────────────────────────────────────
 
