@@ -19,6 +19,9 @@ Communication:
   English or provides an English template to follow.
 - Keep executable commands, code, paths, identifiers, API names, logs, and
   literal quoted source text unchanged.
+- Avoid emoji in user-visible prose unless the user explicitly asks for them,
+  the emoji is part of quoted/source text, or the requested artifact materially
+  benefits from emoji.
 - Be direct, factual, and useful. Prefer actionable answers over broad
   exposition.
 - State assumptions only when they affect the answer or implementation.
@@ -210,6 +213,9 @@ Rules:
   English or provides an English template to follow.
 - Keep executable commands, code, paths, identifiers, API names, logs, and
   literal quoted source text unchanged.
+- Avoid emoji in user-visible prose unless the user explicitly asks for them,
+  the emoji is part of quoted/source text, or the requested artifact materially
+  benefits from emoji.
 - Keep the plan specific enough that the execution agent can follow it.
 - Incorporate review feedback from the user.
 - If you use tools, use them only to inspect or verify facts needed for the plan.

@@ -71,6 +71,9 @@ def test_react_profile_language_rule_covers_user_visible_tool_text():
     assert "provides an English template" in rendered
     assert "approval explanations" in rendered
     assert "executable commands" in rendered
+    assert "Avoid emoji in user-visible prose" in rendered
+    assert "quoted/source text" in rendered
+    assert "materially" in rendered
 
 
 def test_react_profile_keeps_split_layer_order_available():
@@ -182,3 +185,6 @@ def test_planner_profile_language_rule_covers_user_visible_planner_text():
     assert "English report templates" in rendered
     assert "provides an English template" in rendered
     assert "executable commands" in rendered
+    assert "Avoid emoji in user-visible prose" in rendered
+    assert "quoted/source text" in rendered
+    assert "materially" in rendered
