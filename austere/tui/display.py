@@ -65,7 +65,6 @@ class DisplayManager:
         self._stream_status_word: str = ""
         self._stream_status_next_rotate: float = 0.0
         self._timer_task: asyncio.Task[None] | None = None
-        self._compact_needs_newline = False
         self._stream_has_blank_separator = False
 
     @property
@@ -144,16 +143,6 @@ class DisplayManager:
             elapsed = now - (self._streaming_started or now)
             self._spinner.update(text=_stream_status_text(self._stream_status_label(now), elapsed))
 
-    def print_compact_text(self, text: str) -> None:
-        """compact 节点输出不进 markdown 流，直接逐字打印。"""
-        if not text:
-            return
-        if self._mode != "compact":
-            self.hide()
-            self._mode = "compact"
-        get_console().out(text, end="")
-        self._compact_needs_newline = not text.endswith("\n")
-
     # ── transitions ────────────────────────────────────────────────────────
 
     def hide(self) -> None:
@@ -163,11 +152,7 @@ class DisplayManager:
         将剩余尾部 Markdown 打印到正常 scrollback。
         """
         was_streaming = self._mode == "streaming"
-        was_compact = self._mode == "compact"
         final_markdown = None
-        if was_compact and self._compact_needs_newline:
-            get_console().out("")
-            self._compact_needs_newline = False
         if was_streaming and self._md_buffer.strip():
             final_markdown = self._md_buffer.rstrip("\n")
         if was_streaming and self._live is not None:
@@ -187,7 +172,6 @@ class DisplayManager:
         """彻底清状态，REPL 每轮开始时调用。"""
         self.hide()
         self._md_buffer = ""
-        self._compact_needs_newline = False
         self._stream_has_blank_separator = False
 
     def shutdown(self) -> None:

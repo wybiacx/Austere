@@ -42,7 +42,8 @@ def _on_text_delta(event: Event) -> None:
         display.show_thinking()
         return
     if event.node_id == "compact":
-        display.print_compact_text(text)
+        # Compact output is internal context state. Keep the status rules visible,
+        # but do not leak the generated summary into the user's transcript.
         return
     display.feed_markdown(text)
 

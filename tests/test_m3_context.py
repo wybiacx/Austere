@@ -10,7 +10,9 @@ from austere.core.context.memory_store import ItemKind
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.nodes import COMPACT_SYSTEM_PROMPT, SummarizeNode
+from austere.core.orchestration.nodes.summarize_node import normalize_summary_content
 from austere.core.prompts.model import PromptLayer
+from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.run import Run
 from austere.core.tools.executor import ToolExecutor
@@ -466,6 +468,7 @@ async def test_m3_summarize_node_returns_summary_field():
     from austere.core.context.window import ContextWindow
     from austere.core.orchestration.node import NodeContext
 
+    events = []
     node = SummarizeNode("compact", SingleModelRouter(SummaryLLM()))
     ctx = NodeContext(
         window=ContextWindow(messages=[{"role": "system", "content": COMPACT_SYSTEM_PROMPT}]),
@@ -474,11 +477,34 @@ async def test_m3_summarize_node_returns_summary_field():
         run_id="r1",
         step_id="s1",
         node_id="compact",
-        emit=lambda k, p: None,
+        emit=lambda k, p: events.append((k, p)),
     )
     result = await node.run(ctx)
     assert result.summary != ""
     assert "test" in result.summary
+    assert "<summary>" not in result.summary
+    assert [kind for kind, _payload in events if kind in {EventKind.TEXT_DELTA, EventKind.CONTENT}] == []
+
+
+def test_m3_normalize_summary_content_converts_legacy_xml_to_markdown():
+    summary = normalize_summary_content(
+        """
+<summary>
+  <user_intent>Fix compact display.</user_intent>
+  <actions>
+    <action><tool>rg</tool><purpose>inspect code</purpose><result>found TUI event path</result></action>
+  </actions>
+  <current_state>In progress</current_state>
+  <decisions>Use Markdown summaries.</decisions>
+  <open_questions>None</open_questions>
+</summary>
+""",
+    )
+
+    assert "User intent: Fix compact display." in summary
+    assert "- rg: inspect code; found TUI event path" in summary
+    assert "Current state: In progress" in summary
+    assert "<user_intent>" not in summary
 
 
 # ── GraphEngine persists summary ─────────────────────────────────────────────
@@ -501,14 +527,19 @@ async def test_m3_graph_engine_persists_summary_to_memory():
     run = Run(id="run_summary", memory=memory)
     run.state.data["force_compact"] = True
 
+    events = []
     await GraphEngine(max_auto_steps=5).run(
         build_react_graph(SingleModelRouter(SummaryOnlyLLM()), executor),
         run,
+        on_event=events.append,
     )
 
     summaries = list(memory.items(kind=ItemKind.SUMMARY))
     assert len(summaries) == 1
-    assert summaries[0].content == "<summary>summarized</summary>"
+    assert summaries[0].content == "summarized"
+    compact_events = [event for event in events if event.node_id == "compact"]
+    assert [event.kind for event in compact_events] == [EventKind.NODE_STARTED, EventKind.NODE_COMPLETED]
+    assert "summarized" not in "\n".join(str(event.payload) for event in compact_events)
 
 
 # ── ReAct compact route ──────────────────────────────────────────────────────
@@ -768,7 +799,7 @@ async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
     tools = executor.schemas()
     messages = list(memory.items(kind=ItemKind.MESSAGE))
     message_dicts = [item.content for item in messages]
-    summary_messages = [{"role": "user", "content": SUMMARY_HEADER + "<summary>short</summary>"}]
+    summary_messages = [{"role": "user", "content": SUMMARY_HEADER + "short"}]
     message_only_tokens = counter.count(message_dicts)
     summary_with_tools_tokens = counter.count(summary_messages, tools)
     with_tools_tokens = counter.count(message_dicts, tools)

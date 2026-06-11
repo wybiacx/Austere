@@ -131,6 +131,14 @@ def test_compact_profile_renders_system_then_task_message():
         {"role": "system", "content": COMPACT_SYSTEM_PROMPT},
         {"role": "user", "content": COMPACT_TASK_MESSAGE},
     ]
+    rendered = "\n".join(message["content"] for message in messages)
+    assert "plain Markdown" in rendered
+    assert "Do NOT use XML" in rendered
+    assert "dense but complete" in rendered
+    assert "Preserve continuity over brevity" in rendered
+    assert "modified files" in rendered
+    assert "Do not compress away details" in rendered
+    assert "<summary>" not in rendered
 
 
 def test_planner_profile_does_not_include_react_system_prompt():

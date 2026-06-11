@@ -18,11 +18,12 @@ def test_text_delta_feeds_display(recording_console):
     assert dm.mode == "streaming"
 
 
-def test_compact_text_delta_bypasses_markdown_stream(recording_console):
+def test_compact_text_delta_is_hidden(recording_console):
     on_event_v2(_event(EventKind.TEXT_DELTA, node_id="compact", text="abc"))
     dm = v2_display.get_display()
-    assert dm.mode == "compact"
+    assert dm.mode == "idle"
     assert dm._md_buffer == ""
+    assert "abc" not in recording_console.export_text()
 
 
 def test_plan_draft_text_delta_does_not_stream_plan_body(recording_console):
@@ -39,7 +40,9 @@ def test_compact_completed_does_not_glue_to_stream_text(recording_console):
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="compact"))
 
     out = recording_console.export_text()
-    assert "summary text\ncompact" in out
+    assert "summary text" not in out
+    assert "compact" in out
+    assert "done" in out
 
 
 def test_thinking_delta_switches_to_thinking_mode(recording_console):
