@@ -166,6 +166,7 @@ LLM stream chunks
 
 - `WRITES_FS`
 - `RUNS_CODE`
+- `NETWORK`
 - `DANGEROUS`
 
 `PolicySet.approval_mode` 是 session-level override，由 frontend（如 Terminal Shift+Tab、`/approval` 命令）在 `manual` / `fs_auto` / `auto` 间切换。executor 和 frontend 共享同一 `PolicySet` 实例，因此切换即时生效，不需要 UI 全局变量。

@@ -63,7 +63,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 
 - provider: `deepseek`
 - model: provider-specific 默认；DeepSeek 为 `deepseek-v4-pro`，OpenRouter 为 `openai/gpt-5.4-mini`，local 为 `Qwen3.6-27B`
-- MCP: 启用
+- external MCP: 默认不启用；内建 first-party safe / filesystem / execution 工具默认启用
 - tool mode: `host`
 - workspace: 当前目录
 - run store: 默认 `sqlite`，数据库为 `~/.austere/runs.sqlite3`；可用 `--run-store file` 切到 JSON snapshot 后端

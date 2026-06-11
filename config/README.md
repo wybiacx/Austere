@@ -115,8 +115,9 @@ runtime unchanged.
 On Windows, Austere's default host-mode local execution server is `shell`
 (`austere.core.mcp.servers.shell_server`) instead of `bash`.
 
-The CLI `--trust` flag is rejected together with `--mcp-config` (a custom config
-is used as-is). To relax the bash/shell blocklist to its hard red line in a
-custom config, add `"--trust"` to that server's own `args`, e.g.
+The CLI `--trust` flag still applies to Austere's built-in first-party
+execution provider when `--mcp-config` is present. External MCP servers are
+configured as-is; to relax an external bash/shell adapter's blocklist to its
+hard red line, add `"--trust"` to that server's own `args`, e.g.
 `"args": ["-m", "austere.core.mcp.servers.bash_server", "--mode", "host", "--workspace", "/proj", "--trust"]`.
 `--trust` is not a security boundary; see the bash/shell notes in the main README.
