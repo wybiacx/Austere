@@ -26,7 +26,6 @@ from prompt_toolkit.input.defaults import create_input
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.keys import Keys
 from rich import box
-from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.text import Text
 
@@ -45,10 +44,11 @@ from austere.core.tools.approval import ToolApprovalResult
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.policy import ApprovalMode, PolicySet
 from austere.tui import renderer as static_renderer
-from austere.tui.console import get_console
+from austere.tui.console import get_console, without_output_margin
 from austere.tui.display import get_display, reset_display
 from austere.tui.events import on_event_v2
 from austere.tui.layout import section_rule
+from austere.tui.markdown import CompactMarkdown
 from austere.tui.prompt import PROMPT_STYLE, V2CommandCompleter, _build_select_app
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
@@ -104,7 +104,8 @@ class TerminalFrontend:
             return await asyncio.to_thread(input, prefix)
 
         console = get_console()
-        console.print(section_rule())
+        with without_output_margin(console):
+            console.print(section_rule())
 
         session = self._get_session()
         prompt_text: list[tuple[str, str]] = [("class:prompt", f"{GLYPHS['prompt_prefix']} ")]
@@ -115,7 +116,8 @@ class TerminalFrontend:
             try:
                 return await session.prompt_async(prompt_text)
             finally:
-                console.print(section_rule())
+                with without_output_margin(console):
+                    console.print(section_rule())
 
     async def wait_for_stop_signal(self) -> StopSignal:
         if not sys.stdin.isatty():
@@ -239,7 +241,7 @@ class TerminalFrontend:
             if question.why:
                 lines.append(f"   - {question.why}")
         panel = Panel(
-            Markdown("\n".join(lines) or "(no clarification questions)"),
+            CompactMarkdown("\n".join(lines) or "(no clarification questions)"),
             title=title,
             title_align="left",
             box=_NO_VERTICAL_PANEL_BOX,
@@ -271,7 +273,7 @@ class TerminalFrontend:
         title.append(f"v{request.version}", style="approval.title")
 
         panel = Panel(
-            Markdown(request.plan_text or "(empty plan)"),
+            CompactMarkdown(request.plan_text or "(empty plan)"),
             title=title,
             title_align="left",
             box=_NO_VERTICAL_PANEL_BOX,

@@ -5,18 +5,15 @@ from __future__ import annotations
 from io import StringIO
 
 import pytest
-from rich.console import Console
 
 from austere.tui import console as v2_console
 from austere.tui import display as v2_display
-from austere.tui.theme import ATELIER_THEME
 
 
 @pytest.fixture
-def recording_console() -> Console:
+def recording_console() -> v2_console.AustereConsole:
     """Install a recording Console as the v2 singleton; reset on teardown."""
-    console = Console(
-        theme=ATELIER_THEME,
+    console = v2_console.create_console(
         file=StringIO(),
         width=100,
         force_terminal=False,

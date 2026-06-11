@@ -9,7 +9,7 @@ def test_left_ruled_prefixes_every_rendered_line(recording_console):
     recording_console.print(left_ruled(Text("alpha\nbeta\ngamma"), rule_style="left_rule.tool"))
 
     lines = recording_console.export_text().splitlines()
-    assert lines == ["▎ alpha", "▎ beta", "▎ gamma"]
+    assert lines == [" ▎ alpha", " ▎ beta", " ▎ gamma"]
 
 
 def test_left_ruled_prefixes_wrapped_lines(recording_console):
@@ -18,4 +18,4 @@ def test_left_ruled_prefixes_wrapped_lines(recording_console):
 
     lines = recording_console.export_text().splitlines()
     assert len(lines) > 1
-    assert all(line.startswith("▎ ") for line in lines)
+    assert all(line.startswith(" ▎ ") for line in lines)

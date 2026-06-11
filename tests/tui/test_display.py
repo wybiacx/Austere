@@ -154,9 +154,32 @@ def test_feed_markdown_preserves_spacing_between_committed_paragraphs(recording_
 
     out = recording_console.export_text()
     lines = [line.rstrip() for line in out.splitlines()]
-    first = next(i for i, line in enumerate(lines) if line == "First paragraph.")
-    second = next(i for i, line in enumerate(lines) if line == "Second paragraph.")
-    assert "" in lines[first + 1 : second]
+    first = next(i for i, line in enumerate(lines) if line == " First paragraph.")
+    second = next(i for i, line in enumerate(lines) if line == " Second paragraph.")
+    assert any(line.strip() == "" for line in lines[first + 1 : second])
+
+
+def test_feed_markdown_preserves_single_pending_blank_before_streamed_table(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("Intro paragraph.\n\n")
+    dm.feed_markdown("| File | Size |\n| --- | ---: |\n| quicksort | 35.7 KB |\n\nTail")
+    dm.hide()
+
+    lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
+    table_start = next(index for index, line in enumerate(lines) if line.startswith(" ┌"))
+    assert lines[table_start - 2] == " Intro paragraph."
+    assert lines[table_start - 1].strip() == ""
+
+
+def test_feed_markdown_preserves_spacing_after_streamed_list_before_paragraph(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("- one\n- two\n\n")
+    dm.feed_markdown("Tail paragraph.\n\n")
+    dm.hide()
+
+    lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
+    paragraph = next(index for index, line in enumerate(lines) if line == " Tail paragraph.")
+    assert lines[paragraph - 1].strip() == ""
 
 
 def test_feed_markdown_keeps_code_block_intact(recording_console):
@@ -209,9 +232,13 @@ def test_streaming_markdown_uses_compact_block_spacing(recording_console):
     lines = [line.rstrip() for line in out.splitlines()]
     assert "\n\n\n" not in out
     assert "" not in lines[:3]
-    assert "Project analysis" in lines
-    assert "Files" in lines
-    assert "File        Purpose" in lines
-    assert "sha256.cpp  implementation" in lines
-    assert "API" in lines
-    assert " • one-shot hash" in lines
+    assert " Project analysis" in lines
+    assert " Files" in lines
+    table_start = next(index for index, line in enumerate(lines) if line.startswith(" ┌") and line.endswith("┐"))
+    assert lines[table_start - 2] == " Files"
+    assert lines[table_start - 1].strip() == ""
+    assert " │ File       │ Purpose        │" in lines
+    assert " │ sha256.cpp │ implementation │" in lines
+    assert any(line.startswith(" └") and line.endswith("┘") for line in lines)
+    assert " API" in lines
+    assert "  • one-shot hash" in lines

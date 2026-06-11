@@ -66,6 +66,7 @@ class DisplayManager:
         self._stream_status_next_rotate: float = 0.0
         self._timer_task: asyncio.Task[None] | None = None
         self._stream_has_blank_separator = False
+        self._pending_blank_separator = False
 
     @property
     def mode(self) -> str:
@@ -108,6 +109,7 @@ class DisplayManager:
             self._teardown_live()
             self._md_buffer = ""
             self._stream_has_blank_separator = False
+            self._pending_blank_separator = False
             now = time.time()
             self._streaming_started = now
             self._reset_stream_status(now)
@@ -132,10 +134,13 @@ class DisplayManager:
             self._md_buffer = commit.rest
             committed = commit.text
             if committed:
+                self._flush_pending_blank_separator(committed)
+                self._pause_live_for_output()
                 get_console().print(CompactMarkdown(committed))
+                self._resume_stream_live()
                 if committed.endswith("\n\n"):
-                    get_console().line(1)
-                    self._stream_has_blank_separator = True
+                    self._pending_blank_separator = True
+                    self._stream_has_blank_separator = False
                 else:
                     self._stream_has_blank_separator = False
         if self._spinner is not None:
@@ -162,17 +167,24 @@ class DisplayManager:
         self._md_buffer = ""
         self._mode = "idle"
         if final_markdown:
+            self._flush_pending_blank_separator(final_markdown)
             get_console().print(CompactMarkdown(final_markdown))
             self._stream_has_blank_separator = False
+        elif self._pending_blank_separator:
+            get_console().line(1)
+            self._pending_blank_separator = False
+            self._stream_has_blank_separator = True
         if was_streaming and not self._stream_has_blank_separator:
             get_console().line(1)
         self._stream_has_blank_separator = False
+        self._pending_blank_separator = False
 
     def reset(self) -> None:
         """彻底清状态，REPL 每轮开始时调用。"""
         self.hide()
         self._md_buffer = ""
         self._stream_has_blank_separator = False
+        self._pending_blank_separator = False
 
     def shutdown(self) -> None:
         self.reset()
@@ -192,6 +204,47 @@ class DisplayManager:
         self._streaming_started = None
         self._stream_status_word = ""
         self._stream_status_next_rotate = 0.0
+
+    def _pause_live_for_output(self) -> None:
+        if self._live is None:
+            return
+        self._cancel_timer()
+        self._live.update(Text(""))
+        try:
+            self._live.stop()
+        except Exception:
+            pass
+        self._live = None
+        self._spinner = None
+
+    def _resume_stream_live(self) -> None:
+        if self._mode != "streaming" or self._live is not None:
+            return
+        now = time.time()
+        if self._streaming_started is None:
+            self._streaming_started = now
+        text = _stream_status_text(self._stream_status_label(now), now - (self._streaming_started or now))
+        self._spinner = Spinner(
+            GLYPHS["spinner"],
+            text=text,
+            style="thinking",
+        )
+        self._live = Live(
+            self._spinner,
+            console=get_console(),
+            transient=True,
+            refresh_per_second=_REFRESH_PER_SECOND,
+            vertical_overflow="crop",
+        )
+        self._live.start()
+        self._start_timer()
+
+    def _flush_pending_blank_separator(self, next_markdown: str) -> None:
+        if not self._pending_blank_separator:
+            return
+        get_console().line(1)
+        self._stream_has_blank_separator = True
+        self._pending_blank_separator = False
 
     def _start_timer(self) -> None:
         try:

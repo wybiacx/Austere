@@ -8,7 +8,7 @@ from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.result import ToolResult
-from austere.tui.renderer import print_banner, print_run_replay, print_stats
+from austere.tui.renderer import print_banner, print_info, print_run_replay, print_stats
 
 
 def test_banner_shows_model_and_reasoning_without_provider(recording_console):
@@ -19,6 +19,16 @@ def test_banner_shows_model_and_reasoning_without_provider(recording_console):
     assert "openai/gpt-5.4-mini" in output
     assert "high" in output
     assert "openrouter" not in output
+    lines = [line for line in output.splitlines() if line]
+    assert lines[0].startswith("▎")
+    assert not lines[0].startswith("  ")
+    assert any(line.startswith("/help") for line in lines)
+
+
+def test_info_status_prints_without_transcript_margin(recording_console):
+    print_info("loaded run: run_1")
+
+    assert recording_console.export_text() == "loaded run: run_1\n"
 
 
 def test_print_stats_shows_last_reported_prompt_tokens(recording_console):
@@ -102,8 +112,8 @@ def test_replay_labels_assistant_tool_call_only_messages(recording_console):
     print_run_replay(build_replay_view(memory))
 
     output = recording_console.export_text()
-    assert "user\n  explore" in output
-    assert "assistant\n  tool calls: list_directory" in output
+    assert " user\n   explore" in output
+    assert " assistant\n   tool calls: list_directory" in output
 
 
 def test_run_replay_replays_user_prompts_and_step_events(recording_console):
@@ -144,8 +154,46 @@ def test_run_replay_replays_user_prompts_and_step_events(recording_console):
 
     output = recording_console.export_text()
     assert "› run bench" in output
+    lines = [line for line in output.splitlines() if line]
+    assert any(line.startswith("› run bench") for line in lines)
+    assert not any(line.startswith("  › run bench") for line in lines)
+    assert any(line.startswith("─") for line in lines)
     assert "bench done" in output
     assert "assistant\n  bench done" not in output
+
+
+def test_event_backed_run_replay_uses_streaming_markdown_table_spacing(recording_console):
+    memory = MemoryStore()
+    user_id = memory.append_message({"role": "user", "content": "inspect files"})
+    memory.get(user_id).ts = 1.0
+    run = Run(id="run_1", memory=memory)
+    run.events.extend(
+        [
+            Event(
+                run_id="run_1",
+                step_id="step_1",
+                node_id="llm",
+                kind=EventKind.TEXT_DELTA,
+                payload={"text": "Intro paragraph.\n\n"},
+                ts=2.0,
+            ),
+            Event(
+                run_id="run_1",
+                step_id="step_1",
+                node_id="llm",
+                kind=EventKind.TEXT_DELTA,
+                payload={"text": "| File | Size |\n| --- | ---: |\n| quicksort | 35.7 KB |\n\nTail"},
+                ts=3.0,
+            ),
+        ]
+    )
+
+    print_run_replay(build_replay_view(run))
+
+    lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
+    table_start = next(index for index, line in enumerate(lines) if line.startswith(" ┌"))
+    assert lines[table_start - 2] == " Intro paragraph."
+    assert lines[table_start - 1].strip() == ""
 
 
 def test_run_replay_renders_approved_plan_as_plan_block(recording_console):

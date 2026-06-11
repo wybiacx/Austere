@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from os import terminal_size
 
+import pytest
 from prompt_toolkit.input import DummyInput
 from prompt_toolkit.output import DummyOutput
 
 from austere.core.tools.policy import PolicySet
+from austere.tui import frontend as v2_frontend
 from austere.tui.frontend import TerminalFrontend, _context_status_fragments
 from austere.tui.prompt import PROMPT_STYLE, _build_select_app
 from austere.tui.theme import PALETTE
@@ -113,6 +116,31 @@ def test_read_prompt_binds_input_shortcuts():
     keys = [binding.keys for binding in frontend._read_prompt_keys().bindings]
 
     assert ("c-l",) in keys
+
+
+@pytest.mark.asyncio
+async def test_read_prompt_rules_print_without_transcript_margin(recording_console, monkeypatch):
+    class TtyStdin:
+        def isatty(self) -> bool:
+            return True
+
+    class FakeSession:
+        async def prompt_async(self, prompt_text):
+            return "hello"
+
+    @asynccontextmanager
+    async def fake_terminal_input():
+        yield
+
+    frontend = TerminalFrontend(PolicySet())
+    monkeypatch.setattr(v2_frontend.sys, "stdin", TtyStdin())
+    monkeypatch.setattr(frontend, "_get_session", lambda: FakeSession())
+    monkeypatch.setattr(frontend, "_own_terminal_input", lambda: fake_terminal_input())
+
+    assert await frontend.read_prompt() == "hello"
+    lines = [line for line in recording_console.export_text().splitlines() if line]
+    assert lines
+    assert all(line.startswith("─") for line in lines)
 
 
 def test_select_prompt_app_window_uses_menu_style():

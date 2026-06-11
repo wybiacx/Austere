@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime
 
 from rich.console import Group
-from rich.markdown import Markdown
 from rich.padding import Padding
 from rich.text import Text
 
@@ -23,8 +22,9 @@ from austere.app.views import (
     SummaryView,
     ToolsView,
 )
-from austere.tui.console import get_console
+from austere.tui.console import get_console, without_output_margin
 from austere.tui.layout import key_value_lines, left_ruled, section_rule
+from austere.tui.markdown import CompactMarkdown
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
 
@@ -54,11 +54,12 @@ def print_banner(
         style="muted",
     )
 
-    console.print()
-    console.print(left_ruled(Group(title, meta), rule_style="left_rule.accent"))
-    console.print()
-    console.print(hint)
-    console.print()
+    with without_output_margin(console):
+        console.print()
+        console.print(left_ruled(Group(title, meta), rule_style="left_rule.accent"))
+        console.print()
+        console.print(hint)
+        console.print()
 
 
 def print_help() -> None:
@@ -148,24 +149,25 @@ def _print_event_replay(view: ReplayView) -> None:
 
 def _print_replayed_user_prompt(content: str) -> None:
     console = get_console()
-    console.print()
-    console.print(section_rule())
-    lines = content.splitlines() or [""]
-    first = Text()
-    first.append(f"{GLYPHS['prompt_prefix']} ", style="prompt")
-    first.append(lines[0], style="body")
-    console.print(first)
-    for line in lines[1:]:
-        console.print(Text(f"  {line}", style="body"))
-    console.print(section_rule())
-    console.print()
+    with without_output_margin(console):
+        console.print()
+        console.print(section_rule())
+        lines = content.splitlines() or [""]
+        first = Text()
+        first.append(f"{GLYPHS['prompt_prefix']} ", style="prompt")
+        first.append(lines[0], style="body")
+        console.print(first)
+        for line in lines[1:]:
+            console.print(Text(f"  {line}", style="body"))
+        console.print(section_rule())
+        console.print()
 
 
 def _print_replayed_approved_plan(plan_text: str) -> None:
     console = get_console()
     console.print()
     console.print(section_rule("approved plan"))
-    console.print(Padding(Markdown(plan_text or "(empty plan)"), (0, 0, 1, 2)))
+    console.print(Padding(CompactMarkdown(plan_text or "(empty plan)"), (0, 0, 1, 2)))
     console.print(section_rule())
     console.print()
 
@@ -180,12 +182,12 @@ def _print_memory_replay(view: ReplayView) -> None:
         if isinstance(entry, ReplayMessage):
             if entry.role == "user" and entry.text:
                 console.print(Text("user", style="accent"))
-                console.print(Padding(Markdown(entry.text), (0, 0, 1, 2)))
+                console.print(Padding(CompactMarkdown(entry.text), (0, 0, 1, 2)))
             elif entry.role == "assistant":
                 if entry.text or entry.tool_names:
                     console.print(Text("assistant", style="body"))
                 if entry.text:
-                    console.print(Padding(Markdown(entry.text), (0, 0, 1, 2)))
+                    console.print(Padding(CompactMarkdown(entry.text), (0, 0, 1, 2)))
                 if entry.tool_names:
                     console.print(
                         Padding(
@@ -195,7 +197,7 @@ def _print_memory_replay(view: ReplayView) -> None:
                     )
         elif isinstance(entry, ReplayApprovedPlan):
             console.print(Text("approved plan", style="accent"))
-            console.print(Padding(Markdown(entry.text or "(empty plan)"), (0, 0, 1, 2)))
+            console.print(Padding(CompactMarkdown(entry.text or "(empty plan)"), (0, 0, 1, 2)))
         elif isinstance(entry, ReplayToolResult):
             renderer = get_renderer(entry.tool_name)
             result = renderer.render_result(
@@ -210,7 +212,7 @@ def _print_memory_replay(view: ReplayView) -> None:
                 console.print(Padding(result, (0, 0, 1, 2)))
         elif isinstance(entry, ReplaySummary):
             console.print(Text("summary", style="warning"))
-            console.print(Padding(Markdown(entry.text), (0, 0, 1, 2)))
+            console.print(Padding(CompactMarkdown(entry.text), (0, 0, 1, 2)))
     console.print(section_rule())
     console.print()
 
@@ -223,7 +225,7 @@ def print_summary(view: SummaryView) -> None:
         return
     console.print()
     console.print(section_rule(f"summary · id={view.summary_id}"))
-    console.print(Markdown(view.text))
+    console.print(CompactMarkdown(view.text))
     console.print(section_rule())
     console.print()
 
@@ -311,12 +313,14 @@ def print_error(message: str) -> None:
     line = Text()
     line.append("error  ", style="danger")
     line.append(message, style="body")
-    console.print(line)
+    with without_output_margin(console):
+        console.print(line)
 
 
 def print_info(message: str) -> None:
     console = get_console()
-    console.print(Text(message, style="muted"))
+    with without_output_margin(console):
+        console.print(Text(message, style="muted"))
 
 
 def print_blank() -> None:

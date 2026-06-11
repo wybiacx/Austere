@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from rich.console import Group, RenderableType
-from rich.markdown import Markdown
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
@@ -24,6 +23,7 @@ from austere.tui.layout import (
     left_ruled,
     status_line,
 )
+from austere.tui.markdown import CompactMarkdown
 from austere.tui.theme import GLYPHS
 
 _RESULT_PREVIEW_LINES = 12
@@ -910,4 +910,4 @@ def _guess_lang(path: str) -> str:
 
 def _markdown_body(text: str) -> RenderableType:
     """工具结果中可能含 markdown，按需调用。"""
-    return Markdown(text)
+    return CompactMarkdown(text)

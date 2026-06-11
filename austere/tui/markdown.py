@@ -5,6 +5,7 @@ from __future__ import annotations
 from rich import box
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.markdown import (
+    CodeBlock,
     Heading,
     HorizontalRule,
     ListElement,
@@ -14,7 +15,9 @@ from rich.markdown import (
     TableElement,
 )
 from rich.rule import Rule
+from rich.segment import Segment
 from rich.table import Table
+from rich.text import Text
 
 
 class CompactParagraph(Paragraph):
@@ -23,10 +26,11 @@ class CompactParagraph(Paragraph):
 
 class CompactHeading(Heading):
     new_line = False
+    LEVEL_ALIGN = {f"h{level}": "left" for level in range(1, 7)}
 
 
 class CompactListElement(ListElement):
-    new_line = False
+    new_line = True
 
 
 class CompactListItem(ListItem):
@@ -41,16 +45,29 @@ class CompactHorizontalRule(HorizontalRule):
         yield Rule(style=style, characters="-")
 
 
+class CompactCodeBlock(CodeBlock):
+    """Render fenced Markdown code as plain text instead of syntax highlighting."""
+
+    new_line = False
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        code = str(self.text).rstrip()
+        if code:
+            yield Text(code, style="markdown.code_block")
+
+
 class CompactTableElement(TableElement):
     new_line = False
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         table = Table(
-            box=box.SIMPLE,
-            pad_edge=False,
+            box=box.SQUARE,
+            padding=(0, 1),
+            pad_edge=True,
             style="markdown.table.border",
-            show_edge=False,
-            collapse_padding=True,
+            show_edge=True,
+            show_lines=True,
+            collapse_padding=False,
         )
 
         if self.header is not None and self.header.row is not None:
@@ -79,9 +96,41 @@ class CompactMarkdown(Markdown):
         **Markdown.elements,
         "paragraph_open": CompactParagraph,
         "heading_open": CompactHeading,
+        "fence": CompactCodeBlock,
+        "code_block": CompactCodeBlock,
         "hr": CompactHorizontalRule,
         "bullet_list_open": CompactListElement,
         "ordered_list_open": CompactListElement,
         "list_item_open": CompactListItem,
         "table_open": CompactTableElement,
     }
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        pending_line: Segment | None = None
+        emitted_any = False
+
+        for segment in super().__rich_console__(console, options):
+            if _is_line(segment):
+                if pending_line is not None and emitted_any:
+                    yield pending_line
+                pending_line = segment
+                continue
+
+            if pending_line is not None:
+                if emitted_any or not _starts_table(segment):
+                    yield pending_line
+                pending_line = None
+
+            yield segment
+            emitted_any = True
+
+        if pending_line is not None:
+            yield pending_line
+
+
+def _is_line(segment: Segment) -> bool:
+    return not segment.control and segment.text == "\n"
+
+
+def _starts_table(segment: Segment) -> bool:
+    return not segment.control and segment.text.startswith("┌")

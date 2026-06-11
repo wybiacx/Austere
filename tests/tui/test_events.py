@@ -77,7 +77,7 @@ def test_tool_call_after_content_uses_single_blank_separator(recording_console):
 
     out = recording_console.export_text()
     assert "\n\n\ntool · list_directory" not in out
-    assert "\n\ntool · list_directory" in out
+    assert "\n \n tool · list_directory" in out
 
 
 def test_tool_call_after_committed_paragraph_uses_single_blank_separator(recording_console):
@@ -92,7 +92,7 @@ def test_tool_call_after_committed_paragraph_uses_single_blank_separator(recordi
 
     out = recording_console.export_text()
     assert "\n\n\ntool · list_directory" not in out
-    assert "\n\ntool · list_directory" in out
+    assert "\n \n tool · list_directory" in out
 
 
 def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):

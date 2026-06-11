@@ -6,10 +6,59 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
 
-from rich.console import Console
+from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
+from rich.control import Control
+from rich.segment import Segment
 
 from austere.tui.theme import ATELIER_THEME
+
+OUTPUT_MARGIN_COLUMNS = 1
+
+
+class AustereConsole(Console):
+    """Rich Console with Austere's transcript margin applied centrally."""
+
+    output_margin_columns = OUTPUT_MARGIN_COLUMNS
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._output_margin_disabled = 0
+
+    def print(self, *objects: Any, **kwargs: Any) -> None:
+        if self._should_indent(objects):
+            objects = tuple(OutputMargin(renderable, self.output_margin_columns) for renderable in objects)
+        super().print(*objects, **kwargs)
+
+    def _should_indent(self, objects: tuple[Any, ...]) -> bool:
+        return (
+            bool(objects)
+            and self._output_margin_disabled == 0
+            and self.output_margin_columns > 0
+            and not any(isinstance(renderable, Control) for renderable in objects)
+        )
+
+
+class OutputMargin:
+    """Prefix rendered transcript lines without padding the right edge."""
+
+    def __init__(self, renderable: RenderableType, columns: int) -> None:
+        self.renderable = renderable
+        self.columns = max(0, columns)
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        body_width = max(1, options.max_width - self.columns)
+        body_options = options.update(width=body_width, max_width=body_width)
+        lines = console.render_lines(self.renderable, body_options, pad=False)
+        prefix = Segment(" " * self.columns)
+        for line in lines:
+            yield prefix
+            yield from line
+            yield Segment.line()
+
 
 _console: Console | None = None
 
@@ -17,14 +66,33 @@ _console: Console | None = None
 def get_console() -> Console:
     global _console
     if _console is None:
-        _console = Console(
-            theme=ATELIER_THEME,
-            force_terminal=None,
-            soft_wrap=False,
+        _console = create_console(
             file=sys.stdout,
-            highlight=False,
         )
     return _console
+
+
+def create_console(**kwargs: Any) -> AustereConsole:
+    kwargs.setdefault("theme", ATELIER_THEME)
+    kwargs.setdefault("force_terminal", None)
+    kwargs.setdefault("soft_wrap", False)
+    kwargs.setdefault("highlight", False)
+    return AustereConsole(
+        **kwargs,
+    )
+
+
+@contextmanager
+def without_output_margin(console: Console | None = None) -> Iterator[None]:
+    console = console or get_console()
+    if not isinstance(console, AustereConsole):
+        yield
+        return
+    console._output_margin_disabled += 1
+    try:
+        yield
+    finally:
+        console._output_margin_disabled -= 1
 
 
 def set_console(console: Console) -> None:

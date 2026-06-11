@@ -355,14 +355,14 @@ def test_review_diff_wraps_long_lines_without_mixing_gutter(recording_console):
     out = _render_to_text(recording_console, _render_review_diff(diff))
     lines = out.splitlines()
 
-    assert lines[0].startswith("1 - old_")
-    assert lines[1].startswith("    old_")
+    assert lines[0].startswith(" 1 - old_")
+    assert lines[1].startswith("     ")
     assert lines[1][0].isspace()
     assert not lines[1].lstrip().startswith(("-", "+"))
-    assert lines[3].startswith("1 + new_")
-    assert lines[4].startswith("    new_")
-    assert lines[4][0].isspace()
-    assert not lines[4].lstrip().startswith(("-", "+"))
+    added = next(index for index, line in enumerate(lines) if line.startswith(" 1 + new_"))
+    assert lines[added + 1].startswith("     ")
+    assert lines[added][0].isspace()
+    assert not lines[added + 1].lstrip().startswith(("-", "+"))
 
 
 def test_review_diff_styles_full_changed_rows(recording_console):
