@@ -16,7 +16,7 @@ from rich.segment import Segment
 
 from austere.tui.theme import ATELIER_THEME
 
-OUTPUT_MARGIN_COLUMNS = 1
+OUTPUT_MARGIN_COLUMNS = 2
 
 
 class AustereConsole(Console):
@@ -43,14 +43,14 @@ class AustereConsole(Console):
 
 
 class OutputMargin:
-    """Prefix rendered transcript lines without padding the right edge."""
+    """Reserve symmetric transcript margins without padding the right edge."""
 
     def __init__(self, renderable: RenderableType, columns: int) -> None:
         self.renderable = renderable
         self.columns = max(0, columns)
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        body_width = max(1, options.max_width - self.columns)
+        body_width = max(1, options.max_width - self.columns * 2)
         body_options = options.update(width=body_width, max_width=body_width)
         lines = console.render_lines(self.renderable, body_options, pad=False)
         prefix = Segment(" " * self.columns)

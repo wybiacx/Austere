@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.display import (
     _STREAM_STATUS_WORDS,
     DisplayManager,
@@ -9,6 +10,8 @@ from austere.tui.display import (
     _stream_status_text,
     get_display,
 )
+
+_MARGIN = " " * OUTPUT_MARGIN_COLUMNS
 
 
 def test_initial_mode_is_idle():
@@ -154,8 +157,8 @@ def test_feed_markdown_preserves_spacing_between_committed_paragraphs(recording_
 
     out = recording_console.export_text()
     lines = [line.rstrip() for line in out.splitlines()]
-    first = next(i for i, line in enumerate(lines) if line == " First paragraph.")
-    second = next(i for i, line in enumerate(lines) if line == " Second paragraph.")
+    first = next(i for i, line in enumerate(lines) if line == f"{_MARGIN}First paragraph.")
+    second = next(i for i, line in enumerate(lines) if line == f"{_MARGIN}Second paragraph.")
     assert any(line.strip() == "" for line in lines[first + 1 : second])
 
 
@@ -166,8 +169,8 @@ def test_feed_markdown_preserves_single_pending_blank_before_streamed_table(reco
     dm.hide()
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
-    table_start = next(index for index, line in enumerate(lines) if line.startswith(" ┌"))
-    assert lines[table_start - 2] == " Intro paragraph."
+    table_start = next(index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌"))
+    assert lines[table_start - 2] == f"{_MARGIN}Intro paragraph."
     assert lines[table_start - 1].strip() == ""
 
 
@@ -178,7 +181,7 @@ def test_feed_markdown_preserves_spacing_after_streamed_list_before_paragraph(re
     dm.hide()
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
-    paragraph = next(index for index, line in enumerate(lines) if line == " Tail paragraph.")
+    paragraph = next(index for index, line in enumerate(lines) if line == f"{_MARGIN}Tail paragraph.")
     assert lines[paragraph - 1].strip() == ""
 
 
@@ -232,13 +235,15 @@ def test_streaming_markdown_uses_compact_block_spacing(recording_console):
     lines = [line.rstrip() for line in out.splitlines()]
     assert "\n\n\n" not in out
     assert "" not in lines[:3]
-    assert " Project analysis" in lines
-    assert " Files" in lines
-    table_start = next(index for index, line in enumerate(lines) if line.startswith(" ┌") and line.endswith("┐"))
-    assert lines[table_start - 2] == " Files"
+    assert f"{_MARGIN}Project analysis" in lines
+    assert f"{_MARGIN}Files" in lines
+    table_start = next(
+        index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌") and line.endswith("┐")
+    )
+    assert lines[table_start - 2] == f"{_MARGIN}Files"
     assert lines[table_start - 1].strip() == ""
-    assert " │ File       │ Purpose        │" in lines
-    assert " │ sha256.cpp │ implementation │" in lines
-    assert any(line.startswith(" └") and line.endswith("┘") for line in lines)
-    assert " API" in lines
-    assert "  • one-shot hash" in lines
+    assert f"{_MARGIN}│ File       │ Purpose        │" in lines
+    assert f"{_MARGIN}│ sha256.cpp │ implementation │" in lines
+    assert any(line.startswith(f"{_MARGIN}└") and line.endswith("┘") for line in lines)
+    assert f"{_MARGIN}API" in lines
+    assert f"{_MARGIN} • one-shot hash" in lines

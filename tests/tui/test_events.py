@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from austere.core.runtime.event import Event, EventKind
 from austere.tui import display as v2_display
+from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.events import on_event_v2, reset_event_stream_v2
+
+_MARGIN = " " * OUTPUT_MARGIN_COLUMNS
 
 
 def _event(kind: EventKind, *, node_id: str = "llm", **payload) -> Event:
@@ -77,7 +80,7 @@ def test_tool_call_after_content_uses_single_blank_separator(recording_console):
 
     out = recording_console.export_text()
     assert "\n\n\ntool · list_directory" not in out
-    assert "\n \n tool · list_directory" in out
+    assert f"\n{_MARGIN}\n{_MARGIN}tool · list_directory" in out
 
 
 def test_tool_call_after_committed_paragraph_uses_single_blank_separator(recording_console):
@@ -92,7 +95,7 @@ def test_tool_call_after_committed_paragraph_uses_single_blank_separator(recordi
 
     out = recording_console.export_text()
     assert "\n\n\ntool · list_directory" not in out
-    assert "\n \n tool · list_directory" in out
+    assert f"\n{_MARGIN}\n{_MARGIN}tool · list_directory" in out
 
 
 def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):

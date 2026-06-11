@@ -7,6 +7,7 @@ from rich.padding import Padding
 from rich.syntax import Syntax
 
 from austere.core.tools.preview import ToolPreview
+from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.tool_renderers import (
     ToolRenderContext,
     ToolRenderer,
@@ -16,6 +17,8 @@ from austere.tui.tool_renderers import (
     get_renderer,
     register,
 )
+
+_MARGIN = " " * OUTPUT_MARGIN_COLUMNS
 
 
 def _render_to_text(recording_console, renderable) -> str:
@@ -355,12 +358,12 @@ def test_review_diff_wraps_long_lines_without_mixing_gutter(recording_console):
     out = _render_to_text(recording_console, _render_review_diff(diff))
     lines = out.splitlines()
 
-    assert lines[0].startswith(" 1 - old_")
-    assert lines[1].startswith("     ")
+    assert lines[0].startswith(f"{_MARGIN}1 - old_")
+    assert lines[1].startswith(f"{_MARGIN}    ")
     assert lines[1][0].isspace()
     assert not lines[1].lstrip().startswith(("-", "+"))
-    added = next(index for index, line in enumerate(lines) if line.startswith(" 1 + new_"))
-    assert lines[added + 1].startswith("     ")
+    added = next(index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}1 + new_"))
+    assert lines[added + 1].startswith(f"{_MARGIN}    ")
     assert lines[added][0].isspace()
     assert not lines[added + 1].lstrip().startswith(("-", "+"))
 

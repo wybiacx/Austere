@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from rich.style import Style
 
+from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.markdown import CompactMarkdown
+
+_MARGIN = " " * OUTPUT_MARGIN_COLUMNS
 
 
 def _rendered_styles(recording_console, markdown: str) -> list[Style]:
@@ -46,8 +49,8 @@ def test_compact_markdown_adds_single_blank_line_before_tables_after_content(rec
     )
 
     lines = [line.rstrip() for line in text.splitlines()]
-    table_start = next(index for index, line in enumerate(lines) if line.startswith(" ┌"))
-    assert lines[table_start - 2] == " Intro paragraph."
+    table_start = next(index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌"))
+    assert lines[table_start - 2] == f"{_MARGIN}Intro paragraph."
     assert lines[table_start - 1].strip() == ""
 
 
@@ -60,7 +63,7 @@ def test_compact_markdown_does_not_start_with_blank_line_for_table_only_document
     )
 
     lines = [line.rstrip() for line in text.splitlines()]
-    assert lines[0].startswith(" ┌")
+    assert lines[0].startswith(f"{_MARGIN}┌")
 
 
 def test_compact_markdown_adds_blank_line_after_list_before_paragraph(recording_console):
@@ -73,7 +76,7 @@ def test_compact_markdown_adds_blank_line_after_list_before_paragraph(recording_
     )
 
     lines = [line.rstrip() for line in text.splitlines()]
-    paragraph = next(index for index, line in enumerate(lines) if line == " 需要我帮你做什么？")
+    paragraph = next(index for index, line in enumerate(lines) if line == f"{_MARGIN}需要我帮你做什么？")
     assert lines[paragraph - 1].strip() == ""
 
 
@@ -88,8 +91,8 @@ def test_compact_markdown_adds_single_blank_line_after_list_before_table(recordi
     )
 
     lines = [line.rstrip() for line in text.splitlines()]
-    table_start = next(index for index, line in enumerate(lines) if line.startswith(" ┌"))
-    assert lines[table_start - 2] == "  • two"
+    table_start = next(index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌"))
+    assert lines[table_start - 2] == f"{_MARGIN} • two"
     assert lines[table_start - 1].strip() == ""
 
 

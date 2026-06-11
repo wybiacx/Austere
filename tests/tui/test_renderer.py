@@ -8,7 +8,10 @@ from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.result import ToolResult
+from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.renderer import print_banner, print_info, print_run_replay, print_stats
+
+_MARGIN = " " * OUTPUT_MARGIN_COLUMNS
 
 
 def test_banner_shows_model_and_reasoning_without_provider(recording_console):
@@ -112,8 +115,8 @@ def test_replay_labels_assistant_tool_call_only_messages(recording_console):
     print_run_replay(build_replay_view(memory))
 
     output = recording_console.export_text()
-    assert " user\n   explore" in output
-    assert " assistant\n   tool calls: list_directory" in output
+    assert f"{_MARGIN}user\n{_MARGIN}  explore" in output
+    assert f"{_MARGIN}assistant\n{_MARGIN}  tool calls: list_directory" in output
 
 
 def test_run_replay_replays_user_prompts_and_step_events(recording_console):
@@ -191,8 +194,8 @@ def test_event_backed_run_replay_uses_streaming_markdown_table_spacing(recording
     print_run_replay(build_replay_view(run))
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
-    table_start = next(index for index, line in enumerate(lines) if line.startswith(" ┌"))
-    assert lines[table_start - 2] == " Intro paragraph."
+    table_start = next(index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌"))
+    assert lines[table_start - 2] == f"{_MARGIN}Intro paragraph."
     assert lines[table_start - 1].strip() == ""
 
 
