@@ -13,6 +13,11 @@ uv run pytest tests
 uv run pytest tests/tui
 uv run ruff check .
 uv run ruff format .
+uv run python scripts/build_wheel.py
+uv run python scripts/build_wheel.py --out-dir build/wheel-check
+uv run python scripts/check_platform_wheel.py dist
+uv run python scripts/clean_build.py --dry-run --include-dist
+uv run python scripts/clean_build.py --include-dist
 
 uv run python -m austere
 uv run python -m austere --resume [RUN_ID]
@@ -25,6 +30,11 @@ uv run python -m austere --trust
 ```
 
 After installation, `uv run austere --help` should match `uv run python -m austere --help`.
+Release builds should use `scripts/build_wheel.py` and publish only platform
+wheels. Keep default MCP stdio server modules as `.py` because they are started
+with `python -m austere.core.mcp.servers.*`; imported implementation modules may
+be compiled extensions. Release metadata uses `PACKAGE_README.md`; keep full
+architecture and environment details out of wheel metadata.
 
 ## Environment
 

@@ -130,6 +130,66 @@ uv run --project path/to/Austere austere   # 用 Austere 仓库的虚拟环境�
 
 默认不启动 MCP server；只有显式传 `--mcp-config` 时才会额外加载外部 MCP 工具。
 
+## 构建平台 wheel
+
+Austere 发布包使用 Cython 把核心实现编译为平台相关扩展模块，因此发布构建应只生成 platform wheel，不发布 sdist，也不发布 `py3-none-any.whl`。
+
+推荐使用仓库脚本构建：
+
+```bash
+uv run python scripts/build_wheel.py
+```
+
+该脚本会依次执行：
+
+1. 清理 `build/`、`dist/`、`*.egg-info` 和源码树中 editable 构建遗留的 `*.so` / `*.pyd`
+2. 运行 `uv build --wheel --out-dir dist`
+3. 运行 `scripts/check_platform_wheel.py dist` 验证 wheel 内容
+
+构建产物会写入 `dist/`，文件名应包含 Python ABI 和平台 tag，例如 `cp312-cp312-macosx_11_0_arm64.whl`，不应是 `py3-none-any.whl`。
+
+临时验证时可以输出到 ignored 的 build 子目录，避免覆盖 `dist/`：
+
+```bash
+uv run python scripts/build_wheel.py --out-dir build/wheel-check
+```
+
+只清理构建产物：
+
+```bash
+uv run python scripts/clean_build.py
+```
+
+默认不会删除 `dist/`。如需连发布产物一起清理：
+
+```bash
+uv run python scripts/clean_build.py --include-dist
+```
+
+查看将删除哪些路径：
+
+```bash
+uv run python scripts/clean_build.py --dry-run --include-dist
+```
+
+如果直接运行 `uv build --wheel`，构建本身也可用，但建议随后手动检查：
+
+```bash
+uv build --wheel
+uv run python scripts/check_platform_wheel.py dist
+```
+
+打包规则里有少量入口例外：顶层 `austere/__init__.py`、`austere/__main__.py` 和默认 MCP stdio server 模块保留为 `.py`，其余 package `__init__.py` 与实现模块会编译为平台扩展。默认 MCP server 必须保留为 `.py`，因为默认配置通过 `python -m austere.core.mcp.servers.*` 启动它们。当前保留源码的 MCP server 包括：
+
+```text
+austere/core/mcp/servers/safe_server.py
+austere/core/mcp/servers/filesystem_server.py
+austere/core/mcp/servers/bash_server.py
+austere/core/mcp/servers/shell_server.py
+```
+
+远程多平台构建可用 `cibuildwheel`。仓库中的 `.github/workflows/build-wheels.yml` 是 GitHub Actions 示例；如果使用 Gitea Actions 或其他 CI，需要按对应平台改写 release 上传步骤，但仍应复用 `scripts/check_platform_wheel.py` 作为产物验收。
+
 ## Python SDK
 
 Headless 嵌入可以直接使用公共 SDK API，不需要手动装配 runtime、frontend、policy 或 run store：

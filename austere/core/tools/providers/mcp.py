@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
 
 import httpx
 from mcp.client.session import ClientSession
@@ -11,6 +11,8 @@ from mcp.client.streamable_http import streamable_http_client
 
 from austere.core.tools.providers.base import RiskLevel, ToolDefinition, ToolProvider
 from austere.core.tools.result import ToolResult
+
+E = TypeVar("E", bound=BaseException)
 
 
 @dataclass(frozen=True)
@@ -53,7 +55,7 @@ def _coerce_risk(value: RiskLevel | str) -> RiskLevel:
     return value if isinstance(value, RiskLevel) else RiskLevel(value)
 
 
-def _find_error[E: BaseException](exc: BaseException, error_type: type[E]) -> E | None:
+def _find_error(exc: BaseException, error_type: type[E]) -> E | None:  # noqa: UP047
     """Recursively unwrap ExceptionGroups and __cause__ chains for error_type."""
     if isinstance(exc, error_type):
         return exc

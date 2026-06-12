@@ -2,7 +2,7 @@
 name = "austere"
 version = "0.2.0"
 description = "Austere LLM agent runtime and REPL"
-readme = "README.md"
+readme = "PACKAGE_README.md"
 requires-python = ">=3.12"
 dependencies = [
     "mcp>=1.27.1",
@@ -22,7 +22,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["setuptools", "wheel"]
+requires = ["setuptools", "wheel", "Cython>=3"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
@@ -33,6 +33,12 @@ package = true
 
 [project.scripts]
 austere = "austere.app.cli:main"
+
+[tool.cibuildwheel]
+build = "cp312-*"
+skip = ["*-musllinux_*", "pp*"]
+manylinux-x86_64-image = "manylinux_2_28"
+test-command = "python -c \"import austere; import austere.app.factory\""
 
 [tool.ruff]
 line-length = 120

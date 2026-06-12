@@ -107,6 +107,40 @@ async with austere.Client(workspace="./my-project", provider="deepseek") as clie
 The SDK layer uses `austere.app.factory.build_headless_runtime()` for assembly
 and must not leak CLI/TUI concepts.
 
+## Build And Release
+
+Release artifacts are Cython platform wheels. The supported local build path is:
+
+```bash
+uv run python scripts/build_wheel.py
+```
+
+The build helper cleans stale build outputs, runs `uv build --wheel --out-dir
+dist`, then validates the result with `scripts/check_platform_wheel.py`.
+Temporary builds can use `--out-dir build/wheel-check`. Raw `uv build --wheel`
+is still valid, but follow it with:
+
+```bash
+uv run python scripts/check_platform_wheel.py dist
+```
+
+`scripts/clean_build.py` removes `build/`, `*.egg-info`, and editable Cython
+extensions under `austere/**/*.so` or `austere/**/*.pyd`. It only removes
+`dist/` when passed `--include-dist`.
+
+Packaging intentionally keeps only thin Python entry modules. Top-level
+`austere.__init__`, `austere.__main__`, and the default MCP stdio server modules
+remain `.py`; other package `__init__` files and implementation modules are
+compiled. The MCP server modules are launched by default config via
+`python -m austere.core.mcp.servers.safe_server` and siblings; Cython extension
+modules can be imported, but should not be the direct `python -m` target for
+those default stdio entry points.
+
+Remote CI should build only wheels and should reuse
+`scripts/check_platform_wheel.py` as the artifact gate. The checked-in
+`.github/workflows/build-wheels.yml` is a GitHub Actions/cibuildwheel example;
+Gitea or another CI may need a different release-upload step.
+
 ## Persistence Details
 
 `SQLiteRunStore` is the default persistence backend and writes

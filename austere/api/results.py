@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections import defaultdict, deque
+from collections import deque
 from collections.abc import Iterator
 from typing import Any
 
@@ -121,9 +121,9 @@ def _iter_observations(steps: list[Step]) -> Iterator[tuple[int, Step, ToolObser
 
 
 def _observation_queues(steps: list[Step]) -> dict[str, deque[tuple[int, ToolObservation]]]:
-    observations: dict[str, deque[tuple[int, ToolObservation]]] = defaultdict(deque)
+    observations: dict[str, deque[tuple[int, ToolObservation]]] = {}
     for observation_id, _step, observation in _iter_observations(steps):
-        observations[observation.tool_call_id].append((observation_id, observation))
+        observations.setdefault(observation.tool_call_id, deque()).append((observation_id, observation))
     return observations
 
 

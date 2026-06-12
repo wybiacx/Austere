@@ -1,0 +1,129 @@
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from zipfile import ZipFile
+
+MAX_METADATA_BYTES = 6_000
+FORBIDDEN_METADATA_TERMS = (
+    "DEEPSEEK_API_KEY",
+    "OPENROUTER_API_KEY",
+    "LOCAL_BASE_URL",
+    "MCP_FS_TOKEN",
+    "MCP_BASH_TOKEN",
+    "Runtime Contracts",
+    "Architecture Rules",
+    "Build And Release",
+    "rollback checkpoints",
+)
+COMPILED_PREFIXES = (
+    "austere/core/",
+    "austere/api/",
+    "austere/app/",
+    "austere/tui/",
+)
+COMPILED_EXACT = {
+    "austere/logging.py",
+}
+KEEP_PY = {
+    "austere/__init__.py",
+    "austere/__main__.py",
+    "austere/core/mcp/servers/bash_server.py",
+    "austere/core/mcp/servers/filesystem_server.py",
+    "austere/core/mcp/servers/safe_server.py",
+    "austere/core/mcp/servers/shell_server.py",
+}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Validate Austere platform wheel contents.")
+    parser.add_argument("paths", nargs="+", help="Wheel files or directories containing wheels.")
+    args = parser.parse_args()
+
+    wheels = _collect_wheels(args.paths)
+    if not wheels:
+        print("no wheel files found", file=sys.stderr)
+        return 1
+
+    failed = False
+    for wheel in wheels:
+        errors = _validate_wheel(wheel)
+        if errors:
+            failed = True
+            print(f"{wheel}:", file=sys.stderr)
+            for error in errors:
+                print(f"  - {error}", file=sys.stderr)
+    return 1 if failed else 0
+
+
+def _collect_wheels(paths: list[str]) -> list[Path]:
+    wheels: list[Path] = []
+    for raw in paths:
+        path = Path(raw)
+        if path.is_dir():
+            wheels.extend(sorted(path.glob("*.whl")))
+        elif path.suffix == ".whl":
+            wheels.append(path)
+    return wheels
+
+
+def _validate_wheel(wheel: Path) -> list[str]:
+    errors: list[str] = []
+    name = wheel.name
+    if "py3-none-any" in name:
+        errors.append("wheel is pure Python py3-none-any")
+    if not name.endswith(".whl"):
+        errors.append("file does not use .whl suffix")
+
+    with ZipFile(wheel) as archive:
+        names = set(archive.namelist())
+
+    leaked_sources = sorted(
+        name
+        for name in names
+        if name.endswith(".py")
+        and name not in KEEP_PY
+        and (_is_compiled_source_path(name) or name in COMPILED_EXACT)
+    )
+    if leaked_sources:
+        errors.append("compiled source files are present: " + ", ".join(leaked_sources[:10]))
+
+    compiled_extensions = [
+        name
+        for name in names
+        if name.endswith((".so", ".pyd"))
+        and (
+            name.startswith(COMPILED_PREFIXES)
+            or name.startswith("austere/logging.")
+        )
+    ]
+    if not compiled_extensions:
+        errors.append("no compiled Austere extension modules found")
+
+    missing_keep_files = sorted(path for path in KEEP_PY if path not in names)
+    if missing_keep_files:
+        errors.append("required Python entry files are missing: " + ", ".join(missing_keep_files))
+
+    metadata_files = sorted(name for name in names if name.endswith(".dist-info/METADATA"))
+    if len(metadata_files) != 1:
+        errors.append("expected exactly one wheel METADATA file")
+    else:
+        with ZipFile(wheel) as archive:
+            metadata = archive.read(metadata_files[0])
+        if len(metadata) > MAX_METADATA_BYTES:
+            errors.append(f"wheel METADATA is too large: {len(metadata)} bytes")
+        metadata_text = metadata.decode("utf-8", errors="replace")
+        leaked_terms = [term for term in FORBIDDEN_METADATA_TERMS if term in metadata_text]
+        if leaked_terms:
+            errors.append("wheel METADATA contains internal/sensitive terms: " + ", ".join(leaked_terms))
+
+    return errors
+
+
+def _is_compiled_source_path(path: str) -> bool:
+    return path.startswith(COMPILED_PREFIXES)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

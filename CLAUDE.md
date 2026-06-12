@@ -15,6 +15,10 @@ uv run pytest -k app_views           # by keyword
 uv run python tests/react_playground.py # interactive ReAct playground
 uv run ruff check .
 uv run ruff format .
+uv run python scripts/build_wheel.py                  # clean, build platform wheel, validate contents
+uv run python scripts/build_wheel.py --out-dir build/wheel-check
+uv run python scripts/clean_build.py --dry-run --include-dist
+uv run python scripts/clean_build.py --include-dist
 
 uv run python -m austere                                # default: deepseek + plannable ReAct + first-party host tools
 uv run python -m austere --resume [RUN_ID|latest]       # load a run; executable runs resume from node boundary
@@ -26,6 +30,14 @@ uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 ```
 
 The `integration` pytest marker is registered for tests that call the real DeepSeek API (requires `DEEPSEEK_API_KEY`).
+
+Release builds use Cython platform wheels. Prefer
+`uv run python scripts/build_wheel.py` over raw `uv build`; it removes stale
+build outputs, runs `uv build --wheel`, and validates the wheel is not
+`py3-none-any` and does not contain compiled implementation source files.
+Default MCP stdio server modules must stay as `.py` because they are launched
+with `python -m austere.core.mcp.servers.*`; package `__init__` files outside
+the top-level public entry are compiled extensions.
 
 The CLI loads `.env` from the current working directory before resolving
 provider configuration, with `.env` values overriding existing system

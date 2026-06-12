@@ -1,0 +1,7 @@
+# Austere
+
+Austere is a Python 3.12 LLM agent runtime and terminal CLI.
+
+This package distributes platform wheels with core implementation modules
+compiled as native extensions. See the project repository for source
+documentation, development setup, and release notes.
