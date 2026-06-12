@@ -119,10 +119,14 @@ tests/tui/            # TUI regression tests
 - SQLite is the default run store; use `RunStore.list_records()` /
   `SavedRunRecord` for listings, and `list_resumable_records()` for bare
   `/resume` selection.
-- Rollback checkpoints (`turn_start`, `node_boundary`, `manual_save`,
-  `rollback_result`) are separate from the node-boundary resume contract.
-  `/rollback` restores checkpoint snapshots and only exactly reverts
-  first-party filesystem `write_file` / `update_file` workspace mutations.
+- SQLite node-boundary autosave updates the current resume projection only; it
+  does not create rollback checkpoint rows. SQLite step inputs keep
+  token/truncation metadata but omit historical input messages and tool schemas.
+- Rollback checkpoints (`turn_start`, `manual_save`, `rollback_result`, plus
+  file-backed `node_boundary` autosave checkpoints) are separate from the
+  node-boundary resume contract. `/rollback` restores checkpoint snapshots and
+  only exactly reverts first-party filesystem `write_file` / `update_file`
+  workspace mutations.
 - Tool invocation journal is the crash-recovery contract. Never blindly retry a
   started call after a crash; recover it as unknown and restore terminal results
   that reached the journal but not memory.
