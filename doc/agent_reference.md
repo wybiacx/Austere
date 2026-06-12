@@ -155,17 +155,20 @@ journal as an append-only sidecar at
 `~/.austere/<run_id>/workspace_mutations.jsonl`.
 
 Autosave checkpoints use `IncrementalRunStore.save_checkpoint()` so new runtime
-rows are appended while state and indexed run metadata are updated. SQLite
-rollback checkpoints are stored as lightweight metadata rows plus reference
-tables: checkpoint metadata, encoded run state, and ordered references to
-content-addressed checkpoint memory, artifact, and step entities. Reusing the
-same logical item/artifact/step ID with different content creates a different
-checkpoint entity, so older checkpoints keep their original snapshot semantics.
-Checkpoint events are stored in checkpoint-scoped event rows because runtime
-events do not have stable IDs. Loading a SQLite checkpoint reconstructs the
-`RunSnapshot` from these normalized checkpoint tables instead of reading a
-copied full-run snapshot. File-backed checkpoints remain full JSON checkpoint
-files. SQLite and file backends are independent; there is no automatic
+rows are appended while state and indexed run metadata are updated. For SQLite,
+node-boundary autosave updates only the current resume projection; it does not
+create rollback checkpoint rows. SQLite step inputs are persisted in lightweight
+form: token/truncation metadata is kept, while historical input messages and
+tool schemas are omitted. SQLite rollback checkpoints are stored as lightweight
+metadata rows plus reference tables: checkpoint metadata, encoded run state, and
+ordered references to content-addressed checkpoint memory, artifact, and step
+entities. Reusing the same logical item/artifact/step ID with different content
+creates a different checkpoint entity, so older checkpoints keep their original
+snapshot semantics. Checkpoint events are stored in checkpoint-scoped event rows
+because runtime events do not have stable IDs. Loading a SQLite checkpoint
+reconstructs the `RunSnapshot` from these normalized checkpoint tables instead
+of reading a copied full-run snapshot. File-backed checkpoints remain full JSON
+checkpoint files. SQLite and file backends are independent; there is no automatic
 JSON-to-SQLite migration path. Obsolete SQLite schemas are rejected with an
 instruction to remove the old run store or use a fresh `--run-store-path`.
 
@@ -183,14 +186,19 @@ snapshot path, and decode/version errors.
 
 Rollback uses a separate checkpoint stream from node-boundary resume. Runtime
 creates `turn_start` checkpoints before ordinary and planner user input,
-`node_boundary` checkpoints during autosave, `manual_save` checkpoints on
-explicit save, and `rollback_result` checkpoints after a successful rollback.
-`/checkpoints` lists user-visible conversation rollback points (`turn_start`)
-for the current run; `node_boundary` stays internal for autosave/resume and is
-not shown by default. `/rollback` loads the selected checkpoint snapshot
+`manual_save` checkpoints on explicit save, and `rollback_result` checkpoints
+after a successful rollback. SQLite node-boundary autosave is a resume
+projection update only; file-backed autosave may still persist full JSON
+node-boundary checkpoint files. `/checkpoints` lists user-visible conversation
+rollback points (`turn_start`) for the current run. `/rollback` loads the
+selected checkpoint snapshot
 (reconstructed from SQLite checkpoint references when using SQLite) and can
 either keep workspace files unchanged or replay reversible workspace mutations
 in reverse order.
+
+SQLite file size follows normal SQLite high-water behavior: deleting or pruning
+rows does not necessarily shrink `runs.sqlite3`. Use `SQLiteRunStore.compact()`
+or `vacuum()` after cleanup when disk space must be returned to the filesystem.
 
 Only first-party filesystem `write_file` and `update_file` currently record
 exactly reversible workspace mutations: path, operation kind, before/after

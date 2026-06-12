@@ -4,7 +4,7 @@ import base64
 import logging
 import time
 from enum import Enum
-from typing import Any
+from typing import Any, Literal
 
 from austere.core.artifacts import Artifact, ArtifactRef, InMemoryArtifactStore
 from austere.core.context.memory_store import ItemKind, MemoryItem, MemoryStore
@@ -192,11 +192,14 @@ def _decode_memory_content(kind: ItemKind, content: Any) -> Any:
     return _decode_value(content)
 
 
-def _encode_step(step: Step) -> dict[str, Any]:
+StepInputMode = Literal["full", "metadata"]
+
+
+def _encode_step(step: Step, *, input_mode: StepInputMode = "full") -> dict[str, Any]:
     return {
         "id": step.id,
         "node_id": step.node_id,
-        "inputs": _encode_context_window(step.inputs),
+        "inputs": _encode_context_window(step.inputs, input_mode=input_mode),
         "output": _encode_step_output(step.output),
         "usage": _encode_usage(step.usage),
         "duration_ms": step.duration_ms,
@@ -276,7 +279,16 @@ def _decode_event(data: dict[str, Any]) -> Event:
     )
 
 
-def _encode_context_window(window: ContextWindow) -> dict[str, Any]:
+def _encode_context_window(window: ContextWindow, *, input_mode: StepInputMode = "full") -> dict[str, Any]:
+    if input_mode == "metadata":
+        return {
+            "messages": [],
+            "tools": None,
+            "estimated_tokens": window.estimated_tokens,
+            "truncation_report": (
+                _encode_truncation_report(window.truncation_report) if window.truncation_report else None
+            ),
+        }
     return {
         "messages": _encode_value(window.messages),
         "tools": _encode_value(window.tools),

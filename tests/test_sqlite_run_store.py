@@ -8,7 +8,7 @@ from austere.app.runtime import AgentRuntimeV2
 from austere.app.views import build_replay_view
 from austere.core.artifacts import Artifact
 from austere.core.context.memory_store import ItemKind, MemoryStore
-from austere.core.context.window import ContextWindow
+from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.persistence import (
     FileMutationOperation,
     PersistenceError,
@@ -107,6 +107,9 @@ def test_sqlite_run_store_round_trips_run_state_memory_steps_events_and_artifact
         ItemKind.SUMMARY,
     ]
     assert restored.artifacts.get("artifact_1").content == b"report bytes"
+    assert restored.state.steps[0].inputs.messages == []
+    assert restored.state.steps[0].inputs.tools is None
+    assert restored.state.steps[0].inputs.estimated_tokens == 0
     assert restored.state.steps[0].events[0].kind == EventKind.TOOL_CALL_COMPLETED
     assert [event.kind for event in restored.events] == [EventKind.TOOL_CALL_COMPLETED, EventKind.RUN_PAUSED]
 
@@ -146,6 +149,16 @@ def test_sqlite_run_store_save_replaces_snapshot_projection_rows(tmp_path):
             for table in ("memory_items", "artifacts", "steps", "events")
         }
     assert counts == {"memory_items": 1, "artifacts": 0, "steps": 0, "events": 0}
+
+
+def test_sqlite_run_store_compact_entrypoint_runs(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    store.save(snapshot_run(_make_run("compact_run"), graph_name="react"))
+
+    store.compact()
+    store.vacuum()
+
+    assert store.load("compact_run").run_id == "compact_run"
 
 
 def test_sqlite_run_store_lists_resumable_records_from_sqlite(tmp_path):
@@ -457,6 +470,7 @@ def test_sqlite_run_store_incremental_checkpoint_appends_new_runtime_rows(tmp_pa
         EventKind.RUN_COMPLETED,
     ]
     assert store.list_records()[0].summary == "<summary>report created</summary>"
+    assert restored.state.steps[0].inputs.messages == []
 
 
 def test_sqlite_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_path):
@@ -563,6 +577,8 @@ def test_sqlite_run_store_checkpoint_markers_reconstruct_boundary_snapshots(tmp_
     assert [item["content"] for item in first_snapshot.memory if item["kind"] == "message"] == [
         {"role": "user", "content": "make report"}
     ]
+    assert first_snapshot.steps[0]["inputs"]["messages"] == []
+    assert first_snapshot.steps[0]["inputs"]["tools"] is None
     assert [item["content"] for item in second_snapshot.memory if item["kind"] == "message"] == [
         {"role": "user", "content": "make report"},
         {"role": "user", "content": "second"},
@@ -722,6 +738,38 @@ def test_sqlite_run_store_checkpoint_artifact_entities_are_content_addressed(tmp
     assert second.artifacts[0]["content"] == "v2"
 
 
+def test_sqlite_incremental_artifact_upsert_updates_current_projection(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="artifact_current", memory=MemoryStore())
+    run.artifacts.put(
+        Artifact(
+            id="a1",
+            name="report.txt",
+            mime_type="text/plain",
+            uri="/tmp/report.txt",
+            content="v1",
+        )
+    )
+    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+
+    run.artifacts.put(
+        Artifact(
+            id="a1",
+            name="report.txt",
+            mime_type="text/plain",
+            uri="/tmp/report.txt",
+            content="v2",
+            metadata={"version": 2},
+        )
+    )
+    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+
+    loaded = store.load(run.id)
+
+    assert loaded.artifacts[0]["content"] == "v2"
+    assert loaded.artifacts[0]["metadata"] == {"version": 2}
+
+
 def test_agent_runtime_v2_checkpoint_uses_incremental_sqlite_store(tmp_path):
     class CheckpointOnlySQLiteRunStore(SQLiteRunStore):
         def save(self, snapshot):
@@ -743,6 +791,53 @@ def test_agent_runtime_v2_checkpoint_uses_incremental_sqlite_store(tmp_path):
     loaded = restore_run(store.load(runtime.run.id))
 
     assert list(loaded.memory.items())[0].content == {"role": "user", "content": "checkpoint only"}
+    assert runtime.list_checkpoints() == []
+
+
+def test_sqlite_autosave_skips_node_boundary_and_lightweights_step_inputs(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        autosave=True,
+        run_store=store,
+    )
+    long_text = "long-context-" + ("x" * 10_000)
+    for index in range(3):
+        runtime.memory.append_message({"role": "user", "content": f"{long_text}-{index}"})
+        runtime.run.state.steps.append(
+            Step(
+                id=f"step_{index}",
+                node_id="llm",
+                inputs=ContextWindow(
+                    messages=[{"role": "user", "content": f"{long_text}-{index}"}],
+                    tools=[{"name": "large_tool", "description": long_text}],
+                    estimated_tokens=100 + index,
+                    truncation_report=TruncationReport(
+                        original_tokens=200 + index,
+                        final_tokens=100 + index,
+                        overflow_tokens=index,
+                        strategy="adaptive",
+                    ),
+                ),
+                output=StepOutput(text=f"ok {index}"),
+                usage=Usage(total_tokens=1),
+            )
+        )
+        runtime.checkpoint_run()
+
+    loaded = restore_run(store.load(runtime.run.id))
+
+    assert runtime.list_checkpoints() == []
+    assert loaded.state.steps[-1].inputs.messages == []
+    assert loaded.state.steps[-1].inputs.tools is None
+    assert loaded.state.steps[-1].inputs.estimated_tokens == 102
+    assert loaded.state.steps[-1].inputs.truncation_report is not None
+    assert loaded.state.steps[-1].inputs.truncation_report.original_tokens == 202
+    with sqlite3.connect(store.db_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM run_checkpoints").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM checkpoint_steps").fetchone()[0] == 0
+        inputs_json = conn.execute("SELECT inputs_json FROM steps ORDER BY position DESC LIMIT 1").fetchone()[0]
+    assert long_text not in inputs_json
 
 
 def test_agent_runtime_v2_uses_injected_sqlite_store_and_latest_workspace_match(tmp_path):

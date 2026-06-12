@@ -385,6 +385,7 @@ class AgentRuntimeV2:
                     graph_version=graph_version,
                     graph_metadata=self._snapshot_metadata(),
                 )
+                return
             else:
                 snapshot = self._snapshot_run(run, graph_name=graph_name, graph_version=graph_version)
                 self.run_store.save(snapshot)

@@ -251,7 +251,6 @@ class SQLiteRunStore:
         snapshot_graph_metadata = _encode_value(checkpoint.snapshot.graph.metadata or {})
         with self._connection() as conn:
             self._require_existing_run(conn, checkpoint.run_id)
-            self._upsert_checkpoint_snapshot_entities(conn, checkpoint.snapshot)
             run_created_at = self._existing_created_at(conn, checkpoint.run_id, default=checkpoint.snapshot.created_at)
             self._upsert_checkpoint_row(
                 conn,
@@ -270,6 +269,18 @@ class SQLiteRunStore:
                 state=checkpoint.snapshot.state,
             )
             self._replace_checkpoint_refs_from_snapshot(conn, checkpoint)
+
+    def compact(self) -> None:
+        conn = self._connect()
+        try:
+            conn.execute("PRAGMA optimize")
+            conn.commit()
+            conn.execute("VACUUM")
+        finally:
+            conn.close()
+
+    def vacuum(self) -> None:
+        self.compact()
 
     def save_run_checkpoint_marker(
         self,
@@ -854,22 +865,6 @@ class SQLiteRunStore:
         if row is None:
             raise FileNotFoundError(run_id)
 
-    def _upsert_checkpoint_snapshot_entities(self, conn: sqlite3.Connection, snapshot: RunSnapshot) -> None:
-        for item in snapshot.memory:
-            self._upsert_checkpoint_memory_entity(conn, snapshot.run_id, item)
-        for artifact in snapshot.artifacts:
-            self._upsert_checkpoint_artifact_entity(conn, snapshot.run_id, artifact)
-        for step in snapshot.steps:
-            self._upsert_checkpoint_step_entity(conn, snapshot.run_id, step)
-
-    def _upsert_checkpoint_run_entities(self, conn: sqlite3.Connection, run: Run) -> None:
-        for item in run.memory.items():
-            self._upsert_checkpoint_memory_entity(conn, run.id, _encode_memory_item(item))
-        for artifact in run.artifacts.list():
-            self._upsert_checkpoint_artifact_entity(conn, run.id, _encode_artifact(artifact))
-        for step in run.state.steps:
-            self._upsert_checkpoint_step_entity(conn, run.id, _encode_step(step))
-
     def _upsert_checkpoint_memory_entity(
         self,
         conn: sqlite3.Connection,
@@ -950,6 +945,7 @@ class SQLiteRunStore:
         run_id: str,
         step: dict[str, Any],
     ) -> str:
+        step = _sqlite_step_dict(step)
         entity_hash = _stable_hash(
             {
                 "id": str(step["id"]),
@@ -1087,7 +1083,6 @@ class SQLiteRunStore:
         run: Run,
         record: RunCheckpointRecord,
     ) -> None:
-        self._upsert_checkpoint_run_entities(conn, run)
         self._delete_checkpoint_refs(conn, record.run_id, record.checkpoint_id)
         for position, item in enumerate(run.memory.items()):
             entity_hash = self._upsert_checkpoint_memory_entity(conn, run.id, _encode_memory_item(item))
@@ -1096,7 +1091,7 @@ class SQLiteRunStore:
             entity_hash = self._upsert_checkpoint_artifact_entity(conn, run.id, _encode_artifact(artifact))
             self._insert_checkpoint_ref(conn, "checkpoint_artifacts", record, position, artifact.id, entity_hash)
         for position, step in enumerate(run.state.steps):
-            entity_hash = self._upsert_checkpoint_step_entity(conn, run.id, _encode_step(step))
+            entity_hash = self._upsert_checkpoint_step_entity(conn, run.id, _encode_step(step, input_mode="metadata"))
             self._insert_checkpoint_ref(conn, "checkpoint_steps", record, position, step.id, entity_hash)
         event_position = 0
         for step in run.state.steps:
@@ -1492,21 +1487,22 @@ class SQLiteRunStore:
         return artifacts
 
     def _append_new_artifacts(self, conn: sqlite3.Connection, run: Run) -> None:
-        existing = {
-            str(row["artifact_id"])
-            for row in conn.execute("SELECT artifact_id FROM artifacts WHERE run_id = ?", (run.id,)).fetchall()
-        }
-        for artifact in run.artifacts.list():
-            if artifact.id in existing:
-                continue
+        for position, artifact in enumerate(run.artifacts.list()):
             encoded = _encode_artifact(artifact)
-            position = len(existing)
             conn.execute(
                 """
                 INSERT INTO artifacts (
                     run_id, position, artifact_id, name, kind, mime_type, uri, metadata_json, content_blob
                 )
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(run_id, artifact_id) DO UPDATE SET
+                    position=excluded.position,
+                    name=excluded.name,
+                    kind=excluded.kind,
+                    mime_type=excluded.mime_type,
+                    uri=excluded.uri,
+                    metadata_json=excluded.metadata_json,
+                    content_blob=excluded.content_blob
                 """,
                 (
                     run.id,
@@ -1520,11 +1516,11 @@ class SQLiteRunStore:
                     _json_dump(encoded.get("content")).encode("utf-8"),
                 ),
             )
-            existing.add(str(encoded["id"]))
 
     def _save_steps(self, conn: sqlite3.Connection, snapshot: RunSnapshot) -> None:
         step_ids: list[str] = []
         for position, step in enumerate(snapshot.steps):
+            step = _sqlite_step_dict(step)
             step_id = str(step["id"])
             step_ids.append(step_id)
             conn.execute(
@@ -1587,7 +1583,7 @@ class SQLiteRunStore:
         for position, step in enumerate(run.state.steps):
             if step.id in existing:
                 continue
-            encoded = _encode_step(step)
+            encoded = _encode_step(step, input_mode="metadata")
             conn.execute(
                 """
                 INSERT INTO steps (
@@ -1755,6 +1751,24 @@ def _json_load(value: Any, default: Any) -> Any:
     if value is None:
         return default
     return json.loads(value)
+
+
+def _sqlite_step_dict(step: dict[str, Any]) -> dict[str, Any]:
+    encoded = dict(step)
+    encoded["inputs"] = _sqlite_context_window_dict(encoded.get("inputs"))
+    return encoded
+
+
+def _sqlite_context_window_dict(inputs: Any) -> dict[str, Any]:
+    data = inputs if isinstance(inputs, dict) else {}
+    return {
+        "messages": [],
+        "tools": None,
+        "estimated_tokens": int(data.get("estimated_tokens") or 0),
+        "truncation_report": _encode_value(data.get("truncation_report"))
+        if data.get("truncation_report") is not None
+        else None,
+    }
 
 
 def _stable_hash(value: Any) -> str:
