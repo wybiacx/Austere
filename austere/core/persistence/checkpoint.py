@@ -23,6 +23,29 @@ class RunCheckpoint:
 
 
 @dataclass(frozen=True)
+class RunCheckpointRecord:
+    checkpoint_id: str
+    run_id: str
+    sequence: int
+    kind: CheckpointKind
+    graph_metadata: dict[str, Any] = field(default_factory=dict)
+    summary: str = ""
+    created_at: float = field(default_factory=time.time)
+
+    @classmethod
+    def from_checkpoint(cls, checkpoint: RunCheckpoint) -> RunCheckpointRecord:
+        return cls(
+            checkpoint_id=checkpoint.checkpoint_id,
+            run_id=checkpoint.run_id,
+            sequence=checkpoint.sequence,
+            kind=checkpoint.kind,
+            graph_metadata=dict(checkpoint.graph_metadata),
+            summary=checkpoint.summary,
+            created_at=checkpoint.created_at,
+        )
+
+
+@dataclass(frozen=True)
 class FileMutationOperation:
     path: str
     operation_type: WorkspaceOperationType

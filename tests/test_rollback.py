@@ -436,11 +436,15 @@ async def test_runtime_load_syncs_memory_to_latest_rollback_result(tmp_path):
     assert result.applied is True
     rollback_checkpoint = runtime.list_checkpoints()[-1]
     assert rollback_checkpoint.kind == "rollback_result"
+    rollback_snapshot = runtime.run_store.load_run_checkpoint(
+        rollback_checkpoint.run_id,
+        rollback_checkpoint.checkpoint_id,
+    ).snapshot
     runtime.memory.append_message({"role": "user", "content": "after rollback"})
     after_item = runtime.snapshot().memory[-1]
     dirty_snapshot = replace(
         runtime.snapshot(),
-        memory=[*rollback_checkpoint.snapshot.memory, stale_item, after_item],
+        memory=[*rollback_snapshot.memory, stale_item, after_item],
     )
     runtime.run_store.save(dirty_snapshot)
     restored = AgentRuntimeV2(
@@ -473,7 +477,10 @@ async def test_runtime_rollback_refreshes_saved_run_updated_at(tmp_path):
     runtime = await _started_runtime(tmp_path)
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
-    original_updated_at = checkpoint.snapshot.updated_at
+    original_updated_at = runtime.run_store.load_run_checkpoint(
+        checkpoint.run_id,
+        checkpoint.checkpoint_id,
+    ).snapshot.updated_at
 
     time.sleep(0.001)
     result = runtime.rollback(checkpoint.checkpoint_id)

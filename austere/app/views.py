@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from austere.core.context.memory_store import ItemKind, MemoryStore
-from austere.core.persistence import RunCheckpoint
+from austere.core.persistence import RunCheckpointRecord
 from austere.core.runtime.event import Event
 from austere.core.runtime.run import Run
 
@@ -238,7 +238,7 @@ def build_checkpoints_view(runtime: AgentRuntimeV2) -> CheckpointsView:
     return CheckpointsView(checkpoints=tuple(build_checkpoint_row(checkpoint) for checkpoint in checkpoints))
 
 
-def _current_rollback_baseline_checkpoint_id(checkpoints: list[RunCheckpoint]) -> str | None:
+def _current_rollback_baseline_checkpoint_id(checkpoints: list[RunCheckpointRecord]) -> str | None:
     if not checkpoints or checkpoints[-1].kind != "rollback_result":
         return None
     rollback_sequence = checkpoints[-1].sequence
@@ -248,7 +248,7 @@ def _current_rollback_baseline_checkpoint_id(checkpoints: list[RunCheckpoint]) -
     return None
 
 
-def build_checkpoint_row(checkpoint: RunCheckpoint) -> CheckpointRow:
+def build_checkpoint_row(checkpoint: RunCheckpointRecord) -> CheckpointRow:
     summary = " ".join(checkpoint.summary.split())[:70]
     created = _format_checkpoint_time(checkpoint.created_at)
     if summary:

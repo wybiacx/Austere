@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import time
@@ -7,10 +8,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from austere.core.context.memory_store import ItemKind
-from austere.core.persistence.checkpoint import RunCheckpoint, WorkspaceMutation
+from austere.core.persistence.checkpoint import CheckpointKind, RunCheckpoint, RunCheckpointRecord, WorkspaceMutation
 from austere.core.persistence.codec import (
     _decode_tool_result,
     _encode_artifact,
@@ -21,14 +22,12 @@ from austere.core.persistence.codec import (
     _encode_tool_result,
     _encode_value,
 )
-from austere.core.persistence.errors import SnapshotVersionError
+from austere.core.persistence.errors import PersistenceError, SnapshotVersionError
 from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot, SnapshotGraph
 from austere.core.persistence.store import (
     SavedRunRecord,
     _compact_text,
-    _decode_checkpoint,
     _decode_workspace_mutation,
-    _encode_checkpoint,
     _encode_workspace_mutation,
     _record_from_snapshot,
     _record_matches_workspace_keys,
@@ -248,68 +247,125 @@ class SQLiteRunStore:
 
     def save_run_checkpoint(self, checkpoint: RunCheckpoint) -> None:
         validate_run_id(checkpoint.run_id)
+        graph_metadata = _encode_value(checkpoint.graph_metadata)
+        snapshot_graph_metadata = _encode_value(checkpoint.snapshot.graph.metadata or {})
         with self._connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO run_checkpoints (
-                    run_id, checkpoint_id, sequence, kind, created_at, summary,
-                    graph_metadata_json, snapshot_json
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(run_id, checkpoint_id) DO UPDATE SET
-                    sequence=excluded.sequence,
-                    kind=excluded.kind,
-                    created_at=excluded.created_at,
-                    summary=excluded.summary,
-                    graph_metadata_json=excluded.graph_metadata_json,
-                    snapshot_json=excluded.snapshot_json
-                """,
-                (
-                    checkpoint.run_id,
-                    checkpoint.checkpoint_id,
-                    checkpoint.sequence,
-                    checkpoint.kind,
-                    checkpoint.created_at,
-                    checkpoint.summary,
-                    _json_dump(_encode_value(checkpoint.graph_metadata)),
-                    _json_dump(_encode_checkpoint(checkpoint)),
-                ),
+            self._require_existing_run(conn, checkpoint.run_id)
+            self._upsert_checkpoint_snapshot_entities(conn, checkpoint.snapshot)
+            run_created_at = self._existing_created_at(conn, checkpoint.run_id, default=checkpoint.snapshot.created_at)
+            self._upsert_checkpoint_row(
+                conn,
+                run_id=checkpoint.run_id,
+                checkpoint_id=checkpoint.checkpoint_id,
+                sequence=checkpoint.sequence,
+                kind=checkpoint.kind,
+                created_at=checkpoint.created_at,
+                summary=checkpoint.summary,
+                graph_name=checkpoint.snapshot.graph.name,
+                graph_version=checkpoint.snapshot.graph.version,
+                graph_metadata=graph_metadata,
+                snapshot_graph_metadata=snapshot_graph_metadata,
+                snapshot_created_at=checkpoint.snapshot.created_at or run_created_at,
+                snapshot_updated_at=checkpoint.snapshot.updated_at,
+                state=checkpoint.snapshot.state,
             )
+            self._replace_checkpoint_refs_from_snapshot(conn, checkpoint)
 
-    def list_run_checkpoints(self, run_id: str) -> list[RunCheckpoint]:
+    def save_run_checkpoint_marker(
+        self,
+        run: Run,
+        *,
+        checkpoint_id: str,
+        sequence: int,
+        kind: CheckpointKind,
+        graph_name: str = "",
+        graph_version: int = 1,
+        graph_metadata: dict | None = None,
+        summary: str = "",
+        created_at: float | None = None,
+    ) -> RunCheckpointRecord:
+        validate_run_id(run.id)
+        created_at = time.time() if created_at is None else created_at
+        metadata = _encode_value(graph_metadata or {})
+        state = _encode_run_state(run.state)
+        record = RunCheckpointRecord(
+            checkpoint_id=checkpoint_id,
+            run_id=run.id,
+            sequence=sequence,
+            kind=kind,
+            graph_metadata=metadata,
+            summary=summary,
+            created_at=created_at,
+        )
+        with self._connection() as conn:
+            self._require_existing_run(conn, run.id)
+            run_created_at = self._existing_created_at(conn, run.id, default=created_at)
+            self._upsert_checkpoint_row(
+                conn,
+                run_id=run.id,
+                checkpoint_id=checkpoint_id,
+                sequence=sequence,
+                kind=kind,
+                created_at=created_at,
+                summary=summary,
+                graph_name=graph_name,
+                graph_version=graph_version,
+                graph_metadata=metadata,
+                snapshot_graph_metadata=metadata,
+                snapshot_created_at=run_created_at,
+                snapshot_updated_at=created_at,
+                state=state,
+            )
+            self._replace_checkpoint_refs_from_run(conn, run, record)
+        return record
+
+    def list_run_checkpoints(self, run_id: str) -> list[RunCheckpointRecord]:
         validate_run_id(run_id)
         with self._connection() as conn:
             rows = conn.execute(
                 """
-                SELECT snapshot_json
+                SELECT checkpoint_id, run_id, sequence, kind, created_at, summary, graph_metadata_json
                 FROM run_checkpoints
                 WHERE run_id = ?
                 ORDER BY sequence
                 """,
                 (run_id,),
             ).fetchall()
-        checkpoints: list[RunCheckpoint] = []
-        for row in rows:
-            try:
-                checkpoints.append(_decode_checkpoint(_json_load(row["snapshot_json"], {})))
-            except Exception:
-                continue
-        return checkpoints
+        return [self._checkpoint_record_from_row(row) for row in rows]
 
     def load_run_checkpoint(self, run_id: str, checkpoint_id: str) -> RunCheckpoint:
         validate_run_id(run_id)
         with self._connection() as conn:
             row = conn.execute(
                 """
-                SELECT snapshot_json
+                SELECT *
                 FROM run_checkpoints
                 WHERE run_id = ? AND checkpoint_id = ?
                 """,
                 (run_id, checkpoint_id),
             ).fetchone()
-        if row is None:
-            raise FileNotFoundError(checkpoint_id)
-        return _decode_checkpoint(_json_load(row["snapshot_json"], {}))
+            if row is None:
+                raise FileNotFoundError(checkpoint_id)
+            snapshot = self._load_checkpoint_snapshot(conn, row)
+        return RunCheckpoint(
+            checkpoint_id=str(row["checkpoint_id"]),
+            run_id=str(row["run_id"]),
+            sequence=int(row["sequence"]),
+            kind=_checkpoint_kind(row["kind"]),
+            created_at=float(row["created_at"]),
+            summary=str(row["summary"] or ""),
+            graph_metadata=_json_load(row["graph_metadata_json"], {}) or {},
+            snapshot=snapshot,
+        )
+
+    def next_run_checkpoint_sequence(self, run_id: str) -> int:
+        validate_run_id(run_id)
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(sequence), 0) + 1 AS next_sequence FROM run_checkpoints WHERE run_id = ?",
+                (run_id,),
+            ).fetchone()
+        return int(row["next_sequence"] if row is not None else 1)
 
     def record_workspace_mutation(self, mutation: WorkspaceMutation) -> None:
         validate_run_id(mutation.run_id)
@@ -379,6 +435,7 @@ class SQLiteRunStore:
                 """,
                 (run_id, from_sequence),
             )
+            self._delete_orphan_checkpoint_entities(conn, run_id)
 
     def _record_from_row(self, row: sqlite3.Row) -> SavedRunRecord:
         schema_version = int(row["schema_version"])
@@ -451,6 +508,7 @@ class SQLiteRunStore:
                 );
                 CREATE TABLE IF NOT EXISTS artifacts (
                     run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                    position INTEGER NOT NULL,
                     artifact_id TEXT NOT NULL,
                     name TEXT NOT NULL,
                     kind TEXT NOT NULL,
@@ -519,9 +577,97 @@ class SQLiteRunStore:
                     kind TEXT NOT NULL,
                     created_at REAL NOT NULL,
                     summary TEXT NOT NULL,
+                    graph_name TEXT NOT NULL,
+                    graph_version INTEGER NOT NULL,
                     graph_metadata_json TEXT NOT NULL,
-                    snapshot_json TEXT NOT NULL,
+                    snapshot_graph_metadata_json TEXT NOT NULL,
+                    snapshot_created_at REAL NOT NULL,
+                    snapshot_updated_at REAL NOT NULL,
+                    state_json TEXT NOT NULL,
                     PRIMARY KEY (run_id, checkpoint_id)
+                );
+                CREATE TABLE IF NOT EXISTS checkpoint_memory_store (
+                    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                    entity_hash TEXT NOT NULL,
+                    item_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    ts REAL NOT NULL,
+                    metadata_json TEXT NOT NULL,
+                    content_json TEXT NOT NULL,
+                    PRIMARY KEY (run_id, entity_hash)
+                );
+                CREATE TABLE IF NOT EXISTS checkpoint_artifact_store (
+                    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                    entity_hash TEXT NOT NULL,
+                    artifact_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    mime_type TEXT NOT NULL,
+                    uri TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL,
+                    content_blob BLOB,
+                    PRIMARY KEY (run_id, entity_hash)
+                );
+                CREATE TABLE IF NOT EXISTS checkpoint_step_store (
+                    run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                    entity_hash TEXT NOT NULL,
+                    step_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    inputs_json TEXT NOT NULL,
+                    output_json TEXT NOT NULL,
+                    usage_json TEXT NOT NULL,
+                    duration_ms INTEGER NOT NULL,
+                    PRIMARY KEY (run_id, entity_hash)
+                );
+                CREATE TABLE IF NOT EXISTS checkpoint_memory_items (
+                    run_id TEXT NOT NULL,
+                    checkpoint_id TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    item_id TEXT NOT NULL,
+                    entity_hash TEXT NOT NULL,
+                    PRIMARY KEY (run_id, checkpoint_id, position),
+                    FOREIGN KEY (run_id, checkpoint_id)
+                        REFERENCES run_checkpoints(run_id, checkpoint_id) ON DELETE CASCADE,
+                    FOREIGN KEY (run_id, entity_hash)
+                        REFERENCES checkpoint_memory_store(run_id, entity_hash) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS checkpoint_artifacts (
+                    run_id TEXT NOT NULL,
+                    checkpoint_id TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    artifact_id TEXT NOT NULL,
+                    entity_hash TEXT NOT NULL,
+                    PRIMARY KEY (run_id, checkpoint_id, position),
+                    FOREIGN KEY (run_id, checkpoint_id)
+                        REFERENCES run_checkpoints(run_id, checkpoint_id) ON DELETE CASCADE,
+                    FOREIGN KEY (run_id, entity_hash)
+                        REFERENCES checkpoint_artifact_store(run_id, entity_hash) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS checkpoint_steps (
+                    run_id TEXT NOT NULL,
+                    checkpoint_id TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    step_id TEXT NOT NULL,
+                    entity_hash TEXT NOT NULL,
+                    PRIMARY KEY (run_id, checkpoint_id, position),
+                    FOREIGN KEY (run_id, checkpoint_id)
+                        REFERENCES run_checkpoints(run_id, checkpoint_id) ON DELETE CASCADE,
+                    FOREIGN KEY (run_id, entity_hash)
+                        REFERENCES checkpoint_step_store(run_id, entity_hash) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS checkpoint_events (
+                    run_id TEXT NOT NULL,
+                    checkpoint_id TEXT NOT NULL,
+                    scope TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    step_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    ts REAL NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    PRIMARY KEY (run_id, checkpoint_id, scope, position),
+                    FOREIGN KEY (run_id, checkpoint_id)
+                        REFERENCES run_checkpoints(run_id, checkpoint_id) ON DELETE CASCADE
                 );
                 CREATE TABLE IF NOT EXISTS workspace_mutations (
                     run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
@@ -543,9 +689,75 @@ class SQLiteRunStore:
                     ON tool_invocations(run_id, status);
                 CREATE INDEX IF NOT EXISTS idx_run_checkpoints_run_sequence
                     ON run_checkpoints(run_id, sequence);
+                CREATE INDEX IF NOT EXISTS idx_checkpoint_memory_run_checkpoint
+                    ON checkpoint_memory_items(run_id, checkpoint_id, position);
+                CREATE INDEX IF NOT EXISTS idx_checkpoint_artifacts_run_checkpoint
+                    ON checkpoint_artifacts(run_id, checkpoint_id, position);
+                CREATE INDEX IF NOT EXISTS idx_checkpoint_steps_run_checkpoint
+                    ON checkpoint_steps(run_id, checkpoint_id, position);
+                CREATE INDEX IF NOT EXISTS idx_checkpoint_events_run_checkpoint
+                    ON checkpoint_events(run_id, checkpoint_id, scope, position);
                 CREATE INDEX IF NOT EXISTS idx_workspace_mutations_run_checkpoint
                     ON workspace_mutations(run_id, checkpoint_id);
                 """
+            )
+            self._assert_schema_current(conn)
+
+    def _assert_schema_current(self, conn: sqlite3.Connection) -> None:
+        checkpoint_columns = _table_columns(conn, "run_checkpoints")
+        artifact_columns = _table_columns(conn, "artifacts")
+        if "snapshot_json" in checkpoint_columns:
+            raise PersistenceError(
+                "obsolete SQLite run store schema: run_checkpoints.snapshot_json is no longer supported; "
+                "remove ~/.austere or use a fresh --run-store-path"
+            )
+        if "memory_count" in checkpoint_columns or "step_event_count" in checkpoint_columns:
+            raise PersistenceError(
+                "obsolete SQLite run store schema: checkpoint count markers are no longer supported; "
+                "remove ~/.austere or use a fresh --run-store-path"
+            )
+        required_checkpoint_columns = {
+            "graph_name",
+            "graph_version",
+            "graph_metadata_json",
+            "snapshot_graph_metadata_json",
+            "snapshot_created_at",
+            "snapshot_updated_at",
+            "state_json",
+        }
+        if not required_checkpoint_columns.issubset(checkpoint_columns) or "position" not in artifact_columns:
+            raise PersistenceError(
+                "obsolete SQLite run store schema; remove ~/.austere or use a fresh --run-store-path"
+            )
+        required_tables = {
+            "checkpoint_memory_store",
+            "checkpoint_artifact_store",
+            "checkpoint_step_store",
+            "checkpoint_memory_items",
+            "checkpoint_artifacts",
+            "checkpoint_steps",
+            "checkpoint_events",
+        }
+        existing_tables = {
+            str(row["name"])
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        }
+        if not required_tables.issubset(existing_tables):
+            raise PersistenceError(
+                "obsolete SQLite run store schema; remove ~/.austere or use a fresh --run-store-path"
+            )
+        hash_tables = (
+            "checkpoint_memory_store",
+            "checkpoint_artifact_store",
+            "checkpoint_step_store",
+            "checkpoint_memory_items",
+            "checkpoint_artifacts",
+            "checkpoint_steps",
+        )
+        if any("entity_hash" not in _table_columns(conn, table) for table in hash_tables):
+            raise PersistenceError(
+                "obsolete SQLite run store schema: checkpoint entities are not content-addressed; "
+                "remove ~/.austere or use a fresh --run-store-path"
             )
 
     def _sqlite_run_ids(self) -> set[str]:
@@ -637,16 +849,540 @@ class SQLiteRunStore:
         self._save_steps(conn, snapshot)
         self._save_events(conn, snapshot)
 
-    def _load_memory_items(self, conn: sqlite3.Connection, run_id: str) -> list[dict[str, Any]]:
+    def _require_existing_run(self, conn: sqlite3.Connection, run_id: str) -> None:
+        row = conn.execute("SELECT 1 FROM runs WHERE run_id = ? AND deleted_at IS NULL", (run_id,)).fetchone()
+        if row is None:
+            raise FileNotFoundError(run_id)
+
+    def _upsert_checkpoint_snapshot_entities(self, conn: sqlite3.Connection, snapshot: RunSnapshot) -> None:
+        for item in snapshot.memory:
+            self._upsert_checkpoint_memory_entity(conn, snapshot.run_id, item)
+        for artifact in snapshot.artifacts:
+            self._upsert_checkpoint_artifact_entity(conn, snapshot.run_id, artifact)
+        for step in snapshot.steps:
+            self._upsert_checkpoint_step_entity(conn, snapshot.run_id, step)
+
+    def _upsert_checkpoint_run_entities(self, conn: sqlite3.Connection, run: Run) -> None:
+        for item in run.memory.items():
+            self._upsert_checkpoint_memory_entity(conn, run.id, _encode_memory_item(item))
+        for artifact in run.artifacts.list():
+            self._upsert_checkpoint_artifact_entity(conn, run.id, _encode_artifact(artifact))
+        for step in run.state.steps:
+            self._upsert_checkpoint_step_entity(conn, run.id, _encode_step(step))
+
+    def _upsert_checkpoint_memory_entity(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        item: dict[str, Any],
+    ) -> str:
+        entity_hash = _stable_hash(
+            {
+                "id": str(item["id"]),
+                "kind": str(item.get("kind", "")),
+                "ts": float(item.get("ts", 0.0)),
+                "metadata": item.get("metadata") or {},
+                "content": item.get("content"),
+            }
+        )
+        conn.execute(
+            """
+            INSERT INTO checkpoint_memory_store (
+                run_id, entity_hash, item_id, kind, ts, metadata_json, content_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(run_id, entity_hash) DO NOTHING
+            """,
+            (
+                run_id,
+                entity_hash,
+                str(item["id"]),
+                str(item.get("kind", "")),
+                float(item.get("ts", 0.0)),
+                _json_dump(item.get("metadata") or {}),
+                _json_dump(item.get("content")),
+            ),
+        )
+        return entity_hash
+
+    def _upsert_checkpoint_artifact_entity(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        artifact: dict[str, Any],
+    ) -> str:
+        entity_hash = _stable_hash(
+            {
+                "id": str(artifact["id"]),
+                "name": str(artifact.get("name", "")),
+                "kind": str(artifact.get("kind", "file")),
+                "mime_type": str(artifact.get("mime_type", "")),
+                "uri": str(artifact.get("uri", "")),
+                "metadata": artifact.get("metadata") or {},
+                "content": artifact.get("content"),
+            }
+        )
+        conn.execute(
+            """
+            INSERT INTO checkpoint_artifact_store (
+                run_id, entity_hash, artifact_id, name, kind, mime_type, uri, metadata_json, content_blob
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(run_id, entity_hash) DO NOTHING
+            """,
+            (
+                run_id,
+                entity_hash,
+                str(artifact["id"]),
+                str(artifact.get("name", "")),
+                str(artifact.get("kind", "file")),
+                str(artifact.get("mime_type", "")),
+                str(artifact.get("uri", "")),
+                _json_dump(artifact.get("metadata") or {}),
+                _json_dump(artifact.get("content")).encode("utf-8"),
+            ),
+        )
+        return entity_hash
+
+    def _upsert_checkpoint_step_entity(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        step: dict[str, Any],
+    ) -> str:
+        entity_hash = _stable_hash(
+            {
+                "id": str(step["id"]),
+                "node_id": str(step.get("node_id", "")),
+                "inputs": step.get("inputs") or {},
+                "output": step.get("output") or {},
+                "usage": step.get("usage") or {},
+                "duration_ms": int(step.get("duration_ms", 0)),
+            }
+        )
+        conn.execute(
+            """
+            INSERT INTO checkpoint_step_store (
+                run_id, entity_hash, step_id, node_id, inputs_json, output_json, usage_json, duration_ms
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(run_id, entity_hash) DO NOTHING
+            """,
+            (
+                run_id,
+                entity_hash,
+                str(step["id"]),
+                str(step.get("node_id", "")),
+                _json_dump(step.get("inputs") or {}),
+                _json_dump(step.get("output") or {}),
+                _json_dump(step.get("usage") or {}),
+                int(step.get("duration_ms", 0)),
+            ),
+        )
+        return entity_hash
+
+    def _upsert_checkpoint_row(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        run_id: str,
+        checkpoint_id: str,
+        sequence: int,
+        kind: CheckpointKind,
+        created_at: float,
+        summary: str,
+        graph_name: str,
+        graph_version: int,
+        graph_metadata: dict[str, Any],
+        snapshot_graph_metadata: dict[str, Any],
+        snapshot_created_at: float,
+        snapshot_updated_at: float,
+        state: dict[str, Any],
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO run_checkpoints (
+                run_id, checkpoint_id, sequence, kind, created_at, summary,
+                graph_name, graph_version, graph_metadata_json, snapshot_graph_metadata_json,
+                snapshot_created_at, snapshot_updated_at, state_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(run_id, checkpoint_id) DO UPDATE SET
+                sequence=excluded.sequence,
+                kind=excluded.kind,
+                created_at=excluded.created_at,
+                summary=excluded.summary,
+                graph_name=excluded.graph_name,
+                graph_version=excluded.graph_version,
+                graph_metadata_json=excluded.graph_metadata_json,
+                snapshot_graph_metadata_json=excluded.snapshot_graph_metadata_json,
+                snapshot_created_at=excluded.snapshot_created_at,
+                snapshot_updated_at=excluded.snapshot_updated_at,
+                state_json=excluded.state_json
+            """,
+            (
+                run_id,
+                checkpoint_id,
+                sequence,
+                kind,
+                created_at,
+                summary,
+                graph_name,
+                graph_version,
+                _json_dump(graph_metadata),
+                _json_dump(snapshot_graph_metadata),
+                snapshot_created_at,
+                snapshot_updated_at,
+                _json_dump(state),
+            ),
+        )
+
+    def _replace_checkpoint_refs_from_snapshot(
+        self,
+        conn: sqlite3.Connection,
+        checkpoint: RunCheckpoint,
+    ) -> None:
+        self._delete_checkpoint_refs(conn, checkpoint.run_id, checkpoint.checkpoint_id)
+        for position, item in enumerate(checkpoint.snapshot.memory):
+            entity_hash = self._upsert_checkpoint_memory_entity(conn, checkpoint.run_id, item)
+            self._insert_checkpoint_ref(
+                conn,
+                "checkpoint_memory_items",
+                checkpoint,
+                position,
+                str(item["id"]),
+                entity_hash,
+            )
+        for position, artifact in enumerate(checkpoint.snapshot.artifacts):
+            entity_hash = self._upsert_checkpoint_artifact_entity(conn, checkpoint.run_id, artifact)
+            self._insert_checkpoint_ref(
+                conn,
+                "checkpoint_artifacts",
+                checkpoint,
+                position,
+                str(artifact["id"]),
+                entity_hash,
+            )
+        for position, step in enumerate(checkpoint.snapshot.steps):
+            entity_hash = self._upsert_checkpoint_step_entity(conn, checkpoint.run_id, step)
+            self._insert_checkpoint_ref(
+                conn,
+                "checkpoint_steps",
+                checkpoint,
+                position,
+                str(step["id"]),
+                entity_hash,
+            )
+        event_position = 0
+        for step in checkpoint.snapshot.steps:
+            for event in step.get("events", []):
+                self._insert_checkpoint_event(conn, checkpoint, "step", event_position, event)
+                event_position += 1
+        for position, event in enumerate(checkpoint.snapshot.events):
+            self._insert_checkpoint_event(conn, checkpoint, "run", position, event)
+
+    def _replace_checkpoint_refs_from_run(
+        self,
+        conn: sqlite3.Connection,
+        run: Run,
+        record: RunCheckpointRecord,
+    ) -> None:
+        self._upsert_checkpoint_run_entities(conn, run)
+        self._delete_checkpoint_refs(conn, record.run_id, record.checkpoint_id)
+        for position, item in enumerate(run.memory.items()):
+            entity_hash = self._upsert_checkpoint_memory_entity(conn, run.id, _encode_memory_item(item))
+            self._insert_checkpoint_ref(conn, "checkpoint_memory_items", record, position, item.id, entity_hash)
+        for position, artifact in enumerate(run.artifacts.list()):
+            entity_hash = self._upsert_checkpoint_artifact_entity(conn, run.id, _encode_artifact(artifact))
+            self._insert_checkpoint_ref(conn, "checkpoint_artifacts", record, position, artifact.id, entity_hash)
+        for position, step in enumerate(run.state.steps):
+            entity_hash = self._upsert_checkpoint_step_entity(conn, run.id, _encode_step(step))
+            self._insert_checkpoint_ref(conn, "checkpoint_steps", record, position, step.id, entity_hash)
+        event_position = 0
+        for step in run.state.steps:
+            for event in step.events:
+                self._insert_checkpoint_event(conn, record, "step", event_position, _encode_event(event))
+                event_position += 1
+        for position, event in enumerate(event for event in run.events if not event.step_id):
+            self._insert_checkpoint_event(conn, record, "run", position, _encode_event(event))
+
+    def _delete_checkpoint_refs(self, conn: sqlite3.Connection, run_id: str, checkpoint_id: str) -> None:
+        for table in (
+            "checkpoint_events",
+            "checkpoint_steps",
+            "checkpoint_artifacts",
+            "checkpoint_memory_items",
+        ):
+            conn.execute(f"DELETE FROM {table} WHERE run_id = ? AND checkpoint_id = ?", (run_id, checkpoint_id))
+
+    def _delete_orphan_checkpoint_entities(self, conn: sqlite3.Connection, run_id: str) -> None:
+        conn.execute(
+            """
+            DELETE FROM checkpoint_memory_store
+            WHERE run_id = ?
+              AND entity_hash NOT IN (
+                SELECT entity_hash FROM checkpoint_memory_items WHERE run_id = ?
+              )
+            """,
+            (run_id, run_id),
+        )
+        conn.execute(
+            """
+            DELETE FROM checkpoint_artifact_store
+            WHERE run_id = ?
+              AND entity_hash NOT IN (
+                SELECT entity_hash FROM checkpoint_artifacts WHERE run_id = ?
+              )
+            """,
+            (run_id, run_id),
+        )
+        conn.execute(
+            """
+            DELETE FROM checkpoint_step_store
+            WHERE run_id = ?
+              AND entity_hash NOT IN (
+                SELECT entity_hash FROM checkpoint_steps WHERE run_id = ?
+              )
+            """,
+            (run_id, run_id),
+        )
+
+    def _insert_checkpoint_ref(
+        self,
+        conn: sqlite3.Connection,
+        table: str,
+        checkpoint: RunCheckpoint | RunCheckpointRecord,
+        position: int,
+        entity_id: str,
+        entity_hash: str,
+    ) -> None:
+        column = {
+            "checkpoint_memory_items": "item_id",
+            "checkpoint_artifacts": "artifact_id",
+            "checkpoint_steps": "step_id",
+        }[table]
+        conn.execute(
+            f"""
+            INSERT INTO {table} (run_id, checkpoint_id, position, {column}, entity_hash)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (checkpoint.run_id, checkpoint.checkpoint_id, position, entity_id, entity_hash),
+        )
+
+    def _insert_checkpoint_event(
+        self,
+        conn: sqlite3.Connection,
+        checkpoint: RunCheckpoint | RunCheckpointRecord,
+        scope: str,
+        position: int,
+        event: dict[str, Any],
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO checkpoint_events (
+                run_id, checkpoint_id, scope, position, step_id, node_id, kind, ts, payload_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                checkpoint.run_id,
+                checkpoint.checkpoint_id,
+                scope,
+                position,
+                str(event.get("step_id", "")),
+                str(event.get("node_id", "")),
+                str(event.get("kind", "")),
+                float(event.get("ts", 0.0)),
+                _json_dump(event.get("payload") or {}),
+            ),
+        )
+
+    def _checkpoint_record_from_row(self, row: sqlite3.Row) -> RunCheckpointRecord:
+        return RunCheckpointRecord(
+            checkpoint_id=str(row["checkpoint_id"]),
+            run_id=str(row["run_id"]),
+            sequence=int(row["sequence"]),
+            kind=_checkpoint_kind(row["kind"]),
+            created_at=float(row["created_at"]),
+            summary=str(row["summary"] or ""),
+            graph_metadata=_json_load(row["graph_metadata_json"], {}) or {},
+        )
+
+    def _load_checkpoint_snapshot(self, conn: sqlite3.Connection, row: sqlite3.Row) -> RunSnapshot:
+        run_id = str(row["run_id"])
+        checkpoint_id = str(row["checkpoint_id"])
+        memory = self._load_checkpoint_memory_items(conn, run_id, checkpoint_id)
+        artifacts = self._load_checkpoint_artifacts(conn, run_id, checkpoint_id)
+        steps = self._load_checkpoint_steps(conn, run_id, checkpoint_id)
+        self._attach_checkpoint_step_events(conn, run_id, checkpoint_id, steps)
+        events = self._load_checkpoint_run_events(conn, run_id, checkpoint_id)
+        return RunSnapshot(
+            schema_version=SNAPSHOT_SCHEMA_VERSION,
+            run_id=run_id,
+            graph=SnapshotGraph(
+                name=str(row["graph_name"]),
+                version=int(row["graph_version"]),
+                metadata=_json_load(row["snapshot_graph_metadata_json"], {}) or {},
+            ),
+            created_at=float(row["snapshot_created_at"]),
+            updated_at=float(row["snapshot_updated_at"]),
+            state=_json_load(row["state_json"], {}) or {},
+            memory=memory,
+            artifacts=artifacts,
+            steps=steps,
+            events=events,
+        )
+
+    def _load_checkpoint_memory_items(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        checkpoint_id: str,
+    ) -> list[dict[str, Any]]:
         rows = conn.execute(
             """
+            SELECT m.item_id, m.kind, m.ts, m.metadata_json, m.content_json
+            FROM checkpoint_memory_items AS c
+            JOIN checkpoint_memory_store AS m
+              ON m.run_id = c.run_id AND m.entity_hash = c.entity_hash
+            WHERE c.run_id = ? AND c.checkpoint_id = ?
+            ORDER BY c.position
+            """,
+            (run_id, checkpoint_id),
+        ).fetchall()
+        return [
+            {
+                "id": str(row["item_id"]),
+                "kind": str(row["kind"]),
+                "content": _json_load(row["content_json"], None),
+                "metadata": _json_load(row["metadata_json"], {}),
+                "ts": float(row["ts"]),
+            }
+            for row in rows
+        ]
+
+    def _load_checkpoint_artifacts(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        checkpoint_id: str,
+    ) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """
+            SELECT a.artifact_id, a.name, a.kind, a.mime_type, a.uri, a.metadata_json, a.content_blob
+            FROM checkpoint_artifacts AS c
+            JOIN checkpoint_artifact_store AS a
+              ON a.run_id = c.run_id AND a.entity_hash = c.entity_hash
+            WHERE c.run_id = ? AND c.checkpoint_id = ?
+            ORDER BY c.position
+            """,
+            (run_id, checkpoint_id),
+        ).fetchall()
+        artifacts: list[dict[str, Any]] = []
+        for row in rows:
+            content_blob = row["content_blob"]
+            content_json = content_blob.decode("utf-8") if isinstance(content_blob, bytes) else content_blob
+            artifacts.append(
+                {
+                    "id": str(row["artifact_id"]),
+                    "name": str(row["name"]),
+                    "kind": str(row["kind"]),
+                    "mime_type": str(row["mime_type"]),
+                    "uri": str(row["uri"]),
+                    "content": _json_load(content_json, None),
+                    "metadata": _json_load(row["metadata_json"], {}),
+                }
+            )
+        return artifacts
+
+    def _load_checkpoint_steps(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        checkpoint_id: str,
+    ) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """
+            SELECT s.step_id, s.node_id, s.inputs_json, s.output_json, s.usage_json, s.duration_ms
+            FROM checkpoint_steps AS c
+            JOIN checkpoint_step_store AS s
+              ON s.run_id = c.run_id AND s.entity_hash = c.entity_hash
+            WHERE c.run_id = ? AND c.checkpoint_id = ?
+            ORDER BY c.position
+            """,
+            (run_id, checkpoint_id),
+        ).fetchall()
+        return [
+            {
+                "id": str(row["step_id"]),
+                "node_id": str(row["node_id"]),
+                "inputs": _json_load(row["inputs_json"], {}),
+                "output": _json_load(row["output_json"], {}),
+                "usage": _json_load(row["usage_json"], {}),
+                "duration_ms": int(row["duration_ms"]),
+                "events": [],
+            }
+            for row in rows
+        ]
+
+    def _attach_checkpoint_step_events(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        checkpoint_id: str,
+        steps: list[dict[str, Any]],
+    ) -> None:
+        by_step_id = {str(step["id"]): step for step in steps}
+        rows = conn.execute(
+            """
+            SELECT step_id, node_id, kind, ts, payload_json
+            FROM checkpoint_events
+            WHERE run_id = ? AND checkpoint_id = ? AND scope = 'step'
+            ORDER BY position
+            """,
+            (run_id, checkpoint_id),
+        ).fetchall()
+        for row in rows:
+            step = by_step_id.get(str(row["step_id"]))
+            if step is None:
+                continue
+            step["events"].append(_event_from_row(row, run_id))
+
+    def _load_checkpoint_run_events(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        checkpoint_id: str,
+    ) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """
+            SELECT step_id, node_id, kind, ts, payload_json
+            FROM checkpoint_events
+            WHERE run_id = ? AND checkpoint_id = ? AND scope = 'run'
+            ORDER BY position
+            """,
+            (run_id, checkpoint_id),
+        ).fetchall()
+        return [_event_from_row(row, run_id) for row in rows]
+
+    def _load_memory_items(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        *,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        sql = """
             SELECT item_id, kind, ts, metadata_json, content_json
             FROM memory_items
             WHERE run_id = ?
             ORDER BY position
-            """,
-            (run_id,),
-        ).fetchall()
+        """
+        params: tuple[Any, ...] = (run_id,)
+        if limit is not None:
+            sql += " LIMIT ?"
+            params = (run_id, limit)
+        rows = conn.execute(sql, params).fetchall()
         return [
             {
                 "id": str(row["item_id"]),
@@ -690,13 +1426,15 @@ class SQLiteRunStore:
         for artifact in snapshot.artifacts:
             artifact_id = str(artifact["id"])
             artifact_ids.append(artifact_id)
+            position = len(artifact_ids) - 1
             conn.execute(
                 """
                 INSERT INTO artifacts (
-                    run_id, artifact_id, name, kind, mime_type, uri, metadata_json, content_blob
+                    run_id, position, artifact_id, name, kind, mime_type, uri, metadata_json, content_blob
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(run_id, artifact_id) DO UPDATE SET
+                    position=excluded.position,
                     name=excluded.name,
                     kind=excluded.kind,
                     mime_type=excluded.mime_type,
@@ -706,6 +1444,7 @@ class SQLiteRunStore:
                 """,
                 (
                     snapshot.run_id,
+                    position,
                     artifact_id,
                     str(artifact.get("name", "")),
                     str(artifact.get("kind", "file")),
@@ -717,16 +1456,24 @@ class SQLiteRunStore:
             )
         self._delete_missing(conn, "artifacts", "artifact_id", snapshot.run_id, artifact_ids)
 
-    def _load_artifacts(self, conn: sqlite3.Connection, run_id: str) -> list[dict[str, Any]]:
-        rows = conn.execute(
-            """
+    def _load_artifacts(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        *,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        sql = """
             SELECT artifact_id, name, kind, mime_type, uri, metadata_json, content_blob
             FROM artifacts
             WHERE run_id = ?
-            ORDER BY artifact_id
-            """,
-            (run_id,),
-        ).fetchall()
+            ORDER BY position
+        """
+        params: tuple[Any, ...] = (run_id,)
+        if limit is not None:
+            sql += " LIMIT ?"
+            params = (run_id, limit)
+        rows = conn.execute(sql, params).fetchall()
         artifacts: list[dict[str, Any]] = []
         for row in rows:
             content_blob = row["content_blob"]
@@ -753,15 +1500,17 @@ class SQLiteRunStore:
             if artifact.id in existing:
                 continue
             encoded = _encode_artifact(artifact)
+            position = len(existing)
             conn.execute(
                 """
                 INSERT INTO artifacts (
-                    run_id, artifact_id, name, kind, mime_type, uri, metadata_json, content_blob
+                    run_id, position, artifact_id, name, kind, mime_type, uri, metadata_json, content_blob
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     run.id,
+                    position,
                     encoded["id"],
                     str(encoded.get("name", "")),
                     str(encoded.get("kind", "file")),
@@ -771,6 +1520,7 @@ class SQLiteRunStore:
                     _json_dump(encoded.get("content")).encode("utf-8"),
                 ),
             )
+            existing.add(str(encoded["id"]))
 
     def _save_steps(self, conn: sqlite3.Connection, snapshot: RunSnapshot) -> None:
         step_ids: list[str] = []
@@ -804,16 +1554,18 @@ class SQLiteRunStore:
             )
         self._delete_missing(conn, "steps", "step_id", snapshot.run_id, step_ids)
 
-    def _load_steps(self, conn: sqlite3.Connection, run_id: str) -> list[dict[str, Any]]:
-        rows = conn.execute(
-            """
+    def _load_steps(self, conn: sqlite3.Connection, run_id: str, *, limit: int | None = None) -> list[dict[str, Any]]:
+        sql = """
             SELECT step_id, node_id, inputs_json, output_json, usage_json, duration_ms
             FROM steps
             WHERE run_id = ?
             ORDER BY position
-            """,
-            (run_id,),
-        ).fetchall()
+        """
+        params: tuple[Any, ...] = (run_id,)
+        if limit is not None:
+            sql += " LIMIT ?"
+            params = (run_id, limit)
+        rows = conn.execute(sql, params).fetchall()
         return [
             {
                 "id": str(row["step_id"]),
@@ -897,33 +1649,50 @@ class SQLiteRunStore:
             ),
         )
 
-    def _attach_step_events(self, conn: sqlite3.Connection, run_id: str, steps: list[dict[str, Any]]) -> None:
+    def _attach_step_events(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        steps: list[dict[str, Any]],
+        *,
+        limit: int | None = None,
+    ) -> None:
         by_step_id = {str(step["id"]): step for step in steps}
-        rows = conn.execute(
-            """
+        sql = """
             SELECT step_id, node_id, kind, ts, payload_json
             FROM events
             WHERE run_id = ? AND scope = 'step'
             ORDER BY position
-            """,
-            (run_id,),
-        ).fetchall()
+        """
+        params: tuple[Any, ...] = (run_id,)
+        if limit is not None:
+            sql += " LIMIT ?"
+            params = (run_id, limit)
+        rows = conn.execute(sql, params).fetchall()
         for row in rows:
             step = by_step_id.get(str(row["step_id"]))
             if step is None:
                 continue
             step["events"].append(_event_from_row(row, run_id))
 
-    def _load_run_events(self, conn: sqlite3.Connection, run_id: str) -> list[dict[str, Any]]:
-        rows = conn.execute(
-            """
+    def _load_run_events(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        *,
+        limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        sql = """
             SELECT step_id, node_id, kind, ts, payload_json
             FROM events
             WHERE run_id = ? AND scope = 'run'
             ORDER BY position
-            """,
-            (run_id,),
-        ).fetchall()
+        """
+        params: tuple[Any, ...] = (run_id,)
+        if limit is not None:
+            sql += " LIMIT ?"
+            params = (run_id, limit)
+        rows = conn.execute(sql, params).fetchall()
         return [_event_from_row(row, run_id) for row in rows]
 
     def _append_new_events(self, conn: sqlite3.Connection, run: Run) -> None:
@@ -986,6 +1755,22 @@ def _json_load(value: Any, default: Any) -> Any:
     if value is None:
         return default
     return json.loads(value)
+
+
+def _stable_hash(value: Any) -> str:
+    payload = _json_dump(_encode_value(value)).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {str(row["name"]) for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+
+def _checkpoint_kind(value: Any) -> CheckpointKind:
+    kind = str(value)
+    if kind not in {"turn_start", "node_boundary", "manual_save", "rollback_result"}:
+        raise ValueError(f"invalid checkpoint kind: {kind!r}")
+    return cast(CheckpointKind, kind)
 
 
 class SQLiteToolInvocationJournal:

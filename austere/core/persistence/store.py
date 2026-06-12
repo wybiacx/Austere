@@ -8,7 +8,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
-from austere.core.persistence.checkpoint import FileMutationOperation, RunCheckpoint, WorkspaceMutation
+from austere.core.persistence.checkpoint import (
+    CheckpointKind,
+    FileMutationOperation,
+    RunCheckpoint,
+    RunCheckpointRecord,
+    WorkspaceMutation,
+)
 from austere.core.persistence.codec import (
     _decode_tool_result,
     _decode_value,
@@ -69,9 +75,11 @@ class RunStore(Protocol):
 
     def save_run_checkpoint(self, checkpoint: RunCheckpoint) -> None: ...
 
-    def list_run_checkpoints(self, run_id: str) -> list[RunCheckpoint]: ...
+    def list_run_checkpoints(self, run_id: str) -> list[RunCheckpointRecord]: ...
 
     def load_run_checkpoint(self, run_id: str, checkpoint_id: str) -> RunCheckpoint: ...
+
+    def next_run_checkpoint_sequence(self, run_id: str) -> int: ...
 
     def record_workspace_mutation(self, mutation: WorkspaceMutation) -> None: ...
 
@@ -90,6 +98,20 @@ class IncrementalRunStore(RunStore, Protocol):
         graph_version: int = 1,
         graph_metadata: dict | None = None,
     ) -> None: ...
+
+    def save_run_checkpoint_marker(
+        self,
+        run: Run,
+        *,
+        checkpoint_id: str,
+        sequence: int,
+        kind: CheckpointKind,
+        graph_name: str = "",
+        graph_version: int = 1,
+        graph_metadata: dict | None = None,
+        summary: str = "",
+        created_at: float | None = None,
+    ) -> RunCheckpointRecord: ...
 
 
 @dataclass
@@ -198,23 +220,36 @@ class FileRunStore:
         )
         os.replace(tmp, target)
 
-    def list_run_checkpoints(self, run_id: str) -> list[RunCheckpoint]:
+    def list_run_checkpoints(self, run_id: str) -> list[RunCheckpointRecord]:
         checkpoint_dir = self._run_dir(run_id) / "checkpoints"
         if not checkpoint_dir.exists():
             return []
-        checkpoints: list[RunCheckpoint] = []
+        checkpoints: list[RunCheckpointRecord] = []
         for path in sorted(checkpoint_dir.glob("*.json")):
             try:
-                checkpoints.append(_decode_checkpoint(json.loads(path.read_text(encoding="utf-8"))))
+                checkpoint = _decode_checkpoint(json.loads(path.read_text(encoding="utf-8")))
+                checkpoints.append(RunCheckpointRecord.from_checkpoint(checkpoint))
             except Exception:
                 continue
         return sorted(checkpoints, key=lambda checkpoint: checkpoint.sequence)
 
     def load_run_checkpoint(self, run_id: str, checkpoint_id: str) -> RunCheckpoint:
-        for checkpoint in self.list_run_checkpoints(run_id):
-            if checkpoint.checkpoint_id == checkpoint_id:
-                return checkpoint
+        checkpoint_dir = self._run_dir(run_id) / "checkpoints"
+        if checkpoint_dir.exists():
+            for path in sorted(checkpoint_dir.glob("*.json")):
+                try:
+                    checkpoint = _decode_checkpoint(json.loads(path.read_text(encoding="utf-8")))
+                except Exception:
+                    continue
+                if checkpoint.checkpoint_id == checkpoint_id:
+                    return checkpoint
         raise FileNotFoundError(checkpoint_id)
+
+    def next_run_checkpoint_sequence(self, run_id: str) -> int:
+        checkpoints = self.list_run_checkpoints(run_id)
+        if not checkpoints:
+            return 1
+        return max(checkpoint.sequence for checkpoint in checkpoints) + 1
 
     def record_workspace_mutation(self, mutation: WorkspaceMutation) -> None:
         path = self._mutation_path(mutation.run_id)

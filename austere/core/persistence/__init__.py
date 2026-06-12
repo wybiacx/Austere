@@ -1,4 +1,9 @@
-from austere.core.persistence.checkpoint import FileMutationOperation, RunCheckpoint, WorkspaceMutation
+from austere.core.persistence.checkpoint import (
+    FileMutationOperation,
+    RunCheckpoint,
+    RunCheckpointRecord,
+    WorkspaceMutation,
+)
 from austere.core.persistence.codec import (
     restore_run,
     snapshot_from_dict,
@@ -27,6 +32,7 @@ __all__ = [
     "IncrementalRunStore",
     "PersistenceError",
     "RunCheckpoint",
+    "RunCheckpointRecord",
     "RunSnapshot",
     "RunStore",
     "SNAPSHOT_SCHEMA_VERSION",

@@ -11,6 +11,7 @@ from austere.app.config import resolve_config, resolve_model_name
 from austere.app.runtime import AgentRuntimeV2, _build_default_policy
 from austere.core.persistence import (
     RunCheckpoint,
+    RunCheckpointRecord,
     RunSnapshot,
     RunStore,
     SavedRunRecord,
@@ -87,14 +88,20 @@ class InMemoryRunStore:
         self._checkpoints[checkpoint.run_id].append(checkpoint)
         self._checkpoints[checkpoint.run_id].sort(key=lambda item: item.sequence)
 
-    def list_run_checkpoints(self, run_id: str) -> list[RunCheckpoint]:
-        return list(self._checkpoints.get(run_id, []))
+    def list_run_checkpoints(self, run_id: str) -> list[RunCheckpointRecord]:
+        return [RunCheckpointRecord.from_checkpoint(checkpoint) for checkpoint in self._checkpoints.get(run_id, [])]
 
     def load_run_checkpoint(self, run_id: str, checkpoint_id: str) -> RunCheckpoint:
-        for checkpoint in self.list_run_checkpoints(run_id):
+        for checkpoint in self._checkpoints.get(run_id, []):
             if checkpoint.checkpoint_id == checkpoint_id:
                 return checkpoint
         raise FileNotFoundError(checkpoint_id)
+
+    def next_run_checkpoint_sequence(self, run_id: str) -> int:
+        checkpoints = self.list_run_checkpoints(run_id)
+        if not checkpoints:
+            return 1
+        return max(checkpoint.sequence for checkpoint in checkpoints) + 1
 
     def record_workspace_mutation(self, mutation: WorkspaceMutation) -> None:
         mutations = self._mutations.setdefault(mutation.run_id, [])

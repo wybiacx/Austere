@@ -20,6 +20,7 @@ from austere.core.persistence import (
     FileToolInvocationJournal,
     IncrementalRunStore,
     RunCheckpoint,
+    RunCheckpointRecord,
     RunSnapshot,
     RunStore,
     SavedRunRecord,
@@ -407,9 +408,32 @@ class AgentRuntimeV2:
         snapshot: RunSnapshot | None = None,
         projection_saved: bool = False,
         summary: str | None = None,
-    ) -> RunCheckpoint | None:
+    ) -> RunCheckpointRecord | None:
         if not self.autosave and kind != "manual_save":
             return None
+        if isinstance(self.run_store, IncrementalRunStore) and snapshot is None:
+            if not projection_saved:
+                self.run_store.save_checkpoint(
+                    self.run,
+                    graph_name=graph_name,
+                    graph_version=graph_version,
+                    graph_metadata=self._snapshot_metadata(),
+                )
+            sequence = self._next_checkpoint_sequence(self.run.id)
+            created_at = time.time()
+            record = self.run_store.save_run_checkpoint_marker(
+                self.run,
+                checkpoint_id=f"{sequence:06d}-{uuid.uuid4().hex[:8]}",
+                sequence=sequence,
+                kind=kind,  # type: ignore[arg-type]
+                graph_name=graph_name,
+                graph_version=graph_version,
+                graph_metadata=self._snapshot_metadata(),
+                summary=summary if summary is not None else self._checkpoint_summary_from_run(self.run),
+                created_at=created_at,
+            )
+            self._active_checkpoint_id = record.checkpoint_id
+            return record
         snapshot = snapshot or self.snapshot(graph_name=graph_name, graph_version=graph_version)
         if not projection_saved:
             self.run_store.save(snapshot)
@@ -425,13 +449,10 @@ class AgentRuntimeV2:
         )
         self.run_store.save_run_checkpoint(checkpoint)
         self._active_checkpoint_id = checkpoint.checkpoint_id
-        return checkpoint
+        return RunCheckpointRecord.from_checkpoint(checkpoint)
 
     def _next_checkpoint_sequence(self, run_id: str) -> int:
-        checkpoints = self.run_store.list_run_checkpoints(run_id)
-        if not checkpoints:
-            return 1
-        return max(checkpoint.sequence for checkpoint in checkpoints) + 1
+        return self.run_store.next_run_checkpoint_sequence(run_id)
 
     def _checkpoint_summary(self, snapshot: RunSnapshot) -> str:
         for item in reversed(snapshot.memory):
@@ -443,13 +464,24 @@ class AgentRuntimeV2:
                         return " ".join(text.split())[:160]
         return ""
 
+    def _checkpoint_summary_from_run(self, run: Run) -> str:
+        for item in reversed(list(run.memory.items())):
+            if item.kind != ItemKind.MESSAGE:
+                continue
+            content = item.content
+            if isinstance(content, dict) and content.get("role") == "user":
+                text = content.get("content")
+                if isinstance(text, str) and text.strip():
+                    return " ".join(text.split())[:160]
+        return ""
+
     def _input_checkpoint_summary(self, user_input: str) -> str:
         return " ".join(user_input.split())[:160]
 
-    def list_checkpoints(self, run_id: str | None = None) -> list[RunCheckpoint]:
+    def list_checkpoints(self, run_id: str | None = None) -> list[RunCheckpointRecord]:
         return self.run_store.list_run_checkpoints(run_id or self.run.id)
 
-    def latest_turn_checkpoint(self) -> RunCheckpoint | None:
+    def latest_turn_checkpoint(self) -> RunCheckpointRecord | None:
         for checkpoint in reversed(self.list_checkpoints()):
             if checkpoint.kind == "turn_start":
                 return checkpoint
@@ -577,7 +609,7 @@ class AgentRuntimeV2:
     def _sync_loaded_snapshot_to_latest_rollback(
         self,
         snapshot: RunSnapshot,
-        checkpoints: list[RunCheckpoint],
+        checkpoints: list[RunCheckpointRecord],
     ) -> RunSnapshot:
         rollback_checkpoint = next(
             (checkpoint for checkpoint in reversed(checkpoints) if checkpoint.kind == "rollback_result"),
@@ -585,7 +617,11 @@ class AgentRuntimeV2:
         )
         if rollback_checkpoint is None:
             return snapshot
-        baseline_ids = {str(item.get("id", "")) for item in rollback_checkpoint.snapshot.memory}
+        rollback_snapshot = self.run_store.load_run_checkpoint(
+            rollback_checkpoint.run_id,
+            rollback_checkpoint.checkpoint_id,
+        ).snapshot
+        baseline_ids = {str(item.get("id", "")) for item in rollback_snapshot.memory}
         repaired_memory = [
             item
             for item in snapshot.memory

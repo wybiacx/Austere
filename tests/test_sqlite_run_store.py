@@ -11,6 +11,7 @@ from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.persistence import (
     FileMutationOperation,
+    PersistenceError,
     RunCheckpoint,
     SQLiteRunStore,
     SQLiteToolInvocationJournal,
@@ -319,6 +320,114 @@ def test_sqlite_run_store_marks_unsupported_schema_version_as_corrupted(tmp_path
     assert records[0].graph_name == "sqlite"
 
 
+def test_sqlite_run_store_rejects_obsolete_checkpoint_schema(tmp_path):
+    db_path = tmp_path / "runs.sqlite3"
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE runs (
+                run_id TEXT PRIMARY KEY,
+                schema_version INTEGER NOT NULL,
+                graph_name TEXT NOT NULL,
+                graph_version INTEGER NOT NULL,
+                graph_metadata_json TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                status TEXT NOT NULL,
+                current_node TEXT NOT NULL,
+                workspace TEXT NOT NULL,
+                workspaces_json TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                deleted_at REAL
+            );
+            CREATE TABLE artifacts (
+                run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                artifact_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                mime_type TEXT NOT NULL,
+                uri TEXT NOT NULL,
+                metadata_json TEXT NOT NULL,
+                content_blob BLOB,
+                PRIMARY KEY (run_id, artifact_id)
+            );
+            CREATE TABLE run_checkpoints (
+                run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                checkpoint_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                summary TEXT NOT NULL,
+                graph_metadata_json TEXT NOT NULL,
+                snapshot_json TEXT NOT NULL,
+                PRIMARY KEY (run_id, checkpoint_id)
+            );
+            """
+        )
+
+    with pytest.raises(PersistenceError, match="obsolete SQLite run store schema"):
+        SQLiteRunStore(db_path)
+
+
+def test_sqlite_run_store_rejects_count_marker_checkpoint_schema(tmp_path):
+    db_path = tmp_path / "runs.sqlite3"
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE runs (
+                run_id TEXT PRIMARY KEY,
+                schema_version INTEGER NOT NULL,
+                graph_name TEXT NOT NULL,
+                graph_version INTEGER NOT NULL,
+                graph_metadata_json TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                status TEXT NOT NULL,
+                current_node TEXT NOT NULL,
+                workspace TEXT NOT NULL,
+                workspaces_json TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                deleted_at REAL
+            );
+            CREATE TABLE artifacts (
+                run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                artifact_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                mime_type TEXT NOT NULL,
+                uri TEXT NOT NULL,
+                metadata_json TEXT NOT NULL,
+                content_blob BLOB,
+                PRIMARY KEY (run_id, artifact_id)
+            );
+            CREATE TABLE run_checkpoints (
+                run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+                checkpoint_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                created_at REAL NOT NULL,
+                summary TEXT NOT NULL,
+                graph_name TEXT NOT NULL,
+                graph_version INTEGER NOT NULL,
+                graph_metadata_json TEXT NOT NULL,
+                snapshot_created_at REAL NOT NULL,
+                snapshot_updated_at REAL NOT NULL,
+                state_json TEXT NOT NULL,
+                memory_count INTEGER NOT NULL,
+                artifact_count INTEGER NOT NULL,
+                step_count INTEGER NOT NULL,
+                step_event_count INTEGER NOT NULL,
+                run_event_count INTEGER NOT NULL,
+                PRIMARY KEY (run_id, checkpoint_id)
+            );
+            """
+        )
+
+    with pytest.raises(PersistenceError, match="checkpoint count markers"):
+        SQLiteRunStore(db_path)
+
+
 def test_sqlite_run_store_incremental_checkpoint_appends_new_runtime_rows(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     run = _make_run("checkpoint")
@@ -402,6 +511,217 @@ def test_sqlite_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_pa
     assert store.list_workspace_mutations(run.id) == []
 
 
+def test_sqlite_run_store_checkpoint_markers_reconstruct_boundary_snapshots(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("marker_checkpoint")
+    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    first = store.save_run_checkpoint_marker(
+        run,
+        checkpoint_id="cp_1",
+        sequence=1,
+        kind="node_boundary",
+        graph_name="react",
+        graph_metadata={"workspaces": ["/workspace"]},
+        summary="first",
+        created_at=10.0,
+    )
+
+    run.memory.append_message({"role": "user", "content": "second"})
+    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    store.save_run_checkpoint_marker(
+        run,
+        checkpoint_id="cp_2",
+        sequence=2,
+        kind="node_boundary",
+        graph_name="react",
+        graph_metadata={"workspaces": ["/workspace"]},
+        summary="second",
+        created_at=20.0,
+    )
+
+    with sqlite3.connect(store.db_path) as conn:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(run_checkpoints)").fetchall()}
+        memory_refs = conn.execute(
+            "SELECT COUNT(*) FROM checkpoint_memory_items WHERE checkpoint_id = ?",
+            ("cp_1",),
+        ).fetchone()[0]
+        step_refs = conn.execute(
+            "SELECT COUNT(*) FROM checkpoint_steps WHERE checkpoint_id = ?",
+            ("cp_1",),
+        ).fetchone()[0]
+        run_event_refs = conn.execute(
+            "SELECT COUNT(*) FROM checkpoint_events WHERE checkpoint_id = ? AND scope = 'run'",
+            ("cp_1",),
+        ).fetchone()[0]
+
+    first_snapshot = store.load_run_checkpoint(run.id, first.checkpoint_id).snapshot
+    second_snapshot = store.load_run_checkpoint(run.id, "cp_2").snapshot
+
+    assert "snapshot_json" not in columns
+    assert "memory_count" not in columns
+    assert (memory_refs, step_refs, run_event_refs) == (4, 1, 1)
+    assert [item["content"] for item in first_snapshot.memory if item["kind"] == "message"] == [
+        {"role": "user", "content": "make report"}
+    ]
+    assert [item["content"] for item in second_snapshot.memory if item["kind"] == "message"] == [
+        {"role": "user", "content": "make report"},
+        {"role": "user", "content": "second"},
+    ]
+    assert store.next_run_checkpoint_sequence(run.id) == 3
+
+
+def test_sqlite_run_store_checkpoint_snapshot_is_independent_of_current_projection(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    checkpoint_run = _make_run("independent_checkpoint")
+    checkpoint_snapshot = snapshot_run(
+        checkpoint_run,
+        graph_name="react",
+        graph_metadata={"workspaces": ["/workspace"]},
+    )
+    checkpoint = RunCheckpoint(
+        checkpoint_id="cp_independent",
+        run_id=checkpoint_snapshot.run_id,
+        sequence=1,
+        kind="turn_start",
+        snapshot=checkpoint_snapshot,
+        graph_metadata={"workspaces": ["/workspace"]},
+        summary="checkpoint",
+        created_at=10.0,
+    )
+
+    store.save(checkpoint_snapshot)
+    store.save_run_checkpoint(checkpoint)
+    current_memory = MemoryStore()
+    current_memory.append_message({"role": "user", "content": "current only"})
+    current_run = Run(id=checkpoint_snapshot.run_id, memory=current_memory)
+    current_run.state.current_node = "human"
+    store.save(snapshot_run(current_run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]}))
+
+    loaded = store.load_run_checkpoint(checkpoint_snapshot.run_id, checkpoint.checkpoint_id).snapshot
+    current = store.load(checkpoint_snapshot.run_id)
+
+    assert [item["content"] for item in current.memory] == [{"role": "user", "content": "current only"}]
+    assert [item["content"] for item in loaded.memory if item["kind"] == "message"] == [
+        {"role": "user", "content": "make report"}
+    ]
+    assert loaded.steps[0]["id"] == "step_1"
+
+
+def test_sqlite_run_store_rejects_checkpoint_for_unsaved_run(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("checkpoint_only")
+    snapshot = snapshot_run(run, graph_name="react")
+    checkpoint = RunCheckpoint(
+        checkpoint_id="cp_unsaved",
+        run_id=snapshot.run_id,
+        sequence=1,
+        kind="turn_start",
+        snapshot=snapshot,
+    )
+
+    with pytest.raises(FileNotFoundError):
+        store.save_run_checkpoint(checkpoint)
+
+    assert store.list_records() == []
+
+
+def test_sqlite_run_store_rejects_checkpoint_marker_for_unsaved_run(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("marker_only")
+
+    with pytest.raises(FileNotFoundError):
+        store.save_run_checkpoint_marker(
+            run,
+            checkpoint_id="cp_marker_only",
+            sequence=1,
+            kind="node_boundary",
+            graph_name="react",
+        )
+
+    assert store.list_records() == []
+
+
+def test_sqlite_run_store_checkpoint_preserves_snapshot_graph_metadata(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("checkpoint_graph_metadata")
+    snapshot = snapshot_run(run, graph_name="react", graph_metadata={"snapshot": True})
+    store.save(snapshot)
+    checkpoint = RunCheckpoint(
+        checkpoint_id="cp_graph_metadata",
+        run_id=snapshot.run_id,
+        sequence=1,
+        kind="turn_start",
+        snapshot=snapshot,
+        graph_metadata={"checkpoint": True},
+    )
+
+    store.save_run_checkpoint(checkpoint)
+    loaded = store.load_run_checkpoint(snapshot.run_id, checkpoint.checkpoint_id)
+
+    assert loaded.graph_metadata == {"checkpoint": True}
+    assert loaded.snapshot.graph.metadata == {"snapshot": True}
+
+
+def test_sqlite_run_store_checkpoint_artifact_entities_are_content_addressed(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="artifact_versions", memory=MemoryStore())
+    store.save(snapshot_run(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]}))
+
+    first_snapshot = snapshot_run(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    first_snapshot.artifacts.append(
+        {
+            "id": "a1",
+            "name": "report.txt",
+            "kind": "file",
+            "mime_type": "text/plain",
+            "uri": "/tmp/report.txt",
+            "content": "v1",
+            "metadata": {},
+        }
+    )
+    second_snapshot = snapshot_run(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    second_snapshot.artifacts.append(
+        {
+            "id": "a1",
+            "name": "report.txt",
+            "kind": "file",
+            "mime_type": "text/plain",
+            "uri": "/tmp/report.txt",
+            "content": "v2",
+            "metadata": {},
+        }
+    )
+
+    store.save_run_checkpoint(
+        RunCheckpoint(
+            checkpoint_id="cp_v1",
+            run_id=run.id,
+            sequence=1,
+            kind="turn_start",
+            snapshot=first_snapshot,
+            graph_metadata={"workspaces": ["/workspace"]},
+        )
+    )
+    store.save_run_checkpoint(
+        RunCheckpoint(
+            checkpoint_id="cp_v2",
+            run_id=run.id,
+            sequence=2,
+            kind="turn_start",
+            snapshot=second_snapshot,
+            graph_metadata={"workspaces": ["/workspace"]},
+        )
+    )
+
+    first = store.load_run_checkpoint(run.id, "cp_v1").snapshot
+    second = store.load_run_checkpoint(run.id, "cp_v2").snapshot
+
+    assert first.artifacts[0]["id"] == "a1"
+    assert second.artifacts[0]["id"] == "a1"
+    assert first.artifacts[0]["content"] == "v1"
+    assert second.artifacts[0]["content"] == "v2"
+
+
 def test_agent_runtime_v2_checkpoint_uses_incremental_sqlite_store(tmp_path):
     class CheckpointOnlySQLiteRunStore(SQLiteRunStore):
         def save(self, snapshot):
@@ -415,6 +735,10 @@ def test_agent_runtime_v2_checkpoint_uses_incremental_sqlite_store(tmp_path):
     )
     runtime.memory.append_message({"role": "user", "content": "checkpoint only"})
 
+    def fail_snapshot(**_kwargs):
+        raise AssertionError("full runtime snapshot should not be used for SQLite autosave checkpoints")
+
+    runtime.snapshot = fail_snapshot
     runtime.checkpoint_run()
     loaded = restore_run(store.load(runtime.run.id))
 
