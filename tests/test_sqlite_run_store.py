@@ -1041,7 +1041,7 @@ def test_agent_runtime_v2_latest_skips_unsupported_sqlite_schema_version(tmp_pat
     assert list(restored.memory.items())[0].content == {"role": "user", "content": "good"}
 
 
-def test_sqlite_restored_run_replay_falls_back_to_memory_when_only_durable_events_remain(tmp_path):
+def test_sqlite_restored_run_replay_synthesizes_events_when_only_durable_events_remain(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     snapshot = snapshot_run(_make_run("replay"))
     store.save(snapshot)
@@ -1049,10 +1049,15 @@ def test_sqlite_restored_run_replay_falls_back_to_memory_when_only_durable_event
 
     view = build_replay_view(run)
 
-    assert view.event_backed is False
+    assert view.event_backed is True
     assert [type(entry).__name__ for entry in view.entries] == [
-        "ReplayMessage",
-        "ReplayToolResult",
+        "ReplayUserPrompt",
+        "ReplayEvent",
+        "ReplayEvent",
         "ReplaySummary",
+    ]
+    assert [entry.event.kind for entry in view.entries if type(entry).__name__ == "ReplayEvent"] == [
+        EventKind.TOOL_CALL_STARTED,
+        EventKind.TOOL_CALL_COMPLETED,
     ]
     assert [event.kind for event in run.events] == [EventKind.RUN_PAUSED]

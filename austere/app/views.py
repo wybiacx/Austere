@@ -16,7 +16,7 @@ from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.persistence import RunCheckpointRecord
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
-from austere.core.tools.journal import ToolInvocationRecord
+from austere.core.tools.journal import ToolInvocationRecord, ToolInvocationStatus
 
 if TYPE_CHECKING:
     from austere.app.runtime import AgentRuntimeV2
@@ -368,11 +368,12 @@ def _build_run_replay_view(
     *,
     tool_records: Sequence[ToolInvocationRecord] | None = None,
 ) -> ReplayView:
-    if tool_records:
-        return _build_memory_replay_view(run.memory, tool_records=tool_records)
     events = _events_for_replay(run)
     if not has_display_replay_events(events):
-        return _build_memory_replay_view(run.memory)
+        semantic_view = _build_semantic_event_replay_view(run, tool_records=tool_records)
+        if semantic_view is not None:
+            return semantic_view
+        return _build_memory_replay_view(run.memory, tool_records=tool_records)
 
     entries: list[tuple[float, int, ReplayEntry]] = []
     sequence = 0
@@ -383,7 +384,68 @@ def _build_run_replay_view(
         if item.kind == ItemKind.MESSAGE and item.content.get("role") == "user":
             entries.append((item.ts, sequence, _replay_user_entry(item.content, item.metadata)))
             sequence += 1
+    for record in tool_records or ():
+        for event in _missing_tool_record_events(run, record, events):
+            entries.append((event.ts, sequence, ReplayEvent(event)))
+            sequence += 1
 
+    sorted_entries = tuple(entry for _ts, _sequence, entry in sorted(entries, key=lambda item: (item[0], item[1])))
+    return ReplayView(entries=sorted_entries, event_backed=True)
+
+
+def _build_semantic_event_replay_view(
+    run: Run,
+    *,
+    tool_records: Sequence[ToolInvocationRecord] | None = None,
+) -> ReplayView | None:
+    records_by_step_call, unique_records_by_call_id = _tool_record_indexes(tool_records or ())
+    seen_record_ids: set[str] = set()
+    entries: list[tuple[float, int, ReplayEntry]] = []
+    sequence = 0
+    synthetic_events = 0
+
+    for item in run.memory.items():
+        if item.kind == ItemKind.MESSAGE:
+            message = item.content
+            role = str(message.get("role", ""))
+            if role == "user":
+                entries.append((item.ts, sequence, _replay_user_entry(message, item.metadata)))
+                sequence += 1
+            elif role == "assistant":
+                text = str(message.get("content") or "")
+                if text:
+                    event = _synthetic_text_event(run, item.metadata, text, item.ts)
+                    entries.append((item.ts, sequence, ReplayEvent(event)))
+                    sequence += 1
+                    synthetic_events += 1
+        elif item.kind == ItemKind.TOOL_RESULT:
+            observation = item.content
+            record = _matching_tool_record(
+                item.metadata,
+                observation.tool_call_id,
+                records_by_step_call,
+                unique_records_by_call_id,
+            )
+            if record is not None:
+                seen_record_ids.add(record.invocation_id)
+            for event in _synthetic_tool_events(run, item.metadata, observation, item.ts, record=record):
+                entries.append((event.ts, sequence, ReplayEvent(event)))
+                sequence += 1
+                synthetic_events += 1
+        elif item.kind == ItemKind.SUMMARY:
+            entries.append((item.ts, sequence, ReplaySummary(text=str(item.content))))
+            sequence += 1
+
+    for record in tool_records or ():
+        if record.invocation_id in seen_record_ids:
+            continue
+        for event in _synthetic_tool_record_events(run, record):
+            entries.append((event.ts, sequence, ReplayEvent(event)))
+            sequence += 1
+            synthetic_events += 1
+
+    if synthetic_events == 0:
+        return None
     sorted_entries = tuple(entry for _ts, _sequence, entry in sorted(entries, key=lambda item: (item[0], item[1])))
     return ReplayView(entries=sorted_entries, event_backed=True)
 
@@ -493,6 +555,65 @@ def _events_for_replay(run: Run) -> list[Event]:
     return events
 
 
+def _missing_tool_record_events(run: Run, record: ToolInvocationRecord, events: Sequence[Event]) -> list[Event]:
+    if record.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH:
+        if _record_has_event_kind(record, events, EventKind.TOOL_INVOCATION_UNKNOWN):
+            return []
+        return [_synthetic_unknown_tool_event(run, record)]
+    if record.result is None:
+        return []
+
+    synthetic_events = _synthetic_tool_record_events(run, record)
+    if not synthetic_events:
+        return []
+
+    terminal = synthetic_events[-1]
+    if _record_has_terminal_event(record, events):
+        return []
+    if _record_has_event_kind(record, events, EventKind.TOOL_CALL_STARTED):
+        return [terminal]
+    return synthetic_events
+
+
+def _record_has_event_kind(record: ToolInvocationRecord, events: Sequence[Event], kind: EventKind) -> bool:
+    return any(event.kind == kind and _event_matches_record_identity(event, record) for event in events)
+
+
+def _record_has_terminal_event(record: ToolInvocationRecord, events: Sequence[Event]) -> bool:
+    return any(_event_covers_tool_record(event, record) for event in events)
+
+
+def _event_covers_tool_record(event: Event, record: ToolInvocationRecord) -> bool:
+    if event.kind == EventKind.TOOL_INVOCATION_UNKNOWN:
+        return _event_matches_record_identity(event, record)
+    denied_statuses = {ToolInvocationStatus.DENIED, ToolInvocationStatus.CANCELED}
+    if event.kind == EventKind.TOOL_DENIED and record.status in denied_statuses:
+        return _event_matches_record_identity(event, record)
+    if event.kind != EventKind.TOOL_CALL_COMPLETED:
+        return False
+    if record.status == ToolInvocationStatus.COMPLETED:
+        return _event_matches_record_identity(event, record)
+    if record.status == ToolInvocationStatus.FAILED:
+        status = str(event.payload.get("status") or "")
+        return status != "ok" and _event_matches_record_identity(event, record)
+    return False
+
+
+def _event_matches_record_identity(event: Event, record: ToolInvocationRecord) -> bool:
+    payload = event.payload
+    event_call_id = str(payload.get("tool_call_id") or "")
+    if event_call_id:
+        return event_call_id == record.tool_call_id
+    if event.step_id and event.step_id != record.step_id:
+        return False
+    if event.node_id and event.node_id != record.node_id:
+        return False
+    if str(payload.get("name") or "") != record.tool_name:
+        return False
+    arguments = payload.get("arguments")
+    return not isinstance(arguments, dict) or arguments == record.arguments
+
+
 def _tool_call_names(message: dict[str, Any]) -> tuple[str, ...]:
     names: list[str] = []
     for call in message.get("tool_calls") or []:
@@ -500,6 +621,109 @@ def _tool_call_names(message: dict[str, Any]) -> tuple[str, ...]:
         if name:
             names.append(str(name))
     return tuple(names)
+
+
+def _synthetic_text_event(run: Run, metadata: dict[str, Any], text: str, ts: float) -> Event:
+    return Event(
+        run_id=str(metadata.get("run_id") or run.id),
+        step_id=str(metadata.get("step_id") or ""),
+        node_id=str(metadata.get("node_id") or "llm"),
+        kind=EventKind.TEXT_DELTA,
+        payload={"text": text},
+        ts=ts,
+    )
+
+
+def _synthetic_tool_events(
+    run: Run,
+    metadata: dict[str, Any],
+    observation: Any,
+    ts: float,
+    *,
+    record: ToolInvocationRecord | None = None,
+) -> list[Event]:
+    if record is not None and record.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH:
+        return [_synthetic_unknown_tool_event(run, record)]
+
+    result = observation.result
+    arguments = dict(observation.arguments)
+    started = Event(
+        run_id=str(metadata.get("run_id") or run.id),
+        step_id=str(metadata.get("step_id") or (record.step_id if record is not None else "")),
+        node_id=str(metadata.get("node_id") or (record.node_id if record is not None else "tools")),
+        kind=EventKind.TOOL_CALL_STARTED,
+        payload={"name": observation.tool_name, "arguments": arguments},
+        ts=ts,
+    )
+    terminal_kind = EventKind.TOOL_DENIED if result.status == "denied" else EventKind.TOOL_CALL_COMPLETED
+    terminal = Event(
+        run_id=started.run_id,
+        step_id=started.step_id,
+        node_id=started.node_id,
+        kind=terminal_kind,
+        payload={
+            "name": observation.tool_name,
+            "arguments": arguments,
+            "status": result.status,
+            "text": result.text or result.error or "",
+            "error": result.error,
+            "exit_code": result.exit_code,
+            "duration_ms": result.duration_ms,
+        },
+        ts=ts,
+    )
+    return [started, terminal]
+
+
+def _synthetic_tool_record_events(run: Run, record: ToolInvocationRecord) -> list[Event]:
+    if record.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH:
+        return [_synthetic_unknown_tool_event(run, record)]
+    if record.result is None:
+        return []
+
+    ts = _record_replay_ts(record)
+    started = Event(
+        run_id=record.run_id or run.id,
+        step_id=record.step_id,
+        node_id=record.node_id or "tools",
+        kind=EventKind.TOOL_CALL_STARTED,
+        payload={"name": record.tool_name, "arguments": dict(record.arguments)},
+        ts=record.started_at or record.created_at or ts,
+    )
+    terminal_kind = EventKind.TOOL_DENIED if record.result.status == "denied" else EventKind.TOOL_CALL_COMPLETED
+    terminal = Event(
+        run_id=started.run_id,
+        step_id=started.step_id,
+        node_id=started.node_id,
+        kind=terminal_kind,
+        payload={
+            "name": record.tool_name,
+            "arguments": dict(record.arguments),
+            "status": record.result.status,
+            "text": record.result.text or record.result.error or "",
+            "error": record.result.error,
+            "exit_code": record.result.exit_code,
+            "duration_ms": record.result.duration_ms,
+        },
+        ts=ts,
+    )
+    return [started, terminal]
+
+
+def _synthetic_unknown_tool_event(run: Run, record: ToolInvocationRecord) -> Event:
+    return Event(
+        run_id=record.run_id or run.id,
+        step_id=record.step_id,
+        node_id=record.node_id or "tools",
+        kind=EventKind.TOOL_INVOCATION_UNKNOWN,
+        payload={
+            "name": record.tool_name,
+            "arguments": dict(record.arguments),
+            "risk": record.risk.value if record.risk is not None else "",
+            "reason": _tool_record_status_text(record),
+        },
+        ts=_record_replay_ts(record),
+    )
 
 
 def _replay_tool_entry_from_record(record: ToolInvocationRecord) -> ReplayToolResult:

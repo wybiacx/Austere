@@ -144,6 +144,9 @@ def _print_event_replay(view: ReplayView) -> None:
             _print_replayed_approved_plan(entry.text)
         elif isinstance(entry, ReplayEvent):
             on_event_v2(entry.event)
+        elif isinstance(entry, ReplaySummary):
+            get_display().hide()
+            _print_replayed_summary(entry.text)
 
     flush_event_stream_v2()
     get_display().hide()
@@ -172,6 +175,12 @@ def _print_replayed_approved_plan(plan_text: str) -> None:
     console.print(Padding(CompactMarkdown(plan_text or "(empty plan)"), (0, 0, 1, 2)))
     console.print(section_rule())
     console.print()
+
+
+def _print_replayed_summary(summary_text: str) -> None:
+    console = get_console()
+    console.print(Text("summary", style="warning"))
+    console.print(Padding(CompactMarkdown(summary_text), (0, 0, 1, 2)))
 
 
 def _print_memory_replay(view: ReplayView) -> None:
@@ -214,8 +223,7 @@ def _print_memory_replay(view: ReplayView) -> None:
             if result is not None:
                 console.print(Padding(result, (0, 0, 1, 2)))
         elif isinstance(entry, ReplaySummary):
-            console.print(Text("summary", style="warning"))
-            console.print(Padding(CompactMarkdown(entry.text), (0, 0, 1, 2)))
+            _print_replayed_summary(entry.text)
     console.print(section_rule())
     console.print()
 

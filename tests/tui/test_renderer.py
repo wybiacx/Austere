@@ -121,6 +121,56 @@ def test_replay_labels_assistant_tool_call_only_messages(recording_console):
     assert f"{_MARGIN}assistant\n{_MARGIN}  tool calls: list_directory" in output
 
 
+def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(recording_console):
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "inspect"})
+    memory.append_message(
+        {"role": "assistant", "content": "I will inspect the file."},
+        metadata={"step_id": "step_llm", "node_id": "llm", "run_id": "run_1"},
+    )
+    memory.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="read_file",
+            arguments={"path": "secret.txt"},
+            result=ToolResult(status="ok", text="quiet content"),
+        ),
+        metadata={"step_id": "step_tools", "node_id": "tools", "run_id": "run_1"},
+    )
+    run = Run(id="run_1", memory=memory)
+    run.events.append(Event(run_id="run_1", step_id="", node_id="", kind=EventKind.RUN_PAUSED, payload={}))
+
+    print_run_replay(build_replay_view(run))
+
+    output = recording_console.export_text()
+    assert "› inspect" in output
+    assert "I will inspect the file." in output
+    assert "assistant\n  I will inspect the file." not in output
+    assert "tool · read_file" in output
+    assert "secret.txt" in output
+    assert "quiet content" not in output
+
+
+def test_semantic_run_replay_uses_tool_renderer_for_bash_output(recording_console):
+    memory = MemoryStore()
+    memory.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="bash",
+            arguments={"command": "echo hi"},
+            result=ToolResult(status="ok", text="hi\n[exit code: 0]"),
+        ),
+        metadata={"step_id": "step_tools", "node_id": "tools", "run_id": "run_1"},
+    )
+    run = Run(id="run_1", memory=memory)
+
+    print_run_replay(build_replay_view(run))
+
+    output = recording_console.export_text()
+    assert "tool · bash · ok · exit 0" in output
+    assert "hi" in output
+
+
 def test_memory_replay_renders_journal_tool_status_metadata(recording_console):
     memory = MemoryStore()
     memory.append_message({"role": "user", "content": "run command"})
