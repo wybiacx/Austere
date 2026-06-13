@@ -337,10 +337,10 @@ bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 ru
 --resume <RUN_ID>                      # 加载指定 run
 --run-store sqlite                     # 默认：使用 SQLite run store
 --run-store file                       # 使用 JSON snapshot run store
---run-store-path ~/.austere            # run store 目录；sqlite 默认写 runs.sqlite3
+--run-store-path ~/.austere            # run store 目录；sqlite 根索引写 runs.sqlite3
 ```
 
-run 持久化默认使用 SQLite，数据库位于 `~/.austere/runs.sqlite3`。`SQLiteRunStore` 将 run metadata、state、memory item、artifact、step、event、rollback checkpoint、workspace mutation 和 tool invocation journal 分表保存；autosave checkpoint 会增量追加新 memory/step/event/artifact 行，并更新 run state 与索引元数据。SQLite 的 node-boundary autosave 只更新当前 resume projection，不写 rollback checkpoint row；SQLite step input 只保留 token/truncation metadata，不保存历史 input messages 和 tool schemas。删除或 prune 后 SQLite 文件大小不一定立刻收缩，需要调用 `SQLiteRunStore.compact()` / `vacuum()` 执行 SQLite VACUUM 才归还磁盘空间。`--run-store file` 可切到独立 JSON snapshot 后端，写入 `~/.austere/<run_id>/snapshot.json`，对应工具调用 journal 以 sidecar JSONL 写入 `~/.austere/<run_id>/tool_invocations.jsonl`，rollback checkpoint 写入 `~/.austere/<run_id>/checkpoints/`，workspace mutation 写入 `~/.austere/<run_id>/workspace_mutations.jsonl`。SQLite 与 file 后端互不自动迁移；选择哪个后端，就只读取该后端保存的 runs。
+run 持久化默认使用 SQLite。根目录只保留 `~/.austere/runs.sqlite3` 作为全局索引库，索引 run id、summary、workspace、状态和更新时间；真实会话数据写入 `~/.austere/runs/<run_id>/run.sqlite3`，大 artifact 内容写入同目录 `objects/sha256/...`。per-run SQLite 使用 entity/ref 表保存当前 resume projection、rollback checkpoint、workspace mutation 和 tool invocation journal，checkpoint 只保存有序引用，不复制完整 snapshot。SQLite 的 node-boundary autosave 只更新当前 resume projection，不写 rollback checkpoint row；SQLite step input 只保留 token/truncation metadata，不保存历史 input messages 和 tool schemas。流式 `text_delta` / `thinking_delta` 只用于实时 TUI，不持久化；`/replay` 从 memory、journal 和少量 durable events 重建语义回放。删除或 prune 后可调用 `SQLiteRunStore.compact()` / `vacuum()` 清理 orphan object 并对根索引和 per-run DB 执行 VACUUM。`--run-store file` 可切到独立 JSON snapshot 后端，写入 `~/.austere/<run_id>/snapshot.json`。SQLite 与 file 后端互不自动迁移；选择哪个后端，就只读取该后端保存的 runs。
 
 保存时会记录当前 `cwd`、完整 workspace 列表和工具模式；`--resume` / `/resume latest` 会优先加载与当前 workspace 匹配的最近 run，找不到匹配时才回退到全局最近 run，并在 REPL 中提示 fallback。交互式 `/resume` 无参数时会先继续当前已加载的可执行 run；如果当前 run 不能直接继续，则通过 `RunStore.list_resumable_records()` 列出当前 workspace 中最近的 waiting 或可执行 incomplete saved runs 供选择。`/runs` 读取 `SavedRunRecord` 轻量记录而不是恢复完整运行；SQLite 后端走索引表，默认展示最近 5 条，包含状态、当前节点、summary、主 workspace；无法解码或 schema 不兼容的 JSON snapshot 或 SQLite record 会显示为 `corrupted`，不会阻断列表。
 

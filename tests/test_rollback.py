@@ -353,15 +353,14 @@ async def test_runtime_rollback_synchronizes_active_memory_and_sqlite_projection
     saved = runtime.run_store.load(runtime.run.id)
     assert [item["content"] for item in saved.memory] == [{"role": "user", "content": "before"}]
     assert isinstance(runtime.run_store, SQLiteRunStore)
-    with sqlite3.connect(runtime.run_store.db_path) as conn:
+    with sqlite3.connect(runtime.run_store.run_db_path(runtime.run.id)) as conn:
         rows = conn.execute(
             """
-            SELECT position, kind, content_json
-            FROM memory_items
-            WHERE run_id = ?
-            ORDER BY position
+            SELECT r.position, m.kind, m.content_json
+            FROM current_memory_refs AS r
+            JOIN memory_entities AS m ON m.entity_hash = r.entity_hash
+            ORDER BY r.position
             """,
-            (runtime.run.id,),
         ).fetchall()
     assert len(rows) == 1
     assert rows[0][0] == 0

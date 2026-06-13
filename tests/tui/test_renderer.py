@@ -6,7 +6,9 @@ from austere.core.context.window import ContextWindow
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
+from austere.core.tools.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.observation import ToolObservation
+from austere.core.tools.providers import RiskLevel
 from austere.core.tools.result import ToolResult
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.renderer import print_banner, print_info, print_run_replay, print_stats
@@ -115,8 +117,36 @@ def test_replay_labels_assistant_tool_call_only_messages(recording_console):
     print_run_replay(build_replay_view(memory))
 
     output = recording_console.export_text()
-    assert f"{_MARGIN}user\n{_MARGIN}  explore" in output
+    assert "› explore" in output
     assert f"{_MARGIN}assistant\n{_MARGIN}  tool calls: list_directory" in output
+
+
+def test_memory_replay_renders_journal_tool_status_metadata(recording_console):
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "run command"})
+    record = ToolInvocationRecord(
+        invocation_id="run_1:step_1:call_1:1",
+        run_id="run_1",
+        step_id="step_1",
+        node_id="tools",
+        tool_call_id="call_1",
+        batch_index=0,
+        tool_name="bash",
+        arguments={"command": "echo hi"},
+        risk=RiskLevel.RUNS_CODE,
+        provider="first_party",
+        status=ToolInvocationStatus.UNKNOWN_AFTER_CRASH,
+        created_at=1.0,
+        updated_at=2.0,
+        finished_at=2.0,
+    )
+
+    print_run_replay(build_replay_view(memory, tool_records=[record]))
+
+    output = recording_console.export_text()
+    assert "› run command" in output
+    assert "tool · bash · unknown_after_crash · provider=first_party · risk=runs_code" in output
+    assert "crashed before the result was persisted" in output
 
 
 def test_run_replay_replays_user_prompts_and_step_events(recording_console):

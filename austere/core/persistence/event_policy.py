@@ -1,0 +1,17 @@
+from __future__ import annotations
+
+from typing import Any
+
+from austere.core.runtime.event import EventKind
+
+_DURABLE_EVENT_KINDS = {
+    EventKind.NODE_FAILED.value,
+    EventKind.PHASE_TRANSITION.value,
+    EventKind.RUN_PAUSED.value,
+    EventKind.RUN_COMPLETED.value,
+    EventKind.TOOL_INVOCATION_UNKNOWN.value,
+}
+
+
+def is_durable_event(event: dict[str, Any]) -> bool:
+    return str(event.get("kind", "")) in _DURABLE_EVENT_KINDS

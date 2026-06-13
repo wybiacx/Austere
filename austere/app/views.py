@@ -7,20 +7,36 @@ memory, provider, or persistence objects.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.persistence import RunCheckpointRecord
-from austere.core.runtime.event import Event
+from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
+from austere.core.tools.journal import ToolInvocationRecord
 
 if TYPE_CHECKING:
     from austere.app.runtime import AgentRuntimeV2
 
 RECENT_RUNS_LIMIT = 5
 RollbackScope = Literal["conversation", "all"]
+_REPLAY_EVENT_KINDS = {
+    EventKind.THINKING_DELTA,
+    EventKind.TEXT_DELTA,
+    EventKind.TOOL_CALL_STARTED,
+    EventKind.TOOL_CALL_COMPLETED,
+    EventKind.TOOL_DENIED,
+    EventKind.APPROVAL_REQUIRED,
+    EventKind.TOOL_RESULT,
+    EventKind.TOOL_INVOCATION_STARTED,
+    EventKind.TOOL_INVOCATION_COMPLETED,
+    EventKind.TOOL_INVOCATION_FAILED,
+    EventKind.TOOL_INVOCATION_UNKNOWN,
+    EventKind.NODE_FAILED,
+}
 
 
 @dataclass(frozen=True)
@@ -138,6 +154,9 @@ class ReplayToolResult:
     arguments: dict[str, Any]
     status: str
     text: str
+    provider: str = ""
+    risk: str = ""
+    status_detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -334,15 +353,25 @@ def _latest_reported_prompt_tokens(steps) -> int | None:
     return None
 
 
-def build_replay_view(run_or_memory: Run | MemoryStore) -> ReplayView:
+def build_replay_view(
+    run_or_memory: Run | MemoryStore,
+    *,
+    tool_records: Sequence[ToolInvocationRecord] | None = None,
+) -> ReplayView:
     if isinstance(run_or_memory, Run):
-        return _build_run_replay_view(run_or_memory)
-    return _build_memory_replay_view(run_or_memory)
+        return _build_run_replay_view(run_or_memory, tool_records=tool_records)
+    return _build_memory_replay_view(run_or_memory, tool_records=tool_records)
 
 
-def _build_run_replay_view(run: Run) -> ReplayView:
+def _build_run_replay_view(
+    run: Run,
+    *,
+    tool_records: Sequence[ToolInvocationRecord] | None = None,
+) -> ReplayView:
+    if tool_records:
+        return _build_memory_replay_view(run.memory, tool_records=tool_records)
     events = _events_for_replay(run)
-    if not events:
+    if not has_display_replay_events(events):
         return _build_memory_replay_view(run.memory)
 
     entries: list[tuple[float, int, ReplayEntry]] = []
@@ -359,35 +388,100 @@ def _build_run_replay_view(run: Run) -> ReplayView:
     return ReplayView(entries=sorted_entries, event_backed=True)
 
 
-def _build_memory_replay_view(memory: MemoryStore) -> ReplayView:
-    entries: list[ReplayEntry] = []
+def _build_memory_replay_view(
+    memory: MemoryStore,
+    *,
+    tool_records: Sequence[ToolInvocationRecord] | None = None,
+) -> ReplayView:
+    records_by_step_call, unique_records_by_call_id = _tool_record_indexes(tool_records or ())
+    seen_record_ids: set[str] = set()
+    entries: list[tuple[float, int, ReplayEntry]] = []
+    sequence = 0
     for item in memory.items():
         if item.kind == ItemKind.MESSAGE:
             message = item.content
             role = str(message.get("role", ""))
             if role == "user" and item.metadata.get("plan_approved"):
-                entries.append(_replay_user_entry(message, item.metadata))
+                entries.append((item.ts, sequence, _replay_user_entry(message, item.metadata)))
             else:
                 entries.append(
-                    ReplayMessage(
-                        role=role,
-                        text=str(message.get("content") or ""),
-                        tool_names=_tool_call_names(message),
+                    (
+                        item.ts,
+                        sequence,
+                        ReplayMessage(
+                            role=role,
+                            text=str(message.get("content") or ""),
+                            tool_names=_tool_call_names(message),
+                        ),
                     )
                 )
+            sequence += 1
         elif item.kind == ItemKind.TOOL_RESULT:
             observation = item.content
+            record = _matching_tool_record(
+                item.metadata,
+                observation.tool_call_id,
+                records_by_step_call,
+                unique_records_by_call_id,
+            )
+            if record is not None:
+                seen_record_ids.add(record.invocation_id)
             entries.append(
-                ReplayToolResult(
-                    tool_name=observation.tool_name,
-                    arguments=dict(observation.arguments),
-                    status=observation.result.status,
-                    text=observation.result.text or observation.result.error or "",
+                (
+                    item.ts,
+                    sequence,
+                    ReplayToolResult(
+                        tool_name=observation.tool_name,
+                        arguments=dict(observation.arguments),
+                        status=observation.result.status,
+                        text=observation.result.text or observation.result.error or "",
+                        provider=record.provider if record is not None else "",
+                        risk=record.risk.value if record is not None and record.risk is not None else "",
+                        status_detail=record.status.value if record is not None else "",
+                    ),
                 )
             )
+            sequence += 1
         elif item.kind == ItemKind.SUMMARY:
-            entries.append(ReplaySummary(text=str(item.content)))
-    return ReplayView(entries=tuple(entries), event_backed=False)
+            entries.append((item.ts, sequence, ReplaySummary(text=str(item.content))))
+            sequence += 1
+    for record in tool_records or ():
+        if record.invocation_id in seen_record_ids:
+            continue
+        entries.append((_record_replay_ts(record), sequence, _replay_tool_entry_from_record(record)))
+        sequence += 1
+    sorted_entries = tuple(entry for _ts, _sequence, entry in sorted(entries, key=lambda item: (item[0], item[1])))
+    return ReplayView(entries=sorted_entries, event_backed=False)
+
+
+def has_display_replay_events(events: Sequence[Event]) -> bool:
+    return any(event.kind in _REPLAY_EVENT_KINDS for event in events)
+
+
+def _tool_record_indexes(
+    records: Sequence[ToolInvocationRecord],
+) -> tuple[dict[tuple[str, str], ToolInvocationRecord], dict[str, ToolInvocationRecord]]:
+    records_by_step_call: dict[tuple[str, str], ToolInvocationRecord] = {}
+    records_by_call_id: dict[str, list[ToolInvocationRecord]] = {}
+    for record in records:
+        records_by_step_call[(record.step_id, record.tool_call_id)] = record
+        records_by_call_id.setdefault(record.tool_call_id, []).append(record)
+    unique_records_by_call_id = {
+        call_id: matches[0] for call_id, matches in records_by_call_id.items() if len(matches) == 1
+    }
+    return records_by_step_call, unique_records_by_call_id
+
+
+def _matching_tool_record(
+    metadata: dict[str, Any],
+    tool_call_id: str,
+    records_by_step_call: dict[tuple[str, str], ToolInvocationRecord],
+    unique_records_by_call_id: dict[str, ToolInvocationRecord],
+) -> ToolInvocationRecord | None:
+    step_id = str(metadata.get("step_id") or "")
+    if step_id:
+        return records_by_step_call.get((step_id, tool_call_id))
+    return unique_records_by_call_id.get(tool_call_id)
 
 
 def _events_for_replay(run: Run) -> list[Event]:
@@ -406,6 +500,35 @@ def _tool_call_names(message: dict[str, Any]) -> tuple[str, ...]:
         if name:
             names.append(str(name))
     return tuple(names)
+
+
+def _replay_tool_entry_from_record(record: ToolInvocationRecord) -> ReplayToolResult:
+    result = record.result
+    if result is not None:
+        status = result.status
+        text = result.text or result.error or ""
+    else:
+        status = record.status.value
+        text = _tool_record_status_text(record)
+    return ReplayToolResult(
+        tool_name=record.tool_name,
+        arguments=dict(record.arguments),
+        status=status,
+        text=text,
+        provider=record.provider,
+        risk=record.risk.value if record.risk is not None else "",
+        status_detail=record.status.value,
+    )
+
+
+def _tool_record_status_text(record: ToolInvocationRecord) -> str:
+    if record.status.value == "unknown_after_crash":
+        return "Tool may have executed, but Austere crashed before the result was persisted."
+    return f"Tool invocation status: {record.status.value}."
+
+
+def _record_replay_ts(record: ToolInvocationRecord) -> float:
+    return record.finished_at or record.started_at or record.updated_at or record.created_at
 
 
 def _replay_user_entry(message: dict[str, Any], metadata: dict[str, Any]) -> ReplayUserPrompt | ReplayApprovedPlan:

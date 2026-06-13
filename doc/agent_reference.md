@@ -143,34 +143,28 @@ Gitea or another CI may need a different release-upload step.
 
 ## Persistence Details
 
-`SQLiteRunStore` is the default persistence backend and writes
-`~/.austere/runs.sqlite3`. `FileRunStore` remains available via
-`--run-store file` and writes JSON snapshots under
-`~/.austere/<run_id>/snapshot.json`. SQLite stores run metadata, state, memory
-items, artifacts, steps, events, rollback checkpoints, workspace mutations, and
-tool invocation journal rows in separate tables. `FileRunStore` stores the same
-journal as an append-only sidecar at
-`~/.austere/<run_id>/tool_invocations.jsonl`, rollback checkpoints under
-`~/.austere/<run_id>/checkpoints/`, and workspace mutations in
-`~/.austere/<run_id>/workspace_mutations.jsonl`.
+`SQLiteRunStore` is the default persistence backend. The root
+`~/.austere/runs.sqlite3` database is an index only: it stores run ids,
+summaries, workspace keys, status, timestamps, and per-run data directories.
+Real run data lives under `~/.austere/runs/<run_id>/run.sqlite3`, with large
+artifact payloads under `~/.austere/runs/<run_id>/objects/sha256/...`.
+`FileRunStore` remains available via `--run-store file` and writes JSON
+snapshots under `~/.austere/<run_id>/snapshot.json`.
 
 Autosave checkpoints use `IncrementalRunStore.save_checkpoint()` so new runtime
-rows are appended while state and indexed run metadata are updated. For SQLite,
+rows are upserted while state and indexed run metadata are updated. For SQLite,
 node-boundary autosave updates only the current resume projection; it does not
 create rollback checkpoint rows. SQLite step inputs are persisted in lightweight
 form: token/truncation metadata is kept, while historical input messages and
-tool schemas are omitted. SQLite rollback checkpoints are stored as lightweight
-metadata rows plus reference tables: checkpoint metadata, encoded run state, and
-ordered references to content-addressed checkpoint memory, artifact, and step
-entities. Reusing the same logical item/artifact/step ID with different content
-creates a different checkpoint entity, so older checkpoints keep their original
-snapshot semantics. Checkpoint events are stored in checkpoint-scoped event rows
-because runtime events do not have stable IDs. Loading a SQLite checkpoint
-reconstructs the `RunSnapshot` from these normalized checkpoint tables instead
-of reading a copied full-run snapshot. File-backed checkpoints remain full JSON
-checkpoint files. SQLite and file backends are independent; there is no automatic
-JSON-to-SQLite migration path. Obsolete SQLite schemas are rejected with an
-instruction to remove the old run store or use a fresh `--run-store-path`.
+tool schemas are omitted. SQLite rollback checkpoints are stored as metadata
+rows plus ordered refs to content-addressed state, memory, artifact, step, and
+durable-event entities. Streaming `text_delta`, `thinking_delta`, and `content`
+events are live UI events and are not persisted. Tool invocation journal rows
+live in the per-run database and are the source of truth for tool lifecycle
+replay and crash recovery. File-backed checkpoints remain full JSON checkpoint
+files. SQLite and file backends are independent; there is no automatic
+JSON-to-SQLite migration path. Obsolete monolithic SQLite schemas are rejected
+with an instruction to use a fresh `--run-store-path` or migrate the old store.
 
 Snapshots/records include graph metadata for the current `cwd`, the full
 workspace list, and the effective tool mode. `AgentRuntimeV2.load_latest_run()`
@@ -196,9 +190,10 @@ selected checkpoint snapshot
 either keep workspace files unchanged or replay reversible workspace mutations
 in reverse order.
 
-SQLite file size follows normal SQLite high-water behavior: deleting or pruning
-rows does not necessarily shrink `runs.sqlite3`. Use `SQLiteRunStore.compact()`
-or `vacuum()` after cleanup when disk space must be returned to the filesystem.
+SQLite files follow normal high-water behavior: deleting or pruning rows does
+not necessarily shrink the root index or per-run databases. Use
+`SQLiteRunStore.compact()` or `vacuum()` after cleanup when disk space must be
+returned to the filesystem.
 
 Only first-party filesystem `write_file` and `update_file` currently record
 exactly reversible workspace mutations: path, operation kind, before/after

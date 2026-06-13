@@ -19,6 +19,7 @@ from austere.core.runtime.human import HumanStateKey
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.executor import ToolExecutor
+from austere.core.tools.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.providers import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
@@ -228,6 +229,223 @@ def test_replay_view_prefers_run_events_over_step_events():
     assert view.event_backed is True
     assert [type(entry).__name__ for entry in view.entries] == ["ReplayUserPrompt", "ReplayEvent"]
     assert view.entries[1].event.payload["text"] == "from run events"
+
+
+def test_replay_view_empty_tool_records_preserves_event_backed_replay():
+    memory = MemoryStore()
+    user_id = memory.append_message({"role": "user", "content": "ship"})
+    memory.get(user_id).ts = 0.5
+    run = Run(id="run_1", memory=memory)
+    event = Event(
+        run_id="run_1",
+        step_id="step_1",
+        node_id="llm",
+        kind=EventKind.TEXT_DELTA,
+        payload={"text": "running"},
+        ts=1.0,
+    )
+    run.events.append(event)
+
+    view = build_replay_view(run, tool_records=[])
+
+    assert view.event_backed is True
+    assert [type(entry).__name__ for entry in view.entries] == ["ReplayUserPrompt", "ReplayEvent"]
+
+
+def test_replay_view_uses_memory_when_events_are_only_durable_state_markers():
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "run bench"})
+    memory.append_message({"role": "assistant", "content": "bench done"})
+    run = Run(id="run_1", memory=memory)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.RUN_COMPLETED,
+            payload={},
+            ts=2.0,
+        )
+    )
+
+    view = build_replay_view(run)
+
+    assert view.event_backed is False
+    assert [type(entry).__name__ for entry in view.entries] == ["ReplayMessage", "ReplayMessage"]
+
+
+def test_replay_view_enriches_memory_tool_results_from_journal():
+    memory = MemoryStore()
+    memory.append_message({"role": "user", "content": "inspect"})
+    memory.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="bash",
+            arguments={"command": "echo hi"},
+            result=ToolResult(status="ok", text="hi"),
+        )
+    )
+    record = ToolInvocationRecord(
+        invocation_id="run_1:step_1:call_1:1",
+        run_id="run_1",
+        step_id="step_1",
+        node_id="tools",
+        tool_call_id="call_1",
+        batch_index=0,
+        tool_name="bash",
+        arguments={"command": "echo hi"},
+        risk=RiskLevel.RUNS_CODE,
+        provider="first_party",
+        status=ToolInvocationStatus.COMPLETED,
+        result=ToolResult(status="ok", text="journal text"),
+        created_at=1.0,
+        updated_at=2.0,
+        finished_at=2.0,
+    )
+
+    view = build_replay_view(memory, tool_records=[record])
+
+    assert view.event_backed is False
+    tool_entry = view.entries[1]
+    assert type(tool_entry).__name__ == "ReplayToolResult"
+    assert tool_entry.text == "hi"
+    assert tool_entry.provider == "first_party"
+    assert tool_entry.risk == "runs_code"
+    assert tool_entry.status_detail == "completed"
+
+
+def test_replay_view_matches_journal_records_by_step_and_tool_call_id():
+    memory = MemoryStore()
+    memory.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="bash",
+            arguments={"command": "echo old"},
+            result=ToolResult(status="ok", text="old"),
+        ),
+        metadata={"step_id": "step_old"},
+    )
+    memory.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="bash",
+            arguments={"command": "echo new"},
+            result=ToolResult(status="ok", text="new"),
+        ),
+        metadata={"step_id": "step_new"},
+    )
+    old_record = ToolInvocationRecord(
+        invocation_id="run_1:step_old:call_1:1",
+        run_id="run_1",
+        step_id="step_old",
+        node_id="tools",
+        tool_call_id="call_1",
+        batch_index=0,
+        tool_name="bash",
+        arguments={"command": "echo old"},
+        risk=RiskLevel.READS_FS,
+        provider="old_provider",
+        status=ToolInvocationStatus.COMPLETED,
+        created_at=1.0,
+        updated_at=2.0,
+        finished_at=2.0,
+    )
+    new_record = ToolInvocationRecord(
+        invocation_id="run_1:step_new:call_1:1",
+        run_id="run_1",
+        step_id="step_new",
+        node_id="tools",
+        tool_call_id="call_1",
+        batch_index=0,
+        tool_name="bash",
+        arguments={"command": "echo new"},
+        risk=RiskLevel.RUNS_CODE,
+        provider="new_provider",
+        status=ToolInvocationStatus.UNKNOWN_AFTER_CRASH,
+        created_at=3.0,
+        updated_at=4.0,
+        finished_at=4.0,
+    )
+
+    view = build_replay_view(memory, tool_records=[old_record, new_record])
+
+    old_entry, new_entry = view.entries
+    assert old_entry.provider == "old_provider"
+    assert old_entry.risk == "reads_fs"
+    assert old_entry.status_detail == "completed"
+    assert new_entry.provider == "new_provider"
+    assert new_entry.risk == "runs_code"
+    assert new_entry.status_detail == "unknown_after_crash"
+
+
+def test_replay_view_does_not_guess_duplicate_tool_call_id_without_step_id():
+    memory = MemoryStore()
+    memory.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="bash",
+            arguments={"command": "echo old"},
+            result=ToolResult(status="ok", text="old"),
+        )
+    )
+    records = [
+        ToolInvocationRecord(
+            invocation_id=f"run_1:step_{index}:call_1:1",
+            run_id="run_1",
+            step_id=f"step_{index}",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": f"echo {index}"},
+            risk=RiskLevel.RUNS_CODE,
+            provider=f"provider_{index}",
+            status=ToolInvocationStatus.COMPLETED,
+            created_at=float(index),
+            updated_at=float(index),
+            finished_at=float(index),
+        )
+        for index in (1, 2)
+    ]
+
+    view = build_replay_view(memory, tool_records=records)
+
+    memory_entry = view.entries[-1]
+    assert memory_entry.text == "old"
+    assert memory_entry.provider == ""
+    assert memory_entry.risk == ""
+    assert memory_entry.status_detail == ""
+    assert [entry.provider for entry in view.entries[:2]] == ["provider_1", "provider_2"]
+
+
+def test_replay_view_includes_journal_only_unknown_tool_records():
+    memory = MemoryStore()
+    user_id = memory.append_message({"role": "user", "content": "write"})
+    memory.get(user_id).ts = 1.0
+    record = ToolInvocationRecord(
+        invocation_id="run_1:step_1:call_1:1",
+        run_id="run_1",
+        step_id="step_1",
+        node_id="tools",
+        tool_call_id="call_1",
+        batch_index=0,
+        tool_name="write_file",
+        arguments={"path": "a.txt"},
+        risk=RiskLevel.WRITES_FS,
+        provider="first_party",
+        status=ToolInvocationStatus.UNKNOWN_AFTER_CRASH,
+        created_at=2.0,
+        updated_at=3.0,
+        finished_at=3.0,
+    )
+
+    view = build_replay_view(memory, tool_records=[record])
+
+    assert [type(entry).__name__ for entry in view.entries] == ["ReplayMessage", "ReplayToolResult"]
+    tool_entry = view.entries[1]
+    assert tool_entry.status == "unknown_after_crash"
+    assert tool_entry.status_detail == "unknown_after_crash"
+    assert "crashed" in tool_entry.text
 
 
 def test_replay_view_projects_approved_plan_from_event_backed_run():

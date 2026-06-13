@@ -312,7 +312,8 @@ async def _load_for_resume(runtime: AgentRuntimeV2, run_id: str, frontend: Front
         frontend.print_info("no saved run matched the current workspace; loaded the latest saved run globally.")
     for warning in _resume_warnings(runtime, snapshot):
         frontend.print_info(f"warning: {warning}")
-    frontend.print_run_replay(build_replay_view(runtime.run))
+    tool_records = runtime.tool_journal.records_for_run(runtime.run.id)
+    frontend.print_run_replay(build_replay_view(runtime.run, tool_records=tool_records or None))
     if is_waiting_for_human(runtime.run.state):
         frontend.print_info("run is waiting for user input; type your next message to continue.")
         frontend.print_blank()

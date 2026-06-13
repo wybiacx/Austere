@@ -119,9 +119,16 @@ tests/tui/            # TUI regression tests
 - SQLite is the default run store; use `RunStore.list_records()` /
   `SavedRunRecord` for listings, and `list_resumable_records()` for bare
   `/resume` selection.
+- SQLite root `~/.austere/runs.sqlite3` is an index only. Real run data belongs
+  under `~/.austere/runs/<run_id>/run.sqlite3` plus content-addressed object
+  files; do not store memory, steps, events, artifacts, or tool results in the
+  root index database.
 - SQLite node-boundary autosave updates the current resume projection only; it
   does not create rollback checkpoint rows. SQLite step inputs keep
   token/truncation metadata but omit historical input messages and tool schemas.
+- Streaming `text_delta` / `thinking_delta` events are live UI events and must
+  not be persisted. Replay should use memory, tool journal rows, and durable
+  events instead of token-by-token stream events.
 - Rollback checkpoints (`turn_start`, `manual_save`, `rollback_result`, plus
   file-backed `node_boundary` autosave checkpoints) are separate from the
   node-boundary resume contract. `/rollback` restores checkpoint snapshots and

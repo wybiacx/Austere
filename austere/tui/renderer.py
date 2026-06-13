@@ -183,8 +183,7 @@ def _print_memory_replay(view: ReplayView) -> None:
     for entry in view.entries:
         if isinstance(entry, ReplayMessage):
             if entry.role == "user" and entry.text:
-                console.print(Text("user", style="accent"))
-                console.print(Padding(CompactMarkdown(entry.text), (0, 0, 1, 2)))
+                _print_replayed_user_prompt(entry.text)
             elif entry.role == "assistant":
                 if entry.text or entry.tool_names:
                     console.print(Text("assistant", style="body"))
@@ -198,9 +197,11 @@ def _print_memory_replay(view: ReplayView) -> None:
                         )
                     )
         elif isinstance(entry, ReplayApprovedPlan):
-            console.print(Text("approved plan", style="accent"))
-            console.print(Padding(CompactMarkdown(entry.text or "(empty plan)"), (0, 0, 1, 2)))
+            _print_replayed_approved_plan(entry.text)
         elif isinstance(entry, ReplayToolResult):
+            status_line = _replay_tool_status_line(entry)
+            if status_line:
+                console.print(Padding(status_line, (0, 0, 0, 2)))
             renderer = get_renderer(entry.tool_name)
             result = renderer.render_result(
                 ToolRenderContext(
@@ -217,6 +218,20 @@ def _print_memory_replay(view: ReplayView) -> None:
             console.print(Padding(CompactMarkdown(entry.text), (0, 0, 1, 2)))
     console.print(section_rule())
     console.print()
+
+
+def _replay_tool_status_line(entry: ReplayToolResult) -> Text | None:
+    if not (entry.status_detail or entry.provider or entry.risk):
+        return None
+    parts = [f"tool {GLYPHS['label_sep']} {entry.tool_name}"]
+    status = entry.status_detail or entry.status
+    if status:
+        parts.append(status)
+    if entry.provider:
+        parts.append(f"provider={entry.provider}")
+    if entry.risk:
+        parts.append(f"risk={entry.risk}")
+    return Text(f" {GLYPHS['label_sep']} ".join(parts), style="muted") if len(parts) > 1 else None
 
 
 def print_summary(view: SummaryView) -> None:

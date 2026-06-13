@@ -721,7 +721,7 @@ class AgentRuntimeV2:
 
     def _build_tool_journal(self) -> ToolInvocationJournal:
         if isinstance(self.run_store, SQLiteRunStore):
-            return SQLiteToolInvocationJournal(self.run_store.db_path)
+            return SQLiteToolInvocationJournal(self.run_store)
         if isinstance(self.run_store, FileRunStore):
             return FileToolInvocationJournal(self.run_store.root)
         return NullToolInvocationJournal()

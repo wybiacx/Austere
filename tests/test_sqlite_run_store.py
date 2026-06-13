@@ -110,8 +110,15 @@ def test_sqlite_run_store_round_trips_run_state_memory_steps_events_and_artifact
     assert restored.state.steps[0].inputs.messages == []
     assert restored.state.steps[0].inputs.tools is None
     assert restored.state.steps[0].inputs.estimated_tokens == 0
-    assert restored.state.steps[0].events[0].kind == EventKind.TOOL_CALL_COMPLETED
-    assert [event.kind for event in restored.events] == [EventKind.TOOL_CALL_COMPLETED, EventKind.RUN_PAUSED]
+    assert restored.state.steps[0].events == []
+    assert [event.kind for event in restored.events] == [EventKind.RUN_PAUSED]
+    assert store.db_path == tmp_path / "runs" / "runs.sqlite3"
+    assert store.run_db_path("run_sqlite") == tmp_path / "runs" / "runs" / "run_sqlite" / "run.sqlite3"
+    assert store.run_db_path("run_sqlite").exists()
+    with sqlite3.connect(store.db_path) as conn:
+        root_tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "memory_entities" not in root_tables
+    assert "tool_invocations" not in root_tables
 
     records = store.list_records()
     assert [(record.run_id, record.graph_name, record.status) for record in records] == [
@@ -143,12 +150,52 @@ def test_sqlite_run_store_save_replaces_snapshot_projection_rows(tmp_path):
     assert loaded.artifacts == []
     assert loaded.steps == []
     assert loaded.events == []
-    with sqlite3.connect(store.db_path) as conn:
+    with sqlite3.connect(store.run_db_path("replace_projection")) as conn:
         counts = {
-            table: conn.execute(f"SELECT COUNT(*) FROM {table} WHERE run_id = ?", ("replace_projection",)).fetchone()[0]
-            for table in ("memory_items", "artifacts", "steps", "events")
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("current_memory_refs", "current_artifact_refs", "current_step_refs", "current_event_refs")
         }
-    assert counts == {"memory_items": 1, "artifacts": 0, "steps": 0, "events": 0}
+    assert counts == {
+        "current_memory_refs": 1,
+        "current_artifact_refs": 0,
+        "current_step_refs": 0,
+        "current_event_refs": 0,
+    }
+
+
+def test_sqlite_run_store_repairs_orphan_run_index_after_crash_window(monkeypatch, tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    snapshot = snapshot_run(_make_run("orphan_repair"), graph_name="react", graph_metadata={"workspaces": ["/w"]})
+
+    def fail_upsert(**_kwargs):
+        raise RuntimeError("crash after data commit")
+
+    monkeypatch.setattr(store.index, "upsert_record", fail_upsert)
+
+    with pytest.raises(RuntimeError, match="crash after data commit"):
+        store.save(snapshot)
+
+    assert store.run_db_path("orphan_repair").exists()
+    assert store.index.run_record_exists("orphan_repair") is False
+
+    repaired = SQLiteRunStore(tmp_path / "runs")
+
+    assert repaired.index.run_exists("orphan_repair") is True
+    assert repaired.load("orphan_repair").run_id == "orphan_repair"
+    assert [record.run_id for record in repaired.list_records()] == ["orphan_repair"]
+
+
+def test_sqlite_run_store_load_missing_per_run_db_does_not_create_empty_db(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    snapshot = snapshot_run(_make_run("missing_db"), graph_name="react")
+    store.save(snapshot)
+    db_path = store.run_db_path("missing_db")
+    db_path.unlink()
+
+    with pytest.raises(FileNotFoundError):
+        store.load("missing_db")
+
+    assert not db_path.exists()
 
 
 def test_sqlite_run_store_compact_entrypoint_runs(tmp_path):
@@ -212,7 +259,7 @@ def test_sqlite_tool_invocation_journal_round_trips_and_appends_events(tmp_path)
     store = SQLiteRunStore(tmp_path / "runs")
     run = _make_run("run_journal")
     store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
-    journal = SQLiteToolInvocationJournal(store.db_path)
+    journal = SQLiteToolInvocationJournal(store)
     record = ToolInvocationRecord(
         invocation_id="run_journal:step_1:call_1:1",
         run_id="run_journal",
@@ -237,7 +284,7 @@ def test_sqlite_tool_invocation_journal_round_trips_and_appends_events(tmp_path)
     assert restored.risk == RiskLevel.WRITES_FS
     assert restored.arguments == {"format": "txt"}
 
-    with sqlite3.connect(store.db_path) as conn:
+    with sqlite3.connect(store.run_db_path("run_journal")) as conn:
         count = conn.execute(
             "SELECT COUNT(*) FROM tool_invocation_events WHERE invocation_id = ?",
             (record.invocation_id,),
@@ -249,7 +296,7 @@ def test_sqlite_tool_invocation_journal_cascades_when_run_is_deleted(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     run = _make_run("run_journal_delete")
     store.save_checkpoint(run, graph_name="react")
-    journal = SQLiteToolInvocationJournal(store.db_path)
+    journal = SQLiteToolInvocationJournal(store)
     journal.record_planned(
         ToolInvocationRecord(
             invocation_id="run_journal_delete:step_1:call_1:1",
@@ -265,11 +312,38 @@ def test_sqlite_tool_invocation_journal_cascades_when_run_is_deleted(tmp_path):
 
     store.delete("run_journal_delete")
 
-    with sqlite3.connect(store.db_path) as conn:
-        invocation_count = conn.execute("SELECT COUNT(*) FROM tool_invocations").fetchone()[0]
-        event_count = conn.execute("SELECT COUNT(*) FROM tool_invocation_events").fetchone()[0]
-    assert invocation_count == 0
-    assert event_count == 0
+    assert not store.run_db_path("run_journal_delete").exists()
+    assert journal.records_for_run("run_journal_delete") == []
+    assert journal.open_invocations("run_journal_delete") == []
+    assert journal.mark_unknown_after_crash("run_journal_delete") == []
+    journal.prune_after("run_journal_delete", created_after=0.0)
+    assert not store.run_db_path("run_journal_delete").exists()
+
+
+def test_sqlite_tool_invocation_journal_record_planned_propagates_persistence_errors(monkeypatch, tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("run_journal_error")
+    store.save_checkpoint(run, graph_name="react")
+    journal = SQLiteToolInvocationJournal(store)
+
+    def fail_route(_invocation_id, _run_id):
+        raise RuntimeError("route write failed")
+
+    monkeypatch.setattr(store.index, "record_invocation_route", fail_route)
+
+    with pytest.raises(RuntimeError, match="route write failed"):
+        journal.record_planned(
+            ToolInvocationRecord(
+                invocation_id="run_journal_error:step_1:call_1:1",
+                run_id="run_journal_error",
+                step_id="step_1",
+                node_id="tools",
+                tool_call_id="call_1",
+                batch_index=0,
+                tool_name="echo",
+                arguments={},
+            )
+        )
 
 
 def test_sqlite_run_store_records_done_waiting_and_incomplete_statuses(tmp_path):
@@ -307,10 +381,10 @@ def test_sqlite_run_store_rolls_back_failed_save(monkeypatch, tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     snapshot = snapshot_run(_make_run("partial"))
 
-    def fail(_conn, _snapshot):
+    def fail(_self, _snapshot):
         raise RuntimeError("fail after run metadata")
 
-    monkeypatch.setattr(store, "_save_memory_items", fail)
+    monkeypatch.setattr("austere.core.persistence.run_data_store.RunDataStore.save_snapshot", fail)
 
     with pytest.raises(RuntimeError, match="fail after run metadata"):
         store.save(snapshot)
@@ -465,7 +539,6 @@ def test_sqlite_run_store_incremental_checkpoint_appends_new_runtime_rows(tmp_pa
         {"role": "user", "content": "second"},
     ]
     assert [event.kind for event in restored.events] == [
-        EventKind.TOOL_CALL_COMPLETED,
         EventKind.RUN_PAUSED,
         EventKind.RUN_COMPLETED,
     ]
@@ -553,20 +626,22 @@ def test_sqlite_run_store_checkpoint_markers_reconstruct_boundary_snapshots(tmp_
         created_at=20.0,
     )
 
-    with sqlite3.connect(store.db_path) as conn:
+    with sqlite3.connect(store.run_db_path(run.id)) as conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(run_checkpoints)").fetchall()}
         memory_refs = conn.execute(
-            "SELECT COUNT(*) FROM checkpoint_memory_items WHERE checkpoint_id = ?",
+            "SELECT COUNT(*) FROM checkpoint_memory_refs WHERE checkpoint_id = ?",
             ("cp_1",),
         ).fetchone()[0]
         step_refs = conn.execute(
-            "SELECT COUNT(*) FROM checkpoint_steps WHERE checkpoint_id = ?",
+            "SELECT COUNT(*) FROM checkpoint_step_refs WHERE checkpoint_id = ?",
             ("cp_1",),
         ).fetchone()[0]
         run_event_refs = conn.execute(
-            "SELECT COUNT(*) FROM checkpoint_events WHERE checkpoint_id = ? AND scope = 'run'",
+            "SELECT COUNT(*) FROM checkpoint_event_refs WHERE checkpoint_id = ? AND scope = 'run'",
             ("cp_1",),
         ).fetchone()[0]
+        memory_entities = conn.execute("SELECT COUNT(*) FROM memory_entities").fetchone()[0]
+        step_entities = conn.execute("SELECT COUNT(*) FROM step_entities").fetchone()[0]
 
     first_snapshot = store.load_run_checkpoint(run.id, first.checkpoint_id).snapshot
     second_snapshot = store.load_run_checkpoint(run.id, "cp_2").snapshot
@@ -574,6 +649,7 @@ def test_sqlite_run_store_checkpoint_markers_reconstruct_boundary_snapshots(tmp_
     assert "snapshot_json" not in columns
     assert "memory_count" not in columns
     assert (memory_refs, step_refs, run_event_refs) == (4, 1, 1)
+    assert (memory_entities, step_entities) == (5, 1)
     assert [item["content"] for item in first_snapshot.memory if item["kind"] == "message"] == [
         {"role": "user", "content": "make report"}
     ]
@@ -770,6 +846,55 @@ def test_sqlite_incremental_artifact_upsert_updates_current_projection(tmp_path)
     assert loaded.artifacts[0]["metadata"] == {"version": 2}
 
 
+def test_sqlite_compact_removes_objects_for_orphan_artifact_entities(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="artifact_gc", memory=MemoryStore())
+    run.artifacts.put(
+        Artifact(
+            id="a1",
+            name="report.txt",
+            mime_type="text/plain",
+            uri="/tmp/report.txt",
+            content="v1",
+        )
+    )
+    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    with sqlite3.connect(store.run_db_path(run.id)) as conn:
+        first_hash = conn.execute("SELECT content_hash FROM artifact_entities").fetchone()[0]
+
+    run.artifacts.put(
+        Artifact(
+            id="a1",
+            name="report.txt",
+            mime_type="text/plain",
+            uri="/tmp/report.txt",
+            content="v2",
+        )
+    )
+    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    with sqlite3.connect(store.run_db_path(run.id)) as conn:
+        hashes = {row[0] for row in conn.execute("SELECT content_hash FROM artifact_entities")}
+        current_hash = conn.execute(
+            """
+            SELECT e.content_hash
+            FROM current_artifact_refs AS r
+            JOIN artifact_entities AS e ON e.entity_hash = r.entity_hash
+            """
+        ).fetchone()[0]
+
+    assert len(hashes) == 2
+    assert first_hash != current_hash
+    assert (tmp_path / "runs" / "runs" / run.id / "objects" / "sha256" / first_hash[:2] / first_hash).exists()
+
+    store.compact()
+
+    with sqlite3.connect(store.run_db_path(run.id)) as conn:
+        remaining_hashes = {row[0] for row in conn.execute("SELECT content_hash FROM artifact_entities")}
+    assert remaining_hashes == {current_hash}
+    assert not (tmp_path / "runs" / "runs" / run.id / "objects" / "sha256" / first_hash[:2] / first_hash).exists()
+    assert (tmp_path / "runs" / "runs" / run.id / "objects" / "sha256" / current_hash[:2] / current_hash).exists()
+
+
 def test_agent_runtime_v2_checkpoint_uses_incremental_sqlite_store(tmp_path):
     class CheckpointOnlySQLiteRunStore(SQLiteRunStore):
         def save(self, snapshot):
@@ -833,10 +958,18 @@ def test_sqlite_autosave_skips_node_boundary_and_lightweights_step_inputs(tmp_pa
     assert loaded.state.steps[-1].inputs.estimated_tokens == 102
     assert loaded.state.steps[-1].inputs.truncation_report is not None
     assert loaded.state.steps[-1].inputs.truncation_report.original_tokens == 202
-    with sqlite3.connect(store.db_path) as conn:
+    with sqlite3.connect(store.run_db_path(runtime.run.id)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM run_checkpoints").fetchone()[0] == 0
-        assert conn.execute("SELECT COUNT(*) FROM checkpoint_steps").fetchone()[0] == 0
-        inputs_json = conn.execute("SELECT inputs_json FROM steps ORDER BY position DESC LIMIT 1").fetchone()[0]
+        assert conn.execute("SELECT COUNT(*) FROM checkpoint_step_refs").fetchone()[0] == 0
+        inputs_json = conn.execute(
+            """
+            SELECT inputs_json
+            FROM step_entities AS s
+            JOIN current_step_refs AS r ON r.entity_hash = s.entity_hash
+            ORDER BY r.position DESC
+            LIMIT 1
+            """
+        ).fetchone()[0]
     assert long_text not in inputs_json
 
 
@@ -908,7 +1041,7 @@ def test_agent_runtime_v2_latest_skips_unsupported_sqlite_schema_version(tmp_pat
     assert list(restored.memory.items())[0].content == {"role": "user", "content": "good"}
 
 
-def test_sqlite_restored_run_replay_remains_event_backed(tmp_path):
+def test_sqlite_restored_run_replay_falls_back_to_memory_when_only_durable_events_remain(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     snapshot = snapshot_run(_make_run("replay"))
     store.save(snapshot)
@@ -916,5 +1049,10 @@ def test_sqlite_restored_run_replay_remains_event_backed(tmp_path):
 
     view = build_replay_view(run)
 
-    assert view.event_backed is True
-    assert [event.kind for event in run.events] == [EventKind.TOOL_CALL_COMPLETED, EventKind.RUN_PAUSED]
+    assert view.event_backed is False
+    assert [type(entry).__name__ for entry in view.entries] == [
+        "ReplayMessage",
+        "ReplayToolResult",
+        "ReplaySummary",
+    ]
+    assert [event.kind for event in run.events] == [EventKind.RUN_PAUSED]
