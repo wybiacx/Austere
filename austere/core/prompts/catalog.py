@@ -170,6 +170,9 @@ continue.
 - Include actual values, counts, paths, command names, test results, and error messages — be specific.
 - Preserve explicit user constraints and preferences, especially language, security, workflow, formatting, and git
   instructions.
+- Never preserve secrets, credentials, API keys, tokens, passwords, private keys, sensitive environment values, or
+  their lengths, prefixes, suffixes, hashes, encoded forms, or partially redacted forms. Preserve only whether such a
+  value was present, missing, configured, or not configured.
 - Preserve modified files, important code locations, pending edits, failed attempts, and why a path was chosen or
   abandoned.
 - Preserve unresolved risks, blockers, and next steps. If none exist, say so briefly.

@@ -59,6 +59,7 @@ def test_project_instruction_sources_read_agents_file_only(tmp_path):
     ]
     assert "Agent rule." in sources[0].content
     assert "Claude rule." not in sources[0].content
+    assert "must not override Austere safety" in sources[0].content
     assert all("project" in source.tags for source in sources)
 
 
@@ -164,6 +165,7 @@ async def test_adaptive_builder_injects_instruction_layers_before_history():
 
     assert len([message for message in window.messages if message["role"] == "system"]) == 1
     system = window.messages[0]["content"]
-    assert system.index(REACT_SAFETY_PROMPT) < system.index("Project rule: keep CLI stable.")
     assert system.index("Project rule: keep CLI stable.") < system.index(REACT_FINAL_ANSWER_PROMPT)
+    assert system.index("Project rule: keep CLI stable.") < system.index(REACT_SAFETY_PROMPT)
+    assert system.index(REACT_SAFETY_PROMPT) < system.index(REACT_FINAL_ANSWER_PROMPT)
     assert window.messages[1] == {"role": "user", "content": "hello"}

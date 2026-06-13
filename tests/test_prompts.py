@@ -121,8 +121,8 @@ def test_prompt_assembler_orders_extra_layers_with_profile_layers():
         "react.tool_use",
         "react.execution",
         "react.engineering_workflow",
-        "react.safety",
         "instructions.project",
+        "react.safety",
         "react.final_answer",
     ]
 
@@ -145,6 +145,9 @@ def test_compact_profile_renders_system_then_task_message():
     assert "Summarize non-task or relationship context instead of discarding it" in rendered
     assert "do not discard turns solely because they are not functional" in rendered
     assert "Do not compress away details" in rendered
+    assert "Never preserve secrets" in rendered
+    assert "lengths, prefixes, suffixes" in rendered
+    assert "present, missing, configured, or not configured" in rendered
     assert "<summary>" not in rendered
 
 
