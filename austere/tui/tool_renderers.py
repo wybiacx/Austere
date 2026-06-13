@@ -283,18 +283,25 @@ class RunBashRenderer(ToolRenderer):
     name = "run_bash"
 
     def render_call(self, ctx):
+        return self._render_execution_call(ctx, "bash")
+
+    def _render_execution_call(self, ctx: ToolRenderContext, lang: str) -> RenderableType:
         command = str(ctx.arguments.get("command", ""))
         timeout = ctx.arguments.get("timeout")
         head = Text()
         head.append("tool", style="label.tool")
         head.append(f" {GLYPHS['label_sep']} ", style="muted")
         head.append(ctx.name, style="label.tool")
+        suffix = self.approval_title_suffix(ctx)
+        if suffix:
+            head.append(f" {GLYPHS['label_sep']} ", style="muted")
+            head.append(suffix, style="label.tool")
         if timeout is not None:
             head.append(f"  timeout={timeout}s", style="muted")
 
         code = Syntax(
             command,
-            "bash",
+            lang,
             theme="ansi_dark",
             background_color="default",
             line_numbers=False,
@@ -343,24 +350,7 @@ class ShellRenderer(RunBashRenderer):
     name = "shell"
 
     def render_call(self, ctx):
-        command = str(ctx.arguments.get("command", ""))
-        timeout = ctx.arguments.get("timeout")
-        head = Text()
-        head.append("tool", style="label.tool")
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
-        head.append(ctx.name, style="label.tool")
-        if timeout is not None:
-            head.append(f"  timeout={timeout}s", style="muted")
-
-        code = Syntax(
-            command,
-            "powershell",
-            theme="ansi_dark",
-            background_color="default",
-            line_numbers=False,
-            word_wrap=True,
-        )
-        return Group(head, Text(""), left_ruled(code, rule_style="left_rule.tool"))
+        return self._render_execution_call(ctx, "powershell")
 
     def render_approval_detail(self, ctx):
         return self._approval_detail(ctx, "powershell")

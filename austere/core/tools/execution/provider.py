@@ -99,7 +99,10 @@ def _execution_schema(*, current_dir_example: str) -> dict:
             },
             "explanation": {
                 "type": "string",
-                "description": "One short sentence stating why this command is being run.",
+                "description": (
+                    "One short sentence stating why this command is being run. Use the same language "
+                    "as the user's latest request."
+                ),
             },
             "timeout": {"type": "integer"},
             "run_in_background": {

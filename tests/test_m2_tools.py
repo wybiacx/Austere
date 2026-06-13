@@ -259,9 +259,13 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert "tool-managed working directory" in definitions[execution_tool].description
 
     execution_schema = next(schema for schema in provider.schemas() if schema["function"]["name"] == execution_tool)
-    command_description = execution_schema["function"]["parameters"]["properties"]["command"]["description"]
+    execution_parameters = execution_schema["function"]["parameters"]["properties"]
+    command_description = execution_parameters["command"]["description"]
+    explanation_description = execution_parameters["explanation"]["description"]
     assert "tool-managed working directory" in command_description
     assert "relative paths" in command_description
+    assert "same language" in explanation_description
+    assert "user's latest request" in explanation_description
     if os.name == "nt":
         assert ".\\benchmark.exe" in command_description
         assert "./benchmark" not in command_description

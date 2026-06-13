@@ -604,6 +604,18 @@ def test_bash_approval_shows_explanation_in_title(recording_console):
     assert "rm build/cache" in out
 
 
+def test_bash_call_shows_explanation_in_title(recording_console):
+    ctx = ToolRenderContext(
+        name="bash",
+        arguments={"command": "rm build/cache", "explanation": "clear the stale build cache"},
+    )
+
+    out = _render_to_text(recording_console, get_renderer("bash").render_call(ctx))
+
+    assert "tool · bash · clear the stale build cache" in out
+    assert "rm build/cache" in out
+
+
 def test_bash_approval_omits_blank_explanation():
     ctx = ToolRenderContext(name="bash", arguments={"command": "ls", "explanation": "  "})
     assert get_renderer("bash").approval_title_suffix(ctx) == ""
@@ -618,6 +630,18 @@ def test_shell_approval_shows_explanation_in_title(recording_console):
     # Newlines and runs of whitespace collapse to single spaces for the title.
     assert renderer.approval_title_suffix(ctx) == "drop stale cache"
     out = _render_to_text(recording_console, renderer.render_approval_detail(ctx))
+    assert "Remove-Item cache" in out
+
+
+def test_shell_call_shows_explanation_in_title(recording_console):
+    ctx = ToolRenderContext(
+        name="shell",
+        arguments={"command": "Remove-Item cache", "explanation": "drop\n  stale   cache"},
+    )
+
+    out = _render_to_text(recording_console, get_renderer("shell").render_call(ctx))
+
+    assert "tool · shell · drop stale cache" in out
     assert "Remove-Item cache" in out
 
 
