@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import inspect
 import json
-import re
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any
@@ -233,11 +232,23 @@ def _mark_messages_plan_internal(result: NodeResult) -> None:
 
 
 def _parse_plan_decision(text: str) -> dict[str, Any]:
-    payload = _extract_json_payload(text)
-    try:
-        data = json.loads(payload)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"invalid JSON: {exc.msg}") from exc
+    errors: list[str] = []
+    for payload in _json_payload_candidates(text):
+        try:
+            data = json.loads(payload)
+        except json.JSONDecodeError as exc:
+            errors.append(f"invalid JSON: {exc.msg}")
+            continue
+        try:
+            return _coerce_plan_decision(data)
+        except ValueError as exc:
+            errors.append(str(exc))
+    if errors:
+        raise ValueError(errors[-1])
+    raise ValueError("invalid JSON: empty planner output")
+
+
+def _coerce_plan_decision(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise ValueError("decision payload must be a JSON object")
 
@@ -256,11 +267,76 @@ def _parse_plan_decision(text: str) -> dict[str, Any]:
 
 
 def _extract_json_payload(text: str) -> str:
+    return next(_json_payload_candidates(text), text.strip())
+
+
+def _json_payload_candidates(text: str):
     stripped = text.strip()
-    match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", stripped, flags=re.IGNORECASE | re.DOTALL)
-    if match:
-        return match.group(1).strip()
-    return stripped
+    seen: set[str] = set()
+    for payload in [*_fenced_json_blocks(stripped), *_json_object_candidates(stripped), stripped]:
+        candidate = payload.strip()
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            yield candidate
+
+
+def _fenced_json_blocks(text: str) -> list[str]:
+    blocks: list[str] = []
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines):
+        opener = lines[index].strip().lower()
+        if opener not in {"```", "```json"}:
+            index += 1
+            continue
+        start = index + 1
+        index = start
+        while index < len(lines):
+            if lines[index].strip() == "```":
+                blocks.append("\n".join(lines[start:index]))
+                break
+            index += 1
+        index += 1
+    return blocks
+
+
+def _json_object_candidates(text: str) -> list[str]:
+    candidates: list[str] = []
+    start = text.find("{")
+    while start >= 0:
+        end = _json_object_end(text, start)
+        if end is not None:
+            candidates.append(text[start:end])
+            start = text.find("{", end)
+        else:
+            start = text.find("{", start + 1)
+    return candidates
+
+
+def _json_object_end(text: str, start: int) -> int | None:
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return None
 
 
 def _parse_clarification_questions(value: Any) -> list[PlanClarificationQuestion]:
