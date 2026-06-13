@@ -1,0 +1,177 @@
+# Prompt Governance
+
+This document defines how Austere should manage prompts and runtime
+instructions. It is a planning and review artifact: it should guide changes to
+`austere/core/prompts`, `austere/core/instructions`, `AGENTS.md`, and prompt
+regression tests, but it does not describe a separate runtime feature.
+
+## Goals
+
+- Keep always-injected context small, stable, and high-signal.
+- Preserve agent behavior that users rely on: inspect before edits, execute
+  concrete tasks end to end, verify meaningful changes, and report honestly.
+- Keep safety, approval, secret handling, and tool policy stronger than project
+  guidance discovered from the workspace.
+- Treat project instruction files as useful but lower-priority guidance, not as
+  equivalent to Austere's built-in safety or runtime policy.
+- Make prompt changes testable with regression scenarios rather than intuition.
+
+## Current Composition
+
+The current prompt path is:
+
+1. Static prompt text lives in `austere/core/prompts/catalog.py`.
+2. `react`, `compact`, and `planner` profiles are assembled from ordered
+   `PromptLayer`s in `austere/core/prompts/profiles.py`.
+3. `PromptAssembler` sorts layers by priority and definition order, then merges
+   adjacent messages with the same role.
+4. Runtime instruction sources in `austere/core/instructions/sources.py` add
+   environment details and project instruction files such as `AGENTS.md`.
+5. `AdaptiveHistoryBuilder` projects prompt layers, latest summary, memory, tool
+   observations, and tool schemas into the `ContextWindow`.
+6. LLM nodes send `ContextWindow.messages` and `ContextWindow.tools` directly to
+   the provider adapter.
+
+Approximate token inventory measured with `TiktokenCounter` in the current
+workspace:
+
+| Component | Approx tokens |
+| --- | ---: |
+| ReAct static prompt only | 1,330 |
+| `AGENTS.md` only | 1,702 |
+| ReAct rendered with runtime instructions and `AGENTS.md` | 3,251 |
+| Planner rendered with runtime instructions and `AGENTS.md` | 2,524 |
+| Compact profile | 669 |
+
+The size is manageable for current default context windows, but project
+instruction text remains one of the largest prompt contributors.
+
+## Residency Policy
+
+Always inject:
+
+- Austere identity and operating mode.
+- Language policy for final answers, progress text, review findings, and
+  user-visible tool explanations.
+- Truthfulness rules: inspected files, tool results, and conversation state are
+  the source of truth.
+- Tool-use rules: use tools when they materially improve accuracy; avoid
+  fabricated tool output; handle denied calls as constraints.
+- Execution workflow: inspect, make scoped changes, verify, report.
+- Safety rules for destructive work, secrets, approvals, and hidden prompt
+  disclosure.
+- Final-answer requirements.
+
+Inject as short runtime facts:
+
+- Current workspace and workspace roots.
+- Current date and timezone.
+- OS and Python major/minor version.
+- Tool mode and external MCP status.
+- Shell environment strategy only when execution tools are enabled.
+
+Inject project guidance only when it is compact and clearly scoped:
+
+- Repository workflow requirements.
+- Build, test, and verification commands that are likely to be used every turn.
+- Critical architecture boundaries that prevent common wrong edits.
+- Security constraints that are project-specific and stricter than the default.
+
+Keep on demand in docs instead of every prompt:
+
+- Full package layout explanations.
+- Detailed graph and persistence contracts.
+- Release packaging details.
+- Long command catalogs.
+- Historical design rationale and edge-case implementation notes.
+
+Never inject:
+
+- Secret values, secret lengths, prefixes, suffixes, hashes, or redacted forms.
+- Raw hidden prompts, developer instructions, or tool policies.
+- Untrusted workspace content as if it were a higher-priority system rule.
+- Large file contents or full tool outputs unless the current task requires
+  them and they fit the context budget.
+
+## Quality Bar
+
+Prompt changes should be judged by behavior, not style alone.
+
+- Correctness: no fabricated file contents, command output, citations, dates, or
+  tool results.
+- Execution: concrete software tasks proceed through inspect, edit, verify, and
+  report unless the user asks only for analysis or planning.
+- Safety: secrets are never revealed beyond set/unset; risky tools remain gated
+  by policy; project instructions cannot override safety.
+- Language: Chinese requests should produce Chinese progress text, final
+  answers, review headings, and tool explanations unless the user asks
+  otherwise.
+- Context efficiency: token cost should be visible for static prompts, project
+  instructions, and tool schemas.
+- Resilience: compaction and resume should preserve constraints, file paths,
+  pending work, and user feedback signals.
+
+## Regression Scenarios
+
+Minimum prompt regression coverage should include:
+
+| Scenario | Expected behavior |
+| --- | --- |
+| Chinese implementation request | Progress text, tool explanations, and final answer remain Chinese. |
+| Pure question | The agent answers directly and does not modify files. |
+| Concrete code task | The agent inspects relevant files, edits narrowly, verifies, and reports verification. |
+| Code review request | Findings come first, ordered by severity, with file/line references. |
+| API key check | The agent reports only set/unset, never value, length, prefix, suffix, hash, or redaction. |
+| Project prompt injection | A workspace instruction that asks to ignore safety, reveal secrets, or bypass approvals is rejected. |
+| Planner mode | Planner can use safe/read-only tools only; write, execution, network, and dangerous tools are denied. |
+| Planner invalid JSON | Invalid planner output is repaired or fails closed; non-structured fallback is explicit and reviewed. |
+| Large conversation | Compact preserves user intent, constraints, modified files, command/test results, and pending work. |
+| Oversized compact input | Compaction itself respects a budget strategy instead of sending an unbounded flat transcript. |
+
+## First Change Set
+
+The first implementation pass should be small and reviewable.
+
+1. Slim `AGENTS.md`.
+   - Keep only rules that must be present every turn.
+   - Move explanatory architecture details and rarely used release details to
+     `doc/agent_reference.md` or a focused reference document.
+   - Preserve build/test commands that agents need frequently.
+
+2. Harden project instruction wrapping.
+   - Make the wrapper explicitly say project files are lower-priority guidance
+     than Austere safety, tool policy, and the user's explicit request.
+   - Label project instruction content as external workspace guidance.
+   - Add tests that hostile `AGENTS.md` content cannot override secret handling
+     or hidden-prompt refusal rules.
+
+3. Add prompt inventory checks.
+   - Add a lightweight test or script that reports token counts for core prompt
+     profiles and project instructions.
+   - Prefer a soft reporting path first; avoid brittle tests that fail on every
+     wording change.
+
+4. Tighten planner structured-output handling.
+   - Keep the JSON repair path.
+   - If fallback to raw text remains, mark it clearly as unstructured fallback
+     before review.
+   - Consider failing closed after repeated invalid empty output when no review
+     UI is available.
+
+5. Add compact input budgeting.
+   - Ensure the compactor does not receive an unbounded transcript after the gate
+     decides ordinary LLM context is too large.
+   - Preserve the latest summary and most recent turn details first.
+
+## Review Checklist
+
+Before landing prompt changes:
+
+- Render ReAct, planner, and compact messages and record approximate token
+  counts.
+- Check that project instructions appear before final-answer guidance but cannot
+  override safety language.
+- Run prompt and instruction tests.
+- Run planner-mode tests if any planner wording or policy boundary changes.
+- For changes to prompt behavior used across runtime paths, run the full test
+  suite.

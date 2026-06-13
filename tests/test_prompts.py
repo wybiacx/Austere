@@ -18,6 +18,7 @@ from austere.core.prompts.catalog import (
 )
 from austere.core.prompts.model import PromptLayer, PromptProfile
 from austere.core.prompts.profiles import compact_profile, planner_profile, react_profile
+from scripts.prompt_inventory import build_inventory
 
 
 def test_prompt_profile_layer_order_is_stable_by_priority_then_definition_order():
@@ -125,6 +126,17 @@ def test_prompt_assembler_orders_extra_layers_with_profile_layers():
         "react.safety",
         "react.final_answer",
     ]
+
+
+def test_prompt_inventory_reports_core_profiles_without_thresholds(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("Project rule: keep prompt inventory stable.", encoding="utf-8")
+
+    counts = dict(build_inventory(workspace=tmp_path, tool_mode="host", execution_tools_enabled=True))
+
+    assert set(counts) == {"react", "planner", "compact"}
+    assert all(isinstance(tokens, int) and tokens > 0 for tokens in counts.values())
+    assert counts["react"] > counts["compact"]
+    assert counts["planner"] > counts["compact"]
 
 
 def test_compact_profile_renders_system_then_task_message():
