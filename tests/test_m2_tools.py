@@ -262,16 +262,23 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     execution_parameters = execution_schema["function"]["parameters"]["properties"]
     command_description = execution_parameters["command"]["description"]
     explanation_description = execution_parameters["explanation"]["description"]
+    background_description = execution_parameters["run_in_background"]["description"]
     assert "tool-managed working directory" in command_description
-    assert "relative paths" in command_description
+    assert "Use paths relative" in command_description
+    assert "Avoid newline-separated commands" in command_description
+    assert "Quote paths that contain spaces" in command_description
+    assert "Verify parent directories" in command_description
+    assert "run_in_background instead of appending '&'" in command_description
+    assert "without cd" not in command_description
+    assert "./benchmark" not in command_description
+    assert ".\\benchmark.exe" not in command_description
+    assert "active-voice" in explanation_description
     assert "same language" in explanation_description
     assert "user's latest request" in explanation_description
-    if os.name == "nt":
-        assert ".\\benchmark.exe" in command_description
-        assert "./benchmark" not in command_description
-    else:
-        assert "./benchmark" in command_description
-    assert "without cd" in command_description
+    assert "important context or risk" in explanation_description
+    assert "do not append '&'" in background_description
+    assert "bash_output/shell_output" in background_description
+    assert "bash_kill/shell_kill" in background_description
 
     grep_schema = next(schema for schema in provider.schemas() if schema["function"]["name"] == "grep")
     grep_parameters = grep_schema["function"]["parameters"]["properties"]

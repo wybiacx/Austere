@@ -64,11 +64,9 @@ def environment_instruction(
     ]
     if execution_tools_enabled:
         if tool_mode == "host":
-            current_dir_example = ".\\benchmark.exe" if platform.system() == "Windows" else "./benchmark"
             lines.append(
                 "- workspace paths: relative paths in filesystem tools and shell commands resolve from the current "
-                "workspace. Commands already start at the workspace root; run workspace-root commands directly "
-                f"(for example, {current_dir_example}) without cd."
+                "workspace. Commands start at the workspace root in host mode."
             )
         else:
             lines.append(

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import platform
 import re
 
 import pytest
@@ -119,13 +118,10 @@ def test_runtime_instruction_sources_include_environment_without_secret_values(t
     assert "cwd:" not in rendered
     assert "workspace roots:" in rendered
     assert "relative paths in filesystem tools and shell commands resolve from the current workspace" in rendered
-    assert "Commands already start at the workspace root" in rendered
-    if platform.system() == "Windows":
-        assert ".\\benchmark.exe" in rendered
-        assert "./benchmark" not in rendered
-    else:
-        assert "./benchmark" in rendered
-    assert "without cd" in rendered
+    assert "Commands start at the workspace root in host mode" in rendered
+    assert ".\\benchmark.exe" not in rendered
+    assert "./benchmark" not in rendered
+    assert "without cd" not in rendered
     assert "shell env allowlist additions: PATH" in rendered
 
 

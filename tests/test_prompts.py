@@ -77,6 +77,91 @@ def test_react_profile_language_rule_covers_user_visible_tool_text():
     assert "materially" in rendered
 
 
+def test_react_profile_includes_concrete_communication_guidance():
+    messages = PromptAssembler(react_profile()).render_profile_messages()
+    rendered = messages[0]["content"]
+
+    assert "Put the useful result first" in rendered
+    assert "progress updates" in rendered
+    assert "sentence should say" in rendered
+    assert "returning to the thread" in rendered
+    assert "Before the first tool call" in rendered
+    assert "Do not narrate private reasoning" in rendered
+    assert "user-visible sentence with a colon" in rendered
+
+
+def test_react_profile_prefers_read_only_investigation_before_clarifying():
+    messages = PromptAssembler(react_profile()).render_profile_messages()
+    rendered = messages[0]["content"]
+
+    assert "Before asking a clarification question" in rendered
+    assert "quick read-only investigation" in rendered
+    assert "decisions they must make" in rendered
+    assert "risk tolerance" in rendered
+    assert "safe and reversible" in rendered
+
+
+def test_react_profile_prefers_filesystem_tools_and_background_tasks_over_bash_habits():
+    messages = PromptAssembler(react_profile()).render_profile_messages()
+    rendered = messages[0]["content"]
+
+    assert "first-party filesystem" in rendered
+    assert "over bash/shell commands" in rendered
+    assert "heredocs" in rendered
+    assert "Bash/shell execution guidelines" in rendered
+    assert "Avoid `cd`" in rendered
+    assert "Do not prepend `cd <current-workspace>`" in rendered
+    assert "git commands" in rendered
+    assert "Use `cd` only when" in rendered
+    assert "Avoid newline-separated commands" in rendered
+    assert "Quote paths that contain spaces" in rendered
+    assert "Verify parent directories" in rendered
+    assert "Avoid sleep-based waiting" in rendered
+    assert "`run_in_background` instead of appending `&`" in rendered
+    assert "bash_output/shell_output" in rendered
+    assert "bash_kill/shell_kill" in rendered
+
+
+def test_react_profile_includes_minimal_intervention_engineering_rules():
+    messages = PromptAssembler(react_profile()).render_profile_messages()
+    rendered = messages[0]["content"]
+
+    assert "Do not add features" in rendered
+    assert "outside the user's requested scope" in rendered
+    assert "Prefer editing existing files" in rendered
+    assert "Do not create README" in rendered
+    assert "fix the bug directly" in rendered
+    assert "Add code comments sparingly" in rendered
+    assert "non-obvious why" in rendered
+    assert "actual UI" in rendered
+
+
+def test_react_profile_includes_git_safety_rules():
+    messages = PromptAssembler(react_profile()).render_profile_messages()
+    rendered = messages[0]["content"]
+
+    assert "For git staging, specify exact files" in rendered
+    assert "`git add .`" in rendered
+    assert "`git add -A`" in rendered
+    assert "Do not change git config" in rendered
+    assert "`--no-verify`" in rendered
+    assert "force-push" in rendered
+    assert "reset hard" in rendered
+    assert "commit hook fails" in rendered
+
+
+def test_react_profile_classifies_high_risk_actions():
+    messages = PromptAssembler(react_profile()).render_profile_messages()
+    rendered = messages[0]["content"]
+
+    assert "destructive operations" in rendered
+    assert "hard-to-reverse changes" in rendered
+    assert "shared-state changes" in rendered
+    assert "uploads to third-party services" in rendered
+    assert "Do not use destructive actions as shortcuts" in rendered
+    assert "Before deleting, overwriting, or replacing" in rendered
+
+
 def test_react_profile_keeps_split_layer_order_available():
     assembler = PromptAssembler(react_profile())
 

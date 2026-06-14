@@ -31,7 +31,7 @@ def build_execution_provider(
                 "Execute a Windows shell command from the tool-managed working directory and capture stdout, stderr, "
                 "and exit code."
             ),
-            _execution_schema(current_dir_example=".\\benchmark.exe"),
+            _execution_schema(),
             toolset.shell,
             risk=RiskLevel.RUNS_CODE,
         )
@@ -64,7 +64,7 @@ def build_execution_provider(
     provider.register(
         "bash",
         "Execute a shell command from the tool-managed working directory and capture stdout, stderr, and exit code.",
-        _execution_schema(current_dir_example="./benchmark"),
+        _execution_schema(),
         toolset.bash,
         risk=RiskLevel.RUNS_CODE,
     )
@@ -85,32 +85,35 @@ def build_execution_provider(
     return provider
 
 
-def _execution_schema(*, current_dir_example: str) -> dict:
+def _execution_schema() -> dict:
     return {
         "type": "object",
         "properties": {
             "command": {
                 "type": "string",
                 "description": (
-                    "Command to execute from the tool-managed working directory. Use relative paths "
-                    "from that directory. If the command is in the current directory, run it directly "
-                    f"(for example, {current_dir_example}) without cd."
+                    "Command to execute from the tool-managed working directory. Use paths relative "
+                    "to that directory when possible. Quote paths that contain spaces. Avoid "
+                    "newline-separated commands. Verify parent directories before creating files or "
+                    "directories. Use run_in_background instead of appending '&' for long-running commands."
                 ),
             },
             "explanation": {
                 "type": "string",
                 "description": (
-                    "One short sentence stating why this command is being run. Use the same language "
-                    "as the user's latest request."
+                    "One short active-voice sentence stating why this command is being run. Use the same "
+                    "language as the user's latest request. For complex commands, mention the important "
+                    "context or risk."
                 ),
             },
             "timeout": {"type": "integer"},
             "run_in_background": {
                 "type": "boolean",
                 "description": (
-                    "Start the command without waiting and return a task id; read its output with "
-                    "bash_output/shell_output and stop it with bash_kill/shell_kill. Use this for "
-                    "long-running processes such as dev servers and watchers."
+                    "Start the command without waiting and return a task id; do not append '&' to the "
+                    "command. Read its output with bash_output/shell_output and stop it with "
+                    "bash_kill/shell_kill. Use this for long-running processes such as dev servers "
+                    "and watchers."
                 ),
             },
         },
