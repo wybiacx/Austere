@@ -13,6 +13,7 @@ from austere.core.context.window import ContextWindow
 from austere.core.persistence import (
     FileMutationOperation,
     FileRunStore,
+    IncrementalRunStore,
     RunCheckpoint,
     SQLiteRunStore,
     WorkspaceMutation,
@@ -87,6 +88,46 @@ def test_in_memory_run_store_includes_same_sequence_workspace_mutations():
     store.record_workspace_mutation(mutation)
 
     assert store.list_workspace_mutations(run.id, after_sequence=checkpoint.sequence) == [mutation]
+
+
+def test_in_memory_run_store_satisfies_incremental_protocol():
+    store = InMemoryRunStore()
+    run = Run(id="memory_incremental", memory=MemoryStore())
+    run.memory.append_message({"role": "user", "content": "hello"})
+
+    store.save_checkpoint(
+        run,
+        graph_name="plannable_react",
+        graph_version=2,
+        graph_metadata={"workspaces": ["/tmp/workspace"]},
+    )
+
+    assert isinstance(store, IncrementalRunStore)
+    snapshot = store.load(run.id)
+    assert snapshot.graph.name == "plannable_react"
+    assert snapshot.graph.version == 2
+    assert snapshot.graph.metadata == {"workspaces": ["/tmp/workspace"]}
+    assert snapshot.memory[0]["content"]["content"] == "hello"
+
+    record = store.save_run_checkpoint_marker(
+        run,
+        checkpoint_id="cp_memory_incremental",
+        sequence=1,
+        kind="turn_start",
+        graph_name="plannable_react",
+        graph_version=2,
+        graph_metadata={"workspaces": ["/tmp/workspace"]},
+        summary="hello",
+        created_at=123.0,
+    )
+
+    assert record.checkpoint_id == "cp_memory_incremental"
+    checkpoint = store.load_run_checkpoint(run.id, record.checkpoint_id)
+    assert checkpoint.snapshot.graph.name == "plannable_react"
+    assert checkpoint.snapshot.graph.version == 2
+    assert checkpoint.graph_metadata == {"workspaces": ["/tmp/workspace"]}
+    assert checkpoint.summary == "hello"
+    assert checkpoint.created_at == 123.0
 
 
 def _checkpoint(run: Run, sequence: int, kind: str = "turn_start") -> RunCheckpoint:

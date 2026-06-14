@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,6 +11,7 @@ from dotenv import load_dotenv
 from austere.app.config import resolve_config, resolve_model_name
 from austere.app.runtime import AgentRuntimeV2, _build_default_policy
 from austere.core.persistence import (
+    IncrementalRunStore,
     RunCheckpoint,
     RunCheckpointRecord,
     RunSnapshot,
@@ -17,6 +19,7 @@ from austere.core.persistence import (
     SavedRunRecord,
     SQLiteRunStore,
     WorkspaceMutation,
+    snapshot_run,
 )
 from austere.core.tools.policy import ApprovalMode
 from austere.core.tools.providers import load_mcp_server_configs
@@ -47,7 +50,7 @@ class HeadlessRuntimeConfig:
     env_file: str | Path | None = None
 
 
-class InMemoryRunStore:
+class InMemoryRunStore(IncrementalRunStore):
     def __init__(self) -> None:
         self._snapshots: dict[str, RunSnapshot] = {}
         self._checkpoints: dict[str, list[RunCheckpoint]] = {}
@@ -55,6 +58,25 @@ class InMemoryRunStore:
 
     def save(self, snapshot: RunSnapshot) -> None:
         self._snapshots[snapshot.run_id] = snapshot
+
+    def save_checkpoint(
+        self,
+        run,
+        *,
+        graph_name: str = "",
+        graph_version: int = 1,
+        graph_metadata: dict | None = None,
+    ) -> None:
+        existing = self._snapshots.get(run.id)
+        self.save(
+            snapshot_run(
+                run,
+                graph_name=graph_name,
+                graph_version=graph_version,
+                graph_metadata=graph_metadata,
+                created_at=existing.created_at if existing is not None else None,
+            )
+        )
 
     def load(self, run_id: str) -> RunSnapshot:
         return self._snapshots[run_id]
@@ -87,6 +109,41 @@ class InMemoryRunStore:
         ]
         self._checkpoints[checkpoint.run_id].append(checkpoint)
         self._checkpoints[checkpoint.run_id].sort(key=lambda item: item.sequence)
+
+    def save_run_checkpoint_marker(
+        self,
+        run,
+        *,
+        checkpoint_id: str,
+        sequence: int,
+        kind,
+        graph_name: str = "",
+        graph_version: int = 1,
+        graph_metadata: dict | None = None,
+        summary: str = "",
+        created_at: float | None = None,
+    ) -> RunCheckpointRecord:
+        created = time.time() if created_at is None else created_at
+        existing = self._snapshots.get(run.id)
+        checkpoint = RunCheckpoint(
+            checkpoint_id=checkpoint_id,
+            run_id=run.id,
+            sequence=sequence,
+            kind=kind,
+            snapshot=snapshot_run(
+                run,
+                graph_name=graph_name,
+                graph_version=graph_version,
+                graph_metadata=graph_metadata,
+                created_at=existing.created_at if existing is not None else created,
+                updated_at=created,
+            ),
+            graph_metadata=dict(graph_metadata or {}),
+            summary=summary,
+            created_at=created,
+        )
+        self.save_run_checkpoint(checkpoint)
+        return RunCheckpointRecord.from_checkpoint(checkpoint)
 
     def list_run_checkpoints(self, run_id: str) -> list[RunCheckpointRecord]:
         return [RunCheckpointRecord.from_checkpoint(checkpoint) for checkpoint in self._checkpoints.get(run_id, [])]

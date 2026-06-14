@@ -266,10 +266,6 @@ def _coerce_plan_decision(data: Any) -> dict[str, Any]:
     raise ValueError("decision must be 'clarify' or 'draft'")
 
 
-def _extract_json_payload(text: str) -> str:
-    return next(_json_payload_candidates(text), text.strip())
-
-
 def _json_payload_candidates(text: str):
     stripped = text.strip()
     seen: set[str] = set()

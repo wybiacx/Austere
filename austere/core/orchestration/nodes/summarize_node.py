@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import xml.etree.ElementTree as ET
 
@@ -7,6 +8,8 @@ from austere.core.llm import ModelRouter
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.step import Usage
+
+_LOG = logging.getLogger(__name__)
 
 
 class SummarizeNode:
@@ -89,6 +92,19 @@ def _summary_xml_to_markdown(root: ET.Element) -> str:
     if action_lines:
         insert_at = 1 if sections and sections[0].startswith("User intent:") else len(sections)
         sections.insert(insert_at, "Actions:\n" + "\n".join(action_lines))
+
+    expected_tags = {*simple_labels, "actions"}
+    unknown_lines: list[str] = []
+    for child in root:
+        if child.tag in expected_tags:
+            continue
+        text = _element_text(child)
+        if text:
+            unknown_lines.append(f"- {child.tag}: {text}")
+    if unknown_lines:
+        unknown_tags = ", ".join(child.tag for child in root if child.tag not in expected_tags)
+        _LOG.warning("Unexpected summary XML tag(s): %s", unknown_tags)
+        sections.append("Additional summary:\n" + "\n".join(unknown_lines))
 
     if sections:
         return "\n\n".join(sections)

@@ -507,6 +507,22 @@ def test_m3_normalize_summary_content_converts_legacy_xml_to_markdown():
     assert "<user_intent>" not in summary
 
 
+def test_m3_normalize_summary_content_preserves_unexpected_xml_tags(caplog):
+    summary = normalize_summary_content(
+        """
+<summary>
+  <user_intent>Fix compact display.</user_intent>
+  <next_steps>Run focused regression tests.</next_steps>
+</summary>
+""",
+    )
+
+    assert "User intent: Fix compact display." in summary
+    assert "Additional summary:" in summary
+    assert "- next_steps: Run focused regression tests." in summary
+    assert "Unexpected summary XML tag(s): next_steps" in caplog.text
+
+
 # ── GraphEngine persists summary ─────────────────────────────────────────────
 
 
