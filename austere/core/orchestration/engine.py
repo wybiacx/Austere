@@ -21,7 +21,7 @@ class GraphEngine:
     def __init__(
         self,
         context_builder: ContextBuilder | None = None,
-        max_auto_steps: int = 100,
+        max_auto_steps: int | None = None,
     ):
         self.context_builder = context_builder or FullHistoryBuilder()
         self.max_auto_steps = max_auto_steps
@@ -45,7 +45,8 @@ class GraphEngine:
         if run.state.current_node is None:
             run.state.current_node = current
             self._checkpoint(run, checkpoint)
-        for _ in range(self.max_auto_steps):
+        steps = 0
+        while self.max_auto_steps is None or steps < self.max_auto_steps:
             try:
                 result = await self._run_node(
                     graph_def,
@@ -57,6 +58,7 @@ class GraphEngine:
             except Exception:
                 self._checkpoint(run, checkpoint)
                 raise
+            steps += 1
             run.state.iteration += 1
             if result.pause:
                 run.state.current_node = current

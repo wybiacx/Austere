@@ -93,6 +93,14 @@ def test_austere_cli_defaults_compact_threshold_to_ninety_percent():
     assert args.compact_threshold == 0.9
 
 
+def test_austere_cli_max_steps_is_optional_debug_cap():
+    defaults = build_parser().parse_args([])
+    capped = build_parser().parse_args(["--max-steps", "250"])
+
+    assert defaults.max_steps is None
+    assert capped.max_steps == 250
+
+
 def test_austere_cli_accepts_legacy_tool_aliases():
     args = build_parser().parse_args(["--mcp-mode", "sandbox", "--mcp-workspace", "/tmp/work"])
 

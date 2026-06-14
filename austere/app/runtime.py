@@ -128,8 +128,6 @@ class AgentRuntimeV2:
     _active_checkpoint_id: str = field(init=False, default="")
 
     def __post_init__(self) -> None:
-        if self.max_auto_steps is None:
-            self.max_auto_steps = 100
         if self.instructions is None:
             self.instructions = self._resolve_runtime_instructions()
         if self.run_store is None:

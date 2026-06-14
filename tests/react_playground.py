@@ -421,7 +421,7 @@ async def _run_turn(
     llm,
     executor: ToolExecutor,
     user_input: str,
-    max_steps: int,
+    max_steps: int | None,
 ) -> None:
     state.memory.append_message({"role": "user", "content": user_input})
     run = Run(id=str(uuid.uuid4()), memory=state.memory)
@@ -457,7 +457,7 @@ async def _run_turn(
     print()
 
 
-async def interactive_loop(provider: str, model: str | None, max_steps: int) -> None:
+async def interactive_loop(provider: str, model: str | None, max_steps: int | None) -> None:
     await interactive_loop_with_tools(
         provider,
         model,
@@ -475,7 +475,7 @@ async def interactive_loop(provider: str, model: str | None, max_steps: int) -> 
 async def interactive_loop_with_tools(
     provider: str,
     model: str | None,
-    max_steps: int,
+    max_steps: int | None,
     *,
     tools: str,
     mcp_mode: str,
@@ -587,8 +587,8 @@ def main() -> None:
     parser.add_argument(
         "--max-steps",
         type=int,
-        default=100,
-        help="Max automatic node steps per turn before pause/stop/completion",
+        default=None,
+        help="Optional debug cap for automatic node steps per turn before pause/stop/completion",
     )
     parser.add_argument("--tools", default="local", choices=["local", "mcp"], help="Tool backend")
     parser.add_argument("--mcp-mode", default="sandbox", choices=["sandbox", "host"], help="MCP server mode")

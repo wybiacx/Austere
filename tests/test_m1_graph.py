@@ -65,6 +65,23 @@ async def test_conditional_edges_see_latest_step_and_memory_before_routing():
 
 
 @pytest.mark.asyncio
+async def test_graph_engine_default_has_no_step_cap():
+    run = Run(id="run_uncapped_default", memory=MemoryStore())
+    nodes = {f"n{i}": TextNode(f"n{i}", str(i)) for i in range(105)}
+    graph = Graph(
+        nodes=nodes,
+        entry="n0",
+        edges=[Edge(f"n{i}", f"n{i + 1}") for i in range(104)],
+    )
+
+    await GraphEngine().run(graph, run)
+
+    assert run.state.done is True
+    assert run.state.current_node is None
+    assert len(run.state.steps) == 105
+
+
+@pytest.mark.asyncio
 async def test_graph_stops_when_no_edge_matches():
     run = Run(id="run_no_edge", memory=MemoryStore())
     graph = Graph(

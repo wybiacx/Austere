@@ -35,7 +35,7 @@ class HeadlessRuntimeConfig:
     tool_mode: ToolMode = "host"
     approval: ApprovalSetting = "deny"
     trust: bool = False
-    max_steps: int = 100
+    max_steps: int | None = None
     token_budget: int = 200000
     compact_threshold: float = 0.8
     minimal_env: bool = False

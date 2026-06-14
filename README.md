@@ -325,7 +325,7 @@ bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 ru
 ```bash
 --token-budget <TOKENS>                # 触发 compact 的 token 预算；默认 DeepSeek 1M / OpenRouter 200K
 --compact-threshold 0.9                # 达到 budget 的多少比例触发
---max-steps 100                        # 单轮自动执行节点预算，直到 pause/stop/completion
+--max-steps <N>                        # 可选调试保护：单轮自动执行节点预算
 --minimal-env                          # bash/shell 工具只透传白名单 env
 --env-allow PATH,VIRTUAL_ENV           # 与 --minimal-env 配合
 ```

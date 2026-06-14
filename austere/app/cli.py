@@ -91,8 +91,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--max-steps",
         type=int,
-        default=100,
-        help="Maximum automatic node steps per turn before pause/stop/completion",
+        default=None,
+        help="Optional debug cap for automatic node steps per turn before pause/stop/completion",
     )
     parser.add_argument(
         "--minimal-env",
