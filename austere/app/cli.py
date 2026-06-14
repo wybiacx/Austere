@@ -108,12 +108,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--trust",
         action="store_true",
         help=(
-            "Relax the bash/shell blocklist to the hard red line only (irreversible disk/boot "
-            "destruction, privilege escalation, fork bombs). Allows networking, downloads, and "
-            "inline scripts. NOT a security boundary: inline interpreters make the path guardrail "
-            "best-effort and host mode has no OS isolation, so safety then relies on per-command "
-            "approval — keep approval manual, or use sandbox mode for untrusted work. Not a "
-            "substitute for manual approval."
+            "Mark execution as trusted for compatible execution servers. First-party bash/shell "
+            "already only blocks the hard red line (irreversible disk/boot destruction, privilege "
+            "escalation, fork bombs). NOT a security boundary: host mode has no OS isolation, so "
+            "safety relies on per-command approval — keep approval manual, or use sandbox mode "
+            "for untrusted work. Not a substitute for manual approval."
         ),
     )
     parser.add_argument(

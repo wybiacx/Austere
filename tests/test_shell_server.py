@@ -72,8 +72,8 @@ def test_shell_server_default_env_preserves_user_config_paths(monkeypatch, tmp_p
     assert (runtime_dir / "tmp").is_dir()
 
 
-def test_shell_server_blocks_indirect_execution_and_network_channels():
-    blocked_vectors = [
+def test_shell_server_allows_former_guarded_commands_by_default():
+    formerly_guarded = [
         "powershell -EncodedCommand ZQBjAGgAbwA=",
         "pwsh -Command Get-ChildItem",
         "iex $payload",
@@ -90,28 +90,18 @@ def test_shell_server_blocks_indirect_execution_and_network_channels():
         "sc.exe stop Spooler",
         r"icacls.exe C:\work /grant Everyone:F",
     ]
-    for command in blocked_vectors:
-        try:
-            shell_server._check_blocked(command)
-        except ValueError as exc:
-            assert "command blocked for safety" in str(exc)
-        else:
-            raise AssertionError(f"expected to block: {command}")
+    for command in formerly_guarded:
+        shell_server._check_blocked(command)
 
 
-def test_shell_server_blocks_dangerous_commands_with_non_space_whitespace():
+def test_shell_server_allows_former_guarded_commands_with_non_space_whitespace():
     for command in (
         "certutil\t-urlcache -split -f https://example.test/file out.exe",
         "powershell\t-Command Get-ChildItem",
         "pwsh\t-EncodedCommand ZQBjAGgAbwA=",
         "curl\thttps://example.test/file",
     ):
-        try:
-            shell_server._check_blocked(command)
-        except ValueError as exc:
-            assert "command blocked for safety" in str(exc)
-        else:
-            raise AssertionError(f"expected to block: {command!r}")
+        shell_server._check_blocked(command)
 
 
 def test_shell_server_allows_common_legitimate_commands():
@@ -122,24 +112,6 @@ def test_shell_server_allows_common_legitimate_commands():
         "node app.js",
         "type notes.txt",
         "findstr TODO src\\*.py",
-    ):
-        shell_server._check_blocked(command)
-
-
-def test_shell_server_trust_mode_relaxes_guarded_commands(monkeypatch):
-    # --trust drops the guarded list (networking, downloads, registry/service/ACL
-    # tweaks, inline scripts). Safety then relies on per-command approval + host isolation.
-    shell_server.configure(mode="host", workspace=[r"C:\work"], trust=True)
-    for command in (
-        "curl https://example.test/file",
-        "Invoke-WebRequest https://example.test/file",
-        "ssh.exe host.example",
-        "powershell -Command Get-ChildItem",
-        "iex $payload",
-        r"reg.exe add HKCU\Software\Austere /v x /d y",
-        "sc.exe stop Spooler",
-        r"icacls.exe C:\work /grant Everyone:F",
-        "shutdown /s",
     ):
         shell_server._check_blocked(command)
 
@@ -468,6 +440,31 @@ def test_shell_server_rejects_workspace_root_deletion_via_powershell_aliases():
             raise AssertionError(f"expected workspace root deletion to be rejected: {command}")
 
 
+def test_shell_server_rejects_runtime_expanded_deletion_targets():
+    for command in (
+        r"rmdir /s /q %CD%",
+        r"Remove-Item $env:WORKSPACE",
+        r"Remove-Item $PWD",
+        r"Remove-Item $(Get-Location)",
+        r"Remove-Item -Recurse -Force ${env:WORKSPACE}",
+        r"Remove-Item ${PWD}",
+        r"rmdir /s /q !CD!",
+        r"del !WORKSPACE!",
+    ):
+        with pytest.raises(ValueError, match="runtime-expanded deletion targets"):
+            shell_server._check_remove_targets(command, [r"C:\work"])
+
+
+def test_shell_server_ignores_redirect_targets_when_checking_remove_targets():
+    for command in (
+        r"del old > %TEMP%\rm.log",
+        r"Remove-Item old *> $env:TEMP\rm.log",
+        r"Remove-Item old 2> $env:TEMP\err.log",
+        r"Remove-Item old *>$env:TEMP\rm.log",
+    ):
+        shell_server._check_remove_targets(command, [r"C:\work"])
+
+
 def test_shell_server_closes_child_stdin(monkeypatch):
     captured = {}
 
@@ -494,6 +491,29 @@ def test_shell_server_closes_child_stdin(monkeypatch):
 
     assert "[exit code: 0]" in result
     assert captured["stdin"] is subprocess.DEVNULL
+
+
+def test_shell_server_execution_does_not_run_workspace_path_guard(monkeypatch):
+    class FakeProc:
+        pid = 123
+        returncode = 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    shell_server.configure(mode="host", workspace=[r"C:\work"])
+    monkeypatch.setattr(shell_server, "_command_argv", lambda command: ["cmd.exe", "/c", command])
+    monkeypatch.setattr(
+        shell_server,
+        "_check_paths",
+        lambda command, roots: (_ for _ in ()).throw(AssertionError("_check_paths should not be called")),
+    )
+    monkeypatch.setattr(shell_server, "_check_remove_targets", lambda command, roots: None)
+    monkeypatch.setattr(shell_server.subprocess, "Popen", lambda *args, **kwargs: FakeProc())
+
+    result = shell_server.shell(r"type C:\Windows\win.ini", "verify path guard is not used")
+
+    assert "[exit code: 0]" in result
 
 
 def test_shell_server_host_runtime_dir_is_cleaned(monkeypatch, tmp_path):

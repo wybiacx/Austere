@@ -4,23 +4,16 @@ First-party POSIX shell command execution implementation.
 Two modes:
   sandbox (default): Isolated temp directory, network namespace isolation
         (unshare --net), process group containment, resource limits,
-        restricted env, and path guardrails.
+        and restricted env.
   host: Works in --workspace directory, with resource limits, restricted env,
-        command blocklist, process group containment, and workspace path
-        guardrails.
+        command blocklist, and process group containment.
 
-The command blocklist is tiered: a hard red line (irreversible disk/boot damage,
-privilege escalation, fork bombs, mount/chroot, system-config overwrite) is
-always refused; a guarded tier (networking, downloads, permission tweaks,
-indirect-execution channels) is refused unless --trust is passed.
+The command blocklist is a hard red line for irreversible disk/boot damage,
+privilege escalation, fork bombs, mount/chroot, and system-config overwrite.
 
 --trust is NOT a security boundary. Once it allows inline interpreters (python
--c, bash -c, …) the workspace path guardrail becomes best-effort: under --trust
-it also stops rejecting shell expansion ($(...), $VAR) so ordinary shell usage
-works, and it still rejects literal ($-free) out-of-workspace paths but a
-runtime-constructed path slips through. In host mode there is no OS-level
-isolation, so under --trust the
-only real control is per-command human approval — keep approval manual. For
+-c, bash -c, …), host mode has no OS-level isolation, so under --trust the only
+real control is per-command human approval — keep approval manual. For
 untrusted automation use sandbox mode, which retains `unshare --net` and an
 isolated temp dir even under --trust, bounding the blast radius.
 
@@ -305,7 +298,7 @@ def _wrap_command(command: str, sandbox: bool) -> str:
 
 
 # Hard red line: patterns refused even with --trust. These cause host-level
-# irreversible damage or escape the sandbox/path guardrails entirely, so no
+# irreversible damage or escape process/environment containment entirely, so no
 # trust level should let them through.
 _HARD_RED_LINE = [
     # Irreversible disk / partition destruction
@@ -330,7 +323,7 @@ _HARD_RED_LINE = [
     # Device memory
     "/dev/mem",
     "/dev/kmem",
-    # Privilege escalation (defeats isolation / path guardrails once it succeeds)
+    # Privilege escalation (defeats isolation once it succeeds)
     "sudo ",
     "su ",
     "pkexec ",
@@ -349,99 +342,21 @@ _HARD_RED_LINE = [
     ">> /etc/",
 ]
 
-# Guarded: blocked by default, allowed under --trust. These are risky but a
-# legitimate need exists in a trusted workspace (networking, package installs,
-# inline scripts). Under --trust the real safety boundary is per-command
-# approval plus sandbox/host isolation — NOT this list.
-_GUARDED = [
-    # File permission / attribute changes
-    "chmod ",
-    "chown ",
-    "chgrp ",
-    "chattr ",
-    "setfacl ",
-    "setfattr ",
-    # System control
-    "shutdown",
-    "reboot",
-    "halt",
-    "poweroff",
-    "systemctl ",
-    "service ",
-    "init 0",
-    "init 6",
-    "telinit ",
-    "modprobe ",
-    "insmod ",
-    "rmmod ",
-    # Signal-based killing
-    "kill ",
-    "killall ",
-    "pkill ",
-    "xkill ",
-    # Firewall
-    "iptables",
-    "nft ",
-    "ufw ",
-    # Network backdoor / exfil
-    "nc ",
-    "ncat ",
-    "netcat",
-    "socat ",
-    "telnet ",
-    "ssh ",
-    "scp ",
-    "rsync ",
-    "/dev/tcp",
-    "/dev/udp",
-    # Downloaders
-    "wget ",
-    "curl ",
-    "fetch ",
-    "axel ",
-    "git clone",
-    "git pull",
-    # Indirect execution / string-to-command channels. Static path / blocklist
-    # analysis cannot see through these — a path like /etc/passwd can be
-    # synthesized at runtime via printf "\x2f..." | xargs cat, or commands
-    # can arrive base64-encoded and be piped to `sh`. Block the common
-    # "decode-or-construct then execute" tools instead of trying to outsmart
-    # them statically. This does NOT close the class — see
-    # doc/v2_architecture.md §7 "Sandbox 威胁模型与硬化路线". Once --trust lifts
-    # this group the rest of the guarded list is bypassable too, by design.
-    "xargs ",
-    "base64 -d",
-    "base64 --decode",
-    "xxd -r",
-    "xxd --revert",
-    "bash -c",
-    "sh -c",
-    "zsh -c",
-    "python -c",
-    "python3 -c",
-    "perl -e",
-    "perl -E",
-    "ruby -e",
-    "node -e",
-    "node -p",
-    "node --eval",
-    "eval ",
-]
-
-
 def _blocked_pattern(pattern: str) -> str:
     return r"\s+".join(re.escape(part) for part in pattern.split(" "))
 
 
 _HARD_RED_LINE_RE = re.compile("|".join(_blocked_pattern(p) for p in _HARD_RED_LINE), re.IGNORECASE)
-_GUARDED_RE = re.compile("|".join(_blocked_pattern(p) for p in _GUARDED), re.IGNORECASE)
 _ABS_PATH_RE = re.compile(r"(?<![\w:.-])/(?:[^\s'\"`;|&<>()]+)")
 _HTTP_URL_RE = re.compile(r"https?://[^\s'\"`;|&<>()]+", re.IGNORECASE)
 _SHELL_PATH_EXPANSION_RE = re.compile(r"\$\(|\$\{|\$[A-Za-z_]")
 _SHELL_SEPARATORS = {";", "&&", "||", "|", "&"}
 _COMMAND_WRAPPERS = {"command", "exec", "nohup"}
 _ENV_COMMANDS = {"env"}
+_CONTROL_KEYWORDS = {"do", "then", "else"}
+_TEXT_OUTPUT_COMMANDS = {"echo", "printf"}
 _REDIRECT_OPERATORS = {"<", ">", ">>", ">|", "<>", "&>", "&>>"}
+_FD_DUP_REDIRECT_OPERATORS = {">&", "<&"}
 _FD_REDIRECT_RE = re.compile(r"^(?:\d*)[<>]&-?$|^(?:\d*)[<>]&\d+$")
 _ATTACHED_REDIRECT_RE = re.compile(r"^(?:\d*)(?:>\||<>|>>?|<)(.+)$|^&>>(.+)$|^&>(.+)$")
 
@@ -464,11 +379,6 @@ def _check_blocked(command: str) -> None:
     m = _HARD_RED_LINE_RE.search(command)
     if m:
         raise ValueError(f"command blocked (hard red line): '{m.group()}' matched in '{command[:120]}'")
-    if _state_var.get().trust:
-        return
-    m = _GUARDED_RE.search(command)
-    if m:
-        raise ValueError(f"command blocked for safety: '{m.group()}' matched in '{command[:120]}'")
 
 
 def _is_inside(path: str, root: str) -> bool:
@@ -499,12 +409,9 @@ def _is_within_http_url(command: str, start: int) -> bool:
 
 def _check_shell_expansion(token: str, roots: list[str] | None) -> None:
     if _SHELL_PATH_EXPANSION_RE.search(token):
-        # Under host --trust, allow shell expansion / command substitution.
-        # Trust already concedes the path guardrail is best-effort (it cannot
-        # resolve runtime expansion) and permits inline interpreters, so
-        # rejecting benign $(...) / $VAR while allowing python -c is
-        # inconsistent. Literal ($-free) out-of-workspace paths are still
-        # rejected below. Sandbox mode (roots is None) stays strict.
+        # Legacy path-checker behavior: host trust allows shell expansion
+        # because static path analysis cannot resolve runtime expansion.
+        # The execution entrypoint no longer calls this workspace path guard.
         if _state_var.get().trust and roots is not None:
             return
         raise ValueError(f"shell expansion is not allowed in paths: {token}")
@@ -702,6 +609,11 @@ def _iter_token_roles(tokens: list[str]):
             yield "redirect_target", attached_redirect_target
             continue
         if at_command_start:
+            if token in _CONTROL_KEYWORDS:
+                at_command_start = True
+                expecting_wrapped_command = False
+                yield "non_path", token
+                continue
             if _is_env_assignment(token):
                 yield "non_path", token
                 continue
@@ -725,11 +637,22 @@ def _check_paths(command: str, roots: list[str] | None) -> None:
     except ValueError as e:
         raise ValueError(f"invalid shell syntax: {e}") from e
 
+    current_command = ""
     for role, token in _iter_token_roles(tokens):
         if role in {"non_path", "fd_redirect"}:
+            if token in _SHELL_SEPARATORS:
+                current_command = ""
             continue
         if role == "command":
+            current_command = _command_name(token)
             _check_command_token(token, roots)
+            continue
+        if (
+            role == "argument"
+            and current_command in _TEXT_OUTPUT_COMMANDS
+            and not _is_option_token(token)
+            and not _SHELL_PATH_EXPANSION_RE.search(token)
+        ):
             continue
         _check_strict_path_token(token, roots)
 
@@ -742,6 +665,18 @@ def _has_glob(token: str) -> bool:
     return any(char in token for char in "*?[")
 
 
+def _has_runtime_expansion(token: str) -> bool:
+    return "$" in token or "`" in token
+
+
+def _is_home_deletion_target(token: str) -> bool:
+    return token.startswith("~")
+
+
+def _is_fd_redirect_prefix(token: str, next_token: str | None) -> bool:
+    return token.isdigit() and next_token in _REDIRECT_OPERATORS | _FD_DUP_REDIRECT_OPERATORS
+
+
 def _is_workspace_root(path: str, roots: list[str] | None) -> bool:
     if roots is None:
         return False
@@ -751,7 +686,7 @@ def _is_workspace_root(path: str, roots: list[str] | None) -> bool:
 
 def _check_rm_targets(command: str, roots: list[str] | None) -> None:
     try:
-        tokens = shlex.split(command)
+        tokens = _tokenize_command(command)
     except ValueError as e:
         raise ValueError(f"invalid shell syntax: {e}") from e
 
@@ -766,6 +701,27 @@ def _check_rm_targets(command: str, roots: list[str] | None) -> None:
         parse_options = True
         while i < len(tokens) and tokens[i] not in _SHELL_SEPARATORS:
             token = tokens[i]
+            if token in _FD_DUP_REDIRECT_OPERATORS:
+                i += 1
+                if i < len(tokens) and tokens[i] not in _SHELL_SEPARATORS:
+                    i += 1
+                continue
+            if _is_fd_redirect(token):
+                i += 1
+                continue
+            if _attached_redirect_target(token) is not None:
+                i += 1
+                continue
+            if _is_fd_redirect_prefix(token, tokens[i + 1] if i + 1 < len(tokens) else None):
+                i += 2
+                if i < len(tokens) and tokens[i] not in _SHELL_SEPARATORS:
+                    i += 1
+                continue
+            if token in _REDIRECT_OPERATORS:
+                i += 1
+                if i < len(tokens) and tokens[i] not in _SHELL_SEPARATORS:
+                    i += 1
+                continue
             if parse_options and token == "--":
                 parse_options = False
                 i += 1
@@ -779,6 +735,10 @@ def _check_rm_targets(command: str, roots: list[str] | None) -> None:
         for target in targets:
             if _has_glob(target):
                 raise ValueError(f"wildcard deletion targets are not allowed: {target}")
+            if _has_runtime_expansion(target):
+                raise ValueError(f"runtime-expanded deletion targets are not allowed: {target}")
+            if _is_home_deletion_target(target):
+                raise ValueError(f"home-directory deletion targets are not allowed: {target}")
 
             normalized = os.path.normpath(os.path.expanduser(target))
             if normalized in {"", ".", os.sep}:
@@ -987,7 +947,6 @@ def bash(command: str, explanation: str, timeout: int = 30, run_in_background: b
     state = _state_var.get()
     try:
         _check_blocked(command)
-        _check_paths(command, None if state.mode == "sandbox" else state.workspace)
         _check_rm_targets(command, None if state.mode == "sandbox" else state.workspace)
     except ValueError as e:
         return f"Error: {e}"

@@ -257,6 +257,13 @@ def test_bash_server_does_not_treat_quoted_comparison_as_redirect(tmp_path):
     bash_server._check_paths('echo "literal > /etc/passwd"', [str(workspace)])
 
 
+def test_bash_server_allows_echo_text_that_looks_like_absolute_path(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    bash_server._check_paths('echo "// Header-only implementation" > stub.cpp', [str(workspace)])
+
+
 def test_bash_server_rejects_glob_under_symlinked_relative_directory(tmp_path):
     workspace = tmp_path / "workspace"
     outside = tmp_path / "outside"
@@ -338,11 +345,28 @@ def test_bash_server_allows_shell_status_parameters_in_arguments(tmp_path):
         bash_server._check_paths(command, [str(workspace)])
 
 
-def test_bash_server_blocks_indirect_execution_and_decode_channels():
-    # Static path/blocklist analysis cannot see through indirect-execution
-    # channels (xargs, base64 -d, bash -c, python -c, …). Block the channels
-    # themselves. Verified PoCs that previously slipped through:
-    blocked_vectors = [
+def test_bash_server_allows_for_loop_stub_generation_in_trust_mode(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    roots = [str(workspace)]
+    bash_server.configure(mode="host", workspace=roots, trust=True)
+
+    command = (
+        "for f in src/operators/mutation.cpp src/operators/selection.cpp "
+        "src/problems/single_objective.cpp src/problems/multi_objective.cpp "
+        "src/problems/problem_registry.cpp src/algorithms/ga.cpp "
+        "src/algorithms/pso.cpp src/algorithms/de.cpp "
+        "src/algorithms/nsga2.cpp src/algorithms/moead.cpp "
+        "src/metrics/indicators.cpp src/runner/runner.cpp "
+        'src/runner/reporter.cpp; do echo "#include <${f/.cpp/.hpp}>" > "$f"; '
+        'echo "// Header-only implementation" >> "$f"; done && echo OK'
+    )
+
+    bash_server._check_paths(command, roots)
+
+
+def test_bash_server_allows_former_guarded_commands_by_default():
+    formerly_guarded = [
         'printf "\\x2fetc\\x2fpasswd" | xargs cat',  # hex path + xargs
         "echo Y2F0IC9ldGMvcGFzc3dk | base64 -d | sh",  # base64 -> sh
         "echo xxxx | xxd -r -p | bash",  # xxd reverse + bash
@@ -358,49 +382,35 @@ def test_bash_server_blocks_indirect_execution_and_decode_channels():
         "node -p 1",
         "node --eval 1",
         "eval echo hi",
-    ]
-    for cmd in blocked_vectors:
-        try:
-            bash_server._check_blocked(cmd)
-        except ValueError as exc:
-            assert "command blocked for safety" in str(exc)
-        else:
-            raise AssertionError(f"expected to block: {cmd}")
-
-
-def test_bash_server_blocks_dangerous_commands_with_non_space_whitespace():
-    # Mixes guarded (curl/chmod/git clone/base64) and hard-red-line (sudo)
-    # patterns; both raise, with different prefixes.
-    for cmd in (
-        "curl\thttps://example.test/file",
-        "sudo\tid",
-        "chmod\t+x script.sh",
-        "git\tclone https://example.test/repo.git",
-        "base64\t-d payload.txt",
-    ):
-        try:
-            bash_server._check_blocked(cmd)
-        except ValueError as exc:
-            assert "command blocked" in str(exc)
-        else:
-            raise AssertionError(f"expected to block: {cmd!r}")
-
-
-def test_bash_server_trust_mode_relaxes_guarded_commands(monkeypatch):
-    # --trust drops the guarded list (networking, downloads, inline scripts,
-    # permission tweaks). Safety then relies on per-command approval + isolation.
-    bash_server.configure(mode="host", workspace=["/tmp/workspace"], trust=True)
-    for cmd in (
         "curl https://example.test/file",
         "wget https://example.test/file",
         "git clone https://example.test/repo.git",
         "ssh user@host",
-        'python -c "import os"',
-        "echo Y2F0 | base64 -d | sh",
         "chmod +x script.sh",
         "systemctl restart nginx",
-    ):
+    ]
+    for cmd in formerly_guarded:
         bash_server._check_blocked(cmd)
+
+
+def test_bash_server_blocks_dangerous_commands_with_non_space_whitespace():
+    for blocked in (
+        "sudo\tid",
+    ):
+        try:
+            bash_server._check_blocked(blocked)
+        except ValueError as exc:
+            assert "hard red line" in str(exc)
+        else:
+            raise AssertionError(f"expected to block: {blocked!r}")
+
+    for allowed in (
+        "curl\thttps://example.test/file",
+        "chmod\t+x script.sh",
+        "git\tclone https://example.test/repo.git",
+        "base64\t-d payload.txt",
+    ):
+        bash_server._check_blocked(allowed)
 
 
 def test_bash_server_trust_mode_still_blocks_hard_red_line(monkeypatch):
@@ -442,6 +452,61 @@ def test_bash_server_allows_common_legitimate_commands():
         bash_server._check_blocked(cmd)
 
 
+def test_bash_server_rejects_workspace_root_deletion(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    with pytest.raises(ValueError, match="workspace root"):
+        bash_server._check_rm_targets(f"rm -rf {workspace}", [str(workspace)])
+
+    for command in (
+        f"rm -rf {workspace}; echo ok",
+        f"rm -rf {workspace}&& echo ok",
+    ):
+        with pytest.raises(ValueError, match="workspace root"):
+            bash_server._check_rm_targets(command, [str(workspace)])
+
+
+def test_bash_server_rejects_runtime_expanded_deletion_targets(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    for command in (
+        'rm -rf "$PWD"',
+        "rm -rf ${PWD}",
+        "rm -rf $(pwd)",
+        "rm -rf `pwd`",
+    ):
+        with pytest.raises(ValueError, match="runtime-expanded deletion targets"):
+            bash_server._check_rm_targets(command, [str(workspace)])
+
+
+def test_bash_server_rejects_home_directory_deletion_targets(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    for command in ("rm -rf ~", "rm -rf ~/dir", "rm -rf ~+", "rm -rf ~-", "rm -rf ~root", "rm -rf ~root/dir"):
+        with pytest.raises(ValueError, match="home-directory deletion targets"):
+            bash_server._check_rm_targets(command, [str(workspace)])
+
+
+def test_bash_server_ignores_redirect_targets_when_checking_rm_targets(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    for command in (
+        "rm -f old > ~/rm.log",
+        'rm -f old > "$LOG"',
+        "rm -f old 2> $LOG",
+        "rm -f old >~/rm.log",
+        "rm -f old 2>&$FD",
+        "rm -f old >&$FD",
+        "rm -f old <&$FD",
+        "rm -f old 2<&$FD",
+    ):
+        bash_server._check_rm_targets(command, [str(workspace)])
+
+
 def test_bash_toolset_sandbox_mode_requires_unshare(monkeypatch):
     monkeypatch.setattr(bash_server, "_UNSHARE_AVAILABLE", False)
 
@@ -477,6 +542,28 @@ def test_bash_server_closes_child_stdin(monkeypatch, tmp_path):
 
     assert "[exit code: 0]" in result
     assert captured["stdin"] is subprocess.DEVNULL
+
+
+def test_bash_server_execution_does_not_run_workspace_path_guard(monkeypatch, tmp_path):
+    class FakeProc:
+        pid = 123
+        returncode = 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    monkeypatch.setattr(
+        bash_server,
+        "_check_paths",
+        lambda command, roots: (_ for _ in ()).throw(AssertionError("_check_paths should not be called")),
+    )
+    monkeypatch.setattr(bash_server, "_check_rm_targets", lambda command, roots: None)
+    monkeypatch.setattr(bash_server.subprocess, "Popen", lambda *args, **kwargs: FakeProc())
+
+    result = bash_server.bash("cat /etc/passwd", "verify path guard is not used")
+
+    assert "[exit code: 0]" in result
 
 
 def test_bash_server_host_runtime_dir_is_cleaned(monkeypatch, tmp_path):

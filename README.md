@@ -303,14 +303,14 @@ fixture 中只保存请求摘要（消息角色、消息数量、tool 名称、k
 --tool-mode host|sandbox               # 内建工具模式，默认 host（workspace = 当前目录）
 --workspace /foo,/bar                  # 自定义 host 模式 workspace
 --mcp-config ./mcp.servers.json        # 追加外部 MCP 配置（stdio + streamable-http）
---trust                                # 把内建 bash/shell blocklist 放宽到仅 hard red line
+--trust                                # 标记执行工具为 trusted；不是安全边界
 ```
 
 host 模式默认启用内建 `safe` / `filesystem` / 平台执行工具：POSIX 上是 `bash`，Windows 上是 `shell`。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不会静默降级）；Windows `shell` 只支持 host 模式，不提供 sandbox 隔离。
 
-bash/shell 的命令 blocklist 分两级：**hard red line**（不可逆的磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置）始终拒绝，且按归一化命令名匹配，`.exe`/`.com`/全路径/引号变形都绕不过；**guarded 级**（联网、下载、权限/服务改动、间接执行通道）默认拒绝，但可用 `--trust` 放开。`--trust` **不是安全边界**：一旦放开内联解释器，workspace 路径守卫就退化为 best-effort，host 模式又没有 OS 级隔离，所以此时真正的防线是逐条人工审批——不可信任务请用 sandbox 模式。TUI 底部的 `trust` / `non-trust` 标记按实际生效配置推导，不是读 CLI flag。
+bash/shell 的命令 blocklist 只保留 **hard red line**（不可逆的磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置），始终拒绝，且按归一化命令名匹配，`.exe`/`.com`/全路径/引号变形都绕不过。`--trust` **不是安全边界**：host 模式没有 OS 级隔离，真正的防线是逐条人工审批；不可信任务请用 sandbox 模式。TUI 底部的 `trust` / `non-trust` 标记按实际生效配置推导，不是读 CLI flag。
 
-bash/shell 的 workspace path guard 是 role-aware 的静态辅助防线，而不是完整 shell sandbox：命令位允许常见开发启动器（例如 workspace 内的 `.venv/bin/python` / `node_modules/.bin/*`，即使 symlink 到系统解释器），HTTP(S) URL、fd 重定向和平台安全设备不会被误当作文件路径；普通文件参数、重定向目标、删除目标和字面越界绝对路径仍按 workspace 边界校验。`file://` URL 按本地文件访问处理，不作为网络 URL 豁免。
+bash/shell 执行工具不做 workspace path guard：普通文件参数、重定向目标、`file://` URL、shell 展开和字面绝对路径不会被执行工具按 workspace 边界静态拒绝。执行工具仍保留删除目标检查，拒绝 workspace root 删除和通配删除，降低误删风险。
 
 bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 runtime 临时文件；前台命令超时会清理进程组/进程树，并返回已捕获的部分输出（而不只是一条错误）。同步工具通过 `asyncio.to_thread` 在事件循环外执行，长命令不会阻塞事件循环，用户的停止信号始终可响应。
 
@@ -504,5 +504,5 @@ asyncio.run(main())
 - rollback 只能精确撤销 first-party filesystem `write_file` / `update_file` 记录到的 workspace mutation；执行命令、网络、危险工具或第三方写入造成的外部副作用只会提示为 unknown side effects。
 - 手动停止 LLM stream 会保存 partial assistant message 和 interrupted metadata，但恢复仍从下一个用户输入或 node boundary 语义继续，不做 token 级续写。
 - 工具调用 journal 能区分未开始、已完成但未写入 memory、以及已开始但结果未知的调用；它会避免自动重试 unknown 调用，但仍不保证外部副作用工具的 exactly-once 语义。
-- bash sandbox 依赖 Linux `unshare --net` 做网络隔离；host 模式有路径检查、命令 blocklist、资源限制、敏感 env 过滤和输出截断，但不是完整文件系统沙箱。Windows 使用 `shell_server`/`shell` 工具，默认只支持 host 模式。
-- `--trust` 把 blocklist 放宽到仅 hard red line，它**不是安全边界**：放开内联解释器后路径守卫只剩 best-effort（运行时构造的越界路径会漏过），host 模式没有 OS 隔离，所以 trust 下的实际防线是逐条人工审批；不可信自动化应使用 sandbox 模式（trust 下仍保留 `unshare --net` 与隔离临时目录）。
+- bash sandbox 依赖 Linux `unshare --net` 做网络隔离；host 模式有命令 blocklist、删除目标检查、资源限制、敏感 env 过滤和输出截断，但不是完整文件系统沙箱，也不做 execution workspace 路径守卫。Windows 使用 `shell_server`/`shell` 工具，默认只支持 host 模式。
+- `--trust` **不是安全边界**：host 模式没有 OS 隔离，实际防线是逐条人工审批；不可信自动化应使用 sandbox 模式（trust 下仍保留 `unshare --net` 与隔离临时目录）。

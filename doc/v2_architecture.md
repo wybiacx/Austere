@@ -284,29 +284,26 @@ Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果�
 
 `austere.core.mcp.servers.bash_server` 有两种模式：
 
-- `sandbox`：临时工作目录、受限 env、资源限制、路径 guardrail、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程组清理、bounded timeout cleanup，并要求 `unshare --net` 做网络 namespace 隔离。
-- `host`：以第一个 workspace 为 cwd，限制绝对路径必须在 workspace 内，过滤敏感 env，使用命令 blocklist、rm 目标检查、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、bounded timeout cleanup 和输出截断。
+- `sandbox`：临时工作目录、受限 env、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程组清理、bounded timeout cleanup，并要求 `unshare --net` 做网络 namespace 隔离。
+- `host`：以第一个 workspace 为 cwd，过滤敏感 env，使用命令 blocklist、rm 目标检查、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、bounded timeout cleanup 和输出截断。
 
 如果 sandbox 模式找不到 `unshare`，server 会打印错误并退出。这是故意的：sandbox 模式不能静默降级成普通 shell。
 
-路径 guardrail 是 role-aware 的静态辅助防线，而不是完整 shell parser。它区分命令位、普通参数、重定向目标、fd 重定向和非路径 token：命令位允许 workspace 内启动器（例如 `.venv/bin/python` / `node_modules/.bin/*`）即使 symlink 到系统解释器，host 模式也允许字面绝对 executable 作为命令位；普通文件参数、重定向目标、删除目标和字面越界绝对路径仍按 workspace 边界校验。HTTP(S) URL、fd 重定向和平台安全设备不会被当作文件路径；`file://` URL 按本地文件访问处理。
+执行工具不再做 workspace 路径 guardrail：普通文件参数、重定向目标、`file://` URL、shell 展开和字面绝对路径不会被执行工具按 workspace 边界静态拒绝。它仍保留命令 blocklist 和删除目标检查；删除目标检查拒绝 workspace root 删除和通配删除，降低误删风险。host 模式没有 OS 级隔离，因此不可信任务应使用 sandbox 模式，并保持人工审批。
 
 stdout/stderr 不直接挂在 subprocess PIPE 上等待 EOF，而是写入 runtime 临时文件，shell wrapper 退出后由 server 读取并截断。这样 `cmd &` / `command &` 启动的后台任务如果继承了输出句柄，也不会让工具一直等待 EOF；后台任务可在 wrapper 正常退出后继续运行。需要稳定查看输出时，应显式重定向到 workspace 内日志文件，例如 `> server.log 2>&1`。timeout 仍作用于 shell wrapper，超时路径继续负责清理 POSIX 进程组或 Windows 进程树。
 
-### 命令 blocklist 分级与 `--trust`
+### 命令 blocklist 与 `--trust`
 
-bash/shell 的命令 blocklist 分两级：
+bash/shell 的命令 blocklist 只保留 `_HARD_RED_LINE`：无条件拒绝，`--trust` 也不放开。涵盖不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置。当 `.exe` / `.com` / 全路径 / 引号变形可能绕过纯模式匹配时，红线按**归一化命令名**匹配（`_normalize_command_name` 会剥 `.com/.exe/.cmd/.bat/.ps1` 并取 basename），所以 `format.com C:`、`C:\Windows\System32\cipher.exe /w` 等都会命中。
 
-- `_HARD_RED_LINE`：无条件拒绝，`--trust` 也不放开。涵盖不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置。当 `.exe` / `.com` / 全路径 / 引号变形可能绕过纯模式匹配时，红线按**归一化命令名**匹配（`_normalize_command_name` 会剥 `.com/.exe/.cmd/.bat/.ps1` 并取 basename），所以 `format.com C:`、`C:\Windows\System32\cipher.exe /w` 等都会命中。
-- `_GUARDED`：默认拒绝，`--trust` 放开。涵盖联网、下载、权限/服务/注册表/ACL 改动，以及间接执行通道（`bash -c`、`python -c`、`base64 -d`、`iex`、`powershell -Command` 等）。
-
-`--trust` 的传递链是 CLI `--trust` → `AgentRuntimeV2.tool_trust` → first-party execution provider。它**不是安全边界**：一旦放开间接执行，静态的 `_check_paths` 看不穿运行时构造的路径，workspace 路径守卫退化为 best-effort。为与此一致，host+trust 下路径守卫也不再因 shell 展开报错（POSIX 的 `$(...)`/`$VAR`、Windows 的 `%VAR%`/`$env:` 放行，让 `wc $(find ...)`、`echo $HOME` 这类日常命令可用），但**字面**（无 `$`）的越界路径仍然拒绝；sandbox 模式（`roots is None`）对展开保持严格。host 模式又没有 OS 级隔离，因此 trust 下真正的防线是逐条人工审批——务必保持审批为 manual，不可信任务用 sandbox 模式（trust 下仍保留 `unshare --net` 和隔离临时目录，限制爆炸半径）。
+`--trust` 的传递链是 CLI `--trust` → `AgentRuntimeV2.tool_trust` → first-party execution provider。它**不是安全边界**：host 模式没有 OS 级隔离，因此真正的防线是逐条人工审批——务必保持审批为 manual，不可信任务用 sandbox 模式（trust 下仍保留 `unshare --net` 和隔离临时目录，限制爆炸半径）。
 
 外部 MCP execution server 的 trust 仍由用户在 config args 中显式配置。TUI 底部的 `trust` / `non-trust` 标记由 `AgentRuntimeV2.execution_trust_active()` 从 first-party execution config 和外部 MCP execution server args 推导，而不是只读 CLI flag。
 
 ## Windows shell server
 
-`austere.core.mcp.servers.shell_server` 是 Windows 专用的执行 server，工具名为 `shell`。它只支持 `host` 模式，以第一个 workspace 为 cwd，过滤敏感 env，使用命令 blocklist、删除目标检查、workspace 绝对路径 guardrail、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程树超时清理、bounded timeout cleanup 和输出截断。后端自动选择 `pwsh` / `powershell.exe` / `cmd.exe`，也可通过 `--backend` 指定。
+`austere.core.mcp.servers.shell_server` 是 Windows 专用的执行 server，工具名为 `shell`。它只支持 `host` 模式，以第一个 workspace 为 cwd，过滤敏感 env，使用命令 blocklist、删除目标检查、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程树超时清理、bounded timeout cleanup 和输出截断。后端自动选择 `pwsh` / `powershell.exe` / `cmd.exe`，也可通过 `--backend` 指定。
 
 `shell_server` 不支持 sandbox 模式：Windows 当前实现没有提供等价于 Linux `unshare --net` 的 OS-level 隔离，因此会显式退出而不是静默降级。
 
@@ -318,5 +315,5 @@ Windows 测试中，符号链接覆盖可能因为未开启 Developer Mode 或�
 - resume 是 node-boundary；tool invocation journal 能恢复或标记 mid-tool crash 状态，但外部副作用仍不保证 exactly-once。
 - rollback 只精确回滚 first-party filesystem `write_file` / `update_file` 的 workspace mutation；命令、网络、危险工具和第三方写入只能作为 unknown side effects 提醒用户。
 - bash sandbox 依赖 `unshare --net`，并且不是完整文件系统隔离。
-- `--trust` 放宽 blocklist 后路径守卫只剩 best-effort（运行时构造的路径会漏），host 模式无 OS 隔离，trust 下安全依赖人工审批而非静态防护。
+- bash/shell 执行工具不做 workspace 路径守卫；host 模式无 OS 隔离，安全依赖人工审批、命令 blocklist、删除目标检查，以及不可信任务使用 sandbox 模式。
 - Windows `shell_server` 只支持 host 模式；真实 Windows 环境需要额外 smoke test 覆盖 PowerShell/cmd 启动和超时清理。

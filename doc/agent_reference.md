@@ -279,18 +279,13 @@ name is `bash`; MCP Windows shell tool name is `shell`; TUI also has a
 Bash sandbox mode requires Linux `unshare --net`. If `unshare` is missing, the
 bash server exits instead of silently running without network isolation.
 
-The bash/shell command blocklist is tiered. A hard red line is always refused;
-a guarded tier is refused by default but relaxed by `--trust`. `--trust` is not
-a security boundary: inline interpreters make the path guardrail best-effort and
-host mode has no OS isolation, so safety then relies on per-command approval.
-
-The bash/shell workspace path guard is role-aware static analysis, not a full
-shell sandbox. Command-position executables may be workspace launchers such as
-`.venv/bin/python` or `node_modules/.bin/*`, and host mode also permits literal
-absolute executables in command position. Ordinary file arguments, redirect
-targets, remove targets, and literal out-of-workspace absolute paths still stay
-workspace-checked. HTTP(S) URLs, fd redirects, and safe platform devices are not
-treated as local file paths; `file://` URLs are treated as local file access.
+The bash/shell command blocklist keeps only the hard red line: irreversible
+disk/boot destruction, privilege escalation, fork bombs, mount/chroot, and
+similar host-level hazards are always refused. `--trust` is not a security
+boundary: host mode has no OS isolation, so safety relies on per-command
+approval. Execution tools do not enforce a workspace path guard; they still run
+from the configured workspace cwd and keep the deletion-target guard against
+workspace-root or wildcard removals.
 
 Bash/shell subprocesses run with `stdin` closed, stdout/stderr captured via
 runtime temp files, and bounded timeout cleanup. Timeout handling must not block

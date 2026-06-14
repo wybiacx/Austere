@@ -5,20 +5,15 @@ Two modes:
   sandbox: unsupported on Windows because this server does not provide OS-level
         network/process isolation.
   host: Works in --workspace directory, with restricted env, command blocklist,
-        process-tree timeout cleanup, and workspace path guardrails.
+        and process-tree timeout cleanup.
 
-The command blocklist is tiered: a hard red line (disk/boot/backup destruction,
-mounting, privilege escalation) is always refused; a guarded tier (networking,
-downloads, registry/service/ACL tweaks, indirect-execution channels) is refused
-unless --trust is passed.
+The command blocklist is a hard red line for disk/boot/backup destruction,
+mounting, and privilege escalation.
 
 --trust is NOT a security boundary. Once it allows inline interpreters
-(powershell -Command, iex, …) the workspace path guardrail becomes best-effort:
-under --trust it also stops rejecting env-var expansion (%VAR%, $env:) so
-ordinary shell usage works, and it catches literally-written out-of-workspace
-paths but not runtime-constructed ones. This server is host-only with no
-OS-level isolation, so under --trust the only real control is per-command human
-approval — keep approval manual.
+(powershell -Command, iex, …), this server remains host-only with no OS-level
+isolation, so under --trust the only real control is per-command human approval
+— keep approval manual.
 
 """
 
@@ -237,50 +232,6 @@ _HARD_RED_LINE = [
     "wbadmin",
 ]
 
-# Guarded: blocked by default, allowed under --trust. Risky but legitimately
-# needed in a trusted workspace (networking, downloads, service/registry/ACL
-# tweaks, inline scripts). Under --trust the real boundary is per-command
-# approval plus host isolation — NOT this list.
-_GUARDED = [
-    # System state and machine configuration.
-    "add-computer",
-    "dism ",
-    "gpupdate",
-    "icacls ",
-    "net localgroup",
-    "net user",
-    "netsh",
-    "powercfg",
-    "reg ",
-    "regedit",
-    "restart-computer",
-    "sc ",
-    "set-acl",
-    "shutdown",
-    "stop-computer",
-    "takeown",
-    "wevtutil",
-    # Network and remote execution.
-    "certutil -urlcache",
-    "invoke-restmethod",
-    "invoke-webrequest",
-    "iwr ",
-    "netcat",
-    # Indirect execution / encoded commands. Once --trust lifts this group the
-    # rest of the guarded list is bypassable too, by design.
-    "-encodedcommand",
-    " -enc ",
-    "frombase64string",
-    "iex ",
-    "invoke-expression",
-    "powershell -command",
-    "powershell.exe -command",
-    "powershell -encodedcommand",
-    "powershell.exe -encodedcommand",
-    "pwsh -command",
-    "pwsh -encodedcommand",
-]
-
 _HARD_RED_LINE_COMMAND_NAMES = frozenset(
     {
         "bcdedit",
@@ -299,46 +250,11 @@ _HARD_RED_LINE_COMMAND_NAMES = frozenset(
     }
 )
 
-_GUARDED_COMMAND_NAMES = frozenset(
-    {
-        "add-computer",
-        "bitsadmin",
-        "certutil",
-        "curl",
-        "dism",
-        "ftp",
-        "gpupdate",
-        "icacls",
-        "nc",
-        "ncat",
-        "netsh",
-        "netcat",
-        "powercfg",
-        "powershell",
-        "pwsh",
-        "reg",
-        "regedit",
-        "restart-computer",
-        "sc",
-        "scp",
-        "set-acl",
-        "shutdown",
-        "ssh",
-        "stop-computer",
-        "takeown",
-        "telnet",
-        "wevtutil",
-        "wget",
-    }
-)
-
-
 def _blocked_pattern(pattern: str) -> str:
     return r"\s+".join(re.escape(part) for part in pattern.split(" "))
 
 
 _HARD_RED_LINE_RE = re.compile("|".join(_blocked_pattern(item) for item in _HARD_RED_LINE), re.IGNORECASE)
-_GUARDED_RE = re.compile("|".join(_blocked_pattern(item) for item in _GUARDED), re.IGNORECASE)
 _WINDOWS_ABS_PATH_RE = re.compile(
     r"(?<![\w.-])(?:[A-Za-z]:[\\/][^\s'\"`;|&<>()]+|\\\\[^\s'\"`;|&<>()]+\\[^\s'\"`;|&<>()]+(?:\\[^\s'\"`;|&<>()]+)*)"
 )
@@ -422,15 +338,6 @@ def _check_blocked(command: str) -> None:
         command_name = _normalize_command_name(token)
         if command_name in _HARD_RED_LINE_COMMAND_NAMES:
             raise ValueError(f"command blocked (hard red line): '{token}' matched in '{command[:120]}'")
-    if _state_var.get().trust:
-        return
-    match = _GUARDED_RE.search(command)
-    if match:
-        raise ValueError(f"command blocked for safety: '{match.group()}' matched in '{command[:120]}'")
-    for token in _tokenize(command):
-        command_name = _normalize_command_name(token)
-        if command_name in _GUARDED_COMMAND_NAMES:
-            raise ValueError(f"command blocked for safety: '{token}' matched in '{command[:120]}'")
 
 
 def _tokenize(command: str) -> list[str]:
@@ -480,10 +387,9 @@ def _is_safe_device_token(token: str) -> bool:
 def _check_environment_expansion(token: str) -> None:
     if not (re.search(r"%[^%]+%", token) or "$env:" in token.lower()):
         return
-    # Under --trust, allow environment-variable expansion: trust concedes
-    # the path guardrail is best-effort and permits inline interpreters, so
-    # blocking %VAR% / $env: while allowing powershell -Command is
-    # inconsistent. Literal out-of-workspace paths are still rejected below.
+    # Legacy path-checker behavior: trust allows environment expansion because
+    # static path analysis cannot resolve runtime expansion. The execution
+    # entrypoint no longer calls this workspace path guard.
     if _state_var.get().trust:
         return
     raise ValueError(f"environment-variable path expansion is not allowed: {token}")
@@ -705,6 +611,22 @@ def _has_glob(token: str) -> bool:
     return any(char in token for char in "*?[")
 
 
+def _has_runtime_expansion(token: str) -> bool:
+    return bool(
+        re.search(r"%[^%]+%", token)
+        or re.search(r"![^!]+!", token)
+        or re.search(r"\$(?:env:|\{|\(|[A-Za-z_])", token, re.IGNORECASE)
+    )
+
+
+def _redirect_consumes_target(token: str) -> bool:
+    return bool(re.fullmatch(r"(?:\d+|\*)?(?:>>?|<)", token))
+
+
+def _is_attached_redirect(token: str) -> bool:
+    return bool(re.fullmatch(r"(?:\d+|\*)?(?:>>?|<).+", token) or re.fullmatch(r"(?:\d+|\*)?>&\d+", token))
+
+
 def _is_workspace_root(path: str, roots: list[str]) -> bool:
     real = _canonical(path)
     return any(real == _canonical(root) for root in roots)
@@ -722,6 +644,14 @@ def _check_remove_targets(command: str, roots: list[str]) -> None:
         targets: list[str] = []
         while i < len(tokens) and tokens[i] not in _SHELL_SEPARATORS:
             token = tokens[i]
+            if _is_attached_redirect(token):
+                i += 1
+                continue
+            if _redirect_consumes_target(token):
+                i += 1
+                if i < len(tokens) and tokens[i] not in _SHELL_SEPARATORS:
+                    i += 1
+                continue
             if token.startswith("-") or _is_slash_option(token):
                 i += 1
                 continue
@@ -731,6 +661,8 @@ def _check_remove_targets(command: str, roots: list[str]) -> None:
         for target in targets:
             if _has_glob(target):
                 raise ValueError(f"wildcard deletion targets are not allowed: {target}")
+            if _has_runtime_expansion(target):
+                raise ValueError(f"runtime-expanded deletion targets are not allowed: {target}")
 
             normalized = ntpath.normpath(ntpath.expanduser(target))
             if normalized in {"", ".", ntpath.sep}:
@@ -937,7 +869,7 @@ def shell(command: str, explanation: str, timeout: int = 30, run_in_background: 
     """Execute a Windows shell command and capture stdout, stderr, and exit code.
 
     Host mode runs in the configured workspace directory with a restricted
-    environment, a safety blocklist, and workspace path guardrails.
+    environment and a safety blocklist.
 
     Args:
         command: Shell command to execute.
@@ -959,7 +891,6 @@ def shell(command: str, explanation: str, timeout: int = 30, run_in_background: 
 
     try:
         _check_blocked(command)
-        _check_paths(command, state.workspace)
         _check_remove_targets(command, state.workspace)
     except ValueError as exc:
         return f"Error: {exc}"

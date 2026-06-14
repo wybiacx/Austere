@@ -138,9 +138,10 @@ Architecture rules:
 - Tool previews must be side-effect free and best-effort.
 - Bash/shell sandbox mode requires Linux `unshare --net`; if unavailable, fail
   rather than silently running without network isolation.
-- `--trust` relaxes the guarded command blocklist but is not a security
-  boundary.
-- Bash/shell workspace path guard is static analysis, not a full shell sandbox.
+- Bash/shell command blocklist keeps only the hard red line; `--trust` is not a
+  security boundary.
+- Bash/shell execution tools do not enforce a workspace path guard; they still
+  keep deletion-target checks for workspace-root and wildcard removals.
 - Prefer background execution support (`run_in_background`,
   `bash_output`/`shell_output`, `bash_kill`/`shell_kill`) for dev servers and
   watchers instead of shell backgrounding.
