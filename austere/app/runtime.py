@@ -183,8 +183,13 @@ class AgentRuntimeV2:
                 assert_replay_complete()
             except Exception as exc:
                 replay_error = exc
+        llm_close = getattr(getattr(self, "_llm", None), "close", None)
         close = getattr(self.provider, "close", None)
         if close is None:
+            if llm_close is not None:
+                result = llm_close()
+                if inspect.isawaitable(result):
+                    await result
             if replay_error is not None:
                 raise replay_error
             return
@@ -194,6 +199,10 @@ class AgentRuntimeV2:
             if inspect.isawaitable(result):
                 await result
         finally:
+            if llm_close is not None:
+                result = llm_close()
+                if inspect.isawaitable(result):
+                    await result
             if replay_error is not None:
                 raise replay_error
 
@@ -211,6 +220,8 @@ class AgentRuntimeV2:
         provider = str(self.llm_config["provider"])
         model_name = str(self.llm_config["model_name"])
         kwargs = default_llm_kwargs(self.llm_config)
+        if provider == "anthropic":
+            raise RuntimeError("LLM record/replay is not supported for anthropic yet")
         if recording.mode == "replay":
             return OpenAICompatibleRecordingLLM(
                 provider=provider,

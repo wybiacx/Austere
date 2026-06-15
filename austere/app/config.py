@@ -18,12 +18,14 @@ DEFAULT_MODELS = {
     "deepseek": "deepseek-v4-pro",
     "openrouter": "openai/gpt-5.4-mini",
     "local": "Qwen3.6-27B",
+    "anthropic": "claude-sonnet-4-5",
 }
 
 DEFAULT_TOKEN_BUDGETS = {
     "deepseek": 1_000_000,
     "openrouter": 200_000,
     "local": 200_000,
+    "anthropic": 200_000,
 }
 
 
@@ -74,6 +76,8 @@ def resolve_config(provider: str, model: str | None, *, require_api_key: bool = 
         api_key = os.getenv("OPENROUTER_API_KEY")
     elif provider == "local":
         api_key = "not-needed"
+    elif provider == "anthropic":
+        api_key = os.getenv("ANTHROPIC_API_KEY")
     else:
         raise ValueError(f"Unknown provider: {provider}")
 
@@ -106,6 +110,9 @@ def resolve_config(provider: str, model: str | None, *, require_api_key: bool = 
             llm_config["reasoning_effort"] = reasoning_effort
     elif provider == "local":
         llm_config["base_url"] = os.getenv("LOCAL_BASE_URL", "http://127.0.0.1:8000/v1")
+    elif provider == "anthropic":
+        llm_config["base_url"] = os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+        llm_config["max_tokens"] = int(os.getenv("ANTHROPIC_MAX_TOKENS", "4096"))
 
     return llm_config
 

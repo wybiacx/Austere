@@ -1,0 +1,450 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from austere.app.cli import build_parser
+from austere.app.config import resolve_config, resolve_model_name, resolve_token_budget
+from austere.app.runtime import AgentRuntimeV2
+from austere.core.context.memory_store import MemoryStore
+from austere.core.context.window import ContextWindow
+from austere.core.instructions import InstructionBundle
+from austere.core.llm import SingleModelRouter, StreamChunk
+from austere.core.llm.anthropic_messages import (
+    AnthropicMessagesLLM,
+    AnthropicStreamError,
+    AnthropicStreamParseState,
+    build_anthropic_messages_request,
+    finish_anthropic_stream,
+    parse_anthropic_message_response,
+    parse_anthropic_stream_event,
+    serialize_llm_messages_to_anthropic,
+)
+from austere.core.llm.errors import LLMStreamInterrupted
+from austere.core.llm.messages import (
+    LLMMessage,
+    LLMToolCall,
+    LLMToolResult,
+    TextBlock,
+    llm_tool_call_to_runtime_tool_call,
+    normalize_messages,
+    normalize_tools,
+    serialize_llm_messages_to_openai_chat,
+)
+from austere.core.llm.recording import LLMRecordingConfig
+from austere.core.orchestration.node import NodeContext
+from austere.core.orchestration.nodes.llm_node import LLMNode
+from austere.core.runtime.run import Run
+
+
+def test_phase1_llm_message_invariants():
+    with pytest.raises(ValueError, match="requires tool_result"):
+        LLMMessage(role="tool")
+
+    with pytest.raises(ValueError, match="only valid for assistant"):
+        LLMMessage(role="user", tool_calls=[LLMToolCall(id="call_1", name="echo", arguments={})])
+
+    with pytest.raises(ValueError, match="only valid for role"):
+        LLMMessage(
+            role="assistant",
+            tool_result=LLMToolResult(tool_call_id="call_1", content=[TextBlock("ok")]),
+        )
+
+
+def test_phase1_chat_completion_serializer_roundtrips_current_text_tool_shapes():
+    messages = normalize_messages(
+        [
+            {"role": "system", "content": "You are concise."},
+            {"role": "user", "content": "hello"},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "echo", "arguments": '{"text":"hi"}'},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_1", "content": "hi"},
+        ]
+    )
+
+    assert serialize_llm_messages_to_openai_chat(messages) == [
+        {"role": "system", "content": "You are concise."},
+        {"role": "user", "content": "hello"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "echo", "arguments": '{"text":"hi"}'},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "hi"},
+    ]
+
+
+def test_phase1_tool_schema_normalizes_openai_function_schema():
+    [schema] = normalize_tools(
+        [
+            {
+                "type": "function",
+                "function": {
+                    "name": "echo",
+                    "description": "Echo text.",
+                    "parameters": {"type": "object", "properties": {"text": {"type": "string"}}},
+                },
+            }
+        ]
+    )
+
+    assert schema.name == "echo"
+    assert schema.description == "Echo text."
+    assert schema.input_schema == {"type": "object", "properties": {"text": {"type": "string"}}}
+
+
+def test_phase1_llm_tool_call_to_runtime_tool_call_preserves_json_string_contract():
+    [message] = normalize_messages(
+        [
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "echo", "arguments": '{"text":"hi"}'},
+                    }
+                ],
+            }
+        ]
+    )
+
+    runtime_call = llm_tool_call_to_runtime_tool_call(message.tool_calls[0])
+
+    assert runtime_call.id == "call_1"
+    assert runtime_call.name == "echo"
+    assert runtime_call.arguments == '{"text":"hi"}'
+
+
+def test_phase1_anthropic_serializer_moves_system_and_regroups_tool_results():
+    request = build_anthropic_messages_request(
+        model_name="claude-test",
+        default_kwargs={"temperature": 0.2, "response_format": {"type": "json_object"}, "extra_body": {"x": 1}},
+        messages=[
+            {"role": "system", "content": "System one."},
+            {"role": "system", "content": "System two."},
+            {"role": "user", "content": "use a tool"},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "toolu_1",
+                        "type": "function",
+                        "function": {"name": "echo", "arguments": '{"text":"hi"}'},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "toolu_1", "content": "hi"},
+            {"role": "tool", "tool_call_id": "toolu_2", "content": "second"},
+            {"role": "user", "content": "thanks"},
+        ],
+        tools=[
+            {
+                "type": "function",
+                "function": {
+                    "name": "echo",
+                    "description": "Echo text.",
+                    "parameters": {"type": "object", "properties": {"text": {"type": "string"}}},
+                },
+            }
+        ],
+    )
+
+    assert request.payload == {
+        "model": "claude-test",
+        "max_tokens": 4096,
+        "temperature": 0.2,
+        "system": "System one.\n\nSystem two.",
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "use a tool"}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "tool_use", "id": "toolu_1", "name": "echo", "input": {"text": "hi"}},
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "toolu_1",
+                        "content": [{"type": "text", "text": "hi"}],
+                    },
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "toolu_2",
+                        "content": [{"type": "text", "text": "second"}],
+                    },
+                ],
+            },
+            {"role": "user", "content": [{"type": "text", "text": "thanks"}]},
+        ],
+        "tools": [
+            {
+                "name": "echo",
+                "description": "Echo text.",
+                "input_schema": {"type": "object", "properties": {"text": {"type": "string"}}},
+            }
+        ],
+    }
+    assert request.ignored_kwargs == {
+        "response_format": {"type": "json_object"},
+        "extra_body": {"x": 1},
+    }
+
+
+def test_phase1_anthropic_request_filters_unsupported_thinking_kwarg():
+    request = build_anthropic_messages_request(
+        model_name="claude-test",
+        default_kwargs={"thinking": {"type": "enabled", "budget_tokens": 1024}},
+        messages=[{"role": "user", "content": "hello"}],
+    )
+
+    assert "thinking" not in request.payload
+    assert request.ignored_kwargs == {"thinking": {"type": "enabled", "budget_tokens": 1024}}
+
+
+def test_phase1_anthropic_stream_parser_maps_events_to_stream_chunks():
+    state = AnthropicStreamParseState()
+    chunks = []
+    raw_events = [
+        {"type": "message_start", "message": {"usage": {"input_tokens": 5}}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "plan"}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "answer"}},
+        {
+            "type": "content_block_start",
+            "index": 1,
+            "content_block": {"type": "tool_use", "id": "toolu_1", "name": "echo", "input": {}},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 1,
+            "delta": {"type": "input_json_delta", "partial_json": '{"text":"hi"}'},
+        },
+        {"type": "content_block_delta", "index": 2, "delta": {"type": "signature_delta", "signature": "sig_1"}},
+        {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 7}},
+    ]
+    for raw in raw_events:
+        chunks.extend(parse_anthropic_stream_event(raw, state))
+    chunks.append(finish_anthropic_stream(state))
+
+    assert [chunk.delta_type for chunk in chunks] == ["reasoning", "text", "tool_call", "tool_call", "done"]
+    assert chunks[0].text == "plan"
+    assert chunks[0].reasoning_field == "thinking"
+    assert chunks[1].text == "answer"
+    assert chunks[2].tool_id == "toolu_1"
+    assert chunks[2].tool_name == "echo"
+    assert chunks[3].tool_args == '{"text":"hi"}'
+    assert chunks[-1].finish_reason == "tool_use"
+    assert chunks[-1].usage == {"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12}
+    assert chunks[-1].reasoning_details == [{"type": "signature", "signature": "sig_1"}]
+
+
+def test_phase1_anthropic_stream_parser_raises_on_error_event():
+    state = AnthropicStreamParseState()
+
+    with pytest.raises(AnthropicStreamError, match="overloaded_error: Overloaded"):
+        parse_anthropic_stream_event(
+            {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}},
+            state,
+        )
+
+
+def test_phase1_anthropic_response_parser_returns_openai_shaped_message_for_compatibility():
+    result = parse_anthropic_message_response(
+        {
+            "content": [
+                {"type": "text", "text": "Need tool."},
+                {"type": "tool_use", "id": "toolu_1", "name": "echo", "input": {"text": "hi"}},
+            ],
+            "usage": {"input_tokens": 1, "output_tokens": 2},
+        }
+    )
+
+    assert result.usage == {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}
+    assert result.message_raw == {
+        "role": "assistant",
+        "content": "Need tool.",
+        "tool_calls": [
+            {
+                "id": "toolu_1",
+                "type": "function",
+                "function": {"name": "echo", "arguments": '{"text":"hi"}'},
+            }
+        ],
+    }
+
+
+def test_phase1_anthropic_config_and_cli_are_registered(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    args = build_parser().parse_args(["--provider", "anthropic"])
+
+    config = resolve_config("anthropic", None)
+
+    assert args.provider == "anthropic"
+    assert resolve_model_name("anthropic", None) == "claude-sonnet-4-5"
+    assert resolve_token_budget("anthropic", None) == 200_000
+    assert config["provider"] == "anthropic"
+    assert config["api_key"] == "test-key"
+    assert config["base_url"] == "https://api.anthropic.com"
+    assert config["max_tokens"] == 4096
+
+
+@pytest.mark.asyncio
+async def test_phase1_anthropic_record_replay_is_explicitly_unsupported(monkeypatch, tmp_path):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    runtime = AgentRuntimeV2(
+        llm_config=resolve_config("anthropic", None, require_api_key=False),
+        instructions=InstructionBundle(),
+        llm_recording=LLMRecordingConfig(
+            mode="replay",
+            fixture_name="empty",
+            fixture_dir=tmp_path,
+            strict=False,
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="not supported for anthropic"):
+        await runtime.start(approval_callback=None)
+
+
+def test_phase1_anthropic_serializer_helper_direct_shape():
+    system, messages = serialize_llm_messages_to_anthropic(
+        [
+            LLMMessage(role="system", content=[TextBlock("sys")]),
+            LLMMessage(role="user", content=[TextBlock("hi")]),
+        ]
+    )
+
+    assert system == "sys"
+    assert messages == [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
+
+
+@pytest.mark.asyncio
+async def test_phase1_llm_node_preserves_anthropic_usage_and_reasoning_details():
+    node = LLMNode("llm", SingleModelRouter(_AnthropicLikeLLM()))
+    run = Run(id="run-phase1", memory=MemoryStore())
+
+    result = await node.run(
+        NodeContext(
+            window=ContextWindow(messages=[{"role": "user", "content": "hello"}]),
+            memory=run.memory,
+            state=run.state,
+            run_id=run.id,
+            step_id="step-llm",
+            node_id="llm",
+            emit=lambda _kind, _payload: None,
+        )
+    )
+
+    assert result.usage.prompt_tokens == 5
+    assert result.usage.completion_tokens == 7
+    assert result.usage.total_tokens == 12
+    assert result.reasoning_details == [{"type": "signature", "signature": "sig_1"}]
+    assert result.messages == [
+        {
+            "role": "assistant",
+            "content": "answer",
+            "reasoning_details": [{"type": "signature", "signature": "sig_1"}],
+        }
+    ]
+
+
+class _AnthropicLikeLLM:
+    async def generate_stream(self, messages, tools=None):
+        yield StreamChunk(delta_type="text", text="answer")
+        yield StreamChunk(
+            delta_type="done",
+            usage={"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12},
+            reasoning_details=[{"type": "signature", "signature": "sig_1"}],
+            finish_reason="stop",
+        )
+
+
+@pytest.mark.asyncio
+async def test_phase1_anthropic_stream_error_before_delta_preserves_provider_error():
+    llm = AnthropicMessagesLLM(model_name="claude-test", api_key="not-needed")
+    llm.client = _FakeAnthropicClient(
+        [
+            {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}},
+        ]
+    )
+
+    try:
+        with pytest.raises(AnthropicStreamError, match="overloaded_error: Overloaded"):
+            [_ async for _ in llm.generate_stream([{"role": "user", "content": "hello"}])]
+    finally:
+        await llm.close()
+
+
+@pytest.mark.asyncio
+async def test_phase1_anthropic_stream_error_after_delta_is_interrupted():
+    llm = AnthropicMessagesLLM(model_name="claude-test", api_key="not-needed")
+    llm.client = _FakeAnthropicClient(
+        [
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "partial"}},
+            {"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}},
+        ]
+    )
+
+    chunks = []
+    try:
+        with pytest.raises(LLMStreamInterrupted, match="overloaded_error: Overloaded"):
+            async for chunk in llm.generate_stream([{"role": "user", "content": "hello"}]):
+                chunks.append(chunk)
+    finally:
+        await llm.close()
+
+    assert len(chunks) == 1
+    assert chunks[0].delta_type == "text"
+    assert chunks[0].text == "partial"
+
+
+class _FakeAnthropicClient:
+    def __init__(self, raw_events):
+        self.raw_events = raw_events
+        self.closed = False
+
+    def stream(self, method, url, *, headers, json):
+        return _FakeAnthropicStreamResponse(self.raw_events)
+
+    async def aclose(self):
+        self.closed = True
+
+
+class _FakeAnthropicStreamResponse:
+    def __init__(self, raw_events):
+        self.raw_events = raw_events
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return None
+
+    def raise_for_status(self):
+        return None
+
+    async def aiter_lines(self):
+        for event in self.raw_events:
+            yield "data: " + json.dumps(event)

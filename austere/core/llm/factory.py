@@ -1,3 +1,4 @@
+from austere.core.llm.anthropic_messages import AnthropicMessagesLLM
 from austere.core.llm.deepseek import DeepSeekLLM
 from austere.core.llm.local_llm import LocalLLM
 from austere.core.llm.openrouter import OpenRouterLLM
@@ -13,6 +14,8 @@ class LLMFactory:
             return OpenRouterLLM(model_name=model_name, api_key=api_key, **kwargs)
         elif provider == "local":
             return LocalLLM(model_name=model_name, api_key=api_key, **kwargs)
+        elif provider == "anthropic":
+            return AnthropicMessagesLLM(model_name=model_name, api_key=api_key, **kwargs)
         else:
             raise ValueError(f"Unsupported LLM provider: {provider}")
 

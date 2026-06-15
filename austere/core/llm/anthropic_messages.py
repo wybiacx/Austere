@@ -1,0 +1,433 @@
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk
+from austere.core.llm.capabilities import ModelCapabilities
+from austere.core.llm.errors import LLMStreamInterrupted
+from austere.core.llm.messages import (
+    ImageBlock,
+    LLMMessage,
+    LLMToolCall,
+    LLMToolResult,
+    TextBlock,
+    normalize_messages,
+    normalize_tools,
+)
+
+ANTHROPIC_VERSION = "2023-06-01"
+DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
+DEFAULT_MAX_TOKENS = 4096
+_OPENAI_ONLY_KWARGS = frozenset({"response_format", "extra_body", "reasoning_effort", "stream_options"})
+_UNSUPPORTED_ANTHROPIC_KWARGS = frozenset({"thinking"})
+_ANTHROPIC_KWARGS = frozenset(
+    {
+        "max_tokens",
+        "temperature",
+        "top_p",
+        "top_k",
+        "stop_sequences",
+        "metadata",
+        "service_tier",
+        "tool_choice",
+    }
+)
+_TRANSPORT_ERROR_NAMES = frozenset(
+    (
+        "RemoteProtocolError",
+        "ReadError",
+        "ReadTimeout",
+        "ConnectError",
+        "ConnectTimeout",
+        "PoolTimeout",
+        "WriteError",
+        "WriteTimeout",
+    )
+)
+
+
+@dataclass
+class AnthropicRequest:
+    payload: dict[str, Any]
+    ignored_kwargs: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class AnthropicStreamParseState:
+    finish_reason: str = ""
+    usage: dict[str, Any] | None = None
+    reasoning_details: list[dict[str, Any]] = field(default_factory=list)
+    tool_blocks: dict[int, dict[str, str]] = field(default_factory=dict)
+
+
+class AnthropicStreamError(RuntimeError):
+    def __init__(self, error_type: str, message: str):
+        self.error_type = error_type
+        self.message = message
+        detail = f"{error_type}: {message}" if error_type else message
+        super().__init__(detail or "Anthropic stream error")
+
+
+def build_anthropic_messages_request(
+    *,
+    model_name: str,
+    default_kwargs: dict[str, Any],
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    stream: bool = False,
+    call_kwargs: dict[str, Any] | None = None,
+) -> AnthropicRequest:
+    llm_messages = normalize_messages(messages)
+    llm_tools = normalize_tools(tools)
+    system, anthropic_messages = serialize_llm_messages_to_anthropic(llm_messages)
+    payload: dict[str, Any] = {
+        "model": model_name,
+        "max_tokens": DEFAULT_MAX_TOKENS,
+        "messages": anthropic_messages,
+    }
+    if system:
+        payload["system"] = system
+    if llm_tools:
+        payload["tools"] = [serialize_tool_schema_to_anthropic(tool) for tool in llm_tools]
+    if stream:
+        payload["stream"] = True
+
+    ignored: dict[str, Any] = {}
+    for key, value in {**default_kwargs, **(call_kwargs or {})}.items():
+        if key in _OPENAI_ONLY_KWARGS or key in _UNSUPPORTED_ANTHROPIC_KWARGS:
+            ignored[key] = value
+        elif key in _ANTHROPIC_KWARGS:
+            payload[key] = value
+        else:
+            ignored[key] = value
+    return AnthropicRequest(payload=payload, ignored_kwargs=ignored)
+
+
+def serialize_llm_messages_to_anthropic(messages: list[LLMMessage]) -> tuple[str, list[dict[str, Any]]]:
+    system_parts: list[str] = []
+    serialized: list[dict[str, Any]] = []
+    pending_tool_results: list[dict[str, Any]] = []
+
+    def flush_tool_results() -> None:
+        if pending_tool_results:
+            serialized.append({"role": "user", "content": list(pending_tool_results)})
+            pending_tool_results.clear()
+
+    for message in messages:
+        if message.role == "system":
+            text = _text_from_blocks(message.content)
+            if text:
+                system_parts.append(text)
+            continue
+        if message.role == "tool":
+            assert message.tool_result is not None
+            pending_tool_results.append(serialize_tool_result_to_anthropic(message.tool_result))
+            continue
+
+        flush_tool_results()
+        content = serialize_content_blocks_to_anthropic(message.content)
+        if message.role == "assistant":
+            content.extend(serialize_tool_call_to_anthropic(call) for call in message.tool_calls)
+        if content:
+            serialized.append({"role": message.role, "content": content})
+
+    flush_tool_results()
+    return "\n\n".join(system_parts), serialized
+
+
+def serialize_content_blocks_to_anthropic(blocks: list) -> list[dict[str, Any]]:
+    serialized: list[dict[str, Any]] = []
+    for block in blocks:
+        if isinstance(block, TextBlock):
+            if block.text:
+                serialized.append({"type": "text", "text": block.text})
+        elif isinstance(block, ImageBlock):
+            serialized.append(_serialize_image_block(block))
+    return serialized
+
+
+def serialize_tool_schema_to_anthropic(tool) -> dict[str, Any]:
+    return {
+        "name": tool.name,
+        "description": tool.description,
+        "input_schema": tool.input_schema,
+    }
+
+
+def serialize_tool_call_to_anthropic(call: LLMToolCall) -> dict[str, Any]:
+    return {
+        "type": "tool_use",
+        "id": call.id,
+        "name": call.name,
+        "input": call.arguments,
+    }
+
+
+def serialize_tool_result_to_anthropic(result: LLMToolResult) -> dict[str, Any]:
+    content = serialize_content_blocks_to_anthropic(result.content)
+    if not content:
+        content = [{"type": "text", "text": ""}]
+    block: dict[str, Any] = {
+        "type": "tool_result",
+        "tool_use_id": result.tool_call_id,
+        "content": content,
+    }
+    if result.is_error:
+        block["is_error"] = True
+    return block
+
+
+def parse_anthropic_message_response(raw: dict[str, Any]) -> LLMCallResult:
+    message = anthropic_response_to_openai_message(raw)
+    return LLMCallResult(usage=normalize_anthropic_usage(raw.get("usage")), message_raw=message)
+
+
+def anthropic_response_to_openai_message(raw: dict[str, Any]) -> dict[str, Any]:
+    text_parts: list[str] = []
+    tool_calls: list[dict[str, Any]] = []
+    for block in raw.get("content") or []:
+        if not isinstance(block, dict):
+            continue
+        block_type = block.get("type")
+        if block_type == "text":
+            text = block.get("text")
+            if text:
+                text_parts.append(str(text))
+        elif block_type == "tool_use":
+            tool_calls.append(
+                {
+                    "id": str(block.get("id") or ""),
+                    "type": "function",
+                    "function": {
+                        "name": str(block.get("name") or ""),
+                        "arguments": json.dumps(block.get("input") or {}, ensure_ascii=False, separators=(",", ":")),
+                    },
+                }
+            )
+
+    message: dict[str, Any] = {"role": "assistant", "content": "".join(text_parts) or None}
+    if tool_calls:
+        message["tool_calls"] = tool_calls
+    return message
+
+
+def parse_anthropic_stream_event(
+    raw: dict[str, Any],
+    state: AnthropicStreamParseState,
+) -> list[StreamChunk]:
+    event_type = raw.get("type")
+    chunks: list[StreamChunk] = []
+
+    if event_type == "message_start":
+        message = raw.get("message")
+        if isinstance(message, dict) and isinstance(message.get("usage"), dict):
+            state.usage = _merge_anthropic_usage(state.usage, message["usage"])
+    elif event_type == "error":
+        error = raw.get("error") if isinstance(raw.get("error"), dict) else {}
+        raise AnthropicStreamError(str(error.get("type") or ""), str(error.get("message") or ""))
+    elif event_type == "content_block_start":
+        index = int(raw.get("index") or 0)
+        block = raw.get("content_block") if isinstance(raw.get("content_block"), dict) else {}
+        if block.get("type") == "tool_use":
+            tool_id = str(block.get("id") or "")
+            tool_name = str(block.get("name") or "")
+            state.tool_blocks[index] = {"id": tool_id, "name": tool_name}
+            chunks.append(
+                StreamChunk(
+                    delta_type="tool_call",
+                    tool_index=index,
+                    tool_id=tool_id,
+                    tool_name=tool_name,
+                )
+            )
+    elif event_type == "content_block_delta":
+        index = int(raw.get("index") or 0)
+        delta = raw.get("delta") if isinstance(raw.get("delta"), dict) else {}
+        delta_type = delta.get("type")
+        if delta_type == "text_delta":
+            chunks.append(StreamChunk(delta_type="text", text=str(delta.get("text") or "")))
+        elif delta_type == "thinking_delta":
+            chunks.append(
+                StreamChunk(delta_type="reasoning", text=str(delta.get("thinking") or ""), reasoning_field="thinking")
+            )
+        elif delta_type == "input_json_delta":
+            chunks.append(
+                StreamChunk(
+                    delta_type="tool_call",
+                    tool_index=index,
+                    tool_args=str(delta.get("partial_json") or ""),
+                )
+            )
+        elif delta_type == "signature_delta":
+            signature = delta.get("signature")
+            if signature:
+                state.reasoning_details.append({"type": "signature", "signature": signature})
+    elif event_type == "message_delta":
+        delta = raw.get("delta") if isinstance(raw.get("delta"), dict) else {}
+        if delta.get("stop_reason") is not None:
+            state.finish_reason = str(delta.get("stop_reason") or "")
+        if isinstance(raw.get("usage"), dict):
+            state.usage = _merge_anthropic_usage(state.usage, raw["usage"])
+
+    return chunks
+
+
+def finish_anthropic_stream(state: AnthropicStreamParseState) -> StreamChunk:
+    return StreamChunk(
+        delta_type="done",
+        finish_reason=state.finish_reason,
+        reasoning_details=state.reasoning_details if state.reasoning_details else None,
+        usage=normalize_anthropic_usage(state.usage),
+    )
+
+
+def normalize_anthropic_usage(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    if "prompt_tokens" in raw or "completion_tokens" in raw or "total_tokens" in raw:
+        return dict(raw)
+    input_tokens = _int_token_count(raw.get("input_tokens"))
+    output_tokens = _int_token_count(raw.get("output_tokens"))
+    return {
+        "prompt_tokens": input_tokens,
+        "completion_tokens": output_tokens,
+        "total_tokens": input_tokens + output_tokens,
+    }
+
+
+def is_anthropic_stream_transport_error(exc: Exception) -> bool:
+    cls = type(exc)
+    root_module = cls.__module__.split(".", 1)[0]
+    return cls.__name__ in _TRANSPORT_ERROR_NAMES and root_module in {"httpx", "httpcore"}
+
+
+def is_model_stream_delta(chunk: StreamChunk) -> bool:
+    return chunk.delta_type in {"text", "reasoning", "tool_call"}
+
+
+class AnthropicMessagesLLM(BaseLLM):
+    def __init__(
+        self,
+        model_name: str,
+        api_key: str,
+        base_url: str = DEFAULT_ANTHROPIC_BASE_URL,
+        *,
+        capabilities: ModelCapabilities | None = None,
+        **kwargs,
+    ):
+        super().__init__(model_name, api_key, base_url, capabilities=capabilities, **kwargs)
+        self.client = httpx.AsyncClient(timeout=None)
+
+    async def generate(self, messages: list[dict], tools: list[dict] | None = None, **kwargs) -> LLMCallResult:
+        request = build_anthropic_messages_request(
+            model_name=self.model_name,
+            default_kwargs=self.kwargs,
+            messages=messages,
+            tools=tools,
+            call_kwargs=kwargs,
+        )
+        response = await self.client.post(
+            _messages_url(self.base_url),
+            headers=self._headers(),
+            json=request.payload,
+        )
+        response.raise_for_status()
+        return parse_anthropic_message_response(response.json())
+
+    async def generate_stream(
+        self, messages: list[dict], tools: list[dict] | None = None, **kwargs
+    ) -> AsyncIterator[StreamChunk]:
+        request = build_anthropic_messages_request(
+            model_name=self.model_name,
+            default_kwargs=self.kwargs,
+            messages=messages,
+            tools=tools,
+            stream=True,
+            call_kwargs=kwargs,
+        )
+        state = AnthropicStreamParseState()
+        yielded_model_delta = False
+        try:
+            async with self.client.stream(
+                "POST",
+                _messages_url(self.base_url),
+                headers=self._headers(),
+                json=request.payload,
+            ) as response:
+                response.raise_for_status()
+                async for raw in _iter_sse_data(response):
+                    for chunk in parse_anthropic_stream_event(raw, state):
+                        yielded_model_delta = yielded_model_delta or is_model_stream_delta(chunk)
+                        yield chunk
+        except Exception as exc:
+            if yielded_model_delta and (
+                is_anthropic_stream_transport_error(exc) or isinstance(exc, AnthropicStreamError)
+            ):
+                raise LLMStreamInterrupted(str(exc) or type(exc).__name__) from exc
+            raise
+
+        yield finish_anthropic_stream(state)
+
+    async def close(self) -> None:
+        await self.client.aclose()
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "x-api-key": self.api_key,
+            "anthropic-version": ANTHROPIC_VERSION,
+            "content-type": "application/json",
+        }
+
+
+async def _iter_sse_data(response) -> AsyncIterator[dict[str, Any]]:
+    async for line in response.aiter_lines():
+        if not line.startswith("data:"):
+            continue
+        data = line.removeprefix("data:").strip()
+        if not data or data == "[DONE]":
+            continue
+        yield json.loads(data)
+
+
+def _messages_url(base_url: str) -> str:
+    base = base_url.rstrip("/")
+    if base.endswith("/v1"):
+        return f"{base}/messages"
+    return f"{base}/v1/messages"
+
+
+def _merge_anthropic_usage(current: dict[str, Any] | None, raw: dict[str, Any]) -> dict[str, Any]:
+    return {**(current or {}), **raw}
+
+
+def _int_token_count(value: Any) -> int:
+    if value is None:
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _serialize_image_block(block: ImageBlock) -> dict[str, Any]:
+    if block.source == "url":
+        return {"type": "image", "source": {"type": "url", "url": block.uri}}
+    if block.source == "base64":
+        return {
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": block.mime_type,
+                "data": block.data,
+            },
+        }
+    raise ValueError(f"Anthropic image source is not supported in Phase 1: {block.source}")
+
+
+def _text_from_blocks(blocks: list) -> str:
+    return "\n".join(block.text for block in blocks if isinstance(block, TextBlock) and block.text)

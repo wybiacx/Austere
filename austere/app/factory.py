@@ -27,7 +27,7 @@ from austere.core.tools.providers import load_mcp_server_configs
 ToolMode = Literal["host", "sandbox"]
 ApprovalSetting = Literal["deny", "fs_auto", "auto"]
 RunStoreSetting = Literal["sqlite", "file", "memory"]
-ProviderSetting = Literal["deepseek", "openrouter", "local"]
+ProviderSetting = Literal["deepseek", "openrouter", "local", "anthropic"]
 
 
 @dataclass(frozen=True)

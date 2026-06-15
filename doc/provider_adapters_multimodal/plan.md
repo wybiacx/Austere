@@ -234,6 +234,49 @@ class LLMToolSchema:
 目标：建立 provider-neutral message/tool/reasoning 模型和 adapter 边界，同时接入
 Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容层使用。
 
+状态：已落地。实现集中在 `austere/core/llm/messages.py`、
+`austere/core/llm/anthropic_messages.py`、provider config / factory / CLI / SDK provider
+枚举，以及 `tests/test_provider_adapter_phase1.py`。现有 DeepSeek/OpenRouter/local 生产路径
+仍走 Chat Completions dict path，Phase 1 新增的 Chat Completions serializer 只由单元测试保护，
+不替换生产请求构造。
+
+已落地内容：
+
+- 新增 provider-neutral `LLMMessage` / content block / reasoning / tool call / tool result /
+  tool schema dataclass，并加入基本 invariant 校验。
+- 新增 OpenAI-shaped dict normalization：
+  - text content、OpenAI content parts、assistant `tool_calls`、`role="tool"` tool result。
+  - invalid JSON tool arguments fallback 为结构化占位，运行时 `ToolCall.arguments` 仍保持 JSON string
+    契约。
+- 新增 Chat Completions 纯 serializer，证明 text-only、tool call、tool result 能回到当前
+  OpenAI-shaped request message。
+- 新增 Anthropic Messages adapter：
+  - `system` messages 合并到顶层 `system`。
+  - OpenAI function schema 转 Anthropic `name` / `description` / `input_schema`。
+  - assistant `tool_calls` 转 `tool_use` content block。
+  - `role="tool"` messages regroup 成下一条 user message 的 `tool_result` blocks，覆盖连续工具结果
+    和工具结果后接用户输入。
+  - Anthropic non-stream response 和 stream tool use 输出仍转换成当前 `LLMNode` 可聚合的
+    OpenAI-shaped assistant dict / `StreamChunk`。
+  - Anthropic `input_tokens` / `output_tokens` 在 adapter 边界转换为现有 runtime `Usage`
+    语义：`prompt_tokens` / `completion_tokens` / `total_tokens`。
+  - Anthropic SSE `type="error"` 显式抛 provider error；若已产出模型 delta，则包装为
+    `LLMStreamInterrupted`，让 runtime 保留 partial output，不会再伪造正常 done chunk。
+- 新增 provider 接入：
+  - provider 名：`anthropic`
+  - API key env：`ANTHROPIC_API_KEY`
+  - optional base URL env：`ANTHROPIC_BASE_URL`
+  - `ANTHROPIC_MAX_TOKENS` 默认 4096
+  - CLI choices、SDK `ProviderSetting`、`LLMFactory`、默认模型和 token budget 同步增加
+    `anthropic`。
+- record/replay 对 Anthropic 显式 unsupported，避免进入 OpenAI-compatible recording wrapper。
+- Phase 1 暂不支持 Anthropic extended thinking：
+  - `thinking` request kwarg 会被 adapter 过滤到 `ignored_kwargs`，不传给 Anthropic。
+  - 原因是当前 core 主路径仍持久化 OpenAI-shaped assistant dict，无法在 tool loop 中原样保存并回传
+    Anthropic `thinking` / `redacted_thinking` content blocks；强行透传会在工具回合造成无效历史或
+    provider 400。
+  - 完整 thinking / redacted thinking block preservation 放到 Phase 4 adapter 完整化阶段。
+
 #### Phase 1a - 模型与纯 serializer/parser
 
 - 新增 `LLMMessage` / `ContentBlock` / `ReasoningContent` / `LLMToolCall` /
@@ -272,9 +315,12 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
   - `extra_body`
   - `reasoning_effort`
   - `stream_options`
+- Anthropic adapter 在 Phase 1 也显式过滤 unsupported `thinking` kwarg；完整支持需要保留并回传
+  Anthropic raw `thinking` / `redacted_thinking` blocks，推迟到 Phase 4。
 - `response_format={"type": "json_object"}` 暂时降级为 prompt/profile 约束，不传给 Anthropic。
-- Anthropic SDK 异常按现有 stream interruption 语义映射到 `LLMStreamInterrupted`，只在已经
-  产出模型 delta 后包装传输中断。
+- Anthropic stream 传输异常和 SSE `type="error"` 按现有 stream interruption 语义映射：
+  只在已经产出模型 delta 后包装为 `LLMStreamInterrupted`；若尚未产出 delta，则保留 provider
+  error。
 
 #### Phase 1c - Record/replay 防误用
 
@@ -298,6 +344,9 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
   - thinking delta -> `StreamChunk(delta_type="reasoning")`
   - `tool_use` / `input_json_delta` -> `StreamChunk(delta_type="tool_call")`
   - final usage / stop reason -> `StreamChunk(delta_type="done")`
+  - `signature_delta` -> 累积到 parser state，并由 done chunk 的 `reasoning_details` 交给
+    `LLMNode` 保存。
+  - `type="error"` -> 抛错；不能作为空 chunk 忽略，也不能继续 yield done。
 - tool call delta 不得作为 `TEXT_DELTA` 显示。
 - reasoning delta 不得并入最终 assistant `content`。
 - stream interruption 继续使用 `LLMStreamInterrupted` 语义，保留 partial content 和
@@ -316,6 +365,8 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
 - Chat Completions 生产路径暂时仍是旧 dict path；新 serializer 只通过单元测试保护。
 - Anthropic adapter 需要从 OpenAI-shaped history regroup tool result。
 - `StreamChunk.reasoning_field` 仍带 provider 命名。
+- Anthropic extended thinking 暂不支持；`thinking` kwarg 被过滤，不进入 payload。完整支持需要在
+  adapter/persistence 中保留并回传 raw `thinking` / `redacted_thinking` blocks。
 
 退出条件：
 
@@ -324,6 +375,9 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
 - `anthropic` provider 能完成文本问答、tool call、tool result 回传、streaming text delta。
 - Anthropic tool result regroup 覆盖连续工具结果、工具结果后接用户新输入、denied observation。
 - Anthropic adapter 不原样透传 OpenAI-only kwargs。
+- Anthropic adapter 不透传 Phase 1 尚不支持的 `thinking` kwarg。
+- Anthropic stream usage 映射到现有 runtime `Usage` 字段。
+- Anthropic stream error event 有明确异常语义，不能被当作正常完成。
 - record/replay 对 Anthropic 有明确行为：Phase 1c 至少显式 unsupported，不能误用 OpenAI
   recording wrapper。
 - 旧 replay fixture 若与新 provider-aware schema 不兼容，测试 fixture 已重录或删除。
@@ -538,9 +592,12 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
 
 - `text_delta` -> `StreamChunk(delta_type="text")`。
 - `thinking_delta` -> `StreamChunk(delta_type="reasoning")`。
-- redacted thinking 不展开为普通文本，只保存 raw marker 或 metadata。
+- `signature_delta` 累积到 done chunk 的 `reasoning_details`。
 - `tool_use` / input delta 能拼成完整 tool call。
-- final usage / stop reason 能映射到 done chunk。
+- final usage / stop reason 能映射到 done chunk，且 Anthropic usage 转换为 runtime
+  `prompt_tokens` / `completion_tokens` / `total_tokens`。
+- stream `type="error"` 不会被静默忽略；已产出模型 delta 后转为 `LLMStreamInterrupted`，否则抛
+  provider error。
 - stream transport error 只在已经产出模型 delta 后包装为 `LLMStreamInterrupted`。
 
 ### Streaming / frontend event contract
@@ -554,7 +611,8 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
 - stream interruption after text delta -> partial assistant message + interrupted metadata。
 - Anthropic fake stream events -> `StreamChunk` -> `LLMNode` 后，frontend event 序列与
   Chat Completions 等价语义一致。
-- redacted thinking -> 只进入 metadata/raw marker，不作为普通 text delta 显示。
+- Anthropic `signature_delta` 通过 done chunk 的 `reasoning_details` 保存，不作为普通 text delta
+  显示。
 
 ### Config / CLI / SDK
 
@@ -563,6 +621,7 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
 - 缺少 `ANTHROPIC_API_KEY` 时只报未设置，不泄露 key 内容或长度。
 - `ANTHROPIC_BASE_URL` 可覆盖。
 - provider enum、default model、default token budget、banner/view 展示同步。
+- `thinking` kwarg 在 Phase 1 被过滤，不进入 Anthropic payload。
 
 ### Record / replay / persistence
 
@@ -577,6 +636,13 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
 - `response_format={"type":"json_object"}` 不被原样传给 Anthropic。
 - 不支持 JSON mode 的 provider 通过 prompt/profile 约束或 explicit unsupported 降级。
 - planner JSON 输出路径对 Anthropic/OpenAI Responses 有测试覆盖。
+
+### Anthropic extended thinking
+
+- Phase 1 明确不支持 Anthropic extended thinking。
+- `thinking` kwarg 不传给 Anthropic，避免 tool loop 中缺少原始 `thinking` /
+  `redacted_thinking` blocks 导致无效历史。
+- Phase 4 再补完整 raw thinking block preservation / replay / serializer 回传测试。
 
 ### Multimodal
 
