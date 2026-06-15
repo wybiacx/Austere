@@ -399,6 +399,18 @@ def test_m5_restore_rejects_unknown_schema_version():
         restore_run(snapshot)
 
 
+def test_m5_restore_rejects_legacy_step_inputs_with_tools_but_no_llm_messages():
+    snapshot = snapshot_to_dict(snapshot_run(_make_run()))
+    inputs = snapshot["steps"][0]["inputs"]
+    inputs.pop("llm_messages")
+    inputs.pop("llm_tools")
+    inputs["messages"] = []
+    inputs["tools"] = [{"type": "function", "function": {"name": "make_artifact"}}]
+
+    with pytest.raises(SnapshotVersionError, match="missing llm_messages"):
+        restore_run(snapshot)
+
+
 def test_m5_snapshot_does_not_double_store_step_scoped_events():
     run = _make_run()
     run_completed = Event(

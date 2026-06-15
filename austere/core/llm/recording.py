@@ -10,9 +10,12 @@ from typing import Any
 
 from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk
 from austere.core.llm.capabilities import ModelCapabilities
+from austere.core.llm.messages import LLMMessage, LLMToolSchema
 from austere.core.llm.openai_compatible import (
     OpenAICompatibleLLM,
     StreamParseState,
+    _openai_messages,
+    _openai_tools,
     build_chat_completion_kwargs,
     finish_chat_completion_stream,
     is_model_stream_delta,
@@ -75,13 +78,17 @@ class OpenAICompatibleRecordingLLM(BaseLLM):
         self._cursor = 0
         self._load_or_prepare_fixture()
 
-    async def generate(self, messages: list[dict], tools: list[dict] | None = None, **kwargs) -> LLMCallResult:
+    async def generate(
+        self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
+    ) -> LLMCallResult:
+        openai_messages = _openai_messages(messages)
+        openai_tools = _openai_tools(tools)
         request = _request_metadata(
             provider=self.provider,
             model=self.model_name,
             method="generate",
-            messages=messages,
-            tools=tools,
+            messages=openai_messages,
+            tools=openai_tools,
             default_kwargs=self.kwargs,
             call_kwargs=kwargs,
         )
@@ -93,8 +100,8 @@ class OpenAICompatibleRecordingLLM(BaseLLM):
         client_kwargs = build_chat_completion_kwargs(
             model_name=self.wrapped.model_name,
             default_kwargs=self.wrapped.kwargs,
-            messages=messages,
-            tools=tools,
+            messages=openai_messages,
+            tools=openai_tools,
             call_kwargs=kwargs,
         )
         response = await self.wrapped.client.chat.completions.create(**client_kwargs)
@@ -103,14 +110,16 @@ class OpenAICompatibleRecordingLLM(BaseLLM):
         return parse_chat_completion_response(raw)
 
     async def generate_stream(
-        self, messages: list[dict], tools: list[dict] | None = None, **kwargs
+        self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
     ) -> AsyncIterator[StreamChunk]:
+        openai_messages = _openai_messages(messages)
+        openai_tools = _openai_tools(tools)
         request = _request_metadata(
             provider=self.provider,
             model=self.model_name,
             method="generate_stream",
-            messages=messages,
-            tools=tools,
+            messages=openai_messages,
+            tools=openai_tools,
             default_kwargs=self.kwargs,
             call_kwargs=kwargs,
         )
@@ -127,8 +136,8 @@ class OpenAICompatibleRecordingLLM(BaseLLM):
         client_kwargs = build_chat_completion_kwargs(
             model_name=self.wrapped.model_name,
             default_kwargs=self.wrapped.kwargs,
-            messages=messages,
-            tools=tools,
+            messages=openai_messages,
+            tools=openai_tools,
             stream=True,
             call_kwargs=kwargs,
         )

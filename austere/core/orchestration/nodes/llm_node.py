@@ -39,11 +39,11 @@ class LLMNode:
         reasoning_details: list[dict[str, Any]] | None = None
         tool_calls: dict[int, dict[str, Any]] = {}
         usage: dict[str, Any] | None = None
-        tools = ctx.window.tools
+        tools = ctx.window.llm_tools
 
         try:
             llm = await self.model_router.acquire(self.id, self.purpose)
-            async for chunk in llm.generate_stream(ctx.window.messages, tools or None):
+            async for chunk in llm.generate_stream(ctx.window.llm_messages, tools or None):
                 if chunk.delta_type == "text":
                     content += chunk.text
                     ctx.emit(EventKind.TEXT_DELTA, {"text": chunk.text})

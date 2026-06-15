@@ -7,6 +7,12 @@ from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.token_counter import TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
+from austere.core.llm.messages import (
+    LLMMessage,
+    normalize_message,
+    normalize_tools,
+    tool_observation_to_llm_message,
+)
 
 BuildMessages = Callable[[MemoryStore, str | None], list[dict[str, Any]]]
 BuildTools = Callable[[MemoryStore, str | None], list[dict[str, Any]] | None]
@@ -39,14 +45,19 @@ class PolicyContextBuilder(ContextBuilder):
     ) -> ContextWindow:
         messages = self._build_messages(store, run_id)
         tools = self._build_tools(store, run_id) if self._build_tools else None
-        tokens = self.token_counter.count(messages, tools) if self.token_counter else 0
+        llm_messages = [
+            message if isinstance(message, LLMMessage) else normalize_message(message)
+            for message in messages
+        ]
+        llm_tools = normalize_tools(tools) if tools is not None else None
+        tokens = self.token_counter.count(llm_messages, llm_tools) if self.token_counter else 0
         truncated = 0
         if self.token_budget > 0:
             budget_at = int(self.token_budget * self.compact_threshold)
             truncated = max(tokens - budget_at, 0) if tokens > budget_at else 0
         return ContextWindow(
-            messages=messages,
-            tools=tools,
+            llm_messages=llm_messages,
+            llm_tools=llm_tools,
             estimated_tokens=tokens,
             truncation_report=TruncationReport(
                 original_tokens=tokens,
@@ -67,7 +78,7 @@ class NullContextBuilder(ContextBuilder):
         node_id: str,
         run_id: str | None = None,
     ) -> ContextWindow:
-        return ContextWindow(messages=[])
+        return ContextWindow(llm_messages=[])
 
 
 class DispatchContextBuilder(ContextBuilder):
@@ -112,6 +123,19 @@ def full_history_messages(
             messages.append(item.content)
         elif item.kind == ItemKind.TOOL_RESULT:
             messages.append(item.content.to_message())
+    return messages
+
+
+def full_history_llm_messages(
+    store: MemoryStore,
+    _run_id: str | None = None,
+) -> list[LLMMessage]:
+    messages: list[LLMMessage] = []
+    for item in store.items():
+        if item.kind == ItemKind.MESSAGE:
+            messages.append(item.content if isinstance(item.content, LLMMessage) else normalize_message(item.content))
+        elif item.kind == ItemKind.TOOL_RESULT:
+            messages.append(tool_observation_to_llm_message(item.content))
     return messages
 
 

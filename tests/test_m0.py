@@ -30,7 +30,9 @@ class FakeStreamingLLM:
             yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"text": "hello"}')
             yield StreamChunk(delta_type="done", usage={"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5})
             return
-        assert messages[-1] == {"role": "tool", "tool_call_id": "call_1", "content": "hello"}
+        assert messages[-1].role == "tool"
+        assert messages[-1].tool_result.tool_call_id == "call_1"
+        assert messages[-1]["content"] == "hello"
         yield StreamChunk(delta_type="text", text="done")
         yield StreamChunk(delta_type="done", usage={"prompt_tokens": 6, "completion_tokens": 1, "total_tokens": 7})
 
@@ -72,7 +74,8 @@ async def test_m0_react_graph_runs_llm_tool_loop():
     assert result.state.done is False
     assert result.state.current_node == "human"
     assert is_awaiting_human(result.state) is True
-    assert llm.tools_seen[0] == executor.schemas()
+    assert llm.tools_seen[0][0].name == "echo"
+    assert llm.tools_seen[0][0]["function"]["name"] == "echo"
     assert [step.node_id for step in result.state.steps] == ["gate", "llm", "tools", "gate", "llm", "human"]
     assert result.state.pending_tool_calls == []
     first_llm = result.state.steps[1]

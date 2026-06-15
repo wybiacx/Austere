@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from austere.core.tools.call import ToolCall
+from austere.core.tools.observation import ToolObservation
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,12 @@ class LLMMessage:
         if self.tool_calls and self.role != "assistant":
             raise ValueError("LLMMessage.tool_calls is only valid for assistant messages")
 
+    def get(self, key: str, default: Any = None) -> Any:
+        return serialize_llm_message_to_openai_chat(self).get(key, default)
+
+    def __getitem__(self, key: str) -> Any:
+        return serialize_llm_message_to_openai_chat(self)[key]
+
 
 @dataclass(frozen=True)
 class LLMToolSchema:
@@ -73,6 +80,12 @@ class LLMToolSchema:
     description: str
     input_schema: dict[str, Any]
     raw: dict[str, Any] = field(default_factory=dict)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return serialize_llm_tool_schema_to_openai_chat(self).get(key, default)
+
+    def __getitem__(self, key: str) -> Any:
+        return serialize_llm_tool_schema_to_openai_chat(self)[key]
 
 
 def normalize_messages(messages: list[dict[str, Any]]) -> list[LLMMessage]:
@@ -145,6 +158,41 @@ def tool_observation_message_to_llm_result(message: dict[str, Any]) -> LLMToolRe
     )
 
 
+def tool_observation_to_llm_message(observation: ToolObservation) -> LLMMessage:
+    content_text = tool_observation_content(observation)
+    content = [TextBlock(content_text)] if content_text else []
+    metadata = {
+        "tool_name": observation.tool_name,
+        "arguments": observation.arguments,
+        "status": observation.result.status,
+    }
+    if observation.metadata:
+        metadata.update(observation.metadata)
+    if observation.result.metadata:
+        metadata["result_metadata"] = observation.result.metadata
+    tool_result = LLMToolResult(
+        tool_call_id=observation.tool_call_id,
+        content=content,
+        is_error=observation.result.status in {"denied", "error"},
+        metadata=metadata,
+    )
+    return LLMMessage(
+        role="tool",
+        content=content,
+        tool_result=tool_result,
+        metadata=metadata,
+    )
+
+
+def tool_observation_content(observation: ToolObservation) -> str:
+    content = observation.result.text
+    if observation.result.artifacts:
+        artifact_lines = [artifact.summary() for artifact in observation.result.artifacts]
+        suffix = "Artifacts:\n" + "\n".join(artifact_lines)
+        content = f"{content}\n\n{suffix}" if content else suffix
+    return content
+
+
 def serialize_llm_messages_to_openai_chat(messages: list[LLMMessage]) -> list[dict[str, Any]]:
     return [serialize_llm_message_to_openai_chat(message) for message in messages]
 
@@ -164,7 +212,7 @@ def serialize_llm_message_to_openai_chat(message: LLMMessage) -> dict[str, Any]:
     }
     if message.reasoning is not None:
         if message.reasoning.text:
-            serialized["reasoning"] = message.reasoning.text
+            serialized[_openai_reasoning_field(message.reasoning)] = message.reasoning.text
         if message.reasoning.details:
             serialized["reasoning_details"] = message.reasoning.details
     if message.tool_calls:
@@ -172,6 +220,52 @@ def serialize_llm_message_to_openai_chat(message: LLMMessage) -> dict[str, Any]:
         if serialized["content"] == "":
             serialized["content"] = None
     return serialized
+
+
+def _openai_reasoning_field(reasoning: ReasoningContent) -> str:
+    field = reasoning.metadata.get("provider_field")
+    if field in {"reasoning", "reasoning_content"}:
+        return str(field)
+    return "reasoning"
+
+
+def serialize_llm_tools_to_openai_chat(tools: list[LLMToolSchema] | None) -> list[dict[str, Any]] | None:
+    if tools is None:
+        return None
+    return [serialize_llm_tool_schema_to_openai_chat(tool) for tool in tools]
+
+
+def serialize_llm_tool_schema_to_openai_chat(tool: LLMToolSchema) -> dict[str, Any]:
+    if _looks_like_openai_tool_schema(tool.raw):
+        return dict(tool.raw)
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description,
+            "parameters": tool.input_schema,
+        },
+    }
+
+
+def content_blocks_text(blocks: list[ContentBlock], *, include_non_text_refs: bool = True) -> str:
+    parts: list[str] = []
+    for block in blocks:
+        if isinstance(block, TextBlock):
+            if block.text:
+                parts.append(block.text)
+            continue
+        if include_non_text_refs:
+            ref = block.artifact_id or block.uri
+            if ref:
+                parts.append(ref)
+    return "\n".join(parts)
+
+
+def llm_message_text(message: LLMMessage, *, include_non_text_refs: bool = True) -> str:
+    if message.role == "tool" and message.tool_result is not None:
+        return content_blocks_text(message.tool_result.content, include_non_text_refs=include_non_text_refs)
+    return content_blocks_text(message.content, include_non_text_refs=include_non_text_refs)
 
 
 def _normalize_content(content: Any) -> list[ContentBlock]:
@@ -281,6 +375,11 @@ def _openai_tool_call_from_llm(call: LLMToolCall) -> dict[str, Any]:
 def _looks_like_openai_tool_call(raw: dict[str, Any]) -> bool:
     function = raw.get("function") if isinstance(raw, dict) else None
     return isinstance(function, dict) and "name" in function and "arguments" in function
+
+
+def _looks_like_openai_tool_schema(raw: dict[str, Any]) -> bool:
+    function = raw.get("function") if isinstance(raw, dict) else None
+    return raw.get("type") == "function" and isinstance(function, dict) and "name" in function
 
 
 def _raw_openai_arguments(raw: dict[str, Any]) -> str | None:

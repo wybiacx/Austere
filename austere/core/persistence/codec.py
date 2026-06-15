@@ -9,6 +9,16 @@ from typing import Any, Literal
 from austere.core.artifacts import Artifact, ArtifactRef, InMemoryArtifactStore
 from austere.core.context.memory_store import ItemKind, MemoryItem, MemoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
+from austere.core.llm.messages import (
+    ContentBlock,
+    ImageBlock,
+    LLMMessage,
+    LLMToolCall,
+    LLMToolResult,
+    LLMToolSchema,
+    ReasoningContent,
+    TextBlock,
+)
 from austere.core.persistence.errors import SnapshotVersionError
 from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot, SnapshotGraph
 from austere.core.runtime.event import Event, EventKind
@@ -284,6 +294,8 @@ def _encode_context_window(window: ContextWindow, *, input_mode: StepInputMode =
         return {
             "messages": [],
             "tools": None,
+            "llm_messages": [],
+            "llm_tools": None,
             "estimated_tokens": window.estimated_tokens,
             "truncation_report": (
                 _encode_truncation_report(window.truncation_report) if window.truncation_report else None
@@ -292,6 +304,12 @@ def _encode_context_window(window: ContextWindow, *, input_mode: StepInputMode =
     return {
         "messages": _encode_value(window.messages),
         "tools": _encode_value(window.tools),
+        "llm_messages": [_encode_llm_message(message) for message in window.llm_messages],
+        "llm_tools": (
+            [_encode_llm_tool_schema(tool) for tool in window.llm_tools]
+            if window.llm_tools is not None
+            else None
+        ),
         "estimated_tokens": window.estimated_tokens,
         "truncation_report": (
             _encode_truncation_report(window.truncation_report) if window.truncation_report else None
@@ -300,10 +318,20 @@ def _encode_context_window(window: ContextWindow, *, input_mode: StepInputMode =
 
 
 def _decode_context_window(data: dict[str, Any]) -> ContextWindow:
+    if not data:
+        return ContextWindow()
+    if "llm_messages" not in data and (data.get("messages") or data.get("tools")):
+        raise SnapshotVersionError("unsupported context window schema: missing llm_messages")
     report_data = data.get("truncation_report")
     return ContextWindow(
         messages=_decode_value(data.get("messages", [])) or [],
         tools=_decode_value(data.get("tools")),
+        llm_messages=[_decode_llm_message(message_data) for message_data in data.get("llm_messages", [])],
+        llm_tools=(
+            [_decode_llm_tool_schema(tool_data) for tool_data in data.get("llm_tools", [])]
+            if data.get("llm_tools") is not None
+            else None
+        ),
         estimated_tokens=int(data.get("estimated_tokens", 0)),
         truncation_report=(_decode_truncation_report(report_data) if report_data is not None else None),
     )
@@ -324,6 +352,133 @@ def _decode_truncation_report(data: dict[str, Any]) -> TruncationReport:
         final_tokens=int(data.get("final_tokens", 0)),
         overflow_tokens=int(data.get("overflow_tokens", 0)),
         strategy=str(data.get("strategy", "")),
+    )
+
+
+def _encode_llm_message(message: LLMMessage) -> dict[str, Any]:
+    return {
+        "role": message.role,
+        "content": [_encode_content_block(block) for block in message.content],
+        "reasoning": _encode_reasoning(message.reasoning) if message.reasoning is not None else None,
+        "tool_calls": [_encode_llm_tool_call(call) for call in message.tool_calls],
+        "tool_result": _encode_llm_tool_result(message.tool_result) if message.tool_result is not None else None,
+        "metadata": _encode_value(message.metadata),
+    }
+
+
+def _decode_llm_message(data: dict[str, Any]) -> LLMMessage:
+    return LLMMessage(
+        role=data.get("role", ""),  # type: ignore[arg-type]
+        content=[_decode_content_block(block_data) for block_data in data.get("content", [])],
+        reasoning=(
+            _decode_reasoning(data.get("reasoning"))
+            if isinstance(data.get("reasoning"), dict)
+            else None
+        ),
+        tool_calls=[_decode_llm_tool_call(call_data) for call_data in data.get("tool_calls", [])],
+        tool_result=(
+            _decode_llm_tool_result(data.get("tool_result"))
+            if isinstance(data.get("tool_result"), dict)
+            else None
+        ),
+        metadata=_decode_value(data.get("metadata", {})) or {},
+    )
+
+
+def _encode_content_block(block: ContentBlock) -> dict[str, Any]:
+    if isinstance(block, TextBlock):
+        return {"type": "text", "text": block.text}
+    return {
+        "type": "image",
+        "source": block.source,
+        "uri": block.uri,
+        "data": block.data,
+        "mime_type": block.mime_type,
+        "artifact_id": block.artifact_id,
+    }
+
+
+def _decode_content_block(data: dict[str, Any]) -> ContentBlock:
+    if data.get("type") == "text":
+        return TextBlock(text=str(data.get("text", "")))
+    return ImageBlock(
+        source=data.get("source", "artifact"),  # type: ignore[arg-type]
+        uri=str(data.get("uri", "")),
+        data=str(data.get("data", "")),
+        mime_type=str(data.get("mime_type", "")),
+        artifact_id=str(data.get("artifact_id", "")),
+    )
+
+
+def _encode_reasoning(reasoning: ReasoningContent) -> dict[str, Any]:
+    return {
+        "text": reasoning.text,
+        "details": _encode_value(reasoning.details),
+        "visibility": reasoning.visibility,
+        "metadata": _encode_value(reasoning.metadata),
+    }
+
+
+def _decode_reasoning(data: dict[str, Any]) -> ReasoningContent:
+    return ReasoningContent(
+        text=str(data.get("text", "")),
+        details=_decode_value(data.get("details")),
+        visibility=data.get("visibility", "hidden"),  # type: ignore[arg-type]
+        metadata=_decode_value(data.get("metadata", {})) or {},
+    )
+
+
+def _encode_llm_tool_call(call: LLMToolCall) -> dict[str, Any]:
+    return {
+        "id": call.id,
+        "name": call.name,
+        "arguments": _encode_value(call.arguments),
+        "raw": _encode_value(call.raw),
+    }
+
+
+def _decode_llm_tool_call(data: dict[str, Any]) -> LLMToolCall:
+    return LLMToolCall(
+        id=str(data.get("id", "")),
+        name=str(data.get("name", "")),
+        arguments=_decode_value(data.get("arguments", {})) or {},
+        raw=_decode_value(data.get("raw", {})) or {},
+    )
+
+
+def _encode_llm_tool_result(result: LLMToolResult) -> dict[str, Any]:
+    return {
+        "tool_call_id": result.tool_call_id,
+        "content": [_encode_content_block(block) for block in result.content],
+        "is_error": result.is_error,
+        "metadata": _encode_value(result.metadata),
+    }
+
+
+def _decode_llm_tool_result(data: dict[str, Any]) -> LLMToolResult:
+    return LLMToolResult(
+        tool_call_id=str(data.get("tool_call_id", "")),
+        content=[_decode_content_block(block_data) for block_data in data.get("content", [])],
+        is_error=bool(data.get("is_error", False)),
+        metadata=_decode_value(data.get("metadata", {})) or {},
+    )
+
+
+def _encode_llm_tool_schema(tool: LLMToolSchema) -> dict[str, Any]:
+    return {
+        "name": tool.name,
+        "description": tool.description,
+        "input_schema": _encode_value(tool.input_schema),
+        "raw": _encode_value(tool.raw),
+    }
+
+
+def _decode_llm_tool_schema(data: dict[str, Any]) -> LLMToolSchema:
+    return LLMToolSchema(
+        name=str(data.get("name", "")),
+        description=str(data.get("description", "")),
+        input_schema=_decode_value(data.get("input_schema", {})) or {},
+        raw=_decode_value(data.get("raw", {})) or {},
     )
 
 

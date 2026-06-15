@@ -23,7 +23,7 @@ class SummarizeNode:
         usage: dict | None = None
         llm = await self.model_router.acquire(self.id, self.purpose)
 
-        async for chunk in llm.generate_stream(ctx.window.messages, None):
+        async for chunk in llm.generate_stream(ctx.window.llm_messages, None):
             if chunk.delta_type == "text":
                 content += chunk.text
             elif chunk.delta_type == "reasoning":

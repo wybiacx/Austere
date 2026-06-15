@@ -1,12 +1,22 @@
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from typing import Any
 
 from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.memory_store import ItemKind, MemoryStore
-from austere.core.context.messages import is_legal_chat_message
 from austere.core.context.token_counter import TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
+from austere.core.llm.messages import (
+    LLMMessage,
+    LLMToolSchema,
+    TextBlock,
+    llm_message_text,
+    normalize_message,
+    normalize_tools,
+    tool_observation_to_llm_message,
+)
 from austere.core.prompts.assembler import PromptAssembler
 from austere.core.prompts.catalog import COMPACT_SYSTEM_PROMPT, COMPACT_TASK_MESSAGE, SUMMARY_HEADER
 from austere.core.prompts.model import PromptLayer, PromptProfile
@@ -18,21 +28,18 @@ __all__ = [
     "AdaptiveHistoryBuilder",
 ]
 
-_REASONING_KEYS = frozenset(("reasoning", "reasoning_content", "reasoning_details"))
-
-
 def _project_items(
     items,
     *,
-    prefix_messages: list[dict[str, Any]] | None = None,
+    prefix_messages: list[LLMMessage] | None = None,
     preserve_current_tool_reasoning: bool = True,
-) -> list[dict[str, Any]]:
-    messages: list[dict[str, Any]] = []
+) -> list[LLMMessage]:
+    messages: list[LLMMessage] = []
     for item in items:
         if item.kind == ItemKind.MESSAGE:
-            messages.append(dict(item.content))
+            messages.append(item.content if isinstance(item.content, LLMMessage) else normalize_message(item.content))
         elif item.kind == ItemKind.TOOL_RESULT:
-            messages.append(item.content.to_message())
+            messages.append(tool_observation_to_llm_message(item.content))
 
     prefix = prefix_messages or []
     indexed_messages = [*prefix, *messages]
@@ -44,33 +51,35 @@ def _project_items(
     )
     message_offset = len(prefix)
 
-    projected: list[dict[str, Any]] = []
+    projected: list[LLMMessage] = []
     for index, message in enumerate(messages):
         if not _should_preserve_reasoning(message, index + message_offset, current_user_index, has_active_tool_chain):
             message = _strip_reasoning(message)
-        if is_legal_chat_message(message):
+        if _is_legal_llm_message(message):
             projected.append(message)
     return projected
 
 
-def _strip_reasoning(message: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in message.items() if key not in _REASONING_KEYS}
+def _strip_reasoning(message: LLMMessage) -> LLMMessage:
+    if message.reasoning is None:
+        return message
+    return replace(message, reasoning=None)
 
 
-def _latest_user_index(messages: list[dict[str, Any]]) -> int | None:
+def _latest_user_index(messages: list[LLMMessage]) -> int | None:
     for index in range(len(messages) - 1, -1, -1):
-        if messages[index].get("role") == "user":
+        if messages[index].role == "user":
             return index
     return None
 
 
-def _current_turn_has_active_tool_chain(messages: list[dict[str, Any]], current_user_index: int) -> bool:
+def _current_turn_has_active_tool_chain(messages: list[LLMMessage], current_user_index: int) -> bool:
     seen_tool_call = False
     active_tool_chain = False
     for message in messages[current_user_index + 1 :]:
-        role = message.get("role")
+        role = message.role
         if role == "assistant":
-            if message.get("tool_calls"):
+            if message.tool_calls:
                 seen_tool_call = True
                 active_tool_chain = True
             else:
@@ -81,7 +90,7 @@ def _current_turn_has_active_tool_chain(messages: list[dict[str, Any]], current_
 
 
 def _should_preserve_reasoning(
-    message: dict[str, Any],
+    message: LLMMessage,
     index: int,
     current_user_index: int | None,
     has_active_tool_chain: bool,
@@ -90,9 +99,15 @@ def _should_preserve_reasoning(
         has_active_tool_chain
         and current_user_index is not None
         and index > current_user_index
-        and message.get("role") == "assistant"
-        and bool(message.get("tool_calls"))
+        and message.role == "assistant"
+        and bool(message.tool_calls)
     )
+
+
+def _is_legal_llm_message(message: LLMMessage) -> bool:
+    if message.role != "assistant":
+        return True
+    return bool(message.content) or bool(message.tool_calls)
 
 
 def _flatten_items(items) -> str:
@@ -100,23 +115,22 @@ def _flatten_items(items) -> str:
     lines: list[str] = []
     for item in items:
         if item.kind == ItemKind.MESSAGE:
-            msg = item.content
-            role = msg.get("role", "?")
-            content = str(msg.get("content") or "")
-            tool_calls = msg.get("tool_calls")
-            if tool_calls:
+            msg = item.content if isinstance(item.content, LLMMessage) else normalize_message(item.content)
+            role = msg.role
+            content = llm_message_text(msg, include_non_text_refs=True)
+            if msg.tool_calls:
                 if content:
                     lines.append(f"[{role}] {content}")
-                for tc in tool_calls:
-                    fn = tc.get("function", {})
-                    name = fn.get("name", "")
-                    args = fn.get("arguments", "")
-                    lines.append(f"[{role} -> {name}] {args}")
+                for call in msg.tool_calls:
+                    args = json.dumps(call.arguments, ensure_ascii=False, sort_keys=True)
+                    lines.append(f"[{role} -> {call.name}] {args}")
             elif content:
                 lines.append(f"[{role}] {content}")
         elif item.kind == ItemKind.TOOL_RESULT:
-            obs = item.content
-            lines.append(f"[tool {obs.tool_name}: {obs.result.status}] {obs.result.text}")
+            msg = tool_observation_to_llm_message(item.content)
+            status = msg.metadata.get("status", "")
+            tool_name = msg.metadata.get("tool_name", "")
+            lines.append(f"[tool {tool_name}: {status}] {llm_message_text(msg)}")
         elif item.kind == ItemKind.SUMMARY:
             lines.append(f"[summary] {str(item.content)}")
         elif item.kind == ItemKind.ARTIFACT:
@@ -150,6 +164,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         self.system_prompt = system_prompt
         self.task_message = task_message
         self.tools = tools
+        self.llm_tools = normalize_tools(tools) if tools is not None else None
         self.token_counter = token_counter
         self.compact_threshold = compact_threshold
         self.prompt_profile = prompt_profile
@@ -163,11 +178,11 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         run_id: str | None = None,
     ) -> ContextWindow:
         messages = self._prompt_messages()
-        turn_prefix_messages: list[dict[str, Any]] = []
+        turn_prefix_messages: list[LLMMessage] = []
 
         latest = store.latest_summary()
         if latest and isinstance(latest.content, str):
-            summary_message = {"role": "user", "content": SUMMARY_HEADER + latest.content}
+            summary_message = LLMMessage(role="user", content=[TextBlock(SUMMARY_HEADER + latest.content)])
             messages.append(summary_message)
             turn_prefix_messages.append(summary_message)
             relevant_items = store.items_after(latest.id)
@@ -178,19 +193,19 @@ class AdaptiveHistoryBuilder(ContextBuilder):
             # Compact mode: dump history as flat text so the LLM reads it as data, not dialog
             text = _flatten_items(relevant_items)
             if text:
-                messages.append({"role": "user", "content": text})
+                messages.append(LLMMessage(role="user", content=[TextBlock(text)]))
         else:
             messages.extend(_project_items(relevant_items, prefix_messages=turn_prefix_messages))
 
-        tokens = self._count(messages, self.tools)
+        tokens = self._count(messages, self.llm_tools)
         truncated = 0
         if self.token_budget > 0:
             budget_at = int(self.token_budget * self.compact_threshold)
             truncated = max(tokens - budget_at, 0) if tokens > budget_at else 0
 
         return ContextWindow(
-            messages=messages,
-            tools=self.tools,
+            llm_messages=messages,
+            llm_tools=self.llm_tools,
             estimated_tokens=tokens,
             truncation_report=TruncationReport(
                 original_tokens=tokens,
@@ -200,26 +215,32 @@ class AdaptiveHistoryBuilder(ContextBuilder):
             ),
         )
 
-    def _count(self, messages: list[dict], tools: list[dict[str, Any]] | None = None) -> int:
+    def _count(self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None) -> int:
         if self.token_counter is None:
             return 0
         return self.token_counter.count(messages, tools)
 
-    def _prompt_messages(self) -> list[dict[str, Any]]:
+    def _prompt_messages(self) -> list[LLMMessage]:
         if self.prompt_profile is not None:
-            return PromptAssembler(self.prompt_profile).render_profile_messages(extra_layers=self.instruction_layers)
+            return [
+                normalize_message(message)
+                for message in PromptAssembler(self.prompt_profile).render_profile_messages(
+                    extra_layers=self.instruction_layers
+                )
+            ]
 
-        messages: list[dict[str, Any]] = []
+        messages: list[LLMMessage] = []
         if self.system_prompt:
-            messages.append({"role": "system", "content": self.system_prompt})
+            messages.append(LLMMessage(role="system", content=[TextBlock(self.system_prompt)]))
         if self.instruction_layers:
             messages.extend(
-                PromptAssembler(PromptProfile(name="instructions")).render_profile_messages(
+                normalize_message(message)
+                for message in PromptAssembler(PromptProfile(name="instructions")).render_profile_messages(
                     extra_layers=self.instruction_layers
                 )
             )
         if self.task_message:
-            messages.append({"role": "user", "content": self.task_message})
+            messages.append(LLMMessage(role="user", content=[TextBlock(self.task_message)]))
         return messages
 
     def _uses_flat_transcript(self) -> bool:

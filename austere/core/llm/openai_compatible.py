@@ -7,6 +7,12 @@ import openai
 from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.llm.errors import LLMStreamInterrupted
+from austere.core.llm.messages import (
+    LLMMessage,
+    LLMToolSchema,
+    serialize_llm_messages_to_openai_chat,
+    serialize_llm_tools_to_openai_chat,
+)
 
 _TRANSPORT_ERROR_NAMES = frozenset(
     (
@@ -150,25 +156,31 @@ class OpenAICompatibleLLM(BaseLLM):
         super().__init__(model_name, api_key, base_url, capabilities=capabilities, **kwargs)
         self.client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url)
 
-    async def generate(self, messages: list[dict], tools: list[dict] | None = None, **kwargs) -> LLMCallResult:
+    async def generate(
+        self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
+    ) -> LLMCallResult:
+        openai_messages = _openai_messages(messages)
+        openai_tools = _openai_tools(tools)
         client_kwargs = build_chat_completion_kwargs(
             model_name=self.model_name,
             default_kwargs=self.kwargs,
-            messages=messages,
-            tools=tools,
+            messages=openai_messages,
+            tools=openai_tools,
             call_kwargs=kwargs,
         )
         response = await self.client.chat.completions.create(**client_kwargs)
         return parse_chat_completion_response(response.model_dump())
 
     async def generate_stream(
-        self, messages: list[dict], tools: list[dict] | None = None, **kwargs
+        self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
     ) -> AsyncIterator[StreamChunk]:
+        openai_messages = _openai_messages(messages)
+        openai_tools = _openai_tools(tools)
         client_kwargs = build_chat_completion_kwargs(
             model_name=self.model_name,
             default_kwargs=self.kwargs,
-            messages=messages,
-            tools=tools,
+            messages=openai_messages,
+            tools=openai_tools,
             stream=True,
             call_kwargs=kwargs,
         )
@@ -186,3 +198,17 @@ class OpenAICompatibleLLM(BaseLLM):
             raise
 
         yield finish_chat_completion_stream(state)
+
+
+def _openai_messages(messages: list[LLMMessage] | list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if messages and isinstance(messages[0], dict):
+        return list(messages)  # type: ignore[list-item]
+    return serialize_llm_messages_to_openai_chat(messages)  # type: ignore[arg-type]
+
+
+def _openai_tools(tools: list[LLMToolSchema] | list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    if tools is None:
+        return None
+    if tools and isinstance(tools[0], dict):
+        return list(tools)  # type: ignore[list-item]
+    return serialize_llm_tools_to_openai_chat(tools)  # type: ignore[arg-type]

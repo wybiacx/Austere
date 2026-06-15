@@ -386,6 +386,12 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
 
 目标：core context 不再以 OpenAI-shaped dict 作为主模型。
 
+状态：已落地。实现集中在 `ContextWindow.llm_messages` / `llm_tools`、context builders、
+token counter、LLM adapter 入参、step input persistence codec，以及
+`tests/test_provider_adapter_phase2.py`。`messages` / `tools` 暂时保留为 Chat Completions
+projection；runtime output 和 memory 主体仍按 Phase 3 计划继续使用旧 `NodeResult.messages`
+双写路径。
+
 改动：
 
 - `ContextWindow` 新增主字段，例如：

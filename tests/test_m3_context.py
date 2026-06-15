@@ -166,6 +166,11 @@ async def _adaptive_messages(store: MemoryStore) -> list[dict]:
     return window.messages
 
 
+async def _adaptive_window(store: MemoryStore):
+    builder = AdaptiveHistoryBuilder(token_budget=10000)
+    return await builder.build(store, node_id="test", run_id="r1")
+
+
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_includes_system_prompt():
     counter = TiktokenCounter()
@@ -312,7 +317,8 @@ async def test_m3_adaptive_builder_preserves_current_tool_call_reasoning_after_t
     )
     store.append_tool_observation(_tool_observation("call_1"))
 
-    messages = await _adaptive_messages(store)
+    window = await _adaptive_window(store)
+    messages = window.messages
 
     assert messages[1] == {"role": "assistant", "content": "old answer"}
     assert messages[3] == {
@@ -321,6 +327,8 @@ async def test_m3_adaptive_builder_preserves_current_tool_call_reasoning_after_t
         "reasoning_content": "need a tool",
         "tool_calls": [_tool_call("call_1")],
     }
+    assert window.llm_messages[3].reasoning is not None
+    assert window.llm_messages[3].reasoning.text == "need a tool"
     assert messages[4]["role"] == "tool"
 
 
@@ -339,7 +347,8 @@ async def test_m3_adaptive_builder_preserves_current_tool_reasoning_after_summar
     )
     store.append_tool_observation(_tool_observation("call_1"))
 
-    messages = await _adaptive_messages(store)
+    window = await _adaptive_window(store)
+    messages = window.messages
 
     assert messages[0]["role"] == "user"
     assert SUMMARY_HEADER in messages[0]["content"]
@@ -349,6 +358,8 @@ async def test_m3_adaptive_builder_preserves_current_tool_reasoning_after_summar
         "reasoning_content": "need a tool after compaction",
         "tool_calls": [_tool_call("call_1")],
     }
+    assert window.llm_messages[1].reasoning is not None
+    assert window.llm_messages[1].reasoning.text == "need a tool after compaction"
     assert messages[2]["role"] == "tool"
 
 
@@ -402,11 +413,16 @@ async def test_m3_adaptive_builder_preserves_current_multistep_tool_call_reasoni
     )
     store.append_tool_observation(_tool_observation("call_2"))
 
-    messages = await _adaptive_messages(store)
+    window = await _adaptive_window(store)
+    messages = window.messages
 
     assert messages[1]["reasoning"] == "first thought"
     assert messages[3]["reasoning_content"] == "second thought"
     assert messages[3]["reasoning_details"] == [{"type": "text", "text": "detail"}]
+    assert window.llm_messages[1].reasoning is not None
+    assert window.llm_messages[1].reasoning.text == "first thought"
+    assert window.llm_messages[3].reasoning is not None
+    assert window.llm_messages[3].reasoning.text == "second thought"
 
 
 @pytest.mark.asyncio

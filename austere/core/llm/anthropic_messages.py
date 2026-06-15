@@ -15,6 +15,7 @@ from austere.core.llm.messages import (
     LLMMessage,
     LLMToolCall,
     LLMToolResult,
+    LLMToolSchema,
     TextBlock,
     normalize_messages,
     normalize_tools,
@@ -77,13 +78,13 @@ def build_anthropic_messages_request(
     *,
     model_name: str,
     default_kwargs: dict[str, Any],
-    messages: list[dict[str, Any]],
-    tools: list[dict[str, Any]] | None = None,
+    messages: list[LLMMessage] | list[dict[str, Any]],
+    tools: list[LLMToolSchema] | list[dict[str, Any]] | None = None,
     stream: bool = False,
     call_kwargs: dict[str, Any] | None = None,
 ) -> AnthropicRequest:
-    llm_messages = normalize_messages(messages)
-    llm_tools = normalize_tools(tools)
+    llm_messages = _coerce_llm_messages(messages)
+    llm_tools = _coerce_llm_tools(tools)
     system, anthropic_messages = serialize_llm_messages_to_anthropic(llm_messages)
     payload: dict[str, Any] = {
         "model": model_name,
@@ -323,7 +324,9 @@ class AnthropicMessagesLLM(BaseLLM):
         super().__init__(model_name, api_key, base_url, capabilities=capabilities, **kwargs)
         self.client = httpx.AsyncClient(timeout=None)
 
-    async def generate(self, messages: list[dict], tools: list[dict] | None = None, **kwargs) -> LLMCallResult:
+    async def generate(
+        self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
+    ) -> LLMCallResult:
         request = build_anthropic_messages_request(
             model_name=self.model_name,
             default_kwargs=self.kwargs,
@@ -340,7 +343,7 @@ class AnthropicMessagesLLM(BaseLLM):
         return parse_anthropic_message_response(response.json())
 
     async def generate_stream(
-        self, messages: list[dict], tools: list[dict] | None = None, **kwargs
+        self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
     ) -> AsyncIterator[StreamChunk]:
         request = build_anthropic_messages_request(
             model_name=self.model_name,
@@ -412,6 +415,20 @@ def _int_token_count(value: Any) -> int:
         return int(value)
     except (TypeError, ValueError):
         return 0
+
+
+def _coerce_llm_messages(messages: list[LLMMessage] | list[dict[str, Any]]) -> list[LLMMessage]:
+    if messages and isinstance(messages[0], dict):
+        return normalize_messages(messages)  # type: ignore[arg-type]
+    return list(messages)  # type: ignore[list-item]
+
+
+def _coerce_llm_tools(tools: list[LLMToolSchema] | list[dict[str, Any]] | None) -> list[LLMToolSchema]:
+    if not tools:
+        return []
+    if isinstance(tools[0], dict):
+        return normalize_tools(tools)  # type: ignore[arg-type]
+    return list(tools)  # type: ignore[list-item]
 
 
 def _serialize_image_block(block: ImageBlock) -> dict[str, Any]:

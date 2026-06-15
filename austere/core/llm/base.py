@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from austere.core.llm.capabilities import ModelCapabilities
+from austere.core.llm.messages import LLMMessage, LLMToolSchema
 
 
 @dataclass
@@ -47,11 +48,13 @@ class BaseLLM(ABC):
         return self._capabilities
 
     @abstractmethod
-    async def generate(self, messages: list[dict], tools: list[dict] | None = None, **kwargs) -> LLMCallResult:
+    async def generate(
+        self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
+    ) -> LLMCallResult:
         pass
 
     @abstractmethod
     async def generate_stream(
-        self, messages: list[dict], tools: list[dict] | None = None, **kwargs
+        self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
     ) -> AsyncIterator[StreamChunk]:
         pass
