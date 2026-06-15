@@ -1,0 +1,589 @@
+# Provider Adapter 与多模态消息模型迁移计划
+
+## 问题
+
+当前 Austere 的 LLM 链路实际绑定在 OpenAI Chat Completions 兼容形状上：
+
+- `ContextWindow.messages` 是 `list[dict]`，基本直接保存 provider-shaped message。
+- `OpenAICompatibleLLM` 调用 `client.chat.completions.create(messages=..., tools=...)`。
+- tool schema 使用 OpenAI function-calling 格式。
+- assistant tool call 使用 `message.tool_calls`。
+- 工具结果使用 `role="tool"` + `tool_call_id`。
+- stream parser 解析 `choices[0].delta`。
+- system prompt 作为 `{"role": "system"}` 放在 messages 里。
+
+这对 DeepSeek、OpenRouter、local OpenAI-compatible endpoint 很方便，但不适合直接接入
+Anthropic Messages API，也不适合长期承载 OpenAI Responses API 和多模态能力。
+
+Anthropic Messages API 的关键差异：
+
+- `system` 是顶层请求参数，不是 message role。
+- tool schema 是 `name` / `description` / `input_schema`。
+- assistant 工具调用是 content block 中的 `tool_use`。
+- 工具结果是下一条 `role="user"` message 里的 `tool_result` content block。
+- stream 是 message/content-block 事件，不是 `choices[0].delta`。
+- thinking / reasoning 的字段形态与 DeepSeek/OpenAI-compatible 不同。
+
+如果继续把这些格式都塞进现有 OpenAI-shaped dict，core context、tool result、compact、
+record/replay 和多模态输入会越来越难维护。
+
+## 最终目标
+
+把 Austere 演进为：
+
+```text
+runtime memory / context projection
+  -> provider-neutral LLMMessage / LLMToolSchema
+  -> provider-specific adapter
+  -> OpenAI Chat Completions / OpenAI Responses / Anthropic Messages
+```
+
+最终状态：
+
+- core context、runtime output、compact、record/replay、SDK/REPL 输入都使用 provider-neutral
+  的 LLM 语义模型。
+- OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 的差异只存在于 adapter
+  中。
+- `reasoning_content`、`thinking`、OpenAI `tool_calls` shape、Anthropic `tool_use`
+  block 等 provider-specific 字段不泄露到 core 主路径。
+- 多模态输入通过 content block 和 artifact/object store 引用进入上下文，普通 memory、
+  compact、summary、replay 不保存大块 base64 文本。
+- 旧 run snapshot、旧 replay fixture、旧 OpenAI-shaped memory 不做迁移支持；遇到旧格式时
+  显式失败并提示需要重新开始 run 或重录 fixture。
+
+## 过渡原则
+
+- 允许第一阶段保留 `ContextWindow.messages: list[dict]`，但这只是兼容层，不是最终架构。
+- 每个阶段必须写清临时债务和退出条件，避免 `dict -> LLMMessage -> wire dict`
+  的往返永久化。
+- `ToolNode` / `ToolExecutor` / approval / tool journal / rollback checkpoint 不在第一阶段替换。
+- 现有 DeepSeek、OpenRouter、local Chat Completions provider 行为不能回退。
+- 不把 Anthropic 当作 OpenAI-compatible base URL provider。
+- Provider-specific kwargs 必须在 provider adapter 边界过滤或转换，不能全局透传。
+- 实时流显示链路是稳定契约：
+
+  ```text
+  provider stream -> StreamChunk -> LLMNode -> EventKind -> Frontend
+  ```
+
+  Phase 1 必须让新 provider 适配现有 `StreamChunk` / `EventKind` 语义，而不是要求
+  frontend 适配 provider-specific stream event。
+- 本迁移允许 breaking persistence/replay artifacts。项目当前没有真实历史包袱，不为旧
+  run snapshot、旧 replay fixture、旧 OpenAI-shaped memory 维护 legacy 读取路径。
+- 旧格式必须显式失败，不能静默错读或自动猜测迁移。
+- 任何检查 API key 的行为只能报告 set/unset，不能输出实际值、长度、前后缀或 hash。
+
+## Provider-neutral 模型草案
+
+新增 `austere/core/llm/messages.py`，定义内部 LLM 语义模型。第一阶段它可以只在 adapter
+内部使用；后续阶段逐步成为 context/runtime/persistence 主模型。
+
+```python
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+
+ContentBlock = TextBlock | ImageBlock
+
+
+@dataclass(frozen=True)
+class LLMMessage:
+    role: Literal["system", "user", "assistant", "tool"]
+    content: list[ContentBlock] = field(default_factory=list)
+    reasoning: ReasoningContent | None = None
+    tool_calls: list[LLMToolCall] = field(default_factory=list)
+    # role="tool" 时表达工具结果；Anthropic adapter 再序列化为 user/tool_result block。
+    tool_result: LLMToolResult | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class TextBlock:
+    text: str
+
+
+@dataclass(frozen=True)
+class ImageBlock:
+    source: Literal["url", "base64", "file", "artifact"]
+    uri: str = ""
+    data: str = ""
+    mime_type: str = ""
+    artifact_id: str = ""
+
+
+@dataclass(frozen=True)
+class ReasoningContent:
+    text: str = ""
+    details: list[dict[str, Any]] | None = None
+    visibility: Literal["hidden", "summary", "visible"] = "hidden"
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class LLMToolCall:
+    id: str
+    name: str
+    arguments: dict[str, Any]
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class LLMToolResult:
+    tool_call_id: str
+    content: list[ContentBlock]
+    is_error: bool = False
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class LLMToolSchema:
+    name: str
+    description: str
+    input_schema: dict[str, Any]
+    raw: dict[str, Any] = field(default_factory=dict)
+```
+
+边界约定：
+
+- core 字段统一叫 `reasoning`，不要叫 `thinking`。
+- `thinking`、`reasoning_content`、`reasoning_details` 只作为 provider adapter 或一次性
+  测试 fixture 重写时的输入/输出字段。
+- `ContentBlock` 只表达普通内容块；tool use/result 分别由 `LLMToolCall` /
+  `LLMToolResult` 表达，不再新增 `ToolUseBlock` / `ToolResultBlock`。
+- `LLMMessage(role="tool")` 必须设置 `tool_result`；此时 `message.content` 只是可选的
+  展示/摘要缓存，权威内容来自 `tool_result.content`。
+- `LLMMessage(role!="tool")` 不得设置 `tool_result`。
+- `LLMMessage.tool_calls` 只允许出现在 assistant message 上。
+- provider 原始字段名只能进入 adapter-private raw/metadata，不能作为 core dataclass
+  的一等字段。
+- 现有 `austere.core.tools.call.ToolCall` 继续作为 runtime 与 `ToolNode` 的协议，直到
+  runtime output 迁移阶段再收口转换点。
+
+## 分阶段计划
+
+### Phase 0 - Characterization 与契约冻结
+
+目标：先冻结现有运行语义，避免后续迁移时破坏 tool chain、reasoning 和 record/replay。
+
+改动：
+
+- 补或整理 characterization tests，覆盖当前 OpenAI-shaped 请求、stream parsing、
+  tool call 聚合、tool result 投影、reasoning stripping、record/replay hash。
+- 明确 `RunState.pending_tool_calls`、`ToolCall.arguments: str`、
+  `ToolObservation.to_message()`、`NodeResult.messages` 的当前契约。
+- 明确旧 run snapshot 和旧 replay fixture 不作为兼容目标；这些测试用于保护语义，不用于
+  保留旧数据格式。
+
+不改：
+
+- 不新增 provider。
+- 不迁移 context/window/runtime/persistence 数据结构。
+
+退出条件：
+
+- 现有 `uv run pytest` 通过。
+- 有测试证明 DeepSeek/OpenRouter/local 的 Chat Completions 请求形状不变。
+- 有测试证明 active tool chain reasoning 仍按当前规则保留。
+
+### Phase 1 - Adapter 内部中立模型兼容层
+
+目标：建立 provider-neutral message/tool/reasoning 模型和 adapter 边界，同时接入
+Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容层使用。
+
+#### Phase 1a - 模型与纯 serializer/parser
+
+- 新增 `LLMMessage` / `ContentBlock` / `ReasoningContent` / `LLMToolCall` /
+  `LLMToolResult` / `LLMToolSchema`。
+- 新增 normalization helper：
+  - `normalize_messages(messages: list[dict]) -> list[LLMMessage]`
+  - `normalize_tools(tools: list[dict] | None) -> list[LLMToolSchema]`
+  - `llm_tool_call_to_runtime_tool_call(call: LLMToolCall) -> ToolCall`
+  - `tool_observation_message_to_llm_result(message: dict) -> LLMToolResult`
+- 把 `openai_compatible.py` 语义标定为 Chat Completions adapter。可以短期保留文件名，
+  但文档和测试中称为 Chat Completions compatible adapter。
+- 新增 Chat Completions serializer 的纯函数和单元测试，证明 `LLMMessage -> OpenAI Chat dict`
+  能保持 text-only、tool call、tool result 的请求形状。
+- 不要求生产 Chat Completions 请求立刻走 `dict -> LLMMessage -> OpenAI Chat dict` 往返。
+  这条生产路径等 Phase 2/3 主模型迁移后再切换。
+- 新增 Anthropic serializer/parser 纯函数和单元测试：
+  - `system` messages 合并到顶层 `system`。
+  - user/assistant content 转 Anthropic content blocks。
+  - OpenAI function schema 转 Anthropic `name` / `description` / `input_schema`。
+  - assistant tool calls 转 `tool_use` content blocks。
+  - `role="tool"` messages regroup 成 Anthropic user `tool_result` content blocks。
+  - Anthropic `tool_use.input` 转回 `ToolCall.arguments` JSON string，保证 `ToolNode` 不改。
+  - Anthropic stream events 转统一 `StreamChunk`。
+
+#### Phase 1b - Anthropic runtime 接入
+
+- 新增 `anthropic_messages.py` LLM adapter，使用 Phase 1a 的 serializer/parser。
+- 新增 provider config：
+  - provider 名：`anthropic`
+  - API key env：`ANTHROPIC_API_KEY`
+  - optional base URL env：`ANTHROPIC_BASE_URL`
+  - 默认模型和 token budget
+  - CLI choices、SDK `ProviderSetting`、`LLMFactory` 同步增加 `anthropic`
+- Anthropic adapter 显式过滤 OpenAI-only kwargs：
+  - `response_format`
+  - `extra_body`
+  - `reasoning_effort`
+  - `stream_options`
+- `response_format={"type": "json_object"}` 暂时降级为 prompt/profile 约束，不传给 Anthropic。
+- Anthropic SDK 异常按现有 stream interruption 语义映射到 `LLMStreamInterrupted`，只在已经
+  产出模型 delta 后包装传输中断。
+
+#### Phase 1c - Record/replay 防误用
+
+- record/replay 先改成 provider-aware guard：
+  - replay/record wrapper 不再硬编码 OpenAI parser 名义覆盖所有 provider。
+  - Anthropic + `--llm-record` / `--llm-replay` 在完整 fixture 支持前必须显式报
+    unsupported。
+  - 不能进入 `OpenAICompatibleRecordingLLM`，也不能把 Anthropic raw event 喂给 OpenAI
+    stream parser。
+- 完整 Anthropic raw event fixture 和 replay parser 可放到 Phase 4。
+
+#### Phase 1d - Streaming frontend compatibility
+
+- Phase 1 不改变 `StreamChunk` dataclass 形状。
+- Phase 1 不改变 `LLMNode` 发出的实时 frontend event 语义：
+  - `EventKind.TEXT_DELTA`
+  - `EventKind.THINKING_DELTA`
+  - `EventKind.CONTENT`
+- Anthropic stream parser 必须把 provider stream events 折叠成现有 `StreamChunk` 类型：
+  - text delta -> `StreamChunk(delta_type="text")`
+  - thinking delta -> `StreamChunk(delta_type="reasoning")`
+  - `tool_use` / `input_json_delta` -> `StreamChunk(delta_type="tool_call")`
+  - final usage / stop reason -> `StreamChunk(delta_type="done")`
+- tool call delta 不得作为 `TEXT_DELTA` 显示。
+- reasoning delta 不得并入最终 assistant `content`。
+- stream interruption 继续使用 `LLMStreamInterrupted` 语义，保留 partial content 和
+  interrupted metadata。
+
+不改：
+
+- `ContextWindow.messages` 仍是 `list[dict]`。
+- `LLMNode` 仍聚合并持久化 OpenAI-shaped assistant dict。
+- `ToolObservation.to_message()` 仍输出 `role="tool"`。
+- `NodeResult.messages` 和 snapshot 主结构不迁移。
+
+临时债务：
+
+- core 主路径仍保存 OpenAI-shaped dict。
+- Chat Completions 生产路径暂时仍是旧 dict path；新 serializer 只通过单元测试保护。
+- Anthropic adapter 需要从 OpenAI-shaped history regroup tool result。
+- `StreamChunk.reasoning_field` 仍带 provider 命名。
+
+退出条件：
+
+- DeepSeek/OpenRouter/local regression tests 通过。
+- Chat Completions 生产请求形状未因 Phase 1 改动而改变。
+- `anthropic` provider 能完成文本问答、tool call、tool result 回传、streaming text delta。
+- Anthropic tool result regroup 覆盖连续工具结果、工具结果后接用户新输入、denied observation。
+- Anthropic adapter 不原样透传 OpenAI-only kwargs。
+- record/replay 对 Anthropic 有明确行为：Phase 1c 至少显式 unsupported，不能误用 OpenAI
+  recording wrapper。
+- 旧 replay fixture 若与新 provider-aware schema 不兼容，测试 fixture 已重录或删除。
+
+### Phase 2 - ContextWindow 与 context projection 迁移到中立消息
+
+目标：core context 不再以 OpenAI-shaped dict 作为主模型。
+
+改动：
+
+- `ContextWindow` 新增主字段，例如：
+
+  ```python
+  llm_messages: list[LLMMessage]
+  llm_tools: list[LLMToolSchema] | None
+  ```
+
+- `messages: list[dict]` 暂时保留为 deprecated Chat Completions projection；不承担旧
+  snapshot 兼容职责。
+- `AdaptiveHistoryBuilder` 从 `MemoryStore` 直接投影 `LLMMessage`。
+- reasoning stripping 作用在 `LLMMessage.reasoning`，不再依赖 `"reasoning_content"` 等 dict key。
+- tool observation 投影为 `LLMMessage(role="tool", tool_result=...)`。
+- compact flat transcript 从 `LLMMessage` 生成，附件和 tool result 只展示摘要。
+- token counter 支持 text/image/artifact blocks，对非文本 block 做粗略估算，不把 base64
+  当普通 prompt 文本。
+
+不改：
+
+- runtime output 可以暂时双写旧 `messages`。
+- `ToolNode` 仍消费 `RunState.pending_tool_calls`。
+
+临时债务：
+
+- `ContextWindow` 可能短期双持 `llm_messages` 和 `messages`。
+- 仍有少量 Chat Completions projection helper，等待 Phase 6 清理。
+
+退出条件：
+
+- graph 运行主路径使用 `ctx.window.llm_messages` 调 LLM。
+- Chat Completions request 由 `LLMMessage` serialize 得到。
+- reasoning stripping 测试不再依赖 provider key。
+- 旧 snapshot /旧 memory dict 不恢复；遇到旧 schema 时给出明确错误。
+
+### Phase 3 - Runtime output 与 persistence 迁移到中立消息
+
+目标：LLM 节点输出和持久化不再生成 OpenAI-shaped assistant dict。
+
+改动：
+
+- Phase 3 开始时 bump snapshot schema。新 runtime 明确拒绝旧 schema，不做旧 run
+  自动迁移。
+- `LLMNode` 聚合 stream 后产出 `LLMMessage(role="assistant", ...)`。
+- `StreamChunk` 去掉或弱化 provider-specific `reasoning_field`，改为统一 reasoning delta
+  语义；provider 原始字段只保留在 metadata/raw。
+- 如果 Phase 3 修改 `StreamChunk` 或 `THINKING_DELTA` payload，这必须作为 frontend event
+  contract migration 同步完成：
+  - 更新 `LLMNode` 的 `StreamChunk -> EventKind` 映射。
+  - 更新 TUI renderer / frontend view 对 reasoning delta payload 的读取。
+  - 更新 step output / replay 中 reasoning metadata 的保存和回放。
+  - 新 payload 使用 provider-neutral 字段，例如 `visibility` / `metadata`，不使用
+    `reasoning_content` / `thinking` 作为一等字段。
+- `NodeResult` 新增 `llm_messages` 或把 `messages` 迁移为 `list[LLMMessage]`，旧字段双写过渡。
+- persistence codec 支持 `LLMMessage`、`ContentBlock`、`ReasoningContent`、tool call/result。
+- memory store 支持结构化 LLM message；旧 dict memory 不做读取迁移。
+- `ToolObservation.to_message()` 从 core 主路径移除，必要时保留为 Chat Completions projection helper。
+
+不改：
+
+- `ToolCall` 可以继续作为 `RunState.pending_tool_calls` 和 `ToolNode` 协议，直到有明确收益再迁移。
+
+临时债务：
+
+- snapshot schema 需要 bump，并拒绝旧版本。
+- UI/view 层可能需要短期同时读旧字段双写和新 message metadata，直到同一阶段收口。
+
+退出条件：
+
+- 新 run 的 memory/persistence 主体不包含 OpenAI `tool_calls` shape。
+- 旧 run 不能恢复时有明确 schema error，不静默错读。
+- `LLMNode` 不再手写 OpenAI-shaped assistant message。
+- frontend 实时 text/reasoning/content 事件顺序和显示语义由 regression tests 覆盖。
+
+### Phase 4 - Provider adapter 完整化
+
+目标：provider 差异收敛到 adapter/capability 层。
+
+改动：
+
+- 形成明确模块边界：
+
+  ```text
+  austere/core/llm/chat_completions_compatible.py
+  austere/core/llm/anthropic_messages.py
+  austere/core/llm/openai_responses.py
+  ```
+
+- Chat Completions adapter 服务 DeepSeek、OpenRouter、local、OpenAI Chat-compatible provider。
+- Anthropic Messages adapter 完整支持：
+  - text
+  - tools
+  - streaming
+  - usage / stop_reason
+  - thinking / redacted thinking metadata
+- OpenAI Responses adapter 支持：
+  - `input_text`
+  - `input_image`
+  - file id / artifact reference
+  - Responses stream
+  - tool loop
+- `ModelCapabilities` 实际参与 provider option 决策：
+  - tools
+  - vision
+  - reasoning
+  - JSON mode / structured output
+  - parallel tool calls
+  - max context / max output
+- `response_format={"type":"json_object"}`、planner JSON 输出、reasoning effort 等从全局 kwargs
+  透传改为 capability-aware provider option。
+
+不改：
+
+- 不新增没有实际第二实现的抽象基类，例如通用 `messages_api_compatible`。
+
+退出条件：
+
+- 每个 adapter 有独立 request serializer、response parser、stream parser、参数过滤测试。
+- provider-specific raw fields 不进入 core 主模型。
+- planner/structured output 在不支持 JSON mode 的 provider 上有明确降级路径和测试。
+
+### Phase 5 - 多模态输入链路
+
+目标：从 SDK/REPL 到 context/adapter 完整支持附件和图片。
+
+改动：
+
+- SDK：
+  - `ask(prompt, attachments=[...])`
+  - `Client.ask(prompt, attachments=[...])`
+- REPL：
+  - `/attach <path>`
+  - 或 `@image <path>` / `@file <path>` 语法
+- artifact/object store：
+  - 图片/文件进入 artifact store 或 content-addressed object store。
+  - `LLMMessage` 只保存 `artifact_id`、URI、MIME、摘要，不直接保存大块 base64。
+- context projection：
+  - 当前 turn 可带真实附件引用。
+  - summary/compact/replay 默认只展示附件摘要。
+- adapter：
+  - OpenAI Responses：`input_image` / file id。
+  - OpenAI Chat：`image_url` content part。
+  - Anthropic：`image.source`。
+- token counter：
+  - 对图片和文件做 provider-aware 粗估。
+  - 禁止把 base64 当普通 prompt 文本统计。
+
+退出条件：
+
+- SDK 和 REPL 都能传入图片附件。
+- snapshot/replay 不因 base64 膨胀。
+- compact/summary 不泄露附件原始 payload。
+- 不支持 vision 的 provider 能给出明确错误或降级说明。
+
+### Phase 6 - 清理兼容层
+
+目标：删除第一阶段引入的临时兼容债务。
+
+改动：
+
+- `ContextWindow.messages` 不再是主路径；必要时只作为 Chat Completions wire projection。
+- adapter 入口不再以 OpenAI-shaped dict normalization 作为主路径。
+- `ToolObservation.to_message()` 不再被 context builder 主路径调用。
+- `OpenAICompatibleRecordingLLM` 改名或拆分为 provider-aware recording 实现。
+- 文档明确 core 禁止新增 provider-specific message key。
+
+退出条件：
+
+- 新代码路径中 provider-specific message shape 只出现在 adapter 或 Chat Completions projection helper。
+- 没有 `dict -> LLMMessage -> dict` 的 Chat Completions 主路径往返。
+- 旧 run /旧 fixture 不兼容时有明确错误；内部测试 fixture 已重录或重写。
+
+## 测试矩阵
+
+默认测试使用 fake SDK/client 和 fake stream events，不依赖真实 provider API、网络或 API key。
+真实 provider smoke tests 另列 integration，不进入常规 `uv run pytest` 必跑路径。
+
+### Chat Completions regression
+
+- DeepSeek/OpenRouter/local 的等价语义测试继续通过；旧 fixture 可按新 schema 重录或重写。
+- OpenAI-shaped stream tool call 仍能拼出 `ToolCall`。
+- text-only content 输出字符串，避免改变现有 provider 请求形状。
+- reasoning stripping 行为不回退。
+
+### Message normalization / serialization
+
+- string content 转 `TextBlock`。
+- OpenAI content parts 转内部 content blocks。
+- `role="tool"` + `tool_call_id` 转 `LLMToolResult`。
+- assistant `tool_calls` 转 `LLMToolCall`。
+- invalid JSON tool arguments 有明确 fallback。
+- `LLMMessage(role="tool", tool_result=...)` 能序列化回 OpenAI `role="tool"`。
+
+### Anthropic serialization
+
+- system messages 被抽到顶层 `system`。
+- OpenAI function schema 正确转为 Anthropic `input_schema`。
+- assistant tool call 正确转为 `tool_use` block。
+- 单个和多个 tool observation 正确 regroup 为 user `tool_result` block。
+- tool result 后接普通 user text 时，消息顺序合法且不丢内容。
+- text block / image block 转 Anthropic content block。
+
+### Anthropic stream parser
+
+- `text_delta` -> `StreamChunk(delta_type="text")`。
+- `thinking_delta` -> `StreamChunk(delta_type="reasoning")`。
+- redacted thinking 不展开为普通文本，只保存 raw marker 或 metadata。
+- `tool_use` / input delta 能拼成完整 tool call。
+- final usage / stop reason 能映射到 done chunk。
+- stream transport error 只在已经产出模型 delta 后包装为 `LLMStreamInterrupted`。
+
+### Streaming / frontend event contract
+
+- fake stream text delta -> `LLMNode` 按顺序 emit `EventKind.TEXT_DELTA`。
+- fake stream reasoning delta -> `LLMNode` emit `EventKind.THINKING_DELTA`，且 reasoning
+  不进入最终 assistant content。
+- fake stream tool call deltas -> 聚合出 pending `ToolCall`，且 tool arguments 不 emit 为
+  `EventKind.TEXT_DELTA`。
+- done chunk usage -> `NodeResult.usage`。
+- stream interruption after text delta -> partial assistant message + interrupted metadata。
+- Anthropic fake stream events -> `StreamChunk` -> `LLMNode` 后，frontend event 序列与
+  Chat Completions 等价语义一致。
+- redacted thinking -> 只进入 metadata/raw marker，不作为普通 text delta 显示。
+
+### Config / CLI / SDK
+
+- `--provider anthropic` 可解析。
+- `HeadlessRuntimeConfig(provider="anthropic")` 可构建。
+- 缺少 `ANTHROPIC_API_KEY` 时只报未设置，不泄露 key 内容或长度。
+- `ANTHROPIC_BASE_URL` 可覆盖。
+- provider enum、default model、default token budget、banner/view 展示同步。
+
+### Record / replay / persistence
+
+- OpenAI-compatible fixture 按新 schema 重录或重写后继续覆盖同等语义。
+- Anthropic fixture 使用 Anthropic raw event 或明确 unsupported。
+- request hash 包含 provider、model、messages、tools、provider kwargs。
+- 旧 snapshot /旧 OpenAI-shaped memory 遇到新 runtime 时显式失败。
+- 新 snapshot 不保存 provider-specific message shape 作为主模型。
+
+### Structured output / planner
+
+- `response_format={"type":"json_object"}` 不被原样传给 Anthropic。
+- 不支持 JSON mode 的 provider 通过 prompt/profile 约束或 explicit unsupported 降级。
+- planner JSON 输出路径对 Anthropic/OpenAI Responses 有测试覆盖。
+
+### Multimodal
+
+- SDK attachments 和 REPL attachments 都能进入 `LLMMessage` content blocks。
+- artifact-backed image/file 不把 base64 存入普通 memory。
+- compact/summary/replay 只展示附件摘要。
+- vision-capable provider 正确序列化图片；不支持 vision 的 provider 明确失败或降级。
+
+建议验证命令：
+
+```bash
+uv run pytest
+uv run ruff check .
+```
+
+## 风险矩阵
+
+| 风险 | 影响 | 缓解 |
+| --- | --- | --- |
+| 第一阶段 adapter normalization 永久化 | core 长期仍被 OpenAI dict 绑住 | Phase 2/3/6 写入退出条件，禁止把 Phase 1 当最终架构 |
+| Anthropic tool_result regroup 错误 | 工具循环断裂或消息顺序非法 | 覆盖连续工具、用户 redirect、denied observation、multi-step tool chain |
+| reasoning/provider 字段泄露 | context/replay 混入 `thinking` / `reasoning_content` | core 主模型只用 `ReasoningContent`，provider raw 放 metadata |
+| record/replay 仍硬套 OpenAI parser | Anthropic replay 产生错误 chunk 或静默错配 | recording wrapper provider-aware，unsupported 要显式失败 |
+| provider kwargs 全局透传 | Anthropic/OpenAI Responses SDK 报错 | 每个 adapter 维护 allowlist/translator |
+| streaming event contract drift | 前端实时显示错乱，thinking/text 混淆，tool args 被显示成正文，partial interruption 丢失 | 固定 `StreamChunk -> EventKind` 契约；Phase 1 保持 payload 兼容；Phase 3 若改 payload 必须同步 TUI/runtime regression tests |
+| snapshot schema breaking change | 内部测试人员旧 run 无法 resume | 明确 schema error，提前通知并接受重新开始 run |
+| 多模态 base64 进入 memory | token/snapshot/compact 膨胀 | artifact/object store 引用，compact 只存摘要 |
+| SDK/CLI provider 枚举不同步 | CLI 可用但 SDK 不可用，或反之 | Config/CLI/SDK 测试矩阵覆盖 |
+
+## 全局验收标准
+
+- 现有 DeepSeek/OpenRouter/local provider 行为不回退。
+- `anthropic` provider 能完成普通文本问答。
+- `anthropic` provider 能发起工具调用，并能把本地工具结果回传给模型继续回答。
+- Anthropic streaming 能稳定输出 text delta 和 reasoning delta。
+- Anthropic adapter 不把 OpenAI-only 参数原样传给 SDK。
+- core 主路径新增的消息模型不泄露 provider-specific thinking/tool 字段命名。
+- `ContextWindow`、context builder、LLMNode、persistence 主路径最终迁移到 `LLMMessage`。
+- record/replay provider-aware；旧 fixture 不要求可用，新 provider 不静默误用旧 parser。
+- `generate_stream()` 到 frontend 的实时 text/reasoning/tool/done 事件顺序稳定。
+- Anthropic streaming 接入后，TUI 显示行为与 Chat Completions 等价语义一致。
+- 多模态可以通过 content block 和 artifact reference 扩展，不需要重写 graph/runtime。
+
+## 参考
+
+- [OpenAI Function calling](https://developers.openai.com/api/docs/guides/function-calling)
+- [OpenAI Images and vision](https://developers.openai.com/api/docs/guides/images-vision)
+- [OpenAI Chat API](https://developers.openai.com/api/reference/resources/chat)
+- [Anthropic Messages API](https://docs.anthropic.com/en/api/messages)
+- [Anthropic tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview)
+- [Anthropic vision](https://platform.claude.com/docs/en/build-with-claude/vision)
+- [Anthropic streaming](https://platform.claude.com/docs/en/build-with-claude/streaming)
