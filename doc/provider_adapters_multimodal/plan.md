@@ -2,6 +2,10 @@
 
 ## 问题
 
+本节描述迁移启动时的原始问题。Phase 2/3/4 已经把 core context、runtime output、
+persistence 和 provider adapter 的主路径迁移到 provider-neutral `LLMMessage` / `LLMToolSchema`；
+下面的条目保留为迁移背景和风险来源。
+
 当前 Austere 的 LLM 链路实际绑定在 OpenAI Chat Completions 兼容形状上：
 
 - `ContextWindow.messages` 是 `list[dict]`，基本直接保存 provider-shaped message。
@@ -270,12 +274,12 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
   - CLI choices、SDK `ProviderSetting`、`LLMFactory`、默认模型和 token budget 同步增加
     `anthropic`。
 - record/replay 对 Anthropic 显式 unsupported，避免进入 OpenAI-compatible recording wrapper。
-- Phase 1 暂不支持 Anthropic extended thinking：
+- Phase 1 当时暂不支持 Anthropic extended thinking，后续已在 Phase 4 完整化：
   - `thinking` request kwarg 会被 adapter 过滤到 `ignored_kwargs`，不传给 Anthropic。
   - 原因是当前 core 主路径仍持久化 OpenAI-shaped assistant dict，无法在 tool loop 中原样保存并回传
     Anthropic `thinking` / `redacted_thinking` content blocks；强行透传会在工具回合造成无效历史或
     provider 400。
-  - 完整 thinking / redacted thinking block preservation 放到 Phase 4 adapter 完整化阶段。
+  - 完整 thinking / redacted thinking block preservation 已由 Phase 4 adapter 完整化落地。
 
 #### Phase 1a - 模型与纯 serializer/parser
 
@@ -316,7 +320,7 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
   - `reasoning_effort`
   - `stream_options`
 - Anthropic adapter 在 Phase 1 也显式过滤 unsupported `thinking` kwarg；完整支持需要保留并回传
-  Anthropic raw `thinking` / `redacted_thinking` blocks，推迟到 Phase 4。
+  Anthropic raw `thinking` / `redacted_thinking` blocks。该能力已在 Phase 4 落地。
 - `response_format={"type": "json_object"}` 暂时降级为 prompt/profile 约束，不传给 Anthropic。
 - Anthropic stream 传输异常和 SSE `type="error"` 按现有 stream interruption 语义映射：
   只在已经产出模型 delta 后包装为 `LLMStreamInterrupted`；若尚未产出 delta，则保留 provider
@@ -365,8 +369,8 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
 - Chat Completions 生产路径暂时仍是旧 dict path；新 serializer 只通过单元测试保护。
 - Anthropic adapter 需要从 OpenAI-shaped history regroup tool result。
 - `StreamChunk.reasoning_field` 仍带 provider 命名。
-- Anthropic extended thinking 暂不支持；`thinking` kwarg 被过滤，不进入 payload。完整支持需要在
-  adapter/persistence 中保留并回传 raw `thinking` / `redacted_thinking` blocks。
+- Anthropic extended thinking 是 Phase 1 的临时债务，已在 Phase 4 中通过 adapter-local raw
+  `thinking` / `redacted_thinking` block preservation 和 serializer 回传补齐。
 
 退出条件：
 
@@ -465,8 +469,11 @@ projection 过渡层保留。
 
 临时债务：
 
-- snapshot schema 需要 bump，并拒绝旧版本。
-- UI/view 层可能需要短期同时读旧字段双写和新 message metadata，直到同一阶段收口。
+- snapshot schema 已 bump，并在 load 路径拒绝旧版本。
+- `NodeResult.messages`、`ContextWindow.messages` 和 `LLMMessage` 的 dict-like projection 仍作为
+  Chat Completions 兼容层保留，等待 Phase 6 清理。
+- `ToolObservation.to_message()` 仍存在为旧 Chat Completions projection helper，但 context builder
+  主路径已经使用结构化 `LLMMessage(role="tool", tool_result=...)`。
 
 退出条件：
 
@@ -609,6 +616,26 @@ planner structured output 的 provider-aware 降级路径。测试集中在
 
 目标：从 SDK/REPL 到 context/adapter 完整支持附件和图片。
 
+状态：未落地。Phase 4 已经提前完成 provider-neutral `ImageBlock`、adapter 图片序列化、
+token counter 图片粗估、persistence codec 编解码和 `vision=False` capability 拒绝；但用户入口和
+artifact/object store ingestion 仍未完成。当前 SDK `ask()` / `Client.ask()` 只接受 prompt，
+REPL 也没有 `/attach`、`@image` 或 `@file` 命令。
+
+已具备的前置能力：
+
+- `LLMMessage` content blocks 已包含 `ImageBlock(source="url" | "base64" | "file" | "artifact")`。
+- OpenAI Responses、Chat Completions、Anthropic adapter 已能把 `ImageBlock` 序列化到各自
+  provider wire shape。
+- `ModelCapabilities(vision=False)` 会在 adapter 边界拒绝图片输入。
+- token counter 对图片做粗略估算，不把 base64 当普通文本直接按长度统计。
+- persistence codec 能保存和恢复 `ImageBlock`。
+
+未落地内容：
+
+- SDK / REPL 附件入口。
+- 文件/图片进入 artifact store 或 content-addressed object store 的 ingestion 流程。
+- compact / summary / replay 针对用户附件的摘要投影策略。
+
 改动：
 
 - SDK：
@@ -642,18 +669,56 @@ planner structured output 的 provider-aware 降级路径。测试集中在
 
 目标：删除第一阶段引入的临时兼容债务。
 
+状态：未落地。Phase 4 已经把 record/replay wrapper 改成 capability-aware request 构造，但命名和
+兼容层仍保留。当前仍存在 `ContextWindow.messages`、`NodeResult.messages`、adapter legacy dict
+normalization、`ToolObservation.to_message()` 和 `OpenAICompatibleRecordingLLM` 等过渡接口。
+
 改动：
 
-- `ContextWindow.messages` 不再是主路径；必要时只作为 Chat Completions wire projection。
-- adapter 入口不再以 OpenAI-shaped dict normalization 作为主路径。
-- `ToolObservation.to_message()` 不再被 context builder 主路径调用。
-- `OpenAICompatibleRecordingLLM` 改名或拆分为 provider-aware recording 实现。
-- 文档明确 core 禁止新增 provider-specific message key。
+- 删除或隔离旧模块 / 类名兼容层：
+  - `openai_compatible.py` re-export shim 删除，或只保留到明确的 breaking release 边界。
+  - `OpenAICompatibleLLM` 改名为 `ChatCompletionsCompatibleLLM`，DeepSeek/OpenRouter/local
+    继承关系同步更新。
+  - `OpenAICompatibleRecordingLLM` 改名或拆分为 provider-aware recording 实现；CLI/help/docs 不再把
+    record/replay 描述成 OpenAI-compatible-only。
+- 删除 dict-like `LLMMessage` 兼容 API：
+  - 移除 `LLMMessage.get()` / `__getitem__()` / `__eq__(dict)`。
+  - 移除依赖这些 API 的测试和调用点。
+- 收口 legacy dict normalization 入口：
+  - `ContextWindow.messages` / `tools` 不再是输入兼容入口；`ContextWindow` 主字段只接受
+    `llm_messages` / `llm_tools`。
+  - `MemoryStore.append_message()` 不再接受 OpenAI-shaped dict。
+  - persistence codec 不再把 dict memory content 自动 normalize 成 `LLMMessage`。
+  - adapter 内部如仍需 legacy fixture 解析，应放在 adapter-private helper 或测试 fixture
+    rewrite 工具中。
+- 删除 runtime/node 双写：
+  - `NodeResult.messages` 移除，节点只返回 `llm_messages`。
+  - `LLMNode` / `LLMStructNode` / summarize / plan 相关节点不再调用
+    `serialize_llm_message_to_openai_chat()` 写 deprecated projection。
+  - run summary、SDK result、SQLite projection 继续从结构化 `LLMMessage` 读取。
+- prompt/context 主路径改为结构化消息：
+  - `PromptLayer.to_message()` 或 prompt assembly 输出迁移为 `LLMMessage`。
+  - context builders 不再读取或断言 `window.messages`，测试改读 `window.llm_messages`。
+- tool observation legacy helper 清理：
+  - `ToolObservation.to_message()` 删除或仅保留在 Chat Completions projection helper 中。
+  - `tool_observation_to_llm_message()` 保留为 core 主路径。
+  - `tool_observation_message_to_llm_result()` 这类 OpenAI `role="tool"` dict 反解 helper
+    移到 adapter/legacy fixture 范围或删除。
+- 测试和文档迁移：
+  - 测试不再从 `austere.core.llm.openai_compatible` 导入新主路径。
+  - 旧 OpenAI-shaped characterization tests 改为 adapter projection tests，避免约束 core 主路径。
+  - 文档明确 core 禁止新增 provider-specific message key；provider-specific shape 只允许出现在
+    adapter 或 Chat Completions wire projection helper。
 
 退出条件：
 
 - 新代码路径中 provider-specific message shape 只出现在 adapter 或 Chat Completions projection helper。
 - 没有 `dict -> LLMMessage -> dict` 的 Chat Completions 主路径往返。
+- core/app/context/persistence 不接受、不产出 OpenAI-shaped message dict。
+- `ContextWindow.messages`、`NodeResult.messages`、dict-like `LLMMessage` API、`ToolObservation.to_message()`
+  均已删除或降级到 adapter-private legacy 工具。
+- record/replay 命名和文档不再暗示只能处理 OpenAI-compatible provider；不支持的 provider 仍明确
+  unsupported。
 - 旧 run /旧 fixture 不兼容时有明确错误；内部测试 fixture 已重录或重写。
 
 ## 测试矩阵
@@ -715,17 +780,23 @@ planner structured output 的 provider-aware 降级路径。测试集中在
 ### Config / CLI / SDK
 
 - `--provider anthropic` 可解析。
+- `--provider openai` 可解析，并走 OpenAI Responses adapter。
 - `HeadlessRuntimeConfig(provider="anthropic")` 可构建。
+- `HeadlessRuntimeConfig(provider="openai")` 可构建。
 - 缺少 `ANTHROPIC_API_KEY` 时只报未设置，不泄露 key 内容或长度。
+- 缺少 `OPENAI_API_KEY` 时只报未设置，不泄露 key 内容或长度。
 - `ANTHROPIC_BASE_URL` 可覆盖。
+- `OPENAI_BASE_URL` 可覆盖。
 - provider enum、default model、default token budget、banner/view 展示同步。
-- `thinking` kwarg 在 Phase 1 被过滤，不进入 Anthropic payload。
+- `thinking` kwarg 在 Phase 1 被过滤；Phase 4 后仅在 reasoning capability 支持时进入
+  Anthropic payload。
 
 ### Record / replay / persistence
 
 - OpenAI-compatible fixture 按新 schema 重录或重写后继续覆盖同等语义。
-- Anthropic fixture 使用 Anthropic raw event 或明确 unsupported。
-- request hash 包含 provider、model、messages、tools、provider kwargs。
+- Anthropic 和 OpenAI Responses fixture 使用对应 provider raw event 前仍明确 unsupported。
+- Chat Completions record/replay wrapper 使用 capability-aware request 构造；request hash 基于
+  过滤后的实际 messages、tools 和 provider kwargs。
 - 旧 snapshot /旧 OpenAI-shaped memory 遇到新 runtime 时显式失败。
 - 新 snapshot 不保存 provider-specific message shape 作为主模型。
 
@@ -738,16 +809,17 @@ planner structured output 的 provider-aware 降级路径。测试集中在
 ### Anthropic extended thinking
 
 - Phase 1 明确不支持 Anthropic extended thinking。
-- `thinking` kwarg 不传给 Anthropic，避免 tool loop 中缺少原始 `thinking` /
-  `redacted_thinking` blocks 导致无效历史。
-- Phase 4 再补完整 raw thinking block preservation / replay / serializer 回传测试。
+- Phase 4 已补完整 raw `thinking` / `redacted_thinking` block preservation 和 serializer 回传测试。
+- adapter 只回传 Anthropic 原始 thinking details，不从普通 `ReasoningContent.text` 合成
+  provider-native thinking block。
 
 ### Multimodal
 
-- SDK attachments 和 REPL attachments 都能进入 `LLMMessage` content blocks。
-- artifact-backed image/file 不把 base64 存入普通 memory。
-- compact/summary/replay 只展示附件摘要。
+- `ImageBlock`、adapter 图片序列化、token counter 粗估和 persistence codec 已具备。
 - vision-capable provider 正确序列化图片；不支持 vision 的 provider 明确失败或降级。
+- SDK attachments 和 REPL attachments 尚未进入 `LLMMessage` content blocks。
+- artifact-backed image/file 不把 base64 存入普通 memory 的用户入口尚未落地。
+- compact/summary/replay 只展示附件摘要的策略尚未落地。
 
 建议验证命令：
 
