@@ -479,6 +479,83 @@ projection 过渡层保留。
 
 目标：provider 差异收敛到 adapter/capability 层。
 
+状态：已落地。实现集中在 Chat Completions compatibility 拆分、Anthropic Messages adapter
+完整化、新增 OpenAI Responses adapter、`ModelCapabilities` / capability policy，以及
+planner structured output 的 provider-aware 降级路径。测试集中在
+`tests/test_provider_adapter_phase4.py`，并补充了 runtime / planner regression 覆盖。
+
+已落地内容：
+
+- 模块边界已经收口：
+  - `austere/core/llm/chat_completions_compatible.py` 承载 DeepSeek、OpenRouter、local 等
+    Chat Completions-compatible provider。
+  - `austere/core/llm/openai_compatible.py` 仅保留兼容 re-export。
+  - `austere/core/llm/anthropic_messages.py` 承载 Anthropic Messages API。
+  - `austere/core/llm/openai_responses.py` 承载 OpenAI Responses API。
+- OpenAI provider 已接入 Responses adapter：
+  - provider 名：`openai`
+  - API key env：`OPENAI_API_KEY`
+  - optional base URL env：`OPENAI_BASE_URL`
+  - 默认模型、默认 token budget、CLI choices、SDK `ProviderSetting`、`LLMFactory` 均已同步。
+  - record/replay 对 OpenAI Responses 先显式 unsupported，避免误走 OpenAI-compatible recording
+    wrapper。
+- OpenAI Responses adapter 已覆盖：
+  - system -> 顶层 `instructions`。
+  - text/image content block -> `input_text` / `input_image`，其中 `input_image` 显式写入
+    `detail="auto"`。
+  - artifact/file image reference -> `file_id`。
+  - assistant tool call / tool result -> Responses tool loop items。
+  - Responses reasoning item 在手动上下文 / tool loop 中作为 `type="reasoning"` input item 回传；
+    stream parser 会从 `response.output_item.added` / `response.output_item.done` 捕获完整 reasoning
+    item。
+  - function tool schema -> Responses `function` tool；默认 `strict=False`，仅在
+    `tool.raw["strict"]` 明确给出时尊重。
+  - non-stream response parser 输出 provider-neutral `LLMMessage`，同时保留 legacy
+    `message_raw` projection。
+  - non-stream refusal content 读取 Responses `refusal` 字段；stream `response.refusal.delta`
+    映射为普通 text chunk，避免拒答内容被静默丢弃。
+  - stream parser 覆盖 text delta、reasoning delta、tool call argument delta、usage、done、
+    failed/error 和 partial interruption。
+  - Responses stream 顶层 `type="error"` 事件会读取顶层 `message` / `code`，保留真实 provider
+    错误信息。
+- Anthropic Messages adapter 已完整化：
+  - 支持 text、tools、streaming、usage / stop_reason。
+  - 支持 request `thinking` capability-aware 透传。
+  - 支持 response / stream 中 `thinking`、`redacted_thinking`、`signature_delta` 的
+    reasoning metadata 保存，并能在后续 tool loop 中回传 Anthropic thinking blocks。
+  - thinking 回传只 preserve Anthropic 原始 `thinking` / `redacted_thinking` details，不从普通
+    `ReasoningContent.text` 合成 provider-native thinking block。
+  - 默认 `max_tokens` 和显式 `max_tokens` 都会受 `ModelCapabilities.max_output_tokens` cap。
+  - `response_format`、`extra_body`、`reasoning_effort` 等 OpenAI-only kwargs 不进入 Anthropic
+    payload；不支持的 provider option 会进入 `ignored_kwargs`。
+- `ModelCapabilities` 已实际驱动 provider option 决策：
+  - `tool_calling=False` 时 adapter 在边界拒绝本轮 tools 和历史 tool loop。
+  - `vision=False` 时 adapter 在边界拒绝图片输入；policy 同时支持 provider-neutral
+    `LLMMessage` 和迁移期 legacy dict messages。
+  - `reasoning=False` 时过滤 `reasoning_effort`、Responses `reasoning`、Anthropic `thinking`，
+    以及 Chat Completions `extra_body.reasoning` / `extra_body.thinking`。
+  - `reasoning=False` 时也会剥离历史 provider-native reasoning blocks：
+    Chat Completions `reasoning` / `reasoning_content` / `reasoning_details`、Anthropic
+    `thinking` / `redacted_thinking`、Responses `type="reasoning"` item。
+  - `json_mode=False` 时 `LLMStructNode` 不再传 `response_format={"type":"json_object"}`，
+    并通过 metadata 标记 `prompt_only` 降级。
+  - `parallel_tool_calls=False` 时过滤对应 provider option。
+  - `max_output_tokens` 会在 adapter 边界 cap 请求输出 token。
+  - `context_window` 会在 runtime start 时 cap token budget。
+- Structured output / planner 已 provider-aware：
+  - 支持 JSON mode 的 provider 继续传 `response_format={"type":"json_object"}`。
+  - 不支持 JSON mode 的 provider 明确走 prompt-only 降级，并写入
+    `message_metadata["structured_output"]`。
+  - acquire 阶段取消不会再因未初始化 structured metadata 覆盖原始 cancellation。
+- Provider-specific kwargs 透传已收口：
+  - OpenAI Responses 不再展开 `extra_body` 为 SDK 顶层未知参数。
+  - Responses `response_format` 会从 Chat Completions 风格
+    `{"type":"json_schema","json_schema":...}` 翻译为 Responses `text.format` 形状。
+  - Chat Completions 在 reasoning disabled 时只删除 `extra_body` 内 reasoning/thinking 相关
+    字段，保留其它 provider 扩展。
+  - Chat Completions record/replay wrapper 复用 capability-aware request 构造；fixture hash /
+    summary 基于过滤后的实际请求，避免 `--llm-record` / replay 绕过 adapter policy。
+
 改动：
 
 - 形成明确模块边界：
@@ -521,6 +598,12 @@ projection 过渡层保留。
 - 每个 adapter 有独立 request serializer、response parser、stream parser、参数过滤测试。
 - provider-specific raw fields 不进入 core 主模型。
 - planner/structured output 在不支持 JSON mode 的 provider 上有明确降级路径和测试。
+
+当前验证：
+
+- `uv run pytest tests/test_provider_adapter_phase4.py`
+- `uv run pytest`
+- `uv run ruff check .`
 
 ### Phase 5 - 多模态输入链路
 

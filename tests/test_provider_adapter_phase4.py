@@ -1,0 +1,771 @@
+from __future__ import annotations
+
+from austere.app.cli import build_parser
+from austere.app.config import resolve_config, resolve_model_name, resolve_token_budget
+from austere.core.llm.anthropic_messages import build_anthropic_messages_request, serialize_llm_messages_to_anthropic
+from austere.core.llm.capabilities import ModelCapabilities
+from austere.core.llm.capability_policy import require_vision_capability
+from austere.core.llm.chat_completions_compatible import (
+    OpenAICompatibleLLM,
+    _openai_messages,
+    build_chat_completion_kwargs,
+)
+from austere.core.llm.errors import LLMCapabilityError
+from austere.core.llm.messages import (
+    ImageBlock,
+    LLMMessage,
+    LLMToolCall,
+    LLMToolResult,
+    LLMToolSchema,
+    ReasoningContent,
+    TextBlock,
+    normalize_tools,
+)
+from austere.core.llm.openai_responses import (
+    OpenAIResponsesLLM,
+    OpenAIResponsesStreamError,
+    OpenAIResponsesStreamParseState,
+    build_openai_responses_request,
+    finish_openai_responses_stream,
+    parse_openai_responses_response,
+    parse_openai_responses_stream_event,
+    serialize_llm_messages_to_openai_responses,
+    serialize_tool_schema_to_openai_responses,
+)
+from austere.core.tools.execution.provider import build_execution_provider
+from austere.core.tools.filesystem.provider import build_filesystem_provider
+
+
+def test_phase4_chat_completions_adapter_has_compatibility_module_name():
+    llm = OpenAICompatibleLLM(model_name="test", api_key="not-needed", base_url="http://127.0.0.1/v1")
+
+    assert llm.capabilities.tool_calling is True
+    assert llm.capabilities.json_mode is True
+
+
+def test_phase4_openai_responses_config_and_cli_are_registered(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    args = build_parser().parse_args(["--provider", "openai"])
+
+    config = resolve_config("openai", None)
+
+    assert args.provider == "openai"
+    assert resolve_model_name("openai", None) == "gpt-5.4-mini"
+    assert resolve_token_budget("openai", None) == 200_000
+    assert config["provider"] == "openai"
+    assert config["api_key"] == "test-key"
+    assert config["base_url"] == "https://api.openai.com/v1"
+
+
+def test_phase4_openai_responses_serializer_maps_text_image_tools_and_results():
+    tool = LLMToolSchema(
+        name="echo",
+        description="Echo text.",
+        input_schema={"type": "object", "properties": {"text": {"type": "string"}}},
+    )
+    request = build_openai_responses_request(
+        model_name="gpt-test",
+        default_kwargs={"temperature": 0.2, "reasoning_effort": "medium"},
+        messages=[
+            LLMMessage(role="system", content=[TextBlock("System.")]),
+            LLMMessage(
+                role="user",
+                content=[
+                    TextBlock("Describe this."),
+                    ImageBlock(source="url", uri="https://example.test/image.png"),
+                    ImageBlock(source="artifact", artifact_id="file_abc123", mime_type="image/png"),
+                ],
+            ),
+            LLMMessage(
+                role="assistant",
+                tool_calls=[LLMToolCall(id="call_1", name="echo", arguments={"text": "hi"})],
+            ),
+            LLMMessage(
+                role="tool",
+                content=[TextBlock("hi")],
+                tool_result=LLMToolResult(tool_call_id="call_1", content=[TextBlock("hi")]),
+            ),
+        ],
+        tools=[tool],
+        call_kwargs={"response_format": {"type": "json_object"}},
+    )
+
+    assert request.payload == {
+        "model": "gpt-test",
+        "input": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": "Describe this."},
+                    {"type": "input_image", "image_url": "https://example.test/image.png", "detail": "auto"},
+                    {"type": "input_image", "file_id": "file_abc123", "detail": "auto"},
+                ],
+            },
+            {
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "echo",
+                "arguments": '{"text":"hi"}',
+            },
+            {"type": "function_call_output", "call_id": "call_1", "output": "hi"},
+        ],
+        "instructions": "System.",
+        "tools": [
+            {
+                "type": "function",
+                "name": "echo",
+                "description": "Echo text.",
+                "parameters": {"type": "object", "properties": {"text": {"type": "string"}}},
+                "strict": False,
+            }
+        ],
+        "temperature": 0.2,
+        "reasoning": {"effort": "medium"},
+        "text": {"format": {"type": "json_object"}},
+    }
+    assert request.ignored_kwargs == {}
+
+
+def test_phase4_openai_responses_tool_schema_defaults_to_non_strict_for_existing_tools():
+    tool = LLMToolSchema(
+        name="echo",
+        description="Echo text.",
+        input_schema={"type": "object", "properties": {"text": {"type": "string"}}},
+    )
+    strict_tool = LLMToolSchema(
+        name="strict_echo",
+        description="Echo text.",
+        input_schema={"type": "object", "properties": {"text": {"type": "string"}}},
+        raw={"strict": True},
+    )
+
+    assert serialize_tool_schema_to_openai_responses(tool)["strict"] is False
+    assert serialize_tool_schema_to_openai_responses(strict_tool)["strict"] is True
+
+
+def test_phase4_openai_responses_first_party_tool_schemas_are_not_strict_by_default(tmp_path):
+    filesystem = build_filesystem_provider(mode="host", workspace=[str(tmp_path)])
+    execution = build_execution_provider(
+        mode="host",
+        workspace=[str(tmp_path)],
+        minimal_env=False,
+        env_allow=[],
+        trust=False,
+    )
+    schemas = filesystem.schemas() + execution.schemas()
+    response_tools = [
+        serialize_tool_schema_to_openai_responses(tool)
+        for tool in normalize_tools(schemas)
+        if tool.name in {"read_file", "bash"}
+    ]
+
+    assert {tool["name"] for tool in response_tools} == {"read_file", "bash"}
+    assert all(tool["strict"] is False for tool in response_tools)
+
+
+def test_phase4_chat_completions_options_respect_capabilities():
+    kwargs = build_chat_completion_kwargs(
+        model_name="chat-test",
+        default_kwargs={
+            "reasoning_effort": "high",
+            "extra_body": {"reasoning": {"effort": "medium"}, "foo": 1},
+            "parallel_tool_calls": True,
+            "max_tokens": 4096,
+        },
+        messages=[{"role": "user", "content": "hello"}],
+        capabilities=ModelCapabilities(reasoning=False, parallel_tool_calls=False, max_output_tokens=1024),
+    )
+
+    assert "reasoning_effort" not in kwargs
+    assert kwargs["extra_body"] == {"foo": 1}
+    assert "parallel_tool_calls" not in kwargs
+    assert kwargs["max_tokens"] == 1024
+
+
+def test_phase4_chat_completions_strips_neutral_history_reasoning_when_capability_is_disabled():
+    messages = _openai_messages(
+        [
+            LLMMessage(
+                role="assistant",
+                content=[TextBlock("answer")],
+                reasoning=ReasoningContent(
+                    text="hidden",
+                    details=[{"type": "summary", "text": "hidden details"}],
+                    metadata={"provider_field": "reasoning_content"},
+                ),
+            )
+        ],
+        include_reasoning=False,
+    )
+
+    assert messages == [{"role": "assistant", "content": "answer"}]
+
+
+def test_phase4_chat_completions_strips_legacy_dict_history_reasoning_when_capability_is_disabled():
+    raw_message = {
+        "role": "assistant",
+        "content": "answer",
+        "reasoning": "hidden openai",
+        "reasoning_content": "hidden deepseek",
+        "reasoning_details": [{"type": "summary", "text": "hidden details"}],
+    }
+
+    messages = _openai_messages([raw_message], include_reasoning=False)
+
+    assert messages == [{"role": "assistant", "content": "answer"}]
+    assert "reasoning" in raw_message
+    assert "reasoning_content" in raw_message
+    assert "reasoning_details" in raw_message
+
+
+def test_phase4_chat_completions_drops_empty_extra_body_when_reasoning_is_disabled():
+    kwargs = build_chat_completion_kwargs(
+        model_name="chat-test",
+        default_kwargs={"extra_body": {"reasoning": {"effort": "medium"}, "thinking": {"type": "enabled"}}},
+        messages=[{"role": "user", "content": "hello"}],
+        capabilities=ModelCapabilities(reasoning=False),
+    )
+
+    assert "extra_body" not in kwargs
+
+
+def test_phase4_anthropic_request_respects_reasoning_and_max_output_capabilities():
+    request = build_anthropic_messages_request(
+        model_name="claude-test",
+        default_kwargs={
+            "thinking": {"type": "enabled", "budget_tokens": 2048},
+            "max_tokens": 8192,
+            "parallel_tool_calls": True,
+        },
+        messages=[LLMMessage(role="user", content=[TextBlock("hello")])],
+        capabilities=ModelCapabilities(reasoning=False, max_output_tokens=1024, parallel_tool_calls=False),
+    )
+
+    assert "thinking" not in request.payload
+    assert request.payload["max_tokens"] == 1024
+    assert "parallel_tool_calls" not in request.payload
+    assert request.ignored_kwargs == {
+        "thinking": {"type": "enabled", "budget_tokens": 2048},
+        "parallel_tool_calls": True,
+    }
+
+
+def test_phase4_anthropic_default_max_tokens_respects_max_output_capability():
+    request = build_anthropic_messages_request(
+        model_name="claude-test",
+        default_kwargs={},
+        messages=[LLMMessage(role="user", content=[TextBlock("hello")])],
+        capabilities=ModelCapabilities(max_output_tokens=1024),
+    )
+
+    assert request.payload["max_tokens"] == 1024
+
+
+def test_phase4_openai_responses_request_respects_reasoning_parallel_and_max_output_capabilities():
+    request = build_openai_responses_request(
+        model_name="gpt-test",
+        default_kwargs={
+            "reasoning_effort": "high",
+            "reasoning": {"effort": "medium"},
+            "parallel_tool_calls": True,
+            "max_output_tokens": 8192,
+        },
+        messages=[LLMMessage(role="user", content=[TextBlock("hello")])],
+        capabilities=ModelCapabilities(reasoning=False, parallel_tool_calls=False, max_output_tokens=1024),
+    )
+
+    assert "reasoning" not in request.payload
+    assert "parallel_tool_calls" not in request.payload
+    assert request.payload["max_output_tokens"] == 1024
+    assert request.ignored_kwargs == {
+        "reasoning_effort": "high",
+        "reasoning": {"effort": "medium"},
+        "parallel_tool_calls": True,
+    }
+
+
+def test_phase4_provider_adapters_reject_tools_when_capability_is_disabled():
+    tool = LLMToolSchema(name="echo", description="Echo text.", input_schema={"type": "object"})
+
+    for builder in (
+        build_anthropic_messages_request,
+        build_openai_responses_request,
+    ):
+        try:
+            builder(
+                model_name="model-test",
+                default_kwargs={},
+                messages=[LLMMessage(role="user", content=[TextBlock("hello")])],
+                tools=[tool],
+                capabilities=ModelCapabilities(tool_calling=False),
+            )
+        except LLMCapabilityError as exc:
+            assert "tool calling" in str(exc)
+        else:
+            raise AssertionError("expected LLMCapabilityError")
+
+
+def test_phase4_provider_adapters_reject_historical_tool_loop_when_capability_is_disabled():
+    tool_call_message = LLMMessage(
+        role="assistant",
+        tool_calls=[LLMToolCall(id="call_1", name="echo", arguments={"text": "hi"})],
+    )
+    tool_result_message = LLMMessage(
+        role="tool",
+        content=[TextBlock("hi")],
+        tool_result=LLMToolResult(tool_call_id="call_1", content=[TextBlock("hi")]),
+    )
+
+    for messages in ([tool_call_message], [tool_result_message]):
+        for builder in (
+            build_anthropic_messages_request,
+            build_openai_responses_request,
+        ):
+            try:
+                builder(
+                    model_name="model-test",
+                    default_kwargs={},
+                    messages=messages,
+                    tools=None,
+                    capabilities=ModelCapabilities(tool_calling=False),
+                )
+            except LLMCapabilityError as exc:
+                assert "tool calling" in str(exc)
+            else:
+                raise AssertionError("expected LLMCapabilityError")
+
+
+def test_phase4_provider_adapters_strip_historical_reasoning_when_capability_is_disabled():
+    anthropic_request = build_anthropic_messages_request(
+        model_name="claude-test",
+        default_kwargs={},
+        messages=[
+            LLMMessage(
+                role="assistant",
+                reasoning=ReasoningContent(
+                    details=[{"type": "thinking", "thinking": "plan", "signature": "sig_1"}],
+                    metadata={"provider": "anthropic"},
+                ),
+                content=[TextBlock("answer")],
+            )
+        ],
+        capabilities=ModelCapabilities(reasoning=False),
+    )
+    responses_request = build_openai_responses_request(
+        model_name="gpt-test",
+        default_kwargs={},
+        messages=[
+            LLMMessage(
+                role="assistant",
+                reasoning=ReasoningContent(
+                    details=[
+                        {
+                            "type": "reasoning",
+                            "id": "rs_1",
+                            "summary": [{"type": "summary_text", "text": "plan"}],
+                        }
+                    ],
+                    metadata={"provider": "openai_responses"},
+                ),
+                content=[TextBlock("answer")],
+            )
+        ],
+        capabilities=ModelCapabilities(reasoning=False),
+    )
+
+    assert anthropic_request.payload["messages"] == [
+        {"role": "assistant", "content": [{"type": "text", "text": "answer"}]}
+    ]
+    assert responses_request.payload["input"] == [
+        {"role": "assistant", "content": [{"type": "input_text", "text": "answer"}]}
+    ]
+
+
+def test_phase4_provider_adapters_reject_images_when_vision_capability_is_disabled():
+    messages = [LLMMessage(role="user", content=[ImageBlock(source="url", uri="https://example.test/image.png")])]
+
+    for builder in (
+        build_anthropic_messages_request,
+        build_openai_responses_request,
+    ):
+        try:
+            builder(
+                model_name="model-test",
+                default_kwargs={},
+                messages=messages,
+                capabilities=ModelCapabilities(vision=False),
+            )
+        except LLMCapabilityError as exc:
+            assert "image input" in str(exc)
+        else:
+            raise AssertionError("expected LLMCapabilityError")
+
+
+def test_phase4_vision_capability_accepts_legacy_dict_messages():
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "describe"},
+                {"type": "image_url", "image_url": {"url": "https://example.test/image.png"}},
+            ],
+        }
+    ]
+
+    try:
+        require_vision_capability(messages, ModelCapabilities(vision=False))
+    except LLMCapabilityError as exc:
+        assert "image input" in str(exc)
+    else:
+        raise AssertionError("expected LLMCapabilityError")
+
+    require_vision_capability([{"role": "user", "content": "hello"}], ModelCapabilities(vision=False))
+
+
+def test_phase4_openai_responses_rejects_extra_body_global_passthrough():
+    request = build_openai_responses_request(
+        model_name="gpt-test",
+        default_kwargs={"extra_body": {"foo": 1}},
+        messages=[LLMMessage(role="user", content=[TextBlock("hello")])],
+    )
+
+    assert "foo" not in request.payload
+    assert "extra_body" not in request.payload
+    assert request.ignored_kwargs == {"extra_body": {"foo": 1}}
+
+
+def test_phase4_openai_responses_translates_chat_style_json_schema_format():
+    request = build_openai_responses_request(
+        model_name="gpt-test",
+        default_kwargs={},
+        messages=[LLMMessage(role="user", content=[TextBlock("hello")])],
+        call_kwargs={
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "plan",
+                    "schema": {"type": "object", "properties": {"steps": {"type": "array"}}},
+                    "strict": True,
+                },
+            }
+        },
+    )
+
+    assert request.payload["text"] == {
+        "format": {
+            "type": "json_schema",
+            "name": "plan",
+            "schema": {"type": "object", "properties": {"steps": {"type": "array"}}},
+            "strict": True,
+        }
+    }
+
+
+def test_phase4_openai_responses_parser_returns_neutral_message():
+    result = parse_openai_responses_response(
+        {
+            "output": [
+                {
+                    "type": "reasoning",
+                    "id": "rs_1",
+                    "summary": [{"type": "summary_text", "text": "Need a tool."}],
+                },
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "Need tool.", "annotations": []}],
+                },
+                {
+                    "type": "function_call",
+                    "id": "fc_1",
+                    "call_id": "call_1",
+                    "name": "echo",
+                    "arguments": '{"text":"hi"}',
+                },
+            ],
+            "usage": {"input_tokens": 3, "output_tokens": 4, "total_tokens": 7},
+        }
+    )
+
+    assert result.usage == {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7}
+    assert result.message == LLMMessage(
+        role="assistant",
+        content=[TextBlock("Need tool.")],
+        reasoning=ReasoningContent(
+            details=[
+                {
+                    "type": "reasoning",
+                    "id": "rs_1",
+                    "summary": [{"type": "summary_text", "text": "Need a tool."}],
+                }
+            ],
+            metadata={"provider": "openai_responses"},
+        ),
+        tool_calls=[
+            LLMToolCall(
+                id="call_1",
+                name="echo",
+                arguments={"text": "hi"},
+                raw={
+                    "type": "function_call",
+                    "id": "fc_1",
+                    "call_id": "call_1",
+                    "name": "echo",
+                    "arguments": '{"text":"hi"}',
+                },
+            )
+        ],
+    )
+    assert result.message_raw["tool_calls"][0]["function"]["arguments"] == '{"text":"hi"}'
+
+
+def test_phase4_openai_responses_round_trips_reasoning_item_for_tool_loop():
+    reasoning_item = {
+        "type": "reasoning",
+        "id": "rs_1",
+        "summary": [{"type": "summary_text", "text": "Need a tool."}],
+        "encrypted_content": "encrypted_reasoning",
+        "status": "completed",
+    }
+    result = parse_openai_responses_response(
+        {
+            "output": [
+                reasoning_item,
+                {
+                    "type": "function_call",
+                    "id": "fc_1",
+                    "call_id": "call_1",
+                    "name": "echo",
+                    "arguments": '{"text":"hi"}',
+                },
+            ]
+        }
+    )
+    assert result.message is not None
+    tool_result = LLMMessage(
+        role="tool",
+        content=[TextBlock("hi")],
+        tool_result=LLMToolResult(tool_call_id="call_1", content=[TextBlock("hi")]),
+    )
+
+    _instructions, input_items = serialize_llm_messages_to_openai_responses([result.message, tool_result])
+
+    assert input_items == [
+        reasoning_item,
+        {"type": "function_call", "call_id": "call_1", "name": "echo", "arguments": '{"text":"hi"}'},
+        {"type": "function_call_output", "call_id": "call_1", "output": "hi"},
+    ]
+
+
+def test_phase4_openai_responses_does_not_synthesize_reasoning_input_items():
+    message = LLMMessage(
+        role="assistant",
+        reasoning=ReasoningContent(
+            text="provider-neutral reasoning",
+            details=[{"type": "reasoning", "id": "rs_other", "summary": []}],
+            metadata={"provider": "anthropic"},
+        ),
+        tool_calls=[LLMToolCall(id="call_1", name="echo", arguments={"text": "hi"})],
+    )
+
+    _instructions, input_items = serialize_llm_messages_to_openai_responses([message])
+
+    assert input_items == [
+        {"type": "function_call", "call_id": "call_1", "name": "echo", "arguments": '{"text":"hi"}'}
+    ]
+
+
+def test_phase4_openai_responses_parser_maps_non_stream_refusal_to_text_content():
+    result = parse_openai_responses_response(
+        {
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "refusal", "refusal": "I can't help with that."}],
+                }
+            ]
+        }
+    )
+
+    assert result.message == LLMMessage(role="assistant", content=[TextBlock("I can't help with that.")])
+    assert result.message_raw["content"] == "I can't help with that."
+
+
+def test_phase4_openai_responses_stream_parser_maps_events_to_stream_chunks():
+    state = OpenAIResponsesStreamParseState()
+    chunks = []
+    raw_events = [
+        {"type": "response.output_text.delta", "delta": "answer"},
+        {
+            "type": "response.output_item.added",
+            "output_index": 1,
+            "item": {"type": "function_call", "call_id": "call_1", "name": "echo"},
+        },
+        {"type": "response.function_call_arguments.delta", "output_index": 1, "delta": '{"text"'},
+        {"type": "response.function_call_arguments.delta", "output_index": 1, "delta": ':"hi"}'},
+        {"type": "response.reasoning_text.delta", "delta": "plan"},
+        {"type": "response.reasoning_text.done", "text": "plan"},
+        {
+            "type": "response.completed",
+            "response": {"status": "completed", "usage": {"input_tokens": 5, "output_tokens": 7}},
+        },
+    ]
+    for raw in raw_events:
+        chunks.extend(parse_openai_responses_stream_event(raw, state))
+    chunks.append(finish_openai_responses_stream(state))
+
+    assert [chunk.delta_type for chunk in chunks] == [
+        "text",
+        "tool_call",
+        "tool_call",
+        "tool_call",
+        "reasoning",
+        "done",
+    ]
+    assert chunks[0].text == "answer"
+    assert chunks[1].tool_id == "call_1"
+    assert chunks[1].tool_name == "echo"
+    assert chunks[2].tool_args == '{"text"'
+    assert chunks[3].tool_args == ':"hi"}'
+    assert chunks[4].text == "plan"
+    assert chunks[-1].usage == {"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12}
+    assert chunks[-1].finish_reason == "completed"
+    assert chunks[-1].reasoning_details == [{"type": "reasoning_text.done", "text": "plan"}]
+
+
+def test_phase4_openai_responses_stream_parser_captures_reasoning_output_item():
+    state = OpenAIResponsesStreamParseState()
+    reasoning_item = {
+        "type": "reasoning",
+        "id": "rs_1",
+        "summary": [{"type": "summary_text", "text": "Need a tool."}],
+        "encrypted_content": "encrypted_reasoning",
+        "status": "completed",
+    }
+    chunks = []
+    raw_events = [
+        {"type": "response.output_item.added", "output_index": 0, "item": {"type": "reasoning", "id": "rs_1"}},
+        {"type": "response.output_item.done", "output_index": 0, "item": reasoning_item},
+        {"type": "response.completed", "response": {"status": "completed"}},
+    ]
+
+    for raw in raw_events:
+        chunks.extend(parse_openai_responses_stream_event(raw, state))
+    chunks.append(finish_openai_responses_stream(state))
+
+    assert [chunk.delta_type for chunk in chunks] == ["done"]
+    assert chunks[-1].reasoning_details == [reasoning_item]
+
+
+def test_phase4_openai_responses_stream_parser_maps_refusal_delta_to_text_chunk():
+    state = OpenAIResponsesStreamParseState()
+    chunks = []
+    raw_events = [
+        {"type": "response.refusal.delta", "delta": "I can't help with that."},
+        {"type": "response.refusal.done", "refusal": "I can't help with that."},
+        {"type": "response.completed", "response": {"status": "completed"}},
+    ]
+
+    for raw in raw_events:
+        chunks.extend(parse_openai_responses_stream_event(raw, state))
+    chunks.append(finish_openai_responses_stream(state))
+
+    assert [chunk.delta_type for chunk in chunks] == ["text", "done"]
+    assert chunks[0].text == "I can't help with that."
+    assert chunks[-1].finish_reason == "completed"
+
+
+def test_phase4_openai_responses_stream_parser_raises_on_error_event():
+    state = OpenAIResponsesStreamParseState()
+
+    try:
+        parse_openai_responses_stream_event(
+            {"type": "response.failed", "response": {"error": {"message": "failed"}}},
+            state,
+        )
+    except OpenAIResponsesStreamError as exc:
+        assert str(exc) == "failed"
+    else:
+        raise AssertionError("expected OpenAIResponsesStreamError")
+
+
+def test_phase4_openai_responses_stream_parser_reads_top_level_error_event_message():
+    state = OpenAIResponsesStreamParseState()
+
+    try:
+        parse_openai_responses_stream_event(
+            {"type": "error", "message": "rate limited", "code": "rate_limit_exceeded"},
+            state,
+        )
+    except OpenAIResponsesStreamError as exc:
+        assert str(exc) == "rate limited"
+    else:
+        raise AssertionError("expected OpenAIResponsesStreamError")
+
+
+def test_phase4_anthropic_round_trips_thinking_blocks_for_tool_use():
+    message = LLMMessage(
+        role="assistant",
+        reasoning=ReasoningContent(
+            text="I should call a tool.",
+            details=[{"type": "thinking", "thinking": "I should call a tool.", "signature": "sig_1"}],
+        ),
+        tool_calls=[LLMToolCall(id="toolu_1", name="echo", arguments={"text": "hi"})],
+    )
+
+    _system, messages = serialize_llm_messages_to_anthropic([message])
+
+    assert messages == [
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "thinking", "thinking": "I should call a tool.", "signature": "sig_1"},
+                {"type": "tool_use", "id": "toolu_1", "name": "echo", "input": {"text": "hi"}},
+            ],
+        }
+    ]
+
+
+def test_phase4_anthropic_does_not_synthesize_thinking_from_reasoning_text():
+    message = LLMMessage(
+        role="assistant",
+        reasoning=ReasoningContent(text="provider-neutral reasoning"),
+        tool_calls=[LLMToolCall(id="toolu_1", name="echo", arguments={"text": "hi"})],
+    )
+
+    _system, messages = serialize_llm_messages_to_anthropic([message])
+
+    assert messages == [
+        {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "toolu_1", "name": "echo", "input": {"text": "hi"}}],
+        }
+    ]
+
+
+def test_phase4_anthropic_adapter_keeps_response_format_as_ignored_degradation():
+    request = build_anthropic_messages_request(
+        model_name="claude-test",
+        default_kwargs={"response_format": {"type": "json_object"}},
+        messages=[LLMMessage(role="user", content=[TextBlock("Return JSON.")])],
+    )
+
+    assert "response_format" not in request.payload
+    assert request.ignored_kwargs == {"response_format": {"type": "json_object"}}
+
+
+def test_phase4_openai_responses_default_capabilities():
+    llm = OpenAIResponsesLLM(model_name="gpt-test", api_key="not-needed")
+
+    assert llm.capabilities == ModelCapabilities(
+        tool_calling=True,
+        json_mode=True,
+        structured_output=True,
+        reasoning=True,
+        vision=True,
+        stream_usage=True,
+        parallel_tool_calls=True,
+        context_window=200_000,
+    )

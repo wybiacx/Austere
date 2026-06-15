@@ -1,4 +1,4 @@
-from austere.core.llm.openai_compatible import OpenAICompatibleLLM
+from austere.core.llm.chat_completions_compatible import OpenAICompatibleLLM
 
 
 class OpenRouterLLM(OpenAICompatibleLLM):

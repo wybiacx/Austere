@@ -1,0 +1,551 @@
+from __future__ import annotations
+
+import json
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from typing import Any
+
+import openai
+
+from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk
+from austere.core.llm.capabilities import ModelCapabilities
+from austere.core.llm.capability_policy import (
+    cap_max_output_tokens,
+    require_tool_capability,
+    require_vision_capability,
+    should_pass_parallel_tool_calls,
+    should_pass_reasoning_option,
+)
+from austere.core.llm.errors import LLMStreamInterrupted
+from austere.core.llm.messages import (
+    ContentBlock,
+    ImageBlock,
+    LLMMessage,
+    LLMToolCall,
+    LLMToolSchema,
+    ReasoningContent,
+    TextBlock,
+    content_blocks_text,
+)
+
+DEFAULT_OPENAI_RESPONSES_BASE_URL = "https://api.openai.com/v1"
+_RESPONSES_KWARGS = frozenset(
+    {
+        "background",
+        "include",
+        "max_output_tokens",
+        "max_tool_calls",
+        "metadata",
+        "parallel_tool_calls",
+        "previous_response_id",
+        "prompt",
+        "prompt_cache_key",
+        "prompt_cache_retention",
+        "reasoning",
+        "safety_identifier",
+        "service_tier",
+        "store",
+        "stream_options",
+        "temperature",
+        "text",
+        "tool_choice",
+        "top_logprobs",
+        "top_p",
+        "truncation",
+        "user",
+    }
+)
+_TRANSPORT_ERROR_NAMES = frozenset(
+    (
+        "RemoteProtocolError",
+        "ReadError",
+        "ReadTimeout",
+        "ConnectError",
+        "ConnectTimeout",
+        "PoolTimeout",
+        "WriteError",
+        "WriteTimeout",
+        "APIConnectionError",
+        "APITimeoutError",
+    )
+)
+
+
+@dataclass
+class OpenAIResponsesRequest:
+    payload: dict[str, Any]
+    ignored_kwargs: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class OpenAIResponsesStreamParseState:
+    finish_reason: str = ""
+    usage: dict[str, Any] | None = None
+    reasoning_details: list[dict[str, Any]] = field(default_factory=list)
+    reasoning_blocks: dict[int, dict[str, Any]] = field(default_factory=dict)
+    tool_blocks: dict[int, dict[str, Any]] = field(default_factory=dict)
+
+
+class OpenAIResponsesStreamError(RuntimeError):
+    pass
+
+
+def build_openai_responses_request(
+    *,
+    model_name: str,
+    default_kwargs: dict[str, Any],
+    messages: list[LLMMessage],
+    tools: list[LLMToolSchema] | None = None,
+    stream: bool = False,
+    call_kwargs: dict[str, Any] | None = None,
+    capabilities: ModelCapabilities | None = None,
+) -> OpenAIResponsesRequest:
+    effective_capabilities = capabilities or ModelCapabilities()
+    if capabilities is not None:
+        require_tool_capability(tools, capabilities, messages)
+        require_vision_capability(messages, capabilities)
+    instructions, input_items = serialize_llm_messages_to_openai_responses(
+        messages,
+        include_reasoning=should_pass_reasoning_option(effective_capabilities),
+    )
+    payload: dict[str, Any] = {
+        "model": model_name,
+        "input": input_items,
+    }
+    if instructions:
+        payload["instructions"] = instructions
+    if tools:
+        payload["tools"] = [serialize_tool_schema_to_openai_responses(tool) for tool in tools]
+    if stream:
+        payload["stream"] = True
+
+    ignored: dict[str, Any] = {}
+    for key, value in {**default_kwargs, **(call_kwargs or {})}.items():
+        if key == "response_format":
+            translated = _translate_response_format(value)
+            if translated is None:
+                ignored[key] = value
+            else:
+                payload["text"] = translated
+        elif key == "reasoning_effort":
+            if capabilities is not None and not should_pass_reasoning_option(capabilities):
+                ignored[key] = value
+            else:
+                payload["reasoning"] = {**payload.get("reasoning", {}), "effort": value}
+        elif key == "reasoning":
+            if capabilities is not None and not should_pass_reasoning_option(capabilities):
+                ignored[key] = value
+            else:
+                payload[key] = value
+        elif key == "extra_body" and isinstance(value, dict):
+            ignored[key] = value
+        elif key == "parallel_tool_calls":
+            if capabilities is not None and not should_pass_parallel_tool_calls(capabilities):
+                ignored[key] = value
+            else:
+                payload[key] = value
+        elif key == "max_output_tokens":
+            payload[key] = cap_max_output_tokens(value, effective_capabilities)
+        elif key in _RESPONSES_KWARGS:
+            payload[key] = value
+        else:
+            ignored[key] = value
+    return OpenAIResponsesRequest(payload=payload, ignored_kwargs=ignored)
+
+
+def serialize_llm_messages_to_openai_responses(
+    messages: list[LLMMessage],
+    *,
+    include_reasoning: bool = True,
+) -> tuple[str, list[dict[str, Any]]]:
+    instructions: list[str] = []
+    input_items: list[dict[str, Any]] = []
+    for message in messages:
+        if message.role == "system":
+            text = content_blocks_text(message.content, include_non_text_refs=True)
+            if text:
+                instructions.append(text)
+            continue
+        if message.role == "tool":
+            assert message.tool_result is not None
+            input_items.append(
+                {
+                    "type": "function_call_output",
+                    "call_id": message.tool_result.tool_call_id,
+                    "output": content_blocks_text(message.tool_result.content, include_non_text_refs=True),
+                }
+            )
+            continue
+
+        content = serialize_content_blocks_to_openai_responses(message.content)
+        if message.role == "assistant" and include_reasoning:
+            input_items.extend(serialize_reasoning_to_openai_responses(message.reasoning))
+        if content:
+            input_items.append({"role": message.role, "content": content})
+        if message.role == "assistant":
+            input_items.extend(serialize_tool_call_to_openai_responses(call) for call in message.tool_calls)
+    return "\n\n".join(instructions), input_items
+
+
+def serialize_reasoning_to_openai_responses(reasoning: ReasoningContent | None) -> list[dict[str, Any]]:
+    if reasoning is None:
+        return []
+    provider = reasoning.metadata.get("provider")
+    if provider is not None and provider != "openai_responses":
+        return []
+    blocks: list[dict[str, Any]] = []
+    for detail in reasoning.details or []:
+        if isinstance(detail, dict) and detail.get("type") == "reasoning":
+            blocks.append(dict(detail))
+    return blocks
+
+
+def serialize_content_blocks_to_openai_responses(blocks: list[ContentBlock]) -> list[dict[str, Any]]:
+    serialized: list[dict[str, Any]] = []
+    for block in blocks:
+        if isinstance(block, TextBlock):
+            if block.text:
+                serialized.append({"type": "input_text", "text": block.text})
+        elif isinstance(block, ImageBlock):
+            serialized.append(_serialize_image_block(block))
+    return serialized
+
+
+def serialize_tool_schema_to_openai_responses(tool: LLMToolSchema) -> dict[str, Any]:
+    return {
+        "type": "function",
+        "name": tool.name,
+        "description": tool.description,
+        "parameters": tool.input_schema,
+        "strict": bool(tool.raw["strict"]) if "strict" in tool.raw else False,
+    }
+
+
+def serialize_tool_call_to_openai_responses(call: LLMToolCall) -> dict[str, Any]:
+    return {
+        "type": "function_call",
+        "call_id": call.id,
+        "name": call.name,
+        "arguments": json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":")),
+    }
+
+
+def parse_openai_responses_response(raw: dict[str, Any]) -> LLMCallResult:
+    message = openai_responses_response_to_llm_message(raw)
+    return LLMCallResult(
+        usage=normalize_openai_responses_usage(raw.get("usage")),
+        message_raw=_llm_message_to_compat_raw(message),
+        message=message,
+    )
+
+
+def openai_responses_response_to_llm_message(raw: dict[str, Any]) -> LLMMessage:
+    text_parts: list[str] = []
+    tool_calls: list[LLMToolCall] = []
+    reasoning_details: list[dict[str, Any]] = []
+    for item in raw.get("output") or []:
+        if not isinstance(item, dict):
+            continue
+        item_type = item.get("type")
+        if item_type == "message":
+            for part in item.get("content") or []:
+                text = _response_content_part_text(part)
+                if text:
+                    text_parts.append(text)
+        elif item_type == "function_call":
+            arguments_raw = str(item.get("arguments") or "{}")
+            try:
+                arguments = json.loads(arguments_raw)
+            except json.JSONDecodeError:
+                arguments = {"_raw": arguments_raw}
+            if not isinstance(arguments, dict):
+                arguments = {"value": arguments}
+            call_id = str(item.get("call_id") or item.get("id") or "")
+            tool_calls.append(
+                LLMToolCall(
+                    id=call_id,
+                    name=str(item.get("name") or ""),
+                    arguments=arguments,
+                    raw=dict(item),
+                )
+            )
+        elif item_type == "reasoning":
+            reasoning_details.append(dict(item))
+
+    reasoning = (
+        ReasoningContent(details=reasoning_details, metadata={"provider": "openai_responses"})
+        if reasoning_details
+        else None
+    )
+    return LLMMessage(
+        role="assistant",
+        content=[TextBlock("".join(text_parts))] if text_parts else [],
+        reasoning=reasoning,
+        tool_calls=tool_calls,
+    )
+
+
+def _response_content_part_text(part: Any) -> str:
+    if not isinstance(part, dict):
+        return ""
+    part_type = part.get("type")
+    if part_type == "output_text":
+        return str(part.get("text") or "")
+    if part_type == "refusal":
+        return str(part.get("refusal") or part.get("text") or "")
+    return ""
+
+
+def parse_openai_responses_stream_event(
+    raw: dict[str, Any],
+    state: OpenAIResponsesStreamParseState,
+) -> list[StreamChunk]:
+    event_type = raw.get("type")
+    chunks: list[StreamChunk] = []
+    if event_type in {"response.output_text.delta", "response.refusal.delta"}:
+        chunks.append(StreamChunk(delta_type="text", text=str(raw.get("delta") or "")))
+    elif event_type in {"response.reasoning_text.delta", "response.reasoning_summary_text.delta"}:
+        chunks.append(
+            StreamChunk(delta_type="reasoning", text=str(raw.get("delta") or ""), reasoning_field="reasoning")
+        )
+    elif event_type in {"response.reasoning_text.done", "response.reasoning_summary_text.done"}:
+        text = raw.get("text") or raw.get("summary_text")
+        detail = {"type": event_type.removeprefix("response.")}
+        if text:
+            detail["text"] = text
+        state.reasoning_details.append(detail)
+    elif event_type == "response.output_item.added":
+        output_index = int(raw.get("output_index") or 0)
+        item = raw.get("item") if isinstance(raw.get("item"), dict) else {}
+        if item.get("type") == "function_call":
+            call_id = str(item.get("call_id") or item.get("id") or "")
+            name = str(item.get("name") or "")
+            state.tool_blocks[output_index] = {"id": call_id, "name": name, "arguments": "", "yielded_args": False}
+            chunks.append(StreamChunk(delta_type="tool_call", tool_index=output_index, tool_id=call_id, tool_name=name))
+        elif item.get("type") == "reasoning":
+            state.reasoning_blocks[output_index] = dict(item)
+    elif event_type == "response.output_item.done":
+        output_index = int(raw.get("output_index") or 0)
+        item = raw.get("item") if isinstance(raw.get("item"), dict) else {}
+        if item.get("type") == "reasoning":
+            state.reasoning_details.append(dict(item))
+            state.reasoning_blocks.pop(output_index, None)
+        elif not item and output_index in state.reasoning_blocks:
+            state.reasoning_details.append(dict(state.reasoning_blocks.pop(output_index)))
+    elif event_type == "response.function_call_arguments.delta":
+        output_index = int(raw.get("output_index") or 0)
+        block = state.tool_blocks.setdefault(
+            output_index,
+            {"id": "", "name": "", "arguments": "", "yielded_args": False},
+        )
+        delta = str(raw.get("delta") or "")
+        block["arguments"] = str(block.get("arguments") or "") + delta
+        block["yielded_args"] = True
+        chunks.append(StreamChunk(delta_type="tool_call", tool_index=output_index, tool_args=delta))
+    elif event_type == "response.function_call_arguments.done":
+        output_index = int(raw.get("output_index") or 0)
+        block = state.tool_blocks.setdefault(
+            output_index,
+            {"id": "", "name": "", "arguments": "", "yielded_args": False},
+        )
+        arguments = str(raw.get("arguments") or "")
+        if arguments and not block.get("yielded_args"):
+            chunks.append(StreamChunk(delta_type="tool_call", tool_index=output_index, tool_args=arguments))
+    elif event_type in {"response.completed", "response.incomplete"}:
+        response = raw.get("response") if isinstance(raw.get("response"), dict) else {}
+        state.finish_reason = str(response.get("status") or event_type.removeprefix("response."))
+        if isinstance(response.get("usage"), dict):
+            state.usage = normalize_openai_responses_usage(response["usage"])
+    elif event_type in {"response.failed", "error"}:
+        message = _openai_responses_stream_error_message(raw)
+        raise OpenAIResponsesStreamError(message)
+    return chunks
+
+
+def _openai_responses_stream_error_message(raw: dict[str, Any]) -> str:
+    error = raw.get("error") if isinstance(raw.get("error"), dict) else {}
+    response = raw.get("response") if isinstance(raw.get("response"), dict) else {}
+    response_error = response.get("error") if isinstance(response.get("error"), dict) else {}
+    return str(
+        error.get("message")
+        or error.get("code")
+        or response_error.get("message")
+        or response_error.get("code")
+        or raw.get("message")
+        or raw.get("code")
+        or "OpenAI Responses stream error"
+    )
+
+
+def finish_openai_responses_stream(state: OpenAIResponsesStreamParseState) -> StreamChunk:
+    return StreamChunk(
+        delta_type="done",
+        finish_reason=state.finish_reason,
+        reasoning_details=state.reasoning_details if state.reasoning_details else None,
+        usage=state.usage,
+    )
+
+
+def normalize_openai_responses_usage(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        return {}
+    if "prompt_tokens" in raw or "completion_tokens" in raw:
+        return dict(raw)
+    input_tokens = _int_token_count(raw.get("input_tokens"))
+    output_tokens = _int_token_count(raw.get("output_tokens"))
+    total_tokens = _int_token_count(raw.get("total_tokens")) or input_tokens + output_tokens
+    return {
+        "prompt_tokens": input_tokens,
+        "completion_tokens": output_tokens,
+        "total_tokens": total_tokens,
+    }
+
+
+def is_openai_responses_stream_transport_error(exc: Exception) -> bool:
+    cls = type(exc)
+    root_module = cls.__module__.split(".", 1)[0]
+    return cls.__name__ in _TRANSPORT_ERROR_NAMES and root_module in {"httpx", "httpcore", "openai"}
+
+
+def is_model_stream_delta(chunk: StreamChunk) -> bool:
+    return chunk.delta_type in {"text", "reasoning", "tool_call"}
+
+
+class OpenAIResponsesLLM(BaseLLM):
+    def __init__(
+        self,
+        model_name: str,
+        api_key: str,
+        base_url: str = DEFAULT_OPENAI_RESPONSES_BASE_URL,
+        *,
+        capabilities: ModelCapabilities | None = None,
+        **kwargs,
+    ):
+        super().__init__(
+            model_name,
+            api_key,
+            base_url,
+            capabilities=capabilities
+            or ModelCapabilities(
+                tool_calling=True,
+                json_mode=True,
+                structured_output=True,
+                reasoning=True,
+                vision=True,
+                stream_usage=True,
+                parallel_tool_calls=True,
+                context_window=200_000,
+            ),
+            **kwargs,
+        )
+        self.client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url)
+
+    async def generate(
+        self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
+    ) -> LLMCallResult:
+        request = build_openai_responses_request(
+            model_name=self.model_name,
+            default_kwargs=self.kwargs,
+            messages=messages,
+            tools=tools,
+            call_kwargs=kwargs,
+            capabilities=self.capabilities,
+        )
+        response = await self.client.responses.create(**request.payload)
+        return parse_openai_responses_response(response.model_dump())
+
+    async def generate_stream(
+        self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
+    ) -> AsyncIterator[StreamChunk]:
+        request = build_openai_responses_request(
+            model_name=self.model_name,
+            default_kwargs=self.kwargs,
+            messages=messages,
+            tools=tools,
+            stream=True,
+            call_kwargs=kwargs,
+            capabilities=self.capabilities,
+        )
+        stream = await self.client.responses.create(**request.payload)
+        state = OpenAIResponsesStreamParseState()
+        yielded_model_delta = False
+        try:
+            async for event in stream:
+                raw = event.model_dump() if hasattr(event, "model_dump") else dict(event)
+                for chunk in parse_openai_responses_stream_event(raw, state):
+                    yielded_model_delta = yielded_model_delta or is_model_stream_delta(chunk)
+                    yield chunk
+        except Exception as exc:
+            if yielded_model_delta and (
+                is_openai_responses_stream_transport_error(exc) or isinstance(exc, OpenAIResponsesStreamError)
+            ):
+                raise LLMStreamInterrupted(str(exc) or type(exc).__name__) from exc
+            raise
+
+        yield finish_openai_responses_stream(state)
+
+
+def _serialize_image_block(block: ImageBlock) -> dict[str, Any]:
+    if block.source == "url":
+        return {"type": "input_image", "image_url": block.uri, "detail": "auto"}
+    if block.source == "base64":
+        return {"type": "input_image", "image_url": f"data:{block.mime_type};base64,{block.data}", "detail": "auto"}
+    ref = block.artifact_id or block.uri
+    return {"type": "input_image", "file_id": ref, "detail": "auto"}
+
+
+def _translate_response_format(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    if value.get("type") == "json_object":
+        return {"format": {"type": "json_object"}}
+    if value.get("type") == "json_schema":
+        schema = value.get("json_schema")
+        if isinstance(schema, dict):
+            return {"format": _responses_json_schema_format(schema)}
+        return {"format": _responses_json_schema_format(value)}
+    return None
+
+
+def _responses_json_schema_format(schema: dict[str, Any]) -> dict[str, Any]:
+    if schema.get("type") == "json_schema" and "schema" in schema:
+        return dict(schema)
+    name = schema.get("name") or "structured_output"
+    raw_schema = schema.get("schema") or schema.get("parameters") or {}
+    result: dict[str, Any] = {
+        "type": "json_schema",
+        "name": str(name),
+        "schema": raw_schema,
+    }
+    if "description" in schema:
+        result["description"] = schema["description"]
+    if "strict" in schema:
+        result["strict"] = bool(schema["strict"])
+    return result
+
+
+def _llm_message_to_compat_raw(message: LLMMessage) -> dict[str, Any]:
+    content = content_blocks_text(message.content, include_non_text_refs=True) or None
+    raw: dict[str, Any] = {"role": "assistant", "content": content}
+    if message.tool_calls:
+        raw["tool_calls"] = [
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {
+                    "name": call.name,
+                    "arguments": json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":")),
+                },
+            }
+            for call in message.tool_calls
+        ]
+    return raw
+
+
+def _int_token_count(value: Any) -> int:
+    if value is None:
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0

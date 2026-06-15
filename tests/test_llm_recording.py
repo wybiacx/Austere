@@ -11,7 +11,14 @@ from austere.app.config import resolve_config
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import ModelCapabilities
-from austere.core.llm.errors import LLMStreamInterrupted
+from austere.core.llm.errors import LLMCapabilityError, LLMStreamInterrupted
+from austere.core.llm.messages import (
+    ImageBlock,
+    LLMMessage,
+    LLMToolResult,
+    ReasoningContent,
+    TextBlock,
+)
 from austere.core.llm.openai_compatible import (
     OpenAICompatibleLLM,
     StreamParseState,
@@ -333,6 +340,112 @@ def test_recording_llm_accepts_explicit_capabilities_in_replay_mode(tmp_path):
     )
 
     assert llm.capabilities == capabilities
+
+
+@pytest.mark.asyncio
+async def test_recording_llm_record_mode_applies_chat_capability_filters(tmp_path):
+    capabilities = ModelCapabilities(reasoning=False, parallel_tool_calls=False, max_output_tokens=1024)
+    wrapped = _FakeWrappedLLM(
+        [
+            {
+                "choices": [{"delta": {"content": "answer"}, "finish_reason": "stop"}],
+                "usage": {"total_tokens": 4},
+            }
+        ],
+        capabilities=capabilities,
+    )
+    wrapped.kwargs = {
+        "reasoning_effort": "high",
+        "extra_body": {"reasoning": {"effort": "medium"}, "foo": 1},
+        "parallel_tool_calls": True,
+        "max_tokens": 4096,
+    }
+    llm = OpenAICompatibleRecordingLLM(
+        provider="deepseek",
+        model_name="model",
+        config=LLMRecordingConfig(
+            mode="record",
+            fixture_name="stream",
+            fixture_dir=tmp_path / "fixtures",
+        ),
+        wrapped=wrapped,
+    )
+    messages = [
+        LLMMessage(
+            role="assistant",
+            content=[TextBlock("answer")],
+            reasoning=ReasoningContent(
+                text="hidden",
+                details=[{"type": "summary", "text": "hidden details"}],
+                metadata={"provider_field": "reasoning_content"},
+            ),
+        )
+    ]
+
+    [_ async for _ in llm.generate_stream(messages)]
+
+    call = wrapped.client.chat.completions.calls[0]
+    assert call["messages"] == [{"role": "assistant", "content": "answer"}]
+    assert "reasoning_effort" not in call
+    assert call["extra_body"] == {"foo": 1}
+    assert "parallel_tool_calls" not in call
+    assert call["max_tokens"] == 1024
+    fixture = json.loads((tmp_path / "fixtures" / "stream.json").read_text(encoding="utf-8"))
+    summary = fixture["entries"][0]["request_summary"]
+    assert "reasoning_effort" not in summary["kwargs_keys"]
+    assert "parallel_tool_calls" not in summary["kwargs_keys"]
+
+
+@pytest.mark.asyncio
+async def test_recording_llm_replay_rejects_historical_tool_loop_when_capability_disabled(tmp_path):
+    fixture_dir = tmp_path / "fixtures"
+    _write_fixture(fixture_dir / "stream.json", [])
+    llm = OpenAICompatibleRecordingLLM(
+        provider="deepseek",
+        model_name="model",
+        config=LLMRecordingConfig(
+            mode="replay",
+            fixture_name="stream",
+            fixture_dir=fixture_dir,
+            strict=False,
+        ),
+        capabilities=ModelCapabilities(tool_calling=False),
+    )
+    messages = [
+        LLMMessage(
+            role="tool",
+            content=[TextBlock("hi")],
+            tool_result=LLMToolResult(tool_call_id="call_1", content=[TextBlock("hi")]),
+        )
+    ]
+
+    with pytest.raises(LLMCapabilityError, match="tool calling"):
+        [_ async for _ in llm.generate_stream(messages)]
+
+
+@pytest.mark.asyncio
+async def test_recording_llm_replay_rejects_images_when_vision_capability_disabled(tmp_path):
+    fixture_dir = tmp_path / "fixtures"
+    _write_fixture(fixture_dir / "stream.json", [])
+    llm = OpenAICompatibleRecordingLLM(
+        provider="deepseek",
+        model_name="model",
+        config=LLMRecordingConfig(
+            mode="replay",
+            fixture_name="stream",
+            fixture_dir=fixture_dir,
+            strict=False,
+        ),
+        capabilities=ModelCapabilities(vision=False),
+    )
+
+    with pytest.raises(LLMCapabilityError, match="image input"):
+        [
+            _
+            async for _ in llm.generate_stream(
+                [LLMMessage(role="user", content=[ImageBlock(source="url", uri="https://example.test/image.png")])]
+            )
+        ]
 
 
 @pytest.mark.asyncio
@@ -659,8 +772,10 @@ class _FakeChat:
 class _FakeCompletions:
     def __init__(self, raw_chunks: list[dict] | Exception):
         self.raw_chunks = raw_chunks
+        self.calls: list[dict] = []
 
     async def create(self, **_kwargs):
+        self.calls.append(dict(_kwargs))
         if isinstance(self.raw_chunks, Exception):
             raise self.raw_chunks
 

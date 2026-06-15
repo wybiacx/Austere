@@ -25,6 +25,7 @@ class StreamChunk:
 class LLMCallResult:
     usage: dict[str, Any]
     message_raw: dict
+    message: LLMMessage | None = None
 
 
 class BaseLLM(ABC):

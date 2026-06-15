@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--provider",
         default="deepseek",
-        choices=["deepseek", "openrouter", "local", "anthropic"],
+        choices=["deepseek", "openrouter", "local", "anthropic", "openai"],
         help="LLM provider (default: deepseek)",
     )
     parser.add_argument(

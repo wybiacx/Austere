@@ -19,6 +19,7 @@ DEFAULT_MODELS = {
     "openrouter": "openai/gpt-5.4-mini",
     "local": "Qwen3.6-27B",
     "anthropic": "claude-sonnet-4-5",
+    "openai": "gpt-5.4-mini",
 }
 
 DEFAULT_TOKEN_BUDGETS = {
@@ -26,6 +27,7 @@ DEFAULT_TOKEN_BUDGETS = {
     "openrouter": 200_000,
     "local": 200_000,
     "anthropic": 200_000,
+    "openai": 200_000,
 }
 
 
@@ -78,6 +80,8 @@ def resolve_config(provider: str, model: str | None, *, require_api_key: bool = 
         api_key = "not-needed"
     elif provider == "anthropic":
         api_key = os.getenv("ANTHROPIC_API_KEY")
+    elif provider == "openai":
+        api_key = os.getenv("OPENAI_API_KEY")
     else:
         raise ValueError(f"Unknown provider: {provider}")
 
@@ -113,6 +117,8 @@ def resolve_config(provider: str, model: str | None, *, require_api_key: bool = 
     elif provider == "anthropic":
         llm_config["base_url"] = os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
         llm_config["max_tokens"] = int(os.getenv("ANTHROPIC_MAX_TOKENS", "4096"))
+    elif provider == "openai":
+        llm_config["base_url"] = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
 
     return llm_config
 

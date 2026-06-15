@@ -10,8 +10,12 @@ from typing import Any
 
 from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk
 from austere.core.llm.capabilities import ModelCapabilities
-from austere.core.llm.messages import LLMMessage, LLMToolSchema
-from austere.core.llm.openai_compatible import (
+from austere.core.llm.capability_policy import (
+    require_tool_capability,
+    require_vision_capability,
+    should_pass_reasoning_option,
+)
+from austere.core.llm.chat_completions_compatible import (
     OpenAICompatibleLLM,
     StreamParseState,
     _openai_messages,
@@ -24,6 +28,7 @@ from austere.core.llm.openai_compatible import (
     parse_chat_completion_stream_chunk,
     stream_interrupted_error,
 )
+from austere.core.llm.messages import LLMMessage, LLMToolSchema
 
 SCHEMA_VERSION = 1
 _CONTROL_KEYS = frozenset({"provider", "model_name", "api_key", "base_url"})
@@ -44,6 +49,12 @@ class LLMRecordingConfig:
     @property
     def path(self) -> Path:
         return Path(self.fixture_dir) / f"{self.fixture_name}.json"
+
+
+@dataclass(frozen=True)
+class _PreparedChatCompletionRecordingRequest:
+    client_kwargs: dict[str, Any]
+    request: dict[str, Any]
 
 
 class OpenAICompatibleRecordingLLM(BaseLLM):
@@ -81,50 +92,44 @@ class OpenAICompatibleRecordingLLM(BaseLLM):
     async def generate(
         self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
     ) -> LLMCallResult:
-        openai_messages = _openai_messages(messages)
-        openai_tools = _openai_tools(tools)
-        request = _request_metadata(
+        prepared = _prepare_chat_completion_recording_request(
             provider=self.provider,
             model=self.model_name,
             method="generate",
-            messages=openai_messages,
-            tools=openai_tools,
-            default_kwargs=self.kwargs,
+            model_name=self.wrapped.model_name if self.wrapped is not None else self.model_name,
+            messages=messages,
+            tools=tools,
+            default_kwargs=self.wrapped.kwargs if self.wrapped is not None else self.kwargs,
             call_kwargs=kwargs,
+            capabilities=self.capabilities,
         )
         if self.config.mode == "replay":
-            entry = self._next_replay_entry(request)
+            entry = self._next_replay_entry(prepared.request)
             return parse_chat_completion_response(dict(entry.get("raw_response") or {}))
 
         assert self.wrapped is not None
-        client_kwargs = build_chat_completion_kwargs(
-            model_name=self.wrapped.model_name,
-            default_kwargs=self.wrapped.kwargs,
-            messages=openai_messages,
-            tools=openai_tools,
-            call_kwargs=kwargs,
-        )
-        response = await self.wrapped.client.chat.completions.create(**client_kwargs)
+        response = await self.wrapped.client.chat.completions.create(**prepared.client_kwargs)
         raw = response.model_dump()
-        self._append_record_entry({**request, "raw_response": raw})
+        self._append_record_entry({**prepared.request, "raw_response": raw})
         return parse_chat_completion_response(raw)
 
     async def generate_stream(
         self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
     ) -> AsyncIterator[StreamChunk]:
-        openai_messages = _openai_messages(messages)
-        openai_tools = _openai_tools(tools)
-        request = _request_metadata(
+        prepared = _prepare_chat_completion_recording_request(
             provider=self.provider,
             model=self.model_name,
             method="generate_stream",
-            messages=openai_messages,
-            tools=openai_tools,
-            default_kwargs=self.kwargs,
+            model_name=self.wrapped.model_name if self.wrapped is not None else self.model_name,
+            messages=messages,
+            tools=tools,
+            default_kwargs=self.wrapped.kwargs if self.wrapped is not None else self.kwargs,
             call_kwargs=kwargs,
+            capabilities=self.capabilities,
+            stream=True,
         )
         if self.config.mode == "replay":
-            entry = self._next_replay_entry(request)
+            entry = self._next_replay_entry(prepared.request)
             state = StreamParseState(reasoning_details=[])
             for raw in entry.get("raw_stream_chunks") or []:
                 for chunk in parse_chat_completion_stream_chunk(dict(raw), state):
@@ -133,15 +138,7 @@ class OpenAICompatibleRecordingLLM(BaseLLM):
             return
 
         assert self.wrapped is not None
-        client_kwargs = build_chat_completion_kwargs(
-            model_name=self.wrapped.model_name,
-            default_kwargs=self.wrapped.kwargs,
-            messages=openai_messages,
-            tools=openai_tools,
-            stream=True,
-            call_kwargs=kwargs,
-        )
-        stream = await self.wrapped.client.chat.completions.create(**client_kwargs)
+        stream = await self.wrapped.client.chat.completions.create(**prepared.client_kwargs)
         raw_chunks: list[dict[str, Any]] = []
         parsed_chunks: list[dict[str, Any]] = []
         state = StreamParseState(reasoning_details=[])
@@ -162,7 +159,7 @@ class OpenAICompatibleRecordingLLM(BaseLLM):
         parsed_chunks.append(asdict(done))
         self._append_record_entry(
             {
-                **request,
+                **prepared.request,
                 "raw_stream_chunks": raw_chunks,
                 "expected_parsed_chunks": parsed_chunks,
             }
@@ -223,6 +220,54 @@ def default_llm_kwargs(llm_config: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in llm_config.items() if key not in _CONTROL_KEYS}
 
 
+def _prepare_chat_completion_recording_request(
+    *,
+    provider: str,
+    model: str,
+    method: str,
+    model_name: str,
+    messages: list[LLMMessage] | list[dict[str, Any]],
+    tools: list[LLMToolSchema] | list[dict[str, Any]] | None,
+    default_kwargs: dict[str, Any],
+    call_kwargs: dict[str, Any],
+    capabilities: ModelCapabilities,
+    stream: bool = False,
+) -> _PreparedChatCompletionRecordingRequest:
+    require_tool_capability(tools, capabilities, messages)
+    require_vision_capability(messages, capabilities)
+    openai_messages = _openai_messages(
+        messages,
+        include_reasoning=should_pass_reasoning_option(capabilities),
+    )
+    openai_tools = _openai_tools(tools)
+    client_kwargs = build_chat_completion_kwargs(
+        model_name=model_name,
+        default_kwargs=default_kwargs,
+        messages=openai_messages,
+        tools=openai_tools,
+        stream=stream,
+        call_kwargs=call_kwargs,
+        capabilities=capabilities,
+    )
+    request = _request_metadata(
+        provider=provider,
+        model=model,
+        method=method,
+        messages=client_kwargs["messages"],
+        tools=client_kwargs.get("tools"),
+        kwargs=_request_kwargs_from_client_kwargs(client_kwargs),
+    )
+    return _PreparedChatCompletionRecordingRequest(client_kwargs=client_kwargs, request=request)
+
+
+def _request_kwargs_from_client_kwargs(client_kwargs: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value
+        for key, value in client_kwargs.items()
+        if key not in {"model", "messages", "tools", "stream"}
+    }
+
+
 def _request_metadata(
     *,
     provider: str,
@@ -230,16 +275,18 @@ def _request_metadata(
     method: str,
     messages: list[dict],
     tools: list[dict] | None,
-    default_kwargs: dict[str, Any],
-    call_kwargs: dict[str, Any],
+    kwargs: dict[str, Any] | None = None,
+    default_kwargs: dict[str, Any] | None = None,
+    call_kwargs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    request_kwargs = kwargs if kwargs is not None else {**(default_kwargs or {}), **(call_kwargs or {})}
     request = {
         "method": method,
         "provider": provider,
         "model": model,
         "messages": messages,
         "tools": tools,
-        "kwargs": {**default_kwargs, **call_kwargs},
+        "kwargs": request_kwargs,
     }
     return {
         "provider": provider,

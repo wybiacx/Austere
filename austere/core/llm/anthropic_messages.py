@@ -9,6 +9,12 @@ import httpx
 
 from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk
 from austere.core.llm.capabilities import ModelCapabilities
+from austere.core.llm.capability_policy import (
+    cap_max_output_tokens,
+    require_tool_capability,
+    require_vision_capability,
+    should_pass_reasoning_option,
+)
 from austere.core.llm.errors import LLMStreamInterrupted
 from austere.core.llm.messages import (
     ImageBlock,
@@ -16,6 +22,7 @@ from austere.core.llm.messages import (
     LLMToolCall,
     LLMToolResult,
     LLMToolSchema,
+    ReasoningContent,
     TextBlock,
     normalize_messages,
     normalize_tools,
@@ -25,7 +32,6 @@ ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 DEFAULT_MAX_TOKENS = 4096
 _OPENAI_ONLY_KWARGS = frozenset({"response_format", "extra_body", "reasoning_effort", "stream_options"})
-_UNSUPPORTED_ANTHROPIC_KWARGS = frozenset({"thinking"})
 _ANTHROPIC_KWARGS = frozenset(
     {
         "max_tokens",
@@ -36,6 +42,7 @@ _ANTHROPIC_KWARGS = frozenset(
         "metadata",
         "service_tier",
         "tool_choice",
+        "thinking",
     }
 )
 _TRANSPORT_ERROR_NAMES = frozenset(
@@ -63,6 +70,7 @@ class AnthropicStreamParseState:
     finish_reason: str = ""
     usage: dict[str, Any] | None = None
     reasoning_details: list[dict[str, Any]] = field(default_factory=list)
+    reasoning_blocks: dict[int, dict[str, Any]] = field(default_factory=dict)
     tool_blocks: dict[int, dict[str, str]] = field(default_factory=dict)
 
 
@@ -82,13 +90,21 @@ def build_anthropic_messages_request(
     tools: list[LLMToolSchema] | list[dict[str, Any]] | None = None,
     stream: bool = False,
     call_kwargs: dict[str, Any] | None = None,
+    capabilities: ModelCapabilities | None = None,
 ) -> AnthropicRequest:
     llm_messages = _coerce_llm_messages(messages)
     llm_tools = _coerce_llm_tools(tools)
-    system, anthropic_messages = serialize_llm_messages_to_anthropic(llm_messages)
+    effective_capabilities = capabilities or ModelCapabilities()
+    if capabilities is not None:
+        require_tool_capability(llm_tools, capabilities, llm_messages)
+        require_vision_capability(llm_messages, capabilities)
+    system, anthropic_messages = serialize_llm_messages_to_anthropic(
+        llm_messages,
+        include_reasoning=should_pass_reasoning_option(effective_capabilities),
+    )
     payload: dict[str, Any] = {
         "model": model_name,
-        "max_tokens": DEFAULT_MAX_TOKENS,
+        "max_tokens": cap_max_output_tokens(DEFAULT_MAX_TOKENS, effective_capabilities),
         "messages": anthropic_messages,
     }
     if system:
@@ -100,8 +116,14 @@ def build_anthropic_messages_request(
 
     ignored: dict[str, Any] = {}
     for key, value in {**default_kwargs, **(call_kwargs or {})}.items():
-        if key in _OPENAI_ONLY_KWARGS or key in _UNSUPPORTED_ANTHROPIC_KWARGS:
+        if key in _OPENAI_ONLY_KWARGS:
             ignored[key] = value
+        elif key == "thinking" and capabilities is not None and not should_pass_reasoning_option(capabilities):
+            ignored[key] = value
+        elif key == "parallel_tool_calls":
+            ignored[key] = value
+        elif key == "max_tokens":
+            payload[key] = cap_max_output_tokens(value, effective_capabilities)
         elif key in _ANTHROPIC_KWARGS:
             payload[key] = value
         else:
@@ -109,7 +131,11 @@ def build_anthropic_messages_request(
     return AnthropicRequest(payload=payload, ignored_kwargs=ignored)
 
 
-def serialize_llm_messages_to_anthropic(messages: list[LLMMessage]) -> tuple[str, list[dict[str, Any]]]:
+def serialize_llm_messages_to_anthropic(
+    messages: list[LLMMessage],
+    *,
+    include_reasoning: bool = True,
+) -> tuple[str, list[dict[str, Any]]]:
     system_parts: list[str] = []
     serialized: list[dict[str, Any]] = []
     pending_tool_results: list[dict[str, Any]] = []
@@ -131,7 +157,10 @@ def serialize_llm_messages_to_anthropic(messages: list[LLMMessage]) -> tuple[str
             continue
 
         flush_tool_results()
-        content = serialize_content_blocks_to_anthropic(message.content)
+        content = []
+        if message.role == "assistant" and include_reasoning:
+            content.extend(serialize_reasoning_to_anthropic(message.reasoning))
+        content.extend(serialize_content_blocks_to_anthropic(message.content))
         if message.role == "assistant":
             content.extend(serialize_tool_call_to_anthropic(call) for call in message.tool_calls)
         if content:
@@ -160,6 +189,34 @@ def serialize_tool_schema_to_anthropic(tool) -> dict[str, Any]:
     }
 
 
+def serialize_reasoning_to_anthropic(reasoning: ReasoningContent | None) -> list[dict[str, Any]]:
+    if reasoning is None:
+        return []
+    if reasoning.metadata.get("provider") not in {None, "anthropic"}:
+        return []
+    blocks: list[dict[str, Any]] = []
+    details = reasoning.details or []
+    for detail in details:
+        if not isinstance(detail, dict):
+            continue
+        detail_type = detail.get("type")
+        if detail_type == "thinking":
+            block: dict[str, Any] = {
+                "type": "thinking",
+                "thinking": str(detail.get("thinking") if detail.get("thinking") is not None else reasoning.text),
+            }
+            if detail.get("signature"):
+                block["signature"] = str(detail["signature"])
+            blocks.append(block)
+        elif detail_type == "redacted_thinking":
+            block = {"type": "redacted_thinking"}
+            for key in ("data", "signature"):
+                if detail.get(key):
+                    block[key] = detail[key]
+            blocks.append(block)
+    return blocks
+
+
 def serialize_tool_call_to_anthropic(call: LLMToolCall) -> dict[str, Any]:
     return {
         "type": "tool_use",
@@ -185,7 +242,64 @@ def serialize_tool_result_to_anthropic(result: LLMToolResult) -> dict[str, Any]:
 
 def parse_anthropic_message_response(raw: dict[str, Any]) -> LLMCallResult:
     message = anthropic_response_to_openai_message(raw)
-    return LLMCallResult(usage=normalize_anthropic_usage(raw.get("usage")), message_raw=message)
+    return LLMCallResult(
+        usage=normalize_anthropic_usage(raw.get("usage")),
+        message_raw=message,
+        message=anthropic_response_to_llm_message(raw),
+    )
+
+
+def anthropic_response_to_llm_message(raw: dict[str, Any]) -> LLMMessage:
+    text_parts: list[str] = []
+    tool_calls: list[LLMToolCall] = []
+    reasoning_text_parts: list[str] = []
+    reasoning_details: list[dict[str, Any]] = []
+    for block in raw.get("content") or []:
+        if not isinstance(block, dict):
+            continue
+        block_type = block.get("type")
+        if block_type == "text":
+            text = block.get("text")
+            if text:
+                text_parts.append(str(text))
+        elif block_type == "tool_use":
+            input_value = block.get("input") if isinstance(block.get("input"), dict) else {}
+            tool_calls.append(
+                LLMToolCall(
+                    id=str(block.get("id") or ""),
+                    name=str(block.get("name") or ""),
+                    arguments=dict(input_value),
+                    raw=dict(block),
+                )
+            )
+        elif block_type == "thinking":
+            thinking = str(block.get("thinking") or "")
+            if thinking:
+                reasoning_text_parts.append(thinking)
+            detail = {"type": "thinking", "thinking": thinking}
+            if block.get("signature"):
+                detail["signature"] = str(block["signature"])
+            reasoning_details.append(detail)
+        elif block_type == "redacted_thinking":
+            detail = {"type": "redacted_thinking"}
+            for key in ("data", "signature"):
+                if block.get(key):
+                    detail[key] = block[key]
+            reasoning_details.append(detail)
+
+    reasoning = None
+    if reasoning_text_parts or reasoning_details:
+        reasoning = ReasoningContent(
+            text="".join(reasoning_text_parts),
+            details=reasoning_details or None,
+            metadata={"provider": "anthropic"},
+        )
+    return LLMMessage(
+        role="assistant",
+        content=[TextBlock("".join(text_parts))] if text_parts else [],
+        reasoning=reasoning,
+        tool_calls=tool_calls,
+    )
 
 
 def anthropic_response_to_openai_message(raw: dict[str, Any]) -> dict[str, Any]:
@@ -234,7 +348,8 @@ def parse_anthropic_stream_event(
     elif event_type == "content_block_start":
         index = int(raw.get("index") or 0)
         block = raw.get("content_block") if isinstance(raw.get("content_block"), dict) else {}
-        if block.get("type") == "tool_use":
+        block_type = block.get("type")
+        if block_type == "tool_use":
             tool_id = str(block.get("id") or "")
             tool_name = str(block.get("name") or "")
             state.tool_blocks[index] = {"id": tool_id, "name": tool_name}
@@ -246,6 +361,18 @@ def parse_anthropic_stream_event(
                     tool_name=tool_name,
                 )
             )
+        elif block_type == "thinking":
+            state.reasoning_blocks[index] = {
+                "type": "thinking",
+                "thinking": str(block.get("thinking") or ""),
+                "signature": str(block.get("signature") or ""),
+            }
+        elif block_type == "redacted_thinking":
+            detail = {"type": "redacted_thinking"}
+            for key in ("data", "signature"):
+                if block.get(key):
+                    detail[key] = block[key]
+            state.reasoning_blocks[index] = detail
     elif event_type == "content_block_delta":
         index = int(raw.get("index") or 0)
         delta = raw.get("delta") if isinstance(raw.get("delta"), dict) else {}
@@ -253,6 +380,8 @@ def parse_anthropic_stream_event(
         if delta_type == "text_delta":
             chunks.append(StreamChunk(delta_type="text", text=str(delta.get("text") or "")))
         elif delta_type == "thinking_delta":
+            block = state.reasoning_blocks.setdefault(index, {"type": "thinking", "thinking": "", "signature": ""})
+            block["thinking"] = str(block.get("thinking") or "") + str(delta.get("thinking") or "")
             chunks.append(
                 StreamChunk(delta_type="reasoning", text=str(delta.get("thinking") or ""), reasoning_field="thinking")
             )
@@ -267,7 +396,15 @@ def parse_anthropic_stream_event(
         elif delta_type == "signature_delta":
             signature = delta.get("signature")
             if signature:
-                state.reasoning_details.append({"type": "signature", "signature": signature})
+                block = state.reasoning_blocks.setdefault(index, {"type": "thinking", "thinking": "", "signature": ""})
+                block["signature"] = str(signature)
+    elif event_type == "content_block_stop":
+        index = int(raw.get("index") or 0)
+        block = state.reasoning_blocks.pop(index, None)
+        if block:
+            if block.get("type") == "thinking" and not block.get("thinking") and not block.get("signature"):
+                return chunks
+            state.reasoning_details.append(dict(block))
     elif event_type == "message_delta":
         delta = raw.get("delta") if isinstance(raw.get("delta"), dict) else {}
         if delta.get("stop_reason") is not None:
@@ -321,7 +458,22 @@ class AnthropicMessagesLLM(BaseLLM):
         capabilities: ModelCapabilities | None = None,
         **kwargs,
     ):
-        super().__init__(model_name, api_key, base_url, capabilities=capabilities, **kwargs)
+        super().__init__(
+            model_name,
+            api_key,
+            base_url,
+            capabilities=capabilities
+            or ModelCapabilities(
+                tool_calling=True,
+                json_mode=False,
+                reasoning=True,
+                vision=True,
+                stream_usage=True,
+                parallel_tool_calls=True,
+                context_window=200_000,
+            ),
+            **kwargs,
+        )
         self.client = httpx.AsyncClient(timeout=None)
 
     async def generate(
@@ -333,6 +485,7 @@ class AnthropicMessagesLLM(BaseLLM):
             messages=messages,
             tools=tools,
             call_kwargs=kwargs,
+            capabilities=self.capabilities,
         )
         response = await self.client.post(
             _messages_url(self.base_url),
@@ -352,6 +505,7 @@ class AnthropicMessagesLLM(BaseLLM):
             tools=tools,
             stream=True,
             call_kwargs=kwargs,
+            capabilities=self.capabilities,
         )
         state = AnthropicStreamParseState()
         yielded_model_delta = False

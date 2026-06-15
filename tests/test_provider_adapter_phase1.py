@@ -212,15 +212,15 @@ def test_phase1_anthropic_serializer_moves_system_and_regroups_tool_results():
     }
 
 
-def test_phase1_anthropic_request_filters_unsupported_thinking_kwarg():
+def test_phase1_anthropic_request_supports_thinking_kwarg():
     request = build_anthropic_messages_request(
         model_name="claude-test",
         default_kwargs={"thinking": {"type": "enabled", "budget_tokens": 1024}},
         messages=[{"role": "user", "content": "hello"}],
     )
 
-    assert "thinking" not in request.payload
-    assert request.ignored_kwargs == {"thinking": {"type": "enabled", "budget_tokens": 1024}}
+    assert request.payload["thinking"] == {"type": "enabled", "budget_tokens": 1024}
+    assert request.ignored_kwargs == {}
 
 
 def test_phase1_anthropic_stream_parser_maps_events_to_stream_chunks():
@@ -228,7 +228,14 @@ def test_phase1_anthropic_stream_parser_maps_events_to_stream_chunks():
     chunks = []
     raw_events = [
         {"type": "message_start", "message": {"usage": {"input_tokens": 5}}},
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+        },
         {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "plan"}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "sig_1"}},
+        {"type": "content_block_stop", "index": 0},
         {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "answer"}},
         {
             "type": "content_block_start",
@@ -240,7 +247,6 @@ def test_phase1_anthropic_stream_parser_maps_events_to_stream_chunks():
             "index": 1,
             "delta": {"type": "input_json_delta", "partial_json": '{"text":"hi"}'},
         },
-        {"type": "content_block_delta", "index": 2, "delta": {"type": "signature_delta", "signature": "sig_1"}},
         {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 7}},
     ]
     for raw in raw_events:
@@ -256,7 +262,7 @@ def test_phase1_anthropic_stream_parser_maps_events_to_stream_chunks():
     assert chunks[3].tool_args == '{"text":"hi"}'
     assert chunks[-1].finish_reason == "tool_use"
     assert chunks[-1].usage == {"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12}
-    assert chunks[-1].reasoning_details == [{"type": "signature", "signature": "sig_1"}]
+    assert chunks[-1].reasoning_details == [{"type": "thinking", "thinking": "plan", "signature": "sig_1"}]
 
 
 def test_phase1_anthropic_stream_parser_raises_on_error_event():

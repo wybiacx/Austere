@@ -14,7 +14,7 @@ from austere.core.artifacts import Artifact
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.instructions import InstructionBundle
-from austere.core.llm import SingleModelRouter, StreamChunk
+from austere.core.llm import ModelCapabilities, SingleModelRouter, StreamChunk
 from austere.core.llm.errors import LLMStreamInterrupted
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
@@ -174,6 +174,23 @@ def test_runtime_v2_execution_trust_active_reflects_server_args(tmp_path):
     assert runtime.execution_trust_active() is False
 
 
+@pytest.mark.asyncio
+async def test_runtime_v2_caps_token_budget_to_model_context_window(monkeypatch, tmp_path):
+    monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **_kwargs: CapabilityOnlyLLM())
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instructions=InstructionBundle(),
+        token_budget=1000,
+        run_store_path=tmp_path,
+    )
+
+    await runtime.start(approval_callback=None)
+    try:
+        assert runtime.token_budget == 128
+    finally:
+        await runtime.close()
+
+
 class FinalOnlyLLM:
     async def generate_stream(self, messages, tools=None):
         yield StreamChunk(delta_type="text", text="ok")
@@ -228,6 +245,27 @@ class RecordingStructLLM:
         self.calls.append((messages, tools, kwargs))
         yield StreamChunk(delta_type="text", text='{"ok":true}')
         yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
+
+
+class PromptOnlyStructLLM(RecordingStructLLM):
+    capabilities = ModelCapabilities(json_mode=False)
+
+
+class CancelingRouter:
+    def __init__(self, state):
+        self.state = state
+
+    async def acquire(self, node_id: str, purpose: str):
+        self.state.data[InterruptStateKey.USER_STOP_REQUESTED.value] = True
+        self.state.data[InterruptStateKey.CANCEL_REASON.value] = InterruptReason.USER_STOP.value
+        raise asyncio.CancelledError
+
+
+class CapabilityOnlyLLM:
+    capabilities = ModelCapabilities(context_window=128)
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        yield StreamChunk(delta_type="done")
 
 
 def test_runtime_v2_default_run_store_is_under_home_austere():
@@ -298,6 +336,63 @@ async def test_llm_struct_node_requests_json_object_response_format():
     assert result.output_text == '{"ok":true}'
     assert llm.calls[0][2]["response_format"] == {"type": "json_object"}
     assert [kind for kind, _payload in events if kind in {EventKind.TEXT_DELTA, EventKind.CONTENT}] == []
+
+
+@pytest.mark.asyncio
+async def test_llm_struct_node_degrades_when_provider_lacks_json_mode():
+    runtime = _make_runtime()
+    llm = PromptOnlyStructLLM()
+    node = LLMStructNode("plan_draft", SingleModelRouter(llm))
+    ctx = NodeContext(
+        window=ContextWindow(messages=[{"role": "system", "content": "Return JSON."}]),
+        memory=runtime.memory,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="plan_draft",
+        emit=lambda _kind, _payload: None,
+    )
+
+    result = await node.run(ctx)
+
+    assert result.output_text == '{"ok":true}'
+    assert "response_format" not in llm.calls[0][2]
+    assert result.message_metadata == {
+        0: {
+            "structured_output": {
+                "mode": "prompt_only",
+                "reason": "provider_json_mode_unsupported",
+            }
+        }
+    }
+
+
+@pytest.mark.asyncio
+async def test_llm_struct_node_user_stop_during_acquire_does_not_mask_cancel():
+    runtime = _make_runtime()
+    node = LLMStructNode("plan_draft", CancelingRouter(runtime.run.state))
+    ctx = NodeContext(
+        window=ContextWindow(messages=[{"role": "system", "content": "Return JSON."}]),
+        memory=runtime.memory,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="plan_draft",
+        emit=lambda _kind, _payload: None,
+    )
+
+    result = await node.run(ctx)
+
+    assert result.stop is True
+    assert result.output_text == ""
+    assert result.message_metadata == {
+        0: {
+            "interrupted": True,
+            "partial": False,
+            "reason": InterruptReason.USER_STOP.value,
+            "canceled_by": "user",
+        }
+    }
 
 
 @pytest.mark.asyncio

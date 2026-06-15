@@ -149,6 +149,7 @@ class AgentRuntimeV2:
     async def start(self, approval_callback) -> None:
         self.approval_callback = approval_callback
         self._llm = self._create_llm()
+        self._apply_llm_context_window()
         self.model_router = SingleModelRouter(self._llm)
         tool_mode = self._effective_tool_mode()
         cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
@@ -221,8 +222,8 @@ class AgentRuntimeV2:
         provider = str(self.llm_config["provider"])
         model_name = str(self.llm_config["model_name"])
         kwargs = default_llm_kwargs(self.llm_config)
-        if provider == "anthropic":
-            raise RuntimeError("LLM record/replay is not supported for anthropic yet")
+        if provider in {"anthropic", "openai"}:
+            raise RuntimeError(f"LLM record/replay is not supported for {provider} yet")
         if recording.mode == "replay":
             return OpenAICompatibleRecordingLLM(
                 provider=provider,
@@ -238,6 +239,18 @@ class AgentRuntimeV2:
             wrapped=LLMFactory.create_llm(**self.llm_config),
             default_kwargs=kwargs,
         )
+
+    def _apply_llm_context_window(self) -> None:
+        capabilities = getattr(self._llm, "capabilities", None)
+        context_window = getattr(capabilities, "context_window", None)
+        if context_window is None:
+            return
+        try:
+            limit = int(context_window)
+        except (TypeError, ValueError):
+            return
+        if limit > 0:
+            self.token_budget = min(self.token_budget, limit)
 
     def begin_turn(self, user_input: str) -> Run:
         self._cancel_pending_tool_calls_before_new_input()

@@ -207,11 +207,15 @@ def tool_observation_content(observation: ToolObservation) -> str:
     return content
 
 
-def serialize_llm_messages_to_openai_chat(messages: list[LLMMessage]) -> list[dict[str, Any]]:
-    return [serialize_llm_message_to_openai_chat(message) for message in messages]
+def serialize_llm_messages_to_openai_chat(
+    messages: list[LLMMessage],
+    *,
+    include_reasoning: bool = True,
+) -> list[dict[str, Any]]:
+    return [serialize_llm_message_to_openai_chat(message, include_reasoning=include_reasoning) for message in messages]
 
 
-def serialize_llm_message_to_openai_chat(message: LLMMessage) -> dict[str, Any]:
+def serialize_llm_message_to_openai_chat(message: LLMMessage, *, include_reasoning: bool = True) -> dict[str, Any]:
     if message.role == "tool":
         assert message.tool_result is not None
         return {
@@ -224,7 +228,7 @@ def serialize_llm_message_to_openai_chat(message: LLMMessage) -> dict[str, Any]:
         "role": message.role,
         "content": _blocks_to_openai_content(message.content),
     }
-    if message.reasoning is not None:
+    if include_reasoning and message.reasoning is not None:
         if message.reasoning.text:
             serialized[_openai_reasoning_field(message.reasoning)] = message.reasoning.text
         if message.reasoning.details:
