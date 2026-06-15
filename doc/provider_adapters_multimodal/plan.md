@@ -167,6 +167,10 @@ class LLMToolSchema:
 
 目标：先冻结现有运行语义，避免后续迁移时破坏 tool chain、reasoning 和 record/replay。
 
+状态：已落地。Phase 0 的 characterization tests 集中在
+`tests/test_provider_adapter_phase0_contracts.py`，并复用现有 context、runtime、recording
+测试。此阶段只冻结当前行为，不引入新 provider，不迁移主数据结构。
+
 改动：
 
 - 补或整理 characterization tests，覆盖当前 OpenAI-shaped 请求、stream parsing、
@@ -175,6 +179,44 @@ class LLMToolSchema:
   `ToolObservation.to_message()`、`NodeResult.messages` 的当前契约。
 - 明确旧 run snapshot 和旧 replay fixture 不作为兼容目标；这些测试用于保护语义，不用于
   保留旧数据格式。
+
+当前冻结契约：
+
+- Chat Completions 请求仍由 `build_chat_completion_kwargs()` 生成：
+  - `messages` 原样作为 OpenAI-shaped `list[dict]` 传入。
+  - `tools` 非 `None` 时原样作为 OpenAI function-calling schema 传入；`None` 时不写
+    `tools` key。
+  - `default_kwargs` 与 call kwargs 直接合并，call kwargs 覆盖默认值。
+  - streaming 请求只额外写入 `stream=True` 与默认
+    `stream_options={"include_usage": True}`。
+- DeepSeek、OpenRouter、local provider 都仍走 `OpenAICompatibleLLM` 的
+  Chat Completions 请求形状。Phase 1 之前不得把它们改成其他 wire shape。
+- Chat Completions stream parser 只把 `content` 解析为 text delta；`tool_calls[*].function.arguments`
+  聚合为 `StreamChunk(delta_type="tool_call").tool_args`，不得作为 text delta 显示。
+- reasoning delta 当前只识别 `reasoning_content` 和 `reasoning`，并通过
+  `StreamChunk.reasoning_field` 保留 provider 字段名。未知字段如 `thinking` 不进入
+  reasoning。
+- `LLMNode` 将 tool call delta 按 `tool_index` 聚合为
+  `austere.core.tools.call.ToolCall`：
+  - `ToolCall.arguments` 是原始 JSON 字符串。
+  - `ToolCall.raw` 和 persisted assistant message 使用 OpenAI `tool_calls` shape。
+  - active tool chain 中的 reasoning 与 `reasoning_details` 仍保留在当前 assistant
+    message 上，供下一轮工具结果后的 LLM 调用使用。
+- `RunState.pending_tool_calls` 是 LLM 到 ToolNode 的运行时协议：
+  - `NodeResult.tool_calls` 非空时替换 pending list。
+  - `NodeResult.tool_observations` 非空时清空 pending list。
+  - 普通 assistant message 不隐式修改 pending list。
+- `ToolNode` 消费 `ToolCall.arguments` 时按 JSON string 解析；解析失败时走当前错误
+  observation 路径，不改变 `ToolCall.arguments` 的类型契约。
+- `ToolObservation.to_message()` 仍输出 Chat Completions tool result：
+  `{"role": "tool", "tool_call_id": ..., "content": ...}`。artifact summary 会追加到
+  `content`，权威 tool result 仍存在 `ToolObservation.result`。
+- `NodeResult.messages` 仍是 provider-shaped dict list。`message_metadata` 按 message index
+  合并进 memory metadata；不要引入平行 message 抽象。
+- record/replay 的 request hash 覆盖 provider、model、messages、tools 与合并后的 kwargs；
+  fixture 只保存 summary 和 raw response/stream chunks，不保存完整 prompt 或 tool schema。
+- Phase 0 测试只保护“当前语义”。Phase 1+ 若 bump schema 或改 replay fixture，可重录或删除
+  旧 fixture；旧 run snapshot、旧 OpenAI-shaped memory 不作为新 runtime 的兼容目标。
 
 不改：
 
