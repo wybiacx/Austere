@@ -14,6 +14,7 @@ from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
 from austere.core.llm import LLMFactory, LLMRecordingConfig, ModelRouter, SingleModelRouter
+from austere.core.llm.messages import LLMMessage, llm_message_text
 from austere.core.llm.recording import OpenAICompatibleRecordingLLM, default_llm_kwargs
 from austere.core.persistence import (
     FileRunStore,
@@ -469,8 +470,8 @@ class AgentRuntimeV2:
             if item.get("kind") == "message":
                 content = item.get("content")
                 if isinstance(content, dict) and content.get("role") == "user":
-                    text = content.get("content")
-                    if isinstance(text, str) and text.strip():
+                    text = _snapshot_message_text(content)
+                    if text.strip():
                         return " ".join(text.split())[:160]
         return ""
 
@@ -479,9 +480,16 @@ class AgentRuntimeV2:
             if item.kind != ItemKind.MESSAGE:
                 continue
             content = item.content
+            if isinstance(content, LLMMessage):
+                if content.role != "user":
+                    continue
+                text = llm_message_text(content)
+                if text.strip():
+                    return " ".join(text.split())[:160]
+                continue
             if isinstance(content, dict) and content.get("role") == "user":
-                text = content.get("content")
-                if isinstance(text, str) and text.strip():
+                text = _snapshot_message_text(content)
+                if text.strip():
                     return " ".join(text.split())[:160]
         return ""
 
@@ -933,3 +941,18 @@ class AgentRuntimeV2:
             prompt_profile=compact_profile(),
         )
         return llm_context, compact_context
+
+
+def _snapshot_message_text(content: dict) -> str:
+    raw_content = content.get("content")
+    if isinstance(raw_content, str):
+        return raw_content
+    if not isinstance(raw_content, list):
+        return ""
+    parts: list[str] = []
+    for block in raw_content:
+        if isinstance(block, dict) and block.get("type") == "text":
+            text = block.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+    return "\n".join(parts)

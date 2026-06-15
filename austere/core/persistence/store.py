@@ -238,9 +238,12 @@ class FileRunStore:
         if checkpoint_dir.exists():
             for path in sorted(checkpoint_dir.glob("*.json")):
                 try:
-                    checkpoint = _decode_checkpoint(json.loads(path.read_text(encoding="utf-8")))
-                except Exception:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (json.JSONDecodeError, OSError):
                     continue
+                if str(data.get("checkpoint_id") or "") != checkpoint_id:
+                    continue
+                checkpoint = _decode_checkpoint(data)
                 if checkpoint.checkpoint_id == checkpoint_id:
                     return checkpoint
         raise FileNotFoundError(checkpoint_id)
@@ -427,10 +430,25 @@ def _snapshot_summary(snapshot: RunSnapshot) -> str:
         content = item.get("content")
         if not isinstance(content, dict) or content.get("role") != "user":
             continue
-        text = content.get("content")
-        if isinstance(text, str) and text.strip():
+        text = _snapshot_message_text(content)
+        if text.strip():
             return _compact_text(text)
     return ""
+
+
+def _snapshot_message_text(content: dict[str, Any]) -> str:
+    raw_content = content.get("content")
+    if isinstance(raw_content, str):
+        return raw_content
+    if not isinstance(raw_content, list):
+        return ""
+    parts: list[str] = []
+    for block in raw_content:
+        if isinstance(block, dict) and block.get("type") == "text":
+            text = block.get("text")
+            if isinstance(text, str):
+                parts.append(text)
+    return "\n".join(parts)
 
 
 def _compact_text(text: str, limit: int = 160) -> str:
@@ -454,6 +472,9 @@ def _encode_checkpoint(checkpoint: RunCheckpoint) -> dict[str, Any]:
 
 
 def _decode_checkpoint(data: dict[str, Any]) -> RunCheckpoint:
+    snapshot = snapshot_from_dict(data["snapshot"])
+    if snapshot.schema_version != SNAPSHOT_SCHEMA_VERSION:
+        raise SnapshotVersionError(f"unsupported snapshot schema version: {snapshot.schema_version}")
     return RunCheckpoint(
         checkpoint_id=str(data["checkpoint_id"]),
         run_id=str(data["run_id"]),
@@ -462,7 +483,7 @@ def _decode_checkpoint(data: dict[str, Any]) -> RunCheckpoint:
         created_at=float(data.get("created_at", 0.0)),
         summary=str(data.get("summary", "")),
         graph_metadata=_decode_value(data.get("graph_metadata", {})) or {},
-        snapshot=snapshot_from_dict(data["snapshot"]),
+        snapshot=snapshot,
     )
 
 

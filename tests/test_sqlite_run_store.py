@@ -13,6 +13,7 @@ from austere.core.persistence import (
     FileMutationOperation,
     PersistenceError,
     RunCheckpoint,
+    SnapshotVersionError,
     SQLiteRunStore,
     SQLiteToolInvocationJournal,
     WorkspaceMutation,
@@ -90,6 +91,17 @@ def _make_run(run_id: str = "run_sqlite") -> Run:
     return run
 
 
+def _encoded_user_message(text: str) -> dict:
+    return {
+        "role": "user",
+        "content": [{"type": "text", "text": text}],
+        "reasoning": None,
+        "tool_calls": [],
+        "tool_result": None,
+        "metadata": {},
+    }
+
+
 def test_sqlite_run_store_round_trips_run_state_memory_steps_events_and_artifacts(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     snapshot = snapshot_run(_make_run(), graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
@@ -146,7 +158,7 @@ def test_sqlite_run_store_save_replaces_snapshot_projection_rows(tmp_path):
     store.save(snapshot_run(clean_run, graph_name="react"))
 
     loaded = store.load("replace_projection")
-    assert [item["content"] for item in loaded.memory] == [{"role": "user", "content": "clean"}]
+    assert [item["content"] for item in loaded.memory] == [_encoded_user_message("clean")]
     assert loaded.artifacts == []
     assert loaded.steps == []
     assert loaded.events == []
@@ -651,13 +663,13 @@ def test_sqlite_run_store_checkpoint_markers_reconstruct_boundary_snapshots(tmp_
     assert (memory_refs, step_refs, run_event_refs) == (4, 1, 1)
     assert (memory_entities, step_entities) == (5, 1)
     assert [item["content"] for item in first_snapshot.memory if item["kind"] == "message"] == [
-        {"role": "user", "content": "make report"}
+        _encoded_user_message("make report")
     ]
     assert first_snapshot.steps[0]["inputs"]["messages"] == []
     assert first_snapshot.steps[0]["inputs"]["tools"] is None
     assert [item["content"] for item in second_snapshot.memory if item["kind"] == "message"] == [
-        {"role": "user", "content": "make report"},
-        {"role": "user", "content": "second"},
+        _encoded_user_message("make report"),
+        _encoded_user_message("second"),
     ]
     assert store.next_run_checkpoint_sequence(run.id) == 3
 
@@ -692,9 +704,9 @@ def test_sqlite_run_store_checkpoint_snapshot_is_independent_of_current_projecti
     loaded = store.load_run_checkpoint(checkpoint_snapshot.run_id, checkpoint.checkpoint_id).snapshot
     current = store.load(checkpoint_snapshot.run_id)
 
-    assert [item["content"] for item in current.memory] == [{"role": "user", "content": "current only"}]
+    assert [item["content"] for item in current.memory] == [_encoded_user_message("current only")]
     assert [item["content"] for item in loaded.memory if item["kind"] == "message"] == [
-        {"role": "user", "content": "make report"}
+        _encoded_user_message("make report")
     ]
     assert loaded.steps[0]["id"] == "step_1"
 
@@ -1039,6 +1051,28 @@ def test_agent_runtime_v2_latest_skips_unsupported_sqlite_schema_version(tmp_pat
 
     assert loaded.run_id == good_saved.run_id
     assert list(restored.memory.items())[0].content == {"role": "user", "content": "good"}
+
+
+def test_sqlite_run_store_checkpoint_load_rejects_unsupported_run_schema(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("checkpoint_old_schema")
+    snapshot = snapshot_run(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    store.save(snapshot)
+    checkpoint = RunCheckpoint(
+        checkpoint_id="cp_old_schema",
+        run_id=run.id,
+        sequence=1,
+        kind="turn_start",
+        snapshot=snapshot,
+        graph_metadata={"workspaces": ["/workspace"]},
+        summary="checkpoint",
+    )
+    store.save_run_checkpoint(checkpoint)
+    with sqlite3.connect(store.run_db_path(run.id)) as conn:
+        conn.execute("UPDATE run_meta SET schema_version = 999")
+
+    with pytest.raises(SnapshotVersionError, match="unsupported snapshot schema version"):
+        store.load_run_checkpoint(run.id, checkpoint.checkpoint_id)
 
 
 def test_sqlite_restored_run_replay_synthesizes_events_when_only_durable_events_remain(tmp_path):

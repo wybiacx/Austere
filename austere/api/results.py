@@ -8,6 +8,7 @@ from typing import Any
 from austere.api.types import AskResult, SDKArtifact, SDKMessage, SDKToolCall, SDKUsage
 from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.memory_store import ItemKind, MemoryItem
+from austere.core.llm.messages import LLMMessage, llm_message_text
 from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.run import Run
@@ -37,6 +38,13 @@ def _latest_answer(run: Run, steps: list[Step] | None = None) -> str:
         if step_ids is not None and item.metadata.get("step_id") not in step_ids:
             continue
         content = item.content
+        if isinstance(content, LLMMessage):
+            if content.role != "assistant" or content.tool_calls:
+                continue
+            text = _message_text(content)
+            if text:
+                return text
+            continue
         if not isinstance(content, dict) or content.get("role") != "assistant":
             continue
         if content.get("tool_calls"):
@@ -53,12 +61,15 @@ def _messages(run: Run) -> list[SDKMessage]:
         if _is_internal(item):
             continue
         content = item.content
-        if not isinstance(content, dict):
-            continue
-        role = content.get("role")
+        if isinstance(content, LLMMessage):
+            role = content.role
+        elif isinstance(content, dict):
+            role = content.get("role")
+        else:
+            role = None
         if role not in {"user", "assistant"}:
             continue
-        messages.append(SDKMessage(role=role, content=_message_text(content)))
+        messages.append(SDKMessage(role=str(role), content=_message_text(content)))
     return messages
 
 
@@ -66,7 +77,9 @@ def _is_internal(item: MemoryItem) -> bool:
     return bool(item.metadata.get("plan_internal"))
 
 
-def _message_text(message: dict[str, Any]) -> str:
+def _message_text(message: LLMMessage | dict[str, Any]) -> str:
+    if isinstance(message, LLMMessage):
+        return llm_message_text(message)
     content = message.get("content")
     if content is None:
         return ""

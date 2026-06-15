@@ -8,11 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from austere.core.context.memory_store import ItemKind
+from austere.core.llm.messages import LLMMessage, llm_message_text
 from austere.core.persistence.checkpoint import CheckpointKind, RunCheckpoint, RunCheckpointRecord, WorkspaceMutation
 from austere.core.persistence.codec import _encode_run_state, _encode_tool_result
+from austere.core.persistence.errors import SnapshotVersionError
 from austere.core.persistence.index_store import RunIndexStore
 from austere.core.persistence.run_data_store import RunDataStore
-from austere.core.persistence.snapshot import RunSnapshot
+from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot
 from austere.core.persistence.store import (
     SavedRunRecord,
     _compact_text,
@@ -93,7 +95,10 @@ class SQLiteRunStore:
             self.repair_orphan_run_indexes(run_id=run_id)
         if not self.index.run_exists(run_id):
             raise FileNotFoundError(run_id)
-        return self._open_data_store(run_id).load_snapshot()
+        snapshot = self._open_data_store(run_id).load_snapshot()
+        if snapshot.schema_version != SNAPSHOT_SCHEMA_VERSION:
+            raise SnapshotVersionError(f"unsupported snapshot schema version: {snapshot.schema_version}")
+        return snapshot
 
     def list(self) -> list[RunSnapshot]:
         self.repair_orphan_run_indexes()
@@ -167,7 +172,11 @@ class SQLiteRunStore:
         validate_run_id(run_id)
         if not self.index.run_exists(run_id):
             raise FileNotFoundError(run_id)
-        return self._open_data_store(run_id).load_run_checkpoint(checkpoint_id)
+        data = self._open_data_store(run_id)
+        snapshot = data.load_snapshot()
+        if snapshot.schema_version != SNAPSHOT_SCHEMA_VERSION:
+            raise SnapshotVersionError(f"unsupported snapshot schema version: {snapshot.schema_version}")
+        return data.load_run_checkpoint(checkpoint_id)
 
     def next_run_checkpoint_sequence(self, run_id: str) -> int:
         validate_run_id(run_id)
@@ -398,6 +407,13 @@ def _summary_from_run(run: Run) -> str:
         if item.kind != ItemKind.MESSAGE:
             continue
         content = item.content
+        if isinstance(content, LLMMessage):
+            if content.role != "user":
+                continue
+            text = llm_message_text(content)
+            if text.strip():
+                return _compact_text(text)
+            continue
         if not isinstance(content, dict) or content.get("role") != "user":
             continue
         text = content.get("content")

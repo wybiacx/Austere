@@ -431,6 +431,15 @@ projection；runtime output 和 memory 主体仍按 Phase 3 计划继续使用�
 
 目标：LLM 节点输出和持久化不再生成 OpenAI-shaped assistant dict。
 
+状态：已落地。实现集中在 `NodeResult.llm_messages`、`MemoryStore.append_message()`、
+`LLMNode` / `LLMStructNode` / plan 节点输出、message memory persistence codec、
+snapshot schema v2，以及 SDK/result、run summary、rollback 和 SQLite projection 的结构化
+message 读取路径。schema v2 full step input snapshot 只保存 `llm_messages` / `llm_tools`，
+deprecated `messages` / `tools` 投影清空；FileRunStore 和 SQLiteRunStore 的 checkpoint
+load 路径都会对旧 snapshot schema 抛明确 `SnapshotVersionError`。`NodeResult.messages`
+和 `LLMMessage.__getitem__()` / `get()` / dict-equality 仍作为 deprecated Chat Completions
+projection 过渡层保留。
+
 改动：
 
 - Phase 3 开始时 bump snapshot schema。新 runtime 明确拒绝旧 schema，不做旧 run

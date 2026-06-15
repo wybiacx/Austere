@@ -227,8 +227,8 @@ async def test_phase0_llm_node_aggregates_tool_call_contract_and_preserves_activ
         }
     ]
     assert events == [
-        (EventKind.THINKING_DELTA, {"text": "need ", "field": "reasoning_content"}),
-        (EventKind.THINKING_DELTA, {"text": "echo", "field": "reasoning_content"}),
+        (EventKind.THINKING_DELTA, {"text": "need ", "metadata": {"provider_field": "reasoning_content"}}),
+        (EventKind.THINKING_DELTA, {"text": "echo", "metadata": {"provider_field": "reasoning_content"}}),
     ]
 
 

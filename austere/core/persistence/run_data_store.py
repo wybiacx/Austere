@@ -111,7 +111,7 @@ class RunDataStore:
             self._attach_events(conn, "current_event_refs", steps)
             events = self._load_events(conn, "current_event_refs", scope="run")
         return RunSnapshot(
-            schema_version=SNAPSHOT_SCHEMA_VERSION,
+            schema_version=int(meta["schema_version"]),
             run_id=self.run_id,
             graph=SnapshotGraph(
                 name=str(meta["graph_name"]),

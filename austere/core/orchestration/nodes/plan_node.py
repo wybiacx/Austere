@@ -7,6 +7,7 @@ from dataclasses import replace
 from typing import Any
 
 from austere.core.llm import ModelRouter
+from austere.core.llm.messages import LLMMessage, TextBlock, serialize_llm_message_to_openai_chat
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
 from austere.core.orchestration.nodes.tool_node import ToolNode
@@ -58,8 +59,10 @@ class PlanDraftNode:
             decision = _parse_plan_decision(result.output_text)
         except ValueError as exc:
             if _consume_decision_parse_retry(ctx.state):
-                index = len(result.messages)
-                result.messages.append({"role": "user", "content": PLAN_DECISION_REPAIR_MESSAGE.format(error=exc)})
+                message = _user_message(PLAN_DECISION_REPAIR_MESSAGE.format(error=exc))
+                index = len(result.llm_messages or result.messages)
+                result.llm_messages.append(message)
+                result.messages.append(serialize_llm_message_to_openai_chat(message))
                 result.message_metadata[index] = {"plan_internal": True}
                 result.output_text = f"planner decision parse failed: {exc}"
                 result.outcome = "retry"
@@ -106,8 +109,8 @@ class PlanClarifyNode:
 
         if action == PlanClarificationAction.ANSWER and answer:
             store_plan_clarification_answer(ctx.state, answer)
-            return NodeResult(
-                messages=[{"role": "user", "content": _clarification_message(questions, answer)}],
+            return _message_result(
+                _clarification_message(questions, answer),
                 message_metadata={0: {"plan_internal": True}},
                 output_text=answer,
                 outcome="answered",
@@ -148,8 +151,8 @@ class PlanReviewNode:
 
         if action == PlanReviewAction.APPROVE:
             mark_plan_approved(ctx.state, plan_text)
-            return NodeResult(
-                messages=[{"role": "user", "content": APPROVED_PLAN_MESSAGE.format(plan_text=plan_text).strip()}],
+            return _message_result(
+                APPROVED_PLAN_MESSAGE.format(plan_text=plan_text).strip(),
                 message_metadata={0: {"react_context": True, "plan_approved": True, "approved_plan": plan_text}},
                 output_text="plan approved",
                 outcome="approved",
@@ -158,8 +161,8 @@ class PlanReviewNode:
         if action in {PlanReviewAction.REJECT, PlanReviewAction.CHAT}:
             store_plan_feedback(ctx.state, feedback)
             label = "reject" if action == PlanReviewAction.REJECT else "chat"
-            return NodeResult(
-                messages=[{"role": "user", "content": _feedback_message(label, feedback)}],
+            return _message_result(
+                _feedback_message(label, feedback),
                 message_metadata={0: {"plan_internal": True}},
                 output_text=feedback,
                 outcome="revise",
@@ -224,11 +227,33 @@ class PlanToolNode:
 
 
 def _mark_messages_plan_internal(result: NodeResult) -> None:
-    for index, _message in enumerate(result.messages):
+    count = len(result.llm_messages or result.messages)
+    for index in range(count):
         result.message_metadata[index] = {
             **result.message_metadata.get(index, {}),
             "plan_internal": True,
         }
+
+
+def _user_message(content: str) -> LLMMessage:
+    return LLMMessage(role="user", content=[TextBlock(content)] if content else [])
+
+
+def _message_result(
+    content: str,
+    *,
+    message_metadata: dict[int, dict[str, Any]],
+    output_text: str,
+    outcome: str,
+) -> NodeResult:
+    message = _user_message(content)
+    return NodeResult(
+        llm_messages=[message],
+        messages=[serialize_llm_message_to_openai_chat(message)],
+        message_metadata=message_metadata,
+        output_text=output_text,
+        outcome=outcome,
+    )
 
 
 def _parse_plan_decision(text: str) -> dict[str, Any]:

@@ -560,6 +560,21 @@ def test_runtime_save_run_creates_manual_save_checkpoint(tmp_path):
 
     checkpoints = runtime.list_checkpoints()
     assert [checkpoint.kind for checkpoint in checkpoints] == ["manual_save"]
+    assert checkpoints[0].summary == "manual save"
+
+
+def test_runtime_incremental_checkpoint_summary_reads_llm_message(tmp_path):
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        autosave=True,
+        run_store=SQLiteRunStore(tmp_path / "runs"),
+    )
+    runtime.memory.append_message({"role": "user", "content": "incremental summary"})
+
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+
+    assert checkpoint is not None
+    assert checkpoint.summary == "incremental summary"
 
 
 def test_file_run_store_autosave_checkpoint_does_not_create_manual_save(tmp_path):

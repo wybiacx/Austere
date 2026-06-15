@@ -8,6 +8,7 @@ from austere.core.context.builders.adaptive import COMPACT_TASK_MESSAGE, SUMMARY
 from austere.core.context.builders.full_history import FullHistoryBuilder
 from austere.core.context.memory_store import ItemKind
 from austere.core.llm import SingleModelRouter, StreamChunk
+from austere.core.llm.messages import LLMMessage
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.nodes import COMPACT_SYSTEM_PROMPT, SummarizeNode
 from austere.core.orchestration.nodes.summarize_node import normalize_summary_content
@@ -464,10 +465,11 @@ async def test_m3_adaptive_builder_reasoning_projection_does_not_mutate_memory()
 
     assert messages[1] == {"role": "assistant", "content": "answer"}
     stored_messages = [item.content for item in store.items(kind=ItemKind.MESSAGE)]
-    assert stored_messages[1] is message
-    assert stored_messages[1]["reasoning"] == "hidden"
-    assert stored_messages[1]["reasoning_content"] == "hidden deepseek"
-    assert stored_messages[1]["reasoning_details"] == [{"type": "summary", "text": "hidden details"}]
+    assert isinstance(stored_messages[1], LLMMessage)
+    assert stored_messages[1].reasoning is not None
+    assert stored_messages[1].reasoning.text == "hidden"
+    assert stored_messages[1].reasoning.details == [{"type": "summary", "text": "hidden details"}]
+    assert stored_messages[1].metadata["reasoning_content"] == "hidden deepseek"
 
 
 # ── SummarizeNode ────────────────────────────────────────────────────────────

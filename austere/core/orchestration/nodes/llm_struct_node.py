@@ -4,10 +4,16 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
-from austere.core.context.messages import is_legal_chat_message
 from austere.core.llm import ModelRouter
 from austere.core.llm.errors import LLMStreamInterrupted
+from austere.core.llm.messages import LLMMessage, serialize_llm_message_to_openai_chat
 from austere.core.orchestration.node import NodeContext, NodeResult
+from austere.core.orchestration.nodes.llm_node import (
+    _assistant_message,
+    _is_legal_llm_message,
+    _llm_tool_call_from_runtime,
+    _reasoning_delta_payload,
+)
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.interrupts import InterruptMessage, InterruptReason, InterruptStateKey
 from austere.core.runtime.step import Usage
@@ -53,7 +59,7 @@ class LLMStructNode:
                 elif chunk.delta_type == "reasoning":
                     reasoning += chunk.text
                     reasoning_field = reasoning_field or chunk.reasoning_field or "reasoning"
-                    ctx.emit(EventKind.THINKING_DELTA, {"text": chunk.text, "field": chunk.reasoning_field})
+                    ctx.emit(EventKind.THINKING_DELTA, _reasoning_delta_payload(chunk.text, chunk.reasoning_field))
                 elif chunk.delta_type == "tool_call":
                     tc = tool_calls.setdefault(
                         chunk.tool_index,
@@ -72,7 +78,8 @@ class LLMStructNode:
                 )
                 message = _interrupted_message(content, reasoning, reasoning_field, reasoning_details)
                 return NodeResult(
-                    messages=[message],
+                    llm_messages=[message],
+                    messages=[serialize_llm_message_to_openai_chat(message)],
                     message_metadata={0: _interrupted_metadata(content, reason)},
                     usage=Usage.from_dict(usage or {}),
                     output_text=content,
@@ -85,7 +92,8 @@ class LLMStructNode:
             reason = str(exc) or InterruptReason.STREAM_INTERRUPTED.value
             message = _stream_interrupted_message(content, reasoning, reasoning_field, reasoning_details)
             return NodeResult(
-                messages=[message],
+                llm_messages=[message],
+                messages=[serialize_llm_message_to_openai_chat(message)],
                 message_metadata={0: _stream_interrupted_metadata(content, reason)},
                 usage=Usage.from_dict(usage or {}),
                 output_text=content,
@@ -94,11 +102,6 @@ class LLMStructNode:
                 stop=True,
             )
 
-        message: dict[str, Any] = {"role": "assistant", "content": content or None}
-        if reasoning:
-            message[reasoning_field or "reasoning"] = reasoning
-        if reasoning_details:
-            message["reasoning_details"] = reasoning_details
         raw_tool_calls = list(tool_calls.values())
         pending_tool_calls = [
             ToolCall(
@@ -109,12 +112,19 @@ class LLMStructNode:
             )
             for tc in raw_tool_calls
         ]
-        if pending_tool_calls:
-            message["tool_calls"] = [tc.to_openai_tool_call() for tc in pending_tool_calls]
+        llm_tool_calls = [_llm_tool_call_from_runtime(call) for call in pending_tool_calls]
+        message = _assistant_message(
+            content=content,
+            reasoning=reasoning,
+            reasoning_field=reasoning_field,
+            reasoning_details=reasoning_details,
+            tool_calls=llm_tool_calls,
+        )
 
         outcome = self.outcome_extractor(content) if self.outcome_extractor else ""
         return NodeResult(
-            messages=[message] if is_legal_chat_message(message) else [],
+            llm_messages=[message] if _is_legal_llm_message(message) else [],
+            messages=[serialize_llm_message_to_openai_chat(message)] if _is_legal_llm_message(message) else [],
             usage=Usage.from_dict(usage or {}),
             output_text=content,
             reasoning=reasoning,
@@ -129,14 +139,14 @@ def _interrupted_message(
     reasoning: str,
     reasoning_field: str,
     reasoning_details: list[dict[str, Any]] | None,
-) -> dict[str, Any]:
+) -> LLMMessage:
     stopped_content = _append_stop_marker(content)
-    message: dict[str, Any] = {"role": "assistant", "content": stopped_content}
-    if reasoning:
-        message[reasoning_field or "reasoning"] = reasoning
-    if reasoning_details:
-        message["reasoning_details"] = reasoning_details
-    return message
+    return _assistant_message(
+        content=stopped_content,
+        reasoning=reasoning,
+        reasoning_field=reasoning_field,
+        reasoning_details=reasoning_details,
+    )
 
 
 def _append_stop_marker(content: str) -> str:
@@ -160,13 +170,13 @@ def _stream_interrupted_message(
     reasoning: str,
     reasoning_field: str,
     reasoning_details: list[dict[str, Any]] | None,
-) -> dict[str, Any]:
-    message: dict[str, Any] = {"role": "assistant", "content": _append_stream_interrupted_marker(content)}
-    if reasoning:
-        message[reasoning_field or "reasoning"] = reasoning
-    if reasoning_details:
-        message["reasoning_details"] = reasoning_details
-    return message
+) -> LLMMessage:
+    return _assistant_message(
+        content=_append_stream_interrupted_marker(content),
+        reasoning=reasoning,
+        reasoning_field=reasoning_field,
+        reasoning_details=reasoning_details,
+    )
 
 
 def _append_stream_interrupted_marker(content: str) -> str:

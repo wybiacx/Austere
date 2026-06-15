@@ -18,6 +18,7 @@ from austere.core.llm.messages import (
     LLMToolSchema,
     ReasoningContent,
     TextBlock,
+    normalize_message,
 )
 from austere.core.persistence.errors import SnapshotVersionError
 from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot, SnapshotGraph
@@ -187,6 +188,12 @@ def _decode_memory_item(data: dict[str, Any]) -> MemoryItem:
 
 
 def _encode_memory_content(kind: ItemKind, content: Any) -> Any:
+    if kind == ItemKind.MESSAGE:
+        if isinstance(content, LLMMessage):
+            return _encode_llm_message(content)
+        if isinstance(content, dict):
+            return _encode_llm_message(normalize_message(content))
+        raise SnapshotVersionError(f"unsupported message memory content: {type(content).__name__}")
     if kind == ItemKind.TOOL_RESULT:
         return _encode_tool_observation(content)
     if kind == ItemKind.ARTIFACT:
@@ -195,6 +202,10 @@ def _encode_memory_content(kind: ItemKind, content: Any) -> Any:
 
 
 def _decode_memory_content(kind: ItemKind, content: Any) -> Any:
+    if kind == ItemKind.MESSAGE:
+        if not isinstance(content, dict) or "tool_calls" not in content or not isinstance(content.get("content"), list):
+            raise SnapshotVersionError("unsupported message memory schema: expected LLMMessage")
+        return _decode_llm_message(content)
     if kind == ItemKind.TOOL_RESULT:
         return _decode_tool_observation(content)
     if kind == ItemKind.ARTIFACT:
@@ -302,8 +313,8 @@ def _encode_context_window(window: ContextWindow, *, input_mode: StepInputMode =
             ),
         }
     return {
-        "messages": _encode_value(window.messages),
-        "tools": _encode_value(window.tools),
+        "messages": [],
+        "tools": None,
         "llm_messages": [_encode_llm_message(message) for message in window.llm_messages],
         "llm_tools": (
             [_encode_llm_tool_schema(tool) for tool in window.llm_tools]

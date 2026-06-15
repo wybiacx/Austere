@@ -6,6 +6,7 @@ from typing import Any, Protocol
 
 from austere.core.context.memory_store import MemoryStore
 from austere.core.context.window import ContextWindow
+from austere.core.llm.messages import LLMMessage
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.run import RunState
 from austere.core.runtime.step import Usage
@@ -26,6 +27,8 @@ class NodeContext:
 
 @dataclass
 class NodeResult:
+    llm_messages: list[LLMMessage] = field(default_factory=list)
+    # Deprecated Chat Completions projection kept during the Phase 3 transition.
     messages: list[dict[str, Any]] = field(default_factory=list)
     message_metadata: dict[int, dict[str, Any]] = field(default_factory=dict)
     tool_observations: list[ToolObservation] = field(default_factory=list)

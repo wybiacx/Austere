@@ -73,6 +73,20 @@ class LLMMessage:
     def __getitem__(self, key: str) -> Any:
         return serialize_llm_message_to_openai_chat(self)[key]
 
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, dict):
+            return serialize_llm_message_to_openai_chat(self) == other
+        if not isinstance(other, LLMMessage):
+            return False
+        return (
+            self.role == other.role
+            and self.content == other.content
+            and self.reasoning == other.reasoning
+            and self.tool_calls == other.tool_calls
+            and self.tool_result == other.tool_result
+            and self.metadata == other.metadata
+        )
+
 
 @dataclass(frozen=True)
 class LLMToolSchema:

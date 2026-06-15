@@ -129,6 +129,11 @@ def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():
     snapshot = snapshot_run(run, graph_name="react", graph_version=1)
     encoded = snapshot_to_dict(snapshot)
     json.dumps(encoded)
+    encoded_inputs = encoded["steps"][0]["inputs"]
+    assert encoded_inputs["messages"] == []
+    assert encoded_inputs["tools"] is None
+    assert encoded_inputs["llm_messages"][0]["role"] == "user"
+    assert encoded_inputs["llm_tools"][0]["name"] == "make_artifact"
     restored = restore_run(snapshot)
 
     assert restored.id == run.id
@@ -264,6 +269,29 @@ def test_file_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_path
 
     assert mutation.tool_name == "update_file"
     assert mutation.operations[0].before_content == b"old"
+
+
+def test_file_run_store_checkpoint_load_rejects_unsupported_snapshot_schema(tmp_path):
+    store = FileRunStore(tmp_path / "runs")
+    run = _make_run()
+    snapshot = snapshot_run(run, graph_name="react")
+    store.save(snapshot)
+    checkpoint = RunCheckpoint(
+        checkpoint_id="cp_old_schema",
+        run_id=run.id,
+        sequence=1,
+        kind="turn_start",
+        snapshot=snapshot,
+        summary="make report",
+    )
+    store.save_run_checkpoint(checkpoint)
+    checkpoint_path = next((tmp_path / "runs" / run.id / "checkpoints").glob("*-cp_old_schema.json"))
+    data = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+    data["snapshot"]["schema_version"] = 999
+    checkpoint_path.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(SnapshotVersionError, match="unsupported snapshot schema version"):
+        store.load_run_checkpoint(run.id, checkpoint.checkpoint_id)
 
 
 def test_m5_file_tool_invocation_journal_marks_started_unknown_after_crash(tmp_path):

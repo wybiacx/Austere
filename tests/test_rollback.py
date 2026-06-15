@@ -31,6 +31,17 @@ from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.result import ToolResult
 
 
+def _encoded_user_message(text: str) -> dict:
+    return {
+        "role": "user",
+        "content": [{"type": "text", "text": text}],
+        "reasoning": None,
+        "tool_calls": [],
+        "tool_result": None,
+        "metadata": {},
+    }
+
+
 async def _started_runtime(tmp_path) -> AgentRuntimeV2:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -107,7 +118,7 @@ def test_in_memory_run_store_satisfies_incremental_protocol():
     assert snapshot.graph.name == "plannable_react"
     assert snapshot.graph.version == 2
     assert snapshot.graph.metadata == {"workspaces": ["/tmp/workspace"]}
-    assert snapshot.memory[0]["content"]["content"] == "hello"
+    assert snapshot.memory[0]["content"] == _encoded_user_message("hello")
 
     record = store.save_run_checkpoint_marker(
         run,
@@ -392,7 +403,7 @@ async def test_runtime_rollback_synchronizes_active_memory_and_sqlite_projection
     assert [item.content for item in runtime.memory.items()] == [{"role": "user", "content": "before"}]
     assert [item.content for item in runtime.run.memory.items()] == [{"role": "user", "content": "before"}]
     saved = runtime.run_store.load(runtime.run.id)
-    assert [item["content"] for item in saved.memory] == [{"role": "user", "content": "before"}]
+    assert [item["content"] for item in saved.memory] == [_encoded_user_message("before")]
     assert isinstance(runtime.run_store, SQLiteRunStore)
     with sqlite3.connect(runtime.run_store.run_db_path(runtime.run.id)) as conn:
         rows = conn.execute(
@@ -507,8 +518,8 @@ async def test_runtime_load_syncs_memory_to_latest_rollback_result(tmp_path):
     ]
     reloaded = restored.run_store.load(runtime.run.id)
     assert [item["content"] for item in reloaded.memory] == [
-        {"role": "user", "content": "before"},
-        {"role": "user", "content": "after rollback"},
+        _encoded_user_message("before"),
+        _encoded_user_message("after rollback"),
     ]
 
 
