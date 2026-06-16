@@ -5,7 +5,7 @@ import re
 import xml.etree.ElementTree as ET
 
 from austere.core.llm import ModelRouter
-from austere.core.llm.messages import LLMMessage, TextBlock, serialize_llm_message_to_openai_chat
+from austere.core.llm.messages import LLMMessage, TextBlock
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.step import Usage
@@ -37,7 +37,6 @@ class SummarizeNode:
         message = LLMMessage(role="assistant", content=[TextBlock(summary)] if summary else [])
         return NodeResult(
             llm_messages=[message],
-            messages=[serialize_llm_message_to_openai_chat(message)],
             usage=Usage.from_dict(usage or {}),
             output_text=summary,
             summary=summary,

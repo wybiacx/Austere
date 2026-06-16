@@ -11,7 +11,7 @@ from austere.core.artifacts import Artifact
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
-from austere.core.llm.messages import ImageBlock
+from austere.core.llm.messages import ImageBlock, LLMToolSchema
 from austere.core.persistence import (
     FileMutationOperation,
     PersistenceError,
@@ -31,11 +31,12 @@ from austere.core.tools.journal import ToolInvocationRecord, ToolInvocationStatu
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.result import ToolResult
+from tests.llm_helpers import llm_from_dict, llm_text
 
 
 def _make_run(run_id: str = "run_sqlite") -> Run:
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "make report"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "make report"}))
     artifact = Artifact(
         id="artifact_1",
         name="report.txt",
@@ -80,7 +81,9 @@ def _make_run(run_id: str = "run_sqlite") -> Run:
     step = Step(
         id="step_1",
         node_id="tools",
-        inputs=ContextWindow(messages=[{"role": "user", "content": "make report"}]),
+        inputs=ContextWindow(
+            llm_messages=[llm_from_dict(message) for message in [{"role": "user", "content": "make report"}]]
+        ),
         output=StepOutput(tool_observations=[observation]),
         usage=Usage(prompt_tokens=10, completion_tokens=2, total_tokens=12),
         duration_ms=20,
@@ -122,8 +125,8 @@ def test_sqlite_run_store_round_trips_run_state_memory_steps_events_and_artifact
         ItemKind.SUMMARY,
     ]
     assert restored.artifacts.get("artifact_1").content == b"report bytes"
-    assert restored.state.steps[0].inputs.messages == []
-    assert restored.state.steps[0].inputs.tools is None
+    assert restored.state.steps[0].inputs.llm_messages == []
+    assert restored.state.steps[0].inputs.llm_tools is None
     assert restored.state.steps[0].inputs.estimated_tokens == 0
     assert restored.state.steps[0].events == []
     assert [event.kind for event in restored.events] == [EventKind.RUN_PAUSED]
@@ -154,7 +157,7 @@ def test_sqlite_run_store_save_replaces_snapshot_projection_rows(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     store.save(snapshot_run(_make_run("replace_projection"), graph_name="react"))
     clean_memory = MemoryStore()
-    clean_memory.append_message({"role": "user", "content": "clean"})
+    clean_memory.append_message(llm_from_dict({"role": "user", "content": "clean"}))
     clean_run = Run(id="replace_projection", memory=clean_memory)
     clean_run.state.current_node = "human"
 
@@ -535,7 +538,7 @@ def test_sqlite_run_store_incremental_checkpoint_appends_new_runtime_rows(tmp_pa
     run = _make_run("checkpoint")
 
     store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
-    run.memory.append_message({"role": "user", "content": "second"})
+    run.memory.append_message(llm_from_dict({"role": "user", "content": "second"}))
     run_event = Event(
         run_id="checkpoint",
         step_id="",
@@ -549,16 +552,16 @@ def test_sqlite_run_store_incremental_checkpoint_appends_new_runtime_rows(tmp_pa
 
     restored = restore_run(store.load("checkpoint"))
 
-    assert [item.content for item in restored.memory.items(kind=ItemKind.MESSAGE)] == [
-        {"role": "user", "content": "make report"},
-        {"role": "user", "content": "second"},
+    assert [llm_text(item.content) for item in restored.memory.items(kind=ItemKind.MESSAGE)] == [
+        "make report",
+        "second",
     ]
     assert [event.kind for event in restored.events] == [
         EventKind.RUN_PAUSED,
         EventKind.RUN_COMPLETED,
     ]
     assert store.list_records()[0].summary == "<summary>report created</summary>"
-    assert restored.state.steps[0].inputs.messages == []
+    assert restored.state.steps[0].inputs.llm_messages == []
 
 
 def test_sqlite_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_path):
@@ -628,7 +631,7 @@ def test_sqlite_run_store_checkpoint_markers_reconstruct_boundary_snapshots(tmp_
         created_at=10.0,
     )
 
-    run.memory.append_message({"role": "user", "content": "second"})
+    run.memory.append_message(llm_from_dict({"role": "user", "content": "second"}))
     store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
     store.save_run_checkpoint_marker(
         run,
@@ -668,8 +671,10 @@ def test_sqlite_run_store_checkpoint_markers_reconstruct_boundary_snapshots(tmp_
     assert [item["content"] for item in first_snapshot.memory if item["kind"] == "message"] == [
         _encoded_user_message("make report")
     ]
-    assert first_snapshot.steps[0]["inputs"]["messages"] == []
-    assert first_snapshot.steps[0]["inputs"]["tools"] is None
+    assert first_snapshot.steps[0]["inputs"]["llm_messages"] == []
+    assert first_snapshot.steps[0]["inputs"]["llm_tools"] is None
+    assert "messages" not in first_snapshot.steps[0]["inputs"]
+    assert "tools" not in first_snapshot.steps[0]["inputs"]
     assert [item["content"] for item in second_snapshot.memory if item["kind"] == "message"] == [
         _encoded_user_message("make report"),
         _encoded_user_message("second"),
@@ -699,7 +704,7 @@ def test_sqlite_run_store_checkpoint_snapshot_is_independent_of_current_projecti
     store.save(checkpoint_snapshot)
     store.save_run_checkpoint(checkpoint)
     current_memory = MemoryStore()
-    current_memory.append_message({"role": "user", "content": "current only"})
+    current_memory.append_message(llm_from_dict({"role": "user", "content": "current only"}))
     current_run = Run(id=checkpoint_snapshot.run_id, memory=current_memory)
     current_run.state.current_node = "human"
     store.save(snapshot_run(current_run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]}))
@@ -958,7 +963,7 @@ def test_agent_runtime_v2_checkpoint_uses_incremental_sqlite_store(tmp_path):
         autosave=True,
         run_store=store,
     )
-    runtime.memory.append_message({"role": "user", "content": "checkpoint only"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "checkpoint only"}))
 
     def fail_snapshot(**_kwargs):
         raise AssertionError("full runtime snapshot should not be used for SQLite autosave checkpoints")
@@ -967,7 +972,7 @@ def test_agent_runtime_v2_checkpoint_uses_incremental_sqlite_store(tmp_path):
     runtime.checkpoint_run()
     loaded = restore_run(store.load(runtime.run.id))
 
-    assert list(loaded.memory.items())[0].content == {"role": "user", "content": "checkpoint only"}
+    assert llm_text(list(loaded.memory.items())[0].content) == "checkpoint only"
     assert runtime.list_checkpoints() == []
 
 
@@ -980,14 +985,18 @@ def test_sqlite_autosave_skips_node_boundary_and_lightweights_step_inputs(tmp_pa
     )
     long_text = "long-context-" + ("x" * 10_000)
     for index in range(3):
-        runtime.memory.append_message({"role": "user", "content": f"{long_text}-{index}"})
+        runtime.memory.append_message(llm_from_dict({"role": "user", "content": f"{long_text}-{index}"}))
         runtime.run.state.steps.append(
             Step(
                 id=f"step_{index}",
                 node_id="llm",
                 inputs=ContextWindow(
-                    messages=[{"role": "user", "content": f"{long_text}-{index}"}],
-                    tools=[{"name": "large_tool", "description": long_text}],
+                    llm_messages=[
+                        llm_from_dict(message) for message in [{"role": "user", "content": f"{long_text}-{index}"}]
+                    ],
+                    llm_tools=[
+                        LLMToolSchema(name="large_tool", description=long_text, input_schema={"type": "object"})
+                    ],
                     estimated_tokens=100 + index,
                     truncation_report=TruncationReport(
                         original_tokens=200 + index,
@@ -1005,8 +1014,8 @@ def test_sqlite_autosave_skips_node_boundary_and_lightweights_step_inputs(tmp_pa
     loaded = restore_run(store.load(runtime.run.id))
 
     assert runtime.list_checkpoints() == []
-    assert loaded.state.steps[-1].inputs.messages == []
-    assert loaded.state.steps[-1].inputs.tools is None
+    assert loaded.state.steps[-1].inputs.llm_messages == []
+    assert loaded.state.steps[-1].inputs.llm_tools is None
     assert loaded.state.steps[-1].inputs.estimated_tokens == 102
     assert loaded.state.steps[-1].inputs.truncation_report is not None
     assert loaded.state.steps[-1].inputs.truncation_report.original_tokens == 202
@@ -1036,14 +1045,14 @@ def test_agent_runtime_v2_uses_injected_sqlite_store_and_latest_workspace_match(
         instruction_cwd=first_workspace,
         run_store=store,
     )
-    first.memory.append_message({"role": "user", "content": "first"})
+    first.memory.append_message(llm_from_dict({"role": "user", "content": "first"}))
     first_saved = first.save_run()
     second = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         instruction_cwd=second_workspace,
         run_store=store,
     )
-    second.memory.append_message({"role": "user", "content": "second"})
+    second.memory.append_message(llm_from_dict({"role": "user", "content": "second"}))
     second.save_run()
 
     restored = AgentRuntimeV2(
@@ -1055,7 +1064,7 @@ def test_agent_runtime_v2_uses_injected_sqlite_store_and_latest_workspace_match(
 
     assert loaded.run_id == first_saved.run_id
     assert restored.latest_run_used_workspace_fallback is False
-    assert list(restored.memory.items())[0].content == {"role": "user", "content": "first"}
+    assert llm_text(list(restored.memory.items())[0].content) == "first"
 
 
 def test_agent_runtime_v2_latest_skips_unsupported_sqlite_schema_version(tmp_path):
@@ -1067,14 +1076,14 @@ def test_agent_runtime_v2_latest_skips_unsupported_sqlite_schema_version(tmp_pat
         instruction_cwd=workspace,
         run_store=store,
     )
-    bad.memory.append_message({"role": "user", "content": "bad"})
+    bad.memory.append_message(llm_from_dict({"role": "user", "content": "bad"}))
     bad_saved = bad.save_run()
     good = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         instruction_cwd=workspace,
         run_store=store,
     )
-    good.memory.append_message({"role": "user", "content": "good"})
+    good.memory.append_message(llm_from_dict({"role": "user", "content": "good"}))
     good_saved = good.save_run()
     with sqlite3.connect(store.db_path) as conn:
         conn.execute(
@@ -1090,7 +1099,7 @@ def test_agent_runtime_v2_latest_skips_unsupported_sqlite_schema_version(tmp_pat
     loaded = restored.load_latest_run()
 
     assert loaded.run_id == good_saved.run_id
-    assert list(restored.memory.items())[0].content == {"role": "user", "content": "good"}
+    assert llm_text(list(restored.memory.items())[0].content) == "good"
 
 
 def test_sqlite_run_store_checkpoint_load_rejects_unsupported_run_schema(tmp_path):

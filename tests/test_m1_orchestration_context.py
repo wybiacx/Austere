@@ -23,6 +23,7 @@ from austere.core.orchestration.spec import CompiledGraph
 from austere.core.runtime.run import Run
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
+from tests.llm_helpers import llm_from_dict, llm_text
 
 
 class WorkGraphLLM:
@@ -30,16 +31,16 @@ class WorkGraphLLM:
         self.calls = []
 
     async def generate_stream(self, messages, tools=None):
-        system = messages[0]["content"]
+        system = llm_text(messages[0])
         self.calls.append((system, messages, tools))
         if system == "PREPARE":
             assert tools is None
-            assert messages[-1]["content"] == "make a test plan"
+            assert llm_text(messages[-1]) == "make a test plan"
             yield StreamChunk(delta_type="text", text="<ready>prepared</ready>")
         elif system == "WORK":
             assert tools is not None
-            if not any(message.get("role") == "tool" for message in messages):
-                assert messages[1]["content"] == "<ready>prepared</ready>"
+            if not any(message.role == "tool" for message in messages):
+                assert llm_text(messages[1]) == "<ready>prepared</ready>"
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="call_1")
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="echo")
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"text": "ran"}')
@@ -47,8 +48,8 @@ class WorkGraphLLM:
                 yield StreamChunk(delta_type="text", text="<done>ran</done>")
         elif system == "FINISH":
             assert tools is None
-            assert "ran" in messages[1]["content"]
-            assert "old execution" not in messages[1]["content"]
+            assert "ran" in llm_text(messages[1])
+            assert "old execution" not in llm_text(messages[1])
             yield StreamChunk(delta_type="text", text="<summary>complete</summary>")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
@@ -59,11 +60,11 @@ class ReviewGraphLLM:
         self.rewrite_inputs = []
 
     async def generate_stream(self, messages, tools=None):
-        system = messages[0]["content"]
+        system = llm_text(messages[0])
         if system == "DRAFT":
             assert tools is not None
-            assert messages[1]["content"] == "answer this carefully"
-            if not any(message.get("role") == "tool" for message in messages):
+            assert llm_text(messages[1]) == "answer this carefully"
+            if not any(message.role == "tool" for message in messages):
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="draft_call")
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="echo")
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"text": "fact"}')
@@ -71,12 +72,12 @@ class ReviewGraphLLM:
                 yield StreamChunk(delta_type="text", text="<done>draft with fact</done>")
         elif system == "REVIEW":
             assert tools is None
-            self.review_inputs.append(messages[1]["content"])
+            self.review_inputs.append(llm_text(messages[1]))
             yield StreamChunk(delta_type="text", text="<review>Improve it</review>")
         elif system == "REWRITE":
             assert tools is not None
-            self.rewrite_inputs.append(messages[1]["content"])
-            if not any(message.get("role") == "tool" for message in messages):
+            self.rewrite_inputs.append(llm_text(messages[1]))
+            if not any(message.role == "tool" for message in messages):
                 call_id = f"rewrite_call_{len(self.rewrite_inputs)}"
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id=call_id)
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="echo")
@@ -118,11 +119,11 @@ def _work_route(run: Run, _current: str, result: NodeResult) -> str:
     return "loop"
 
 
-def _work_messages(store: MemoryStore, run_id: str | None) -> list[dict]:
+def _work_messages(store: MemoryStore, run_id: str | None):
     prepared = latest_node_text(store, "prepare", run_id)
     return [
-        {"role": "system", "content": "WORK"},
-        {"role": "user", "content": prepared},
+        llm_from_dict({"role": "system", "content": "WORK"}),
+        llm_from_dict({"role": "user", "content": prepared}),
         *phase_history_messages(
             store,
             message_node_id="work",
@@ -132,10 +133,10 @@ def _work_messages(store: MemoryStore, run_id: str | None) -> list[dict]:
     ]
 
 
-def _finish_messages(store: MemoryStore, run_id: str | None) -> list[dict]:
+def _finish_messages(store: MemoryStore, run_id: str | None):
     return [
-        {"role": "system", "content": "FINISH"},
-        {"role": "user", "content": all_node_text(store, "work", run_id)},
+        llm_from_dict({"role": "system", "content": "FINISH"}),
+        llm_from_dict({"role": "user", "content": all_node_text(store, "work", run_id)}),
     ]
 
 
@@ -162,8 +163,8 @@ def _build_work_graph(llm: WorkGraphLLM, tool_executor: ToolExecutor) -> Compile
         {
             "prepare": PolicyContextBuilder(
                 build_messages=lambda store, _run_id: [
-                    {"role": "system", "content": "PREPARE"},
-                    {"role": "user", "content": latest_user_text(store)},
+                    llm_from_dict({"role": "system", "content": "PREPARE"}),
+                    llm_from_dict({"role": "user", "content": latest_user_text(store)}),
                 ]
             ),
             "work": PolicyContextBuilder(
@@ -203,12 +204,12 @@ def _current_answer(store: MemoryStore, run_id: str | None) -> str:
     return latest_any_node_text(store, ["draft", "rewrite"], run_id)
 
 
-def _rewrite_messages(store: MemoryStore, run_id: str | None) -> list[dict]:
+def _rewrite_messages(store: MemoryStore, run_id: str | None):
     answer = _current_answer(store, run_id)
     review = latest_node_text(store, "review", run_id)
     return [
-        {"role": "system", "content": "REWRITE"},
-        {"role": "user", "content": f"{answer}\n\n{review}"},
+        llm_from_dict({"role": "system", "content": "REWRITE"}),
+        llm_from_dict({"role": "user", "content": f"{answer}\n\n{review}"}),
         *phase_history_messages(
             store,
             message_node_id="rewrite",
@@ -256,8 +257,8 @@ def _build_review_graph(
         {
             "draft": PolicyContextBuilder(
                 build_messages=lambda store, run_id: [
-                    {"role": "system", "content": "DRAFT"},
-                    {"role": "user", "content": latest_user_text(store)},
+                    llm_from_dict({"role": "system", "content": "DRAFT"}),
+                    llm_from_dict({"role": "user", "content": latest_user_text(store)}),
                     *phase_history_messages(
                         store,
                         message_node_id="draft",
@@ -270,8 +271,8 @@ def _build_review_graph(
             "draft_tools": NullContextBuilder(),
             "review": PolicyContextBuilder(
                 build_messages=lambda store, run_id: [
-                    {"role": "system", "content": "REVIEW"},
-                    {"role": "user", "content": _current_answer(store, run_id)},
+                    llm_from_dict({"role": "system", "content": "REVIEW"}),
+                    llm_from_dict({"role": "user", "content": _current_answer(store, run_id)}),
                 ]
             ),
             "rewrite": PolicyContextBuilder(
@@ -291,10 +292,10 @@ def _build_review_graph(
 @pytest.mark.asyncio
 async def test_policy_context_graph_runs_tool_loop_and_filters_history_by_run_id():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "old task"})
-    memory.append_message({"role": "user", "content": "make a test plan"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "old task"}))
+    memory.append_message(llm_from_dict({"role": "user", "content": "make a test plan"}))
     memory.append_message(
-        {"role": "assistant", "content": "old execution"},
+        llm_from_dict({"role": "assistant", "content": "old execution"}),
         metadata={"node_id": "work", "run_id": "old_run"},
     )
     run = Run(id="run_work", memory=memory)
@@ -316,8 +317,8 @@ async def test_policy_context_graph_runs_tool_loop_and_filters_history_by_run_id
 @pytest.mark.asyncio
 async def test_conditional_routes_can_reenter_tool_phase_for_multiple_rounds():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "old question"})
-    memory.append_message({"role": "user", "content": "answer this carefully"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "old question"}))
+    memory.append_message(llm_from_dict({"role": "user", "content": "answer this carefully"}))
     run = Run(id="run_review", memory=memory)
     llm = ReviewGraphLLM()
 

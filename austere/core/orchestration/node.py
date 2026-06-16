@@ -30,8 +30,6 @@ class NodeContext:
 @dataclass
 class NodeResult:
     llm_messages: list[LLMMessage] = field(default_factory=list)
-    # Deprecated Chat Completions projection kept during the Phase 3 transition.
-    messages: list[dict[str, Any]] = field(default_factory=list)
     message_metadata: dict[int, dict[str, Any]] = field(default_factory=dict)
     tool_observations: list[ToolObservation] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)

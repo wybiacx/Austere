@@ -8,7 +8,7 @@ from typing import Any
 
 from austere.core.context.memory_store import ItemKind
 from austere.core.llm import ModelRouter
-from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock, serialize_llm_message_to_openai_chat
+from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
 from austere.core.orchestration.nodes.tool_node import ToolNode
@@ -61,9 +61,8 @@ class PlanDraftNode:
         except ValueError as exc:
             if _consume_decision_parse_retry(ctx.state):
                 message = _user_message(PLAN_DECISION_REPAIR_MESSAGE.format(error=exc))
-                index = len(result.llm_messages or result.messages)
+                index = len(result.llm_messages)
                 result.llm_messages.append(message)
-                result.messages.append(serialize_llm_message_to_openai_chat(message))
                 result.message_metadata[index] = {"plan_internal": True}
                 result.output_text = f"planner decision parse failed: {exc}"
                 result.outcome = "retry"
@@ -229,7 +228,7 @@ class PlanToolNode:
 
 
 def _mark_messages_plan_internal(result: NodeResult) -> None:
-    count = len(result.llm_messages or result.messages)
+    count = len(result.llm_messages)
     for index in range(count):
         result.message_metadata[index] = {
             **result.message_metadata.get(index, {}),
@@ -277,7 +276,6 @@ def _message_result(
         message = replace(message, content=[*message.content, *attachment_blocks])
     return NodeResult(
         llm_messages=[message],
-        messages=[serialize_llm_message_to_openai_chat(message)],
         message_metadata=message_metadata,
         output_text=output_text,
         outcome=outcome,

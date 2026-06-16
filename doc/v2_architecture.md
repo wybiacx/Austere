@@ -30,7 +30,7 @@ austere/core/llm             LLM abstraction and providers
 - `context/` 只负责 memory 到 context 的投影。
 - `tools/` 负责 tool schema、policy、approval、provider invoke 和结果规范化。
 - `api/` 是公共 SDK 边界；外部嵌入优先使用 `austere.ask` / `austere.Client`，而不是直接装配 `AgentRuntimeV2`。
-- provider/model/env 解析集中在 `austere.app.config`；DeepSeek/OpenRouter reasoning env vars 在 app 层归一化为 OpenAI-compatible 请求参数，core LLM adapter 只透传已解析的调用参数。
+- provider/model/env 解析集中在 `austere.app.config`；DeepSeek/OpenRouter reasoning env vars 在 app 层归一化为 Chat Completions 请求参数，core LLM adapter 只透传已解析的调用参数。
 - headless runtime 装配集中在 `austere.app.factory`，供 SDK 和其他无 UI 嵌入复用。
 - 除 `austere/app/cli.py` 负责构造 `TerminalFrontend` 外，app 层不 import `tui`：只依赖 `austere.app.frontend.Frontend` Protocol。`tui/frontend.py::TerminalFrontend` 是终端实现，`NullFrontend` 是 headless/SDK 默认实现。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 中的 view-model dataclass；`tui/renderer.py` 不允许读 `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`（meta-test 守契约）。
@@ -73,9 +73,9 @@ plan clarification/review 也使用 graph pause。`@planner <task>` 和 `/plan <
 
 - `catalog.py` 保存 ROLE、compact、planner、approved-plan、repair 等 prompt 文本。
 - `profiles.py` 定义 `react`、`compact`、`planner` 三类 profile，每个 profile 由有序 `PromptLayer` 组成。
-- `PromptAssembler` 按 `priority` 和定义顺序把 profile 渲染成 OpenAI-compatible messages。
+- `PromptAssembler` 按 `priority` 和定义顺序把 profile 渲染成 provider-neutral `LLMMessage`。
 
-`ContextWindow` 仍然是 provider 调用边界，最终只包含 `messages` 和 `tools`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、memory message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.messages`。
+`ContextWindow` 仍然是 provider 调用边界，最终只包含 `llm_messages` 和 `llm_tools`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、memory message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.llm_messages` / `ContextWindow.llm_tools`。Provider-specific wire shape 只在 adapter 层由 `LLMMessage` / `LLMToolSchema` 投影生成。
 
 `austere.core.instructions` 是运行期指令入口：`InstructionSource` / `InstructionBundle` 把 environment、project、user preference 等外部指令归一化为 `PromptLayer`，再由 context builder 注入当前 prompt profile。默认 runtime source 会生成当前工作目录、workspace、OS/Python、当前日期和时区、内建工具模式、外部 MCP 状态等稳定环境摘要，并读取工作目录/workspace 根目录中的 `AGENTS.md`。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会注入 prompt。`prompts/` 不负责读取 workspace 文件，只保存静态 prompt 文本和 profile。
 
@@ -145,10 +145,10 @@ LLM stream chunks
   -> ToolObservation
   -> GraphEngine stores artifacts
   -> MemoryStore
-  -> ContextBuilder projects observation.to_message()
+  -> ContextBuilder projects tool_observation_to_llm_message()
 ```
 
-`LLMNode` 不持有 `ToolExecutor`；它只接收 `ContextWindow.messages` 和 `ContextWindow.tools`，调用 `BaseLLM.generate_stream()` 并组装文本、reasoning 和 tool calls。`LLMStructNode` 是它的结构化输出变体，会对该次调用附加 JSON object `response_format`。
+`LLMNode` 不持有 `ToolExecutor`；它只接收 `ContextWindow.llm_messages` 和 `ContextWindow.llm_tools`，调用 `BaseLLM.generate_stream()` 并组装文本、reasoning 和 tool calls。`LLMStructNode` 是它的结构化输出变体，会对该次调用附加 JSON object `response_format`。
 
 `ToolNode` 不实现 policy；它只解析 tool call 参数、构造 `ToolInvocation`、调用 executor，并把 tools 层 audit event 适配为 runtime `EventKind`。
 

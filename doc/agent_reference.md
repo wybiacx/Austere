@@ -41,7 +41,7 @@ execution. `austere.core.agents` exposes both `build_react_graph` and
 ## Prompt And Instructions
 
 `austere.core.prompts` stores the static prompt catalog, profiles, and assembler
-that renders profile layers into OpenAI-compatible messages. Three profiles
+that renders profile layers into provider-neutral `LLMMessage`s. Three profiles
 exist: `react`, `compact`, and `planner`, each composed of ordered
 `PromptLayer`s.
 

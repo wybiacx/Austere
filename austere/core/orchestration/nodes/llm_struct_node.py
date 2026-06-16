@@ -7,7 +7,7 @@ from typing import Any
 from austere.core.llm import ModelRouter
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
 from austere.core.llm.errors import LLMStreamInterrupted
-from austere.core.llm.messages import LLMMessage, serialize_llm_message_to_openai_chat
+from austere.core.llm.messages import LLMMessage
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.orchestration.nodes.llm_node import (
     _assistant_message,
@@ -83,7 +83,6 @@ class LLMStructNode:
                 message = _interrupted_message(content, reasoning, reasoning_field, reasoning_details)
                 return NodeResult(
                     llm_messages=[message],
-                    messages=[serialize_llm_message_to_openai_chat(message)],
                     message_metadata={0: {**structured_metadata, **_interrupted_metadata(content, reason)}},
                     usage=Usage.from_dict(usage or {}),
                     output_text=content,
@@ -97,7 +96,6 @@ class LLMStructNode:
             message = _stream_interrupted_message(content, reasoning, reasoning_field, reasoning_details)
             return NodeResult(
                 llm_messages=[message],
-                messages=[serialize_llm_message_to_openai_chat(message)],
                 message_metadata={0: {**structured_metadata, **_stream_interrupted_metadata(content, reason)}},
                 usage=Usage.from_dict(usage or {}),
                 output_text=content,
@@ -128,7 +126,6 @@ class LLMStructNode:
         outcome = self.outcome_extractor(content) if self.outcome_extractor else ""
         return NodeResult(
             llm_messages=[message] if _is_legal_llm_message(message) else [],
-            messages=[serialize_llm_message_to_openai_chat(message)] if _is_legal_llm_message(message) else [],
             message_metadata={0: structured_metadata} if structured_metadata and _is_legal_llm_message(message) else {},
             usage=Usage.from_dict(usage or {}),
             output_text=content,

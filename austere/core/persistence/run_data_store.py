@@ -97,8 +97,7 @@ class RunDataStore:
             self._set_current_state(conn, state_hash)
             memory = [_encode_memory_item(item) for item in run.memory.items()]
             artifacts = [
-                _encode_artifact(artifact, include_user_attachment_content=True)
-                for artifact in run.artifacts.list()
+                _encode_artifact(artifact, include_user_attachment_content=True) for artifact in run.artifacts.list()
             ]
             steps = [_encode_step(step, input_mode="metadata") for step in run.state.steps]
             events = self._encoded_durable_events_from_run(run)
@@ -190,8 +189,7 @@ class RunDataStore:
             )
             memory = [_encode_memory_item(item) for item in run.memory.items()]
             artifacts = [
-                _encode_artifact(artifact, include_user_attachment_content=True)
-                for artifact in run.artifacts.list()
+                _encode_artifact(artifact, include_user_attachment_content=True) for artifact in run.artifacts.list()
             ]
             steps = [_encode_step(step, input_mode="metadata") for step in run.state.steps]
             events = self._encoded_durable_events_from_run(run)
@@ -1206,8 +1204,8 @@ def _sqlite_step_dict(step: dict[str, Any]) -> dict[str, Any]:
 def _sqlite_context_window_dict(inputs: Any) -> dict[str, Any]:
     data = inputs if isinstance(inputs, dict) else {}
     return {
-        "messages": [],
-        "tools": None,
+        "llm_messages": [],
+        "llm_tools": None,
         "estimated_tokens": int(data.get("estimated_tokens") or 0),
         "truncation_report": _encode_value(data.get("truncation_report"))
         if data.get("truncation_report") is not None

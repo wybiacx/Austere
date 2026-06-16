@@ -9,6 +9,7 @@ from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.run import Run
+from tests.llm_helpers import llm_from_dict, llm_text
 
 
 class TextNode:
@@ -18,7 +19,7 @@ class TextNode:
 
     async def run(self, ctx: NodeContext) -> NodeResult:
         return NodeResult(
-            messages=[{"role": "assistant", "content": self.text}],
+            llm_messages=[llm_from_dict({"role": "assistant", "content": self.text})],
             output_text=self.text,
         )
 
@@ -42,7 +43,7 @@ async def test_conditional_edges_see_latest_step_and_memory_before_routing():
     def route(current_run: Run, current: str, _result) -> str:
         seen["current"] = current
         seen["step_text"] = current_run.state.steps[-1].output.text
-        seen["memory_text"] = list(current_run.memory.items())[-1].content["content"]
+        seen["memory_text"] = llm_text(list(current_run.memory.items())[-1].content)
         return "chosen"
 
     graph = Graph(
@@ -160,7 +161,7 @@ async def test_dispatch_context_builder_falls_back_to_default_when_provided():
 
     window = await dispatcher.build(MemoryStore(), node_id="anything", run_id="r1")
 
-    assert window.messages == []
+    assert window.llm_messages == []
 
 
 @pytest.mark.asyncio
@@ -169,5 +170,5 @@ async def test_null_context_builder_returns_empty_window():
 
     window = await builder.build(MemoryStore(), node_id="tools", run_id="r1")
 
-    assert window.messages == []
-    assert window.tools is None
+    assert window.llm_messages == []
+    assert window.llm_tools is None

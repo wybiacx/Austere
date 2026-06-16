@@ -16,7 +16,7 @@ from austere.core.llm.capability_policy import (
     should_pass_reasoning_option,
 )
 from austere.core.llm.chat_completions_compatible import (
-    OpenAICompatibleLLM,
+    ChatCompletionsCompatibleLLM,
     StreamParseState,
     _openai_messages,
     _openai_tools,
@@ -57,14 +57,14 @@ class _PreparedChatCompletionRecordingRequest:
     request: dict[str, Any]
 
 
-class OpenAICompatibleRecordingLLM(BaseLLM):
+class ChatCompletionsRecordingLLM(BaseLLM):
     def __init__(
         self,
         *,
         provider: str,
         model_name: str,
         config: LLMRecordingConfig,
-        wrapped: OpenAICompatibleLLM | None = None,
+        wrapped: ChatCompletionsCompatibleLLM | None = None,
         capabilities: ModelCapabilities | None = None,
         default_kwargs: dict[str, Any] | None = None,
     ):
@@ -78,7 +78,7 @@ class OpenAICompatibleRecordingLLM(BaseLLM):
         if config.mode not in {"record", "replay"}:
             raise ValueError(f"unsupported LLM recording mode: {config.mode}")
         if config.mode == "record" and wrapped is None:
-            raise ValueError("record mode requires a wrapped OpenAI-compatible LLM")
+            raise ValueError("record mode requires a wrapped Chat Completions LLM")
         if not config.fixture_name:
             raise ValueError("LLM recording fixture name is required")
 
@@ -226,8 +226,8 @@ def _prepare_chat_completion_recording_request(
     model: str,
     method: str,
     model_name: str,
-    messages: list[LLMMessage] | list[dict[str, Any]],
-    tools: list[LLMToolSchema] | list[dict[str, Any]] | None,
+    messages: list[LLMMessage],
+    tools: list[LLMToolSchema] | None,
     default_kwargs: dict[str, Any],
     call_kwargs: dict[str, Any],
     capabilities: ModelCapabilities,
@@ -263,11 +263,7 @@ def _prepare_chat_completion_recording_request(
 
 
 def _request_kwargs_from_client_kwargs(client_kwargs: dict[str, Any]) -> dict[str, Any]:
-    return {
-        key: value
-        for key, value in client_kwargs.items()
-        if key not in {"model", "messages", "tools", "stream"}
-    }
+    return {key: value for key, value in client_kwargs.items() if key not in {"model", "messages", "tools", "stream"}}
 
 
 def _request_metadata(
@@ -311,7 +307,7 @@ def _request_summary(messages: list[dict], tools: list[dict] | None, kwargs: dic
     }
 
 
-def _messages_contain_images(messages: list[LLMMessage] | list[dict[str, Any]]) -> bool:
+def _messages_contain_images(messages: list[LLMMessage]) -> bool:
     for message in messages:
         if isinstance(message, LLMMessage):
             blocks = (
@@ -322,12 +318,6 @@ def _messages_contain_images(messages: list[LLMMessage] | list[dict[str, Any]]) 
             if any(isinstance(block, ImageBlock) for block in blocks):
                 return True
             continue
-        content = message.get("content")
-        if isinstance(content, list) and any(
-            isinstance(block, dict) and block.get("type") in {"image", "image_url", "input_image"}
-            for block in content
-        ):
-            return True
     return False
 
 

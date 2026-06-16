@@ -7,7 +7,7 @@ from austere.core.llm.messages import ImageBlock, LLMMessage, LLMToolSchema, Tex
 
 
 class TokenCounter(Protocol):
-    def count(self, messages: list[Any], tools: list[Any] | None = None) -> int: ...
+    def count(self, messages: list[LLMMessage], tools: list[Any] | None = None) -> int: ...
 
 
 class TiktokenCounter:
@@ -16,24 +16,14 @@ class TiktokenCounter:
 
         self._encoder = tiktoken.get_encoding(model)
 
-    def count(self, messages: list[Any], tools: list[Any] | None = None) -> int:
+    def count(self, messages: list[LLMMessage], tools: list[Any] | None = None) -> int:
         total = 0
         for message in messages:
-            if isinstance(message, LLMMessage):
-                total += self._count_llm_message(message)
-                continue
-            for key in ("content", "reasoning", "reasoning_content"):
-                value = message.get(key)
-                if isinstance(value, str):
-                    total += len(self._encoder.encode(value))
-            tool_calls = message.get("tool_calls")
-            if isinstance(tool_calls, list):
-                for tc in tool_calls:
-                    fn = tc.get("function", {})
-                    for field in ("name", "arguments"):
-                        value = fn.get(field)
-                        if isinstance(value, str):
-                            total += len(self._encoder.encode(value))
+            if not isinstance(message, LLMMessage):
+                raise TypeError(
+                    "TiktokenCounter.count() expects LLMMessage instances; dict messages are no longer accepted"
+                )
+            total += self._count_llm_message(message)
         if tools:
             total += self._count_tools(tools)
         return total

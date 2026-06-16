@@ -17,7 +17,7 @@ austere/
 │   ├── artifacts/              # Artifact、ArtifactRef、ArtifactStore
 │   ├── context/                # MemoryStore、ContextWindow、ContextBuilder
 │   ├── instructions/           # instruction source、bundle、resolver
-│   ├── llm/                    # BaseLLM、OpenAI-compatible adapter/provider、raw record/replay
+│   ├── llm/                    # BaseLLM、provider-neutral message model、Chat Completions / Responses / Anthropic adapters、raw record/replay
 │   ├── mcp/servers/            # safe/filesystem/bash/shell stdio MCP adapters
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
 │   ├── persistence/            # RunSnapshot、rollback checkpoint/mutation、RunStore、SQLite index/per-run stores、FileRunStore、codec

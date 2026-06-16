@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.llm.messages import LLMMessage, llm_message_text
 from austere.core.persistence import RunCheckpointRecord
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
@@ -204,8 +205,8 @@ def build_messages_view(memory: MemoryStore) -> MessagesView:
                 MemoryItemView(
                     index=index,
                     kind="message",
-                    role=str(message.get("role", "")),
-                    text=str(message.get("content") or "")[:300],
+                    role=message.role,
+                    text=llm_message_text(message)[:300],
                     tool_names=tool_names,
                 )
             )
@@ -381,7 +382,7 @@ def _build_run_replay_view(
         entries.append((event.ts, sequence, ReplayEvent(event)))
         sequence += 1
     for item in run.memory.items():
-        if item.kind == ItemKind.MESSAGE and item.content.get("role") == "user":
+        if item.kind == ItemKind.MESSAGE and item.content.role == "user":
             entries.append((item.ts, sequence, _replay_user_entry(item.content, item.metadata)))
             sequence += 1
     for record in tool_records or ():
@@ -407,12 +408,12 @@ def _build_semantic_event_replay_view(
     for item in run.memory.items():
         if item.kind == ItemKind.MESSAGE:
             message = item.content
-            role = str(message.get("role", ""))
+            role = message.role
             if role == "user":
                 entries.append((item.ts, sequence, _replay_user_entry(message, item.metadata)))
                 sequence += 1
             elif role == "assistant":
-                text = str(message.get("content") or "")
+                text = llm_message_text(message)
                 if text:
                     event = _synthetic_text_event(run, item.metadata, text, item.ts)
                     entries.append((item.ts, sequence, ReplayEvent(event)))
@@ -462,7 +463,7 @@ def _build_memory_replay_view(
     for item in memory.items():
         if item.kind == ItemKind.MESSAGE:
             message = item.content
-            role = str(message.get("role", ""))
+            role = message.role
             if role == "user" and item.metadata.get("plan_approved"):
                 entries.append((item.ts, sequence, _replay_user_entry(message, item.metadata)))
             else:
@@ -472,7 +473,7 @@ def _build_memory_replay_view(
                         sequence,
                         ReplayMessage(
                             role=role,
-                            text=str(message.get("content") or ""),
+                            text=llm_message_text(message),
                             tool_names=_tool_call_names(message),
                         ),
                     )
@@ -614,13 +615,8 @@ def _event_matches_record_identity(event: Event, record: ToolInvocationRecord) -
     return not isinstance(arguments, dict) or arguments == record.arguments
 
 
-def _tool_call_names(message: dict[str, Any]) -> tuple[str, ...]:
-    names: list[str] = []
-    for call in message.get("tool_calls") or []:
-        name = call.get("function", {}).get("name", "")
-        if name:
-            names.append(str(name))
-    return tuple(names)
+def _tool_call_names(message: LLMMessage) -> tuple[str, ...]:
+    return tuple(call.name for call in message.tool_calls if call.name)
 
 
 def _synthetic_text_event(run: Run, metadata: dict[str, Any], text: str, ts: float) -> Event:
@@ -755,8 +751,8 @@ def _record_replay_ts(record: ToolInvocationRecord) -> float:
     return record.finished_at or record.started_at or record.updated_at or record.created_at
 
 
-def _replay_user_entry(message: dict[str, Any], metadata: dict[str, Any]) -> ReplayUserPrompt | ReplayApprovedPlan:
-    text = str(message.get("content") or "")
+def _replay_user_entry(message: LLMMessage, metadata: dict[str, Any]) -> ReplayUserPrompt | ReplayApprovedPlan:
+    text = llm_message_text(message)
     if metadata.get("plan_approved"):
         return ReplayApprovedPlan(text=_approved_plan_text(text, metadata))
     return ReplayUserPrompt(text)

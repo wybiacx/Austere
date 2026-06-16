@@ -11,6 +11,13 @@ from austere.app.config import resolve_config
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import ModelCapabilities
+from austere.core.llm.chat_completions_compatible import (
+    ChatCompletionsCompatibleLLM,
+    StreamParseState,
+    finish_chat_completion_stream,
+    parse_chat_completion_response,
+    parse_chat_completion_stream_chunk,
+)
 from austere.core.llm.errors import LLMCapabilityError, LLMStreamInterrupted
 from austere.core.llm.messages import (
     ImageBlock,
@@ -19,14 +26,8 @@ from austere.core.llm.messages import (
     ReasoningContent,
     TextBlock,
 )
-from austere.core.llm.openai_compatible import (
-    OpenAICompatibleLLM,
-    StreamParseState,
-    finish_chat_completion_stream,
-    parse_chat_completion_response,
-    parse_chat_completion_stream_chunk,
-)
-from austere.core.llm.recording import LLMRecordingConfig, OpenAICompatibleRecordingLLM
+from austere.core.llm.recording import ChatCompletionsRecordingLLM, LLMRecordingConfig
+from tests.llm_helpers import llm_user
 
 _LLM_FIXTURE_DIR = Path(__file__).parent / "fixtures" / "llm"
 
@@ -150,8 +151,8 @@ def test_raw_non_stream_parser_preserves_message_and_usage():
 
 
 @pytest.mark.asyncio
-async def test_openai_compatible_stream_wraps_transport_disconnect():
-    llm = OpenAICompatibleLLM(
+async def test_chat_completions_stream_wraps_transport_disconnect():
+    llm = ChatCompletionsCompatibleLLM(
         model_name="model",
         api_key="not-needed",
         base_url="http://127.0.0.1/v1",
@@ -172,7 +173,7 @@ async def test_openai_compatible_stream_wraps_transport_disconnect():
 
     chunks = []
     with pytest.raises(LLMStreamInterrupted, match="peer closed connection"):
-        async for chunk in llm.generate_stream([{"role": "user", "content": "hello"}]):
+        async for chunk in llm.generate_stream([llm_user("hello")]):
             chunks.append(chunk)
 
     assert len(chunks) == 1
@@ -181,8 +182,8 @@ async def test_openai_compatible_stream_wraps_transport_disconnect():
 
 
 @pytest.mark.asyncio
-async def test_openai_compatible_stream_preserves_transport_error_before_stream_created():
-    llm = OpenAICompatibleLLM(
+async def test_chat_completions_stream_preserves_transport_error_before_stream_created():
+    llm = ChatCompletionsCompatibleLLM(
         model_name="model",
         api_key="not-needed",
         base_url="http://127.0.0.1/v1",
@@ -190,12 +191,12 @@ async def test_openai_compatible_stream_preserves_transport_error_before_stream_
     llm.client = _FakeClient(RemoteProtocolError("connect failed"))
 
     with pytest.raises(RemoteProtocolError, match="connect failed"):
-        [_ async for _ in llm.generate_stream([{"role": "user", "content": "hello"}])]
+        [_ async for _ in llm.generate_stream([llm_user("hello")])]
 
 
 @pytest.mark.asyncio
-async def test_openai_compatible_stream_preserves_transport_error_before_model_delta():
-    llm = OpenAICompatibleLLM(
+async def test_chat_completions_stream_preserves_transport_error_before_model_delta():
+    llm = ChatCompletionsCompatibleLLM(
         model_name="model",
         api_key="not-needed",
         base_url="http://127.0.0.1/v1",
@@ -208,13 +209,13 @@ async def test_openai_compatible_stream_preserves_transport_error_before_model_d
     )
 
     with pytest.raises(RemoteProtocolError, match="stream failed before model output"):
-        [_ async for _ in llm.generate_stream([{"role": "user", "content": "hello"}])]
+        [_ async for _ in llm.generate_stream([llm_user("hello")])]
 
 
 @pytest.mark.asyncio
 async def test_record_stream_yields_parsed_chunks_and_writes_raw_fixture(tmp_path):
     fixture_dir = tmp_path / "fixtures"
-    llm = OpenAICompatibleRecordingLLM(
+    llm = ChatCompletionsRecordingLLM(
         provider="deepseek",
         model_name="model",
         config=LLMRecordingConfig(
@@ -246,7 +247,7 @@ async def test_record_stream_yields_parsed_chunks_and_writes_raw_fixture(tmp_pat
         default_kwargs={"temperature": 0.3},
     )
 
-    chunks = [chunk async for chunk in llm.generate_stream([{"role": "user", "content": "secret prompt"}])]
+    chunks = [chunk async for chunk in llm.generate_stream([llm_user("secret prompt")])]
 
     assert [chunk.delta_type for chunk in chunks] == ["reasoning", "text", "done"]
     assert chunks[0].reasoning_field == "reasoning_content"
@@ -257,7 +258,7 @@ async def test_record_stream_yields_parsed_chunks_and_writes_raw_fixture(tmp_pat
 
 @pytest.mark.asyncio
 async def test_record_stream_preserves_transport_error_before_stream_created(tmp_path):
-    llm = OpenAICompatibleRecordingLLM(
+    llm = ChatCompletionsRecordingLLM(
         provider="deepseek",
         model_name="model",
         config=LLMRecordingConfig(
@@ -269,7 +270,7 @@ async def test_record_stream_preserves_transport_error_before_stream_created(tmp
     )
 
     with pytest.raises(RemoteProtocolError, match="connect failed"):
-        [_ async for _ in llm.generate_stream([{"role": "user", "content": "hello"}])]
+        [_ async for _ in llm.generate_stream([llm_user("hello")])]
 
 
 def test_record_overwrite_clears_existing_fixture_immediately(tmp_path):
@@ -288,7 +289,7 @@ def test_record_overwrite_clears_existing_fixture_immediately(tmp_path):
         ],
     )
 
-    OpenAICompatibleRecordingLLM(
+    ChatCompletionsRecordingLLM(
         provider="deepseek",
         model_name="model",
         config=LLMRecordingConfig(
@@ -308,7 +309,7 @@ def test_recording_llm_inherits_wrapped_capabilities_in_record_mode(tmp_path):
     capabilities = ModelCapabilities(tool_calling=True, json_mode=True, context_window=64000)
     wrapped = _FakeWrappedLLM([], capabilities=capabilities)
 
-    llm = OpenAICompatibleRecordingLLM(
+    llm = ChatCompletionsRecordingLLM(
         provider="deepseek",
         model_name="model",
         config=LLMRecordingConfig(
@@ -327,7 +328,7 @@ def test_recording_llm_accepts_explicit_capabilities_in_replay_mode(tmp_path):
     fixture_dir = tmp_path / "fixtures"
     _write_fixture(fixture_dir / "stream.json", [])
 
-    llm = OpenAICompatibleRecordingLLM(
+    llm = ChatCompletionsRecordingLLM(
         provider="deepseek",
         model_name="model",
         config=LLMRecordingConfig(
@@ -360,7 +361,7 @@ async def test_recording_llm_record_mode_applies_chat_capability_filters(tmp_pat
         "parallel_tool_calls": True,
         "max_tokens": 4096,
     }
-    llm = OpenAICompatibleRecordingLLM(
+    llm = ChatCompletionsRecordingLLM(
         provider="deepseek",
         model_name="model",
         config=LLMRecordingConfig(
@@ -400,7 +401,7 @@ async def test_recording_llm_record_mode_applies_chat_capability_filters(tmp_pat
 async def test_recording_llm_replay_rejects_historical_tool_loop_when_capability_disabled(tmp_path):
     fixture_dir = tmp_path / "fixtures"
     _write_fixture(fixture_dir / "stream.json", [])
-    llm = OpenAICompatibleRecordingLLM(
+    llm = ChatCompletionsRecordingLLM(
         provider="deepseek",
         model_name="model",
         config=LLMRecordingConfig(
@@ -427,7 +428,7 @@ async def test_recording_llm_replay_rejects_historical_tool_loop_when_capability
 async def test_recording_llm_replay_rejects_images_when_vision_capability_disabled(tmp_path):
     fixture_dir = tmp_path / "fixtures"
     _write_fixture(fixture_dir / "stream.json", [])
-    llm = OpenAICompatibleRecordingLLM(
+    llm = ChatCompletionsRecordingLLM(
         provider="deepseek",
         model_name="model",
         config=LLMRecordingConfig(
@@ -452,7 +453,7 @@ async def test_recording_llm_replay_rejects_images_when_vision_capability_disabl
 async def test_recording_llm_replay_does_not_hash_image_payloads(tmp_path):
     fixture_dir = tmp_path / "fixtures"
     _write_fixture(fixture_dir / "stream.json", [])
-    llm = OpenAICompatibleRecordingLLM(
+    llm = ChatCompletionsRecordingLLM(
         provider="deepseek",
         model_name="model",
         config=LLMRecordingConfig(
@@ -507,7 +508,7 @@ async def test_replay_stream_uses_raw_parser_without_real_client(tmp_path):
             }
         ],
     )
-    llm = OpenAICompatibleRecordingLLM(
+    llm = ChatCompletionsRecordingLLM(
         provider="deepseek",
         model_name="model",
         config=LLMRecordingConfig(
@@ -519,7 +520,7 @@ async def test_replay_stream_uses_raw_parser_without_real_client(tmp_path):
         default_kwargs={"temperature": 0.3},
     )
 
-    chunks = [chunk async for chunk in llm.generate_stream([{"role": "user", "content": "hello"}])]
+    chunks = [chunk async for chunk in llm.generate_stream([llm_user("hello")])]
 
     assert [asdict(chunk) for chunk in chunks] == [
         {
@@ -563,7 +564,7 @@ async def test_replay_stream_uses_raw_parser_without_real_client(tmp_path):
 
 @pytest.mark.asyncio
 async def test_committed_raw_fixture_replays_through_parser():
-    llm = OpenAICompatibleRecordingLLM(
+    llm = ChatCompletionsRecordingLLM(
         provider="deepseek",
         model_name="fixture-model",
         config=LLMRecordingConfig(
@@ -575,7 +576,7 @@ async def test_committed_raw_fixture_replays_through_parser():
         default_kwargs={},
     )
 
-    chunks = [chunk async for chunk in llm.generate_stream([{"role": "user", "content": "hello"}])]
+    chunks = [chunk async for chunk in llm.generate_stream([llm_user("hello")])]
 
     assert chunks[0].delta_type == "reasoning"
     assert chunks[0].reasoning_field == "reasoning_content"
@@ -628,7 +629,7 @@ def test_committed_raw_fixtures_do_not_store_full_requests():
 @pytest.mark.asyncio
 async def test_recorded_basic_fixture_replays_all_entries_through_wrapper():
     data = json.loads((_LLM_FIXTURE_DIR / "basic_test.json").read_text(encoding="utf-8"))
-    llm = OpenAICompatibleRecordingLLM(
+    llm = ChatCompletionsRecordingLLM(
         provider="deepseek",
         model_name="deepseek-v4-pro",
         config=LLMRecordingConfig(
@@ -641,7 +642,7 @@ async def test_recorded_basic_fixture_replays_all_entries_through_wrapper():
     )
 
     for entry in data["entries"]:
-        chunks = [asdict(chunk) async for chunk in llm.generate_stream([{"role": "user", "content": "dummy"}])]
+        chunks = [asdict(chunk) async for chunk in llm.generate_stream([llm_user("dummy")])]
         assert chunks == entry["expected_parsed_chunks"]
 
 
@@ -675,7 +676,7 @@ async def test_strict_replay_mismatch_does_not_leak_prompt(tmp_path):
             }
         ],
     )
-    llm = OpenAICompatibleRecordingLLM(
+    llm = ChatCompletionsRecordingLLM(
         provider="deepseek",
         model_name="model",
         config=LLMRecordingConfig(mode="replay", fixture_name="stream", fixture_dir=fixture_dir),
@@ -683,7 +684,7 @@ async def test_strict_replay_mismatch_does_not_leak_prompt(tmp_path):
     )
 
     with pytest.raises(RuntimeError) as exc_info:
-        [_ async for _ in llm.generate_stream([{"role": "user", "content": "secret prompt"}])]
+        [_ async for _ in llm.generate_stream([llm_user("secret prompt")])]
 
     message = str(exc_info.value)
     assert "request_hash" in message
@@ -706,7 +707,7 @@ async def test_strict_replay_reports_unused_entries(tmp_path):
             }
         ],
     )
-    llm = OpenAICompatibleRecordingLLM(
+    llm = ChatCompletionsRecordingLLM(
         provider="deepseek",
         model_name="model",
         config=LLMRecordingConfig(
@@ -754,7 +755,7 @@ async def test_runtime_replay_starts_without_provider_api_key(monkeypatch, tmp_p
 
     await runtime.start(approval_callback=None)
     try:
-        assert isinstance(runtime._llm, OpenAICompatibleRecordingLLM)
+        assert isinstance(runtime._llm, ChatCompletionsRecordingLLM)
         assert runtime._llm.wrapped is None
     finally:
         await runtime.close()

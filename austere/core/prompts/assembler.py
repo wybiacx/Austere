@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
-
+from austere.core.llm.messages import LLMMessage, TextBlock
 from austere.core.prompts.model import PromptLayer, PromptProfile
 
 
@@ -23,7 +22,7 @@ class PromptAssembler:
         *,
         extra_layers: tuple[PromptLayer, ...] = (),
         merge_adjacent_roles: bool = True,
-    ) -> list[dict[str, Any]]:
+    ) -> list[LLMMessage]:
         messages = [layer.to_message() for layer in self.ordered_layers(extra_layers=extra_layers) if layer.content]
         if not merge_adjacent_roles:
             return messages
@@ -33,10 +32,10 @@ class PromptAssembler:
         self,
         *,
         extra_layers: tuple[PromptLayer, ...] = (),
-        prefix_messages: list[dict[str, Any]] | None = None,
-        suffix_messages: list[dict[str, Any]] | None = None,
-    ) -> list[dict[str, Any]]:
-        messages: list[dict[str, Any]] = []
+        prefix_messages: list[LLMMessage] | None = None,
+        suffix_messages: list[LLMMessage] | None = None,
+    ) -> list[LLMMessage]:
+        messages: list[LLMMessage] = []
         if prefix_messages:
             messages.extend(prefix_messages)
         messages.extend(self.render_profile_messages(extra_layers=extra_layers))
@@ -45,19 +44,22 @@ class PromptAssembler:
         return messages
 
 
-def _merge_adjacent_role_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    merged: list[dict[str, Any]] = []
+def _merge_adjacent_role_messages(messages: list[LLMMessage]) -> list[LLMMessage]:
+    merged: list[LLMMessage] = []
     for message in messages:
-        role = message.get("role")
-        content = message.get("content")
-        if not isinstance(content, str):
+        text = _single_text(message)
+        if text is None:
             merged.append(message)
             continue
-        if merged and merged[-1].get("role") == role and isinstance(merged[-1].get("content"), str):
-            merged[-1] = {
-                **merged[-1],
-                "content": f"{merged[-1]['content']}\n\n{content}",
-            }
+        previous_text = _single_text(merged[-1]) if merged and merged[-1].role == message.role else None
+        if previous_text is not None:
+            merged[-1] = LLMMessage(role=message.role, content=[TextBlock(f"{previous_text}\n\n{text}")])
         else:
             merged.append(message)
     return merged
+
+
+def _single_text(message: LLMMessage) -> str | None:
+    if len(message.content) != 1 or not isinstance(message.content[0], TextBlock):
+        return None
+    return message.content[0].text

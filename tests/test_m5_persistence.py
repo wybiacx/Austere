@@ -9,7 +9,7 @@ from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
-from austere.core.llm.messages import ImageBlock
+from austere.core.llm.messages import ImageBlock, LLMToolSchema, llm_message_text, tool_observation_to_llm_message
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.graph import Edge, Graph
 from austere.core.orchestration.node import NodeContext, NodeResult
@@ -34,23 +34,26 @@ from austere.core.tools.journal import ToolInvocationRecord, ToolInvocationStatu
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.result import ToolResult
+from tests.llm_helpers import llm_from_dict
 
 
 def _make_run() -> Run:
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "make report"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "make report"}))
     memory.append_message(
-        {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [
-                {
-                    "id": "call_1",
-                    "type": "function",
-                    "function": {"name": "make_artifact", "arguments": "{}"},
-                }
-            ],
-        },
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "make_artifact", "arguments": "{}"},
+                    }
+                ],
+            }
+        ),
         metadata={"node_id": "llm", "step_id": "step_1", "run_id": "run_m5"},
     )
     artifact = Artifact(
@@ -94,8 +97,8 @@ def _make_run() -> Run:
         id="step_2",
         node_id="tools",
         inputs=ContextWindow(
-            messages=[{"role": "user", "content": "make report"}],
-            tools=[{"type": "function", "function": {"name": "make_artifact"}}],
+            llm_messages=[llm_from_dict(message) for message in [{"role": "user", "content": "make report"}]],
+            llm_tools=[LLMToolSchema(name="make_artifact", description="", input_schema={"type": "object"})],
             estimated_tokens=42,
             truncation_report=TruncationReport(
                 original_tokens=42,
@@ -133,8 +136,8 @@ def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():
     encoded = snapshot_to_dict(snapshot)
     json.dumps(encoded)
     encoded_inputs = encoded["steps"][0]["inputs"]
-    assert encoded_inputs["messages"] == []
-    assert encoded_inputs["tools"] is None
+    assert "messages" not in encoded_inputs
+    assert "tools" not in encoded_inputs
     assert encoded_inputs["llm_messages"][0]["role"] == "user"
     assert encoded_inputs["llm_tools"][0]["name"] == "make_artifact"
     restored = restore_run(snapshot)
@@ -157,7 +160,7 @@ def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():
     ]
     assert restored.memory.latest_summary().content == "<summary>report created</summary>"
     tool_item = list(restored.memory.items(kind=ItemKind.TOOL_RESULT))[0]
-    assert tool_item.content.to_message()["content"].startswith("created report")
+    assert llm_message_text(tool_observation_to_llm_message(tool_item.content)).startswith("created report")
     assert isinstance(tool_item.content.result.artifacts[0], ArtifactRef)
 
     artifact = restored.artifacts.get("artifact_1")
@@ -389,7 +392,7 @@ def test_m5_file_run_store_lists_records_and_marks_corrupted_snapshots(tmp_path)
 def test_m5_file_run_store_record_summary_falls_back_to_first_user_message(tmp_path):
     store = FileRunStore(tmp_path / "runs")
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "please inspect the parser\nand summarize risks"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "please inspect the parser\nand summarize risks"}))
     snapshot = snapshot_run(Run(id="run_summary_fallback", memory=memory), graph_name="react")
     store.save(snapshot)
 
@@ -456,7 +459,7 @@ def test_m5_restore_rejects_legacy_step_inputs_with_tools_but_no_llm_messages():
     inputs["messages"] = []
     inputs["tools"] = [{"type": "function", "function": {"name": "make_artifact"}}]
 
-    with pytest.raises(SnapshotVersionError, match="missing llm_messages"):
+    with pytest.raises(SnapshotVersionError, match="expected llm_messages/llm_tools"):
         restore_run(snapshot)
 
 
@@ -508,7 +511,7 @@ class TextNode:
     async def run(self, ctx: NodeContext) -> NodeResult:
         self.calls += 1
         return NodeResult(
-            messages=[{"role": "assistant", "content": self.text}],
+            llm_messages=[llm_from_dict({"role": "assistant", "content": self.text})],
             output_text=self.text,
         )
 
@@ -521,7 +524,7 @@ class FailOnceNode:
             ctx.state.data["failed_once"] = True
             raise RuntimeError("boom")
         return NodeResult(
-            messages=[{"role": "assistant", "content": "recovered"}],
+            llm_messages=[llm_from_dict({"role": "assistant", "content": "recovered"})],
             output_text="recovered",
         )
 

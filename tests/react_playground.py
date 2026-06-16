@@ -33,6 +33,8 @@ import sys
 import uuid
 from dataclasses import dataclass, field
 
+from tests.llm_helpers import llm_from_dict, llm_text
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
 from austere.app.config import ROLE_PROMPT, resolve_config
@@ -165,7 +167,7 @@ async def close_tool_provider(provider: ToolProvider) -> None:
 
 def _new_memory() -> MemoryStore:
     memory = MemoryStore()
-    memory.append_message({"role": "system", "content": ROLE_PROMPT})
+    memory.append_message(llm_from_dict({"role": "system", "content": ROLE_PROMPT}))
     return memory
 
 
@@ -210,8 +212,8 @@ def _print_messages(memory: MemoryStore) -> None:
             print(f"[{i}] {item.kind}: {str(content)[:240]}")
             continue
 
-        role = content.get("role", "")
-        text = str(content.get("content", ""))
+        role = content.role
+        text = str(llm_text(content))
         if role == "assistant" and content.get("tool_calls"):
             calls = [(tc["function"]["name"], tc["function"].get("arguments", "")) for tc in content["tool_calls"]]
             print(f"[{i}] assistant -> tool_calls: {calls}")
@@ -325,11 +327,10 @@ async def _print_context(memory: MemoryStore, state: PlaygroundState, executor: 
     print(f"\n  [AFTER SUMMARY] {len(after)} items → projected into context:")
     for item in after:
         if item.kind == ItemKind.MESSAGE:
-            role = item.content.get("role", "?")
-            text = str(item.content.get("content", ""))[:120]
-            tc = item.content.get("tool_calls")
-            if tc:
-                names = [t["function"]["name"] for t in tc]
+            role = item.content.role
+            text = str(llm_text(item.content))[:120]
+            if item.content.tool_calls:
+                names = [call.name for call in item.content.tool_calls]
                 text = f"tool_calls: {names}"
             print(f"    [{item.kind}] {role}: {text}")
         elif item.kind == ItemKind.TOOL_RESULT:
@@ -423,7 +424,7 @@ async def _run_turn(
     user_input: str,
     max_steps: int | None,
 ) -> None:
-    state.memory.append_message({"role": "user", "content": user_input})
+    state.memory.append_message(llm_from_dict({"role": "user", "content": user_input}))
     run = Run(id=str(uuid.uuid4()), memory=state.memory)
 
     counter = TiktokenCounter()

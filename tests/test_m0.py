@@ -5,6 +5,7 @@ import pytest
 from austere.core.agents import build_react_graph
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.llm import SingleModelRouter, StreamChunk
+from austere.core.llm.messages import serialize_llm_message_to_openai_chat, tool_observation_to_llm_message
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.graph import Graph
 from austere.core.orchestration.node import NodeContext
@@ -13,6 +14,7 @@ from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.run import Run
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
+from tests.llm_helpers import llm_from_dict, llm_text
 
 
 class FakeStreamingLLM:
@@ -32,7 +34,7 @@ class FakeStreamingLLM:
             return
         assert messages[-1].role == "tool"
         assert messages[-1].tool_result.tool_call_id == "call_1"
-        assert messages[-1]["content"] == "hello"
+        assert llm_text(messages[-1]) == "hello"
         yield StreamChunk(delta_type="text", text="done")
         yield StreamChunk(delta_type="done", usage={"prompt_tokens": 6, "completion_tokens": 1, "total_tokens": 7})
 
@@ -62,7 +64,7 @@ def _provider() -> LocalToolProvider:
 @pytest.mark.asyncio
 async def test_m0_react_graph_runs_llm_tool_loop():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "say hello with a tool"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "say hello with a tool"}))
     run = Run(id="run_1", memory=memory)
     executor = ToolExecutor(_provider())
     llm = FakeStreamingLLM()
@@ -75,7 +77,7 @@ async def test_m0_react_graph_runs_llm_tool_loop():
     assert result.state.current_node == "human"
     assert is_awaiting_human(result.state) is True
     assert llm.tools_seen[0][0].name == "echo"
-    assert llm.tools_seen[0][0]["function"]["name"] == "echo"
+    assert llm.tools_seen[0][0].name == "echo"
     assert [step.node_id for step in result.state.steps] == ["gate", "llm", "tools", "gate", "llm", "human"]
     assert result.state.pending_tool_calls == []
     first_llm = result.state.steps[1]
@@ -89,13 +91,17 @@ async def test_m0_react_graph_runs_llm_tool_loop():
     }
     observation = tool_step.output.tool_observations[0]
     assert observation.result.status == "ok"
-    assert observation.to_message() == {"role": "tool", "tool_call_id": "call_1", "content": "hello"}
+    assert serialize_llm_message_to_openai_chat(tool_observation_to_llm_message(observation)) == {
+        "role": "tool",
+        "tool_call_id": "call_1",
+        "content": "hello",
+    }
     assert final_llm.output.text == "done"
     items = list(memory.items())
     assert items[-2].kind == ItemKind.TOOL_RESULT
     assert items[-2].content.result.text == "hello"
     assert items[-1].kind == ItemKind.MESSAGE
-    assert items[-1].content == {"role": "assistant", "content": "done"}
+    assert llm_text(items[-1].content) == "done"
     assert EventKind.TOOL_CALL_COMPLETED in {event.kind for event in events}
     assert EventKind.TEXT_DELTA in {event.kind for event in events}
     assert EventKind.RUN_PAUSED in {event.kind for event in events}
@@ -103,7 +109,7 @@ async def test_m0_react_graph_runs_llm_tool_loop():
 
 def test_memory_store_len_and_duplicate_ids():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "hi"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "hi"}))
 
     assert len(memory) == 1
 

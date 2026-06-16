@@ -22,7 +22,6 @@ from austere.core.llm.messages import (
     LLMToolSchema,
     ReasoningContent,
     TextBlock,
-    normalize_message,
 )
 from austere.core.persistence.errors import SnapshotVersionError
 from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot, SnapshotGraph
@@ -71,8 +70,7 @@ def snapshot_run(
         state=_encode_run_state(run.state),
         memory=[_encode_memory_item(item) for item in run.memory.items()],
         artifacts=[
-            _encode_artifact(artifact, externalize_user_attachment_content=True)
-            for artifact in run.artifacts.list()
+            _encode_artifact(artifact, externalize_user_attachment_content=True) for artifact in run.artifacts.list()
         ],
         steps=[_encode_step(step) for step in run.state.steps],
         events=[_encode_event(event) for event in graph_events],
@@ -201,8 +199,6 @@ def _encode_memory_content(kind: ItemKind, content: Any) -> Any:
     if kind == ItemKind.MESSAGE:
         if isinstance(content, LLMMessage):
             return _encode_llm_message(content)
-        if isinstance(content, dict):
-            return _encode_llm_message(normalize_message(content))
         raise SnapshotVersionError(f"unsupported message memory content: {type(content).__name__}")
     if kind == ItemKind.TOOL_RESULT:
         return _encode_tool_observation(content)
@@ -313,8 +309,6 @@ def _decode_event(data: dict[str, Any]) -> Event:
 def _encode_context_window(window: ContextWindow, *, input_mode: StepInputMode = "full") -> dict[str, Any]:
     if input_mode == "metadata":
         return {
-            "messages": [],
-            "tools": None,
             "llm_messages": [],
             "llm_tools": None,
             "estimated_tokens": window.estimated_tokens,
@@ -323,13 +317,9 @@ def _encode_context_window(window: ContextWindow, *, input_mode: StepInputMode =
             ),
         }
     return {
-        "messages": [],
-        "tools": None,
         "llm_messages": [_encode_llm_message(message) for message in window.llm_messages],
         "llm_tools": (
-            [_encode_llm_tool_schema(tool) for tool in window.llm_tools]
-            if window.llm_tools is not None
-            else None
+            [_encode_llm_tool_schema(tool) for tool in window.llm_tools] if window.llm_tools is not None else None
         ),
         "estimated_tokens": window.estimated_tokens,
         "truncation_report": (
@@ -341,12 +331,10 @@ def _encode_context_window(window: ContextWindow, *, input_mode: StepInputMode =
 def _decode_context_window(data: dict[str, Any]) -> ContextWindow:
     if not data:
         return ContextWindow()
-    if "llm_messages" not in data and (data.get("messages") or data.get("tools")):
-        raise SnapshotVersionError("unsupported context window schema: missing llm_messages")
+    if data.get("messages") or data.get("tools") or "llm_messages" not in data:
+        raise SnapshotVersionError("unsupported context window schema: expected llm_messages/llm_tools")
     report_data = data.get("truncation_report")
     return ContextWindow(
-        messages=_decode_value(data.get("messages", [])) or [],
-        tools=_decode_value(data.get("tools")),
         llm_messages=[_decode_llm_message(message_data) for message_data in data.get("llm_messages", [])],
         llm_tools=(
             [_decode_llm_tool_schema(tool_data) for tool_data in data.get("llm_tools", [])]
@@ -391,16 +379,10 @@ def _decode_llm_message(data: dict[str, Any]) -> LLMMessage:
     return LLMMessage(
         role=data.get("role", ""),  # type: ignore[arg-type]
         content=[_decode_content_block(block_data) for block_data in data.get("content", [])],
-        reasoning=(
-            _decode_reasoning(data.get("reasoning"))
-            if isinstance(data.get("reasoning"), dict)
-            else None
-        ),
+        reasoning=(_decode_reasoning(data.get("reasoning")) if isinstance(data.get("reasoning"), dict) else None),
         tool_calls=[_decode_llm_tool_call(call_data) for call_data in data.get("tool_calls", [])],
         tool_result=(
-            _decode_llm_tool_result(data.get("tool_result"))
-            if isinstance(data.get("tool_result"), dict)
-            else None
+            _decode_llm_tool_result(data.get("tool_result")) if isinstance(data.get("tool_result"), dict) else None
         ),
         metadata=_decode_value(data.get("metadata", {})) or {},
     )

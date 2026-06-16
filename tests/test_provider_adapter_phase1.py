@@ -28,7 +28,6 @@ from austere.core.llm.messages import (
     LLMToolResult,
     TextBlock,
     llm_tool_call_to_runtime_tool_call,
-    normalize_messages,
     normalize_tools,
     serialize_llm_messages_to_openai_chat,
 )
@@ -36,6 +35,7 @@ from austere.core.llm.recording import LLMRecordingConfig
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.llm_node import LLMNode
 from austere.core.runtime.run import Run
+from tests.llm_helpers import llm_from_dict, llm_messages_from_dicts, llm_text
 
 
 def test_phase1_llm_message_invariants():
@@ -53,7 +53,7 @@ def test_phase1_llm_message_invariants():
 
 
 def test_phase1_chat_completion_serializer_roundtrips_current_text_tool_shapes():
-    messages = normalize_messages(
+    messages = llm_messages_from_dicts(
         [
             {"role": "system", "content": "You are concise."},
             {"role": "user", "content": "hello"},
@@ -110,7 +110,7 @@ def test_phase1_tool_schema_normalizes_openai_function_schema():
 
 
 def test_phase1_llm_tool_call_to_runtime_tool_call_preserves_json_string_contract():
-    [message] = normalize_messages(
+    [message] = llm_messages_from_dicts(
         [
             {
                 "role": "assistant",
@@ -137,35 +137,39 @@ def test_phase1_anthropic_serializer_moves_system_and_regroups_tool_results():
     request = build_anthropic_messages_request(
         model_name="claude-test",
         default_kwargs={"temperature": 0.2, "response_format": {"type": "json_object"}, "extra_body": {"x": 1}},
-        messages=[
-            {"role": "system", "content": "System one."},
-            {"role": "system", "content": "System two."},
-            {"role": "user", "content": "use a tool"},
-            {
-                "role": "assistant",
-                "content": None,
-                "tool_calls": [
-                    {
-                        "id": "toolu_1",
-                        "type": "function",
-                        "function": {"name": "echo", "arguments": '{"text":"hi"}'},
-                    }
-                ],
-            },
-            {"role": "tool", "tool_call_id": "toolu_1", "content": "hi"},
-            {"role": "tool", "tool_call_id": "toolu_2", "content": "second"},
-            {"role": "user", "content": "thanks"},
-        ],
-        tools=[
-            {
-                "type": "function",
-                "function": {
-                    "name": "echo",
-                    "description": "Echo text.",
-                    "parameters": {"type": "object", "properties": {"text": {"type": "string"}}},
+        messages=llm_messages_from_dicts(
+            [
+                {"role": "system", "content": "System one."},
+                {"role": "system", "content": "System two."},
+                {"role": "user", "content": "use a tool"},
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "toolu_1",
+                            "type": "function",
+                            "function": {"name": "echo", "arguments": '{"text":"hi"}'},
+                        }
+                    ],
                 },
-            }
-        ],
+                {"role": "tool", "tool_call_id": "toolu_1", "content": "hi"},
+                {"role": "tool", "tool_call_id": "toolu_2", "content": "second"},
+                {"role": "user", "content": "thanks"},
+            ]
+        ),
+        tools=normalize_tools(
+            [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "echo",
+                        "description": "Echo text.",
+                        "parameters": {"type": "object", "properties": {"text": {"type": "string"}}},
+                    },
+                }
+            ]
+        ),
     )
 
     assert request.payload == {
@@ -216,7 +220,7 @@ def test_phase1_anthropic_request_supports_thinking_kwarg():
     request = build_anthropic_messages_request(
         model_name="claude-test",
         default_kwargs={"thinking": {"type": "enabled", "budget_tokens": 1024}},
-        messages=[{"role": "user", "content": "hello"}],
+        messages=llm_messages_from_dicts([{"role": "user", "content": "hello"}]),
     )
 
     assert request.payload["thinking"] == {"type": "enabled", "budget_tokens": 1024}
@@ -353,7 +357,9 @@ async def test_phase1_llm_node_preserves_anthropic_usage_and_reasoning_details()
 
     result = await node.run(
         NodeContext(
-            window=ContextWindow(messages=[{"role": "user", "content": "hello"}]),
+            window=ContextWindow(
+                llm_messages=[llm_from_dict(message) for message in [{"role": "user", "content": "hello"}]]
+            ),
             memory=run.memory,
             state=run.state,
             run_id=run.id,
@@ -367,13 +373,10 @@ async def test_phase1_llm_node_preserves_anthropic_usage_and_reasoning_details()
     assert result.usage.completion_tokens == 7
     assert result.usage.total_tokens == 12
     assert result.reasoning_details == [{"type": "signature", "signature": "sig_1"}]
-    assert result.messages == [
-        {
-            "role": "assistant",
-            "content": "answer",
-            "reasoning_details": [{"type": "signature", "signature": "sig_1"}],
-        }
-    ]
+    assert [message.role for message in result.llm_messages] == ["assistant"]
+    assert [llm_text(message) for message in result.llm_messages] == ["answer"]
+    assert result.llm_messages[0].reasoning is not None
+    assert result.llm_messages[0].reasoning.details == [{"type": "signature", "signature": "sig_1"}]
 
 
 class _AnthropicLikeLLM:
@@ -398,7 +401,7 @@ async def test_phase1_anthropic_stream_error_before_delta_preserves_provider_err
 
     try:
         with pytest.raises(AnthropicStreamError, match="overloaded_error: Overloaded"):
-            [_ async for _ in llm.generate_stream([{"role": "user", "content": "hello"}])]
+            [_ async for _ in llm.generate_stream([llm_from_dict({"role": "user", "content": "hello"})])]
     finally:
         await llm.close()
 
@@ -416,7 +419,7 @@ async def test_phase1_anthropic_stream_error_after_delta_is_interrupted():
     chunks = []
     try:
         with pytest.raises(LLMStreamInterrupted, match="overloaded_error: Overloaded"):
-            async for chunk in llm.generate_stream([{"role": "user", "content": "hello"}]):
+            async for chunk in llm.generate_stream([llm_from_dict({"role": "user", "content": "hello"})]):
                 chunks.append(chunk)
     finally:
         await llm.close()

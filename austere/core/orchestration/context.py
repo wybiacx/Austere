@@ -9,13 +9,14 @@ from austere.core.context.token_counter import TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.messages import (
     LLMMessage,
-    normalize_message,
+    LLMToolSchema,
+    llm_message_text,
     normalize_tools,
     tool_observation_to_llm_message,
 )
 
-BuildMessages = Callable[[MemoryStore, str | None], list[dict[str, Any]]]
-BuildTools = Callable[[MemoryStore, str | None], list[dict[str, Any]] | None]
+BuildMessages = Callable[[MemoryStore, str | None], list[LLMMessage]]
+BuildTools = Callable[[MemoryStore, str | None], list[LLMToolSchema] | None]
 
 
 class PolicyContextBuilder(ContextBuilder):
@@ -45,19 +46,14 @@ class PolicyContextBuilder(ContextBuilder):
     ) -> ContextWindow:
         messages = self._build_messages(store, run_id)
         tools = self._build_tools(store, run_id) if self._build_tools else None
-        llm_messages = [
-            message if isinstance(message, LLMMessage) else normalize_message(message)
-            for message in messages
-        ]
-        llm_tools = normalize_tools(tools) if tools is not None else None
-        tokens = self.token_counter.count(llm_messages, llm_tools) if self.token_counter else 0
+        tokens = self.token_counter.count(messages, tools) if self.token_counter else 0
         truncated = 0
         if self.token_budget > 0:
             budget_at = int(self.token_budget * self.compact_threshold)
             truncated = max(tokens - budget_at, 0) if tokens > budget_at else 0
         return ContextWindow(
-            llm_messages=llm_messages,
-            llm_tools=llm_tools,
+            llm_messages=messages,
+            llm_tools=tools,
             estimated_tokens=tokens,
             truncation_report=TruncationReport(
                 original_tokens=tokens,
@@ -116,14 +112,8 @@ def _matches_run(item_run_id: str | None, run_id: str | None) -> bool:
 def full_history_messages(
     store: MemoryStore,
     _run_id: str | None = None,
-) -> list[dict[str, Any]]:
-    messages: list[dict[str, Any]] = []
-    for item in store.items():
-        if item.kind == ItemKind.MESSAGE:
-            messages.append(item.content)
-        elif item.kind == ItemKind.TOOL_RESULT:
-            messages.append(item.content.to_message())
-    return messages
+) -> list[LLMMessage]:
+    return full_history_llm_messages(store, _run_id)
 
 
 def full_history_llm_messages(
@@ -133,7 +123,7 @@ def full_history_llm_messages(
     messages: list[LLMMessage] = []
     for item in store.items():
         if item.kind == ItemKind.MESSAGE:
-            messages.append(item.content if isinstance(item.content, LLMMessage) else normalize_message(item.content))
+            messages.append(item.content)
         elif item.kind == ItemKind.TOOL_RESULT:
             messages.append(tool_observation_to_llm_message(item.content))
     return messages
@@ -143,8 +133,8 @@ def latest_user_text(store: MemoryStore) -> str:
     latest = ""
     for item in store.items(kind=ItemKind.MESSAGE):
         message = item.content
-        if message.get("role") == "user":
-            latest = str(message.get("content") or "")
+        if message.role == "user":
+            latest = llm_message_text(message)
     return latest
 
 
@@ -156,8 +146,8 @@ def latest_node_text(store: MemoryStore, node_id: str, run_id: str | None = None
         if not _matches_run(item.metadata.get("run_id"), run_id):
             continue
         message = item.content
-        if message.get("role") == "assistant":
-            latest = str(message.get("content") or "")
+        if message.role == "assistant":
+            latest = llm_message_text(message)
     return latest
 
 
@@ -170,8 +160,8 @@ def latest_any_node_text(store: MemoryStore, node_ids: list[str], run_id: str | 
         if not _matches_run(item.metadata.get("run_id"), run_id):
             continue
         message = item.content
-        if message.get("role") == "assistant":
-            latest = str(message.get("content") or "")
+        if message.role == "assistant":
+            latest = llm_message_text(message)
     return latest
 
 
@@ -183,8 +173,10 @@ def all_node_text(store: MemoryStore, node_id: str, run_id: str | None = None) -
         if not _matches_run(item.metadata.get("run_id"), run_id):
             continue
         message = item.content
-        if message.get("role") == "assistant" and message.get("content"):
-            chunks.append(str(message["content"]))
+        if message.role == "assistant":
+            text = llm_message_text(message)
+            if text:
+                chunks.append(text)
     return "\n".join(chunks)
 
 
@@ -195,7 +187,7 @@ def phase_history_messages(
     tool_node_id: str | None = None,
     after_latest_node_id: str | None = None,
     run_id: str | None = None,
-) -> list[dict[str, Any]]:
+) -> list[LLMMessage]:
     items = list(store.items())
     start = 0
     if after_latest_node_id:
@@ -206,7 +198,7 @@ def phase_history_messages(
                 continue
             start = index + 1
 
-    messages: list[dict[str, Any]] = []
+    messages: list[LLMMessage] = []
     for item in items[start:]:
         node_id = item.metadata.get("node_id")
         item_run_id = item.metadata.get("run_id")
@@ -215,15 +207,17 @@ def phase_history_messages(
         if item.kind == ItemKind.MESSAGE and node_id == message_node_id:
             messages.append(item.content)
         elif item.kind == ItemKind.TOOL_RESULT and tool_node_id and node_id == tool_node_id:
-            messages.append(item.content.to_message())
+            messages.append(tool_observation_to_llm_message(item.content))
     return messages
 
 
-def static_tools(tools: list[dict[str, Any]] | None) -> BuildTools:
+def static_tools(tools: list[dict[str, Any]] | list[LLMToolSchema] | None) -> BuildTools:
+    llm_tools = normalize_tools(tools) if tools is not None and (not tools or isinstance(tools[0], dict)) else tools
+
     def build_tools(
         _store: MemoryStore,
         _run_id: str | None = None,
-    ) -> list[dict[str, Any]] | None:
-        return tools
+    ) -> list[LLMToolSchema] | None:
+        return llm_tools
 
     return build_tools

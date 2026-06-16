@@ -43,6 +43,7 @@ from austere.core.tools.providers.first_party import FirstPartyToolConfig, build
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig
 from austere.core.tools.shared.calc import calculator
+from tests.llm_helpers import llm_from_dict, llm_text
 
 
 class ToolThenFinalLLM:
@@ -98,13 +99,8 @@ class TwoToolThenFinalLLM:
             yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="echo")
             yield StreamChunk(delta_type="tool_call", tool_index=1, tool_args='{"command": "after"}')
         else:
-            assert any(
-                message.get("role") == "tool" and "Do not delete files" in message.get("content", "")
-                for message in messages
-            )
-            assert any(
-                message.get("role") == "tool" and "skipped" in message.get("content", "") for message in messages
-            )
+            assert any(message.role == "tool" and "Do not delete files" in llm_text(message) for message in messages)
+            assert any(message.role == "tool" and "skipped" in llm_text(message) for message in messages)
             yield StreamChunk(delta_type="text", text="replanned")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
@@ -128,10 +124,9 @@ class PreflightErrorBatchLLM:
             yield StreamChunk(delta_type="tool_call", tool_index=1, tool_args='{"command": "after"}')
         else:
             assert any(
-                message.get("role") == "tool" and "Use read_file on this path" in message.get("content", "")
-                for message in messages
+                message.role == "tool" and "Use read_file on this path" in llm_text(message) for message in messages
             )
-            assert any(message.get("role") == "tool" and message.get("content") == "after" for message in messages)
+            assert any(message.role == "tool" and llm_text(message) == "after" for message in messages)
             yield StreamChunk(delta_type="text", text="replanned")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
@@ -614,7 +609,7 @@ async def test_m2_tool_journal_does_not_start_invalid_json_arguments():
 @pytest.mark.asyncio
 async def test_m2_approval_with_feedback_skips_remaining_tools_and_replans():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "clean files"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "clean files"}))
     approvals = []
 
     async def deny_with_feedback(invocation):
@@ -653,7 +648,7 @@ async def test_m2_approval_with_feedback_skips_remaining_tools_and_replans():
 @pytest.mark.asyncio
 async def test_m2_approval_required_event_is_emitted_before_approval_callback():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "run command"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "run command"}))
     events = []
     seen_before_callback = {}
 
@@ -678,7 +673,7 @@ async def test_m2_preflight_invalid_returns_error_observation_without_stopping_b
     from austere.core.tools.preview import ToolPreflight, ToolPreview
 
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "edit then continue"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "edit then continue"}))
     approvals = []
     provider = LocalToolProvider()
 
@@ -824,7 +819,7 @@ async def test_m2_fs_auto_approval_mode_still_requires_code_execution_approval()
 @pytest.mark.asyncio
 async def test_m2_approval_denial_without_feedback_stops_graph_after_tool_node():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "run command"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "run command"}))
 
     executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=lambda _inv: False)
     run = Run(id="run_m2_stop", memory=memory)
@@ -844,7 +839,7 @@ async def test_m2_approval_denial_without_feedback_stops_graph_after_tool_node()
 @pytest.mark.asyncio
 async def test_m2_approval_feedback_does_not_force_graph_to_continue():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "run command"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "run command"}))
 
     def deny_with_feedback_and_stop(_invocation):
         return ToolApprovalResult(
@@ -870,7 +865,7 @@ async def test_m2_approval_feedback_does_not_force_graph_to_continue():
 @pytest.mark.asyncio
 async def test_m2_policy_deny_does_not_request_approval_and_replans():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "run command"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "run command"}))
     approvals = []
     policy = PolicySet(
         [
@@ -901,7 +896,7 @@ async def test_m2_policy_deny_does_not_request_approval_and_replans():
 @pytest.mark.asyncio
 async def test_m2_policy_deny_can_stop_graph():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "run command"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "run command"}))
     policy = PolicySet(
         [
             PolicyRule(
@@ -926,7 +921,7 @@ async def test_m2_policy_deny_can_stop_graph():
 @pytest.mark.asyncio
 async def test_m2_invalid_json_tool_call_emits_failure_event():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "bad args"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "bad args"}))
     executor = ToolExecutor(_provider())
     run = Run(id="run_m2_bad_json", memory=memory)
     events = []
@@ -947,7 +942,7 @@ async def test_m2_invalid_json_tool_call_emits_failure_event():
 @pytest.mark.asyncio
 async def test_m2_tool_artifacts_are_stored_and_projected_as_summaries():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "make artifact"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "make artifact"}))
     provider = LocalToolProvider()
     artifact = Artifact(name="report.txt", mime_type="text/plain", uri="/tmp/report.txt")
     provider.register(
@@ -974,8 +969,9 @@ async def test_m2_tool_artifacts_are_stored_and_projected_as_summaries():
     assert tool_items[-1].content.result.artifacts == [artifact.to_ref()]
     assert not hasattr(tool_items[-1].content.result.artifacts[0], "content")
     assert run.artifacts.get(artifact.id) == artifact
-    assert "Artifacts:" in llm.messages_seen[-1][-1]["content"]
-    assert "report.txt" in llm.messages_seen[-1][-1]["content"]
+    projected_tool_result = llm_text(llm.messages_seen[-1][-1])
+    assert "Artifacts:" in projected_tool_result
+    assert "report.txt" in projected_tool_result
     event_kinds = [event.kind for event in events]
     assert EventKind.POLICY_DECIDED in event_kinds
     assert EventKind.TOOL_INVOCATION_STARTED in event_kinds

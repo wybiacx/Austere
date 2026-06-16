@@ -16,8 +16,8 @@ from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
 from austere.core.llm import LLMFactory, LLMRecordingConfig, ModelRouter, SingleModelRouter
-from austere.core.llm.messages import LLMMessage, llm_message_text
-from austere.core.llm.recording import OpenAICompatibleRecordingLLM, default_llm_kwargs
+from austere.core.llm.messages import llm_message_text
+from austere.core.llm.recording import ChatCompletionsRecordingLLM, default_llm_kwargs
 from austere.core.persistence import (
     FileRunStore,
     FileToolInvocationJournal,
@@ -227,14 +227,14 @@ class AgentRuntimeV2:
         if provider in {"anthropic", "openai"}:
             raise RuntimeError(f"LLM record/replay is not supported for {provider} yet")
         if recording.mode == "replay":
-            return OpenAICompatibleRecordingLLM(
+            return ChatCompletionsRecordingLLM(
                 provider=provider,
                 model_name=model_name,
                 config=recording,
                 default_kwargs=kwargs,
             )
 
-        return OpenAICompatibleRecordingLLM(
+        return ChatCompletionsRecordingLLM(
             provider=provider,
             model_name=model_name,
             config=recording,
@@ -497,17 +497,11 @@ class AgentRuntimeV2:
             if item.kind != ItemKind.MESSAGE:
                 continue
             content = item.content
-            if isinstance(content, LLMMessage):
-                if content.role != "user":
-                    continue
-                text = llm_message_text(content)
-                if text.strip():
-                    return " ".join(text.split())[:160]
+            if content.role != "user":
                 continue
-            if isinstance(content, dict) and content.get("role") == "user":
-                text = _snapshot_message_text(content)
-                if text.strip():
-                    return " ".join(text.split())[:160]
+            text = llm_message_text(content)
+            if text.strip():
+                return " ".join(text.split())[:160]
         return ""
 
     def _input_checkpoint_summary(self, user_input: str) -> str:
@@ -660,8 +654,7 @@ class AgentRuntimeV2:
         repaired_memory = [
             item
             for item in snapshot.memory
-            if str(item.get("id", "")) in baseline_ids
-            or float(item.get("ts", 0.0)) >= rollback_checkpoint.created_at
+            if str(item.get("id", "")) in baseline_ids or float(item.get("ts", 0.0)) >= rollback_checkpoint.created_at
         ]
         if len(repaired_memory) == len(snapshot.memory):
             return snapshot

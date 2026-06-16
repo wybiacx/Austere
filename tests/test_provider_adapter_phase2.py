@@ -6,18 +6,18 @@ from austere.core.context.memory_store import MemoryStore
 from austere.core.context.token_counter import TiktokenCounter
 from austere.core.context.window import ContextWindow
 from austere.core.llm import SingleModelRouter, StreamChunk
+from austere.core.llm.chat_completions_compatible import ChatCompletionsCompatibleLLM
 from austere.core.llm.messages import (
     LLMMessage,
     LLMToolResult,
     LLMToolSchema,
     TextBlock,
-    normalize_messages,
     serialize_llm_messages_to_openai_chat,
 )
-from austere.core.llm.openai_compatible import OpenAICompatibleLLM
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.llm_node import LLMNode
 from austere.core.runtime.run import Run
+from tests.llm_helpers import llm_messages_from_dicts
 
 
 @pytest.mark.asyncio
@@ -49,7 +49,7 @@ async def test_phase2_llm_node_calls_llm_with_neutral_context_messages():
 
 @pytest.mark.asyncio
 async def test_phase2_openai_adapter_serializes_neutral_messages_to_chat_request():
-    llm = OpenAICompatibleLLM(
+    llm = ChatCompletionsCompatibleLLM(
         model_name="test-model",
         api_key="not-needed",
         base_url="http://127.0.0.1/v1",
@@ -83,7 +83,7 @@ async def test_phase2_openai_adapter_serializes_neutral_messages_to_chat_request
 
 
 def test_phase2_openai_serializer_preserves_provider_reasoning_field():
-    [message] = normalize_messages(
+    [message] = llm_messages_from_dicts(
         [
             {
                 "role": "assistant",

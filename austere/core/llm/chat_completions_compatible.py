@@ -1,3 +1,4 @@
+import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -15,9 +16,14 @@ from austere.core.llm.capability_policy import (
 )
 from austere.core.llm.errors import LLMStreamInterrupted
 from austere.core.llm.messages import (
+    ContentBlock,
+    ImageBlock,
     LLMMessage,
+    LLMToolCall,
+    LLMToolResult,
     LLMToolSchema,
-    normalize_message,
+    ReasoningContent,
+    TextBlock,
     serialize_llm_messages_to_openai_chat,
     serialize_llm_tools_to_openai_chat,
 )
@@ -82,8 +88,128 @@ def parse_chat_completion_response(raw: dict[str, Any]) -> LLMCallResult:
     return LLMCallResult(
         usage=dict(raw.get("usage") or {}),
         message_raw=message,
-        message=normalize_message(message) if message else None,
+        message=_parse_chat_completion_message(message) if message else None,
     )
+
+
+def _parse_chat_completion_message(message: dict[str, Any]) -> LLMMessage:
+    role = str(message.get("role") or "")
+    if role not in {"system", "user", "assistant", "tool"}:
+        raise ValueError(f"unsupported Chat Completions message role: {role!r}")
+
+    content = _parse_chat_content(message.get("content"))
+    reasoning = _parse_chat_reasoning(message)
+    tool_calls = _parse_chat_tool_calls(message.get("tool_calls")) if role == "assistant" else []
+    metadata = _provider_metadata(message, exclude={"role", "content", "tool_calls", "tool_call_id"})
+    if role == "tool":
+        tool_result = LLMToolResult(
+            tool_call_id=str(message.get("tool_call_id") or ""),
+            content=content,
+            metadata=metadata,
+        )
+        return LLMMessage(role="tool", content=content, reasoning=reasoning, tool_result=tool_result, metadata=metadata)
+    return LLMMessage(
+        role=role,  # type: ignore[arg-type]
+        content=content,
+        reasoning=reasoning,
+        tool_calls=tool_calls,
+        metadata=metadata,
+    )
+
+
+def _parse_chat_content(content: Any) -> list[ContentBlock]:
+    if content is None:
+        return []
+    if isinstance(content, str):
+        return [TextBlock(content)] if content else []
+    if not isinstance(content, list):
+        return [TextBlock(str(content))]
+
+    blocks: list[ContentBlock] = []
+    for block in content:
+        if isinstance(block, str):
+            if block:
+                blocks.append(TextBlock(block))
+            continue
+        if not isinstance(block, dict):
+            blocks.append(TextBlock(str(block)))
+            continue
+        block_type = block.get("type")
+        if block_type == "text":
+            text = str(block.get("text") or "")
+            if text:
+                blocks.append(TextBlock(text))
+        elif block_type == "image_url":
+            image_url = block.get("image_url")
+            url = image_url.get("url") if isinstance(image_url, dict) else image_url
+            if url:
+                blocks.append(ImageBlock(source="url", uri=str(url)))
+        elif block_type == "image":
+            source = block.get("source")
+            if isinstance(source, dict):
+                source_type = str(source.get("type") or "")
+                if source_type == "base64":
+                    blocks.append(
+                        ImageBlock(
+                            source="base64",
+                            data=str(source.get("data") or ""),
+                            mime_type=str(source.get("media_type") or source.get("mime_type") or ""),
+                        )
+                    )
+                elif source_type == "url":
+                    blocks.append(ImageBlock(source="url", uri=str(source.get("url") or "")))
+        elif block.get("text"):
+            blocks.append(TextBlock(str(block["text"])))
+    return blocks
+
+
+def _parse_chat_reasoning(message: dict[str, Any]) -> ReasoningContent | None:
+    text = message.get("reasoning")
+    metadata: dict[str, Any] = {}
+    if text is None and message.get("reasoning_content") is not None:
+        text = message.get("reasoning_content")
+        metadata["provider_field"] = "reasoning_content"
+    elif text is not None:
+        metadata["provider_field"] = "reasoning"
+
+    details = message.get("reasoning_details")
+    if text is None and not details:
+        return None
+    return ReasoningContent(
+        text=str(text or ""),
+        details=list(details) if isinstance(details, list) else None,
+        metadata=metadata,
+    )
+
+
+def _parse_chat_tool_calls(raw_tool_calls: Any) -> list[LLMToolCall]:
+    if not isinstance(raw_tool_calls, list):
+        return []
+    calls: list[LLMToolCall] = []
+    for raw in raw_tool_calls:
+        if not isinstance(raw, dict):
+            continue
+        function = raw.get("function") if isinstance(raw.get("function"), dict) else {}
+        raw_arguments = str(function.get("arguments") or "")
+        try:
+            arguments = json.loads(raw_arguments or "{}")
+        except json.JSONDecodeError:
+            arguments = {"_raw": raw_arguments}
+        if not isinstance(arguments, dict):
+            arguments = {"value": arguments}
+        calls.append(
+            LLMToolCall(
+                id=str(raw.get("id") or ""),
+                name=str(function.get("name") or raw.get("name") or ""),
+                arguments=arguments,
+                raw=dict(raw),
+            )
+        )
+    return calls
+
+
+def _provider_metadata(message: dict[str, Any], *, exclude: set[str]) -> dict[str, Any]:
+    return {key: value for key, value in message.items() if key not in exclude}
 
 
 def parse_chat_completion_stream_chunk(
@@ -158,7 +284,7 @@ def is_model_stream_delta(chunk: StreamChunk) -> bool:
     return chunk.delta_type in {"text", "reasoning", "tool_call"}
 
 
-class OpenAICompatibleLLM(BaseLLM):
+class ChatCompletionsCompatibleLLM(BaseLLM):
     def __init__(
         self,
         model_name: str,
@@ -240,17 +366,11 @@ class OpenAICompatibleLLM(BaseLLM):
 
 
 def _openai_messages(
-    messages: list[LLMMessage] | list[dict[str, Any]],
+    messages: list[LLMMessage],
     *,
     include_reasoning: bool = True,
 ) -> list[dict[str, Any]]:
-    if messages and isinstance(messages[0], dict):
-        serialized = [dict(message) for message in messages]  # type: ignore[arg-type]
-    else:
-        serialized = serialize_llm_messages_to_openai_chat(  # type: ignore[arg-type]
-            messages,
-            include_reasoning=include_reasoning,
-        )
+    serialized = serialize_llm_messages_to_openai_chat(messages, include_reasoning=include_reasoning)
     if not include_reasoning:
         return [_strip_openai_reasoning_fields(message) for message in serialized]
     return serialized
@@ -264,12 +384,10 @@ def _strip_openai_reasoning_fields(message: dict[str, Any]) -> dict[str, Any]:
     return stripped
 
 
-def _openai_tools(tools: list[LLMToolSchema] | list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+def _openai_tools(tools: list[LLMToolSchema] | None) -> list[dict[str, Any]] | None:
     if tools is None:
         return None
-    if tools and isinstance(tools[0], dict):
-        return list(tools)  # type: ignore[list-item]
-    return serialize_llm_tools_to_openai_chat(tools)  # type: ignore[arg-type]
+    return serialize_llm_tools_to_openai_chat(tools)
 
 
 def _filter_chat_completion_options(

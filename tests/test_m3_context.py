@@ -20,6 +20,7 @@ from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.result import ToolResult
+from tests.llm_helpers import llm_assistant, llm_from_dict, llm_text, llm_user
 
 # ── MemoryStore summary ──────────────────────────────────────────────────────
 
@@ -35,22 +36,29 @@ def test_m3_append_summary_writes_summary_item():
 def test_m3_latest_summary_returns_last_summary():
     store = MemoryStore()
     store.append_summary("first summary")
-    store.append_message({"role": "user", "content": "hello"})
+    store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     store.append_summary("second summary")
     assert store.latest_summary().content == "second summary"
 
 
 def test_m3_latest_summary_returns_none_when_empty():
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "hello"})
+    store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     assert store.latest_summary() is None
+
+
+def test_m3_append_message_rejects_openai_shaped_dict():
+    store = MemoryStore()
+
+    with pytest.raises(TypeError, match="expects LLMMessage"):
+        store.append_message({"role": "user", "content": "hello"})  # type: ignore[arg-type]
 
 
 def test_m3_items_after_returns_items_after_given_id():
     store = MemoryStore()
-    id1 = store.append_message({"role": "user", "content": "one"})
-    id2 = store.append_message({"role": "assistant", "content": "two"})
-    id3 = store.append_message({"role": "user", "content": "three"})
+    id1 = store.append_message(llm_from_dict({"role": "user", "content": "one"}))
+    id2 = store.append_message(llm_from_dict({"role": "assistant", "content": "two"}))
+    id3 = store.append_message(llm_from_dict({"role": "user", "content": "three"}))
 
     after = list(store.items_after(id1))
     assert len(after) == 2
@@ -60,13 +68,13 @@ def test_m3_items_after_returns_items_after_given_id():
 
 def test_m3_items_after_returns_empty_for_last_item():
     store = MemoryStore()
-    id1 = store.append_message({"role": "user", "content": "one"})
+    id1 = store.append_message(llm_from_dict({"role": "user", "content": "one"}))
     assert list(store.items_after(id1)) == []
 
 
 def test_m3_items_after_returns_empty_for_unknown_id():
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "one"})
+    store.append_message(llm_from_dict({"role": "user", "content": "one"}))
     assert list(store.items_after("nonexistent")) == []
 
 
@@ -75,25 +83,30 @@ def test_m3_items_after_returns_empty_for_unknown_id():
 
 def test_m3_tiktoken_counter_returns_positive_count():
     counter = TiktokenCounter()
-    messages = [{"role": "user", "content": "Hello, how are you?"}]
+    messages = [llm_user("Hello, how are you?")]
     count = counter.count(messages)
     assert count > 0
+
+
+def test_m3_tiktoken_counter_rejects_openai_shaped_dict():
+    counter = TiktokenCounter()
+
+    with pytest.raises(TypeError, match="expects LLMMessage"):
+        counter.count([{"role": "user", "content": "hello"}])  # type: ignore[list-item]
 
 
 def test_m3_tiktoken_counter_counts_tool_calls():
     counter = TiktokenCounter()
     messages = [
-        {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [
+        llm_assistant(
+            tool_calls=[
                 {
                     "id": "call_1",
                     "type": "function",
                     "function": {"name": "calculator", "arguments": '{"expression": "2+2"}'},
                 }
-            ],
-        }
+            ]
+        )
     ]
     count = counter.count(messages)
     assert count > 0
@@ -101,7 +114,7 @@ def test_m3_tiktoken_counter_counts_tool_calls():
 
 def test_m3_tiktoken_counter_counts_tool_schemas():
     counter = TiktokenCounter()
-    messages = [{"role": "user", "content": "hello"}]
+    messages = [llm_user("hello")]
     tools = [
         {
             "type": "function",
@@ -133,7 +146,7 @@ async def test_m3_full_history_fills_estimated_tokens():
     counter = TiktokenCounter()
     builder = FullHistoryBuilder(token_counter=counter)
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "hello"})
+    store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     window = await builder.build(store, node_id="test", run_id="r1")
     assert window.estimated_tokens > 0
     assert window.truncation_report is not None
@@ -164,7 +177,7 @@ def _tool_observation(call_id: str, name: str = "calc", text: str = "4") -> Tool
 async def _adaptive_messages(store: MemoryStore) -> list[dict]:
     builder = AdaptiveHistoryBuilder(token_budget=10000)
     window = await builder.build(store, node_id="test", run_id="r1")
-    return window.messages
+    return window.llm_messages
 
 
 async def _adaptive_window(store: MemoryStore):
@@ -181,9 +194,10 @@ async def test_m3_adaptive_builder_includes_system_prompt():
         token_counter=counter,
     )
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "hello"})
+    store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     window = await builder.build(store, node_id="test", run_id="r1")
-    assert window.messages[0] == {"role": "system", "content": "You are a helpful assistant."}
+    assert window.llm_messages[0].role == "system"
+    assert llm_text(window.llm_messages[0]) == "You are a helpful assistant."
 
 
 @pytest.mark.asyncio
@@ -191,19 +205,21 @@ async def test_m3_adaptive_builder_includes_latest_summary():
     counter = TiktokenCounter()
     builder = AdaptiveHistoryBuilder(token_budget=10000, token_counter=counter)
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "task one"})
-    store.append_message({"role": "assistant", "content": "answer one"})
+    store.append_message(llm_from_dict({"role": "user", "content": "task one"}))
+    store.append_message(llm_from_dict({"role": "assistant", "content": "answer one"}))
     store.append_summary("completed task one")
-    store.append_message({"role": "user", "content": "task two"})
-    store.append_message({"role": "assistant", "content": "answer two"})
+    store.append_message(llm_from_dict({"role": "user", "content": "task two"}))
+    store.append_message(llm_from_dict({"role": "assistant", "content": "answer two"}))
 
     window = await builder.build(store, node_id="test", run_id="r1")
     # Should have: summary message + messages after summary
-    assert len(window.messages) == 3  # summary + 2 messages after it
-    assert SUMMARY_HEADER in window.messages[0]["content"]
-    assert "completed task one" in window.messages[0]["content"]
-    assert window.messages[1] == {"role": "user", "content": "task two"}
-    assert window.messages[2] == {"role": "assistant", "content": "answer two"}
+    assert len(window.llm_messages) == 3  # summary + 2 messages after it
+    assert SUMMARY_HEADER in llm_text(window.llm_messages[0])
+    assert "completed task one" in llm_text(window.llm_messages[0])
+    assert window.llm_messages[1].role == "user"
+    assert llm_text(window.llm_messages[1]) == "task two"
+    assert window.llm_messages[2].role == "assistant"
+    assert llm_text(window.llm_messages[2]) == "answer two"
 
 
 @pytest.mark.asyncio
@@ -212,7 +228,7 @@ async def test_m3_adaptive_builder_marks_truncated_when_over_budget():
     # Very small budget so even a few tokens trigger it
     builder = AdaptiveHistoryBuilder(token_budget=20, token_counter=counter, compact_threshold=0.5)
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "a" * 200})
+    store.append_message(llm_from_dict({"role": "user", "content": "a" * 200}))
     window = await builder.build(store, node_id="test", run_id="r1")
     assert window.truncation_report.overflow_tokens > 0
 
@@ -222,13 +238,15 @@ async def test_m3_adaptive_builder_includes_tool_observations():
     counter = TiktokenCounter()
     builder = AdaptiveHistoryBuilder(token_budget=10000, token_counter=counter)
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "calculate 2+2"})
+    store.append_message(llm_from_dict({"role": "user", "content": "calculate 2+2"}))
     store.append_message(
-        {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "calc", "arguments": "{}"}}],
-        }
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "calc", "arguments": "{}"}}],
+            }
+        )
     )
     observation = ToolObservation(
         tool_call_id="call_1",
@@ -238,130 +256,143 @@ async def test_m3_adaptive_builder_includes_tool_observations():
     )
     store.append_tool_observation(observation)
     window = await builder.build(store, node_id="test", run_id="r1")
-    assert any(msg.get("role") == "tool" for msg in window.messages)
+    assert any(msg.role == "tool" for msg in window.llm_messages)
 
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_strips_reasoning_from_plain_assistant_history():
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "hello"})
+    store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     store.append_message(
-        {
-            "role": "assistant",
-            "content": "answer",
-            "reasoning": "hidden",
-            "reasoning_content": "hidden deepseek",
-            "reasoning_details": [{"type": "summary", "text": "hidden details"}],
-        }
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": "answer",
+                "reasoning": "hidden",
+                "reasoning_content": "hidden deepseek",
+                "reasoning_details": [{"type": "summary", "text": "hidden details"}],
+            }
+        )
     )
 
     messages = await _adaptive_messages(store)
 
-    assert messages == [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "answer"}]
+    assert [(message.role, llm_text(message)) for message in messages] == [("user", "hello"), ("assistant", "answer")]
 
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_drops_reasoning_only_assistant_history():
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "hello"})
+    store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     store.append_message(
-        {
-            "role": "assistant",
-            "content": None,
-            "reasoning_content": "hidden answer that must not be replayed",
-        }
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": None,
+                "reasoning_content": "hidden answer that must not be replayed",
+            }
+        )
     )
-    store.append_message({"role": "user", "content": "next"})
+    store.append_message(llm_from_dict({"role": "user", "content": "next"}))
 
     messages = await _adaptive_messages(store)
 
-    assert messages == [{"role": "user", "content": "hello"}, {"role": "user", "content": "next"}]
+    assert [(message.role, llm_text(message)) for message in messages] == [("user", "hello"), ("user", "next")]
 
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_strips_reasoning_from_historical_tool_turn():
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "calculate"})
+    store.append_message(llm_from_dict({"role": "user", "content": "calculate"}))
     store.append_message(
-        {
-            "role": "assistant",
-            "content": None,
-            "reasoning_content": "need a tool",
-            "tool_calls": [_tool_call("call_1")],
-        }
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": None,
+                "reasoning_content": "need a tool",
+                "tool_calls": [_tool_call("call_1")],
+            }
+        )
     )
     store.append_tool_observation(_tool_observation("call_1"))
-    store.append_message({"role": "assistant", "content": "answer", "reasoning_content": "final thought"})
-    store.append_message({"role": "user", "content": "next task"})
+    store.append_message(
+        llm_from_dict({"role": "assistant", "content": "answer", "reasoning_content": "final thought"})
+    )
+    store.append_message(llm_from_dict({"role": "user", "content": "next task"}))
 
     messages = await _adaptive_messages(store)
 
-    assert messages[1] == {"role": "assistant", "content": None, "tool_calls": [_tool_call("call_1")]}
-    assert messages[2]["role"] == "tool"
-    assert messages[2]["tool_call_id"] == "call_1"
-    assert messages[3] == {"role": "assistant", "content": "answer"}
+    assert messages[1].role == "assistant"
+    assert not messages[1].content
+    assert [call.id for call in messages[1].tool_calls] == ["call_1"]
+    assert messages[2].role == "tool"
+    assert messages[2].tool_result is not None
+    assert messages[2].tool_result.tool_call_id == "call_1"
+    assert messages[3].role == "assistant"
+    assert llm_text(messages[3]) == "answer"
 
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_preserves_current_tool_call_reasoning_after_tool_result():
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "old task"})
-    store.append_message({"role": "assistant", "content": "old answer", "reasoning_content": "old hidden"})
-    store.append_message({"role": "user", "content": "calculate"})
+    store.append_message(llm_from_dict({"role": "user", "content": "old task"}))
     store.append_message(
-        {
-            "role": "assistant",
-            "content": None,
-            "reasoning_content": "need a tool",
-            "tool_calls": [_tool_call("call_1")],
-        }
+        llm_from_dict({"role": "assistant", "content": "old answer", "reasoning_content": "old hidden"})
+    )
+    store.append_message(llm_from_dict({"role": "user", "content": "calculate"}))
+    store.append_message(
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": None,
+                "reasoning_content": "need a tool",
+                "tool_calls": [_tool_call("call_1")],
+            }
+        )
     )
     store.append_tool_observation(_tool_observation("call_1"))
 
     window = await _adaptive_window(store)
-    messages = window.messages
+    messages = window.llm_messages
 
-    assert messages[1] == {"role": "assistant", "content": "old answer"}
-    assert messages[3] == {
-        "role": "assistant",
-        "content": None,
-        "reasoning_content": "need a tool",
-        "tool_calls": [_tool_call("call_1")],
-    }
+    assert messages[1].role == "assistant"
+    assert llm_text(messages[1]) == "old answer"
+    assert messages[3].role == "assistant"
+    assert not messages[3].content
+    assert [call.id for call in messages[3].tool_calls] == ["call_1"]
     assert window.llm_messages[3].reasoning is not None
     assert window.llm_messages[3].reasoning.text == "need a tool"
-    assert messages[4]["role"] == "tool"
+    assert messages[4].role == "tool"
 
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_preserves_current_tool_reasoning_after_summary():
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "calculate"})
+    store.append_message(llm_from_dict({"role": "user", "content": "calculate"}))
     store.append_summary("current task: calculate")
     store.append_message(
-        {
-            "role": "assistant",
-            "content": None,
-            "reasoning_content": "need a tool after compaction",
-            "tool_calls": [_tool_call("call_1")],
-        }
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": None,
+                "reasoning_content": "need a tool after compaction",
+                "tool_calls": [_tool_call("call_1")],
+            }
+        )
     )
     store.append_tool_observation(_tool_observation("call_1"))
 
     window = await _adaptive_window(store)
-    messages = window.messages
+    messages = window.llm_messages
 
-    assert messages[0]["role"] == "user"
-    assert SUMMARY_HEADER in messages[0]["content"]
-    assert messages[1] == {
-        "role": "assistant",
-        "content": None,
-        "reasoning_content": "need a tool after compaction",
-        "tool_calls": [_tool_call("call_1")],
-    }
+    assert messages[0].role == "user"
+    assert SUMMARY_HEADER in llm_text(messages[0])
+    assert messages[1].role == "assistant"
+    assert not messages[1].content
+    assert [call.id for call in messages[1].tool_calls] == ["call_1"]
     assert window.llm_messages[1].reasoning is not None
     assert window.llm_messages[1].reasoning.text == "need a tool after compaction"
-    assert messages[2]["role"] == "tool"
+    assert messages[2].role == "tool"
 
 
 @pytest.mark.asyncio
@@ -374,52 +405,63 @@ async def test_m3_adaptive_builder_does_not_treat_user_instruction_as_turn_bound
     )
     store = MemoryStore()
     store.append_message(
-        {
-            "role": "assistant",
-            "content": None,
-            "reasoning_content": "orphaned tool thought",
-            "tool_calls": [_tool_call("call_1")],
-        }
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": None,
+                "reasoning_content": "orphaned tool thought",
+                "tool_calls": [_tool_call("call_1")],
+            }
+        )
     )
     store.append_tool_observation(_tool_observation("call_1"))
 
     window = await builder.build(store, node_id="test", run_id="r1")
 
-    assert window.messages[0] == {"role": "user", "content": "Follow project instructions."}
-    assert window.messages[1] == {"role": "assistant", "content": None, "tool_calls": [_tool_call("call_1")]}
-    assert window.messages[2]["role"] == "tool"
+    assert window.llm_messages[0].role == "user"
+    assert llm_text(window.llm_messages[0]) == "Follow project instructions."
+    assert window.llm_messages[1].role == "assistant"
+    assert not window.llm_messages[1].content
+    assert [call.id for call in window.llm_messages[1].tool_calls] == ["call_1"]
+    assert window.llm_messages[2].role == "tool"
 
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_preserves_current_multistep_tool_call_reasoning():
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "calculate twice"})
+    store.append_message(llm_from_dict({"role": "user", "content": "calculate twice"}))
     store.append_message(
-        {
-            "role": "assistant",
-            "content": None,
-            "reasoning": "first thought",
-            "tool_calls": [_tool_call("call_1")],
-        }
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": None,
+                "reasoning": "first thought",
+                "tool_calls": [_tool_call("call_1")],
+            }
+        )
     )
     store.append_tool_observation(_tool_observation("call_1"))
     store.append_message(
-        {
-            "role": "assistant",
-            "content": None,
-            "reasoning_content": "second thought",
-            "reasoning_details": [{"type": "text", "text": "detail"}],
-            "tool_calls": [_tool_call("call_2")],
-        }
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": None,
+                "reasoning_content": "second thought",
+                "reasoning_details": [{"type": "text", "text": "detail"}],
+                "tool_calls": [_tool_call("call_2")],
+            }
+        )
     )
     store.append_tool_observation(_tool_observation("call_2"))
 
     window = await _adaptive_window(store)
-    messages = window.messages
+    messages = window.llm_messages
 
-    assert messages[1]["reasoning"] == "first thought"
-    assert messages[3]["reasoning_content"] == "second thought"
-    assert messages[3]["reasoning_details"] == [{"type": "text", "text": "detail"}]
+    assert messages[1].reasoning is not None
+    assert messages[1].reasoning.text == "first thought"
+    assert messages[3].reasoning is not None
+    assert messages[3].reasoning.text == "second thought"
+    assert messages[3].reasoning.details == [{"type": "text", "text": "detail"}]
     assert window.llm_messages[1].reasoning is not None
     assert window.llm_messages[1].reasoning.text == "first thought"
     assert window.llm_messages[3].reasoning is not None
@@ -429,23 +471,30 @@ async def test_m3_adaptive_builder_preserves_current_multistep_tool_call_reasoni
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_strips_current_final_answer_reasoning():
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "calculate"})
+    store.append_message(llm_from_dict({"role": "user", "content": "calculate"}))
     store.append_message(
-        {
-            "role": "assistant",
-            "content": None,
-            "reasoning_content": "need a tool",
-            "tool_calls": [_tool_call("call_1")],
-        }
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": None,
+                "reasoning_content": "need a tool",
+                "tool_calls": [_tool_call("call_1")],
+            }
+        )
     )
     store.append_tool_observation(_tool_observation("call_1"))
-    store.append_message({"role": "assistant", "content": "answer", "reasoning_content": "final thought"})
+    store.append_message(
+        llm_from_dict({"role": "assistant", "content": "answer", "reasoning_content": "final thought"})
+    )
 
     messages = await _adaptive_messages(store)
 
-    assert messages[1] == {"role": "assistant", "content": None, "tool_calls": [_tool_call("call_1")]}
-    assert messages[2]["role"] == "tool"
-    assert messages[3] == {"role": "assistant", "content": "answer"}
+    assert messages[1].role == "assistant"
+    assert not messages[1].content
+    assert [call.id for call in messages[1].tool_calls] == ["call_1"]
+    assert messages[2].role == "tool"
+    assert messages[3].role == "assistant"
+    assert llm_text(messages[3]) == "answer"
 
 
 @pytest.mark.asyncio
@@ -458,12 +507,13 @@ async def test_m3_adaptive_builder_reasoning_projection_does_not_mutate_memory()
         "reasoning_content": "hidden deepseek",
         "reasoning_details": [{"type": "summary", "text": "hidden details"}],
     }
-    store.append_message({"role": "user", "content": "hello"})
-    store.append_message(message)
+    store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    store.append_message(llm_from_dict(message))
 
     messages = await _adaptive_messages(store)
 
-    assert messages[1] == {"role": "assistant", "content": "answer"}
+    assert messages[1].role == "assistant"
+    assert llm_text(messages[1]) == "answer"
     stored_messages = [item.content for item in store.items(kind=ItemKind.MESSAGE)]
     assert isinstance(stored_messages[1], LLMMessage)
     assert stored_messages[1].reasoning is not None
@@ -489,7 +539,9 @@ async def test_m3_summarize_node_returns_summary_field():
     events = []
     node = SummarizeNode("compact", SingleModelRouter(SummaryLLM()))
     ctx = NodeContext(
-        window=ContextWindow(messages=[{"role": "system", "content": COMPACT_SYSTEM_PROMPT}]),
+        window=ContextWindow(
+            llm_messages=[llm_from_dict(message) for message in [{"role": "system", "content": COMPACT_SYSTEM_PROMPT}]]
+        ),
         memory=MemoryStore(),
         state=object(),  # type: ignore
         run_id="r1",
@@ -547,12 +599,12 @@ def test_m3_normalize_summary_content_preserves_unexpected_xml_tags(caplog):
 @pytest.mark.asyncio
 async def test_m3_graph_engine_persists_summary_to_memory():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "hello"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     executor = ToolExecutor(LocalToolProvider())
 
     class SummaryOnlyLLM:
         async def generate_stream(self, messages, tools=None):
-            if messages and messages[0].get("content") == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 yield StreamChunk(delta_type="text", text="<summary>summarized</summary>")
             else:
                 yield StreamChunk(delta_type="text", text="answer")
@@ -582,14 +634,14 @@ async def test_m3_graph_engine_persists_summary_to_memory():
 @pytest.mark.asyncio
 async def test_m3_react_graph_compact_via_force_compact():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "test"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "test"}))
 
     class CompactLLM:
         def __init__(self):
             self.modes = []
 
         async def generate_stream(self, messages, tools=None):
-            if messages and messages[0].get("content") == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>forced</summary>")
             else:
@@ -623,16 +675,16 @@ async def test_m3_react_graph_compact_via_force_compact():
 async def test_m3_react_graph_runs_tools_before_compact_when_force_set_by_tool():
     """Tool observations should complete before the next gate can compact."""
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "calculate 2+2"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "calculate 2+2"}))
 
     class ToolThenCompactLLM:
         def __init__(self):
             self.modes = []
 
         async def generate_stream(self, messages, tools=None):
-            if messages and messages[0].get("content") == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 self.modes.append("compact")
-                transcript = messages[-1]["content"]
+                transcript = llm_text(messages[-1])
                 assert "[assistant -> echo]" in transcript
                 assert "[tool echo: ok] 4" in transcript
                 yield StreamChunk(delta_type="text", text="<summary>tool result captured</summary>")
@@ -691,7 +743,7 @@ async def test_m3_react_graph_compact_triggered_by_token_threshold():
     """When TruncationReport.overflow_tokens > 0, compact should auto-trigger."""
     memory = MemoryStore()
     # Add a lot of content to trigger token threshold
-    memory.append_message({"role": "user", "content": "x" * 5000})
+    memory.append_message(llm_from_dict({"role": "user", "content": "x" * 5000}))
 
     class SingleCallLLM:
         def __init__(self):
@@ -737,21 +789,21 @@ async def test_m3_react_graph_compact_triggered_by_token_threshold():
 @pytest.mark.asyncio
 async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "x" * 5000})
+    memory.append_message(llm_from_dict({"role": "user", "content": "x" * 5000}))
 
     class RejectOversizedLLM:
         def __init__(self):
             self.modes = []
 
         async def generate_stream(self, messages, tools=None):
-            if messages and messages[0].get("content") == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>short</summary>")
                 yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
                 return
 
             self.modes.append("llm")
-            text = "\n".join(str(message.get("content") or "") for message in messages)
+            text = "\n".join(str(llm_text(message) or "") for message in messages)
             if "x" * 1000 in text:
                 raise RuntimeError("provider rejected oversized context")
             yield StreamChunk(delta_type="text", text="done")
@@ -790,21 +842,21 @@ async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
 @pytest.mark.asyncio
 async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "history chunk " * 200})
+    memory.append_message(llm_from_dict({"role": "user", "content": "history chunk " * 200}))
 
     class RejectToolSchemaLLM:
         def __init__(self):
             self.modes = []
 
         async def generate_stream(self, messages, tools=None):
-            if messages and messages[0].get("content") == COMPACT_SYSTEM_PROMPT:
+            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
                 self.modes.append("compact")
                 yield StreamChunk(delta_type="text", text="<summary>short</summary>")
                 yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
                 return
 
             self.modes.append("llm")
-            text = "\n".join(str(message.get("content") or "") for message in messages)
+            text = "\n".join(str(llm_text(message) or "") for message in messages)
             if "history chunk" in text:
                 raise RuntimeError("provider received uncompacted history")
             yield StreamChunk(delta_type="text", text="done")
@@ -833,7 +885,7 @@ async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
     tools = executor.schemas()
     messages = list(memory.items(kind=ItemKind.MESSAGE))
     message_dicts = [item.content for item in messages]
-    summary_messages = [{"role": "user", "content": SUMMARY_HEADER + "short"}]
+    summary_messages = [llm_user(SUMMARY_HEADER + "short")]
     message_only_tokens = counter.count(message_dicts)
     summary_with_tools_tokens = counter.count(summary_messages, tools)
     with_tools_tokens = counter.count(message_dicts, tools)

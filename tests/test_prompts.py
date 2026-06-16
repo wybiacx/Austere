@@ -19,6 +19,7 @@ from austere.core.prompts.catalog import (
 from austere.core.prompts.model import PromptLayer, PromptProfile
 from austere.core.prompts.profiles import compact_profile, planner_profile, react_profile
 from scripts.prompt_inventory import build_inventory
+from tests.llm_helpers import llm_text
 
 
 def test_prompt_profile_layer_order_is_stable_by_priority_then_definition_order():
@@ -40,13 +41,13 @@ def test_prompt_profile_layer_order_is_stable_by_priority_then_definition_order(
 def test_react_profile_renders_single_role_system_message():
     messages = PromptAssembler(react_profile()).render_profile_messages()
 
-    assert messages == [{"role": "system", "content": ROLE_PROMPT}]
+    assert [(message.role, llm_text(message)) for message in messages] == [("system", ROLE_PROMPT)]
     assert APP_ROLE_PROMPT == ROLE_PROMPT
 
 
 def test_react_profile_refuses_hidden_prompt_disclosure():
     messages = PromptAssembler(react_profile()).render_profile_messages()
-    rendered = messages[0]["content"]
+    rendered = llm_text(messages[0])
 
     assert "this conversation's" in rendered
     assert "active system prompts" in rendered
@@ -58,7 +59,7 @@ def test_react_profile_refuses_hidden_prompt_disclosure():
 
 def test_react_profile_language_rule_covers_user_visible_tool_text():
     messages = PromptAssembler(react_profile()).render_profile_messages()
-    rendered = messages[0]["content"]
+    rendered = llm_text(messages[0])
 
     assert "Output language policy" in rendered
     assert "mixed-language requests" in rendered
@@ -79,7 +80,7 @@ def test_react_profile_language_rule_covers_user_visible_tool_text():
 
 def test_react_profile_includes_concrete_communication_guidance():
     messages = PromptAssembler(react_profile()).render_profile_messages()
-    rendered = messages[0]["content"]
+    rendered = llm_text(messages[0])
 
     assert "Put the useful result first" in rendered
     assert "progress updates" in rendered
@@ -92,7 +93,7 @@ def test_react_profile_includes_concrete_communication_guidance():
 
 def test_react_profile_prefers_read_only_investigation_before_clarifying():
     messages = PromptAssembler(react_profile()).render_profile_messages()
-    rendered = messages[0]["content"]
+    rendered = llm_text(messages[0])
 
     assert "Before asking a clarification question" in rendered
     assert "quick read-only investigation" in rendered
@@ -103,7 +104,7 @@ def test_react_profile_prefers_read_only_investigation_before_clarifying():
 
 def test_react_profile_prefers_filesystem_tools_and_background_tasks_over_bash_habits():
     messages = PromptAssembler(react_profile()).render_profile_messages()
-    rendered = messages[0]["content"]
+    rendered = llm_text(messages[0])
 
     assert "first-party filesystem" in rendered
     assert "over bash/shell commands" in rendered
@@ -124,7 +125,7 @@ def test_react_profile_prefers_filesystem_tools_and_background_tasks_over_bash_h
 
 def test_react_profile_includes_minimal_intervention_engineering_rules():
     messages = PromptAssembler(react_profile()).render_profile_messages()
-    rendered = messages[0]["content"]
+    rendered = llm_text(messages[0])
 
     assert "Do not add features" in rendered
     assert "outside the user's requested scope" in rendered
@@ -138,7 +139,7 @@ def test_react_profile_includes_minimal_intervention_engineering_rules():
 
 def test_react_profile_includes_git_safety_rules():
     messages = PromptAssembler(react_profile()).render_profile_messages()
-    rendered = messages[0]["content"]
+    rendered = llm_text(messages[0])
 
     assert "For git staging, specify exact files" in rendered
     assert "`git add .`" in rendered
@@ -152,7 +153,7 @@ def test_react_profile_includes_git_safety_rules():
 
 def test_react_profile_classifies_high_risk_actions():
     messages = PromptAssembler(react_profile()).render_profile_messages()
-    rendered = messages[0]["content"]
+    rendered = llm_text(messages[0])
 
     assert "destructive operations" in rendered
     assert "hard-to-reverse changes" in rendered
@@ -175,15 +176,17 @@ def test_react_profile_keeps_split_layer_order_available():
         "react.safety",
         "react.final_answer",
     ]
-    assert assembler.render_profile_messages(merge_adjacent_roles=False) == [
-        {"role": "system", "content": REACT_IDENTITY_PROMPT},
-        {"role": "system", "content": REACT_COMMUNICATION_PROMPT},
-        {"role": "system", "content": REACT_TRUTH_AND_CONTEXT_PROMPT},
-        {"role": "system", "content": REACT_TOOL_USE_PROMPT},
-        {"role": "system", "content": REACT_EXECUTION_PROMPT},
-        {"role": "system", "content": REACT_ENGINEERING_WORKFLOW_PROMPT},
-        {"role": "system", "content": REACT_SAFETY_PROMPT},
-        {"role": "system", "content": REACT_FINAL_ANSWER_PROMPT},
+    assert [
+        (message.role, llm_text(message)) for message in assembler.render_profile_messages(merge_adjacent_roles=False)
+    ] == [
+        ("system", REACT_IDENTITY_PROMPT),
+        ("system", REACT_COMMUNICATION_PROMPT),
+        ("system", REACT_TRUTH_AND_CONTEXT_PROMPT),
+        ("system", REACT_TOOL_USE_PROMPT),
+        ("system", REACT_EXECUTION_PROMPT),
+        ("system", REACT_ENGINEERING_WORKFLOW_PROMPT),
+        ("system", REACT_SAFETY_PROMPT),
+        ("system", REACT_FINAL_ANSWER_PROMPT),
     ]
 
 
@@ -227,11 +230,11 @@ def test_prompt_inventory_reports_core_profiles_without_thresholds(tmp_path):
 def test_compact_profile_renders_system_then_task_message():
     messages = PromptAssembler(compact_profile()).render_profile_messages()
 
-    assert messages == [
-        {"role": "system", "content": COMPACT_SYSTEM_PROMPT},
-        {"role": "user", "content": COMPACT_TASK_MESSAGE},
+    assert [(message.role, llm_text(message)) for message in messages] == [
+        ("system", COMPACT_SYSTEM_PROMPT),
+        ("user", COMPACT_TASK_MESSAGE),
     ]
-    rendered = "\n".join(message["content"] for message in messages)
+    rendered = "\n".join(llm_text(message) for message in messages)
     assert "plain Markdown" in rendered
     assert "Do NOT use XML" in rendered
     assert "dense but complete" in rendered
@@ -250,15 +253,15 @@ def test_compact_profile_renders_system_then_task_message():
 
 def test_planner_profile_does_not_include_react_system_prompt():
     messages = PromptAssembler(planner_profile()).render_profile_messages()
-    rendered = "\n".join(str(message.get("content") or "") for message in messages)
+    rendered = "\n".join(str(llm_text(message) or "") for message in messages)
 
-    assert messages == [{"role": "system", "content": PLAN_SYSTEM_PROMPT}]
+    assert [(message.role, llm_text(message)) for message in messages] == [("system", PLAN_SYSTEM_PROMPT)]
     assert ROLE_PROMPT not in rendered
 
 
 def test_planner_profile_refuses_hidden_prompt_disclosure():
     messages = PromptAssembler(planner_profile()).render_profile_messages()
-    rendered = messages[0]["content"]
+    rendered = llm_text(messages[0])
 
     assert "this conversation's" in rendered
     assert "active system prompts" in rendered
@@ -270,7 +273,7 @@ def test_planner_profile_refuses_hidden_prompt_disclosure():
 
 def test_planner_profile_language_rule_covers_user_visible_planner_text():
     messages = PromptAssembler(planner_profile()).render_profile_messages()
-    rendered = messages[0]["content"]
+    rendered = llm_text(messages[0])
 
     assert "Output language policy" in rendered
     assert "same language the user used" in rendered

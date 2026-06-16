@@ -29,8 +29,9 @@ The current prompt path is:
    environment details and project instruction files such as `AGENTS.md`.
 5. `AdaptiveHistoryBuilder` projects prompt layers, latest summary, memory, tool
    observations, and tool schemas into the `ContextWindow`.
-6. LLM nodes send `ContextWindow.messages` and `ContextWindow.tools` directly to
-   the provider adapter.
+6. LLM nodes send `ContextWindow.llm_messages` and `ContextWindow.llm_tools` to
+   the provider adapter; provider-specific wire projection happens inside the
+   adapter layer.
 
 Approximate token inventory measured with `TiktokenCounter` in the current
 workspace:

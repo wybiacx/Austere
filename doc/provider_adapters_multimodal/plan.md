@@ -9,7 +9,7 @@ persistence 和 provider adapter 的主路径迁移到 provider-neutral `LLMMess
 当前 Austere 的 LLM 链路实际绑定在 OpenAI Chat Completions 兼容形状上：
 
 - `ContextWindow.messages` 是 `list[dict]`，基本直接保存 provider-shaped message。
-- `OpenAICompatibleLLM` 调用 `client.chat.completions.create(messages=..., tools=...)`。
+- `ChatCompletionsCompatibleLLM` 调用 `client.chat.completions.create(messages=..., tools=...)`。
 - tool schema 使用 OpenAI function-calling 格式。
 - assistant tool call 使用 `message.tool_calls`。
 - 工具结果使用 `role="tool"` + `tool_call_id`。
@@ -193,7 +193,7 @@ class LLMToolSchema:
   - `default_kwargs` 与 call kwargs 直接合并，call kwargs 覆盖默认值。
   - streaming 请求只额外写入 `stream=True` 与默认
     `stream_options={"include_usage": True}`。
-- DeepSeek、OpenRouter、local provider 都仍走 `OpenAICompatibleLLM` 的
+- DeepSeek、OpenRouter、local provider 都仍走 `ChatCompletionsCompatibleLLM` 的
   Chat Completions 请求形状。Phase 1 之前不得把它们改成其他 wire shape。
 - Chat Completions stream parser 只把 `content` 解析为 text delta；`tool_calls[*].function.arguments`
   聚合为 `StreamChunk(delta_type="tool_call").tool_args`，不得作为 text delta 显示。
@@ -290,7 +290,7 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
   - `normalize_tools(tools: list[dict] | None) -> list[LLMToolSchema]`
   - `llm_tool_call_to_runtime_tool_call(call: LLMToolCall) -> ToolCall`
   - `tool_observation_message_to_llm_result(message: dict) -> LLMToolResult`
-- 把 `openai_compatible.py` 语义标定为 Chat Completions adapter。可以短期保留文件名，
+- 把 `chat_completions.py` 语义标定为 Chat Completions adapter。可以短期保留文件名，
   但文档和测试中称为 Chat Completions compatible adapter。
 - 新增 Chat Completions serializer 的纯函数和单元测试，证明 `LLMMessage -> OpenAI Chat dict`
   能保持 text-only、tool call、tool result 的请求形状。
@@ -332,7 +332,7 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
   - replay/record wrapper 不再硬编码 OpenAI parser 名义覆盖所有 provider。
   - Anthropic + `--llm-record` / `--llm-replay` 在完整 fixture 支持前必须显式报
     unsupported。
-  - 不能进入 `OpenAICompatibleRecordingLLM`，也不能把 Anthropic raw event 喂给 OpenAI
+  - 不能进入 `ChatCompletionsRecordingLLM`，也不能把 Anthropic raw event 喂给 OpenAI
     stream parser。
 - 完整 Anthropic raw event fixture 和 replay parser 可放到 Phase 4。
 
@@ -496,7 +496,7 @@ planner structured output 的 provider-aware 降级路径。测试集中在
 - 模块边界已经收口：
   - `austere/core/llm/chat_completions_compatible.py` 承载 DeepSeek、OpenRouter、local 等
     Chat Completions-compatible provider。
-  - `austere/core/llm/openai_compatible.py` 仅保留兼容 re-export。
+  - `austere/core/llm/chat_completions.py` 仅保留兼容 re-export。
   - `austere/core/llm/anthropic_messages.py` 承载 Anthropic Messages API。
   - `austere/core/llm/openai_responses.py` 承载 OpenAI Responses API。
 - OpenAI provider 已接入 Responses adapter：
@@ -689,18 +689,17 @@ plan/structured path 的附件透传。
 
 目标：删除第一阶段引入的临时兼容债务。
 
-状态：未落地。Phase 4 已经把 record/replay wrapper 改成 capability-aware request 构造，但命名和
-兼容层仍保留。当前仍存在 `ContextWindow.messages`、`NodeResult.messages`、adapter legacy dict
-normalization、`ToolObservation.to_message()` 和 `OpenAICompatibleRecordingLLM` 等过渡接口。
+状态：已落地。Phase 6 作为 breaking cleanup 删除 Phase 1-3 的兼容层，core/app/context/persistence
+主路径已收敛到 provider-neutral `LLMMessage` / `LLMToolSchema`。
 
 改动：
 
 - 删除或隔离旧模块 / 类名兼容层：
-  - `openai_compatible.py` re-export shim 删除，或只保留到明确的 breaking release 边界。
+  - `openai_compatible.py` re-export shim 删除。
   - `OpenAICompatibleLLM` 改名为 `ChatCompletionsCompatibleLLM`，DeepSeek/OpenRouter/local
     继承关系同步更新。
-  - `OpenAICompatibleRecordingLLM` 改名或拆分为 provider-aware recording 实现；CLI/help/docs 不再把
-    record/replay 描述成 OpenAI-compatible-only。
+  - `OpenAICompatibleRecordingLLM` 改名为 `ChatCompletionsRecordingLLM`；CLI/help/docs 描述为
+    Chat Completions raw record/replay。
 - 删除 dict-like `LLMMessage` 兼容 API：
   - 移除 `LLMMessage.get()` / `__getitem__()` / `__eq__(dict)`。
   - 移除依赖这些 API 的测试和调用点。
@@ -725,7 +724,8 @@ normalization、`ToolObservation.to_message()` 和 `OpenAICompatibleRecordingLLM
   - `tool_observation_message_to_llm_result()` 这类 OpenAI `role="tool"` dict 反解 helper
     移到 adapter/legacy fixture 范围或删除。
 - 测试和文档迁移：
-  - 测试不再从 `austere.core.llm.openai_compatible` 导入新主路径。
+  - 测试不再从 `austere.core.llm.openai_compatible` 导入旧 shim；需要验证 Chat Completions
+    adapter / wire projection 的测试直接导入 `austere.core.llm.chat_completions_compatible`。
   - 旧 OpenAI-shaped characterization tests 改为 adapter projection tests，避免约束 core 主路径。
   - 文档明确 core 禁止新增 provider-specific message key；provider-specific shape 只允许出现在
     adapter 或 Chat Completions wire projection helper。
@@ -740,6 +740,85 @@ normalization、`ToolObservation.to_message()` 和 `OpenAICompatibleRecordingLLM
 - record/replay 命名和文档不再暗示只能处理 OpenAI-compatible provider；不支持的 provider 仍明确
   unsupported。
 - 旧 run /旧 fixture 不兼容时有明确错误；内部测试 fixture 已重录或重写。
+
+### Phase 7 - Tool provider API 中立化
+
+目标：把工具 schema 的 core 主路径从 OpenAI function-calling dict 收敛到 provider-neutral
+`ToolDefinition` / `LLMToolSchema`，避免工具定义先序列化成 OpenAI wrapper、再 normalize 回中立模型。
+
+状态：未落地。Phase 6 已经把 `ContextWindow.llm_tools` 和 LLM adapter 入参收敛到
+`LLMToolSchema`，但 tool provider / executor 边界仍保留 OpenAI-shaped schema API：
+
+- `ToolDefinition` 本身已经接近中立：`name` / `description` / JSON Schema 参数对象。
+- `ToolDefinition.to_openai_schema()` 仍生成 OpenAI function wrapper。
+- `ToolProvider.schemas()` / `ToolExecutor.schemas()` 返回 `list[dict]`，实际约定是 OpenAI
+  function-calling schema。
+- React / plan context builder 当前会把 `tool_executor.schemas()` 的 OpenAI dict 再
+  `normalize_tools(...)` 成 `LLMToolSchema`。
+- MCP provider 当前维护 `_schemas` OpenAI wrapper 缓存，同时另存 `ToolDefinition`。
+
+当前主链路因此仍存在：
+
+```text
+ToolDefinition
+  -> OpenAI function dict via provider.schemas()
+  -> normalize_tools(...)
+  -> LLMToolSchema
+  -> provider adapter serializes to provider wire shape
+```
+
+改动：
+
+- 将 `ToolProvider` 主协议收口为：
+  - `list() -> list[ToolDefinition]`
+  - `invoke(name, arguments) -> ToolResult`
+  - 可选 `preview()` / `preflight()` 生命周期能力保持不变。
+- 新增或替换 `ToolExecutor.llm_tools() -> list[LLMToolSchema]`：
+  - 从 `ToolDefinition` 直接构造 `LLMToolSchema`。
+  - `LLMToolSchema.raw` 只保存确有价值的 provider/tool metadata，不保存 OpenAI function wrapper
+    作为权威形状。
+- React / plan context builder 改为接收 `list[LLMToolSchema]`：
+  - `AdaptiveHistoryBuilder(..., tools=...)` 的主类型改为 `list[LLMToolSchema] | None`。
+  - `PlanDraftContextBuilder` / `_plan_context_window()` 不再调用 `normalize_tools()` 反解
+    OpenAI dict。
+  - `build_react_graph()` / `build_plannable_react_graph()` 使用 `tool_executor.llm_tools()`。
+- `ToolDefinition.to_openai_schema()` 和 `ToolProvider.schemas()`：
+  - 删除，或降级为 Chat Completions adapter / legacy fixture helper。
+  - 若短期保留，必须标记 deprecated，且不得被 core context 主路径调用。
+- MCP provider：
+  - 不再维护 `_schemas` OpenAI wrapper 缓存。
+  - allowlist / exclude 基于 `ToolDefinition.name` 过滤。
+  - MCP `inputSchema` 直接进入 `ToolDefinition.schema`，后续由 adapter serializer 转换。
+- 测试迁移：
+  - core/tool provider 测试断言 `ToolDefinition` / `LLMToolSchema`。
+  - OpenAI function wrapper 形状只在 Chat Completions serializer/projection 测试中断言。
+  - 覆盖 React、plan mode、MCP allowlist/exclude、token counter、record/replay request hash。
+
+不改：
+
+- `ToolCall` 继续作为 runtime 与 `ToolNode` 的协议，`ToolCall.arguments` 仍是 JSON string。
+- `ToolInvocation` / approval / policy / journal / rollback 不因 schema API 中立化改变语义。
+- Provider adapter 仍负责把 `LLMToolSchema` 转成各自 wire shape：
+  - Chat Completions function tool。
+  - Anthropic `input_schema` tool。
+  - OpenAI Responses function tool。
+
+临时债务：
+
+- Phase 6 之后 `ContextWindow.llm_tools` 已是中立模型，但工具定义来源仍可能经过
+  OpenAI-shaped `schemas()`。
+- `ToolDefinition.to_openai_schema()` 是 Chat Completions projection helper，不应继续作为
+  tool provider 的主抽象。
+
+退出条件：
+
+- core context / graph construction 不再调用 `ToolExecutor.schemas()` 或 `ToolProvider.schemas()`。
+- `ToolProvider` 主协议不要求 OpenAI-shaped schema 返回值。
+- React / plan / compact 相关 context builder 的工具入参均为 `LLMToolSchema`。
+- MCP、本地、组合 provider 均只通过 `ToolDefinition` 暴露工具定义。
+- `dict -> LLMToolSchema -> dict` 的工具 schema 主路径往返消失；provider-specific tool shape
+  只出现在 adapter serializer 或 Chat Completions projection helper。
+- 全量 `uv run pytest` 和 `uv run ruff check .` 通过。
 
 ## 测试矩阵
 

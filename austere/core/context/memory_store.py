@@ -8,7 +8,7 @@ from enum import StrEnum
 from typing import Any
 
 from austere.core.artifacts import Artifact, ArtifactRef
-from austere.core.llm.messages import LLMMessage, normalize_message
+from austere.core.llm.messages import LLMMessage
 from austere.core.tools.observation import ToolObservation
 
 
@@ -42,16 +42,17 @@ class MemoryStore:
 
     def append_message(
         self,
-        message: LLMMessage | dict[str, Any],
+        message: LLMMessage,
         *,
         metadata: dict[str, Any] | None = None,
     ) -> str:
-        llm_message = message if isinstance(message, LLMMessage) else normalize_message(message)
+        if not isinstance(message, LLMMessage):
+            raise TypeError("MemoryStore.append_message() expects LLMMessage; dict messages are no longer accepted")
         return self.append(
             MemoryItem(
                 id=str(uuid.uuid4()),
                 kind=ItemKind.MESSAGE,
-                content=llm_message,
+                content=message,
                 metadata=metadata or {},
             )
         )

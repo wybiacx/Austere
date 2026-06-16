@@ -8,7 +8,7 @@ from dataclasses import replace
 from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.builders import ContextBuilder, FullHistoryBuilder
 from austere.core.context.window import ContextWindow
-from austere.core.llm.messages import LLMMessage, normalize_message
+from austere.core.llm.messages import LLMMessage
 from austere.core.orchestration.graph import Graph
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.orchestration.spec import CompiledGraph
@@ -275,6 +275,4 @@ class GraphEngine:
 
 
 def _result_llm_messages(result: NodeResult) -> list[LLMMessage]:
-    if result.llm_messages:
-        return result.llm_messages
-    return [normalize_message(message) for message in result.messages]
+    return result.llm_messages

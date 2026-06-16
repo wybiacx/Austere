@@ -24,6 +24,7 @@ from austere.core.tools.observation import ToolObservation
 from austere.core.tools.providers import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.result import ToolResult
+from tests.llm_helpers import llm_from_dict
 
 
 def _runtime(tmp_path: Path | None = None) -> AgentRuntimeV2:
@@ -46,13 +47,15 @@ def _runtime(tmp_path: Path | None = None) -> AgentRuntimeV2:
 
 def test_views_project_messages_and_summary():
     runtime = _runtime()
-    runtime.memory.append_message({"role": "user", "content": "hello"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     runtime.memory.append_message(
-        {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [{"function": {"name": "bash", "arguments": "{}"}}],
-        }
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [{"function": {"name": "bash", "arguments": "{}"}}],
+            }
+        )
     )
     runtime.memory.append_tool_observation(
         ToolObservation(
@@ -77,7 +80,7 @@ def test_views_project_messages_and_summary():
 
 def test_views_project_tools_runs_and_stats(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.memory.append_message({"role": "user", "content": "persist"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "persist"}))
     runtime.run.state.steps.append(
         Step(
             id="step_1",
@@ -158,7 +161,7 @@ def test_runs_view_marks_human_input_ready_as_incomplete(tmp_path):
 
 def test_runs_view_includes_corrupted_snapshot_records(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.memory.append_message({"role": "user", "content": "ok"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "ok"}))
     saved = runtime.save_run()
     bad_dir = tmp_path / "runs" / "bad-run"
     bad_dir.mkdir(parents=True)
@@ -178,7 +181,7 @@ def test_runs_view_shows_only_recent_runs_with_summary(tmp_path):
     for index in range(12):
         runtime.run = Run(id=f"run-{index}", memory=MemoryStore())
         runtime.memory = runtime.run.memory
-        runtime.memory.append_message({"role": "user", "content": f"request {index}"})
+        runtime.memory.append_message(llm_from_dict({"role": "user", "content": f"request {index}"}))
         runtime.memory.append_summary(f"summary {index}")
         saved = runtime.save_run()
         saved_ids.append(saved.run_id)
@@ -193,7 +196,7 @@ def test_runs_view_shows_only_recent_runs_with_summary(tmp_path):
 
 def test_replay_view_prefers_run_events_over_step_events():
     runtime = _runtime()
-    user_id = runtime.memory.append_message({"role": "user", "content": "run bench"})
+    user_id = runtime.memory.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
     runtime.memory.get(user_id).ts = 1.0
     step_event = Event(
         run_id="run_1",
@@ -233,7 +236,7 @@ def test_replay_view_prefers_run_events_over_step_events():
 
 def test_replay_view_empty_tool_records_preserves_event_backed_replay():
     memory = MemoryStore()
-    user_id = memory.append_message({"role": "user", "content": "ship"})
+    user_id = memory.append_message(llm_from_dict({"role": "user", "content": "ship"}))
     memory.get(user_id).ts = 0.5
     run = Run(id="run_1", memory=memory)
     event = Event(
@@ -254,7 +257,7 @@ def test_replay_view_empty_tool_records_preserves_event_backed_replay():
 
 def test_replay_view_tool_records_do_not_disable_real_event_replay():
     memory = MemoryStore()
-    user_id = memory.append_message({"role": "user", "content": "ship"})
+    user_id = memory.append_message(llm_from_dict({"role": "user", "content": "ship"}))
     memory.get(user_id).ts = 0.5
     run = Run(id="run_1", memory=memory)
     event = Event(
@@ -303,7 +306,7 @@ def test_replay_view_tool_records_do_not_disable_real_event_replay():
 
 def test_replay_view_event_backed_replay_includes_uncovered_journal_unknown_record():
     memory = MemoryStore()
-    user_id = memory.append_message({"role": "user", "content": "ship"})
+    user_id = memory.append_message(llm_from_dict({"role": "user", "content": "ship"}))
     memory.get(user_id).ts = 0.5
     run = Run(id="run_1", memory=memory)
     run.events.append(
@@ -420,9 +423,9 @@ def test_replay_view_event_backed_replay_only_adds_missing_tool_terminal_event()
 
 def test_replay_view_synthesizes_events_when_events_are_only_durable_state_markers():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "run bench"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
     memory.append_message(
-        {"role": "assistant", "content": "bench done"},
+        llm_from_dict({"role": "assistant", "content": "bench done"}),
         metadata={"node_id": "llm", "step_id": "step_1", "run_id": "run_1"},
     )
     run = Run(id="run_1", memory=memory)
@@ -450,7 +453,7 @@ def test_replay_view_synthesizes_events_when_events_are_only_durable_state_marke
 
 def test_replay_view_enriches_memory_tool_results_from_journal():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "inspect"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "inspect"}))
     memory.append_tool_observation(
         ToolObservation(
             tool_call_id="call_1",
@@ -650,7 +653,7 @@ def test_replay_view_does_not_guess_duplicate_tool_call_id_without_step_id():
 
 def test_replay_view_includes_journal_only_unknown_tool_records():
     memory = MemoryStore()
-    user_id = memory.append_message({"role": "user", "content": "write"})
+    user_id = memory.append_message(llm_from_dict({"role": "user", "content": "write"}))
     memory.get(user_id).ts = 1.0
     record = ToolInvocationRecord(
         invocation_id="run_1:step_1:call_1:1",
@@ -680,14 +683,11 @@ def test_replay_view_includes_journal_only_unknown_tool_records():
 
 def test_replay_view_projects_approved_plan_from_event_backed_run():
     memory = MemoryStore()
-    user_id = memory.append_message({"role": "user", "content": "ship it"})
+    user_id = memory.append_message(llm_from_dict({"role": "user", "content": "ship it"}))
     memory.get(user_id).ts = 1.0
-    approved_content = (
-        "The user approved this plan. Execute the task according to the approved plan:\n\n"
-        "Plan\n1. Build"
-    )
+    approved_content = "The user approved this plan. Execute the task according to the approved plan:\n\nPlan\n1. Build"
     approved_id = memory.append_message(
-        {"role": "user", "content": approved_content},
+        llm_from_dict({"role": "user", "content": approved_content}),
         metadata={"plan_approved": True, "approved_plan": "Plan\n1. Build"},
     )
     memory.get(approved_id).ts = 3.0

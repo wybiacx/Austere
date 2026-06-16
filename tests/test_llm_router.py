@@ -8,11 +8,12 @@ import pytest
 from austere.core.context.memory_store import MemoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.llm import BaseLLM, LLMCallResult, ModelCapabilities, SingleModelRouter, StreamChunk
-from austere.core.llm.openai_compatible import OpenAICompatibleLLM
+from austere.core.llm.chat_completions_compatible import ChatCompletionsCompatibleLLM
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes import LLMNode
 from austere.core.runtime.interrupts import InterruptMessage, InterruptReason, InterruptStateKey
 from austere.core.runtime.run import RunState
+from tests.llm_helpers import llm_from_dict, llm_text
 
 
 class DummyLLM(BaseLLM):
@@ -73,7 +74,9 @@ async def test_llm_node_acquires_model_at_run_time():
 
     result = await node.run(
         NodeContext(
-            window=ContextWindow(messages=[{"role": "user", "content": "hello"}]),
+            window=ContextWindow(
+                llm_messages=[llm_from_dict(message) for message in [{"role": "user", "content": "hello"}]]
+            ),
             memory=MemoryStore(),
             state=RunState(),
             run_id="run-1",
@@ -93,7 +96,9 @@ async def test_llm_node_user_stop_during_model_acquire_records_interruption_mess
     node = LLMNode("llm", router, purpose="react")
     state = RunState()
     ctx = NodeContext(
-        window=ContextWindow(messages=[{"role": "user", "content": "hello"}]),
+        window=ContextWindow(
+            llm_messages=[llm_from_dict(message) for message in [{"role": "user", "content": "hello"}]]
+        ),
         memory=MemoryStore(),
         state=state,
         run_id="run-1",
@@ -110,7 +115,8 @@ async def test_llm_node_user_stop_during_model_acquire_records_interruption_mess
     result = await task
 
     assert result.stop is True
-    assert result.messages == [{"role": "assistant", "content": InterruptMessage.USER_STOP.value}]
+    assert [message.role for message in result.llm_messages] == ["assistant"]
+    assert [llm_text(message) for message in result.llm_messages] == [InterruptMessage.USER_STOP.value]
     assert result.message_metadata == {
         0: {
             "interrupted": True,
@@ -127,10 +133,10 @@ def test_base_llm_capabilities_default_to_unknown():
     assert capabilities == ModelCapabilities()
 
 
-def test_openai_compatible_capabilities_are_not_request_kwargs():
+def test_chat_completions_capabilities_are_not_request_kwargs():
     capabilities = ModelCapabilities(tool_calling=True, json_mode=True, context_window=128000)
 
-    llm = OpenAICompatibleLLM(
+    llm = ChatCompletionsCompatibleLLM(
         model_name="test-model",
         api_key="not-needed",
         base_url="http://127.0.0.1/v1",

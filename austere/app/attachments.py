@@ -19,7 +19,7 @@ class AttachmentSpec:
     mime_type: str | None = None
 
 
-type AttachmentInput = AttachmentSpec | str | Path
+AttachmentInput = AttachmentSpec | str | Path
 
 
 def ingest_user_attachments(

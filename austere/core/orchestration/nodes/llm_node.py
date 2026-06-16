@@ -13,7 +13,6 @@ from austere.core.llm.messages import (
     LLMToolCall,
     ReasoningContent,
     TextBlock,
-    serialize_llm_message_to_openai_chat,
 )
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
@@ -79,7 +78,6 @@ class LLMNode:
                 message = _interrupted_message(content, reasoning, reasoning_field, reasoning_details)
                 return NodeResult(
                     llm_messages=[message],
-                    messages=[serialize_llm_message_to_openai_chat(message)],
                     message_metadata={0: _interrupted_metadata(content, reason)},
                     usage=Usage.from_dict(usage or {}),
                     output_text=content,
@@ -93,7 +91,6 @@ class LLMNode:
             message = _stream_interrupted_message(content, reasoning, reasoning_field, reasoning_details)
             return NodeResult(
                 llm_messages=[message],
-                messages=[serialize_llm_message_to_openai_chat(message)],
                 message_metadata={0: _stream_interrupted_metadata(content, reason)},
                 usage=Usage.from_dict(usage or {}),
                 output_text=content,
@@ -128,7 +125,6 @@ class LLMNode:
 
         return NodeResult(
             llm_messages=[message] if _is_legal_llm_message(message) else [],
-            messages=[serialize_llm_message_to_openai_chat(message)] if _is_legal_llm_message(message) else [],
             usage=Usage.from_dict(usage or {}),
             output_text=content,
             reasoning=reasoning,

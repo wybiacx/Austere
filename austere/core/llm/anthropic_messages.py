@@ -24,8 +24,6 @@ from austere.core.llm.messages import (
     LLMToolSchema,
     ReasoningContent,
     TextBlock,
-    normalize_messages,
-    normalize_tools,
 )
 
 ANTHROPIC_VERSION = "2023-06-01"
@@ -86,8 +84,8 @@ def build_anthropic_messages_request(
     *,
     model_name: str,
     default_kwargs: dict[str, Any],
-    messages: list[LLMMessage] | list[dict[str, Any]],
-    tools: list[LLMToolSchema] | list[dict[str, Any]] | None = None,
+    messages: list[LLMMessage],
+    tools: list[LLMToolSchema] | None = None,
     stream: bool = False,
     call_kwargs: dict[str, Any] | None = None,
     capabilities: ModelCapabilities | None = None,
@@ -571,18 +569,14 @@ def _int_token_count(value: Any) -> int:
         return 0
 
 
-def _coerce_llm_messages(messages: list[LLMMessage] | list[dict[str, Any]]) -> list[LLMMessage]:
-    if messages and isinstance(messages[0], dict):
-        return normalize_messages(messages)  # type: ignore[arg-type]
-    return list(messages)  # type: ignore[list-item]
+def _coerce_llm_messages(messages: list[LLMMessage]) -> list[LLMMessage]:
+    return list(messages)
 
 
-def _coerce_llm_tools(tools: list[LLMToolSchema] | list[dict[str, Any]] | None) -> list[LLMToolSchema]:
+def _coerce_llm_tools(tools: list[LLMToolSchema] | None) -> list[LLMToolSchema]:
     if not tools:
         return []
-    if isinstance(tools[0], dict):
-        return normalize_tools(tools)  # type: ignore[arg-type]
-    return list(tools)  # type: ignore[list-item]
+    return list(tools)
 
 
 def _serialize_image_block(block: ImageBlock) -> dict[str, Any]:

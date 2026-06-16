@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Literal
+
+from austere.core.llm.messages import LLMMessage, TextBlock
 
 PromptRole = Literal["system", "user"]
 
@@ -15,8 +17,8 @@ class PromptLayer:
     source: str = ""
     tags: frozenset[str] = field(default_factory=frozenset)
 
-    def to_message(self) -> dict[str, Any]:
-        return {"role": self.role, "content": self.content}
+    def to_message(self) -> LLMMessage:
+        return LLMMessage(role=self.role, content=[TextBlock(self.content)] if self.content else [])
 
 
 @dataclass(frozen=True)
@@ -29,5 +31,5 @@ class PromptProfile:
 @dataclass(frozen=True)
 class PromptAssembly:
     profile: PromptProfile
-    messages: tuple[dict[str, Any], ...] = ()
-    tools: tuple[dict[str, Any], ...] | None = None
+    messages: tuple[LLMMessage, ...] = ()
+    tools: tuple[dict, ...] | None = None

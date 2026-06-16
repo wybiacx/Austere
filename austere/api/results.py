@@ -38,16 +38,7 @@ def _latest_answer(run: Run, steps: list[Step] | None = None) -> str:
         if step_ids is not None and item.metadata.get("step_id") not in step_ids:
             continue
         content = item.content
-        if isinstance(content, LLMMessage):
-            if content.role != "assistant" or content.tool_calls:
-                continue
-            text = _message_text(content)
-            if text:
-                return text
-            continue
-        if not isinstance(content, dict) or content.get("role") != "assistant":
-            continue
-        if content.get("tool_calls"):
+        if content.role != "assistant" or content.tool_calls:
             continue
         text = _message_text(content)
         if text:
@@ -61,12 +52,7 @@ def _messages(run: Run) -> list[SDKMessage]:
         if _is_internal(item):
             continue
         content = item.content
-        if isinstance(content, LLMMessage):
-            role = content.role
-        elif isinstance(content, dict):
-            role = content.get("role")
-        else:
-            role = None
+        role = content.role
         if role not in {"user", "assistant"}:
             continue
         messages.append(SDKMessage(role=str(role), content=_message_text(content)))
@@ -77,15 +63,8 @@ def _is_internal(item: MemoryItem) -> bool:
     return bool(item.metadata.get("plan_internal"))
 
 
-def _message_text(message: LLMMessage | dict[str, Any]) -> str:
-    if isinstance(message, LLMMessage):
-        return llm_message_text(message)
-    content = message.get("content")
-    if content is None:
-        return ""
-    if isinstance(content, str):
-        return content
-    return str(content)
+def _message_text(message: LLMMessage) -> str:
+    return llm_message_text(message)
 
 
 def _tool_calls(steps: list[Step]) -> list[SDKToolCall]:

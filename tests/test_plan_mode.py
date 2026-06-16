@@ -28,6 +28,7 @@ from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from austere.core.tools.providers import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
+from tests.llm_helpers import llm_from_dict, llm_text
 
 
 class PlanningLLM:
@@ -35,11 +36,11 @@ class PlanningLLM:
         self.calls = []
 
     async def generate_stream(self, messages, tools=None, **kwargs):
-        system = messages[0]["content"]
+        system = llm_text(messages[0])
         self.calls.append((system, messages, tools, kwargs))
         if "planner sub-agent" in system:
-            text = "\n".join(str(message.get("content") or "") for message in messages)
-            if not any(message.get("role") == "tool" for message in messages) and "Plan review" not in text:
+            text = "\n".join(str(llm_text(message) or "") for message in messages)
+            if not any(message.role == "tool" for message in messages) and "Plan review" not in text:
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="read_1")
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="read_file")
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"path": "config.toml"}')
@@ -57,7 +58,7 @@ class PlanningLLM:
 
 class FinalPlanLLM:
     async def generate_stream(self, messages, tools=None, **kwargs):
-        system = messages[0]["content"]
+        system = llm_text(messages[0])
         if "planner sub-agent" in system:
             yield StreamChunk(delta_type="text", text=_draft_decision("Plan\n1. Inspect\n2. Execute"))
         else:
@@ -70,11 +71,11 @@ class ClarifyingPlanLLM:
         self.calls = []
 
     async def generate_stream(self, messages, tools=None, **kwargs):
-        system = messages[0]["content"]
+        system = llm_text(messages[0])
         self.calls.append((system, messages, tools, kwargs))
         if "planner sub-agent" in system:
-            text = "\n".join(str(message.get("content") or "") for message in messages)
-            if not any(message.get("role") == "tool" for message in messages):
+            text = "\n".join(str(llm_text(message) or "") for message in messages)
+            if not any(message.role == "tool" for message in messages):
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="read_1")
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="read_file")
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"path": "config.toml"}')
@@ -170,7 +171,7 @@ async def test_plan_graph_loops_through_tools_review_feedback_and_approved_react
     calls: list[str] = []
     memory = MemoryStore()
     memory.append_message(
-        {"role": "user", "content": "ship the feature"},
+        llm_from_dict({"role": "user", "content": "ship the feature"}),
         metadata={"node_id": "plan_request", "run_id": "run_plan"},
     )
     run = Run(id="run_plan", memory=memory)
@@ -217,7 +218,7 @@ async def test_plan_graph_clarifies_before_first_draft_and_then_executes():
     calls: list[str] = []
     memory = MemoryStore()
     memory.append_message(
-        {"role": "user", "content": "ship the migration"},
+        llm_from_dict({"role": "user", "content": "ship the migration"}),
         metadata={"node_id": "plan_request", "run_id": "run_clarify"},
     )
     run = Run(id="run_clarify", memory=memory)
@@ -258,12 +259,12 @@ async def test_plan_graph_clarifies_before_first_draft_and_then_executes():
 
     planner_calls = [messages for system, messages, _tools, _kwargs in llm.calls if "planner sub-agent" in system]
     planner_kwargs = [kwargs for system, _messages, _tools, kwargs in llm.calls if "planner sub-agent" in system]
-    final_planner_context = "\n".join(str(message.get("content") or "") for message in planner_calls[-1])
+    final_planner_context = "\n".join(str(llm_text(message) or "") for message in planner_calls[-1])
     assert "prefer low risk" in final_planner_context
     assert all(kwargs["response_format"] == {"type": "json_object"} for kwargs in planner_kwargs)
 
     react_window = await graph.context_builder.build(run.memory, node_id="llm", run_id=run.id)
-    react_context = "\n".join(str(message.get("content") or "") for message in react_window.messages)
+    react_context = "\n".join(str(llm_text(message) or "") for message in react_window.llm_messages)
     assert "Plan\n1. Inspect\n2. Roll out safely" in react_context
     assert "prefer low risk" not in react_context
     assert "What risk level should the migration prefer?" not in react_context
@@ -277,7 +278,7 @@ async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
     graph = build_plannable_react_graph(runtime.model_router, runtime.executor)
     window = await graph.context_builder.build(runtime.memory, node_id="plan_draft", run_id=runtime.run.id)
 
-    tool_names = [schema["function"]["name"] for schema in window.tools or []]
+    tool_names = [schema.name for schema in window.llm_tools or []]
     assert tool_names == ["read_file"]
 
     runtime.run.state.current_node = "plan_tools"
@@ -300,30 +301,32 @@ async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
 @pytest.mark.asyncio
 async def test_plan_messages_without_plan_request_fail_closed():
     memory = MemoryStore()
-    memory.append_message({"role": "user", "content": "ordinary react task"})
+    memory.append_message(llm_from_dict({"role": "user", "content": "ordinary react task"}))
     graph = build_plannable_react_graph(SingleModelRouter(FinalPlanLLM()), ToolExecutor(_provider()))
 
     window = await graph.context_builder.build(memory, node_id="plan_draft", run_id="run_missing_plan")
 
-    assert len(window.messages) == 1
-    assert "planner sub-agent" in window.messages[0]["content"]
-    assert "ordinary react task" not in str(window.messages)
+    assert len(window.llm_messages) == 1
+    assert "planner sub-agent" in llm_text(window.llm_messages[0])
+    assert "ordinary react task" not in str(window.llm_messages)
 
 
 @pytest.mark.asyncio
 async def test_plan_context_includes_prior_visible_history_before_plan_request(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.memory.append_message({"role": "user", "content": "Earlier requirement: keep the CLI stable"})
     runtime.memory.append_message(
-        {"role": "assistant", "content": "Acknowledged"},
+        llm_from_dict({"role": "user", "content": "Earlier requirement: keep the CLI stable"})
+    )
+    runtime.memory.append_message(
+        llm_from_dict({"role": "assistant", "content": "Acknowledged"}),
         metadata={"node_id": "llm", "run_id": runtime.run.id},
     )
     runtime.memory.append_message(
-        {"role": "assistant", "content": "old hidden planner draft"},
+        llm_from_dict({"role": "assistant", "content": "old hidden planner draft"}),
         metadata={"node_id": "plan_draft", "run_id": runtime.run.id, "plan_internal": True},
     )
     runtime.memory.append_message(
-        {"role": "user", "content": "The user approved this previous plan."},
+        llm_from_dict({"role": "user", "content": "The user approved this previous plan."}),
         metadata={
             "node_id": "plan_review",
             "run_id": runtime.run.id,
@@ -335,9 +338,9 @@ async def test_plan_context_includes_prior_visible_history_before_plan_request(t
     graph = build_plannable_react_graph(runtime.model_router, runtime.executor)
 
     window = await graph.context_builder.build(runtime.memory, node_id="plan_draft", run_id=runtime.run.id)
-    rendered = "\n".join(str(message.get("content") or "") for message in window.messages)
+    rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
 
-    assert "planner sub-agent" in window.messages[0]["content"]
+    assert "planner sub-agent" in llm_text(window.llm_messages[0])
     assert "Earlier requirement: keep the CLI stable" in rendered
     assert "Acknowledged" in rendered
     assert "The user approved this previous plan." in rendered
@@ -348,9 +351,9 @@ async def test_plan_context_includes_prior_visible_history_before_plan_request(t
 @pytest.mark.asyncio
 async def test_plan_context_reuses_adaptive_prior_context_without_react_system(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.memory.append_message({"role": "user", "content": "old detail before summary"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "old detail before summary"}))
     runtime.memory.append_summary("<summary>preserve summarized context</summary>")
-    runtime.memory.append_message({"role": "user", "content": "new detail after summary"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "new detail after summary"}))
     runtime.begin_plan_turn("plan with adaptive context")
     graph = build_plannable_react_graph(
         runtime.model_router,
@@ -359,9 +362,9 @@ async def test_plan_context_reuses_adaptive_prior_context_without_react_system(t
     )
 
     window = await graph.context_builder.build(runtime.memory, node_id="plan_draft", run_id=runtime.run.id)
-    rendered = "\n".join(str(message.get("content") or "") for message in window.messages)
+    rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
 
-    assert window.messages[0]["content"].startswith("You are Austere's planner sub-agent.")
+    assert llm_text(window.llm_messages[0]).startswith("You are Austere's planner sub-agent.")
     assert "REACT SYSTEM" not in rendered
     assert SUMMARY_HEADER in rendered
     assert "preserve summarized context" in rendered
@@ -396,8 +399,8 @@ async def test_plan_context_injects_runtime_instructions(tmp_path):
 
     window = await graph.context_builder.build(runtime.memory, node_id="plan_draft", run_id=runtime.run.id)
 
-    assert "planner sub-agent" in window.messages[0]["content"]
-    assert "Project rule: plan before editing shared runners." in window.messages[0]["content"]
+    assert "planner sub-agent" in llm_text(window.llm_messages[0])
+    assert "Project rule: plan before editing shared runners." in llm_text(window.llm_messages[0])
 
 
 @pytest.mark.asyncio
@@ -405,7 +408,7 @@ async def test_planner_respects_original_tool_policy_for_readonly_tools():
     calls: list[str] = []
     memory = MemoryStore()
     memory.append_message(
-        {"role": "user", "content": "ship the feature"},
+        llm_from_dict({"role": "user", "content": "ship the feature"}),
         metadata={"node_id": "plan_request", "run_id": "run_policy"},
     )
     run = Run(id="run_policy", memory=memory)
@@ -440,7 +443,7 @@ async def test_react_context_after_approval_filters_plan_internal_history():
     calls: list[str] = []
     memory = MemoryStore()
     memory.append_message(
-        {"role": "user", "content": "ship the feature"},
+        llm_from_dict({"role": "user", "content": "ship the feature"}),
         metadata={"node_id": "plan_request", "run_id": "run_filter"},
     )
     run = Run(id="run_filter", memory=memory)
@@ -462,18 +465,18 @@ async def test_react_context_after_approval_filters_plan_internal_history():
 
     await GraphEngine(max_auto_steps=20).run(graph, run)
     run.memory.append_message(
-        {"role": "assistant", "content": "kept despite plan-prefixed node"},
+        llm_from_dict({"role": "assistant", "content": "kept despite plan-prefixed node"}),
         metadata={"node_id": "plan_external", "run_id": run.id},
     )
     window = await graph.context_builder.build(run.memory, node_id="llm", run_id=run.id)
-    rendered = "\n".join(str(message.get("content") or "") for message in window.messages)
+    rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
 
     assert "The user approved this plan" in rendered
     assert "Plan v2" in rendered
     assert "Plan v1" not in rendered
     assert "add retry logic" not in rendered
     assert "kept despite plan-prefixed node" in rendered
-    assert [message for message in window.messages if message.get("role") == "tool"] == []
+    assert [message for message in window.llm_messages if message.role == "tool"] == []
 
 
 @pytest.mark.asyncio
@@ -569,7 +572,7 @@ async def test_plan_decision_invalid_json_retries_and_accepts_fenced_json(tmp_pa
             self.planner_calls = 0
 
         async def generate_stream(self, messages, tools=None, **kwargs):
-            system = messages[0]["content"]
+            system = llm_text(messages[0])
             if "planner sub-agent" in system:
                 self.planner_calls += 1
                 if self.planner_calls == 1:
@@ -596,9 +599,7 @@ async def test_plan_decision_invalid_json_retries_and_accepts_fenced_json(tmp_pa
 
     assert reviews[0].plan_text == "Plan\n1. Repair"
     assert [step.output.outcome for step in runtime.run.state.steps[:2]] == ["retry", "review"]
-    rendered = "\n".join(
-        str(item.content.get("content") or "") for item in runtime.memory.items() if item.kind == "message"
-    )
+    rendered = "\n".join(str(llm_text(item.content) or "") for item in runtime.memory.items() if item.kind == "message")
     assert "Planner output was not a valid structured decision." in rendered
 
 
@@ -609,7 +610,7 @@ async def test_plan_decision_accepts_plan_with_inline_json_code_fence(tmp_path):
             self.planner_calls = 0
 
         async def generate_stream(self, messages, tools=None, **kwargs):
-            system = messages[0]["content"]
+            system = llm_text(messages[0])
             if "planner sub-agent" in system:
                 self.planner_calls += 1
                 if self.planner_calls == 1:
@@ -643,7 +644,7 @@ async def test_plan_decision_accepts_plan_with_inline_json_code_fence(tmp_path):
 async def test_plan_decision_prefers_fenced_json_over_preceding_schema_braces(tmp_path):
     class SchemaThenFencedPlanLLM:
         async def generate_stream(self, messages, tools=None, **kwargs):
-            system = messages[0]["content"]
+            system = llm_text(messages[0])
             if "planner sub-agent" in system:
                 fence = "`" * 3
                 payload = json.dumps({"decision": "draft", "questions": [], "plan": "Plan\n1. Inspect"})
@@ -678,7 +679,7 @@ async def test_plan_decision_second_invalid_json_falls_back_to_raw_draft(tmp_pat
             self.planner_calls = 0
 
         async def generate_stream(self, messages, tools=None, **kwargs):
-            system = messages[0]["content"]
+            system = llm_text(messages[0])
             if "planner sub-agent" in system:
                 self.planner_calls += 1
                 text = "not json" if self.planner_calls == 1 else "Raw fallback plan"

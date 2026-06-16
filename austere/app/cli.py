@@ -139,13 +139,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--llm-record",
         default=None,
         metavar="FIXTURE",
-        help="Record raw OpenAI-compatible LLM responses into a named fixture",
+        help="Record raw Chat Completions LLM responses into a named fixture",
     )
     llm_recording.add_argument(
         "--llm-replay",
         default=None,
         metavar="FIXTURE",
-        help="Replay raw OpenAI-compatible LLM responses from a named fixture",
+        help="Replay raw Chat Completions LLM responses from a named fixture",
     )
     parser.add_argument(
         "--llm-fixture-dir",

@@ -8,13 +8,18 @@ from austere.core.artifacts import Artifact
 from austere.core.context.memory_store import MemoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.llm import SingleModelRouter, StreamChunk
-from austere.core.llm.deepseek import DeepSeekLLM
-from austere.core.llm.local_llm import LocalLLM
-from austere.core.llm.openai_compatible import (
+from austere.core.llm.chat_completions_compatible import (
     StreamParseState,
     build_chat_completion_kwargs,
     finish_chat_completion_stream,
     parse_chat_completion_stream_chunk,
+)
+from austere.core.llm.deepseek import DeepSeekLLM
+from austere.core.llm.local_llm import LocalLLM
+from austere.core.llm.messages import (
+    LLMToolSchema,
+    serialize_llm_message_to_openai_chat,
+    tool_observation_to_llm_message,
 )
 from austere.core.llm.openrouter import OpenRouterLLM
 from austere.core.llm.recording import _request_metadata
@@ -29,6 +34,7 @@ from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.result import ToolResult
+from tests.llm_helpers import llm_from_dict, llm_text
 
 
 def test_phase0_chat_completion_kwargs_preserve_openai_request_shape():
@@ -102,8 +108,10 @@ async def test_phase0_current_providers_send_chat_completion_wire_shape(llm, exp
         response={"choices": [{"message": {"role": "assistant", "content": "ok"}}], "usage": {"total_tokens": 1}},
     )
     llm.client = capture
-    messages = [{"role": "user", "content": "hello"}]
-    tools = [
+    messages = [llm_from_dict({"role": "user", "content": "hello"})]
+    expected_messages = [{"role": "user", "content": "hello"}]
+    tools = [LLMToolSchema(name="echo", description="Echo text.", input_schema={"type": "object", "properties": {}})]
+    expected_tools = [
         {
             "type": "function",
             "function": {
@@ -119,16 +127,16 @@ async def test_phase0_current_providers_send_chat_completion_wire_shape(llm, exp
 
     assert capture.calls[0] == {
         "model": expected_model,
-        "messages": messages,
+        "messages": expected_messages,
         "response_format": {"type": "json_object"},
-        "tools": tools,
+        "tools": expected_tools,
     }
     assert capture.calls[1] == {
         "model": expected_model,
-        "messages": messages,
+        "messages": expected_messages,
         "stream": True,
         "stream_options": {"include_usage": True},
-        "tools": tools,
+        "tools": expected_tools,
     }
 
 
@@ -191,7 +199,9 @@ async def test_phase0_llm_node_aggregates_tool_call_contract_and_preserves_activ
     run = Run(id="run-phase0", memory=MemoryStore())
     events = []
     ctx = NodeContext(
-        window=ContextWindow(messages=[{"role": "user", "content": "use a tool"}]),
+        window=ContextWindow(
+            llm_messages=[llm_from_dict(message) for message in [{"role": "user", "content": "use a tool"}]]
+        ),
         memory=run.memory,
         state=run.state,
         run_id=run.id,
@@ -217,7 +227,7 @@ async def test_phase0_llm_node_aggregates_tool_call_contract_and_preserves_activ
             },
         )
     ]
-    assert result.messages == [
+    assert [serialize_llm_message_to_openai_chat(message) for message in result.llm_messages] == [
         {
             "role": "assistant",
             "content": None,
@@ -240,7 +250,9 @@ def test_phase0_run_state_pending_tool_calls_contract():
     engine._update_pending_tools(NodeResult(tool_calls=[call]), state)
     assert state.pending_tool_calls == [call]
 
-    engine._update_pending_tools(NodeResult(messages=[{"role": "assistant", "content": "final"}]), state)
+    engine._update_pending_tools(
+        NodeResult(llm_messages=[llm_from_dict({"role": "assistant", "content": "final"})]), state
+    )
     assert state.pending_tool_calls == [call]
 
     engine._update_pending_tools(
@@ -285,7 +297,7 @@ async def test_phase0_tool_node_consumes_tool_call_arguments_as_json_string():
     )
 
     assert result.tool_observations[0].arguments == {"text": "hello"}
-    assert result.tool_observations[0].to_message() == {
+    assert serialize_llm_message_to_openai_chat(tool_observation_to_llm_message(result.tool_observations[0])) == {
         "role": "tool",
         "tool_call_id": "call_1",
         "content": "hello",
@@ -311,7 +323,7 @@ def test_phase0_tool_observation_to_message_appends_artifact_summaries():
         ),
     )
 
-    assert observation.to_message() == {
+    assert serialize_llm_message_to_openai_chat(tool_observation_to_llm_message(observation)) == {
         "role": "tool",
         "tool_call_id": "call_1",
         "content": "created\n\nArtifacts:\nArtifact artifact_1: file:///tmp/report.txt (text/plain)",
@@ -321,9 +333,9 @@ def test_phase0_tool_observation_to_message_appends_artifact_summaries():
 def test_phase0_node_result_message_metadata_is_indexed_by_message_position():
     run = Run(id="run-persist", memory=MemoryStore())
     result = NodeResult(
-        messages=[
-            {"role": "assistant", "content": "first"},
-            {"role": "assistant", "content": "second"},
+        llm_messages=[
+            llm_from_dict({"role": "assistant", "content": "first"}),
+            llm_from_dict({"role": "assistant", "content": "second"}),
         ],
         message_metadata={1: {"interrupted": True}},
     )
@@ -331,10 +343,10 @@ def test_phase0_node_result_message_metadata_is_indexed_by_message_position():
     GraphEngine()._persist_result(result, run, node_id="llm", step_id="step-1")
 
     messages = list(run.memory.items())
-    assert messages[0].content == {"role": "assistant", "content": "first"}
+    assert llm_text(messages[0].content) == "first"
     assert messages[0].metadata["node_id"] == "llm"
     assert "interrupted" not in messages[0].metadata
-    assert messages[1].content == {"role": "assistant", "content": "second"}
+    assert llm_text(messages[1].content) == "second"
     assert messages[1].metadata["interrupted"] is True
 
 

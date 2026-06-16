@@ -1,6 +1,6 @@
 # LLM Raw Record/Replay
 
-本文说明 Austere 的 LLM raw record/replay 机制。它的目标是让 CI 和本地测试在不访问真实 API 的情况下，回归 OpenAI-compatible provider adapter、planner JSON mode、tool call streaming、reasoning 字段和 runtime 路径。
+本文说明 Austere 的 Chat Completions raw record/replay 机制。它的目标是让 CI 和本地测试在不访问真实 API 的情况下，回归 Chat Completions provider adapter、planner JSON mode、tool call streaming、reasoning 字段和 runtime 路径。
 
 录制文件本身只是固定的 API 返回内容。它不是产品功能，也不能证明当前线上 provider 行为仍然相同；真正的价值来自把 fixture 接进 pytest，用固定 raw 返回去测试 Austere 自己的解析、聚合、状态机和持久化边界。
 
@@ -24,7 +24,7 @@
 
 ## 边界
 
-录制边界在 `OpenAICompatibleLLM` 的 raw SDK response/chunk 层：
+录制边界在 `ChatCompletionsCompatibleLLM` 的 raw SDK response/chunk 层：
 
 ```text
 OpenAI SDK object
@@ -119,7 +119,7 @@ raw provider 输出会保存模型返回的文本、reasoning、tool call 和 us
 
 最基础的测试模式是 cassette 解析回归：读取 committed fixture，把 `raw_stream_chunks` 重新交给 parser，再和录制时保存的 `expected_parsed_chunks` 精确比对。这能发现 parser 对真实 provider 字段的兼容性回归。
 
-更有价值的测试模式是 runtime 回归：用 `OpenAICompatibleRecordingLLM(mode="replay")` 消费 fixture，配合 fake 或真实 read-only tools 跑 graph，然后断言 Austere 的行为。例如一条 ReAct tool-call fixture 可以验证：
+更有价值的测试模式是 runtime 回归：用 `ChatCompletionsRecordingLLM(mode="replay")` 消费 fixture，配合 fake 或真实 read-only tools 跑 graph，然后断言 Austere 的行为。例如一条 ReAct tool-call fixture 可以验证：
 
 - 第一次 LLM 输出写入 assistant message。
 - 第二次 LLM 输出聚合为正确 `ToolCall`。
@@ -140,4 +140,4 @@ raw provider 输出会保存模型返回的文本、reasoning、tool call 和 us
 - planner JSON mode 路径
 - summarization/compact 路径
 
-如果 provider 新增非 OpenAI-compatible 响应形态，应为该 provider 定义自己的 raw fixture adapter，再映射到 `BaseLLM` 抽象；不要通过录制 `StreamChunk` 来规避 adapter 解析。
+如果 provider 新增非 Chat Completions 响应形态，应为该 provider 定义自己的 raw fixture adapter，再映射到 `BaseLLM` 抽象；不要通过录制 `StreamChunk` 来规避 adapter 解析。当前 raw record/replay 只支持 DeepSeek、OpenRouter、local 这类 Chat Completions provider；Anthropic Messages 和 OpenAI Responses 不走这个 wrapper。

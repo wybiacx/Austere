@@ -50,6 +50,7 @@ from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig
 from austere.core.tools.result import ToolResult
+from tests.llm_helpers import llm_from_dict, llm_text
 
 
 @pytest.mark.asyncio
@@ -59,14 +60,16 @@ async def test_runtime_v2_injects_role_prompt_once_before_summary():
         instructions=InstructionBundle(),
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
-    runtime.memory.append_message({"role": "user", "content": "hello"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "hello"}))
 
     llm_context, _compact_context = runtime.build_context_builders()
     window = await llm_context.build(runtime.memory, node_id="llm", run_id="run-1")
 
-    system_messages = [message for message in window.messages if message.get("role") == "system"]
-    assert system_messages == [{"role": "system", "content": ROLE_PROMPT}]
-    assert window.messages[1] == {"role": "user", "content": "hello"}
+    system_messages = [message for message in window.llm_messages if message.role == "system"]
+    assert len(system_messages) == 1
+    assert llm_text(system_messages[0]) == ROLE_PROMPT
+    assert window.llm_messages[1].role == "user"
+    assert llm_text(window.llm_messages[1]) == "hello"
 
 
 @pytest.mark.asyncio
@@ -77,14 +80,16 @@ async def test_runtime_v2_keeps_role_prompt_after_summary_compaction():
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
     runtime.memory.append_summary("<summary>older conversation</summary>")
-    runtime.memory.append_message({"role": "user", "content": "continue"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "continue"}))
 
     llm_context, _compact_context = runtime.build_context_builders()
     window = await llm_context.build(runtime.memory, node_id="llm", run_id="run-1")
 
-    assert window.messages[0] == {"role": "system", "content": ROLE_PROMPT}
-    assert "<summary>older conversation</summary>" in window.messages[1]["content"]
-    assert window.messages[2] == {"role": "user", "content": "continue"}
+    assert window.llm_messages[0].role == "system"
+    assert llm_text(window.llm_messages[0]) == ROLE_PROMPT
+    assert "<summary>older conversation</summary>" in llm_text(window.llm_messages[1])
+    assert window.llm_messages[2].role == "user"
+    assert llm_text(window.llm_messages[2]) == "continue"
 
 
 @pytest.mark.asyncio
@@ -96,14 +101,14 @@ async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path)
         mcp_workspace=[str(tmp_path)],
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
-    runtime.memory.append_message({"role": "user", "content": "hello"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "hello"}))
 
     llm_context, _compact_context = runtime.build_context_builders()
     window = await llm_context.build(runtime.memory, node_id="llm", run_id="run-1")
 
-    system_messages = [message for message in window.messages if message.get("role") == "system"]
+    system_messages = [message for message in window.llm_messages if message.role == "system"]
     assert len(system_messages) == 1
-    system = system_messages[0]["content"]
+    system = llm_text(system_messages[0])
     assert REACT_IDENTITY_PROMPT in system
     assert REACT_FINAL_ANSWER_PROMPT in system
     assert "Environment:" in system
@@ -111,7 +116,8 @@ async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path)
     assert "cwd:" not in system
     assert "Project rule: keep CLI stable." in system
     assert "not-needed" not in system
-    assert window.messages[1] == {"role": "user", "content": "hello"}
+    assert window.llm_messages[1].role == "user"
+    assert llm_text(window.llm_messages[1]) == "hello"
 
 
 def test_runtime_v2_marks_first_party_tool_environment(tmp_path):
@@ -302,10 +308,10 @@ async def test_llm_node_user_stop_suppresses_partial_message():
     result = await task
 
     assert result.stop is True
-    assert len(result.messages) == 1
-    message = result.messages[0]
-    assert message["role"] == "assistant"
-    assert message["content"] == f"partial\n\n{InterruptMessage.USER_STOP.value}"
+    assert len(result.llm_messages) == 1
+    message = result.llm_messages[0]
+    assert message.role == "assistant"
+    assert llm_text(message) == f"partial\n\n{InterruptMessage.USER_STOP.value}"
     assert result.message_metadata == {
         0: {
             "interrupted": True,
@@ -324,7 +330,9 @@ async def test_llm_struct_node_requests_json_object_response_format():
     node = LLMStructNode("plan_draft", SingleModelRouter(llm))
     events = []
     ctx = NodeContext(
-        window=ContextWindow(messages=[{"role": "system", "content": "Return JSON."}]),
+        window=ContextWindow(
+            llm_messages=[llm_from_dict(message) for message in [{"role": "system", "content": "Return JSON."}]]
+        ),
         memory=runtime.memory,
         state=runtime.run.state,
         run_id=runtime.run.id,
@@ -353,9 +361,7 @@ async def test_llm_struct_node_materializes_artifact_images_before_provider_call
             llm_messages=[
                 LLMMessage(
                     role="user",
-                    content=[
-                        ImageBlock(source="artifact", artifact_id=artifact.id, mime_type=artifact.mime_type)
-                    ],
+                    content=[ImageBlock(source="artifact", artifact_id=artifact.id, mime_type=artifact.mime_type)],
                 )
             ]
         ),
@@ -381,7 +387,9 @@ async def test_llm_struct_node_degrades_when_provider_lacks_json_mode():
     llm = PromptOnlyStructLLM()
     node = LLMStructNode("plan_draft", SingleModelRouter(llm))
     ctx = NodeContext(
-        window=ContextWindow(messages=[{"role": "system", "content": "Return JSON."}]),
+        window=ContextWindow(
+            llm_messages=[llm_from_dict(message) for message in [{"role": "system", "content": "Return JSON."}]]
+        ),
         memory=runtime.memory,
         state=runtime.run.state,
         run_id=runtime.run.id,
@@ -409,7 +417,9 @@ async def test_llm_struct_node_user_stop_during_acquire_does_not_mask_cancel():
     runtime = _make_runtime()
     node = LLMStructNode("plan_draft", CancelingRouter(runtime.run.state))
     ctx = NodeContext(
-        window=ContextWindow(messages=[{"role": "system", "content": "Return JSON."}]),
+        window=ContextWindow(
+            llm_messages=[llm_from_dict(message) for message in [{"role": "system", "content": "Return JSON."}]]
+        ),
         memory=runtime.memory,
         state=runtime.run.state,
         run_id=runtime.run.id,
@@ -455,7 +465,9 @@ async def test_llm_node_user_stop_without_text_records_interruption_message():
     result = await task
 
     assert result.stop is True
-    assert result.messages == [{"role": "assistant", "content": InterruptMessage.USER_STOP.value}]
+    assert len(result.llm_messages) == 1
+    assert result.llm_messages[0].role == "assistant"
+    assert llm_text(result.llm_messages[0]) == InterruptMessage.USER_STOP.value
     assert result.message_metadata == {
         0: {
             "interrupted": True,
@@ -483,7 +495,7 @@ async def test_llm_node_reasoning_only_response_does_not_persist_empty_assistant
 
     result = await node.run(ctx)
 
-    assert result.messages == []
+    assert result.llm_messages == []
     assert result.reasoning == "hidden plan"
     assert result.output_text == ""
 
@@ -494,7 +506,9 @@ async def test_llm_struct_node_reasoning_only_response_does_not_persist_empty_as
     llm = ReasoningOnlyLLM()
     node = LLMStructNode("plan_draft", SingleModelRouter(llm))
     ctx = NodeContext(
-        window=ContextWindow(messages=[{"role": "system", "content": "Return JSON."}]),
+        window=ContextWindow(
+            llm_messages=[llm_from_dict(message) for message in [{"role": "system", "content": "Return JSON."}]]
+        ),
         memory=runtime.memory,
         state=runtime.run.state,
         run_id=runtime.run.id,
@@ -505,7 +519,7 @@ async def test_llm_struct_node_reasoning_only_response_does_not_persist_empty_as
 
     result = await node.run(ctx)
 
-    assert result.messages == []
+    assert result.llm_messages == []
     assert result.reasoning == "hidden plan"
     assert result.output_text == ""
 
@@ -527,12 +541,9 @@ async def test_llm_node_stream_interrupt_records_partial_message_instead_of_fail
     result = await node.run(ctx)
 
     assert result.stop is True
-    assert result.messages == [
-        {
-            "role": "assistant",
-            "content": f"partial\n\n{InterruptMessage.STREAM_INTERRUPTED.value}",
-        }
-    ]
+    assert len(result.llm_messages) == 1
+    assert result.llm_messages[0].role == "assistant"
+    assert llm_text(result.llm_messages[0]) == f"partial\n\n{InterruptMessage.STREAM_INTERRUPTED.value}"
     assert result.message_metadata == {
         0: {
             "interrupted": True,
@@ -581,7 +592,7 @@ async def test_interrupted_message_metadata_is_persisted():
     messages = [item for item in runtime.memory.items(kind=ItemKind.MESSAGE)]
     interrupted = messages[-1]
 
-    assert interrupted.content["role"] == "assistant"
+    assert interrupted.content.role == "assistant"
     assert interrupted.metadata["interrupted"] is True
     assert interrupted.metadata["partial"] is True
     assert interrupted.metadata["reason"] == "frontend stop signal"
@@ -665,7 +676,7 @@ def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
         run_store_path=tmp_path / "runs",
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
-    runtime.memory.append_message({"role": "user", "content": "persist me"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "persist me"}))
 
     snapshot = runtime.save_run()
 
@@ -677,7 +688,7 @@ def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
 
     assert loaded.run_id == snapshot.run_id
     assert restored.run.id == runtime.run.id
-    assert list(restored.memory.items())[0].content == {"role": "user", "content": "persist me"}
+    assert llm_text(list(restored.memory.items())[0].content) == "persist me"
     assert [item.run_id for item in restored.list_saved_runs()] == [snapshot.run_id]
 
 
@@ -711,7 +722,7 @@ async def test_context_builder_does_not_replay_historical_image_attachments(tmp_
     image_path.write_bytes(b"png bytes")
     runtime = _make_runtime()
     runtime.begin_turn("describe image", attachments=[image_path])
-    runtime.memory.append_message({"role": "assistant", "content": "ok"})
+    runtime.memory.append_message(llm_from_dict({"role": "assistant", "content": "ok"}))
     runtime.begin_turn("no attachment this time")
 
     window = await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id)
@@ -729,7 +740,7 @@ def test_runtime_save_run_creates_manual_save_checkpoint(tmp_path):
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         run_store=FileRunStore(tmp_path / "runs"),
     )
-    runtime.memory.append_message({"role": "user", "content": "manual save"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "manual save"}))
 
     runtime.save_run()
 
@@ -744,7 +755,7 @@ def test_runtime_incremental_checkpoint_summary_reads_llm_message(tmp_path):
         autosave=True,
         run_store=SQLiteRunStore(tmp_path / "runs"),
     )
-    runtime.memory.append_message({"role": "user", "content": "incremental summary"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "incremental summary"}))
 
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
 
@@ -758,7 +769,7 @@ def test_file_run_store_autosave_checkpoint_does_not_create_manual_save(tmp_path
         autosave=True,
         run_store=FileRunStore(tmp_path / "runs"),
     )
-    runtime.memory.append_message({"role": "user", "content": "autosave"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "autosave"}))
 
     runtime.checkpoint_run()
 
@@ -787,11 +798,11 @@ def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         run_store_path=tmp_path / "runs",
     )
-    runtime.memory.append_message({"role": "user", "content": "older"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "older"}))
     older = runtime.save_run()
 
     runtime.clear_memory()
-    runtime.memory.append_message({"role": "user", "content": "newer"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "newer"}))
     newer = runtime.save_run()
 
     restored = AgentRuntimeV2(
@@ -802,7 +813,7 @@ def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
 
     assert loaded.run_id == newer.run_id
     assert loaded.run_id != older.run_id
-    assert list(restored.memory.items())[0].content == {"role": "user", "content": "newer"}
+    assert llm_text(list(restored.memory.items())[0].content) == "newer"
 
 
 def test_runtime_v2_loads_latest_matching_current_workspace_before_global_latest(tmp_path):
@@ -815,7 +826,7 @@ def test_runtime_v2_loads_latest_matching_current_workspace_before_global_latest
         run_store_path=tmp_path / "runs",
         instruction_cwd=first_workspace,
     )
-    first.memory.append_message({"role": "user", "content": "first"})
+    first.memory.append_message(llm_from_dict({"role": "user", "content": "first"}))
     first_saved = first.save_run()
     time.sleep(0.001)
 
@@ -824,7 +835,7 @@ def test_runtime_v2_loads_latest_matching_current_workspace_before_global_latest
         run_store_path=tmp_path / "runs",
         instruction_cwd=second_workspace,
     )
-    second.memory.append_message({"role": "user", "content": "second"})
+    second.memory.append_message(llm_from_dict({"role": "user", "content": "second"}))
     second.save_run()
 
     restored = AgentRuntimeV2(
@@ -836,7 +847,7 @@ def test_runtime_v2_loads_latest_matching_current_workspace_before_global_latest
 
     assert loaded.run_id == first_saved.run_id
     assert restored.latest_run_used_workspace_fallback is False
-    assert list(restored.memory.items())[0].content == {"role": "user", "content": "first"}
+    assert llm_text(list(restored.memory.items())[0].content) == "first"
 
 
 def test_runtime_v2_loads_latest_matching_non_primary_workspace_before_global_latest(tmp_path):
@@ -852,7 +863,7 @@ def test_runtime_v2_loads_latest_matching_non_primary_workspace_before_global_la
         instruction_cwd=primary_workspace,
         mcp_workspace=[str(primary_workspace), str(shared_workspace)],
     )
-    matching.memory.append_message({"role": "user", "content": "shared"})
+    matching.memory.append_message(llm_from_dict({"role": "user", "content": "shared"}))
     matching_saved = matching.save_run()
     time.sleep(0.001)
 
@@ -861,7 +872,7 @@ def test_runtime_v2_loads_latest_matching_non_primary_workspace_before_global_la
         run_store_path=tmp_path / "runs",
         instruction_cwd=other_workspace,
     )
-    global_latest.memory.append_message({"role": "user", "content": "other"})
+    global_latest.memory.append_message(llm_from_dict({"role": "user", "content": "other"}))
     global_latest.save_run()
 
     restored = AgentRuntimeV2(
@@ -873,7 +884,7 @@ def test_runtime_v2_loads_latest_matching_non_primary_workspace_before_global_la
 
     assert loaded.run_id == matching_saved.run_id
     assert restored.latest_run_used_workspace_fallback is False
-    assert list(restored.memory.items())[0].content == {"role": "user", "content": "shared"}
+    assert llm_text(list(restored.memory.items())[0].content) == "shared"
 
 
 def test_runtime_v2_load_latest_falls_back_to_global_latest_when_workspace_has_no_match(tmp_path):
@@ -886,7 +897,7 @@ def test_runtime_v2_load_latest_falls_back_to_global_latest_when_workspace_has_n
         run_store_path=tmp_path / "runs",
         instruction_cwd=saved_workspace,
     )
-    runtime.memory.append_message({"role": "user", "content": "global"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "global"}))
     saved = runtime.save_run()
 
     restored = AgentRuntimeV2(
@@ -926,7 +937,7 @@ async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
     )
     runtime.model_router = SingleModelRouter(FinalOnlyLLM())
     runtime.executor = ToolExecutor(LocalToolProvider())
-    runtime.memory.append_message({"role": "user", "content": "resume this"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "resume this"}))
     runtime.run.state.current_node = "llm"
     runtime.run.state.done = False
     saved = runtime.save_run()
@@ -959,7 +970,7 @@ def _make_runtime() -> AgentRuntimeV2:
 
 def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
     runtime = _make_runtime()
-    runtime.memory.append_message({"role": "user", "content": "build it"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "build it"}))
     runtime.run.state.pending_tool_calls = [
         ToolCall(id="call_1", name="bash", arguments='{"command": "cmake ."}'),
     ]
@@ -982,7 +993,8 @@ def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
 
     # New user message must follow the synthetic tool result, so OpenAI-shaped
     # APIs see a legal assistant(tool_calls) -> tool -> user chain.
-    assert items[-1].content == {"role": "user", "content": "try a smaller scope instead"}
+    assert items[-1].content.role == "user"
+    assert llm_text(items[-1].content) == "try a smaller scope instead"
     # pending_tool_calls and cancel_reason are consumed.
     assert runtime.run.state.pending_tool_calls == []
     assert InterruptStateKey.CANCEL_REASON.value not in runtime.run.state.data
@@ -1036,7 +1048,8 @@ def test_begin_turn_marks_human_input_ready_when_awaiting_human():
 
     runtime.begin_turn("continue")
 
-    assert list(runtime.memory.items())[-1].content == {"role": "user", "content": "continue"}
+    assert list(runtime.memory.items())[-1].content.role == "user"
+    assert llm_text(list(runtime.memory.items())[-1].content) == "continue"
     assert runtime.run.state.done is False
     assert runtime.run.state.current_node == "human"
     assert runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] is True

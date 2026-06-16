@@ -4,7 +4,7 @@ from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.token_counter import TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
-from austere.core.llm.messages import LLMMessage, normalize_message, tool_observation_to_llm_message
+from austere.core.llm.messages import LLMMessage, tool_observation_to_llm_message
 
 
 class FullHistoryBuilder(ContextBuilder):
@@ -21,8 +21,7 @@ class FullHistoryBuilder(ContextBuilder):
         messages: list[LLMMessage] = []
         for item in store.items():
             if item.kind == ItemKind.MESSAGE:
-                message = item.content if isinstance(item.content, LLMMessage) else normalize_message(item.content)
-                messages.append(message)
+                messages.append(item.content)
             elif item.kind == ItemKind.TOOL_RESULT:
                 messages.append(tool_observation_to_llm_message(item.content))
         tokens = self._count(messages, None)

@@ -22,7 +22,7 @@ class ImageBlock:
     artifact_id: str = ""
 
 
-type ContentBlock = TextBlock | ImageBlock
+ContentBlock = TextBlock | ImageBlock
 
 
 @dataclass(frozen=True)
@@ -67,26 +67,6 @@ class LLMMessage:
         if self.tool_calls and self.role != "assistant":
             raise ValueError("LLMMessage.tool_calls is only valid for assistant messages")
 
-    def get(self, key: str, default: Any = None) -> Any:
-        return serialize_llm_message_to_openai_chat(self).get(key, default)
-
-    def __getitem__(self, key: str) -> Any:
-        return serialize_llm_message_to_openai_chat(self)[key]
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, dict):
-            return serialize_llm_message_to_openai_chat(self) == other
-        if not isinstance(other, LLMMessage):
-            return False
-        return (
-            self.role == other.role
-            and self.content == other.content
-            and self.reasoning == other.reasoning
-            and self.tool_calls == other.tool_calls
-            and self.tool_result == other.tool_result
-            and self.metadata == other.metadata
-        )
-
 
 @dataclass(frozen=True)
 class LLMToolSchema:
@@ -94,42 +74,6 @@ class LLMToolSchema:
     description: str
     input_schema: dict[str, Any]
     raw: dict[str, Any] = field(default_factory=dict)
-
-    def get(self, key: str, default: Any = None) -> Any:
-        return serialize_llm_tool_schema_to_openai_chat(self).get(key, default)
-
-    def __getitem__(self, key: str) -> Any:
-        return serialize_llm_tool_schema_to_openai_chat(self)[key]
-
-
-def normalize_messages(messages: list[dict[str, Any]]) -> list[LLMMessage]:
-    return [normalize_message(message) for message in messages]
-
-
-def normalize_message(message: dict[str, Any]) -> LLMMessage:
-    role = str(message.get("role") or "")
-    if role not in {"system", "user", "assistant", "tool"}:
-        raise ValueError(f"unsupported LLM message role: {role!r}")
-
-    content = _normalize_content(message.get("content"))
-    reasoning = _normalize_reasoning(message)
-    tool_calls = _normalize_tool_calls(message.get("tool_calls")) if role == "assistant" else []
-    if role == "tool":
-        tool_result = tool_observation_message_to_llm_result(message)
-        return LLMMessage(
-            role="tool",
-            content=content,
-            reasoning=reasoning,
-            tool_result=tool_result,
-            metadata=_provider_metadata(message, exclude={"role", "content", "tool_call_id"}),
-        )
-    return LLMMessage(
-        role=role,  # type: ignore[arg-type]
-        content=content,
-        reasoning=reasoning,
-        tool_calls=tool_calls,
-        metadata=_provider_metadata(message, exclude={"role", "content", "tool_calls"}),
-    )
 
 
 def normalize_tools(tools: list[dict[str, Any]] | None) -> list[LLMToolSchema]:
@@ -161,15 +105,6 @@ def llm_tool_call_to_runtime_tool_call(call: LLMToolCall) -> ToolCall:
     if arguments is None:
         arguments = json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
     return ToolCall(id=call.id, name=call.name, arguments=arguments, raw=raw)
-
-
-def tool_observation_message_to_llm_result(message: dict[str, Any]) -> LLMToolResult:
-    content = _normalize_content(message.get("content"))
-    return LLMToolResult(
-        tool_call_id=str(message.get("tool_call_id") or ""),
-        content=content,
-        metadata=_provider_metadata(message, exclude={"role", "content", "tool_call_id"}),
-    )
 
 
 def tool_observation_to_llm_message(observation: ToolObservation) -> LLMMessage:
@@ -239,7 +174,6 @@ def serialize_llm_message_to_openai_chat(message: LLMMessage, *, include_reasoni
             serialized["content"] = None
     return serialized
 
-
 def _openai_reasoning_field(reasoning: ReasoningContent) -> str:
     field = reasoning.metadata.get("provider_field")
     if field in {"reasoning", "reasoning_content"}:
@@ -284,97 +218,6 @@ def llm_message_text(message: LLMMessage, *, include_non_text_refs: bool = True)
     if message.role == "tool" and message.tool_result is not None:
         return content_blocks_text(message.tool_result.content, include_non_text_refs=include_non_text_refs)
     return content_blocks_text(message.content, include_non_text_refs=include_non_text_refs)
-
-
-def _normalize_content(content: Any) -> list[ContentBlock]:
-    if content is None:
-        return []
-    if isinstance(content, str):
-        return [TextBlock(content)] if content else []
-    if not isinstance(content, list):
-        return [TextBlock(str(content))]
-
-    blocks: list[ContentBlock] = []
-    for block in content:
-        if isinstance(block, str):
-            if block:
-                blocks.append(TextBlock(block))
-            continue
-        if not isinstance(block, dict):
-            blocks.append(TextBlock(str(block)))
-            continue
-        block_type = block.get("type")
-        if block_type == "text":
-            text = str(block.get("text") or "")
-            if text:
-                blocks.append(TextBlock(text))
-        elif block_type == "image_url":
-            image_url = block.get("image_url")
-            url = image_url.get("url") if isinstance(image_url, dict) else image_url
-            if url:
-                blocks.append(ImageBlock(source="url", uri=str(url)))
-        elif block_type == "image":
-            source = block.get("source")
-            if isinstance(source, dict):
-                source_type = str(source.get("type") or "")
-                if source_type == "base64":
-                    blocks.append(
-                        ImageBlock(
-                            source="base64",
-                            data=str(source.get("data") or ""),
-                            mime_type=str(source.get("media_type") or source.get("mime_type") or ""),
-                        )
-                    )
-                elif source_type == "url":
-                    blocks.append(ImageBlock(source="url", uri=str(source.get("url") or "")))
-        elif block.get("text"):
-            blocks.append(TextBlock(str(block["text"])))
-    return blocks
-
-
-def _normalize_reasoning(message: dict[str, Any]) -> ReasoningContent | None:
-    text = message.get("reasoning")
-    metadata: dict[str, Any] = {}
-    if text is None and message.get("reasoning_content") is not None:
-        text = message.get("reasoning_content")
-        metadata["provider_field"] = "reasoning_content"
-    elif text is not None:
-        metadata["provider_field"] = "reasoning"
-
-    details = message.get("reasoning_details")
-    if text is None and not details:
-        return None
-    return ReasoningContent(
-        text=str(text or ""),
-        details=list(details) if isinstance(details, list) else None,
-        metadata=metadata,
-    )
-
-
-def _normalize_tool_calls(raw_tool_calls: Any) -> list[LLMToolCall]:
-    if not isinstance(raw_tool_calls, list):
-        return []
-    calls: list[LLMToolCall] = []
-    for raw in raw_tool_calls:
-        if not isinstance(raw, dict):
-            continue
-        function = raw.get("function") if isinstance(raw.get("function"), dict) else {}
-        raw_arguments = str(function.get("arguments") or "")
-        try:
-            arguments = json.loads(raw_arguments or "{}")
-        except json.JSONDecodeError:
-            arguments = {"_raw": raw_arguments}
-        if not isinstance(arguments, dict):
-            arguments = {"value": arguments}
-        calls.append(
-            LLMToolCall(
-                id=str(raw.get("id") or ""),
-                name=str(function.get("name") or raw.get("name") or ""),
-                arguments=arguments,
-                raw=dict(raw),
-            )
-        )
-    return calls
 
 
 def _openai_tool_call_from_llm(call: LLMToolCall) -> dict[str, Any]:
@@ -429,7 +272,3 @@ def _blocks_to_openai_content(blocks: list[ContentBlock]) -> Any:
         else:
             serialized.append({"type": "text", "text": block.artifact_id or block.uri})
     return serialized
-
-
-def _provider_metadata(message: dict[str, Any], *, exclude: set[str]) -> dict[str, Any]:
-    return {key: value for key, value in message.items() if key not in exclude}

@@ -8,7 +8,7 @@ from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.token_counter import TiktokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm import ModelRouter
-from austere.core.llm.messages import LLMMessage, normalize_message, normalize_tools, tool_observation_to_llm_message
+from austere.core.llm.messages import LLMMessage, normalize_tools, tool_observation_to_llm_message
 from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
 from austere.core.orchestration.node import NodeResult
@@ -50,10 +50,7 @@ class ReadOnlyPlanningProvider(ToolProvider):
         if name not in allowed:
             return ToolResult(
                 status="denied",
-                text=(
-                    f"Planner may only use read-only tools. Tool '{name}' is not available "
-                    "during planning mode."
-                ),
+                text=(f"Planner may only use read-only tools. Tool '{name}' is not available during planning mode."),
                 metadata={"planner_read_only": True},
             )
         return await self.provider.invoke(name, arguments)
@@ -127,12 +124,7 @@ class PlanDraftContextBuilder(ContextBuilder):
     ) -> ContextWindow:
         items = list(store.items())
         start = _latest_plan_request_index(items, run_id)
-        messages: list[LLMMessage] = [
-            normalize_message(message)
-            for message in PromptAssembler(self.prompt_profile).render_profile_messages(
-                extra_layers=self.instruction_layers
-            )
-        ]
+        messages = PromptAssembler(self.prompt_profile).render_profile_messages(extra_layers=self.instruction_layers)
         if start is None:
             tools = self.plan_executor.schemas()
             return _plan_context_window(messages, tools, self.token_counter)
@@ -191,7 +183,7 @@ def _plan_loop_messages(items: list, run_id: str | None) -> list[LLMMessage]:
         if not _matches_run(item.metadata.get("run_id"), run_id):
             continue
         if item.kind == ItemKind.MESSAGE and node_id in {"plan_request", "plan_draft", "plan_clarify", "plan_review"}:
-            messages.append(item.content if isinstance(item.content, LLMMessage) else normalize_message(item.content))
+            messages.append(item.content)
         elif item.kind == ItemKind.TOOL_RESULT and node_id == "plan_tools":
             messages.append(tool_observation_to_llm_message(item.content))
     return messages

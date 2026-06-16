@@ -269,7 +269,7 @@ Provider 的推理参数通过环境变量控制。DeepSeek 默认写入 `extra_
 ### LLM record/replay
 
 ```bash
---llm-record <FIXTURE>                 # 录制 raw OpenAI-compatible LLM response/chunk
+--llm-record <FIXTURE>                 # 录制 raw Chat Completions LLM response/chunk
 --llm-replay <FIXTURE>                 # 从 fixture 回放，不访问真实 API
 --llm-fixture-dir tests/fixtures/llm   # fixture 目录
 --llm-record-overwrite                 # 覆盖已有录制文件
@@ -277,7 +277,7 @@ Provider 的推理参数通过环境变量控制。DeepSeek 默认写入 `extra_
 
 record/replay 是测试基础设施，不是用户侧功能增强。录制文件本质上是一盘固定的 LLM API cassette：单独录下来价值有限，真正的用途是把 fixture 接进 pytest，让 CI 在不访问真实 API 的情况下重跑 adapter、planner、tool-call 聚合和 runtime 路径。
 
-录制边界在 OpenAI-compatible raw response/chunk 层：fixture 保存 SDK `model_dump()` 后的原始 `chat.completion` response 或 streaming chunk，而不是保存已经解析后的 `StreamChunk`。回放时不访问网络、不需要 provider API key，但仍会把 raw dict 交给同一套 adapter parser，因此能覆盖 `reasoning_content`、`reasoning`、`tool_calls`、stream usage、JSON mode 等字段映射。
+录制边界在 Chat Completions raw response/chunk 层：fixture 保存 SDK `model_dump()` 后的原始 `chat.completion` response 或 streaming chunk，而不是保存已经解析后的 `StreamChunk`。回放时不访问网络、不需要 provider API key，但仍会把 raw dict 交给同一套 adapter parser，因此能覆盖 `reasoning_content`、`reasoning`、`tool_calls`、stream usage、JSON mode 等字段映射。
 
 录制一次真实运行：
 
@@ -363,7 +363,7 @@ ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human
 | `OPENROUTER_API_KEY` | OpenRouter API key |
 | `OPENROUTER_BASE_URL` | 可选，默认 `https://openrouter.ai/api/v1` |
 | `OPENROUTER_REASONING_EFFORT` | 可选，OpenRouter reasoning effort；默认 `medium`；支持 `none` / `minimal` / `low` / `medium` / `high` / `xhigh` |
-| `LOCAL_BASE_URL` | 可选，本地 OpenAI-compatible provider 地址，默认 `http://127.0.0.1:8000/v1` |
+| `LOCAL_BASE_URL` | 可选，本地 Chat Completions-compatible provider 地址，默认 `http://127.0.0.1:8000/v1` |
 | `TAVILY_API_KEY` | 可选，`web_search` 工具用 |
 | `MCP_FS_TOKEN` | 可选，HTTP filesystem MCP server 的 bearer token |
 | `MCP_BASH_TOKEN` | 可选，HTTP bash/shell MCP server 示例使用的 bearer token |
@@ -393,7 +393,7 @@ austere/
 │   ├── context/               # MemoryStore / ContextBuilder / token counter
 │   ├── instructions/          # environment / project instruction source、bundle、resolver
 │   ├── prompts/               # prompt catalog、profile、assembler
-│   ├── llm/                   # OpenAI-compatible 适配器 + DeepSeek / OpenRouter / local provider
+│   ├── llm/                   # provider-neutral message model + Chat Completions / Responses / Anthropic adapters
 │   ├── tools/                 # ToolProvider / ToolExecutor / PolicySet / approval / observation
 │   ├── mcp/servers/           # safe / filesystem / bash / shell 本地 stdio MCP adapter
 │   ├── artifacts/             # Artifact / ArtifactRef / ArtifactStore

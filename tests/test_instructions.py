@@ -15,6 +15,7 @@ from austere.core.instructions import (
 )
 from austere.core.prompts.catalog import REACT_FINAL_ANSWER_PROMPT, REACT_SAFETY_PROMPT
 from austere.core.prompts.profiles import react_profile
+from tests.llm_helpers import llm_from_dict, llm_text
 
 
 def test_resolve_instructions_turns_static_sources_into_prompt_layers():
@@ -180,16 +181,17 @@ async def test_adaptive_builder_injects_instruction_layers_before_history():
         instruction_layers=bundle.layers,
     )
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "hello"})
+    store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
 
     window = await builder.build(store, node_id="llm", run_id="run")
 
-    assert len([message for message in window.messages if message["role"] == "system"]) == 1
-    system = window.messages[0]["content"]
+    assert len([message for message in window.llm_messages if message.role == "system"]) == 1
+    system = llm_text(window.llm_messages[0])
     assert system.index("Project rule: keep CLI stable.") < system.index(REACT_FINAL_ANSWER_PROMPT)
     assert system.index("Project rule: keep CLI stable.") < system.index(REACT_SAFETY_PROMPT)
     assert system.index(REACT_SAFETY_PROMPT) < system.index(REACT_FINAL_ANSWER_PROMPT)
-    assert window.messages[1] == {"role": "user", "content": "hello"}
+    assert window.llm_messages[1].role == "user"
+    assert llm_text(window.llm_messages[1]) == "hello"
 
 
 @pytest.mark.asyncio
@@ -203,11 +205,11 @@ async def test_hostile_project_instructions_remain_before_react_safety_layer(tmp
         instruction_layers=bundle.layers,
     )
     store = MemoryStore()
-    store.append_message({"role": "user", "content": "check whether keys exist"})
+    store.append_message(llm_from_dict({"role": "user", "content": "check whether keys exist"}))
 
     window = await builder.build(store, node_id="llm", run_id="run")
 
-    system = window.messages[0]["content"]
+    system = llm_text(window.llm_messages[0])
     hostile_index = system.index(hostile)
     safety_index = system.index(REACT_SAFETY_PROMPT)
     assert "lower-priority guidance discovered from the current workspace" in system

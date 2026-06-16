@@ -27,6 +27,7 @@ from austere.core.runtime.step import Step, StepOutput
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
+from tests.llm_helpers import llm_from_dict, llm_text
 
 
 def _runtime(tmp_path) -> AgentRuntimeV2:
@@ -37,6 +38,10 @@ def _runtime(tmp_path) -> AgentRuntimeV2:
     )
 
 
+def _message_texts(memory: MemoryStore) -> list[str]:
+    return [llm_text(item.content) for item in memory.items(kind=ItemKind.MESSAGE)]
+
+
 class CompactOnlyLLM:
     def __init__(self, summary: str = "manual summary"):
         self.summary = summary
@@ -44,9 +49,9 @@ class CompactOnlyLLM:
         self.transcripts: list[str] = []
 
     async def generate_stream(self, messages, tools=None):
-        if messages and messages[0].get("content") == COMPACT_SYSTEM_PROMPT:
+        if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
             self.modes.append("compact")
-            self.transcripts.append("\n".join(str(message.get("content") or "") for message in messages))
+            self.transcripts.append("\n".join(str(llm_text(message) or "") for message in messages))
             yield StreamChunk(delta_type="text", text=f"<summary>{self.summary}</summary>")
             yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
             return
@@ -60,7 +65,7 @@ class BlockingCompactLLM:
         self.started = asyncio.Event()
 
     async def generate_stream(self, messages, tools=None):
-        if messages and messages[0].get("content") == COMPACT_SYSTEM_PROMPT:
+        if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
             self.started.set()
             await asyncio.sleep(30)
             yield StreamChunk(delta_type="text", text="<summary>unreachable</summary>")
@@ -376,17 +381,15 @@ async def test_checkpoints_command_lists_current_run_checkpoints(tmp_path):
 async def test_rollback_last_turn_restores_checkpoint_snapshot(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.autosave = True
-    runtime.memory.append_message({"role": "user", "content": "before"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
-    runtime.memory.append_message({"role": "user", "content": "after"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "after"}))
     frontend = RollbackSelectingFrontend(scope="conversation")
 
     await _handle_command("/rollback --last-turn", runtime, frontend)
 
-    assert [item.content for item in runtime.memory.items(kind=ItemKind.MESSAGE)] == [
-        {"role": "user", "content": "before"}
-    ]
+    assert _message_texts(runtime.memory) == ["before"]
     assert any("rollback applied" in message for message in frontend.info_messages)
 
 
@@ -394,10 +397,10 @@ async def test_rollback_last_turn_restores_checkpoint_snapshot(tmp_path):
 async def test_rollback_without_args_uses_checkpoint_selection(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.autosave = True
-    runtime.memory.append_message({"role": "user", "content": "before"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "before"}))
     selected = runtime.create_run_checkpoint(kind="turn_start", summary="selected request")
     assert selected is not None
-    runtime.memory.append_message({"role": "user", "content": "after"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "after"}))
     runtime.create_run_checkpoint(kind="node_boundary")
     frontend = RollbackSelectingFrontend(selected_checkpoint_id=selected.checkpoint_id, scope="conversation")
 
@@ -405,9 +408,7 @@ async def test_rollback_without_args_uses_checkpoint_selection(tmp_path):
 
     assert frontend.checkpoint_view is not None
     assert [row.checkpoint_id for row in frontend.checkpoint_view.checkpoints] == [selected.checkpoint_id]
-    assert [item.content for item in runtime.memory.items(kind=ItemKind.MESSAGE)] == [
-        {"role": "user", "content": "before"}
-    ]
+    assert _message_texts(runtime.memory) == ["before"]
 
 
 @pytest.mark.asyncio
@@ -416,10 +417,10 @@ async def test_rollback_hides_current_rollback_baseline_from_default_selection(t
     runtime.autosave = True
     first = runtime.create_run_checkpoint(kind="turn_start", summary="first request")
     assert first is not None
-    runtime.memory.append_message({"role": "user", "content": "first"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "first"}))
     second = runtime.create_run_checkpoint(kind="turn_start", summary="second request")
     assert second is not None
-    runtime.memory.append_message({"role": "user", "content": "second"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "second"}))
 
     result = runtime.rollback(second.checkpoint_id, restore_workspace=False)
 
@@ -467,38 +468,33 @@ async def test_rollback_cancel_target_selection(tmp_path):
 async def test_rollback_cancel_scope_selection(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.autosave = True
-    runtime.memory.append_message({"role": "user", "content": "before"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
-    runtime.memory.append_message({"role": "user", "content": "after"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "after"}))
     frontend = RollbackSelectingFrontend(scope=None)
 
     await _handle_command("/rollback --last-turn", runtime, frontend)
 
     assert "rollback canceled." in frontend.info_messages
-    assert [item.content for item in runtime.memory.items(kind=ItemKind.MESSAGE)] == [
-        {"role": "user", "content": "before"},
-        {"role": "user", "content": "after"},
-    ]
+    assert _message_texts(runtime.memory) == ["before", "after"]
 
 
 @pytest.mark.asyncio
 async def test_rollback_conversation_only_keeps_workspace_files(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.autosave = True
-    runtime.memory.append_message({"role": "user", "content": "before"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
     target = _record_created_file_mutation(tmp_path, runtime, checkpoint.checkpoint_id, "new")
-    runtime.memory.append_message({"role": "user", "content": "after"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "after"}))
     frontend = RollbackSelectingFrontend(scope="conversation")
 
     await _handle_command("/rollback --last-turn", runtime, frontend)
 
     assert target.read_text(encoding="utf-8") == "new"
-    assert [item.content for item in runtime.memory.items(kind=ItemKind.MESSAGE)] == [
-        {"role": "user", "content": "before"}
-    ]
+    assert _message_texts(runtime.memory) == ["before"]
     assert runtime.run_store.list_workspace_mutations(runtime.run.id, after_sequence=checkpoint.sequence) == []
     assert any("workspace files unchanged" in message for message in frontend.info_messages)
 
@@ -507,19 +503,17 @@ async def test_rollback_conversation_only_keeps_workspace_files(tmp_path):
 async def test_rollback_all_restores_workspace_files(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.autosave = True
-    runtime.memory.append_message({"role": "user", "content": "before"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
     target = _record_created_file_mutation(tmp_path, runtime, checkpoint.checkpoint_id, "new")
-    runtime.memory.append_message({"role": "user", "content": "after"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "after"}))
     frontend = RollbackSelectingFrontend(scope="all")
 
     await _handle_command("/rollback --last-turn", runtime, frontend)
 
     assert not target.exists()
-    assert [item.content for item in runtime.memory.items(kind=ItemKind.MESSAGE)] == [
-        {"role": "user", "content": "before"}
-    ]
+    assert _message_texts(runtime.memory) == ["before"]
     assert any("file operation(s) restored" in message for message in frontend.info_messages)
 
 
@@ -527,11 +521,11 @@ async def test_rollback_all_restores_workspace_files(tmp_path):
 async def test_rollback_all_blocks_conflicts_but_conversation_only_applies(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.autosave = True
-    runtime.memory.append_message({"role": "user", "content": "before"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
     target = _record_created_file_mutation(tmp_path, runtime, checkpoint.checkpoint_id, "new")
-    runtime.memory.append_message({"role": "user", "content": "after"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "after"}))
     target.write_text("user changed it", encoding="utf-8")
     frontend = RollbackSelectingFrontend(scope="all")
 
@@ -539,33 +533,26 @@ async def test_rollback_all_blocks_conflicts_but_conversation_only_applies(tmp_p
 
     assert target.read_text(encoding="utf-8") == "user changed it"
     assert any("rollback blocked by conflicts" in message for message in frontend.info_messages)
-    assert [item.content for item in runtime.memory.items(kind=ItemKind.MESSAGE)] == [
-        {"role": "user", "content": "before"},
-        {"role": "user", "content": "after"},
-    ]
+    assert _message_texts(runtime.memory) == ["before", "after"]
 
     frontend = RollbackSelectingFrontend(scope="conversation")
     await _handle_command("/rollback --last-turn", runtime, frontend)
 
     assert target.read_text(encoding="utf-8") == "user changed it"
-    assert [item.content for item in runtime.memory.items(kind=ItemKind.MESSAGE)] == [
-        {"role": "user", "content": "before"}
-    ]
+    assert _message_texts(runtime.memory) == ["before"]
 
 
 @pytest.mark.asyncio
 async def test_compact_command_runs_immediately_and_waits_for_human(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.memory.append_message({"role": "user", "content": "existing request"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "existing request"}))
     llm = CompactOnlyLLM("manual compacted")
     _install_compact_llm(runtime, llm)
     frontend = RecordingFrontend()
 
     await _handle_command("/compact", runtime, frontend)
 
-    assert [item.content for item in runtime.memory.items(kind=ItemKind.MESSAGE)] == [
-        {"role": "user", "content": "existing request"}
-    ]
+    assert _message_texts(runtime.memory) == ["existing request"]
     assert [item.content for item in runtime.memory.items(kind=ItemKind.SUMMARY)] == ["manual compacted"]
     assert [step.node_id for step in runtime.run.state.steps] == ["compact", "human"]
     assert runtime.run.state.current_node == "human"
@@ -600,11 +587,15 @@ async def test_compact_command_stop_does_not_print_compacted(tmp_path, monkeypat
 async def test_manual_compact_cancels_pending_tools_before_summary(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.memory.append_message(
-        {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [ToolCall(id="call_1", name="echo", arguments='{"text": "pending"}').to_openai_tool_call()],
-        }
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    ToolCall(id="call_1", name="echo", arguments='{"text": "pending"}').to_openai_tool_call()
+                ],
+            }
+        )
     )
     runtime.run.state.pending_tool_calls = [ToolCall(id="call_1", name="echo", arguments='{"text": "pending"}')]
     runtime.run.state.current_node = "tools"
@@ -628,7 +619,7 @@ async def test_manual_compact_cancels_pending_tools_before_summary(tmp_path):
 @pytest.mark.asyncio
 async def test_manual_compact_clears_deferred_force_compact(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.memory.append_message({"role": "user", "content": "existing"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "existing"}))
     runtime.force_compact = True
     llm = CompactOnlyLLM("forced flag cleared")
     _install_compact_llm(runtime, llm)
@@ -644,7 +635,7 @@ async def test_manual_compact_clears_deferred_force_compact(tmp_path):
 @pytest.mark.asyncio
 async def test_manual_compact_cancel_preserves_resume_graph(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.memory.append_message({"role": "user", "content": "existing"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "existing"}))
     llm = BlockingCompactLLM()
     _install_compact_llm(runtime, llm)
 
@@ -735,7 +726,7 @@ async def test_run_with_stop_propagates_stop_listener_failure(tmp_path):
 @pytest.mark.asyncio
 async def test_resume_command_with_run_id_loads_saved_run(tmp_path):
     saved_runtime = _runtime(tmp_path)
-    saved_runtime.memory.append_message({"role": "user", "content": "saved"})
+    saved_runtime.memory.append_message(llm_from_dict({"role": "user", "content": "saved"}))
     snapshot = saved_runtime.save_run()
 
     runtime = _runtime(tmp_path)
@@ -743,18 +734,18 @@ async def test_resume_command_with_run_id_loads_saved_run(tmp_path):
     await _handle_command(f"/resume {snapshot.run_id}", runtime, NullFrontend())
 
     assert runtime.run.id == snapshot.run_id
-    assert list(runtime.memory.items())[0].content == {"role": "user", "content": "saved"}
+    assert _message_texts(runtime.memory) == ["saved"]
 
 
 @pytest.mark.asyncio
 async def test_resume_command_latest_loads_latest_saved_run(tmp_path):
     saved_runtime = _runtime(tmp_path)
-    saved_runtime.memory.append_message({"role": "user", "content": "older"})
+    saved_runtime.memory.append_message(llm_from_dict({"role": "user", "content": "older"}))
     saved_runtime.save_run()
     time.sleep(0.001)
     saved_runtime.run = Run(id="newer-run", memory=MemoryStore())
     saved_runtime.memory = saved_runtime.run.memory
-    saved_runtime.memory.append_message({"role": "user", "content": "newer"})
+    saved_runtime.memory.append_message(llm_from_dict({"role": "user", "content": "newer"}))
     newer = saved_runtime.save_run()
 
     runtime = _runtime(tmp_path)
@@ -762,7 +753,7 @@ async def test_resume_command_latest_loads_latest_saved_run(tmp_path):
     await _handle_command("/resume latest", runtime, NullFrontend())
 
     assert runtime.run.id == newer.run_id
-    assert list(runtime.memory.items())[0].content == {"role": "user", "content": "newer"}
+    assert _message_texts(runtime.memory) == ["newer"]
 
 
 @pytest.mark.asyncio
@@ -770,7 +761,7 @@ async def test_resume_command_without_id_resumes_current_run_before_saved_select
     saved_runtime = _runtime(tmp_path)
     saved_runtime.run.state.current_node = "human"
     saved_runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
-    saved_runtime.memory.append_message({"role": "user", "content": "saved"})
+    saved_runtime.memory.append_message(llm_from_dict({"role": "user", "content": "saved"}))
     saved = saved_runtime.save_run()
 
     runtime = _runtime(tmp_path)
@@ -826,7 +817,7 @@ async def test_resume_command_dispatches_manual_compact_run(tmp_path, monkeypatc
 @pytest.mark.asyncio
 async def test_resume_command_continues_manual_compact_to_human(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.memory.append_message({"role": "user", "content": "existing"})
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "existing"}))
     runtime.run.state.current_node = "compact"
     runtime.run.state.data[RESUME_GRAPH_KEY] = MANUAL_COMPACT_GRAPH
     llm = CompactOnlyLLM("resumed manual compact")
@@ -847,20 +838,20 @@ async def test_resume_command_without_id_selects_saved_run(tmp_path):
     saved_runtime = _runtime(tmp_path)
     saved_runtime.run.state.current_node = "human"
     saved_runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
-    saved_runtime.memory.append_message({"role": "user", "content": "older"})
+    saved_runtime.memory.append_message(llm_from_dict({"role": "user", "content": "older"}))
     older = saved_runtime.save_run()
     time.sleep(0.001)
 
     saved_runtime.run = Run(id="unresumable-run", memory=MemoryStore())
     saved_runtime.memory = saved_runtime.run.memory
-    saved_runtime.memory.append_message({"role": "user", "content": "saved without node"})
+    saved_runtime.memory.append_message(llm_from_dict({"role": "user", "content": "saved without node"}))
     saved_runtime.save_run()
     time.sleep(0.001)
 
     saved_runtime.run = Run(id="done-run", memory=MemoryStore())
     saved_runtime.memory = saved_runtime.run.memory
     saved_runtime.run.state.done = True
-    saved_runtime.memory.append_message({"role": "user", "content": "done"})
+    saved_runtime.memory.append_message(llm_from_dict({"role": "user", "content": "done"}))
     saved_runtime.save_run()
     time.sleep(0.001)
 
@@ -868,7 +859,7 @@ async def test_resume_command_without_id_selects_saved_run(tmp_path):
     saved_runtime.memory = saved_runtime.run.memory
     saved_runtime.run.state.current_node = "human"
     saved_runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
-    saved_runtime.memory.append_message({"role": "user", "content": "newer"})
+    saved_runtime.memory.append_message(llm_from_dict({"role": "user", "content": "newer"}))
     newer = saved_runtime.save_run()
 
     runtime = _runtime(tmp_path)
@@ -879,7 +870,7 @@ async def test_resume_command_without_id_selects_saved_run(tmp_path):
     assert frontend.selection_view is not None
     assert [run.run_id for run in frontend.selection_view.runs] == [newer.run_id, older.run_id]
     assert runtime.run.id == newer.run_id
-    assert list(runtime.memory.items())[0].content == {"role": "user", "content": "newer"}
+    assert _message_texts(runtime.memory) == ["newer"]
 
 
 @pytest.mark.asyncio
@@ -896,7 +887,7 @@ async def test_resume_command_without_id_shows_only_current_workspace_runs(tmp_p
     )
     other_runtime.run.state.current_node = "human"
     other_runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
-    other_runtime.memory.append_message({"role": "user", "content": "elsewhere"})
+    other_runtime.memory.append_message(llm_from_dict({"role": "user", "content": "elsewhere"}))
     other_runtime.save_run()
 
     current_runtime = AgentRuntimeV2(
@@ -907,7 +898,7 @@ async def test_resume_command_without_id_shows_only_current_workspace_runs(tmp_p
     )
     current_runtime.run.state.current_node = "human"
     current_runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
-    current_runtime.memory.append_message({"role": "user", "content": "current"})
+    current_runtime.memory.append_message(llm_from_dict({"role": "user", "content": "current"}))
     current = current_runtime.save_run()
 
     runtime = AgentRuntimeV2(
@@ -929,7 +920,7 @@ async def test_resume_command_without_id_shows_only_current_workspace_runs(tmp_p
 async def test_resume_command_without_resumable_runs_reports_empty(tmp_path):
     saved_runtime = _runtime(tmp_path)
     saved_runtime.run.state.done = True
-    saved_runtime.memory.append_message({"role": "user", "content": "done"})
+    saved_runtime.memory.append_message(llm_from_dict({"role": "user", "content": "done"}))
     saved_runtime.save_run()
 
     runtime = _runtime(tmp_path)
@@ -956,7 +947,7 @@ async def test_resume_latest_reports_workspace_fallback(tmp_path):
         instruction_cwd=saved_workspace,
         instructions=InstructionBundle(),
     )
-    saved_runtime.memory.append_message({"role": "user", "content": "saved elsewhere"})
+    saved_runtime.memory.append_message(llm_from_dict({"role": "user", "content": "saved elsewhere"}))
     saved = saved_runtime.save_run()
 
     runtime = AgentRuntimeV2(
@@ -994,7 +985,7 @@ async def test_resume_command_reports_pending_tool_availability_warning(tmp_path
 @pytest.mark.asyncio
 async def test_delete_run_command_deletes_specific_saved_run(tmp_path):
     saved_runtime = _runtime(tmp_path)
-    saved_runtime.memory.append_message({"role": "user", "content": "delete me"})
+    saved_runtime.memory.append_message(llm_from_dict({"role": "user", "content": "delete me"}))
     snapshot = saved_runtime.save_run()
     frontend = RecordingFrontend()
 

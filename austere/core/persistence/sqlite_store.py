@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from austere.core.context.memory_store import ItemKind
-from austere.core.llm.messages import LLMMessage, llm_message_text
+from austere.core.llm.messages import llm_message_text
 from austere.core.persistence.checkpoint import CheckpointKind, RunCheckpoint, RunCheckpointRecord, WorkspaceMutation
 from austere.core.persistence.codec import _encode_run_state, _encode_tool_result
 from austere.core.persistence.errors import SnapshotVersionError
@@ -407,16 +407,9 @@ def _summary_from_run(run: Run) -> str:
         if item.kind != ItemKind.MESSAGE:
             continue
         content = item.content
-        if isinstance(content, LLMMessage):
-            if content.role != "user":
-                continue
-            text = llm_message_text(content)
-            if text.strip():
-                return _compact_text(text)
+        if content.role != "user":
             continue
-        if not isinstance(content, dict) or content.get("role") != "user":
-            continue
-        text = content.get("content")
-        if isinstance(text, str) and text.strip():
+        text = llm_message_text(content)
+        if text.strip():
             return _compact_text(text)
     return ""

@@ -14,7 +14,6 @@ from austere.core.llm.messages import (
     LLMToolSchema,
     TextBlock,
     llm_message_text,
-    normalize_message,
     normalize_tools,
     tool_observation_to_llm_message,
 )
@@ -29,6 +28,7 @@ __all__ = [
     "AdaptiveHistoryBuilder",
 ]
 
+
 def _project_items(
     items,
     *,
@@ -38,7 +38,7 @@ def _project_items(
     messages: list[LLMMessage] = []
     for item in items:
         if item.kind == ItemKind.MESSAGE:
-            messages.append(item.content if isinstance(item.content, LLMMessage) else normalize_message(item.content))
+            messages.append(item.content)
         elif item.kind == ItemKind.TOOL_RESULT:
             messages.append(tool_observation_to_llm_message(item.content))
 
@@ -133,7 +133,7 @@ def _flatten_items(items) -> str:
     lines: list[str] = []
     for item in items:
         if item.kind == ItemKind.MESSAGE:
-            msg = item.content if isinstance(item.content, LLMMessage) else normalize_message(item.content)
+            msg = item.content
             role = msg.role
             content = llm_message_text(msg, include_non_text_refs=True)
             if msg.tool_calls:
@@ -166,7 +166,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         task_message: str = "",
         # 紧跟 system prompt 之后注入的 user 消息，用于显式任务指令（如 compact 节点）。
         tools: list[dict[str, Any]] | None = None,
-        # OpenAI function-calling 格式的工具 schema 列表，注入到 ContextWindow.tools。
+        # Provider-neutral tool schemas are injected into ContextWindow.llm_tools.
         token_counter: TokenCounter | None = None,
         # Token 计数器，None 时不计数（estimated_tokens 为 0，不会触发 auto-compact）。
         compact_threshold: float = 0.8,
@@ -240,20 +240,14 @@ class AdaptiveHistoryBuilder(ContextBuilder):
 
     def _prompt_messages(self) -> list[LLMMessage]:
         if self.prompt_profile is not None:
-            return [
-                normalize_message(message)
-                for message in PromptAssembler(self.prompt_profile).render_profile_messages(
-                    extra_layers=self.instruction_layers
-                )
-            ]
+            return PromptAssembler(self.prompt_profile).render_profile_messages(extra_layers=self.instruction_layers)
 
         messages: list[LLMMessage] = []
         if self.system_prompt:
             messages.append(LLMMessage(role="system", content=[TextBlock(self.system_prompt)]))
         if self.instruction_layers:
             messages.extend(
-                normalize_message(message)
-                for message in PromptAssembler(PromptProfile(name="instructions")).render_profile_messages(
+                PromptAssembler(PromptProfile(name="instructions")).render_profile_messages(
                     extra_layers=self.instruction_layers
                 )
             )

@@ -6,7 +6,7 @@ from austere.core.llm.anthropic_messages import build_anthropic_messages_request
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.llm.capability_policy import require_vision_capability
 from austere.core.llm.chat_completions_compatible import (
-    OpenAICompatibleLLM,
+    ChatCompletionsCompatibleLLM,
     _openai_messages,
     build_chat_completion_kwargs,
 )
@@ -37,7 +37,7 @@ from austere.core.tools.filesystem.provider import build_filesystem_provider
 
 
 def test_phase4_chat_completions_adapter_has_compatibility_module_name():
-    llm = OpenAICompatibleLLM(model_name="test", api_key="not-needed", base_url="http://127.0.0.1/v1")
+    llm = ChatCompletionsCompatibleLLM(model_name="test", api_key="not-needed", base_url="http://127.0.0.1/v1")
 
     assert llm.capabilities.tool_calling is True
     assert llm.capabilities.json_mode is True
@@ -202,21 +202,20 @@ def test_phase4_chat_completions_strips_neutral_history_reasoning_when_capabilit
     assert messages == [{"role": "assistant", "content": "answer"}]
 
 
-def test_phase4_chat_completions_strips_legacy_dict_history_reasoning_when_capability_is_disabled():
-    raw_message = {
-        "role": "assistant",
-        "content": "answer",
-        "reasoning": "hidden openai",
-        "reasoning_content": "hidden deepseek",
-        "reasoning_details": [{"type": "summary", "text": "hidden details"}],
-    }
+def test_phase4_chat_completions_strips_history_reasoning_when_capability_is_disabled():
+    message = LLMMessage(
+        role="assistant",
+        content=[TextBlock("answer")],
+        reasoning=ReasoningContent(
+            text="hidden openai",
+            details=[{"type": "summary", "text": "hidden details"}],
+            metadata={"provider_field": "reasoning"},
+        ),
+    )
 
-    messages = _openai_messages([raw_message], include_reasoning=False)
+    messages = _openai_messages([message], include_reasoning=False)
 
     assert messages == [{"role": "assistant", "content": "answer"}]
-    assert "reasoning" in raw_message
-    assert "reasoning_content" in raw_message
-    assert "reasoning_details" in raw_message
 
 
 def test_phase4_chat_completions_drops_empty_extra_body_when_reasoning_is_disabled():
@@ -402,15 +401,15 @@ def test_phase4_provider_adapters_reject_images_when_vision_capability_is_disabl
             raise AssertionError("expected LLMCapabilityError")
 
 
-def test_phase4_vision_capability_accepts_legacy_dict_messages():
+def test_phase4_vision_capability_rejects_structured_image_messages():
     messages = [
-        {
-            "role": "user",
-            "content": [
-                {"type": "text", "text": "describe"},
-                {"type": "image_url", "image_url": {"url": "https://example.test/image.png"}},
+        LLMMessage(
+            role="user",
+            content=[
+                TextBlock("describe"),
+                ImageBlock(source="url", uri="https://example.test/image.png"),
             ],
-        }
+        )
     ]
 
     try:
@@ -420,7 +419,7 @@ def test_phase4_vision_capability_accepts_legacy_dict_messages():
     else:
         raise AssertionError("expected LLMCapabilityError")
 
-    require_vision_capability([{"role": "user", "content": "hello"}], ModelCapabilities(vision=False))
+    require_vision_capability([LLMMessage(role="user", content=[TextBlock("hello")])], ModelCapabilities(vision=False))
 
 
 def test_phase4_openai_responses_rejects_extra_body_global_passthrough():
@@ -571,9 +570,7 @@ def test_phase4_openai_responses_does_not_synthesize_reasoning_input_items():
 
     _instructions, input_items = serialize_llm_messages_to_openai_responses([message])
 
-    assert input_items == [
-        {"type": "function_call", "call_id": "call_1", "name": "echo", "arguments": '{"text":"hi"}'}
-    ]
+    assert input_items == [{"type": "function_call", "call_id": "call_1", "name": "echo", "arguments": '{"text":"hi"}'}]
 
 
 def test_phase4_openai_responses_parser_maps_non_stream_refusal_to_text_content():

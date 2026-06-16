@@ -23,6 +23,7 @@ from austere.core.tools.call import ToolCall
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.policy import ApprovalMode
 from austere.core.tools.result import ToolResult
+from tests.llm_helpers import llm_from_dict
 
 
 class _FinalOnlyLLM:
@@ -242,12 +243,12 @@ async def test_missing_api_key_raises_configuration_error(monkeypatch):
 
 def test_result_extraction_filters_plan_internal_messages():
     run = Run(id="run-1", memory=MemoryStore())
-    run.memory.append_message({"role": "user", "content": "visible"})
+    run.memory.append_message(llm_from_dict({"role": "user", "content": "visible"}))
     run.memory.append_message(
-        {"role": "assistant", "content": "hidden"},
+        llm_from_dict({"role": "assistant", "content": "hidden"}),
         metadata={"plan_internal": True},
     )
-    run.memory.append_message({"role": "assistant", "content": "shown"})
+    run.memory.append_message(llm_from_dict({"role": "assistant", "content": "shown"}))
 
     result = _result_from_run(run)
 
