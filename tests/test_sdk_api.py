@@ -216,6 +216,49 @@ def test_headless_runtime_maps_approval_mode(tmp_path):
     assert auto.policy.approval_mode == ApprovalMode.AUTO
 
 
+def test_headless_runtime_uses_provider_specific_token_budget(monkeypatch, tmp_path):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+
+    default_budget = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory")
+    )
+    explicit_budget = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", token_budget=32_000)
+    )
+
+    assert default_budget.token_budget == 1_000_000
+    assert explicit_budget.token_budget == 32_000
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "env_name"),
+    [
+        ("anthropic", "ANTHROPIC_API_KEY"),
+        ("openai", "OPENAI_API_KEY"),
+    ],
+)
+async def test_headless_runtime_starts_with_multimodal_providers(monkeypatch, tmp_path, provider, env_name):
+    captured = {}
+    monkeypatch.setenv(env_name, "test-key")
+
+    def fake_create_llm(**kwargs):
+        captured.update(kwargs)
+        return _FinalOnlyLLM()
+
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(fake_create_llm))
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(provider=provider, workspace=tmp_path, run_store="memory")
+    )
+
+    await runtime.start(approval_callback=None)
+    try:
+        assert captured["provider"] == provider
+        assert runtime.token_budget == 200_000
+    finally:
+        await runtime.close()
+
+
 def test_workspace_does_not_change_cwd_and_updates_metadata(tmp_path):
     cwd = Path.cwd()
     other = tmp_path / "other"

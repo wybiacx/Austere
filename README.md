@@ -85,6 +85,13 @@ DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
 # OPENROUTER_API_KEY=sk-or-...
 # OPENROUTER_REASONING_EFFORT=medium
 
+# Anthropic provider:
+# ANTHROPIC_API_KEY=sk-ant-...
+# ANTHROPIC_MAX_TOKENS=4096
+
+# OpenAI provider:
+# OPENAI_API_KEY=sk-...
+
 # local provider 可选：
 LOCAL_BASE_URL=http://127.0.0.1:8000/v1
 ```
@@ -260,11 +267,11 @@ uv run pytest
 ### Provider 和 model
 
 ```bash
---provider deepseek|openrouter|local   # 默认 deepseek
+--provider deepseek|openrouter|local|anthropic|openai   # 默认 deepseek
 --model <name>                         # 默认按 provider 选择
 ```
 
-Provider 的推理参数通过环境变量控制。DeepSeek 默认写入 `extra_body.thinking.type=enabled`，并默认设置 `reasoning_effort=high`；可用 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max` 覆盖，兼容别名 `low` / `medium` 会映射为 `high`，`xhigh` 会映射为 `max`；当 thinking 为 `disabled` 时不传 `reasoning_effort`。OpenRouter 默认写入 `extra_body.reasoning.effort=medium`；可用 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 覆盖，未设置或无效时回到默认 `medium`。
+Provider 的推理参数通过环境变量控制。DeepSeek 默认写入 `extra_body.thinking.type=enabled`，并默认设置 `reasoning_effort=high`；可用 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max` 覆盖，兼容别名 `low` / `medium` 会映射为 `high`，`xhigh` 会映射为 `max`；当 thinking 为 `disabled` 时不传 `reasoning_effort`。OpenRouter 默认写入 `extra_body.reasoning.effort=medium`；可用 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 覆盖，未设置或无效时回到默认 `medium`。Anthropic 走 Messages API，OpenAI 走 Responses API；它们的 raw LLM record/replay 暂不支持。
 
 ### LLM record/replay
 
@@ -323,7 +330,7 @@ bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 ru
 ### Context 和限制
 
 ```bash
---token-budget <TOKENS>                # 触发 compact 的 token 预算；默认 DeepSeek 1M / OpenRouter 200K
+--token-budget <TOKENS>                # 触发 compact 的 token 预算；默认 DeepSeek 1M / 其它 provider 200K
 --compact-threshold 0.9                # 达到 budget 的多少比例触发
 --max-steps <N>                        # 可选调试保护：单轮自动执行节点预算
 --minimal-env                          # bash/shell 工具只透传白名单 env
@@ -364,6 +371,11 @@ ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human
 | `OPENROUTER_BASE_URL` | 可选，默认 `https://openrouter.ai/api/v1` |
 | `OPENROUTER_REASONING_EFFORT` | 可选，OpenRouter reasoning effort；默认 `medium`；支持 `none` / `minimal` / `low` / `medium` / `high` / `xhigh` |
 | `LOCAL_BASE_URL` | 可选，本地 Chat Completions-compatible provider 地址，默认 `http://127.0.0.1:8000/v1` |
+| `ANTHROPIC_API_KEY` | Anthropic API key |
+| `ANTHROPIC_BASE_URL` | 可选，默认 `https://api.anthropic.com` |
+| `ANTHROPIC_MAX_TOKENS` | 可选，Anthropic 单次输出上限，默认 `4096` |
+| `OPENAI_API_KEY` | OpenAI API key |
+| `OPENAI_BASE_URL` | 可选，默认 `https://api.openai.com/v1` |
 | `TAVILY_API_KEY` | 可选，`web_search` 工具用 |
 | `MCP_FS_TOKEN` | 可选，HTTP filesystem MCP server 的 bearer token |
 | `MCP_BASH_TOKEN` | 可选，HTTP bash/shell MCP server 示例使用的 bearer token |

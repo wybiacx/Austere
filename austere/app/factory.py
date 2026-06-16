@@ -8,7 +8,7 @@ from typing import Literal
 
 from dotenv import load_dotenv
 
-from austere.app.config import resolve_config, resolve_model_name
+from austere.app.config import resolve_config, resolve_model_name, resolve_token_budget
 from austere.app.runtime import AgentRuntimeV2, _build_default_policy
 from austere.core.persistence import (
     IncrementalRunStore,
@@ -39,7 +39,7 @@ class HeadlessRuntimeConfig:
     approval: ApprovalSetting = "deny"
     trust: bool = False
     max_steps: int | None = None
-    token_budget: int = 200000
+    token_budget: int | None = None
     compact_threshold: float = 0.8
     minimal_env: bool = False
     env_allow: Sequence[str] | None = None
@@ -196,6 +196,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
     workspaces = _normalize_workspaces(config.workspace)
     model_name = resolve_model_name(config.provider, config.model)
     llm_config = resolve_config(config.provider, model_name)
+    token_budget = resolve_token_budget(config.provider, config.token_budget)
     policy = _build_default_policy()
     policy.approval_mode = _approval_mode(config.approval)
     run_store_path = (
@@ -210,7 +211,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         instruction_cwd=workspaces[0],
         tool_trust=config.trust,
         max_auto_steps=config.max_steps,
-        token_budget=config.token_budget,
+        token_budget=token_budget,
         compact_threshold=config.compact_threshold,
         minimal_env=config.minimal_env,
         env_allow=list(config.env_allow or []),

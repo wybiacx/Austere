@@ -37,7 +37,7 @@ from tests.llm_helpers import llm_from_dict, llm_text
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
-from austere.app.config import ROLE_PROMPT, resolve_config
+from austere.app.config import ROLE_PROMPT, SUPPORTED_PROVIDERS, resolve_config
 from austere.core.agents import build_react_graph
 from austere.core.context import TiktokenCounter
 from austere.core.context.builders.adaptive import (
@@ -583,7 +583,7 @@ async def interactive_loop_with_tools(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="austere.core ReAct playground (M3 compact gate)")
-    parser.add_argument("--provider", default="deepseek", choices=["deepseek", "openrouter", "local"])
+    parser.add_argument("--provider", default="deepseek", choices=SUPPORTED_PROVIDERS)
     parser.add_argument("--model", default=None, help="Model name")
     parser.add_argument(
         "--max-steps",

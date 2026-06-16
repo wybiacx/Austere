@@ -7,12 +7,15 @@ from austere.core.prompts.catalog import ROLE_PROMPT
 __all__ = [
     "DEFAULT_MODELS",
     "DEFAULT_TOKEN_BUDGETS",
+    "SUPPORTED_PROVIDERS",
     "ROLE_PROMPT",
     "resolve_config",
     "resolve_model_name",
     "resolve_reasoning_display",
     "resolve_token_budget",
 ]
+
+SUPPORTED_PROVIDERS = ("deepseek", "openrouter", "local", "anthropic", "openai")
 
 DEFAULT_MODELS = {
     "deepseek": "deepseek-v4-pro",

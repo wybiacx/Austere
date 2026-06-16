@@ -23,7 +23,13 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from austere.app.config import resolve_config, resolve_model_name, resolve_reasoning_display, resolve_token_budget
+from austere.app.config import (
+    SUPPORTED_PROVIDERS,
+    resolve_config,
+    resolve_model_name,
+    resolve_reasoning_display,
+    resolve_token_budget,
+)
 from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2, _build_default_policy
 from austere.core.llm import LLMRecordingConfig
@@ -41,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--provider",
         default="deepseek",
-        choices=["deepseek", "openrouter", "local", "anthropic", "openai"],
+        choices=SUPPORTED_PROVIDERS,
         help="LLM provider (default: deepseek)",
     )
     parser.add_argument(
