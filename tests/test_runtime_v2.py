@@ -17,7 +17,7 @@ from austere.core.instructions import InstructionBundle
 from austere.core.llm import ModelCapabilities, SingleModelRouter, StreamChunk
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
 from austere.core.llm.errors import LLMStreamInterrupted
-from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
+from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock, serialize_llm_message_to_openai_chat
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.llm_node import LLMNode
@@ -228,8 +228,30 @@ class SlowNoTextLLM:
 
 class ReasoningOnlyLLM:
     async def generate_stream(self, messages, tools=None, **kwargs):
-        yield StreamChunk(delta_type="reasoning", text="hidden plan", reasoning_field="reasoning_content")
+        yield StreamChunk(
+            delta_type="reasoning",
+            text="hidden plan",
+            reasoning_metadata={
+                "wire_format": "chat_completions",
+                "wire_reasoning_field": "reasoning_content",
+            },
+        )
         yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
+
+
+class DetailsOnlyReasoningLLM:
+    def __init__(self, *, text: str, wire_format: str):
+        self.text = text
+        self.wire_format = wire_format
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        yield StreamChunk(delta_type="text", text=self.text)
+        yield StreamChunk(
+            delta_type="done",
+            reasoning_metadata={"wire_format": self.wire_format},
+            reasoning_details=[{"type": "reasoning_item", "text": "hidden detail"}],
+            usage={"total_tokens": 3},
+        )
 
 
 class InterruptedStreamLLM:
@@ -501,6 +523,36 @@ async def test_llm_node_reasoning_only_response_does_not_persist_empty_assistant
 
 
 @pytest.mark.asyncio
+async def test_llm_node_preserves_done_chunk_reasoning_metadata_for_details_only_stream():
+    runtime = _make_runtime()
+    node = LLMNode(
+        "llm",
+        SingleModelRouter(DetailsOnlyReasoningLLM(text="answer", wire_format="openai_responses")),
+    )
+    ctx = NodeContext(
+        window=await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id),
+        memory=runtime.memory,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="llm",
+        emit=lambda _kind, _payload: None,
+    )
+
+    result = await node.run(ctx)
+
+    assert len(result.llm_messages) == 1
+    reasoning = result.llm_messages[0].reasoning
+    assert reasoning is not None
+    assert reasoning.details == [{"type": "reasoning_item", "text": "hidden detail"}]
+    assert reasoning.metadata == {"wire_format": "openai_responses"}
+    assert serialize_llm_message_to_openai_chat(result.llm_messages[0]) == {
+        "role": "assistant",
+        "content": "answer",
+    }
+
+
+@pytest.mark.asyncio
 async def test_llm_struct_node_reasoning_only_response_does_not_persist_empty_assistant_message():
     runtime = _make_runtime()
     llm = ReasoningOnlyLLM()
@@ -522,6 +574,38 @@ async def test_llm_struct_node_reasoning_only_response_does_not_persist_empty_as
     assert result.llm_messages == []
     assert result.reasoning == "hidden plan"
     assert result.output_text == ""
+
+
+@pytest.mark.asyncio
+async def test_llm_struct_node_preserves_done_chunk_reasoning_metadata_for_details_only_stream():
+    runtime = _make_runtime()
+    node = LLMStructNode(
+        "plan_draft",
+        SingleModelRouter(DetailsOnlyReasoningLLM(text='{"ok":true}', wire_format="anthropic_messages")),
+    )
+    ctx = NodeContext(
+        window=ContextWindow(
+            llm_messages=[llm_from_dict(message) for message in [{"role": "system", "content": "Return JSON."}]]
+        ),
+        memory=runtime.memory,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="plan_draft",
+        emit=lambda _kind, _payload: None,
+    )
+
+    result = await node.run(ctx)
+
+    assert len(result.llm_messages) == 1
+    reasoning = result.llm_messages[0].reasoning
+    assert reasoning is not None
+    assert reasoning.details == [{"type": "reasoning_item", "text": "hidden detail"}]
+    assert reasoning.metadata == {"wire_format": "anthropic_messages"}
+    assert serialize_llm_message_to_openai_chat(result.llm_messages[0]) == {
+        "role": "assistant",
+        "content": '{"ok":true}',
+    }
 
 
 @pytest.mark.asyncio

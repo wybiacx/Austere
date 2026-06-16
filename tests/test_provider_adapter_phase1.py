@@ -259,7 +259,7 @@ def test_phase1_anthropic_stream_parser_maps_events_to_stream_chunks():
 
     assert [chunk.delta_type for chunk in chunks] == ["reasoning", "text", "tool_call", "tool_call", "done"]
     assert chunks[0].text == "plan"
-    assert chunks[0].reasoning_field == "thinking"
+    assert chunks[0].reasoning_metadata == {"wire_format": "anthropic_messages"}
     assert chunks[1].text == "answer"
     assert chunks[2].tool_id == "toolu_1"
     assert chunks[2].tool_name == "echo"
@@ -267,6 +267,7 @@ def test_phase1_anthropic_stream_parser_maps_events_to_stream_chunks():
     assert chunks[-1].finish_reason == "tool_use"
     assert chunks[-1].usage == {"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12}
     assert chunks[-1].reasoning_details == [{"type": "thinking", "thinking": "plan", "signature": "sig_1"}]
+    assert chunks[-1].reasoning_metadata == {"wire_format": "anthropic_messages"}
 
 
 def test_phase1_anthropic_stream_parser_raises_on_error_event():
@@ -377,6 +378,7 @@ async def test_phase1_llm_node_preserves_anthropic_usage_and_reasoning_details()
     assert [llm_text(message) for message in result.llm_messages] == ["answer"]
     assert result.llm_messages[0].reasoning is not None
     assert result.llm_messages[0].reasoning.details == [{"type": "signature", "signature": "sig_1"}]
+    assert result.llm_messages[0].reasoning.metadata == {"wire_format": "anthropic_messages"}
 
 
 class _AnthropicLikeLLM:
@@ -385,6 +387,7 @@ class _AnthropicLikeLLM:
         yield StreamChunk(
             delta_type="done",
             usage={"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12},
+            reasoning_metadata={"wire_format": "anthropic_messages"},
             reasoning_details=[{"type": "signature", "signature": "sig_1"}],
             finish_reason="stop",
         )

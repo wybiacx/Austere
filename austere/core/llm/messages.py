@@ -163,7 +163,11 @@ def serialize_llm_message_to_openai_chat(message: LLMMessage, *, include_reasoni
         "role": message.role,
         "content": _blocks_to_openai_content(message.content),
     }
-    if include_reasoning and message.reasoning is not None:
+    if (
+        include_reasoning
+        and message.reasoning is not None
+        and _should_serialize_openai_reasoning(message.reasoning)
+    ):
         if message.reasoning.text:
             serialized[_openai_reasoning_field(message.reasoning)] = message.reasoning.text
         if message.reasoning.details:
@@ -174,8 +178,13 @@ def serialize_llm_message_to_openai_chat(message: LLMMessage, *, include_reasoni
             serialized["content"] = None
     return serialized
 
+
+def _should_serialize_openai_reasoning(reasoning: ReasoningContent) -> bool:
+    return reasoning.metadata.get("wire_format") in {None, "chat_completions"}
+
+
 def _openai_reasoning_field(reasoning: ReasoningContent) -> str:
-    field = reasoning.metadata.get("provider_field")
+    field = reasoning.metadata.get("wire_reasoning_field")
     if field in {"reasoning", "reasoning_content"}:
         return str(field)
     return "reasoning"

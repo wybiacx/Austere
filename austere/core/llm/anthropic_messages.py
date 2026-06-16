@@ -190,7 +190,7 @@ def serialize_tool_schema_to_anthropic(tool) -> dict[str, Any]:
 def serialize_reasoning_to_anthropic(reasoning: ReasoningContent | None) -> list[dict[str, Any]]:
     if reasoning is None:
         return []
-    if reasoning.metadata.get("provider") not in {None, "anthropic"}:
+    if reasoning.metadata.get("wire_format") not in {None, "anthropic_messages"}:
         return []
     blocks: list[dict[str, Any]] = []
     details = reasoning.details or []
@@ -290,7 +290,7 @@ def anthropic_response_to_llm_message(raw: dict[str, Any]) -> LLMMessage:
         reasoning = ReasoningContent(
             text="".join(reasoning_text_parts),
             details=reasoning_details or None,
-            metadata={"provider": "anthropic"},
+            metadata={"wire_format": "anthropic_messages"},
         )
     return LLMMessage(
         role="assistant",
@@ -381,7 +381,11 @@ def parse_anthropic_stream_event(
             block = state.reasoning_blocks.setdefault(index, {"type": "thinking", "thinking": "", "signature": ""})
             block["thinking"] = str(block.get("thinking") or "") + str(delta.get("thinking") or "")
             chunks.append(
-                StreamChunk(delta_type="reasoning", text=str(delta.get("thinking") or ""), reasoning_field="thinking")
+                StreamChunk(
+                    delta_type="reasoning",
+                    text=str(delta.get("thinking") or ""),
+                    reasoning_metadata={"wire_format": "anthropic_messages"},
+                )
             )
         elif delta_type == "input_json_delta":
             chunks.append(
@@ -414,10 +418,12 @@ def parse_anthropic_stream_event(
 
 
 def finish_anthropic_stream(state: AnthropicStreamParseState) -> StreamChunk:
+    reasoning_details = state.reasoning_details if state.reasoning_details else None
     return StreamChunk(
         delta_type="done",
         finish_reason=state.finish_reason,
-        reasoning_details=state.reasoning_details if state.reasoning_details else None,
+        reasoning_details=reasoning_details,
+        reasoning_metadata={"wire_format": "anthropic_messages"} if reasoning_details else {},
         usage=normalize_anthropic_usage(state.usage),
     )
 

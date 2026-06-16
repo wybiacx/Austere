@@ -30,7 +30,14 @@ class FakeStreamingLLM:
         self.calls += 1
         self.tools_seen.append(tools)
         if self.calls == 1:
-            yield StreamChunk(delta_type="reasoning", text="need tool", reasoning_field="reasoning")
+            yield StreamChunk(
+                delta_type="reasoning",
+                text="need tool",
+                reasoning_metadata={
+                    "wire_format": "chat_completions",
+                    "wire_reasoning_field": "reasoning",
+                },
+            )
             yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="call_1")
             yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="echo")
             yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"text": "hello"}')

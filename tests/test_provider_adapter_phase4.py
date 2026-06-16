@@ -198,7 +198,10 @@ def test_phase4_chat_completions_strips_neutral_history_reasoning_when_capabilit
                 reasoning=ReasoningContent(
                     text="hidden",
                     details=[{"type": "summary", "text": "hidden details"}],
-                    metadata={"provider_field": "reasoning_content"},
+                    metadata={
+                        "wire_format": "chat_completions",
+                        "wire_reasoning_field": "reasoning_content",
+                    },
                 ),
             )
         ],
@@ -215,13 +218,69 @@ def test_phase4_chat_completions_strips_history_reasoning_when_capability_is_dis
         reasoning=ReasoningContent(
             text="hidden openai",
             details=[{"type": "summary", "text": "hidden details"}],
-            metadata={"provider_field": "reasoning"},
+            metadata={
+                "wire_format": "chat_completions",
+                "wire_reasoning_field": "reasoning",
+            },
         ),
     )
 
     messages = _openai_messages([message], include_reasoning=False)
 
     assert messages == [{"role": "assistant", "content": "answer"}]
+
+
+def test_phase4_chat_completions_does_not_serialize_cross_provider_reasoning_details():
+    messages = _openai_messages(
+        [
+            LLMMessage(
+                role="assistant",
+                content=[TextBlock("anthropic answer")],
+                reasoning=ReasoningContent(
+                    text="anthropic thinking",
+                    details=[{"type": "thinking", "thinking": "plan", "signature": "sig_1"}],
+                    metadata={"wire_format": "anthropic_messages"},
+                ),
+            ),
+            LLMMessage(
+                role="assistant",
+                content=[TextBlock("responses answer")],
+                reasoning=ReasoningContent(
+                    details=[
+                        {
+                            "type": "reasoning",
+                            "id": "rs_1",
+                            "summary": [{"type": "summary_text", "text": "plan"}],
+                        }
+                    ],
+                    metadata={"wire_format": "openai_responses"},
+                ),
+            ),
+            LLMMessage(
+                role="assistant",
+                content=[TextBlock("chat answer")],
+                reasoning=ReasoningContent(
+                    text="chat hidden",
+                    details=[{"type": "summary", "text": "chat detail"}],
+                    metadata={
+                        "wire_format": "chat_completions",
+                        "wire_reasoning_field": "reasoning_content",
+                    },
+                ),
+            ),
+        ]
+    )
+
+    assert messages == [
+        {"role": "assistant", "content": "anthropic answer"},
+        {"role": "assistant", "content": "responses answer"},
+        {
+            "role": "assistant",
+            "content": "chat answer",
+            "reasoning_content": "chat hidden",
+            "reasoning_details": [{"type": "summary", "text": "chat detail"}],
+        },
+    ]
 
 
 def test_phase4_chat_completions_drops_empty_extra_body_when_reasoning_is_disabled():
@@ -350,7 +409,7 @@ def test_phase4_provider_adapters_strip_historical_reasoning_when_capability_is_
                 role="assistant",
                 reasoning=ReasoningContent(
                     details=[{"type": "thinking", "thinking": "plan", "signature": "sig_1"}],
-                    metadata={"provider": "anthropic"},
+                    metadata={"wire_format": "anthropic_messages"},
                 ),
                 content=[TextBlock("answer")],
             )
@@ -371,7 +430,7 @@ def test_phase4_provider_adapters_strip_historical_reasoning_when_capability_is_
                             "summary": [{"type": "summary_text", "text": "plan"}],
                         }
                     ],
-                    metadata={"provider": "openai_responses"},
+                    metadata={"wire_format": "openai_responses"},
                 ),
                 content=[TextBlock("answer")],
             )
@@ -505,7 +564,7 @@ def test_phase4_openai_responses_parser_returns_neutral_message():
                     "summary": [{"type": "summary_text", "text": "Need a tool."}],
                 }
             ],
-            metadata={"provider": "openai_responses"},
+            metadata={"wire_format": "openai_responses"},
         ),
         tool_calls=[
             LLMToolCall(
@@ -569,7 +628,7 @@ def test_phase4_openai_responses_does_not_synthesize_reasoning_input_items():
         reasoning=ReasoningContent(
             text="provider-neutral reasoning",
             details=[{"type": "reasoning", "id": "rs_other", "summary": []}],
-            metadata={"provider": "anthropic"},
+            metadata={"wire_format": "anthropic_messages"},
         ),
         tool_calls=[LLMToolCall(id="call_1", name="echo", arguments={"text": "hi"})],
     )
@@ -636,6 +695,7 @@ def test_phase4_openai_responses_stream_parser_maps_events_to_stream_chunks():
     assert chunks[-1].usage == {"prompt_tokens": 5, "completion_tokens": 7, "total_tokens": 12}
     assert chunks[-1].finish_reason == "completed"
     assert chunks[-1].reasoning_details == [{"type": "reasoning_text.done", "text": "plan"}]
+    assert chunks[-1].reasoning_metadata == {"wire_format": "openai_responses"}
 
 
 def test_phase4_openai_responses_stream_parser_captures_reasoning_output_item():
@@ -660,6 +720,7 @@ def test_phase4_openai_responses_stream_parser_captures_reasoning_output_item():
 
     assert [chunk.delta_type for chunk in chunks] == ["done"]
     assert chunks[-1].reasoning_details == [reasoning_item]
+    assert chunks[-1].reasoning_metadata == {"wire_format": "openai_responses"}
 
 
 def test_phase4_openai_responses_stream_parser_maps_refusal_delta_to_text_chunk():

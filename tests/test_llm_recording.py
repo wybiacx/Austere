@@ -25,6 +25,7 @@ from austere.core.llm.messages import (
     LLMToolResult,
     ReasoningContent,
     TextBlock,
+    serialize_llm_message_to_openai_chat,
 )
 from austere.core.llm.recording import ChatCompletionsRecordingLLM, LLMRecordingConfig
 from tests.llm_helpers import llm_user
@@ -32,7 +33,7 @@ from tests.llm_helpers import llm_user
 _LLM_FIXTURE_DIR = Path(__file__).parent / "fixtures" / "llm"
 
 
-def test_raw_stream_parser_preserves_deepseek_reasoning_content_field():
+def test_raw_stream_parser_preserves_deepseek_reasoning_content_wire_metadata():
     state = StreamParseState(reasoning_details=[])
     chunks = parse_chat_completion_stream_chunk(
         {
@@ -49,10 +50,13 @@ def test_raw_stream_parser_preserves_deepseek_reasoning_content_field():
     assert len(chunks) == 1
     assert chunks[0].delta_type == "reasoning"
     assert chunks[0].text == "thinking"
-    assert chunks[0].reasoning_field == "reasoning_content"
+    assert chunks[0].reasoning_metadata == {
+        "wire_format": "chat_completions",
+        "wire_reasoning_field": "reasoning_content",
+    }
 
 
-def test_raw_stream_parser_preserves_openai_reasoning_field():
+def test_raw_stream_parser_preserves_openai_reasoning_wire_metadata():
     state = StreamParseState(reasoning_details=[])
     chunks = parse_chat_completion_stream_chunk(
         {
@@ -69,7 +73,10 @@ def test_raw_stream_parser_preserves_openai_reasoning_field():
     assert len(chunks) == 1
     assert chunks[0].delta_type == "reasoning"
     assert chunks[0].text == "thinking"
-    assert chunks[0].reasoning_field == "reasoning"
+    assert chunks[0].reasoning_metadata == {
+        "wire_format": "chat_completions",
+        "wire_reasoning_field": "reasoning",
+    }
 
 
 def test_raw_stream_parser_does_not_treat_unknown_thinking_as_reasoning():
@@ -128,6 +135,7 @@ def test_raw_stream_parser_handles_tool_calls_usage_and_reasoning_details():
     assert first[0].tool_args == '{"text":"hi"}'
     assert done.finish_reason == "tool_calls"
     assert done.reasoning_details == [{"type": "summary", "text": "detail"}]
+    assert done.reasoning_metadata == {"wire_format": "chat_completions"}
     assert done.usage == {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5}
 
 
@@ -148,6 +156,41 @@ def test_raw_non_stream_parser_preserves_message_and_usage():
 
     assert result.message_raw == {"role": "assistant", "content": '{"ok":true}'}
     assert result.usage == {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}
+
+
+def test_raw_non_stream_parser_keeps_reasoning_wire_fields_out_of_message_metadata():
+    result = parse_chat_completion_response(
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "answer",
+                        "reasoning_content": "hidden",
+                        "reasoning_details": [{"type": "summary", "text": "tool needed"}],
+                        "custom_provider_field": "kept",
+                    }
+                }
+            ],
+        }
+    )
+
+    assert result.message is not None
+    assert result.message.reasoning == ReasoningContent(
+        text="hidden",
+        details=[{"type": "summary", "text": "tool needed"}],
+        metadata={
+            "wire_format": "chat_completions",
+            "wire_reasoning_field": "reasoning_content",
+        },
+    )
+    assert result.message.metadata == {"custom_provider_field": "kept"}
+    assert serialize_llm_message_to_openai_chat(result.message) == {
+        "role": "assistant",
+        "content": "answer",
+        "reasoning_content": "hidden",
+        "reasoning_details": [{"type": "summary", "text": "tool needed"}],
+    }
 
 
 @pytest.mark.asyncio
@@ -250,7 +293,10 @@ async def test_record_stream_yields_parsed_chunks_and_writes_raw_fixture(tmp_pat
     chunks = [chunk async for chunk in llm.generate_stream([llm_user("secret prompt")])]
 
     assert [chunk.delta_type for chunk in chunks] == ["reasoning", "text", "done"]
-    assert chunks[0].reasoning_field == "reasoning_content"
+    assert chunks[0].reasoning_metadata == {
+        "wire_format": "chat_completions",
+        "wire_reasoning_field": "reasoning_content",
+    }
     fixture = json.loads((fixture_dir / "stream.json").read_text(encoding="utf-8"))
     assert fixture["entries"][0]["raw_stream_chunks"][0]["choices"][0]["delta"] == {"reasoning_content": "think"}
     assert "secret prompt" not in json.dumps(fixture["entries"][0]["request_summary"], ensure_ascii=False)
@@ -378,7 +424,10 @@ async def test_recording_llm_record_mode_applies_chat_capability_filters(tmp_pat
             reasoning=ReasoningContent(
                 text="hidden",
                 details=[{"type": "summary", "text": "hidden details"}],
-                metadata={"provider_field": "reasoning_content"},
+                metadata={
+                    "wire_format": "chat_completions",
+                    "wire_reasoning_field": "reasoning_content",
+                },
             ),
         )
     ]
@@ -530,7 +579,10 @@ async def test_replay_stream_uses_raw_parser_without_real_client(tmp_path):
             "tool_id": "",
             "tool_name": "",
             "tool_args": "",
-            "reasoning_field": "reasoning_content",
+            "reasoning_metadata": {
+                "wire_format": "chat_completions",
+                "wire_reasoning_field": "reasoning_content",
+            },
             "reasoning_details": None,
             "usage": None,
             "finish_reason": "",
@@ -542,7 +594,7 @@ async def test_replay_stream_uses_raw_parser_without_real_client(tmp_path):
             "tool_id": "",
             "tool_name": "",
             "tool_args": "",
-            "reasoning_field": "",
+            "reasoning_metadata": {},
             "reasoning_details": None,
             "usage": None,
             "finish_reason": "",
@@ -554,7 +606,7 @@ async def test_replay_stream_uses_raw_parser_without_real_client(tmp_path):
             "tool_id": "",
             "tool_name": "",
             "tool_args": "",
-            "reasoning_field": "",
+            "reasoning_metadata": {},
             "reasoning_details": None,
             "usage": {"total_tokens": 4},
             "finish_reason": "stop",
@@ -579,7 +631,10 @@ async def test_committed_raw_fixture_replays_through_parser():
     chunks = [chunk async for chunk in llm.generate_stream([llm_user("hello")])]
 
     assert chunks[0].delta_type == "reasoning"
-    assert chunks[0].reasoning_field == "reasoning_content"
+    assert chunks[0].reasoning_metadata == {
+        "wire_format": "chat_completions",
+        "wire_reasoning_field": "reasoning_content",
+    }
     assert chunks[1].text == "raw answer"
 
 
@@ -759,6 +814,24 @@ async def test_runtime_replay_starts_without_provider_api_key(monkeypatch, tmp_p
         assert runtime._llm.wrapped is None
     finally:
         await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_openai_responses_record_replay_is_explicitly_unsupported(monkeypatch, tmp_path):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    runtime = AgentRuntimeV2(
+        llm_config=resolve_config("openai", None, require_api_key=False),
+        instructions=InstructionBundle(),
+        llm_recording=LLMRecordingConfig(
+            mode="replay",
+            fixture_name="empty",
+            fixture_dir=tmp_path,
+            strict=False,
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="not supported for openai"):
+        await runtime.start(approval_callback=None)
 
 
 @pytest.mark.asyncio

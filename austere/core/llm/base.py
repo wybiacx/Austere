@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from austere.core.llm.capabilities import ModelCapabilities
@@ -15,7 +15,7 @@ class StreamChunk:
     tool_id: str = ""
     tool_name: str = ""
     tool_args: str = ""
-    reasoning_field: str = ""  # "reasoning" (OpenAI) or "reasoning_content" (DeepSeek)
+    reasoning_metadata: dict[str, Any] = field(default_factory=dict)
     reasoning_details: list | None = None  # accumulated from delta, yielded on "done"
     usage: dict[str, Any] | None = None
     finish_reason: str = ""

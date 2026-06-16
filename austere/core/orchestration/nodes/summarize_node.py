@@ -28,8 +28,7 @@ class SummarizeNode:
             if chunk.delta_type == "text":
                 content += chunk.text
             elif chunk.delta_type == "reasoning":
-                metadata = {"provider_field": chunk.reasoning_field} if chunk.reasoning_field else {}
-                ctx.emit(EventKind.THINKING_DELTA, {"text": chunk.text, "metadata": metadata})
+                ctx.emit(EventKind.THINKING_DELTA, {"text": chunk.text})
             elif chunk.delta_type == "done":
                 usage = chunk.usage
 

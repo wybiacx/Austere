@@ -82,7 +82,7 @@ async def test_phase2_openai_adapter_serializes_neutral_messages_to_chat_request
     ]
 
 
-def test_phase2_openai_serializer_preserves_provider_reasoning_field():
+def test_phase2_openai_serializer_preserves_wire_reasoning_field():
     [message] = llm_messages_from_dicts(
         [
             {

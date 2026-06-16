@@ -237,8 +237,8 @@ async def test_phase0_llm_node_aggregates_tool_call_contract_and_preserves_activ
         }
     ]
     assert events == [
-        (EventKind.THINKING_DELTA, {"text": "need ", "metadata": {"provider_field": "reasoning_content"}}),
-        (EventKind.THINKING_DELTA, {"text": "echo", "metadata": {"provider_field": "reasoning_content"}}),
+        (EventKind.THINKING_DELTA, {"text": "need "}),
+        (EventKind.THINKING_DELTA, {"text": "echo"}),
     ]
 
 
@@ -413,8 +413,22 @@ def test_phase0_record_replay_request_hash_includes_provider_model_messages_tool
 
 class _ToolCallDeltaLLM:
     async def generate_stream(self, messages, tools=None):
-        yield StreamChunk(delta_type="reasoning", text="need ", reasoning_field="reasoning_content")
-        yield StreamChunk(delta_type="reasoning", text="echo", reasoning_field="reasoning_content")
+        yield StreamChunk(
+            delta_type="reasoning",
+            text="need ",
+            reasoning_metadata={
+                "wire_format": "chat_completions",
+                "wire_reasoning_field": "reasoning_content",
+            },
+        )
+        yield StreamChunk(
+            delta_type="reasoning",
+            text="echo",
+            reasoning_metadata={
+                "wire_format": "chat_completions",
+                "wire_reasoning_field": "reasoning_content",
+            },
+        )
         yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="call_")
         yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="1")
         yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="ec")

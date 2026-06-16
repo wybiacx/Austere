@@ -190,8 +190,8 @@ def serialize_llm_messages_to_openai_responses(
 def serialize_reasoning_to_openai_responses(reasoning: ReasoningContent | None) -> list[dict[str, Any]]:
     if reasoning is None:
         return []
-    provider = reasoning.metadata.get("provider")
-    if provider is not None and provider != "openai_responses":
+    wire_format = reasoning.metadata.get("wire_format")
+    if wire_format is not None and wire_format != "openai_responses":
         return []
     blocks: list[dict[str, Any]] = []
     for detail in reasoning.details or []:
@@ -273,7 +273,7 @@ def openai_responses_response_to_llm_message(raw: dict[str, Any]) -> LLMMessage:
             reasoning_details.append(dict(item))
 
     reasoning = (
-        ReasoningContent(details=reasoning_details, metadata={"provider": "openai_responses"})
+        ReasoningContent(details=reasoning_details, metadata={"wire_format": "openai_responses"})
         if reasoning_details
         else None
     )
@@ -306,7 +306,11 @@ def parse_openai_responses_stream_event(
         chunks.append(StreamChunk(delta_type="text", text=str(raw.get("delta") or "")))
     elif event_type in {"response.reasoning_text.delta", "response.reasoning_summary_text.delta"}:
         chunks.append(
-            StreamChunk(delta_type="reasoning", text=str(raw.get("delta") or ""), reasoning_field="reasoning")
+            StreamChunk(
+                delta_type="reasoning",
+                text=str(raw.get("delta") or ""),
+                reasoning_metadata={"wire_format": "openai_responses"},
+            )
         )
     elif event_type in {"response.reasoning_text.done", "response.reasoning_summary_text.done"}:
         text = raw.get("text") or raw.get("summary_text")
@@ -378,10 +382,12 @@ def _openai_responses_stream_error_message(raw: dict[str, Any]) -> str:
 
 
 def finish_openai_responses_stream(state: OpenAIResponsesStreamParseState) -> StreamChunk:
+    reasoning_details = state.reasoning_details if state.reasoning_details else None
     return StreamChunk(
         delta_type="done",
         finish_reason=state.finish_reason,
-        reasoning_details=state.reasoning_details if state.reasoning_details else None,
+        reasoning_details=reasoning_details,
+        reasoning_metadata={"wire_format": "openai_responses"} if reasoning_details else {},
         usage=state.usage,
     )
 

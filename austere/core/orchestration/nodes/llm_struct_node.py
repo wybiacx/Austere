@@ -42,7 +42,7 @@ class LLMStructNode:
     async def run(self, ctx: NodeContext) -> NodeResult:
         content = ""
         reasoning = ""
-        reasoning_field = ""
+        reasoning_metadata: dict[str, Any] = {}
         reasoning_details: list[dict[str, Any]] | None = None
         tool_calls: dict[int, dict[str, Any]] = {}
         usage: dict[str, Any] | None = None
@@ -62,8 +62,9 @@ class LLMStructNode:
                     content += chunk.text
                 elif chunk.delta_type == "reasoning":
                     reasoning += chunk.text
-                    reasoning_field = reasoning_field or chunk.reasoning_field or "reasoning"
-                    ctx.emit(EventKind.THINKING_DELTA, _reasoning_delta_payload(chunk.text, chunk.reasoning_field))
+                    if not reasoning_metadata and chunk.reasoning_metadata:
+                        reasoning_metadata = dict(chunk.reasoning_metadata)
+                    ctx.emit(EventKind.THINKING_DELTA, _reasoning_delta_payload(chunk.text))
                 elif chunk.delta_type == "tool_call":
                     tc = tool_calls.setdefault(
                         chunk.tool_index,
@@ -75,12 +76,14 @@ class LLMStructNode:
                 elif chunk.delta_type == "done":
                     usage = chunk.usage
                     reasoning_details = chunk.reasoning_details
+                    if not reasoning_metadata and chunk.reasoning_metadata:
+                        reasoning_metadata = dict(chunk.reasoning_metadata)
         except asyncio.CancelledError:
             if ctx.state.data.get(InterruptStateKey.USER_STOP_REQUESTED.value):
                 reason = str(
                     ctx.state.data.get(InterruptStateKey.CANCEL_REASON.value) or InterruptReason.USER_STOP.value
                 )
-                message = _interrupted_message(content, reasoning, reasoning_field, reasoning_details)
+                message = _interrupted_message(content, reasoning, reasoning_metadata, reasoning_details)
                 return NodeResult(
                     llm_messages=[message],
                     message_metadata={0: {**structured_metadata, **_interrupted_metadata(content, reason)}},
@@ -93,7 +96,7 @@ class LLMStructNode:
             raise
         except LLMStreamInterrupted as exc:
             reason = str(exc) or InterruptReason.STREAM_INTERRUPTED.value
-            message = _stream_interrupted_message(content, reasoning, reasoning_field, reasoning_details)
+            message = _stream_interrupted_message(content, reasoning, reasoning_metadata, reasoning_details)
             return NodeResult(
                 llm_messages=[message],
                 message_metadata={0: {**structured_metadata, **_stream_interrupted_metadata(content, reason)}},
@@ -118,7 +121,7 @@ class LLMStructNode:
         message = _assistant_message(
             content=content,
             reasoning=reasoning,
-            reasoning_field=reasoning_field,
+            reasoning_metadata=reasoning_metadata,
             reasoning_details=reasoning_details,
             tool_calls=llm_tool_calls,
         )
@@ -139,14 +142,14 @@ class LLMStructNode:
 def _interrupted_message(
     content: str,
     reasoning: str,
-    reasoning_field: str,
+    reasoning_metadata: dict[str, Any],
     reasoning_details: list[dict[str, Any]] | None,
 ) -> LLMMessage:
     stopped_content = _append_stop_marker(content)
     return _assistant_message(
         content=stopped_content,
         reasoning=reasoning,
-        reasoning_field=reasoning_field,
+        reasoning_metadata=reasoning_metadata,
         reasoning_details=reasoning_details,
     )
 
@@ -170,13 +173,13 @@ def _interrupted_metadata(content: str, reason: str) -> dict[str, Any]:
 def _stream_interrupted_message(
     content: str,
     reasoning: str,
-    reasoning_field: str,
+    reasoning_metadata: dict[str, Any],
     reasoning_details: list[dict[str, Any]] | None,
 ) -> LLMMessage:
     return _assistant_message(
         content=_append_stream_interrupted_marker(content),
         reasoning=reasoning,
-        reasoning_field=reasoning_field,
+        reasoning_metadata=reasoning_metadata,
         reasoning_details=reasoning_details,
     )
 

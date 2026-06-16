@@ -100,7 +100,18 @@ def _parse_chat_completion_message(message: dict[str, Any]) -> LLMMessage:
     content = _parse_chat_content(message.get("content"))
     reasoning = _parse_chat_reasoning(message)
     tool_calls = _parse_chat_tool_calls(message.get("tool_calls")) if role == "assistant" else []
-    metadata = _provider_metadata(message, exclude={"role", "content", "tool_calls", "tool_call_id"})
+    metadata = _provider_metadata(
+        message,
+        exclude={
+            "role",
+            "content",
+            "tool_calls",
+            "tool_call_id",
+            "reasoning",
+            "reasoning_content",
+            "reasoning_details",
+        },
+    )
     if role == "tool":
         tool_result = LLMToolResult(
             tool_call_id=str(message.get("tool_call_id") or ""),
@@ -168,9 +179,9 @@ def _parse_chat_reasoning(message: dict[str, Any]) -> ReasoningContent | None:
     metadata: dict[str, Any] = {}
     if text is None and message.get("reasoning_content") is not None:
         text = message.get("reasoning_content")
-        metadata["provider_field"] = "reasoning_content"
+        metadata = _chat_reasoning_metadata("reasoning_content")
     elif text is not None:
-        metadata["provider_field"] = "reasoning"
+        metadata = _chat_reasoning_metadata("reasoning")
 
     details = message.get("reasoning_details")
     if text is None and not details:
@@ -212,6 +223,13 @@ def _provider_metadata(message: dict[str, Any], *, exclude: set[str]) -> dict[st
     return {key: value for key, value in message.items() if key not in exclude}
 
 
+def _chat_reasoning_metadata(wire_reasoning_field: str) -> dict[str, Any]:
+    return {
+        "wire_format": "chat_completions",
+        "wire_reasoning_field": wire_reasoning_field,
+    }
+
+
 def parse_chat_completion_stream_chunk(
     raw: dict[str, Any],
     state: StreamParseState,
@@ -231,9 +249,21 @@ def parse_chat_completion_stream_chunk(
     reasoning_content = delta.get("reasoning_content")
     reasoning = delta.get("reasoning")
     if reasoning_content:
-        chunks.append(StreamChunk(delta_type="reasoning", text=reasoning_content, reasoning_field="reasoning_content"))
+        chunks.append(
+            StreamChunk(
+                delta_type="reasoning",
+                text=reasoning_content,
+                reasoning_metadata=_chat_reasoning_metadata("reasoning_content"),
+            )
+        )
     elif reasoning:
-        chunks.append(StreamChunk(delta_type="reasoning", text=reasoning, reasoning_field="reasoning"))
+        chunks.append(
+            StreamChunk(
+                delta_type="reasoning",
+                text=reasoning,
+                reasoning_metadata=_chat_reasoning_metadata("reasoning"),
+            )
+        )
 
     reasoning_details = delta.get("reasoning_details")
     if reasoning_details:
@@ -261,10 +291,12 @@ def parse_chat_completion_stream_chunk(
 
 
 def finish_chat_completion_stream(state: StreamParseState) -> StreamChunk:
+    reasoning_details = state.reasoning_details if state.reasoning_details else None
     return StreamChunk(
         delta_type="done",
         finish_reason=state.finish_reason,
-        reasoning_details=state.reasoning_details if state.reasoning_details else None,
+        reasoning_details=reasoning_details,
+        reasoning_metadata={"wire_format": "chat_completions"} if reasoning_details else {},
         usage=state.usage,
     )
 

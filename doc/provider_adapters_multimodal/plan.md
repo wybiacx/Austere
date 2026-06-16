@@ -830,9 +830,13 @@ ToolDefinition
 2. 为 Anthropic Messages / OpenAI Responses 定义 provider-specific raw record/replay adapter，避免
    新 provider 继续只能显式 unsupported。
 
-状态：未落地，明确 deferred。当前 runtime 普通调用已经支持 `anthropic` 和 `openai`；只有
-`--llm-record` / `--llm-replay` 对 Anthropic Messages 和 OpenAI Responses 显式 unsupported。
-当前 `StreamChunk.reasoning_field` / `metadata.provider_field` 仍作为迁移期桥接字段存在，用于：
+状态：Phase 8a 已落地；Phase 8b 未落地，且高度 deferred。当前 runtime 普通调用已经支持
+`anthropic` 和 `openai`；只有 `--llm-record` / `--llm-replay` 对 Anthropic Messages 和
+OpenAI Responses 显式 unsupported。8b 属于 provider raw fixture 测试基础设施增强，不是当前
+主运行链路或 Phase 8a reasoning 契约收口的前置条件。
+
+8a 落地前，`StreamChunk.reasoning_field` / `metadata.provider_field` 曾作为迁移期桥接字段存在，
+用于：
 
 - Chat Completions adapter 区分 DeepSeek `reasoning_content` 和 OpenAI-compatible `reasoning`。
 - Anthropic stream 把 `thinking_delta` 折叠为 `StreamChunk(delta_type="reasoning")` 时保存来源。
@@ -842,14 +846,16 @@ ToolDefinition
 
 #### Phase 8a - Reasoning stream 契约收口
 
-当前情况：
+状态：已落地。当前结果：
 
-- `StreamChunk.reasoning_field` 仍带 provider 命名，例如 `reasoning_content`、`reasoning`、`thinking`。
-- `LLMNode` / `LLMStructNode` / summarize 会把该字段放入 `THINKING_DELTA` payload metadata 或
-  `ReasoningContent.metadata["provider_field"]`。
-- TUI 目前不需要 provider 字段，只根据 `THINKING_DELTA` 进入 thinking display。
-- Chat Completions serializer 仍读取 `ReasoningContent.metadata["provider_field"]`，决定 tool loop
-  中回传 `reasoning_content` 还是 `reasoning`。
+- `StreamChunk` 不再暴露 `reasoning_field`，stream parser 通过 `reasoning_metadata` 携带
+  adapter-private wire metadata。
+- `LLMNode` / `LLMStructNode` / summarize 发出的 `EventKind.THINKING_DELTA` payload 保持
+  provider-neutral `{"text": ...}`，不再暴露 `reasoning_content` / `thinking` 等 wire 字段名。
+- `ReasoningContent.metadata` 使用 `wire_format` / `wire_reasoning_field` 这类 adapter-private key；
+  core 其它路径不依赖 provider 字段命名。
+- Chat Completions serializer 只在 `wire_format in {None, "chat_completions"}` 时回传 reasoning，
+  避免把 Anthropic / OpenAI Responses 的 raw reasoning details 写成 Chat Completions 字段。
 
 建议分步改动：
 
@@ -885,6 +891,10 @@ ToolDefinition
 - record/replay fixture 若保存 parsed chunks，已随新 `StreamChunk` schema 重录或重写。
 
 #### Phase 8b - Provider-specific raw record/replay
+
+状态：未落地，高度 deferred。当前策略是保留显式 unsupported，不让 Anthropic/OpenAI Responses
+误走 Chat Completions recording wrapper。只有在需要为 Anthropic/OpenAI Responses 建立 provider-native
+raw fixture 回归时，才应重新评估是否启动本阶段。
 
 当前情况：
 

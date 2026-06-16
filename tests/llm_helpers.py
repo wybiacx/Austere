@@ -18,10 +18,14 @@ def llm_message(role: str, content: str = "", **kwargs: Any) -> LLMMessage:
     reasoning = None
     if "reasoning_content" in kwargs:
         reasoning = ReasoningContent(
-            text=str(kwargs.pop("reasoning_content") or ""), metadata={"provider_field": "reasoning_content"}
+            text=str(kwargs.pop("reasoning_content") or ""),
+            metadata=_chat_reasoning_metadata("reasoning_content"),
         )
     elif "reasoning" in kwargs:
-        reasoning = ReasoningContent(text=str(kwargs.pop("reasoning") or ""), metadata={"provider_field": "reasoning"})
+        reasoning = ReasoningContent(
+            text=str(kwargs.pop("reasoning") or ""),
+            metadata=_chat_reasoning_metadata("reasoning"),
+        )
 
     tool_calls = [_llm_tool_call(call) for call in kwargs.pop("tool_calls", [])]
     if role == "tool":
@@ -72,10 +76,14 @@ def llm_from_dict(message: dict[str, Any]) -> LLMMessage:
     content = _content_blocks(message.get("content"))
     reasoning = None
     if message.get("reasoning") is not None:
-        reasoning = ReasoningContent(text=str(message.get("reasoning") or ""), metadata={"provider_field": "reasoning"})
+        reasoning = ReasoningContent(
+            text=str(message.get("reasoning") or ""),
+            metadata=_chat_reasoning_metadata("reasoning"),
+        )
     elif message.get("reasoning_content") is not None:
         reasoning = ReasoningContent(
-            text=str(message.get("reasoning_content") or ""), metadata={"provider_field": "reasoning_content"}
+            text=str(message.get("reasoning_content") or ""),
+            metadata=_chat_reasoning_metadata("reasoning_content"),
         )
     if message.get("reasoning_details") and reasoning is None:
         reasoning = ReasoningContent(details=list(message["reasoning_details"]))
@@ -134,6 +142,13 @@ def _content_blocks(content: Any) -> list[ContentBlock]:
 
 def _provider_metadata(message: dict[str, Any], *, exclude: set[str]) -> dict[str, Any]:
     return {key: value for key, value in message.items() if key not in exclude}
+
+
+def _chat_reasoning_metadata(wire_reasoning_field: str) -> dict[str, Any]:
+    return {
+        "wire_format": "chat_completions",
+        "wire_reasoning_field": wire_reasoning_field,
+    }
 
 
 def _llm_tool_call(raw: dict[str, Any]) -> LLMToolCall:
