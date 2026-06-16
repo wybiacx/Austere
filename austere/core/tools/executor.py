@@ -25,6 +25,7 @@ from austere.core.tools.providers.base import ToolDefinition, ToolProvider
 from austere.core.tools.result import ToolResult
 
 if TYPE_CHECKING:
+    from austere.core.llm.messages import LLMToolSchema
     from austere.core.persistence.checkpoint import WorkspaceMutationRecorder
 
 ApprovalResponse = bool | ToolApprovalResult
@@ -48,8 +49,21 @@ class ToolExecutor:
         self.mutation_recorder = mutation_recorder
         self.checkpoint_id_provider = checkpoint_id_provider
 
-    def schemas(self) -> list[dict[str, Any]]:
-        return self.provider.schemas()
+    def llm_tools(self) -> list[LLMToolSchema]:
+        from austere.core.llm.messages import LLMToolSchema
+
+        tools: list[LLMToolSchema] = []
+        for definition in self.provider.list():
+            raw = {key: definition.metadata[key] for key in ("strict",) if key in definition.metadata}
+            tools.append(
+                LLMToolSchema(
+                    name=definition.name,
+                    description=definition.description,
+                    input_schema=definition.schema,
+                    raw=raw,
+                )
+            )
+        return tools
 
     def definition(self, name: str) -> ToolDefinition | None:
         for definition in self.provider.list():

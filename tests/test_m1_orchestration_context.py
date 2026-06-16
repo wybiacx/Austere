@@ -169,7 +169,7 @@ def _build_work_graph(llm: WorkGraphLLM, tool_executor: ToolExecutor) -> Compile
             ),
             "work": PolicyContextBuilder(
                 build_messages=_work_messages,
-                build_tools=static_tools(tool_executor.schemas()),
+                build_tools=static_tools(tool_executor.llm_tools()),
             ),
             "work_tools": NullContextBuilder(),
             "finish": PolicyContextBuilder(build_messages=_finish_messages),
@@ -266,7 +266,7 @@ def _build_review_graph(
                         run_id=run_id,
                     ),
                 ],
-                build_tools=static_tools(tool_executor.schemas()),
+                build_tools=static_tools(tool_executor.llm_tools()),
             ),
             "draft_tools": NullContextBuilder(),
             "review": PolicyContextBuilder(
@@ -277,7 +277,7 @@ def _build_review_graph(
             ),
             "rewrite": PolicyContextBuilder(
                 build_messages=_rewrite_messages,
-                build_tools=static_tools(tool_executor.schemas()),
+                build_tools=static_tools(tool_executor.llm_tools()),
             ),
             "rewrite_tools": NullContextBuilder(),
         }

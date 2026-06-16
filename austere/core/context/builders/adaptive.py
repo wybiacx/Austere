@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from typing import Any
 
 from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.memory_store import ItemKind, MemoryStore
@@ -14,7 +13,6 @@ from austere.core.llm.messages import (
     LLMToolSchema,
     TextBlock,
     llm_message_text,
-    normalize_tools,
     tool_observation_to_llm_message,
 )
 from austere.core.prompts.assembler import PromptAssembler
@@ -165,7 +163,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         # 注入的 system 消息，如 ROLE_PROMPT。空字符串则不注入 system 消息。
         task_message: str = "",
         # 紧跟 system prompt 之后注入的 user 消息，用于显式任务指令（如 compact 节点）。
-        tools: list[dict[str, Any]] | None = None,
+        tools: list[LLMToolSchema] | None = None,
         # Provider-neutral tool schemas are injected into ContextWindow.llm_tools.
         token_counter: TokenCounter | None = None,
         # Token 计数器，None 时不计数（estimated_tokens 为 0，不会触发 auto-compact）。
@@ -182,7 +180,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         self.system_prompt = system_prompt
         self.task_message = task_message
         self.tools = tools
-        self.llm_tools = normalize_tools(tools) if tools is not None else None
+        self.llm_tools = tools
         self.token_counter = token_counter
         self.compact_threshold = compact_threshold
         self.prompt_profile = prompt_profile

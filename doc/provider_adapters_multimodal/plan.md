@@ -746,18 +746,8 @@ plan/structured path 的附件透传。
 目标：把工具 schema 的 core 主路径从 OpenAI function-calling dict 收敛到 provider-neutral
 `ToolDefinition` / `LLMToolSchema`，避免工具定义先序列化成 OpenAI wrapper、再 normalize 回中立模型。
 
-状态：未落地。Phase 6 已经把 `ContextWindow.llm_tools` 和 LLM adapter 入参收敛到
-`LLMToolSchema`，但 tool provider / executor 边界仍保留 OpenAI-shaped schema API：
-
-- `ToolDefinition` 本身已经接近中立：`name` / `description` / JSON Schema 参数对象。
-- `ToolDefinition.to_openai_schema()` 仍生成 OpenAI function wrapper。
-- `ToolProvider.schemas()` / `ToolExecutor.schemas()` 返回 `list[dict]`，实际约定是 OpenAI
-  function-calling schema。
-- React / plan context builder 当前会把 `tool_executor.schemas()` 的 OpenAI dict 再
-  `normalize_tools(...)` 成 `LLMToolSchema`。
-- MCP provider 当前维护 `_schemas` OpenAI wrapper 缓存，同时另存 `ToolDefinition`。
-
-当前主链路因此仍存在：
+状态：已落地。实现集中在 tool provider / executor 协议收口、React / plan / runtime context
+wiring、MCP provider schema 缓存清理，以及相关测试迁移。Phase 7 之前主链路曾存在：
 
 ```text
 ToolDefinition
@@ -794,6 +784,16 @@ ToolDefinition
   - OpenAI function wrapper 形状只在 Chat Completions serializer/projection 测试中断言。
   - 覆盖 React、plan mode、MCP allowlist/exclude、token counter、record/replay request hash。
 
+已落地内容：
+
+- `ToolProvider` 主协议已只要求 `list()` / `invoke()`；`ToolDefinition.to_openai_schema()`、
+  `ToolProvider.schemas()`、`ToolExecutor.schemas()` 已删除。
+- `ToolExecutor.llm_tools()` 直接从 `ToolDefinition` 构造 `LLMToolSchema`，不保存 OpenAI wrapper。
+- React / plan / runtime context builder 均直接传递 `LLMToolSchema`；core 主路径不再调用
+  `normalize_tools()` 反解工具 schema。
+- MCP provider 不再维护 `_schemas` OpenAI wrapper 缓存，MCP `inputSchema` 直接进入
+  `ToolDefinition.schema`。
+
 不改：
 
 - `ToolCall` 继续作为 runtime 与 `ToolNode` 的协议，`ToolCall.arguments` 仍是 JSON string。
@@ -802,13 +802,6 @@ ToolDefinition
   - Chat Completions function tool。
   - Anthropic `input_schema` tool。
   - OpenAI Responses function tool。
-
-临时债务：
-
-- Phase 6 之后 `ContextWindow.llm_tools` 已是中立模型，但工具定义来源仍可能经过
-  OpenAI-shaped `schemas()`。
-- `ToolDefinition.to_openai_schema()` 是 Chat Completions projection helper，不应继续作为
-  tool provider 的主抽象。
 
 退出条件：
 

@@ -277,7 +277,7 @@ async def _print_context(memory: MemoryStore, state: PlaygroundState, executor: 
         token_budget=state.token_budget,
         token_counter=TiktokenCounter(),
         compact_threshold=state.compact_threshold,
-        tools=executor.schemas(),
+        tools=executor.llm_tools(),
     )
     window = await builder.build(memory, node_id="gate", run_id=None)
     report = window.truncation_report
@@ -432,7 +432,7 @@ async def _run_turn(
         token_budget=state.token_budget,
         token_counter=counter,
         compact_threshold=state.compact_threshold,
-        tools=executor.schemas(),
+        tools=executor.llm_tools(),
     )
     compact_context = AdaptiveHistoryBuilder(
         token_budget=state.token_budget,
@@ -506,7 +506,7 @@ async def interactive_loop_with_tools(
     print("  austere.core ReAct Playground (M3: adaptive context + compact)")
     print(f"  Provider: {llm_config['provider']}")
     print(f"  Model:    {llm.model_name}")
-    print(f"  Tools:    {tools} ({len(executor.schemas())} schemas)")
+    print(f"  Tools:    {tools} ({len(executor.llm_tools())} tools)")
     print(f"  Context:  budget={state.token_budget} threshold={state.compact_threshold}")
     print(f"  Approval: {'auto' if state.auto_approve else 'manual'}")
     print("  Type /help for commands, /exit to quit")

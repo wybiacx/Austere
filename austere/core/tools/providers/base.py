@@ -25,22 +25,8 @@ class ToolDefinition:
     provider: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
 
-    def to_openai_schema(self) -> dict[str, Any]:
-        if self.schema.get("type") == "function":
-            return self.schema
-        return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self.schema,
-            },
-        }
-
 
 class ToolProvider(Protocol):
     def list(self) -> list[ToolDefinition]: ...
-
-    def schemas(self) -> list[dict[str, Any]]: ...
 
     async def invoke(self, name: str, arguments: dict[str, Any]) -> ToolResult: ...

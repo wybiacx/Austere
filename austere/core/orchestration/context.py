@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
 
 from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.memory_store import ItemKind, MemoryStore
@@ -11,7 +10,6 @@ from austere.core.llm.messages import (
     LLMMessage,
     LLMToolSchema,
     llm_message_text,
-    normalize_tools,
     tool_observation_to_llm_message,
 )
 
@@ -211,13 +209,11 @@ def phase_history_messages(
     return messages
 
 
-def static_tools(tools: list[dict[str, Any]] | list[LLMToolSchema] | None) -> BuildTools:
-    llm_tools = normalize_tools(tools) if tools is not None and (not tools or isinstance(tools[0], dict)) else tools
-
+def static_tools(tools: list[LLMToolSchema] | None) -> BuildTools:
     def build_tools(
         _store: MemoryStore,
         _run_id: str | None = None,
     ) -> list[LLMToolSchema] | None:
-        return llm_tools
+        return tools
 
     return build_tools

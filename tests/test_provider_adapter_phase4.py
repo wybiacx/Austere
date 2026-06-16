@@ -19,7 +19,6 @@ from austere.core.llm.messages import (
     LLMToolSchema,
     ReasoningContent,
     TextBlock,
-    normalize_tools,
 )
 from austere.core.llm.openai_responses import (
     OpenAIResponsesLLM,
@@ -153,10 +152,17 @@ def test_phase4_openai_responses_first_party_tool_schemas_are_not_strict_by_defa
         env_allow=[],
         trust=False,
     )
-    schemas = filesystem.schemas() + execution.schemas()
+    tools = [
+        LLMToolSchema(
+            name=definition.name,
+            description=definition.description,
+            input_schema=definition.schema,
+        )
+        for definition in filesystem.list() + execution.list()
+    ]
     response_tools = [
         serialize_tool_schema_to_openai_responses(tool)
-        for tool in normalize_tools(schemas)
+        for tool in tools
         if tool.name in {"read_file", "bash"}
     ]
 

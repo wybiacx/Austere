@@ -35,7 +35,7 @@ def build_react_graph(
         llm_context = AdaptiveHistoryBuilder(
             token_budget=200000,
             prompt_profile=react_profile(),
-            tools=tool_executor.schemas(),
+            tools=tool_executor.llm_tools(),
             token_counter=TiktokenCounter(),
         )
     if compact_context is None:

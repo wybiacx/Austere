@@ -34,6 +34,7 @@ from austere.core.tools.policy import ApprovalMode, PolicyDecision, PolicyRule, 
 from austere.core.tools.providers import (
     MCPToolProvider,
     RiskLevel,
+    ToolDefinition,
     create_default_mcp_server_configs,
     load_mcp_server_configs,
     mcp_config,
@@ -253,8 +254,7 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert definitions[kill_tool].risk == RiskLevel.RUNS_CODE
     assert "tool-managed working directory" in definitions[execution_tool].description
 
-    execution_schema = next(schema for schema in provider.schemas() if schema["function"]["name"] == execution_tool)
-    execution_parameters = execution_schema["function"]["parameters"]["properties"]
+    execution_parameters = definitions[execution_tool].schema["properties"]
     command_description = execution_parameters["command"]["description"]
     explanation_description = execution_parameters["explanation"]["description"]
     background_description = execution_parameters["run_in_background"]["description"]
@@ -275,14 +275,10 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert "bash_output/shell_output" in background_description
     assert "bash_kill/shell_kill" in background_description
 
-    grep_schema = next(schema for schema in provider.schemas() if schema["function"]["name"] == "grep")
-    grep_parameters = grep_schema["function"]["parameters"]["properties"]
+    grep_parameters = definitions["grep"].schema["properties"]
     assert "max_file_size" not in grep_parameters
 
-    list_directory_schema = next(
-        schema for schema in provider.schemas() if schema["function"]["name"] == "list_directory"
-    )
-    list_directory_path = list_directory_schema["function"]["parameters"]["properties"]["path"]["description"]
+    list_directory_path = definitions["list_directory"].schema["properties"]["path"]["description"]
     assert "relative to the current workspace" in list_directory_path
     assert "absolute path under any workspace root" in list_directory_path
     assert "Use . for the current workspace" in list_directory_path
@@ -1023,20 +1019,14 @@ async def test_m2_mcp_provider_discovers_tools_and_invokes_session():
 
     assert definitions[0].name == "calculate"
     assert definitions[0].provider == "mcp"
-    assert provider.schemas() == [
-        {
-            "type": "function",
-            "function": {
-                "name": "calculate",
-                "description": "Calculate.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {"expression": {"type": "string"}},
-                    "required": ["expression"],
-                },
-            },
-        }
-    ]
+    assert definitions[0].description == "Calculate."
+    assert definitions[0].schema == {
+        "type": "object",
+        "properties": {"expression": {"type": "string"}},
+        "required": ["expression"],
+    }
+    assert provider.filtered_list(allowlist=["calculate"]) == definitions
+    assert provider.filtered_list(exclude=["calculate"]) == []
     assert result.status == "ok"
     assert result.text == "4"
     assert session.calls == [("calculate", {"expression": "2 + 2"})]
@@ -1046,7 +1036,7 @@ def test_m2_mcp_provider_requires_connect_before_use():
     provider = MCPToolProvider([{"name": "safe", "command": "unused"}])
 
     with pytest.raises(RuntimeError, match="connect"):
-        provider.schemas()
+        provider.list()
 
 
 def test_m2_mcp_server_config_from_mapping_ignores_unknown_fields():
@@ -1200,7 +1190,7 @@ async def test_m2_mcp_provider_connect_discovers_tools_and_closes(monkeypatch):
     provider = MCPToolProvider([MCPServerConfig(name="safe", command="python", args=["-m", "server"])])
     await provider.connect()
 
-    assert provider.schemas()[0]["function"]["name"] == "calculate"
+    assert provider.list()[0].name == "calculate"
     assert captured["params"].command == "python"
     assert captured["session_args"] == ("read", "write")
     assert captured["initialized"] is True
@@ -1282,7 +1272,7 @@ async def test_m2_mcp_provider_close_resets_state_even_when_aclose_raises():
     provider._exit_stack = FailingStack()
     provider._sessions["safe"] = object()
     provider._tool_map["t"] = "safe"
-    provider._schemas.append({"function": {"name": "t"}})
+    provider._definitions["t"] = ToolDefinition(name="t", description="", schema={})
 
     with pytest.raises(RuntimeError, match="boom"):
         await provider.close()
@@ -1290,7 +1280,7 @@ async def test_m2_mcp_provider_close_resets_state_even_when_aclose_raises():
     assert provider._exit_stack is None
     assert provider._sessions == {}
     assert provider._tool_map == {}
-    assert provider._schemas == []
+    assert provider._definitions == {}
 
     # Second close on a now-reset provider is a no-op (not a double exception).
     await provider.close()

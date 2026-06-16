@@ -942,7 +942,7 @@ class AgentRuntimeV2:
             compact_threshold=self.compact_threshold,
             prompt_profile=react_profile(),
             instruction_layers=self.instruction_layers,
-            tools=self.executor.schemas(),
+            tools=self.executor.llm_tools(),
         )
         compact_context = AdaptiveHistoryBuilder(
             token_budget=self.token_budget,

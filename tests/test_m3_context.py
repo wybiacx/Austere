@@ -762,7 +762,7 @@ async def test_m3_react_graph_compact_triggered_by_token_threshold():
         token_budget=500,
         token_counter=counter,
         compact_threshold=0.3,
-        tools=executor.schemas(),
+        tools=executor.llm_tools(),
     )
     compact_builder = AdaptiveHistoryBuilder(
         token_budget=500,
@@ -822,7 +822,7 @@ async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
                 token_budget=100,
                 compact_threshold=0.5,
                 token_counter=counter,
-                tools=executor.schemas(),
+                tools=executor.llm_tools(),
             ),
             compact_context=AdaptiveHistoryBuilder(
                 token_budget=10000,
@@ -882,7 +882,7 @@ async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
     counter = TiktokenCounter()
     llm = RejectToolSchemaLLM()
     run = Run(id="run_gate_tool_schema", memory=memory)
-    tools = executor.schemas()
+    tools = executor.llm_tools()
     messages = list(memory.items(kind=ItemKind.MESSAGE))
     message_dicts = [item.content for item in messages]
     summary_messages = [llm_user(SUMMARY_HEADER + "short")]

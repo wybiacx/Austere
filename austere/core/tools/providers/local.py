@@ -46,9 +46,6 @@ class LocalToolProvider(ToolProvider):
     def list(self) -> list[ToolDefinition]:
         return list(self._definitions.values())
 
-    def schemas(self) -> list[dict[str, Any]]:
-        return [definition.to_openai_schema() for definition in self.list()]
-
     async def invoke(self, name: str, arguments: dict[str, Any]) -> ToolResult:
         if name not in self._tools:
             return ToolResult(status="error", text=f"unknown tool '{name}'")

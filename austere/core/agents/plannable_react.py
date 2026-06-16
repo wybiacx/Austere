@@ -8,7 +8,7 @@ from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.token_counter import TiktokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm import ModelRouter
-from austere.core.llm.messages import LLMMessage, normalize_tools, tool_observation_to_llm_message
+from austere.core.llm.messages import LLMMessage, LLMToolSchema, tool_observation_to_llm_message
 from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
 from austere.core.orchestration.node import NodeResult
@@ -41,9 +41,6 @@ class ReadOnlyPlanningProvider(ToolProvider):
 
     def list(self) -> list[ToolDefinition]:
         return [definition for definition in self.provider.list() if definition.risk in _PLAN_ALLOWED_RISKS]
-
-    def schemas(self) -> list[dict[str, Any]]:
-        return [definition.to_openai_schema() for definition in self.list()]
 
     async def invoke(self, name: str, arguments: dict[str, Any]) -> ToolResult:
         allowed = {definition.name for definition in self.list()}
@@ -126,14 +123,14 @@ class PlanDraftContextBuilder(ContextBuilder):
         start = _latest_plan_request_index(items, run_id)
         messages = PromptAssembler(self.prompt_profile).render_profile_messages(extra_layers=self.instruction_layers)
         if start is None:
-            tools = self.plan_executor.schemas()
+            tools = self.plan_executor.llm_tools()
             return _plan_context_window(messages, tools, self.token_counter)
 
         prior = _previous_context_store(items[:start], run_id)
         prior_window = await self.prior_context.build(prior, node_id="llm", run_id=run_id)
         messages.extend(_without_system_messages(prior_window.llm_messages))
         messages.extend(_plan_loop_messages(items[start:], run_id))
-        tools = self.plan_executor.schemas()
+        tools = self.plan_executor.llm_tools()
         return _plan_context_window(messages, tools, self.token_counter)
 
 
@@ -206,14 +203,13 @@ def _without_system_messages(messages: list[LLMMessage]) -> list[LLMMessage]:
 
 def _plan_context_window(
     messages: list[LLMMessage],
-    tools: list[dict[str, Any]],
+    tools: list[LLMToolSchema],
     token_counter: TiktokenCounter | None,
 ) -> ContextWindow:
-    llm_tools = normalize_tools(tools)
-    tokens = token_counter.count(messages, llm_tools) if token_counter else 0
+    tokens = token_counter.count(messages, tools) if token_counter else 0
     return ContextWindow(
         llm_messages=messages,
-        llm_tools=llm_tools,
+        llm_tools=tools,
         estimated_tokens=tokens,
         truncation_report=TruncationReport(
             original_tokens=tokens,

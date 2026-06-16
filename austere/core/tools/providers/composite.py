@@ -23,12 +23,6 @@ class CompositeToolProvider(ToolProvider):
             definitions.extend(provider.list())
         return definitions
 
-    def schemas(self) -> list[dict]:
-        schemas: list[dict] = []
-        for provider in self.providers:
-            schemas.extend(provider.schemas())
-        return schemas
-
     async def invoke(self, name: str, arguments: dict) -> ToolResult:
         provider = self._tool_map.get(name)
         if provider is None:

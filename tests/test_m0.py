@@ -5,7 +5,11 @@ import pytest
 from austere.core.agents import build_react_graph
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.llm import SingleModelRouter, StreamChunk
-from austere.core.llm.messages import serialize_llm_message_to_openai_chat, tool_observation_to_llm_message
+from austere.core.llm.messages import (
+    LLMToolSchema,
+    serialize_llm_message_to_openai_chat,
+    tool_observation_to_llm_message,
+)
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.graph import Graph
 from austere.core.orchestration.node import NodeContext
@@ -114,24 +118,25 @@ def test_memory_store_len_and_duplicate_ids():
     assert len(memory) == 1
 
 
-def test_local_provider_exposes_openai_tool_schemas():
+def test_local_provider_exposes_tool_definitions_and_llm_tools():
     provider = _provider()
 
-    assert provider.schemas() == [
-        {
-            "type": "function",
-            "function": {
-                "name": "echo",
-                "description": "Echo text.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {"text": {"type": "string"}},
-                    "required": ["text"],
-                },
-            },
-        }
+    [definition] = provider.list()
+    assert definition.name == "echo"
+    assert definition.description == "Echo text."
+    assert definition.schema == {
+        "type": "object",
+        "properties": {"text": {"type": "string"}},
+        "required": ["text"],
+    }
+
+    assert ToolExecutor(provider).llm_tools() == [
+        LLMToolSchema(
+            name="echo",
+            description="Echo text.",
+            input_schema=definition.schema,
+        )
     ]
-    assert ToolExecutor(provider).schemas() == provider.schemas()
 
 
 @pytest.mark.asyncio

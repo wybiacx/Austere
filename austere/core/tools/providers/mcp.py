@@ -127,7 +127,6 @@ class MCPToolProvider(ToolProvider):
         self._http_clients: list[httpx.AsyncClient] = []
         self._tool_map: dict[str, str] = {}
         self._definitions: dict[str, ToolDefinition] = {}
-        self._schemas: list[dict[str, Any]] = []
 
     async def __aenter__(self) -> MCPToolProvider:
         await self.connect()
@@ -198,26 +197,25 @@ class MCPToolProvider(ToolProvider):
             self._sessions.clear()
             self._tool_map.clear()
             self._definitions.clear()
-            self._schemas.clear()
 
     def list(self) -> list[ToolDefinition]:
         self._ensure_connected()
         return list(self._definitions.values())
 
-    def schemas(
+    def filtered_list(
         self,
         allowlist: list[str] | None = None,
         exclude: list[str] | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[ToolDefinition]:
         self._ensure_connected()
-        schemas = self._schemas
+        definitions = list(self._definitions.values())
         if allowlist is not None:
             allowed = frozenset(allowlist)
-            schemas = [schema for schema in schemas if schema["function"]["name"] in allowed]
+            definitions = [definition for definition in definitions if definition.name in allowed]
         if exclude is not None:
             omitted = frozenset(exclude)
-            schemas = [schema for schema in schemas if schema["function"]["name"] not in omitted]
-        return schemas
+            definitions = [definition for definition in definitions if definition.name not in omitted]
+        return definitions
 
     async def invoke(self, name: str, arguments: dict[str, Any]) -> ToolResult:
         self._ensure_connected()
@@ -246,19 +244,10 @@ class MCPToolProvider(ToolProvider):
                     f"'{existing_server}' and '{config.name}'."
                 )
             self._tool_map[tool.name] = config.name
-            schema = {
-                "type": "function",
-                "function": {
-                    "name": tool.name,
-                    "description": tool.description or "",
-                    "parameters": tool.inputSchema,
-                },
-            }
             risk = self.risk_overrides.get(
                 tool.name,
                 config.risk_overrides.get(tool.name, config.default_risk or self.default_risk),
             )
-            self._schemas.append(schema)
             self._definitions[tool.name] = ToolDefinition(
                 name=tool.name,
                 description=tool.description or "",
