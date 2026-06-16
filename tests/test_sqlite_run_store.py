@@ -4,11 +4,14 @@ import sqlite3
 
 import pytest
 
+from austere.app.attachments import ingest_user_attachments
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.views import build_replay_view
 from austere.core.artifacts import Artifact
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
+from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
+from austere.core.llm.messages import ImageBlock
 from austere.core.persistence import (
     FileMutationOperation,
     PersistenceError,
@@ -856,6 +859,43 @@ def test_sqlite_incremental_artifact_upsert_updates_current_projection(tmp_path)
 
     assert loaded.artifacts[0]["content"] == "v2"
     assert loaded.artifacts[0]["metadata"] == {"version": 2}
+
+
+def test_sqlite_user_attachment_artifact_content_survives_missing_source_file(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="user_attachment", memory=MemoryStore())
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+    run.memory.append_message(ingest_user_attachments("describe", [image_path], run.artifacts))
+    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    image_path.unlink()
+
+    restored = restore_run(store.load(run.id))
+    message = next(restored.memory.items()).content
+    resolved = resolve_artifact_images_for_llm([message], restored.artifacts)
+    image_block = next(block for block in resolved[0].content if isinstance(block, ImageBlock))
+
+    assert image_block.source == "base64"
+    assert image_block.mime_type == "image/png"
+    assert restored.artifacts.get(image_block.artifact_id).content == b"png bytes"
+
+
+def test_sqlite_save_snapshot_preserves_user_attachment_content(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="snapshot_user_attachment", memory=MemoryStore())
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+    run.memory.append_message(ingest_user_attachments("describe", [image_path], run.artifacts))
+    store.save(snapshot_run(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]}))
+    image_path.unlink()
+
+    restored = restore_run(store.load(run.id))
+    message = next(restored.memory.items()).content
+    resolved = resolve_artifact_images_for_llm([message], restored.artifacts)
+    image_block = next(block for block in resolved[0].content if isinstance(block, ImageBlock))
+
+    assert image_block.source == "base64"
+    assert restored.artifacts.get(image_block.artifact_id).content == b"png bytes"
 
 
 def test_sqlite_compact_removes_objects_for_orphan_artifact_entities(tmp_path):

@@ -6,9 +6,11 @@ import inspect
 import json
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from austere.app.attachments import AttachmentInput, ingest_user_attachments
 from austere.core.context import TiktokenCounter
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.memory_store import ItemKind, MemoryStore
@@ -252,14 +254,15 @@ class AgentRuntimeV2:
         if limit > 0:
             self.token_budget = min(self.token_budget, limit)
 
-    def begin_turn(self, user_input: str) -> Run:
+    def begin_turn(self, user_input: str, *, attachments: Sequence[AttachmentInput] | None = None) -> Run:
         self._cancel_pending_tool_calls_before_new_input()
         awaiting_human = is_awaiting_human(self.run.state)
         if self.run.state.data.get("plan", {}).get("active"):
             mark_plan_canceled(self.run.state, "redirected by ordinary user input")
         self.clear_resume_graph()
         self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
-        self.memory.append_message({"role": "user", "content": user_input})
+        user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
+        self.memory.append_message(user_message)
         self.run.state.done = False
         if awaiting_human:
             mark_human_input_ready(self.run.state)
@@ -283,12 +286,13 @@ class AgentRuntimeV2:
         self.run.state.data[RESUME_GRAPH_KEY] = MANUAL_COMPACT_GRAPH
         return self.run
 
-    def begin_plan_turn(self, user_input: str) -> Run:
+    def begin_plan_turn(self, user_input: str, *, attachments: Sequence[AttachmentInput] | None = None) -> Run:
         self._cancel_pending_tool_calls_before_new_input()
         self.clear_resume_graph()
         self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
+        user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
         self.memory.append_message(
-            {"role": "user", "content": user_input},
+            user_message,
             metadata={"node_id": "plan_request", "run_id": self.run.id, "plan": True, "plan_internal": True},
         )
         init_plan_state(self.run.state, user_input)

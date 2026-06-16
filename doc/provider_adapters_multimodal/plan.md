@@ -616,10 +616,10 @@ planner structured output 的 provider-aware 降级路径。测试集中在
 
 目标：从 SDK/REPL 到 context/adapter 完整支持附件和图片。
 
-状态：未落地。Phase 4 已经提前完成 provider-neutral `ImageBlock`、adapter 图片序列化、
-token counter 图片粗估、persistence codec 编解码和 `vision=False` capability 拒绝；但用户入口和
-artifact/object store ingestion 仍未完成。当前 SDK `ask()` / `Client.ask()` 只接受 prompt，
-REPL 也没有 `/attach`、`@image` 或 `@file` 命令。
+状态：已落地。Phase 5 当前只支持图片附件；其它文件/多模态类型会在入口显式拒绝，留待后续
+需要时再设计。实现集中在 SDK/REPL attachments 入口、app 层 ingestion、artifact/object store
+持久化、context projection 的历史附件降级、provider 调用前 artifact image materialization，以及
+plan/structured path 的附件透传。
 
 已具备的前置能力：
 
@@ -630,11 +630,30 @@ REPL 也没有 `/attach`、`@image` 或 `@file` 命令。
 - token counter 对图片做粗略估算，不把 base64 当普通文本直接按长度统计。
 - persistence codec 能保存和恢复 `ImageBlock`。
 
+当前能力：
+
+- SDK / REPL 支持图片附件入口：
+  - `ask(prompt, attachments=[...])`
+  - `Client.ask(prompt, attachments=[...])`
+  - REPL `/attach <path>`
+- 本地图片进入 artifact store；SQLite / FileRunStore 保存路径会把用户附件 bytes 外部化到
+  content-addressed object store，普通 memory/snapshot 不保存 base64 payload。
+- `LLMMessage` 用户消息只保存 prompt、附件摘要和 `ImageBlock(source="artifact")`。
+- Provider 调用前临时把当前 turn 的 artifact image materialize 为 `ImageBlock(source="base64")`；
+  该 materialized block 不写回 memory、context snapshot 或 run snapshot。
+- Context projection 只保留最新用户消息的真实 image block；历史附件默认降级为附件摘要文本，
+  避免后续 turn 重复发送图片 payload。
+- Plan mode 中 `/attach image && /plan ...` 会让 planner 看图；plan approve 后，approved-plan
+  react context 会携带同一附件引用，ReAct 执行阶段也能看图。
+- compact / summary 默认只看到附件摘要，不泄露原始 payload。
+- `vision=False` provider 在 adapter 边界明确拒绝图片输入。
+- LLM record/replay 遇到图片附件时显式 unsupported，避免 base64 进入 fixture hash 或产生
+  不稳定/不完整的 replay 语义。
+
 未落地内容：
 
-- SDK / REPL 附件入口。
-- 文件/图片进入 artifact store 或 content-addressed object store 的 ingestion 流程。
-- compact / summary / replay 针对用户附件的摘要投影策略。
+- 非图片文件、多页文档、音频、视频等其它多模态附件。
+- 图片附件下的 LLM record/replay fixture contract；当前策略是显式失败，不保存 payload。
 
 改动：
 
@@ -643,25 +662,25 @@ REPL 也没有 `/attach`、`@image` 或 `@file` 命令。
   - `Client.ask(prompt, attachments=[...])`
 - REPL：
   - `/attach <path>`
-  - 或 `@image <path>` / `@file <path>` 语法
 - artifact/object store：
-  - 图片/文件进入 artifact store 或 content-addressed object store。
+  - 图片进入 artifact store 或 content-addressed object store。
   - `LLMMessage` 只保存 `artifact_id`、URI、MIME、摘要，不直接保存大块 base64。
 - context projection：
   - 当前 turn 可带真实附件引用。
   - summary/compact/replay 默认只展示附件摘要。
 - adapter：
-  - OpenAI Responses：`input_image` / file id。
+  - OpenAI Responses：`input_image`。
   - OpenAI Chat：`image_url` content part。
   - Anthropic：`image.source`。
 - token counter：
-  - 对图片和文件做 provider-aware 粗估。
+  - 对图片做 provider-aware 粗估。
   - 禁止把 base64 当普通 prompt 文本统计。
 
 退出条件：
 
 - SDK 和 REPL 都能传入图片附件。
-- snapshot/replay 不因 base64 膨胀。
+- snapshot 不因 base64 膨胀。
+- LLM record/replay 遇到图片附件时显式失败，且不把 base64 写入 fixture hash / summary。
 - compact/summary 不泄露附件原始 payload。
 - 不支持 vision 的 provider 能给出明确错误或降级说明。
 
@@ -817,9 +836,13 @@ normalization、`ToolObservation.to_message()` 和 `OpenAICompatibleRecordingLLM
 
 - `ImageBlock`、adapter 图片序列化、token counter 粗估和 persistence codec 已具备。
 - vision-capable provider 正确序列化图片；不支持 vision 的 provider 明确失败或降级。
-- SDK attachments 和 REPL attachments 尚未进入 `LLMMessage` content blocks。
-- artifact-backed image/file 不把 base64 存入普通 memory 的用户入口尚未落地。
-- compact/summary/replay 只展示附件摘要的策略尚未落地。
+- SDK attachments 和 REPL `/attach` 图片会进入 `LLMMessage` content blocks。
+- artifact-backed image 不把 base64 存入普通 memory / snapshot；SQLite 和 FileRunStore 通过
+  content-addressed object store 持久化用户附件 bytes。
+- context projection 会把历史附件降级为摘要文本，只对最新用户消息保留真实 image block。
+- compact/summary 只展示附件摘要。
+- LLM record/replay 对图片附件显式 unsupported；后续若要支持，需要先定义 fixture hash / summary
+  如何使用 content hash、MIME、block 位置等引用信息而不保存 payload。
 
 建议验证命令：
 

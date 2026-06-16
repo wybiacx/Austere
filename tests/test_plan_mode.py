@@ -13,6 +13,7 @@ from austere.core.context.builders.adaptive import SUMMARY_HEADER, AdaptiveHisto
 from austere.core.context.memory_store import MemoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, static_instruction
 from austere.core.llm import SingleModelRouter, StreamChunk
+from austere.core.llm.messages import ImageBlock
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.plan import (
     PlanClarificationAction,
@@ -473,6 +474,31 @@ async def test_react_context_after_approval_filters_plan_internal_history():
     assert "add retry logic" not in rendered
     assert "kept despite plan-prefixed node" in rendered
     assert [message for message in window.messages if message.get("role") == "tool"] == []
+
+
+@pytest.mark.asyncio
+async def test_plan_approval_carries_request_attachment_into_react_context(tmp_path):
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+    runtime = _runtime(tmp_path, llm=FinalPlanLLM())
+    runtime.begin_plan_turn("describe the image", attachments=[image_path])
+    graph = build_plannable_react_graph(
+        runtime.model_router,
+        runtime.executor,
+        plan_review_callback=lambda _request: PlanReviewResult(action="approve"),
+    )
+
+    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
+    window = await graph.context_builder.build(runtime.memory, node_id="llm", run_id=runtime.run.id)
+    approved_messages = [
+        message
+        for message in window.llm_messages
+        if message.role == "user"
+        and any("The user approved this plan" in getattr(block, "text", "") for block in message.content)
+    ]
+
+    assert approved_messages
+    assert any(isinstance(block, ImageBlock) for block in approved_messages[-1].content)
 
 
 def test_plan_pending_tool_cancellation_records_plan_tool_node(tmp_path):

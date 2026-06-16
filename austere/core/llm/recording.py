@@ -28,7 +28,7 @@ from austere.core.llm.chat_completions_compatible import (
     parse_chat_completion_stream_chunk,
     stream_interrupted_error,
 )
-from austere.core.llm.messages import LLMMessage, LLMToolSchema
+from austere.core.llm.messages import ImageBlock, LLMMessage, LLMToolSchema
 
 SCHEMA_VERSION = 1
 _CONTROL_KEYS = frozenset({"provider", "model_name", "api_key", "base_url"})
@@ -235,6 +235,8 @@ def _prepare_chat_completion_recording_request(
 ) -> _PreparedChatCompletionRecordingRequest:
     require_tool_capability(tools, capabilities, messages)
     require_vision_capability(messages, capabilities)
+    if _messages_contain_images(messages):
+        raise RuntimeError("LLM record/replay does not support image attachments")
     openai_messages = _openai_messages(
         messages,
         include_reasoning=should_pass_reasoning_option(capabilities),
@@ -307,6 +309,26 @@ def _request_summary(messages: list[dict], tools: list[dict] | None, kwargs: dic
         "kwargs_keys": sorted(str(key) for key in kwargs),
         "json_mode": response_format_type == "json_object",
     }
+
+
+def _messages_contain_images(messages: list[LLMMessage] | list[dict[str, Any]]) -> bool:
+    for message in messages:
+        if isinstance(message, LLMMessage):
+            blocks = (
+                message.tool_result.content
+                if message.role == "tool" and message.tool_result is not None
+                else message.content
+            )
+            if any(isinstance(block, ImageBlock) for block in blocks):
+                return True
+            continue
+        content = message.get("content")
+        if isinstance(content, list) and any(
+            isinstance(block, dict) and block.get("type") in {"image", "image_url", "input_image"}
+            for block in content
+        ):
+            return True
+    return False
 
 
 def _tool_names(tools: list[dict]) -> list[str]:

@@ -24,6 +24,7 @@ from austere.core.persistence.codec import (
     snapshot_to_dict,
 )
 from austere.core.persistence.errors import SnapshotDecodeError, SnapshotVersionError
+from austere.core.persistence.object_store import ContentObjectStore
 from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot
 from austere.core.tools.approval import ToolApprovalResult
 from austere.core.tools.journal import (
@@ -124,6 +125,7 @@ class FileRunStore:
     def save(self, snapshot: RunSnapshot) -> None:
         run_dir = self._run_dir(snapshot.run_id)
         run_dir.mkdir(parents=True, exist_ok=True)
+        snapshot = _snapshot_with_file_store_attachments(snapshot, run_dir)
         target = run_dir / "snapshot.json"
         tmp = run_dir / "snapshot.json.tmp"
         tmp.write_text(
@@ -146,6 +148,7 @@ class FileRunStore:
             raise SnapshotDecodeError(f"failed to decode saved run {run_id!r}: {exc}") from exc
         if snapshot.schema_version != SNAPSHOT_SCHEMA_VERSION:
             raise SnapshotVersionError(f"unsupported snapshot schema version: {snapshot.schema_version}")
+        _hydrate_file_store_attachments(snapshot, path.parent)
         return snapshot
 
     def list(self) -> list[RunSnapshot]:
@@ -157,6 +160,7 @@ class FileRunStore:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 snapshot = snapshot_from_dict(data)
                 if snapshot.schema_version == SNAPSHOT_SCHEMA_VERSION:
+                    _hydrate_file_store_attachments(snapshot, path.parent)
                     snapshots.append(snapshot)
             except Exception:
                 continue
@@ -212,6 +216,10 @@ class FileRunStore:
     def save_run_checkpoint(self, checkpoint: RunCheckpoint) -> None:
         checkpoint_dir = self._run_dir(checkpoint.run_id) / "checkpoints"
         checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        checkpoint = replace(
+            checkpoint,
+            snapshot=_snapshot_with_file_store_attachments(checkpoint.snapshot, self._run_dir(checkpoint.run_id)),
+        )
         target = checkpoint_dir / f"{checkpoint.sequence:06d}-{checkpoint.checkpoint_id}.json"
         tmp = target.with_suffix(".json.tmp")
         tmp.write_text(
@@ -245,6 +253,7 @@ class FileRunStore:
                     continue
                 checkpoint = _decode_checkpoint(data)
                 if checkpoint.checkpoint_id == checkpoint_id:
+                    _hydrate_file_store_attachments(checkpoint.snapshot, self._run_dir(run_id))
                     return checkpoint
         raise FileNotFoundError(checkpoint_id)
 
@@ -369,6 +378,48 @@ class FileRunStore:
                 error=str(exc),
             )
         return _record_from_snapshot(snapshot, path)
+
+
+def _snapshot_with_file_store_attachments(snapshot: RunSnapshot, run_dir: Path) -> RunSnapshot:
+    artifacts = [_artifact_with_file_store_content(artifact, run_dir) for artifact in snapshot.artifacts]
+    return replace(snapshot, artifacts=artifacts)
+
+
+def _artifact_with_file_store_content(artifact: dict[str, Any], run_dir: Path) -> dict[str, Any]:
+    metadata = dict(artifact.get("metadata") or {})
+    if metadata.get("source") != "user_attachment" or metadata.get("content_encoding") != "bytes":
+        return artifact
+    content = artifact.get("content")
+    if not isinstance(content, bytes):
+        uri = metadata.get("content_uri")
+        if isinstance(uri, str) and uri:
+            content = Path(uri).read_bytes()
+    if not isinstance(content, bytes):
+        return artifact
+    object_hash = ContentObjectStore(run_dir / "objects").put_bytes(content)
+    return {
+        **artifact,
+        "content": None,
+        "metadata": {
+            **metadata,
+            "content_hash": object_hash,
+            "content_store": "file",
+        },
+    }
+
+
+def _hydrate_file_store_attachments(snapshot: RunSnapshot, run_dir: Path) -> None:
+    objects = ContentObjectStore(run_dir / "objects", create=False)
+    for artifact in snapshot.artifacts:
+        metadata = artifact.get("metadata") or {}
+        if (
+            metadata.get("source") == "user_attachment"
+            and metadata.get("content_encoding") == "bytes"
+            and artifact.get("content") is None
+        ):
+            content_hash = metadata.get("content_hash")
+            if isinstance(content_hash, str) and content_hash:
+                artifact["content"] = objects.read_bytes(content_hash)
 
 
 def _record_from_snapshot(snapshot: RunSnapshot, path: Path) -> SavedRunRecord:

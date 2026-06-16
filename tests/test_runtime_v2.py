@@ -15,7 +15,9 @@ from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import ModelCapabilities, SingleModelRouter, StreamChunk
+from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
 from austere.core.llm.errors import LLMStreamInterrupted
+from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.llm_node import LLMNode
@@ -339,6 +341,41 @@ async def test_llm_struct_node_requests_json_object_response_format():
 
 
 @pytest.mark.asyncio
+async def test_llm_struct_node_materializes_artifact_images_before_provider_call():
+    runtime = _make_runtime()
+    artifact = runtime.run.artifacts.put(
+        Artifact(id="image_1", name="image.png", mime_type="image/png", content=b"png bytes")
+    )
+    llm = RecordingStructLLM()
+    node = LLMStructNode("plan_draft", SingleModelRouter(llm))
+    ctx = NodeContext(
+        window=ContextWindow(
+            llm_messages=[
+                LLMMessage(
+                    role="user",
+                    content=[
+                        ImageBlock(source="artifact", artifact_id=artifact.id, mime_type=artifact.mime_type)
+                    ],
+                )
+            ]
+        ),
+        memory=runtime.memory,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="plan_draft",
+        emit=lambda _kind, _payload: None,
+        artifacts=runtime.run.artifacts,
+    )
+
+    await node.run(ctx)
+
+    image_block = next(block for block in llm.calls[0][0][0].content if isinstance(block, ImageBlock))
+    assert image_block.source == "base64"
+    assert image_block.artifact_id == artifact.id
+
+
+@pytest.mark.asyncio
 async def test_llm_struct_node_degrades_when_provider_lacks_json_mode():
     runtime = _make_runtime()
     llm = PromptOnlyStructLLM()
@@ -642,6 +679,49 @@ def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
     assert restored.run.id == runtime.run.id
     assert list(restored.memory.items())[0].content == {"role": "user", "content": "persist me"}
     assert [item.run_id for item in restored.list_saved_runs()] == [snapshot.run_id]
+
+
+def test_runtime_save_run_preserves_user_attachment_content(tmp_path):
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+    )
+    runtime.begin_turn("describe", attachments=[image_path])
+    snapshot = runtime.save_run()
+    image_path.unlink()
+
+    restored = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+    )
+    restored.load_run(snapshot.run_id)
+    message = next(restored.memory.items()).content
+    resolved = resolve_artifact_images_for_llm([message], restored.run.artifacts)
+    image_block = next(block for block in resolved[0].content if isinstance(block, ImageBlock))
+
+    assert image_block.source == "base64"
+    assert restored.run.artifacts.get(image_block.artifact_id).content == b"png bytes"
+
+
+@pytest.mark.asyncio
+async def test_context_builder_does_not_replay_historical_image_attachments(tmp_path):
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+    runtime = _make_runtime()
+    runtime.begin_turn("describe image", attachments=[image_path])
+    runtime.memory.append_message({"role": "assistant", "content": "ok"})
+    runtime.begin_turn("no attachment this time")
+
+    window = await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id)
+    user_messages = [message for message in window.llm_messages if message.role == "user"]
+    historical = next(message for message in user_messages if "describe image" in message.content[0].text)
+    current = user_messages[-1]
+
+    assert not any(isinstance(block, ImageBlock) for block in historical.content)
+    assert any(isinstance(block, TextBlock) and block.text.startswith("Attachments:\n") for block in historical.content)
+    assert not any(isinstance(block, ImageBlock) for block in current.content)
 
 
 def test_runtime_save_run_creates_manual_save_checkpoint(tmp_path):

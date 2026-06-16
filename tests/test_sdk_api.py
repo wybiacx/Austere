@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -7,12 +9,14 @@ from pathlib import Path
 import pytest
 
 import austere
-from austere.api import AustereConfigurationError
+from austere.api import AustereConfigurationError, AustereExecutionError
 from austere.api.results import _result_from_run
 from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 from austere.core.context.memory_store import MemoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.llm import LLMFactory, StreamChunk
+from austere.core.llm.messages import ImageBlock, LLMMessage
+from austere.core.persistence import snapshot_run, snapshot_to_dict
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.call import ToolCall
@@ -37,6 +41,16 @@ class _CountingLLM:
     async def generate_stream(self, messages, tools=None):
         self.count += 1
         yield StreamChunk(delta_type="text", text=f"ok-{self.count}")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+class _CaptureMessagesLLM:
+    def __init__(self):
+        self.messages: list[LLMMessage] = []
+
+    async def generate_stream(self, messages, tools=None):
+        self.messages = list(messages)
+        yield StreamChunk(delta_type="text", text="ok")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
 
@@ -115,6 +129,49 @@ async def test_client_reuses_run_and_memory(monkeypatch):
     assert first.answer == "ok-1"
     assert second.answer == "ok-2"
     assert [message.content for message in second.messages] == ["first", "ok-1", "second", "ok-2"]
+
+
+@pytest.mark.asyncio
+async def test_client_ask_with_image_attachment_materializes_only_for_llm(monkeypatch, tmp_path):
+    image_bytes = b"png bytes"
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(image_bytes)
+    llm = _CaptureMessagesLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+
+    async with austere.Client(provider="local", run_store="memory") as client:
+        result = await client.ask("describe", attachments=[image_path])
+        runtime = client._runtime
+        assert runtime is not None
+        memory_message = list(runtime.memory.items())[-2].content
+        snapshot_text = json.dumps(snapshot_to_dict(snapshot_run(runtime.run)))
+
+    assert result.artifacts[0].name == "image.png"
+    llm_image_blocks = [block for block in llm.messages[-1].content if isinstance(block, ImageBlock)]
+    assert llm_image_blocks == [
+        ImageBlock(
+            source="base64",
+            data=base64.b64encode(image_bytes).decode("ascii"),
+            mime_type="image/png",
+            artifact_id=result.artifacts[0].id,
+        )
+    ]
+    assert isinstance(memory_message, LLMMessage)
+    memory_image_blocks = [block for block in memory_message.content if isinstance(block, ImageBlock)]
+    assert memory_image_blocks[0].source == "artifact"
+    assert memory_image_blocks[0].data == ""
+    assert base64.b64encode(image_bytes).decode("ascii") not in snapshot_text
+
+
+@pytest.mark.asyncio
+async def test_client_ask_rejects_non_image_attachment(monkeypatch, tmp_path):
+    document_path = tmp_path / "doc.txt"
+    document_path.write_text("hello", encoding="utf-8")
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _CaptureMessagesLLM()))
+
+    async with austere.Client(provider="local", run_store="memory") as client:
+        with pytest.raises(AustereExecutionError, match="only image attachments are supported"):
+            await client.ask("read this", attachments=[document_path])
 
 
 @pytest.mark.asyncio

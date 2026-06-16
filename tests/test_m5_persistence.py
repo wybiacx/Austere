@@ -4,9 +4,12 @@ import json
 
 import pytest
 
+from austere.app.attachments import ingest_user_attachments
 from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
+from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
+from austere.core.llm.messages import ImageBlock
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.graph import Edge, Graph
 from austere.core.orchestration.node import NodeContext, NodeResult
@@ -194,6 +197,24 @@ def test_m5_file_run_store_saves_loads_lists_and_deletes(tmp_path):
 
     store.delete("run_m5")
     assert store.list() == []
+
+
+def test_m5_file_run_store_preserves_user_attachment_content_from_snapshot(tmp_path):
+    store = FileRunStore(tmp_path / "runs")
+    run = Run(id="file_user_attachment", memory=MemoryStore())
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+    run.memory.append_message(ingest_user_attachments("describe", [image_path], run.artifacts))
+    store.save(snapshot_run(run, graph_name="react"))
+    image_path.unlink()
+
+    restored = restore_run(store.load(run.id))
+    message = next(restored.memory.items()).content
+    resolved = resolve_artifact_images_for_llm([message], restored.artifacts)
+    image_block = next(block for block in resolved[0].content if isinstance(block, ImageBlock))
+
+    assert image_block.source == "base64"
+    assert restored.artifacts.get(image_block.artifact_id).content == b"png bytes"
 
 
 def test_m5_file_tool_invocation_journal_round_trips_lifecycle(tmp_path):

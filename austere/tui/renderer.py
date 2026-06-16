@@ -68,6 +68,7 @@ def print_help() -> None:
     rows = [
         ("/exit, /quit", "exit the repl"),
         ("/messages", "print memory items"),
+        ("/attach <path>", "attach an image to the next prompt"),
         ("/clear", "clear conversation"),
         ("/stats", "run / step / token stats"),
         ("/compact", "force compact next turn"),

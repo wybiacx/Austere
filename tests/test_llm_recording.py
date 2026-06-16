@@ -449,6 +449,31 @@ async def test_recording_llm_replay_rejects_images_when_vision_capability_disabl
 
 
 @pytest.mark.asyncio
+async def test_recording_llm_replay_does_not_hash_image_payloads(tmp_path):
+    fixture_dir = tmp_path / "fixtures"
+    _write_fixture(fixture_dir / "stream.json", [])
+    llm = OpenAICompatibleRecordingLLM(
+        provider="deepseek",
+        model_name="model",
+        config=LLMRecordingConfig(
+            mode="replay",
+            fixture_name="stream",
+            fixture_dir=fixture_dir,
+            strict=False,
+        ),
+        capabilities=ModelCapabilities(vision=True),
+    )
+
+    with pytest.raises(RuntimeError, match="does not support image attachments"):
+        [
+            _
+            async for _ in llm.generate_stream(
+                [LLMMessage(role="user", content=[ImageBlock(source="base64", data="payload", mime_type="image/png")])]
+            )
+        ]
+
+
+@pytest.mark.asyncio
 async def test_replay_stream_uses_raw_parser_without_real_client(tmp_path):
     fixture_dir = tmp_path / "fixtures"
     _write_fixture(

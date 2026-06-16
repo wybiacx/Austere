@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import logging
+import os
+import tempfile
 import time
 from enum import Enum
+from pathlib import Path
 from typing import Any, Literal
 
 from austere.core.artifacts import Artifact, ArtifactRef, InMemoryArtifactStore
@@ -32,6 +36,9 @@ from austere.core.tools.result import ToolResult
 _ENCODING_KEY = "__austere.core_persistence_encoding__"
 
 _LOG = logging.getLogger(__name__)
+_USER_ATTACHMENT_OBJECT_DIR = Path(
+    os.environ.get("AUSTERE_ATTACHMENT_OBJECT_CACHE", Path(tempfile.gettempdir()) / "austere-attachment-objects")
+)
 
 
 def snapshot_run(
@@ -63,7 +70,10 @@ def snapshot_run(
         updated_at=updated_at if updated_at is not None else now,
         state=_encode_run_state(run.state),
         memory=[_encode_memory_item(item) for item in run.memory.items()],
-        artifacts=[_encode_artifact(artifact) for artifact in run.artifacts.list()],
+        artifacts=[
+            _encode_artifact(artifact, externalize_user_attachment_content=True)
+            for artifact in run.artifacts.list()
+        ],
         steps=[_encode_step(step) for step in run.state.steps],
         events=[_encode_event(event) for event in graph_events],
     )
@@ -569,28 +579,74 @@ def _decode_artifact_entry(data: dict[str, Any]) -> Artifact | ArtifactRef:
     return _decode_artifact_ref(data.get("value", {}))
 
 
-def _encode_artifact(artifact: Artifact) -> dict[str, Any]:
+def _encode_artifact(
+    artifact: Artifact,
+    *,
+    include_user_attachment_content: bool = False,
+    externalize_user_attachment_content: bool = False,
+) -> dict[str, Any]:
+    content = artifact.content
+    metadata = dict(artifact.metadata)
+    if artifact.metadata.get("source") == "user_attachment" and externalize_user_attachment_content:
+        metadata.update(_externalize_user_attachment_content(artifact))
+        content = None
+    elif artifact.metadata.get("source") == "user_attachment" and not include_user_attachment_content:
+        content = None
     return {
         "id": artifact.id,
         "name": artifact.name,
         "kind": artifact.kind,
         "mime_type": artifact.mime_type,
         "uri": artifact.uri,
-        "content": _encode_value(artifact.content),
-        "metadata": _encode_value(artifact.metadata),
+        "content": _encode_value(content),
+        "metadata": _encode_value(metadata),
     }
 
 
 def _decode_artifact(data: dict[str, Any]) -> Artifact:
+    metadata = _decode_value(data.get("metadata", {})) or {}
+    content = _decode_value(data.get("content"))
+    if content is None:
+        content = _load_externalized_user_attachment_content(metadata)
     return Artifact(
         id=str(data.get("id", "")),
         name=str(data.get("name", "")),
         kind=str(data.get("kind", "file")),
         mime_type=str(data.get("mime_type", "")),
         uri=str(data.get("uri", "")),
-        content=_decode_value(data.get("content")),
-        metadata=_decode_value(data.get("metadata", {})) or {},
+        content=content,
+        metadata=metadata,
     )
+
+
+def _externalize_user_attachment_content(artifact: Artifact) -> dict[str, Any]:
+    content = artifact.content
+    if not isinstance(content, bytes):
+        return {}
+    object_hash = hashlib.sha256(content).hexdigest()
+    path = _USER_ATTACHMENT_OBJECT_DIR / "sha256" / object_hash[:2] / object_hash
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(content)
+        os.replace(tmp, path)
+    return {
+        "content_encoding": "bytes",
+        "content_hash": object_hash,
+        "content_uri": str(path),
+    }
+
+
+def _load_externalized_user_attachment_content(metadata: dict[str, Any]) -> bytes | None:
+    if metadata.get("source") != "user_attachment" or metadata.get("content_encoding") != "bytes":
+        return None
+    uri = metadata.get("content_uri")
+    if isinstance(uri, str) and uri:
+        try:
+            return Path(uri).read_bytes()
+        except FileNotFoundError:
+            return None
+    return None
 
 
 def _encode_artifact_ref(ref: ArtifactRef) -> dict[str, Any]:

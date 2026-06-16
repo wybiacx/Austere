@@ -5,6 +5,7 @@ from collections.abc import Callable
 from typing import Any
 
 from austere.core.llm import ModelRouter
+from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
 from austere.core.llm.errors import LLMStreamInterrupted
 from austere.core.llm.messages import LLMMessage, serialize_llm_message_to_openai_chat
 from austere.core.orchestration.node import NodeContext, NodeResult
@@ -46,13 +47,14 @@ class LLMStructNode:
         tool_calls: dict[int, dict[str, Any]] = {}
         usage: dict[str, Any] | None = None
         tools = ctx.window.llm_tools
+        llm_messages = resolve_artifact_images_for_llm(ctx.window.llm_messages, ctx.artifacts)
         structured_metadata: dict[str, Any] = {}
 
         try:
             llm = await self.model_router.acquire(self.id, self.purpose)
             stream_kwargs, structured_metadata = _structured_output_kwargs(llm)
             async for chunk in llm.generate_stream(
-                ctx.window.llm_messages,
+                llm_messages,
                 tools or None,
                 **stream_kwargs,
             ):

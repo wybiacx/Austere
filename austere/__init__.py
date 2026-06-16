@@ -1,5 +1,6 @@
 from austere.api import (
     AskResult,
+    AttachmentSpec,
     AustereAPIError,
     AustereConfigurationError,
     AustereExecutionError,
@@ -13,6 +14,7 @@ from austere.api import (
 
 __all__ = [
     "AskResult",
+    "AttachmentSpec",
     "AustereAPIError",
     "AustereConfigurationError",
     "AustereExecutionError",

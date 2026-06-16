@@ -7,6 +7,7 @@ import time
 import pytest
 
 from austere.app import repl as repl_module
+from austere.app.attachments import ingest_user_attachments
 from austere.app.frontend import NullFrontend, StopSignal
 from austere.app.repl import _handle_command, _print_exit_resume_hint, _refresh_context_status, _run_with_stop
 from austere.app.runners import run_manual_compact_v2
@@ -17,6 +18,7 @@ from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
+from austere.core.llm.messages import ImageBlock, LLMMessage
 from austere.core.persistence import FileMutationOperation, WorkspaceMutation
 from austere.core.runtime.human import HumanStateKey, is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptStateKey
@@ -62,6 +64,16 @@ class BlockingCompactLLM:
             self.started.set()
             await asyncio.sleep(30)
             yield StreamChunk(delta_type="text", text="<summary>unreachable</summary>")
+
+
+class CaptureMessagesLLM:
+    def __init__(self):
+        self.messages: list[LLMMessage] = []
+
+    async def generate_stream(self, messages, tools=None):
+        self.messages = list(messages)
+        yield StreamChunk(delta_type="text", text="ok")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
 
 
 def _install_compact_llm(runtime: AgentRuntimeV2, llm: CompactOnlyLLM) -> None:
@@ -253,6 +265,92 @@ async def test_bare_exit_command_exits(tmp_path):
 
     assert result == "exit"
     assert frontend.info_messages[0] == "Goodbye. You can resume this run with:"
+
+
+@pytest.mark.asyncio
+async def test_attach_command_adds_pending_attachment_and_clear_removes_it(tmp_path):
+    runtime = _runtime(tmp_path)
+    frontend = RecordingFrontend()
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+    pending = []
+
+    await _handle_command(f"/attach {image_path}", runtime, frontend, pending_attachments=pending)
+    await _handle_command("/clear", runtime, frontend, pending_attachments=pending)
+
+    assert pending == []
+    assert frontend.info_messages[0] == "attached: image.png"
+    assert frontend.info_messages[1] == "conversation cleared."
+
+
+@pytest.mark.asyncio
+async def test_attach_command_rejects_non_image_without_pending_attachment(tmp_path):
+    runtime = _runtime(tmp_path)
+    frontend = RecordingFrontend()
+    document_path = tmp_path / "doc.txt"
+    document_path.write_text("hello", encoding="utf-8")
+    pending = []
+
+    await _handle_command(f"/attach {document_path}", runtime, frontend, pending_attachments=pending)
+
+    assert pending == []
+    assert frontend.error_messages == ["file attachments are not supported yet; only image attachments are supported"]
+
+
+@pytest.mark.asyncio
+async def test_plan_command_consumes_pending_attachment(monkeypatch, tmp_path):
+    runtime = _runtime(tmp_path)
+    frontend = RecordingFrontend()
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+    pending = []
+    captured = {}
+
+    async def fake_run_plan(runtime_arg, task, frontend_arg, *, attachments=None):
+        runtime_arg.begin_plan_turn(task, attachments=attachments)
+        captured["attachments"] = attachments
+        return runtime_arg.run
+
+    monkeypatch.setattr(repl_module, "run_plan_v2", fake_run_plan)
+    await _handle_command(f"/attach {image_path}", runtime, frontend, pending_attachments=pending)
+    await _handle_command("/plan describe it", runtime, frontend, pending_attachments=pending)
+
+    assert pending == []
+    assert captured["attachments"]
+    assert captured["attachments"][0].path == image_path
+
+
+@pytest.mark.asyncio
+async def test_repl_sends_pending_attachment_with_next_prompt(tmp_path):
+    runtime = _runtime(tmp_path)
+    llm = CaptureMessagesLLM()
+    runtime.model_router = SingleModelRouter(llm)
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+    frontend = PromptingFrontend([f"/attach {image_path}", "describe it", "/exit"])
+
+    await repl_module.repl_v2(runtime, frontend)
+
+    image_blocks = [block for block in llm.messages[-1].content if isinstance(block, ImageBlock)]
+    assert image_blocks[0].source == "base64"
+    assert image_blocks[0].mime_type == "image/png"
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_transcript_uses_attachment_summary_not_payload(tmp_path):
+    runtime = _runtime(tmp_path)
+    llm = CompactOnlyLLM()
+    _install_compact_llm(runtime, llm)
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+    runtime.memory.append_message(ingest_user_attachments("describe", [image_path], runtime.run.artifacts))
+
+    await run_manual_compact_v2(runtime, RecordingFrontend())
+
+    assert "Attachments:" in llm.transcripts[0]
+    assert "image.png" in llm.transcripts[0]
+    assert "cG5nIGJ5dGVz" not in llm.transcripts[0]
 
 
 @pytest.mark.asyncio

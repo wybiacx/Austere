@@ -7,6 +7,7 @@ from pathlib import Path
 from austere.api.errors import AustereConfigurationError, AustereExecutionError
 from austere.api.results import _result_from_run
 from austere.api.types import AskResult
+from austere.app.attachments import AttachmentInput
 from austere.app.factory import (
     ApprovalSetting,
     HeadlessRuntimeConfig,
@@ -23,6 +24,7 @@ from austere.app.runtime import AgentRuntimeV2
 async def ask(
     prompt: str,
     *,
+    attachments: Sequence[AttachmentInput] | None = None,
     workspace: str | Path | Sequence[str | Path] | None = None,
     provider: ProviderSetting = "deepseek",
     model: str | None = None,
@@ -58,7 +60,7 @@ async def ask(
         autosave=autosave,
         env_file=env_file,
     ) as client:
-        return await client.ask(prompt)
+        return await client.ask(prompt, attachments=attachments)
 
 
 class Client:
@@ -137,11 +139,11 @@ class Client:
             self._closed = True
             self._runtime = None
 
-    async def ask(self, prompt: str) -> AskResult:
+    async def ask(self, prompt: str, *, attachments: Sequence[AttachmentInput] | None = None) -> AskResult:
         runtime = self._require_runtime()
         start_step = len(runtime.run.state.steps)
         try:
-            run = await run_react_v2(runtime, prompt, NULL_FRONTEND)
+            run = await run_react_v2(runtime, prompt, NULL_FRONTEND, attachments=attachments)
         except (KeyboardInterrupt, asyncio.CancelledError):
             raise
         except Exception as exc:

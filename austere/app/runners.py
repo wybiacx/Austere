@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 
+from austere.app.attachments import AttachmentInput
 from austere.app.frontend import NULL_FRONTEND, EventSink
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, AgentRuntimeV2
 from austere.core.agents import build_manual_compact_graph, build_plannable_react_graph
@@ -19,10 +20,12 @@ async def run_react_v2(
     runtime: AgentRuntimeV2,
     user_input: str,
     frontend: EventSink = NULL_FRONTEND,
+    *,
+    attachments: Sequence[AttachmentInput] | None = None,
 ) -> Run:
     try:
         frontend.reset_event_stream()
-        run = runtime.begin_turn(user_input)
+        run = runtime.begin_turn(user_input, attachments=attachments)
         await _execute_with_reason_capture(runtime, run, frontend)
     finally:
         frontend.flush_display()
@@ -33,10 +36,12 @@ async def run_plan_v2(
     runtime: AgentRuntimeV2,
     user_input: str,
     frontend: EventSink = NULL_FRONTEND,
+    *,
+    attachments: Sequence[AttachmentInput] | None = None,
 ) -> Run:
     try:
         frontend.reset_event_stream()
-        run = runtime.begin_plan_turn(user_input)
+        run = runtime.begin_plan_turn(user_input, attachments=attachments)
         await _execute_with_reason_capture(runtime, run, frontend)
     finally:
         frontend.flush_display()

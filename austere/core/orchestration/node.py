@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from austere.core.artifacts import ArtifactStore, InMemoryArtifactStore
 from austere.core.context.memory_store import MemoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.llm.messages import LLMMessage
@@ -23,6 +24,7 @@ class NodeContext:
     step_id: str
     node_id: str
     emit: Callable[[EventKind, dict[str, Any]], None]
+    artifacts: ArtifactStore = field(default_factory=InMemoryArtifactStore)
 
 
 @dataclass

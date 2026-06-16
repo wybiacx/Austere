@@ -12,7 +12,9 @@ import asyncio
 import shlex
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from pathlib import Path
 
+from austere.app.attachments import AttachmentInput, AttachmentSpec, validate_attachment_spec
 from austere.app.frontend import Frontend, StopSignal
 from austere.app.runners import (
     resume_manual_compact_v2,
@@ -47,6 +49,7 @@ async def repl_v2(
 ) -> None:
     if resume_run_id:
         await _load_for_resume(runtime, resume_run_id, frontend)
+    pending_attachments: list[AttachmentInput] = []
     while True:
         try:
             _refresh_context_status(runtime, frontend)
@@ -59,7 +62,12 @@ async def repl_v2(
             continue
 
         if _is_repl_command(user_input):
-            result = await _handle_command(user_input, runtime, frontend)
+            result = await _handle_command(
+                user_input,
+                runtime,
+                frontend,
+                pending_attachments=pending_attachments,
+            )
             if result == "exit":
                 return
             continue
@@ -72,17 +80,33 @@ async def repl_v2(
         # previous plan was cut off. Use /resume to keep going on the
         # same task instead of redirecting.
         frontend.print_blank()
+        attachments = tuple(pending_attachments)
+        memory_len = len(runtime.memory)
         try:
             await _run_with_stop(
                 runtime,
                 frontend,
-                lambda user_input=user_input: run_react_v2(runtime, user_input, frontend),
+                lambda user_input=user_input, attachments=attachments: run_react_v2(
+                    runtime,
+                    user_input,
+                    frontend,
+                    attachments=attachments,
+                ),
             )
+            pending_attachments.clear()
         except Exception as exc:
+            if len(runtime.memory) > memory_len:
+                pending_attachments.clear()
             frontend.print_error(str(exc))
 
 
-async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Frontend) -> str | None:
+async def _handle_command(
+    user_input: str,
+    runtime: AgentRuntimeV2,
+    frontend: Frontend,
+    *,
+    pending_attachments: list[AttachmentInput] | None = None,
+) -> str | None:
     cmd = user_input.lower().split()[0]
     parts = user_input.split()
     if cmd in ("/exit", "/quit", "exit", "quit") and len(parts) == 1:
@@ -91,11 +115,16 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
     if cmd == "/help":
         frontend.print_help()
         return None
+    if cmd == "/attach":
+        _handle_attach_command(user_input, pending_attachments, frontend)
+        return None
     if cmd == "/messages":
         frontend.print_messages(build_messages_view(runtime.memory))
         return None
     if cmd == "/clear":
         runtime.clear_memory()
+        if pending_attachments is not None:
+            pending_attachments.clear()
         frontend.print_info("conversation cleared.")
         frontend.print_blank()
         return None
@@ -127,9 +156,24 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
             frontend.print_blank()
             return None
         frontend.print_blank()
+        attachments = tuple(pending_attachments or ())
+        memory_len = len(runtime.memory)
         try:
-            await _run_with_stop(runtime, frontend, lambda task=task: run_plan_v2(runtime, task, frontend))
+            await _run_with_stop(
+                runtime,
+                frontend,
+                lambda task=task, attachments=attachments: run_plan_v2(
+                    runtime,
+                    task,
+                    frontend,
+                    attachments=attachments,
+                ),
+            )
+            if pending_attachments is not None:
+                pending_attachments.clear()
         except Exception as exc:
+            if pending_attachments is not None and len(runtime.memory) > memory_len:
+                pending_attachments.clear()
             frontend.print_error(str(exc))
         return None
     if cmd == "/tools":
@@ -198,6 +242,40 @@ async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend: Fr
         return None
     frontend.print_error(f"unknown command: {cmd}. type /help for available commands.")
     return None
+
+
+def _handle_attach_command(
+    user_input: str,
+    pending_attachments: list[AttachmentInput] | None,
+    frontend: Frontend,
+) -> None:
+    if pending_attachments is None:
+        frontend.print_error("/attach is only available in the interactive REPL.")
+        return
+    try:
+        parts = shlex.split(user_input)
+    except ValueError as exc:
+        frontend.print_error(str(exc))
+        return
+    if len(parts) != 2:
+        frontend.print_info("usage: /attach <path>")
+        frontend.print_blank()
+        return
+    path = Path(parts[1]).expanduser()
+    if not path.exists():
+        frontend.print_error(f"attachment not found: {path}")
+        return
+    if not path.is_file():
+        frontend.print_error(f"attachment is not a file: {path}")
+        return
+    try:
+        spec = validate_attachment_spec(AttachmentSpec(path=path))
+    except (FileNotFoundError, ValueError) as exc:
+        frontend.print_error(str(exc))
+        return
+    pending_attachments.append(spec)
+    frontend.print_info(f"attached: {path.name}")
+    frontend.print_blank()
 
 
 async def _handle_rollback(parts: list[str], runtime: AgentRuntimeV2, frontend: Frontend) -> None:

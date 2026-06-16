@@ -96,7 +96,10 @@ class RunDataStore:
             state_hash = self._upsert_state(conn, _encode_run_state(run.state))
             self._set_current_state(conn, state_hash)
             memory = [_encode_memory_item(item) for item in run.memory.items()]
-            artifacts = [_encode_artifact(artifact) for artifact in run.artifacts.list()]
+            artifacts = [
+                _encode_artifact(artifact, include_user_attachment_content=True)
+                for artifact in run.artifacts.list()
+            ]
             steps = [_encode_step(step, input_mode="metadata") for step in run.state.steps]
             events = self._encoded_durable_events_from_run(run)
             self._replace_current_refs(conn, memory, artifacts, steps, events)
@@ -186,7 +189,10 @@ class RunDataStore:
                 state_hash=state_hash,
             )
             memory = [_encode_memory_item(item) for item in run.memory.items()]
-            artifacts = [_encode_artifact(artifact) for artifact in run.artifacts.list()]
+            artifacts = [
+                _encode_artifact(artifact, include_user_attachment_content=True)
+                for artifact in run.artifacts.list()
+            ]
             steps = [_encode_step(step, input_mode="metadata") for step in run.state.steps]
             events = self._encoded_durable_events_from_run(run)
             self._replace_checkpoint_refs(conn, checkpoint_id, memory, artifacts, steps, events)
@@ -647,14 +653,24 @@ class RunDataStore:
         return entity_hash
 
     def _upsert_artifact_entity(self, conn: sqlite3.Connection, artifact: dict[str, Any]) -> str:
-        content_hash = self.objects.put_json(artifact.get("content"))
+        metadata = artifact.get("metadata") or {}
+        content = artifact.get("content")
+        if metadata.get("source") == "user_attachment" and content is None:
+            uri = metadata.get("content_uri")
+            if isinstance(uri, str) and uri:
+                content = Path(uri).read_bytes()
+        if metadata.get("source") == "user_attachment" and isinstance(content, bytes):
+            content_hash = self.objects.put_bytes(content)
+            metadata = {**metadata, "content_encoding": "bytes"}
+        else:
+            content_hash = self.objects.put_json(content)
         entity = {
             "id": str(artifact["id"]),
             "name": str(artifact.get("name", "")),
             "kind": str(artifact.get("kind", "file")),
             "mime_type": str(artifact.get("mime_type", "")),
             "uri": str(artifact.get("uri", "")),
-            "metadata": artifact.get("metadata") or {},
+            "metadata": metadata,
             "content_hash": content_hash,
         }
         entity_hash = _stable_hash({"kind": "artifact", **entity})
@@ -801,14 +817,20 @@ class RunDataStore:
         }
 
     def _artifact_from_row(self, row: sqlite3.Row) -> dict[str, Any]:
+        metadata = _json_load(row["metadata_json"], {})
+        content_hash = str(row["content_hash"])
+        if metadata.get("content_encoding") == "bytes":
+            content = self.objects.read_bytes(content_hash)
+        else:
+            content = self.objects.read_json(content_hash)
         return {
             "id": str(row["artifact_id"]),
             "name": str(row["name"]),
             "kind": str(row["kind"]),
             "mime_type": str(row["mime_type"]),
             "uri": str(row["uri"]),
-            "content": self.objects.read_json(str(row["content_hash"])),
-            "metadata": _json_load(row["metadata_json"], {}),
+            "content": content,
+            "metadata": metadata,
         }
 
     def _step_from_row(self, row: sqlite3.Row) -> dict[str, Any]:

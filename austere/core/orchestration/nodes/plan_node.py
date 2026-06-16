@@ -6,8 +6,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any
 
+from austere.core.context.memory_store import ItemKind
 from austere.core.llm import ModelRouter
-from austere.core.llm.messages import LLMMessage, TextBlock, serialize_llm_message_to_openai_chat
+from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock, serialize_llm_message_to_openai_chat
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
 from austere.core.orchestration.nodes.tool_node import ToolNode
@@ -153,6 +154,7 @@ class PlanReviewNode:
             mark_plan_approved(ctx.state, plan_text)
             return _message_result(
                 APPROVED_PLAN_MESSAGE.format(plan_text=plan_text).strip(),
+                attachment_blocks=_plan_request_attachment_blocks(ctx),
                 message_metadata={0: {"react_context": True, "plan_approved": True, "approved_plan": plan_text}},
                 output_text="plan approved",
                 outcome="approved",
@@ -239,14 +241,40 @@ def _user_message(content: str) -> LLMMessage:
     return LLMMessage(role="user", content=[TextBlock(content)] if content else [])
 
 
+def _plan_request_attachment_blocks(ctx: NodeContext) -> list[TextBlock | ImageBlock]:
+    plan = get_plan_state(ctx.state)
+    request = str(plan.get("request") or "")
+    for item in reversed(list(ctx.memory.items(kind=ItemKind.MESSAGE))):
+        if item.metadata.get("node_id") != "plan_request" or item.metadata.get("run_id") != ctx.run_id:
+            continue
+        message = item.content if isinstance(item.content, LLMMessage) else None
+        if message is None or message.role != "user":
+            continue
+        blocks: list[TextBlock | ImageBlock] = []
+        for block in message.content:
+            if isinstance(block, ImageBlock):
+                blocks.append(block)
+            elif isinstance(block, TextBlock) and block.text.startswith("Attachments:\n"):
+                blocks.append(block)
+        request_matches = not request or any(
+            isinstance(block, TextBlock) and request in block.text for block in message.content
+        )
+        if blocks and request_matches:
+            return blocks
+    return []
+
+
 def _message_result(
     content: str,
     *,
+    attachment_blocks: list[TextBlock | ImageBlock] | None = None,
     message_metadata: dict[int, dict[str, Any]],
     output_text: str,
     outcome: str,
 ) -> NodeResult:
     message = _user_message(content)
+    if attachment_blocks:
+        message = replace(message, content=[*message.content, *attachment_blocks])
     return NodeResult(
         llm_messages=[message],
         messages=[serialize_llm_message_to_openai_chat(message)],

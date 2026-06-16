@@ -116,6 +116,7 @@ class GraphEngine:
                     step_id=step_id,
                     node_id=node_id,
                     emit=emit,
+                    artifacts=run.artifacts,
                 )
             )
         except Exception as exc:

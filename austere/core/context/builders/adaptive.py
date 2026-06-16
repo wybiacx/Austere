@@ -9,6 +9,7 @@ from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.token_counter import TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.messages import (
+    ImageBlock,
     LLMMessage,
     LLMToolSchema,
     TextBlock,
@@ -53,11 +54,28 @@ def _project_items(
 
     projected: list[LLMMessage] = []
     for index, message in enumerate(messages):
+        if _is_historical_user_message_with_attachments(message, index + message_offset, current_user_index):
+            message = _strip_image_blocks(message)
         if not _should_preserve_reasoning(message, index + message_offset, current_user_index, has_active_tool_chain):
             message = _strip_reasoning(message)
         if _is_legal_llm_message(message):
             projected.append(message)
     return projected
+
+
+def _is_historical_user_message_with_attachments(
+    message: LLMMessage,
+    index: int,
+    current_user_index: int | None,
+) -> bool:
+    return current_user_index is not None and index < current_user_index and message.role == "user"
+
+
+def _strip_image_blocks(message: LLMMessage) -> LLMMessage:
+    content = [block for block in message.content if not isinstance(block, ImageBlock)]
+    if len(content) == len(message.content):
+        return message
+    return replace(message, content=content)
 
 
 def _strip_reasoning(message: LLMMessage) -> LLMMessage:
