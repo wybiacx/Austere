@@ -667,7 +667,8 @@ plan/structured path 的附件透传。
   - `LLMMessage` 只保存 `artifact_id`、URI、MIME、摘要，不直接保存大块 base64。
 - context projection：
   - 当前 turn 可带真实附件引用。
-  - summary/compact/replay 默认只展示附件摘要。
+  - summary/compact/run replay 默认只展示附件摘要；LLM record/replay 的图片附件 fixture
+    contract 留到后续阶段，当前显式失败且不保存 payload。
 - adapter：
   - OpenAI Responses：`input_image`。
   - OpenAI Chat：`image_url` content part。
