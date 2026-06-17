@@ -34,6 +34,7 @@ def main() -> int:
 def _run(command: list[str]) -> None:
     env = os.environ.copy()
     env.setdefault("UV_CACHE_DIR", ".cache/uv")
+    env["AUSTERE_BUILD_CYTHON"] = "1"
     print("+ " + " ".join(command))
     subprocess.run(command, cwd=ROOT, env=env, check=True)
 

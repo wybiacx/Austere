@@ -182,10 +182,11 @@ uv run python scripts/clean_build.py --include-dist
 uv run python scripts/clean_build.py --dry-run --include-dist
 ```
 
-如果直接运行 `uv build --wheel`，构建本身也可用，但建议随后手动检查：
+如果直接运行 `uv build --wheel`，不会触发 Cython 编译，产物是纯 Python wheel。
+必须通过 `build_wheel.py` 或设置环境变量来生成 Cython 平台 wheel：
 
 ```bash
-uv build --wheel
+AUSTERE_BUILD_CYTHON=1 uv build --wheel
 uv run python scripts/check_platform_wheel.py dist
 ```
 

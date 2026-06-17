@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import multiprocessing
+import os
 from pathlib import Path
 
 from Cython.Build import cythonize
 from Cython.Compiler import Options
 from setuptools import setup
 from setuptools.command.build_py import build_py
+
+_NPROC = max(1, multiprocessing.cpu_count())
+_BUILD_CYTHON = os.environ.get("AUSTERE_BUILD_CYTHON", "").strip() == "1"
 
 COMPILED_PATTERNS = (
     "austere/core/**/*.py",
@@ -51,7 +56,12 @@ def compiled_sources() -> list[str]:
     return sources
 
 
-COMPILED_SOURCES = compiled_sources()
+if _BUILD_CYTHON:
+    COMPILED_SOURCES = compiled_sources()
+    # Parallelize C compilation (.c -> .so) via setuptools/distutils
+    os.environ.setdefault("MAKEFLAGS", f"-j{_NPROC}")
+else:
+    COMPILED_SOURCES = []
 COMPILED_MODULES = {
     Path(source).with_suffix("").as_posix().replace("/", ".")
     for source in COMPILED_SOURCES
@@ -68,8 +78,8 @@ class BuildPyWithoutCompiledSources(build_py):
         ]
 
 
-setup(
-    ext_modules=cythonize(
+if _BUILD_CYTHON:
+    ext_modules = cythonize(
         COMPILED_SOURCES,
         compiler_directives={
             "language_level": "3",
@@ -79,6 +89,12 @@ setup(
         },
         annotate=False,
         build_dir="build/cython",
-    ),
+        nthreads=_NPROC,
+    )
+else:
+    ext_modules = []
+
+setup(
+    ext_modules=ext_modules,
     cmdclass={"build_py": BuildPyWithoutCompiledSources},
 )

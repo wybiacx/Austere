@@ -117,10 +117,12 @@ uv run python scripts/build_wheel.py
 
 The build helper cleans stale build outputs, runs `uv build --wheel --out-dir
 dist`, then validates the result with `scripts/check_platform_wheel.py`.
-Temporary builds can use `--out-dir build/wheel-check`. Raw `uv build --wheel`
-is still valid, but follow it with:
+Temporary builds can use `--out-dir build/wheel-check`. Bare `uv build --wheel`
+does **not** trigger Cython compilation — it produces a pure-Python wheel
+unless `AUSTERE_BUILD_CYTHON=1` is set. To manually build a Cython wheel:
 
 ```bash
+AUSTERE_BUILD_CYTHON=1 uv build --wheel
 uv run python scripts/check_platform_wheel.py dist
 ```
 
