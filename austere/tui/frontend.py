@@ -84,6 +84,12 @@ _NO_VERTICAL_PANEL_BOX = box.Box("────\n    \n────\n    \n──
 _CONTEXT_STATUS_RIGHT_PADDING = 4
 
 
+def _prompt_continuation(width: int, line_number: int, is_soft_wrap: int) -> str:
+    """Return whitespace matching the width of the primary prompt so continuation lines
+    stay visually aligned with the first line."""
+    return " " * width
+
+
 class TerminalFrontend:
     """Concrete `Frontend` implementation for the local terminal REPL."""
 
@@ -127,6 +133,7 @@ class TerminalFrontend:
                 return await session.prompt_async(
                     prompt_text,
                     key_bindings=self._read_prompt_keys(allow_rollback_shortcut=allow_rollback_shortcut),
+                    prompt_continuation=_prompt_continuation,
                 )
             finally:
                 with without_output_margin(console):
@@ -471,6 +478,10 @@ class TerminalFrontend:
         def _clear_input(event):
             event.current_buffer.reset()
             event.app.invalidate()
+
+        @kb.add("c-j")
+        def _insert_newline(event):
+            event.current_buffer.insert_text("\n")
 
         if allow_rollback_shortcut:
 
