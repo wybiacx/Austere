@@ -592,7 +592,11 @@ async def test_manual_compact_cancels_pending_tools_before_summary(tmp_path):
                 "role": "assistant",
                 "content": None,
                 "tool_calls": [
-                    ToolCall(id="call_1", name="echo", arguments='{"text": "pending"}').to_openai_tool_call()
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "echo", "arguments": '{"text": "pending"}'},
+                    }
                 ],
             }
         )

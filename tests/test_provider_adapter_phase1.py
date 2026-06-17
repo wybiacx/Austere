@@ -27,7 +27,6 @@ from austere.core.llm.messages import (
     LLMToolCall,
     LLMToolResult,
     TextBlock,
-    llm_tool_call_to_runtime_tool_call,
     normalize_tools,
     serialize_llm_messages_to_openai_chat,
 )
@@ -107,30 +106,6 @@ def test_phase1_tool_schema_normalizes_openai_function_schema():
     assert schema.name == "echo"
     assert schema.description == "Echo text."
     assert schema.input_schema == {"type": "object", "properties": {"text": {"type": "string"}}}
-
-
-def test_phase1_llm_tool_call_to_runtime_tool_call_preserves_json_string_contract():
-    [message] = llm_messages_from_dicts(
-        [
-            {
-                "role": "assistant",
-                "content": None,
-                "tool_calls": [
-                    {
-                        "id": "call_1",
-                        "type": "function",
-                        "function": {"name": "echo", "arguments": '{"text":"hi"}'},
-                    }
-                ],
-            }
-        ]
-    )
-
-    runtime_call = llm_tool_call_to_runtime_tool_call(message.tool_calls[0])
-
-    assert runtime_call.id == "call_1"
-    assert runtime_call.name == "echo"
-    assert runtime_call.arguments == '{"text":"hi"}'
 
 
 def test_phase1_anthropic_serializer_moves_system_and_regroups_tool_results():

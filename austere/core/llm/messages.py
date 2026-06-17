@@ -4,7 +4,6 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from austere.core.tools.call import ToolCall
 from austere.core.tools.observation import ToolObservation
 
 
@@ -97,14 +96,6 @@ def normalize_tool_schema(tool: dict[str, Any]) -> LLMToolSchema:
         input_schema=dict(tool.get("input_schema") or tool.get("schema") or {}),
         raw=dict(tool),
     )
-
-
-def llm_tool_call_to_runtime_tool_call(call: LLMToolCall) -> ToolCall:
-    raw = call.raw or _openai_tool_call_from_llm(call)
-    arguments = _raw_openai_arguments(raw)
-    if arguments is None:
-        arguments = json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
-    return ToolCall(id=call.id, name=call.name, arguments=arguments, raw=raw)
 
 
 def tool_observation_to_llm_message(observation: ToolObservation) -> LLMMessage:
@@ -250,14 +241,6 @@ def _looks_like_openai_tool_call(raw: dict[str, Any]) -> bool:
 def _looks_like_openai_tool_schema(raw: dict[str, Any]) -> bool:
     function = raw.get("function") if isinstance(raw, dict) else None
     return raw.get("type") == "function" and isinstance(function, dict) and "name" in function
-
-
-def _raw_openai_arguments(raw: dict[str, Any]) -> str | None:
-    function = raw.get("function") if isinstance(raw, dict) else None
-    if not isinstance(function, dict):
-        return None
-    arguments = function.get("arguments")
-    return arguments if isinstance(arguments, str) else None
 
 
 def _blocks_to_openai_content(blocks: list[ContentBlock]) -> Any:

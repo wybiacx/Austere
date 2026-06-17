@@ -44,7 +44,7 @@ class LLMNode:
         reasoning = ""
         reasoning_metadata: dict[str, Any] = {}
         reasoning_details: list[dict[str, Any]] | None = None
-        tool_calls: dict[int, dict[str, Any]] = {}
+        tool_calls: dict[int, dict[str, str]] = {}
         usage: dict[str, Any] | None = None
         tools = ctx.window.llm_tools
         llm_messages = resolve_artifact_images_for_llm(ctx.window.llm_messages, ctx.artifacts)
@@ -63,11 +63,11 @@ class LLMNode:
                 elif chunk.delta_type == "tool_call":
                     tc = tool_calls.setdefault(
                         chunk.tool_index,
-                        {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                        {"id": "", "name": "", "arguments": ""},
                     )
                     tc["id"] += chunk.tool_id
-                    tc["function"]["name"] += chunk.tool_name
-                    tc["function"]["arguments"] += chunk.tool_args
+                    tc["name"] += chunk.tool_name
+                    tc["arguments"] += chunk.tool_args
                 elif chunk.delta_type == "done":
                     usage = chunk.usage
                     reasoning_details = chunk.reasoning_details
@@ -102,17 +102,17 @@ class LLMNode:
                 stop=True,
             )
 
-        raw_tool_calls = list(tool_calls.values())
-        pending_tool_calls = [
-            ToolCall(
-                id=tc["id"],
-                name=tc["function"]["name"],
-                arguments=tc["function"]["arguments"],
-                raw=tc,
-            )
-            for tc in raw_tool_calls
-        ]
-        llm_tool_calls = [_llm_tool_call_from_runtime(call) for call in pending_tool_calls]
+        pending_tool_calls: list[ToolCall] = []
+        llm_tool_calls: list[LLMToolCall] = []
+        for tc in tool_calls.values():
+            try:
+                args = json.loads(tc["arguments"] or "{}")
+            except json.JSONDecodeError:
+                args = {"_raw": tc["arguments"] or ""}
+            if not isinstance(args, dict):
+                args = {"value": args}
+            pending_tool_calls.append(ToolCall(id=tc["id"], name=tc["name"], arguments=tc["arguments"]))
+            llm_tool_calls.append(LLMToolCall(id=tc["id"], name=tc["name"], arguments=args))
         message = _assistant_message(
             content=content,
             reasoning=reasoning,
@@ -219,16 +219,6 @@ def _assistant_message(
         reasoning=reasoning_content,
         tool_calls=tool_calls or [],
     )
-
-
-def _llm_tool_call_from_runtime(call: ToolCall) -> LLMToolCall:
-    try:
-        arguments = json.loads(call.arguments or "{}")
-    except json.JSONDecodeError:
-        arguments = {"_raw": call.arguments or ""}
-    if not isinstance(arguments, dict):
-        arguments = {"value": arguments}
-    return LLMToolCall(id=call.id, name=call.name, arguments=arguments, raw=call.raw)
 
 
 def _is_legal_llm_message(message: LLMMessage) -> bool:

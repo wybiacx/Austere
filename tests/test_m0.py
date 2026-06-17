@@ -95,11 +95,8 @@ async def test_m0_react_graph_runs_llm_tool_loop():
     tool_step = result.state.steps[2]
     final_llm = result.state.steps[4]
     assert first_llm.output.tool_calls[0].name == "echo"
-    assert first_llm.output.tool_calls[0].to_openai_tool_call() == {
-        "id": "call_1",
-        "type": "function",
-        "function": {"name": "echo", "arguments": '{"text": "hello"}'},
-    }
+    assert first_llm.output.tool_calls[0].id == "call_1"
+    assert first_llm.output.tool_calls[0].arguments == '{"text": "hello"}'
     observation = tool_step.output.tool_observations[0]
     assert observation.result.status == "ok"
     assert serialize_llm_message_to_openai_chat(tool_observation_to_llm_message(observation)) == {

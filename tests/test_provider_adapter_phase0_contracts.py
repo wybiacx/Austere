@@ -220,11 +220,6 @@ async def test_phase0_llm_node_aggregates_tool_call_contract_and_preserves_activ
             id="call_1",
             name="echo",
             arguments='{"text":"hello"}',
-            raw={
-                "id": "call_1",
-                "type": "function",
-                "function": {"name": "echo", "arguments": '{"text":"hello"}'},
-            },
         )
     ]
     assert [serialize_llm_message_to_openai_chat(message) for message in result.llm_messages] == [
@@ -233,7 +228,13 @@ async def test_phase0_llm_node_aggregates_tool_call_contract_and_preserves_activ
             "content": None,
             "reasoning_content": "need echo",
             "reasoning_details": [{"type": "summary", "text": "tool needed"}],
-            "tool_calls": [result.tool_calls[0].to_openai_tool_call()],
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "echo", "arguments": '{"text":"hello"}'},
+                }
+            ],
         }
     ]
     assert events == [

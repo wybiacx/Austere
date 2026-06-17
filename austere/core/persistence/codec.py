@@ -483,7 +483,6 @@ def _encode_tool_call(call: ToolCall) -> dict[str, Any]:
         "id": call.id,
         "name": call.name,
         "arguments": call.arguments,
-        "raw": _encode_value(call.raw),
     }
 
 
@@ -492,7 +491,6 @@ def _decode_tool_call(data: dict[str, Any]) -> ToolCall:
         id=str(data.get("id", "")),
         name=str(data.get("name", "")),
         arguments=str(data.get("arguments", "")),
-        raw=_decode_value(data.get("raw", {})) or {},
     )
 
 

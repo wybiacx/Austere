@@ -136,7 +136,7 @@ def build_openai_responses_request(
             if capabilities is not None and not should_pass_reasoning_option(capabilities):
                 ignored[key] = value
             else:
-                payload[key] = value
+                payload["reasoning"] = {**payload.get("reasoning", {}), **value}
         elif key == "extra_body" and isinstance(value, dict):
             ignored[key] = value
         elif key == "parallel_tool_calls":
