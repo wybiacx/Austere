@@ -16,8 +16,10 @@ from rich.markdown import (
 )
 from rich.rule import Rule
 from rich.segment import Segment
+from rich.syntax import Syntax
 from rich.table import Table
-from rich.text import Text
+
+from austere.tui.theme import PALETTE
 
 
 class CompactParagraph(Paragraph):
@@ -46,14 +48,28 @@ class CompactHorizontalRule(HorizontalRule):
 
 
 class CompactCodeBlock(CodeBlock):
-    """Render fenced Markdown code as plain text instead of syntax highlighting."""
+    """Render fenced Markdown code with Pygments syntax highlighting.
+
+    ``self.lexer_name`` is set by Rich from the fence info string
+    (e.g. `` ```python `` → ``"python"``).  Bare fences default to
+    ``"text"``, which ``Syntax`` renders as plain text.
+    """
 
     new_line = False
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         code = str(self.text).rstrip()
-        if code:
-            yield Text(code, style="markdown.code_block")
+        if not code:
+            return
+        yield Syntax(
+            code,
+            self.lexer_name,
+            theme=self.theme,
+            background_color=PALETTE["code_bg"],
+            line_numbers=False,
+            word_wrap=True,
+            padding=(1, 0, 1, 1),
+        )
 
 
 class CompactTableElement(TableElement):
@@ -104,6 +120,26 @@ class CompactMarkdown(Markdown):
         "list_item_open": CompactListItem,
         "table_open": CompactTableElement,
     }
+
+    def __init__(
+        self,
+        markup: str,
+        code_theme: str = "ansi_dark",
+        justify: str | None = None,
+        style: str = "none",
+        hyperlinks: bool = True,
+        inline_code_lexer: str | None = None,
+        inline_code_theme: str | None = None,
+    ) -> None:
+        super().__init__(
+            markup,
+            code_theme=code_theme,
+            justify=justify,
+            style=style,
+            hyperlinks=hyperlinks,
+            inline_code_lexer=inline_code_lexer,
+            inline_code_theme=inline_code_theme,
+        )
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         pending_line: Segment | None = None

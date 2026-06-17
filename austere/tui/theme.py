@@ -19,6 +19,8 @@ PALETTE = {
     "warning": "#dcb870",
     "danger": "#d07060",
     "code_fg": "#dcd8cc",
+    "code_bg": "#1c1a18",
+    "inline_code": "#a6cce0",
 }
 
 
@@ -45,7 +47,6 @@ ATELIER_THEME = Theme(
         "left_rule.warning": PALETTE["warning"],
         "left_rule.danger": PALETTE["danger"],
         "code": f"{PALETTE['code_fg']}",
-        "inline_code": f"{PALETTE['warning']} bold",
         # diff: 增删行用低饱和背景；行内真正变化的片段再用更亮背景强调。
         "diff.add": "default on #003806",
         "diff.add.gutter": f"{PALETTE['muted']} on #003806",
@@ -78,8 +79,8 @@ ATELIER_THEME = Theme(
         "markdown.item.number": "default",
         "markdown.link": "default",
         "markdown.link_url": "default",
-        "markdown.code": "default",
-        "markdown.code_block": "default",
+        "markdown.code": f"{PALETTE['inline_code']} bold",
+        "markdown.code_block": f"default on {PALETTE['code_bg']}",
         "markdown.block_quote": "default",
         "markdown.hr": "default",
         "markdown.table.border": "default",
