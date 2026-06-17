@@ -254,7 +254,8 @@ async def test_headless_runtime_starts_with_multimodal_providers(monkeypatch, tm
     await runtime.start(approval_callback=None)
     try:
         assert captured["provider"] == provider
-        assert runtime.token_budget == 200_000
+        expected_budget = 1_000_000 if provider == "anthropic" else 200_000
+        assert runtime.token_budget == expected_budget
     finally:
         await runtime.close()
 

@@ -340,7 +340,7 @@ def test_phase1_anthropic_config_and_cli_are_registered(monkeypatch):
 
     assert args.provider == "anthropic"
     assert resolve_model_name("anthropic", None) == "claude-sonnet-4-5"
-    assert resolve_token_budget("anthropic", None) == 200_000
+    assert resolve_token_budget("anthropic", None) == 1_000_000
     assert config["provider"] == "anthropic"
     assert config["api_key"] == "test-key"
     assert config["base_url"] == "https://api.anthropic.com"

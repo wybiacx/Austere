@@ -477,7 +477,7 @@ class AnthropicMessagesLLM(BaseLLM):
                 vision=True,
                 stream_usage=True,
                 parallel_tool_calls=True,
-                context_window=200_000,
+                context_window=1_000_000,
             ),
             **kwargs,
         )

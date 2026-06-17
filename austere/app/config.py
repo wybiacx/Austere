@@ -29,7 +29,7 @@ DEFAULT_TOKEN_BUDGETS = {
     "deepseek": 1_000_000,
     "openrouter": 200_000,
     "local": 200_000,
-    "anthropic": 200_000,
+    "anthropic": 1_000_000,
     "openai": 200_000,
 }
 
