@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from austere.app.cli import _load_env_file, _resume_command_base, _run_store, build_parser, main
+from austere.app.cli import _get_version, _load_env_file, _resume_command_base, _run_store, build_parser, main
 from austere.app.config import resolve_config, resolve_model_name, resolve_reasoning_display, resolve_token_budget
 from austere.core.llm.local_llm import LocalLLM
 from austere.core.persistence import SQLiteRunStore
@@ -353,3 +353,26 @@ def test_anthropic_invalid_reasoning_envs_are_omitted(anthropic_env, monkeypatch
     assert "output_config" not in config
     assert "thinking" not in config
     assert resolve_reasoning_display(config) == "default"
+
+
+class TestVersionFlag:
+    """Tests for --version."""
+
+    def test_version_flag_exits_cleanly(self):
+        """--version should trigger SystemExit(0) via argparse action='version'."""
+        parser = build_parser()
+        with pytest.raises(SystemExit) as exc_info:
+            parser.parse_args(["--version"])
+        assert exc_info.value.code == 0
+
+    def test_version_in_help_output(self):
+        """--help should mention --version."""
+        parser = build_parser()
+        help_text = parser.format_help()
+        assert "--version" in help_text
+
+    def test_get_version_returns_string(self):
+        """_get_version should return a non-empty string."""
+        ver = _get_version()
+        assert isinstance(ver, str)
+        assert len(ver) > 0

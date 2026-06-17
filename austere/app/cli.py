@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import importlib.metadata
 import logging
 import os
 import sys
@@ -38,6 +39,14 @@ from austere.core.persistence import RunStore, SQLiteRunStore
 from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging
 from austere.tui.frontend import TerminalFrontend
+
+
+def _get_version() -> str:
+    """Return the installed Austere version, or 'unknown'."""
+    try:
+        return importlib.metadata.version("austere")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -163,6 +172,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--llm-record-overwrite",
         action="store_true",
         help="Overwrite an existing LLM recording fixture",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {_get_version()}",
     )
     return parser
 
