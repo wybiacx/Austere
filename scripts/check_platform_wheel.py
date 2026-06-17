@@ -26,9 +26,9 @@ COMPILED_PREFIXES = (
 COMPILED_EXACT = {
     "austere/logging.py",
 }
-KEEP_PY = {
-    "austere/__init__.py",
-    "austere/__main__.py",
+# wheel 中预期保留为 .py 的特定入口文件（精确路径，非 __init__.py 通配）。
+# 所有 __init__.py 通过 _is_init_py() 豁免 leaked-source 检查，不需在此枚举。
+KEPT_ENTRY_FILES = {
     "austere/core/mcp/servers/bash_server.py",
     "austere/core/mcp/servers/filesystem_server.py",
     "austere/core/mcp/servers/safe_server.py",
@@ -83,7 +83,8 @@ def _validate_wheel(wheel: Path) -> list[str]:
         name
         for name in names
         if name.endswith(".py")
-        and name not in KEEP_PY
+        and name not in KEPT_ENTRY_FILES
+        and not _is_init_py(name)
         and (_is_compiled_source_path(name) or name in COMPILED_EXACT)
     )
     if leaked_sources:
@@ -101,7 +102,7 @@ def _validate_wheel(wheel: Path) -> list[str]:
     if not compiled_extensions:
         errors.append("no compiled Austere extension modules found")
 
-    missing_keep_files = sorted(path for path in KEEP_PY if path not in names)
+    missing_keep_files = sorted(path for path in KEPT_ENTRY_FILES if path not in names)
     if missing_keep_files:
         errors.append("required Python entry files are missing: " + ", ".join(missing_keep_files))
 
@@ -123,6 +124,11 @@ def _validate_wheel(wheel: Path) -> list[str]:
 
 def _is_compiled_source_path(path: str) -> bool:
     return path.startswith(COMPILED_PREFIXES)
+
+
+def _is_init_py(path: str) -> bool:
+    """Return True for package __init__ markers, which we keep as plain .py."""
+    return Path(path).name == "__init__.py"
 
 
 if __name__ == "__main__":

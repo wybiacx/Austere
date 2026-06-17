@@ -20,9 +20,17 @@ COMPILED_PATTERNS = (
     "austere/logging.py",
 )
 
-KEEP_PY = {
-    "austere/__init__.py",
-    "austere/__main__.py",
+# 处于 COMPILED_PATTERNS glob 范围内，但因运行时需求必须保留为 .py 的文件。
+# 当前仅有 MCP stdio 入口点：这些模块会被 subprocess 以 `python -m` 方式启动，
+# Cython .so 模块虽然可 import，但不能作为 `python -m` 的直接入口。
+#
+# 注意：`austere/__init__.py` 和 `austere/__main__.py` 不在任何 COMPILED_PATTERNS
+# glob 范围内（它们位于 `austere/` 顶层，不在 `austere/core/`、`austere/api/` 等
+# 子目录下），天然就是 .py，不需要在此列举。
+#
+# 所有子包 `__init__.py` 通过 `should_compile()` 中的 `path.name == "__init__.py"`
+# 规则全局排除，不在此按路径枚举。
+COMPILE_EXCLUDED_FILES = {
     "austere/core/mcp/servers/bash_server.py",
     "austere/core/mcp/servers/filesystem_server.py",
     "austere/core/mcp/servers/safe_server.py",
@@ -37,8 +45,11 @@ def _normalized(path: Path) -> str:
 
 
 def should_compile(path: Path) -> bool:
-    normalized = _normalized(path)
-    if normalized in KEEP_PY:
+    # 所有 __init__.py 保留为纯 Python，确保 mypy / IDE / 调试工具
+    # 能正确识别包结构，也便于线上 emergency-patch。
+    if path.name == "__init__.py":
+        return False
+    if _normalized(path) in COMPILE_EXCLUDED_FILES:
         return False
     return True
 
@@ -58,7 +69,6 @@ def compiled_sources() -> list[str]:
 
 if _BUILD_CYTHON:
     COMPILED_SOURCES = compiled_sources()
-    # Parallelize C compilation (.c -> .so) via setuptools/distutils
     os.environ.setdefault("MAKEFLAGS", f"-j{_NPROC}")
 else:
     COMPILED_SOURCES = []

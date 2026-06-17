@@ -130,13 +130,20 @@ uv run python scripts/check_platform_wheel.py dist
 extensions under `austere/**/*.so` or `austere/**/*.pyd`. It only removes
 `dist/` when passed `--include-dist`.
 
-Packaging intentionally keeps only thin Python entry modules. Top-level
-`austere.__init__`, `austere.__main__`, and the default MCP stdio server modules
-remain `.py`; other package `__init__` files and implementation modules are
-compiled. The MCP server modules are launched by default config via
-`python -m austere.core.mcp.servers.safe_server` and siblings; Cython extension
-modules can be imported, but should not be the direct `python -m` target for
-those default stdio entry points.
+Packaging deliberately keeps certain files as plain `.py`:
+
+- **All `__init__.py`** — every package marker stays readable `.py` so that
+  tooling (mypy, IDE indexers, debuggers) can discover the package tree
+  without needing to inspect `.so` files.
+- **Default MCP stdio server modules** — these are launched by `python -m
+  austere.core.mcp.servers.<name>`; Cython extension modules can be imported
+  but should not be the direct `python -m` target for those entry points.
+
+All other implementation modules under `austere/core/`, `austere/api/`,
+`austere/app/`, `austere/tui/`, and `austere/logging.py` are compiled to
+platform extensions (`.so` / `.pyd`). Top-level `austere/__init__.py` and
+`austere/__main__.py` are naturally `.py` because they fall outside every
+`COMPILED_PATTERNS` glob — they never reach the compilation pipeline.
 
 Remote CI should build only wheels and should reuse
 `scripts/check_platform_wheel.py` as the artifact gate. The checked-in

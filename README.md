@@ -190,7 +190,7 @@ AUSTERE_BUILD_CYTHON=1 uv build --wheel
 uv run python scripts/check_platform_wheel.py dist
 ```
 
-打包规则里有少量入口例外：顶层 `austere/__init__.py`、`austere/__main__.py` 和默认 MCP stdio server 模块保留为 `.py`，其余 package `__init__.py` 与实现模块会编译为平台扩展。默认 MCP server 必须保留为 `.py`，因为默认配置通过 `python -m austere.core.mcp.servers.*` 启动它们。当前保留源码的 MCP server 包括：
+打包规则里保留 `.py` 的文件有两类：所有 `__init__.py`（确保 mypy / IDE / 调试工具能正确识别包结构）以及默认 MCP stdio server 入口模块（需要以 `.py` 形式存在才能被 `python -m` 启动）。其余实现模块编译为平台扩展（`.so` / `.pyd`）。顶层 `austere/__init__.py` 和 `austere/__main__.py` 原本就不在编译 glob 范围下，天然是 `.py`。当前保留源码的 MCP server 包括：
 
 ```text
 austere/core/mcp/servers/safe_server.py
