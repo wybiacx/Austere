@@ -12,7 +12,7 @@ austere/tui        TerminalFrontend：typed event + view model -> terminal UI
 austere/core/agents          预置 graph builder
 austere/core/orchestration   Graph / Node / GraphEngine
 austere/core/runtime         Run / RunState / Step / Event / rollback
-austere/core/persistence     Snapshot / checkpoint / RunStore / SQLiteRunStore / FileRunStore / codec
+austere/core/persistence     Snapshot / checkpoint / RunStore / SQLiteRunStore / codec
 austere/core/instructions    Instruction sources / bundles / resolver
 austere/core/prompts         Prompt catalog / profiles / assembler
 austere/core/context         MemoryStore / ContextBuilder / ContextWindow
@@ -256,7 +256,7 @@ web_search
 
 codec 会保留 JSON-safe 值；bytes 用 base64；不可序列化对象降级为 metadata + `None`。恢复上下文主要依赖 tool result text、status、metadata 和 artifact refs，因此这种降级不会破坏常规恢复。
 
-默认 `SQLiteRunStore` 使用分层存储：`~/.austere/runs.sqlite3` 只保存全局索引，真实 run 数据写入 `~/.austere/runs/<run_id>/run.sqlite3`，大 artifact 内容写入 per-run `objects/sha256/...`。per-run SQLite 用 entity/ref 表保存当前 resume projection、rollback checkpoint、workspace mutation 和 tool invocation journal；checkpoint 只保存有序 refs，不复制完整 snapshot。SQLite 的 node-boundary autosave 只更新 resume projection，不写 rollback checkpoint row；SQLite step input 只保存 token/truncation metadata，不保存历史 input messages 和 tool schemas。流式 `text_delta`、`thinking_delta` 和 `content` 是实时 UI 事件，不持久化；`/replay` 从 memory、journal 和 durable events 做语义回放。删除或 prune 后可调用 `SQLiteRunStore.compact()` / `vacuum()` 清理 orphan object 并对根索引和 per-run DB 执行 VACUUM。`FileRunStore` 仍可通过 `--run-store file` 显式使用，并以 `~/.austere/<run_id>/snapshot.json` 保存完整 JSON snapshot。SQLite 与 file 后端互不自动迁移。
+默认 `SQLiteRunStore` 使用分层存储：`~/.austere/runs.sqlite3` 只保存全局索引，真实 run 数据写入 `~/.austere/runs/<run_id>/run.sqlite3`，大 artifact 内容写入 per-run `objects/sha256/...`。per-run SQLite 用 entity/ref 表保存当前 resume projection、rollback checkpoint、workspace mutation 和 tool invocation journal；checkpoint 只保存有序 refs，不复制完整 snapshot。SQLite 的 node-boundary autosave 只更新 resume projection，不写 rollback checkpoint row；SQLite step input 只保存 token/truncation metadata，不保存历史 input messages 和 tool schemas。流式 `text_delta`、`thinking_delta` 和 `content` 是实时 UI 事件，不持久化；`/replay` 从 memory、journal 和 durable events 做语义回放。删除或 prune 后可调用 `SQLiteRunStore.compact()` / `vacuum()` 清理 orphan object 并对根索引和 per-run DB 执行 VACUUM。`InMemoryRunStore` 可通过 `--run-store memory` 用于纯内存场景，不写磁盘。
 
 列表类操作走 `SavedRunRecord` 轻量投影：`list()` 跳过无法解码或 schema 不兼容的 snapshot/record，`list_records()` 则把它们标为 `corrupted` 并保留错误文本，供 `/runs` 展示和用户清理。`list_resumable_records(workspace_keys, limit=...)` 专供无参数 `/resume` 的 saved-run 选择，筛出当前 workspace 中的 waiting / executable incomplete 记录；SQLite 后端从索引表查询，避免恢复完整 run。直接 `load()` 坏 snapshot 会抛 `SnapshotDecodeError`；schema 版本不支持会抛 `SnapshotVersionError`。
 
@@ -264,7 +264,7 @@ codec 会保留 JSON-safe 值；bytes 用 base64；不可序列化对象降级�
 
 Tool invocation journal 是 node-boundary resume 的补充，而不是替代。它记录每个 tool call 的 planned、policy/approval、started 和 terminal 状态。恢复时，`STARTED` 但无 terminal result 的调用会变成 `unknown_after_crash`，不会自动重试；terminal result 已落 journal 但未落 memory 的调用会补 `ToolObservation`；还未 started 的 pending call 仍由 `/resume` 继续。拒绝路径的 `continue_batch` / `continue_graph` 会在恢复时重放，避免 batch 或 graph 控制语义丢失。
 
-Rollback checkpoint 是面向用户撤销的独立时间线，不是 graph resume 指针。`AgentRuntimeV2` 在普通用户输入和 planner 输入前创建 `turn_start` checkpoint，在手动 save、rollback 成功后创建对应 checkpoint。SQLite autosave node boundary 只更新 resume projection，不进入 rollback 时间线；file 后端仍可写完整 JSON node-boundary checkpoint。`/checkpoints` 默认只展示用户可见的 `turn_start` 对话回滚点。`ToolExecutor.execute()` 在 provider invoke 期间设置 `ToolExecutionContext`，内建 filesystem 的 `write_file` / `update_file` 借此记录 workspace mutation。`/rollback` 先预览 mutation，再让用户选择只恢复 conversation snapshot 或同时回放可逆 workspace mutation；选择文件回滚时，若当前文件内容不等于记录的 post-change hash，则标记冲突，无冲突或用户传 `--force` 后按反向顺序恢复 previous bytes 或删除新建文件。checkpoint 之后的非第一方 filesystem 写入、`RUNS_CODE`、`NETWORK`、`DANGEROUS` journal 记录会作为 unknown external side effects 展示。成功 rollback 会恢复 checkpoint snapshot，并 prune 目标 sequence 之后的 checkpoint/mutation，避免旧时间线继续参与 `/rollback --last-turn`。
+Rollback checkpoint 是面向用户撤销的独立时间线，不是 graph resume 指针。`AgentRuntimeV2` 在普通用户输入和 planner 输入前创建 `turn_start` checkpoint，在手动 save、rollback 成功后创建对应 checkpoint。SQLite autosave node boundary 只更新 resume projection，不进入 rollback 时间线。`/checkpoints` 默认只展示用户可见的 `turn_start` 对话回滚点。`ToolExecutor.execute()` 在 provider invoke 期间设置 `ToolExecutionContext`，内建 filesystem 的 `write_file` / `update_file` 借此记录 workspace mutation。`/rollback` 先预览 mutation，再让用户选择只恢复 conversation snapshot 或同时回放可逆 workspace mutation；选择文件回滚时，若当前文件内容不等于记录的 post-change hash，则标记冲突，无冲突或用户传 `--force` 后按反向顺序恢复 previous bytes 或删除新建文件。checkpoint 之后的非第一方 filesystem 写入、`RUNS_CODE`、`NETWORK`、`DANGEROUS` journal 记录会作为 unknown external side effects 展示。成功 rollback 会恢复 checkpoint snapshot，并 prune 目标 sequence 之后的 checkpoint/mutation，避免旧时间线继续参与 `/rollback --last-turn`。
 
 ## TUI event 策略
 

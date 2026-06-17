@@ -26,7 +26,7 @@ from austere.core.tools.providers import load_mcp_server_configs
 
 ToolMode = Literal["host", "sandbox"]
 ApprovalSetting = Literal["deny", "fs_auto", "auto"]
-RunStoreSetting = Literal["sqlite", "file", "memory"]
+RunStoreSetting = Literal["sqlite", "memory"]
 ProviderSetting = Literal["deepseek", "openrouter", "local", "anthropic", "openai"]
 
 
@@ -260,8 +260,6 @@ def _merge_llm_options(llm_config: dict, options: dict[str, Any] | None) -> dict
 def _build_run_store(kind: RunStoreSetting, path: Path) -> RunStore | None:
     if kind == "memory":
         return InMemoryRunStore()
-    if kind == "file":
-        return None
     if kind == "sqlite":
         return SQLiteRunStore(path)
     raise ValueError(f"unknown run store: {kind}")

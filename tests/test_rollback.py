@@ -12,7 +12,6 @@ from austere.core.context.memory_store import MemoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.persistence import (
     FileMutationOperation,
-    FileRunStore,
     IncrementalRunStore,
     RunCheckpoint,
     SQLiteRunStore,
@@ -176,7 +175,7 @@ def _mutation(run: Run, checkpoint: RunCheckpoint, mutation_id: str) -> Workspac
     )
 
 
-@pytest.mark.parametrize("store_factory", [InMemoryRunStore, FileRunStore, SQLiteRunStore])
+@pytest.mark.parametrize("store_factory", [InMemoryRunStore, SQLiteRunStore])
 def test_run_store_prunes_future_checkpoints_and_reverted_mutations(tmp_path, store_factory):
     store = store_factory(tmp_path / "runs") if store_factory is not InMemoryRunStore else store_factory()
     run = Run(id="prune_run", memory=MemoryStore())

@@ -439,8 +439,8 @@ projection；runtime output 和 memory 主体仍按 Phase 3 计划继续使用�
 `LLMNode` / `LLMStructNode` / plan 节点输出、message memory persistence codec、
 snapshot schema v2，以及 SDK/result、run summary、rollback 和 SQLite projection 的结构化
 message 读取路径。schema v2 full step input snapshot 只保存 `llm_messages` / `llm_tools`，
-deprecated `messages` / `tools` 投影清空；FileRunStore 和 SQLiteRunStore 的 checkpoint
-load 路径都会对旧 snapshot schema 抛明确 `SnapshotVersionError`。`NodeResult.messages`
+deprecated `messages` / `tools` 投影清空；SQLiteRunStore 的 checkpoint
+load 路径会对旧 snapshot schema 抛明确 `SnapshotVersionError`。`NodeResult.messages`
 和 `LLMMessage.__getitem__()` / `get()` / dict-equality 仍作为 deprecated Chat Completions
 projection 过渡层保留。
 
@@ -636,8 +636,10 @@ plan/structured path 的附件透传。
   - `ask(prompt, attachments=[...])`
   - `Client.ask(prompt, attachments=[...])`
   - REPL `/attach <path>`
-- 本地图片进入 artifact store；SQLite / FileRunStore 保存路径会把用户附件 bytes 外部化到
-  content-addressed object store，普通 memory/snapshot 不保存 base64 payload。
+- 本地图片进入 artifact store；SQLite autosave 通过 content-addressed object store
+  持久化用户附件 bytes；`LLMMessage` content blocks 只保存 `ImageBlock(source="artifact")`
+  符号引用，不携带 base64 data；run snapshot 的 artifact codec 层通过标准 bytes 编码
+  保存附件内容（手动 `/save` / MemoryRunStore 路径）。
 - `LLMMessage` 用户消息只保存 prompt、附件摘要和 `ImageBlock(source="artifact")`。
 - Provider 调用前临时把当前 turn 的 artifact image materialize 为 `ImageBlock(source="base64")`；
   该 materialized block 不写回 memory、context snapshot 或 run snapshot。
@@ -680,7 +682,7 @@ plan/structured path 的附件透传。
 退出条件：
 
 - SDK 和 REPL 都能传入图片附件。
-- snapshot 不因 base64 膨胀。
+- `LLMMessage` / context snapshot 不保存 materialized base64 image block。
 - LLM record/replay 遇到图片附件时显式失败，且不把 base64 写入 fixture hash / summary。
 - compact/summary 不泄露附件原始 payload。
 - 不支持 vision 的 provider 能给出明确错误或降级说明。
@@ -1050,8 +1052,9 @@ raw fixture 回归时，才应重新评估是否启动本阶段。
 - `ImageBlock`、adapter 图片序列化、token counter 粗估和 persistence codec 已具备。
 - vision-capable provider 正确序列化图片；不支持 vision 的 provider 明确失败或降级。
 - SDK attachments 和 REPL `/attach` 图片会进入 `LLMMessage` content blocks。
-- artifact-backed image 不把 base64 存入普通 memory / snapshot；SQLite 和 FileRunStore 通过
-  content-addressed object store 持久化用户附件 bytes。
+- artifact-backed image 的 `LLMMessage` content blocks 只保存符号引用
+  (`source="artifact"`)，不携带 base64；artifact codec 通过标准 bytes 编码保存内容。
+  SQLite autosave 通过 content-addressed object store 持久化用户附件 bytes。
 - context projection 会把历史附件降级为摘要文本，只对最新用户消息保留真实 image block。
 - compact/summary 只展示附件摘要。
 - LLM record/replay 对图片附件显式 unsupported；后续若要支持，需要先定义 fixture hash / summary

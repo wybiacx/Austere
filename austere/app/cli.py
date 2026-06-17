@@ -6,7 +6,7 @@ Usage:
   austere --provider openrouter
   austere --resume                    # load latest saved run; continue if executable
   austere --resume <run-id>           # load a specific saved run
-  austere --run-store file            # use JSON snapshot persistence
+  austere --run-store memory            # use in-memory persistence (no disk)
   austere --workspace /foo,/bar        # custom workspace paths
   austere --mcp-config ./mcp.servers.json  # add external MCP servers
   austere --token-budget 32000 --compact-threshold 0.7
@@ -30,6 +30,7 @@ from austere.app.config import (
     resolve_reasoning_display,
     resolve_token_budget,
 )
+from austere.app.factory import InMemoryRunStore
 from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2, _build_default_policy
 from austere.core.llm import LLMRecordingConfig
@@ -132,7 +133,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--run-store",
         default="sqlite",
-        choices=["file", "sqlite"],
+        choices=["sqlite", "memory"],
         help="Run persistence backend (default: sqlite)",
     )
     parser.add_argument(
@@ -276,9 +277,9 @@ def _llm_recording_config(args: argparse.Namespace) -> LLMRecordingConfig | None
 
 
 def _run_store(args: argparse.Namespace) -> RunStore | None:
+    if args.run_store == "memory":
+        return InMemoryRunStore()
     path = Path(args.run_store_path).expanduser()
-    if args.run_store == "file":
-        return None
     return SQLiteRunStore(path)
 
 

@@ -36,6 +36,8 @@ uv run python -m austere --resume [RUN_ID]
 uv run python -m austere --tool-mode sandbox
 uv run python -m austere --mcp-config config/mcp.servers.json
 uv run python -m austere --provider openrouter
+uv run python -m austere --provider anthropic
+uv run python -m austere --provider openai
 uv run python -m austere --provider local --model Qwen3.6-27B
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 uv run python -m austere --trust
@@ -47,12 +49,15 @@ After installation, `uv run austere --help` should match
 
 ## Environment
 
-- Provider keys: `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`, optional
-  `TAVILY_API_KEY`.
+- Provider keys: `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`,
+  `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, optional `TAVILY_API_KEY`.
 - Provider/base config: `DEEPSEEK_BASE_URL`, `OPENROUTER_BASE_URL`,
-  `LOCAL_BASE_URL`, `AUSTERE_PYTHON`.
+  `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `LOCAL_BASE_URL`,
+  `AUSTERE_PYTHON`.
 - Reasoning config: `DEEPSEEK_THINKING_TYPE`,
-  `DEEPSEEK_REASONING_EFFORT`, `OPENROUTER_REASONING_EFFORT`.
+  `DEEPSEEK_REASONING_EFFORT`, `OPENROUTER_REASONING_EFFORT`,
+  `OPENAI_REASONING_EFFORT`, `ANTHROPIC_EFFORT`,
+  `ANTHROPIC_THINKING_TYPE`, `ANTHROPIC_MAX_TOKENS`.
 - MCP bearer tokens: `MCP_FS_TOKEN`, `MCP_BASH_TOKEN`.
 - CLI startup loads `.env` from the current working directory with override
   enabled.

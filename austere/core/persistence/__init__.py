@@ -18,16 +18,12 @@ from austere.core.persistence.snapshot import (
 )
 from austere.core.persistence.sqlite_store import SQLiteRunStore, SQLiteToolInvocationJournal
 from austere.core.persistence.store import (
-    FileRunStore,
-    FileToolInvocationJournal,
     IncrementalRunStore,
     RunStore,
     SavedRunRecord,
 )
 
 __all__ = [
-    "FileRunStore",
-    "FileToolInvocationJournal",
     "FileMutationOperation",
     "IncrementalRunStore",
     "PersistenceError",

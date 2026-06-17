@@ -653,10 +653,6 @@ class RunDataStore:
     def _upsert_artifact_entity(self, conn: sqlite3.Connection, artifact: dict[str, Any]) -> str:
         metadata = artifact.get("metadata") or {}
         content = artifact.get("content")
-        if metadata.get("source") == "user_attachment" and content is None:
-            uri = metadata.get("content_uri")
-            if isinstance(uri, str) and uri:
-                content = Path(uri).read_bytes()
         if metadata.get("source") == "user_attachment" and isinstance(content, bytes):
             content_hash = self.objects.put_bytes(content)
             metadata = {**metadata, "content_encoding": "bytes"}

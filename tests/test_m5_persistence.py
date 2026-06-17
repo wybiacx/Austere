@@ -15,11 +15,10 @@ from austere.core.orchestration.graph import Edge, Graph
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.persistence import (
     FileMutationOperation,
-    FileRunStore,
-    FileToolInvocationJournal,
     RunCheckpoint,
-    SnapshotDecodeError,
     SnapshotVersionError,
+    SQLiteRunStore,
+    SQLiteToolInvocationJournal,
     WorkspaceMutation,
     restore_run,
     snapshot_run,
@@ -30,9 +29,8 @@ from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.call import ToolCall
-from austere.core.tools.journal import ToolInvocationRecord, ToolInvocationStatus
+from austere.core.tools.journal import ToolInvocationRecord
 from austere.core.tools.observation import ToolObservation
-from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.result import ToolResult
 from tests.llm_helpers import llm_from_dict
 
@@ -188,7 +186,7 @@ def test_m5_unserializable_tool_data_degrades_to_none():
 
 
 def test_m5_file_run_store_saves_loads_lists_and_deletes(tmp_path):
-    store = FileRunStore(tmp_path / "runs")
+    store = SQLiteRunStore(tmp_path / "runs")
     snapshot = snapshot_run(_make_run(), graph_name="react")
 
     store.save(snapshot)
@@ -203,7 +201,7 @@ def test_m5_file_run_store_saves_loads_lists_and_deletes(tmp_path):
 
 
 def test_m5_file_run_store_preserves_user_attachment_content_from_snapshot(tmp_path):
-    store = FileRunStore(tmp_path / "runs")
+    store = SQLiteRunStore(tmp_path / "runs")
     run = Run(id="file_user_attachment", memory=MemoryStore())
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
@@ -220,39 +218,8 @@ def test_m5_file_run_store_preserves_user_attachment_content_from_snapshot(tmp_p
     assert restored.artifacts.get(image_block.artifact_id).content == b"png bytes"
 
 
-def test_m5_file_tool_invocation_journal_round_trips_lifecycle(tmp_path):
-    journal = FileToolInvocationJournal(tmp_path / "runs")
-    record = ToolInvocationRecord(
-        invocation_id="run_file_journal:step_1:call_1:1",
-        run_id="run_file_journal",
-        step_id="step_1",
-        node_id="tools",
-        tool_call_id="call_1",
-        batch_index=0,
-        tool_name="bash",
-        arguments={"command": "echo ok"},
-        risk=RiskLevel.RUNS_CODE,
-        provider="local",
-    )
-
-    journal.record_planned(record)
-    journal.record_started(record.invocation_id)
-    journal.record_finished(record.invocation_id, ToolResult(status="ok", text="ok"))
-
-    restored = journal.get(record.invocation_id)
-    assert restored is not None
-    assert restored.status == ToolInvocationStatus.COMPLETED
-    assert restored.result.text == "ok"
-    assert restored.arguments == {"command": "echo ok"}
-    assert restored.risk == RiskLevel.RUNS_CODE
-    assert [item.invocation_id for item in journal.records_for_run("run_file_journal")] == [record.invocation_id]
-
-    journal_path = tmp_path / "runs" / "run_file_journal" / "tool_invocations.jsonl"
-    assert len(journal_path.read_text(encoding="utf-8").splitlines()) == 3
-
-
 def test_file_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_path):
-    store = FileRunStore(tmp_path / "runs")
+    store = SQLiteRunStore(tmp_path / "runs")
     run = _make_run()
     snapshot = snapshot_run(run, graph_name="react")
     store.save(snapshot)
@@ -294,61 +261,12 @@ def test_file_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_path
     assert mutation.tool_name == "update_file"
     assert mutation.operations[0].before_content == b"old"
 
-
-def test_file_run_store_checkpoint_load_rejects_unsupported_snapshot_schema(tmp_path):
-    store = FileRunStore(tmp_path / "runs")
-    run = _make_run()
-    snapshot = snapshot_run(run, graph_name="react")
-    store.save(snapshot)
-    checkpoint = RunCheckpoint(
-        checkpoint_id="cp_old_schema",
-        run_id=run.id,
-        sequence=1,
-        kind="turn_start",
-        snapshot=snapshot,
-        summary="make report",
-    )
-    store.save_run_checkpoint(checkpoint)
-    checkpoint_path = next((tmp_path / "runs" / run.id / "checkpoints").glob("*-cp_old_schema.json"))
-    data = json.loads(checkpoint_path.read_text(encoding="utf-8"))
-    data["snapshot"]["schema_version"] = 999
-    checkpoint_path.write_text(json.dumps(data), encoding="utf-8")
-
-    with pytest.raises(SnapshotVersionError, match="unsupported snapshot schema version"):
-        store.load_run_checkpoint(run.id, checkpoint.checkpoint_id)
-
-
-def test_m5_file_tool_invocation_journal_marks_started_unknown_after_crash(tmp_path):
-    journal = FileToolInvocationJournal(tmp_path / "runs")
-    record = ToolInvocationRecord(
-        invocation_id="run_file_unknown:step_1:call_1:1",
-        run_id="run_file_unknown",
-        step_id="step_1",
-        node_id="tools",
-        tool_call_id="call_1",
-        batch_index=0,
-        tool_name="bash",
-        arguments={"command": "touch x"},
-        risk=RiskLevel.RUNS_CODE,
-        provider="local",
-    )
-    journal.record_planned(record)
-    journal.record_started(record.invocation_id)
-
-    marked = journal.mark_unknown_after_crash("run_file_unknown")
-
-    assert [record.invocation_id for record in marked] == ["run_file_unknown:step_1:call_1:1"]
-    restored = journal.get(record.invocation_id)
-    assert restored.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH
-    assert restored.result.status == "error"
-    assert restored.result.metadata["unknown_after_crash"] is True
-
-
 def test_m5_file_run_store_delete_removes_tool_invocation_sidecar(tmp_path):
-    store = FileRunStore(tmp_path / "runs")
+    store = SQLiteRunStore(tmp_path / "runs")
     snapshot = snapshot_run(Run(id="run_with_journal", memory=MemoryStore()), graph_name="react")
     store.save(snapshot)
-    journal = FileToolInvocationJournal(tmp_path / "runs")
+    store = SQLiteRunStore(tmp_path / "runs")
+    journal = SQLiteToolInvocationJournal(store)
     journal.record_planned(
         ToolInvocationRecord(
             invocation_id="run_with_journal:step_1:call_1:1",
@@ -367,30 +285,8 @@ def test_m5_file_run_store_delete_removes_tool_invocation_sidecar(tmp_path):
     assert not (tmp_path / "runs" / "run_with_journal").exists()
 
 
-def test_m5_file_run_store_lists_records_and_marks_corrupted_snapshots(tmp_path):
-    store = FileRunStore(tmp_path / "runs")
-    snapshot = snapshot_run(_make_run(), graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
-    store.save(snapshot)
-    bad_dir = tmp_path / "runs" / "bad-run"
-    bad_dir.mkdir(parents=True)
-    (bad_dir / "snapshot.json").write_text("{not json", encoding="utf-8")
-
-    records = store.list_records()
-
-    assert [(record.run_id, record.status) for record in records] == [
-        ("bad-run", "corrupted"),
-        ("run_m5", "incomplete"),
-    ]
-    assert records[0].error
-    assert records[1].graph_name == "react"
-    assert records[1].workspace == "/workspace"
-    assert records[1].workspaces == ("/workspace",)
-    assert records[1].summary == "<summary>report created</summary>"
-    assert [snapshot.run_id for snapshot in store.list()] == ["run_m5"]
-
-
 def test_m5_file_run_store_record_summary_falls_back_to_first_user_message(tmp_path):
-    store = FileRunStore(tmp_path / "runs")
+    store = SQLiteRunStore(tmp_path / "runs")
     memory = MemoryStore()
     memory.append_message(llm_from_dict({"role": "user", "content": "please inspect the parser\nand summarize risks"}))
     snapshot = snapshot_run(Run(id="run_summary_fallback", memory=memory), graph_name="react")
@@ -400,44 +296,8 @@ def test_m5_file_run_store_record_summary_falls_back_to_first_user_message(tmp_p
 
     assert records[0].summary == "please inspect the parser and summarize risks"
 
-
-def test_m5_file_run_store_load_reports_decode_and_version_errors(tmp_path):
-    store = FileRunStore(tmp_path / "runs")
-    bad_dir = tmp_path / "runs" / "bad-json"
-    bad_dir.mkdir(parents=True)
-    (bad_dir / "snapshot.json").write_text("{bad", encoding="utf-8")
-
-    with pytest.raises(SnapshotDecodeError, match="failed to read saved run"):
-        store.load("bad-json")
-
-    version_dir = tmp_path / "runs" / "bad-version"
-    version_dir.mkdir(parents=True)
-    version_snapshot = snapshot_to_dict(snapshot_run(_make_run()))
-    version_snapshot["run_id"] = "bad-version"
-    version_snapshot["schema_version"] = 999
-    (version_dir / "snapshot.json").write_text(json.dumps(version_snapshot), encoding="utf-8")
-
-    with pytest.raises(SnapshotVersionError, match="unsupported snapshot schema version"):
-        store.load("bad-version")
-
-
-def test_m5_file_run_store_delete_does_not_remove_unknown_files(tmp_path):
-    store = FileRunStore(tmp_path / "runs")
-    snapshot = snapshot_run(_make_run(), graph_name="react")
-    store.save(snapshot)
-    run_dir = tmp_path / "runs" / "run_m5"
-    extra = run_dir / "keep.txt"
-    extra.write_text("do not delete", encoding="utf-8")
-
-    store.delete("run_m5")
-
-    assert extra.exists()
-    assert run_dir.exists()
-    assert store.list() == []
-
-
 def test_m5_file_run_store_rejects_path_like_run_ids(tmp_path):
-    store = FileRunStore(tmp_path / "runs")
+    store = SQLiteRunStore(tmp_path / "runs")
 
     for run_id in ("../outside", "/tmp/outside", "nested/run", ".", ""):
         with pytest.raises(ValueError, match="invalid run id"):

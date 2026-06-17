@@ -19,8 +19,6 @@ from austere.core.llm import LLMFactory, LLMRecordingConfig, ModelRouter, Single
 from austere.core.llm.messages import llm_message_text
 from austere.core.llm.recording import ChatCompletionsRecordingLLM, default_llm_kwargs
 from austere.core.persistence import (
-    FileRunStore,
-    FileToolInvocationJournal,
     IncrementalRunStore,
     RunCheckpoint,
     RunCheckpointRecord,
@@ -134,7 +132,7 @@ class AgentRuntimeV2:
         if self.instructions is None:
             self.instructions = self._resolve_runtime_instructions()
         if self.run_store is None:
-            self.run_store = FileRunStore(self.run_store_path)
+            self.run_store = SQLiteRunStore(self.run_store_path)
         if self.tool_journal is None:
             self.tool_journal = self._build_tool_journal()
         self.run = self._new_run()
@@ -749,8 +747,6 @@ class AgentRuntimeV2:
     def _build_tool_journal(self) -> ToolInvocationJournal:
         if isinstance(self.run_store, SQLiteRunStore):
             return SQLiteToolInvocationJournal(self.run_store)
-        if isinstance(self.run_store, FileRunStore):
-            return FileToolInvocationJournal(self.run_store.root)
         return NullToolInvocationJournal()
 
     def _reconcile_tool_journal_after_load(self) -> None:

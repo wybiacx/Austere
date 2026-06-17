@@ -20,7 +20,7 @@ austere/
 │   ├── llm/                    # BaseLLM、provider-neutral message model、Chat Completions / Responses / Anthropic adapters、raw record/replay
 │   ├── mcp/servers/            # safe/filesystem/bash/shell stdio MCP adapters
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
-│   ├── persistence/            # RunSnapshot、rollback checkpoint/mutation、RunStore、SQLite index/per-run stores、FileRunStore、codec
+│   ├── persistence/            # RunSnapshot、rollback checkpoint/mutation、RunStore、SQLite index/per-run stores、codec
 │   ├── prompts/                # prompt catalog、profile、assembler
 │   ├── runtime/                # Run、RunState、Step、Event、plan state、rollback
 │   └── tools/                  # ToolProvider、ToolExecutor、PolicySet、first-party tools、MCP provider

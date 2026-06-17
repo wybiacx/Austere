@@ -24,8 +24,6 @@ from austere.core.orchestration.nodes.llm_node import LLMNode
 from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
 from austere.core.orchestration.nodes.tool_node import ToolNode
 from austere.core.persistence import (
-    FileRunStore,
-    FileToolInvocationJournal,
     SQLiteRunStore,
     SQLiteToolInvocationJournal,
     snapshot_run,
@@ -822,7 +820,7 @@ async def test_context_builder_does_not_replay_historical_image_attachments(tmp_
 def test_runtime_save_run_creates_manual_save_checkpoint(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        run_store=FileRunStore(tmp_path / "runs"),
+        run_store=SQLiteRunStore(tmp_path / "runs"),
     )
     runtime.memory.append_message(llm_from_dict({"role": "user", "content": "manual save"}))
 
@@ -847,18 +845,6 @@ def test_runtime_incremental_checkpoint_summary_reads_llm_message(tmp_path):
     assert checkpoint.summary == "incremental summary"
 
 
-def test_file_run_store_autosave_checkpoint_does_not_create_manual_save(tmp_path):
-    runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
-        autosave=True,
-        run_store=FileRunStore(tmp_path / "runs"),
-    )
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "autosave"}))
-
-    runtime.checkpoint_run()
-
-    checkpoints = runtime.list_checkpoints()
-    assert [checkpoint.kind for checkpoint in checkpoints] == ["node_boundary"]
 
 
 def test_runtime_v2_save_run_records_workspace_metadata(tmp_path):
@@ -1279,12 +1265,12 @@ def test_runtime_load_marks_started_tool_invocation_unknown_and_clears_pending(t
 
 
 def test_runtime_load_uses_file_tool_invocation_journal_for_file_run_store(tmp_path):
-    store = FileRunStore(tmp_path / "runs")
+    store = SQLiteRunStore(tmp_path / "runs")
     run = Run(id="run_file_runtime", memory=MemoryStore())
     run.state.current_node = "tools"
     run.state.pending_tool_calls = [ToolCall(id="call_1", name="bash", arguments='{"command": "touch x"}')]
     store.save(snapshot_run(run, graph_name="plannable_react"))
-    journal = FileToolInvocationJournal(tmp_path / "runs")
+    journal = SQLiteToolInvocationJournal(tmp_path / "runs")
     invocation_id = "run_file_runtime:step_tools:call_1:1"
     journal.record_planned(
         ToolInvocationRecord(
@@ -1310,7 +1296,7 @@ def test_runtime_load_uses_file_tool_invocation_journal_for_file_run_store(tmp_p
     )
     runtime.load_run("run_file_runtime")
 
-    assert isinstance(runtime.tool_journal, FileToolInvocationJournal)
+    assert isinstance(runtime.tool_journal, SQLiteToolInvocationJournal)
     assert runtime.run.state.pending_tool_calls == []
     restored = runtime.tool_journal.get(invocation_id)
     assert restored.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH

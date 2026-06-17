@@ -440,6 +440,11 @@ def _missing_pending_tools(runtime: AgentRuntimeV2) -> list[str]:
 
 
 def _print_exit_resume_hint(runtime: AgentRuntimeV2, frontend: Frontend) -> None:
+    from austere.app.factory import InMemoryRunStore
+
+    if isinstance(runtime.run_store, InMemoryRunStore):
+        frontend.print_info(f"Goodbye. Run {runtime.run.id} is memory-only and cannot be resumed.")
+        return
     command = shlex.join([*runtime.resume_command_base, "--resume", runtime.run.id])
     frontend.print_info("Goodbye. You can resume this run with:")
     frontend.print_info(command)

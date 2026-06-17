@@ -28,10 +28,10 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - M2：补齐 `PolicySet`、approval/denial、artifact refs、tool audit event、MCP provider。
 - M3：实现 `AdaptiveHistoryBuilder`、`ContextGateNode`、`SummarizeNode` 和 compact route。
 - M4：typed runtime event 接入 Rich TUI，并通过 `austere` CLI 提供 ReAct REPL。
-- M5：实现 schema-versioned run snapshot、`FileRunStore`、node-boundary checkpoint/resume、`/runs`、`/save`、`/resume` 和 CLI `--resume`。
+- M5：实现 schema-versioned run snapshot、`FileRunStore`（后续已移除）、node-boundary checkpoint/resume、`/runs`、`/save`、`/resume` 和 CLI `--resume`。
 - M5 后续硬化：pending tool calls 中断后记录 `InterruptStateKey.CANCEL_REASON`，下一次 redirect prompt 前合成 denied tool observations；snapshot 顶层事件去重，只保留 graph-level events；TUI 支持 `Esc` 停止当前轮；ReAct 引入 `HumanNode` 和 graph pause，让普通最终回复后等待下一条用户输入；saved-run 列表、删除、done pruning、workspace-aware latest resume 和坏快照 reporting 已落地。
-- M5 持久化演进：`SQLiteRunStore` 成为默认后端，根 `~/.austere/runs.sqlite3` 只保存索引，真实数据写入 `~/.austere/runs/<run_id>/run.sqlite3` 和 per-run object store；autosave checkpoint 走增量写入，`/runs` 与无参数 `/resume` 的 saved-run 选择从 SQLite 索引记录读取。`FileRunStore` 保留为 `--run-store file` 的显式 JSON snapshot 后端；SQLite 与 file 后端互不自动迁移。
-- Tool invocation journal 第一版：`ToolNode` / `ToolExecutor` 记录 planned、policy/approval、started 和 terminal 状态；SQLite 后端把 journal 写入 per-run 数据库，根索引只保留 invocation 到 run 的路由，File 后端写入 `tool_invocations.jsonl` sidecar；恢复可补 missing terminal observations、标记 `unknown_after_crash`，并保留拒绝路径的 batch/graph 控制语义。
+- M5 持久化演进：`SQLiteRunStore` 成为默认后端，根 `~/.austere/runs.sqlite3` 只保存索引，真实数据写入 `~/.austere/runs/<run_id>/run.sqlite3` 和 per-run object store；autosave checkpoint 走增量写入，`/runs` 与无参数 `/resume` 的 saved-run 选择从 SQLite 索引记录读取。`FileRunStore` 曾作为 `--run-store file` 的显式 JSON snapshot 后端，后续已移除；`InMemoryRunStore` 可通过 `--run-store memory` 用于纯内存场景。
+- Tool invocation journal 第一版：`ToolNode` / `ToolExecutor` 记录 planned、policy/approval、started 和 terminal 状态；SQLite 后端把 journal 写入 per-run 数据库，根索引只保留 invocation 到 run 的路由；恢复可补 missing terminal observations、标记 `unknown_after_crash`，并保留拒绝路径的 batch/graph 控制语义。
 - Rollback 第一版：新增 `/checkpoints` 和 `/rollback [checkpoint_id|--last-turn] [--force]`，checkpoint snapshot 可恢复 conversation/runtime state；内建 filesystem `write_file` / `update_file` 记录 workspace mutation，支持预览冲突、反向恢复文件内容，并对非可逆外部副作用给出 warning。
 - M6：产品化 planner 子图（`@planner <task>` / `/plan <task>`）；planner 只使用 safe/read-only tools，前端提供独立 clarification 和 plan review，approve 后把批准计划交给 ReAct 执行，clarify/reject/chat 回到 planner 修订。
 - SDK 第一版：新增 `austere/api/` 公共边界，提供 `austere.ask`、`austere.Client`、结构化 result types 和 SDK 错误类型；`austere.app.factory` 负责复用 app 层配置装配 headless runtime。
@@ -66,7 +66,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - external MCP: 默认不启用；内建 first-party safe / filesystem / execution 工具默认启用
 - tool mode: `host`
 - workspace: 当前目录
-- run store: 默认 `sqlite`，根索引为 `~/.austere/runs.sqlite3`，真实 run 数据在 `~/.austere/runs/<run_id>/`；可用 `--run-store file` 切到 JSON snapshot 后端
+- run store: 默认 `sqlite`，根索引为 `~/.austere/runs.sqlite3`，真实 run 数据在 `~/.austere/runs/<run_id>/`；可用 `--run-store memory` 切到纯内存后端（不写磁盘）
 
 Provider reasoning override 通过启动环境控制：DeepSeek 默认 thinking `enabled` 且 reasoning effort 为 `high`，支持 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max` 覆盖（兼容 `low` / `medium` -> `high`，`xhigh` -> `max`），thinking 为 `disabled` 时不传 reasoning effort；OpenRouter 默认 reasoning effort 为 `medium`，支持 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 覆盖。无效值会被忽略并回到 provider 默认行为。
 

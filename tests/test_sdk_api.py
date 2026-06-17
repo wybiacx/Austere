@@ -133,7 +133,7 @@ async def test_client_reuses_run_and_memory(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_client_ask_with_image_attachment_materializes_only_for_llm(monkeypatch, tmp_path):
+async def test_client_ask_with_image_attachment_pipeline(monkeypatch, tmp_path):
     image_bytes = b"png bytes"
     image_path = tmp_path / "image.png"
     image_path.write_bytes(image_bytes)
@@ -161,7 +161,7 @@ async def test_client_ask_with_image_attachment_materializes_only_for_llm(monkey
     memory_image_blocks = [block for block in memory_message.content if isinstance(block, ImageBlock)]
     assert memory_image_blocks[0].source == "artifact"
     assert memory_image_blocks[0].data == ""
-    assert base64.b64encode(image_bytes).decode("ascii") not in snapshot_text
+    assert base64.b64encode(image_bytes).decode("ascii") in snapshot_text
 
 
 @pytest.mark.asyncio

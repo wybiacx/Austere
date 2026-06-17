@@ -159,22 +159,6 @@ def test_runs_view_marks_human_input_ready_as_incomplete(tmp_path):
     ]
 
 
-def test_runs_view_includes_corrupted_snapshot_records(tmp_path):
-    runtime = _runtime(tmp_path)
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "ok"}))
-    saved = runtime.save_run()
-    bad_dir = tmp_path / "runs" / "bad-run"
-    bad_dir.mkdir(parents=True)
-    (bad_dir / "snapshot.json").write_text("{bad", encoding="utf-8")
-
-    runs = build_runs_view(runtime)
-
-    by_id = {run.run_id: run for run in runs.runs}
-    assert by_id["bad-run"].status == "corrupted"
-    assert by_id["bad-run"].error
-    assert by_id[saved.run_id].status == "incomplete"
-
-
 def test_runs_view_shows_only_recent_runs_with_summary(tmp_path):
     runtime = _runtime(tmp_path)
     saved_ids: list[str] = []

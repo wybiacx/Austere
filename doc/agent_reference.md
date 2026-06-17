@@ -157,8 +157,8 @@ Gitea or another CI may need a different release-upload step.
 summaries, workspace keys, status, timestamps, and per-run data directories.
 Real run data lives under `~/.austere/runs/<run_id>/run.sqlite3`, with large
 artifact payloads under `~/.austere/runs/<run_id>/objects/sha256/...`.
-`FileRunStore` remains available via `--run-store file` and writes JSON
-snapshots under `~/.austere/<run_id>/snapshot.json`.
+`InMemoryRunStore` is available via `--run-store memory` for ephemeral
+headless workloads that don't need disk persistence.
 
 Autosave checkpoints use `IncrementalRunStore.save_checkpoint()` so new runtime
 rows are upserted while state and indexed run metadata are updated. For SQLite,
@@ -170,10 +170,7 @@ rows plus ordered refs to content-addressed state, memory, artifact, step, and
 durable-event entities. Streaming `text_delta`, `thinking_delta`, and `content`
 events are live UI events and are not persisted. Tool invocation journal rows
 live in the per-run database and are the source of truth for tool lifecycle
-replay and crash recovery. File-backed checkpoints remain full JSON checkpoint
-files. SQLite and file backends are independent; there is no automatic
-JSON-to-SQLite migration path. Obsolete monolithic SQLite schemas are rejected
-with an instruction to use a fresh `--run-store-path` or migrate the old store.
+replay and crash recovery.
 
 Snapshots/records include graph metadata for the current `cwd`, the full
 workspace list, and the effective tool mode. `AgentRuntimeV2.load_latest_run()`
@@ -191,8 +188,8 @@ Rollback uses a separate checkpoint stream from node-boundary resume. Runtime
 creates `turn_start` checkpoints before ordinary and planner user input,
 `manual_save` checkpoints on explicit save, and `rollback_result` checkpoints
 after a successful rollback. SQLite node-boundary autosave is a resume
-projection update only; file-backed autosave may still persist full JSON
-node-boundary checkpoint files. `/checkpoints` lists user-visible conversation
+projection update only and does not enter the rollback timeline.
+`/checkpoints` lists user-visible conversation
 rollback points (`turn_start`) for the current run. `/rollback` loads the
 selected checkpoint snapshot
 (reconstructed from SQLite checkpoint references when using SQLite) and can
