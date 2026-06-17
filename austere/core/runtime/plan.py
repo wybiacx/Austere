@@ -116,8 +116,7 @@ def store_plan_clarification_questions(
     plan["status"] = "clarify"
     plan["clarification_round"] = round_number
     plan["clarification_questions"] = [
-        {"id": question.id, "question": question.question, "why": question.why}
-        for question in questions
+        {"id": question.id, "question": question.question, "why": question.why} for question in questions
     ]
     plan["decision_parse_retries"] = 0
     return plan

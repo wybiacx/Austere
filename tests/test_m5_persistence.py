@@ -261,6 +261,7 @@ def test_file_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_path
     assert mutation.tool_name == "update_file"
     assert mutation.operations[0].before_content == b"old"
 
+
 def test_m5_file_run_store_delete_removes_tool_invocation_sidecar(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     snapshot = snapshot_run(Run(id="run_with_journal", memory=MemoryStore()), graph_name="react")
@@ -295,6 +296,7 @@ def test_m5_file_run_store_record_summary_falls_back_to_first_user_message(tmp_p
     records = store.list_records()
 
     assert records[0].summary == "please inspect the parser and summarize risks"
+
 
 def test_m5_file_run_store_rejects_path_like_run_ids(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")

@@ -31,6 +31,11 @@ _READ_ONLY_BATCH_TOOLS = frozenset(
         "find_files",
         "file_info",
         "preview_update_file",
+        "git_status",
+        "git_log",
+        "git_diff",
+        "git_show",
+        "git_refs",
     }
 )
 _PATH_GROUP_TOOLS = frozenset({"read_file", "file_info", "preview_update_file"})
@@ -346,6 +351,39 @@ def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
     if entry.name == "grep":
         pattern = str(entry.arguments.get("pattern", "") or "")
         return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=pattern)
+    if entry.name == "git_status":
+        return _ReadOnlyTreeItem(root="git", name="git_status")
+    if entry.name == "git_log":
+        ref = str(entry.arguments.get("ref", "HEAD"))
+        max_count = int(entry.arguments.get("max_count", 20) or 20)
+        parts: list[str] = []
+        if ref != "HEAD":
+            parts.append(ref)
+        if max_count != 20:
+            parts.append(f"n={max_count}")
+        return _ReadOnlyTreeItem(root="git", name="git_log", detail=" ".join(parts) if parts else "")
+    if entry.name == "git_diff":
+        staged = entry.arguments.get("staged")
+        from_ref = str(entry.arguments.get("from_ref", ""))
+        to_ref = str(entry.arguments.get("to_ref", ""))
+        path = str(entry.arguments.get("path", "") or "")
+
+        parts: list[str] = []
+        if staged:
+            parts.append("--staged")
+        elif from_ref:
+            parts.append(f"{from_ref}..{to_ref}" if to_ref else from_ref)
+        if path:
+            parts.append(path)
+
+        return _ReadOnlyTreeItem(root="git", name="git_diff", detail=" ".join(parts) if parts else "")
+    if entry.name == "git_show":
+        ref = str(entry.arguments.get("ref", "HEAD"))
+        return _ReadOnlyTreeItem(root="git", name="git_show", detail=ref)
+    if entry.name == "git_refs":
+        ref_type = str(entry.arguments.get("ref_type", "all"))
+        detail = "" if ref_type == "all" else ref_type
+        return _ReadOnlyTreeItem(root="git", name="git_refs", detail=detail)
     return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name)
 
 

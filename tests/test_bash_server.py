@@ -394,9 +394,7 @@ def test_bash_server_allows_former_guarded_commands_by_default():
 
 
 def test_bash_server_blocks_dangerous_commands_with_non_space_whitespace():
-    for blocked in (
-        "sudo\tid",
-    ):
+    for blocked in ("sudo\tid",):
         try:
             bash_server._check_blocked(blocked)
         except ValueError as exc:

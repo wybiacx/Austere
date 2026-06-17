@@ -237,13 +237,7 @@ class UpdateFileRenderer(ToolRenderer):
         new_string = ctx.arguments.get("new_string", "")
         if not isinstance(new_string, str):
             new_string = ""
-        diff = (
-            f"--- {path} (before)\n"
-            f"+++ {path} (after)\n"
-            f"@@ -1,1 +1,1 @@\n"
-            f"-{old_string}\n"
-            f"+{new_string}"
-        )
+        diff = f"--- {path} (before)\n+++ {path} (after)\n@@ -1,1 +1,1 @@\n-{old_string}\n+{new_string}"
         return Group(header, Text(""), _render_review_diff(diff, lang=_guess_lang(path)))
 
     def approval_title_suffix(self, ctx):
@@ -614,6 +608,79 @@ class WebSearchRenderer(ToolRenderer):
         return Group(head, body) if body.plain else head
 
 
+class GitStatusRenderer(ToolRenderer):
+    """Show nothing on success — works through the read-only batch tree."""
+
+    name = "git_status"
+    quiet_result_on_ok = True
+
+    def render_call(self, ctx):
+        return _tool_head("git_status")
+
+    def render_result(self, ctx):
+        return _safe_error_block("git_status", ctx) if ctx.status not in ("ok", "") else None
+
+
+class GitLogRenderer(ToolRenderer):
+    name = "git_log"
+    quiet_result_on_ok = True
+
+    def render_call(self, ctx):
+        ref = str(ctx.arguments.get("ref", "HEAD"))
+        extra = ref if ref != "HEAD" else ""
+        max_count = ctx.arguments.get("max_count", 20)
+        if max_count != 20:
+            extra = f"{extra} n={max_count}" if extra else f"n={max_count}"
+        return _tool_head("git_log", extra)
+
+    def render_result(self, ctx):
+        return _safe_error_block("git_log", ctx) if ctx.status not in ("ok", "") else None
+
+
+class GitDiffRenderer(ToolRenderer):
+    name = "git_diff"
+    quiet_result_on_ok = True
+
+    def render_call(self, ctx):
+        staged = ctx.arguments.get("staged", False)
+        from_ref = str(ctx.arguments.get("from_ref", ""))
+        if staged:
+            return _tool_head("git_diff", "--staged")
+        if from_ref:
+            to_ref = str(ctx.arguments.get("to_ref", ""))
+            extra = f"{from_ref}..{to_ref}" if to_ref else from_ref
+            return _tool_head("git_diff", extra)
+        return _tool_head("git_diff")
+
+    def render_result(self, ctx):
+        return _safe_error_block("git_diff", ctx) if ctx.status not in ("ok", "") else None
+
+
+class GitShowRenderer(ToolRenderer):
+    name = "git_show"
+    quiet_result_on_ok = True
+
+    def render_call(self, ctx):
+        ref = str(ctx.arguments.get("ref", "HEAD"))
+        return _tool_head("git_show", ref)
+
+    def render_result(self, ctx):
+        return _safe_error_block("git_show", ctx) if ctx.status not in ("ok", "") else None
+
+
+class GitRefsRenderer(ToolRenderer):
+    name = "git_refs"
+    quiet_result_on_ok = True
+
+    def render_call(self, ctx):
+        ref_type = str(ctx.arguments.get("ref_type", "all"))
+        extra = "" if ref_type == "all" else ref_type
+        return _tool_head("git_refs", extra)
+
+    def render_result(self, ctx):
+        return _safe_error_block("git_refs", ctx) if ctx.status not in ("ok", "") else None
+
+
 # ── registry ────────────────────────────────────────────────────────────────
 
 
@@ -664,6 +731,11 @@ def _register_builtins() -> None:
         DateMathRenderer(),
         HashTextRenderer(),
         WebSearchRenderer(),
+        GitStatusRenderer(),
+        GitLogRenderer(),
+        GitDiffRenderer(),
+        GitShowRenderer(),
+        GitRefsRenderer(),
     ):
         register(renderer)
 

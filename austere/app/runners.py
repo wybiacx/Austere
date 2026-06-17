@@ -199,6 +199,7 @@ async def _run_manual_compact(runtime: AgentRuntimeV2, run: Run, frontend: Event
     engine = GraphEngine(max_auto_steps=runtime.max_auto_steps)
     checkpoint = None
     if runtime.autosave:
+
         def checkpoint(run: Run) -> None:
             runtime.checkpoint_run(run, graph_name=MANUAL_COMPACT_GRAPH)
 

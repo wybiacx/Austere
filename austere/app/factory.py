@@ -292,6 +292,5 @@ def _memory_record_matches_workspace_keys(record: SavedRunRecord, workspace_keys
         return True
     record_workspaces = record.workspaces or ((record.workspace,) if record.workspace else ())
     return any(
-        str(Path(workspace).expanduser().resolve(strict=False)) in workspace_keys
-        for workspace in record_workspaces
+        str(Path(workspace).expanduser().resolve(strict=False)) in workspace_keys for workspace in record_workspaces
     )

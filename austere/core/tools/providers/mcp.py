@@ -75,8 +75,7 @@ def _raise_http_error(exc: Exception, config: MCPServerConfig) -> None:
         connect_err = _find_error(exc, httpx.ConnectError)
         if connect_err is not None:
             raise RuntimeError(
-                f"Cannot reach MCP server '{config.name}' at {config.url}. "
-                "Is the server running and reachable?"
+                f"Cannot reach MCP server '{config.name}' at {config.url}. Is the server running and reachable?"
             ) from connect_err
         timeout_err = _find_error(exc, httpx.TimeoutException)
         if timeout_err is not None:
@@ -90,9 +89,7 @@ def _raise_http_error(exc: Exception, config: MCPServerConfig) -> None:
             f"MCP server '{config.name}' requires authentication. "
             "Set the configured auth token environment variable or headers."
         ) from exc
-    raise RuntimeError(
-        f"MCP server '{config.name}' returned HTTP {http_err.response.status_code}"
-    ) from exc
+    raise RuntimeError(f"MCP server '{config.name}' returned HTTP {http_err.response.status_code}") from exc
 
 
 def _extract_text(content: list[Any]) -> str:

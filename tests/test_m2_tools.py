@@ -124,9 +124,7 @@ class PreflightErrorBatchLLM:
             yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="echo")
             yield StreamChunk(delta_type="tool_call", tool_index=1, tool_args='{"command": "after"}')
         else:
-            assert any(
-                message.role == "tool" and "File was not changed" in llm_text(message) for message in messages
-            )
+            assert any(message.role == "tool" and "File was not changed" in llm_text(message) for message in messages)
             assert any(message.role == "tool" and llm_text(message) == "after" for message in messages)
             yield StreamChunk(delta_type="text", text="replanned")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
@@ -317,9 +315,7 @@ def test_mcp_filesystem_server_delegates_to_first_party_toolset(monkeypatch, tmp
 
     note_path = str(tmp_path / "note.txt")
     assert filesystem_server.read_file(note_path, offset=2) == "ok"
-    assert filesystem_server.preview_update_file(
-        note_path, "a", "b"
-    ) == "preview ok"
+    assert filesystem_server.preview_update_file(note_path, "a", "b") == "preview ok"
     assert calls == [
         {
             "file_path": note_path,

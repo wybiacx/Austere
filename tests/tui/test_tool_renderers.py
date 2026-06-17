@@ -389,15 +389,11 @@ def test_review_diff_styles_full_changed_rows(recording_console):
     added_styles = [str(segment.style) for line in added_lines for segment in line if segment.text]
     for line in removed_lines:
         assert all(
-            ("#590000" in str(segment.style) or "#a81818" in str(segment.style))
-            for segment in line
-            if segment.text
+            ("#590000" in str(segment.style) or "#a81818" in str(segment.style)) for segment in line if segment.text
         )
     for line in added_lines:
         assert all(
-            ("#003806" in str(segment.style) or "#0a7a17" in str(segment.style))
-            for segment in line
-            if segment.text
+            ("#003806" in str(segment.style) or "#0a7a17" in str(segment.style)) for segment in line if segment.text
         )
     assert any("#a81818" in style for style in removed_styles)
     assert any("#0a7a17" in style for style in added_styles)
@@ -718,7 +714,7 @@ def test_json_parse_result_omits_pretty_wrapper(recording_console):
             "type": "dict",
             "path": "items.0.name",
             "value": "alpha",
-            "pretty": "{\n  \"items\": [\n    {\"name\": \"alpha\"}\n  ]\n}",
+            "pretty": '{\n  "items": [\n    {"name": "alpha"}\n  ]\n}',
         }
     )
     call_ctx = ToolRenderContext(name="json_parse", arguments={"text": '{"secret": true}', "path": "items.0.name"})

@@ -845,8 +845,6 @@ def test_runtime_incremental_checkpoint_summary_reads_llm_message(tmp_path):
     assert checkpoint.summary == "incremental summary"
 
 
-
-
 def test_runtime_v2_save_run_records_workspace_metadata(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

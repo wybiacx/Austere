@@ -72,20 +72,13 @@ if _BUILD_CYTHON:
     os.environ.setdefault("MAKEFLAGS", f"-j{_NPROC}")
 else:
     COMPILED_SOURCES = []
-COMPILED_MODULES = {
-    Path(source).with_suffix("").as_posix().replace("/", ".")
-    for source in COMPILED_SOURCES
-}
+COMPILED_MODULES = {Path(source).with_suffix("").as_posix().replace("/", ".") for source in COMPILED_SOURCES}
 
 
 class BuildPyWithoutCompiledSources(build_py):
     def find_package_modules(self, package, package_dir):
         modules = super().find_package_modules(package, package_dir)
-        return [
-            item
-            for item in modules
-            if f"{item[0]}.{item[1]}" not in COMPILED_MODULES
-        ]
+        return [item for item in modules if f"{item[0]}.{item[1]}" not in COMPILED_MODULES]
 
 
 if _BUILD_CYTHON:

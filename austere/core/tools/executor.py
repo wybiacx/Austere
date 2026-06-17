@@ -167,9 +167,8 @@ class ToolExecutor:
             normalize_policy_result(policy_result) if policy_result else self.evaluate_policy(enriched_invocation)
         )
         self._journal_policy_decided(invocation_journal, invocation_id, decision)
-        auto_approved = (
-            decision.decision == PolicyDecision.REQUIRE_APPROVAL
-            and self.policy.should_auto_approve(enriched_invocation)
+        auto_approved = decision.decision == PolicyDecision.REQUIRE_APPROVAL and self.policy.should_auto_approve(
+            enriched_invocation
         )
         events: list[ToolAuditEvent] = []
         self._record(

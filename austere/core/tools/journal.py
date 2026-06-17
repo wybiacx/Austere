@@ -210,9 +210,7 @@ class InMemoryToolInvocationJournal:
             ToolInvocationStatus.STARTED,
         }
         return [
-            record
-            for record in self.records.values()
-            if record.run_id == run_id and record.status in open_statuses
+            record for record in self.records.values() if record.run_id == run_id and record.status in open_statuses
         ]
 
     def records_for_run(self, run_id: str) -> list[ToolInvocationRecord]:

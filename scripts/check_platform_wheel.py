@@ -94,10 +94,7 @@ def _validate_wheel(wheel: Path) -> list[str]:
         name
         for name in names
         if name.endswith((".so", ".pyd"))
-        and (
-            name.startswith(COMPILED_PREFIXES)
-            or name.startswith("austere/logging.")
-        )
+        and (name.startswith(COMPILED_PREFIXES) or name.startswith("austere/logging."))
     ]
     if not compiled_extensions:
         errors.append("no compiled Austere extension modules found")

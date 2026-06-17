@@ -247,9 +247,7 @@ async def test_headless_runtime_starts_with_multimodal_providers(monkeypatch, tm
         return _FinalOnlyLLM()
 
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(fake_create_llm))
-    runtime = build_headless_runtime(
-        HeadlessRuntimeConfig(provider=provider, workspace=tmp_path, run_store="memory")
-    )
+    runtime = build_headless_runtime(HeadlessRuntimeConfig(provider=provider, workspace=tmp_path, run_store="memory"))
 
     await runtime.start(approval_callback=None)
     try:

@@ -10,12 +10,7 @@ _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
 
 def _rendered_styles(recording_console, markdown: str) -> list[Style]:
     lines = recording_console.render_lines(CompactMarkdown(markdown), recording_console.options, pad=False)
-    return [
-        segment.style
-        for line in lines
-        for segment in line
-        if segment.text.strip() and segment.style is not None
-    ]
+    return [segment.style for line in lines for segment in line if segment.text.strip() and segment.style is not None]
 
 
 def _rendered_text(recording_console, markdown: str) -> str:
@@ -45,10 +40,7 @@ def test_compact_markdown_uses_plain_inline_styles(recording_console):
 def test_compact_markdown_adds_single_blank_line_before_tables_after_content(recording_console):
     text = _rendered_text(
         recording_console,
-        "Intro paragraph.\n\n"
-        "| File | Size |\n"
-        "| --- | ---: |\n"
-        "| quicksort | 35.7 KB |\n",
+        "Intro paragraph.\n\n| File | Size |\n| --- | ---: |\n| quicksort | 35.7 KB |\n",
     )
 
     lines = [line.rstrip() for line in text.splitlines()]
@@ -60,9 +52,7 @@ def test_compact_markdown_adds_single_blank_line_before_tables_after_content(rec
 def test_compact_markdown_does_not_start_with_blank_line_for_table_only_document(recording_console):
     text = _rendered_text(
         recording_console,
-        "| File | Size |\n"
-        "| --- | ---: |\n"
-        "| quicksort | 35.7 KB |\n",
+        "| File | Size |\n| --- | ---: |\n| quicksort | 35.7 KB |\n",
     )
 
     lines = [line.rstrip() for line in text.splitlines()]
@@ -72,10 +62,7 @@ def test_compact_markdown_does_not_start_with_blank_line_for_table_only_document
 def test_compact_markdown_adds_blank_line_after_list_before_paragraph(recording_console):
     text = _rendered_text(
         recording_console,
-        "核心特点：\n\n"
-        "- one\n"
-        "- two\n\n"
-        "需要我帮你做什么？",
+        "核心特点：\n\n- one\n- two\n\n需要我帮你做什么？",
     )
 
     lines = [line.rstrip() for line in text.splitlines()]
@@ -86,11 +73,7 @@ def test_compact_markdown_adds_blank_line_after_list_before_paragraph(recording_
 def test_compact_markdown_adds_single_blank_line_after_list_before_table(recording_console):
     text = _rendered_text(
         recording_console,
-        "- one\n"
-        "- two\n\n"
-        "| File | Size |\n"
-        "| --- | ---: |\n"
-        "| quicksort | 35.7 KB |\n",
+        "- one\n- two\n\n| File | Size |\n| --- | ---: |\n| quicksort | 35.7 KB |\n",
     )
 
     lines = [line.rstrip() for line in text.splitlines()]
@@ -102,20 +85,16 @@ def test_compact_markdown_adds_single_blank_line_after_list_before_table(recordi
 def test_compact_markdown_renders_fenced_code_with_syntax_highlighting(recording_console):
     styles = _rendered_styles(
         recording_console,
-        "```python\n"
-        "def greet(name):\n"
-        "    return f'hello {name}'\n"
-        "```\n",
+        "```python\ndef greet(name):\n    return f'hello {name}'\n```\n",
     )
 
     assert styles
     assert all(not style.italic for style in styles)
     assert all(not style.underline for style in styles)
     # Syntax highlighting produces non-default colors for keywords, strings, etc.
-    assert any(
-        style.color is not None and style.color.name != "default"
-        for style in styles
-    ), "expected some syntax-highlighted tokens with non-default colors"
+    assert any(style.color is not None and style.color.name != "default" for style in styles), (
+        "expected some syntax-highlighted tokens with non-default colors"
+    )
     # Code blocks carry a dark background (PALETTE["code_bg"] = "#1c1a18").
     bg_styles = [s for s in styles if s.bgcolor is not None]
     assert bg_styles, "expected code block tokens to have background color"
@@ -123,7 +102,7 @@ def test_compact_markdown_renders_fenced_code_with_syntax_highlighting(recording
 
 
 def test_compact_markdown_renders_tables_without_colored_header_or_rule(recording_console):
-    markdown = "| File | Size |\n" "| --- | ---: |\n" "| quicksort | 35.7 KB |\n"
+    markdown = "| File | Size |\n| --- | ---: |\n| quicksort | 35.7 KB |\n"
     styles = _rendered_styles(recording_console, markdown)
     text = _rendered_text(recording_console, markdown)
 

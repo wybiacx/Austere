@@ -250,6 +250,7 @@ _HARD_RED_LINE_COMMAND_NAMES = frozenset(
     }
 )
 
+
 def _blocked_pattern(pattern: str) -> str:
     return r"\s+".join(re.escape(part) for part in pattern.split(" "))
 

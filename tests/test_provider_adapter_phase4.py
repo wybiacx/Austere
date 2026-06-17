@@ -161,9 +161,7 @@ def test_phase4_openai_responses_first_party_tool_schemas_are_not_strict_by_defa
         for definition in filesystem.list() + execution.list()
     ]
     response_tools = [
-        serialize_tool_schema_to_openai_responses(tool)
-        for tool in tools
-        if tool.name in {"read_file", "bash"}
+        serialize_tool_schema_to_openai_responses(tool) for tool in tools if tool.name in {"read_file", "bash"}
     ]
 
     assert {tool["name"] for tool in response_tools} == {"read_file", "bash"}

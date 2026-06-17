@@ -154,11 +154,7 @@ def serialize_llm_message_to_openai_chat(message: LLMMessage, *, include_reasoni
         "role": message.role,
         "content": _blocks_to_openai_content(message.content),
     }
-    if (
-        include_reasoning
-        and message.reasoning is not None
-        and _should_serialize_openai_reasoning(message.reasoning)
-    ):
+    if include_reasoning and message.reasoning is not None and _should_serialize_openai_reasoning(message.reasoning):
         if message.reasoning.text:
             serialized[_openai_reasoning_field(message.reasoning)] = message.reasoning.text
         if message.reasoning.details:

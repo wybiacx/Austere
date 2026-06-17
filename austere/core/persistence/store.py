@@ -106,6 +106,7 @@ class IncrementalRunStore(RunStore, Protocol):
         created_at: float | None = None,
     ) -> RunCheckpointRecord: ...
 
+
 def _record_from_snapshot(snapshot: RunSnapshot, path: Path) -> SavedRunRecord:
     state = snapshot.state
     data = state.get("data") or {}
@@ -131,8 +132,7 @@ def _record_matches_workspace_keys(record: SavedRunRecord, workspace_keys: tuple
         return True
     record_workspaces = record.workspaces or ((record.workspace,) if record.workspace else ())
     return any(
-        str(Path(workspace).expanduser().resolve(strict=False)) in workspace_keys
-        for workspace in record_workspaces
+        str(Path(workspace).expanduser().resolve(strict=False)) in workspace_keys for workspace in record_workspaces
     )
 
 
@@ -284,6 +284,7 @@ def validate_run_id(run_id: str) -> None:
         raise ValueError(f"invalid run id: {run_id!r}")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", run_id):
         raise ValueError(f"invalid run id: {run_id!r}")
+
 
 def _run_id_from_invocation_id(invocation_id: str) -> str | None:
     run_id, sep, _rest = invocation_id.partition(":")

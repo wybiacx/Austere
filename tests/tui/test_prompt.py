@@ -123,10 +123,7 @@ def test_read_prompt_binds_input_shortcuts():
 def test_read_prompt_binds_rollback_shortcut_when_enabled():
     frontend = TerminalFrontend(PolicySet())
 
-    keys = [
-        binding.keys
-        for binding in frontend._read_prompt_keys(allow_rollback_shortcut=True).bindings
-    ]
+    keys = [binding.keys for binding in frontend._read_prompt_keys(allow_rollback_shortcut=True).bindings]
 
     assert ("c-l",) in keys
     assert ("escape", "escape") in keys

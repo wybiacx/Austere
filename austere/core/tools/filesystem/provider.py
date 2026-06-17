@@ -18,10 +18,7 @@ def _string_replace_schema() -> dict:
             "new_string": {"type": "string", "description": "Replacement text."},
             "replace_all": {
                 "type": "boolean",
-                "description": (
-                    "Replace all occurrences. Default false — "
-                    "multiple matches are an error."
-                ),
+                "description": ("Replace all occurrences. Default false — multiple matches are an error."),
             },
         },
         "required": ["file_path", "old_string", "new_string"],
@@ -33,8 +30,7 @@ def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolPr
     provider = LocalToolProvider(provider_name="first_party")
     provider.register(
         "read_file",
-        "Read a text file from the filesystem with optional line offset and limit. "
-        "Returns cat -n style output.",
+        "Read a text file from the filesystem with optional line offset and limit. Returns cat -n style output.",
         {
             "type": "object",
             "properties": {
@@ -44,10 +40,7 @@ def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolPr
                 },
                 "offset": {
                     "type": "integer",
-                    "description": (
-                        "1-based line number to start from. "
-                        "0 means from the beginning."
-                    ),
+                    "description": ("1-based line number to start from. 0 means from the beginning."),
                 },
                 "limit": {
                     "type": "integer",

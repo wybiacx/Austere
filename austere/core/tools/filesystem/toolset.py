@@ -847,15 +847,8 @@ def _atomic_write(safe_path: str, data: str, encoding: str = "utf-8") -> None:
 
 
 def _format_replace_result(prefix: str, prepared: _PreparedReplace) -> str:
-    count_note = (
-        f" (replaced {prepared.replaced_count} occurrence(s))"
-        if prepared.replaced_count > 1
-        else ""
-    )
-    summary = (
-        f"{prefix} {prepared.safe_path}: "
-        f"{len(prepared.content)} -> {len(prepared.updated)} chars{count_note}"
-    )
+    count_note = f" (replaced {prepared.replaced_count} occurrence(s))" if prepared.replaced_count > 1 else ""
+    summary = f"{prefix} {prepared.safe_path}: {len(prepared.content)} -> {len(prepared.updated)} chars{count_note}"
     return summary + (f"\n{prepared.preview.diff}" if prepared.preview.diff else "\n(no textual diff)")
 
 

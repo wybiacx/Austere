@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 from austere.core.tools.execution import build_execution_provider
 from austere.core.tools.filesystem import build_filesystem_provider
+from austere.core.tools.git import build_git_provider
 from austere.core.tools.providers.base import ToolProvider
 from austere.core.tools.providers.composite import CompositeToolProvider
 from austere.core.tools.safe_tools import build_safe_tools_provider
@@ -29,5 +30,6 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
             env_allow=config.env_allow,
             trust=config.trust,
         ),
+        build_git_provider(),
     ]
     return CompositeToolProvider(providers)

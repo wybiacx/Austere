@@ -284,10 +284,7 @@ def test_event_backed_run_replay_uses_streaming_markdown_table_spacing(recording
 
 def test_run_replay_renders_approved_plan_as_plan_block(recording_console):
     memory = MemoryStore()
-    approved_content = (
-        "The user approved this plan. Execute the task according to the approved plan:\n\n"
-        "Plan\n1. Build"
-    )
+    approved_content = "The user approved this plan. Execute the task according to the approved plan:\n\nPlan\n1. Build"
     memory.append_message(
         llm_from_dict({"role": "user", "content": approved_content}),
         metadata={"plan_approved": True, "approved_plan": "Plan\n1. Build"},
@@ -303,10 +300,7 @@ def test_run_replay_renders_approved_plan_as_plan_block(recording_console):
 
 def test_event_backed_run_replay_renders_approved_plan_as_plan_block(recording_console):
     memory = MemoryStore()
-    approved_content = (
-        "The user approved this plan. Execute the task according to the approved plan:\n\n"
-        "Plan\n1. Build"
-    )
+    approved_content = "The user approved this plan. Execute the task according to the approved plan:\n\nPlan\n1. Build"
     approved_id = memory.append_message(
         llm_from_dict({"role": "user", "content": approved_content}),
         metadata={"plan_approved": True, "approved_plan": "Plan\n1. Build"},

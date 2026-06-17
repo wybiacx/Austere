@@ -1,0 +1,524 @@
+"""Git read-only tool implementations.
+
+Shared infrastructure and five first-party git tools:
+  git_status  — structured working-tree status
+  git_log     — commit history with filters
+  git_diff    — unified diff with summary
+  git_show    — single-commit detail
+  git_refs    — branches and tags
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+
+class GitError(Exception):
+    """Raised when a git-specific precondition is not met."""
+
+
+# ── Shared infrastructure ────────────────────────────────────────────────
+
+
+def _find_git_root() -> str:
+    """Walk up from *cwd* to locate the repository root.
+
+    Supports both a bare ``.git`` directory and a worktree ``.git`` file.
+    Returns the absolute path to the repository root.
+
+    Raises:
+        GitError: no ``.git`` directory or file was found.
+    """
+    current = Path.cwd().resolve()
+    while True:
+        git_path = current / ".git"
+        if git_path.exists():
+            return str(current)
+        parent = current.parent
+        if parent == current:
+            break
+        current = parent
+    raise GitError("No git repository found in current directory or any parent. Use bash to run `git init` first.")
+
+
+def _run_git(
+    args: list[str],
+    *,
+    timeout: int = 15,
+    cwd: str | None = None,
+) -> str:
+    """Execute *git* with *args* and return its ``stdout``.
+
+    Errors are returned as human-readable strings so tool callers never crash.
+    """
+    try:
+        proc = subprocess.run(
+            ["git"] + args,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=cwd,
+        )
+    except FileNotFoundError:
+        if cwd is not None and not Path(cwd).is_dir():
+            return f"Error: working directory does not exist: {cwd}"
+        return "Error: git command not found. Install git to use this tool."
+    except subprocess.TimeoutExpired:
+        return f"Error: git command timed out after {timeout}s."
+
+    stderr = proc.stderr.strip()
+    if proc.returncode != 0:
+        if "not a git repository" in stderr.lower():
+            return (
+                "Error: no git repository found in current directory or any parent. Use bash to run `git init` first."
+            )
+        if "bad revision" in stderr.lower() or "unknown revision" in stderr.lower():
+            return f"Error: bad revision — check the ref/commit hash.\n{stderr}"
+        if "paths" in stderr.lower() and "did not match" in stderr.lower():
+            return f"Error: path not found in the repository.\n{stderr}"
+        return f"Error: git command failed.\n{stderr}"
+
+    return proc.stdout
+
+
+def _parse_git_log_output(stdout: str) -> list[dict[str, str | None]]:
+    """Parse NUL-delimited / delimiter-terminated ``git log`` / ``git show`` output.
+
+    Expected format (per commit)::
+
+        %H\\0%h\\0%an\\0%ae\\0%aI\\0%s\\0%b\\0--GITLOG--
+
+    The last entry may omit the trailing ``--GITLOG--`` when the commit body
+    ends the stream.
+    """
+    entries: list[dict[str, str | None]] = []
+    raw_entries = stdout.split("\0--GITLOG--\n")
+    for raw in raw_entries:
+        raw = raw.rstrip("\n")  # only remove trailing newlines, keep NULs
+        if not raw:
+            continue
+        fields = raw.split("\0")
+        # We need at least 7 fields: hash, short, author, email, date, subject, body
+        # The body may be empty (trailing NUL produces an empty string).
+        if len(fields) < 6:
+            continue
+        # Pad with empty strings for any missing fields
+        while len(fields) < 7:
+            fields.append("")
+        entries.append(
+            {
+                "hash": fields[0] or None,
+                "short_hash": fields[1] or None,
+                "author": fields[2] or None,
+                "author_email": fields[3] or None,
+                "date": fields[4] or None,
+                "subject": fields[5] or None,
+                "body": fields[6].strip() or None,
+            }
+        )
+    return entries
+
+
+def _json_result(data: object) -> str:
+    return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+# ── porcelain v2 status parser ───────────────────────────────────────────
+
+
+def _parse_porcelain_v2(proc_stdout: str) -> str:
+    """Parse ``git status --porcelain=v2 --branch`` output into structured JSON."""
+    branch = "unknown"
+    detached = False
+    ahead = 0
+    behind = 0
+    remote: str | None = None
+    staged: list[dict[str, str | None]] = []
+    unstaged: list[dict[str, str]] = []
+    untracked: list[str] = []
+    conflicts: list[dict[str, str | None]] = []
+
+    for line in proc_stdout.splitlines():
+        line = line.rstrip("\n")
+        if not line:
+            continue
+
+        # Branch header lines.  All #-prefixed lines are branch metadata;
+        # unknown # lines fall through safely — they won't match any
+        # entry-type prefix (1, 2, ?, u, !) below.
+        if line.startswith("# branch.oid "):
+            pass  # not needed for structured output
+        elif line.startswith("# branch.head "):
+            head = line[len("# branch.head ") :]
+            if head == "(detached)":
+                detached = True
+                branch = "(detached)"
+            else:
+                branch = head
+        elif line.startswith("# branch.upstream "):
+            remote = line[len("# branch.upstream ") :]
+        elif line.startswith("# branch.ab "):
+            ab = line[len("# branch.ab ") :]
+            m = re.match(r"\+(\d+) -(\d+)", ab)
+            if m:
+                ahead = int(m.group(1))
+                behind = int(m.group(2))
+
+        # Ordinary changed entries
+        elif line.startswith("1 "):
+            entry = _parse_porcelain_1_or_2(line)
+            if entry is None:
+                continue
+            xy = entry["xy"]
+            path = entry["path"]
+            if xy[0] != ".":
+                staged.append({"path": path, "status": xy[0], "orig_path": entry.get("orig_path")})
+            if xy[1] != ".":
+                unstaged.append({"path": path, "status": xy[1]})
+
+        # Renamed / copied entries
+        elif line.startswith("2 "):
+            entry = _parse_porcelain_1_or_2(line)
+            if entry is None:
+                continue
+            xy = entry["xy"]
+            path = entry["path"]
+            orig_path = entry.get("orig_path")
+            if xy[0] != ".":
+                staged.append({"path": path, "status": xy[0], "orig_path": orig_path})
+            if xy[1] != ".":
+                unstaged.append({"path": path, "status": xy[1]})
+
+        # Untracked
+        elif line.startswith("? "):
+            path = _strip_porcelain_path(line[2:])
+            if path:
+                untracked.append(path)
+
+        # Ignored — skip
+        elif line.startswith("! "):
+            pass
+
+        # Unmerged (conflicts)
+        elif line.startswith("u "):
+            entry = _parse_porcelain_1_or_2(line)
+            if entry is None:
+                continue
+            xy = entry["xy"]
+            conflicts.append(
+                {
+                    "path": entry["path"],
+                    "ours": xy[0] if xy[0] != "." else None,
+                    "theirs": xy[1] if xy[1] != "." else None,
+                }
+            )
+
+    result: dict = {
+        "branch": branch,
+        "detached": detached,
+        "ahead": ahead,
+        "behind": behind,
+        "staged": staged,
+        "unstaged": unstaged,
+        "untracked": untracked,
+        "conflicts": conflicts,
+    }
+    if remote is not None:
+        result["remote"] = remote
+    else:
+        result["remote"] = None
+    return _json_result(result)
+
+
+def _parse_porcelain_1_or_2(line: str) -> dict[str, str | None] | None:
+    """Parse a porcelain v2 ``1`` or ``2`` entry.
+
+    Regular entry (type 1)::
+
+        1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
+
+    Renamed entry (type 2)::
+
+        2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <score> <origPath>\\t<path>
+
+    The path is the last whitespace-delimited token for type 1, or follows
+    a literal tab for type 2/renamed entries.
+    """
+    parts = line.split(" ", 2)
+    if len(parts) < 3:
+        return None
+    entry_type, xy, rest = parts
+    if len(xy) != 2:
+        return None
+
+    # Type 2 (renamed/copied): path is after a tab separator
+    if entry_type == "2" and "\t" in rest:
+        # Format: <stats> <origPath>\t<path>
+        # Split on the last tab to get path
+        before_tab, path = rest.rsplit("\t", 1)
+        # origPath is the last whitespace token before the tab
+        before_tokens = before_tab.rstrip().rsplit(None, 1)
+        orig_path = _strip_porcelain_path(before_tokens[-1]) if len(before_tokens) >= 2 else None
+        path = _strip_porcelain_path(path)
+        if not path:
+            return None
+        return {"xy": xy, "path": path, "orig_path": orig_path}
+
+    # Type 1 (regular) and unmerged (u): path is the last whitespace token
+    tokens = rest.rsplit(None, 1)
+    if len(tokens) < 2:
+        return None
+    path = _strip_porcelain_path(tokens[1])
+    if not path:
+        return None
+    return {"xy": xy, "path": path, "orig_path": None}
+
+
+def _strip_porcelain_path(path: str) -> str:
+    """Strip leading/trailing whitespace and optional quoting from porcelain paths."""
+    path = path.strip()
+    if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
+        path = path[1:-1]
+    return path
+
+
+# ── Tool implementations ──────────────────────────────────────────────────
+
+
+def git_status(repo_path: str = "") -> str:
+    """Show working tree status in structured JSON.
+
+    Args:
+        repo_path: Optional path to a directory inside a git repository.
+                   Defaults to automatic detection from cwd.
+    """
+    try:
+        root = repo_path or _find_git_root()
+    except GitError as e:
+        return f"Error: {e}"
+
+    if repo_path and not Path(root).is_dir():
+        return f"Error: repo_path '{repo_path}' is not a valid directory."
+
+    proc_stdout = _run_git(
+        ["status", "--porcelain=v2", "--branch"],
+        cwd=root,
+    )
+    if proc_stdout.startswith("Error:"):
+        return proc_stdout
+
+    return _parse_porcelain_v2(proc_stdout)
+
+
+def git_log(
+    max_count: int = 20,
+    ref: str = "HEAD",
+    author: str = "",
+    grep: str = "",
+    since: str = "",
+    until: str = "",
+    path: str = "",
+    all_branches: bool = False,
+) -> str:
+    """Return structured commit history.
+
+    Args:
+        max_count: Maximum commits. Default 20, capped at 100.
+        ref: Git revision. Default 'HEAD'.
+        author: Filter by author name (substring).
+        grep: Filter by commit message (substring).
+        since: ISO date. Only commits after this date.
+        until: ISO date. Only commits before this date.
+        path: Only commits touching this file/directory.
+        all_branches: Include all branches. Default false.
+    """
+    try:
+        root = _find_git_root()
+    except GitError as e:
+        return f"Error: {e}"
+
+    max_count = max(1, min(max_count, 100))
+
+    # Validate ISO dates to prevent injection
+    if since and not _looks_like_iso_date(since):
+        return "Error: 'since' must be an ISO date string, e.g. '2026-01-01'."
+    if until and not _looks_like_iso_date(until):
+        return "Error: 'until' must be an ISO date string, e.g. '2026-01-01'."
+
+    # Build format with NUL-delimited fields and a terminator
+    format_spec = "%H%x00%h%x00%an%x00%ae%x00%aI%x00%s%x00%b%x00--GITLOG--"
+
+    cmd = ["log", f"--format={format_spec}", f"-n{max_count}"]
+    if author:
+        cmd.extend(["--author", author])
+    if grep:
+        cmd.extend(["--grep", grep])
+    if since:
+        cmd.extend(["--since", since])
+    if until:
+        cmd.extend(["--until", until])
+    if all_branches:
+        cmd.append("--all")
+    cmd.append(ref)
+    if path:
+        cmd.extend(["--", path])
+
+    proc_stdout = _run_git(cmd, cwd=root)
+    if proc_stdout.startswith("Error:"):
+        return proc_stdout
+
+    entries = _parse_git_log_output(proc_stdout)
+    return _json_result(entries)
+
+
+def git_diff(
+    staged: bool = False,
+    from_ref: str = "",
+    to_ref: str = "",
+    path: str = "",
+) -> str:
+    """Return a unified diff.
+
+    Equivalent to running ``git diff`` in the shell.
+
+    Args:
+        staged: Show staged changes. Default false.
+        from_ref: Starting ref. If to_ref is empty, diff from this ref to working tree.
+        to_ref: Ending ref. Used with from_ref for ``git diff <from>..<to>``.
+        path: Only show changes for this file or directory.
+    """
+    try:
+        root = _find_git_root()
+    except GitError as e:
+        return f"Error: {e}"
+
+    cmd = ["diff"]
+    if staged:
+        cmd.append("--staged")
+    elif from_ref:
+        range_spec = f"{from_ref}..{to_ref}" if to_ref else from_ref
+        cmd.append(range_spec)
+    if path:
+        cmd.extend(["--", path])
+
+    return _run_git(cmd, cwd=root)
+
+
+def git_show(
+    ref: str,
+    path: str = "",
+) -> str:
+    """Show a single commit's metadata and diff.
+
+    Equivalent to running ``git show --stat <ref>`` in the shell.
+
+    Args:
+        ref: Commit hash, branch, tag, or relative ref like ``HEAD~1``.
+        path: Only show changes for this file or directory.
+    """
+    if not ref or not ref.strip():
+        return "Error: ref is required."
+
+    try:
+        root = _find_git_root()
+    except GitError as e:
+        return f"Error: {e}"
+
+    cmd = ["show", "--stat", "-p", ref]
+    if path:
+        cmd.extend(["--", path])
+
+    return _run_git(cmd, cwd=root)
+
+
+def git_refs(
+    ref_type: str = "all",
+    remote: bool = False,
+) -> str:
+    """List branches and/or tags with metadata.
+
+    Args:
+        ref_type: ``"branches"``, ``"tags"``, or ``"all"``. Default ``"all"``.
+        remote: Include remote branches. Default false.
+    """
+    if ref_type not in ("branches", "tags", "all"):
+        return "Error: ref_type must be 'branches', 'tags', or 'all'."
+
+    try:
+        root = _find_git_root()
+    except GitError as e:
+        return f"Error: {e}"
+
+    result: dict = {}
+
+    if ref_type in ("branches", "all"):
+        branch_format = (
+            "%(refname:short)%00%(objectname:short)%00%(HEAD)%00%(upstream:short)%00%(upstream:trackshort)%00"
+        )
+        branch_cmd = ["for-each-ref", f"--format={branch_format}", "refs/heads/"]
+        if remote:
+            branch_cmd[-1:] = ["refs/heads/", "refs/remotes/"]
+
+        branch_out = _run_git(branch_cmd, cwd=root)
+        result["branches"] = _parse_ref_output(branch_out, has_tracking=True)
+
+    if ref_type in ("tags", "all"):
+        tag_format = "%(refname:short)%00%(objectname:short)%00"
+        tag_cmd = ["for-each-ref", f"--format={tag_format}", "refs/tags/"]
+        tag_out = _run_git(tag_cmd, cwd=root)
+        result["tags"] = _parse_ref_output(tag_out, has_tracking=False)
+
+    return _json_result(result)
+
+
+def _parse_ref_output(stdout: str, *, has_tracking: bool) -> list[dict]:
+    """Parse NUL-delimited ``git for-each-ref`` output."""
+    refs: list[dict] = []
+    if stdout.startswith("Error:"):
+        return refs
+    for line in stdout.strip().split("\n"):
+        if not line.strip():
+            continue
+        fields = line.split("\0")
+        # The format string has a trailing NUL, producing a final empty field.
+        if fields and fields[-1] == "":
+            fields.pop()
+        if has_tracking and len(fields) >= 5:
+            ahead_behind = _parse_trackshort(fields[4] if len(fields) > 4 else "")
+            refs.append(
+                {
+                    "name": fields[0],
+                    "hash": fields[1],
+                    "current": fields[2] == "*",
+                    "tracking": fields[3] if fields[3] else None,
+                    "ahead": ahead_behind[0],
+                    "behind": ahead_behind[1],
+                }
+            )
+        elif not has_tracking and len(fields) >= 2:
+            refs.append({"name": fields[0], "hash": fields[1]})
+    return refs
+
+
+def _parse_trackshort(trackshort: str) -> tuple[int, int]:
+    """Parse ``[ahead N, behind M]`` from ``%(upstream:trackshort)``."""
+    if not trackshort or trackshort.strip() == "":
+        return (0, 0)
+    m = re.match(r"\[ahead\s+(\d+)(?:,\s*behind\s+(\d+))?\]", trackshort.strip())
+    if m:
+        return (int(m.group(1)), int(m.group(2) or 0))
+    m = re.match(r"\[behind\s+(\d+)\]", trackshort.strip())
+    if m:
+        return (0, int(m.group(1)))
+    return (0, 0)
+
+
+# ── Helpers ────────────────────────────────────────────────────────────────
+
+
+def _looks_like_iso_date(value: str) -> bool:
+    """Return True if *value* resembles an ISO 8601 date string."""
+    return bool(re.match(r"^\d{4}-\d{2}-\d{2}", value.strip()))
