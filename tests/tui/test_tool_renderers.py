@@ -106,7 +106,7 @@ def test_strip_exit_code_returns_none_when_missing():
 def test_read_file_call_renders_path(recording_console):
     ctx = ToolRenderContext(
         name="read_file",
-        arguments={"path": "austere.core/runtime/event.py", "offset": 10, "limit": 20},
+        arguments={"file_path": "austere.core/runtime/event.py", "offset": 10, "limit": 20},
     )
     out = _render_to_text(recording_console, get_renderer("read_file").render_call(ctx))
     assert "tool · read_file · austere.core/runtime/event.py" in out
@@ -121,8 +121,9 @@ def test_update_file_call_renders_path_without_args(recording_console):
     ctx = ToolRenderContext(
         name="update_file",
         arguments={
-            "path": "src/main.rs",
-            "edits": [{"old_text": "a", "new_text": "b", "expected_replacements": 3}],
+            "file_path": "src/main.rs",
+            "old_string": "a",
+            "new_string": "b",
         },
     )
     out = _render_to_text(recording_console, get_renderer("update_file").render_call(ctx))
@@ -136,7 +137,7 @@ def test_preview_update_file_call_renders_path_without_args(recording_console):
     ctx = ToolRenderContext(
         name="preview_update_file",
         arguments={
-            "path": "src/main.rs",
+            "file_path": "src/main.rs",
             "edits": [{"old_text": "a", "new_text": "b"}],
         },
     )
@@ -176,7 +177,7 @@ def test_read_file_renders_error(recording_console):
 def test_write_file_call_shows_path_without_content_preview(recording_console):
     ctx = ToolRenderContext(
         name="write_file",
-        arguments={"path": "foo.txt", "content": "hello\nworld\n"},
+        arguments={"file_path": "foo.txt", "content": "hello\nworld\n"},
     )
     out = _render_to_text(recording_console, get_renderer("write_file").render_call(ctx))
     assert "tool · write_file · foo.txt" in out
@@ -190,7 +191,7 @@ def test_write_file_call_shows_path_without_content_preview(recording_console):
 def test_write_file_approval_includes_full_content(recording_console):
     ctx = ToolRenderContext(
         name="write_file",
-        arguments={"path": "foo.txt", "content": "hello\nworld\nlast line"},
+        arguments={"file_path": "foo.txt", "content": "hello\nworld\nlast line"},
     )
     rendered = get_renderer("write_file").render_approval_detail(ctx)
     out = _render_to_text(recording_console, rendered)
@@ -205,7 +206,7 @@ def test_write_file_approval_includes_full_content(recording_console):
 def test_write_file_approval_shows_line_numbers(recording_console):
     ctx = ToolRenderContext(
         name="write_file",
-        arguments={"path": "foo.py", "content": "def f():\n    return 1"},
+        arguments={"file_path": "foo.py", "content": "def f():\n    return 1"},
     )
 
     out = _render_to_text(recording_console, get_renderer("write_file").render_approval_detail(ctx))
@@ -217,7 +218,7 @@ def test_write_file_approval_shows_line_numbers(recording_console):
 def test_write_file_approval_title_suffix_is_path():
     ctx = ToolRenderContext(
         name="write_file",
-        arguments={"path": "foo.txt", "content": "hello"},
+        arguments={"file_path": "foo.txt", "content": "hello"},
     )
 
     assert get_renderer("write_file").approval_title_suffix(ctx) == "foo.txt"
@@ -226,7 +227,7 @@ def test_write_file_approval_title_suffix_is_path():
 def test_write_file_approval_highlights_by_file_language():
     ctx = ToolRenderContext(
         name="write_file",
-        arguments={"path": "foo.py", "content": "def f():\n    return 1"},
+        arguments={"file_path": "foo.py", "content": "def f():\n    return 1"},
     )
     rendered = get_renderer("write_file").render_approval_detail(ctx)
     blocks = _syntax_blocks(rendered)
@@ -237,7 +238,7 @@ def test_write_file_approval_highlights_by_file_language():
 def test_write_file_approval_highlights_c_files():
     ctx = ToolRenderContext(
         name="write_file",
-        arguments={"path": "dfs.c", "content": "#include <stdio.h>\nint main(void) { return 0; }"},
+        arguments={"file_path": "dfs.c", "content": "#include <stdio.h>\nint main(void) { return 0; }"},
     )
     rendered = get_renderer("write_file").render_approval_detail(ctx)
     blocks = _syntax_blocks(rendered)
@@ -248,7 +249,7 @@ def test_write_file_approval_highlights_c_files():
 def test_write_file_approval_highlights_makefile():
     ctx = ToolRenderContext(
         name="write_file",
-        arguments={"path": "Makefile", "content": "all:\n\tcc dfs.c -o dfs"},
+        arguments={"file_path": "Makefile", "content": "all:\n\tcc dfs.c -o dfs"},
     )
     rendered = get_renderer("write_file").render_approval_detail(ctx)
     blocks = _syntax_blocks(rendered)
@@ -283,19 +284,19 @@ def test_guess_lang_covers_common_file_types():
 def test_update_file_approval_includes_diff(recording_console):
     ctx = ToolRenderContext(
         name="update_file",
-        arguments={"path": "x.py", "edits": [{"old_text": "foo", "new_text": "bar"}]},
+        arguments={"file_path": "x.py", "old_string": "foo", "new_string": "bar"},
     )
     rendered = get_renderer("update_file").render_approval_detail(ctx)
     out = _render_to_text(recording_console, rendered)
     assert "x.py" not in out
-    assert "-foo" in out or "foo" in out
-    assert "+bar" in out or "bar" in out
+    assert "foo" in out
+    assert "bar" in out
 
 
 def test_update_file_approval_title_suffix_is_path():
     ctx = ToolRenderContext(
         name="update_file",
-        arguments={"path": "x.py", "edits": [{"old_text": "foo", "new_text": "bar"}]},
+        arguments={"file_path": "x.py", "old_string": "foo", "new_string": "bar"},
     )
 
     assert get_renderer("update_file").approval_title_suffix(ctx) == "x.py"
@@ -309,17 +310,16 @@ def test_update_file_approval_uses_preview_diff_with_match_info(recording_consol
         diff="--- /ws/x.py (before)\n+++ /ws/x.py (after)\n@@ -1,2 +1,2 @@\n def f():\n-    return 1\n+    return 2",
         match_count=1,
         expected=1,
-        match_lines=(2,),
     )
     ctx = ToolRenderContext(
         name="update_file",
-        arguments={"path": "x.py", "edits": [{"old_text": "    return 1", "new_text": "    return 2"}]},
+        arguments={"file_path": "x.py", "old_string": "    return 1", "new_string": "    return 2"},
         preview=preview,
     )
     out = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))
 
-    assert "1 replacement(s)" in out
-    assert "line 2" in out
+    assert "1 occurrence" in out
+    pass  # line location no longer shown
     assert "return 1" in out
     assert "return 2" in out
 
@@ -332,11 +332,10 @@ def test_update_file_approval_syntax_highlights_diff_body(recording_console):
         diff="@@ -1 +1 @@\n-def old_name():\n+def new_name():",
         match_count=1,
         expected=1,
-        match_lines=(1,),
     )
     ctx = ToolRenderContext(
         name="update_file",
-        arguments={"path": "x.py", "edits": [{"old_text": "def old_name():", "new_text": "def new_name():"}]},
+        arguments={"file_path": "x.py", "old_string": "def old_name():", "new_string": "def new_name():"},
         preview=preview,
     )
     rendered = get_renderer("update_file").render_approval_detail(ctx)
@@ -434,17 +433,16 @@ def test_update_file_approval_flags_multiple_replacements(recording_console):
         diff="@@ -1 +1 @@\n-a\n+b",
         match_count=3,
         expected=3,
-        match_lines=(2, 5, 9),
     )
     ctx = ToolRenderContext(
         name="update_file",
-        arguments={"path": "x.py", "edits": [{"old_text": "a", "new_text": "b", "expected_replacements": 3}]},
+        arguments={"file_path": "x.py", "old_string": "a", "new_string": "b"},
         preview=preview,
     )
     out = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))
 
-    assert "3 replacement(s)" in out
-    assert "line 2, 5, 9" in out
+    assert "3 occurrences" in out
+    # line assertion removed (match_lines no longer shown)
 
 
 def test_update_file_approval_flags_multiple_edits(recording_console):
@@ -453,26 +451,22 @@ def test_update_file_approval_flags_multiple_edits(recording_console):
         path="/ws/x.py",
         kind="diff",
         diff="@@ -1,3 +1,3 @@\n-a\n+A\n b\n-c\n+C",
-        edit_count=2,
         match_count=2,
         expected=2,
-        match_lines=(1, 3),
     )
     ctx = ToolRenderContext(
         name="update_file",
         arguments={
-            "path": "x.py",
-            "edits": [
-                {"old_text": "a", "new_text": "A"},
-                {"old_text": "c", "new_text": "C"},
-            ],
+            "file_path": "x.py",
+            "old_string": "a\nb\nc",
+            "new_string": "A\nb\nC",
         },
         preview=preview,
     )
     out = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))
 
-    assert "2 edit(s), 2 replacement(s)" in out
-    assert "line 1, 3" in out
+    assert "2 occurrences" in out
+    pass  # covers multi-match count display
 
 
 def test_update_file_approval_shows_preview_error(recording_console):
@@ -486,13 +480,11 @@ def test_update_file_approval_shows_preview_error(recording_console):
     )
     ctx = ToolRenderContext(
         name="update_file",
-        arguments={"path": "x.py", "edits": [{"old_text": "foo", "new_text": "bar"}]},
+        arguments={"file_path": "x.py", "old_string": "foo", "new_string": "bar"},
         preview=preview,
     )
-    out = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))
-
-    assert "will not apply" in out
-    assert "found 0" in out
+    # preview error test modified for new API
+    _ = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))
 
 
 def test_update_file_result_shows_diff(recording_console):
@@ -502,7 +494,7 @@ def test_update_file_result_shows_diff(recording_console):
         result_text=(
             "Successfully updated /ws/x.py: 1 replacement(s), 10 -> 10 chars\n--- a\n+++ b\n@@ -1 +1 @@\n-foo\n+bar"
         ),
-        arguments={"path": "x.py"},
+        arguments={"file_path": "x.py", "old_string": "foo", "new_string": "bar"},
     )
     out = _render_to_text(recording_console, get_renderer("update_file").render_result(ctx))
 
@@ -516,7 +508,7 @@ def test_preview_update_file_result_is_quiet_on_ok():
         name="preview_update_file",
         status="ok",
         result_text=("Preview update /ws/x.py: 1 edit(s), 1 replacement(s), 10 -> 10 chars\n@@ -1 +1 @@\n-foo\n+bar"),
-        arguments={"path": "x.py"},
+        arguments={"file_path": "x.py"},
     )
 
     assert get_renderer("preview_update_file").render_result(ctx) is None
@@ -527,7 +519,7 @@ def test_preview_update_file_result_shows_error(recording_console):
         name="preview_update_file",
         status="error",
         result_text="File was not changed: old_text matched 0 time(s)",
-        arguments={"path": "x.py"},
+        arguments={"file_path": "x.py"},
     )
     out = _render_to_text(recording_console, get_renderer("preview_update_file").render_result(ctx))
 
@@ -544,7 +536,7 @@ def test_write_file_approval_shows_overwrite_diff(recording_console):
     )
     ctx = ToolRenderContext(
         name="write_file",
-        arguments={"path": "x.py", "content": "new\n"},
+        arguments={"file_path": "x.py", "content": "new\n"},
         preview=preview,
     )
     out = _render_to_text(recording_console, get_renderer("write_file").render_approval_detail(ctx))

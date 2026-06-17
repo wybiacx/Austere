@@ -63,7 +63,7 @@ def test_update_file_replaces_exact_text_and_returns_diff(monkeypatch, tmp_path)
     target = tmp_path / "note.txt"
     target.write_text("hello\nworld\n", encoding="utf-8")
 
-    result = filesystem_server.update_file("note.txt", [{"old_text": "hello", "new_text": "hi"}])
+    result = filesystem_server.update_file(str(tmp_path / "note.txt"), "hello", "hi")
 
     assert target.read_text(encoding="utf-8") == "hi\nworld\n"
     assert "Successfully updated" in result
@@ -73,139 +73,39 @@ def test_update_file_replaces_exact_text_and_returns_diff(monkeypatch, tmp_path)
     assert "+hi" in result
 
 
-def test_update_file_does_not_write_when_match_count_is_unexpected(monkeypatch, tmp_path):
+def test_update_file_multiple_matches_without_replace_all_is_error(monkeypatch, tmp_path):
     _use_host_workspace(monkeypatch, tmp_path)
     target = tmp_path / "note.txt"
     target.write_text("same\nsame\n", encoding="utf-8")
 
-    result = filesystem_server.update_file("note.txt", [{"old_text": "same", "new_text": "changed"}])
+    result = filesystem_server.update_file(str(tmp_path / "note.txt"), "same", "changed")
 
     assert target.read_text(encoding="utf-8") == "same\nsame\n"
-    assert "edit 1 old_text matched 2 time(s)" in result
-    assert "expected 1" in result
-    assert "Use read_file on this path" in result
-    assert "more specific old_text" in result
-    assert "set expected_replacements to the intended count" in result
-    assert "retry with exact old_text" not in result
-
-
-def test_update_file_can_replace_expected_multiple_matches(monkeypatch, tmp_path):
-    _use_host_workspace(monkeypatch, tmp_path)
-    target = tmp_path / "note.txt"
-    target.write_text("same\nsame\n", encoding="utf-8")
-
-    result = filesystem_server.update_file(
-        "note.txt",
-        [{"old_text": "same", "new_text": "changed", "expected_replacements": 2}],
-    )
-
-    assert target.read_text(encoding="utf-8") == "changed\nchanged\n"
-    assert "2 replacement(s)" in result
-
-
-def test_update_file_applies_multiple_discontinuous_edits_atomically(monkeypatch, tmp_path):
-    _use_host_workspace(monkeypatch, tmp_path)
-    target = tmp_path / "note.txt"
-    target.write_text("alpha\nmiddle\nbeta\n", encoding="utf-8")
-
-    result = filesystem_server.update_file(
-        "note.txt",
-        [
-            {"old_text": "alpha", "new_text": "ALPHA"},
-            {"old_text": "beta", "new_text": "BETA"},
-        ],
-    )
-
-    assert target.read_text(encoding="utf-8") == "ALPHA\nmiddle\nBETA\n"
-    assert "2 edit(s), 2 replacement(s)" in result
-    assert "-alpha" in result
-    assert "+ALPHA" in result
-    assert "-beta" in result
-    assert "+BETA" in result
-
-
-def test_update_file_batch_uses_original_content_without_cascading(monkeypatch, tmp_path):
-    _use_host_workspace(monkeypatch, tmp_path)
-    target = tmp_path / "note.txt"
-    target.write_text("foo\nbar\n", encoding="utf-8")
-
-    result = filesystem_server.update_file(
-        "note.txt",
-        [
-            {"old_text": "foo", "new_text": "bar"},
-            {"old_text": "bar", "new_text": "baz"},
-        ],
-    )
-
-    assert target.read_text(encoding="utf-8") == "bar\nbaz\n"
-    assert "2 edit(s), 2 replacement(s)" in result
-
-
-def test_update_file_batch_rejects_overlapping_matches_without_write(monkeypatch, tmp_path):
-    _use_host_workspace(monkeypatch, tmp_path)
-    target = tmp_path / "note.txt"
-    target.write_text("abcdef\n", encoding="utf-8")
-
-    result = filesystem_server.update_file(
-        "note.txt",
-        [
-            {"old_text": "abc", "new_text": "ABC"},
-            {"old_text": "bcd", "new_text": "BCD"},
-        ],
-    )
-
-    assert target.read_text(encoding="utf-8") == "abcdef\n"
-    assert "overlaps" in result
+    assert "matches 2 occurrences" in result
+    assert "replace_all" in result
     assert "File was not changed" in result
 
 
-def test_preview_update_file_returns_diff_without_writing(monkeypatch, tmp_path):
+def test_update_file_replace_all_replaces_all_occurrences(monkeypatch, tmp_path):
     _use_host_workspace(monkeypatch, tmp_path)
     target = tmp_path / "note.txt"
-    target.write_text("alpha\nmiddle\nbeta\n", encoding="utf-8")
+    target.write_text("same\nsame\n", encoding="utf-8")
 
-    result = filesystem_server.preview_update_file(
-        "note.txt",
-        [
-            {"old_text": "alpha", "new_text": "ALPHA"},
-            {"old_text": "beta", "new_text": "BETA"},
-        ],
-    )
+    result = filesystem_server.update_file(str(tmp_path / "note.txt"), "same", "changed", replace_all=True)
 
-    assert target.read_text(encoding="utf-8") == "alpha\nmiddle\nbeta\n"
-    assert "Preview update" in result
-    assert "2 edit(s), 2 replacement(s)" in result
-    assert "-alpha" in result
-    assert "+ALPHA" in result
-    assert "-beta" in result
-    assert "+BETA" in result
+    assert target.read_text(encoding="utf-8") == "changed\nchanged\n"
+    assert "replaced 2 occurrence(s)" in result
 
 
-def test_preview_update_file_mismatch_returns_hint_without_writing(monkeypatch, tmp_path):
-    _use_host_workspace(monkeypatch, tmp_path)
-    target = tmp_path / "note.txt"
-    target.write_text("def hello():\n    return 1\n", encoding="utf-8")
-
-    result = filesystem_server.preview_update_file(
-        "note.txt",
-        [{"old_text": "def  hello():", "new_text": "def hi():"}],
-    )
-
-    assert target.read_text(encoding="utf-8") == "def hello():\n    return 1\n"
-    assert "edit 1 old_text matched 0 time(s)" in result
-    assert "Hint:" in result
-    assert "closest existing text is line 1" in result
-
-
-def test_update_file_rejects_empty_old_text(monkeypatch, tmp_path):
+def test_update_file_rejects_empty_old_string(monkeypatch, tmp_path):
     _use_host_workspace(monkeypatch, tmp_path)
     target = tmp_path / "note.txt"
     target.write_text("hello\n", encoding="utf-8")
 
-    result = filesystem_server.update_file("note.txt", [{"old_text": "", "new_text": "changed"}])
+    result = filesystem_server.update_file(str(tmp_path / "note.txt"), "", "changed")
 
     assert target.read_text(encoding="utf-8") == "hello\n"
-    assert "old_text must be non-empty" in result
+    assert "old_string must be non-empty" in result
 
 
 def test_update_file_zero_match_returns_recovery_hint(monkeypatch, tmp_path):
@@ -213,12 +113,10 @@ def test_update_file_zero_match_returns_recovery_hint(monkeypatch, tmp_path):
     target = tmp_path / "note.txt"
     target.write_text("def hello():\n    return 1\n", encoding="utf-8")
 
-    # Two spaces after def: not a substring, so 0 matches, but very close.
-    result = filesystem_server.update_file("note.txt", [{"old_text": "def  hello():", "new_text": "def hi():"}])
+    result = filesystem_server.update_file(str(tmp_path / "note.txt"), "def  hello():", "def hi():")
 
     assert target.read_text(encoding="utf-8") == "def hello():\n    return 1\n"
-    assert "edit 1 old_text matched 0 time(s)" in result
-    assert "Use read_file on this path" in result
+    assert "old_string not found" in result
     assert "Hint:" in result
     assert "closest existing text is line 1" in result
 
@@ -230,30 +128,50 @@ def test_update_file_writes_atomically_preserving_mode(monkeypatch, tmp_path):
     target.chmod(0o640)
     mode_before = target.stat().st_mode
 
-    filesystem_server.update_file("note.txt", [{"old_text": "hello", "new_text": "hi"}])
+    filesystem_server.update_file(str(tmp_path / "note.txt"), "hello", "hi")
 
     assert target.read_text(encoding="utf-8") == "hi\n"
     assert target.stat().st_mode == mode_before
-    # No stray temp files left behind in the directory.
     assert [p.name for p in tmp_path.iterdir()] == ["note.txt"]
 
 
-def test_preview_update_reports_match_lines_and_diff(monkeypatch, tmp_path):
+def test_preview_update_file_returns_diff_without_writing(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+    target = tmp_path / "note.txt"
+    target.write_text("alpha\nbeta\n", encoding="utf-8")
+
+    result = filesystem_server.preview_update_file(str(tmp_path / "note.txt"), "alpha", "ALPHA")
+
+    assert target.read_text(encoding="utf-8") == "alpha\nbeta\n"
+    assert "Preview update" in result
+    assert "-alpha" in result
+    assert "+ALPHA" in result
+
+
+def test_preview_update_file_mismatch_returns_hint_without_writing(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+    target = tmp_path / "note.txt"
+    target.write_text("def hello():\n    return 1\n", encoding="utf-8")
+
+    result = filesystem_server.preview_update_file(str(tmp_path / "note.txt"), "def  hello():", "def hi():")
+
+    assert target.read_text(encoding="utf-8") == "def hello():\n    return 1\n"
+    assert "old_string not found" in result
+    assert "Hint:" in result
+    assert "closest existing text is line 1" in result
+
+
+def test_preview_update_reports_match_count_and_diff(monkeypatch, tmp_path):
     _use_host_workspace(monkeypatch, tmp_path)
     target = tmp_path / "note.txt"
     target.write_text("a\nfoo\nb\nfoo\n", encoding="utf-8")
 
-    preview = filesystem_server.preview_update(
-        "note.txt",
-        [{"old_text": "foo", "new_text": "bar", "expected_replacements": 2}],
-    )
+    preview = filesystem_server.preview_update(str(tmp_path / "note.txt"), "foo", "bar", replace_all=True)
 
     assert preview.kind == "diff"
     assert preview.match_count == 2
-    assert preview.match_lines == (2, 4)
     assert "-foo" in preview.diff
     assert "+bar" in preview.diff
-    # Preview is read-only: file is untouched.
     assert target.read_text(encoding="utf-8") == "a\nfoo\nb\nfoo\n"
 
 
@@ -262,35 +180,26 @@ def test_preview_update_mismatch_is_error_with_hint(monkeypatch, tmp_path):
     target = tmp_path / "note.txt"
     target.write_text("def hello():\n    return 1\n", encoding="utf-8")
 
-    preview = filesystem_server.preview_update(
-        "note.txt",
-        [{"old_text": "def  hello():", "new_text": "def hi():"}],
-    )
+    preview = filesystem_server.preview_update(str(tmp_path / "note.txt"), "def  hello():", "def hi():")
 
     assert preview.kind == "error"
     assert preview.match_count == 0
-    assert "found 0" in preview.error
+    assert "not found" in preview.error
     assert "closest existing text" in preview.error
 
 
-def test_preflight_update_mismatch_is_invalid_with_agent_message(monkeypatch, tmp_path):
+def test_preflight_update_mismatch_is_invalid(monkeypatch, tmp_path):
     _use_host_workspace(monkeypatch, tmp_path)
     target = tmp_path / "note.txt"
     target.write_text("def hello():\n    return 1\n", encoding="utf-8")
 
-    preflight = filesystem_server.preflight_update(
-        "note.txt",
-        [{"old_text": "def  hello():", "new_text": "def hi():"}],
-    )
+    preflight = filesystem_server.preflight_update(str(tmp_path / "note.txt"), "def  hello():", "def hi():")
 
     assert preflight.status == "invalid"
     assert preflight.preview is not None
     assert preflight.preview.kind == "error"
-    assert "edit 1 old_text matched 0 time(s)" in preflight.message
-    assert "expected 1" in preflight.message
+    assert "old_string not found" in preflight.message
     assert "File was not changed" in preflight.message
-    assert "Use read_file on this path" in preflight.message
-    assert "retry with exact old_text" in preflight.message
     assert "Hint:" in preflight.message
     assert "closest existing text" in preflight.message
     assert target.read_text(encoding="utf-8") == "def hello():\n    return 1\n"
@@ -301,36 +210,16 @@ def test_preflight_update_match_is_ok_with_preview(monkeypatch, tmp_path):
     target = tmp_path / "note.txt"
     target.write_text("a\nfoo\nb\nfoo\n", encoding="utf-8")
 
-    preflight = filesystem_server.preflight_update(
-        "note.txt",
-        [{"old_text": "foo", "new_text": "bar", "expected_replacements": 2}],
-    )
+    preflight = filesystem_server.preflight_update(str(tmp_path / "note.txt"), "foo", "bar", replace_all=True)
 
     assert preflight.status == "ok"
     assert preflight.message == ""
     assert preflight.preview is not None
     assert preflight.preview.kind == "diff"
     assert preflight.preview.match_count == 2
-    assert preflight.preview.match_lines == (2, 4)
     assert "-foo" in preflight.preview.diff
     assert "+bar" in preflight.preview.diff
     assert target.read_text(encoding="utf-8") == "a\nfoo\nb\nfoo\n"
-
-
-def test_preview_update_mirrors_execution_arg_validation(monkeypatch, tmp_path):
-    _use_host_workspace(monkeypatch, tmp_path)
-    target = tmp_path / "note.txt"
-    target.write_text("hello\n", encoding="utf-8")
-
-    # A bad max_diff_chars must be rejected at preview time too, so the approval
-    # UI never shows a diff for a call that execution will refuse.
-    preview = filesystem_server.preview_update("note.txt", [{"old_text": "hello", "new_text": "hi"}], max_diff_chars=-1)
-    execution = filesystem_server.update_file("note.txt", [{"old_text": "hello", "new_text": "hi"}], max_diff_chars=-1)
-
-    assert preview.kind == "error"
-    assert "max_diff_chars must be >= 0" in preview.error
-    assert "max_diff_chars must be >= 0" in execution
-    assert target.read_text(encoding="utf-8") == "hello\n"
 
 
 def test_preview_write_create_vs_overwrite(monkeypatch, tmp_path):

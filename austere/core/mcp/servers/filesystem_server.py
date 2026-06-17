@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import sys
-from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
@@ -34,52 +33,46 @@ def find_files(
 
 
 @mcp.tool()
-def read_file(
-    path: str,
-    offset: int = 0,
-    limit: int = -1,
-    max_chars: int = toolset._DEFAULT_MAX_CHARS,
-    encoding: str = "utf-8",
-) -> str:
+def read_file(file_path: str, offset: int = 0, limit: int = -1) -> str:
     """Read a text file from the configured filesystem workspace."""
-    return toolset.read_file(path=path, offset=offset, limit=limit, max_chars=max_chars, encoding=encoding)
+    return toolset.read_file(file_path=file_path, offset=offset, limit=limit)
 
 
 @mcp.tool()
-def write_file(path: str, content: str, encoding: str = "utf-8") -> str:
+def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str:
     """Write text content to a file in the configured filesystem workspace."""
-    return toolset.write_file(path=path, content=content, encoding=encoding)
+    return toolset.write_file(file_path=file_path, content=content, encoding=encoding)
 
 
 @mcp.tool()
 def preview_update_file(
-    path: str,
-    edits: list[dict[str, Any]],
-    max_diff_chars: int = 20_000,
-    encoding: str = "utf-8",
+    file_path: str,
+    old_string: str,
+    new_string: str,
+    replace_all: bool = False,
 ) -> str:
-    """Preview exact text replacements in an existing file without writing."""
+    """Preview an exact string replacement in an existing file without writing."""
     return toolset.preview_update_file(
-        path=path,
-        edits=edits,
-        max_diff_chars=max_diff_chars,
-        encoding=encoding,
+        file_path=file_path,
+        old_string=old_string,
+        new_string=new_string,
+        replace_all=replace_all,
     )
 
 
 @mcp.tool()
 def update_file(
-    path: str,
-    edits: list[dict[str, Any]],
-    max_diff_chars: int = 20_000,
-    encoding: str = "utf-8",
+    file_path: str,
+    old_string: str,
+    new_string: str,
+    replace_all: bool = False,
 ) -> str:
-    """Apply exact text replacements in an existing file and return a unified diff."""
+    """Replace an exact string in an existing file and return a unified diff."""
     return toolset.update_file(
-        path=path,
-        edits=edits,
-        max_diff_chars=max_diff_chars,
-        encoding=encoding,
+        file_path=file_path,
+        old_string=old_string,
+        new_string=new_string,
+        replace_all=replace_all,
     )
 
 
@@ -116,9 +109,9 @@ def grep(
 
 
 @mcp.tool()
-def file_info(path: str) -> str:
+def file_info(file_path: str) -> str:
     """Return metadata for a file or directory."""
-    return toolset.file_info(path=path)
+    return toolset.file_info(file_path=file_path)
 
 
 def main() -> None:

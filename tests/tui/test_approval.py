@@ -361,7 +361,7 @@ async def test_update_file_approval_includes_diff(recording_console, monkeypatch
 
     invocation = ToolInvocation(
         tool_name="update_file",
-        arguments={"path": "x.py", "edits": [{"old_text": "foo", "new_text": "bar"}]},
+        arguments={"file_path": "x.py", "old_string": "foo", "new_string": "bar"},
         run_id="run-1",
         node_id="tools",
     )
@@ -383,7 +383,7 @@ async def test_write_file_approval_title_includes_path(recording_console, monkey
 
     invocation = ToolInvocation(
         tool_name="write_file",
-        arguments={"path": "dfs.c", "content": "int main(void) { return 0; }"},
+        arguments={"file_path": "dfs.c", "content": "int main(void) { return 0; }"},
         run_id="run-1",
         node_id="tools",
     )
@@ -421,7 +421,7 @@ async def test_cycle_approval_mode_updates_policy():
 
 def test_approval_toggle_for_invocation_approves_filesystem_writes_before_all_auto():
     frontend = _frontend()
-    invocation = _invocation("write_file", {"path": "x.py", "content": "print(1)"})
+    invocation = _invocation("write_file", {"file_path": "x.py", "content": "print(1)"})
     invocation = ToolInvocation(
         tool_name=invocation.tool_name,
         arguments=invocation.arguments,

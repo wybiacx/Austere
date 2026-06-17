@@ -328,9 +328,9 @@ bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 ru
 
 对于 dev server、watcher 等需要持续运行的命令，使用 `run_in_background`：命令启动后立即返回 task id 而不阻塞，再用 `bash_output` / `shell_output`（`reads_fs`，读增量输出和状态）和 `bash_kill` / `shell_kill`（`runs_code`，停止任务）管理；后台任务登记在模块级 registry，日志目录在进程退出或确认 kill 后回收，后台进程会去掉 CPU 时间上限并强制 `PYTHONUNBUFFERED=1`。这优于旧的 `cmd & > server.log 2>&1` 写法。
 
-默认 filesystem server 提供 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`preview_update_file`、`write_file`、`update_file`。其中 `read_file` / `find_files` / `list_directory` / `grep` / `file_info` / `preview_update_file` 标记为 `reads_fs`；`write_file` / `update_file` 标记为 `writes_fs`，默认需要审批。host 模式下相对路径以第一个 workspace 为根，绝对路径必须位于允许的 workspace 内；filesystem sandbox 模式只接受相对路径，并限制在私有临时目录中。`write_file` / `update_file` 成功执行时会记录 workspace mutation，供 `/rollback` 恢复文件内容。
+默认 filesystem server 提供 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`preview_update_file`、`write_file`、`update_file`。其中 `read_file` / `find_files` / `list_directory` / `grep` / `file_info` / `preview_update_file` 标记为 `reads_fs`；`write_file` / `update_file` 标记为 `writes_fs`，默认需要审批。所有 filesystem 工具要求绝对路径；host 模式下路径必须位于允许的 workspace 内，filesystem sandbox 模式下路径限制在私有临时目录中。`write_file` / `update_file` 成功执行时会记录 workspace mutation，供 `/rollback` 恢复文件内容。
 
-`preview_update_file` / `update_file` 都接收 `edits` 列表，每个 edit 按 `old_text` 精确匹配替换为 `new_text`（匹配次数须等于该 edit 的 `expected_replacements`，默认 1）。所有 edit 都基于原始文件内容校验，重叠匹配会被拒绝，0 匹配时返回包含最接近行 / CRLF 提示的 `Hint:` 便于自我纠正。`preview_update_file` 只返回将产生的 diff 且不写文件；`update_file` 校验通过后采用原子写（临时文件 + rename，保留权限）。审批 `write_file` / `update_file` 时，会基于真实文件计算一份只读预览，并以带行号、GitHub 风格的彩色 diff 呈现（删除行暗红底、新增行暗绿底，字体保持原色），保证审批所见即执行所做；`preview_update_file` / `update_file` 成功结果也会在 timeline 展示 diff。
+`preview_update_file` / `update_file` 接收 `file_path`、`old_string`、`new_string` 和可选 `replace_all`（默认 false）进行单字符串替换：在文件中查找 `old_string` 并替换为 `new_string`。`replace_all` 为 true 时替换所有出现；为 false 时，多次匹配会报错并提示使用更精确的字符串或开启 `replace_all`。0 匹配时返回包含最接近行 / CRLF 提示的 `Hint:` 便于自我纠正。`preview_update_file` 只返回将产生的 diff 且不写文件；`update_file` 校验通过后采用原子写（临时文件 + rename，保留权限）。审批 `write_file` / `update_file` 时，会基于真实文件计算一份只读预览，并以带行号、GitHub 风格的彩色 diff 呈现（删除行暗红底、新增行暗绿底，字体保持原色），保证审批所见即执行所做；`preview_update_file` / `update_file` 成功结果也会在 timeline 展示 diff。
 
 ### Context 和限制
 

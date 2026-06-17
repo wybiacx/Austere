@@ -59,7 +59,7 @@ def test_tool_call_started_hides_display_and_prints(recording_console):
         _event(
             EventKind.TOOL_CALL_STARTED,
             name="write_file",
-            arguments={"path": "x.py"},
+            arguments={"file_path": "x.py"},
         )
     )
     assert v2_display.get_display().mode == "idle"
@@ -125,7 +125,7 @@ def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):
         _event(
             EventKind.TOOL_CALL_COMPLETED,
             name="read_file",
-            arguments={"path": "x.py"},
+            arguments={"file_path": "x.py"},
             status="ok",
             text="file contents",
         )
@@ -137,10 +137,10 @@ def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):
 def test_read_only_tool_batch_is_summarized_on_node_completed(recording_console):
     calls = [
         ("list_directory", {"path": "/Users/me/project", "depth": 3}, "."),
-        ("read_file", {"path": "/Users/me/project/benchmark.cpp"}, "bench"),
-        ("read_file", {"path": "/Users/me/project/mergesort.cpp"}, "merge"),
-        ("read_file", {"path": "/Users/me/project/quicksort.cpp"}, "quick"),
-        ("read_file", {"path": "/Users/me/project/shuffle.cpp"}, "shuffle"),
+        ("read_file", {"file_path": "/Users/me/project/benchmark.cpp"}, "bench"),
+        ("read_file", {"file_path": "/Users/me/project/mergesort.cpp"}, "merge"),
+        ("read_file", {"file_path": "/Users/me/project/quicksort.cpp"}, "quick"),
+        ("read_file", {"file_path": "/Users/me/project/shuffle.cpp"}, "shuffle"),
     ]
     for name, arguments, text in calls:
         on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
@@ -167,8 +167,8 @@ def test_read_only_tool_batch_is_summarized_on_node_completed(recording_console)
 
 def test_read_only_tool_error_flushes_prior_batch_and_renders_error(recording_console):
     ok_calls = [
-        ("read_file", {"path": "/repo/a.py"}, "a"),
-        ("read_file", {"path": "/repo/b.py"}, "b"),
+        ("read_file", {"file_path": "/repo/a.py"}, "a"),
+        ("read_file", {"file_path": "/repo/b.py"}, "b"),
     ]
     for name, arguments, text in ok_calls:
         on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
@@ -182,7 +182,7 @@ def test_read_only_tool_error_flushes_prior_batch_and_renders_error(recording_co
                 text=text,
             )
         )
-    failed_args = {"path": "/repo/missing.py"}
+    failed_args = {"file_path": "/repo/missing.py"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=failed_args))
     on_event_v2(
         _event(
@@ -217,7 +217,14 @@ def test_non_read_only_tool_start_flushes_pending_read_only_batch(recording_cons
                 text=path,
             )
         )
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="write_file", arguments={"path": "x.py"}))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            node_id="tools",
+            name="write_file",
+            arguments={"file_path": "x.py"},
+        )
+    )
 
     out = recording_console.export_text()
     assert "tools · read-only · 2 calls" in out
@@ -229,8 +236,8 @@ def test_read_only_tool_batch_groups_mixed_roots_and_parameters(recording_consol
         ("grep", {"path": "src", "pattern": "TODO"}, "src/app.py:1:TODO"),
         ("find_files", {"path": "tests", "include": "*.py"}, "tests/test_app.py"),
         ("list_directory", {"path": "doc"}, "doc/README.md"),
-        ("file_info", {"path": "src/app.py"}, "info"),
-        ("file_info", {"path": "src/config.py"}, "info"),
+        ("file_info", {"file_path": "src/app.py"}, "info"),
+        ("file_info", {"file_path": "src/config.py"}, "info"),
     ]
     for name, arguments, text in calls:
         on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
@@ -277,7 +284,7 @@ def test_tool_call_completed_renders_write_file_path(recording_console):
         _event(
             EventKind.TOOL_CALL_COMPLETED,
             name="write_file",
-            arguments={"path": "x.py"},
+            arguments={"file_path": "x.py"},
             status="ok",
             text="wrote file",
         )

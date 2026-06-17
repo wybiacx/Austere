@@ -119,7 +119,7 @@ class ReadFileRenderer(ToolRenderer):
     quiet_result_on_ok = True
 
     def render_call(self, ctx):
-        path = str(ctx.arguments.get("path", "."))
+        path = str(ctx.arguments.get("file_path", "."))
         return _tool_head(self.name, path)
 
 
@@ -164,18 +164,18 @@ class FileInfoRenderer(ToolRenderer):
     quiet_result_on_ok = True
 
     def render_call(self, ctx):
-        return _tool_head(self.name, str(ctx.arguments.get("path", ".")))
+        return _tool_head(self.name, str(ctx.arguments.get("file_path", ".")))
 
 
 class WriteFileRenderer(ToolRenderer):
     name = "write_file"
 
     def render_call(self, ctx):
-        path = str(ctx.arguments.get("path", "?"))
+        path = str(ctx.arguments.get("file_path", "?"))
         return _tool_head(self.name, path)
 
     def render_approval_detail(self, ctx):
-        path = str(ctx.arguments.get("path", "?"))
+        path = str(ctx.arguments.get("file_path", "?"))
         content = ctx.arguments.get("content")
         if not isinstance(content, str):
             return Text("missing argument: content", style="danger")
@@ -198,12 +198,12 @@ class WriteFileRenderer(ToolRenderer):
         return Group(header, Text(""), _capped_code(content, _guess_lang(path)))
 
     def approval_title_suffix(self, ctx):
-        return str(ctx.arguments.get("path", "") or "")
+        return str(ctx.arguments.get("file_path", "") or "")
 
     def render_result(self, ctx):
         if ctx.status != "ok":
             return _result_block("write_file", ctx.status, ctx.result_text, kind="error")
-        path = str(ctx.arguments.get("path", "?"))
+        path = str(ctx.arguments.get("file_path", "?"))
         return status_line("ok", "write_file", extra=path)
 
 
@@ -211,55 +211,48 @@ class UpdateFileRenderer(ToolRenderer):
     name = "update_file"
 
     def render_call(self, ctx):
-        # 调用阶段不展开 diff（diff 留给 approval / result），只展示 path。
-        path = str(ctx.arguments.get("path", "?"))
+        path = str(ctx.arguments.get("file_path", "?"))
         return _tool_head(self.name, path)
 
     def render_approval_detail(self, ctx):
-        path = str(ctx.arguments.get("path", "?"))
-        edits = ctx.arguments.get("edits")
-        if not isinstance(edits, list) or not edits:
-            return Text("missing arguments: edits", style="danger")
+        path = str(ctx.arguments.get("file_path", "?"))
+        old_string = ctx.arguments.get("old_string")
+        if not isinstance(old_string, str) or not old_string:
+            return Text("missing argument: old_string", style="danger")
 
         preview = ctx.preview
-        # Preferred: a file-grounded preview with real line numbers and the true
-        # match count, so the reviewer sees exactly what will be applied.
         if preview is not None and getattr(preview, "tool", "") == "update_file":
             if preview.kind == "error":
                 return Text(f"will not apply: {preview.error}", style="danger")
-            count = preview.match_count
-            edit_count = getattr(preview, "edit_count", 0)
             header = Text()
-            if edit_count > 1:
-                header.append(f"{edit_count} edit(s), {count} replacement(s)", style="warning")
+            count = preview.match_count
+            if count > 1:
+                header.append(f"{count} occurrences", style="warning")
             else:
-                header.append(f"{count} replacement(s)", style="warning" if count > 1 else "muted")
-            if preview.match_lines:
-                lines = ", ".join(str(n) for n in preview.match_lines)
-                header.append(f" · at line {lines}", style="muted")
+                header.append("1 occurrence", style="muted")
             preview_path = str(getattr(preview, "path", "") or path)
             return Group(header, Text(""), _render_review_diff(preview.diff, lang=_guess_lang(preview_path)))
 
-        # Fallback (no preview, e.g. headless attach failed): diff the raw
-        # arguments. Real line numbers are unavailable, so this is best-effort.
-        diff_lines = _arg_update_diff_lines(edits)
-        if not diff_lines:
-            return Text("missing arguments: edits", style="danger")
         header = Text("diff (no file context)", style="muted")
-        return Group(header, Text(""), _render_review_diff("\n".join(diff_lines), lang=_guess_lang(path)))
+        new_string = ctx.arguments.get("new_string", "")
+        if not isinstance(new_string, str):
+            new_string = ""
+        diff = (
+            f"--- {path} (before)\n"
+            f"+++ {path} (after)\n"
+            f"@@ -1,1 +1,1 @@\n"
+            f"-{old_string}\n"
+            f"+{new_string}"
+        )
+        return Group(header, Text(""), _render_review_diff(diff, lang=_guess_lang(path)))
 
     def approval_title_suffix(self, ctx):
-        path = str(ctx.arguments.get("path", "") or "")
-        edits = ctx.arguments.get("edits")
-        edit_count = len(edits) if isinstance(edits, list) else 0
-        if edit_count <= 1:
-            return path
-        return f"{path} · {edit_count} edits" if path else f"{edit_count} edits"
+        return str(ctx.arguments.get("file_path", "") or "")
 
     def render_result(self, ctx):
         if ctx.status != "ok":
             return _result_block("update_file", ctx.status, ctx.result_text, kind="error")
-        path = str(ctx.arguments.get("path", "?"))
+        path = str(ctx.arguments.get("file_path", "?"))
         return _render_update_diff_result("update_file", path, ctx.result_text)
 
 
@@ -267,7 +260,7 @@ class PreviewUpdateFileRenderer(ToolRenderer):
     name = "preview_update_file"
 
     def render_call(self, ctx):
-        path = str(ctx.arguments.get("path", "?"))
+        path = str(ctx.arguments.get("file_path", "?"))
         return _tool_head(self.name, path)
 
     def render_result(self, ctx):
@@ -821,36 +814,6 @@ def _render_update_diff_result(name: str, path: str, result_text: str):
         head,
         Text(""),
         left_ruled(_render_review_diff(diff_text, lang=_guess_lang(path)), rule_style="left_rule.tool"),
-    )
-
-
-def _arg_update_diff_lines(edits: list[object]) -> list[str]:
-    lines: list[str] = []
-    for index, edit in enumerate(edits, start=1):
-        if not isinstance(edit, dict):
-            return []
-        old_text = edit.get("old_text")
-        new_text = edit.get("new_text")
-        if not isinstance(old_text, str) or not isinstance(new_text, str):
-            return []
-        if lines:
-            lines.append("")
-        lines.extend(_arg_diff_lines(old_text, new_text, fromfile=f"edit {index} before", tofile=f"edit {index} after"))
-    return lines
-
-
-def _arg_diff_lines(old_text: str, new_text: str, *, fromfile: str = "before", tofile: str = "after") -> list[str]:
-    import difflib
-
-    return list(
-        difflib.unified_diff(
-            old_text.splitlines(),
-            new_text.splitlines(),
-            fromfile=fromfile,
-            tofile=tofile,
-            lineterm="",
-            n=3,
-        )
     )
 
 

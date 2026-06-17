@@ -24,7 +24,7 @@ from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TypeVar
 
 from austere.core.persistence.checkpoint import FileMutationOperation, WorkspaceMutation
 from austere.core.tools.execution_context import get_tool_execution_context
@@ -42,29 +42,13 @@ class _FilesystemState:
 
 
 @dataclass(frozen=True)
-class _UpdateEdit:
-    old_text: str
-    new_text: str
-    expected_replacements: int
-
-
-@dataclass(frozen=True)
-class _UpdateMatch:
-    edit_index: int
-    start: int
-    end: int
-    new_text: str
-
-
-@dataclass(frozen=True)
-class _PreparedUpdate:
+class _PreparedReplace:
     preview: ToolPreview
     message: str = ""
     safe_path: str = ""
     content: str = ""
     updated: str = ""
-    edit_count: int = 0
-    match_count: int = 0
+    replaced_count: int = 0
 
 
 _default_state = _FilesystemState()
@@ -117,83 +101,86 @@ class FilesystemToolset:
             include_dirs=include_dirs,
         )
 
-    def read_file(
-        self,
-        path: str,
-        offset: int = 0,
-        limit: int = -1,
-        max_chars: int = 50_000,
-        encoding: str = "utf-8",
-    ) -> str:
-        return self._call(read_file, path=path, offset=offset, limit=limit, max_chars=max_chars, encoding=encoding)
+    def read_file(self, file_path: str, offset: int = 0, limit: int = -1) -> str:
+        return self._call(read_file, file_path=file_path, offset=offset, limit=limit)
 
-    def write_file(self, path: str, content: str, encoding: str = "utf-8") -> str | ToolResult:
-        return self._call(write_file, path=path, content=content, encoding=encoding)
+    def write_file(self, file_path: str, content: str, encoding: str = "utf-8") -> str | ToolResult:
+        return self._call(write_file, file_path=file_path, content=content, encoding=encoding)
 
     def update_file(
         self,
-        path: str,
-        edits: list[dict[str, Any]],
-        max_diff_chars: int = 20_000,
-        encoding: str = "utf-8",
+        file_path: str,
+        old_string: str,
+        new_string: str,
+        replace_all: bool = False,
     ) -> str | ToolResult:
         return self._call(
             update_file,
-            path=path,
-            edits=edits,
-            max_diff_chars=max_diff_chars,
-            encoding=encoding,
+            file_path=file_path,
+            old_string=old_string,
+            new_string=new_string,
+            replace_all=replace_all,
         )
 
     def preview_update_file(
         self,
-        path: str,
-        edits: list[dict[str, Any]],
-        max_diff_chars: int = 20_000,
-        encoding: str = "utf-8",
+        file_path: str,
+        old_string: str,
+        new_string: str,
+        replace_all: bool = False,
     ) -> str:
         return self._call(
             preview_update_file,
-            path=path,
-            edits=edits,
-            max_diff_chars=max_diff_chars,
-            encoding=encoding,
+            file_path=file_path,
+            old_string=old_string,
+            new_string=new_string,
+            replace_all=replace_all,
         )
 
     def preview_update(
         self,
-        path: str,
-        edits: list[dict[str, Any]],
-        max_diff_chars: int = 20_000,
-        encoding: str = "utf-8",
+        file_path: str,
+        old_string: str,
+        new_string: str,
+        replace_all: bool = False,
     ) -> ToolPreview:
         return self._call(
             preview_update,
-            path=path,
-            edits=edits,
-            max_diff_chars=max_diff_chars,
-            encoding=encoding,
+            file_path=file_path,
+            old_string=old_string,
+            new_string=new_string,
+            replace_all=replace_all,
         )
 
     def preflight_update(
         self,
-        path: str,
-        edits: list[dict[str, Any]],
-        max_diff_chars: int = 20_000,
-        encoding: str = "utf-8",
+        file_path: str,
+        old_string: str,
+        new_string: str,
+        replace_all: bool = False,
     ) -> ToolPreflight:
         return self._call(
             preflight_update,
-            path=path,
-            edits=edits,
-            max_diff_chars=max_diff_chars,
-            encoding=encoding,
+            file_path=file_path,
+            old_string=old_string,
+            new_string=new_string,
+            replace_all=replace_all,
         )
 
     def preview_write(
-        self, path: str, content: str, max_diff_chars: int = 20_000, encoding: str = "utf-8"
+        self,
+        file_path: str,
+        content: str,
+        max_diff_chars: int = 20_000,
+        encoding: str = "utf-8",
     ) -> ToolPreview:
-        return self._call(preview_write, path=path, content=content, max_diff_chars=max_diff_chars, encoding=encoding)
+        return self._call(
+            preview_write,
+            file_path=file_path,
+            content=content,
+            max_diff_chars=max_diff_chars,
+            encoding=encoding,
+        )
 
     def list_directory(self, path: str = ".", depth: int = 1) -> str:
         return self._call(list_directory, path=path, depth=depth)
@@ -223,8 +210,8 @@ class FilesystemToolset:
             context_lines=context_lines,
         )
 
-    def file_info(self, path: str) -> str:
-        return self._call(file_info, path=path)
+    def file_info(self, file_path: str) -> str:
+        return self._call(file_info, file_path=file_path)
 
 
 def _apply_config(state: _FilesystemState, *, mode: str = "sandbox", workspace: list[str] | None = None) -> None:
@@ -322,9 +309,13 @@ def _resolve(path: str) -> str:
 
     state = _state_var.get()
     if state.mode == "sandbox":
-        if _PATH.isabs(expanded):
-            raise PermissionError("absolute paths are not allowed in filesystem sandbox mode")
         root = _get_sandbox_root()
+        if _PATH.isabs(expanded):
+            real = _PATH.realpath(expanded)
+            if _is_inside(real, root):
+                return real
+            raise PermissionError(f"Path '{path}' escapes filesystem sandbox")
+        # relative path: resolve against sandbox root
         real = _PATH.realpath(_PATH.join(root, expanded))
         if _is_inside(real, root):
             return real
@@ -343,7 +334,6 @@ def _resolve(path: str) -> str:
     raise PermissionError(f"Path '{path}' is outside allowed workspace")
 
 
-_DEFAULT_MAX_CHARS = 50_000
 _FIND_FILES_MAX_RESULTS = 500
 _FIND_FILES_MAX_DEPTH = 10
 
@@ -474,41 +464,39 @@ def find_files(
     )
 
 
-def read_file(
-    path: str,
-    offset: int = 0,
-    limit: int = -1,
-    max_chars: int = _DEFAULT_MAX_CHARS,
-    encoding: str = "utf-8",
-) -> str:
-    """Read the contents of a file, with optional line-range pagination.
+def read_file(file_path: str, offset: int = 0, limit: int = -1) -> str:
+    """Read a text file with optional line-range pagination, returning cat -n style output.
 
     Args:
-        path: File path to read. Host mode accepts absolute or relative paths; sandbox mode accepts relative paths only.
+        file_path: Absolute path to the file.
         offset: 1-based line number to start from. 0 means from the beginning.
         limit: Max lines to return. -1 means all lines.
-        max_chars: Maximum characters to return (soft cap, truncated with notice).
-        encoding: File encoding, defaults to 'utf-8'.
     """
     if offset < 0:
         return "Error: offset must be >= 0"
     if offset == 0:
         offset = 1
 
+    expanded = os.path.expanduser(file_path)
+    if not os.path.isabs(expanded):
+        return f"Error: absolute path required. Received: {file_path!r}"
+
     try:
-        safe_path = _resolve(path)
+        safe_path = _resolve(file_path)
     except PermissionError as e:
         return f"Error: {e}"
 
     try:
-        with open(safe_path, encoding=encoding) as f:
+        with open(safe_path, encoding="utf-8") as f:
             content = f.read()
     except FileNotFoundError:
         return f"Error: file not found: {safe_path}"
+    except UnicodeDecodeError:
+        return f"Error: cannot decode {safe_path} as UTF-8; it may be a binary file"
     except Exception as e:
         return f"Error reading file: {e}"
 
-    lines = content.splitlines(keepends=True)
+    lines = content.splitlines()
     total_lines = len(lines)
 
     start = offset - 1
@@ -517,16 +505,12 @@ def read_file(
 
     end = total_lines if limit < 0 else min(start + limit, total_lines)
     selected = lines[start:end]
+    width = len(str(end))
 
-    result = "".join(selected)
-    truncated = len(result) > max_chars
-    if truncated:
-        result = result[:max_chars]
-
-    header = f"[{start + 1}:{end} of {total_lines} lines]"
-    if truncated:
-        header += f" [truncated to {max_chars} chars]"
-    return f"{header}\n{result}"
+    formatted = []
+    for i, line in enumerate(selected, start=start + 1):
+        formatted.append(f"{i:>{width}}\t{line}")
+    return "\n".join(formatted)
 
 
 @dataclass(frozen=True)
@@ -633,17 +617,21 @@ def _rollback_no_change_result(text: str) -> str | ToolResult:
     )
 
 
-def write_file(path: str, content: str, encoding: str = "utf-8") -> str | ToolResult:
+def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | ToolResult:
     """Write content to a file on the filesystem. Creates parent directories if needed.
 
     Args:
-        path: File path to write. Host mode accepts absolute or relative paths; sandbox mode accepts relative paths
-            only.
+        file_path: Absolute path to the file.
         content: Content to write.
         encoding: File encoding, defaults to 'utf-8'.
     """
+    expanded = os.path.expanduser(file_path)
+    if not os.path.isabs(expanded):
+        error = f"Error: absolute path required. Received: {file_path!r}"
+        return _rollback_no_change_result(error)
+
     try:
-        safe_path = _resolve(path)
+        safe_path = _resolve(file_path)
     except PermissionError as e:
         return _rollback_no_change_result(f"Error: {e}")
 
@@ -706,12 +694,12 @@ def _unified_file_diff(before: str, after: str, path: str, max_diff_chars: int) 
     return diff, truncated
 
 
-def _describe_mismatch(content: str, old_text: str) -> str:
+def _describe_mismatch(content: str, old_string: str) -> str:
     """Best-effort hint to help recover from a 0-match update_file call."""
     hints: list[str] = []
-    if "\r\n" in content and "\r\n" not in old_text and "\n" in old_text:
-        hints.append("file uses CRLF (\\r\\n) line endings but old_text uses LF (\\n)")
-    first = next((line for line in old_text.splitlines() if line.strip()), "")
+    if "\r\n" in content and "\r\n" not in old_string and "\n" in old_string:
+        hints.append("file uses CRLF (\\r\\n) line endings but old_string uses LF (\\n)")
+    first = next((line for line in old_string.splitlines() if line.strip()), "")
     if first:
         file_lines = content.splitlines()
         close = difflib.get_close_matches(first, file_lines, n=1, cutoff=0.6)
@@ -722,196 +710,126 @@ def _describe_mismatch(content: str, old_text: str) -> str:
     return "; ".join(hints)
 
 
-def _validate_update_edits(edits: list[dict[str, Any]], max_diff_chars: int) -> tuple[list[_UpdateEdit], str | None]:
-    """Shared argument validation so preview and execution agree exactly."""
-    if not isinstance(edits, list) or not edits:
-        return [], "edits must be a non-empty list"
-    if max_diff_chars < 0:
-        return [], "max_diff_chars must be >= 0"
-
-    normalized: list[_UpdateEdit] = []
-    for index, edit in enumerate(edits, start=1):
-        if not isinstance(edit, dict):
-            return [], f"edit {index}: must be an object"
-
-        old_text = edit.get("old_text")
-        new_text = edit.get("new_text")
-        expected_replacements = edit.get("expected_replacements", 1)
-
-        if not isinstance(old_text, str):
-            return [], f"edit {index}: old_text must be a string"
-        if not old_text:
-            return [], f"edit {index}: old_text must be non-empty"
-        if not isinstance(new_text, str):
-            return [], f"edit {index}: new_text must be a string"
-        if old_text == new_text:
-            return [], f"edit {index}: old_text and new_text are identical"
-        if not isinstance(expected_replacements, int) or isinstance(expected_replacements, bool):
-            return [], f"edit {index}: expected_replacements must be an integer"
-        if expected_replacements < 1:
-            return [], f"edit {index}: expected_replacements must be >= 1"
-
-        normalized.append(
-            _UpdateEdit(
-                old_text=old_text,
-                new_text=new_text,
-                expected_replacements=expected_replacements,
-            )
+def _prepare_replace(
+    file_path: str,
+    old_string: str,
+    new_string: str,
+    replace_all: bool,
+) -> _PreparedReplace:
+    if not old_string:
+        preview = ToolPreview(tool="update_file", path=file_path, kind="error", error="old_string must be non-empty")
+        return _PreparedReplace(preview=preview, message="Error: old_string must be non-empty")
+    if old_string == new_string:
+        preview = ToolPreview(
+            tool="update_file",
+            path=file_path,
+            kind="error",
+            error="old_string and new_string are identical",
+        )
+        return _PreparedReplace(
+            preview=preview,
+            message="Error: old_string and new_string are identical",
         )
 
-    return normalized, None
-
-
-def _update_mismatch_message(
-    expected_replacements: int,
-    match_count: int,
-    content: str,
-    old_text: str,
-    *,
-    edit_index: int,
-) -> str:
-    msg = (
-        f"Error: update_file could not apply because edit {edit_index} old_text matched {match_count} time(s); "
-        f"expected {expected_replacements}. File was not changed. "
-    )
-    if match_count == 0:
-        msg += "Use read_file on this path to inspect the current content, then retry with exact old_text."
-        hint = _describe_mismatch(content, old_text)
-        if hint:
-            msg += f" Hint: {hint}."
-    else:
-        msg += (
-            "Use read_file on this path to inspect the current content, then retry with a more specific old_text "
-            "that uniquely identifies the intended replacement or set expected_replacements to the intended count."
+    expanded = os.path.expanduser(file_path)
+    if not os.path.isabs(expanded):
+        preview = ToolPreview(
+            tool="update_file",
+            path=file_path,
+            kind="error",
+            error=f"absolute path required. Received: {file_path!r}",
         )
-    return msg
-
-
-def _find_update_spans(content: str, needle: str) -> list[tuple[int, int]]:
-    spans: list[tuple[int, int]] = []
-    idx = content.find(needle)
-    while idx != -1:
-        spans.append((idx, idx + len(needle)))
-        idx = content.find(needle, idx + len(needle))
-    return spans
-
-
-def _apply_update_matches(content: str, matches: list[_UpdateMatch]) -> str:
-    parts: list[str] = []
-    cursor = 0
-    for match in sorted(matches, key=lambda item: item.start):
-        parts.append(content[cursor : match.start])
-        parts.append(match.new_text)
-        cursor = match.end
-    parts.append(content[cursor:])
-    return "".join(parts)
-
-
-def _prepare_update(
-    path: str,
-    edits: list[dict[str, Any]],
-    max_diff_chars: int,
-    encoding: str,
-) -> _PreparedUpdate:
-    normalized_edits, error = _validate_update_edits(edits, max_diff_chars)
-    if error:
-        preview = ToolPreview(tool="update_file", path=path, kind="error", error=error)
-        return _PreparedUpdate(preview=preview, message=f"Error: {error}")
+        return _PreparedReplace(
+            preview=preview,
+            message=f"Error: absolute path required. Received: {file_path!r}",
+        )
 
     try:
-        safe_path = _resolve(path)
+        safe_path = _resolve(file_path)
     except PermissionError as e:
-        preview = ToolPreview(tool="update_file", path=path, kind="error", error=str(e))
-        return _PreparedUpdate(preview=preview, message=f"Error: {e}")
+        preview = ToolPreview(tool="update_file", path=file_path, kind="error", error=str(e))
+        return _PreparedReplace(preview=preview, message=f"Error: {e}")
 
     try:
-        with open(safe_path, encoding=encoding) as f:
+        with open(safe_path, encoding="utf-8") as f:
             content = f.read()
     except FileNotFoundError:
         preview = ToolPreview(tool="update_file", path=safe_path, kind="error", error="file not found")
-        return _PreparedUpdate(preview=preview, message=f"Error: file not found: {safe_path}")
+        return _PreparedReplace(preview=preview, message=f"Error: file not found: {safe_path}")
+    except UnicodeDecodeError:
+        preview = ToolPreview(
+            tool="update_file",
+            path=safe_path,
+            kind="error",
+            error="cannot decode as UTF-8",
+        )
+        return _PreparedReplace(
+            preview=preview,
+            message=f"Error: cannot decode {safe_path} as UTF-8; it may be a binary file",
+        )
     except Exception as e:
         preview = ToolPreview(tool="update_file", path=safe_path, kind="error", error=str(e))
-        return _PreparedUpdate(preview=preview, message=f"Error reading file: {e}")
+        return _PreparedReplace(preview=preview, message=f"Error reading file: {e}")
 
-    matches: list[_UpdateMatch] = []
-    match_lines: list[int] = []
-    for index, edit in enumerate(normalized_edits, start=1):
-        spans = _find_update_spans(content, edit.old_text)
-        match_count = len(spans)
-        if match_count != edit.expected_replacements:
-            error = f"edit {index}: expected {edit.expected_replacements} replacement(s), found {match_count}"
-            if match_count == 0:
-                hint = _describe_mismatch(content, edit.old_text)
-                if hint:
-                    error += f"; {hint}"
-            preview = ToolPreview(
-                tool="update_file",
-                path=safe_path,
-                kind="error",
-                match_count=match_count,
-                expected=edit.expected_replacements,
-                error=error,
-                edit_count=len(normalized_edits),
-            )
-            return _PreparedUpdate(
-                preview=preview,
-                message=_update_mismatch_message(
-                    edit.expected_replacements,
-                    match_count,
-                    content,
-                    edit.old_text,
-                    edit_index=index,
-                ),
-            )
-
-        matches.extend(
-            _UpdateMatch(edit_index=index, start=start, end=end, new_text=edit.new_text) for start, end in spans
+    count = content.count(old_string)
+    if count == 0:
+        hint = _describe_mismatch(content, old_string)
+        error = "old_string not found in file (0 matches)"
+        if hint:
+            error += f". Hint: {hint}"
+        else:
+            error += ". Use read_file on the file to inspect current content, then retry with exact old_string."
+        preview = ToolPreview(
+            tool="update_file",
+            path=safe_path,
+            kind="error",
+            match_count=0,
+            expected=1,
+            error=error,
         )
-        match_lines.extend(content.count("\n", 0, start) + 1 for start, _ in spans)
+        return _PreparedReplace(
+            preview=preview,
+            message=f"Error: update_file could not apply because {error} File was not changed.",
+        )
 
-    sorted_matches = sorted(matches, key=lambda item: (item.start, item.end))
-    for previous, current in zip(sorted_matches, sorted_matches[1:], strict=False):
-        if previous.end > current.start:
-            error = f"edit {previous.edit_index} overlaps edit {current.edit_index}"
-            preview = ToolPreview(
-                tool="update_file",
-                path=safe_path,
-                kind="error",
-                match_count=len(matches),
-                expected=sum(edit.expected_replacements for edit in normalized_edits),
-                error=error,
-                edit_count=len(normalized_edits),
-            )
-            return _PreparedUpdate(
-                preview=preview,
-                message=f"Error: update_file could not apply because {error}. File was not changed.",
-            )
+    if count > 1 and not replace_all:
+        error = (
+            f"old_string matches {count} occurrences. "
+            f"Set replace_all=true to replace all, or use a more specific old_string that matches exactly once."
+        )
+        preview = ToolPreview(
+            tool="update_file",
+            path=safe_path,
+            kind="error",
+            match_count=count,
+            expected=1,
+            error=error,
+        )
+        return _PreparedReplace(
+            preview=preview,
+            message=f"Error: update_file could not apply because {error} File was not changed.",
+        )
 
-    updated = _apply_update_matches(content, sorted_matches)
-    diff, truncated = _unified_file_diff(content, updated, safe_path, max_diff_chars)
+    updated = content.replace(old_string, new_string)
+    diff, _ = _unified_file_diff(content, updated, safe_path, -1)
     preview = ToolPreview(
         tool="update_file",
         path=safe_path,
         kind="diff",
         diff=diff,
-        edit_count=len(normalized_edits),
-        match_count=len(sorted_matches),
-        expected=sum(edit.expected_replacements for edit in normalized_edits),
-        match_lines=tuple(sorted(match_lines)),
-        truncated=truncated,
+        match_count=count,
+        expected=count,
     )
-    return _PreparedUpdate(
+    return _PreparedReplace(
         preview=preview,
         safe_path=safe_path,
         content=content,
         updated=updated,
-        edit_count=len(normalized_edits),
-        match_count=len(sorted_matches),
+        replaced_count=count,
     )
 
 
-def _atomic_write(safe_path: str, data: str, encoding: str) -> None:
+def _atomic_write(safe_path: str, data: str, encoding: str = "utf-8") -> None:
     """Write via a same-directory temp file + atomic rename, preserving mode."""
     directory = _PATH.dirname(safe_path) or "."
     os.makedirs(directory, exist_ok=True)
@@ -928,52 +846,53 @@ def _atomic_write(safe_path: str, data: str, encoding: str) -> None:
         raise
 
 
-def _format_update_result(prefix: str, prepared: _PreparedUpdate) -> str:
+def _format_replace_result(prefix: str, prepared: _PreparedReplace) -> str:
+    count_note = (
+        f" (replaced {prepared.replaced_count} occurrence(s))"
+        if prepared.replaced_count > 1
+        else ""
+    )
     summary = (
-        f"{prefix} {prepared.safe_path}: {prepared.edit_count} edit(s), "
-        f"{prepared.match_count} replacement(s), {len(prepared.content)} -> {len(prepared.updated)} chars"
+        f"{prefix} {prepared.safe_path}: "
+        f"{len(prepared.content)} -> {len(prepared.updated)} chars{count_note}"
     )
     return summary + (f"\n{prepared.preview.diff}" if prepared.preview.diff else "\n(no textual diff)")
 
 
 def preview_update_file(
-    path: str,
-    edits: list[dict[str, Any]],
-    max_diff_chars: int = 20_000,
-    encoding: str = "utf-8",
+    file_path: str,
+    old_string: str,
+    new_string: str,
+    replace_all: bool = False,
 ) -> str:
-    """Preview exact text replacements for an existing file without writing."""
-    prepared = _prepare_update(path, edits, max_diff_chars, encoding)
+    """Preview an exact string replacement in an existing file without writing."""
+    prepared = _prepare_replace(file_path, old_string, new_string, replace_all)
     if prepared.message:
         return prepared.message
-    return _format_update_result("Preview update", prepared)
+    return _format_replace_result("Preview update", prepared)
 
 
 def update_file(
-    path: str,
-    edits: list[dict[str, Any]],
-    max_diff_chars: int = 20_000,
-    encoding: str = "utf-8",
+    file_path: str,
+    old_string: str,
+    new_string: str,
+    replace_all: bool = False,
 ) -> str | ToolResult:
-    """Update an existing file by applying exact text replacements and return a unified diff.
-
-    Required arguments are path and edits. Use this for edits to
-    existing files; use write_file for creating or replacing whole files.
+    """Replace an exact string in an existing file and return a unified diff.
 
     Args:
-        path: File path to update. Host mode accepts absolute or relative paths; sandbox mode accepts relative paths
-            only.
-        edits: Non-empty list of replacement objects with old_text, new_text, and optional expected_replacements.
-        max_diff_chars: Maximum diff characters to return. Defaults to 20000.
-        encoding: File encoding, defaults to 'utf-8'.
+        file_path: Absolute path to the file.
+        old_string: Exact substring to replace. Must match at least once.
+        new_string: Replacement text.
+        replace_all: If true, replace all occurrences; if false (default), multiple matches are an error.
     """
-    prepared = _prepare_update(path, edits, max_diff_chars, encoding)
+    prepared = _prepare_replace(file_path, old_string, new_string, replace_all)
     if prepared.message:
         return _rollback_no_change_result(prepared.message)
 
     try:
         before = _snapshot_file(prepared.safe_path)
-        _atomic_write(prepared.safe_path, prepared.updated, encoding)
+        _atomic_write(prepared.safe_path, prepared.updated)
         after = _snapshot_file(prepared.safe_path)
     except Exception as e:
         return f"Error writing file: {e}"
@@ -985,44 +904,44 @@ def update_file(
             before=before,
             after=after,
             operation_type="update",
-            encoding=encoding,
+            encoding="utf-8",
         )
     except Exception as e:
         return _rollback_tracking_failed_result("update_file", prepared.safe_path, e)
 
-    text = _format_update_result("Successfully updated", prepared)
+    text = _format_replace_result("Successfully updated", prepared)
     return _tracked_tool_result(text) if tracked else text
 
 
 def preview_update(
-    path: str,
-    edits: list[dict[str, Any]],
-    max_diff_chars: int = 20_000,
-    encoding: str = "utf-8",
+    file_path: str,
+    old_string: str,
+    new_string: str,
+    replace_all: bool = False,
 ) -> ToolPreview:
-    """Read-only preview of update_file: real match count, line numbers, diff."""
-    return _prepare_update(path, edits, max_diff_chars, encoding).preview
+    """Read-only preview of update_file: match count and unified diff."""
+    return _prepare_replace(file_path, old_string, new_string, replace_all).preview
 
 
 def preflight_update(
-    path: str,
-    edits: list[dict[str, Any]],
-    max_diff_chars: int = 20_000,
-    encoding: str = "utf-8",
+    file_path: str,
+    old_string: str,
+    new_string: str,
+    replace_all: bool = False,
 ) -> ToolPreflight:
     """Read-only gate for update_file before approval or execution."""
-    prepared = _prepare_update(path, edits, max_diff_chars, encoding)
+    prepared = _prepare_replace(file_path, old_string, new_string, replace_all)
     if prepared.message:
         return ToolPreflight(tool="update_file", status="invalid", preview=prepared.preview, message=prepared.message)
     return ToolPreflight(tool="update_file", status="ok", preview=prepared.preview)
 
 
-def preview_write(path: str, content: str, max_diff_chars: int = 20_000, encoding: str = "utf-8") -> ToolPreview:
+def preview_write(file_path: str, content: str, max_diff_chars: int = 20_000, encoding: str = "utf-8") -> ToolPreview:
     """Read-only preview of write_file: new file body, or diff against existing."""
     try:
-        safe_path = _resolve(path)
+        safe_path = _resolve(file_path)
     except PermissionError as e:
-        return ToolPreview(tool="write_file", path=path, kind="error", error=str(e))
+        return ToolPreview(tool="write_file", path=file_path, kind="error", error=str(e))
 
     try:
         with open(safe_path, encoding=encoding) as f:
@@ -1305,15 +1224,14 @@ def _grep_dir(
                 return
 
 
-def file_info(path: str) -> str:
+def file_info(file_path: str) -> str:
     """Get detailed metadata about a file or directory.
 
     Args:
-        path: File or directory path. Host mode accepts absolute or relative paths; sandbox mode accepts relative paths
-            only.
+        file_path: Absolute path to the file or directory.
     """
     try:
-        safe_path = _resolve(path)
+        safe_path = _resolve(file_path)
     except PermissionError as e:
         return f"Error: {e}"
 

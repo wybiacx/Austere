@@ -330,7 +330,7 @@ def _read_only_tree_groups(entries: list[_ReadOnlyToolCall]) -> list[tuple[str, 
 
 
 def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
-    path = str(entry.arguments.get("path", ".") or ".")
+    path = str(entry.arguments.get("file_path") or entry.arguments.get("path", ".") or ".")
     if entry.name in _PATH_GROUP_TOOLS:
         parent = os_path.dirname(path)
         leaf = os_path.basename(path) or path

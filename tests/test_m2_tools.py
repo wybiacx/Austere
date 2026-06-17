@@ -118,14 +118,14 @@ class PreflightErrorBatchLLM:
             yield StreamChunk(
                 delta_type="tool_call",
                 tool_index=0,
-                tool_args='{"path": "x.txt", "edits": [{"old_text": "missing", "new_text": "replacement"}]}',
+                tool_args='{"file_path": "x.txt", "old_string": "missing", "new_string": "replacement"}',
             )
             yield StreamChunk(delta_type="tool_call", tool_index=1, tool_id="call_2")
             yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="echo")
             yield StreamChunk(delta_type="tool_call", tool_index=1, tool_args='{"command": "after"}')
         else:
             assert any(
-                message.role == "tool" and "Use read_file on this path" in llm_text(message) for message in messages
+                message.role == "tool" and "File was not changed" in llm_text(message) for message in messages
             )
             assert any(message.role == "tool" and llm_text(message) == "after" for message in messages)
             yield StreamChunk(delta_type="text", text="replanned")
@@ -279,9 +279,8 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert "max_file_size" not in grep_parameters
 
     list_directory_path = definitions["list_directory"].schema["properties"]["path"]["description"]
-    assert "relative to the current workspace" in list_directory_path
-    assert "absolute path under any workspace root" in list_directory_path
-    assert "Use . for the current workspace" in list_directory_path
+    assert "Absolute path" in list_directory_path
+    assert "directory" in list_directory_path
 
 
 @pytest.mark.asyncio
@@ -293,11 +292,11 @@ async def test_first_party_filesystem_providers_keep_independent_workspaces(tmp_
     first = build_first_party_provider(FirstPartyToolConfig(tool_mode="host", workspace=[str(first_root)]))
     second = build_first_party_provider(FirstPartyToolConfig(tool_mode="host", workspace=[str(second_root)]))
 
-    await first.invoke("write_file", {"path": "note.txt", "content": "first"})
-    await second.invoke("write_file", {"path": "note.txt", "content": "second"})
+    await first.invoke("write_file", {"file_path": str(first_root / "note.txt"), "content": "first"})
+    await second.invoke("write_file", {"file_path": str(second_root / "note.txt"), "content": "second"})
 
-    first_result = await first.invoke("read_file", {"path": "note.txt"})
-    second_result = await second.invoke("read_file", {"path": "note.txt"})
+    first_result = await first.invoke("read_file", {"file_path": str(first_root / "note.txt")})
+    second_result = await second.invoke("read_file", {"file_path": str(second_root / "note.txt")})
 
     assert "first" in first_result.text
     assert "second" not in first_result.text
@@ -305,7 +304,7 @@ async def test_first_party_filesystem_providers_keep_independent_workspaces(tmp_
     assert "first" not in second_result.text
 
 
-def test_mcp_filesystem_server_delegates_to_first_party_toolset(monkeypatch):
+def test_mcp_filesystem_server_delegates_to_first_party_toolset(monkeypatch, tmp_path):
     from austere.core.mcp.servers import filesystem_server
 
     calls = []
@@ -316,21 +315,22 @@ def test_mcp_filesystem_server_delegates_to_first_party_toolset(monkeypatch):
         lambda **kwargs: calls.append(kwargs) or "preview ok",
     )
 
-    assert filesystem_server.read_file("note.txt", offset=2) == "ok"
-    assert filesystem_server.preview_update_file("note.txt", [{"old_text": "a", "new_text": "b"}]) == "preview ok"
+    note_path = str(tmp_path / "note.txt")
+    assert filesystem_server.read_file(note_path, offset=2) == "ok"
+    assert filesystem_server.preview_update_file(
+        note_path, "a", "b"
+    ) == "preview ok"
     assert calls == [
         {
-            "path": "note.txt",
+            "file_path": note_path,
             "offset": 2,
             "limit": -1,
-            "max_chars": filesystem_server.toolset._DEFAULT_MAX_CHARS,
-            "encoding": "utf-8",
         },
         {
-            "path": "note.txt",
-            "edits": [{"old_text": "a", "new_text": "b"}],
-            "max_diff_chars": 20_000,
-            "encoding": "utf-8",
+            "file_path": note_path,
+            "old_string": "a",
+            "new_string": "b",
+            "replace_all": False,
         },
     ]
 
@@ -673,7 +673,7 @@ async def test_m2_preflight_invalid_returns_error_observation_without_stopping_b
     approvals = []
     provider = LocalToolProvider()
 
-    def edit_tool(path, edits):
+    def edit_tool(file_path, old_string, new_string, replace_all=False):
         raise AssertionError("preflight invalid edit must not invoke provider")
 
     provider.register(
@@ -682,31 +682,23 @@ async def test_m2_preflight_invalid_returns_error_observation_without_stopping_b
         {
             "type": "object",
             "properties": {
-                "path": {"type": "string"},
-                "edits": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "old_text": {"type": "string"},
-                            "new_text": {"type": "string"},
-                        },
-                        "required": ["old_text", "new_text"],
-                    },
-                },
+                "file_path": {"type": "string"},
+                "old_string": {"type": "string"},
+                "new_string": {"type": "string"},
+                "replace_all": {"type": "boolean"},
             },
-            "required": ["path", "edits"],
+            "required": ["file_path", "old_string", "new_string"],
         },
         edit_tool,
         risk=RiskLevel.WRITES_FS,
-        preflight=lambda path, edits: ToolPreflight(
+        preflight=lambda file_path, old_string, new_string, replace_all=False: ToolPreflight(
             tool="edit",
             status="invalid",
-            preview=ToolPreview(tool="edit", path=path, kind="error", error="expected 1 replacement(s), found 0"),
+            preview=ToolPreview(tool="edit", path=file_path, kind="error", error="expected 1 replacement(s), found 0"),
             message=(
-                "Error: update_file could not apply because edit 1 old_text matched 0 time(s); expected 1. "
-                "File was not changed. Use read_file on this path to inspect the current content, "
-                "then retry with exact old_text."
+                "Error: update_file could not apply because "
+                "old_string not found in file (0 matches). "
+                "File was not changed."
             ),
         ),
     )
@@ -735,7 +727,7 @@ async def test_m2_preflight_invalid_returns_error_observation_without_stopping_b
     observations = run.state.steps[2].output.tool_observations
     assert [observation.result.status for observation in observations] == ["error", "ok"]
     assert "File was not changed" in observations[0].result.text
-    assert "Use read_file on this path" in observations[0].result.text
+    assert "old_string not found" in observations[0].result.text
     assert observations[1].result.text == "after"
     assert approvals == []
     assert run.state.current_node == "human"

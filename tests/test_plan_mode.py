@@ -283,7 +283,7 @@ async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
 
     runtime.run.state.current_node = "plan_tools"
     runtime.run.state.pending_tool_calls = [
-        ToolCall(id="write_1", name="write_file", arguments='{"path": "x.py"}', raw={})
+        ToolCall(id="write_1", name="write_file", arguments='{"file_path": "/var/tmp/x.py"}', raw={})
     ]
 
     await GraphEngine(max_auto_steps=5).run(graph, runtime.run)
@@ -509,7 +509,7 @@ def test_plan_pending_tool_cancellation_records_plan_tool_node(tmp_path):
     runtime.begin_plan_turn("inspect safely")
     runtime.run.state.current_node = "plan_tools"
     runtime.run.state.pending_tool_calls = [
-        ToolCall(id="read_1", name="read_file", arguments='{"path": "config.toml"}', raw={})
+        ToolCall(id="read_1", name="read_file", arguments='{"file_path": "/var/tmp/config.toml"}', raw={})
     ]
 
     runtime.begin_turn("redirect away")

@@ -192,7 +192,7 @@ async def test_executor_attaches_preview_before_approval():
         "Edit a file.",
         {"type": "object", "properties": {}},
         lambda: "ok",
-        preview=lambda: ToolPreview(tool="edit", path="p", kind="diff", diff="d", match_lines=(7,)),
+        preview=lambda: ToolPreview(tool="edit", path="p", kind="diff", diff="d"),
     )
 
     seen: dict = {}
@@ -208,7 +208,6 @@ async def test_executor_attaches_preview_before_approval():
 
     assert seen["preview"] is not None
     assert seen["preview"].diff == "d"
-    assert seen["preview"].match_lines == (7,)
 
 
 @pytest.mark.asyncio
@@ -257,9 +256,9 @@ async def test_executor_preflight_invalid_skips_approval_and_invoke():
             status="invalid",
             preview=ToolPreview(tool="edit", path="p", kind="error", error="expected 1 replacement(s), found 0"),
             message=(
-                "Error: update_file could not apply because edit 1 old_text matched 0 time(s); expected 1. "
-                "File was not changed. Use read_file on this path to inspect the current content, "
-                "then retry with exact old_text."
+                "Error: update_file could not apply because "
+                "old_string not found in file (0 matches). "
+                "File was not changed."
             ),
         ),
     )
@@ -276,7 +275,7 @@ async def test_executor_preflight_invalid_skips_approval_and_invoke():
     assert calls == {"approval": 0, "invoke": 0}
     assert outcome.result.status == "error"
     assert "File was not changed" in outcome.result.text
-    assert "Use read_file on this path" in outcome.result.text
+    assert "old_string not found" in outcome.result.text
     assert outcome.result.metadata["preflight_status"] == "invalid"
 
 
@@ -287,7 +286,7 @@ async def test_executor_preflight_ok_reuses_preview_for_manual_approval():
     from austere.core.tools.policy.set import PolicyDecision
     from austere.core.tools.preview import ToolPreflight, ToolPreview
 
-    preview = ToolPreview(tool="edit", path="p", kind="diff", diff="d", match_lines=(3,))
+    preview = ToolPreview(tool="edit", path="p", kind="diff", diff="d")
     provider = LocalToolProvider()
     provider.register(
         "edit",

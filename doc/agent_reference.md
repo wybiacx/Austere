@@ -266,10 +266,11 @@ when an explicit config is supplied.
 
 Filesystem read tools are `read_file`, `find_files`, `list_directory`, `grep`,
 `file_info`, and `preview_update_file`; write tools are `write_file` and
-`update_file`. `preview_update_file` and `update_file` accept the same `edits`
-shape, validate all edits against the original file, reject overlapping matches,
-and return recovery hints on 0-match misses. `preview_update_file` returns the
-diff without writing; `update_file` writes atomically while preserving mode.
+`update_file`. `preview_update_file` and `update_file` accept `file_path`,
+`old_string`, `new_string`, and optional `replace_all` for exact string
+replacement. Multiple matches without `replace_all` are an error; 0-match
+misses return recovery hints. `preview_update_file` returns the diff without
+writing; `update_file` writes atomically while preserving mode.
 
 Mutating tools may expose a read-only `preview(name, args)` hook returning a
 `ToolPreview`. `ToolExecutor` attaches it before the approval prompt on a

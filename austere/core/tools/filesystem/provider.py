@@ -5,38 +5,26 @@ from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
 
 
-def _path_schema(mode: str, target: str) -> dict[str, str]:
-    if mode == "host":
-        description = (
-            f"{target} path relative to the current workspace, or an absolute path under any workspace root. "
-            "Use . for the current workspace."
-        )
-    else:
-        description = f"{target} path relative to the isolated tool root. Use . for the isolated tool root."
-    return {"type": "string", "description": description}
+def _path_schema(target: str) -> dict[str, str]:
+    return {"type": "string", "description": f"Absolute path to the {target.lower()}."}
 
 
-def _update_file_schema(mode: str) -> dict:
+def _string_replace_schema() -> dict:
     return {
         "type": "object",
         "properties": {
-            "path": _path_schema(mode, "File"),
-            "edits": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "old_text": {"type": "string"},
-                        "new_text": {"type": "string"},
-                        "expected_replacements": {"type": "integer"},
-                    },
-                    "required": ["old_text", "new_text"],
-                },
+            "file_path": _path_schema("File"),
+            "old_string": {"type": "string", "description": "Exact substring to replace."},
+            "new_string": {"type": "string", "description": "Replacement text."},
+            "replace_all": {
+                "type": "boolean",
+                "description": (
+                    "Replace all occurrences. Default false — "
+                    "multiple matches are an error."
+                ),
             },
-            "max_diff_chars": {"type": "integer"},
-            "encoding": {"type": "string"},
         },
-        "required": ["path", "edits"],
+        "required": ["file_path", "old_string", "new_string"],
     }
 
 
@@ -45,17 +33,28 @@ def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolPr
     provider = LocalToolProvider(provider_name="first_party")
     provider.register(
         "read_file",
-        "Read a text file from the filesystem with optional line offset and limit.",
+        "Read a text file from the filesystem with optional line offset and limit. "
+        "Returns cat -n style output.",
         {
             "type": "object",
             "properties": {
-                "path": _path_schema(mode, "File"),
-                "offset": {"type": "integer"},
-                "limit": {"type": "integer"},
-                "max_chars": {"type": "integer"},
-                "encoding": {"type": "string"},
+                "file_path": {
+                    "type": "string",
+                    "description": "Absolute path to the file to read.",
+                },
+                "offset": {
+                    "type": "integer",
+                    "description": (
+                        "1-based line number to start from. "
+                        "0 means from the beginning."
+                    ),
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Max lines to return. -1 means all lines.",
+                },
             },
-            "required": ["path"],
+            "required": ["file_path"],
         },
         toolset.read_file,
         risk=RiskLevel.READS_FS,
@@ -66,7 +65,7 @@ def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolPr
         {
             "type": "object",
             "properties": {
-                "path": _path_schema(mode, "File or directory"),
+                "path": _path_schema("File or directory"),
                 "include": {"type": "string"},
                 "exclude": {"type": "string"},
                 "max_results": {"type": "integer"},
@@ -80,7 +79,7 @@ def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolPr
     provider.register(
         "list_directory",
         "List files and directories under a path.",
-        {"type": "object", "properties": {"path": _path_schema(mode, "Directory"), "depth": {"type": "integer"}}},
+        {"type": "object", "properties": {"path": _path_schema("Directory"), "depth": {"type": "integer"}}},
         toolset.list_directory,
         risk=RiskLevel.READS_FS,
     )
@@ -91,7 +90,7 @@ def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolPr
             "type": "object",
             "properties": {
                 "pattern": {"type": "string"},
-                "path": _path_schema(mode, "File or directory"),
+                "path": _path_schema("File or directory"),
                 "include": {"type": "string"},
                 "exclude": {"type": "string"},
                 "ignore_case": {"type": "boolean"},
@@ -107,7 +106,11 @@ def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolPr
     provider.register(
         "file_info",
         "Return metadata for a file or directory.",
-        {"type": "object", "properties": {"path": _path_schema(mode, "File or directory")}, "required": ["path"]},
+        {
+            "type": "object",
+            "properties": {"file_path": _path_schema("File or directory")},
+            "required": ["file_path"],
+        },
         toolset.file_info,
         risk=RiskLevel.READS_FS,
     )
@@ -117,11 +120,11 @@ def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolPr
         {
             "type": "object",
             "properties": {
-                "path": _path_schema(mode, "File"),
+                "file_path": _path_schema("File"),
                 "content": {"type": "string"},
                 "encoding": {"type": "string"},
             },
-            "required": ["path", "content"],
+            "required": ["file_path", "content"],
         },
         toolset.write_file,
         risk=RiskLevel.WRITES_FS,
@@ -129,15 +132,15 @@ def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolPr
     )
     provider.register(
         "preview_update_file",
-        "Preview exact text replacements for an existing file without writing.",
-        _update_file_schema(mode),
+        "Preview an exact string replacement in an existing file without writing.",
+        _string_replace_schema(),
         toolset.preview_update_file,
         risk=RiskLevel.READS_FS,
     )
     provider.register(
         "update_file",
-        "Update an existing file by applying exact text replacements and return a unified diff.",
-        _update_file_schema(mode),
+        "Replace an exact string in an existing file and return a unified diff.",
+        _string_replace_schema(),
         toolset.update_file,
         risk=RiskLevel.WRITES_FS,
         preview=toolset.preview_update,

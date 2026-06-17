@@ -205,7 +205,7 @@ async def test_runtime_rollback_removes_file_created_by_write_file(tmp_path):
     outcome = await runtime.executor.execute(
         ToolInvocation(
             tool_name="write_file",
-            arguments={"path": "created.txt", "content": "new"},
+            arguments={"file_path": str(tmp_path / "workspace" / "created.txt"), "content": "new"},
             run_id=runtime.run.id,
             node_id="tools",
             step_id="step_1",
@@ -234,7 +234,7 @@ async def test_runtime_rollback_removes_created_parent_directories(tmp_path):
     outcome = await runtime.executor.execute(
         ToolInvocation(
             tool_name="write_file",
-            arguments={"path": "nested/dir/created.txt", "content": "new"},
+            arguments={"file_path": str(tmp_path / "workspace" / "nested/dir/created.txt"), "content": "new"},
             run_id=runtime.run.id,
             node_id="tools",
             step_id="step_1",
@@ -265,7 +265,7 @@ async def test_runtime_rollback_prunes_future_checkpoints_and_mutations(tmp_path
     await runtime.executor.execute(
         ToolInvocation(
             tool_name="write_file",
-            arguments={"path": "created.txt", "content": "new"},
+            arguments={"file_path": str(tmp_path / "workspace" / "created.txt"), "content": "new"},
             run_id=runtime.run.id,
             node_id="tools",
             step_id="step_1",
@@ -296,7 +296,7 @@ async def test_runtime_rollback_conversation_only_keeps_files_and_prunes_history
     await runtime.executor.execute(
         ToolInvocation(
             tool_name="write_file",
-            arguments={"path": "created.txt", "content": "new"},
+            arguments={"file_path": str(tmp_path / "workspace" / "created.txt"), "content": "new"},
             run_id=runtime.run.id,
             node_id="tools",
             step_id="step_1",
@@ -331,7 +331,7 @@ async def test_runtime_rollback_replaces_saved_sqlite_projection_before_resume(t
     observation = ToolObservation(
         tool_call_id="future_call",
         tool_name="write_file",
-        arguments={"path": "future.txt", "content": "future"},
+        arguments={"file_path": str(tmp_path / "workspace" / "future.txt"), "content": "future"},
         result=ToolResult(status="ok", text="future result"),
     )
     runtime.memory.append_tool_observation(
@@ -441,7 +441,7 @@ async def test_runtime_rollback_prunes_future_tool_journal_records(tmp_path):
             tool_call_id="future_call",
             batch_index=0,
             tool_name="update_file",
-            arguments={"path": "notes.txt"},
+            arguments={"file_path": "notes.txt"},
             created_at=checkpoint.created_at + 1.0,
         )
     )
@@ -477,7 +477,7 @@ async def test_runtime_load_syncs_memory_to_latest_rollback_result(tmp_path):
     observation = ToolObservation(
         tool_call_id="stale_call",
         tool_name="update_file",
-        arguments={"path": "notes.txt"},
+        arguments={"file_path": "notes.txt"},
         result=ToolResult(status="ok", text="stale update"),
     )
     runtime.memory.append_tool_observation(
@@ -554,8 +554,9 @@ async def test_runtime_rollback_restores_file_updated_by_update_file(tmp_path):
         ToolInvocation(
             tool_name="update_file",
             arguments={
-                "path": "existing.txt",
-                "edits": [{"old_text": "old value", "new_text": "new value"}],
+                "file_path": str(tmp_path / "workspace" / "existing.txt"),
+                "old_string": "old value",
+                "new_string": "new value",
             },
             run_id=runtime.run.id,
             node_id="tools",
@@ -587,8 +588,9 @@ async def test_runtime_rollback_allows_multiple_mutations_to_same_file(tmp_path)
         ToolInvocation(
             tool_name="update_file",
             arguments={
-                "path": "existing.txt",
-                "edits": [{"old_text": "one", "new_text": "two"}],
+                "file_path": str(tmp_path / "workspace" / "existing.txt"),
+                "old_string": "one",
+                "new_string": "two",
             },
             run_id=runtime.run.id,
             node_id="tools",
@@ -602,8 +604,9 @@ async def test_runtime_rollback_allows_multiple_mutations_to_same_file(tmp_path)
         ToolInvocation(
             tool_name="update_file",
             arguments={
-                "path": "existing.txt",
-                "edits": [{"old_text": "two", "new_text": "three"}],
+                "file_path": str(tmp_path / "workspace" / "existing.txt"),
+                "old_string": "two",
+                "new_string": "three",
             },
             run_id=runtime.run.id,
             node_id="tools",
@@ -632,7 +635,7 @@ async def test_runtime_rollback_blocks_when_file_changed_after_mutation(tmp_path
     await runtime.executor.execute(
         ToolInvocation(
             tool_name="write_file",
-            arguments={"path": "created.txt", "content": "new"},
+            arguments={"file_path": str(tmp_path / "workspace" / "created.txt"), "content": "new"},
             run_id=runtime.run.id,
             node_id="tools",
             step_id="step_1",
@@ -668,7 +671,7 @@ async def test_runtime_rollback_warns_when_filesystem_write_tracking_fails(tmp_p
             tool_call_id="call_1",
             batch_index=1,
             tool_name="write_file",
-            arguments={"path": "created.txt", "content": "new"},
+            arguments={"file_path": str(tmp_path / "workspace" / "created.txt"), "content": "new"},
             risk=RiskLevel.WRITES_FS,
             provider="first_party",
         )
@@ -677,7 +680,7 @@ async def test_runtime_rollback_warns_when_filesystem_write_tracking_fails(tmp_p
     outcome = await runtime.executor.execute(
         ToolInvocation(
             tool_name="write_file",
-            arguments={"path": "created.txt", "content": "new"},
+            arguments={"file_path": str(tmp_path / "workspace" / "created.txt"), "content": "new"},
             run_id=runtime.run.id,
             node_id="tools",
             step_id="step_1",
@@ -740,7 +743,7 @@ async def test_runtime_rollback_does_not_warn_for_legacy_tracked_filesystem_writ
             tool_call_id="call_legacy",
             batch_index=1,
             tool_name="write_file",
-            arguments={"path": "legacy.txt", "content": "old"},
+            arguments={"file_path": str(tmp_path / "workspace" / "legacy.txt"), "content": "old"},
             risk=RiskLevel.WRITES_FS,
             provider="first_party",
         )
@@ -768,7 +771,7 @@ async def test_runtime_rollback_does_not_warn_for_filesystem_write_before_write_
             tool_call_id="call_error",
             batch_index=1,
             tool_name="write_file",
-            arguments={"path": "../outside.txt", "content": "new"},
+            arguments={"file_path": str(tmp_path / "workspace" / "../outside.txt"), "content": "new"},
             risk=RiskLevel.WRITES_FS,
             provider="first_party",
         )
@@ -777,7 +780,7 @@ async def test_runtime_rollback_does_not_warn_for_filesystem_write_before_write_
     outcome = await runtime.executor.execute(
         ToolInvocation(
             tool_name="write_file",
-            arguments={"path": "../outside.txt", "content": "new"},
+            arguments={"file_path": str(tmp_path / "workspace" / "../outside.txt"), "content": "new"},
             run_id=runtime.run.id,
             node_id="tools",
             step_id="step_error",
@@ -812,7 +815,7 @@ async def test_runtime_rollback_does_not_warn_for_pre_start_filesystem_journal_r
                 tool_call_id=f"call_{suffix}",
                 batch_index=1,
                 tool_name="write_file",
-                arguments={"path": f"{suffix}.txt", "content": "new"},
+                arguments={"file_path": str(tmp_path / "workspace" / f"{suffix}.txt"), "content": "new"},
                 risk=RiskLevel.WRITES_FS,
                 provider="first_party",
             )

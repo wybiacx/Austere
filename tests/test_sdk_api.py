@@ -62,7 +62,7 @@ class _WriteToolLLM:
             tool_index=0,
             tool_id="call-write",
             tool_name="write_file",
-            tool_args='{"path":"blocked.txt","content":"blocked"}',
+            tool_args='{"file_path":"blocked.txt","content":"blocked"}',
         )
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
@@ -82,7 +82,7 @@ class _AnswerThenWriteToolLLM:
             tool_index=0,
             tool_id="call-write",
             tool_name="write_file",
-            tool_args='{"path":"blocked.txt","content":"blocked"}',
+            tool_args='{"file_path":"blocked.txt","content":"blocked"}',
         )
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 

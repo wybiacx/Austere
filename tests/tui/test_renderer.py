@@ -68,7 +68,7 @@ def test_replay_uses_tool_renderer_quiet_results(recording_console):
         ToolObservation(
             tool_call_id="call_1",
             tool_name="read_file",
-            arguments={"path": "secret.txt"},
+            arguments={"file_path": "secret.txt"},
             result=ToolResult(status="ok", text="quiet content"),
         )
     )
@@ -135,7 +135,7 @@ def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(
         ToolObservation(
             tool_call_id="call_1",
             tool_name="read_file",
-            arguments={"path": "secret.txt"},
+            arguments={"file_path": "secret.txt"},
             result=ToolResult(status="ok", text="quiet content"),
         ),
         metadata={"step_id": "step_tools", "node_id": "tools", "run_id": "run_1"},
