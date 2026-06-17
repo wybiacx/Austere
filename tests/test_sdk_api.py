@@ -259,6 +259,60 @@ async def test_headless_runtime_starts_with_multimodal_providers(monkeypatch, tm
         await runtime.close()
 
 
+def test_headless_runtime_merges_llm_options(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_create_llm(**kwargs):
+        captured.update(kwargs)
+        return _FinalOnlyLLM()
+
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(fake_create_llm))
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="local",
+            workspace=tmp_path,
+            run_store="memory",
+            llm_options={"reasoning_effort": "low", "temperature": 0.1},
+        )
+    )
+
+    assert runtime.llm_config["reasoning_effort"] == "low"
+    assert runtime.llm_config["temperature"] == 0.1
+
+
+def test_headless_runtime_rejects_control_keys_in_llm_options(tmp_path):
+    with pytest.raises(ValueError, match="llm_options cannot override api_key"):
+        build_headless_runtime(
+            HeadlessRuntimeConfig(
+                provider="local",
+                workspace=tmp_path,
+                run_store="memory",
+                llm_options={"api_key": "not-allowed"},
+            )
+        )
+
+
+@pytest.mark.asyncio
+async def test_sdk_ask_passes_llm_options(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_create_llm(**kwargs):
+        captured.update(kwargs)
+        return _FinalOnlyLLM()
+
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(fake_create_llm))
+
+    await austere.ask(
+        "hello",
+        provider="local",
+        workspace=tmp_path,
+        run_store="memory",
+        llm_options={"reasoning_effort": "medium"},
+    )
+
+    assert captured["reasoning_effort"] == "medium"
+
+
 def test_workspace_does_not_change_cwd_and_updates_metadata(tmp_path):
     cwd = Path.cwd()
     other = tmp_path / "other"

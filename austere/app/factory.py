@@ -4,7 +4,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from dotenv import load_dotenv
 
@@ -48,6 +48,7 @@ class HeadlessRuntimeConfig:
     run_store_path: str | Path | None = None
     autosave: bool = True
     env_file: str | Path | None = None
+    llm_options: dict[str, Any] | None = None
 
 
 class InMemoryRunStore(IncrementalRunStore):
@@ -196,6 +197,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
     workspaces = _normalize_workspaces(config.workspace)
     model_name = resolve_model_name(config.provider, config.model)
     llm_config = resolve_config(config.provider, model_name)
+    llm_config = _merge_llm_options(llm_config, config.llm_options)
     token_budget = resolve_token_budget(config.provider, config.token_budget)
     policy = _build_default_policy()
     policy.approval_mode = _approval_mode(config.approval)
@@ -243,6 +245,16 @@ def _approval_mode(approval: ApprovalSetting) -> ApprovalMode:
     if approval == "auto":
         return ApprovalMode.AUTO
     raise ValueError(f"unknown approval setting: {approval}")
+
+
+def _merge_llm_options(llm_config: dict, options: dict[str, Any] | None) -> dict:
+    if not options:
+        return llm_config
+    forbidden = {"provider", "model_name", "api_key"}
+    blocked = sorted(forbidden.intersection(options))
+    if blocked:
+        raise ValueError(f"llm_options cannot override {', '.join(blocked)}")
+    return {**llm_config, **dict(options)}
 
 
 def _build_run_store(kind: RunStoreSetting, path: Path) -> RunStore | None:

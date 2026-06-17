@@ -54,6 +54,9 @@ _DEEPSEEK_THINKING_TYPES = frozenset({"enabled", "disabled"})
 _DEEPSEEK_REASONING_EFFORTS = frozenset({"high", "max"})
 _DEEPSEEK_REASONING_EFFORT_ALIASES = {"low": "high", "medium": "high", "xhigh": "max"}
 _OPENROUTER_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
+_OPENAI_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh"})
+_ANTHROPIC_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+_ANTHROPIC_THINKING_TYPES = frozenset({"adaptive", "disabled"})
 
 
 def _normalize_env(name: str) -> str | None:
@@ -119,9 +122,18 @@ def resolve_config(provider: str, model: str | None, *, require_api_key: bool = 
         llm_config["base_url"] = os.getenv("LOCAL_BASE_URL", "http://127.0.0.1:8000/v1")
     elif provider == "anthropic":
         llm_config["base_url"] = os.getenv("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
-        llm_config["max_tokens"] = int(os.getenv("ANTHROPIC_MAX_TOKENS", "4096"))
+        llm_config["max_tokens"] = int(os.getenv("ANTHROPIC_MAX_TOKENS", "64000"))
+        effort = _normalize_env("ANTHROPIC_EFFORT")
+        if effort in _ANTHROPIC_EFFORTS:
+            llm_config["output_config"] = {"effort": effort}
+        thinking_type = _normalize_env("ANTHROPIC_THINKING_TYPE")
+        if thinking_type in _ANTHROPIC_THINKING_TYPES:
+            llm_config["thinking"] = {"type": thinking_type}
     elif provider == "openai":
         llm_config["base_url"] = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+        reasoning_effort = _normalize_env("OPENAI_REASONING_EFFORT")
+        if reasoning_effort in _OPENAI_REASONING_EFFORTS:
+            llm_config["reasoning_effort"] = reasoning_effort
 
     return llm_config
 
@@ -139,6 +151,24 @@ def resolve_reasoning_display(llm_config: dict) -> str:
     reasoning_effort = llm_config.get("reasoning_effort")
     if reasoning_effort:
         return str(reasoning_effort)
+
+    reasoning = llm_config.get("reasoning")
+    if isinstance(reasoning, dict):
+        effort = reasoning.get("effort")
+        if effort:
+            return str(effort)
+
+    output_config = llm_config.get("output_config")
+    if isinstance(output_config, dict):
+        effort = output_config.get("effort")
+        if effort:
+            return str(effort)
+
+    thinking = llm_config.get("thinking")
+    if isinstance(thinking, dict):
+        thinking_type = thinking.get("type")
+        if thinking_type == "disabled":
+            return "none"
 
     if not isinstance(extra_body, dict):
         return "default"

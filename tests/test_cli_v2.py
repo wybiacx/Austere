@@ -199,6 +199,19 @@ def openrouter_env(monkeypatch):
     monkeypatch.delenv("OPENROUTER_REASONING_EFFORT", raising=False)
 
 
+@pytest.fixture
+def openai_env(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.delenv("OPENAI_REASONING_EFFORT", raising=False)
+
+
+@pytest.fixture
+def anthropic_env(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.delenv("ANTHROPIC_EFFORT", raising=False)
+    monkeypatch.delenv("ANTHROPIC_THINKING_TYPE", raising=False)
+
+
 def test_deepseek_default_enables_thinking_with_high_effort(deepseek_env):
     config = resolve_config("deepseek", None)
 
@@ -281,3 +294,76 @@ def test_openrouter_invalid_reasoning_effort_keeps_default(openrouter_env, monke
 
     assert config["extra_body"] == {"reasoning": {"effort": "medium"}}
     assert resolve_reasoning_display(config) == "medium"
+
+
+@pytest.mark.parametrize(
+    "effort",
+    ["none", "minimal", "low", "medium", "high", "xhigh"],
+)
+def test_openai_reasoning_effort_sets_responses_option(openai_env, monkeypatch, effort):
+    monkeypatch.setenv("OPENAI_REASONING_EFFORT", f" {effort.upper()} ")
+
+    config = resolve_config("openai", None)
+
+    assert config["reasoning_effort"] == effort
+    assert resolve_reasoning_display(config) == effort
+
+
+def test_openai_invalid_reasoning_effort_is_omitted(openai_env, monkeypatch):
+    monkeypatch.setenv("OPENAI_REASONING_EFFORT", "turbo")
+
+    config = resolve_config("openai", None)
+
+    assert "reasoning_effort" not in config
+    assert resolve_reasoning_display(config) == "default"
+
+
+@pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
+def test_anthropic_effort_sets_output_config(anthropic_env, monkeypatch, effort):
+    monkeypatch.setenv("ANTHROPIC_EFFORT", f" {effort.upper()} ")
+
+    config = resolve_config("anthropic", None)
+
+    assert config["output_config"] == {"effort": effort}
+    assert resolve_reasoning_display(config) == effort
+
+
+def test_anthropic_thinking_type_supports_adaptive_without_budget_tokens(anthropic_env, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_THINKING_TYPE", " adaptive ")
+
+    config = resolve_config("anthropic", None)
+
+    assert config["thinking"] == {"type": "adaptive"}
+    assert "budget_tokens" not in config["thinking"]
+    assert resolve_reasoning_display(config) == "default"
+
+
+def test_anthropic_effort_display_wins_over_adaptive_thinking(anthropic_env, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_EFFORT", "high")
+    monkeypatch.setenv("ANTHROPIC_THINKING_TYPE", "adaptive")
+
+    config = resolve_config("anthropic", None)
+
+    assert config["output_config"] == {"effort": "high"}
+    assert config["thinking"] == {"type": "adaptive"}
+    assert resolve_reasoning_display(config) == "high"
+
+
+def test_anthropic_disabled_thinking_displays_none(anthropic_env, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_THINKING_TYPE", "disabled")
+
+    config = resolve_config("anthropic", None)
+
+    assert config["thinking"] == {"type": "disabled"}
+    assert resolve_reasoning_display(config) == "none"
+
+
+def test_anthropic_invalid_reasoning_envs_are_omitted(anthropic_env, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_EFFORT", "turbo")
+    monkeypatch.setenv("ANTHROPIC_THINKING_TYPE", "enabled")
+
+    config = resolve_config("anthropic", None)
+
+    assert "output_config" not in config
+    assert "thinking" not in config
+    assert resolve_reasoning_display(config) == "default"

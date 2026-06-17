@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import json
-
+import anthropic
+import httpx
 import pytest
 
 from austere.app.cli import build_parser
@@ -174,7 +174,7 @@ def test_phase1_anthropic_serializer_moves_system_and_regroups_tool_results():
 
     assert request.payload == {
         "model": "claude-test",
-        "max_tokens": 4096,
+        "max_tokens": 64_000,
         "temperature": 0.2,
         "system": "System one.\n\nSystem two.",
         "messages": [
@@ -305,6 +305,32 @@ def test_phase1_anthropic_response_parser_returns_openai_shaped_message_for_comp
     }
 
 
+@pytest.mark.asyncio
+async def test_phase1_anthropic_generate_uses_sdk_messages_create_to_dict():
+    llm = AnthropicMessagesLLM(model_name="claude-test", api_key="not-needed")
+    fake_client = _FakeAnthropicClient(
+        raw_response={
+            "content": [{"type": "text", "text": "hello"}],
+            "usage": {"input_tokens": 3, "output_tokens": 4},
+        }
+    )
+    llm.client = fake_client
+
+    try:
+        result = await llm.generate([llm_from_dict({"role": "user", "content": "hello"})], max_tokens=1)
+    finally:
+        await llm.close()
+
+    assert result.usage == {"prompt_tokens": 3, "completion_tokens": 4, "total_tokens": 7}
+    assert result.message_raw == {"role": "assistant", "content": "hello"}
+    assert fake_client.messages.requests[0]["model"] == "claude-test"
+    assert fake_client.messages.requests[0]["messages"] == [
+        {"role": "user", "content": [{"type": "text", "text": "hello"}]}
+    ]
+    assert "stream" not in fake_client.messages.requests[0]
+    assert fake_client.closed is True
+
+
 def test_phase1_anthropic_config_and_cli_are_registered(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
@@ -318,7 +344,7 @@ def test_phase1_anthropic_config_and_cli_are_registered(monkeypatch):
     assert config["provider"] == "anthropic"
     assert config["api_key"] == "test-key"
     assert config["base_url"] == "https://api.anthropic.com"
-    assert config["max_tokens"] == 4096
+    assert config["max_tokens"] == 64_000
 
 
 @pytest.mark.asyncio
@@ -432,31 +458,107 @@ async def test_phase1_anthropic_stream_error_after_delta_is_interrupted():
     assert chunks[0].text == "partial"
 
 
+@pytest.mark.asyncio
+async def test_phase1_anthropic_sdk_transport_error_after_delta_is_interrupted():
+    llm = AnthropicMessagesLLM(model_name="claude-test", api_key="not-needed")
+    llm.client = _FakeAnthropicClient(
+        [
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "partial"}},
+            anthropic.APIConnectionError(
+                message="peer closed connection",
+                request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"),
+            ),
+        ]
+    )
+
+    chunks = []
+    try:
+        with pytest.raises(LLMStreamInterrupted, match="peer closed connection"):
+            async for chunk in llm.generate_stream([llm_from_dict({"role": "user", "content": "hello"})]):
+                chunks.append(chunk)
+    finally:
+        await llm.close()
+
+    assert len(chunks) == 1
+    assert chunks[0].delta_type == "text"
+    assert chunks[0].text == "partial"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("base_url", ["https://example.com", "https://example.com/v1", "https://example.com/v1/"])
+async def test_phase1_anthropic_sdk_base_url_accepts_optional_v1_suffix(base_url):
+    seen_urls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        return httpx.Response(
+            200,
+            json={
+                "id": "msg_test",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-test",
+                "content": [{"type": "text", "text": "ok"}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            },
+            request=request,
+        )
+
+    http_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    llm = AnthropicMessagesLLM(model_name="claude-test", api_key="test-key", base_url=base_url)
+    llm.client = anthropic.AsyncAnthropic(
+        api_key="test-key",
+        base_url=llm.client.base_url,
+        http_client=http_client,
+    )
+
+    try:
+        result = await llm.generate([llm_from_dict({"role": "user", "content": "hello"})], max_tokens=1)
+    finally:
+        await llm.close()
+
+    assert result.message_raw == {"role": "assistant", "content": "ok"}
+    assert seen_urls == ["https://example.com/v1/messages"]
+
+
 class _FakeAnthropicClient:
-    def __init__(self, raw_events):
-        self.raw_events = raw_events
+    def __init__(self, raw_events=None, raw_response=None):
+        self.messages = _FakeAnthropicMessages(raw_events or [], raw_response)
         self.closed = False
 
-    def stream(self, method, url, *, headers, json):
-        return _FakeAnthropicStreamResponse(self.raw_events)
-
-    async def aclose(self):
+    async def close(self):
         self.closed = True
 
 
-class _FakeAnthropicStreamResponse:
+class _FakeAnthropicMessages:
+    def __init__(self, raw_events, raw_response):
+        self.raw_events = raw_events
+        self.raw_response = raw_response or {"content": [], "usage": {}}
+        self.requests = []
+
+    async def create(self, **payload):
+        self.requests.append(payload)
+        if payload.get("stream"):
+            return _FakeAnthropicStream(self.raw_events)
+        return _FakeAnthropicObject(self.raw_response)
+
+
+class _FakeAnthropicStream:
     def __init__(self, raw_events):
         self.raw_events = raw_events
 
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, exc_type, exc, tb):
-        return None
-
-    def raise_for_status(self):
-        return None
-
-    async def aiter_lines(self):
+    async def __aiter__(self):
         for event in self.raw_events:
-            yield "data: " + json.dumps(event)
+            if isinstance(event, Exception):
+                raise event
+            yield _FakeAnthropicObject(event)
+
+
+class _FakeAnthropicObject:
+    def __init__(self, raw):
+        self.raw = raw
+
+    def to_dict(self):
+        return dict(self.raw)

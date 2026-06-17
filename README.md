@@ -87,10 +87,13 @@ DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
 
 # Anthropic provider:
 # ANTHROPIC_API_KEY=sk-ant-...
-# ANTHROPIC_MAX_TOKENS=4096
+# ANTHROPIC_MAX_TOKENS=64000
+# ANTHROPIC_EFFORT=medium
+# ANTHROPIC_THINKING_TYPE=adaptive
 
 # OpenAI provider:
 # OPENAI_API_KEY=sk-...
+# OPENAI_REASONING_EFFORT=medium
 
 # local provider 可选：
 LOCAL_BASE_URL=http://127.0.0.1:8000/v1
@@ -208,6 +211,7 @@ result = await austere.ask(
     "帮我分析这个项目",
     workspace="./my-project",
     provider="deepseek",
+    llm_options={"reasoning_effort": "high"},
 )
 print(result.answer)
 ```
@@ -220,7 +224,7 @@ async with austere.Client(workspace="./my-project", provider="deepseek") as clie
     second = await client.ask("继续看测试覆盖")
 ```
 
-SDK 默认不加载 `.env`；如果需要和 CLI 一样从文件加载环境变量，显式传 `env_file=".env"`。SDK 默认 `approval="deny"`，需要审批的写文件、执行命令、联网等高风险工具会被拒绝；可显式使用 `approval="fs_auto"` 或 `approval="auto"` 放宽。
+SDK 默认不加载 `.env`；如果需要和 CLI 一样从文件加载环境变量，显式传 `env_file=".env"`。SDK 可用 `llm_options={...}` 传 provider-specific LLM 参数，例如 OpenAI `{"reasoning_effort": "medium"}` 或 Anthropic `{"output_config": {"effort": "medium"}, "thinking": {"type": "adaptive"}}`。SDK 默认 `approval="deny"`，需要审批的写文件、执行命令、联网等高风险工具会被拒绝；可显式使用 `approval="fs_auto"` 或 `approval="auto"` 放宽。
 
 ### Windows 注意事项
 
@@ -271,7 +275,7 @@ uv run pytest
 --model <name>                         # 默认按 provider 选择
 ```
 
-Provider 的推理参数通过环境变量控制。DeepSeek 默认写入 `extra_body.thinking.type=enabled`，并默认设置 `reasoning_effort=high`；可用 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max` 覆盖，兼容别名 `low` / `medium` 会映射为 `high`，`xhigh` 会映射为 `max`；当 thinking 为 `disabled` 时不传 `reasoning_effort`。OpenRouter 默认写入 `extra_body.reasoning.effort=medium`；可用 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 覆盖，未设置或无效时回到默认 `medium`。Anthropic 走 Messages API，OpenAI 走 Responses API；它们的 raw LLM record/replay 暂不支持。
+Provider 的推理参数通过环境变量控制。DeepSeek 默认写入 `extra_body.thinking.type=enabled`，并默认设置 `reasoning_effort=high`；可用 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max` 覆盖，兼容别名 `low` / `medium` 会映射为 `high`，`xhigh` 会映射为 `max`；当 thinking 为 `disabled` 时不传 `reasoning_effort`。OpenRouter 默认写入 `extra_body.reasoning.effort=medium`；可用 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 覆盖，未设置或无效时回到默认 `medium`。OpenAI 走 Responses API，可用 `OPENAI_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 显式传 `reasoning.effort`，未设置或无效时不注入，使用模型/API 默认。Anthropic 走 Messages API，可用 `ANTHROPIC_EFFORT=low|medium|high|xhigh|max` 显式传 `output_config.effort`，可用 `ANTHROPIC_THINKING_TYPE=adaptive|disabled` 控制 thinking；不提供 `ANTHROPIC_THINKING_BUDGET_TOKENS` 主配置，Claude 4 新模型推荐使用 adaptive thinking + effort。Anthropic 和 OpenAI 的 raw LLM record/replay 暂不支持。
 
 ### LLM record/replay
 
@@ -373,9 +377,12 @@ ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human
 | `LOCAL_BASE_URL` | 可选，本地 Chat Completions-compatible provider 地址，默认 `http://127.0.0.1:8000/v1` |
 | `ANTHROPIC_API_KEY` | Anthropic API key |
 | `ANTHROPIC_BASE_URL` | 可选，默认 `https://api.anthropic.com` |
-| `ANTHROPIC_MAX_TOKENS` | 可选，Anthropic 单次输出上限，默认 `4096` |
+| `ANTHROPIC_MAX_TOKENS` | 可选，Anthropic 单次输出上限，默认 `64000` |
+| `ANTHROPIC_EFFORT` | 可选，Anthropic `output_config.effort`；支持 `low` / `medium` / `high` / `xhigh` / `max`，未设置或无效时不注入 |
+| `ANTHROPIC_THINKING_TYPE` | 可选，Anthropic thinking 类型；支持 `adaptive` / `disabled`，不提供 budget token 主配置 |
 | `OPENAI_API_KEY` | OpenAI API key |
 | `OPENAI_BASE_URL` | 可选，默认 `https://api.openai.com/v1` |
+| `OPENAI_REASONING_EFFORT` | 可选，OpenAI Responses `reasoning.effort`；支持 `none` / `minimal` / `low` / `medium` / `high` / `xhigh`，未设置或无效时不注入 |
 | `TAVILY_API_KEY` | 可选，`web_search` 工具用 |
 | `MCP_FS_TOKEN` | 可选，HTTP filesystem MCP server 的 bearer token |
 | `MCP_BASH_TOKEN` | 可选，HTTP bash/shell MCP server 示例使用的 bearer token |
@@ -465,6 +472,7 @@ async def main():
         workspace=".",
         provider="deepseek",
         approval="deny",
+        llm_options={"reasoning_effort": "high"},
     )
     print(result.answer)
     print(result.status)
@@ -476,7 +484,7 @@ asyncio.run(main())
 需要复用同一个 run / memory 时使用 `Client`：
 
 ```python
-async with austere.Client(workspace=".", provider="deepseek") as client:
+async with austere.Client(workspace=".", provider="deepseek", llm_options={"reasoning_effort": "high"}) as client:
     first = await client.ask("分析项目结构")
     second = await client.ask("继续看测试覆盖")
     print(first.run_id, second.run_id)

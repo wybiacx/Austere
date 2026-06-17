@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import inspect
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
-import httpx
+import anthropic
 
 from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk
 from austere.core.llm.capabilities import ModelCapabilities
@@ -26,9 +27,8 @@ from austere.core.llm.messages import (
     TextBlock,
 )
 
-ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
-DEFAULT_MAX_TOKENS = 4096
+DEFAULT_MAX_TOKENS = 64_000
 _OPENAI_ONLY_KWARGS = frozenset({"response_format", "extra_body", "reasoning_effort", "stream_options"})
 _ANTHROPIC_KWARGS = frozenset(
     {
@@ -38,6 +38,7 @@ _ANTHROPIC_KWARGS = frozenset(
         "top_k",
         "stop_sequences",
         "metadata",
+        "output_config",
         "service_tier",
         "tool_choice",
         "thinking",
@@ -53,6 +54,8 @@ _TRANSPORT_ERROR_NAMES = frozenset(
         "PoolTimeout",
         "WriteError",
         "WriteTimeout",
+        "APIConnectionError",
+        "APITimeoutError",
     )
 )
 
@@ -445,7 +448,7 @@ def normalize_anthropic_usage(raw: Any) -> dict[str, Any]:
 def is_anthropic_stream_transport_error(exc: Exception) -> bool:
     cls = type(exc)
     root_module = cls.__module__.split(".", 1)[0]
-    return cls.__name__ in _TRANSPORT_ERROR_NAMES and root_module in {"httpx", "httpcore"}
+    return cls.__name__ in _TRANSPORT_ERROR_NAMES and root_module in {"httpx", "httpcore", "anthropic"}
 
 
 def is_model_stream_delta(chunk: StreamChunk) -> bool:
@@ -478,7 +481,7 @@ class AnthropicMessagesLLM(BaseLLM):
             ),
             **kwargs,
         )
-        self.client = httpx.AsyncClient(timeout=None)
+        self.client = anthropic.AsyncAnthropic(api_key=api_key, base_url=_normalize_anthropic_sdk_base_url(base_url))
 
     async def generate(
         self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
@@ -491,13 +494,9 @@ class AnthropicMessagesLLM(BaseLLM):
             call_kwargs=kwargs,
             capabilities=self.capabilities,
         )
-        response = await self.client.post(
-            _messages_url(self.base_url),
-            headers=self._headers(),
-            json=request.payload,
-        )
-        response.raise_for_status()
-        return parse_anthropic_message_response(response.json())
+        # Anthropic SDK may reject large non-streaming max_tokens; Austere's runtime uses streaming for agentic work.
+        response = await self.client.messages.create(**request.payload)
+        return parse_anthropic_message_response(_sdk_object_to_dict(response))
 
     async def generate_stream(
         self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs
@@ -514,17 +513,12 @@ class AnthropicMessagesLLM(BaseLLM):
         state = AnthropicStreamParseState()
         yielded_model_delta = False
         try:
-            async with self.client.stream(
-                "POST",
-                _messages_url(self.base_url),
-                headers=self._headers(),
-                json=request.payload,
-            ) as response:
-                response.raise_for_status()
-                async for raw in _iter_sse_data(response):
-                    for chunk in parse_anthropic_stream_event(raw, state):
-                        yielded_model_delta = yielded_model_delta or is_model_stream_delta(chunk)
-                        yield chunk
+            stream = await self.client.messages.create(**request.payload)
+            async for event in stream:
+                raw = _sdk_object_to_dict(event)
+                for chunk in parse_anthropic_stream_event(raw, state):
+                    yielded_model_delta = yielded_model_delta or is_model_stream_delta(chunk)
+                    yield chunk
         except Exception as exc:
             if yielded_model_delta and (
                 is_anthropic_stream_transport_error(exc) or isinstance(exc, AnthropicStreamError)
@@ -535,31 +529,32 @@ class AnthropicMessagesLLM(BaseLLM):
         yield finish_anthropic_stream(state)
 
     async def close(self) -> None:
-        await self.client.aclose()
-
-    def _headers(self) -> dict[str, str]:
-        return {
-            "x-api-key": self.api_key,
-            "anthropic-version": ANTHROPIC_VERSION,
-            "content-type": "application/json",
-        }
+        close = getattr(self.client, "close", None) or getattr(self.client, "aclose", None)
+        if close is None:
+            return
+        result = close()
+        if inspect.isawaitable(result):
+            await result
 
 
-async def _iter_sse_data(response) -> AsyncIterator[dict[str, Any]]:
-    async for line in response.aiter_lines():
-        if not line.startswith("data:"):
+def _sdk_object_to_dict(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return value
+    for method_name in ("to_dict", "model_dump"):
+        method = getattr(value, method_name, None)
+        if method is None:
             continue
-        data = line.removeprefix("data:").strip()
-        if not data or data == "[DONE]":
-            continue
-        yield json.loads(data)
+        result = method()
+        if isinstance(result, dict):
+            return result
+    return dict(value)
 
 
-def _messages_url(base_url: str) -> str:
+def _normalize_anthropic_sdk_base_url(base_url: str) -> str:
     base = base_url.rstrip("/")
     if base.endswith("/v1"):
-        return f"{base}/messages"
-    return f"{base}/v1/messages"
+        return base[: -len("/v1")]
+    return base
 
 
 def _merge_anthropic_usage(current: dict[str, Any] | None, raw: dict[str, Any]) -> dict[str, Any]:

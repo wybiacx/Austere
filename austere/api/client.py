@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from austere.api.errors import AustereConfigurationError, AustereExecutionError
 from austere.api.results import _result_from_run
@@ -41,6 +42,7 @@ async def ask(
     run_store_path: str | Path | None = None,
     autosave: bool = True,
     env_file: str | Path | None = None,
+    llm_options: dict[str, Any] | None = None,
 ) -> AskResult:
     async with Client(
         workspace=workspace,
@@ -59,6 +61,7 @@ async def ask(
         run_store_path=run_store_path,
         autosave=autosave,
         env_file=env_file,
+        llm_options=llm_options,
     ) as client:
         return await client.ask(prompt, attachments=attachments)
 
@@ -83,6 +86,7 @@ class Client:
         run_store_path: str | Path | None = None,
         autosave: bool = True,
         env_file: str | Path | None = None,
+        llm_options: dict[str, Any] | None = None,
     ) -> None:
         self._config = HeadlessRuntimeConfig(
             workspace=workspace,
@@ -101,6 +105,7 @@ class Client:
             run_store_path=run_store_path,
             autosave=autosave,
             env_file=env_file,
+            llm_options=llm_options,
         )
         self._runtime: AgentRuntimeV2 | None = None
         self._closed = False

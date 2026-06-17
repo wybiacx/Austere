@@ -820,6 +820,17 @@ def test_phase4_anthropic_adapter_keeps_response_format_as_ignored_degradation()
     assert request.ignored_kwargs == {"response_format": {"type": "json_object"}}
 
 
+def test_phase4_anthropic_adapter_passes_output_config_effort():
+    request = build_anthropic_messages_request(
+        model_name="claude-test",
+        default_kwargs={"output_config": {"effort": "medium"}},
+        messages=[LLMMessage(role="user", content=[TextBlock("Think efficiently.")])],
+    )
+
+    assert request.payload["output_config"] == {"effort": "medium"}
+    assert request.ignored_kwargs == {}
+
+
 def test_phase4_openai_responses_default_capabilities():
     llm = OpenAIResponsesLLM(model_name="gpt-test", api_key="not-needed")
 
