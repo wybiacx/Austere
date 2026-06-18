@@ -92,9 +92,7 @@ class ToolExecutor:
         if not definition or not definition.resolver_only_args:
             return invocation
         arguments = {
-            key: value
-            for key, value in invocation.arguments.items()
-            if key not in definition.resolver_only_args
+            key: value for key, value in invocation.arguments.items() if key not in definition.resolver_only_args
         }
         if arguments == invocation.arguments:
             return invocation

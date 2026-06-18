@@ -17,7 +17,7 @@ from austere.core.tools.providers.base import RiskLevel
 # Shell metacharacter detection
 # ---------------------------------------------------------------------------
 
-_SHELL_METACHAR_RE = re.compile(r'[;&|`$(){}\n><]')
+_SHELL_METACHAR_RE = re.compile(r"[;&|`$(){}\n><]")
 
 
 def _is_simple_command(command: str) -> bool:
@@ -56,30 +56,27 @@ def _command_tokens(command: str) -> list[str]:
 
 PREFIX_RISK_MAP: dict[str, RiskLevel] = {
     # ── Python ──
-    "pip show":         RiskLevel.READS_FS,
+    "pip show": RiskLevel.READS_FS,
     "python --version": RiskLevel.SAFE,
-    "python -c":        RiskLevel.RUNS_CODE,
-    "pip install":      RiskLevel.NETWORK,
-
+    "python -c": RiskLevel.RUNS_CODE,
+    "pip install": RiskLevel.NETWORK,
     # ── Node ──
-    "node --version":   RiskLevel.SAFE,
-    "npm list":         RiskLevel.READS_FS,
-    "npm --version":    RiskLevel.SAFE,
-    "npm install":      RiskLevel.NETWORK,
-    "npm test":         RiskLevel.RUNS_CODE,
-
+    "node --version": RiskLevel.SAFE,
+    "npm list": RiskLevel.READS_FS,
+    "npm --version": RiskLevel.SAFE,
+    "npm install": RiskLevel.NETWORK,
+    "npm test": RiskLevel.RUNS_CODE,
     # ── Docker ──
-    "docker ps":        RiskLevel.NETWORK,
-    "docker images":    RiskLevel.NETWORK,
-    "docker info":      RiskLevel.NETWORK,
+    "docker ps": RiskLevel.NETWORK,
+    "docker images": RiskLevel.NETWORK,
+    "docker info": RiskLevel.NETWORK,
     "docker --version": RiskLevel.SAFE,
-
     # ── System info ──
-    "uname":            RiskLevel.SAFE,
-    "whoami":           RiskLevel.SAFE,
-    "pwd":              RiskLevel.SAFE,
-    "which":            RiskLevel.SAFE,
-    "echo":             RiskLevel.SAFE,
+    "uname": RiskLevel.SAFE,
+    "whoami": RiskLevel.SAFE,
+    "pwd": RiskLevel.SAFE,
+    "which": RiskLevel.SAFE,
+    "echo": RiskLevel.SAFE,
 }
 
 
@@ -119,6 +116,7 @@ PREFIX_RISK_RESOLVERS = {
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
 
 def resolve_command_risk(command: str, prefix: str | None) -> RiskLevel | None:
     """Resolve a dynamic risk level from a shell command and its declared prefix.

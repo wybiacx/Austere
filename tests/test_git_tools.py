@@ -434,16 +434,21 @@ class TestGitRefs:
         subprocess.run(
             ["git", "clone", str(repo), str(clone_path)],
             cwd=str(repo),
-            capture_output=True, check=True,
+            capture_output=True,
+            check=True,
         )
         # Add it as a remote and fetch
         subprocess.run(
             ["git", "remote", "add", "origin", str(clone_path)],
-            cwd=repo, capture_output=True, check=True,
+            cwd=repo,
+            capture_output=True,
+            check=True,
         )
         subprocess.run(
             ["git", "fetch", "origin"],
-            cwd=repo, capture_output=True, check=True,
+            cwd=repo,
+            capture_output=True,
+            check=True,
         )
 
         result = json.loads(git_refs(ref_type="branches", remote=True))

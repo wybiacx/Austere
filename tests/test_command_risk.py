@@ -216,7 +216,8 @@ class TestPrefixRiskMap:
 
     def test_read_only_prefixes_are_expected(self):
         read_only_prefixes = {
-            "pip show", "npm list",
+            "pip show",
+            "npm list",
         }
         for prefix in read_only_prefixes:
             assert PREFIX_RISK_MAP[prefix] == RiskLevel.READS_FS, (
@@ -225,18 +226,26 @@ class TestPrefixRiskMap:
 
     def test_safe_prefixes_are_expected(self):
         safe_prefixes = {
-            "python --version", "node --version", "npm --version",
-            "docker --version", "uname", "whoami", "pwd", "which", "echo",
+            "python --version",
+            "node --version",
+            "npm --version",
+            "docker --version",
+            "uname",
+            "whoami",
+            "pwd",
+            "which",
+            "echo",
         }
         for prefix in safe_prefixes:
-            assert PREFIX_RISK_MAP[prefix] == RiskLevel.SAFE, (
-                f"{prefix!r} expected SAFE, got {PREFIX_RISK_MAP[prefix]}"
-            )
+            assert PREFIX_RISK_MAP[prefix] == RiskLevel.SAFE, f"{prefix!r} expected SAFE, got {PREFIX_RISK_MAP[prefix]}"
 
     def test_network_prefixes_are_expected(self):
         network_prefixes = {
-            "pip install", "npm install",
-            "docker ps", "docker images", "docker info",
+            "pip install",
+            "npm install",
+            "docker ps",
+            "docker images",
+            "docker info",
         }
         for prefix in network_prefixes:
             assert PREFIX_RISK_MAP[prefix] == RiskLevel.NETWORK, (
@@ -245,7 +254,8 @@ class TestPrefixRiskMap:
 
     def test_runs_code_prefixes_are_expected(self):
         runs_code_prefixes = {
-            "python -c", "npm test",
+            "python -c",
+            "npm test",
         }
         for prefix in runs_code_prefixes:
             assert PREFIX_RISK_MAP[prefix] == RiskLevel.RUNS_CODE, (
