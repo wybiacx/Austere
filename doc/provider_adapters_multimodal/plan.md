@@ -411,8 +411,8 @@ projection；runtime output 和 memory 主体仍按 Phase 3 计划继续使用�
 - reasoning stripping 作用在 `LLMMessage.reasoning`，不再依赖 `"reasoning_content"` 等 dict key。
 - tool observation 投影为 `LLMMessage(role="tool", tool_result=...)`。
 - compact flat transcript 从 `LLMMessage` 生成，附件和 tool result 只展示摘要。
-- token counter 支持 text/image/artifact blocks，对非文本 block 做粗略估算，不把 base64
-  当普通 prompt 文本。
+- token counter 支持 text/image/artifact blocks；默认可按图片 payload 粗估 provider/wire
+  风险，context builder 可用 context-only 计数避免图片 payload 触发 compact。
 
 不改：
 
@@ -627,7 +627,8 @@ plan/structured path 的附件透传。
 - OpenAI Responses、Chat Completions、Anthropic adapter 已能把 `ImageBlock` 序列化到各自
   provider wire shape。
 - `ModelCapabilities(vision=False)` 会在 adapter 边界拒绝图片输入。
-- token counter 对图片做粗略估算，不把 base64 当普通文本直接按长度统计。
+- token counter 可按图片 payload 估算 provider/wire 风险，也支持 context-only 计数；自动
+  compact 使用 context-only 计数，避免当前轮图片在主模型看到之前被 compact 吞掉。
 - persistence codec 能保存和恢复 `ImageBlock`。
 
 当前能力：
@@ -636,6 +637,8 @@ plan/structured path 的附件透传。
   - `ask(prompt, attachments=[...])`
   - `Client.ask(prompt, attachments=[...])`
   - REPL `/attach <path>`
+- 图片附件当前只支持 image MIME，单张上限为 10 MiB；超限图片在附件入口或 provider
+  调用前拒绝。
 - 本地图片进入 artifact store；SQLite autosave 通过 content-addressed object store
   持久化用户附件 bytes；`LLMMessage` content blocks 只保存 `ImageBlock(source="artifact")`
   符号引用，不携带 base64 data；run snapshot 的 artifact codec 层通过标准 bytes 编码
@@ -676,7 +679,8 @@ plan/structured path 的附件透传。
   - OpenAI Chat：`image_url` content part。
   - Anthropic：`image.source`。
 - token counter：
-  - 对图片做 provider-aware 粗估。
+  - 默认对图片做 provider/wire payload 粗估。
+  - context builder 使用 context-only 计数，图片 payload 不触发自动 compact。
   - 禁止把 base64 当普通 prompt 文本统计。
 
 退出条件：
@@ -1049,7 +1053,8 @@ raw fixture 回归时，才应重新评估是否启动本阶段。
 
 ### Multimodal
 
-- `ImageBlock`、adapter 图片序列化、token counter 粗估和 persistence codec 已具备。
+- `ImageBlock`、adapter 图片序列化、token counter 的 payload/context-only 双模式和
+  persistence codec 已具备。
 - vision-capable provider 正确序列化图片；不支持 vision 的 provider 明确失败或降级。
 - SDK attachments 和 REPL `/attach` 图片会进入 `LLMMessage` content blocks。
 - artifact-backed image 的 `LLMMessage` content blocks 只保存符号引用

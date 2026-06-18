@@ -30,6 +30,6 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
             env_allow=config.env_allow,
             trust=config.trust,
         ),
-        build_git_provider(),
+        build_git_provider(workspace=config.workspace),
     ]
     return CompositeToolProvider(providers)

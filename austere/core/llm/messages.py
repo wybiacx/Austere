@@ -23,6 +23,7 @@ class ImageBlock:
     data: str = ""
     mime_type: str = ""
     artifact_id: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 ContentBlock = TextBlock | ImageBlock

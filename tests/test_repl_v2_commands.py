@@ -7,7 +7,7 @@ import time
 import pytest
 
 from austere.app import repl as repl_module
-from austere.app.attachments import ingest_user_attachments
+from austere.app.attachments import MAX_IMAGE_ATTACHMENT_BYTES, ingest_user_attachments
 from austere.app.frontend import NullFrontend, StopSignal
 from austere.app.repl import _handle_command, _print_exit_resume_hint, _refresh_context_status, _run_with_stop
 from austere.app.runners import run_manual_compact_v2
@@ -300,6 +300,22 @@ async def test_attach_command_rejects_non_image_without_pending_attachment(tmp_p
 
     assert pending == []
     assert frontend.error_messages == ["file attachments are not supported yet; only image attachments are supported"]
+
+
+@pytest.mark.asyncio
+async def test_attach_command_rejects_oversized_image_without_pending_attachment(tmp_path):
+    runtime = _runtime(tmp_path)
+    frontend = RecordingFrontend()
+    image_path = tmp_path / "large.png"
+    image_path.write_bytes(b"x" * (MAX_IMAGE_ATTACHMENT_BYTES + 1))
+    pending = []
+
+    await _handle_command(f"/attach {image_path}", runtime, frontend, pending_attachments=pending)
+
+    assert pending == []
+    assert frontend.error_messages == [
+        f"image attachment exceeds maximum size of {MAX_IMAGE_ATTACHMENT_BYTES} bytes"
+    ]
 
 
 @pytest.mark.asyncio

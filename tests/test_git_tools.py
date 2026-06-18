@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from austere.core.tools.git.commands import GitError, _find_git_root
+from austere.core.tools.providers.first_party import FirstPartyToolConfig, build_first_party_provider
 
 # ── Fixtures ──────────────────────────────────────────────────────────────
 
@@ -503,3 +504,70 @@ class TestRegistration:
         provider = build_git_provider()
         for d in provider.list():
             assert d.risk == RiskLevel.READS_FS, f"{d.name} risk is {d.risk}"
+
+
+@pytest.mark.asyncio
+async def test_first_party_git_status_uses_configured_workspace_not_process_cwd(tmp_path: Path):
+    cwd_repo = tmp_path / "cwd_repo"
+    workspace_repo = tmp_path / "workspace_repo"
+    cwd_repo.mkdir()
+    workspace_repo.mkdir()
+    _init_repo(cwd_repo)
+    _init_repo(workspace_repo)
+    (cwd_repo / "cwd_only.txt").write_text("cwd\n")
+    (workspace_repo / "workspace_only.txt").write_text("workspace\n")
+
+    original_cwd = os.getcwd()
+    os.chdir(cwd_repo)
+    try:
+        provider = build_first_party_provider(FirstPartyToolConfig(workspace=[str(workspace_repo)]))
+        result = await provider.invoke("git_status", {})
+    finally:
+        os.chdir(original_cwd)
+
+    status = json.loads(result.text)
+    assert status["untracked"] == ["workspace_only.txt"]
+
+
+@pytest.mark.asyncio
+async def test_first_party_git_status_accepts_repo_path_outside_workspace(tmp_path: Path):
+    workspace_repo = tmp_path / "workspace_repo"
+    outside_repo = tmp_path / "outside_repo"
+    workspace_repo.mkdir()
+    outside_repo.mkdir()
+    _init_repo(workspace_repo)
+    _init_repo(outside_repo)
+    (outside_repo / "outside_only.txt").write_text("outside\n")
+
+    provider = build_first_party_provider(FirstPartyToolConfig(workspace=[str(workspace_repo)]))
+    result = await provider.invoke("git_status", {"repo_path": str(outside_repo)})
+
+    status = json.loads(result.text)
+    assert status["untracked"] == ["outside_only.txt"]
+
+
+@pytest.mark.asyncio
+async def test_first_party_git_tools_accept_repo_path_outside_workspace(tmp_path: Path):
+    workspace_repo = tmp_path / "workspace_repo"
+    outside_repo = tmp_path / "outside_repo"
+    workspace_repo.mkdir()
+    outside_repo.mkdir()
+    _init_repo(workspace_repo)
+    _init_repo(outside_repo)
+    (outside_repo / "outside.py").write_text("print('one')\n")
+    subprocess.run(["git", "add", "outside.py"], cwd=outside_repo, capture_output=True, check=True)
+    _make_commit(outside_repo, "feat: add outside marker")
+    (outside_repo / "outside.py").write_text("print('two')\n")
+    subprocess.run(["git", "tag", "outside-v1"], cwd=outside_repo, capture_output=True, check=True)
+
+    provider = build_first_party_provider(FirstPartyToolConfig(workspace=[str(workspace_repo)]))
+
+    log_result = await provider.invoke("git_log", {"repo_path": str(outside_repo), "max_count": 5})
+    diff_result = await provider.invoke("git_diff", {"repo_path": str(outside_repo)})
+    show_result = await provider.invoke("git_show", {"repo_path": str(outside_repo), "ref": "HEAD"})
+    refs_result = await provider.invoke("git_refs", {"repo_path": str(outside_repo), "ref_type": "tags"})
+
+    assert "feat: add outside marker" in log_result.text
+    assert "outside.py" in diff_result.text
+    assert "feat: add outside marker" in show_result.text
+    assert "outside-v1" in refs_result.text

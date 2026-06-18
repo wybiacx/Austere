@@ -168,8 +168,9 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         token_counter: TokenCounter | None = None,
         # Token 计数器，None 时不计数（estimated_tokens 为 0，不会触发 auto-compact）。
         compact_threshold: float = 0.8,
-        # 触发 compact 的阈值比例。当 estimated_tokens > token_budget * compact_threshold 时，
-        # TruncationReport.overflow_tokens > 0，route 函数据此路由到 compact 节点。
+        # 触发 compact 的阈值比例。estimated_tokens 使用 context-only 计数，不含图片 payload；
+        # 当 estimated_tokens > token_budget * compact_threshold 时，TruncationReport.overflow_tokens
+        # > 0，route 函数据此路由到 compact 节点。
         prompt_profile: PromptProfile | None = None,
         # 分层 prompt profile。传入时优先使用 profile 渲染 prompt 层；
         # 未传入时保留 system_prompt/task_message 兼容路径。
@@ -234,7 +235,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
     def _count(self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None) -> int:
         if self.token_counter is None:
             return 0
-        return self.token_counter.count(messages, tools)
+        return self.token_counter.count(messages, tools, include_image_payload=False)
 
     def _prompt_messages(self) -> list[LLMMessage]:
         if self.prompt_profile is not None:

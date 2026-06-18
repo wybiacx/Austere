@@ -6,6 +6,13 @@
 
 当前 `bash("git status")` 注册为 `risk=RUNS_CODE`，永远触发审批。新增 5 个专用工具，`risk=READS_FS`，零审批、计划模式可用。
 
+> 当前实现说明：本文保留 Phase 1 初始设计记录。实际代码后来演进为
+> workspace-bound `GitToolset`：`build_first_party_provider()` 会把 runtime
+> workspace 传给 `build_git_provider(workspace=...)`；默认 git root 从当前
+> workspace 查找，而不是从进程 cwd 查找。所有 git 工具都支持可选
+> `repo_path`；显式传入绝对路径时，可以只读检查 workspace 外的本地
+> git 仓库。
+
 ---
 
 ## 变更清单

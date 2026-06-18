@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from austere.core.artifacts import ArtifactStore
+from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.core.llm.messages import ContentBlock, ImageBlock, LLMMessage
 
 
@@ -46,7 +47,12 @@ def _resolve_block(block: ContentBlock, artifacts: ArtifactStore) -> ContentBloc
         local_path = artifact.metadata.get("local_path")
         if not isinstance(local_path, str) or not local_path:
             raise ValueError(f"image artifact content is not bytes: {artifact_id}")
-        content = Path(local_path).expanduser().read_bytes()
+        path = Path(local_path).expanduser()
+        if path.stat().st_size > MAX_IMAGE_ATTACHMENT_BYTES:
+            raise ValueError(f"image attachment exceeds maximum size of {MAX_IMAGE_ATTACHMENT_BYTES} bytes")
+        content = path.read_bytes()
+    if len(content) > MAX_IMAGE_ATTACHMENT_BYTES:
+        raise ValueError(f"image attachment exceeds maximum size of {MAX_IMAGE_ATTACHMENT_BYTES} bytes")
     mime_type = block.mime_type or artifact.mime_type
     if not mime_type:
         raise ValueError(f"image artifact MIME type is missing: {artifact_id}")

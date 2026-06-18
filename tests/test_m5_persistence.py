@@ -9,7 +9,13 @@ from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
-from austere.core.llm.messages import ImageBlock, LLMToolSchema, llm_message_text, tool_observation_to_llm_message
+from austere.core.llm.messages import (
+    ImageBlock,
+    LLMMessage,
+    LLMToolSchema,
+    llm_message_text,
+    tool_observation_to_llm_message,
+)
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.graph import Edge, Graph
 from austere.core.orchestration.node import NodeContext, NodeResult
@@ -216,6 +222,29 @@ def test_m5_file_run_store_preserves_user_attachment_content_from_snapshot(tmp_p
 
     assert image_block.source == "base64"
     assert restored.artifacts.get(image_block.artifact_id).content == b"png bytes"
+
+
+def test_m5_snapshot_round_trips_image_block_metadata_with_codec_values():
+    run = Run(id="image_metadata", memory=MemoryStore())
+    run.memory.append_message(
+        LLMMessage(
+            role="user",
+            content=[
+                ImageBlock(
+                    source="artifact",
+                    artifact_id="image_1",
+                    mime_type="image/png",
+                    metadata={"size_bytes": 9, "digest": b"abc", "shape": ("rgb", 3)},
+                )
+            ],
+        )
+    )
+
+    restored = restore_run(snapshot_run(run, graph_name="react"))
+    message = next(restored.memory.items()).content
+    image_block = next(block for block in message.content if isinstance(block, ImageBlock))
+
+    assert image_block.metadata == {"size_bytes": 9, "digest": b"abc", "shape": ("rgb", 3)}
 
 
 def test_file_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_path):

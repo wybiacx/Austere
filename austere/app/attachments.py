@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from austere.core.artifacts import Artifact, ArtifactStore
+from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
 
 AttachmentKind = Literal["image", "file"]
@@ -43,6 +44,7 @@ def ingest_user_attachments(
                     source="artifact",
                     artifact_id=artifact.id,
                     mime_type=artifact.mime_type,
+                    metadata={"size_bytes": artifact.metadata.get("size_bytes", 0)},
                 )
             )
 
@@ -68,6 +70,8 @@ def validate_attachment_spec(spec: AttachmentSpec) -> AttachmentSpec:
     kind = spec.kind or ("image" if mime_type.startswith("image/") else "file")
     if kind != "image" or not mime_type.startswith("image/"):
         raise ValueError("file attachments are not supported yet; only image attachments are supported")
+    if path.stat().st_size > MAX_IMAGE_ATTACHMENT_BYTES:
+        raise ValueError(f"image attachment exceeds maximum size of {MAX_IMAGE_ATTACHMENT_BYTES} bytes")
     return AttachmentSpec(path=path, kind=kind, mime_type=mime_type)
 
 

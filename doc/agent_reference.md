@@ -255,6 +255,14 @@ unfinished batch.
 Built-in safe tools expose calculator, current time, text count, regex, JSON
 parse, date math, text hashing, and optional web search.
 
+Image attachments enter memory as artifact-backed `ImageBlock` references plus a
+text summary. Provider calls materialize only the current-turn image artifacts
+to base64, and historical image blocks are stripped from later context windows.
+Attachment payload size is counted for media/wire-risk estimates, but automatic
+compact uses context-only token counting so a current-turn image is not
+summarized away before the main React LLM sees it. Oversized images are rejected
+at attachment ingestion or before provider materialization.
+
 Planning tools are a read-only view of the runtime provider. The planner may
 see/invoke only `SAFE` and `READS_FS` tools, and those calls still pass through
 the original `PolicySet`; writes, code execution, network, and dangerous tools

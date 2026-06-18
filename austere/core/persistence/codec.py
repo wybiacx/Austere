@@ -391,18 +391,21 @@ def _encode_content_block(block: ContentBlock) -> dict[str, Any]:
         "data": block.data,
         "mime_type": block.mime_type,
         "artifact_id": block.artifact_id,
+        "metadata": _encode_value(block.metadata),
     }
 
 
 def _decode_content_block(data: dict[str, Any]) -> ContentBlock:
     if data.get("type") == "text":
         return TextBlock(text=str(data.get("text", "")))
+    metadata = _decode_value(data.get("metadata", {})) or {}
     return ImageBlock(
         source=data.get("source", "artifact"),  # type: ignore[arg-type]
         uri=str(data.get("uri", "")),
         data=str(data.get("data", "")),
         mime_type=str(data.get("mime_type", "")),
         artifact_id=str(data.get("artifact_id", "")),
+        metadata=metadata if isinstance(metadata, dict) else {},
     )
 
 

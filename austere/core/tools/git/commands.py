@@ -24,8 +24,8 @@ class GitError(Exception):
 # ── Shared infrastructure ────────────────────────────────────────────────
 
 
-def _find_git_root() -> str:
-    """Walk up from *cwd* to locate the repository root.
+def _find_git_root(start: str | Path | None = None) -> str:
+    """Walk up from *start* to locate the repository root.
 
     Supports both a bare ``.git`` directory and a worktree ``.git`` file.
     Returns the absolute path to the repository root.
@@ -33,7 +33,7 @@ def _find_git_root() -> str:
     Raises:
         GitError: no ``.git`` directory or file was found.
     """
-    current = Path.cwd().resolve()
+    current = Path.cwd().resolve() if start is None else Path(start).expanduser().resolve(strict=False)
     while True:
         git_path = current / ".git"
         if git_path.exists():
@@ -326,7 +326,7 @@ def _parse_porcelain_unmerged(line: str) -> dict[str, str | None] | None:
 # ── Tool implementations ──────────────────────────────────────────────────
 
 
-def git_status(repo_path: str = "") -> str:
+def git_status(repo_path: str = "", *, repo_root: str = "") -> str:
     """Show working tree status in structured JSON.
 
     Args:
@@ -334,12 +334,14 @@ def git_status(repo_path: str = "") -> str:
                    Defaults to automatic detection from cwd.
     """
     try:
-        root = repo_path or _find_git_root()
+        root = repo_root or repo_path or _find_git_root()
     except GitError as e:
         return f"Error: {e}"
 
-    if repo_path and not Path(root).is_dir():
-        return f"Error: repo_path '{repo_path}' is not a valid directory."
+    if (repo_path or repo_root) and not Path(root).is_dir():
+        label = "repo_root" if repo_root else "repo_path"
+        value = repo_root or repo_path
+        return f"Error: {label} '{value}' is not a valid directory."
 
     proc_stdout = _run_git(
         ["status", "--porcelain=v2", "-z", "--branch"],
@@ -360,6 +362,7 @@ def git_log(
     until: str = "",
     path: str = "",
     all_branches: bool = False,
+    repo_root: str = "",
 ) -> str:
     """Return structured commit history.
 
@@ -374,7 +377,7 @@ def git_log(
         all_branches: Include all branches. Default false.
     """
     try:
-        root = _find_git_root()
+        root = repo_root or _find_git_root()
     except GitError as e:
         return f"Error: {e}"
 
@@ -417,6 +420,7 @@ def git_diff(
     from_ref: str = "",
     to_ref: str = "",
     path: str = "",
+    repo_root: str = "",
 ) -> str:
     """Return a unified diff.
 
@@ -429,7 +433,7 @@ def git_diff(
         path: Only show changes for this file or directory.
     """
     try:
-        root = _find_git_root()
+        root = repo_root or _find_git_root()
     except GitError as e:
         return f"Error: {e}"
 
@@ -448,6 +452,7 @@ def git_diff(
 def git_show(
     ref: str,
     path: str = "",
+    repo_root: str = "",
 ) -> str:
     """Show a single commit's metadata and diff.
 
@@ -461,7 +466,7 @@ def git_show(
         return "Error: ref is required."
 
     try:
-        root = _find_git_root()
+        root = repo_root or _find_git_root()
     except GitError as e:
         return f"Error: {e}"
 
@@ -475,6 +480,7 @@ def git_show(
 def git_refs(
     ref_type: str = "all",
     remote: bool = False,
+    repo_root: str = "",
 ) -> str:
     """List branches and/or tags with metadata.
 
@@ -486,7 +492,7 @@ def git_refs(
         return "Error: ref_type must be 'branches', 'tags', or 'all'."
 
     try:
-        root = _find_git_root()
+        root = repo_root or _find_git_root()
     except GitError as e:
         return f"Error: {e}"
 

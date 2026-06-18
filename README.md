@@ -246,6 +246,7 @@ uv run pytest
 | `/help` | 显示所有命令 |
 | `/messages` | 打印 memory 中的消息条目 |
 | `/clear` | 清空对话，开新 run |
+| `/attach <path>` | 暂存一张图片附件，随下一条普通输入或 `/plan` 请求发送 |
 | `/stats` | 当前 run / step / token 统计 |
 | `/compact` | 下一轮强制 compact（`SummarizeNode` 压缩历史） |
 | `/summary` | 打印最近一次 summary |
@@ -341,6 +342,8 @@ bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 ru
 --minimal-env                          # bash/shell 工具只透传白名单 env
 --env-allow PATH,VIRTUAL_ENV           # 与 --minimal-env 配合
 ```
+
+图片附件当前只支持 image MIME，单张上限为 10 MiB。附件内容保存在 artifact store 中，消息上下文只保存引用和摘要；调用 provider 前才会把当前轮图片 materialize 为 base64。自动 compact 只按文本上下文和工具 schema 预算触发，图片 payload 大小不会让当前轮图片在主模型看到之前被 compact 吞掉；超限图片会在附件入口或 provider 调用前拒绝。
 
 ### Run 持久化
 

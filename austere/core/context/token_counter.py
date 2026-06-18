@@ -1,13 +1,21 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Protocol
 
+from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.core.llm.messages import ImageBlock, LLMMessage, LLMToolSchema, TextBlock
 
 
 class TokenCounter(Protocol):
-    def count(self, messages: list[LLMMessage], tools: list[Any] | None = None) -> int: ...
+    def count(
+        self,
+        messages: list[LLMMessage],
+        tools: list[Any] | None = None,
+        *,
+        include_image_payload: bool = True,
+    ) -> int: ...
 
 
 class TiktokenCounter:
@@ -16,23 +24,29 @@ class TiktokenCounter:
 
         self._encoder = tiktoken.get_encoding(model)
 
-    def count(self, messages: list[LLMMessage], tools: list[Any] | None = None) -> int:
+    def count(
+        self,
+        messages: list[LLMMessage],
+        tools: list[Any] | None = None,
+        *,
+        include_image_payload: bool = True,
+    ) -> int:
         total = 0
         for message in messages:
             if not isinstance(message, LLMMessage):
                 raise TypeError(
                     "TiktokenCounter.count() expects LLMMessage instances; dict messages are no longer accepted"
                 )
-            total += self._count_llm_message(message)
+            total += self._count_llm_message(message, include_image_payload=include_image_payload)
         if tools:
             total += self._count_tools(tools)
         return total
 
-    def _count_llm_message(self, message: LLMMessage) -> int:
+    def _count_llm_message(self, message: LLMMessage, *, include_image_payload: bool) -> int:
         if message.role == "tool" and message.tool_result is not None:
-            total = self._count_blocks(message.tool_result.content)
+            total = self._count_blocks(message.tool_result.content, include_image_payload=include_image_payload)
         else:
-            total = self._count_blocks(message.content)
+            total = self._count_blocks(message.content, include_image_payload=include_image_payload)
         if message.reasoning is not None:
             total += len(self._encoder.encode(message.reasoning.text))
             if message.reasoning.details:
@@ -42,19 +56,26 @@ class TiktokenCounter:
             total += len(self._encoder.encode(json.dumps(call.arguments, ensure_ascii=False, sort_keys=True)))
         return total
 
-    def _count_blocks(self, blocks: list[Any]) -> int:
+    def _count_blocks(self, blocks: list[Any], *, include_image_payload: bool) -> int:
         total = 0
         for block in blocks:
             if isinstance(block, TextBlock):
                 total += len(self._encoder.encode(block.text))
             elif isinstance(block, ImageBlock):
-                total += self._count_image_block(block)
+                total += self._count_image_block(block, include_image_payload=include_image_payload)
         return total
 
-    def _count_image_block(self, block: ImageBlock) -> int:
+    def _count_image_block(self, block: ImageBlock, *, include_image_payload: bool) -> int:
+        metadata = " ".join(part for part in (block.mime_type, block.artifact_id) if part)
+        if not include_image_payload:
+            ref = block.artifact_id or block.uri
+            return 85 + len(self._encoder.encode(" ".join(part for part in (metadata, ref) if part)))
         if block.source == "base64":
-            metadata = " ".join(part for part in (block.mime_type, block.artifact_id) if part)
-            return 256 + len(self._encoder.encode(metadata))
+            return max(256, len(block.data) // 4) + len(self._encoder.encode(metadata))
+        if block.source == "artifact":
+            size = _image_size_bytes(block)
+            base64_chars = math.ceil(size * 4 / 3)
+            return max(256, base64_chars // 4) + len(self._encoder.encode(metadata))
         ref = block.artifact_id or block.uri
         return 85 + len(self._encoder.encode(ref))
 
@@ -73,3 +94,12 @@ class TiktokenCounter:
                 serializable.append(tool)
         serialized_tools = json.dumps(serializable, ensure_ascii=False, sort_keys=True)
         return len(self._encoder.encode(serialized_tools))
+
+
+def _image_size_bytes(block: ImageBlock) -> int:
+    value = block.metadata.get("size_bytes")
+    if isinstance(value, int) and value >= 0:
+        return value
+    if isinstance(value, str) and value.isdigit():
+        return int(value)
+    return MAX_IMAGE_ATTACHMENT_BYTES

@@ -3,12 +3,13 @@ from __future__ import annotations
 import pytest
 
 from austere.core.agents import build_react_graph
+from austere.core.artifacts import Artifact
 from austere.core.context import MemoryStore, TiktokenCounter
 from austere.core.context.builders.adaptive import COMPACT_TASK_MESSAGE, SUMMARY_HEADER, AdaptiveHistoryBuilder
 from austere.core.context.builders.full_history import FullHistoryBuilder
 from austere.core.context.memory_store import ItemKind
 from austere.core.llm import SingleModelRouter, StreamChunk
-from austere.core.llm.messages import LLMMessage
+from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.nodes import COMPACT_SYSTEM_PROMPT, SummarizeNode
 from austere.core.orchestration.nodes.summarize_node import normalize_summary_content
@@ -136,6 +137,24 @@ def test_m3_tiktoken_counter_counts_tool_schemas():
     ]
 
     assert counter.count(messages, tools) > counter.count(messages)
+
+
+def test_m3_tiktoken_counter_counts_base64_image_payload_size():
+    counter = TiktokenCounter()
+    small = [LLMMessage(role="user", content=[ImageBlock(source="base64", data="a" * 16, mime_type="image/png")])]
+    large = [LLMMessage(role="user", content=[ImageBlock(source="base64", data="a" * 4096, mime_type="image/png")])]
+
+    assert counter.count(large) > counter.count(small)
+
+
+def test_m3_tiktoken_counter_can_exclude_image_payload_size():
+    counter = TiktokenCounter()
+    messages = [LLMMessage(role="user", content=[ImageBlock(source="base64", data="a" * 4096, mime_type="image/png")])]
+
+    assert counter.count(messages, include_image_payload=True) > counter.count(
+        messages,
+        include_image_payload=False,
+    )
 
 
 # ── FullHistoryBuilder with token counter ────────────────────────────────────
@@ -837,6 +856,82 @@ async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
     assert [step.node_id for step in run.state.steps] == ["gate", "compact", "gate", "llm", "human"]
     assert llm.modes == ["compact", "llm"]
     assert run.state.steps[0].inputs.truncation_report.overflow_tokens > 0
+
+
+@pytest.mark.asyncio
+async def test_m3_gate_does_not_compact_current_turn_image_payload_before_llm():
+    memory = MemoryStore()
+    run = Run(id="run_current_image", memory=memory)
+    image_bytes = b"x" * 600_000
+    artifact = run.artifacts.put(
+        Artifact(
+            name="large.png",
+            kind="image",
+            mime_type="image/png",
+            content=image_bytes,
+            metadata={"size_bytes": len(image_bytes)},
+        )
+    )
+    memory.append_message(
+        LLMMessage(
+            role="user",
+            content=[
+                TextBlock("describe this image"),
+                ImageBlock(
+                    source="artifact",
+                    artifact_id=artifact.id,
+                    mime_type=artifact.mime_type,
+                    metadata={"size_bytes": len(image_bytes)},
+                ),
+            ],
+        )
+    )
+
+    class CaptureImageLLM:
+        def __init__(self):
+            self.modes = []
+            self.messages = []
+
+        async def generate_stream(self, messages, tools=None):
+            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+                self.modes.append("compact")
+                yield StreamChunk(delta_type="text", text="<summary>image ref only</summary>")
+                yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+                return
+
+            self.modes.append("llm")
+            self.messages = list(messages)
+            yield StreamChunk(delta_type="text", text="done")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    executor = ToolExecutor(LocalToolProvider())
+    llm = CaptureImageLLM()
+
+    await GraphEngine(max_auto_steps=5).run(
+        build_react_graph(
+            SingleModelRouter(llm),
+            executor,
+            llm_context=AdaptiveHistoryBuilder(
+                token_budget=1000,
+                compact_threshold=0.9,
+                token_counter=TiktokenCounter(),
+                tools=executor.llm_tools(),
+            ),
+            compact_context=AdaptiveHistoryBuilder(
+                token_budget=1000,
+                system_prompt=COMPACT_SYSTEM_PROMPT,
+                task_message=COMPACT_TASK_MESSAGE,
+                token_counter=TiktokenCounter(),
+            ),
+        ),
+        run,
+    )
+
+    image_blocks = [block for message in llm.messages for block in message.content if isinstance(block, ImageBlock)]
+    assert [step.node_id for step in run.state.steps] == ["gate", "llm", "human"]
+    assert llm.modes == ["llm"]
+    assert image_blocks
+    assert image_blocks[0].source == "base64"
 
 
 @pytest.mark.asyncio

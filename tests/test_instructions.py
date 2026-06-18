@@ -118,7 +118,8 @@ def test_runtime_instruction_sources_include_environment_without_secret_values(t
     assert "API key" not in rendered
     assert "cwd:" not in rendered
     assert "workspace roots:" in rendered
-    assert "relative paths in filesystem tools and shell commands resolve from the current workspace" in rendered
+    assert "filesystem tools require absolute paths" in rendered
+    assert "relative paths in shell commands resolve from the current workspace" in rendered
     assert "Commands start at the workspace root in host mode" in rendered
     assert ".\\benchmark.exe" not in rendered
     assert "./benchmark" not in rendered

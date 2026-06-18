@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from austere.core.tools.git.commands import (
+    GitError,
+    _find_git_root,
     git_diff,
     git_log,
     git_refs,
@@ -12,8 +16,104 @@ from austere.core.tools.git.commands import (
 from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
 
+_REPO_PATH_SCHEMA = {
+    "type": "string",
+    "description": (
+        "Optional path to a directory inside the target git repository. Defaults to the current workspace. "
+        "Absolute paths may point to read-only repositories outside the workspace."
+    ),
+}
 
-def build_git_provider() -> LocalToolProvider:
+
+class GitToolset:
+    def __init__(self, *, workspace: list[str] | None = None):
+        self.workspace = [Path(path).expanduser().resolve(strict=False) for path in (workspace or [])]
+        if not self.workspace:
+            self.workspace = [Path.cwd().resolve()]
+
+    def git_status(self, repo_path: str = "") -> str:
+        try:
+            root = self._repo_root(repo_path)
+        except GitError as e:
+            return f"Error: {e}"
+        return git_status(repo_root=str(root))
+
+    def git_log(
+        self,
+        repo_path: str = "",
+        max_count: int = 20,
+        ref: str = "HEAD",
+        author: str = "",
+        grep: str = "",
+        since: str = "",
+        until: str = "",
+        path: str = "",
+        all_branches: bool = False,
+    ) -> str:
+        try:
+            root = self._repo_root(repo_path)
+        except GitError as e:
+            return f"Error: {e}"
+        return git_log(
+            max_count=max_count,
+            ref=ref,
+            author=author,
+            grep=grep,
+            since=since,
+            until=until,
+            path=path,
+            all_branches=all_branches,
+            repo_root=str(root),
+        )
+
+    def git_diff(
+        self,
+        repo_path: str = "",
+        staged: bool = False,
+        from_ref: str = "",
+        to_ref: str = "",
+        path: str = "",
+    ) -> str:
+        try:
+            root = self._repo_root(repo_path)
+        except GitError as e:
+            return f"Error: {e}"
+        return git_diff(staged=staged, from_ref=from_ref, to_ref=to_ref, path=path, repo_root=str(root))
+
+    def git_show(self, ref: str, path: str = "", repo_path: str = "") -> str:
+        try:
+            root = self._repo_root(repo_path)
+        except GitError as e:
+            return f"Error: {e}"
+        return git_show(ref=ref, path=path, repo_root=str(root))
+
+    def git_refs(self, ref_type: str = "all", remote: bool = False, repo_path: str = "") -> str:
+        try:
+            root = self._repo_root(repo_path)
+        except GitError as e:
+            return f"Error: {e}"
+        return git_refs(ref_type=ref_type, remote=remote, repo_root=str(root))
+
+    def _repo_root(self, repo_path: str = "") -> Path:
+        start = self._resolve_repo_path(repo_path) if repo_path else self.workspace[0]
+        try:
+            root = Path(_find_git_root(start)).resolve(strict=False)
+        except GitError:
+            raise
+        return root
+
+    def _resolve_repo_path(self, repo_path: str) -> Path:
+        path = Path(repo_path).expanduser()
+        if not path.is_absolute():
+            path = self.workspace[0] / path
+        resolved = path.resolve(strict=False)
+        if not resolved.is_dir():
+            raise GitError(f"repo_path '{repo_path}' is not a valid directory.")
+        return resolved
+
+
+def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvider:
+    toolset = GitToolset(workspace=workspace)
     provider = LocalToolProvider(provider_name="first_party")
 
     # ── git_status ──
@@ -27,15 +127,11 @@ def build_git_provider() -> LocalToolProvider:
             "type": "object",
             "properties": {
                 "repo_path": {
-                    "type": "string",
-                    "description": (
-                        "Optional path to a directory within the git repository. "
-                        "Defaults to automatic detection from current working directory."
-                    ),
+                    **_REPO_PATH_SCHEMA,
                 },
             },
         },
-        func=git_status,
+        func=toolset.git_status,
         risk=RiskLevel.READS_FS,
     )
 
@@ -50,6 +146,7 @@ def build_git_provider() -> LocalToolProvider:
         parameters={
             "type": "object",
             "properties": {
+                "repo_path": _REPO_PATH_SCHEMA,
                 "max_count": {
                     "type": "integer",
                     "description": "Maximum number of commits to return. Default 20, capped at 100.",
@@ -84,7 +181,7 @@ def build_git_provider() -> LocalToolProvider:
                 },
             },
         },
-        func=git_log,
+        func=toolset.git_log,
         risk=RiskLevel.READS_FS,
     )
 
@@ -99,6 +196,7 @@ def build_git_provider() -> LocalToolProvider:
         parameters={
             "type": "object",
             "properties": {
+                "repo_path": _REPO_PATH_SCHEMA,
                 "staged": {
                     "type": "boolean",
                     "description": "Show staged changes (git diff --staged). Default false.",
@@ -117,7 +215,7 @@ def build_git_provider() -> LocalToolProvider:
                 },
             },
         },
-        func=git_diff,
+        func=toolset.git_diff,
         risk=RiskLevel.READS_FS,
     )
 
@@ -131,6 +229,7 @@ def build_git_provider() -> LocalToolProvider:
         parameters={
             "type": "object",
             "properties": {
+                "repo_path": _REPO_PATH_SCHEMA,
                 "ref": {
                     "type": "string",
                     "description": "Commit hash, branch name, tag, or relative ref like HEAD~1.",
@@ -142,7 +241,7 @@ def build_git_provider() -> LocalToolProvider:
             },
             "required": ["ref"],
         },
-        func=git_show,
+        func=toolset.git_show,
         risk=RiskLevel.READS_FS,
     )
 
@@ -155,6 +254,7 @@ def build_git_provider() -> LocalToolProvider:
         parameters={
             "type": "object",
             "properties": {
+                "repo_path": _REPO_PATH_SCHEMA,
                 "ref_type": {
                     "type": "string",
                     "enum": ["branches", "tags", "all"],
@@ -166,7 +266,7 @@ def build_git_provider() -> LocalToolProvider:
                 },
             },
         },
-        func=git_refs,
+        func=toolset.git_refs,
         risk=RiskLevel.READS_FS,
     )
 

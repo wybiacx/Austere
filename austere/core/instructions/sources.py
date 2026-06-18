@@ -65,8 +65,8 @@ def environment_instruction(
     if execution_tools_enabled:
         if tool_mode == "host":
             lines.append(
-                "- workspace paths: relative paths in filesystem tools and shell commands resolve from the current "
-                "workspace. Commands start at the workspace root in host mode."
+                "- workspace paths: filesystem tools require absolute paths; relative paths in shell commands resolve "
+                "from the current workspace. Commands start at the workspace root in host mode."
             )
         else:
             lines.append(
