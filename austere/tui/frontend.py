@@ -304,7 +304,8 @@ class TerminalFrontend:
         if self.remember_bash_prefix_callback is not None:
             try:
                 pattern = derive_bash_approval_pattern(invocation.arguments)
-                choices.append(("remember", f'add "{pattern}" to .austere · execute and remember'))
+                label = _format_bash_approval_prefix_label(pattern)
+                choices.append(("remember", f"remember · allow future `{label}` commands"))
             except ValueError:
                 pass
         choices.append(("cancel_to_human", "cancel · return to user"))
@@ -324,7 +325,7 @@ class TerminalFrontend:
             except Exception as exc:
                 self.print_error(str(exc))
                 continue
-            self.print_info(f"added bash approval prefix: {saved}")
+            self.print_info(f"remembered bash approval prefix: {_format_bash_approval_prefix_label(str(saved))}")
             self.print_blank()
             return "approve"
 
@@ -640,6 +641,13 @@ def _is_bash_approval_invocation(invocation: ToolInvocation) -> bool:
         return False
     command = invocation.arguments.get("command")
     return isinstance(command, str) and bool(command.strip())
+
+
+def _format_bash_approval_prefix_label(pattern: str) -> str:
+    pattern = " ".join(pattern.strip().split())
+    if pattern.endswith(" *"):
+        return pattern[:-2].strip()
+    return pattern
 
 
 def _run_selection_label(run: RunRow) -> str:

@@ -118,7 +118,7 @@ async def test_bash_approval_shows_accept_remember_and_cancel(recording_console,
     assert captured["title"] == "select an action"
     assert [value for value, _label in captured["choices"]] == ["approve", "remember", "cancel_to_human"]
     assert captured["choices"][0][1] == "accept · execute once"
-    assert captured["choices"][1][1] == 'add "uv run *" to .austere · execute and remember'
+    assert captured["choices"][1][1] == "remember · allow future `uv run` commands"
     assert captured["choices"][2][1] == "cancel · return to user"
 
 
@@ -161,11 +161,13 @@ async def test_bash_approval_hides_remember_for_compound_command(recording_conso
 @pytest.mark.asyncio
 async def test_bash_approval_remember_writes_prefix_and_approves(recording_console, monkeypatch):
     remembered = []
+    messages = []
 
     async def fake_select(self, title, choices, default_index=0, **kw):
         return "remember"
 
     monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "print_info", lambda self, message: messages.append(message))
 
     frontend = _frontend(lambda inv: remembered.append(inv.arguments["command"]) or "uv run *")
     result = await frontend.request_tool_approval(_invocation("bash", {"command": "uv run pytest"}))
@@ -174,6 +176,7 @@ async def test_bash_approval_remember_writes_prefix_and_approves(recording_conso
     assert result.approved is True
     assert result.continue_batch is True
     assert result.continue_graph is True
+    assert messages == ["remembered bash approval prefix: uv run"]
 
 
 @pytest.mark.asyncio
