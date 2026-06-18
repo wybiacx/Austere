@@ -45,7 +45,12 @@ from austere.core.runtime.rollback import RollbackPreview, RollbackResult, apply
 from austere.core.runtime.run import Run
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
 from austere.core.tools.call import ToolCall
+from austere.core.tools.execution.bash_prefix_approval import (
+    BashApprovalPrefixStore,
+    derive_bash_approval_pattern,
+)
 from austere.core.tools.executor import ToolExecutor
+from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.journal import (
     NullToolInvocationJournal,
     ToolInvocationJournal,
@@ -124,11 +129,15 @@ class AgentRuntimeV2:
     provider: ToolProvider = field(init=False, default=None)
     executor: ToolExecutor = field(init=False, default=None)
     approval_callback: object = field(init=False, default=None)
+    bash_approval_prefix_store: BashApprovalPrefixStore = field(init=False)
     _active_configs: list[MCPServerConfig] = field(init=False, default_factory=list)
     latest_run_used_workspace_fallback: bool = field(init=False, default=False)
     _active_checkpoint_id: str = field(init=False, default="")
 
     def __post_init__(self) -> None:
+        cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
+        self.bash_approval_prefix_store = BashApprovalPrefixStore(cwd)
+        self.bash_approval_prefix_store.install_into_policy(self.policy)
         if self.instructions is None:
             self.instructions = self._resolve_runtime_instructions()
         if self.run_store is None:
@@ -176,6 +185,12 @@ class AgentRuntimeV2:
             mutation_recorder=self.run_store,
             checkpoint_id_provider=self.active_checkpoint_id,
         )
+
+    def remember_bash_approval_prefix(self, invocation: ToolInvocation) -> str:
+        pattern = derive_bash_approval_pattern(invocation.arguments)
+        saved = self.bash_approval_prefix_store.add(pattern)
+        self.bash_approval_prefix_store.install_into_policy(self.policy)
+        return saved
 
     async def close(self) -> None:
         replay_error: Exception | None = None

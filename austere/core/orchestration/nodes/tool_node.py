@@ -7,6 +7,7 @@ from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
+from austere.core.tools.execution.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.journal import (
@@ -37,6 +38,7 @@ class ToolNode:
     async def run(self, ctx: NodeContext) -> NodeResult:
         observations: list[ToolObservation] = []
         stop_after_batch = self._consume_recovered_stop_after_batch(ctx)
+        return_to_human = False
         tool_calls = list(ctx.state.pending_tool_calls)
         for index, tool_call in enumerate(tool_calls):
             # Default to continuing; only a real executor outcome (the else
@@ -118,6 +120,12 @@ class ToolNode:
                 result = outcome.result
                 continue_batch = outcome.continue_batch
                 continue_graph = outcome.continue_graph
+                if (
+                    result.status == "denied"
+                    and outcome.approval is not None
+                    and outcome.approval.reason == BASH_APPROVAL_CANCEL_REASON
+                ):
+                    return_to_human = True
             observations.append(
                 ToolObservation(
                     tool_call_id=tool_call.id,
@@ -131,7 +139,11 @@ class ToolNode:
                 if not continue_batch:
                     observations.extend(self._cancel_remaining(tool_calls[index + 1 :]))
                     break
-        return NodeResult(tool_observations=observations, stop=stop_after_batch)
+        return NodeResult(
+            tool_observations=observations,
+            stop=stop_after_batch,
+            outcome="approval_canceled" if return_to_human else "",
+        )
 
     def _emit_event(self, ctx: NodeContext, event: ToolAuditEvent) -> None:
         ctx.emit(_AUDIT_TO_EVENT[event.kind], event.payload)

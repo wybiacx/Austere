@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -39,6 +40,8 @@ class PolicyRule:
     providers: frozenset[str] | None = None
     reason: str = ""
     name: str = ""
+    argument_matcher: Callable[[ToolInvocation], bool] | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
     continue_batch: bool = False
     continue_graph: bool = True
 
@@ -50,6 +53,8 @@ class PolicyRule:
         if self.node_ids is not None and inv.node_id not in self.node_ids:
             return False
         if self.providers is not None and inv.provider not in self.providers:
+            return False
+        if self.argument_matcher is not None and not self.argument_matcher(inv):
             return False
         return True
 
@@ -98,6 +103,7 @@ class PolicySet:
                     decision=rule.decision,
                     reason=rule.reason,
                     rule_name=rule.name,
+                    metadata=dict(rule.metadata),
                     continue_batch=rule.continue_batch,
                     continue_graph=rule.continue_graph,
                 )

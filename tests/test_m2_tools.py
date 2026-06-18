@@ -22,6 +22,7 @@ from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 from austere.core.runtime.run import Run
 from austere.core.tools import ToolApprovalResult
 from austere.core.tools.call import ToolCall
+from austere.core.tools.execution.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.journal import (
@@ -844,6 +845,38 @@ async def test_m2_approval_feedback_does_not_force_graph_to_continue():
     assert [step.node_id for step in run.state.steps] == ["gate", "llm", "tools"]
     observation = run.state.steps[-1].output.tool_observations[0]
     assert "Explain this to the user" in observation.result.text
+
+
+@pytest.mark.asyncio
+async def test_m2_bash_approval_cancel_routes_directly_to_human():
+    memory = MemoryStore()
+    memory.append_message(llm_from_dict({"role": "user", "content": "run command"}))
+    llm = ToolThenFinalLLM("bash")
+
+    def cancel_to_human(_invocation):
+        return ToolApprovalResult(
+            approved=False,
+            reason=BASH_APPROVAL_CANCEL_REASON,
+            continue_batch=False,
+            continue_graph=True,
+        )
+
+    executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=cancel_to_human)
+    run = Run(id="run_m2_cancel_to_human", memory=memory)
+
+    await GraphEngine(max_auto_steps=10).run(
+        build_react_graph(SingleModelRouter(llm), executor),
+        run,
+    )
+
+    assert run.state.done is False
+    assert run.state.current_node == "human"
+    assert is_awaiting_human(run.state) is True
+    assert [step.node_id for step in run.state.steps] == ["gate", "llm", "tools", "human"]
+    assert llm.calls == 1
+    observation = run.state.steps[2].output.tool_observations[0]
+    assert observation.result.status == "denied"
+    assert observation.result.metadata["approval_reason"] == BASH_APPROVAL_CANCEL_REASON
 
 
 @pytest.mark.asyncio

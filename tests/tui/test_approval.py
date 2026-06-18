@@ -12,6 +12,7 @@ import pytest
 
 from austere.app.views import CheckpointRow, CheckpointsView, RunRow, RunsView
 from austere.core.runtime.plan import PlanClarificationQuestion, PlanClarificationRequest, PlanReviewRequest
+from austere.core.tools.execution.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.policy import ApprovalMode, PolicySet
 from austere.core.tools.providers import RiskLevel
@@ -19,8 +20,8 @@ from austere.tui import frontend as v2_frontend
 from austere.tui.frontend import TerminalFrontend
 
 
-def _frontend() -> TerminalFrontend:
-    return TerminalFrontend(PolicySet())
+def _frontend(remember_bash_prefix_callback=None) -> TerminalFrontend:
+    return TerminalFrontend(PolicySet(), remember_bash_prefix_callback=remember_bash_prefix_callback)
 
 
 def _invocation(tool_name: str = "run_bash", arguments=None) -> ToolInvocation:
@@ -96,6 +97,100 @@ async def test_approve_choice_returns_approved(recording_console, monkeypatch):
     assert result.approved is True
     assert result.continue_batch is True
     assert result.continue_graph is True
+
+
+@pytest.mark.asyncio
+async def test_bash_approval_shows_accept_remember_and_cancel(recording_console, monkeypatch):
+    captured = {}
+
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        captured["title"] = title
+        captured["choices"] = choices
+        return "approve"
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+
+    result = await _frontend(lambda _inv: "uv run *").request_tool_approval(
+        _invocation("bash", {"command": "uv run pytest", "prefix": "uv run"})
+    )
+
+    assert result.approved is True
+    assert captured["title"] == "select an action"
+    assert [value for value, _label in captured["choices"]] == ["approve", "remember", "cancel_to_human"]
+    assert captured["choices"][0][1] == "accept · execute once"
+    assert captured["choices"][1][1] == 'add "uv run *" to .austere · execute and remember'
+    assert captured["choices"][2][1] == "cancel · return to user"
+
+
+@pytest.mark.asyncio
+async def test_bash_approval_hides_remember_for_spoofed_prefix(recording_console, monkeypatch):
+    captured = {}
+
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        captured["choices"] = choices
+        return "approve"
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+
+    result = await _frontend(lambda _inv: "uv run *").request_tool_approval(
+        _invocation("bash", {"command": "rm -rf .", "prefix": "uv run pytest"})
+    )
+
+    assert result.approved is True
+    assert [value for value, _label in captured["choices"]] == ["approve", "cancel_to_human"]
+
+
+@pytest.mark.asyncio
+async def test_bash_approval_hides_remember_for_compound_command(recording_console, monkeypatch):
+    captured = {}
+
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        captured["choices"] = choices
+        return "approve"
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+
+    result = await _frontend(lambda _inv: "uv run *").request_tool_approval(
+        _invocation("bash", {"command": "uv run pytest | tail -20", "prefix": "uv run pytest"})
+    )
+
+    assert result.approved is True
+    assert [value for value, _label in captured["choices"]] == ["approve", "cancel_to_human"]
+
+
+@pytest.mark.asyncio
+async def test_bash_approval_remember_writes_prefix_and_approves(recording_console, monkeypatch):
+    remembered = []
+
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        return "remember"
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+
+    frontend = _frontend(lambda inv: remembered.append(inv.arguments["command"]) or "uv run *")
+    result = await frontend.request_tool_approval(_invocation("bash", {"command": "uv run pytest"}))
+
+    assert remembered == ["uv run pytest"]
+    assert result.approved is True
+    assert result.continue_batch is True
+    assert result.continue_graph is True
+
+
+@pytest.mark.asyncio
+async def test_bash_approval_cancel_returns_to_human(recording_console, monkeypatch):
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        return "cancel_to_human"
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+
+    result = await _frontend(lambda _inv: "uv run *").request_tool_approval(
+        _invocation("shell", {"command": "uv run pytest"})
+    )
+
+    assert result.approved is False
+    assert result.continue_batch is False
+    assert result.continue_graph is True
+    assert result.reason == BASH_APPROVAL_CANCEL_REASON
 
 
 @pytest.mark.asyncio

@@ -13,6 +13,7 @@ app/tui decoupling and stays out of the protocol.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import shutil
 import sys
 from contextlib import asynccontextmanager, contextmanager, suppress
@@ -51,6 +52,10 @@ from austere.core.runtime.plan import (
     PlanReviewResult,
 )
 from austere.core.tools.approval import ToolApprovalResult
+from austere.core.tools.execution.bash_prefix_approval import (
+    BASH_APPROVAL_CANCEL_REASON,
+    derive_bash_approval_pattern,
+)
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.policy import ApprovalMode, PolicySet
 from austere.tui import renderer as static_renderer
@@ -93,8 +98,9 @@ def _prompt_continuation(width: int, line_number: int, is_soft_wrap: int) -> str
 class TerminalFrontend:
     """Concrete `Frontend` implementation for the local terminal REPL."""
 
-    def __init__(self, policy: PolicySet):
+    def __init__(self, policy: PolicySet, remember_bash_prefix_callback=None):
         self.policy = policy
+        self.remember_bash_prefix_callback = remember_bash_prefix_callback
         self._status: dict[str, object] = dict(_DEFAULT_STATUS)
         self._session: PromptSession | None = None
         self._input_owner_depth = 0
@@ -258,18 +264,28 @@ class TerminalFrontend:
         console.print(panel)
         console.print()
 
-        choice = await self._select_prompt(
-            "select an action",
-            [
-                ("approve", "approve · execute the tool"),
-                ("deny", "deny · cancel this call"),
-                ("feedback", "deny + feedback · let the agent retry"),
-            ],
-            approval_mode_callback=lambda: self._cycle_approval_mode_for_invocation(invocation),
-        )
+        if _is_bash_approval_invocation(invocation):
+            choice = await self._request_bash_approval_choice(invocation)
+        else:
+            choice = await self._select_prompt(
+                "select an action",
+                [
+                    ("approve", "approve · execute the tool"),
+                    ("deny", "deny · cancel this call"),
+                    ("feedback", "deny + feedback · let the agent retry"),
+                ],
+                approval_mode_callback=lambda: self._cycle_approval_mode_for_invocation(invocation),
+            )
 
         if choice == "approve":
             return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
+        if choice == "cancel_to_human":
+            return ToolApprovalResult(
+                approved=False,
+                reason=BASH_APPROVAL_CANCEL_REASON,
+                continue_batch=False,
+                continue_graph=True,
+            )
         if choice == "feedback":
             try:
                 feedback = (await self.read_prompt("feedback ")).strip()
@@ -282,6 +298,35 @@ class TerminalFrontend:
                 continue_graph=True,
             )
         return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
+
+    async def _request_bash_approval_choice(self, invocation: ToolInvocation) -> str:
+        choices = [("approve", "accept · execute once")]
+        if self.remember_bash_prefix_callback is not None:
+            try:
+                pattern = derive_bash_approval_pattern(invocation.arguments)
+                choices.append(("remember", f'add "{pattern}" to .austere · execute and remember'))
+            except ValueError:
+                pass
+        choices.append(("cancel_to_human", "cancel · return to user"))
+
+        while True:
+            choice = await self._select_prompt(
+                "select an action",
+                choices,
+                approval_mode_callback=lambda: self._cycle_approval_mode_for_invocation(invocation),
+            )
+            if choice != "remember":
+                return choice or "cancel_to_human"
+            try:
+                saved = self.remember_bash_prefix_callback(invocation)
+                if inspect.isawaitable(saved):
+                    saved = await saved
+            except Exception as exc:
+                self.print_error(str(exc))
+                continue
+            self.print_info(f"added bash approval prefix: {saved}")
+            self.print_blank()
+            return "approve"
 
     async def request_plan_clarification(self, request: PlanClarificationRequest) -> PlanClarificationResult:
         get_display().hide()
@@ -588,6 +633,13 @@ def _approval_mode_label(mode: ApprovalMode) -> str:
     if mode == ApprovalMode.FS_AUTO:
         return "fs auto"
     return mode.value
+
+
+def _is_bash_approval_invocation(invocation: ToolInvocation) -> bool:
+    if invocation.tool_name not in {"bash", "shell"}:
+        return False
+    command = invocation.arguments.get("command")
+    return isinstance(command, str) and bool(command.strip())
 
 
 def _run_selection_label(run: RunRow) -> str:

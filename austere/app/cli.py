@@ -258,6 +258,9 @@ async def _run(
         resume_command_base=_resume_command_base(args),
         mcp_server_configs=load_mcp_server_configs(args.mcp_config) if args.mcp_config else None,
     )
+    frontend.remember_bash_prefix_callback = runtime.remember_bash_approval_prefix
+    if runtime.bash_approval_prefix_store.last_error:
+        frontend.print_error(runtime.bash_approval_prefix_store.last_error)
     try:
         await runtime.start(approval_callback=frontend.request_tool_approval)
         # Derive the trust indicator from the resolved server args, not the raw

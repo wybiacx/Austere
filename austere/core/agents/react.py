@@ -24,6 +24,12 @@ def _llm_route(run: Run, _current: str, _result) -> str | None:
     return "human"
 
 
+def _tools_route(_run: Run, _current: str, result) -> str | None:
+    if result.outcome == "approval_canceled":
+        return "human"
+    return None
+
+
 def build_react_graph(
     model_router: ModelRouter,
     tool_executor: ToolExecutor,
@@ -58,6 +64,7 @@ def build_react_graph(
         conditional_routes=[
             ConditionalRoute("gate", _gate_route, {"llm": "llm", "compact": "compact"}, name="gate_route"),
             ConditionalRoute("llm", _llm_route, {"tools": "tools", "human": "human"}, name="llm_route"),
+            ConditionalRoute("tools", _tools_route, {"human": "human"}, name="tools_route"),
         ],
         edges=[
             Edge("tools", "gate"),
