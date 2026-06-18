@@ -115,6 +115,8 @@ def test_react_profile_prefers_filesystem_tools_and_background_tasks_over_bash_h
     assert "git commands" in rendered
     assert "Use `cd` only when" in rendered
     assert "Avoid newline-separated commands" in rendered
+    assert "remembered approval prefixes" in rendered
+    assert "`2>&1 | tail`" in rendered
     assert "Quote paths that contain spaces" in rendered
     assert "Verify parent directories" in rendered
     assert "Avoid sleep-based waiting" in rendered

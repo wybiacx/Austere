@@ -83,6 +83,11 @@ Tool use:
     Unknown, mismatched, or structurally complex commands such as pipelines,
     redirections, command substitutions, and multi-command strings fall back to
     the default approval rules.
+  - To benefit from remembered approval prefixes, prefer a single simple command
+    that starts with the declared prefix. Avoid wrapping remembered commands with
+    `cd`, pipelines, redirections, command substitutions, or `2>&1 | tail`; those
+    forms require normal approval. If output may be long, run the command
+    directly first and inspect the capped tool output.
   - Quote paths that contain spaces.
   - Verify parent directories before creating files or directories.
   - Avoid sleep-based waiting when a direct check is available. If a short wait is

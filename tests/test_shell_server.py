@@ -72,6 +72,16 @@ def test_shell_server_default_env_preserves_user_config_paths(monkeypatch, tmp_p
     assert (runtime_dir / "tmp").is_dir()
 
 
+def test_shell_server_format_output_caps_long_output():
+    stdout = "x" * 60_000
+
+    output = shell_server._format_output(stdout, "warning", "[exit code: 0]")
+
+    assert len(output) < len(stdout)
+    assert output.startswith("x" * shell_server._MAX_OUTPUT_CHARS)
+    assert output.endswith(f"[truncated to {shell_server._MAX_OUTPUT_CHARS} chars]")
+
+
 def test_shell_server_allows_former_guarded_commands_by_default():
     formerly_guarded = [
         "powershell -EncodedCommand ZQBjAGgAbwA=",

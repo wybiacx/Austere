@@ -100,7 +100,10 @@ def _execution_schema() -> dict:
                     "Command to execute from the tool-managed working directory. Use paths relative "
                     "to that directory when possible. Quote paths that contain spaces. Avoid "
                     "newline-separated commands. Verify parent directories before creating files or "
-                    "directories. Use run_in_background instead of appending '&' for long-running commands."
+                    "directories. Use run_in_background instead of appending '&' for long-running commands. "
+                    "For commands expected to use remembered approval prefixes, keep this as a single simple "
+                    "command starting with the prefix; pipelines, redirections, command substitutions, and "
+                    "multi-command strings require normal approval."
                 ),
             },
             "explanation": {

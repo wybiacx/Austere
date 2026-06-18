@@ -96,6 +96,16 @@ def test_bash_server_sandbox_env_uses_isolated_user_config_paths(monkeypatch, tm
     assert (runtime_dir / "data").is_dir()
 
 
+def test_bash_server_format_output_caps_long_output():
+    stdout = "x" * 60_000
+
+    output = bash_server._format_output(stdout, "warning", "[exit code: 0]")
+
+    assert len(output) < len(stdout)
+    assert output.startswith("x" * bash_server._MAX_OUTPUT_CHARS)
+    assert output.endswith(f"[truncated to {bash_server._MAX_OUTPUT_CHARS} chars]")
+
+
 def test_bash_server_rejects_shell_variable_paths_in_host_mode():
     roots = ["/tmp/workspace"]
 
