@@ -141,7 +141,7 @@ async def test_bash_approval_hides_remember_for_spoofed_prefix(recording_console
 
 
 @pytest.mark.asyncio
-async def test_bash_approval_hides_remember_for_compound_command(recording_console, monkeypatch):
+async def test_bash_approval_shows_remember_for_compound_command_with_matching_prefix(recording_console, monkeypatch):
     captured = {}
 
     async def fake_select(self, title, choices, default_index=0, **kw):
@@ -155,7 +155,8 @@ async def test_bash_approval_hides_remember_for_compound_command(recording_conso
     )
 
     assert result.approved is True
-    assert [value for value, _label in captured["choices"]] == ["approve", "cancel_to_human"]
+    assert [value for value, _label in captured["choices"]] == ["approve", "remember", "cancel_to_human"]
+    assert captured["choices"][1][1] == "remember · allow future `uv run` commands"
 
 
 @pytest.mark.asyncio

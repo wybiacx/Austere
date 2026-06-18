@@ -115,8 +115,10 @@ def test_react_profile_prefers_filesystem_tools_and_background_tasks_over_bash_h
     assert "git commands" in rendered
     assert "Use `cd` only when" in rendered
     assert "Avoid newline-separated commands" in rendered
-    assert "remembered approval prefixes" in rendered
-    assert "`2>&1 | tail`" in rendered
+    assert "Remembered approval prefixes" in rendered
+    assert "multi-command" in rendered
+    assert "only skip manual approval" in rendered
+    assert "hard guards still run" in rendered
     assert "Quote paths that contain spaces" in rendered
     assert "Verify parent directories" in rendered
     assert "Avoid sleep-based waiting" in rendered
@@ -138,7 +140,8 @@ def test_react_profile_prefers_git_tools_and_explains_bash_prefix():
     assert "Always provide the required `prefix` argument" in rendered
     assert "shortest canonical" in rendered
     assert "not an approval bypass" in rendered
-    assert "default approval rules" in rendered
+    assert "default approval" in rendered
+    assert "rules" in rendered
 
 
 def test_react_profile_includes_minimal_intervention_engineering_rules():

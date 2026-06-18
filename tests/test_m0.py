@@ -302,7 +302,9 @@ def test_execution_provider_marks_prefix_as_resolver_only(tmp_path):
     assert definition.schema["required"] == ["command", "explanation", "prefix"]
     command_description = definition.schema["properties"]["command"]["description"]
     assert "remembered approval prefixes" in command_description
-    assert "single simple command" in command_description
+    assert "multi-command continuations" in command_description
+    assert "only skip manual approval" in command_description
+    assert "hard guards" in command_description
     prefix_description = definition.schema["properties"]["prefix"]["description"]
     assert "command='which gcc', prefix='which'" in prefix_description
     assert "excluding ordinary arguments" in prefix_description

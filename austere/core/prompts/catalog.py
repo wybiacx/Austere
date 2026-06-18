@@ -80,14 +80,15 @@ Tool use:
     command or subcommand prefix, excluding ordinary arguments such as paths,
     package names, branches, filenames, and commit messages.
   - Treat `prefix` only as a risk-classification hint, not an approval bypass.
-    Unknown, mismatched, or structurally complex commands such as pipelines,
-    redirections, command substitutions, and multi-command strings fall back to
-    the default approval rules.
-  - To benefit from remembered approval prefixes, prefer a single simple command
-    that starts with the declared prefix. Avoid wrapping remembered commands with
-    `cd`, pipelines, redirections, command substitutions, or `2>&1 | tail`; those
-    forms require normal approval. If output may be long, run the command
-    directly first and inspect the capped tool output.
+    Unknown or mismatched command prefixes fall back to the default approval
+    rules.
+  - Remembered approval prefixes apply when the real command starts with the
+    saved command words, including pipelines, redirections, and multi-command
+    continuations after that prefix. They only skip manual approval; bash/shell
+    hard guards still run before execution. Avoid wrapping remembered commands
+    with a leading `cd`, shell function, or launcher if you want the saved prefix
+    to match. If output may be long, run the command directly first and inspect
+    the capped tool output.
   - Quote paths that contain spaces.
   - Verify parent directories before creating files or directories.
   - Avoid sleep-based waiting when a direct check is available. If a short wait is

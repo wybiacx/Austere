@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -13,7 +12,7 @@ BASH_APPROVAL_PREFIX_FILE = "bash_approval_prefixes.local.json"
 BASH_APPROVAL_CANCEL_REASON = "user canceled tool approval"
 
 _EXECUTION_TOOL_NAMES = frozenset({"bash", "shell"})
-_SHELL_METACHAR_RE = re.compile(r"[;&|`$(){}\n><]")
+_SHELL_WORD_BOUNDARY_CHARS = frozenset(";&|(){}\n<>")
 
 
 @dataclass(frozen=True)
@@ -126,8 +125,6 @@ def derive_bash_approval_pattern(arguments: dict[str, Any]) -> str:
     command = str(arguments.get("command") or "").strip()
     if not command:
         raise ValueError("Cannot derive bash approval prefix from an empty command")
-    if not _is_simple_command(command):
-        raise ValueError("Cannot derive bash approval prefix from a compound shell command")
 
     prefix = str(arguments.get("prefix") or "").strip()
     if prefix:
@@ -135,7 +132,7 @@ def derive_bash_approval_pattern(arguments: dict[str, Any]) -> str:
             raise ValueError("Cannot derive bash approval prefix from a prefix that does not match the command")
         return _normalize_pattern(f"{_approval_base_from_tokens(prefix.split())} *")
 
-    tokens = command.split()
+    tokens = _initial_shell_words(command)
     if not tokens:
         raise ValueError("Cannot derive bash approval prefix from an empty command")
     return _normalize_pattern(f"{_approval_base_from_tokens(tokens)} *")
@@ -149,11 +146,7 @@ def prefix_matches_invocation(prefix: BashApprovalPrefix, tool_name: str, argume
         return False
 
     command = str(arguments.get("command") or "").strip()
-    if not command or not _is_simple_command(command):
-        return False
-
-    declared_prefix = str(arguments.get("prefix") or "").strip()
-    if declared_prefix and not _prefix_matches_tokens(command, declared_prefix):
+    if not command:
         return False
 
     return _prefix_matches_tokens(command, base)
@@ -197,13 +190,27 @@ def _pattern_base(pattern: str) -> str | None:
     return base or None
 
 
-def _is_simple_command(command: str) -> bool:
-    return _SHELL_METACHAR_RE.search(command) is None
-
-
 def _prefix_matches_tokens(command: str, prefix: str) -> bool:
-    cmd_tokens = command.strip().split()
+    cmd_tokens = _initial_shell_words(command)
     pfx_tokens = prefix.strip().split()
     if len(cmd_tokens) < len(pfx_tokens):
         return False
     return all(c == p for c, p in zip(cmd_tokens, pfx_tokens, strict=False))
+
+
+def _initial_shell_words(command: str) -> list[str]:
+    words: list[str] = []
+    length = len(command)
+    index = 0
+    while index < length:
+        while index < length and command[index].isspace():
+            index += 1
+        if index >= length or command[index] in _SHELL_WORD_BOUNDARY_CHARS:
+            break
+        start = index
+        while index < length and not command[index].isspace() and command[index] not in _SHELL_WORD_BOUNDARY_CHARS:
+            index += 1
+        word = command[start:index]
+        if word:
+            words.append(word)
+    return words

@@ -22,6 +22,9 @@ def test_bash_prefix_matches_token_prefix():
     prefix = BashApprovalPrefix(pattern="uv run *")
 
     assert prefix_matches_invocation(prefix, "bash", {"command": "uv run pytest"}) is True
+    assert prefix_matches_invocation(prefix, "bash", {"command": "uv run pytest | cat"}) is True
+    assert prefix_matches_invocation(prefix, "bash", {"command": "uv run pytest&&echo x"}) is True
+    assert prefix_matches_invocation(prefix, "bash", {"command": "uv run pytest > out.txt"}) is True
     assert prefix_matches_invocation(prefix, "bash", {"command": "uv runner pytest"}) is False
     assert (
         prefix_matches_invocation(
@@ -33,11 +36,11 @@ def test_bash_prefix_matches_token_prefix():
     )
 
 
-@pytest.mark.parametrize("command", ["uv run pytest && echo x", "uv run pytest | cat", "uv run pytest > out.txt"])
-def test_bash_prefix_does_not_match_shell_metacharacters(command: str):
+@pytest.mark.parametrize("command", ["uv run|cat", "uv run&&echo x", "uv run>out.txt"])
+def test_bash_prefix_matches_attached_shell_metacharacters_after_prefix(command: str):
     prefix = BashApprovalPrefix(pattern="uv run *")
 
-    assert prefix_matches_invocation(prefix, "bash", {"command": command}) is False
+    assert prefix_matches_invocation(prefix, "bash", {"command": command}) is True
 
 
 def test_bash_prefix_store_loads_missing_file_as_empty(tmp_path):
@@ -81,9 +84,12 @@ def test_derive_bash_approval_pattern_rejects_spoofed_prefix():
         derive_bash_approval_pattern({"command": "rm -rf .", "prefix": "uv run pytest"})
 
 
-def test_derive_bash_approval_pattern_rejects_compound_command():
-    with pytest.raises(ValueError, match="compound shell command"):
+def test_derive_bash_approval_pattern_allows_compound_command_with_matching_prefix():
+    assert (
         derive_bash_approval_pattern({"command": "uv run pytest | tail -20", "prefix": "uv run pytest"})
+        == "uv run *"
+    )
+    assert derive_bash_approval_pattern({"command": "uv run pytest | tail -20"}) == "uv run *"
 
 
 @pytest.mark.asyncio
@@ -137,7 +143,7 @@ async def test_bash_prefix_policy_rejects_spoofed_declared_prefix(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_bash_prefix_policy_requires_approval_for_injection_attempt(tmp_path):
+async def test_bash_prefix_policy_allows_matching_compound_command_without_approval(tmp_path):
     store = BashApprovalPrefixStore(tmp_path)
     store.add("uv run *")
     policy = _approval_policy()
@@ -154,9 +160,10 @@ async def test_bash_prefix_policy_requires_approval_for_injection_attempt(tmp_pa
         )
     )
 
-    assert [approval.tool_name for approval in approvals] == ["bash"]
-    assert outcome.result.status == "denied"
-    assert outcome.policy.decision == PolicyDecision.REQUIRE_APPROVAL
+    assert approvals == []
+    assert outcome.result.status == "ok"
+    assert outcome.result.text == "ran uv run pytest && echo x"
+    assert outcome.policy.decision == PolicyDecision.ALLOW
 
 
 @pytest.mark.asyncio

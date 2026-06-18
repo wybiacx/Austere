@@ -101,9 +101,10 @@ def _execution_schema() -> dict:
                     "to that directory when possible. Quote paths that contain spaces. Avoid "
                     "newline-separated commands. Verify parent directories before creating files or "
                     "directories. Use run_in_background instead of appending '&' for long-running commands. "
-                    "For commands expected to use remembered approval prefixes, keep this as a single simple "
-                    "command starting with the prefix; pipelines, redirections, command substitutions, and "
-                    "multi-command strings require normal approval."
+                    "For commands expected to use remembered approval prefixes, start the real command with "
+                    "the prefix; pipelines, redirections, and multi-command continuations after that prefix "
+                    "can still match. Remembered prefixes only skip manual approval, not bash/shell hard "
+                    "guards. Leading wrappers such as cd prevent the saved prefix from matching."
                 ),
             },
             "explanation": {
