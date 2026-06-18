@@ -177,6 +177,86 @@ async def test_local_provider_offloads_sync_tools_to_thread():
 
 
 @pytest.mark.asyncio
+async def test_executor_strips_resolver_only_args_after_risk_resolution():
+    from austere.core.tools.invocation import ToolInvocation
+    from austere.core.tools.outcome import ToolAuditKind
+    from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
+    from austere.core.tools.providers import RiskLevel
+
+    received: dict = {}
+    resolver_seen: dict = {}
+
+    def run(command: str) -> str:
+        received["command"] = command
+        return "ran"
+
+    def resolve_risk(arguments: dict) -> RiskLevel:
+        resolver_seen["arguments"] = dict(arguments)
+        return RiskLevel.SAFE
+
+    provider = LocalToolProvider()
+    provider.register(
+        "run",
+        "Run a command.",
+        {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string"},
+                "prefix": {"type": "string"},
+            },
+            "required": ["command"],
+        },
+        run,
+        risk=RiskLevel.RUNS_CODE,
+        resolve_risk=resolve_risk,
+        resolver_only_args=frozenset({"prefix"}),
+    )
+    policy = PolicySet(
+        [
+            PolicyRule(
+                decision=PolicyDecision.REQUIRE_APPROVAL,
+                risks=frozenset({RiskLevel.RUNS_CODE}),
+                name="code",
+            )
+        ]
+    )
+
+    outcome = await ToolExecutor(provider, policy=policy).execute(
+        ToolInvocation(
+            tool_name="run",
+            arguments={"command": "echo hi", "prefix": "echo"},
+            run_id="r",
+            node_id="tools",
+        )
+    )
+
+    assert outcome.policy.decision == PolicyDecision.ALLOW
+    assert outcome.result.status == "ok"
+    assert outcome.result.text == "ran"
+    assert resolver_seen["arguments"] == {"command": "echo hi", "prefix": "echo"}
+    assert received == {"command": "echo hi"}
+    started = next(event for event in outcome.events if event.kind == ToolAuditKind.TOOL_INVOCATION_STARTED)
+    assert started.payload["arguments"] == {"command": "echo hi"}
+
+
+def test_execution_provider_marks_prefix_as_resolver_only(tmp_path):
+    import os
+
+    from austere.core.tools.execution.provider import build_execution_provider
+
+    provider = build_execution_provider(mode="host", workspace=[str(tmp_path)])
+    tool_name = "shell" if os.name == "nt" else "bash"
+    definition = next(definition for definition in provider.list() if definition.name == tool_name)
+
+    assert definition.resolve_risk is not None
+    assert definition.resolver_only_args == frozenset({"prefix"})
+    assert definition.schema["required"] == ["command", "explanation", "prefix"]
+    prefix_description = definition.schema["properties"]["prefix"]["description"]
+    assert "command='which gcc', prefix='which'" in prefix_description
+    assert "excluding ordinary arguments" in prefix_description
+
+
+@pytest.mark.asyncio
 async def test_executor_attaches_preview_before_approval():
     from austere.core.tools.approval import ToolApprovalResult
     from austere.core.tools.invocation import ToolInvocation

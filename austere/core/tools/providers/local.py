@@ -29,6 +29,8 @@ class LocalToolProvider(ToolProvider):
         risk: RiskLevel = RiskLevel.SAFE,
         preview: Callable[..., ToolPreview] | None = None,
         preflight: Callable[..., ToolPreflight] | None = None,
+        resolve_risk: Callable[[dict[str, Any]], RiskLevel | None] | None = None,
+        resolver_only_args: frozenset[str] | None = None,
     ) -> None:
         self._definitions[name] = ToolDefinition(
             name=name,
@@ -36,6 +38,8 @@ class LocalToolProvider(ToolProvider):
             schema=parameters,
             risk=risk,
             provider=self.provider_name,
+            resolve_risk=resolve_risk,
+            resolver_only_args=resolver_only_args or frozenset(),
         )
         self._tools[name] = func
         if preview is not None:

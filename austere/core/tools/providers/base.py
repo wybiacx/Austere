@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
@@ -24,6 +25,8 @@ class ToolDefinition:
     risk: RiskLevel = RiskLevel.SAFE
     provider: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
+    resolve_risk: Callable[[dict[str, Any]], RiskLevel | None] | None = None
+    resolver_only_args: frozenset[str] = frozenset()
 
 
 class ToolProvider(Protocol):

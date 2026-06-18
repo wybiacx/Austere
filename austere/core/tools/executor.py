@@ -73,9 +73,30 @@ class ToolExecutor:
 
     def _enrich_invocation(self, invocation: ToolInvocation) -> ToolInvocation:
         definition = self.definition(invocation.tool_name)
-        if definition:
-            return replace(invocation, risk=definition.risk, provider=definition.provider)
-        return invocation
+        if not definition:
+            return invocation
+        risk = definition.risk
+        if definition.resolve_risk is not None:
+            try:
+                resolved = definition.resolve_risk(invocation.arguments)
+                if resolved is not None:
+                    risk = resolved
+            except Exception:
+                pass  # 回调异常 → 静默回退到静态 risk
+        return replace(invocation, risk=risk, provider=definition.provider)
+
+    def _strip_resolver_only_args(self, invocation: ToolInvocation) -> ToolInvocation:
+        definition = self.definition(invocation.tool_name)
+        if not definition or not definition.resolver_only_args:
+            return invocation
+        arguments = {
+            key: value
+            for key, value in invocation.arguments.items()
+            if key not in definition.resolver_only_args
+        }
+        if arguments == invocation.arguments:
+            return invocation
+        return replace(invocation, arguments=arguments)
 
     async def _with_preview(self, invocation: ToolInvocation) -> ToolInvocation:
         """Attach the provider's read-only preview for the approval UI (best effort)."""
@@ -283,6 +304,7 @@ class ToolExecutor:
         invocation_id: str | None = None,
     ) -> tuple[ToolResult, list[ToolAuditEvent]]:
         decision = normalize_policy_result(policy_result) if policy_result else self.evaluate_policy(invocation)
+        execution_invocation = self._strip_resolver_only_args(invocation)
         metadata = self._policy_metadata(decision)
         events: list[ToolAuditEvent] = []
         self._record(
@@ -290,7 +312,7 @@ class ToolExecutor:
             audit,
             ToolAuditEvent(
                 ToolAuditKind.TOOL_INVOCATION_STARTED,
-                {"name": invocation.tool_name, "arguments": invocation.arguments},
+                {"name": execution_invocation.tool_name, "arguments": execution_invocation.arguments},
             ),
         )
         started = time.monotonic()
@@ -309,16 +331,16 @@ class ToolExecutor:
                     )
                 )
         try:
-            result = await self.provider.invoke(invocation.tool_name, invocation.arguments)
+            result = await self.provider.invoke(execution_invocation.tool_name, execution_invocation.arguments)
         except Exception as exc:
             duration_ms = int((time.monotonic() - started) * 1000)
             result = ToolResult(
                 status="error",
-                text=f"Error executing {invocation.tool_name}: {exc}",
+                text=f"Error executing {execution_invocation.tool_name}: {exc}",
                 duration_ms=duration_ms,
                 metadata=metadata,
             )
-            self._record(events, audit, self._invocation_finished_event(invocation, result))
+            self._record(events, audit, self._invocation_finished_event(execution_invocation, result))
             return result, events
         finally:
             if token is not None:
@@ -326,7 +348,7 @@ class ToolExecutor:
         if result.duration_ms == 0:
             result.duration_ms = int((time.monotonic() - started) * 1000)
         result.metadata = {**metadata, **result.metadata}
-        self._record(events, audit, self._invocation_finished_event(invocation, result))
+        self._record(events, audit, self._invocation_finished_event(execution_invocation, result))
         return result, events
 
     async def _approve(self, invocation: ToolInvocation) -> ToolApprovalResult:

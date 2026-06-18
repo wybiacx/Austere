@@ -40,7 +40,12 @@ class ReadOnlyPlanningProvider(ToolProvider):
         self.provider = provider
 
     def list(self) -> list[ToolDefinition]:
-        return [definition for definition in self.provider.list() if definition.risk in _PLAN_ALLOWED_RISKS]
+        return [
+            definition
+            for definition in self.provider.list()
+            if definition.risk in _PLAN_ALLOWED_RISKS
+            and definition.resolve_risk is None
+        ]
 
     async def invoke(self, name: str, arguments: dict[str, Any]) -> ToolResult:
         allowed = {definition.name for definition in self.list()}

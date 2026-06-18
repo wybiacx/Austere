@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 
+from austere.core.tools.execution.command_risk import _resolve_bash_risk
 from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
 
@@ -34,6 +35,8 @@ def build_execution_provider(
             _execution_schema(),
             toolset.shell,
             risk=RiskLevel.RUNS_CODE,
+            resolve_risk=_resolve_bash_risk,
+            resolver_only_args=frozenset({"prefix"}),
         )
         provider.register(
             "shell_output",
@@ -67,6 +70,8 @@ def build_execution_provider(
         _execution_schema(),
         toolset.bash,
         risk=RiskLevel.RUNS_CODE,
+        resolve_risk=_resolve_bash_risk,
+        resolver_only_args=frozenset({"prefix"}),
     )
     provider.register(
         "bash_output",
@@ -116,8 +121,21 @@ def _execution_schema() -> dict:
                     "and watchers."
                 ),
             },
+            "prefix": {
+                "type": "string",
+                "description": (
+                    "Required canonical risk prefix used only for risk classification; it does not guarantee "
+                    "approval or auto-approval. Use the shortest recognized command or subcommand prefix, "
+                    "excluding ordinary arguments such as program names, package names, branches, paths, "
+                    "filenames, or messages. Examples: command='which gcc', prefix='which'; "
+                    "command='pip show pytest', prefix='pip show'; command='python --version', "
+                    "prefix='python --version'; command='git commit -m fix', prefix='git commit'. "
+                    "The system may still require approval based on the resolved risk. "
+                    "If unmatched, the command runs with default approval rules."
+                ),
+            },
         },
-        "required": ["command", "explanation"],
+        "required": ["command", "explanation", "prefix"],
     }
 
 
