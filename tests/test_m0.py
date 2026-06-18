@@ -239,6 +239,55 @@ async def test_executor_strips_resolver_only_args_after_risk_resolution():
     assert started.payload["arguments"] == {"command": "echo hi"}
 
 
+@pytest.mark.asyncio
+async def test_executor_logs_resolver_failure_and_falls_back_to_static_risk(caplog):
+    from austere.core.tools.invocation import ToolInvocation
+    from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
+    from austere.core.tools.providers import RiskLevel
+
+    def run(command: str) -> str:
+        return command
+
+    def resolve_risk(_arguments: dict) -> RiskLevel:
+        raise RuntimeError("resolver broke")
+
+    provider = LocalToolProvider()
+    provider.register(
+        "run",
+        "Run a command.",
+        {
+            "type": "object",
+            "properties": {"command": {"type": "string"}},
+            "required": ["command"],
+        },
+        run,
+        risk=RiskLevel.RUNS_CODE,
+        resolve_risk=resolve_risk,
+    )
+    policy = PolicySet(
+        [
+            PolicyRule(
+                decision=PolicyDecision.REQUIRE_APPROVAL,
+                risks=frozenset({RiskLevel.RUNS_CODE}),
+                name="code",
+            )
+        ]
+    )
+
+    with caplog.at_level("DEBUG", logger="austere.core.tools.executor"):
+        decision = ToolExecutor(provider, policy=policy).evaluate_policy(
+            ToolInvocation(
+                tool_name="run",
+                arguments={"command": "echo hi"},
+                run_id="r",
+                node_id="tools",
+            )
+        )
+
+    assert decision.decision == PolicyDecision.REQUIRE_APPROVAL
+    assert "Tool risk resolver failed; falling back to static risk" in caplog.text
+
+
 def test_execution_provider_marks_prefix_as_resolver_only(tmp_path):
     import os
 

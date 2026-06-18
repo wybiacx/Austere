@@ -89,6 +89,18 @@ class TestResolveCommandRisk:
         result = resolve_command_risk("pip list --outdated", "pip list")
         assert result == RiskLevel.NETWORK
 
+    def test_pip_list_combined_short_network_flags_map_to_network(self):
+        result = resolve_command_risk("pip list -of", "pip list")
+        assert result == RiskLevel.NETWORK
+
+    def test_pip_list_short_option_with_attached_value_maps_to_network(self):
+        result = resolve_command_risk("pip list -ihttps://example.invalid/simple", "pip list")
+        assert result == RiskLevel.NETWORK
+
+    def test_pip_list_non_network_short_flags_map_to_reads_fs(self):
+        result = resolve_command_risk("pip list -v", "pip list")
+        assert result == RiskLevel.READS_FS
+
     def test_docker_daemon_queries_map_to_network(self):
         docker_calls = [
             ("docker ps", "docker ps"),

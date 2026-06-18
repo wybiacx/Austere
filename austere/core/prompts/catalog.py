@@ -63,6 +63,10 @@ Tool use:
 - For file reads, edits, searches, and writes, prefer first-party filesystem
   tools over bash/shell commands such as cat, sed, awk, find, grep, echo >, or
   heredocs, unless command execution is clearly the right tool.
+- For read-only git inspection, prefer first-party git tools such as
+  git_status, git_log, git_diff, git_show, and git_refs over raw git commands
+  in bash/shell. Use bash/shell for git only when the dedicated tools do not
+  cover the needed operation, especially mutating git actions.
 - Bash/shell execution guidelines:
   - Prefer the tool-managed working directory. Avoid `cd` when a relative path,
     workspace-relative path, or dedicated filesystem tool is sufficient.
@@ -72,6 +76,13 @@ Tool use:
     and keep it local to that single command.
   - Avoid newline-separated commands; use `&&` only for dependent steps and use
     separate tool calls for independent work.
+  - Always provide the required `prefix` argument. Use the shortest canonical
+    command or subcommand prefix, excluding ordinary arguments such as paths,
+    package names, branches, filenames, and commit messages.
+  - Treat `prefix` only as a risk-classification hint, not an approval bypass.
+    Unknown, mismatched, or structurally complex commands such as pipelines,
+    redirections, command substitutions, and multi-command strings fall back to
+    the default approval rules.
   - Quote paths that contain spaces.
   - Verify parent directories before creating files or directories.
   - Avoid sleep-based waiting when a direct check is available. If a short wait is

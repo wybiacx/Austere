@@ -14,7 +14,13 @@ mcp = FastMCP("shell", log_level="WARNING")
 
 
 @mcp.tool()
-def shell(command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
+def shell(
+    command: str,
+    explanation: str,
+    timeout: int = 30,
+    run_in_background: bool = False,
+    prefix: str = "",
+) -> str:
     """Execute a Windows shell command and capture stdout, stderr, and exit code."""
     return windows.shell(
         command=command,

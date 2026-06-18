@@ -13,7 +13,13 @@ mcp = FastMCP("bash", log_level="WARNING")
 
 
 @mcp.tool()
-def bash(command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
+def bash(
+    command: str,
+    explanation: str,
+    timeout: int = 30,
+    run_in_background: bool = False,
+    prefix: str = "",
+) -> str:
     """Execute a POSIX shell command and capture stdout, stderr, and exit code."""
     return posix.bash(
         command=command,

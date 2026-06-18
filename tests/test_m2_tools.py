@@ -1339,6 +1339,66 @@ def test_m2_mcp_config_factory_builds_explicit_shell_server_config():
     assert configs[0].risk_overrides["shell_kill"] == RiskLevel.RUNS_CODE
 
 
+def test_m2_mcp_bash_adapter_accepts_prefix_without_passing_it_to_execution(monkeypatch):
+    from austere.core.mcp.servers import bash_server
+
+    seen = {}
+
+    def fake_bash(command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
+        seen.update(
+            {
+                "command": command,
+                "explanation": explanation,
+                "timeout": timeout,
+                "run_in_background": run_in_background,
+            }
+        )
+        return "ok"
+
+    monkeypatch.setattr(bash_server.posix, "bash", fake_bash)
+
+    tool = bash_server.mcp._tool_manager._tools["bash"]
+    assert "prefix" in tool.parameters["properties"]
+    assert "prefix" not in tool.parameters["required"]
+    assert bash_server.bash("echo ok", "smoke test", prefix="echo") == "ok"
+    assert seen == {
+        "command": "echo ok",
+        "explanation": "smoke test",
+        "timeout": 30,
+        "run_in_background": False,
+    }
+
+
+def test_m2_mcp_shell_adapter_accepts_prefix_without_passing_it_to_execution(monkeypatch):
+    from austere.core.mcp.servers import shell_server
+
+    seen = {}
+
+    def fake_shell(command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
+        seen.update(
+            {
+                "command": command,
+                "explanation": explanation,
+                "timeout": timeout,
+                "run_in_background": run_in_background,
+            }
+        )
+        return "ok"
+
+    monkeypatch.setattr(shell_server.windows, "shell", fake_shell)
+
+    tool = shell_server.mcp._tool_manager._tools["shell"]
+    assert "prefix" in tool.parameters["properties"]
+    assert "prefix" not in tool.parameters["required"]
+    assert shell_server.shell("echo ok", "smoke test", prefix="echo") == "ok"
+    assert seen == {
+        "command": "echo ok",
+        "explanation": "smoke test",
+        "timeout": 30,
+        "run_in_background": False,
+    }
+
+
 def test_m2_load_mcp_server_configs_loads_multiple_servers_with_independent_auth(monkeypatch, tmp_path):
     monkeypatch.setenv("MCP_FS_TOKEN", "fs-token")
     monkeypatch.setenv("MCP_BASH_TOKEN", "bash-token")

@@ -123,6 +123,22 @@ def test_react_profile_prefers_filesystem_tools_and_background_tasks_over_bash_h
     assert "bash_kill/shell_kill" in rendered
 
 
+def test_react_profile_prefers_git_tools_and_explains_bash_prefix():
+    messages = PromptAssembler(react_profile()).render_profile_messages()
+    rendered = llm_text(messages[0])
+
+    assert "For read-only git inspection" in rendered
+    assert "git_status" in rendered
+    assert "git_log" in rendered
+    assert "git_diff" in rendered
+    assert "git_show" in rendered
+    assert "git_refs" in rendered
+    assert "Always provide the required `prefix` argument" in rendered
+    assert "shortest canonical" in rendered
+    assert "not an approval bypass" in rendered
+    assert "default approval rules" in rendered
+
+
 def test_react_profile_includes_minimal_intervention_engineering_rules():
     messages = PromptAssembler(react_profile()).render_profile_messages()
     rendered = llm_text(messages[0])

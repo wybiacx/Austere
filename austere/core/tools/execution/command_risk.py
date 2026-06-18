@@ -100,9 +100,15 @@ def _resolve_pip_list(command: str, prefix: str) -> RiskLevel | None:
     }
     for arg in args:
         name = arg.split("=", 1)[0]
-        if name in network_flags:
+        if name in network_flags or _pip_list_short_options_use_network(name):
             return RiskLevel.NETWORK
     return RiskLevel.READS_FS
+
+
+def _pip_list_short_options_use_network(name: str) -> bool:
+    if name.startswith("--") or not name.startswith("-") or name == "-":
+        return False
+    return bool({"o", "u", "i", "f"} & set(name[1:]))
 
 
 PREFIX_RISK_RESOLVERS = {
@@ -148,7 +154,7 @@ def resolve_command_risk(command: str, prefix: str | None) -> RiskLevel | None:
     return PREFIX_RISK_MAP.get(pfx)
 
 
-def _resolve_bash_risk(arguments: dict[str, Any]) -> RiskLevel | None:
+def resolve_bash_risk(arguments: dict[str, Any]) -> RiskLevel | None:
     """Adapter: extract command/prefix from bash/shell invocation arguments."""
     return resolve_command_risk(
         command=str(arguments.get("command", "")),

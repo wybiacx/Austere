@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
 
 ApprovalResponse = bool | ToolApprovalResult
 ApprovalCallback = Callable[[ToolInvocation], ApprovalResponse | Awaitable[ApprovalResponse]]
+logger = logging.getLogger(__name__)
 
 
 class ToolExecutor:
@@ -82,7 +84,7 @@ class ToolExecutor:
                 if resolved is not None:
                     risk = resolved
             except Exception:
-                pass  # 回调异常 → 静默回退到静态 risk
+                logger.debug("Tool risk resolver failed; falling back to static risk", exc_info=True)
         return replace(invocation, risk=risk, provider=definition.provider)
 
     def _strip_resolver_only_args(self, invocation: ToolInvocation) -> ToolInvocation:

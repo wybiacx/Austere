@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 
-from austere.core.tools.execution.command_risk import _resolve_bash_risk
+from austere.core.tools.execution.command_risk import resolve_bash_risk
 from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
 
@@ -35,7 +35,7 @@ def build_execution_provider(
             _execution_schema(),
             toolset.shell,
             risk=RiskLevel.RUNS_CODE,
-            resolve_risk=_resolve_bash_risk,
+            resolve_risk=resolve_bash_risk,
             resolver_only_args=frozenset({"prefix"}),
         )
         provider.register(
@@ -70,7 +70,7 @@ def build_execution_provider(
         _execution_schema(),
         toolset.bash,
         risk=RiskLevel.RUNS_CODE,
-        resolve_risk=_resolve_bash_risk,
+        resolve_risk=resolve_bash_risk,
         resolver_only_args=frozenset({"prefix"}),
     )
     provider.register(
