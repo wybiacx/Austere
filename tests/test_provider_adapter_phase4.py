@@ -281,6 +281,79 @@ def test_phase4_chat_completions_does_not_serialize_cross_provider_reasoning_det
     ]
 
 
+def test_phase4_chat_completions_serializes_signed_reasoning_details_without_plain_reasoning():
+    messages = _openai_messages(
+        [
+            LLMMessage(
+                role="assistant",
+                content=[],
+                reasoning=ReasoningContent(
+                    text="I'm checking the repository.",
+                    details=[
+                        {
+                            "type": "reasoning.text",
+                            "format": "anthropic-claude-v1",
+                            "index": 0,
+                            "text": "I",
+                        },
+                        {
+                            "type": "reasoning.text",
+                            "format": "anthropic-claude-v1",
+                            "index": 0,
+                            "text": "'m checking the repository.",
+                        },
+                        {
+                            "type": "reasoning.text",
+                            "format": "anthropic-claude-v1",
+                            "index": 0,
+                            "signature": "sig_1",
+                        },
+                    ],
+                    metadata={
+                        "wire_format": "chat_completions",
+                        "wire_reasoning_field": "reasoning",
+                    },
+                ),
+                tool_calls=[
+                    LLMToolCall(
+                        id="call_1",
+                        name="git_status",
+                        arguments={},
+                        raw={
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "git_status", "arguments": "{}"},
+                        },
+                    )
+                ],
+            )
+        ]
+    )
+
+    assert messages == [
+        {
+            "role": "assistant",
+            "content": None,
+            "reasoning_details": [
+                {
+                    "type": "reasoning.text",
+                    "format": "anthropic-claude-v1",
+                    "index": 0,
+                    "text": "I'm checking the repository.",
+                    "signature": "sig_1",
+                }
+            ],
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "git_status", "arguments": "{}"},
+                }
+            ],
+        }
+    ]
+
+
 def test_phase4_chat_completions_drops_empty_extra_body_when_reasoning_is_disabled():
     kwargs = build_chat_completion_kwargs(
         model_name="chat-test",

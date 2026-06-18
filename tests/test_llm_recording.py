@@ -139,6 +139,77 @@ def test_raw_stream_parser_handles_tool_calls_usage_and_reasoning_details():
     assert done.usage == {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5}
 
 
+def test_raw_stream_parser_merges_openrouter_anthropic_reasoning_text_signature_chunks():
+    state = StreamParseState(reasoning_details=[])
+    raw_chunks = [
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "reasoning_details": [
+                            {
+                                "type": "reasoning.text",
+                                "format": "anthropic-claude-v1",
+                                "index": 0,
+                                "text": "I",
+                            }
+                        ]
+                    },
+                    "finish_reason": None,
+                }
+            ]
+        },
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "reasoning_details": [
+                            {
+                                "type": "reasoning.text",
+                                "format": "anthropic-claude-v1",
+                                "index": 0,
+                                "text": "'m checking the repository.",
+                            }
+                        ]
+                    },
+                    "finish_reason": None,
+                }
+            ]
+        },
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "reasoning_details": [
+                            {
+                                "type": "reasoning.text",
+                                "format": "anthropic-claude-v1",
+                                "index": 0,
+                                "signature": "sig_1",
+                            }
+                        ]
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ]
+        },
+    ]
+
+    for raw in raw_chunks:
+        parse_chat_completion_stream_chunk(raw, state)
+    done = finish_chat_completion_stream(state)
+
+    assert done.reasoning_details == [
+        {
+            "type": "reasoning.text",
+            "format": "anthropic-claude-v1",
+            "index": 0,
+            "text": "I'm checking the repository.",
+            "signature": "sig_1",
+        }
+    ]
+
+
 def test_raw_non_stream_parser_preserves_message_and_usage():
     result = parse_chat_completion_response(
         {

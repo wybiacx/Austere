@@ -27,6 +27,7 @@ from austere.core.llm.messages import (
     serialize_llm_messages_to_openai_chat,
     serialize_llm_tools_to_openai_chat,
 )
+from austere.core.llm.reasoning_details import normalize_chat_reasoning_details
 
 _TRANSPORT_ERROR_NAMES = frozenset(
     (
@@ -266,7 +267,7 @@ def parse_chat_completion_stream_chunk(
         )
 
     reasoning_details = delta.get("reasoning_details")
-    if reasoning_details:
+    if isinstance(reasoning_details, list):
         state.reasoning_details.extend(reasoning_details)
 
     content = delta.get("content")
@@ -291,7 +292,7 @@ def parse_chat_completion_stream_chunk(
 
 
 def finish_chat_completion_stream(state: StreamParseState) -> StreamChunk:
-    reasoning_details = state.reasoning_details if state.reasoning_details else None
+    reasoning_details = normalize_chat_reasoning_details(state.reasoning_details) or None
     return StreamChunk(
         delta_type="done",
         finish_reason=state.finish_reason,

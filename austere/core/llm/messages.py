@@ -4,6 +4,10 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from austere.core.llm.reasoning_details import (
+    normalize_chat_reasoning_details,
+    requires_structured_reasoning_replay,
+)
 from austere.core.tools.observation import ToolObservation
 
 
@@ -155,10 +159,12 @@ def serialize_llm_message_to_openai_chat(message: LLMMessage, *, include_reasoni
         "content": _blocks_to_openai_content(message.content),
     }
     if include_reasoning and message.reasoning is not None and _should_serialize_openai_reasoning(message.reasoning):
-        if message.reasoning.text:
+        # Re-normalize at send time so resumed runs with pre-normalized stream fragments replay safely.
+        reasoning_details = normalize_chat_reasoning_details(message.reasoning.details)
+        if message.reasoning.text and not requires_structured_reasoning_replay(reasoning_details):
             serialized[_openai_reasoning_field(message.reasoning)] = message.reasoning.text
-        if message.reasoning.details:
-            serialized["reasoning_details"] = message.reasoning.details
+        if reasoning_details:
+            serialized["reasoning_details"] = reasoning_details
     if message.tool_calls:
         serialized["tool_calls"] = [_openai_tool_call_from_llm(call) for call in message.tool_calls]
         if serialized["content"] == "":
