@@ -11,6 +11,7 @@ Shared infrastructure and five first-party git tools:
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -54,13 +55,25 @@ def _run_git(
 
     Errors are returned as human-readable strings so tool callers never crash.
     """
+    env = _safe_git_env()
+    command = [
+        "git",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "diff.external=",
+        "-c",
+        "core.pager=cat",
+        *args,
+    ]
     try:
         proc = subprocess.run(
-            ["git"] + args,
+            command,
             capture_output=True,
             text=True,
             timeout=timeout,
             cwd=cwd,
+            env=env,
         )
     except FileNotFoundError:
         if cwd is not None and not Path(cwd).is_dir():
@@ -82,6 +95,25 @@ def _run_git(
         return f"Error: git command failed.\n{stderr}"
 
     return proc.stdout
+
+
+def _safe_git_env() -> dict[str, str]:
+    """Return an environment for read-only git tools with external helpers disabled."""
+    env = os.environ.copy()
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    for key in (
+        "GIT_EXTERNAL_DIFF",
+        "GIT_DIFF_OPTS",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_PAGER",
+    ):
+        env.pop(key, None)
+    for key in list(env):
+        if key.startswith("GIT_CONFIG_"):
+            env.pop(key, None)
+    return env
 
 
 def _parse_git_log_output(stdout: str) -> list[dict[str, str | None]]:
@@ -130,7 +162,7 @@ def _json_result(data: object) -> str:
 
 
 def _parse_porcelain_v2(proc_stdout: str) -> str:
-    """Parse ``git status --porcelain=v2 --branch`` output into structured JSON."""
+    """Parse ``git status --porcelain=v2 -z --branch`` output into structured JSON."""
     branch = "unknown"
     detached = False
     ahead = 0
@@ -141,8 +173,11 @@ def _parse_porcelain_v2(proc_stdout: str) -> str:
     untracked: list[str] = []
     conflicts: list[dict[str, str | None]] = []
 
-    for line in proc_stdout.splitlines():
-        line = line.rstrip("\n")
+    records = proc_stdout.split("\0")
+    index = 0
+    while index < len(records):
+        line = records[index]
+        index += 1
         if not line:
             continue
 
@@ -169,7 +204,7 @@ def _parse_porcelain_v2(proc_stdout: str) -> str:
 
         # Ordinary changed entries
         elif line.startswith("1 "):
-            entry = _parse_porcelain_1_or_2(line)
+            entry = _parse_porcelain_regular(line)
             if entry is None:
                 continue
             xy = entry["xy"]
@@ -181,7 +216,10 @@ def _parse_porcelain_v2(proc_stdout: str) -> str:
 
         # Renamed / copied entries
         elif line.startswith("2 "):
-            entry = _parse_porcelain_1_or_2(line)
+            orig_path = records[index] if index < len(records) else ""
+            if index < len(records):
+                index += 1
+            entry = _parse_porcelain_rename(line, orig_path)
             if entry is None:
                 continue
             xy = entry["xy"]
@@ -194,7 +232,7 @@ def _parse_porcelain_v2(proc_stdout: str) -> str:
 
         # Untracked
         elif line.startswith("? "):
-            path = _strip_porcelain_path(line[2:])
+            path = line[2:]
             if path:
                 untracked.append(path)
 
@@ -204,7 +242,7 @@ def _parse_porcelain_v2(proc_stdout: str) -> str:
 
         # Unmerged (conflicts)
         elif line.startswith("u "):
-            entry = _parse_porcelain_1_or_2(line)
+            entry = _parse_porcelain_unmerged(line)
             if entry is None:
                 continue
             xy = entry["xy"]
@@ -233,56 +271,56 @@ def _parse_porcelain_v2(proc_stdout: str) -> str:
     return _json_result(result)
 
 
-def _parse_porcelain_1_or_2(line: str) -> dict[str, str | None] | None:
-    """Parse a porcelain v2 ``1`` or ``2`` entry.
+def _parse_porcelain_regular(line: str) -> dict[str, str | None] | None:
+    """Parse a porcelain v2 ``1`` entry emitted with ``-z``.
 
-    Regular entry (type 1)::
+    Format::
 
         1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
-
-    Renamed entry (type 2)::
-
-        2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <score> <origPath>\\t<path>
-
-    The path is the last whitespace-delimited token for type 1, or follows
-    a literal tab for type 2/renamed entries.
     """
-    parts = line.split(" ", 2)
-    if len(parts) < 3:
+    fields = line.split(" ", 8)
+    if len(fields) < 9 or fields[0] != "1":
         return None
-    entry_type, xy, rest = parts
+    xy = fields[1]
     if len(xy) != 2:
         return None
-
-    # Type 2 (renamed/copied): path is after a tab separator
-    if entry_type == "2" and "\t" in rest:
-        # Format: <stats> <origPath>\t<path>
-        # Split on the last tab to get path
-        before_tab, path = rest.rsplit("\t", 1)
-        # origPath is the last whitespace token before the tab
-        before_tokens = before_tab.rstrip().rsplit(None, 1)
-        orig_path = _strip_porcelain_path(before_tokens[-1]) if len(before_tokens) >= 2 else None
-        path = _strip_porcelain_path(path)
-        if not path:
-            return None
-        return {"xy": xy, "path": path, "orig_path": orig_path}
-
-    # Type 1 (regular) and unmerged (u): path is the last whitespace token
-    tokens = rest.rsplit(None, 1)
-    if len(tokens) < 2:
-        return None
-    path = _strip_porcelain_path(tokens[1])
+    path = fields[8]
     if not path:
         return None
     return {"xy": xy, "path": path, "orig_path": None}
 
 
-def _strip_porcelain_path(path: str) -> str:
-    """Strip leading/trailing whitespace and optional quoting from porcelain paths."""
-    path = path.strip()
-    if len(path) >= 2 and path[0] == '"' and path[-1] == '"':
-        path = path[1:-1]
-    return path
+def _parse_porcelain_rename(line: str, orig_path: str) -> dict[str, str | None] | None:
+    """Parse a porcelain v2 ``2`` entry emitted with ``-z``.
+
+    Format::
+
+        2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <score> <path>\0<origPath>
+    """
+    fields = line.split(" ", 9)
+    if len(fields) < 10 or fields[0] != "2":
+        return None
+    xy = fields[1]
+    if len(xy) != 2:
+        return None
+    path = fields[9]
+    if not path:
+        return None
+    return {"xy": xy, "path": path, "orig_path": orig_path or None}
+
+
+def _parse_porcelain_unmerged(line: str) -> dict[str, str | None] | None:
+    """Parse a porcelain v2 ``u`` entry emitted with ``-z``."""
+    fields = line.split(" ", 10)
+    if len(fields) < 11 or fields[0] != "u":
+        return None
+    xy = fields[1]
+    if len(xy) != 2:
+        return None
+    path = fields[10]
+    if not path:
+        return None
+    return {"xy": xy, "path": path, "orig_path": None}
 
 
 # ── Tool implementations ──────────────────────────────────────────────────
@@ -304,7 +342,7 @@ def git_status(repo_path: str = "") -> str:
         return f"Error: repo_path '{repo_path}' is not a valid directory."
 
     proc_stdout = _run_git(
-        ["status", "--porcelain=v2", "--branch"],
+        ["status", "--porcelain=v2", "-z", "--branch"],
         cwd=root,
     )
     if proc_stdout.startswith("Error:"):
@@ -395,7 +433,7 @@ def git_diff(
     except GitError as e:
         return f"Error: {e}"
 
-    cmd = ["diff"]
+    cmd = ["diff", "--no-ext-diff", "--no-textconv"]
     if staged:
         cmd.append("--staged")
     elif from_ref:
@@ -427,7 +465,7 @@ def git_show(
     except GitError as e:
         return f"Error: {e}"
 
-    cmd = ["show", "--stat", "-p", ref]
+    cmd = ["show", "--stat", "-p", "--no-ext-diff", "--no-textconv", ref]
     if path:
         cmd.extend(["--", path])
 

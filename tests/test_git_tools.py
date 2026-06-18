@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -24,7 +27,7 @@ def _init_repo(path: Path) -> None:
 
 def _make_commit(path: Path, message: str) -> None:
     subprocess.run(
-        ["git", "commit", "--allow-empty", "-m", message],
+        ["git", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", message],
         cwd=path,
         capture_output=True,
         check=True,
@@ -35,6 +38,13 @@ def _write_and_add(path: Path, filename: str, content: str) -> None:
     file_path = path / filename
     file_path.write_text(content)
     subprocess.run(["git", "add", filename], cwd=path, capture_output=True, check=True)
+
+
+def _write_marker_command(path: Path, marker_name: str = "marker") -> str:
+    script = path / f"write_{marker_name}.py"
+    marker = path / marker_name
+    script.write_text(f"from pathlib import Path\nPath({str(marker)!r}).write_text('triggered')\n")
+    return f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}"
 
 
 @pytest.fixture
@@ -109,6 +119,18 @@ class TestGitStatus:
         unstaged_paths = [e["path"] for e in result["unstaged"]]
         assert "a.py" in unstaged_paths
 
+    def test_modified_file_with_space_in_path(self, repo: Path):
+        from austere.core.tools.git.commands import git_status
+
+        (repo / "space file.txt").write_text("one\n")
+        subprocess.run(["git", "add", "space file.txt"], cwd=repo, capture_output=True, check=True)
+        _make_commit(repo, "add space file")
+        (repo / "space file.txt").write_text("two\n")
+
+        result = json.loads(git_status())
+
+        assert {"path": "space file.txt", "status": "M"} in result["unstaged"]
+
     def test_staged_file(self, repo: Path):
         from austere.core.tools.git.commands import git_status
 
@@ -124,6 +146,53 @@ class TestGitStatus:
         (repo / "new.py").write_text("untracked")
         result = json.loads(git_status())
         assert "new.py" in result["untracked"]
+
+    def test_renamed_file_with_spaces(self, repo: Path):
+        from austere.core.tools.git.commands import git_status
+
+        (repo / "old name.txt").write_text("one\n")
+        subprocess.run(["git", "add", "old name.txt"], cwd=repo, capture_output=True, check=True)
+        _make_commit(repo, "add old name")
+        subprocess.run(["git", "mv", "old name.txt", "new name.txt"], cwd=repo, capture_output=True, check=True)
+
+        result = json.loads(git_status())
+
+        assert {"path": "new name.txt", "status": "R", "orig_path": "old name.txt"} in result["staged"]
+
+    def test_status_does_not_run_fsmonitor(self, repo: Path):
+        from austere.core.tools.git.commands import git_status
+
+        marker = repo / "marker"
+        subprocess.run(
+            ["git", "config", "core.fsmonitor", _write_marker_command(repo)],
+            cwd=repo,
+            capture_output=True,
+            check=True,
+        )
+        subprocess.run(["git", "status", "--porcelain=v2", "--branch"], cwd=repo, capture_output=True, check=True)
+        assert marker.exists()
+        marker.unlink()
+
+        result = git_status()
+
+        assert not result.startswith("Error:")
+        assert not marker.exists()
+
+    def test_status_does_not_refresh_index(self, repo: Path):
+        from austere.core.tools.git.commands import git_status
+
+        (repo / "tracked.txt").write_text("one\n")
+        subprocess.run(["git", "add", "tracked.txt"], cwd=repo, capture_output=True, check=True)
+        _make_commit(repo, "add tracked")
+        index_path = repo / ".git" / "index"
+        before = index_path.stat().st_mtime_ns
+        time.sleep(0.02)
+        (repo / "tracked.txt").write_text("two\n")
+
+        result = git_status()
+
+        assert not result.startswith("Error:")
+        assert index_path.stat().st_mtime_ns == before
 
     def test_detached_head(self, repo: Path):
         from austere.core.tools.git.commands import git_status
@@ -249,6 +318,36 @@ class TestGitDiff:
         result = git_diff(path="a.py")
         assert "a.py" in result
         assert "b.py" not in result
+
+    def test_ignores_external_diff_config(self, populated_repo: Path):
+        from austere.core.tools.git.commands import git_diff
+
+        marker = populated_repo / "marker"
+        subprocess.run(
+            ["git", "config", "diff.external", _write_marker_command(populated_repo)],
+            cwd=populated_repo,
+            capture_output=True,
+            check=True,
+        )
+        subprocess.run(["git", "diff"], cwd=populated_repo, capture_output=True, check=True)
+        assert marker.exists()
+        marker.unlink()
+
+        result = git_diff()
+
+        assert "diff --git" in result
+        assert not marker.exists()
+
+    def test_ignores_external_diff_environment(self, populated_repo: Path, monkeypatch: pytest.MonkeyPatch):
+        from austere.core.tools.git.commands import git_diff
+
+        marker = populated_repo / "marker"
+        monkeypatch.setenv("GIT_EXTERNAL_DIFF", _write_marker_command(populated_repo))
+
+        result = git_diff()
+
+        assert "diff --git" in result
+        assert not marker.exists()
 
     def test_no_repo_error(self, tmp_path: Path):
         from austere.core.tools.git.commands import git_diff
