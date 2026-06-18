@@ -5,7 +5,7 @@ from __future__ import annotations
 from austere.core.runtime.event import Event, EventKind
 from austere.tui import display as v2_display
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
-from austere.tui.events import on_event_v2, reset_event_stream_v2
+from austere.tui.events import on_event_v2, reset_event_stream_v2, suppress_next_update_file_result_diff
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
 
@@ -293,6 +293,125 @@ def test_tool_call_completed_renders_write_file_path(recording_console):
     assert "write_file" in out
     assert "x.py" in out
     assert "?" not in out
+
+
+def test_update_file_completed_suppresses_diff_after_approval_preview(recording_console):
+    arguments = {"file_path": "x.py", "old_string": "old", "new_string": "new"}
+    suppress_next_update_file_result_diff("update_file", arguments)
+
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="update_file",
+            arguments=arguments,
+            status="ok",
+            text="Successfully updated x.py: 3 -> 3 chars\n--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new",
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "update_file" in out
+    assert "x.py" in out
+    assert "- old" not in out
+    assert "+ new" not in out
+
+
+def test_update_file_completed_suppression_is_consumed_once(recording_console):
+    arguments = {"file_path": "x.py", "old_string": "old", "new_string": "new"}
+    result_text = "Successfully updated x.py: 3 -> 3 chars\n--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new"
+    suppress_next_update_file_result_diff("update_file", arguments)
+
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="update_file",
+            arguments=arguments,
+            status="ok",
+            text=result_text,
+        )
+    )
+    recording_console.export_text(clear=True)
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="update_file",
+            arguments=arguments,
+            status="ok",
+            text=result_text,
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "- old" in out
+    assert "+ new" in out
+
+
+def test_update_file_completed_suppression_resets_for_replay(recording_console):
+    arguments = {"file_path": "x.py", "old_string": "old", "new_string": "new"}
+    suppress_next_update_file_result_diff("update_file", arguments)
+    reset_event_stream_v2()
+
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="update_file",
+            arguments=arguments,
+            status="ok",
+            text="Successfully updated x.py: 3 -> 3 chars\n--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new",
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "- old" in out
+    assert "+ new" in out
+
+
+def test_update_file_completed_error_ignores_suppression(recording_console):
+    arguments = {"file_path": "x.py", "old_string": "old", "new_string": "new"}
+    suppress_next_update_file_result_diff("update_file", arguments)
+
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="update_file",
+            arguments=arguments,
+            status="error",
+            text="Error writing file: denied",
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "Error writing file: denied" in out
+
+
+def test_update_file_completed_error_consumes_suppression(recording_console):
+    arguments = {"file_path": "x.py", "old_string": "old", "new_string": "new"}
+    result_text = "Successfully updated x.py: 3 -> 3 chars\n--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new"
+    suppress_next_update_file_result_diff("update_file", arguments)
+
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="update_file",
+            arguments=arguments,
+            status="error",
+            text="Error writing file: denied",
+        )
+    )
+    recording_console.export_text(clear=True)
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="update_file",
+            arguments=arguments,
+            status="ok",
+            text=result_text,
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "- old" in out
+    assert "+ new" in out
 
 
 def test_tool_denied_renders_warning(recording_console):

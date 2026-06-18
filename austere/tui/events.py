@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from os import path as os_path
 from typing import Any
@@ -19,7 +20,7 @@ from rich.text import Text
 from austere.core.runtime.event import Event, EventKind
 from austere.tui.console import get_console
 from austere.tui.display import get_display, reset_display
-from austere.tui.layout import labeled_block, section_rule
+from austere.tui.layout import labeled_block, section_rule, status_line
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
 
@@ -65,12 +66,20 @@ def on_event_v2(event: Event) -> None:
 
 def reset_event_stream_v2() -> None:
     _reset_read_only_batch()
+    _reset_suppressed_update_file_result_diffs()
     reset_display()
 
 
 def flush_event_stream_v2() -> None:
     _flush_read_only_batch()
     get_display().reset()
+
+
+def suppress_next_update_file_result_diff(tool_name: str, arguments: dict[str, Any]) -> None:
+    """Suppress the next live result diff after an update_file approval preview."""
+    if tool_name != "update_file":
+        return
+    _suppressed_update_file_result_diffs.add(_tool_call_key(tool_name, arguments))
 
 
 # ── streaming ────────────────────────────────────────────────────────────────
@@ -129,6 +138,10 @@ def _on_tool_call_completed(event: Event) -> None:
         return
 
     _flush_read_only_batch()
+    if _consume_suppressed_update_file_result_diff(ctx):
+        path = str(ctx.arguments.get("file_path", "?"))
+        _print_tool_renderable(status_line("ok", "update_file", extra=path))
+        return
     _print_tool_result(ctx)
 
 
@@ -265,6 +278,30 @@ def _on_run_completed(_event: Event) -> None:
 
 
 _read_only_batch: list[_ReadOnlyToolCall] = []
+_suppressed_update_file_result_diffs: set[str] = set()
+
+
+def _tool_call_key(name: str, arguments: dict[str, Any]) -> str:
+    return json.dumps(
+        {"name": name, "arguments": arguments},
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+
+
+def _reset_suppressed_update_file_result_diffs() -> None:
+    _suppressed_update_file_result_diffs.clear()
+
+
+def _consume_suppressed_update_file_result_diff(ctx: ToolRenderContext) -> bool:
+    if ctx.name != "update_file":
+        return False
+    key = _tool_call_key(ctx.name, ctx.arguments)
+    if key not in _suppressed_update_file_result_diffs:
+        return False
+    _suppressed_update_file_result_diffs.remove(key)
+    return ctx.status == "ok"
 
 
 def _is_read_only_batch_tool(name: str) -> bool:

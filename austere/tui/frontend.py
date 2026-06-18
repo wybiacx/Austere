@@ -61,7 +61,12 @@ from austere.core.tools.policy import ApprovalMode, PolicySet
 from austere.tui import renderer as static_renderer
 from austere.tui.console import get_console, without_output_margin
 from austere.tui.display import get_display
-from austere.tui.events import flush_event_stream_v2, on_event_v2, reset_event_stream_v2
+from austere.tui.events import (
+    flush_event_stream_v2,
+    on_event_v2,
+    reset_event_stream_v2,
+    suppress_next_update_file_result_diff,
+)
 from austere.tui.layout import section_rule
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.prompt import PROMPT_STYLE, V2CommandCompleter, _build_select_app
@@ -278,6 +283,7 @@ class TerminalFrontend:
             )
 
         if choice == "approve":
+            suppress_next_update_file_result_diff(invocation.tool_name, invocation.arguments)
             return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
         if choice == "cancel_to_human":
             return ToolApprovalResult(

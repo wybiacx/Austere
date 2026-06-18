@@ -100,6 +100,27 @@ async def test_approve_choice_returns_approved(recording_console, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_update_file_approve_registers_result_diff_suppression(recording_console, monkeypatch):
+    calls = []
+
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        return "approve"
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(
+        v2_frontend,
+        "suppress_next_update_file_result_diff",
+        lambda tool_name, arguments: calls.append((tool_name, arguments)),
+    )
+
+    arguments = {"file_path": "x.py", "old_string": "old", "new_string": "new"}
+    result = await _frontend().request_tool_approval(_invocation("update_file", arguments))
+
+    assert result.approved is True
+    assert calls == [("update_file", arguments)]
+
+
+@pytest.mark.asyncio
 async def test_bash_approval_shows_accept_remember_and_cancel(recording_console, monkeypatch):
     captured = {}
 
@@ -304,18 +325,30 @@ async def test_rollback_scope_selection(recording_console, monkeypatch, selected
 
 @pytest.mark.asyncio
 async def test_deny_choice_blocks_batch(recording_console, monkeypatch):
+    calls = []
+
     async def fake_select(self, *a, **kw):
         return "deny"
 
     monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
-    result = await _frontend().request_tool_approval(_invocation())
+    monkeypatch.setattr(
+        v2_frontend,
+        "suppress_next_update_file_result_diff",
+        lambda tool_name, arguments: calls.append((tool_name, arguments)),
+    )
+    result = await _frontend().request_tool_approval(
+        _invocation("update_file", {"file_path": "x.py", "old_string": "old", "new_string": "new"})
+    )
     assert result.approved is False
     assert result.continue_batch is False
     assert result.continue_graph is False
+    assert calls == []
 
 
 @pytest.mark.asyncio
 async def test_feedback_choice_collects_message(recording_console, monkeypatch):
+    calls = []
+
     async def fake_select(self, *a, **kw):
         return "feedback"
 
@@ -324,11 +357,19 @@ async def test_feedback_choice_collects_message(recording_console, monkeypatch):
 
     monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
     monkeypatch.setattr(v2_frontend.TerminalFrontend, "read_prompt", fake_read)
+    monkeypatch.setattr(
+        v2_frontend,
+        "suppress_next_update_file_result_diff",
+        lambda tool_name, arguments: calls.append((tool_name, arguments)),
+    )
 
-    result = await _frontend().request_tool_approval(_invocation())
+    result = await _frontend().request_tool_approval(
+        _invocation("update_file", {"file_path": "x.py", "old_string": "old", "new_string": "new"})
+    )
     assert result.approved is False
     assert result.feedback == "please retry without rm"
     assert result.continue_graph is True
+    assert calls == []
 
 
 @pytest.mark.asyncio
