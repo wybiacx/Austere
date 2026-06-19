@@ -11,6 +11,8 @@ from austere.core.prompts.catalog import (
     REACT_EXECUTION_PROMPT,
     REACT_FINAL_ANSWER_PROMPT,
     REACT_IDENTITY_PROMPT,
+    REACT_INTENT_HANDLING_PROMPT,
+    REACT_REVIEW_PROMPT,
     REACT_SAFETY_PROMPT,
     REACT_TOOL_USE_PROMPT,
     REACT_TRUTH_AND_CONTEXT_PROMPT,
@@ -88,7 +90,29 @@ def test_react_profile_includes_concrete_communication_guidance():
     assert "returning to the thread" in rendered
     assert "Before the first tool call" in rendered
     assert "Do not narrate private reasoning" in rendered
+    assert "final answer must contain the complete answer" in rendered
+    assert "not a substitute for the final answer" in rendered
+    assert "Do not make the user depend on hidden tool output" in rendered
+    assert "test failures" in rendered
     assert "user-visible sentence with a colon" in rendered
+
+
+def test_react_profile_includes_intent_handling_boundaries():
+    messages = PromptAssembler(react_profile()).render_profile_messages()
+    rendered = llm_text(messages[0])
+
+    assert "Intent handling:" in rendered
+    assert "direct question" in rendered
+    assert "exploratory" in rendered
+    assert "analysis" in rendered
+    assert "For direct questions, answer directly and do not modify files" in rendered
+    assert "trade-offs" in rendered
+    assert "recommend a path" in rendered
+    assert "do not implement changes" in rendered
+    assert "explicitly asks for implementation" in rendered
+    assert "For review, audit, or inspection requests" in rendered
+    assert "Do not fix issues unless" in rendered
+    assert "Resolve discoverable facts with read-only inspection" in rendered
 
 
 def test_react_profile_prefers_read_only_investigation_before_clarifying():
@@ -106,6 +130,8 @@ def test_react_profile_prefers_filesystem_tools_and_background_tasks_over_bash_h
     messages = PromptAssembler(react_profile()).render_profile_messages()
     rendered = llm_text(messages[0])
 
+    assert "prefer targeted search tools or `rg`" in rendered
+    assert "Narrow long-output commands" in rendered
     assert "first-party filesystem" in rendered
     assert "over bash/shell commands" in rendered
     assert "heredocs" in rendered
@@ -125,6 +151,9 @@ def test_react_profile_prefers_filesystem_tools_and_background_tasks_over_bash_h
     assert "`run_in_background` instead of appending `&`" in rendered
     assert "bash_output/shell_output" in rendered
     assert "bash_kill/shell_kill" in rendered
+    assert "parallel read-only calls" in rendered
+    assert "approval, policy, or hook failures" in rendered
+    assert "trying to bypass the decision" in rendered
 
 
 def test_react_profile_prefers_git_tools_and_explains_bash_prefix():
@@ -148,14 +177,34 @@ def test_react_profile_includes_minimal_intervention_engineering_rules():
     messages = PromptAssembler(react_profile()).render_profile_messages()
     rendered = llm_text(messages[0])
 
+    assert "entry points" in rendered
+    assert "data" in rendered
+    assert "flow" in rendered
     assert "Do not add features" in rendered
     assert "outside the user's requested scope" in rendered
+    assert "unexpected or unrelated changes" in rendered
     assert "Prefer editing existing files" in rendered
     assert "Do not create README" in rendered
     assert "fix the bug directly" in rendered
+    assert "hypothetical future requirements" in rendered
+    assert "premature abstraction" in rendered
     assert "Add code comments sparingly" in rendered
     assert "non-obvious why" in rendered
     assert "actual UI" in rendered
+    assert "blast radius" in rendered
+
+
+def test_react_profile_includes_review_mode_contract():
+    messages = PromptAssembler(react_profile()).render_profile_messages()
+    rendered = llm_text(messages[0])
+
+    assert "Review mode:" in rendered
+    assert "lead with findings ordered by severity" in rendered
+    assert "behavioral risk" in rendered
+    assert "file and line" in rendered
+    assert "missing tests" in rendered
+    assert "unsupported guesses" in rendered
+    assert "no actionable issues" in rendered
 
 
 def test_react_profile_includes_git_safety_rules():
@@ -180,8 +229,13 @@ def test_react_profile_classifies_high_risk_actions():
     assert "hard-to-reverse changes" in rendered
     assert "shared-state changes" in rendered
     assert "uploads to third-party services" in rendered
+    assert "External-visible or shared-state actions require explicit authorization" in rendered
+    assert "git push" in rendered
+    assert "Slack/email" in rendered
+    assert "prior approval for one risky action is not permanent approval" in rendered
     assert "Do not use destructive actions as shortcuts" in rendered
     assert "Before deleting, overwriting, or replacing" in rendered
+    assert "lock files" in rendered
 
 
 def test_react_profile_keeps_split_layer_order_available():
@@ -190,10 +244,12 @@ def test_react_profile_keeps_split_layer_order_available():
     assert [layer.name for layer in assembler.ordered_layers()] == [
         "react.identity",
         "react.communication",
+        "react.intent_handling",
         "react.truth_and_context",
         "react.tool_use",
         "react.execution",
         "react.engineering_workflow",
+        "react.review",
         "react.safety",
         "react.final_answer",
     ]
@@ -202,10 +258,12 @@ def test_react_profile_keeps_split_layer_order_available():
     ] == [
         ("system", REACT_IDENTITY_PROMPT),
         ("system", REACT_COMMUNICATION_PROMPT),
+        ("system", REACT_INTENT_HANDLING_PROMPT),
         ("system", REACT_TRUTH_AND_CONTEXT_PROMPT),
         ("system", REACT_TOOL_USE_PROMPT),
         ("system", REACT_EXECUTION_PROMPT),
         ("system", REACT_ENGINEERING_WORKFLOW_PROMPT),
+        ("system", REACT_REVIEW_PROMPT),
         ("system", REACT_SAFETY_PROMPT),
         ("system", REACT_FINAL_ANSWER_PROMPT),
     ]
@@ -227,10 +285,12 @@ def test_prompt_assembler_orders_extra_layers_with_profile_layers():
     assert names == [
         "react.identity",
         "react.communication",
+        "react.intent_handling",
         "react.truth_and_context",
         "react.tool_use",
         "react.execution",
         "react.engineering_workflow",
+        "react.review",
         "instructions.project",
         "react.safety",
         "react.final_answer",
@@ -262,9 +322,13 @@ def test_compact_profile_renders_system_then_task_message():
     assert "Preserve continuity over brevity" in rendered
     assert "modified files" in rendered
     assert "User feedback signals" in rendered
+    assert "Distinguish verified facts from assistant assumptions" in rendered
+    assert "current unfinished task" in rendered
+    assert "last known blocker" in rendered
     assert "non-functional requests as real completed tasks" in rendered
     assert "Summarize non-task or relationship context instead of discarding it" in rendered
     assert "do not discard turns solely because they are not functional" in rendered
+    assert "asked the assistant not to do something" in rendered
     assert "Do not compress away details" in rendered
     assert "Never preserve secrets" in rendered
     assert "lengths, prefixes, suffixes" in rendered
@@ -312,3 +376,17 @@ def test_planner_profile_language_rule_covers_user_visible_planner_text():
     assert "Avoid emoji in user-visible prose" in rendered
     assert "quoted/source text" in rendered
     assert "materially" in rendered
+
+
+def test_planner_profile_requires_executable_markdown_plan_structure():
+    messages = PromptAssembler(planner_profile()).render_profile_messages()
+    rendered = llm_text(messages[0])
+
+    assert "unstated design decisions" in rendered
+    assert "executable Markdown" in rendered
+    assert "Context, Implementation, Verification, and Risks /" in rendered
+    assert "recommended approach" in rendered
+    assert "alternatives only when" in rendered
+    assert "key files, modules, or subsystems" in rendered
+    assert "existing project patterns" in rendered
+    assert "end-to-end verification" in rendered

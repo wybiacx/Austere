@@ -9,6 +9,8 @@ from austere.core.prompts.catalog import (
     REACT_EXECUTION_PROMPT,
     REACT_FINAL_ANSWER_PROMPT,
     REACT_IDENTITY_PROMPT,
+    REACT_INTENT_HANDLING_PROMPT,
+    REACT_REVIEW_PROMPT,
     REACT_SAFETY_PROMPT,
     REACT_TOOL_USE_PROMPT,
     REACT_TRUTH_AND_CONTEXT_PROMPT,
@@ -35,6 +37,14 @@ def react_profile() -> PromptProfile:
                 priority=10,
                 source="austere.core.prompts.catalog.REACT_COMMUNICATION_PROMPT",
                 tags=frozenset({"react", "communication"}),
+            ),
+            PromptLayer(
+                name="react.intent_handling",
+                role="system",
+                content=REACT_INTENT_HANDLING_PROMPT,
+                priority=15,
+                source="austere.core.prompts.catalog.REACT_INTENT_HANDLING_PROMPT",
+                tags=frozenset({"react", "intent"}),
             ),
             PromptLayer(
                 name="react.truth_and_context",
@@ -67,6 +77,14 @@ def react_profile() -> PromptProfile:
                 priority=40,
                 source="austere.core.prompts.catalog.REACT_ENGINEERING_WORKFLOW_PROMPT",
                 tags=frozenset({"react", "engineering"}),
+            ),
+            PromptLayer(
+                name="react.review",
+                role="system",
+                content=REACT_REVIEW_PROMPT,
+                priority=50,
+                source="austere.core.prompts.catalog.REACT_REVIEW_PROMPT",
+                tags=frozenset({"react", "review"}),
             ),
             PromptLayer(
                 name="react.safety",

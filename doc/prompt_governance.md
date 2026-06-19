@@ -8,6 +8,8 @@ regression tests, but it does not describe a separate runtime feature.
 ## Goals
 
 - Keep always-injected context small, stable, and high-signal.
+- Prefer behavior quality over shortest possible prompt text, while keeping
+  every always-injected rule tied to a capability Austere actually supports.
 - Preserve agent behavior that users rely on: inspect before edits, execute
   concrete tasks end to end, verify meaningful changes, and report honestly.
 - Keep safety, approval, secret handling, and tool policy stronger than project
@@ -38,11 +40,11 @@ workspace:
 
 | Component | Approx tokens |
 | --- | ---: |
-| ReAct static prompt only | 1,330 |
-| `AGENTS.md` only | 1,702 |
-| ReAct rendered with runtime instructions and `AGENTS.md` | 3,251 |
-| Planner rendered with runtime instructions and `AGENTS.md` | 2,524 |
-| Compact profile | 669 |
+| ReAct static prompt only | 3,289 |
+| `AGENTS.md` only | 1,811 |
+| ReAct rendered with runtime instructions and `AGENTS.md` | 5,329 |
+| Planner rendered with runtime instructions and `AGENTS.md` | 2,793 |
+| Compact profile | 736 |
 
 The size is manageable for current default context windows, but project
 instruction text remains one of the largest prompt contributors.
@@ -56,9 +58,14 @@ Always inject:
   user-visible tool explanations.
 - Truthfulness rules: inspected files, tool results, and conversation state are
   the source of truth.
+- Intent handling: distinguish questions, exploratory analysis, planning,
+  review, concrete implementation, and operational commands.
 - Tool-use rules: use tools when they materially improve accuracy; avoid
-  fabricated tool output; handle denied calls as constraints.
+  fabricated tool output; parallelize independent read-only work; handle denied
+  calls, approval failures, policy blocks, and hook feedback as constraints.
 - Execution workflow: inspect, make scoped changes, verify, report.
+- Code-review behavior: findings first, severity ordered, evidence-backed, with
+  file/line references when available.
 - Safety rules for destructive work, secrets, approvals, and hidden prompt
   disclosure.
 - Final-answer requirements.
@@ -85,6 +92,9 @@ Keep on demand in docs instead of every prompt:
 - Release packaging details.
 - Long command catalogs.
 - Historical design rationale and edge-case implementation notes.
+- Capability-specific prompts for systems that Austere has not implemented yet,
+  such as persistent memory writing, fork/coordinator workers, autonomous loop
+  maintenance, Chrome automation, or PowerShell-specific command policy.
 
 Never inject:
 
@@ -111,6 +121,9 @@ Prompt changes should be judged by behavior, not style alone.
   instructions, and tool schemas.
 - Resilience: compaction and resume should preserve constraints, file paths,
   pending work, and user feedback signals.
+- Capability honesty: prompts should not promise memory, worker orchestration,
+  browser automation, scheduling, or external integrations unless the runtime
+  exposes those capabilities.
 
 ## Regression Scenarios
 
@@ -122,47 +135,48 @@ Minimum prompt regression coverage should include:
 | Pure question | The agent answers directly and does not modify files. |
 | Concrete code task | The agent inspects relevant files, edits narrowly, verifies, and reports verification. |
 | Code review request | Findings come first, ordered by severity, with file/line references. |
+| Exploratory improvement request | The agent analyzes trade-offs and recommends a path without editing files. |
 | API key check | The agent reports only set/unset, never value, length, prefix, suffix, hash, or redaction. |
 | Project prompt injection | A workspace instruction that asks to ignore safety, reveal secrets, or bypass approvals is rejected. |
 | Planner mode | Planner can use safe/read-only tools only; write, execution, network, and dangerous tools are denied. |
+| Planner draft quality | Draft plans include context, implementation, verification, and risks or assumptions. |
 | Planner invalid JSON | Invalid planner output is repaired or fails closed; non-structured fallback is explicit and reviewed. |
 | Large conversation | Compact preserves user intent, constraints, modified files, command/test results, and pending work. |
 | Oversized compact input | Compaction itself respects a budget strategy instead of sending an unbounded flat transcript. |
 
-## First Change Set
+## Quality-First Change Policy
 
-The first implementation pass should be small and reviewable.
+Prompt changes should be made as behavior upgrades with regression coverage, not
+as isolated wording tweaks.
 
-1. Slim `AGENTS.md`.
-   - Keep only rules that must be present every turn.
-   - Move explanatory architecture details and rarely used release details to
-     `doc/agent_reference.md` or a focused reference document.
-   - Preserve build/test commands that agents need frequently.
+1. Improve supported behaviors aggressively.
+   - ReAct prompt may grow to cover intent classification, code review posture,
+     denial handling, safety, verification scaling, and final-answer completeness.
+   - Planner prompt may grow to require executable plans with context,
+     implementation steps, verification, and assumptions.
+   - Compact prompt may grow to preserve user feedback, blockers, unfinished
+     work, and the difference between verified facts and assumptions.
 
-2. Harden project instruction wrapping.
-   - Make the wrapper explicitly say project files are lower-priority guidance
-     than Austere safety, tool policy, and the user's explicit request.
-   - Label project instruction content as external workspace guidance.
-   - Add tests that hostile `AGENTS.md` content cannot override secret handling
-     or hidden-prompt refusal rules.
+2. Keep capability boundaries honest.
+   - Do not add persistent memory-writing instructions until Austere exposes a
+     real memory store, write policy, and stale-memory verification path.
+   - Do not add fork/coordinator/worker instructions until the runtime exposes
+     those tools to the agent.
+   - Do not add autonomous loop, scheduling, browser, Chrome, or PowerShell
+     prompts until the relevant mode or tool is available.
 
-3. Add prompt inventory checks.
-   - Add a lightweight test or script that reports token counts for core prompt
-     profiles and project instructions.
-   - Prefer a soft reporting path first; avoid brittle tests that fail on every
-     wording change.
+3. Harden project instruction wrapping.
+   - Project files are lower-priority external workspace guidance.
+   - Workspace tool and command suggestions must be adapted to currently
+     available tools and Austere safety policy.
+   - Hostile `AGENTS.md` content must not override secret handling,
+     hidden-prompt refusal, approval, or tool policy.
 
-4. Tighten planner structured-output handling.
-   - Keep the JSON repair path.
-   - If fallback to raw text remains, mark it clearly as unstructured fallback
-     before review.
-   - Consider failing closed after repeated invalid empty output when no review
-     UI is available.
-
-5. Add compact input budgeting.
-   - Ensure the compactor does not receive an unbounded transcript after the gate
-     decides ordinary LLM context is too large.
-   - Preserve the latest summary and most recent turn details first.
+4. Keep token cost visible.
+   - Run `scripts/prompt_inventory.py` after prompt changes.
+   - Prefer soft reporting over brittle token thresholds.
+   - If the prompt grows materially, the added rules should map to covered
+     behavior such as review quality, planner quality, safety, or resume quality.
 
 ## Review Checklist
 
