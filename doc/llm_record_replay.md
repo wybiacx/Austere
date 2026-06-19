@@ -1,6 +1,6 @@
 # LLM Raw Record/Replay
 
-本文说明 Austere 的 Chat Completions raw record/replay 机制。它的目标是让 CI 和本地测试在不访问真实 API 的情况下，回归 Chat Completions provider adapter、planner JSON mode、tool call streaming、reasoning 字段和 runtime 路径。
+本文说明 Austere 的 Chat Completions raw record/replay 机制。它的目标是让 CI 和本地测试在不访问真实 API 的情况下，回归 Chat Completions provider adapter、planner Markdown draft、tool call streaming、reasoning 字段和 runtime 路径。
 
 录制文件本身只是固定的 API 返回内容。它不是产品功能，也不能证明当前线上 provider 行为仍然相同；真正的价值来自把 fixture 接进 pytest，用固定 raw 返回去测试 Austere 自己的解析、聚合、状态机和持久化边界。
 
@@ -34,7 +34,7 @@ OpenAI SDK object
   -> LLMNode / LLMStructNode / SummarizeNode / PlanDraftNode
 ```
 
-fixture 保存 `model_dump()` 后的 raw dict，而不是保存解析后的 `StreamChunk`。这样 replay 时仍会执行 `parse_chat_completion_response()`、`parse_chat_completion_stream_chunk()` 和 `finish_chat_completion_stream()`，可以发现 provider 字段映射是否损坏。例如 DeepSeek 的 `delta.reasoning_content`、OpenAI-style 的 `delta.reasoning`、stream usage-only chunk、tool call 分片和 `response_format={"type":"json_object"}` 都会经过同一套 parser。
+fixture 保存 `model_dump()` 后的 raw dict，而不是保存解析后的 `StreamChunk`。这样 replay 时仍会执行 `parse_chat_completion_response()`、`parse_chat_completion_stream_chunk()` 和 `finish_chat_completion_stream()`，可以发现 provider 字段映射是否损坏。例如 DeepSeek 的 `delta.reasoning_content`、OpenAI-style 的 `delta.reasoning`、stream usage-only chunk、tool call 分片都会经过同一套 parser。显式传入的 `response_format={"type":"json_object"}` 仍可由 provider adapter 测试覆盖，但 planner draft 路径不再依赖该 kwargs。
 
 不要把主 fixture 降级为只保存 `StreamChunk`。`StreamChunk` 可以作为 `expected_parsed_chunks` 辅助 debug，但不能作为 replay 的可信输入，否则会绕过 provider adapter。
 
@@ -137,7 +137,7 @@ raw provider 输出会保存模型返回的文本、reasoning、tool call 和 us
 新增集成回归时，使用 committed raw fixture 覆盖一条真实 runtime 路径，例如：
 
 - ReAct tool call 路径
-- planner JSON mode 路径
+- planner direct Markdown draft / tool-call 路径
 - summarization/compact 路径
 
 如果 provider 新增非 Chat Completions 响应形态，应为该 provider 定义自己的 raw fixture adapter，再映射到 `BaseLLM` 抽象；不要通过录制 `StreamChunk` 来规避 adapter 解析。当前 raw record/replay 只支持 DeepSeek、OpenRouter、local 这类 Chat Completions provider；Anthropic Messages 和 OpenAI Responses 不走这个 wrapper。

@@ -27,16 +27,16 @@ current working directory, and its `.env` is the one loaded.
 
 ```text
 ReAct:             gate -> [llm|compact], llm -> [tools|human], tools/compact/human -> gate
-Plannable ReAct:  plan_draft -> [plan_tools|plan_clarify|plan_review],
-                  plan_tools/plan_clarify -> plan_draft,
+Plannable ReAct:  plan_draft -> [plan_tools|plan_review],
+                  plan_tools -> plan_draft,
                   plan_review -> [gate|plan_draft|stop], then normal ReAct
 ```
 
 Ordinary CLI input follows the ReAct path. `@planner <task>` and
 `/plan <task>` call `AgentRuntimeV2.begin_plan_turn()`, start at `plan_draft`,
-may pause for frontend clarification, and require frontend review before
-execution. `austere.core.agents` exposes both `build_react_graph` and
-`build_plannable_react_graph`.
+may ask user questions through the `ask_user_question` tool, and require
+frontend review before execution. `austere.core.agents` exposes both
+`build_react_graph` and `build_plannable_react_graph`.
 
 ## Prompt And Instructions
 
@@ -228,15 +228,16 @@ and resumes through `human -> gate`. Bare `/resume` first continues the current
 loaded run when `runtime.can_resume()` is true; otherwise it shows frontend
 selection of resumable saved runs for the current workspace.
 
-For plan mode, planner JSON decisions either enter `current_node="plan_clarify"`
-for frontend clarification or store a Markdown draft and enter
-`current_node="plan_review"`. Clarification answers, reject feedback, and chat
-feedback are stored as plan-internal memory and route back to `plan_draft`.
-Approve stores `state.data["plan"]["approved_plan"]` and resumes through
-`gate`. A normal new user prompt cancels an active plan as "redirected by
-ordinary user input". Frontend defer pauses at the current clarification/review
-node; frontend cancel marks the plan canceled and stops the graph. Headless
-`NullFrontend` defers clarification and cancels review.
+For plan mode, planner tool calls either inspect read-only context or ask user
+questions through `ask_user_question`; the resulting tool observations route
+back to `plan_draft`. When the planner does not call tools, its direct Markdown
+output is stored as the draft and enters `current_node="plan_review"`. Reject
+feedback and chat feedback are stored as plan-internal memory and route back to
+`plan_draft`. Approve stores `state.data["plan"]["approved_plan"]` and resumes
+through `gate`. A normal new user prompt cancels an active plan as "redirected
+by ordinary user input". Frontend defer pauses at review; frontend cancel marks
+the plan canceled and stops the graph. Headless `NullFrontend` denies user
+questions and cancels review.
 
 Step-scoped events are stored on `Step.events`. Top-level snapshot events should
 stay graph-level only, with restore logic remaining backwards-compatible with

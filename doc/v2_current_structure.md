@@ -63,7 +63,8 @@ tests/
 - `PromptIO` — `read_prompt` / `wait_for_stop_signal`
 - `RunSelectionUI` — `request_run_selection`
 - `ApprovalUI` — `request_tool_approval`
-- `PlanClarificationUI` — `request_plan_clarification`，返回 answer/defer/cancel
+- `UserQuestionUI` — `request_user_questions`，返回 ask_user_question 的结构化选择题答案
+- `PlanClarificationUI` — legacy `request_plan_clarification`，返回 answer/defer/cancel；当前 planner 澄清路径使用 `ask_user_question`
 - `PlanReviewUI` — `request_plan_review`，返回 approve/reject/chat/defer/cancel
 - `Screens` — `print_banner` / `print_help` / `print_messages` 等静态屏；除 banner 外都接受 `austere.app.views` 的 view-model dataclass
 - `StatusBar` — `set_status` / `approval_mode_label` / `cycle_approval_mode`

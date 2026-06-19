@@ -34,7 +34,7 @@ austere/core/llm             LLM abstraction and providers
 - headless runtime 装配集中在 `austere.app.factory`，供 SDK 和其他无 UI 嵌入复用。
 - 除 `austere/app/cli.py` 负责构造 `TerminalFrontend` 外，app 层不 import `tui`：只依赖 `austere.app.frontend.Frontend` Protocol。`tui/frontend.py::TerminalFrontend` 是终端实现，`NullFrontend` 是 headless/SDK 默认实现。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 中的 view-model dataclass；`tui/renderer.py` 不允许读 `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`（meta-test 守契约）。
-- plan clarification/review 跨 app↔tui 的数据形状是 `PlanClarificationRequest` / `PlanClarificationResult` 和 `PlanReviewRequest` / `PlanReviewResult`，由 `Frontend.request_plan_clarification()` / `Frontend.request_plan_review()` 承载；它们和工具 approval 是不同协议。
+- 用户问题和 plan review 跨 app↔tui 的数据形状分别通过 `ask_user_question` 的工具回调结果和 `PlanReviewRequest` / `PlanReviewResult` 承载；它们和普通工具 approval 是不同协议。
 - `tui` 只渲染 typed runtime event 和 view model，不实现 provider 策略。
 - `persistence/` 不序列化 graph/LLM/provider/executor。
 
@@ -63,7 +63,7 @@ user input
 
 ReAct 的普通最终回复会进入 `human` pause，而不是 graph completion。`HumanNode` 在没有新用户输入时写入 `awaiting_human` 并返回 `NodeResult(pause=True)`；GraphEngine 记录 `RUN_PAUSED`，snapshot 中保持 `done=false`、`current_node="human"`。下一条普通用户消息由 `AgentRuntimeV2.begin_turn()` 写入 memory，并把 `human_input_ready` 标记为 true，使 graph 从 `human -> gate` 继续。
 
-plan clarification/review 也使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；planner 可先停在 `plan_clarify` 等待必要澄清，再生成计划并停在 `plan_review` 等待 frontend。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。
+plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；planner 可通过 `ask_user_question` 工具请求必要用户决策，回答作为 tool observation 回到 `plan_draft`，再生成计划并停在 `plan_review` 等待 frontend。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。
 
 用户主动停止当前轮的信号从 `Frontend.wait_for_stop_signal()` 进入 app 层。`repl.py` race stop signal 和 graph runner；收到 stop 后写入 `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` 并取消 graph task。`LLMNode` 在流式生成阶段被取消时保存 partial assistant message 和 interrupted metadata；`ToolNode` 在工具阶段被取消时保留已完成 observation，并把当前/剩余工具调用记录为 denied/canceled observation。core 只依赖 `austere.core.runtime.interrupts` 中的 `StrEnum`，不认识 Esc、prompt_toolkit 或任何 TUI 细节。
 
@@ -100,24 +100,17 @@ human -> gate
 `build_plannable_react_graph()` 在 ReAct 图外接一个 planner 子图。普通对话仍从 `gate` 进入；`@planner <task>` 和 `/plan <task>` 从 `plan_draft` 进入。
 
 ```text
-plan_draft -> [plan_tools | plan_clarify | plan_review]
+plan_draft -> [plan_tools | plan_review]
 plan_tools -> plan_draft
-plan_clarify -> plan_draft
 plan_review -> [gate | plan_draft | stop]
 gate -> [llm | compact]
 llm -> [tools | human]
 tools/compact/human -> gate
 ```
 
-`PlanDraftNode` 使用 `LLMStructNode`、planner system prompt、runtime instruction layers 和专用 context builder；`LLMStructNode` 调用 LLM 时传入 `response_format={"type":"json_object"}`。planner 无 tool call 时必须输出 JSON decision：`clarify` 会进入 `PlanClarifyNode` 向用户一次性提出最多 3 个苏格拉底式必要问题，`draft` 会把 JSON 中的 Markdown plan 送到 review。planner context 会先把最近一次 `plan_request` 之前的可见 memory 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`，因此已有 summary 时使用 latest summary + 之后的消息/工具结果），去掉其中的 ReAct system message 后，再投影当前 plan loop 的 planner request、draft/clarification answer/review feedback 以及 `plan_tools` observation。带 `plan_internal=True` 且没有 `react_context=True` 的旧 planner 记录不会进入这个前置上下文。
+`PlanDraftNode` 使用 `LLMStructNode`、planner system prompt、runtime instruction layers 和专用 context builder；`LLMStructNode` 缓冲 planner 正文直到节点完成，不向 UI 流式输出 draft body，也不为该次调用附加 JSON `response_format`。planner 有 tool call 时进入 `plan_tools`；无 tool call 且输出非空时，输出文本就是直接 Markdown plan，并送到 review。需要用户决策或偏好时，planner 调用 `ask_user_question`，由 tool observation 回到 `plan_draft` 继续生成或修订计划。planner context 会先把最近一次 `plan_request` 之前的可见 memory 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`，因此已有 summary 时使用 latest summary + 之后的消息/工具结果），去掉其中的 ReAct system message 后，再投影当前 plan loop 的 planner request、draft/review feedback 以及 `plan_tools` observation。带 `plan_internal=True` 且没有 `react_context=True` 的旧 planner 记录不会进入这个前置上下文。
 
-`PlanToolNode` 复用 `ToolNode`，executor 包装 runtime provider 为 read-only planning provider：只允许 `RiskLevel.SAFE` 和 `RiskLevel.READS_FS` 工具出现在 schema 中，也只允许这些工具被 invoke。允许的只读工具仍继续经过原始 `PolicySet`，因此原策略可以继续 deny 或 require approval。
-
-`PlanClarifyNode` 调用 `Frontend.request_plan_clarification()`：
-
-- answer：把回答写成 `plan_internal=True` 的 user message，路由回 `plan_draft`。
-- defer：pause 在 `plan_clarify`，保留当前问题供 `/resume` 继续。
-- cancel：标记计划 canceled 并结束当前图。
+`PlanToolNode` 复用 `ToolNode`，executor 包装 runtime provider 为 planning provider：只允许 `RiskLevel.SAFE`、`RiskLevel.READS_FS` 和 `RiskLevel.USER_INPUT` 工具出现在 schema 中，也只允许这些工具被 invoke。允许的工具仍继续经过原始 `PolicySet`；`USER_INPUT` 工具必须走用户问题回调，不会被 auto approval 跳过。用户取消或缺少 UI 时，`ask_user_question` 返回 denied observation 并按工具执行控制停止当前 graph。
 
 `PlanReviewNode` 调用 `Frontend.request_plan_review()`：
 
@@ -148,7 +141,7 @@ LLM stream chunks
   -> ContextBuilder projects tool_observation_to_llm_message()
 ```
 
-`LLMNode` 不持有 `ToolExecutor`；它只接收 `ContextWindow.llm_messages` 和 `ContextWindow.llm_tools`，调用 `BaseLLM.generate_stream()` 并组装文本、reasoning 和 tool calls。`LLMStructNode` 是它的结构化输出变体，会对该次调用附加 JSON object `response_format`。
+`LLMNode` 不持有 `ToolExecutor`；它只接收 `ContextWindow.llm_messages` 和 `ContextWindow.llm_tools`，调用 `BaseLLM.generate_stream()` 并组装文本、reasoning 和 tool calls。`LLMStructNode` 复用同一类流聚合逻辑，但会缓冲 assistant 正文而不发 `TEXT_DELTA` / `CONTENT`，用于 plan draft 先进入 review 再展示；它不负责 structured-output kwargs。
 
 `ToolNode` 不实现 policy；它只解析 tool call 参数、构造 `ToolInvocation`、调用 executor，并把 tools 层 audit event 适配为 runtime `EventKind`。
 
@@ -171,7 +164,7 @@ LLM stream chunks
 
 `PolicySet.approval_mode` 是 session-level override，由 frontend（如 Terminal Shift+Tab、`/approval` 命令）在 `manual` / `fs_auto` / `auto` 间切换。executor 和 frontend 共享同一 `PolicySet` 实例，因此切换即时生效，不需要 UI 全局变量。
 
-plan clarification/review 不等于工具 auto-approve。TUI clarification/review 菜单不绑定 Shift+Tab，`NullFrontend.request_plan_clarification()` 默认返回 defer，`NullFrontend.request_plan_review()` 默认返回 cancel，避免无 UI 场景自动执行未审阅计划。
+用户问题和 plan review 不等于普通工具 auto-approve。`RiskLevel.USER_INPUT` 工具不绑定 Shift+Tab auto approve，必须走 user question callback；`NullFrontend` 会拒绝用户问题，`NullFrontend.request_plan_review()` 默认返回 cancel，避免无 UI 场景自动执行未审阅计划。
 
 ## MCP Provider
 

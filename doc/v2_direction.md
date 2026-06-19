@@ -33,7 +33,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - M5 持久化演进：`SQLiteRunStore` 成为默认后端，根 `~/.austere/runs.sqlite3` 只保存索引，真实数据写入 `~/.austere/runs/<run_id>/run.sqlite3` 和 per-run object store；autosave checkpoint 走增量写入，`/runs` 与无参数 `/resume` 的 saved-run 选择从 SQLite 索引记录读取。`FileRunStore` 曾作为 `--run-store file` 的显式 JSON snapshot 后端，后续已移除；`InMemoryRunStore` 可通过 `--run-store memory` 用于纯内存场景。
 - Tool invocation journal 第一版：`ToolNode` / `ToolExecutor` 记录 planned、policy/approval、started 和 terminal 状态；SQLite 后端把 journal 写入 per-run 数据库，根索引只保留 invocation 到 run 的路由；恢复可补 missing terminal observations、标记 `unknown_after_crash`，并保留拒绝路径的 batch/graph 控制语义。
 - Rollback 第一版：新增 `/checkpoints` 和 `/rollback [checkpoint_id|--last-turn] [--force]`，checkpoint snapshot 可恢复 conversation/runtime state；内建 filesystem `write_file` / `update_file` 记录 workspace mutation，支持预览冲突、反向恢复文件内容，并对非可逆外部副作用给出 warning。
-- M6：产品化 planner 子图（`@planner <task>` / `/plan <task>`）；planner 只使用 safe/read-only tools，前端提供独立 clarification 和 plan review，approve 后把批准计划交给 ReAct 执行，clarify/reject/chat 回到 planner 修订。
+- M6：产品化 planner 子图（`@planner <task>` / `/plan <task>`）；planner 只使用 safe/read-only/user-input tools，必要用户决策通过 `ask_user_question` 完成，前端提供独立 plan review，approve 后把批准计划交给 ReAct 执行，用户问题回答/reject/chat 回到 planner 修订。
 - SDK 第一版：新增 `austere/api/` 公共边界，提供 `austere.ask`、`austere.Client`、结构化 result types 和 SDK 错误类型；`austere.app.factory` 负责复用 app 层配置装配 headless runtime。
 
 ## 当前核心原则
@@ -54,7 +54,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - 用户停止当前轮是 `Frontend.wait_for_stop_signal()` 返回的 UI-neutral `StopSignal`；app 层负责取消 graph task 并写入 `RunState.data`，core 节点只读取 `austere.core.runtime.interrupts` 中的状态枚举。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 的 view-model dataclass；tui renderer 不直接读 runtime/memory/provider/persistence 对象，第二种前端（Web/SDK）可以复用同一组 view model。
 - approval 模式是 `PolicySet.approval_mode` 字段，由 `ToolExecutor` 读取；前端只负责在 `manual` / `fs_auto` / `auto` 间切换，不再持有自己的审批模式全局状态。
-- plan clarification 和 plan review 是独立前端协议，不复用工具 approval；`NullFrontend` 对 clarification 默认 defer、对 review 默认 cancel，TUI clarification/review 菜单不绑定 Shift+Tab auto-approve。
+- user-input questions 和 plan review 是独立前端协议，不复用普通工具 approval；`RiskLevel.USER_INPUT` 不会被 auto approval 跳过，`NullFrontend` 对用户问题默认 denied、对 review 默认 cancel，TUI 用户问题/review 菜单不绑定 Shift+Tab auto-approve。
 - plan-mode 内部消息用 `plan_internal=True` metadata 保留在 memory 中，但执行 ReAct context 只接收 `react_context=True` 的批准计划。
 
 ## 当前默认体验
@@ -83,7 +83,7 @@ uv run python -m austere --provider local --model Qwen3.6-27B
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 ```
 
-REPL 中普通输入走 ReAct；`@planner <task>` 和 `/plan <task>` 会进入 planner 子图，必要时先请求澄清，再生成 Markdown 计划并请求审阅，批准后再执行。
+REPL 中普通输入走 ReAct；`@planner <task>` 和 `/plan <task>` 会进入 planner 子图，必要时通过 `ask_user_question` 请求用户决策，再生成 Markdown 计划并请求审阅，批准后再执行。
 
 默认工具组合：host mode 在 POSIX 上启用内建 `safe`、`filesystem`、`bash`，在 Windows 上启用内建 `safe`、`filesystem`、`shell`；sandbox mode 仍走内建第一方 provider。外部 MCP 只在显式传入 `--mcp-config` 且配置中包含 server 时追加。bash sandbox 依赖 Linux `unshare --net`，不可用时会失败而不是降级；Windows `shell` 当前只支持 host 模式。
 

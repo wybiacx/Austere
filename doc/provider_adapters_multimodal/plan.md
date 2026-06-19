@@ -321,7 +321,8 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
   - `stream_options`
 - Anthropic adapter 在 Phase 1 也显式过滤 unsupported `thinking` kwarg；完整支持需要保留并回传
   Anthropic raw `thinking` / `redacted_thinking` blocks。该能力已在 Phase 4 落地。
-- `response_format={"type": "json_object"}` 暂时降级为 prompt/profile 约束，不传给 Anthropic。
+- `response_format={"type": "json_object"}` 不传给 Anthropic；adapter 记录为 unsupported /
+  ignored provider option。
 - Anthropic stream 传输异常和 SSE `type="error"` 按现有 stream interruption 语义映射：
   只在已经产出模型 delta 后包装为 `LLMStreamInterrupted`；若尚未产出 delta，则保留 provider
   error。
@@ -488,7 +489,8 @@ projection 过渡层保留。
 
 状态：已落地。实现集中在 Chat Completions compatibility 拆分、Anthropic Messages adapter
 完整化、新增 OpenAI Responses adapter、`ModelCapabilities` / capability policy，以及
-planner structured output 的 provider-aware 降级路径。测试集中在
+显式 structured-output kwargs 的 provider-aware 降级路径。planner draft 现已改为直接
+Markdown，不依赖 JSON mode。测试集中在
 `tests/test_provider_adapter_phase4.py`，并补充了 runtime / planner regression 覆盖。
 
 已落地内容：
@@ -544,16 +546,17 @@ planner structured output 的 provider-aware 降级路径。测试集中在
   - `reasoning=False` 时也会剥离历史 provider-native reasoning blocks：
     Chat Completions `reasoning` / `reasoning_content` / `reasoning_details`、Anthropic
     `thinking` / `redacted_thinking`、Responses `type="reasoning"` item。
-  - `json_mode=False` 时 `LLMStructNode` 不再传 `response_format={"type":"json_object"}`，
-    并通过 metadata 标记 `prompt_only` 降级。
+  - `json_mode=False` 时，adapter 会过滤或拒绝调用方显式传入的 JSON mode 请求；当前
+    planner draft 路径不再依赖 JSON mode。
   - `parallel_tool_calls=False` 时过滤对应 provider option。
   - `max_output_tokens` 会在 adapter 边界 cap 请求输出 token。
   - `context_window` 会在 runtime start 时 cap token budget。
-- Structured output / planner 已 provider-aware：
-  - 支持 JSON mode 的 provider 继续传 `response_format={"type":"json_object"}`。
-  - 不支持 JSON mode 的 provider 明确走 prompt-only 降级，并写入
-    `message_metadata["structured_output"]`。
-  - acquire 阶段取消不会再因未初始化 structured metadata 覆盖原始 cancellation。
+- Structured output kwargs 已 provider-aware：
+  - 调用方显式传入的 `response_format` 由 adapter 按 provider 能力过滤、翻译或记录
+    ignored kwargs。
+  - planner draft 现在直接输出 Markdown plan；`LLMStructNode` 不再主动传
+    `response_format={"type":"json_object"}`，也不写 `message_metadata["structured_output"]`。
+  - acquire 阶段取消不会因节点内部 metadata 初始化覆盖原始 cancellation。
 - Provider-specific kwargs 透传已收口：
   - OpenAI Responses 不再展开 `extra_body` 为 SDK 顶层未知参数。
   - Responses `response_format` 会从 Chat Completions 风格
@@ -593,8 +596,8 @@ planner structured output 的 provider-aware 降级路径。测试集中在
   - JSON mode / structured output
   - parallel tool calls
   - max context / max output
-- `response_format={"type":"json_object"}`、planner JSON 输出、reasoning effort 等从全局 kwargs
-  透传改为 capability-aware provider option。
+- `response_format={"type":"json_object"}`、reasoning effort 等从全局 kwargs 透传改为
+  capability-aware provider option；planner draft 不再使用 JSON 输出协议。
 
 不改：
 
@@ -604,7 +607,8 @@ planner structured output 的 provider-aware 降级路径。测试集中在
 
 - 每个 adapter 有独立 request serializer、response parser、stream parser、参数过滤测试。
 - provider-specific raw fields 不进入 core 主模型。
-- planner/structured output 在不支持 JSON mode 的 provider 上有明确降级路径和测试。
+- 显式 structured-output kwargs 在不支持 JSON mode 的 provider 上有明确过滤/降级路径和测试；
+  planner direct Markdown draft 路径不依赖 JSON mode。
 
 当前验证：
 
@@ -1041,8 +1045,9 @@ raw fixture 回归时，才应重新评估是否启动本阶段。
 ### Structured output / planner
 
 - `response_format={"type":"json_object"}` 不被原样传给 Anthropic。
-- 不支持 JSON mode 的 provider 通过 prompt/profile 约束或 explicit unsupported 降级。
-- planner JSON 输出路径对 Anthropic/OpenAI Responses 有测试覆盖。
+- 不支持 JSON mode 的 provider 通过 capability-aware filtering 或 explicit unsupported 降级。
+- planner direct Markdown draft / no-`response_format` 路径有测试覆盖；adapter
+  `response_format` 转换测试独立覆盖显式 structured-output kwargs。
 
 ### Anthropic extended thinking
 

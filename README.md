@@ -250,7 +250,7 @@ uv run pytest
 | `/stats` | 当前 run / step / token 统计 |
 | `/compact` | 下一轮强制 compact（`SummarizeNode` 压缩历史） |
 | `/summary` | 打印最近一次 summary |
-| `@planner <task>`, `/plan <task>` | 先进入 planner；必要时请求澄清，再生成 Markdown 计划进入审阅；批准后按计划执行，澄清/拒绝/聊天会回到 planner 修订 |
+| `@planner <task>`, `/plan <task>` | 先进入 planner；必要时通过选择题请求用户决策，再生成 Markdown 计划进入审阅；批准后按计划执行，用户回答/拒绝/聊天会回到 planner 修订 |
 | `/tools` | 列出可用工具 |
 | `/save` | 把当前 run 写到磁盘快照 |
 | `/runs` | 列出最近的已保存 run 快照，包含状态、节点、summary、workspace 和坏快照错误 |
@@ -264,7 +264,7 @@ uv run pytest
 
 `Shift+Tab` 也能切换审批模式；在审批菜单里，如果切换后的模式覆盖当前工具调用，会自动批准当前调用。`Ctrl+L` 可清空当前输入框内容，不会清空对话；清空对话仍使用 `/clear`。
 
-`@planner` / `/plan` 的澄清/审阅菜单独立于工具审批：澄清会一次性展示最多 3 个必要问题，空回答会 defer；审阅可选 approve、reject with feedback、chat with planner，按 `Esc` / `Ctrl-C` 会 defer 并保留在当前澄清或审阅节点，之后可 `/resume` 继续。规划阶段会用普通 ReAct 的自适应上下文策略投影当前 planner 请求之前的可见对话，并只暴露 safe / read-only 工具（例如 filesystem 的 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`preview_update_file`），且继续遵守原始 `PolicySet`；写文件、执行代码、联网等工具不会在 planner 中可用。planner 无工具调用时输出结构化 JSON decision：`clarify` 会进入澄清，`draft` 会把 Markdown plan 送入审阅。计划批准后，只有“用户批准的计划”会进入执行 agent 的 ReAct 上下文，planner 草稿、澄清回答、反馈和只读工具结果会作为 plan internal history 保留但不会污染执行上下文。
+`@planner` / `/plan` 的用户问题和审阅菜单独立于普通工具审批：需要用户决策时，planner 会通过 `ask_user_question` 发起单选/多选问题；用户取消或 headless 无 UI 时会停止当前 plan graph。审阅可选 approve、reject with feedback、chat with planner，按 `Esc` / `Ctrl-C` 会 defer 并保留在当前审阅节点，之后可 `/resume` 继续。规划阶段会用普通 ReAct 的自适应上下文策略投影当前 planner 请求之前的可见对话，并只暴露 safe / read-only / user-input 工具（例如 filesystem 的 `read_file` 和 `ask_user_question`），且继续遵守原始 `PolicySet`；写文件、执行代码、联网等工具不会在 planner 中可用。planner 无工具调用时直接输出 Markdown plan 并送入审阅。计划批准后，只有“用户批准的计划”会进入执行 agent 的 ReAct 上下文，planner 草稿、用户问题回答、反馈和只读工具结果会作为 plan internal history 保留但不会污染执行上下文。
 
 执行中的普通模型回复或工具调用可以按 `Esc` 请求停止当前轮。停止会保留已经生成的可见回复，并用结构化 metadata 标记为 interrupted；如果停止发生在工具调用中，已完成的工具结果会保留，当前和剩余工具调用会记录为 denied/canceled observation。审批菜单自己也支持 `Esc` / `Ctrl-C` 取消审批，不会和整轮 stop listener 抢终端输入。
 
@@ -365,7 +365,7 @@ run 持久化默认使用 SQLite。根目录只保留 `~/.austere/runs.sqlite3` 
 
 ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human` pause：快照中 `done=false`、`current_node="human"`，`/runs` 会显示 `waiting`。这类 run 加载后不会自动 `/resume`，需要输入下一条普通消息继续对话。已完成的历史 run 可以用 `/prune-runs --done` 清理；单个 run 可以用 `/delete-run <RUN_ID>` 删除。
 
-规划澄清/审阅是独立的前端协议：`@planner` / `/plan` 从 `plan_draft` 开始，planner 可先进入 `current_node="plan_clarify"` 请求必要澄清，再进入 `current_node="plan_review"` 请求前端审阅。`NullFrontend` 的 plan clarification 默认 defer，plan review 默认 cancel，因此 headless 场景不会自动批准执行未审阅计划。TUI 澄清空回答或 Ctrl-C、审阅 Esc/Ctrl-C 都会返回 defer 并保留当前 pause；之后可 `/resume` 继续，普通新输入会取消 active plan 并按普通 ReAct 输入继续。
+用户问题/计划审阅是独立的前端协议：`@planner` / `/plan` 从 `plan_draft` 开始，planner 可通过 `ask_user_question` 请求必要用户决策；回答作为 tool observation 回到 `plan_draft`，随后进入 `current_node="plan_review"` 请求前端审阅。`NullFrontend` 会拒绝用户问题，plan review 默认 cancel，因此 headless 场景不会自动批准执行未审阅计划。TUI 用户问题取消会停止当前 plan graph，审阅 Esc/Ctrl-C 会返回 defer 并保留当前 pause；之后可 `/resume` 继续，普通新输入会取消 active plan 并按普通 ReAct 输入继续。
 
 ### 环境变量
 
@@ -514,7 +514,7 @@ async def main():
     print(run.state.current_node)  # 普通最终回复后通常是 "human"，等待下一条用户输入
 
     plan_run = await run_plan_v2(runtime, "先规划再实现这个任务", frontend)
-    print(plan_run.state.current_node)  # NullFrontend 澄清默认 defer，审阅默认 cancel
+    print(plan_run.state.current_node)  # NullFrontend 用户问题默认 denied，审阅默认 cancel
 
 
 asyncio.run(main())
@@ -524,7 +524,7 @@ asyncio.run(main())
 
 ## 已知限制
 
-- resume 粒度是 node boundary，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续，而不是直接 `/resume`。plan clarification/review 需要前端回调，headless clarification 默认 defer、review 默认 cancel。
+- resume 粒度是 node boundary，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续，而不是直接 `/resume`。plan user questions/review 需要前端回调，headless user questions 默认 denied、review 默认 cancel。
 - rollback 只能精确撤销 first-party filesystem `write_file` / `update_file` 记录到的 workspace mutation；执行命令、网络、危险工具或第三方写入造成的外部副作用只会提示为 unknown side effects。
 - 手动停止 LLM stream 会保存 partial assistant message 和 interrupted metadata，但恢复仍从下一个用户输入或 node boundary 语义继续，不做 token 级续写。
 - 工具调用 journal 能区分未开始、已完成但未写入 memory、以及已开始但结果未知的调用；它会避免自动重试 unknown 调用，但仍不保证外部副作用工具的 exactly-once 语义。
