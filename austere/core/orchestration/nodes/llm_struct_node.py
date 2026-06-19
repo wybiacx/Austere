@@ -20,18 +20,16 @@ from austere.core.runtime.interrupts import InterruptMessage, InterruptReason, I
 from austere.core.runtime.step import Usage
 from austere.core.tools.call import ToolCall
 
-JSON_OBJECT_RESPONSE_FORMAT = {"type": "json_object"}
-
 
 class LLMStructNode:
-    """LLM node for machine-readable JSON-object assistant output."""
+    """Plan-mode LLM node that buffers assistant text until the node completes."""
 
     def __init__(
         self,
         id: str,
         model_router: ModelRouter,
         *,
-        purpose: str = "structured_json",
+        purpose: str = "plan_draft",
         outcome_extractor: Callable[[str], str] | None = None,
     ):
         self.id = id
@@ -48,16 +46,10 @@ class LLMStructNode:
         usage: dict[str, Any] | None = None
         tools = ctx.window.llm_tools
         llm_messages = resolve_artifact_images_for_llm(ctx.window.llm_messages, ctx.artifacts)
-        structured_metadata: dict[str, Any] = {}
 
         try:
             llm = await self.model_router.acquire(self.id, self.purpose)
-            stream_kwargs, structured_metadata = _structured_output_kwargs(llm)
-            async for chunk in llm.generate_stream(
-                llm_messages,
-                tools or None,
-                **stream_kwargs,
-            ):
+            async for chunk in llm.generate_stream(llm_messages, tools or None):
                 if chunk.delta_type == "text":
                     content += chunk.text
                 elif chunk.delta_type == "reasoning":
@@ -86,7 +78,7 @@ class LLMStructNode:
                 message = _interrupted_message(content, reasoning, reasoning_metadata, reasoning_details)
                 return NodeResult(
                     llm_messages=[message],
-                    message_metadata={0: {**structured_metadata, **_interrupted_metadata(content, reason)}},
+                    message_metadata={0: _interrupted_metadata(content, reason)},
                     usage=Usage.from_dict(usage or {}),
                     output_text=content,
                     reasoning=reasoning,
@@ -99,7 +91,7 @@ class LLMStructNode:
             message = _stream_interrupted_message(content, reasoning, reasoning_metadata, reasoning_details)
             return NodeResult(
                 llm_messages=[message],
-                message_metadata={0: {**structured_metadata, **_stream_interrupted_metadata(content, reason)}},
+                message_metadata={0: _stream_interrupted_metadata(content, reason)},
                 usage=Usage.from_dict(usage or {}),
                 output_text=content,
                 reasoning=reasoning,
@@ -129,7 +121,6 @@ class LLMStructNode:
         outcome = self.outcome_extractor(content) if self.outcome_extractor else ""
         return NodeResult(
             llm_messages=[message] if _is_legal_llm_message(message) else [],
-            message_metadata={0: structured_metadata} if structured_metadata and _is_legal_llm_message(message) else {},
             usage=Usage.from_dict(usage or {}),
             output_text=content,
             reasoning=reasoning,
@@ -198,15 +189,3 @@ def _stream_interrupted_metadata(content: str, reason: str) -> dict[str, Any]:
         "reason": reason,
         "source": "provider_stream",
     }
-
-
-def _structured_output_kwargs(llm) -> tuple[dict[str, Any], dict[str, Any]]:
-    json_mode = getattr(getattr(llm, "capabilities", None), "json_mode", None)
-    if json_mode is False:
-        return {}, {
-            "structured_output": {
-                "mode": "prompt_only",
-                "reason": "provider_json_mode_unsupported",
-            }
-        }
-    return {"response_format": JSON_OBJECT_RESPONSE_FORMAT}, {}

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import inspect
-import json
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any
@@ -12,7 +11,7 @@ from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
 from austere.core.orchestration.nodes.tool_node import ToolNode
-from austere.core.prompts.catalog import APPROVED_PLAN_MESSAGE, PLAN_DECISION_REPAIR_MESSAGE
+from austere.core.prompts.catalog import APPROVED_PLAN_MESSAGE
 from austere.core.runtime.plan import (
     PlanClarificationAction,
     PlanClarificationQuestion,
@@ -42,7 +41,7 @@ PlanClarificationCallback = Callable[
 class PlanDraftNode:
     def __init__(self, id: str, model_router: ModelRouter):
         self.id = id
-        self._llm_node = LLMStructNode(id, model_router, purpose="plan_json")
+        self._llm_node = LLMStructNode(id, model_router, purpose="plan_draft")
 
     async def run(self, ctx: NodeContext) -> NodeResult:
         mark_plan_drafting(ctx.state)
@@ -55,30 +54,16 @@ class PlanDraftNode:
             result.outcome = "tools"
             return result
 
-        try:
-            decision = _parse_plan_decision(result.output_text)
-        except ValueError as exc:
-            if _consume_decision_parse_retry(ctx.state):
-                message = _user_message(PLAN_DECISION_REPAIR_MESSAGE.format(error=exc))
-                index = len(result.llm_messages)
-                result.llm_messages.append(message)
-                result.message_metadata[index] = {"plan_internal": True}
-                result.output_text = f"planner decision parse failed: {exc}"
-                result.outcome = "retry"
-                return result
-            if not result.output_text.strip():
-                mark_plan_canceled(ctx.state, "planner returned empty structured output")
-                result.output_text = "planner returned empty structured output"
-                result.stop = True
-                result.outcome = "canceled"
-                return result
-            store_plan_draft(ctx.state, result.output_text)
-            result.outcome = "review"
+        plan_text = result.output_text.strip()
+        if not plan_text:
+            mark_plan_canceled(ctx.state, "planner returned empty output")
+            result.output_text = "planner returned empty output"
+            result.stop = True
+            result.outcome = "canceled"
             return result
 
-        _reset_decision_parse_retry(ctx.state)
-        store_plan_draft(ctx.state, decision["plan"])
-        result.output_text = decision["plan"]
+        store_plan_draft(ctx.state, plan_text)
+        result.output_text = plan_text
         result.outcome = "review"
         return result
 
@@ -276,107 +261,6 @@ def _message_result(
     )
 
 
-def _parse_plan_decision(text: str) -> dict[str, Any]:
-    errors: list[str] = []
-    for payload in _json_payload_candidates(text):
-        try:
-            data = json.loads(payload)
-        except json.JSONDecodeError as exc:
-            errors.append(f"invalid JSON: {exc.msg}")
-            continue
-        try:
-            return _coerce_plan_decision(data)
-        except ValueError as exc:
-            errors.append(str(exc))
-    if errors:
-        raise ValueError(errors[-1])
-    raise ValueError("invalid JSON: empty planner output")
-
-
-def _coerce_plan_decision(data: Any) -> dict[str, Any]:
-    if not isinstance(data, dict):
-        raise ValueError("decision payload must be a JSON object")
-
-    decision = str(data.get("decision") or "").strip().lower()
-    if decision == "draft":
-        plan = str(data.get("plan") or "").strip()
-        if not plan:
-            raise ValueError("draft decision requires a non-empty plan")
-        return {"decision": "draft", "questions": [], "plan": plan}
-    if decision == "clarify":
-        raise ValueError("planner must call ask_user_question instead of returning a clarify decision")
-    raise ValueError("decision must be 'draft'")
-
-
-def _json_payload_candidates(text: str):
-    stripped = text.strip()
-    seen: set[str] = set()
-    for payload in [*_fenced_json_blocks(stripped), *_json_object_candidates(stripped), stripped]:
-        candidate = payload.strip()
-        if candidate and candidate not in seen:
-            seen.add(candidate)
-            yield candidate
-
-
-def _fenced_json_blocks(text: str) -> list[str]:
-    blocks: list[str] = []
-    lines = text.splitlines()
-    index = 0
-    while index < len(lines):
-        opener = lines[index].strip().lower()
-        if opener not in {"```", "```json"}:
-            index += 1
-            continue
-        start = index + 1
-        index = start
-        while index < len(lines):
-            if lines[index].strip() == "```":
-                blocks.append("\n".join(lines[start:index]))
-                break
-            index += 1
-        index += 1
-    return blocks
-
-
-def _json_object_candidates(text: str) -> list[str]:
-    candidates: list[str] = []
-    start = text.find("{")
-    while start >= 0:
-        end = _json_object_end(text, start)
-        if end is not None:
-            candidates.append(text[start:end])
-            start = text.find("{", end)
-        else:
-            start = text.find("{", start + 1)
-    return candidates
-
-
-def _json_object_end(text: str, start: int) -> int | None:
-    depth = 0
-    in_string = False
-    escaped = False
-    for index in range(start, len(text)):
-        char = text[index]
-        if in_string:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-            continue
-
-        if char == '"':
-            in_string = True
-        elif char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0:
-                return index + 1
-    return None
-
-
 def _parse_clarification_questions(value: Any) -> list[PlanClarificationQuestion]:
     if not isinstance(value, list):
         return []
@@ -395,17 +279,3 @@ def _parse_clarification_questions(value: Any) -> list[PlanClarificationQuestion
 
 def _plan_questions(plan: dict[str, Any]) -> list[PlanClarificationQuestion]:
     return _parse_clarification_questions(plan.get("clarification_questions"))
-
-
-def _consume_decision_parse_retry(state: Any) -> bool:
-    plan = get_plan_state(state)
-    retries = int(plan.get("decision_parse_retries") or 0)
-    if retries >= 1:
-        plan["decision_parse_retries"] = 0
-        return False
-    plan["decision_parse_retries"] = retries + 1
-    return True
-
-
-def _reset_decision_parse_retry(state: Any) -> None:
-    get_plan_state(state)["decision_parse_retries"] = 0

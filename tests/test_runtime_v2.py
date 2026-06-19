@@ -345,7 +345,7 @@ async def test_llm_node_user_stop_suppresses_partial_message():
 
 
 @pytest.mark.asyncio
-async def test_llm_struct_node_requests_json_object_response_format():
+async def test_llm_struct_node_buffers_text_without_json_response_format():
     runtime = _make_runtime()
     llm = RecordingStructLLM()
     node = LLMStructNode("plan_draft", SingleModelRouter(llm))
@@ -365,7 +365,7 @@ async def test_llm_struct_node_requests_json_object_response_format():
     result = await node.run(ctx)
 
     assert result.output_text == '{"ok":true}'
-    assert llm.calls[0][2]["response_format"] == {"type": "json_object"}
+    assert "response_format" not in llm.calls[0][2]
     assert [kind for kind, _payload in events if kind in {EventKind.TEXT_DELTA, EventKind.CONTENT}] == []
 
 
@@ -403,7 +403,7 @@ async def test_llm_struct_node_materializes_artifact_images_before_provider_call
 
 
 @pytest.mark.asyncio
-async def test_llm_struct_node_degrades_when_provider_lacks_json_mode():
+async def test_llm_struct_node_does_not_emit_structured_output_metadata_without_json_mode():
     runtime = _make_runtime()
     llm = PromptOnlyStructLLM()
     node = LLMStructNode("plan_draft", SingleModelRouter(llm))
@@ -423,14 +423,7 @@ async def test_llm_struct_node_degrades_when_provider_lacks_json_mode():
 
     assert result.output_text == '{"ok":true}'
     assert "response_format" not in llm.calls[0][2]
-    assert result.message_metadata == {
-        0: {
-            "structured_output": {
-                "mode": "prompt_only",
-                "reason": "provider_json_mode_unsupported",
-            }
-        }
-    }
+    assert result.message_metadata == {}
 
 
 @pytest.mark.asyncio

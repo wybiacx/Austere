@@ -148,8 +148,6 @@ class PlanDraftContextBuilder(ContextBuilder):
 def _plan_draft_route(run: Run, _current: str, _result: NodeResult) -> str:
     if run.state.pending_tool_calls:
         return "tools"
-    if _result.outcome == "retry":
-        return "retry"
     return "review"
 
 
@@ -283,7 +281,7 @@ def build_plannable_react_graph(
             ConditionalRoute(
                 "plan_draft",
                 _plan_draft_route,
-                {"tools": "plan_tools", "retry": "plan_draft", "review": "plan_review"},
+                {"tools": "plan_tools", "review": "plan_review"},
                 name="plan_draft_route",
             ),
             ConditionalRoute(

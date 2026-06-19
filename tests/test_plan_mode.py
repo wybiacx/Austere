@@ -146,7 +146,7 @@ class RecordingUserQuestionFrontend(NullFrontend):
 
 
 def _draft_decision(plan: str) -> str:
-    return json.dumps({"decision": "draft", "questions": [], "plan": plan})
+    return plan
 
 
 def _provider(calls: list[str] | None = None) -> LocalToolProvider:
@@ -291,13 +291,22 @@ async def test_plan_graph_clarifies_before_first_draft_and_then_executes():
     planner_kwargs = [kwargs for system, _messages, _tools, kwargs in llm.calls if "planner sub-agent" in system]
     final_planner_context = "\n".join(str(llm_text(message) or "") for message in planner_calls[-1])
     assert "prefer low risk" in final_planner_context
-    assert all(kwargs["response_format"] == {"type": "json_object"} for kwargs in planner_kwargs)
+    assert all("response_format" not in kwargs for kwargs in planner_kwargs)
 
     react_window = await graph.context_builder.build(run.memory, node_id="llm", run_id=run.id)
     react_context = "\n".join(str(llm_text(message) or "") for message in react_window.llm_messages)
     assert "Plan\n1. Inspect\n2. Roll out safely" in react_context
     assert "prefer low risk" not in react_context
     assert "What risk level should the migration prefer?" not in react_context
+
+
+def test_plan_draft_route_does_not_expose_legacy_retry_path(tmp_path):
+    runtime = _runtime(tmp_path)
+    graph = build_plannable_react_graph(runtime.model_router, runtime.executor)
+
+    route = next(route for route in graph.graph.conditional_routes if route.name == "plan_draft_route")
+
+    assert route.path_map == {"tools": "plan_tools", "review": "plan_review"}
 
 
 @pytest.mark.asyncio
@@ -601,29 +610,19 @@ async def test_headless_plan_user_question_denial_does_not_hang(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_plan_decision_invalid_json_retries_and_accepts_fenced_json(tmp_path):
-    class InvalidThenFencedJsonLLM:
-        def __init__(self):
-            self.planner_calls = 0
-
+async def test_plan_draft_accepts_direct_markdown(tmp_path):
+    class MarkdownPlanLLM:
         async def generate_stream(self, messages, tools=None, **kwargs):
             system = llm_text(messages[0])
             if "planner sub-agent" in system:
-                self.planner_calls += 1
-                if self.planner_calls == 1:
-                    yield StreamChunk(delta_type="text", text="not json")
-                else:
-                    yield StreamChunk(
-                        delta_type="text",
-                        text='```json\n{"decision":"draft","questions":[],"plan":"Plan\\n1. Repair"}\n```',
-                    )
+                yield StreamChunk(delta_type="text", text="Plan\n1. Inspect\n2. Execute")
             else:
                 yield StreamChunk(delta_type="text", text="done")
             yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
     reviews = []
-    runtime = _runtime(tmp_path, llm=InvalidThenFencedJsonLLM())
-    runtime.begin_plan_turn("repair parser output")
+    runtime = _runtime(tmp_path, llm=MarkdownPlanLLM())
+    runtime.begin_plan_turn("draft markdown directly")
     graph = build_plannable_react_graph(
         runtime.model_router,
         runtime.executor,
@@ -632,68 +631,28 @@ async def test_plan_decision_invalid_json_retries_and_accepts_fenced_json(tmp_pa
 
     await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
 
-    assert reviews[0].plan_text == "Plan\n1. Repair"
-    assert [step.output.outcome for step in runtime.run.state.steps[:2]] == ["retry", "review"]
-    rendered = "\n".join(str(llm_text(item.content) or "") for item in runtime.memory.items() if item.kind == "message")
-    assert "Planner output was not a valid structured decision." in rendered
-
-
-@pytest.mark.asyncio
-async def test_plan_decision_accepts_plan_with_inline_json_code_fence(tmp_path):
-    class InlineFencePlanLLM:
-        def __init__(self):
-            self.planner_calls = 0
-
-        async def generate_stream(self, messages, tools=None, **kwargs):
-            system = llm_text(messages[0])
-            if "planner sub-agent" in system:
-                self.planner_calls += 1
-                if self.planner_calls == 1:
-                    yield StreamChunk(delta_type="text", text="not json")
-                else:
-                    fence = "`" * 3
-                    plan = f'Plan before {fence}json {{"key": "value"}} {fence} Plan after'
-                    payload = json.dumps({"decision": "draft", "questions": [], "plan": plan})
-                    yield StreamChunk(delta_type="text", text=f"{fence}json\n{payload}\n{fence}")
-            else:
-                yield StreamChunk(delta_type="text", text="done")
-            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
-
-    reviews = []
-    runtime = _runtime(tmp_path, llm=InlineFencePlanLLM())
-    runtime.begin_plan_turn("repair parser output with inline fence")
-    graph = build_plannable_react_graph(
-        runtime.model_router,
-        runtime.executor,
-        plan_review_callback=lambda request: reviews.append(request) or PlanReviewResult(action="approve"),
-    )
-
-    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
-
-    assert reviews[0].plan_text == 'Plan before ```json {"key": "value"} ``` Plan after'
-    assert [step.output.outcome for step in runtime.run.state.steps[:2]] == ["retry", "review"]
+    assert reviews[0].plan_text == "Plan\n1. Inspect\n2. Execute"
+    assert runtime.run.state.steps[0].output.outcome == "review"
     assert runtime.run.state.data["plan"]["current"] == reviews[0].plan_text
 
 
 @pytest.mark.asyncio
-async def test_plan_decision_prefers_fenced_json_over_preceding_schema_braces(tmp_path):
-    class SchemaThenFencedPlanLLM:
+async def test_plan_draft_preserves_markdown_with_json_code_fence(tmp_path):
+    class MarkdownWithJsonFenceLLM:
         async def generate_stream(self, messages, tools=None, **kwargs):
             system = llm_text(messages[0])
             if "planner sub-agent" in system:
-                fence = "`" * 3
-                payload = json.dumps({"decision": "draft", "questions": [], "plan": "Plan\n1. Inspect"})
                 yield StreamChunk(
                     delta_type="text",
-                    text=f"Use schema {{decision, questions, plan}}.\n{fence}json\n{payload}\n{fence}",
+                    text='Plan\n```json\n{"key": "value"}\n```\n1. Keep the example',
                 )
             else:
                 yield StreamChunk(delta_type="text", text="done")
             yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
     reviews = []
-    runtime = _runtime(tmp_path, llm=SchemaThenFencedPlanLLM())
-    runtime.begin_plan_turn("repair parser output with schema prefix")
+    runtime = _runtime(tmp_path, llm=MarkdownWithJsonFenceLLM())
+    runtime.begin_plan_turn("draft markdown with json example")
     graph = build_plannable_react_graph(
         runtime.model_router,
         runtime.executor,
@@ -702,44 +661,13 @@ async def test_plan_decision_prefers_fenced_json_over_preceding_schema_braces(tm
 
     await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
 
-    assert reviews[0].plan_text == "Plan\n1. Inspect"
+    assert reviews[0].plan_text == 'Plan\n```json\n{"key": "value"}\n```\n1. Keep the example'
     assert runtime.run.state.steps[0].output.outcome == "review"
     assert runtime.run.state.data["plan"]["current"] == reviews[0].plan_text
 
 
 @pytest.mark.asyncio
-async def test_plan_decision_second_invalid_json_falls_back_to_raw_draft(tmp_path):
-    class AlwaysInvalidPlanLLM:
-        def __init__(self):
-            self.planner_calls = 0
-
-        async def generate_stream(self, messages, tools=None, **kwargs):
-            system = llm_text(messages[0])
-            if "planner sub-agent" in system:
-                self.planner_calls += 1
-                text = "not json" if self.planner_calls == 1 else "Raw fallback plan"
-                yield StreamChunk(delta_type="text", text=text)
-            else:
-                yield StreamChunk(delta_type="text", text="done")
-            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
-
-    reviews = []
-    runtime = _runtime(tmp_path, llm=AlwaysInvalidPlanLLM())
-    runtime.begin_plan_turn("fallback parser output")
-    graph = build_plannable_react_graph(
-        runtime.model_router,
-        runtime.executor,
-        plan_review_callback=lambda request: reviews.append(request) or PlanReviewResult(action="approve"),
-    )
-
-    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
-
-    assert reviews[0].plan_text == "Raw fallback plan"
-    assert runtime.run.state.data["plan"]["current"] == "Raw fallback plan"
-
-
-@pytest.mark.asyncio
-async def test_plan_decision_repeated_empty_structured_output_cancels(tmp_path):
+async def test_plan_draft_empty_output_cancels(tmp_path):
     class EmptyPlanLLM:
         async def generate_stream(self, messages, tools=None, **kwargs):
             yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
@@ -759,7 +687,7 @@ async def test_plan_decision_repeated_empty_structured_output_cancels(tmp_path):
     assert runtime.run.state.done is True
     assert runtime.run.state.current_node is None
     assert runtime.run.state.data["plan"]["status"] == "canceled"
-    assert runtime.run.state.data["plan"]["cancel_reason"] == "planner returned empty structured output"
+    assert runtime.run.state.data["plan"]["cancel_reason"] == "planner returned empty output"
 
 
 @pytest.mark.asyncio

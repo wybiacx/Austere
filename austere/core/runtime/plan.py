@@ -69,7 +69,6 @@ def init_plan_state(state: Any, request: str) -> dict[str, Any]:
         "clarification_round": 0,
         "clarification_questions": [],
         "clarification_answers": [],
-        "decision_parse_retries": 0,
     }
     state.data[PlanStateKey.PLAN.value] = plan
     return plan
@@ -102,7 +101,6 @@ def store_plan_draft(state: Any, text: str) -> dict[str, Any]:
     plan["status"] = "review"
     plan["current"] = text
     plan["version"] = int(plan.get("version") or 0) + 1
-    plan["decision_parse_retries"] = 0
     return plan
 
 
@@ -118,7 +116,6 @@ def store_plan_clarification_questions(
     plan["clarification_questions"] = [
         {"id": question.id, "question": question.question, "why": question.why} for question in questions
     ]
-    plan["decision_parse_retries"] = 0
     return plan
 
 

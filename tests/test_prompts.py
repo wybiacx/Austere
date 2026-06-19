@@ -383,6 +383,9 @@ def test_planner_profile_requires_executable_markdown_plan_structure():
     rendered = llm_text(messages[0])
 
     assert "unstated design decisions" in rendered
+    assert "direct\n  Markdown" in rendered
+    assert "output only the Markdown plan" in rendered
+    assert "Do not wrap it in\n  JSON" in rendered
     assert "executable Markdown" in rendered
     assert "Context, Implementation, Verification, and Risks /" in rendered
     assert "recommended approach" in rendered
@@ -390,3 +393,6 @@ def test_planner_profile_requires_executable_markdown_plan_structure():
     assert "key files, modules, or subsystems" in rendered
     assert "existing project patterns" in rendered
     assert "end-to-end verification" in rendered
+    assert '"decision":"draft"' not in rendered
+    assert '"questions":[]' not in rendered
+    assert "Planner output was not a valid structured decision" not in rendered
