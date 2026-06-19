@@ -45,6 +45,15 @@ from austere.core.tools.providers.first_party import FirstPartyToolConfig, build
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig
 from austere.core.tools.shared.calc import calculator
+from austere.core.tools.user_question import (
+    ASK_USER_QUESTION_CUSTOM_OPTION_ID,
+    ASK_USER_QUESTION_DONE_OPTION_ID,
+    ASK_USER_QUESTION_SCHEMA,
+    ASK_USER_QUESTION_TOOL,
+    AskUserQuestionResult,
+    ask_user_question,
+    preflight_ask_user_question,
+)
 from tests.llm_helpers import llm_from_dict, llm_text
 
 
@@ -243,6 +252,8 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     kill_tool = "shell_kill" if os.name == "nt" else "bash_kill"
 
     assert definitions["calculator"].risk == RiskLevel.SAFE
+    assert definitions[ASK_USER_QUESTION_TOOL].risk == RiskLevel.USER_INPUT
+    assert "answers" not in definitions[ASK_USER_QUESTION_TOOL].schema["properties"]
     assert definitions["web_search"].risk == RiskLevel.NETWORK
     assert definitions["read_file"].risk == RiskLevel.READS_FS
     assert definitions["write_file"].risk == RiskLevel.WRITES_FS
@@ -280,6 +291,174 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     list_directory_path = definitions["list_directory"].schema["properties"]["path"]["description"]
     assert "Absolute path" in list_directory_path
     assert "directory" in list_directory_path
+
+
+def test_ask_user_question_preflight_validates_schema():
+    assert preflight_ask_user_question([]).status == "invalid"
+    assert preflight_ask_user_question([{"id": "q1"}]).status == "invalid"
+    assert (
+        preflight_ask_user_question(
+            [
+                {
+                    "id": "q1",
+                    "question": "Choose?",
+                    "mode": "single",
+                    "options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+                }
+            ]
+        ).status
+        == "ok"
+    )
+
+
+@pytest.mark.parametrize("option_id", [ASK_USER_QUESTION_CUSTOM_OPTION_ID, ASK_USER_QUESTION_DONE_OPTION_ID])
+def test_ask_user_question_preflight_rejects_reserved_option_ids(option_id):
+    preflight = preflight_ask_user_question(
+        [
+            {
+                "id": "q1",
+                "question": "Choose?",
+                "mode": "multiple",
+                "options": [{"id": option_id, "label": "Reserved"}, {"id": "b", "label": "B"}],
+            }
+        ]
+    )
+
+    assert preflight.status == "invalid"
+    assert preflight.message == "questions[1].options[1].id is reserved for UI controls."
+
+
+def _ask_user_question_arguments() -> dict:
+    return {
+        "questions": [
+            {
+                "id": "q1",
+                "question": "Choose?",
+                "mode": "single",
+                "options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+            }
+        ]
+    }
+
+
+def _ask_user_question_provider() -> LocalToolProvider:
+    provider = LocalToolProvider()
+    provider.register(
+        ASK_USER_QUESTION_TOOL,
+        "Ask.",
+        ASK_USER_QUESTION_SCHEMA,
+        ask_user_question,
+        risk=RiskLevel.USER_INPUT,
+        preflight=preflight_ask_user_question,
+    )
+    return provider
+
+
+@pytest.mark.asyncio
+async def test_ask_user_question_executor_requires_callback_even_with_auto_approval():
+    provider = _ask_user_question_provider()
+    called = []
+
+    async def answer(invocation):
+        called.append(invocation)
+        return AskUserQuestionResult(
+            answered=True,
+            answers={
+                "q1": {
+                    "mode": "single",
+                    "selected": ["a"],
+                    "custom": "",
+                    "text": "A",
+                }
+            },
+        )
+
+    executor = ToolExecutor(
+        provider,
+        policy=PolicySet(approval_mode=ApprovalMode.AUTO),
+        approval_callback=lambda _invocation: False,
+        user_question_callback=answer,
+    )
+    result = await _run_single_tool_node(
+        executor,
+        tool_name=ASK_USER_QUESTION_TOOL,
+        arguments=json.dumps(_ask_user_question_arguments()),
+    )
+
+    observation = result.tool_observations[0]
+    assert called
+    assert observation.result.status == "ok"
+    assert observation.result.data["answers"]["q1"]["selected"] == ["a"]
+    assert "_answers" not in observation.arguments
+
+
+@pytest.mark.asyncio
+async def test_ask_user_question_executor_fails_safe_without_callback():
+    provider = _ask_user_question_provider()
+
+    journal = InMemoryToolInvocationJournal()
+    result = await _run_single_tool_node(
+        ToolExecutor(provider, journal=journal),
+        tool_name=ASK_USER_QUESTION_TOOL,
+        arguments=json.dumps(_ask_user_question_arguments()),
+    )
+
+    observation = result.tool_observations[0]
+    assert observation.result.status == "denied"
+    assert "requires user input" in observation.result.text
+    assert result.stop is True
+    record = journal.get(
+        build_invocation_id(run_id="run-journal", step_id="step-tools", tool_call_id="call_1", batch_index=0)
+    )
+    assert record is not None
+    assert record.continue_batch is False
+    assert record.continue_graph is False
+
+
+@pytest.mark.asyncio
+async def test_ask_user_question_direct_execute_events_include_policy_when_denied():
+    outcome = await ToolExecutor(_ask_user_question_provider()).execute(
+        ToolInvocation(
+            tool_name=ASK_USER_QUESTION_TOOL,
+            arguments=_ask_user_question_arguments(),
+            run_id="run-journal",
+            node_id="tools",
+        )
+    )
+
+    assert [event.kind for event in outcome.events] == [ToolAuditKind.POLICY_DECIDED, ToolAuditKind.TOOL_DENIED]
+
+
+@pytest.mark.asyncio
+async def test_ask_user_question_direct_execute_events_include_policy_when_answered():
+    async def answer(_invocation):
+        return AskUserQuestionResult(
+            answered=True,
+            answers={
+                "q1": {
+                    "mode": "single",
+                    "selected": ["a"],
+                    "custom": "",
+                    "text": "A",
+                }
+            },
+        )
+
+    outcome = await ToolExecutor(
+        _ask_user_question_provider(),
+        user_question_callback=answer,
+    ).execute(
+        ToolInvocation(
+            tool_name=ASK_USER_QUESTION_TOOL,
+            arguments=_ask_user_question_arguments(),
+            run_id="run-journal",
+            node_id="tools",
+        )
+    )
+
+    assert outcome.result.status == "ok"
+    assert outcome.events[0].kind == ToolAuditKind.POLICY_DECIDED
+    assert ToolAuditKind.TOOL_CALL_COMPLETED in {event.kind for event in outcome.events}
 
 
 @pytest.mark.asyncio

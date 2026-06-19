@@ -493,6 +493,151 @@ async def test_plan_clarification_keyboard_interrupt_returns_defer(recording_con
 
 
 @pytest.mark.asyncio
+async def test_user_question_single_choice_returns_structured_answer(recording_console, monkeypatch):
+    async def fake_select(self, title, choices, *args, **kwargs):
+        assert title == "1/1 · Risk level?"
+        assert kwargs["erase_when_done"] is True
+        assert kwargs["show_hint"] is True
+        assert choices[0] == ("low", "1 Low risk")
+        assert choices[-1] == ("__custom__", "3 输入你的看法")
+        return "low"
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    result = await _frontend().request_user_questions(
+        _invocation(
+            "ask_user_question",
+            {
+                "questions": [
+                    {
+                        "id": "risk",
+                        "question": "Risk level?",
+                        "mode": "single",
+                        "options": [
+                            {"id": "low", "label": "Low risk"},
+                            {"id": "fast", "label": "Fast"},
+                        ],
+                    }
+                ]
+            },
+        )
+    )
+
+    assert result.answered is True
+    assert result.answers["risk"]["selected"] == ["low"]
+    assert result.answers["risk"]["custom"] == ""
+    assert result.answers["risk"]["text"] == "Low risk"
+    out = recording_console.export_text()
+    assert "1/1 · Risk level?" in out
+    assert "Enter confirm" not in out
+
+
+@pytest.mark.asyncio
+async def test_user_question_multiple_choice_and_custom_returns_structured_answer(recording_console, monkeypatch):
+    async def fake_multi(self, title, choices, **kwargs):
+        assert title == "1/1 · Verification? · 多选"
+        assert kwargs["erase_when_done"] is True
+        assert kwargs["show_hint"] is True
+        assert choices[0] == ("unit", "1 Unit tests")
+        assert choices[-2] == ("__custom__", "3 输入你的看法")
+        assert choices[-1] == ("__done__", "4 完成选择")
+        return ["unit", "__custom__"]
+
+    async def fake_read(self, label="you", **kwargs):
+        assert label == "your view "
+        return " also run smoke tests "
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_multi_select_prompt", fake_multi)
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "read_prompt", fake_read)
+
+    result = await _frontend().request_user_questions(
+        _invocation(
+            "ask_user_question",
+            {
+                "questions": [
+                    {
+                        "id": "verify",
+                        "question": "Verification?",
+                        "mode": "multiple",
+                        "options": [
+                            {"id": "unit", "label": "Unit tests"},
+                            {"id": "integration", "label": "Integration tests"},
+                        ],
+                    }
+                ]
+            },
+        )
+    )
+
+    assert result.answered is True
+    assert result.answers["verify"]["selected"] == ["unit"]
+    assert result.answers["verify"]["custom"] == "also run smoke tests"
+    assert result.answers["verify"]["text"] == "Unit tests；自定义：also run smoke tests"
+    out = recording_console.export_text()
+    assert "1/1 · Verification? · 多选" in out
+    assert "Enter toggle/done" not in out
+
+
+@pytest.mark.asyncio
+async def test_user_question_custom_choice_prompts_for_text(monkeypatch):
+    async def fake_select(self, title, choices, *args, **kwargs):
+        return "__custom__"
+
+    async def fake_read(self, label="you", **kwargs):
+        assert label == "your view "
+        return "我更想先学后端"
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "read_prompt", fake_read)
+
+    result = await _frontend().request_user_questions(
+        _invocation(
+            "ask_user_question",
+            {
+                "questions": [
+                    {
+                        "id": "interest",
+                        "question": "Interest?",
+                        "mode": "single",
+                        "options": [{"id": "fe", "label": "Frontend"}, {"id": "be", "label": "Backend"}],
+                    }
+                ]
+            },
+        )
+    )
+
+    assert result.answered is True
+    assert result.answers["interest"]["selected"] == []
+    assert result.answers["interest"]["custom"] == "我更想先学后端"
+    assert result.answers["interest"]["text"] == "自定义：我更想先学后端"
+
+
+@pytest.mark.asyncio
+async def test_user_question_cancel_returns_unanswered(monkeypatch):
+    async def fake_select(self, title, choices, *args, **kwargs):
+        return None
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    result = await _frontend().request_user_questions(
+        _invocation(
+            "ask_user_question",
+            {
+                "questions": [
+                    {
+                        "id": "risk",
+                        "question": "Risk level?",
+                        "mode": "single",
+                        "options": [{"id": "low", "label": "Low"}, {"id": "fast", "label": "Fast"}],
+                    }
+                ]
+            },
+        )
+    )
+
+    assert result.answered is False
+    assert result.continue_graph is False
+
+
+@pytest.mark.asyncio
 async def test_update_file_approval_includes_diff(recording_console, monkeypatch):
     async def fake_select(self, *a, **kw):
         return "approve"

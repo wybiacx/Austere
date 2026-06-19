@@ -262,7 +262,10 @@ async def _run(
     if runtime.bash_approval_prefix_store.last_error:
         frontend.print_error(runtime.bash_approval_prefix_store.last_error)
     try:
-        await runtime.start(approval_callback=frontend.request_tool_approval)
+        await runtime.start(
+            approval_callback=frontend.request_tool_approval,
+            user_question_callback=frontend.request_user_questions,
+        )
         # Derive the trust indicator from the resolved server args, not the raw
         # CLI flag, so it stays truthful for default and custom-config runs alike.
         frontend.set_status(trust=runtime.execution_trust_active())

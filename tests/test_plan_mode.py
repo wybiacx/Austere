@@ -10,14 +10,12 @@ from austere.app.runners import resume_react_v2, run_plan_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.agents import build_plannable_react_graph
 from austere.core.context.builders.adaptive import SUMMARY_HEADER, AdaptiveHistoryBuilder
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.memory_store import ItemKind, MemoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, static_instruction
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.messages import ImageBlock
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.plan import (
-    PlanClarificationAction,
-    PlanClarificationResult,
     PlanReviewAction,
     PlanReviewResult,
     init_plan_state,
@@ -28,6 +26,13 @@ from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from austere.core.tools.providers import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
+from austere.core.tools.user_question import (
+    ASK_USER_QUESTION_SCHEMA,
+    ASK_USER_QUESTION_TOOL,
+    AskUserQuestionResult,
+    ask_user_question,
+    preflight_ask_user_question,
+)
 from tests.llm_helpers import llm_from_dict, llm_text
 
 
@@ -79,23 +84,24 @@ class ClarifyingPlanLLM:
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="read_1")
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="read_file")
                 yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"path": "config.toml"}')
-            elif "Plan clarification answer" not in text:
-                yield StreamChunk(
-                    delta_type="text",
-                    text=json.dumps(
+            elif "prefer low risk" not in text and "requires user input" not in text:
+                args = {
+                    "questions": [
                         {
-                            "decision": "clarify",
-                            "questions": [
-                                {
-                                    "id": "q1",
-                                    "question": "What risk level should the migration prefer?",
-                                    "why": "Risk tolerance changes the rollout plan.",
-                                }
+                            "id": "risk_level",
+                            "question": "What risk level should the migration prefer?",
+                            "mode": "single",
+                            "options": [
+                                {"id": "low", "label": "Low risk"},
+                                {"id": "fast", "label": "Fast rollout"},
                             ],
-                            "plan": "",
+                            "why": "Risk tolerance changes the rollout plan.",
                         }
-                    ),
-                )
+                    ]
+                }
+                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="question_1")
+                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=ASK_USER_QUESTION_TOOL)
+                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args=json.dumps(args))
             else:
                 yield StreamChunk(delta_type="text", text=_draft_decision("Plan\n1. Inspect\n2. Roll out safely"))
         else:
@@ -113,15 +119,30 @@ class RecordingPlanReviewFrontend(NullFrontend):
         return PlanReviewResult(action=self.action, feedback="test review response")
 
 
-class RecordingPlanClarificationFrontend(NullFrontend):
-    def __init__(self, action: PlanClarificationAction | str, answer: str = "prefer low risk"):
-        self.action = action
-        self.answer = answer
+class RecordingUserQuestionFrontend(NullFrontend):
+    def __init__(self, *, answered: bool = True):
+        self.answered = answered
         self.requests = []
 
-    async def request_plan_clarification(self, request):
-        self.requests.append(request)
-        return PlanClarificationResult(action=self.action, answer=self.answer, feedback="test clarification response")
+    async def request_user_questions(self, invocation):
+        self.requests.append(invocation)
+        if not self.answered:
+            return AskUserQuestionResult(
+                answered=False,
+                feedback="test user question response unavailable",
+                continue_graph=False,
+            )
+        return AskUserQuestionResult(
+            answered=True,
+            answers={
+                "risk_level": {
+                    "mode": "single",
+                    "selected": ["low"],
+                    "custom": "",
+                    "text": "prefer low risk",
+                }
+            },
+        )
 
 
 def _draft_decision(plan: str) -> str:
@@ -144,6 +165,14 @@ def _provider(calls: list[str] | None = None) -> LocalToolProvider:
         {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
         lambda path: calls.append(f"write:{path}") or "wrote",
         risk=RiskLevel.WRITES_FS,
+    )
+    provider.register(
+        ASK_USER_QUESTION_TOOL,
+        "Ask the user a question.",
+        ASK_USER_QUESTION_SCHEMA,
+        ask_user_question,
+        risk=RiskLevel.USER_INPUT,
+        preflight=preflight_ask_user_question,
     )
     provider.register(
         "web_search",
@@ -225,7 +254,7 @@ async def test_plan_graph_clarifies_before_first_draft_and_then_executes():
     run.state.current_node = "plan_draft"
     init_plan_state(run.state, "ship the migration")
     llm = ClarifyingPlanLLM()
-    clarification_frontend = RecordingPlanClarificationFrontend(PlanClarificationAction.ANSWER)
+    user_question_frontend = RecordingUserQuestionFrontend()
     reviews = []
 
     def review(request):
@@ -234,22 +263,23 @@ async def test_plan_graph_clarifies_before_first_draft_and_then_executes():
 
     graph = build_plannable_react_graph(
         SingleModelRouter(llm),
-        ToolExecutor(_provider(calls)),
-        plan_clarification_callback=clarification_frontend.request_plan_clarification,
+        ToolExecutor(_provider(calls), user_question_callback=user_question_frontend.request_user_questions),
         plan_review_callback=review,
     )
 
     await GraphEngine(max_auto_steps=20).run(graph, run)
 
     assert calls == ["read:config.toml"]
-    assert clarification_frontend.requests[0].questions[0].question == "What risk level should the migration prefer?"
+    assert user_question_frontend.requests[0].arguments["questions"][0]["question"] == (
+        "What risk level should the migration prefer?"
+    )
     assert reviews[0].plan_text == "Plan\n1. Inspect\n2. Roll out safely"
     assert run.state.data["plan"]["status"] == "approved"
     assert [step.node_id for step in run.state.steps] == [
         "plan_draft",
         "plan_tools",
         "plan_draft",
-        "plan_clarify",
+        "plan_tools",
         "plan_draft",
         "plan_review",
         "gate",
@@ -279,7 +309,7 @@ async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
     window = await graph.context_builder.build(runtime.memory, node_id="plan_draft", run_id=runtime.run.id)
 
     tool_names = [schema.name for schema in window.llm_tools or []]
-    assert tool_names == ["read_file"]
+    assert tool_names == ["read_file", ASK_USER_QUESTION_TOOL]
 
     runtime.run.state.current_node = "plan_tools"
     runtime.run.state.pending_tool_calls = [
@@ -549,20 +579,25 @@ async def test_headless_plan_command_cancels_at_review(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_headless_plan_clarification_defers_at_clarify(tmp_path):
+async def test_headless_plan_user_question_denial_does_not_hang(tmp_path):
     calls: list[str] = []
     runtime = _runtime(tmp_path, llm=ClarifyingPlanLLM(), calls=calls)
 
     await run_plan_v2(runtime, "ship the migration", NullFrontend())
 
     assert calls == ["read:config.toml"]
-    assert runtime.run.state.done is False
-    assert runtime.run.state.current_node == "plan_clarify"
-    assert runtime.run.state.data["plan"]["status"] == "clarify"
-    assert runtime.run.state.data["plan"]["clarification_questions"][0]["question"] == (
-        "What risk level should the migration prefer?"
-    )
-    assert runtime.can_resume() is True
+    assert runtime.run.state.done is True
+    assert runtime.run.state.current_node is None
+    observations = [
+        item.content
+        for item in runtime.run.memory.items()
+        if item.kind == ItemKind.TOOL_RESULT and item.metadata.get("tool_name") == ASK_USER_QUESTION_TOOL
+    ]
+    assert observations
+    assert observations[-1].result.status == "denied"
+    assert "User did not answer" in observations[-1].result.text
+    assert runtime.run.state.data["plan"]["status"] == "inspecting"
+    assert runtime.can_resume() is False
 
 
 @pytest.mark.asyncio

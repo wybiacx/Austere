@@ -14,8 +14,10 @@ from austere.core.tools.observation import ToolObservation
 from austere.core.tools.outcome import ToolAuditEvent, ToolExecutionOutcome
 from austere.core.tools.preview import ToolPreflight, ToolPreview
 from austere.core.tools.result import ToolResult
+from austere.core.tools.user_question import AskUserQuestionResult
 
 __all__ = [
+    "AskUserQuestionResult",
     "ToolAuditEvent",
     "ToolApprovalResult",
     "ToolCall",

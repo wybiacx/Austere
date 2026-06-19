@@ -31,6 +31,7 @@ class LocalToolProvider(ToolProvider):
         preflight: Callable[..., ToolPreflight] | None = None,
         resolve_risk: Callable[[dict[str, Any]], RiskLevel | None] | None = None,
         resolver_only_args: frozenset[str] | None = None,
+        metadata: dict[str, Any] | None = None,
     ) -> None:
         self._definitions[name] = ToolDefinition(
             name=name,
@@ -38,6 +39,7 @@ class LocalToolProvider(ToolProvider):
             schema=parameters,
             risk=risk,
             provider=self.provider_name,
+            metadata=metadata or {},
             resolve_risk=resolve_risk,
             resolver_only_args=resolver_only_args or frozenset(),
         )

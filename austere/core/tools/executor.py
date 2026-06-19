@@ -22,8 +22,9 @@ from austere.core.tools.policy.set import (
     PolicySet,
     normalize_policy_result,
 )
-from austere.core.tools.providers.base import ToolDefinition, ToolProvider
+from austere.core.tools.providers.base import RiskLevel, ToolDefinition, ToolProvider
 from austere.core.tools.result import ToolResult
+from austere.core.tools.user_question import ASK_USER_QUESTION_ANSWERS_ARG, AskUserQuestionResult
 
 if TYPE_CHECKING:
     from austere.core.llm.messages import LLMToolSchema
@@ -31,6 +32,10 @@ if TYPE_CHECKING:
 
 ApprovalResponse = bool | ToolApprovalResult
 ApprovalCallback = Callable[[ToolInvocation], ApprovalResponse | Awaitable[ApprovalResponse]]
+UserQuestionCallback = Callable[
+    [ToolInvocation],
+    AskUserQuestionResult | Awaitable[AskUserQuestionResult],
+]
 logger = logging.getLogger(__name__)
 
 
@@ -40,6 +45,7 @@ class ToolExecutor:
         provider: ToolProvider,
         policy: PolicySet | None = None,
         approval_callback: ApprovalCallback | None = None,
+        user_question_callback: UserQuestionCallback | None = None,
         journal: ToolInvocationJournal | None = None,
         mutation_recorder: WorkspaceMutationRecorder | None = None,
         checkpoint_id_provider: Callable[[], str] | None = None,
@@ -47,6 +53,7 @@ class ToolExecutor:
         self.provider = provider
         self.policy = policy or PolicySet()
         self.approval_callback = approval_callback
+        self.user_question_callback = user_question_callback
         self.journal = journal or NullToolInvocationJournal()
         self.mutation_recorder = mutation_recorder
         self.checkpoint_id_provider = checkpoint_id_provider
@@ -132,6 +139,9 @@ class ToolExecutor:
             },
         )
 
+    def _requires_user_input(self, invocation: ToolInvocation) -> bool:
+        return invocation.risk == RiskLevel.USER_INPUT
+
     def evaluate_policy(self, invocation: ToolInvocation) -> PolicyResult:
         return normalize_policy_result(self.policy.decide(self._enrich_invocation(invocation)))
 
@@ -209,7 +219,13 @@ class ToolExecutor:
         )
         if decision.decision == PolicyDecision.DENY:
             result = self._denied_by_policy(invocation, decision)
-            self._journal_finished(invocation_journal, invocation_id, result)
+            self._journal_finished(
+                invocation_journal,
+                invocation_id,
+                result,
+                continue_batch=decision.continue_batch,
+                continue_graph=decision.continue_graph,
+            )
             self._record(events, audit, self._denied_event(invocation, result))
             return ToolExecutionOutcome(
                 invocation=invocation,
@@ -225,7 +241,13 @@ class ToolExecutor:
         if preflight is not None:
             if preflight.status == "invalid":
                 result = self._preflight_invalid_result(enriched_invocation, decision, preflight.message)
-                self._journal_finished(invocation_journal, invocation_id, result)
+                self._journal_finished(
+                    invocation_journal,
+                    invocation_id,
+                    result,
+                    continue_batch=True,
+                    continue_graph=True,
+                )
                 self._record(events, audit, self._invocation_finished_event(enriched_invocation, result))
                 self._record(events, audit, self._completed_event(enriched_invocation, result))
                 return ToolExecutionOutcome(
@@ -238,6 +260,17 @@ class ToolExecutor:
                 )
             if preflight.preview is not None:
                 approval_invocation = replace(enriched_invocation, preview=preflight.preview)
+
+        if self._requires_user_input(enriched_invocation):
+            result = await self._execute_user_question_tool(
+                enriched_invocation,
+                decision=decision,
+                audit=audit,
+                invocation_journal=invocation_journal,
+                invocation_id=invocation_id,
+            )
+            events.extend(result.events)
+            return replace(result, events=events)
 
         if decision.decision == PolicyDecision.REQUIRE_APPROVAL:
             if auto_approved:
@@ -264,7 +297,13 @@ class ToolExecutor:
                 self._journal_approval_decided(invocation_journal, invocation_id, approved)
             if not approved.approved:
                 result = self._denied_by_approval(invocation, decision, approved)
-                self._journal_finished(invocation_journal, invocation_id, result)
+                self._journal_finished(
+                    invocation_journal,
+                    invocation_id,
+                    result,
+                    continue_batch=approved.continue_batch,
+                    continue_graph=approved.continue_graph,
+                )
                 self._record(events, audit, self._denied_event(invocation, result))
                 return ToolExecutionOutcome(
                     invocation=invocation,
@@ -283,8 +322,111 @@ class ToolExecutor:
             audit=audit,
             invocation_id=invocation_id,
         )
-        self._journal_finished(invocation_journal, invocation_id, result)
+        self._journal_finished(
+            invocation_journal,
+            invocation_id,
+            result,
+            continue_batch=True,
+            continue_graph=True,
+        )
         events.extend(invoke_events)
+        self._record(events, audit, self._completed_event(invocation, result))
+        return ToolExecutionOutcome(
+            invocation=invocation,
+            policy=decision,
+            result=result,
+            events=events,
+            continue_batch=True,
+            continue_graph=True,
+        )
+
+    async def _execute_user_question_tool(
+        self,
+        invocation: ToolInvocation,
+        *,
+        decision: PolicyResult,
+        audit: ToolAuditSink | None,
+        invocation_journal: ToolInvocationJournal,
+        invocation_id: str | None,
+    ) -> ToolExecutionOutcome:
+        if self.user_question_callback is None:
+            result = ToolResult(
+                status="denied",
+                text=f"Tool '{invocation.tool_name}' requires user input, but no user question UI is available.",
+                metadata=self._policy_metadata(decision),
+            )
+            self._journal_finished(
+                invocation_journal,
+                invocation_id,
+                result,
+                continue_batch=False,
+                continue_graph=False,
+            )
+            events = [self._denied_event(invocation, result)]
+            if audit:
+                audit(events[0])
+            return ToolExecutionOutcome(
+                invocation=invocation,
+                policy=decision,
+                result=result,
+                events=events,
+                continue_batch=False,
+                continue_graph=False,
+            )
+
+        answer = self.user_question_callback(invocation)
+        if inspect.isawaitable(answer):
+            answer = await answer
+        if not answer.answered:
+            text = f"User did not answer tool '{invocation.tool_name}'."
+            if answer.feedback:
+                text += f" Feedback from user: {answer.feedback}"
+            result = ToolResult(
+                status="denied",
+                text=text,
+                metadata={
+                    **self._policy_metadata(decision),
+                    "user_question_answered": False,
+                    "user_question_feedback": answer.feedback,
+                },
+            )
+            self._journal_finished(
+                invocation_journal,
+                invocation_id,
+                result,
+                continue_batch=False,
+                continue_graph=answer.continue_graph,
+            )
+            events = [self._denied_event(invocation, result)]
+            if audit:
+                audit(events[0])
+            return ToolExecutionOutcome(
+                invocation=invocation,
+                policy=decision,
+                result=result,
+                events=events,
+                continue_batch=False,
+                continue_graph=answer.continue_graph,
+            )
+
+        answered_invocation = replace(
+            invocation,
+            arguments={**invocation.arguments, ASK_USER_QUESTION_ANSWERS_ARG: answer.answers},
+        )
+        self._journal_started(invocation_journal, invocation_id)
+        result, events = await self._invoke_provider(
+            answered_invocation,
+            policy_result=decision,
+            audit=audit,
+            invocation_id=invocation_id,
+        )
+        self._journal_finished(
+            invocation_journal,
+            invocation_id,
+            result,
+            continue_batch=True,
+            continue_graph=True,
+        )
         self._record(events, audit, self._completed_event(invocation, result))
         return ToolExecutionOutcome(
             invocation=invocation,
@@ -451,6 +593,14 @@ class ToolExecutor:
         journal: ToolInvocationJournal,
         invocation_id: str | None,
         result: ToolResult,
+        *,
+        continue_batch: bool | None = None,
+        continue_graph: bool | None = None,
     ) -> None:
         if invocation_id:
-            journal.record_finished(invocation_id, result)
+            journal.record_finished(
+                invocation_id,
+                result,
+                continue_batch=continue_batch,
+                continue_graph=continue_graph,
+            )

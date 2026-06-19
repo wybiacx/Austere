@@ -155,7 +155,7 @@ class AgentRuntimeV2:
     def _new_run(cls) -> Run:
         return Run(id=str(uuid.uuid4()), memory=cls._new_memory())
 
-    async def start(self, approval_callback) -> None:
+    async def start(self, approval_callback, user_question_callback=None) -> None:
         self.approval_callback = approval_callback
         self._llm = self._create_llm()
         self._apply_llm_context_window()
@@ -181,6 +181,7 @@ class AgentRuntimeV2:
             self.provider,
             policy=self.policy,
             approval_callback=approval_callback,
+            user_question_callback=user_question_callback,
             journal=self.tool_journal,
             mutation_recorder=self.run_store,
             checkpoint_id_provider=self.active_checkpoint_id,
@@ -879,10 +880,14 @@ class AgentRuntimeV2:
         return skipped_call_ids, stop_graph
 
     def _recovered_denial_controls(self, record: ToolInvocationRecord) -> tuple[bool, bool]:
+        if record.continue_batch is not None and record.continue_graph is not None:
+            return record.continue_batch, record.continue_graph
         if record.approval is not None and not record.approval.approved:
             return record.approval.continue_batch, record.approval.continue_graph
         if record.policy is not None and record.policy.decision == PolicyDecision.DENY:
             return record.policy.continue_batch, record.policy.continue_graph
+        if record.risk == RiskLevel.USER_INPUT and record.result is not None and record.result.status == "denied":
+            return False, False
         return False, True
 
     def _pending_calls_after_record(self, pending: list[ToolCall], record: ToolInvocationRecord) -> list[ToolCall]:

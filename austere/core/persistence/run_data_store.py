@@ -363,9 +363,9 @@ class RunDataStore:
                 INSERT INTO tool_invocations (
                     invocation_id, step_id, node_id, tool_call_id, batch_index, tool_name,
                     arguments_json, risk, provider, status, policy_json, approval_json, result_json,
-                    attempt, created_at, updated_at, started_at, finished_at
+                    continue_batch, continue_graph, attempt, created_at, updated_at, started_at, finished_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(invocation_id) DO UPDATE SET
                     step_id=excluded.step_id,
                     node_id=excluded.node_id,
@@ -379,6 +379,8 @@ class RunDataStore:
                     policy_json=excluded.policy_json,
                     approval_json=excluded.approval_json,
                     result_json=excluded.result_json,
+                    continue_batch=excluded.continue_batch,
+                    continue_graph=excluded.continue_graph,
                     attempt=excluded.attempt,
                     updated_at=excluded.updated_at,
                     started_at=excluded.started_at,
@@ -949,9 +951,22 @@ class RunDataStore:
         conn = self._connect()
         try:
             with conn:
+                self._ensure_tool_invocation_control_columns(conn)
                 yield conn
         finally:
             conn.close()
+
+    def _ensure_tool_invocation_control_columns(self, conn: sqlite3.Connection) -> None:
+        table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tool_invocations'"
+        ).fetchone()
+        if table is None:
+            return
+        columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(tool_invocations)").fetchall()}
+        if "continue_batch" not in columns:
+            conn.execute("ALTER TABLE tool_invocations ADD COLUMN continue_batch INTEGER")
+        if "continue_graph" not in columns:
+            conn.execute("ALTER TABLE tool_invocations ADD COLUMN continue_graph INTEGER")
 
     def _init_db(self) -> None:
         with self._connection() as conn:
@@ -1094,6 +1109,8 @@ class RunDataStore:
                     policy_json TEXT NOT NULL,
                     approval_json TEXT NOT NULL,
                     result_json TEXT NOT NULL,
+                    continue_batch INTEGER,
+                    continue_graph INTEGER,
                     attempt INTEGER NOT NULL,
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL,
@@ -1129,6 +1146,8 @@ def _record_params(record: ToolInvocationRecord) -> tuple[Any, ...]:
         _json_dump(encode_policy_result(record.policy)),
         _json_dump(encode_approval_result(record.approval)),
         _json_dump(_encode_tool_result(record.result)) if record.result is not None else _json_dump({}),
+        _optional_bool_to_int(record.continue_batch),
+        _optional_bool_to_int(record.continue_graph),
         record.attempt,
         record.created_at,
         record.updated_at,
@@ -1162,6 +1181,8 @@ def _record_from_invocation_row(
         policy=decode_policy_result(_json_load(row["policy_json"], {})),
         approval=decode_approval_result(_json_load(row["approval_json"], {})),
         result=result or _decode_optional_tool_result(_json_load(row["result_json"], {})),
+        continue_batch=_optional_int_to_bool(row["continue_batch"]),
+        continue_graph=_optional_int_to_bool(row["continue_graph"]),
         attempt=int(row["attempt"]),
         created_at=float(row["created_at"]),
         updated_at=updated_at if updated_at is not None else float(row["updated_at"]),
@@ -1178,6 +1199,14 @@ def _decode_optional_tool_result(data: dict[str, Any]) -> ToolResult | None:
     if not data:
         return None
     return _decode_tool_result(data)
+
+
+def _optional_bool_to_int(value: bool | None) -> int | None:
+    return None if value is None else int(value)
+
+
+def _optional_int_to_bool(value: Any) -> bool | None:
+    return None if value is None else bool(value)
 
 
 def _event_from_row(row: sqlite3.Row, run_id: str) -> dict[str, Any]:

@@ -10,6 +10,7 @@ from austere.core.tools.result import ToolResult
 
 class RiskLevel(StrEnum):
     SAFE = "safe"
+    USER_INPUT = "user_input"
     READS_FS = "reads_fs"
     WRITES_FS = "writes_fs"
     RUNS_CODE = "runs_code"

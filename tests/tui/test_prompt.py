@@ -11,7 +11,7 @@ from prompt_toolkit.output import DummyOutput
 from austere.core.tools.policy import PolicySet
 from austere.tui import frontend as v2_frontend
 from austere.tui.frontend import TerminalFrontend, _context_status_fragments
-from austere.tui.prompt import PROMPT_STYLE, _build_select_app
+from austere.tui.prompt import PROMPT_STYLE, _build_multi_select_app, _build_select_app
 from austere.tui.theme import PALETTE
 
 
@@ -223,3 +223,37 @@ def test_select_prompt_without_auto_toggle_does_not_bind_shift_tab():
 
     keys = [binding.keys for binding in app.key_bindings.bindings]
     assert ("s-tab",) not in keys
+
+
+def test_multi_select_prompt_binds_space_and_escape():
+    app = _build_multi_select_app(
+        "answer verify",
+        [
+            ("unit", "Unit tests"),
+            ("integration", "Integration tests"),
+            ("__done__", "完成选择"),
+        ],
+        done_value="__done__",
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+
+    assert app.layout.container.style == "class:menu"
+    keys = [binding.keys for binding in app.key_bindings.bindings]
+    assert (" ",) in keys
+    assert ("c-m",) in keys
+    assert ("escape",) in keys
+
+
+def test_select_prompt_can_hide_hint_text():
+    app = _build_select_app(
+        "answer color",
+        [("red", "1 Red"), ("custom", "2 输入你的看法")],
+        show_hint=False,
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+
+    fragments = app.layout.container.content.text()
+    text = "".join(fragment for _style, fragment in fragments)
+    assert "Enter confirm" not in text

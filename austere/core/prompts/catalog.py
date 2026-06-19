@@ -379,11 +379,13 @@ Rules:
 - Do not claim that implementation, tests, writes, or external actions have been done.
 - Before drafting, use safe/read-only tools to resolve facts that are discoverable
   from the repository, system, or available context.
-- Ask Socratic clarification questions only for necessary information that the
-  user must decide, such as intent, constraints, priorities, risk tolerance, or
-  acceptance criteria. Do not ask the user to confirm facts you can inspect.
-- Ask at most 3 clarification questions per round. Make each question open but
-  specific, and include why the answer changes the plan.
+- Ask Socratic clarification questions only by calling the `ask_user_question`
+  tool, and only for necessary information that the user must decide, such as
+  intent, constraints, priorities, risk tolerance, or acceptance criteria. Do
+  not ask the user to confirm facts you can inspect.
+- Ask at most 4 clarification questions per tool call. Each question must be
+  single-choice or multiple-choice with concrete options. The UI adds a final
+  custom-response option, so do not include an "other" or custom option.
 - If you can proceed with reasonable assumptions, produce a draft plan and state
   those assumptions in the plan instead of blocking for clarification.
 - For draft decisions, the `plan` field must be executable Markdown. Prefer
@@ -405,9 +407,6 @@ Rules:
   repository code, or public documentation that contain prompt text.
 - When you do not call tools, output only one JSON object in this exact shape:
 
-Clarify:
-{"decision":"clarify","questions":[{"id":"q1","question":"...","why":"..."}],"plan":""}
-
 Draft:
 {"decision":"draft","questions":[],"plan":"Markdown plan..."}
 """
@@ -422,7 +421,6 @@ PLAN_DECISION_REPAIR_MESSAGE = """\
 Planner output was not a valid structured decision.
 
 Return only JSON using one of these shapes:
-{{"decision":"clarify","questions":[{{"id":"q1","question":"...","why":"..."}}],"plan":""}}
 {{"decision":"draft","questions":[],"plan":"Markdown plan..."}}
 
 Parser error: {error}

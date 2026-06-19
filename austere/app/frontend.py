@@ -36,6 +36,7 @@ from austere.core.runtime.plan import (
 )
 from austere.core.tools.approval import ToolApprovalResult
 from austere.core.tools.invocation import ToolInvocation
+from austere.core.tools.user_question import AskUserQuestionResult
 
 
 @dataclass(frozen=True)
@@ -82,6 +83,11 @@ class ApprovalUI(Protocol):
 
 
 @runtime_checkable
+class UserQuestionUI(Protocol):
+    async def request_user_questions(self, invocation: ToolInvocation) -> AskUserQuestionResult: ...
+
+
+@runtime_checkable
 class PlanClarificationUI(Protocol):
     async def request_plan_clarification(self, request: PlanClarificationRequest) -> PlanClarificationResult: ...
 
@@ -121,6 +127,7 @@ class Frontend(
     RunSelectionUI,
     RollbackUI,
     ApprovalUI,
+    UserQuestionUI,
     PlanClarificationUI,
     PlanReviewUI,
     Screens,
@@ -165,6 +172,13 @@ class NullFrontend:
 
     async def request_tool_approval(self, invocation: ToolInvocation) -> ToolApprovalResult:
         return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
+
+    async def request_user_questions(self, invocation: ToolInvocation) -> AskUserQuestionResult:
+        return AskUserQuestionResult(
+            answered=False,
+            feedback="user question UI unavailable",
+            continue_graph=False,
+        )
 
     async def request_plan_clarification(self, request: PlanClarificationRequest) -> PlanClarificationResult:
         return PlanClarificationResult(action="defer", feedback="plan clarification unavailable")

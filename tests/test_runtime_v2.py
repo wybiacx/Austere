@@ -48,6 +48,7 @@ from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig
 from austere.core.tools.result import ToolResult
+from austere.core.tools.user_question import ASK_USER_QUESTION_TOOL
 from tests.llm_helpers import llm_from_dict, llm_text
 
 
@@ -1446,6 +1447,102 @@ def test_runtime_load_replays_denied_continue_graph_false_as_stopped_run(tmp_pat
 
     runtime = _runtime_for_sqlite_journal(tmp_path, store)
     runtime.load_run("run_denied_graph")
+
+    assert runtime.run.state.pending_tool_calls == []
+    assert runtime.run.state.current_node is None
+    assert runtime.run.state.done is True
+    assert runtime.can_resume() is False
+
+
+def test_runtime_load_replays_user_input_denial_as_stopped_run(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="run_user_input_denied", memory=MemoryStore())
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [
+        ToolCall(
+            id="call_1",
+            name=ASK_USER_QUESTION_TOOL,
+            arguments=(
+                '{"questions":[{"id":"q1","question":"Choose?","mode":"single",'
+                '"options":[{"id":"a","label":"A"},{"id":"b","label":"B"}]}]}'
+            ),
+        )
+    ]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_user_input_denied:step_tools:call_1:1"
+    arguments = {
+        "questions": [
+            {
+                "id": "q1",
+                "question": "Choose?",
+                "mode": "single",
+                "options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}],
+            }
+        ]
+    }
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_user_input_denied",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name=ASK_USER_QUESTION_TOOL,
+            arguments=arguments,
+            risk=RiskLevel.USER_INPUT,
+            provider="first_party",
+        )
+    )
+    journal.record_finished(
+        invocation_id,
+        ToolResult(status="denied", text="User did not answer tool 'ask_user_question'."),
+        continue_batch=False,
+        continue_graph=False,
+    )
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_user_input_denied")
+
+    restored = runtime.tool_journal.get(invocation_id)
+    assert restored is not None
+    assert restored.continue_batch is False
+    assert restored.continue_graph is False
+    assert runtime.run.state.pending_tool_calls == []
+    assert runtime.run.state.current_node is None
+    assert runtime.run.state.done is True
+    assert runtime.can_resume() is False
+
+
+def test_runtime_load_replays_legacy_user_input_denial_as_stopped_run(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="run_legacy_user_input_denied", memory=MemoryStore())
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [
+        ToolCall(id="call_1", name=ASK_USER_QUESTION_TOOL, arguments='{"questions":[]}')
+    ]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_legacy_user_input_denied:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_legacy_user_input_denied",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name=ASK_USER_QUESTION_TOOL,
+            arguments={"questions": []},
+            risk=RiskLevel.USER_INPUT,
+            provider="first_party",
+        )
+    )
+    journal.record_finished(invocation_id, ToolResult(status="denied", text="legacy user input denied"))
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_legacy_user_input_denied")
 
     assert runtime.run.state.pending_tool_calls == []
     assert runtime.run.state.current_node is None

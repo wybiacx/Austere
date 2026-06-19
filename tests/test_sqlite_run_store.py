@@ -293,12 +293,19 @@ def test_sqlite_tool_invocation_journal_round_trips_and_appends_events(tmp_path)
 
     journal.record_planned(record)
     journal.record_started(record.invocation_id)
-    journal.record_finished(record.invocation_id, ToolResult(status="ok", text="done"))
+    journal.record_finished(
+        record.invocation_id,
+        ToolResult(status="ok", text="done"),
+        continue_batch=True,
+        continue_graph=True,
+    )
 
     restored = journal.get(record.invocation_id)
     assert restored is not None
     assert restored.status == ToolInvocationStatus.COMPLETED
     assert restored.result.text == "done"
+    assert restored.continue_batch is True
+    assert restored.continue_graph is True
     assert restored.risk == RiskLevel.WRITES_FS
     assert restored.arguments == {"format": "txt"}
 

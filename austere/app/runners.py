@@ -174,6 +174,7 @@ def _checkpoint_cancel_reason(runtime: AgentRuntimeV2, run: Run, *, graph_name: 
 
 async def _run_current_react(runtime: AgentRuntimeV2, run: Run, frontend: EventSink) -> None:
     llm_context, compact_context = runtime.build_context_builders()
+    runtime.executor.user_question_callback = getattr(frontend, "request_user_questions", _deny_user_questions)
     graph = build_plannable_react_graph(
         runtime.model_router,
         runtime.executor,
@@ -217,3 +218,13 @@ async def _cancel_plan_review(_request) -> PlanReviewResult:
 
 async def _defer_plan_clarification(_request) -> PlanClarificationResult:
     return PlanClarificationResult(action="defer", feedback="plan clarification unavailable")
+
+
+async def _deny_user_questions(_request):
+    from austere.core.tools.user_question import AskUserQuestionResult
+
+    return AskUserQuestionResult(
+        answered=False,
+        feedback="user question UI unavailable",
+        continue_graph=False,
+    )

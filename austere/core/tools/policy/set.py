@@ -90,6 +90,8 @@ class PolicySet:
         self.approval_mode = ApprovalMode.AUTO if value else ApprovalMode.MANUAL
 
     def should_auto_approve(self, inv: ToolInvocation) -> bool:
+        if inv.risk == RiskLevel.USER_INPUT:
+            return False
         if self.approval_mode == ApprovalMode.AUTO:
             return True
         if self.approval_mode == ApprovalMode.FS_AUTO:

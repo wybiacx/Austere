@@ -27,7 +27,6 @@ from austere.core.runtime.plan import (
     mark_plan_drafting,
     mark_plan_inspecting,
     store_plan_clarification_answer,
-    store_plan_clarification_questions,
     store_plan_draft,
     store_plan_feedback,
 )
@@ -78,11 +77,6 @@ class PlanDraftNode:
             return result
 
         _reset_decision_parse_retry(ctx.state)
-        if decision["decision"] == "clarify":
-            store_plan_clarification_questions(ctx.state, decision["questions"])
-            result.outcome = "clarify"
-            return result
-
         store_plan_draft(ctx.state, decision["plan"])
         result.output_text = decision["plan"]
         result.outcome = "review"
@@ -304,17 +298,14 @@ def _coerce_plan_decision(data: Any) -> dict[str, Any]:
         raise ValueError("decision payload must be a JSON object")
 
     decision = str(data.get("decision") or "").strip().lower()
-    if decision == "clarify":
-        questions = _parse_clarification_questions(data.get("questions"))
-        if not questions:
-            raise ValueError("clarify decision requires at least one question")
-        return {"decision": "clarify", "questions": questions[:3], "plan": ""}
     if decision == "draft":
         plan = str(data.get("plan") or "").strip()
         if not plan:
             raise ValueError("draft decision requires a non-empty plan")
         return {"decision": "draft", "questions": [], "plan": plan}
-    raise ValueError("decision must be 'clarify' or 'draft'")
+    if decision == "clarify":
+        raise ValueError("planner must call ask_user_question instead of returning a clarify decision")
+    raise ValueError("decision must be 'draft'")
 
 
 def _json_payload_candidates(text: str):

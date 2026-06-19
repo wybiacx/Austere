@@ -40,6 +40,8 @@ class ToolInvocationRecord:
     policy: PolicyResult | None = None
     approval: ToolApprovalResult | None = None
     result: ToolResult | None = None
+    continue_batch: bool | None = None
+    continue_graph: bool | None = None
     attempt: int = 1
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
@@ -58,7 +60,14 @@ class ToolInvocationJournal(Protocol):
 
     def record_started(self, invocation_id: str) -> None: ...
 
-    def record_finished(self, invocation_id: str, result: ToolResult) -> None: ...
+    def record_finished(
+        self,
+        invocation_id: str,
+        result: ToolResult,
+        *,
+        continue_batch: bool | None = None,
+        continue_graph: bool | None = None,
+    ) -> None: ...
 
     def record_canceled(self, invocation_id: str, reason: str) -> None: ...
 
@@ -109,7 +118,14 @@ class NullToolInvocationJournal:
     def record_started(self, invocation_id: str) -> None:
         return None
 
-    def record_finished(self, invocation_id: str, result: ToolResult) -> None:
+    def record_finished(
+        self,
+        invocation_id: str,
+        result: ToolResult,
+        *,
+        continue_batch: bool | None = None,
+        continue_graph: bool | None = None,
+    ) -> None:
         return None
 
     def record_canceled(self, invocation_id: str, reason: str) -> None:
@@ -157,12 +173,21 @@ class InMemoryToolInvocationJournal:
         now = time.time()
         self._update(invocation_id, ToolInvocationStatus.STARTED, started_at=now, updated_at=now)
 
-    def record_finished(self, invocation_id: str, result: ToolResult) -> None:
+    def record_finished(
+        self,
+        invocation_id: str,
+        result: ToolResult,
+        *,
+        continue_batch: bool | None = None,
+        continue_graph: bool | None = None,
+    ) -> None:
         now = time.time()
         self._update(
             invocation_id,
             finished_status(result),
             result=result,
+            continue_batch=continue_batch,
+            continue_graph=continue_graph,
             finished_at=now,
             updated_at=now,
         )

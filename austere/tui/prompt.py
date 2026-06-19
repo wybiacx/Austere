@@ -94,6 +94,8 @@ def _build_select_app(
     default_index: int = 0,
     *,
     on_cycle_approval_mode: Callable[[], bool] | None = None,
+    erase_when_done: bool = True,
+    show_hint: bool = True,
     input=None,
     output=None,
 ) -> Application[str | None]:
@@ -120,11 +122,12 @@ def _build_select_app(
                 fragments.append(("class:muted", "    "))
                 fragments.append(("class:menu.item", f" {label} "))
             fragments.append(("", "\n"))
-        fragments.append(("", "\n"))
-        hint = "  ↑↓ select  ·  Enter confirm  ·  Esc/Ctrl-C cancel"
-        if on_cycle_approval_mode is not None:
-            hint = "  ↑↓ select  ·  Enter confirm  ·  Shift+Tab approval mode  ·  Esc/Ctrl-C cancel"
-        fragments.append(("class:menu.hint", hint))
+        if show_hint:
+            fragments.append(("", "\n"))
+            hint = "  ↑↓ select  ·  Enter confirm  ·  Esc/Ctrl-C cancel"
+            if on_cycle_approval_mode is not None:
+                hint = "  ↑↓ select  ·  Enter confirm  ·  Shift+Tab approval mode  ·  Esc/Ctrl-C cancel"
+            fragments.append(("class:menu.hint", hint))
         return fragments
 
     control = FormattedTextControl(get_fragments, focusable=True)
@@ -166,7 +169,95 @@ def _build_select_app(
         key_bindings=kb,
         style=PROMPT_STYLE,
         full_screen=False,
-        erase_when_done=True,
+        erase_when_done=erase_when_done,
+        input=input,
+        output=output,
+    )
+
+
+def _build_multi_select_app(
+    title: str,
+    choices: list[tuple[str, str]],
+    default_selected: set[str] | None = None,
+    *,
+    done_value: str | None = None,
+    erase_when_done: bool = True,
+    show_hint: bool = True,
+    input=None,
+    output=None,
+) -> Application[list[str] | None]:
+    selected_index = 0
+    checked = set(default_selected or set())
+    values = [value for value, _label in choices]
+    kb = KeyBindings()
+
+    def get_fragments() -> AnyFormattedText:
+        fragments: list[tuple[str, str]] = [
+            ("class:menu.title", f"  {title}\n"),
+            ("", "\n"),
+        ]
+        for i, (value, label) in enumerate(choices):
+            mark = "✓" if value == done_value else "☑" if value in checked else "☐"
+            if i == selected_index:
+                fragments.append(("class:menu.marker", "  ▎ "))
+                fragments.append(("class:menu.selected", f" {mark} {label} "))
+            else:
+                fragments.append(("class:muted", "    "))
+                fragments.append(("class:menu.item", f" {mark} {label} "))
+            fragments.append(("", "\n"))
+        if show_hint:
+            fragments.append(("", "\n"))
+            fragments.append(
+                ("class:menu.hint", "  ↑↓ select  ·  Enter toggle/done  ·  Space toggle  ·  Esc/Ctrl-C cancel")
+            )
+        return fragments
+
+    control = FormattedTextControl(get_fragments, focusable=True)
+
+    @kb.add("up")
+    @kb.add("k")
+    def _up(event):
+        nonlocal selected_index
+        selected_index = (selected_index - 1) % len(choices)
+        event.app.invalidate()
+
+    @kb.add("down")
+    @kb.add("j")
+    def _down(event):
+        nonlocal selected_index
+        selected_index = (selected_index + 1) % len(choices)
+        event.app.invalidate()
+
+    @kb.add(" ")
+    def _toggle(event):
+        if values[selected_index] == done_value:
+            event.app.invalidate()
+            return
+        value = values[selected_index]
+        if value in checked:
+            checked.remove(value)
+        else:
+            checked.add(value)
+        event.app.invalidate()
+
+    @kb.add("enter")
+    def _confirm(event):
+        if values[selected_index] == done_value:
+            event.app.exit(result=[value for value in values if value in checked])
+            return
+        _toggle(event)
+
+    @kb.add("c-c")
+    @kb.add("escape")
+    def _cancel(event):
+        event.app.exit(result=None)
+
+    return Application(
+        layout=Layout(Window(content=control, always_hide_cursor=True, style="class:menu")),
+        key_bindings=kb,
+        style=PROMPT_STYLE,
+        full_screen=False,
+        erase_when_done=erase_when_done,
         input=input,
         output=output,
     )

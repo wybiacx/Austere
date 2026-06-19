@@ -12,7 +12,7 @@ from austere.core.llm.messages import LLMMessage, LLMToolSchema, tool_observatio
 from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
 from austere.core.orchestration.node import NodeResult
-from austere.core.orchestration.nodes import PlanClarifyNode, PlanDraftNode, PlanReviewNode, PlanToolNode
+from austere.core.orchestration.nodes import PlanDraftNode, PlanReviewNode, PlanToolNode
 from austere.core.orchestration.nodes.plan_node import PlanClarificationCallback, PlanReviewCallback
 from austere.core.orchestration.spec import CompiledGraph
 from austere.core.prompts.assembler import PromptAssembler
@@ -26,7 +26,7 @@ from austere.core.tools.policy import PolicyDecision, PolicyResult, PolicySet
 from austere.core.tools.providers.base import RiskLevel, ToolDefinition, ToolProvider
 from austere.core.tools.result import ToolResult
 
-_PLAN_ALLOWED_RISKS = frozenset({RiskLevel.SAFE, RiskLevel.READS_FS})
+_PLAN_ALLOWED_RISKS = frozenset({RiskLevel.SAFE, RiskLevel.USER_INPUT, RiskLevel.READS_FS})
 
 
 class ReadOnlyPlanningProvider(ToolProvider):
@@ -64,9 +64,16 @@ class PlanningToolExecutor(ToolExecutor):
         *,
         policy: PolicySet,
         approval_callback: ApprovalCallback | None,
+        user_question_callback=None,
         journal: ToolInvocationJournal | None = None,
     ):
-        super().__init__(provider, policy=policy, approval_callback=approval_callback, journal=journal)
+        super().__init__(
+            provider,
+            policy=policy,
+            approval_callback=approval_callback,
+            user_question_callback=user_question_callback,
+            journal=journal,
+        )
         self._base_provider = provider.provider
 
     def evaluate_policy(self, invocation: ToolInvocation) -> PolicyResult:
@@ -141,8 +148,6 @@ class PlanDraftContextBuilder(ContextBuilder):
 def _plan_draft_route(run: Run, _current: str, _result: NodeResult) -> str:
     if run.state.pending_tool_calls:
         return "tools"
-    if _result.outcome == "clarify":
-        return "clarify"
     if _result.outcome == "retry":
         return "retry"
     return "review"
@@ -183,7 +188,7 @@ def _plan_loop_messages(items: list, run_id: str | None) -> list[LLMMessage]:
         node_id = item.metadata.get("node_id")
         if not _matches_run(item.metadata.get("run_id"), run_id):
             continue
-        if item.kind == ItemKind.MESSAGE and node_id in {"plan_request", "plan_draft", "plan_clarify", "plan_review"}:
+        if item.kind == ItemKind.MESSAGE and node_id in {"plan_request", "plan_draft", "plan_review"}:
             messages.append(item.content)
         elif item.kind == ItemKind.TOOL_RESULT and node_id == "plan_tools":
             messages.append(tool_observation_to_llm_message(item.content))
@@ -260,6 +265,7 @@ def build_plannable_react_graph(
         plan_provider,
         policy=tool_executor.policy,
         approval_callback=tool_executor.approval_callback,
+        user_question_callback=tool_executor.user_question_callback,
         journal=tool_executor.journal,
     )
 
@@ -267,7 +273,6 @@ def build_plannable_react_graph(
         **react.graph.nodes,
         "plan_draft": PlanDraftNode("plan_draft", model_router),
         "plan_tools": PlanToolNode("plan_tools", plan_executor),
-        "plan_clarify": PlanClarifyNode("plan_clarify", plan_clarification_callback),
         "plan_review": PlanReviewNode("plan_review", plan_review_callback),
     }
     graph = Graph(
@@ -278,7 +283,7 @@ def build_plannable_react_graph(
             ConditionalRoute(
                 "plan_draft",
                 _plan_draft_route,
-                {"tools": "plan_tools", "clarify": "plan_clarify", "retry": "plan_draft", "review": "plan_review"},
+                {"tools": "plan_tools", "retry": "plan_draft", "review": "plan_review"},
                 name="plan_draft_route",
             ),
             ConditionalRoute(
@@ -291,7 +296,6 @@ def build_plannable_react_graph(
         edges=[
             *react.graph.edges,
             Edge("plan_tools", "plan_draft"),
-            Edge("plan_clarify", "plan_draft"),
         ],
         metadata={**react.graph.metadata, "plan_mode": True},
     )
@@ -309,7 +313,6 @@ def build_plannable_react_graph(
                 instruction_layers=instruction_layers,
             ),
             "plan_tools": NullContextBuilder(),
-            "plan_clarify": NullContextBuilder(),
             "plan_review": NullContextBuilder(),
         }
     )

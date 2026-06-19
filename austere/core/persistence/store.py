@@ -313,6 +313,8 @@ def _encode_invocation_record(record: ToolInvocationRecord) -> dict[str, Any]:
         "policy": encode_policy_result(record.policy),
         "approval": encode_approval_result(record.approval),
         "result": _encode_tool_result(record.result) if record.result is not None else {},
+        "continue_batch": record.continue_batch,
+        "continue_graph": record.continue_graph,
         "attempt": record.attempt,
         "created_at": record.created_at,
         "updated_at": record.updated_at,
@@ -339,9 +341,15 @@ def _decode_invocation_record(data: dict[str, Any]) -> ToolInvocationRecord:
         policy=decode_policy_result(data.get("policy") or {}),
         approval=decode_approval_result(data.get("approval") or {}),
         result=_decode_tool_result(result_data) if result_data else None,
+        continue_batch=_decode_optional_bool(data.get("continue_batch")),
+        continue_graph=_decode_optional_bool(data.get("continue_graph")),
         attempt=int(data.get("attempt", 1)),
         created_at=float(data.get("created_at", 0.0)),
         updated_at=float(data.get("updated_at", 0.0)),
         started_at=float(data["started_at"]) if data.get("started_at") is not None else None,
         finished_at=float(data["finished_at"]) if data.get("finished_at") is not None else None,
     )
+
+
+def _decode_optional_bool(value: Any) -> bool | None:
+    return None if value is None else bool(value)

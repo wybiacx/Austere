@@ -58,6 +58,11 @@ from austere.core.tools.execution.bash_prefix_approval import (
 )
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.policy import ApprovalMode, PolicySet
+from austere.core.tools.user_question import (
+    ASK_USER_QUESTION_CUSTOM_OPTION_ID,
+    ASK_USER_QUESTION_DONE_OPTION_ID,
+    AskUserQuestionResult,
+)
 from austere.tui import renderer as static_renderer
 from austere.tui.console import get_console, without_output_margin
 from austere.tui.display import get_display
@@ -69,7 +74,7 @@ from austere.tui.events import (
 )
 from austere.tui.layout import section_rule
 from austere.tui.markdown import CompactMarkdown
-from austere.tui.prompt import PROMPT_STYLE, V2CommandCompleter, _build_select_app
+from austere.tui.prompt import PROMPT_STYLE, V2CommandCompleter, _build_multi_select_app, _build_select_app
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
 
@@ -92,6 +97,8 @@ _DEFAULT_STATUS: dict[str, object] = {
 }
 _NO_VERTICAL_PANEL_BOX = box.Box("────\n    \n────\n    \n────\n────\n    \n────\n")
 _CONTEXT_STATUS_RIGHT_PADDING = 4
+_CUSTOM_OPTION_ID = ASK_USER_QUESTION_CUSTOM_OPTION_ID
+_DONE_OPTION_ID = ASK_USER_QUESTION_DONE_OPTION_ID
 
 
 def _prompt_continuation(width: int, line_number: int, is_soft_wrap: int) -> str:
@@ -304,6 +311,121 @@ class TerminalFrontend:
                 continue_graph=True,
             )
         return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
+
+    async def request_user_questions(self, invocation: ToolInvocation) -> AskUserQuestionResult:
+        get_display().hide()
+
+        questions = invocation.arguments.get("questions")
+        if not isinstance(questions, list):
+            return AskUserQuestionResult(answered=False, feedback="invalid question payload", continue_graph=False)
+
+        answers: dict[str, dict[str, object]] = {}
+        for index, question in enumerate(questions, start=1):
+            if not isinstance(question, dict):
+                return AskUserQuestionResult(answered=False, feedback="invalid question payload", continue_graph=False)
+            answer = await self._request_single_user_question(question, index=index, total=len(questions))
+            if answer is None:
+                return AskUserQuestionResult(
+                    answered=False,
+                    feedback="user question canceled",
+                    continue_graph=False,
+                )
+            answers[str(question.get("id") or f"q{index}")] = answer
+
+        return AskUserQuestionResult(answered=True, answers=answers, continue_graph=True)
+
+    async def _request_single_user_question(
+        self,
+        question: dict[str, object],
+        *,
+        index: int,
+        total: int,
+    ) -> dict[str, object] | None:
+        mode = str(question.get("mode") or "single")
+        raw_options = question.get("options")
+        options = (
+            [option for option in raw_options if isinstance(option, dict)] if isinstance(raw_options, list) else []
+        )
+        if not options:
+            return None
+
+        title = _question_menu_title(question, index=index, total=total, multiple=mode == "multiple")
+        choices = _numbered_question_choices(options)
+
+        if mode == "multiple":
+            choices.append((_CUSTOM_OPTION_ID, f"{len(choices) + 1} 输入你的看法"))
+            choices.append((_DONE_OPTION_ID, f"{len(choices) + 1} 完成选择"))
+            selected = await self._multi_select_prompt(
+                title,
+                choices,
+                erase_when_done=True,
+                show_hint=True,
+            )
+            if selected is None:
+                return None
+        else:
+            choices.append((_CUSTOM_OPTION_ID, f"{len(choices) + 1} 输入你的看法"))
+            selected_value = await self._select_prompt(
+                title,
+                choices,
+                allow_approval_mode_cycle=False,
+                erase_when_done=True,
+                show_hint=True,
+            )
+            if selected_value is None:
+                return None
+            selected = [selected_value]
+
+        self._print_static_question_menu(title, choices, selected, multiple=mode == "multiple")
+        wants_custom = _CUSTOM_OPTION_ID in selected
+        selected_ids = [value for value in selected if value not in {_CUSTOM_OPTION_ID, _DONE_OPTION_ID}]
+        custom = ""
+        if wants_custom:
+            try:
+                custom = (await self.read_prompt("your view ")).strip()
+            except (EOFError, KeyboardInterrupt):
+                custom = ""
+        if not selected_ids and not custom:
+            return None
+
+        if mode != "multiple" and len(selected_ids) > 1:
+            selected_ids = selected_ids[:1]
+        text = _answer_text(options, selected_ids, custom)
+        return {
+            "mode": "multiple" if mode == "multiple" else "single",
+            "selected": selected_ids,
+            "custom": custom,
+            "text": text,
+        }
+
+    def _print_static_question_menu(
+        self,
+        title: str,
+        choices: list[tuple[str, str]],
+        selected: list[str],
+        *,
+        multiple: bool,
+    ) -> None:
+        selected_set = set(selected)
+        text = Text()
+        text.append(f"  {title}\n", style="approval.title")
+        text.append("\n")
+        active_value = (
+            _DONE_OPTION_ID if multiple and _DONE_OPTION_ID in selected_set else selected[-1] if selected else ""
+        )
+        for value, label in choices:
+            is_active = value == active_value
+            marker = "  ▎ " if is_active else "    "
+            style = "approval.title" if is_active else "body"
+            text.append(marker, style="approval.title" if is_active else "muted")
+            if multiple:
+                mark = "✓" if value == _DONE_OPTION_ID else "☑" if value in selected_set else "☐"
+                text.append(f" {mark} {label} ", style=style)
+            else:
+                text.append(f" {label} ", style=style)
+            text.append("\n")
+        get_console().print()
+        get_console().print(text)
 
     async def _request_bash_approval_choice(self, invocation: ToolInvocation) -> str:
         choices = [("approve", "accept · execute once")]
@@ -551,6 +673,8 @@ class TerminalFrontend:
         *,
         allow_approval_mode_cycle: bool = True,
         approval_mode_callback=None,
+        erase_when_done: bool = True,
+        show_hint: bool = True,
     ) -> str | None:
         if not choices:
             raise ValueError("_select_prompt requires at least one choice")
@@ -567,6 +691,8 @@ class TerminalFrontend:
             else self._cycle_approval_mode_for_menu
             if allow_approval_mode_cycle
             else None,
+            erase_when_done=erase_when_done,
+            show_hint=show_hint,
         )
         async with self._own_terminal_input():
             return await app.run_async()
@@ -587,6 +713,50 @@ class TerminalFrontend:
                 return answer
             if answer in shortcuts:
                 return shortcuts[answer]
+
+    async def _multi_select_prompt(
+        self,
+        title: str,
+        choices: list[tuple[str, str]],
+        *,
+        erase_when_done: bool = True,
+        show_hint: bool = True,
+    ) -> list[str] | None:
+        if not choices:
+            raise ValueError("_multi_select_prompt requires at least one choice")
+
+        if not sys.stdin.isatty():
+            return await self._multi_select_fallback(title, choices)
+
+        app = _build_multi_select_app(
+            title,
+            choices,
+            done_value=_DONE_OPTION_ID,
+            erase_when_done=erase_when_done,
+            show_hint=show_hint,
+        )
+        async with self._own_terminal_input():
+            return await app.run_async()
+
+    async def _multi_select_fallback(self, title: str, choices: list[tuple[str, str]]) -> list[str] | None:
+        labels = " ".join(f"[{index}]{label}" for index, (_value, label) in enumerate(choices, start=1))
+        while True:
+            try:
+                answer = (await self.read_prompt(f"{title} {labels}")).strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                return None
+            if not answer:
+                return []
+            selected: list[str] = []
+            valid = True
+            for part in answer.replace(",", " ").split():
+                try:
+                    selected.append(choices[int(part) - 1][0])
+                except (ValueError, IndexError):
+                    valid = False
+                    break
+            if valid:
+                return selected
 
     @asynccontextmanager
     async def _own_terminal_input(self):
@@ -640,6 +810,50 @@ def _approval_mode_label(mode: ApprovalMode) -> str:
     if mode == ApprovalMode.FS_AUTO:
         return "fs auto"
     return mode.value
+
+
+def _option_id(option: dict[str, object]) -> str:
+    return str(option.get("id") or "").strip()
+
+
+def _option_label(option: dict[str, object]) -> str:
+    label = str(option.get("label") or "").strip()
+    description = str(option.get("description") or "").strip()
+    if description:
+        return f"{label} · {description}"
+    return label
+
+
+def _numbered_question_choices(options: list[dict[str, object]]) -> list[tuple[str, str]]:
+    return [
+        (_option_id(option), f"{index} {_option_label(option)}")
+        for index, option in enumerate(options, start=1)
+    ]
+
+
+def _question_menu_title(
+    question: dict[str, object],
+    *,
+    index: int,
+    total: int,
+    multiple: bool,
+) -> str:
+    title = str(question.get("question") or "").strip() or "answer question"
+    why = str(question.get("why") or "").strip()
+    parts = [f"{index}/{total}", title]
+    if multiple:
+        parts.append("多选")
+    if why:
+        parts.append(why)
+    return " · ".join(parts)
+
+
+def _answer_text(options: list[dict[str, object]], selected_ids: list[str], custom: str) -> str:
+    labels = {str(option.get("id") or "").strip(): str(option.get("label") or "").strip() for option in options}
+    parts = [labels.get(option_id, option_id) for option_id in selected_ids if option_id]
+    if custom:
+        parts.append(f"自定义：{custom}")
+    return "；".join(part for part in parts if part)
 
 
 def _is_bash_approval_invocation(invocation: ToolInvocation) -> bool:

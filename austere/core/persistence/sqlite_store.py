@@ -303,12 +303,21 @@ class SQLiteToolInvocationJournal:
         now = time.time()
         self._update(invocation_id, ToolInvocationStatus.STARTED, started_at=now, updated_at=now)
 
-    def record_finished(self, invocation_id: str, result: ToolResult) -> None:
+    def record_finished(
+        self,
+        invocation_id: str,
+        result: ToolResult,
+        *,
+        continue_batch: bool | None = None,
+        continue_graph: bool | None = None,
+    ) -> None:
         now = time.time()
         self._update(
             invocation_id,
             finished_status(result),
             result_json=_encode_tool_result(result),
+            continue_batch=None if continue_batch is None else int(continue_batch),
+            continue_graph=None if continue_graph is None else int(continue_graph),
             finished_at=now,
             updated_at=now,
         )
