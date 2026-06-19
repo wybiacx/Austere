@@ -1027,10 +1027,29 @@ async def test_m2_approval_feedback_does_not_force_graph_to_continue():
 
 
 @pytest.mark.asyncio
-async def test_m2_bash_approval_cancel_routes_directly_to_human():
+@pytest.mark.parametrize(
+    ("tool_name", "policy"),
+    [
+        ("bash", _approval_policy()),
+        (
+            "echo",
+            PolicySet(
+                [
+                    PolicyRule(
+                        decision=PolicyDecision.REQUIRE_APPROVAL,
+                        tool_names=frozenset({"echo"}),
+                        reason="echo approval",
+                        name="echo_approval",
+                    )
+                ]
+            ),
+        ),
+    ],
+)
+async def test_m2_tool_approval_cancel_routes_directly_to_human(tool_name, policy):
     memory = MemoryStore()
     memory.append_message(llm_from_dict({"role": "user", "content": "run command"}))
-    llm = ToolThenFinalLLM("bash")
+    llm = ToolThenFinalLLM(tool_name)
 
     def cancel_to_human(_invocation):
         return ToolApprovalResult(
@@ -1040,7 +1059,7 @@ async def test_m2_bash_approval_cancel_routes_directly_to_human():
             continue_graph=True,
         )
 
-    executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=cancel_to_human)
+    executor = ToolExecutor(_provider(), policy=policy, approval_callback=cancel_to_human)
     run = Run(id="run_m2_cancel_to_human", memory=memory)
 
     await GraphEngine(max_auto_steps=10).run(

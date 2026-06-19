@@ -283,11 +283,11 @@ class TerminalFrontend:
                 "select an action",
                 [
                     ("approve", "approve · execute the tool"),
-                    ("deny", "deny · cancel this call"),
-                    ("feedback", "deny + feedback · let the agent retry"),
+                    ("cancel_to_human", "cancel · return to user"),
                 ],
                 approval_mode_callback=lambda: self._cycle_approval_mode_for_invocation(invocation),
             )
+            choice = choice or "cancel_to_human"
 
         if choice == "approve":
             suppress_next_update_file_result_diff(invocation.tool_name, invocation.arguments)

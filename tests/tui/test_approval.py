@@ -89,7 +89,10 @@ async def test_stop_reader_waits_for_active_terminal_input_to_release():
 
 @pytest.mark.asyncio
 async def test_approve_choice_returns_approved(recording_console, monkeypatch):
+    captured = {}
+
     async def fake_select(self, title, choices, default_index=0, **kw):
+        captured["choices"] = choices
         return "approve"
 
     monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
@@ -97,6 +100,9 @@ async def test_approve_choice_returns_approved(recording_console, monkeypatch):
     assert result.approved is True
     assert result.continue_batch is True
     assert result.continue_graph is True
+    assert [value for value, _label in captured["choices"]] == ["approve", "cancel_to_human"]
+    assert captured["choices"][0][1] == "approve · execute the tool"
+    assert captured["choices"][1][1] == "cancel · return to user"
 
 
 @pytest.mark.asyncio
@@ -324,11 +330,11 @@ async def test_rollback_scope_selection(recording_console, monkeypatch, selected
 
 
 @pytest.mark.asyncio
-async def test_deny_choice_blocks_batch(recording_console, monkeypatch):
+async def test_cancel_choice_returns_to_human(recording_console, monkeypatch):
     calls = []
 
     async def fake_select(self, *a, **kw):
-        return "deny"
+        return "cancel_to_human"
 
     monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
     monkeypatch.setattr(
@@ -341,34 +347,31 @@ async def test_deny_choice_blocks_batch(recording_console, monkeypatch):
     )
     assert result.approved is False
     assert result.continue_batch is False
-    assert result.continue_graph is False
+    assert result.continue_graph is True
+    assert result.reason == BASH_APPROVAL_CANCEL_REASON
     assert calls == []
 
 
 @pytest.mark.asyncio
-async def test_feedback_choice_collects_message(recording_console, monkeypatch):
+async def test_escape_cancel_choice_returns_to_human(recording_console, monkeypatch):
     calls = []
 
     async def fake_select(self, *a, **kw):
-        return "feedback"
-
-    async def fake_read(self, label="you"):
-        return "  please retry without rm  "
+        return None
 
     monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "read_prompt", fake_read)
     monkeypatch.setattr(
         v2_frontend,
         "suppress_next_update_file_result_diff",
         lambda tool_name, arguments: calls.append((tool_name, arguments)),
     )
-
     result = await _frontend().request_tool_approval(
         _invocation("update_file", {"file_path": "x.py", "old_string": "old", "new_string": "new"})
     )
     assert result.approved is False
-    assert result.feedback == "please retry without rm"
+    assert result.continue_batch is False
     assert result.continue_graph is True
+    assert result.reason == BASH_APPROVAL_CANCEL_REASON
     assert calls == []
 
 
