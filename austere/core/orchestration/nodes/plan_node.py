@@ -11,7 +11,6 @@ from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
 from austere.core.orchestration.nodes.tool_node import ToolNode
-from austere.core.prompts.catalog import APPROVED_PLAN_MESSAGE
 from austere.core.runtime.plan import (
     PlanClarificationAction,
     PlanClarificationQuestion,
@@ -23,6 +22,7 @@ from austere.core.runtime.plan import (
     get_plan_state,
     mark_plan_approved,
     mark_plan_canceled,
+    mark_plan_deferred,
     mark_plan_drafting,
     mark_plan_inspecting,
     store_plan_clarification_answer,
@@ -30,6 +30,7 @@ from austere.core.runtime.plan import (
     store_plan_feedback,
 )
 from austere.core.tools.executor import ToolExecutor
+from austere.core.tools.user_question import ASK_USER_QUESTION_TOOL
 
 PlanReviewCallback = Callable[[PlanReviewRequest], PlanReviewResult | Awaitable[PlanReviewResult]]
 PlanClarificationCallback = Callable[
@@ -131,9 +132,9 @@ class PlanReviewNode:
         if action == PlanReviewAction.APPROVE:
             mark_plan_approved(ctx.state, plan_text)
             return _message_result(
-                APPROVED_PLAN_MESSAGE.format(plan_text=plan_text).strip(),
+                build_plan_review_handoff(ctx, action, plan_text, feedback),
                 attachment_blocks=_plan_request_attachment_blocks(ctx),
-                message_metadata={0: {"react_context": True, "plan_approved": True, "approved_plan": plan_text}},
+                message_metadata={0: _handoff_metadata(ctx.state, "approved", plan_text, approved=True)},
                 output_text="plan approved",
                 outcome="approved",
             )
@@ -149,10 +150,25 @@ class PlanReviewNode:
             )
 
         if action == PlanReviewAction.DEFER:
-            return NodeResult(pause=True, output_text="plan review deferred", outcome="deferred")
+            mark_plan_deferred(ctx.state, feedback)
+            result = _message_result(
+                build_plan_review_handoff(ctx, action, plan_text, feedback),
+                message_metadata={0: _handoff_metadata(ctx.state, "deferred", plan_text)},
+                output_text="plan review deferred",
+                outcome="deferred",
+            )
+            result.pause = True
+            return result
 
         mark_plan_canceled(ctx.state, feedback or "plan review canceled")
-        return NodeResult(stop=True, output_text="plan review canceled", outcome="canceled")
+        result = _message_result(
+            build_plan_review_handoff(ctx, action, plan_text, feedback),
+            message_metadata={0: _handoff_metadata(ctx.state, "canceled", plan_text)},
+            output_text="plan review canceled",
+            outcome="canceled",
+        )
+        result.stop = True
+        return result
 
     async def _request_review(self, request: PlanReviewRequest) -> PlanReviewResult:
         if self.review_callback is None:
@@ -190,6 +206,141 @@ def _clarification_message(questions: list[PlanClarificationQuestion], answer: s
         f"{index}. [{question.id}] {question.question}" for index, question in enumerate(questions, start=1)
     )
     return f"Plan clarification answer:\n{rendered_questions}\n\nUser answer:\n{answer}"
+
+
+def build_plan_review_handoff(
+    ctx: NodeContext,
+    action: PlanReviewAction,
+    plan_text: str,
+    review_feedback: str = "",
+) -> str:
+    plan = get_plan_state(ctx.state)
+    request = str(plan.get("request") or "").strip()
+    status = _handoff_status(action)
+    discussion = _planning_discussion(ctx, review_feedback)
+    lines = [
+        f"Review result: {status}",
+        _handoff_instruction(status),
+        "",
+    ]
+    if request:
+        lines.extend(["Original request:", request, ""])
+    plan_heading = "Approved plan:" if status == "approved" else "Current plan:"
+    lines.extend([plan_heading, plan_text.strip() or "(no plan text)", ""])
+    if discussion:
+        lines.extend(["User planning decisions and constraints:", *discussion, ""])
+    lines.extend(
+        [
+            "Execution precedence:",
+            "- The latest plan review handoff for the same plan supersedes earlier handoffs.",
+            "- Later user planning feedback supersedes earlier feedback when they conflict.",
+            "- Do not execute unapproved or canceled plans unless the user explicitly asks to use them later.",
+        ]
+    )
+    return "\n".join(lines).strip()
+
+
+def _handoff_status(action: PlanReviewAction) -> str:
+    if action == PlanReviewAction.APPROVE:
+        return "approved"
+    if action == PlanReviewAction.DEFER:
+        return "deferred"
+    return "canceled"
+
+
+def _handoff_instruction(status: str) -> str:
+    if status == "approved":
+        return "The user approved this plan. Execute it according to the approved planning context."
+    if status == "deferred":
+        return (
+            "The user deferred this plan review. This plan is not approved and must not be executed unless the "
+            "user later resumes, approves, or explicitly asks to use it."
+        )
+    return (
+        "The user canceled this plan. Do not execute this plan unless the user explicitly reopens or restates the task."
+    )
+
+
+def _planning_discussion(ctx: NodeContext, review_feedback: str) -> list[str]:
+    entries: list[str] = []
+    for item in _current_plan_items(ctx):
+        if item.metadata.get("run_id") != ctx.run_id:
+            continue
+        if item.kind == ItemKind.TOOL_RESULT and item.metadata.get("node_id") == "plan_tools":
+            entries.extend(_ask_user_question_entries(item.content))
+        elif item.kind == ItemKind.MESSAGE and item.metadata.get("node_id") == "plan_review":
+            text = _message_text(item.content).strip()
+            if text.startswith("Plan review reject feedback:") or text.startswith("Plan review chat feedback:"):
+                entries.append(f"- {text}")
+    if review_feedback:
+        entries.append(f"- Current review feedback: {review_feedback}")
+    return entries
+
+
+def _current_plan_items(ctx: NodeContext) -> list[Any]:
+    items = list(ctx.memory.items())
+    start = 0
+    for index, item in enumerate(items):
+        if item.kind != ItemKind.MESSAGE:
+            continue
+        if item.metadata.get("node_id") != "plan_request":
+            continue
+        if item.metadata.get("run_id") != ctx.run_id:
+            continue
+        start = index
+    return items[start:]
+
+
+def _ask_user_question_entries(observation: Any) -> list[str]:
+    if getattr(observation, "tool_name", "") != ASK_USER_QUESTION_TOOL:
+        return []
+    result = getattr(observation, "result", None)
+    if result is None or getattr(result, "status", "") != "ok":
+        return []
+    arguments = getattr(observation, "arguments", {})
+    questions = arguments.get("questions") if isinstance(arguments, dict) else None
+    data = getattr(result, "data", None)
+    answers = data.get("answers") if isinstance(data, dict) else None
+    if not isinstance(questions, list) or not isinstance(answers, dict):
+        return []
+
+    entries: list[str] = []
+    for question in questions:
+        if not isinstance(question, dict):
+            continue
+        question_id = str(question.get("id") or "")
+        answer = answers.get(question_id)
+        if not isinstance(answer, dict):
+            continue
+        answer_text = str(answer.get("text") or "").strip()
+        if not answer_text:
+            continue
+        question_text = str(question.get("question") or question_id).strip()
+        entries.append(f"- {question_text}: {answer_text}")
+        why = str(question.get("why") or "").strip()
+        if why:
+            entries.append(f"  Reason this mattered: {why}")
+    return entries
+
+
+def _message_text(message: Any) -> str:
+    if not isinstance(message, LLMMessage):
+        return ""
+    return "\n".join(block.text for block in message.content if isinstance(block, TextBlock))
+
+
+def _handoff_metadata(state: Any, status: str, plan_text: str, *, approved: bool = False) -> dict[str, Any]:
+    plan = get_plan_state(state)
+    metadata: dict[str, Any] = {
+        "react_context": True,
+        "plan_handoff": True,
+        "plan_handoff_status": status,
+        "plan_id": str(plan.get("plan_id") or ""),
+        "plan_version": int(plan.get("version") or 0),
+    }
+    if approved:
+        metadata.update({"plan_approved": True, "approved_plan": plan_text})
+    return metadata
 
 
 class PlanToolNode:

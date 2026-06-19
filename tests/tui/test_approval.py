@@ -399,6 +399,8 @@ async def test_plan_review_reject_collects_feedback(recording_console, monkeypat
 async def test_plan_review_approve_does_not_cycle_tool_approval_mode(recording_console, monkeypatch):
     async def fake_select(self, *a, **kw):
         assert kw["allow_approval_mode_cycle"] is False
+        assert kw["cancel_hint"] == "cancel"
+        assert [value for value, _label in a[1]] == ["approve", "reject", "cancel"]
         return "approve"
 
     frontend = _frontend()
@@ -411,17 +413,32 @@ async def test_plan_review_approve_does_not_cycle_tool_approval_mode(recording_c
 
 
 @pytest.mark.asyncio
-async def test_plan_review_escape_returns_defer(recording_console, monkeypatch):
+async def test_plan_review_explicit_cancel_returns_cancel(recording_console, monkeypatch):
+    async def fake_select(self, *a, **kw):
+        assert kw["cancel_hint"] == "cancel"
+        return "cancel"
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+
+    result = await _frontend().request_plan_review(PlanReviewRequest(plan_text="Plan", version=2, request="ship"))
+
+    assert result.action == "cancel"
+    assert result.feedback == "plan review canceled"
+
+
+@pytest.mark.asyncio
+async def test_plan_review_escape_returns_cancel(recording_console, monkeypatch):
     async def fake_select(self, *a, **kw):
         assert kw["allow_approval_mode_cycle"] is False
+        assert kw["cancel_hint"] == "cancel"
         return None
 
     monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
 
     result = await _frontend().request_plan_review(PlanReviewRequest(plan_text="Plan", version=2, request="ship"))
 
-    assert result.action == "defer"
-    assert result.feedback == "plan review deferred"
+    assert result.action == "cancel"
+    assert result.feedback == "plan review canceled"
 
 
 @pytest.mark.asyncio

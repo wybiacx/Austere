@@ -114,13 +114,13 @@ tools/compact/human -> gate
 
 `PlanReviewNode` 调用 `Frontend.request_plan_review()`：
 
-- approve：`state.data["plan"]` 标为 approved，并追加一条 `react_context=True` / `plan_approved=True` 的 user message，随后路由到 `gate` 执行。
+- approve：`state.data["plan"]` 标为 approved，并追加一条 `react_context=True` / `plan_handoff=True` / `plan_approved=True` 的 user message，包含原始请求、批准计划、`ask_user_question` 用户答案和 review feedback，随后路由到 `gate` 执行。
 - reject/chat：把反馈写成 `plan_internal=True` 的 user message，路由回 `plan_draft` 修订。
-- defer：pause 在 `plan_review`，保留当前计划供 `/resume` 继续审阅。
-- cancel：标记计划 canceled 并结束当前图。
+- defer：追加一条 `react_context=True` / `plan_handoff=True` 的 deferred handoff，标记该计划未批准不可执行，然后 pause 在 `plan_review`，保留当前计划供 `/resume` 继续审阅。
+- cancel：追加一条 canceled handoff，标记该计划已取消不可执行，然后标记计划 canceled 并结束当前图。
 - 未知 action：fail-closed 为 cancel，避免继续执行未确认计划。
 
-ReAct 的 `gate` / `llm` / `compact` context builder 被 `ReactPlanFilterContextBuilder` 包装，会过滤 `plan_internal=True` 的 memory item。只有批准计划这条显式 `react_context=True` 消息进入执行上下文。
+ReAct 的 `gate` / `llm` / `compact` context builder 被 `ReactPlanFilterContextBuilder` 包装，会过滤 `plan_internal=True` 的 memory item。显式 `react_context=True` 的 plan review handoff 会进入执行上下文；同一 `plan_id` 只保留最新 handoff，避免 deferred 后又 approved 时产生冲突上下文。
 
 ## LLM 和 tool call 数据流
 

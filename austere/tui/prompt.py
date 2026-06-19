@@ -94,6 +94,7 @@ def _build_select_app(
     default_index: int = 0,
     *,
     on_cycle_approval_mode: Callable[[], bool] | None = None,
+    cancel_hint: str = "cancel",
     erase_when_done: bool = True,
     show_hint: bool = True,
     input=None,
@@ -124,9 +125,9 @@ def _build_select_app(
             fragments.append(("", "\n"))
         if show_hint:
             fragments.append(("", "\n"))
-            hint = "  ↑↓ select  ·  Enter confirm  ·  Esc/Ctrl-C cancel"
+            hint = f"  ↑↓ select  ·  Enter confirm  ·  Esc/Ctrl-C {cancel_hint}"
             if on_cycle_approval_mode is not None:
-                hint = "  ↑↓ select  ·  Enter confirm  ·  Shift+Tab approval mode  ·  Esc/Ctrl-C cancel"
+                hint = f"  ↑↓ select  ·  Enter confirm  ·  Shift+Tab approval mode  ·  Esc/Ctrl-C {cancel_hint}"
             fragments.append(("class:menu.hint", hint))
         return fragments
 

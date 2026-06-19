@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -61,6 +62,7 @@ def init_plan_state(state: Any, request: str) -> dict[str, Any]:
     plan = {
         "active": True,
         "status": "drafting",
+        "plan_id": str(uuid.uuid4()),
         "request": request,
         "current": "",
         "version": 0,
@@ -78,6 +80,8 @@ def get_plan_state(state: Any) -> dict[str, Any]:
     plan = state.data.get(PlanStateKey.PLAN.value)
     if not isinstance(plan, dict):
         plan = init_plan_state(state, "")
+    else:
+        plan.setdefault("plan_id", str(uuid.uuid4()))
     return plan
 
 
@@ -152,6 +156,15 @@ def mark_plan_approved(state: Any, plan_text: str) -> dict[str, Any]:
     plan["status"] = "approved"
     plan["approved_plan"] = plan_text
     plan["current"] = plan_text
+    return plan
+
+
+def mark_plan_deferred(state: Any, reason: str = "") -> dict[str, Any]:
+    plan = get_plan_state(state)
+    plan["active"] = True
+    plan["status"] = "deferred"
+    if reason:
+        plan["defer_reason"] = reason
     return plan
 
 

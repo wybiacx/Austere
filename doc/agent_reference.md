@@ -233,11 +233,13 @@ questions through `ask_user_question`; the resulting tool observations route
 back to `plan_draft`. When the planner does not call tools, its direct Markdown
 output is stored as the draft and enters `current_node="plan_review"`. Reject
 feedback and chat feedback are stored as plan-internal memory and route back to
-`plan_draft`. Approve stores `state.data["plan"]["approved_plan"]` and resumes
-through `gate`. A normal new user prompt cancels an active plan as "redirected
-by ordinary user input". Frontend defer pauses at review; frontend cancel marks
-the plan canceled and stops the graph. Headless `NullFrontend` denies user
-questions and cancels review.
+`plan_draft`. Approve stores `state.data["plan"]["approved_plan"]`, writes a
+ReAct-visible approved handoff with the approved plan plus user planning
+decisions, and resumes through `gate`. Frontend defer writes a ReAct-visible
+deferred handoff and pauses at review; frontend cancel writes a canceled handoff,
+marks the plan canceled, and stops the graph. A normal new user prompt cancels
+an active plan as "redirected by ordinary user input". Headless `NullFrontend`
+denies user questions and cancels review.
 
 Step-scoped events are stored on `Step.events`. Top-level snapshot events should
 stay graph-level only, with restore logic remaining backwards-compatible with

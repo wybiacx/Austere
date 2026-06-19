@@ -209,6 +209,22 @@ def test_select_prompt_binds_escape_to_cancel():
     assert ("escape",) in keys
 
 
+def test_select_prompt_can_customize_cancel_hint():
+    app = _build_select_app(
+        "review plan",
+        [("defer", "defer · pause review")],
+        cancel_hint="defer",
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+
+    fragments = app.layout.container.content.text()
+    text = "".join(fragment for _style, fragment in fragments)
+
+    assert "Esc/Ctrl-C defer" in text
+    assert "Esc/Ctrl-C cancel" not in text
+
+
 def test_select_prompt_without_auto_toggle_does_not_bind_shift_tab():
     app = _build_select_app(
         "review plan",

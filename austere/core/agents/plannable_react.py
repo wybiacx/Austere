@@ -195,11 +195,12 @@ def _plan_loop_messages(items: list, run_id: str | None) -> list[LLMMessage]:
 
 def _previous_context_store(items: list, run_id: str | None) -> MemoryStore:
     store = MemoryStore()
-    for item in items:
-        if not _matches_context_run(item.metadata.get("run_id"), run_id):
-            continue
-        if _is_plan_internal_item(item):
-            continue
+    visible_items = [
+        item
+        for item in items
+        if _matches_context_run(item.metadata.get("run_id"), run_id) and not _is_plan_internal_item(item)
+    ]
+    for item in _dedupe_plan_handoffs(visible_items):
         store.append(item)
     return store
 
@@ -229,11 +230,30 @@ def _plan_context_window(
 
 def _react_filtered_store(store: MemoryStore) -> MemoryStore:
     filtered = MemoryStore()
-    for item in store.items():
-        if _is_plan_internal_item(item):
-            continue
+    visible_items = [item for item in store.items() if not _is_plan_internal_item(item)]
+    for item in _dedupe_plan_handoffs(visible_items):
         filtered.append(item)
     return filtered
+
+
+def _dedupe_plan_handoffs(items: list) -> list:
+    latest_by_plan_id: dict[str, str] = {}
+    for item in items:
+        plan_id = _handoff_plan_id(item)
+        if plan_id:
+            latest_by_plan_id[plan_id] = item.id
+    return [
+        item
+        for item in items
+        if not (plan_id := _handoff_plan_id(item)) or latest_by_plan_id.get(plan_id) == item.id
+    ]
+
+
+def _handoff_plan_id(item) -> str:
+    if not item.metadata.get("plan_handoff"):
+        return ""
+    plan_id = item.metadata.get("plan_id")
+    return str(plan_id) if plan_id else ""
 
 
 def _is_plan_internal_item(item) -> bool:

@@ -23,9 +23,11 @@ from austere.core.runtime.plan import (
 from austere.core.runtime.run import Run
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
+from austere.core.tools.observation import ToolObservation
 from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from austere.core.tools.providers import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
+from austere.core.tools.result import ToolResult
 from austere.core.tools.user_question import (
     ASK_USER_QUESTION_SCHEMA,
     ASK_USER_QUESTION_TOOL,
@@ -296,8 +298,9 @@ async def test_plan_graph_clarifies_before_first_draft_and_then_executes():
     react_window = await graph.context_builder.build(run.memory, node_id="llm", run_id=run.id)
     react_context = "\n".join(str(llm_text(message) or "") for message in react_window.llm_messages)
     assert "Plan\n1. Inspect\n2. Roll out safely" in react_context
-    assert "prefer low risk" not in react_context
-    assert "What risk level should the migration prefer?" not in react_context
+    assert "prefer low risk" in react_context
+    assert "What risk level should the migration prefer?" in react_context
+    assert "Risk tolerance changes the rollout plan." in react_context
 
 
 def test_plan_draft_route_does_not_expose_legacy_retry_path(tmp_path):
@@ -513,9 +516,70 @@ async def test_react_context_after_approval_filters_plan_internal_history():
     assert "The user approved this plan" in rendered
     assert "Plan v2" in rendered
     assert "Plan v1" not in rendered
-    assert "add retry logic" not in rendered
+    assert "add retry logic" in rendered
     assert "kept despite plan-prefixed node" in rendered
     assert [message for message in window.llm_messages if message.role == "tool"] == []
+
+
+@pytest.mark.asyncio
+async def test_plan_review_handoff_discussion_starts_at_current_plan_request(tmp_path):
+    runtime = _runtime(tmp_path, llm=FinalPlanLLM())
+    run_id = runtime.run.id
+    runtime.memory.append_message(
+        llm_from_dict({"role": "user", "content": "old plan request"}),
+        metadata={"node_id": "plan_request", "run_id": run_id, "plan_internal": True},
+    )
+    runtime.memory.append_tool_observation(
+        ToolObservation(
+            tool_call_id="old_question",
+            tool_name=ASK_USER_QUESTION_TOOL,
+            arguments={
+                "questions": [
+                    {
+                        "id": "old_risk",
+                        "question": "Old risk preference?",
+                        "mode": "single",
+                        "options": [{"id": "low", "label": "Low"}, {"id": "fast", "label": "Fast"}],
+                        "why": "Old plan only.",
+                    }
+                ]
+            },
+            result=ToolResult(
+                status="ok",
+                text="User answered the questions:\n- old_risk: stale low risk",
+                data={
+                    "answers": {
+                        "old_risk": {
+                            "mode": "single",
+                            "selected": ["low"],
+                            "text": "stale low risk",
+                        }
+                    }
+                },
+            ),
+        ),
+        metadata={"node_id": "plan_tools", "run_id": run_id, "plan_internal": True},
+    )
+    runtime.memory.append_message(
+        llm_from_dict({"role": "user", "content": "Plan review reject feedback:\nstale retry feedback"}),
+        metadata={"node_id": "plan_review", "run_id": run_id, "plan_internal": True},
+    )
+    runtime.begin_plan_turn("new plan request")
+    graph = build_plannable_react_graph(
+        runtime.model_router,
+        runtime.executor,
+        plan_review_callback=lambda _request: PlanReviewResult(action="approve", feedback="fresh approval"),
+    )
+
+    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
+    window = await graph.context_builder.build(runtime.memory, node_id="llm", run_id=run_id)
+    rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
+
+    assert "new plan request" in rendered
+    assert "fresh approval" in rendered
+    assert "stale low risk" not in rendered
+    assert "Old risk preference?" not in rendered
+    assert "stale retry feedback" not in rendered
 
 
 @pytest.mark.asyncio
@@ -707,9 +771,21 @@ async def test_plan_review_defer_pauses_at_review_with_current_plan(tmp_path):
 
     assert runtime.run.state.done is False
     assert runtime.run.state.current_node == "plan_review"
-    assert runtime.run.state.data["plan"]["status"] == "review"
+    assert runtime.run.state.data["plan"]["status"] == "deferred"
     assert runtime.run.state.data["plan"]["current"] == "Plan\n1. Inspect\n2. Execute"
     assert runtime.can_resume() is True
+    handoffs = [
+        item
+        for item in runtime.memory.items()
+        if item.metadata.get("plan_handoff_status") == "deferred" and item.metadata.get("react_context")
+    ]
+    assert handoffs
+    rendered = "\n".join(str(llm_text(message) or "") for message in (await graph.context_builder.build(
+        runtime.memory, node_id="llm", run_id=runtime.run.id
+    )).llm_messages)
+    assert "Review result: deferred" in rendered
+    assert "This plan is not approved and must not be executed" in rendered
+    assert "user pressed escape" in rendered
 
 
 @pytest.mark.asyncio
@@ -752,3 +828,48 @@ async def test_plan_review_cancel_marks_plan_canceled_and_stops(tmp_path):
     assert runtime.run.state.data["plan"]["status"] == "canceled"
     assert runtime.run.state.data["plan"]["cancel_reason"] == "user pressed escape"
     assert runtime.can_resume() is False
+    handoffs = [
+        item
+        for item in runtime.memory.items()
+        if item.metadata.get("plan_handoff_status") == "canceled" and item.metadata.get("react_context")
+    ]
+    assert handoffs
+    rendered = "\n".join(str(llm_text(message) or "") for message in (await graph.context_builder.build(
+        runtime.memory, node_id="llm", run_id=runtime.run.id
+    )).llm_messages)
+    assert "Review result: canceled" in rendered
+    assert "Do not execute this plan" in rendered
+    assert "user pressed escape" in rendered
+
+
+@pytest.mark.asyncio
+async def test_plan_review_handoff_dedupes_defer_before_approval(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.begin_plan_turn("review twice")
+    review_actions = [
+        PlanReviewResult(action=PlanReviewAction.DEFER, feedback="first defer"),
+        PlanReviewResult(action=PlanReviewAction.APPROVE, feedback="then approve"),
+    ]
+
+    def review(_request):
+        return review_actions.pop(0)
+
+    graph = build_plannable_react_graph(
+        runtime.model_router,
+        runtime.executor,
+        plan_review_callback=review,
+    )
+
+    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
+    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
+
+    handoffs = [item for item in runtime.memory.items() if item.metadata.get("plan_handoff")]
+    assert [item.metadata["plan_handoff_status"] for item in handoffs] == ["deferred", "approved"]
+    assert len({item.metadata["plan_id"] for item in handoffs}) == 1
+    window = await graph.context_builder.build(runtime.memory, node_id="llm", run_id=runtime.run.id)
+    rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
+
+    assert "Review result: approved" in rendered
+    assert "then approve" in rendered
+    assert "Review result: deferred" not in rendered
+    assert "first defer" not in rendered

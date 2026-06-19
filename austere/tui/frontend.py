@@ -519,22 +519,24 @@ class TerminalFrontend:
             "review plan",
             [
                 ("approve", "approve · execute the approved plan"),
-                ("reject", "reject with feedback · revise the plan"),
-                ("chat", "chat with planner · ask or clarify"),
+                ("reject", "revise · give feedback or ask a question"),
+                ("cancel", "cancel · discard this plan"),
             ],
             allow_approval_mode_cycle=False,
+            cancel_hint="cancel",
         )
 
         if choice == "approve":
             return PlanReviewResult(action=PlanReviewAction.APPROVE)
-        if choice in {"reject", "chat"}:
-            label = "feedback " if choice == "reject" else "planner chat "
+        if choice == "reject":
             try:
-                feedback = (await self.read_prompt(label)).strip()
+                feedback = (await self.read_prompt("feedback ")).strip()
             except (EOFError, KeyboardInterrupt):
                 feedback = ""
-            return PlanReviewResult(action=choice, feedback=feedback)
-        return PlanReviewResult(action=PlanReviewAction.DEFER, feedback="plan review deferred")
+            return PlanReviewResult(action=PlanReviewAction.REJECT, feedback=feedback)
+        if choice == "cancel":
+            return PlanReviewResult(action=PlanReviewAction.CANCEL, feedback="plan review canceled")
+        return PlanReviewResult(action=PlanReviewAction.CANCEL, feedback="plan review canceled")
 
     # ── Screens ────────────────────────────────────────────────────────────
 
@@ -675,6 +677,7 @@ class TerminalFrontend:
         approval_mode_callback=None,
         erase_when_done: bool = True,
         show_hint: bool = True,
+        cancel_hint: str = "cancel",
     ) -> str | None:
         if not choices:
             raise ValueError("_select_prompt requires at least one choice")
@@ -693,6 +696,7 @@ class TerminalFrontend:
             else None,
             erase_when_done=erase_when_done,
             show_hint=show_hint,
+            cancel_hint=cancel_hint,
         )
         async with self._own_terminal_input():
             return await app.run_async()
