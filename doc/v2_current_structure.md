@@ -15,7 +15,7 @@ austere/
 ├── core/
 │   ├── agents/                 # ReAct / plannable ReAct graph builder
 │   ├── artifacts/              # Artifact、ArtifactRef、ArtifactStore
-│   ├── context/                # MemoryStore、ContextWindow、ContextBuilder
+│   ├── context/                # HistoryStore、ContextWindow、ContextBuilder
 │   │   └── builders/           # AdaptiveHistoryBuilder、FullHistoryBuilder
 │   ├── instructions/           # instruction source、bundle、resolver
 │   ├── llm/                    # BaseLLM、provider-neutral message model、Chat Completions / Responses / Anthropic adapters、raw record/replay

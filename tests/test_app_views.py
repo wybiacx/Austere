@@ -11,7 +11,7 @@ from austere.app.views import (
     build_summary_view,
     build_tools_view,
 )
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.instructions import InstructionBundle
 from austere.core.runtime.event import Event, EventKind
@@ -47,8 +47,8 @@ def _runtime(tmp_path: Path | None = None) -> AgentRuntimeV2:
 
 def test_views_project_messages_and_summary():
     runtime = _runtime()
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "hello"}))
-    runtime.memory.append_message(
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    runtime.history.append_message(
         llm_from_dict(
             {
                 "role": "assistant",
@@ -57,7 +57,7 @@ def test_views_project_messages_and_summary():
             }
         )
     )
-    runtime.memory.append_tool_observation(
+    runtime.history.append_tool_observation(
         ToolObservation(
             tool_call_id="call_1",
             tool_name="bash",
@@ -65,22 +65,22 @@ def test_views_project_messages_and_summary():
             result=ToolResult(status="ok", text="hi"),
         )
     )
-    runtime.memory.append_summary("older context")
+    runtime.history.append_summary("older context")
 
-    messages = build_messages_view(runtime.memory)
+    messages = build_messages_view(runtime.history)
     assert [item.kind for item in messages.items] == ["message", "message", "tool_result", "summary"]
     assert messages.items[1].tool_names == ("bash",)
     assert messages.items[2].tool_name == "bash"
     assert messages.items[2].tool_status == "ok"
 
-    summary = build_summary_view(runtime.memory)
+    summary = build_summary_view(runtime.history)
     assert summary.has_summary is True
     assert summary.text == "older context"
 
 
 def test_views_project_tools_runs_and_stats(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "persist"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "persist"}))
     runtime.run.state.steps.append(
         Step(
             id="step_1",
@@ -163,10 +163,10 @@ def test_runs_view_shows_only_recent_runs_with_summary(tmp_path):
     runtime = _runtime(tmp_path)
     saved_ids: list[str] = []
     for index in range(12):
-        runtime.run = Run(id=f"run-{index}", memory=MemoryStore())
-        runtime.memory = runtime.run.memory
-        runtime.memory.append_message(llm_from_dict({"role": "user", "content": f"request {index}"}))
-        runtime.memory.append_summary(f"summary {index}")
+        runtime.run = Run(id=f"run-{index}", history=HistoryStore())
+        runtime.history = runtime.run.history
+        runtime.history.append_message(llm_from_dict({"role": "user", "content": f"request {index}"}))
+        runtime.history.append_summary(f"summary {index}")
         saved = runtime.save_run()
         saved_ids.append(saved.run_id)
 
@@ -180,8 +180,8 @@ def test_runs_view_shows_only_recent_runs_with_summary(tmp_path):
 
 def test_replay_view_prefers_run_events_over_step_events():
     runtime = _runtime()
-    user_id = runtime.memory.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
-    runtime.memory.get(user_id).ts = 1.0
+    user_id = runtime.history.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
+    runtime.history.get(user_id).ts = 1.0
     step_event = Event(
         run_id="run_1",
         step_id="step_1",
@@ -198,7 +198,7 @@ def test_replay_view_prefers_run_events_over_step_events():
         payload={"text": "from run events"},
         ts=2.0,
     )
-    run = Run(id="run_1", memory=runtime.memory)
+    run = Run(id="run_1", history=runtime.history)
     run.events.append(run_event)
     run.state.steps.append(
         Step(
@@ -219,10 +219,10 @@ def test_replay_view_prefers_run_events_over_step_events():
 
 
 def test_replay_view_empty_tool_records_preserves_event_backed_replay():
-    memory = MemoryStore()
-    user_id = memory.append_message(llm_from_dict({"role": "user", "content": "ship"}))
-    memory.get(user_id).ts = 0.5
-    run = Run(id="run_1", memory=memory)
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "ship"}))
+    history.get(user_id).ts = 0.5
+    run = Run(id="run_1", history=history)
     event = Event(
         run_id="run_1",
         step_id="step_1",
@@ -240,10 +240,10 @@ def test_replay_view_empty_tool_records_preserves_event_backed_replay():
 
 
 def test_replay_view_tool_records_do_not_disable_real_event_replay():
-    memory = MemoryStore()
-    user_id = memory.append_message(llm_from_dict({"role": "user", "content": "ship"}))
-    memory.get(user_id).ts = 0.5
-    run = Run(id="run_1", memory=memory)
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "ship"}))
+    history.get(user_id).ts = 0.5
+    run = Run(id="run_1", history=history)
     event = Event(
         run_id="run_1",
         step_id="step_1",
@@ -289,10 +289,10 @@ def test_replay_view_tool_records_do_not_disable_real_event_replay():
 
 
 def test_replay_view_event_backed_replay_includes_uncovered_journal_unknown_record():
-    memory = MemoryStore()
-    user_id = memory.append_message(llm_from_dict({"role": "user", "content": "ship"}))
-    memory.get(user_id).ts = 0.5
-    run = Run(id="run_1", memory=memory)
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "ship"}))
+    history.get(user_id).ts = 0.5
+    run = Run(id="run_1", history=history)
     run.events.append(
         Event(
             run_id="run_1",
@@ -330,8 +330,8 @@ def test_replay_view_event_backed_replay_includes_uncovered_journal_unknown_reco
 
 
 def test_replay_view_event_backed_replay_does_not_duplicate_covered_tool_record():
-    memory = MemoryStore()
-    run = Run(id="run_1", memory=memory)
+    history = HistoryStore()
+    run = Run(id="run_1", history=history)
     run.events.append(
         Event(
             run_id="run_1",
@@ -367,8 +367,8 @@ def test_replay_view_event_backed_replay_does_not_duplicate_covered_tool_record(
 
 
 def test_replay_view_event_backed_replay_only_adds_missing_tool_terminal_event():
-    memory = MemoryStore()
-    run = Run(id="run_1", memory=memory)
+    history = HistoryStore()
+    run = Run(id="run_1", history=history)
     run.events.append(
         Event(
             run_id="run_1",
@@ -406,13 +406,13 @@ def test_replay_view_event_backed_replay_only_adds_missing_tool_terminal_event()
 
 
 def test_replay_view_synthesizes_events_when_events_are_only_durable_state_markers():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
-    memory.append_message(
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
+    history.append_message(
         llm_from_dict({"role": "assistant", "content": "bench done"}),
         metadata={"node_id": "llm", "step_id": "step_1", "run_id": "run_1"},
     )
-    run = Run(id="run_1", memory=memory)
+    run = Run(id="run_1", history=history)
     run.events.append(
         Event(
             run_id="run_1",
@@ -436,9 +436,9 @@ def test_replay_view_synthesizes_events_when_events_are_only_durable_state_marke
 
 
 def test_replay_view_enriches_memory_tool_results_from_journal():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "inspect"}))
-    memory.append_tool_observation(
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "inspect"}))
+    history.append_tool_observation(
         ToolObservation(
             tool_call_id="call_1",
             tool_name="bash",
@@ -464,7 +464,7 @@ def test_replay_view_enriches_memory_tool_results_from_journal():
         finished_at=2.0,
     )
 
-    view = build_replay_view(memory, tool_records=[record])
+    view = build_replay_view(history, tool_records=[record])
 
     assert view.event_backed is False
     tool_entry = view.entries[1]
@@ -476,8 +476,8 @@ def test_replay_view_enriches_memory_tool_results_from_journal():
 
 
 def test_run_replay_view_synthesizes_tool_lifecycle_events_from_memory_and_journal():
-    memory = MemoryStore()
-    ok_id = memory.append_tool_observation(
+    history = HistoryStore()
+    ok_id = history.append_tool_observation(
         ToolObservation(
             tool_call_id="call_ok",
             tool_name="read_file",
@@ -486,8 +486,8 @@ def test_run_replay_view_synthesizes_tool_lifecycle_events_from_memory_and_journ
         ),
         metadata={"step_id": "step_ok", "node_id": "tools", "run_id": "run_1"},
     )
-    memory.get(ok_id).ts = 1.0
-    denied_id = memory.append_tool_observation(
+    history.get(ok_id).ts = 1.0
+    denied_id = history.append_tool_observation(
         ToolObservation(
             tool_call_id="call_denied",
             tool_name="bash",
@@ -496,7 +496,7 @@ def test_run_replay_view_synthesizes_tool_lifecycle_events_from_memory_and_journ
         ),
         metadata={"step_id": "step_denied", "node_id": "tools", "run_id": "run_1"},
     )
-    memory.get(denied_id).ts = 2.0
+    history.get(denied_id).ts = 2.0
     record = ToolInvocationRecord(
         invocation_id="run_1:step_unknown:call_unknown:1",
         run_id="run_1",
@@ -513,7 +513,7 @@ def test_run_replay_view_synthesizes_tool_lifecycle_events_from_memory_and_journ
         updated_at=4.0,
         finished_at=4.0,
     )
-    run = Run(id="run_1", memory=memory)
+    run = Run(id="run_1", history=history)
 
     view = build_replay_view(run, tool_records=[record])
 
@@ -532,8 +532,8 @@ def test_run_replay_view_synthesizes_tool_lifecycle_events_from_memory_and_journ
 
 
 def test_replay_view_matches_journal_records_by_step_and_tool_call_id():
-    memory = MemoryStore()
-    memory.append_tool_observation(
+    history = HistoryStore()
+    history.append_tool_observation(
         ToolObservation(
             tool_call_id="call_1",
             tool_name="bash",
@@ -542,7 +542,7 @@ def test_replay_view_matches_journal_records_by_step_and_tool_call_id():
         ),
         metadata={"step_id": "step_old"},
     )
-    memory.append_tool_observation(
+    history.append_tool_observation(
         ToolObservation(
             tool_call_id="call_1",
             tool_name="bash",
@@ -584,7 +584,7 @@ def test_replay_view_matches_journal_records_by_step_and_tool_call_id():
         finished_at=4.0,
     )
 
-    view = build_replay_view(memory, tool_records=[old_record, new_record])
+    view = build_replay_view(history, tool_records=[old_record, new_record])
 
     old_entry, new_entry = view.entries
     assert old_entry.provider == "old_provider"
@@ -596,8 +596,8 @@ def test_replay_view_matches_journal_records_by_step_and_tool_call_id():
 
 
 def test_replay_view_does_not_guess_duplicate_tool_call_id_without_step_id():
-    memory = MemoryStore()
-    memory.append_tool_observation(
+    history = HistoryStore()
+    history.append_tool_observation(
         ToolObservation(
             tool_call_id="call_1",
             tool_name="bash",
@@ -625,7 +625,7 @@ def test_replay_view_does_not_guess_duplicate_tool_call_id_without_step_id():
         for index in (1, 2)
     ]
 
-    view = build_replay_view(memory, tool_records=records)
+    view = build_replay_view(history, tool_records=records)
 
     memory_entry = view.entries[-1]
     assert memory_entry.text == "old"
@@ -636,9 +636,9 @@ def test_replay_view_does_not_guess_duplicate_tool_call_id_without_step_id():
 
 
 def test_replay_view_includes_journal_only_unknown_tool_records():
-    memory = MemoryStore()
-    user_id = memory.append_message(llm_from_dict({"role": "user", "content": "write"}))
-    memory.get(user_id).ts = 1.0
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "write"}))
+    history.get(user_id).ts = 1.0
     record = ToolInvocationRecord(
         invocation_id="run_1:step_1:call_1:1",
         run_id="run_1",
@@ -656,7 +656,7 @@ def test_replay_view_includes_journal_only_unknown_tool_records():
         finished_at=3.0,
     )
 
-    view = build_replay_view(memory, tool_records=[record])
+    view = build_replay_view(history, tool_records=[record])
 
     assert [type(entry).__name__ for entry in view.entries] == ["ReplayMessage", "ReplayToolResult"]
     tool_entry = view.entries[1]
@@ -666,15 +666,15 @@ def test_replay_view_includes_journal_only_unknown_tool_records():
 
 
 def test_replay_view_projects_approved_plan_from_event_backed_run():
-    memory = MemoryStore()
-    user_id = memory.append_message(llm_from_dict({"role": "user", "content": "ship it"}))
-    memory.get(user_id).ts = 1.0
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "ship it"}))
+    history.get(user_id).ts = 1.0
     approved_content = "The user approved this plan. Execute the task according to the approved plan:\n\nPlan\n1. Build"
-    approved_id = memory.append_message(
+    approved_id = history.append_message(
         llm_from_dict({"role": "user", "content": approved_content}),
         metadata={"plan_approved": True, "approved_plan": "Plan\n1. Build"},
     )
-    memory.get(approved_id).ts = 3.0
+    history.get(approved_id).ts = 3.0
     event = Event(
         run_id="run_1",
         step_id="step_1",
@@ -683,7 +683,7 @@ def test_replay_view_projects_approved_plan_from_event_backed_run():
         payload={"text": "running"},
         ts=2.0,
     )
-    run = Run(id="run_1", memory=memory)
+    run = Run(id="run_1", history=history)
     run.events.append(event)
 
     view = build_replay_view(run)
@@ -702,11 +702,11 @@ def test_tui_renderer_does_not_reach_into_runtime_or_memory_objects():
 
     forbidden = [
         "runtime.",
-        "memory.items",
+        "history.items",
         "list_saved_runs",
         "executor.provider",
-        "ItemKind",
-        "MemoryStore",
+        "HistoryItemKind",
+        "HistoryStore",
         "Run)",
     ]
     assert [token for token in forbidden if token in source] == []

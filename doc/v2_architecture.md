@@ -16,7 +16,7 @@ austere/core/persistence     Snapshot / checkpoint / RunStore / SQLiteRunStore /
 austere/core/resources       AustereResourceResolver / austere:// URI / ToolOutputResourceHandler
 austere/core/instructions    Instruction sources / bundles / resolver
 austere/core/prompts         Prompt catalog / profiles / assembler
-austere/core/context         MemoryStore / ContextBuilder / ContextWindow
+austere/core/context         HistoryStore / ContextBuilder / ContextWindow
 austere/core/artifacts       Artifact / ArtifactRef / ArtifactStore
 austere/core/tools           Provider / Policy / Executor / Result
 austere/core/llm             LLM abstraction and providers
@@ -35,7 +35,7 @@ austere/core/llm             LLM abstraction and providers
 - provider/model/env 解析集中在 `austere.app.config`；DeepSeek/OpenRouter reasoning env vars 在 app 层归一化为 Chat Completions 请求参数，core LLM adapter 只透传已解析的调用参数。
 - headless runtime 装配集中在 `austere.app.factory`，供 SDK 和其他无 UI 嵌入复用。
 - 除 `austere/app/cli.py` 负责构造 `TerminalFrontend` 外，app 层不 import `tui`：只依赖 `austere.app.frontend.Frontend` Protocol。`tui/frontend.py::TerminalFrontend` 是终端实现，`NullFrontend` 是 headless/SDK 默认实现。
-- slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 中的 view-model dataclass；`tui/renderer.py` 不允许读 `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs`（meta-test 守契约）。
+- slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 中的 view-model dataclass；`tui/renderer.py` 不允许读 `runtime.*` / `history.items()` / `executor.provider` / `list_saved_runs`（meta-test 守契约）。
 - 用户问题和 plan review 跨 app↔tui 的数据形状分别通过 `ask_user_question` 的工具回调结果和 `PlanReviewRequest` / `PlanReviewResult` 承载；它们和普通工具 approval 是不同协议。
 - `tui` 只渲染 typed runtime event 和 view model，不实现 provider 策略。
 - `persistence/` 不序列化 graph/LLM/provider/executor。
@@ -44,12 +44,12 @@ austere/core/llm             LLM abstraction and providers
 
 ```text
 user input
-  -> MemoryStore.append_message()
+  -> HistoryStore.append_message()
   -> GraphEngine
   -> ContextBuilder.build()
   -> Node.run()
   -> NodeResult
-  -> GraphEngine persist result (+ message_metadata -> MemoryStore metadata)
+  -> GraphEngine persist result (+ message_metadata -> HistoryStore metadata)
   -> Step / Event / checkpoint
 ```
 
@@ -63,7 +63,7 @@ user input
 
 `RunState.pending_tool_calls` 是 LLM 和 ToolNode 之间的显式协议。`LLMNode` 生成 tool calls 后，GraphEngine 写入 pending；`ToolNode` 产出 `ToolObservation` 后清空 pending。若运行在 pending tool calls 尚未得到 tool result 时被中断，runner 会把原因写入 `RunState.data[InterruptStateKey.CANCEL_REASON]`，下一次普通用户输入会先补 synthetic denied observations，再追加新用户消息；`/resume` 则继续执行当前可执行的 `current_node`。
 
-ReAct 的普通最终回复会进入 `human` pause，而不是 graph completion。`HumanNode` 在没有新用户输入时写入 `awaiting_human` 并返回 `NodeResult(pause=True)`；GraphEngine 记录 `RUN_PAUSED`，snapshot 中保持 `done=false`、`current_node="human"`。下一条普通用户消息由 `AgentRuntimeV2.begin_turn()` 写入 memory，并把 `human_input_ready` 标记为 true，使 graph 从 `human -> gate` 继续。
+ReAct 的普通最终回复会进入 `human` pause，而不是 graph completion。`HumanNode` 在没有新用户输入时写入 `awaiting_human` 并返回 `NodeResult(pause=True)`；GraphEngine 记录 `RUN_PAUSED`，snapshot 中保持 `done=false`、`current_node="human"`。下一条普通用户消息由 `AgentRuntimeV2.begin_turn()` 写入 history，并把 `human_input_ready` 标记为 true，使 graph 从 `human -> gate` 继续。
 
 plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；planner 可通过 `ask_user_question` 工具请求必要用户决策，回答作为 tool observation 回到 `plan_draft`，再生成计划并停在 `plan_review` 等待 frontend。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。
 
@@ -77,7 +77,7 @@ plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 
 - `profiles.py` 定义 `react`、`compact`、`planner` 三类 profile，每个 profile 由有序 `PromptLayer` 组成。
 - `PromptAssembler` 按 `priority` 和定义顺序把 profile 渲染成 provider-neutral `LLMMessage`。
 
-`ContextWindow` 仍然是 provider 调用边界，最终只包含 `llm_messages` 和 `llm_tools`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、memory message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.llm_messages` / `ContextWindow.llm_tools`。Provider-specific wire shape 只在 adapter 层由 `LLMMessage` / `LLMToolSchema` 投影生成。
+`ContextWindow` 仍然是 provider 调用边界，最终只包含 `llm_messages` 和 `llm_tools`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、history message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.llm_messages` / `ContextWindow.llm_tools`。Provider-specific wire shape 只在 adapter 层由 `LLMMessage` / `LLMToolSchema` 投影生成。
 
 `austere.core.instructions` 是运行期指令入口：`InstructionSource` / `InstructionBundle` 把 environment、project、user preference 等外部指令归一化为 `PromptLayer`，再由 context builder 注入当前 prompt profile。默认 runtime source 会生成当前工作目录、workspace、OS/Python、当前日期和时区、内建工具模式、外部 MCP 状态等稳定环境摘要，并读取工作目录/workspace 根目录中的 `AGENTS.md`。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会注入 prompt。`prompts/` 不负责读取 workspace 文件，只保存静态 prompt 文本和 profile。
 
@@ -93,7 +93,7 @@ compact -> gate
 human -> gate
 ```
 
-`gate` 使用和 `llm` 相同的 context policy 预估上下文。超过阈值或设置 `force_compact` 时进入 `compact`，由 `SummarizeNode` 调用 LLM 生成 summary。summary 写入 memory 后再回到 `gate`。图片附件的 payload 大小不参与自动 compact 触发；自动 compact 只处理文本上下文和工具 schema 预算，图片大小风险在附件入口和 provider 调用前检查。
+`gate` 使用和 `llm` 相同的 context policy 预估上下文。超过阈值或设置 `force_compact` 时进入 `compact`，由 `SummarizeNode` 调用 LLM 生成 summary。summary 写入 history 后再回到 `gate`。图片附件的 payload 大小不参与自动 compact 触发；自动 compact 只处理文本上下文和工具 schema 预算，图片大小风险在附件入口和 provider 调用前检查。
 
 `llm` 没有产生 tool call 时路由到 `human`。这会让交互式 ReAct 在每次最终回复后停下来等待下一条用户消息；此状态在 `/runs` 中显示为 `waiting`，加载后不自动继续执行。
 
@@ -122,7 +122,7 @@ tools/compact/human -> gate
 - cancel：追加一条 canceled handoff，标记该计划已取消不可执行，然后标记计划 canceled 并结束当前图。
 - 未知 action：fail-closed 为 cancel，避免继续执行未确认计划。
 
-ReAct 的 `gate` / `llm` / `compact` context builder 被 `ReactPlanFilterContextBuilder` 包装，会过滤 `plan_internal=True` 的 memory item。显式 `react_context=True` 的 plan review handoff 会进入执行上下文；同一 `plan_id` 只保留最新 handoff，避免 deferred 后又 approved 时产生冲突上下文。
+ReAct 的 `gate` / `llm` / `compact` context builder 被 `ReactPlanFilterContextBuilder` 包装，会过滤 `plan_internal=True` 的 history item。显式 `react_context=True` 的 plan review handoff 会进入执行上下文；同一 `plan_id` 只保留最新 handoff，避免 deferred 后又 approved 时产生冲突上下文。
 
 ## LLM 和 tool call 数据流
 
@@ -139,7 +139,7 @@ LLM stream chunks
   -> ToolExecutionOutcome
   -> ToolObservation
   -> GraphEngine stores artifacts
-  -> MemoryStore
+  -> HistoryStore
   -> ContextBuilder projects tool_observation_to_llm_message()
 ```
 
@@ -251,13 +251,13 @@ web_search
 
 codec 会保留 JSON-safe 值；bytes 用 base64；不可序列化对象降级为 metadata + `None`。恢复上下文主要依赖 tool result text、status、metadata 和 artifact refs，因此这种降级不会破坏常规恢复。
 
-默认 `SQLiteRunStore` 使用分层存储：`~/.austere/runs.sqlite3` 只保存全局索引，真实 run 数据写入 `~/.austere/runs/<run_id>/run.sqlite3`，大 artifact 内容写入 per-run `objects/sha256/...`。per-run SQLite 用 entity/ref 表保存当前 resume projection、rollback checkpoint、workspace mutation 和 tool invocation journal；checkpoint 只保存有序 refs，不复制完整 snapshot。SQLite 的 node-boundary autosave 只更新 resume projection，不写 rollback checkpoint row；SQLite step input 只保存 token/truncation metadata，不保存历史 input messages 和 tool schemas。流式 `text_delta`、`thinking_delta` 和 `content` 是实时 UI 事件，不持久化；`/replay` 从 memory、journal 和 durable events 做语义回放。删除或 prune 后可调用 `SQLiteRunStore.compact()` / `vacuum()` 清理 orphan object 并对根索引和 per-run DB 执行 VACUUM。`InMemoryRunStore` 可通过 `--run-store memory` 用于纯内存场景，不写磁盘。
+默认 `SQLiteRunStore` 使用分层存储：`~/.austere/runs.sqlite3` 只保存全局索引，真实 run 数据写入 `~/.austere/runs/<run_id>/run.sqlite3`，大 artifact 内容写入 per-run `objects/sha256/...`。per-run SQLite 用 entity/ref 表保存当前 resume projection、rollback checkpoint、workspace mutation 和 tool invocation journal；checkpoint 只保存有序 refs，不复制完整 snapshot。SQLite 的 node-boundary autosave 只更新 resume projection，不写 rollback checkpoint row；SQLite step input 只保存 token/truncation metadata，不保存历史 input messages 和 tool schemas。流式 `text_delta`、`thinking_delta` 和 `content` 是实时 UI 事件，不持久化；`/replay` 从 history、journal 和 durable events 做语义回放。删除或 prune 后可调用 `SQLiteRunStore.compact()` / `vacuum()` 清理 orphan object 并对根索引和 per-run DB 执行 VACUUM。`InMemoryRunStore` 可通过 `--run-store memory` 用于纯内存场景，不写磁盘。
 
 列表类操作走 `SavedRunRecord` 轻量投影：`list()` 跳过无法解码或 schema 不兼容的 snapshot/record，`list_records()` 则把它们标为 `corrupted` 并保留错误文本，供 `/runs` 展示和用户清理。`list_resumable_records(workspace_keys, limit=...)` 专供无参数 `/resume` 的 saved-run 选择，筛出当前 workspace 中的 waiting / executable incomplete 记录；SQLite 后端从索引表查询，避免恢复完整 run。直接 `load()` 坏 snapshot 会抛 `SnapshotDecodeError`；schema 版本不支持会抛 `SnapshotVersionError`。
 
 `/resume latest` 和 CLI `--resume` 使用 snapshot / record graph metadata 做 workspace-aware 选择：优先加载与当前 workspace 集合有交集的最近 run，找不到匹配才回退到全局最近 run 并提示 fallback。交互式无参数 `/resume` 先继续当前已加载的可执行 run；当前 run 不可直接继续时，才展示当前 workspace 的可恢复 saved-run 选择器。`/runs` 默认展示最近 5 条 record，包含状态、节点、summary 和主 workspace；`/delete-run <run_id>` 删除指定 saved run，`/prune-runs --done` 只删除已完成 run，保留 waiting、incomplete 和 corrupted。
 
-Tool invocation journal 是 node-boundary resume 的补充，而不是替代。它记录每个 tool call 的 planned、policy/approval、started 和 terminal 状态。恢复时，`STARTED` 但无 terminal result 的调用会变成 `unknown_after_crash`，不会自动重试；terminal result 已落 journal 但未落 memory 的调用会补 `ToolObservation`；还未 started 的 pending call 仍由 `/resume` 继续。拒绝路径的 `continue_batch` / `continue_graph` 会在恢复时重放，避免 batch 或 graph 控制语义丢失。
+Tool invocation journal 是 node-boundary resume 的补充，而不是替代。它记录每个 tool call 的 planned、policy/approval、started 和 terminal 状态。恢复时，`STARTED` 但无 terminal result 的调用会变成 `unknown_after_crash`，不会自动重试；terminal result 已落 journal 但未落 history 的调用会补 `ToolObservation`；还未 started 的 pending call 仍由 `/resume` 继续。拒绝路径的 `continue_batch` / `continue_graph` 会在恢复时重放，避免 batch 或 graph 控制语义丢失。
 
 Rollback checkpoint 是面向用户撤销的独立时间线，不是 graph resume 指针。`AgentRuntimeV2` 在普通用户输入和 planner 输入前创建 `turn_start` checkpoint，在手动 save、rollback 成功后创建对应 checkpoint。SQLite autosave node boundary 只更新 resume projection，不进入 rollback 时间线。`/checkpoints` 默认只展示用户可见的 `turn_start` 对话回滚点。`ToolExecutor.execute()` 在 provider invoke 期间设置 `ToolExecutionContext`，内建 filesystem 的 `write_file` / `update_file` 借此记录 workspace mutation。`/rollback` 先预览 mutation，再让用户选择只恢复 conversation snapshot 或同时回放可逆 workspace mutation；选择文件回滚时，若当前文件内容不等于记录的 post-change hash，则标记冲突，无冲突或用户传 `--force` 后按反向顺序恢复 previous bytes 或删除新建文件。checkpoint 之后的非第一方 filesystem 写入、`RUNS_CODE`、`NETWORK`、`DANGEROUS` journal 记录会作为 unknown external side effects 展示。成功 rollback 会恢复 checkpoint snapshot，并 prune 目标 sequence 之后的 checkpoint/mutation，避免旧时间线继续参与 `/rollback --last-turn`。
 

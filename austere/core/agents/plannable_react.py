@@ -4,7 +4,7 @@ from typing import Any
 
 from austere.core.agents.react import build_react_graph
 from austere.core.context.builders import ContextBuilder
-from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.token_counter import TiktokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm import ModelRouter
@@ -100,12 +100,12 @@ class ReactPlanFilterContextBuilder(ContextBuilder):
 
     async def build(
         self,
-        store: MemoryStore,
+        history: HistoryStore,
         *,
         node_id: str,
         run_id: str | None = None,
     ) -> ContextWindow:
-        return await self.wrapped.build(_react_filtered_store(store), node_id=node_id, run_id=run_id)
+        return await self.wrapped.build(_react_filtered_store(history), node_id=node_id, run_id=run_id)
 
 
 class PlanDraftContextBuilder(ContextBuilder):
@@ -125,12 +125,12 @@ class PlanDraftContextBuilder(ContextBuilder):
 
     async def build(
         self,
-        store: MemoryStore,
+        history: HistoryStore,
         *,
         node_id: str,
         run_id: str | None = None,
     ) -> ContextWindow:
-        items = list(store.items())
+        items = list(history.items())
         start = _latest_plan_request_index(items, run_id)
         messages = PromptAssembler(self.prompt_profile).render_profile_messages(extra_layers=self.instruction_layers)
         if start is None:
@@ -170,7 +170,7 @@ def _matches_context_run(item_run_id: str | None, run_id: str | None) -> bool:
 def _latest_plan_request_index(items: list, run_id: str | None) -> int | None:
     start: int | None = None
     for index, item in enumerate(items):
-        if item.kind != ItemKind.MESSAGE:
+        if item.kind != HistoryItemKind.MESSAGE:
             continue
         if item.metadata.get("node_id") != "plan_request":
             continue
@@ -186,15 +186,15 @@ def _plan_loop_messages(items: list, run_id: str | None) -> list[LLMMessage]:
         node_id = item.metadata.get("node_id")
         if not _matches_run(item.metadata.get("run_id"), run_id):
             continue
-        if item.kind == ItemKind.MESSAGE and node_id in {"plan_request", "plan_draft", "plan_review"}:
+        if item.kind == HistoryItemKind.MESSAGE and node_id in {"plan_request", "plan_draft", "plan_review"}:
             messages.append(item.content)
-        elif item.kind == ItemKind.TOOL_RESULT and node_id == "plan_tools":
+        elif item.kind == HistoryItemKind.TOOL_RESULT and node_id == "plan_tools":
             messages.append(tool_observation_to_llm_message(item.content))
     return messages
 
 
-def _previous_context_store(items: list, run_id: str | None) -> MemoryStore:
-    store = MemoryStore()
+def _previous_context_store(items: list, run_id: str | None) -> HistoryStore:
+    store = HistoryStore()
     visible_items = [
         item
         for item in items
@@ -228,8 +228,8 @@ def _plan_context_window(
     )
 
 
-def _react_filtered_store(store: MemoryStore) -> MemoryStore:
-    filtered = MemoryStore()
+def _react_filtered_store(store: HistoryStore) -> HistoryStore:
+    filtered = HistoryStore()
     visible_items = [item for item in store.items() if not _is_plan_internal_item(item)]
     for item in _dedupe_plan_handoffs(visible_items):
         filtered.append(item)

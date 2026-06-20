@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.history_store import HistoryStore
 from austere.core.context.token_counter import TiktokenCounter
 from austere.core.context.window import ContextWindow
 from austere.core.llm import SingleModelRouter, StreamChunk
@@ -24,7 +24,7 @@ from tests.llm_helpers import llm_messages_from_dicts
 async def test_phase2_llm_node_calls_llm_with_neutral_context_messages():
     llm = _CaptureNeutralLLM()
     node = LLMNode("llm", SingleModelRouter(llm))
-    run = Run(id="run-phase2", memory=MemoryStore())
+    run = Run(id="run-phase2", history=HistoryStore())
     tool = LLMToolSchema(name="echo", description="Echo text.", input_schema={"type": "object"})
 
     result = await node.run(
@@ -33,7 +33,7 @@ async def test_phase2_llm_node_calls_llm_with_neutral_context_messages():
                 llm_messages=[LLMMessage(role="user", content=[TextBlock("hello")])],
                 llm_tools=[tool],
             ),
-            memory=run.memory,
+            history=run.history,
             state=run.state,
             run_id=run.id,
             step_id="step-llm",

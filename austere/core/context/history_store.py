@@ -12,7 +12,7 @@ from austere.core.llm.messages import LLMMessage
 from austere.core.tools.observation import ToolObservation
 
 
-class ItemKind(StrEnum):
+class HistoryItemKind(StrEnum):
     MESSAGE = "message"
     TOOL_RESULT = "tool_result"
     ARTIFACT = "artifact"
@@ -20,22 +20,22 @@ class ItemKind(StrEnum):
 
 
 @dataclass
-class MemoryItem:
+class HistoryItem:
     id: str
-    kind: ItemKind
+    kind: HistoryItemKind
     content: Any
     metadata: dict[str, Any] = field(default_factory=dict)
     ts: float = field(default_factory=time.time)
 
 
-class MemoryStore:
+class HistoryStore:
     def __init__(self):
-        self._items: dict[str, MemoryItem] = {}
+        self._items: dict[str, HistoryItem] = {}
         self._order: list[str] = []
 
-    def append(self, item: MemoryItem) -> str:
+    def append(self, item: HistoryItem) -> str:
         if item.id in self._items:
-            raise ValueError(f"duplicate memory item id: {item.id}")
+            raise ValueError(f"duplicate history item id: {item.id}")
         self._items[item.id] = item
         self._order.append(item.id)
         return item.id
@@ -47,11 +47,11 @@ class MemoryStore:
         metadata: dict[str, Any] | None = None,
     ) -> str:
         if not isinstance(message, LLMMessage):
-            raise TypeError("MemoryStore.append_message() expects LLMMessage; dict messages are no longer accepted")
+            raise TypeError("HistoryStore.append_message() expects LLMMessage; dict messages are no longer accepted")
         return self.append(
-            MemoryItem(
+            HistoryItem(
                 id=str(uuid.uuid4()),
-                kind=ItemKind.MESSAGE,
+                kind=HistoryItemKind.MESSAGE,
                 content=message,
                 metadata=metadata or {},
             )
@@ -73,9 +73,9 @@ class MemoryStore:
         if metadata:
             merged_metadata.update(metadata)
         return self.append(
-            MemoryItem(
+            HistoryItem(
                 id=str(uuid.uuid4()),
-                kind=ItemKind.TOOL_RESULT,
+                kind=HistoryItemKind.TOOL_RESULT,
                 content=observation,
                 metadata=merged_metadata,
             )
@@ -91,9 +91,9 @@ class MemoryStore:
         if metadata:
             merged_metadata.update(metadata)
         return self.append(
-            MemoryItem(
+            HistoryItem(
                 id=str(uuid.uuid4()),
-                kind=ItemKind.ARTIFACT,
+                kind=HistoryItemKind.ARTIFACT,
                 content=artifact,
                 metadata=merged_metadata,
             )
@@ -109,22 +109,22 @@ class MemoryStore:
 
     def append_summary(self, text: str, *, metadata: dict[str, Any] | None = None) -> str:
         return self.append(
-            MemoryItem(
+            HistoryItem(
                 id=str(uuid.uuid4()),
-                kind=ItemKind.SUMMARY,
+                kind=HistoryItemKind.SUMMARY,
                 content=text,
                 metadata=metadata or {},
             )
         )
 
-    def latest_summary(self) -> MemoryItem | None:
+    def latest_summary(self) -> HistoryItem | None:
         for item_id in reversed(self._order):
             item = self._items[item_id]
-            if item.kind == ItemKind.SUMMARY:
+            if item.kind == HistoryItemKind.SUMMARY:
                 return item
         return None
 
-    def items_after(self, item_id: str) -> Iterator[MemoryItem]:
+    def items_after(self, item_id: str) -> Iterator[HistoryItem]:
         try:
             idx = self._order.index(item_id)
         except ValueError:
@@ -132,10 +132,10 @@ class MemoryStore:
         for after_id in self._order[idx + 1 :]:
             yield self._items[after_id]
 
-    def get(self, id: str) -> MemoryItem | None:
+    def get(self, id: str) -> HistoryItem | None:
         return self._items.get(id)
 
-    def items(self, *, kind: ItemKind | None = None) -> Iterator[MemoryItem]:
+    def items(self, *, kind: HistoryItemKind | None = None) -> Iterator[HistoryItem]:
         for id in self._order:
             item = self._items[id]
             if kind is None or item.kind == kind:

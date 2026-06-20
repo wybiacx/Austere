@@ -155,11 +155,11 @@ def _snapshot_workspaces(snapshot: RunSnapshot) -> tuple[str, ...]:
 
 
 def _snapshot_summary(snapshot: RunSnapshot) -> str:
-    for item in reversed(snapshot.memory):
+    for item in reversed(snapshot.history):
         if item.get("kind") == "summary":
             content = item.get("content")
             return _compact_text(str(content or ""))
-    for item in snapshot.memory:
+    for item in snapshot.history:
         if item.get("kind") != "message":
             continue
         content = item.get("content")

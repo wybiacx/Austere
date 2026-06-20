@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.history_store import HistoryStore
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.context import (
     DispatchContextBuilder,
@@ -119,7 +119,7 @@ def _work_route(run: Run, _current: str, result: NodeResult) -> str:
     return "loop"
 
 
-def _work_messages(store: MemoryStore, run_id: str | None):
+def _work_messages(store: HistoryStore, run_id: str | None):
     prepared = latest_node_text(store, "prepare", run_id)
     return [
         llm_from_dict({"role": "system", "content": "WORK"}),
@@ -133,7 +133,7 @@ def _work_messages(store: MemoryStore, run_id: str | None):
     ]
 
 
-def _finish_messages(store: MemoryStore, run_id: str | None):
+def _finish_messages(store: HistoryStore, run_id: str | None):
     return [
         llm_from_dict({"role": "system", "content": "FINISH"}),
         llm_from_dict({"role": "user", "content": all_node_text(store, "work", run_id)}),
@@ -200,11 +200,11 @@ def _rewrite_route(run: Run, _current: str, result: NodeResult) -> str:
     return "end"
 
 
-def _current_answer(store: MemoryStore, run_id: str | None) -> str:
+def _current_answer(store: HistoryStore, run_id: str | None) -> str:
     return latest_any_node_text(store, ["draft", "rewrite"], run_id)
 
 
-def _rewrite_messages(store: MemoryStore, run_id: str | None):
+def _rewrite_messages(store: HistoryStore, run_id: str | None):
     answer = _current_answer(store, run_id)
     review = latest_node_text(store, "review", run_id)
     return [
@@ -291,14 +291,14 @@ def _build_review_graph(
 
 @pytest.mark.asyncio
 async def test_policy_context_graph_runs_tool_loop_and_filters_history_by_run_id():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "old task"}))
-    memory.append_message(llm_from_dict({"role": "user", "content": "make a test plan"}))
-    memory.append_message(
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "old task"}))
+    history.append_message(llm_from_dict({"role": "user", "content": "make a test plan"}))
+    history.append_message(
         llm_from_dict({"role": "assistant", "content": "old execution"}),
         metadata={"node_id": "work", "run_id": "old_run"},
     )
-    run = Run(id="run_work", memory=memory)
+    run = Run(id="run_work", history=history)
 
     await GraphEngine(max_auto_steps=10).run(_build_work_graph(WorkGraphLLM(), _executor()), run)
 
@@ -316,10 +316,10 @@ async def test_policy_context_graph_runs_tool_loop_and_filters_history_by_run_id
 
 @pytest.mark.asyncio
 async def test_conditional_routes_can_reenter_tool_phase_for_multiple_rounds():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "old question"}))
-    memory.append_message(llm_from_dict({"role": "user", "content": "answer this carefully"}))
-    run = Run(id="run_review", memory=memory)
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "old question"}))
+    history.append_message(llm_from_dict({"role": "user", "content": "answer this carefully"}))
+    run = Run(id="run_review", history=history)
     llm = ReviewGraphLLM()
 
     await GraphEngine(max_auto_steps=20).run(_build_review_graph(llm, _executor(), rewrite_rounds=2), run)

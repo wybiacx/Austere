@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from austere.core.artifacts import Artifact
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.chat_completions_compatible import (
@@ -196,13 +196,13 @@ def test_phase0_stream_parser_keeps_tool_arguments_out_of_text_chunks():
 @pytest.mark.asyncio
 async def test_phase0_llm_node_aggregates_tool_call_contract_and_preserves_active_reasoning():
     node = LLMNode("llm", SingleModelRouter(_ToolCallDeltaLLM()))
-    run = Run(id="run-phase0", memory=MemoryStore())
+    run = Run(id="run-phase0", history=HistoryStore())
     events = []
     ctx = NodeContext(
         window=ContextWindow(
             llm_messages=[llm_from_dict(message) for message in [{"role": "user", "content": "use a tool"}]]
         ),
-        memory=run.memory,
+        history=run.history,
         state=run.state,
         run_id=run.id,
         step_id="step-llm",
@@ -281,14 +281,14 @@ async def test_phase0_tool_node_consumes_tool_call_arguments_as_json_string():
         {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
         lambda text: text,
     )
-    run = Run(id="run-tools", memory=MemoryStore())
+    run = Run(id="run-tools", history=HistoryStore())
     run.state.pending_tool_calls = [ToolCall(id="call_1", name="echo", arguments='{"text":"hello"}')]
     node = ToolNode("tools", ToolExecutor(provider))
 
     result = await node.run(
         NodeContext(
             window=ContextWindow(),
-            memory=run.memory,
+            history=run.history,
             state=run.state,
             run_id=run.id,
             step_id="step-tools",
@@ -332,7 +332,7 @@ def test_phase0_tool_observation_to_message_appends_artifact_summaries():
 
 
 def test_phase0_node_result_message_metadata_is_indexed_by_message_position():
-    run = Run(id="run-persist", memory=MemoryStore())
+    run = Run(id="run-persist", history=HistoryStore())
     result = NodeResult(
         llm_messages=[
             llm_from_dict({"role": "assistant", "content": "first"}),
@@ -343,7 +343,7 @@ def test_phase0_node_result_message_metadata_is_indexed_by_message_position():
 
     GraphEngine()._persist_result(result, run, node_id="llm", step_id="step-1")
 
-    messages = list(run.memory.items())
+    messages = list(run.history.items())
     assert llm_text(messages[0].content) == "first"
     assert messages[0].metadata["node_id"] == "llm"
     assert "interrupted" not in messages[0].metadata

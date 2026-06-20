@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any
 
-from austere.core.context.memory_store import ItemKind
+from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm import ModelRouter
 from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
 from austere.core.orchestration.node import NodeContext, NodeResult
@@ -266,9 +266,9 @@ def _planning_discussion(ctx: NodeContext, review_feedback: str) -> list[str]:
     for item in _current_plan_items(ctx):
         if item.metadata.get("run_id") != ctx.run_id:
             continue
-        if item.kind == ItemKind.TOOL_RESULT and item.metadata.get("node_id") == "plan_tools":
+        if item.kind == HistoryItemKind.TOOL_RESULT and item.metadata.get("node_id") == "plan_tools":
             entries.extend(_ask_user_question_entries(item.content))
-        elif item.kind == ItemKind.MESSAGE and item.metadata.get("node_id") == "plan_review":
+        elif item.kind == HistoryItemKind.MESSAGE and item.metadata.get("node_id") == "plan_review":
             text = _message_text(item.content).strip()
             if text.startswith("Plan review reject feedback:") or text.startswith("Plan review chat feedback:"):
                 entries.append(f"- {text}")
@@ -278,10 +278,10 @@ def _planning_discussion(ctx: NodeContext, review_feedback: str) -> list[str]:
 
 
 def _current_plan_items(ctx: NodeContext) -> list[Any]:
-    items = list(ctx.memory.items())
+    items = list(ctx.history.items())
     start = 0
     for index, item in enumerate(items):
-        if item.kind != ItemKind.MESSAGE:
+        if item.kind != HistoryItemKind.MESSAGE:
             continue
         if item.metadata.get("node_id") != "plan_request":
             continue
@@ -373,7 +373,7 @@ def _user_message(content: str) -> LLMMessage:
 def _plan_request_attachment_blocks(ctx: NodeContext) -> list[TextBlock | ImageBlock]:
     plan = get_plan_state(ctx.state)
     request = str(plan.get("request") or "")
-    for item in reversed(list(ctx.memory.items(kind=ItemKind.MESSAGE))):
+    for item in reversed(list(ctx.history.items(kind=HistoryItemKind.MESSAGE))):
         if item.metadata.get("node_id") != "plan_request" or item.metadata.get("run_id") != ctx.run_id:
             continue
         message = item.content if isinstance(item.content, LLMMessage) else None

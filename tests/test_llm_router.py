@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.llm import BaseLLM, LLMCallResult, ModelCapabilities, SingleModelRouter, StreamChunk
 from austere.core.llm.chat_completions_compatible import ChatCompletionsCompatibleLLM
@@ -77,7 +77,7 @@ async def test_llm_node_acquires_model_at_run_time():
             window=ContextWindow(
                 llm_messages=[llm_from_dict(message) for message in [{"role": "user", "content": "hello"}]]
             ),
-            memory=MemoryStore(),
+            history=HistoryStore(),
             state=RunState(),
             run_id="run-1",
             step_id="step-1",
@@ -99,7 +99,7 @@ async def test_llm_node_user_stop_during_model_acquire_records_interruption_mess
         window=ContextWindow(
             llm_messages=[llm_from_dict(message) for message in [{"role": "user", "content": "hello"}]]
         ),
-        memory=MemoryStore(),
+        history=HistoryStore(),
         state=state,
         run_id="run-1",
         step_id="step-1",

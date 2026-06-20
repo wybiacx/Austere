@@ -4,10 +4,10 @@ import pytest
 
 from austere.core.agents import build_react_graph
 from austere.core.artifacts import Artifact
-from austere.core.context import MemoryStore, TiktokenCounter
+from austere.core.context import HistoryStore, TiktokenCounter
 from austere.core.context.builders.adaptive import COMPACT_TASK_MESSAGE, SUMMARY_HEADER, AdaptiveHistoryBuilder
 from austere.core.context.builders.full_history import FullHistoryBuilder
-from austere.core.context.memory_store import ItemKind
+from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
 from austere.core.orchestration.engine import GraphEngine
@@ -23,19 +23,19 @@ from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.result import ToolResult
 from tests.llm_helpers import llm_assistant, llm_from_dict, llm_text, llm_user
 
-# ── MemoryStore summary ──────────────────────────────────────────────────────
+# ── HistoryStore summary ──────────────────────────────────────────────────────
 
 
 def test_m3_append_summary_writes_summary_item():
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_summary("conversation about math")
-    items = list(store.items(kind=ItemKind.SUMMARY))
+    items = list(store.items(kind=HistoryItemKind.SUMMARY))
     assert len(items) == 1
     assert items[0].content == "conversation about math"
 
 
 def test_m3_latest_summary_returns_last_summary():
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_summary("first summary")
     store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     store.append_summary("second summary")
@@ -43,20 +43,20 @@ def test_m3_latest_summary_returns_last_summary():
 
 
 def test_m3_latest_summary_returns_none_when_empty():
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     assert store.latest_summary() is None
 
 
 def test_m3_append_message_rejects_openai_shaped_dict():
-    store = MemoryStore()
+    store = HistoryStore()
 
     with pytest.raises(TypeError, match="expects LLMMessage"):
         store.append_message({"role": "user", "content": "hello"})  # type: ignore[arg-type]
 
 
 def test_m3_items_after_returns_items_after_given_id():
-    store = MemoryStore()
+    store = HistoryStore()
     id1 = store.append_message(llm_from_dict({"role": "user", "content": "one"}))
     id2 = store.append_message(llm_from_dict({"role": "assistant", "content": "two"}))
     id3 = store.append_message(llm_from_dict({"role": "user", "content": "three"}))
@@ -68,13 +68,13 @@ def test_m3_items_after_returns_items_after_given_id():
 
 
 def test_m3_items_after_returns_empty_for_last_item():
-    store = MemoryStore()
+    store = HistoryStore()
     id1 = store.append_message(llm_from_dict({"role": "user", "content": "one"}))
     assert list(store.items_after(id1)) == []
 
 
 def test_m3_items_after_returns_empty_for_unknown_id():
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "one"}))
     assert list(store.items_after("nonexistent")) == []
 
@@ -164,7 +164,7 @@ def test_m3_tiktoken_counter_can_exclude_image_payload_size():
 async def test_m3_full_history_fills_estimated_tokens():
     counter = TiktokenCounter()
     builder = FullHistoryBuilder(token_counter=counter)
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     window = await builder.build(store, node_id="test", run_id="r1")
     assert window.estimated_tokens > 0
@@ -193,13 +193,13 @@ def _tool_observation(call_id: str, name: str = "calc", text: str = "4") -> Tool
     )
 
 
-async def _adaptive_messages(store: MemoryStore) -> list[dict]:
+async def _adaptive_messages(store: HistoryStore) -> list[dict]:
     builder = AdaptiveHistoryBuilder(token_budget=10000)
     window = await builder.build(store, node_id="test", run_id="r1")
     return window.llm_messages
 
 
-async def _adaptive_window(store: MemoryStore):
+async def _adaptive_window(store: HistoryStore):
     builder = AdaptiveHistoryBuilder(token_budget=10000)
     return await builder.build(store, node_id="test", run_id="r1")
 
@@ -212,7 +212,7 @@ async def test_m3_adaptive_builder_includes_system_prompt():
         system_prompt="You are a helpful assistant.",
         token_counter=counter,
     )
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     window = await builder.build(store, node_id="test", run_id="r1")
     assert window.llm_messages[0].role == "system"
@@ -223,7 +223,7 @@ async def test_m3_adaptive_builder_includes_system_prompt():
 async def test_m3_adaptive_builder_includes_latest_summary():
     counter = TiktokenCounter()
     builder = AdaptiveHistoryBuilder(token_budget=10000, token_counter=counter)
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "task one"}))
     store.append_message(llm_from_dict({"role": "assistant", "content": "answer one"}))
     store.append_summary("completed task one")
@@ -246,7 +246,7 @@ async def test_m3_adaptive_builder_marks_truncated_when_over_budget():
     counter = TiktokenCounter()
     # Very small budget so even a few tokens trigger it
     builder = AdaptiveHistoryBuilder(token_budget=20, token_counter=counter, compact_threshold=0.5)
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "a" * 200}))
     window = await builder.build(store, node_id="test", run_id="r1")
     assert window.truncation_report.overflow_tokens > 0
@@ -256,7 +256,7 @@ async def test_m3_adaptive_builder_marks_truncated_when_over_budget():
 async def test_m3_adaptive_builder_includes_tool_observations():
     counter = TiktokenCounter()
     builder = AdaptiveHistoryBuilder(token_budget=10000, token_counter=counter)
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "calculate 2+2"}))
     store.append_message(
         llm_from_dict(
@@ -280,7 +280,7 @@ async def test_m3_adaptive_builder_includes_tool_observations():
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_strips_reasoning_from_plain_assistant_history():
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     store.append_message(
         llm_from_dict(
@@ -301,7 +301,7 @@ async def test_m3_adaptive_builder_strips_reasoning_from_plain_assistant_history
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_drops_reasoning_only_assistant_history():
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     store.append_message(
         llm_from_dict(
@@ -321,7 +321,7 @@ async def test_m3_adaptive_builder_drops_reasoning_only_assistant_history():
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_strips_reasoning_from_historical_tool_turn():
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "calculate"}))
     store.append_message(
         llm_from_dict(
@@ -353,7 +353,7 @@ async def test_m3_adaptive_builder_strips_reasoning_from_historical_tool_turn():
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_preserves_current_tool_call_reasoning_after_tool_result():
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "old task"}))
     store.append_message(
         llm_from_dict({"role": "assistant", "content": "old answer", "reasoning_content": "old hidden"})
@@ -386,7 +386,7 @@ async def test_m3_adaptive_builder_preserves_current_tool_call_reasoning_after_t
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_preserves_current_tool_reasoning_after_summary():
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "calculate"}))
     store.append_summary("current task: calculate")
     store.append_message(
@@ -422,7 +422,7 @@ async def test_m3_adaptive_builder_does_not_treat_user_instruction_as_turn_bound
             PromptLayer(name="instructions.user", role="user", content="Follow project instructions."),
         ),
     )
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(
         llm_from_dict(
             {
@@ -447,7 +447,7 @@ async def test_m3_adaptive_builder_does_not_treat_user_instruction_as_turn_bound
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_preserves_current_multistep_tool_call_reasoning():
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "calculate twice"}))
     store.append_message(
         llm_from_dict(
@@ -489,7 +489,7 @@ async def test_m3_adaptive_builder_preserves_current_multistep_tool_call_reasoni
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_strips_current_final_answer_reasoning():
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "calculate"}))
     store.append_message(
         llm_from_dict(
@@ -518,7 +518,7 @@ async def test_m3_adaptive_builder_strips_current_final_answer_reasoning():
 
 @pytest.mark.asyncio
 async def test_m3_adaptive_builder_reasoning_projection_does_not_mutate_memory():
-    store = MemoryStore()
+    store = HistoryStore()
     message = {
         "role": "assistant",
         "content": "answer",
@@ -533,7 +533,7 @@ async def test_m3_adaptive_builder_reasoning_projection_does_not_mutate_memory()
 
     assert messages[1].role == "assistant"
     assert llm_text(messages[1]) == "answer"
-    stored_messages = [item.content for item in store.items(kind=ItemKind.MESSAGE)]
+    stored_messages = [item.content for item in store.items(kind=HistoryItemKind.MESSAGE)]
     assert isinstance(stored_messages[1], LLMMessage)
     assert stored_messages[1].reasoning is not None
     assert stored_messages[1].reasoning.text == "hidden"
@@ -561,7 +561,7 @@ async def test_m3_summarize_node_returns_summary_field():
         window=ContextWindow(
             llm_messages=[llm_from_dict(message) for message in [{"role": "system", "content": COMPACT_SYSTEM_PROMPT}]]
         ),
-        memory=MemoryStore(),
+        history=HistoryStore(),
         state=object(),  # type: ignore
         run_id="r1",
         step_id="s1",
@@ -617,8 +617,8 @@ def test_m3_normalize_summary_content_preserves_unexpected_xml_tags(caplog):
 
 @pytest.mark.asyncio
 async def test_m3_graph_engine_persists_summary_to_memory():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     executor = ToolExecutor(LocalToolProvider())
 
     class SummaryOnlyLLM:
@@ -629,7 +629,7 @@ async def test_m3_graph_engine_persists_summary_to_memory():
                 yield StreamChunk(delta_type="text", text="answer")
             yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
 
-    run = Run(id="run_summary", memory=memory)
+    run = Run(id="run_summary", history=history)
     run.state.data["force_compact"] = True
 
     events = []
@@ -639,7 +639,7 @@ async def test_m3_graph_engine_persists_summary_to_memory():
         on_event=events.append,
     )
 
-    summaries = list(memory.items(kind=ItemKind.SUMMARY))
+    summaries = list(history.items(kind=HistoryItemKind.SUMMARY))
     assert len(summaries) == 1
     assert summaries[0].content == "summarized"
     compact_events = [event for event in events if event.node_id == "compact"]
@@ -652,8 +652,8 @@ async def test_m3_graph_engine_persists_summary_to_memory():
 
 @pytest.mark.asyncio
 async def test_m3_react_graph_compact_via_force_compact():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "test"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "test"}))
 
     class CompactLLM:
         def __init__(self):
@@ -668,7 +668,7 @@ async def test_m3_react_graph_compact_via_force_compact():
                 yield StreamChunk(delta_type="text", text="final")
             yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
 
-    run = Run(id="run_compact", memory=memory)
+    run = Run(id="run_compact", history=history)
     run.state.data["force_compact"] = True
 
     executor = ToolExecutor(LocalToolProvider())
@@ -686,15 +686,15 @@ async def test_m3_react_graph_compact_via_force_compact():
     assert is_awaiting_human(result.state) is True
     assert [step.node_id for step in result.state.steps] == ["gate", "compact", "gate", "llm", "human"]
     assert llm.modes == ["compact", "llm"]
-    summaries = list(memory.items(kind=ItemKind.SUMMARY))
+    summaries = list(history.items(kind=HistoryItemKind.SUMMARY))
     assert len(summaries) == 1
 
 
 @pytest.mark.asyncio
 async def test_m3_react_graph_runs_tools_before_compact_when_force_set_by_tool():
     """Tool observations should complete before the next gate can compact."""
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "calculate 2+2"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "calculate 2+2"}))
 
     class ToolThenCompactLLM:
         def __init__(self):
@@ -717,7 +717,7 @@ async def test_m3_react_graph_runs_tools_before_compact_when_force_set_by_tool()
                 yield StreamChunk(delta_type="text", text="done")
             yield StreamChunk(delta_type="done", usage={"total_tokens": 5})
 
-    run = Run(id="run_group", memory=memory)
+    run = Run(id="run_group", history=history)
     provider = LocalToolProvider()
 
     def echo(text):
@@ -753,16 +753,16 @@ async def test_m3_react_graph_runs_tools_before_compact_when_force_set_by_tool()
         "human",
     ]
     assert llm.modes == ["llm_tool", "compact", "llm_final"]
-    summaries = list(memory.items(kind=ItemKind.SUMMARY))
+    summaries = list(history.items(kind=HistoryItemKind.SUMMARY))
     assert len(summaries) == 1
 
 
 @pytest.mark.asyncio
 async def test_m3_react_graph_compact_triggered_by_token_threshold():
     """When TruncationReport.overflow_tokens > 0, compact should auto-trigger."""
-    memory = MemoryStore()
+    history = HistoryStore()
     # Add a lot of content to trigger token threshold
-    memory.append_message(llm_from_dict({"role": "user", "content": "x" * 5000}))
+    history.append_message(llm_from_dict({"role": "user", "content": "x" * 5000}))
 
     class SingleCallLLM:
         def __init__(self):
@@ -774,7 +774,7 @@ async def test_m3_react_graph_compact_triggered_by_token_threshold():
             yield StreamChunk(delta_type="done", usage={"total_tokens": 10})
 
     executor = ToolExecutor(LocalToolProvider())
-    run = Run(id="run_auto_compact", memory=memory)
+    run = Run(id="run_auto_compact", history=history)
 
     counter = TiktokenCounter()
     llm_builder = AdaptiveHistoryBuilder(
@@ -807,8 +807,8 @@ async def test_m3_react_graph_compact_triggered_by_token_threshold():
 
 @pytest.mark.asyncio
 async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "x" * 5000}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "x" * 5000}))
 
     class RejectOversizedLLM:
         def __init__(self):
@@ -831,7 +831,7 @@ async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
     executor = ToolExecutor(LocalToolProvider())
     counter = TiktokenCounter()
     llm = RejectOversizedLLM()
-    run = Run(id="run_gate_precompact", memory=memory)
+    run = Run(id="run_gate_precompact", history=history)
 
     await GraphEngine(max_auto_steps=10).run(
         build_react_graph(
@@ -860,8 +860,8 @@ async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
 
 @pytest.mark.asyncio
 async def test_m3_gate_does_not_compact_current_turn_image_payload_before_llm():
-    memory = MemoryStore()
-    run = Run(id="run_current_image", memory=memory)
+    history = HistoryStore()
+    run = Run(id="run_current_image", history=history)
     image_bytes = b"x" * 600_000
     artifact = run.artifacts.put(
         Artifact(
@@ -872,7 +872,7 @@ async def test_m3_gate_does_not_compact_current_turn_image_payload_before_llm():
             metadata={"size_bytes": len(image_bytes)},
         )
     )
-    memory.append_message(
+    history.append_message(
         LLMMessage(
             role="user",
             content=[
@@ -936,8 +936,8 @@ async def test_m3_gate_does_not_compact_current_turn_image_payload_before_llm():
 
 @pytest.mark.asyncio
 async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "history chunk " * 200}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "history chunk " * 200}))
 
     class RejectToolSchemaLLM:
         def __init__(self):
@@ -976,9 +976,9 @@ async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
     executor = ToolExecutor(provider)
     counter = TiktokenCounter()
     llm = RejectToolSchemaLLM()
-    run = Run(id="run_gate_tool_schema", memory=memory)
+    run = Run(id="run_gate_tool_schema", history=history)
     tools = executor.llm_tools()
-    messages = list(memory.items(kind=ItemKind.MESSAGE))
+    messages = list(history.items(kind=HistoryItemKind.MESSAGE))
     message_dicts = [item.content for item in messages]
     summary_messages = [llm_user(SUMMARY_HEADER + "short")]
     message_only_tokens = counter.count(message_dicts)

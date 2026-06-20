@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from austere.core.artifacts import ArtifactStore, InMemoryArtifactStore
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.llm.messages import LLMMessage
 from austere.core.runtime.event import EventKind
@@ -18,7 +18,7 @@ from austere.core.tools.observation import ToolObservation
 @dataclass
 class NodeContext:
     window: ContextWindow
-    memory: MemoryStore
+    history: HistoryStore
     state: RunState
     run_id: str
     step_id: str

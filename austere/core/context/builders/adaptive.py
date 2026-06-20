@@ -4,7 +4,7 @@ import json
 from dataclasses import replace
 
 from austere.core.context.builders.base import ContextBuilder
-from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.token_counter import TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.messages import (
@@ -35,9 +35,9 @@ def _project_items(
 ) -> list[LLMMessage]:
     messages: list[LLMMessage] = []
     for item in items:
-        if item.kind == ItemKind.MESSAGE:
+        if item.kind == HistoryItemKind.MESSAGE:
             messages.append(item.content)
-        elif item.kind == ItemKind.TOOL_RESULT:
+        elif item.kind == HistoryItemKind.TOOL_RESULT:
             messages.append(tool_observation_to_llm_message(item.content))
 
     prefix = prefix_messages or []
@@ -127,10 +127,10 @@ def _is_legal_llm_message(message: LLMMessage) -> bool:
 
 
 def _flatten_items(items) -> str:
-    """Convert memory items into a flat text transcript for compaction."""
+    """Convert history items into a flat text transcript for compaction."""
     lines: list[str] = []
     for item in items:
-        if item.kind == ItemKind.MESSAGE:
+        if item.kind == HistoryItemKind.MESSAGE:
             msg = item.content
             role = msg.role
             content = llm_message_text(msg, include_non_text_refs=True)
@@ -142,14 +142,14 @@ def _flatten_items(items) -> str:
                     lines.append(f"[{role} -> {call.name}] {args}")
             elif content:
                 lines.append(f"[{role}] {content}")
-        elif item.kind == ItemKind.TOOL_RESULT:
+        elif item.kind == HistoryItemKind.TOOL_RESULT:
             msg = tool_observation_to_llm_message(item.content)
             status = msg.metadata.get("status", "")
             tool_name = msg.metadata.get("tool_name", "")
             lines.append(f"[tool {tool_name}: {status}] {llm_message_text(msg)}")
-        elif item.kind == ItemKind.SUMMARY:
+        elif item.kind == HistoryItemKind.SUMMARY:
             lines.append(f"[summary] {str(item.content)}")
-        elif item.kind == ItemKind.ARTIFACT:
+        elif item.kind == HistoryItemKind.ARTIFACT:
             lines.append(f"[artifact] {item.content.summary()}")
     return "\n".join(lines)
 
@@ -189,7 +189,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
 
     async def build(
         self,
-        store: MemoryStore,
+        history: HistoryStore,
         *,
         node_id: str,
         run_id: str | None = None,
@@ -197,14 +197,14 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         messages = self._prompt_messages()
         turn_prefix_messages: list[LLMMessage] = []
 
-        latest = store.latest_summary()
+        latest = history.latest_summary()
         if latest and isinstance(latest.content, str):
             summary_message = LLMMessage(role="user", content=[TextBlock(SUMMARY_HEADER + latest.content)])
             messages.append(summary_message)
             turn_prefix_messages.append(summary_message)
-            relevant_items = store.items_after(latest.id)
+            relevant_items = history.items_after(latest.id)
         else:
-            relevant_items = store.items()
+            relevant_items = history.items()
 
         if self._uses_flat_transcript():
             # Compact mode: dump history as flat text so the LLM reads it as data, not dialog

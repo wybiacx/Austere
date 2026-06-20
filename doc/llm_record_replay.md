@@ -9,7 +9,7 @@
 适合用 record/replay 做的事：
 
 - 回归 provider adapter：raw `reasoning_content` / `reasoning` / usage-only chunk / tool call 分片是否仍解析正确。
-- 回归 runtime 路径：固定 LLM 输出后，断言 `RunState.pending_tool_calls`、tool observation、memory message、planner state 是否正确。
+- 回归 runtime 路径：固定 LLM 输出后，断言 `RunState.pending_tool_calls`、tool observation、history message、planner state 是否正确。
 - 回归重构风险：修改 context builder、planner、tool-call 聚合、LLM adapter 时，用真实 API 样本跑无网络测试。
 - 降低 contributor/CI 门槛：没有 API key 也能跑接近真实 provider shape 的测试。
 

@@ -7,7 +7,7 @@ import pytest
 from austere.app.cli import build_parser
 from austere.app.config import resolve_config, resolve_model_name, resolve_token_budget
 from austere.app.runtime import AgentRuntimeV2
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
@@ -355,14 +355,14 @@ def test_phase1_anthropic_serializer_helper_direct_shape():
 @pytest.mark.asyncio
 async def test_phase1_llm_node_preserves_anthropic_usage_and_reasoning_details():
     node = LLMNode("llm", SingleModelRouter(_AnthropicLikeLLM()))
-    run = Run(id="run-phase1", memory=MemoryStore())
+    run = Run(id="run-phase1", history=HistoryStore())
 
     result = await node.run(
         NodeContext(
             window=ContextWindow(
                 llm_messages=[llm_from_dict(message) for message in [{"role": "user", "content": "hello"}]]
             ),
-            memory=run.memory,
+            history=run.history,
             state=run.state,
             run_id=run.id,
             step_id="step-llm",

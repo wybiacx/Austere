@@ -81,7 +81,7 @@ async def repl_v2(
         # same task instead of redirecting.
         frontend.print_blank()
         attachments = tuple(pending_attachments)
-        memory_len = len(runtime.memory)
+        history_len = len(runtime.history)
         try:
             await _run_with_stop(
                 runtime,
@@ -95,7 +95,7 @@ async def repl_v2(
             )
             pending_attachments.clear()
         except Exception as exc:
-            if len(runtime.memory) > memory_len:
+            if len(runtime.history) > history_len:
                 pending_attachments.clear()
             frontend.print_error(str(exc))
 
@@ -119,7 +119,7 @@ async def _handle_command(
         _handle_attach_command(user_input, pending_attachments, frontend)
         return None
     if cmd == "/messages":
-        frontend.print_messages(build_messages_view(runtime.memory))
+        frontend.print_messages(build_messages_view(runtime.history))
         return None
     if cmd == "/clear":
         runtime.clear_memory()
@@ -142,7 +142,7 @@ async def _handle_command(
             frontend.print_error(str(exc))
         return None
     if cmd == "/summary":
-        frontend.print_summary(build_summary_view(runtime.memory))
+        frontend.print_summary(build_summary_view(runtime.history))
         return None
     if cmd == "/approval":
         mode = frontend.cycle_approval_mode()
@@ -157,7 +157,7 @@ async def _handle_command(
             return None
         frontend.print_blank()
         attachments = tuple(pending_attachments or ())
-        memory_len = len(runtime.memory)
+        history_len = len(runtime.history)
         try:
             await _run_with_stop(
                 runtime,
@@ -172,7 +172,7 @@ async def _handle_command(
             if pending_attachments is not None:
                 pending_attachments.clear()
         except Exception as exc:
-            if pending_attachments is not None and len(runtime.memory) > memory_len:
+            if pending_attachments is not None and len(runtime.history) > history_len:
                 pending_attachments.clear()
             frontend.print_error(str(exc))
         return None

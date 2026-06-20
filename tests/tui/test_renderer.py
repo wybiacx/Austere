@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from austere.app.views import StatsView, build_replay_view
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
@@ -42,7 +42,7 @@ def test_print_stats_shows_last_reported_prompt_tokens(recording_console):
         StatsView(
             run_id="run_1",
             steps=1,
-            memory_items=2,
+            history_items=2,
             artifacts=0,
             summaries=0,
             total_tokens=12345,
@@ -63,8 +63,8 @@ def test_print_stats_shows_last_reported_prompt_tokens(recording_console):
 
 
 def test_replay_uses_tool_renderer_quiet_results(recording_console):
-    memory = MemoryStore()
-    memory.append_tool_observation(
+    history = HistoryStore()
+    history.append_tool_observation(
         ToolObservation(
             tool_call_id="call_1",
             tool_name="read_file",
@@ -73,7 +73,7 @@ def test_replay_uses_tool_renderer_quiet_results(recording_console):
         )
     )
 
-    print_run_replay(build_replay_view(memory))
+    print_run_replay(build_replay_view(history))
 
     output = recording_console.export_text()
     assert "quiet content" not in output
@@ -81,8 +81,8 @@ def test_replay_uses_tool_renderer_quiet_results(recording_console):
 
 
 def test_replay_uses_tool_renderer_for_bash_output(recording_console):
-    memory = MemoryStore()
-    memory.append_tool_observation(
+    history = HistoryStore()
+    history.append_tool_observation(
         ToolObservation(
             tool_call_id="call_1",
             tool_name="bash",
@@ -91,7 +91,7 @@ def test_replay_uses_tool_renderer_for_bash_output(recording_console):
         )
     )
 
-    print_run_replay(build_replay_view(memory))
+    print_run_replay(build_replay_view(history))
 
     output = recording_console.export_text()
     assert "tool · bash · ok · exit 0" in output
@@ -99,9 +99,9 @@ def test_replay_uses_tool_renderer_for_bash_output(recording_console):
 
 
 def test_replay_labels_assistant_tool_call_only_messages(recording_console):
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "explore"}))
-    memory.append_message(
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "explore"}))
+    history.append_message(
         llm_from_dict(
             {
                 "role": "assistant",
@@ -117,7 +117,7 @@ def test_replay_labels_assistant_tool_call_only_messages(recording_console):
         )
     )
 
-    print_run_replay(build_replay_view(memory))
+    print_run_replay(build_replay_view(history))
 
     output = recording_console.export_text()
     assert "› explore" in output
@@ -125,13 +125,13 @@ def test_replay_labels_assistant_tool_call_only_messages(recording_console):
 
 
 def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(recording_console):
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "inspect"}))
-    memory.append_message(
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "inspect"}))
+    history.append_message(
         llm_from_dict({"role": "assistant", "content": "I will inspect the file."}),
         metadata={"step_id": "step_llm", "node_id": "llm", "run_id": "run_1"},
     )
-    memory.append_tool_observation(
+    history.append_tool_observation(
         ToolObservation(
             tool_call_id="call_1",
             tool_name="read_file",
@@ -140,7 +140,7 @@ def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(
         ),
         metadata={"step_id": "step_tools", "node_id": "tools", "run_id": "run_1"},
     )
-    run = Run(id="run_1", memory=memory)
+    run = Run(id="run_1", history=history)
     run.events.append(Event(run_id="run_1", step_id="", node_id="", kind=EventKind.RUN_PAUSED, payload={}))
 
     print_run_replay(build_replay_view(run))
@@ -155,8 +155,8 @@ def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(
 
 
 def test_semantic_run_replay_uses_tool_renderer_for_bash_output(recording_console):
-    memory = MemoryStore()
-    memory.append_tool_observation(
+    history = HistoryStore()
+    history.append_tool_observation(
         ToolObservation(
             tool_call_id="call_1",
             tool_name="bash",
@@ -165,7 +165,7 @@ def test_semantic_run_replay_uses_tool_renderer_for_bash_output(recording_consol
         ),
         metadata={"step_id": "step_tools", "node_id": "tools", "run_id": "run_1"},
     )
-    run = Run(id="run_1", memory=memory)
+    run = Run(id="run_1", history=history)
 
     print_run_replay(build_replay_view(run))
 
@@ -175,8 +175,8 @@ def test_semantic_run_replay_uses_tool_renderer_for_bash_output(recording_consol
 
 
 def test_memory_replay_renders_journal_tool_status_metadata(recording_console):
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "run command"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "run command"}))
     record = ToolInvocationRecord(
         invocation_id="run_1:step_1:call_1:1",
         run_id="run_1",
@@ -194,7 +194,7 @@ def test_memory_replay_renders_journal_tool_status_metadata(recording_console):
         finished_at=2.0,
     )
 
-    print_run_replay(build_replay_view(memory, tool_records=[record]))
+    print_run_replay(build_replay_view(history, tool_records=[record]))
 
     output = recording_console.export_text()
     assert "› run command" in output
@@ -203,8 +203,8 @@ def test_memory_replay_renders_journal_tool_status_metadata(recording_console):
 
 
 def test_run_replay_replays_user_prompts_and_step_events(recording_console):
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
     step = Step(
         id="step_1",
         node_id="llm",
@@ -228,11 +228,11 @@ def test_run_replay_replays_user_prompts_and_step_events(recording_console):
             ),
         ],
     )
-    memory.append_message(
+    history.append_message(
         llm_from_dict({"role": "assistant", "content": "bench done"}),
         metadata={"step_id": "step_1", "node_id": "llm", "run_id": "run_1"},
     )
-    run = Run(id="run_1", memory=memory)
+    run = Run(id="run_1", history=history)
     run.state.steps.append(step)
     run.state.done = True
 
@@ -249,10 +249,10 @@ def test_run_replay_replays_user_prompts_and_step_events(recording_console):
 
 
 def test_event_backed_run_replay_uses_streaming_markdown_table_spacing(recording_console):
-    memory = MemoryStore()
-    user_id = memory.append_message(llm_from_dict({"role": "user", "content": "inspect files"}))
-    memory.get(user_id).ts = 1.0
-    run = Run(id="run_1", memory=memory)
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "inspect files"}))
+    history.get(user_id).ts = 1.0
+    run = Run(id="run_1", history=history)
     run.events.extend(
         [
             Event(
@@ -283,14 +283,14 @@ def test_event_backed_run_replay_uses_streaming_markdown_table_spacing(recording
 
 
 def test_run_replay_renders_approved_plan_as_plan_block(recording_console):
-    memory = MemoryStore()
+    history = HistoryStore()
     approved_content = "The user approved this plan. Execute the task according to the approved plan:\n\nPlan\n1. Build"
-    memory.append_message(
+    history.append_message(
         llm_from_dict({"role": "user", "content": approved_content}),
         metadata={"plan_approved": True, "approved_plan": "Plan\n1. Build"},
     )
 
-    print_run_replay(build_replay_view(memory))
+    print_run_replay(build_replay_view(history))
 
     output = recording_console.export_text()
     assert "approved plan" in output
@@ -299,13 +299,13 @@ def test_run_replay_renders_approved_plan_as_plan_block(recording_console):
 
 
 def test_event_backed_run_replay_renders_approved_plan_as_plan_block(recording_console):
-    memory = MemoryStore()
+    history = HistoryStore()
     approved_content = "The user approved this plan. Execute the task according to the approved plan:\n\nPlan\n1. Build"
-    approved_id = memory.append_message(
+    approved_id = history.append_message(
         llm_from_dict({"role": "user", "content": approved_content}),
         metadata={"plan_approved": True, "approved_plan": "Plan\n1. Build"},
     )
-    memory.get(approved_id).ts = 2.0
+    history.get(approved_id).ts = 2.0
     event = Event(
         run_id="run_1",
         step_id="step_1",
@@ -314,7 +314,7 @@ def test_event_backed_run_replay_renders_approved_plan_as_plan_block(recording_c
         payload={"text": "running"},
         ts=1.0,
     )
-    run = Run(id="run_1", memory=memory)
+    run = Run(id="run_1", history=history)
     run.events.append(event)
 
     print_run_replay(build_replay_view(run))
@@ -327,11 +327,11 @@ def test_event_backed_run_replay_renders_approved_plan_as_plan_block(recording_c
 
 
 def test_run_replay_flushes_stream_before_next_user_prompt(recording_console):
-    memory = MemoryStore()
-    first_id = memory.append_message(llm_from_dict({"role": "user", "content": "first question"}))
-    memory.get(first_id).ts = 1.0
-    second_id = memory.append_message(llm_from_dict({"role": "user", "content": "second question"}))
-    memory.get(second_id).ts = 3.0
+    history = HistoryStore()
+    first_id = history.append_message(llm_from_dict({"role": "user", "content": "first question"}))
+    history.get(first_id).ts = 1.0
+    second_id = history.append_message(llm_from_dict({"role": "user", "content": "second question"}))
+    history.get(second_id).ts = 3.0
     event = Event(
         run_id="run_1",
         step_id="step_1",
@@ -348,7 +348,7 @@ def test_run_replay_flushes_stream_before_next_user_prompt(recording_console):
         usage=Usage(),
         events=[event],
     )
-    run = Run(id="run_1", memory=memory)
+    run = Run(id="run_1", history=history)
     run.events.append(event)
     run.state.steps.append(step)
 
@@ -359,9 +359,9 @@ def test_run_replay_flushes_stream_before_next_user_prompt(recording_console):
 
 
 def test_run_replay_prefers_run_events_over_step_events(recording_console):
-    memory = MemoryStore()
-    user_id = memory.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
-    memory.get(user_id).ts = 1.0
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
+    history.get(user_id).ts = 1.0
     step_event = Event(
         run_id="run_1",
         step_id="step_1",
@@ -386,7 +386,7 @@ def test_run_replay_prefers_run_events_over_step_events(recording_console):
         usage=Usage(),
         events=[step_event],
     )
-    run = Run(id="run_1", memory=memory)
+    run = Run(id="run_1", history=history)
     run.events.append(run_event)
     run.state.steps.append(step)
 

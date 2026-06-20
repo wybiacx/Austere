@@ -94,7 +94,7 @@ class GraphEngine:
     ) -> NodeResult:
         node = graph.get_node(node_id)
         step_id = str(uuid.uuid4())
-        window = await context_builder.build(run.memory, node_id=node_id, run_id=run.id)
+        window = await context_builder.build(run.history, node_id=node_id, run_id=run.id)
         events: list[Event] = []
 
         def emit(kind: EventKind, payload: dict) -> None:
@@ -110,7 +110,7 @@ class GraphEngine:
             result = await node.run(
                 NodeContext(
                     window=window,
-                    memory=run.memory,
+                    history=run.history,
                     state=run.state,
                     run_id=run.id,
                     step_id=step_id,
@@ -166,17 +166,17 @@ class GraphEngine:
     ) -> None:
         meta = {"node_id": node_id, "step_id": step_id, "run_id": run.id}
         if result.summary:
-            run.memory.append_summary(result.summary, metadata=meta)
+            run.history.append_summary(result.summary, metadata=meta)
         else:
             messages = _result_llm_messages(result)
             for index, message in enumerate(messages):
-                run.memory.append_message(message, metadata={**meta, **result.message_metadata.get(index, {})})
+                run.history.append_message(message, metadata={**meta, **result.message_metadata.get(index, {})})
         processed: list[ToolObservation] = []
         for observation in result.tool_observations:
             processed.append(self._process_artifacts(observation, run, node_id, step_id))
         result.tool_observations = processed
         for observation in processed:
-            run.memory.append_tool_observation(observation, metadata=meta)
+            run.history.append_tool_observation(observation, metadata=meta)
 
     def _process_artifacts(
         self,
@@ -192,7 +192,7 @@ class GraphEngine:
             if isinstance(artifact, Artifact):
                 stored = run.artifacts.put(artifact)
                 ref = stored.to_ref()
-                run.memory.append_artifact_ref(
+                run.history.append_artifact_ref(
                     ref,
                     metadata={
                         "node_id": node_id,

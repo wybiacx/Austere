@@ -6,7 +6,7 @@ import pytest
 
 from austere.app.attachments import ingest_user_attachments
 from austere.core.artifacts import Artifact, ArtifactRef
-from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
 from austere.core.llm.messages import (
@@ -42,9 +42,9 @@ from tests.llm_helpers import llm_from_dict
 
 
 def _make_run() -> Run:
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "make report"}))
-    memory.append_message(
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "make report"}))
+    history.append_message(
         llm_from_dict(
             {
                 "role": "assistant",
@@ -82,12 +82,12 @@ def _make_run() -> Run:
             metadata={"policy_decision": "allow"},
         ),
     )
-    memory.append_artifact_ref(ref, metadata={"node_id": "tools", "run_id": "run_m5"})
-    memory.append_tool_observation(
+    history.append_artifact_ref(ref, metadata={"node_id": "tools", "run_id": "run_m5"})
+    history.append_tool_observation(
         observation,
         metadata={"node_id": "tools", "step_id": "step_2", "run_id": "run_m5"},
     )
-    memory.append_summary("<summary>report created</summary>")
+    history.append_summary("<summary>report created</summary>")
 
     event = Event(
         run_id="run_m5",
@@ -121,7 +121,7 @@ def _make_run() -> Run:
         events=[event],
     )
 
-    run = Run(id="run_m5", memory=memory)
+    run = Run(id="run_m5", history=history)
     run.artifacts.put(artifact)
     run.state.iteration = 3
     run.state.current_node = "llm"
@@ -154,16 +154,16 @@ def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():
     assert restored.state.data["force_compact"] is True
     assert restored.state.data["bytes_value"] == b"x"
 
-    items = list(restored.memory.items())
+    items = list(restored.history.items())
     assert [item.kind for item in items] == [
-        ItemKind.MESSAGE,
-        ItemKind.MESSAGE,
-        ItemKind.ARTIFACT,
-        ItemKind.TOOL_RESULT,
-        ItemKind.SUMMARY,
+        HistoryItemKind.MESSAGE,
+        HistoryItemKind.MESSAGE,
+        HistoryItemKind.ARTIFACT,
+        HistoryItemKind.TOOL_RESULT,
+        HistoryItemKind.SUMMARY,
     ]
-    assert restored.memory.latest_summary().content == "<summary>report created</summary>"
-    tool_item = list(restored.memory.items(kind=ItemKind.TOOL_RESULT))[0]
+    assert restored.history.latest_summary().content == "<summary>report created</summary>"
+    tool_item = list(restored.history.items(kind=HistoryItemKind.TOOL_RESULT))[0]
     assert llm_message_text(tool_observation_to_llm_message(tool_item.content)).startswith("created report")
     assert isinstance(tool_item.content.result.artifacts[0], ArtifactRef)
 
@@ -176,17 +176,17 @@ def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():
 
 
 def test_m5_unserializable_tool_data_degrades_to_none():
-    memory = MemoryStore()
+    history = HistoryStore()
     observation = ToolObservation(
         tool_call_id="call",
         tool_name="object_tool",
         arguments={},
         result=ToolResult(status="ok", text="ok", data=object()),
     )
-    memory.append_tool_observation(observation)
-    restored = restore_run(snapshot_run(Run(id="run_object", memory=memory)))
+    history.append_tool_observation(observation)
+    restored = restore_run(snapshot_run(Run(id="run_object", history=history)))
 
-    restored_observation = list(restored.memory.items(kind=ItemKind.TOOL_RESULT))[0].content
+    restored_observation = list(restored.history.items(kind=HistoryItemKind.TOOL_RESULT))[0].content
     assert restored_observation.result.data is None
     assert restored_observation.result.text == "ok"
 
@@ -208,15 +208,15 @@ def test_m5_file_run_store_saves_loads_lists_and_deletes(tmp_path):
 
 def test_m5_file_run_store_preserves_user_attachment_content_from_snapshot(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    run = Run(id="file_user_attachment", memory=MemoryStore())
+    run = Run(id="file_user_attachment", history=HistoryStore())
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
-    run.memory.append_message(ingest_user_attachments("describe", [image_path], run.artifacts))
+    run.history.append_message(ingest_user_attachments("describe", [image_path], run.artifacts))
     store.save(snapshot_run(run, graph_name="react"))
     image_path.unlink()
 
     restored = restore_run(store.load(run.id))
-    message = next(restored.memory.items()).content
+    message = next(restored.history.items()).content
     resolved = resolve_artifact_images_for_llm([message], restored.artifacts)
     image_block = next(block for block in resolved[0].content if isinstance(block, ImageBlock))
 
@@ -225,8 +225,8 @@ def test_m5_file_run_store_preserves_user_attachment_content_from_snapshot(tmp_p
 
 
 def test_m5_snapshot_round_trips_image_block_metadata_with_codec_values():
-    run = Run(id="image_metadata", memory=MemoryStore())
-    run.memory.append_message(
+    run = Run(id="image_metadata", history=HistoryStore())
+    run.history.append_message(
         LLMMessage(
             role="user",
             content=[
@@ -241,7 +241,7 @@ def test_m5_snapshot_round_trips_image_block_metadata_with_codec_values():
     )
 
     restored = restore_run(snapshot_run(run, graph_name="react"))
-    message = next(restored.memory.items()).content
+    message = next(restored.history.items()).content
     image_block = next(block for block in message.content if isinstance(block, ImageBlock))
 
     assert image_block.metadata == {"size_bytes": 9, "digest": b"abc", "shape": ("rgb", 3)}
@@ -293,7 +293,7 @@ def test_file_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_path
 
 def test_m5_file_run_store_delete_removes_tool_invocation_sidecar(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    snapshot = snapshot_run(Run(id="run_with_journal", memory=MemoryStore()), graph_name="react")
+    snapshot = snapshot_run(Run(id="run_with_journal", history=HistoryStore()), graph_name="react")
     store.save(snapshot)
     store = SQLiteRunStore(tmp_path / "runs")
     journal = SQLiteToolInvocationJournal(store)
@@ -317,9 +317,9 @@ def test_m5_file_run_store_delete_removes_tool_invocation_sidecar(tmp_path):
 
 def test_m5_file_run_store_record_summary_falls_back_to_first_user_message(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "please inspect the parser\nand summarize risks"}))
-    snapshot = snapshot_run(Run(id="run_summary_fallback", memory=memory), graph_name="react")
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "please inspect the parser\nand summarize risks"}))
+    snapshot = snapshot_run(Run(id="run_summary_fallback", history=history), graph_name="react")
     store.save(snapshot)
 
     records = store.list_records()
@@ -422,7 +422,7 @@ class FailOnceNode:
 
 @pytest.mark.asyncio
 async def test_m5_graph_engine_checkpoint_restores_next_node_boundary():
-    run = Run(id="run_resume", memory=MemoryStore())
+    run = Run(id="run_resume", history=HistoryStore())
     start = TextNode("start", "start")
     middle = TextNode("middle", "middle")
     end = TextNode("end", "end")
@@ -456,7 +456,7 @@ async def test_m5_graph_engine_checkpoint_restores_next_node_boundary():
 async def test_m5_graph_engine_completed_run_does_not_rerun():
     node = TextNode("only", "done")
     graph = Graph(nodes={"only": node}, entry="only")
-    run = Run(id="run_done", memory=MemoryStore())
+    run = Run(id="run_done", history=HistoryStore())
 
     await GraphEngine(max_auto_steps=2).run(graph, run)
     restored = restore_run(snapshot_run(run))
@@ -468,7 +468,7 @@ async def test_m5_graph_engine_completed_run_does_not_rerun():
 
 @pytest.mark.asyncio
 async def test_m5_failed_node_snapshot_retries_same_node():
-    run = Run(id="run_failed", memory=MemoryStore())
+    run = Run(id="run_failed", history=HistoryStore())
     graph = Graph(nodes={"fail": FailOnceNode()}, entry="fail")
     snapshots = []
 

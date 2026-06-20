@@ -8,7 +8,7 @@ import pytest
 
 from austere.app.factory import InMemoryRunStore
 from austere.app.runtime import AgentRuntimeV2
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.persistence import (
     FileMutationOperation,
@@ -42,8 +42,8 @@ def _encoded_user_message(text: str) -> dict:
     }
 
 
-def _message_texts(memory: MemoryStore) -> list[str]:
-    return [llm_text(item.content) for item in memory.items()]
+def _message_texts(history: HistoryStore) -> list[str]:
+    return [llm_text(item.content) for item in history.items()]
 
 
 async def _started_runtime(tmp_path) -> AgentRuntimeV2:
@@ -72,7 +72,7 @@ class _FailingMutationRecorder:
 
 def test_in_memory_run_store_includes_same_sequence_workspace_mutations():
     store = InMemoryRunStore()
-    run = Run(id="memory_run", memory=MemoryStore())
+    run = Run(id="memory_run", history=HistoryStore())
     snapshot = snapshot_run(run)
     checkpoint = RunCheckpoint(
         checkpoint_id="cp_memory",
@@ -107,8 +107,8 @@ def test_in_memory_run_store_includes_same_sequence_workspace_mutations():
 
 def test_in_memory_run_store_satisfies_incremental_protocol():
     store = InMemoryRunStore()
-    run = Run(id="memory_incremental", memory=MemoryStore())
-    run.memory.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    run = Run(id="memory_incremental", history=HistoryStore())
+    run.history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
 
     store.save_checkpoint(
         run,
@@ -122,7 +122,7 @@ def test_in_memory_run_store_satisfies_incremental_protocol():
     assert snapshot.graph.name == "plannable_react"
     assert snapshot.graph.version == 2
     assert snapshot.graph.metadata == {"workspaces": ["/tmp/workspace"]}
-    assert snapshot.memory[0]["content"] == _encoded_user_message("hello")
+    assert snapshot.history[0]["content"] == _encoded_user_message("hello")
 
     record = store.save_run_checkpoint_marker(
         run,
@@ -178,7 +178,7 @@ def _mutation(run: Run, checkpoint: RunCheckpoint, mutation_id: str) -> Workspac
 @pytest.mark.parametrize("store_factory", [InMemoryRunStore, SQLiteRunStore])
 def test_run_store_prunes_future_checkpoints_and_reverted_mutations(tmp_path, store_factory):
     store = store_factory(tmp_path / "runs") if store_factory is not InMemoryRunStore else store_factory()
-    run = Run(id="prune_run", memory=MemoryStore())
+    run = Run(id="prune_run", history=HistoryStore())
     snapshot = snapshot_run(run)
     cp1 = _checkpoint(run, 1, "turn_start")
     cp2 = _checkpoint(run, 2, "node_boundary")
@@ -290,7 +290,7 @@ async def test_runtime_rollback_prunes_future_checkpoints_and_mutations(tmp_path
 @pytest.mark.asyncio
 async def test_runtime_rollback_conversation_only_keeps_files_and_prunes_history(tmp_path):
     runtime = await _started_runtime(tmp_path)
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "before"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
     await runtime.executor.execute(
@@ -305,7 +305,7 @@ async def test_runtime_rollback_conversation_only_keeps_files_and_prunes_history
         policy_result=PolicyDecision.ALLOW,
         invocation_id=f"{runtime.run.id}:step_1:call_1:1",
     )
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "after"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "after"}))
     future = runtime.create_run_checkpoint(kind="turn_start")
     assert future is not None
     created = tmp_path / "workspace" / "created.txt"
@@ -315,7 +315,7 @@ async def test_runtime_rollback_conversation_only_keeps_files_and_prunes_history
     assert result.applied is True
     assert result.restored_paths == ()
     assert created.read_text(encoding="utf-8") == "new"
-    assert _message_texts(runtime.memory) == ["before"]
+    assert _message_texts(runtime.history) == ["before"]
     checkpoints = runtime.list_checkpoints()
     assert [item.kind for item in checkpoints] == ["turn_start", "rollback_result"]
     assert future.checkpoint_id not in {item.checkpoint_id for item in checkpoints}
@@ -325,7 +325,7 @@ async def test_runtime_rollback_conversation_only_keeps_files_and_prunes_history
 @pytest.mark.asyncio
 async def test_runtime_rollback_replaces_saved_sqlite_projection_before_resume(tmp_path):
     runtime = await _started_runtime(tmp_path)
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "before"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
     observation = ToolObservation(
@@ -334,7 +334,7 @@ async def test_runtime_rollback_replaces_saved_sqlite_projection_before_resume(t
         arguments={"file_path": str(tmp_path / "workspace" / "future.txt"), "content": "future"},
         result=ToolResult(status="ok", text="future result"),
     )
-    runtime.memory.append_tool_observation(
+    runtime.history.append_tool_observation(
         observation,
         metadata={"node_id": "tools", "step_id": "future_step", "run_id": runtime.run.id},
     )
@@ -384,7 +384,7 @@ async def test_runtime_rollback_replaces_saved_sqlite_projection_before_resume(t
         run_store=runtime.run_store,
     )
     restored.load_run(runtime.run.id)
-    assert _message_texts(restored.memory) == ["before"]
+    assert _message_texts(restored.history) == ["before"]
     assert restored.run.state.steps == []
     assert restored.run.events == []
     assert future.checkpoint_id not in {item.checkpoint_id for item in restored.list_checkpoints()}
@@ -393,28 +393,28 @@ async def test_runtime_rollback_replaces_saved_sqlite_projection_before_resume(t
 @pytest.mark.asyncio
 async def test_runtime_rollback_synchronizes_active_memory_and_sqlite_projection(tmp_path):
     runtime = await _started_runtime(tmp_path)
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "before"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "after"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "after"}))
     future = runtime.create_run_checkpoint(kind="turn_start", summary="future")
     assert future is not None
 
     result = runtime.rollback(checkpoint.checkpoint_id, restore_workspace=False)
 
     assert result.applied is True
-    assert runtime.memory is runtime.run.memory
-    assert _message_texts(runtime.memory) == ["before"]
-    assert _message_texts(runtime.run.memory) == ["before"]
+    assert runtime.history is runtime.run.history
+    assert _message_texts(runtime.history) == ["before"]
+    assert _message_texts(runtime.run.history) == ["before"]
     saved = runtime.run_store.load(runtime.run.id)
-    assert [item["content"] for item in saved.memory] == [_encoded_user_message("before")]
+    assert [item["content"] for item in saved.history] == [_encoded_user_message("before")]
     assert isinstance(runtime.run_store, SQLiteRunStore)
     with sqlite3.connect(runtime.run_store.run_db_path(runtime.run.id)) as conn:
         rows = conn.execute(
             """
             SELECT r.position, m.kind, m.content_json
-            FROM current_memory_refs AS r
-            JOIN memory_entities AS m ON m.entity_hash = r.entity_hash
+            FROM current_history_refs AS r
+            JOIN history_entities AS m ON m.entity_hash = r.entity_hash
             ORDER BY r.position
             """,
         ).fetchall()
@@ -428,7 +428,7 @@ async def test_runtime_rollback_synchronizes_active_memory_and_sqlite_projection
 @pytest.mark.asyncio
 async def test_runtime_rollback_prunes_future_tool_journal_records(tmp_path):
     runtime = await _started_runtime(tmp_path)
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "before"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
     invocation_id = f"{runtime.run.id}:future_step:future_call:1"
@@ -465,13 +465,13 @@ async def test_runtime_rollback_prunes_future_tool_journal_records(tmp_path):
     )
     restored.load_run(runtime.run.id)
 
-    assert _message_texts(restored.memory) == ["before"]
+    assert _message_texts(restored.history) == ["before"]
 
 
 @pytest.mark.asyncio
 async def test_runtime_load_syncs_memory_to_latest_rollback_result(tmp_path):
     runtime = await _started_runtime(tmp_path)
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "before"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
     observation = ToolObservation(
@@ -480,11 +480,11 @@ async def test_runtime_load_syncs_memory_to_latest_rollback_result(tmp_path):
         arguments={"file_path": "notes.txt"},
         result=ToolResult(status="ok", text="stale update"),
     )
-    runtime.memory.append_tool_observation(
+    runtime.history.append_tool_observation(
         observation,
         metadata={"node_id": "tools", "step_id": "stale_step", "run_id": runtime.run.id},
     )
-    stale_item = runtime.snapshot().memory[-1]
+    stale_item = runtime.snapshot().history[-1]
 
     result = runtime.rollback(checkpoint.checkpoint_id, restore_workspace=False)
 
@@ -495,11 +495,11 @@ async def test_runtime_load_syncs_memory_to_latest_rollback_result(tmp_path):
         rollback_checkpoint.run_id,
         rollback_checkpoint.checkpoint_id,
     ).snapshot
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "after rollback"}))
-    after_item = runtime.snapshot().memory[-1]
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "after rollback"}))
+    after_item = runtime.snapshot().history[-1]
     dirty_snapshot = replace(
         runtime.snapshot(),
-        memory=[*rollback_snapshot.memory, stale_item, after_item],
+        history=[*rollback_snapshot.history, stale_item, after_item],
     )
     runtime.run_store.save(dirty_snapshot)
     restored = AgentRuntimeV2(
@@ -516,9 +516,9 @@ async def test_runtime_load_syncs_memory_to_latest_rollback_result(tmp_path):
 
     restored.load_run(runtime.run.id)
 
-    assert _message_texts(restored.memory) == ["before", "after rollback"]
+    assert _message_texts(restored.history) == ["before", "after rollback"]
     reloaded = restored.run_store.load(runtime.run.id)
-    assert [item["content"] for item in reloaded.memory] == [
+    assert [item["content"] for item in reloaded.history] == [
         _encoded_user_message("before"),
         _encoded_user_message("after rollback"),
     ]

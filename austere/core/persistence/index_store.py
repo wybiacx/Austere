@@ -14,12 +14,12 @@ INDEX_SCHEMA_VERSION = 2
 
 _MONOLITHIC_TABLES = {
     "run_state",
-    "memory_items",
+    "history_items",
     "artifacts",
     "steps",
     "events",
     "run_checkpoints",
-    "checkpoint_memory_store",
+    "checkpoint_history_store",
     "checkpoint_events",
     "workspace_mutations",
     "tool_invocations",

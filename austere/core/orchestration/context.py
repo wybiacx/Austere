@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from austere.core.context.builders.base import ContextBuilder
-from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.token_counter import TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.messages import (
@@ -13,8 +13,8 @@ from austere.core.llm.messages import (
     tool_observation_to_llm_message,
 )
 
-BuildMessages = Callable[[MemoryStore, str | None], list[LLMMessage]]
-BuildTools = Callable[[MemoryStore, str | None], list[LLMToolSchema] | None]
+BuildMessages = Callable[[HistoryStore, str | None], list[LLMMessage]]
+BuildTools = Callable[[HistoryStore, str | None], list[LLMToolSchema] | None]
 
 
 class PolicyContextBuilder(ContextBuilder):
@@ -37,13 +37,13 @@ class PolicyContextBuilder(ContextBuilder):
 
     async def build(
         self,
-        store: MemoryStore,
+        history: HistoryStore,
         *,
         node_id: str,
         run_id: str | None = None,
     ) -> ContextWindow:
-        messages = self._build_messages(store, run_id)
-        tools = self._build_tools(store, run_id) if self._build_tools else None
+        messages = self._build_messages(history, run_id)
+        tools = self._build_tools(history, run_id) if self._build_tools else None
         tokens = self.token_counter.count(messages, tools) if self.token_counter else 0
         truncated = 0
         if self.token_budget > 0:
@@ -67,7 +67,7 @@ class NullContextBuilder(ContextBuilder):
 
     async def build(
         self,
-        _store: MemoryStore,
+        _history: HistoryStore,
         *,
         node_id: str,
         run_id: str | None = None,
@@ -88,7 +88,7 @@ class DispatchContextBuilder(ContextBuilder):
 
     async def build(
         self,
-        store: MemoryStore,
+        history: HistoryStore,
         *,
         node_id: str,
         run_id: str | None = None,
@@ -100,7 +100,7 @@ class DispatchContextBuilder(ContextBuilder):
                 "Register a builder explicitly (use NullContextBuilder for nodes that "
                 "don't consume context) or pass default=... to allow fallback."
             )
-        return await builder.build(store, node_id=node_id, run_id=run_id)
+        return await builder.build(history, node_id=node_id, run_id=run_id)
 
 
 def _matches_run(item_run_id: str | None, run_id: str | None) -> bool:
@@ -108,37 +108,37 @@ def _matches_run(item_run_id: str | None, run_id: str | None) -> bool:
 
 
 def full_history_messages(
-    store: MemoryStore,
+    history: HistoryStore,
     _run_id: str | None = None,
 ) -> list[LLMMessage]:
-    return full_history_llm_messages(store, _run_id)
+    return full_history_llm_messages(history, _run_id)
 
 
 def full_history_llm_messages(
-    store: MemoryStore,
+    history: HistoryStore,
     _run_id: str | None = None,
 ) -> list[LLMMessage]:
     messages: list[LLMMessage] = []
-    for item in store.items():
-        if item.kind == ItemKind.MESSAGE:
+    for item in history.items():
+        if item.kind == HistoryItemKind.MESSAGE:
             messages.append(item.content)
-        elif item.kind == ItemKind.TOOL_RESULT:
+        elif item.kind == HistoryItemKind.TOOL_RESULT:
             messages.append(tool_observation_to_llm_message(item.content))
     return messages
 
 
-def latest_user_text(store: MemoryStore) -> str:
+def latest_user_text(history: HistoryStore) -> str:
     latest = ""
-    for item in store.items(kind=ItemKind.MESSAGE):
+    for item in history.items(kind=HistoryItemKind.MESSAGE):
         message = item.content
         if message.role == "user":
             latest = llm_message_text(message)
     return latest
 
 
-def latest_node_text(store: MemoryStore, node_id: str, run_id: str | None = None) -> str:
+def latest_node_text(history: HistoryStore, node_id: str, run_id: str | None = None) -> str:
     latest = ""
-    for item in store.items(kind=ItemKind.MESSAGE):
+    for item in history.items(kind=HistoryItemKind.MESSAGE):
         if item.metadata.get("node_id") != node_id:
             continue
         if not _matches_run(item.metadata.get("run_id"), run_id):
@@ -149,10 +149,10 @@ def latest_node_text(store: MemoryStore, node_id: str, run_id: str | None = None
     return latest
 
 
-def latest_any_node_text(store: MemoryStore, node_ids: list[str], run_id: str | None = None) -> str:
+def latest_any_node_text(history: HistoryStore, node_ids: list[str], run_id: str | None = None) -> str:
     latest = ""
     node_set = set(node_ids)
-    for item in store.items(kind=ItemKind.MESSAGE):
+    for item in history.items(kind=HistoryItemKind.MESSAGE):
         if item.metadata.get("node_id") not in node_set:
             continue
         if not _matches_run(item.metadata.get("run_id"), run_id):
@@ -163,9 +163,9 @@ def latest_any_node_text(store: MemoryStore, node_ids: list[str], run_id: str | 
     return latest
 
 
-def all_node_text(store: MemoryStore, node_id: str, run_id: str | None = None) -> str:
+def all_node_text(history: HistoryStore, node_id: str, run_id: str | None = None) -> str:
     chunks = []
-    for item in store.items(kind=ItemKind.MESSAGE):
+    for item in history.items(kind=HistoryItemKind.MESSAGE):
         if item.metadata.get("node_id") != node_id:
             continue
         if not _matches_run(item.metadata.get("run_id"), run_id):
@@ -179,14 +179,14 @@ def all_node_text(store: MemoryStore, node_id: str, run_id: str | None = None) -
 
 
 def phase_history_messages(
-    store: MemoryStore,
+    history: HistoryStore,
     *,
     message_node_id: str,
     tool_node_id: str | None = None,
     after_latest_node_id: str | None = None,
     run_id: str | None = None,
 ) -> list[LLMMessage]:
-    items = list(store.items())
+    items = list(history.items())
     start = 0
     if after_latest_node_id:
         for index, item in enumerate(items):
@@ -202,16 +202,16 @@ def phase_history_messages(
         item_run_id = item.metadata.get("run_id")
         if not _matches_run(item_run_id, run_id):
             continue
-        if item.kind == ItemKind.MESSAGE and node_id == message_node_id:
+        if item.kind == HistoryItemKind.MESSAGE and node_id == message_node_id:
             messages.append(item.content)
-        elif item.kind == ItemKind.TOOL_RESULT and tool_node_id and node_id == tool_node_id:
+        elif item.kind == HistoryItemKind.TOOL_RESULT and tool_node_id and node_id == tool_node_id:
             messages.append(tool_observation_to_llm_message(item.content))
     return messages
 
 
 def static_tools(tools: list[LLMToolSchema] | None) -> BuildTools:
     def build_tools(
-        _store: MemoryStore,
+        _history: HistoryStore,
         _run_id: str | None = None,
     ) -> list[LLMToolSchema] | None:
         return tools

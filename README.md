@@ -416,7 +416,7 @@ austere/
 │   ├── orchestration/         # Graph / CompiledGraph / GraphEngine / Node
 │   │   └── nodes/             # LLMNode / ToolNode / HumanNode / SummarizeNode / PlanDraftNode
 │   ├── agents/                # ReAct / plannable ReAct 图 builder
-│   ├── context/               # MemoryStore / ContextBuilder / token counter
+│   ├── context/               # HistoryStore / ContextBuilder / token counter
 │   │   └── builders/          # AdaptiveHistoryBuilder / FullHistoryBuilder
 │   ├── instructions/          # environment / project instruction source、bundle、resolver
 │   ├── prompts/               # prompt catalog、profile、assembler
@@ -525,7 +525,7 @@ async def main():
     )
     await runtime.start(approval_callback=frontend.request_tool_approval)
     run = await run_react_v2(runtime, "你的问题", frontend)
-    print(list(run.memory.items()))
+    print(list(run.history.items()))
     print(run.state.current_node)  # 普通最终回复后通常是 "human"，等待下一条用户输入
 
     plan_run = await run_plan_v2(runtime, "先规划再实现这个任务", frontend)

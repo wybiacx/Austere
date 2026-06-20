@@ -10,7 +10,7 @@ from austere.app.runners import resume_react_v2, run_plan_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.agents import build_plannable_react_graph
 from austere.core.context.builders.adaptive import SUMMARY_HEADER, AdaptiveHistoryBuilder
-from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, static_instruction
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.messages import ImageBlock
@@ -200,12 +200,12 @@ def _runtime(tmp_path, llm=None, calls: list[str] | None = None) -> AgentRuntime
 @pytest.mark.asyncio
 async def test_plan_graph_loops_through_tools_review_feedback_and_approved_react():
     calls: list[str] = []
-    memory = MemoryStore()
-    memory.append_message(
+    history = HistoryStore()
+    history.append_message(
         llm_from_dict({"role": "user", "content": "ship the feature"}),
         metadata={"node_id": "plan_request", "run_id": "run_plan"},
     )
-    run = Run(id="run_plan", memory=memory)
+    run = Run(id="run_plan", history=history)
     run.state.current_node = "plan_draft"
     init_plan_state(run.state, "ship the feature")
     reviews = []
@@ -247,12 +247,12 @@ async def test_plan_graph_loops_through_tools_review_feedback_and_approved_react
 @pytest.mark.asyncio
 async def test_plan_graph_clarifies_before_first_draft_and_then_executes():
     calls: list[str] = []
-    memory = MemoryStore()
-    memory.append_message(
+    history = HistoryStore()
+    history.append_message(
         llm_from_dict({"role": "user", "content": "ship the migration"}),
         metadata={"node_id": "plan_request", "run_id": "run_clarify"},
     )
-    run = Run(id="run_clarify", memory=memory)
+    run = Run(id="run_clarify", history=history)
     run.state.current_node = "plan_draft"
     init_plan_state(run.state, "ship the migration")
     llm = ClarifyingPlanLLM()
@@ -295,7 +295,7 @@ async def test_plan_graph_clarifies_before_first_draft_and_then_executes():
     assert "prefer low risk" in final_planner_context
     assert all("response_format" not in kwargs for kwargs in planner_kwargs)
 
-    react_window = await graph.context_builder.build(run.memory, node_id="llm", run_id=run.id)
+    react_window = await graph.context_builder.build(run.history, node_id="llm", run_id=run.id)
     react_context = "\n".join(str(llm_text(message) or "") for message in react_window.llm_messages)
     assert "Plan\n1. Inspect\n2. Roll out safely" in react_context
     assert "prefer low risk" in react_context
@@ -318,7 +318,7 @@ async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
     runtime = _runtime(tmp_path, calls=calls)
     runtime.begin_plan_turn("inspect safely")
     graph = build_plannable_react_graph(runtime.model_router, runtime.executor)
-    window = await graph.context_builder.build(runtime.memory, node_id="plan_draft", run_id=runtime.run.id)
+    window = await graph.context_builder.build(runtime.history, node_id="plan_draft", run_id=runtime.run.id)
 
     tool_names = [schema.name for schema in window.llm_tools or []]
     assert tool_names == ["read_file", ASK_USER_QUESTION_TOOL]
@@ -332,7 +332,7 @@ async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
 
     observations = [
         item.content
-        for item in runtime.memory.items()
+        for item in runtime.history.items()
         if item.metadata.get("node_id") == "plan_tools" and item.metadata.get("tool_name") == "write_file"
     ]
     assert observations[0].result.status == "denied"
@@ -342,11 +342,11 @@ async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
 
 @pytest.mark.asyncio
 async def test_plan_messages_without_plan_request_fail_closed():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "ordinary react task"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "ordinary react task"}))
     graph = build_plannable_react_graph(SingleModelRouter(FinalPlanLLM()), ToolExecutor(_provider()))
 
-    window = await graph.context_builder.build(memory, node_id="plan_draft", run_id="run_missing_plan")
+    window = await graph.context_builder.build(history, node_id="plan_draft", run_id="run_missing_plan")
 
     assert len(window.llm_messages) == 1
     assert "planner sub-agent" in llm_text(window.llm_messages[0])
@@ -356,18 +356,18 @@ async def test_plan_messages_without_plan_request_fail_closed():
 @pytest.mark.asyncio
 async def test_plan_context_includes_prior_visible_history_before_plan_request(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.memory.append_message(
+    runtime.history.append_message(
         llm_from_dict({"role": "user", "content": "Earlier requirement: keep the CLI stable"})
     )
-    runtime.memory.append_message(
+    runtime.history.append_message(
         llm_from_dict({"role": "assistant", "content": "Acknowledged"}),
         metadata={"node_id": "llm", "run_id": runtime.run.id},
     )
-    runtime.memory.append_message(
+    runtime.history.append_message(
         llm_from_dict({"role": "assistant", "content": "old hidden planner draft"}),
         metadata={"node_id": "plan_draft", "run_id": runtime.run.id, "plan_internal": True},
     )
-    runtime.memory.append_message(
+    runtime.history.append_message(
         llm_from_dict({"role": "user", "content": "The user approved this previous plan."}),
         metadata={
             "node_id": "plan_review",
@@ -379,7 +379,7 @@ async def test_plan_context_includes_prior_visible_history_before_plan_request(t
     runtime.begin_plan_turn("plan the next change")
     graph = build_plannable_react_graph(runtime.model_router, runtime.executor)
 
-    window = await graph.context_builder.build(runtime.memory, node_id="plan_draft", run_id=runtime.run.id)
+    window = await graph.context_builder.build(runtime.history, node_id="plan_draft", run_id=runtime.run.id)
     rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
 
     assert "planner sub-agent" in llm_text(window.llm_messages[0])
@@ -393,9 +393,9 @@ async def test_plan_context_includes_prior_visible_history_before_plan_request(t
 @pytest.mark.asyncio
 async def test_plan_context_reuses_adaptive_prior_context_without_react_system(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "old detail before summary"}))
-    runtime.memory.append_summary("<summary>preserve summarized context</summary>")
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "new detail after summary"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "old detail before summary"}))
+    runtime.history.append_summary("<summary>preserve summarized context</summary>")
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "new detail after summary"}))
     runtime.begin_plan_turn("plan with adaptive context")
     graph = build_plannable_react_graph(
         runtime.model_router,
@@ -403,7 +403,7 @@ async def test_plan_context_reuses_adaptive_prior_context_without_react_system(t
         llm_context=AdaptiveHistoryBuilder(token_budget=200000, system_prompt="REACT SYSTEM"),
     )
 
-    window = await graph.context_builder.build(runtime.memory, node_id="plan_draft", run_id=runtime.run.id)
+    window = await graph.context_builder.build(runtime.history, node_id="plan_draft", run_id=runtime.run.id)
     rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
 
     assert llm_text(window.llm_messages[0]).startswith("You are Austere's planner sub-agent.")
@@ -439,7 +439,7 @@ async def test_plan_context_injects_runtime_instructions(tmp_path):
         instruction_layers=runtime.instruction_layers,
     )
 
-    window = await graph.context_builder.build(runtime.memory, node_id="plan_draft", run_id=runtime.run.id)
+    window = await graph.context_builder.build(runtime.history, node_id="plan_draft", run_id=runtime.run.id)
 
     assert "planner sub-agent" in llm_text(window.llm_messages[0])
     assert "Project rule: plan before editing shared runners." in llm_text(window.llm_messages[0])
@@ -448,12 +448,12 @@ async def test_plan_context_injects_runtime_instructions(tmp_path):
 @pytest.mark.asyncio
 async def test_planner_respects_original_tool_policy_for_readonly_tools():
     calls: list[str] = []
-    memory = MemoryStore()
-    memory.append_message(
+    history = HistoryStore()
+    history.append_message(
         llm_from_dict({"role": "user", "content": "ship the feature"}),
         metadata={"node_id": "plan_request", "run_id": "run_policy"},
     )
-    run = Run(id="run_policy", memory=memory)
+    run = Run(id="run_policy", history=history)
     run.state.current_node = "plan_draft"
     init_plan_state(run.state, "ship the feature")
     policy = PolicySet(
@@ -472,7 +472,7 @@ async def test_planner_respects_original_tool_policy_for_readonly_tools():
 
     observations = [
         item.content
-        for item in run.memory.items()
+        for item in run.history.items()
         if item.metadata.get("node_id") == "plan_tools" and item.metadata.get("tool_name") == "read_file"
     ]
     assert observations[0].result.status == "denied"
@@ -483,12 +483,12 @@ async def test_planner_respects_original_tool_policy_for_readonly_tools():
 @pytest.mark.asyncio
 async def test_react_context_after_approval_filters_plan_internal_history():
     calls: list[str] = []
-    memory = MemoryStore()
-    memory.append_message(
+    history = HistoryStore()
+    history.append_message(
         llm_from_dict({"role": "user", "content": "ship the feature"}),
         metadata={"node_id": "plan_request", "run_id": "run_filter"},
     )
-    run = Run(id="run_filter", memory=memory)
+    run = Run(id="run_filter", history=history)
     run.state.current_node = "plan_draft"
     init_plan_state(run.state, "ship the feature")
     reviews = []
@@ -506,11 +506,11 @@ async def test_react_context_after_approval_filters_plan_internal_history():
     )
 
     await GraphEngine(max_auto_steps=20).run(graph, run)
-    run.memory.append_message(
+    run.history.append_message(
         llm_from_dict({"role": "assistant", "content": "kept despite plan-prefixed node"}),
         metadata={"node_id": "plan_external", "run_id": run.id},
     )
-    window = await graph.context_builder.build(run.memory, node_id="llm", run_id=run.id)
+    window = await graph.context_builder.build(run.history, node_id="llm", run_id=run.id)
     rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
 
     assert "The user approved this plan" in rendered
@@ -525,11 +525,11 @@ async def test_react_context_after_approval_filters_plan_internal_history():
 async def test_plan_review_handoff_discussion_starts_at_current_plan_request(tmp_path):
     runtime = _runtime(tmp_path, llm=FinalPlanLLM())
     run_id = runtime.run.id
-    runtime.memory.append_message(
+    runtime.history.append_message(
         llm_from_dict({"role": "user", "content": "old plan request"}),
         metadata={"node_id": "plan_request", "run_id": run_id, "plan_internal": True},
     )
-    runtime.memory.append_tool_observation(
+    runtime.history.append_tool_observation(
         ToolObservation(
             tool_call_id="old_question",
             tool_name=ASK_USER_QUESTION_TOOL,
@@ -560,7 +560,7 @@ async def test_plan_review_handoff_discussion_starts_at_current_plan_request(tmp
         ),
         metadata={"node_id": "plan_tools", "run_id": run_id, "plan_internal": True},
     )
-    runtime.memory.append_message(
+    runtime.history.append_message(
         llm_from_dict({"role": "user", "content": "Plan review reject feedback:\nstale retry feedback"}),
         metadata={"node_id": "plan_review", "run_id": run_id, "plan_internal": True},
     )
@@ -572,7 +572,7 @@ async def test_plan_review_handoff_discussion_starts_at_current_plan_request(tmp
     )
 
     await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
-    window = await graph.context_builder.build(runtime.memory, node_id="llm", run_id=run_id)
+    window = await graph.context_builder.build(runtime.history, node_id="llm", run_id=run_id)
     rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
 
     assert "new plan request" in rendered
@@ -595,7 +595,7 @@ async def test_plan_approval_carries_request_attachment_into_react_context(tmp_p
     )
 
     await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
-    window = await graph.context_builder.build(runtime.memory, node_id="llm", run_id=runtime.run.id)
+    window = await graph.context_builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
     approved_messages = [
         message
         for message in window.llm_messages
@@ -619,7 +619,7 @@ def test_plan_pending_tool_cancellation_records_plan_tool_node(tmp_path):
 
     observations = [
         item
-        for item in runtime.memory.items()
+        for item in runtime.history.items()
         if item.kind == "tool_result" and item.metadata.get("tool_name") == "read_file"
     ]
     assert observations[0].metadata["node_id"] == "plan_tools"
@@ -633,7 +633,7 @@ def test_begin_plan_turn_sets_plan_state_and_plan_entry(tmp_path):
 
     assert run.state.current_node == "plan_draft"
     assert run.state.data["plan"]["request"] == "draft a migration plan"
-    metadata = list(runtime.memory.items())[-1].metadata
+    metadata = list(runtime.history.items())[-1].metadata
     assert metadata["node_id"] == "plan_request"
     assert metadata["plan_internal"] is True
 
@@ -663,8 +663,8 @@ async def test_headless_plan_user_question_denial_does_not_hang(tmp_path):
     assert runtime.run.state.current_node is None
     observations = [
         item.content
-        for item in runtime.run.memory.items()
-        if item.kind == ItemKind.TOOL_RESULT and item.metadata.get("tool_name") == ASK_USER_QUESTION_TOOL
+        for item in runtime.run.history.items()
+        if item.kind == HistoryItemKind.TOOL_RESULT and item.metadata.get("tool_name") == ASK_USER_QUESTION_TOOL
     ]
     assert observations
     assert observations[-1].result.status == "denied"
@@ -776,12 +776,12 @@ async def test_plan_review_defer_pauses_at_review_with_current_plan(tmp_path):
     assert runtime.can_resume() is True
     handoffs = [
         item
-        for item in runtime.memory.items()
+        for item in runtime.history.items()
         if item.metadata.get("plan_handoff_status") == "deferred" and item.metadata.get("react_context")
     ]
     assert handoffs
     rendered = "\n".join(str(llm_text(message) or "") for message in (await graph.context_builder.build(
-        runtime.memory, node_id="llm", run_id=runtime.run.id
+        runtime.history, node_id="llm", run_id=runtime.run.id
     )).llm_messages)
     assert "Review result: deferred" in rendered
     assert "This plan is not approved and must not be executed" in rendered
@@ -830,12 +830,12 @@ async def test_plan_review_cancel_marks_plan_canceled_and_stops(tmp_path):
     assert runtime.can_resume() is False
     handoffs = [
         item
-        for item in runtime.memory.items()
+        for item in runtime.history.items()
         if item.metadata.get("plan_handoff_status") == "canceled" and item.metadata.get("react_context")
     ]
     assert handoffs
     rendered = "\n".join(str(llm_text(message) or "") for message in (await graph.context_builder.build(
-        runtime.memory, node_id="llm", run_id=runtime.run.id
+        runtime.history, node_id="llm", run_id=runtime.run.id
     )).llm_messages)
     assert "Review result: canceled" in rendered
     assert "Do not execute this plan" in rendered
@@ -863,10 +863,10 @@ async def test_plan_review_handoff_dedupes_defer_before_approval(tmp_path):
     await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
     await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
 
-    handoffs = [item for item in runtime.memory.items() if item.metadata.get("plan_handoff")]
+    handoffs = [item for item in runtime.history.items() if item.metadata.get("plan_handoff")]
     assert [item.metadata["plan_handoff_status"] for item in handoffs] == ["deferred", "approved"]
     assert len({item.metadata["plan_id"] for item in handoffs}) == 1
-    window = await graph.context_builder.build(runtime.memory, node_id="llm", run_id=runtime.run.id)
+    window = await graph.context_builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
     rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
 
     assert "Review result: approved" in rendered

@@ -2,7 +2,7 @@
 
 These dataclasses are the app-to-frontend contract for static slash-command
 screens. They keep terminal renderers from reaching into live runtime,
-memory, provider, or persistence objects.
+history, provider, or persistence objects.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
-from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.llm.messages import LLMMessage, llm_message_text
 from austere.core.persistence import RunCheckpointRecord
 from austere.core.runtime.event import Event, EventKind
@@ -41,7 +41,7 @@ _REPLAY_EVENT_KINDS = {
 
 
 @dataclass(frozen=True)
-class MemoryItemView:
+class HistoryItemView:
     index: int
     kind: str
     role: str = ""
@@ -54,7 +54,7 @@ class MemoryItemView:
 
 @dataclass(frozen=True)
 class MessagesView:
-    items: tuple[MemoryItemView, ...]
+    items: tuple[HistoryItemView, ...]
 
 
 @dataclass(frozen=True)
@@ -114,7 +114,7 @@ class CheckpointsView:
 class StatsView:
     run_id: str
     steps: int
-    memory_items: int
+    history_items: int
     artifacts: int
     summaries: int
     total_tokens: int
@@ -175,15 +175,15 @@ class ReplayView:
     event_backed: bool = False
 
 
-def build_messages_view(memory: MemoryStore) -> MessagesView:
-    rows: list[MemoryItemView] = []
-    for index, item in enumerate(memory.items()):
-        if item.kind == ItemKind.SUMMARY:
-            rows.append(MemoryItemView(index=index, kind="summary", text=str(item.content)[:300]))
-        elif item.kind == ItemKind.TOOL_RESULT:
+def build_messages_view(history: HistoryStore) -> MessagesView:
+    rows: list[HistoryItemView] = []
+    for index, item in enumerate(history.items()):
+        if item.kind == HistoryItemKind.SUMMARY:
+            rows.append(HistoryItemView(index=index, kind="summary", text=str(item.content)[:300]))
+        elif item.kind == HistoryItemKind.TOOL_RESULT:
             observation = item.content
             rows.append(
-                MemoryItemView(
+                HistoryItemView(
                     index=index,
                     kind="tool_result",
                     tool_name=observation.tool_name,
@@ -191,19 +191,19 @@ def build_messages_view(memory: MemoryStore) -> MessagesView:
                     text=(observation.result.text or "")[:200],
                 )
             )
-        elif item.kind == ItemKind.ARTIFACT:
+        elif item.kind == HistoryItemKind.ARTIFACT:
             rows.append(
-                MemoryItemView(
+                HistoryItemView(
                     index=index,
                     kind="artifact",
                     artifact_summary=item.content.summary()[:200],
                 )
             )
-        elif item.kind == ItemKind.MESSAGE:
+        elif item.kind == HistoryItemKind.MESSAGE:
             message = item.content
             tool_names = _tool_call_names(message)
             rows.append(
-                MemoryItemView(
+                HistoryItemView(
                     index=index,
                     kind="message",
                     role=message.role,
@@ -214,8 +214,8 @@ def build_messages_view(memory: MemoryStore) -> MessagesView:
     return MessagesView(items=tuple(rows))
 
 
-def build_summary_view(memory: MemoryStore) -> SummaryView:
-    latest = memory.latest_summary()
+def build_summary_view(history: HistoryStore) -> SummaryView:
+    latest = history.latest_summary()
     if latest is None:
         return SummaryView()
     return SummaryView(summary_id=latest.id, text=str(latest.content))
@@ -323,9 +323,9 @@ def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
     return StatsView(
         run_id=run.id,
         steps=len(steps),
-        memory_items=len(runtime.memory),
+        history_items=len(runtime.history),
         artifacts=len(run.artifacts.list()),
-        summaries=sum(1 for _ in runtime.memory.items(kind=ItemKind.SUMMARY)),
+        summaries=sum(1 for _ in runtime.history.items(kind=HistoryItemKind.SUMMARY)),
         total_tokens=sum((step.usage.total_tokens if step.usage else 0) for step in steps),
         last_reported_prompt_tokens=_latest_reported_prompt_tokens(steps),
         context_tokens=context_tokens,
@@ -356,13 +356,13 @@ def _latest_reported_prompt_tokens(steps) -> int | None:
 
 
 def build_replay_view(
-    run_or_memory: Run | MemoryStore,
+    run_or_history: Run | HistoryStore,
     *,
     tool_records: Sequence[ToolInvocationRecord] | None = None,
 ) -> ReplayView:
-    if isinstance(run_or_memory, Run):
-        return _build_run_replay_view(run_or_memory, tool_records=tool_records)
-    return _build_memory_replay_view(run_or_memory, tool_records=tool_records)
+    if isinstance(run_or_history, Run):
+        return _build_run_replay_view(run_or_history, tool_records=tool_records)
+    return _build_history_replay_view(run_or_history, tool_records=tool_records)
 
 
 def _build_run_replay_view(
@@ -375,15 +375,15 @@ def _build_run_replay_view(
         semantic_view = _build_semantic_event_replay_view(run, tool_records=tool_records)
         if semantic_view is not None:
             return semantic_view
-        return _build_memory_replay_view(run.memory, tool_records=tool_records)
+        return _build_history_replay_view(run.history, tool_records=tool_records)
 
     entries: list[tuple[float, int, ReplayEntry]] = []
     sequence = 0
     for event in events:
         entries.append((event.ts, sequence, ReplayEvent(event)))
         sequence += 1
-    for item in run.memory.items():
-        if item.kind == ItemKind.MESSAGE and item.content.role == "user":
+    for item in run.history.items():
+        if item.kind == HistoryItemKind.MESSAGE and item.content.role == "user":
             entries.append((item.ts, sequence, _replay_user_entry(item.content, item.metadata)))
             sequence += 1
     for record in tool_records or ():
@@ -406,8 +406,8 @@ def _build_semantic_event_replay_view(
     sequence = 0
     synthetic_events = 0
 
-    for item in run.memory.items():
-        if item.kind == ItemKind.MESSAGE:
+    for item in run.history.items():
+        if item.kind == HistoryItemKind.MESSAGE:
             message = item.content
             role = message.role
             if role == "user":
@@ -420,7 +420,7 @@ def _build_semantic_event_replay_view(
                     entries.append((item.ts, sequence, ReplayEvent(event)))
                     sequence += 1
                     synthetic_events += 1
-        elif item.kind == ItemKind.TOOL_RESULT:
+        elif item.kind == HistoryItemKind.TOOL_RESULT:
             observation = item.content
             record = _matching_tool_record(
                 item.metadata,
@@ -434,7 +434,7 @@ def _build_semantic_event_replay_view(
                 entries.append((event.ts, sequence, ReplayEvent(event)))
                 sequence += 1
                 synthetic_events += 1
-        elif item.kind == ItemKind.SUMMARY:
+        elif item.kind == HistoryItemKind.SUMMARY:
             entries.append((item.ts, sequence, ReplaySummary(text=str(item.content))))
             sequence += 1
 
@@ -452,8 +452,8 @@ def _build_semantic_event_replay_view(
     return ReplayView(entries=sorted_entries, event_backed=True)
 
 
-def _build_memory_replay_view(
-    memory: MemoryStore,
+def _build_history_replay_view(
+    history: HistoryStore,
     *,
     tool_records: Sequence[ToolInvocationRecord] | None = None,
 ) -> ReplayView:
@@ -461,8 +461,8 @@ def _build_memory_replay_view(
     seen_record_ids: set[str] = set()
     entries: list[tuple[float, int, ReplayEntry]] = []
     sequence = 0
-    for item in memory.items():
-        if item.kind == ItemKind.MESSAGE:
+    for item in history.items():
+        if item.kind == HistoryItemKind.MESSAGE:
             message = item.content
             role = message.role
             if role == "user" and item.metadata.get("plan_approved"):
@@ -480,7 +480,7 @@ def _build_memory_replay_view(
                     )
                 )
             sequence += 1
-        elif item.kind == ItemKind.TOOL_RESULT:
+        elif item.kind == HistoryItemKind.TOOL_RESULT:
             observation = item.content
             record = _matching_tool_record(
                 item.metadata,
@@ -510,7 +510,7 @@ def _build_memory_replay_view(
                 )
             )
             sequence += 1
-        elif item.kind == ItemKind.SUMMARY:
+        elif item.kind == HistoryItemKind.SUMMARY:
             entries.append((item.ts, sequence, ReplaySummary(text=str(item.content))))
             sequence += 1
     for record in tool_records or ():

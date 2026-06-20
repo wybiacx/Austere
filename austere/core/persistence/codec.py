@@ -7,7 +7,7 @@ from enum import Enum
 from typing import Any, Literal
 
 from austere.core.artifacts import Artifact, ArtifactRef, InMemoryArtifactStore
-from austere.core.context.memory_store import ItemKind, MemoryItem, MemoryStore
+from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.messages import (
     ContentBlock,
@@ -61,7 +61,7 @@ def snapshot_run(
         created_at=created_at if created_at is not None else now,
         updated_at=updated_at if updated_at is not None else now,
         state=_encode_run_state(run.state),
-        memory=[_encode_memory_item(item) for item in run.memory.items()],
+        history=[_encode_history_item(item) for item in run.history.items()],
         artifacts=[
             _encode_artifact(artifact, include_user_attachment_content=True) for artifact in run.artifacts.list()
         ],
@@ -77,9 +77,9 @@ def restore_run(snapshot: RunSnapshot | dict[str, Any]) -> Run:
     if snapshot.schema_version != SNAPSHOT_SCHEMA_VERSION:
         raise SnapshotVersionError(f"unsupported snapshot schema version: {snapshot.schema_version}")
 
-    memory = MemoryStore()
-    for item_data in snapshot.memory:
-        memory.append(_decode_memory_item(item_data))
+    history = HistoryStore()
+    for item_data in snapshot.history:
+        history.append(_decode_history_item(item_data))
 
     artifacts = InMemoryArtifactStore()
     for artifact_data in snapshot.artifacts:
@@ -87,7 +87,7 @@ def restore_run(snapshot: RunSnapshot | dict[str, Any]) -> Run:
 
     state = _decode_run_state(snapshot.state)
     state.steps = [_decode_step(step_data) for step_data in snapshot.steps]
-    run = Run(id=snapshot.run_id, memory=memory, state=state, artifacts=artifacts)
+    run = Run(id=snapshot.run_id, history=history, state=state, artifacts=artifacts)
     if hasattr(run, "events"):
         top_level = [_decode_event(event_data) for event_data in snapshot.events]
         # Legacy snapshots stored every event at the top level. Detect that
@@ -113,7 +113,7 @@ def snapshot_to_dict(snapshot: RunSnapshot) -> dict[str, Any]:
         "created_at": snapshot.created_at,
         "updated_at": snapshot.updated_at,
         "state": snapshot.state,
-        "memory": snapshot.memory,
+        "history": snapshot.history,
         "artifacts": snapshot.artifacts,
         "steps": snapshot.steps,
         "events": snapshot.events,
@@ -133,7 +133,7 @@ def snapshot_from_dict(data: dict[str, Any]) -> RunSnapshot:
         created_at=float(data.get("created_at", 0.0)),
         updated_at=float(data.get("updated_at", 0.0)),
         state=dict(data.get("state") or {}),
-        memory=list(data.get("memory") or []),
+        history=list(data.get("history") or []),
         artifacts=list(data.get("artifacts") or []),
         steps=list(data.get("steps") or []),
         events=list(data.get("events") or []),
@@ -167,47 +167,47 @@ def _decode_run_state(data: dict[str, Any]) -> RunState:
     )
 
 
-def _encode_memory_item(item: MemoryItem) -> dict[str, Any]:
+def _encode_history_item(item: HistoryItem) -> dict[str, Any]:
     return {
         "id": item.id,
         "kind": item.kind.value,
-        "content": _encode_memory_content(item.kind, item.content),
+        "content": _encode_history_content(item.kind, item.content),
         "metadata": _encode_value(item.metadata),
         "ts": item.ts,
     }
 
 
-def _decode_memory_item(data: dict[str, Any]) -> MemoryItem:
-    kind = ItemKind(data["kind"])
-    return MemoryItem(
+def _decode_history_item(data: dict[str, Any]) -> HistoryItem:
+    kind = HistoryItemKind(data["kind"])
+    return HistoryItem(
         id=str(data["id"]),
         kind=kind,
-        content=_decode_memory_content(kind, data.get("content")),
+        content=_decode_history_content(kind, data.get("content")),
         metadata=_decode_value(data.get("metadata", {})) or {},
         ts=float(data.get("ts", 0.0)),
     )
 
 
-def _encode_memory_content(kind: ItemKind, content: Any) -> Any:
-    if kind == ItemKind.MESSAGE:
+def _encode_history_content(kind: HistoryItemKind, content: Any) -> Any:
+    if kind == HistoryItemKind.MESSAGE:
         if isinstance(content, LLMMessage):
             return _encode_llm_message(content)
-        raise SnapshotVersionError(f"unsupported message memory content: {type(content).__name__}")
-    if kind == ItemKind.TOOL_RESULT:
+        raise SnapshotVersionError(f"unsupported message history content: {type(content).__name__}")
+    if kind == HistoryItemKind.TOOL_RESULT:
         return _encode_tool_observation(content)
-    if kind == ItemKind.ARTIFACT:
+    if kind == HistoryItemKind.ARTIFACT:
         return _encode_artifact_ref(content)
     return _encode_value(content)
 
 
-def _decode_memory_content(kind: ItemKind, content: Any) -> Any:
-    if kind == ItemKind.MESSAGE:
+def _decode_history_content(kind: HistoryItemKind, content: Any) -> Any:
+    if kind == HistoryItemKind.MESSAGE:
         if not isinstance(content, dict) or "tool_calls" not in content or not isinstance(content.get("content"), list):
-            raise SnapshotVersionError("unsupported message memory schema: expected LLMMessage")
+            raise SnapshotVersionError("unsupported message history schema: expected LLMMessage")
         return _decode_llm_message(content)
-    if kind == ItemKind.TOOL_RESULT:
+    if kind == HistoryItemKind.TOOL_RESULT:
         return _decode_tool_observation(content)
-    if kind == ItemKind.ARTIFACT:
+    if kind == HistoryItemKind.ARTIFACT:
         return _decode_artifact_ref(content)
     return _decode_value(content)
 

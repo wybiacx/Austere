@@ -14,7 +14,7 @@ from pathlib import Path
 from austere.app.attachments import AttachmentInput, ingest_user_attachments
 from austere.core.context import TiktokenCounter
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
-from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
 from austere.core.llm import LLMFactory, LLMRecordingConfig, ModelRouter, SingleModelRouter
 from austere.core.llm.messages import llm_message_text
@@ -127,7 +127,7 @@ class AgentRuntimeV2:
     policy: PolicySet = field(default_factory=_build_default_policy)
 
     run: Run = field(init=False)
-    memory: MemoryStore = field(init=False)
+    history: HistoryStore = field(init=False)
     model_router: ModelRouter = field(init=False, default=None)
     _llm: object = field(init=False, default=None)
     provider: ToolProvider = field(init=False, default=None)
@@ -153,19 +153,19 @@ class AgentRuntimeV2:
         if self.tool_journal is None:
             self.tool_journal = self._build_tool_journal()
         self.run = self._new_run()
-        self.memory = self.run.memory
+        self.history = self.run.history
         self.resource_resolver = AustereResourceResolver.for_runtime(
             tool_output_store=self.tool_output_store,
             current_run_id=lambda: self.run.id,
         )
 
     @staticmethod
-    def _new_memory() -> MemoryStore:
-        return MemoryStore()
+    def _new_history() -> HistoryStore:
+        return HistoryStore()
 
     @classmethod
     def _new_run(cls) -> Run:
-        return Run(id=str(uuid.uuid4()), memory=cls._new_memory())
+        return Run(id=str(uuid.uuid4()), history=cls._new_history())
 
     async def start(self, approval_callback, user_question_callback=None) -> None:
         self.approval_callback = approval_callback
@@ -242,7 +242,7 @@ class AgentRuntimeV2:
 
     def clear_memory(self) -> None:
         self.run = self._new_run()
-        self.memory = self.run.memory
+        self.history = self.run.history
         self.force_compact = False
         self._active_checkpoint_id = ""
 
@@ -292,7 +292,7 @@ class AgentRuntimeV2:
         self.clear_resume_graph()
         self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
         user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
-        self.memory.append_message(user_message)
+        self.history.append_message(user_message)
         self.run.state.done = False
         if awaiting_human:
             mark_human_input_ready(self.run.state)
@@ -321,7 +321,7 @@ class AgentRuntimeV2:
         self.clear_resume_graph()
         self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
         user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
-        self.memory.append_message(
+        self.history.append_message(
             user_message,
             metadata={"node_id": "plan_request", "run_id": self.run.id, "plan": True, "plan_internal": True},
         )
@@ -338,7 +338,7 @@ class AgentRuntimeV2:
         # If a previous turn left unmatched tool_calls in pending state (e.g.
         # max_auto_steps hit while current_node="tools", or the user pressed Ctrl+C
         # right after the LLM emitted tool_calls), the assistant message with
-        # tool_calls is already in memory but has no matching tool result.
+        # tool_calls is already in history but has no matching tool result.
         # OpenAI-shaped chat APIs reject that. Synthesize a denied
         # ToolObservation for each unmatched call with the real reason so the
         # history stays legal and the model can see why its plan was cut off.
@@ -380,7 +380,7 @@ class AgentRuntimeV2:
                     metadata={"canceled_by": "runtime", "reason": reason},
                 ),
             )
-            self.run.memory.append_tool_observation(
+            self.run.history.append_tool_observation(
                 observation,
                 metadata=self._pending_tool_metadata(node_id),
             )
@@ -513,7 +513,7 @@ class AgentRuntimeV2:
         return self.run_store.next_run_checkpoint_sequence(run_id)
 
     def _checkpoint_summary(self, snapshot: RunSnapshot) -> str:
-        for item in reversed(snapshot.memory):
+        for item in reversed(snapshot.history):
             if item.get("kind") == "message":
                 content = item.get("content")
                 if isinstance(content, dict) and content.get("role") == "user":
@@ -523,8 +523,8 @@ class AgentRuntimeV2:
         return ""
 
     def _checkpoint_summary_from_run(self, run: Run) -> str:
-        for item in reversed(list(run.memory.items())):
-            if item.kind != ItemKind.MESSAGE:
+        for item in reversed(list(run.history.items())):
+            if item.kind != HistoryItemKind.MESSAGE:
                 continue
             content = item.content
             if content.role != "user":
@@ -585,7 +585,7 @@ class AgentRuntimeV2:
             return result
         rollback_snapshot = replace(checkpoint.snapshot, updated_at=time.time())
         self.run = restore_run(rollback_snapshot)
-        self.memory = self.run.memory
+        self.history = self.run.history
         self.force_compact = False
         self.run_store.prune_rollback_history(checkpoint.run_id, from_sequence=checkpoint.sequence)
         self._prune_tool_outputs_after(checkpoint.run_id, created_after=checkpoint.created_at)
@@ -686,7 +686,7 @@ class AgentRuntimeV2:
         checkpoints = self.run_store.list_run_checkpoints(snapshot.run_id)
         snapshot = self._sync_loaded_snapshot_to_latest_rollback(snapshot, checkpoints)
         self.run = restore_run(snapshot)
-        self.memory = self.run.memory
+        self.history = self.run.history
         self.force_compact = False
         self.latest_run_used_workspace_fallback = False
         self._active_checkpoint_id = checkpoints[-1].checkpoint_id if checkpoints else ""
@@ -708,15 +708,15 @@ class AgentRuntimeV2:
             rollback_checkpoint.run_id,
             rollback_checkpoint.checkpoint_id,
         ).snapshot
-        baseline_ids = {str(item.get("id", "")) for item in rollback_snapshot.memory}
-        repaired_memory = [
+        baseline_ids = {str(item.get("id", "")) for item in rollback_snapshot.history}
+        repaired_history = [
             item
-            for item in snapshot.memory
+            for item in snapshot.history
             if str(item.get("id", "")) in baseline_ids or float(item.get("ts", 0.0)) >= rollback_checkpoint.created_at
         ]
-        if len(repaired_memory) == len(snapshot.memory):
+        if len(repaired_history) == len(snapshot.history):
             return snapshot
-        repaired = replace(snapshot, memory=repaired_memory, updated_at=time.time())
+        repaired = replace(snapshot, history=repaired_history, updated_at=time.time())
         self.run_store.save(repaired)
         return repaired
 
@@ -865,7 +865,7 @@ class AgentRuntimeV2:
         }
         if record.node_id == "plan_tools":
             metadata["plan_internal"] = True
-        self.run.memory.append_tool_observation(observation, metadata=metadata)
+        self.run.history.append_tool_observation(observation, metadata=metadata)
         return True
 
     def _current_pending_recovered_records(
@@ -960,7 +960,7 @@ class AgentRuntimeV2:
                 metadata={"skipped_after_denial": True, "recovered_from_journal": True},
             ),
         )
-        self.run.memory.append_tool_observation(
+        self.run.history.append_tool_observation(
             observation,
             metadata={**self._pending_tool_metadata(node_id), "recovered_from_journal": True},
         )
@@ -974,7 +974,7 @@ class AgentRuntimeV2:
         self.run.state.data[RECOVERED_TOOL_STOP_AFTER_BATCH_KEY] = node_ids
 
     def _has_tool_observation_for_record(self, record: ToolInvocationRecord) -> bool:
-        for item in self.run.memory.items(kind=ItemKind.TOOL_RESULT):
+        for item in self.run.history.items(kind=HistoryItemKind.TOOL_RESULT):
             metadata = item.metadata
             if metadata.get("invocation_id") == record.invocation_id:
                 return True

@@ -12,11 +12,11 @@ Usage:
 
 Commands:
   /exit, /quit    Exit
-  /messages       Print memory items
+  /messages       Print history items
   /artifacts      Print artifacts stored by completed runs
   /tools          Print available tools
   /approval       Toggle manual/auto approval
-  /clear          Clear conversation memory
+  /clear          Clear conversation history
   /stats          Print run/step usage
   /compact        Force conversation compaction on next turn
   /summary        Print latest conversation summary
@@ -45,7 +45,7 @@ from austere.core.context.builders.adaptive import (
     COMPACT_TASK_MESSAGE,
     AdaptiveHistoryBuilder,
 )
-from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.llm import LLMFactory, SingleModelRouter
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.event import Event, EventKind
@@ -71,7 +71,7 @@ _RESET = "\033[0m"
 
 @dataclass
 class PlaygroundState:
-    memory: MemoryStore
+    history: HistoryStore
     runs: list[Run] = field(default_factory=list)
     auto_approve: bool = False
     force_compact: bool = False
@@ -165,20 +165,20 @@ async def close_tool_provider(provider: ToolProvider) -> None:
         await result
 
 
-def _new_memory() -> MemoryStore:
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "system", "content": ROLE_PROMPT}))
-    return memory
+def _new_history() -> HistoryStore:
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "system", "content": ROLE_PROMPT}))
+    return history
 
 
 def _print_help() -> None:
     print("Commands:")
     print("  /exit, /quit    Exit")
-    print("  /messages       Print memory items")
+    print("  /messages       Print history items")
     print("  /artifacts      Print artifacts stored by completed runs")
     print("  /tools          Print available tools")
     print("  /approval       Toggle manual/auto approval")
-    print("  /clear          Clear conversation memory")
+    print("  /clear          Clear conversation history")
     print("  /stats          Print run/step usage")
     print("  /compact        Force conversation compaction on next turn")
     print("  /summary        Print latest conversation summary")
@@ -186,16 +186,16 @@ def _print_help() -> None:
     print("  /help           Show commands")
 
 
-def _print_messages(memory: MemoryStore) -> None:
-    items = list(memory.items())
-    print(f"\n--- Memory ({len(items)} items) ---")
+def _print_messages(history: HistoryStore) -> None:
+    items = list(history.items())
+    print(f"\n--- History ({len(items)} items) ---")
     for i, item in enumerate(items):
         content = item.content
-        if item.kind == ItemKind.SUMMARY:
+        if item.kind == HistoryItemKind.SUMMARY:
             text = str(content)
             print(f"[{i}] {_COMPACT}SUMMARY{_RESET}: {text[:300]}")
             continue
-        if item.kind == ItemKind.TOOL_RESULT:
+        if item.kind == HistoryItemKind.TOOL_RESULT:
             observation = content
             print(
                 f"[{i}] tool {observation.tool_name} id={observation.tool_call_id} "
@@ -205,10 +205,10 @@ def _print_messages(memory: MemoryStore) -> None:
                 summaries = [artifact.summary() for artifact in observation.result.artifacts]
                 print(f"    artifacts: {summaries}")
             continue
-        if item.kind == ItemKind.ARTIFACT:
+        if item.kind == HistoryItemKind.ARTIFACT:
             print(f"[{i}] artifact: {content.summary()} metadata={item.metadata}")
             continue
-        if item.kind != ItemKind.MESSAGE:
+        if item.kind != HistoryItemKind.MESSAGE:
             print(f"[{i}] {item.kind}: {str(content)[:240]}")
             continue
 
@@ -261,8 +261,8 @@ def _print_tools(executor: ToolExecutor) -> None:
     print()
 
 
-def _print_summary(memory: MemoryStore) -> None:
-    latest = memory.latest_summary()
+def _print_summary(history: HistoryStore) -> None:
+    latest = history.latest_summary()
     if latest is None:
         print("No summary yet.\n")
         return
@@ -271,7 +271,7 @@ def _print_summary(memory: MemoryStore) -> None:
     print()
 
 
-async def _print_context(memory: MemoryStore, state: PlaygroundState, executor: ToolExecutor) -> None:
+async def _print_context(history: HistoryStore, state: PlaygroundState, executor: ToolExecutor) -> None:
     """Print the context window that the ReAct gate would inspect."""
     builder = AdaptiveHistoryBuilder(
         token_budget=state.token_budget,
@@ -279,13 +279,13 @@ async def _print_context(memory: MemoryStore, state: PlaygroundState, executor: 
         compact_threshold=state.compact_threshold,
         tools=executor.llm_tools(),
     )
-    window = await builder.build(memory, node_id="gate", run_id=None)
+    window = await builder.build(history, node_id="gate", run_id=None)
     report = window.truncation_report
     overflow_tokens = report.overflow_tokens if report else 0
     would_compact = state.force_compact or overflow_tokens > 0
 
     # Find latest summary and split point
-    latest = memory.latest_summary()
+    latest = history.latest_summary()
     before: list = []
     after: list = []
     summary_text: str | None = None
@@ -294,7 +294,7 @@ async def _print_context(memory: MemoryStore, state: PlaygroundState, executor: 
         summary_text = latest.content
         # Items up to and including the summary
         saw_summary = False
-        for item in memory.items():
+        for item in history.items():
             if not saw_summary:
                 before.append(item)
                 if item.id == latest.id:
@@ -303,10 +303,10 @@ async def _print_context(memory: MemoryStore, state: PlaygroundState, executor: 
                 after.append(item)
     else:
         before = []
-        after = list(memory.items())
+        after = list(history.items())
 
     print("\n--- Next Gate Context Window ---")
-    print(f"Memory items: {len(memory)} total")
+    print(f"History items: {len(history)} total")
     print(
         f"Estimated tokens: {window.estimated_tokens} "
         f"(overflow={overflow_tokens}, threshold={state.compact_threshold}, budget={state.token_budget})"
@@ -326,19 +326,19 @@ async def _print_context(memory: MemoryStore, state: PlaygroundState, executor: 
 
     print(f"\n  [AFTER SUMMARY] {len(after)} items → projected into context:")
     for item in after:
-        if item.kind == ItemKind.MESSAGE:
+        if item.kind == HistoryItemKind.MESSAGE:
             role = item.content.role
             text = str(llm_text(item.content))[:120]
             if item.content.tool_calls:
                 names = [call.name for call in item.content.tool_calls]
                 text = f"tool_calls: {names}"
             print(f"    [{item.kind}] {role}: {text}")
-        elif item.kind == ItemKind.TOOL_RESULT:
+        elif item.kind == HistoryItemKind.TOOL_RESULT:
             obs = item.content
             print(f"    [{item.kind}] {obs.tool_name} status={obs.result.status}: {obs.result.text[:120]}")
-        elif item.kind == ItemKind.SUMMARY:
+        elif item.kind == HistoryItemKind.SUMMARY:
             print(f"    [{item.kind}] {str(item.content)[:120]}")
-        elif item.kind == ItemKind.ARTIFACT:
+        elif item.kind == HistoryItemKind.ARTIFACT:
             print(f"    [{item.kind}] {item.content.summary()[:120]}")
         else:
             print(f"    [{item.kind}] {str(item.content)[:120]}")
@@ -353,14 +353,14 @@ async def _print_context(memory: MemoryStore, state: PlaygroundState, executor: 
         print()
 
 
-def _print_stats(runs: list[Run], memory: MemoryStore, state: PlaygroundState) -> None:
+def _print_stats(runs: list[Run], history: HistoryStore, state: PlaygroundState) -> None:
     steps = [step for run in runs for step in run.state.steps]
     artifacts = [artifact for run in runs for artifact in run.artifacts.list()]
-    summary_count = len(list(memory.items(kind=ItemKind.SUMMARY)))
+    summary_count = len(list(history.items(kind=HistoryItemKind.SUMMARY)))
     total_tokens = sum(step.usage.total_tokens for step in steps)
     print(
         f"Runs: {len(runs)}  |  Steps: {len(steps)}  |  "
-        f"Memory items: {len(memory)}  |  Artifacts: {len(artifacts)}  |  "
+        f"History items: {len(history)}  |  Artifacts: {len(artifacts)}  |  "
         f"Summaries: {summary_count}  |  Tokens: {total_tokens:,}"
     )
     print(f"Context: budget={state.token_budget} threshold={state.compact_threshold}")
@@ -413,7 +413,7 @@ def _on_event(event: Event) -> None:
     elif kind == EventKind.NODE_STARTED and event.node_id == "compact":
         print(f"\n{_COMPACT}┌─[Compact] summarizing conversation...{_RESET}")
     elif kind == EventKind.NODE_COMPLETED and event.node_id == "compact":
-        print(f"{_COMPACT}└─[Compact] done — summary saved to memory{_RESET}\n")
+        print(f"{_COMPACT}└─[Compact] done — summary saved to history{_RESET}\n")
 
 
 async def _run_turn(
@@ -424,8 +424,8 @@ async def _run_turn(
     user_input: str,
     max_steps: int | None,
 ) -> None:
-    state.memory.append_message(llm_from_dict({"role": "user", "content": user_input}))
-    run = Run(id=str(uuid.uuid4()), memory=state.memory)
+    state.history.append_message(llm_from_dict({"role": "user", "content": user_input}))
+    run = Run(id=str(uuid.uuid4()), history=state.history)
 
     counter = TiktokenCounter()
     llm_context = AdaptiveHistoryBuilder(
@@ -489,7 +489,7 @@ async def interactive_loop_with_tools(
     llm_config = resolve_config(provider, model)
     llm = LLMFactory.create_llm(**llm_config)
     state = PlaygroundState(
-        memory=_new_memory(),
+        history=_new_history(),
         auto_approve=auto_approve,
         token_budget=token_budget,
         compact_threshold=compact_threshold,
@@ -529,7 +529,7 @@ async def interactive_loop_with_tools(
                     print("Goodbye!")
                     break
                 if cmd == "/messages":
-                    _print_messages(state.memory)
+                    _print_messages(state.history)
                     continue
                 if cmd == "/artifacts":
                     _print_artifacts(state.runs)
@@ -542,12 +542,12 @@ async def interactive_loop_with_tools(
                     print(f"Approval mode: {'auto' if state.auto_approve else 'manual'}\n")
                     continue
                 if cmd == "/clear":
-                    state.memory = _new_memory()
+                    state.history = _new_history()
                     state.runs.clear()
                     print("Conversation cleared.\n")
                     continue
                 if cmd == "/stats":
-                    _print_stats(state.runs, state.memory, state)
+                    _print_stats(state.runs, state.history, state)
                     print()
                     continue
                 if cmd == "/compact":
@@ -555,10 +555,10 @@ async def interactive_loop_with_tools(
                     print("Will compact conversation on next turn.\n")
                     continue
                 if cmd == "/summary":
-                    _print_summary(state.memory)
+                    _print_summary(state.history)
                     continue
                 if cmd == "/context":
-                    await _print_context(state.memory, state, executor)
+                    await _print_context(state.history, state, executor)
                     continue
                 if cmd == "/help":
                     _print_help()

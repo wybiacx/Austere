@@ -14,12 +14,13 @@ from austere.core.persistence.codec import (
     _decode_tool_result,
     _encode_artifact,
     _encode_event,
-    _encode_memory_item,
+    _encode_history_item,
     _encode_run_state,
     _encode_step,
     _encode_tool_result,
     _encode_value,
 )
+from austere.core.persistence.errors import SnapshotVersionError
 from austere.core.persistence.event_policy import is_durable_event
 from austere.core.persistence.object_store import ContentObjectStore
 from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot, SnapshotGraph
@@ -71,7 +72,7 @@ class RunDataStore:
             )
             state_hash = self._upsert_state(conn, snapshot.state)
             self._set_current_state(conn, state_hash)
-            self._replace_current_refs(conn, snapshot.memory, snapshot.artifacts, snapshot.steps, snapshot.events)
+            self._replace_current_refs(conn, snapshot.history, snapshot.artifacts, snapshot.steps, snapshot.events)
 
     def save_run_projection(
         self,
@@ -95,25 +96,28 @@ class RunDataStore:
             )
             state_hash = self._upsert_state(conn, _encode_run_state(run.state))
             self._set_current_state(conn, state_hash)
-            memory = [_encode_memory_item(item) for item in run.memory.items()]
+            history = [_encode_history_item(item) for item in run.history.items()]
             artifacts = [
                 _encode_artifact(artifact, include_user_attachment_content=True) for artifact in run.artifacts.list()
             ]
             steps = [_encode_step(step, input_mode="metadata") for step in run.state.steps]
             events = self._encoded_durable_events_from_run(run)
-            self._replace_current_refs(conn, memory, artifacts, steps, events)
+            self._replace_current_refs(conn, history, artifacts, steps, events)
 
     def load_snapshot(self) -> RunSnapshot:
         with self._connection() as conn:
             meta = self._meta_row(conn)
+            schema_version = int(meta["schema_version"])
+            if schema_version != SNAPSHOT_SCHEMA_VERSION:
+                raise SnapshotVersionError(f"unsupported snapshot schema version: {schema_version}")
             state_hash = self._current_state_hash(conn)
-            memory = self._load_ref_entities(conn, "current_memory_refs", self._memory_from_row)
+            history = self._load_ref_entities(conn, "current_history_refs", self._history_from_row)
             artifacts = self._load_ref_entities(conn, "current_artifact_refs", self._artifact_from_row)
             steps = self._load_ref_entities(conn, "current_step_refs", self._step_from_row)
             self._attach_events(conn, "current_event_refs", steps)
             events = self._load_events(conn, "current_event_refs", scope="run")
         return RunSnapshot(
-            schema_version=int(meta["schema_version"]),
+            schema_version=schema_version,
             run_id=self.run_id,
             graph=SnapshotGraph(
                 name=str(meta["graph_name"]),
@@ -123,7 +127,7 @@ class RunDataStore:
             created_at=float(meta["created_at"]),
             updated_at=float(meta["updated_at"]),
             state=self._load_state_by_hash(state_hash),
-            memory=memory,
+            history=history,
             artifacts=artifacts,
             steps=steps,
             events=events,
@@ -150,7 +154,7 @@ class RunDataStore:
             self._replace_checkpoint_refs(
                 conn,
                 checkpoint.checkpoint_id,
-                checkpoint.snapshot.memory,
+                checkpoint.snapshot.history,
                 checkpoint.snapshot.artifacts,
                 checkpoint.snapshot.steps,
                 checkpoint.snapshot.events,
@@ -187,13 +191,13 @@ class RunDataStore:
                 snapshot_updated_at=created_at,
                 state_hash=state_hash,
             )
-            memory = [_encode_memory_item(item) for item in run.memory.items()]
+            history = [_encode_history_item(item) for item in run.history.items()]
             artifacts = [
                 _encode_artifact(artifact, include_user_attachment_content=True) for artifact in run.artifacts.list()
             ]
             steps = [_encode_step(step, input_mode="metadata") for step in run.state.steps]
             events = self._encoded_durable_events_from_run(run)
-            self._replace_checkpoint_refs(conn, checkpoint_id, memory, artifacts, steps, events)
+            self._replace_checkpoint_refs(conn, checkpoint_id, history, artifacts, steps, events)
         return RunCheckpointRecord(
             checkpoint_id=checkpoint_id,
             run_id=run.id,
@@ -231,8 +235,8 @@ class RunDataStore:
             row = conn.execute("SELECT * FROM run_checkpoints WHERE checkpoint_id = ?", (checkpoint_id,)).fetchone()
             if row is None:
                 raise FileNotFoundError(checkpoint_id)
-            memory = self._load_ref_entities(
-                conn, "checkpoint_memory_refs", self._memory_from_row, checkpoint_id=checkpoint_id
+            history = self._load_ref_entities(
+                conn, "checkpoint_history_refs", self._history_from_row, checkpoint_id=checkpoint_id
             )
             artifacts = self._load_ref_entities(
                 conn, "checkpoint_artifact_refs", self._artifact_from_row, checkpoint_id=checkpoint_id
@@ -256,7 +260,7 @@ class RunDataStore:
             created_at=float(row["snapshot_created_at"]),
             updated_at=float(row["snapshot_updated_at"]),
             state=self._load_state_by_hash(str(row["state_hash"])),
-            memory=memory,
+            history=history,
             artifacts=artifacts,
             steps=steps,
             events=events,
@@ -488,14 +492,14 @@ class RunDataStore:
     def _replace_current_refs(
         self,
         conn: sqlite3.Connection,
-        memory: list[dict[str, Any]],
+        history: list[dict[str, Any]],
         artifacts: list[dict[str, Any]],
         steps: list[dict[str, Any]],
         events: list[dict[str, Any]],
     ) -> None:
-        for table in ("current_event_refs", "current_step_refs", "current_artifact_refs", "current_memory_refs"):
+        for table in ("current_event_refs", "current_step_refs", "current_artifact_refs", "current_history_refs"):
             conn.execute(f"DELETE FROM {table}")
-        self._insert_refs(conn, "current_memory_refs", memory, self._upsert_memory_entity, "item_id")
+        self._insert_refs(conn, "current_history_refs", history, self._upsert_history_entity, "item_id")
         self._insert_refs(conn, "current_artifact_refs", artifacts, self._upsert_artifact_entity, "artifact_id")
         self._insert_refs(
             conn,
@@ -510,7 +514,7 @@ class RunDataStore:
         self,
         conn: sqlite3.Connection,
         checkpoint_id: str,
-        memory: list[dict[str, Any]],
+        history: list[dict[str, Any]],
         artifacts: list[dict[str, Any]],
         steps: list[dict[str, Any]],
         events: list[dict[str, Any]],
@@ -519,11 +523,16 @@ class RunDataStore:
             "checkpoint_event_refs",
             "checkpoint_step_refs",
             "checkpoint_artifact_refs",
-            "checkpoint_memory_refs",
+            "checkpoint_history_refs",
         ):
             conn.execute(f"DELETE FROM {table} WHERE checkpoint_id = ?", (checkpoint_id,))
         self._insert_refs(
-            conn, "checkpoint_memory_refs", memory, self._upsert_memory_entity, "item_id", checkpoint_id=checkpoint_id
+            conn,
+            "checkpoint_history_refs",
+            history,
+            self._upsert_history_entity,
+            "item_id",
+            checkpoint_id=checkpoint_id,
         )
         self._insert_refs(
             conn,
@@ -633,11 +642,11 @@ class RunDataStore:
         conn.execute("DELETE FROM current_state")
         conn.execute("INSERT INTO current_state (state_hash) VALUES (?)", (state_hash,))
 
-    def _upsert_memory_entity(self, conn: sqlite3.Connection, item: dict[str, Any]) -> str:
-        entity_hash = _stable_hash({"kind": "memory", **item})
+    def _upsert_history_entity(self, conn: sqlite3.Connection, item: dict[str, Any]) -> str:
+        entity_hash = _stable_hash({"kind": "history", **item})
         conn.execute(
             """
-            INSERT INTO memory_entities (entity_hash, item_id, kind, ts, metadata_json, content_json)
+            INSERT INTO history_entities (entity_hash, item_id, kind, ts, metadata_json, content_json)
             VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(entity_hash) DO NOTHING
             """,
@@ -779,8 +788,8 @@ class RunDataStore:
         checkpoint_id: str | None = None,
     ) -> list[dict[str, Any]]:
         entity_table = {
-            "current_memory_refs": "memory_entities",
-            "checkpoint_memory_refs": "memory_entities",
+            "current_history_refs": "history_entities",
+            "checkpoint_history_refs": "history_entities",
             "current_artifact_refs": "artifact_entities",
             "checkpoint_artifact_refs": "artifact_entities",
             "current_step_refs": "step_entities",
@@ -803,7 +812,7 @@ class RunDataStore:
         ).fetchall()
         return [decode(row) for row in rows]
 
-    def _memory_from_row(self, row: sqlite3.Row) -> dict[str, Any]:
+    def _history_from_row(self, row: sqlite3.Row) -> dict[str, Any]:
         return {
             "id": str(row["item_id"]),
             "kind": str(row["kind"]),
@@ -901,7 +910,7 @@ class RunDataStore:
 
     def _delete_orphan_entities(self, conn: sqlite3.Connection) -> None:
         refs = {
-            "memory_entities": ("current_memory_refs", "checkpoint_memory_refs"),
+            "history_entities": ("current_history_refs", "checkpoint_history_refs"),
             "artifact_entities": ("current_artifact_refs", "checkpoint_artifact_refs"),
             "step_entities": ("current_step_refs", "checkpoint_step_refs"),
             "event_entities": ("current_event_refs", "checkpoint_event_refs"),
@@ -988,7 +997,7 @@ class RunDataStore:
                 CREATE TABLE IF NOT EXISTS current_state (
                     state_hash TEXT NOT NULL REFERENCES state_entities(entity_hash)
                 );
-                CREATE TABLE IF NOT EXISTS memory_entities (
+                CREATE TABLE IF NOT EXISTS history_entities (
                     entity_hash TEXT PRIMARY KEY,
                     item_id TEXT NOT NULL,
                     kind TEXT NOT NULL,
@@ -1023,10 +1032,10 @@ class RunDataStore:
                     ts REAL NOT NULL,
                     payload_json TEXT NOT NULL
                 );
-                CREATE TABLE IF NOT EXISTS current_memory_refs (
+                CREATE TABLE IF NOT EXISTS current_history_refs (
                     position INTEGER PRIMARY KEY,
                     item_id TEXT NOT NULL,
-                    entity_hash TEXT NOT NULL REFERENCES memory_entities(entity_hash)
+                    entity_hash TEXT NOT NULL REFERENCES history_entities(entity_hash)
                 );
                 CREATE TABLE IF NOT EXISTS current_artifact_refs (
                     position INTEGER PRIMARY KEY,
@@ -1058,11 +1067,11 @@ class RunDataStore:
                     snapshot_updated_at REAL NOT NULL,
                     state_hash TEXT NOT NULL REFERENCES state_entities(entity_hash)
                 );
-                CREATE TABLE IF NOT EXISTS checkpoint_memory_refs (
+                CREATE TABLE IF NOT EXISTS checkpoint_history_refs (
                     checkpoint_id TEXT NOT NULL REFERENCES run_checkpoints(checkpoint_id) ON DELETE CASCADE,
                     position INTEGER NOT NULL,
                     item_id TEXT NOT NULL,
-                    entity_hash TEXT NOT NULL REFERENCES memory_entities(entity_hash),
+                    entity_hash TEXT NOT NULL REFERENCES history_entities(entity_hash),
                     PRIMARY KEY (checkpoint_id, position)
                 );
                 CREATE TABLE IF NOT EXISTS checkpoint_artifact_refs (

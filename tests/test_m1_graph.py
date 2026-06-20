@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.history_store import HistoryStore
 from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
@@ -37,13 +37,13 @@ class PauseThenContinueNode:
 
 @pytest.mark.asyncio
 async def test_conditional_edges_see_latest_step_and_memory_before_routing():
-    run = Run(id="run_edges", memory=MemoryStore())
+    run = Run(id="run_edges", history=HistoryStore())
     seen = {}
 
     def route(current_run: Run, current: str, _result) -> str:
         seen["current"] = current
         seen["step_text"] = current_run.state.steps[-1].output.text
-        seen["memory_text"] = llm_text(list(current_run.memory.items())[-1].content)
+        seen["memory_text"] = llm_text(list(current_run.history.items())[-1].content)
         return "chosen"
 
     graph = Graph(
@@ -67,7 +67,7 @@ async def test_conditional_edges_see_latest_step_and_memory_before_routing():
 
 @pytest.mark.asyncio
 async def test_graph_engine_default_has_no_step_cap():
-    run = Run(id="run_uncapped_default", memory=MemoryStore())
+    run = Run(id="run_uncapped_default", history=HistoryStore())
     nodes = {f"n{i}": TextNode(f"n{i}", str(i)) for i in range(105)}
     graph = Graph(
         nodes=nodes,
@@ -84,7 +84,7 @@ async def test_graph_engine_default_has_no_step_cap():
 
 @pytest.mark.asyncio
 async def test_graph_stops_when_no_edge_matches():
-    run = Run(id="run_no_edge", memory=MemoryStore())
+    run = Run(id="run_no_edge", history=HistoryStore())
     graph = Graph(
         nodes={"start": TextNode("start", "stop")},
         entry="start",
@@ -100,7 +100,7 @@ async def test_graph_stops_when_no_edge_matches():
 
 @pytest.mark.asyncio
 async def test_conditional_route_can_end_without_taking_direct_fallback():
-    run = Run(id="run_route_end", memory=MemoryStore())
+    run = Run(id="run_route_end", history=HistoryStore())
     graph = Graph(
         nodes={
             "start": TextNode("start", "stop"),
@@ -119,7 +119,7 @@ async def test_conditional_route_can_end_without_taking_direct_fallback():
 
 @pytest.mark.asyncio
 async def test_graph_pauses_without_following_default_edge():
-    run = Run(id="run_pause", memory=MemoryStore())
+    run = Run(id="run_pause", history=HistoryStore())
     graph = Graph(
         nodes={
             "pause": PauseThenContinueNode("pause"),
@@ -151,7 +151,7 @@ async def test_dispatch_context_builder_raises_for_unregistered_node():
     dispatcher = DispatchContextBuilder({"known": NullContextBuilder()})
 
     with pytest.raises(KeyError, match="no context builder registered"):
-        await dispatcher.build(MemoryStore(), node_id="missing", run_id="r1")
+        await dispatcher.build(HistoryStore(), node_id="missing", run_id="r1")
 
 
 @pytest.mark.asyncio
@@ -159,7 +159,7 @@ async def test_dispatch_context_builder_falls_back_to_default_when_provided():
     fallback = NullContextBuilder()
     dispatcher = DispatchContextBuilder({}, default=fallback)
 
-    window = await dispatcher.build(MemoryStore(), node_id="anything", run_id="r1")
+    window = await dispatcher.build(HistoryStore(), node_id="anything", run_id="r1")
 
     assert window.llm_messages == []
 
@@ -168,7 +168,7 @@ async def test_dispatch_context_builder_falls_back_to_default_when_provided():
 async def test_null_context_builder_returns_empty_window():
     builder = NullContextBuilder()
 
-    window = await builder.build(MemoryStore(), node_id="tools", run_id="r1")
+    window = await builder.build(HistoryStore(), node_id="tools", run_id="r1")
 
     assert window.llm_messages == []
     assert window.llm_tools is None

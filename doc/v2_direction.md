@@ -38,14 +38,14 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 
 ## 当前核心原则
 
-- Memory 不等于 provider messages；`MemoryStore` 存真实记忆，`ContextBuilder` 负责投影。
+- History 不等于 provider messages；`HistoryStore` 存 run history，`ContextBuilder` 负责投影。
 - Graph 是纯拓扑；`CompiledGraph` 承载 context builder、initial state 和 metadata。
 - node 间 tool call 主协议是 `RunState.pending_tool_calls`。
 - 普通新输入可以 redirect 一个未完成运行，但必须先补齐 pending tool calls 的 synthetic denied observations；`/resume` 表示继续可执行的原任务。ReAct waiting-human pause 是例外：下一条普通用户消息才是继续入口。
 - `LLMNode` 只调用模型，不持有工具 executor。
 - `ToolNode` 只适配 graph/runtime 语义，工具策略统一交给 `ToolExecutor.execute()`。
 - tools 层发 `ToolAuditEvent`，由 `ToolNode` 适配成 runtime `EventKind`。
-- 大型工具结果进入 `Run.artifacts`，memory/context 只保留 `ArtifactRef` 和 summary。
+- 大型工具结果进入 `Run.artifacts`，history/context 只保留 `ArtifactRef` 和 summary。
 - compact 是显式 graph 路径，不是 context builder 的隐式副作用。
 - resume 粒度固定为 node boundary，`RunState.current_node` 表示下一次要执行的 node，或 graph pause 时的暂停 node。
 - rollback checkpoint 是用户撤销时间线，独立于 `current_node` resume 指针；成功 rollback 会恢复 snapshot 并清理被回滚时间线之后的 checkpoint/mutation。
@@ -55,7 +55,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 的 view-model dataclass；tui renderer 不直接读 runtime/memory/provider/persistence 对象，第二种前端（Web/SDK）可以复用同一组 view model。
 - approval 模式是 `PolicySet.approval_mode` 字段，由 `ToolExecutor` 读取；前端只负责在 `manual` / `fs_auto` / `auto` 间切换，不再持有自己的审批模式全局状态。
 - user-input questions 和 plan review 是独立前端协议，不复用普通工具 approval；`RiskLevel.USER_INPUT` 不会被 auto approval 跳过，`NullFrontend` 对用户问题默认 denied、对 review 默认 cancel，TUI 用户问题/review 菜单不绑定 Shift+Tab auto-approve。
-- plan-mode 内部消息用 `plan_internal=True` metadata 保留在 memory 中；执行 ReAct context 接收 `react_context=True` 的 plan review handoff。approve handoff 表示执行，defer/cancel handoff 表示未批准或已取消且不可执行；同一 `plan_id` 只投影最新 handoff。
+- plan-mode 内部消息用 `plan_internal=True` metadata 保留在 history 中；执行 ReAct context 接收 `react_context=True` 的 plan review handoff。approve handoff 表示执行，defer/cancel handoff 表示未批准或已取消且不可执行；同一 `plan_id` 只投影最新 handoff。
 
 ## 当前默认体验
 

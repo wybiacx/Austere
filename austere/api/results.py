@@ -7,7 +7,7 @@ from typing import Any
 
 from austere.api.types import AskResult, SDKArtifact, SDKMessage, SDKToolCall, SDKUsage
 from austere.core.artifacts import Artifact, ArtifactRef
-from austere.core.context.memory_store import ItemKind, MemoryItem
+from austere.core.context.history_store import HistoryItem, HistoryItemKind
 from austere.core.llm.messages import LLMMessage, llm_message_text
 from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.interrupts import InterruptStateKey
@@ -32,7 +32,7 @@ def _result_from_run(run: Run, *, start_step_index: int = 0) -> AskResult:
 
 def _latest_answer(run: Run, steps: list[Step] | None = None) -> str:
     step_ids = {step.id for step in steps} if steps else None
-    for item in reversed(list(run.memory.items(kind=ItemKind.MESSAGE))):
+    for item in reversed(list(run.history.items(kind=HistoryItemKind.MESSAGE))):
         if _is_internal(item):
             continue
         if step_ids is not None and item.metadata.get("step_id") not in step_ids:
@@ -48,7 +48,7 @@ def _latest_answer(run: Run, steps: list[Step] | None = None) -> str:
 
 def _messages(run: Run) -> list[SDKMessage]:
     messages: list[SDKMessage] = []
-    for item in run.memory.items(kind=ItemKind.MESSAGE):
+    for item in run.history.items(kind=HistoryItemKind.MESSAGE):
         if _is_internal(item):
             continue
         content = item.content
@@ -59,7 +59,7 @@ def _messages(run: Run) -> list[SDKMessage]:
     return messages
 
 
-def _is_internal(item: MemoryItem) -> bool:
+def _is_internal(item: HistoryItem) -> bool:
     return bool(item.metadata.get("plan_internal"))
 
 

@@ -216,7 +216,7 @@ class LLMToolSchema:
   `{"role": "tool", "tool_call_id": ..., "content": ...}`。artifact summary 会追加到
   `content`，权威 tool result 仍存在 `ToolObservation.result`。
 - `NodeResult.messages` 仍是 provider-shaped dict list。`message_metadata` 按 message index
-  合并进 memory metadata；不要引入平行 message 抽象。
+  合并进 history metadata；不要引入平行 message 抽象。
 - record/replay 的 request hash 覆盖 provider、model、messages、tools 与合并后的 kwargs；
   fixture 只保存 summary 和 raw response/stream chunks，不保存完整 prompt 或 tool schema。
 - Phase 0 测试只保护“当前语义”。Phase 1+ 若 bump schema 或改 replay fixture，可重录或删除
@@ -408,7 +408,7 @@ projection；runtime output 和 memory 主体仍按 Phase 3 计划继续使用�
 
 - `messages: list[dict]` 暂时保留为 deprecated Chat Completions projection；不承担旧
   snapshot 兼容职责。
-- `AdaptiveHistoryBuilder` 从 `MemoryStore` 直接投影 `LLMMessage`。
+- `AdaptiveHistoryBuilder` 从 `HistoryStore` 直接投影 `LLMMessage`。
 - reasoning stripping 作用在 `LLMMessage.reasoning`，不再依赖 `"reasoning_content"` 等 dict key。
 - tool observation 投影为 `LLMMessage(role="tool", tool_result=...)`。
 - compact flat transcript 从 `LLMMessage` 生成，附件和 tool result 只展示摘要。
@@ -436,7 +436,7 @@ projection；runtime output 和 memory 主体仍按 Phase 3 计划继续使用�
 
 目标：LLM 节点输出和持久化不再生成 OpenAI-shaped assistant dict。
 
-状态：已落地。实现集中在 `NodeResult.llm_messages`、`MemoryStore.append_message()`、
+状态：已落地。实现集中在 `NodeResult.llm_messages`、`HistoryStore.append_message()`、
 `LLMNode` / `LLMStructNode` / plan 节点输出、message memory persistence codec、
 snapshot schema v2，以及 SDK/result、run summary、rollback 和 SQLite projection 的结构化
 message 读取路径。schema v2 full step input snapshot 只保存 `llm_messages` / `llm_tools`，
@@ -461,7 +461,7 @@ projection 过渡层保留。
     `reasoning_content` / `thinking` 作为一等字段。
 - `NodeResult` 新增 `llm_messages` 或把 `messages` 迁移为 `list[LLMMessage]`，旧字段双写过渡。
 - persistence codec 支持 `LLMMessage`、`ContentBlock`、`ReasoningContent`、tool call/result。
-- memory store 支持结构化 LLM message；旧 dict memory 不做读取迁移。
+- history store 支持结构化 LLM message；旧 dict history 不做读取迁移。
 - `ToolObservation.to_message()` 从 core 主路径移除，必要时保留为 Chat Completions projection helper。
 
 不改：
@@ -716,8 +716,8 @@ plan/structured path 的附件透传。
 - 收口 legacy dict normalization 入口：
   - `ContextWindow.messages` / `tools` 不再是输入兼容入口；`ContextWindow` 主字段只接受
     `llm_messages` / `llm_tools`。
-  - `MemoryStore.append_message()` 不再接受 OpenAI-shaped dict。
-  - persistence codec 不再把 dict memory content 自动 normalize 成 `LLMMessage`。
+  - `HistoryStore.append_message()` 不再接受 OpenAI-shaped dict。
+  - persistence codec 不再把 dict history content 自动 normalize 成 `LLMMessage`。
   - adapter 内部如仍需 legacy fixture 解析，应放在 adapter-private helper 或测试 fixture
     rewrite 工具中。
 - 删除 runtime/node 双写：
@@ -1088,7 +1088,7 @@ uv run ruff check .
 | provider kwargs 全局透传 | Anthropic/OpenAI Responses SDK 报错 | 每个 adapter 维护 allowlist/translator |
 | streaming event contract drift | 前端实时显示错乱，thinking/text 混淆，tool args 被显示成正文，partial interruption 丢失 | 固定 `StreamChunk -> EventKind` 契约；Phase 8a 修改 payload 时必须同步 TUI/runtime/fixture regression tests |
 | snapshot schema breaking change | 内部测试人员旧 run 无法 resume | 明确 schema error，提前通知并接受重新开始 run |
-| 多模态 base64 进入 memory | token/snapshot/compact 膨胀 | artifact/object store 引用，compact 只存摘要 |
+| 多模态 base64 进入 history | token/snapshot/compact 膨胀 | artifact/object store 引用，compact 只存摘要 |
 | SDK/CLI provider 枚举不同步 | CLI 可用但 SDK 不可用，或反之 | Config/CLI/SDK 测试矩阵覆盖 |
 
 ## 全局验收标准

@@ -97,7 +97,7 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 - **Plan internals do not enter ReAct context.** Planner request/drafts/clarification answers/feedback/tool observations use `plan_internal=True`; `ReactPlanFilterContextBuilder` removes them from gate/llm/compact context.
 - **`RunState.pending_tool_calls` is the LLM→tool-node contract.** If a turn is interrupted after the LLM emits tool calls but before observations are recorded, `AgentRuntimeV2.begin_turn()` must synthesize denied `ToolObservation`s before accepting a redirecting user prompt.
 - **Tool invocation journal is the tool crash-recovery contract.** `ToolNode` records planned calls before execution and `ToolExecutor.execute()` records policy, approval, started, and terminal states. Recovery may restore missing terminal observations or mark started calls `unknown_after_crash`, but must not blindly retry.
-- **Message metadata belongs in memory metadata.** `NodeResult.message_metadata` maps result message indexes to metadata that `GraphEngine` merges into `MemoryStore`. Keep provider-shaped message dicts provider-shaped.
+- **Message metadata belongs in history metadata.** `NodeResult.message_metadata` maps result message indexes to metadata that `GraphEngine` merges into `HistoryStore`. Keep provider-shaped message dicts provider-shaped.
 - **Snapshots never serialize callables.** No `CompiledGraph`, node callable, LLM/provider/executor instance, or approval callback. The app layer reassembles the graph on resume.
 - **Step-scoped events live on `Step.events`.** Keep top-level snapshot events graph-level only.
 - **`AdaptiveHistoryBuilder` only projects context.** LLM-backed summarization belongs in `SummarizeNode`.

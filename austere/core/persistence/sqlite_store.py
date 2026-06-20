@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from austere.core.context.memory_store import ItemKind
+from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm.messages import llm_message_text
 from austere.core.persistence.checkpoint import CheckpointKind, RunCheckpoint, RunCheckpointRecord, WorkspaceMutation
 from austere.core.persistence.codec import _encode_run_state, _encode_tool_result
@@ -408,12 +408,12 @@ def _workspaces_from_metadata(metadata: dict[str, Any]) -> tuple[str, ...]:
 
 
 def _summary_from_run(run: Run) -> str:
-    items = list(run.memory.items())
+    items = list(run.history.items())
     for item in reversed(items):
-        if item.kind == ItemKind.SUMMARY:
+        if item.kind == HistoryItemKind.SUMMARY:
             return _compact_text(str(item.content or ""))
     for item in items:
-        if item.kind != ItemKind.MESSAGE:
+        if item.kind != HistoryItemKind.MESSAGE:
             continue
         content = item.content
         if content.role != "user":

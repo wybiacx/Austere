@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from austere.core.artifacts import ArtifactStore, InMemoryArtifactStore
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.event import Event
 from austere.core.runtime.step import Step
 from austere.core.tools.call import ToolCall
@@ -23,7 +23,7 @@ class RunState:
 @dataclass
 class Run:
     id: str
-    memory: MemoryStore
+    history: HistoryStore
     state: RunState = field(default_factory=RunState)
     artifacts: ArtifactStore = field(default_factory=InMemoryArtifactStore)
     events: list[Event] = field(default_factory=list)

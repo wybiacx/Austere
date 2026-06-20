@@ -11,7 +11,7 @@ from austere.app.runners import resume_react_v2, run_react_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.agents import build_react_graph
 from austere.core.artifacts import Artifact
-from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import ModelCapabilities, SingleModelRouter, StreamChunk
@@ -61,10 +61,10 @@ async def test_runtime_v2_injects_role_prompt_once_before_summary():
         instructions=InstructionBundle(),
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
 
     llm_context, _compact_context = runtime.build_context_builders()
-    window = await llm_context.build(runtime.memory, node_id="llm", run_id="run-1")
+    window = await llm_context.build(runtime.history, node_id="llm", run_id="run-1")
 
     system_messages = [message for message in window.llm_messages if message.role == "system"]
     assert len(system_messages) == 1
@@ -80,11 +80,11 @@ async def test_runtime_v2_keeps_role_prompt_after_summary_compaction():
         instructions=InstructionBundle(),
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
-    runtime.memory.append_summary("<summary>older conversation</summary>")
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "continue"}))
+    runtime.history.append_summary("<summary>older conversation</summary>")
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "continue"}))
 
     llm_context, _compact_context = runtime.build_context_builders()
-    window = await llm_context.build(runtime.memory, node_id="llm", run_id="run-1")
+    window = await llm_context.build(runtime.history, node_id="llm", run_id="run-1")
 
     assert window.llm_messages[0].role == "system"
     assert llm_text(window.llm_messages[0]) == ROLE_PROMPT
@@ -102,10 +102,10 @@ async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path)
         mcp_workspace=[str(tmp_path)],
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
 
     llm_context, _compact_context = runtime.build_context_builders()
-    window = await llm_context.build(runtime.memory, node_id="llm", run_id="run-1")
+    window = await llm_context.build(runtime.history, node_id="llm", run_id="run-1")
 
     system_messages = [message for message in window.llm_messages if message.role == "system"]
     assert len(system_messages) == 1
@@ -314,8 +314,8 @@ async def test_llm_node_user_stop_suppresses_partial_message():
     node = LLMNode("llm", SingleModelRouter(llm))
     events = []
     ctx = NodeContext(
-        window=await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id),
-        memory=runtime.memory,
+        window=await runtime.build_context_builders()[0].build(runtime.history, node_id="llm", run_id=runtime.run.id),
+        history=runtime.history,
         state=runtime.run.state,
         run_id=runtime.run.id,
         step_id="step-1",
@@ -356,7 +356,7 @@ async def test_llm_struct_node_buffers_text_without_json_response_format():
         window=ContextWindow(
             llm_messages=[llm_from_dict(message) for message in [{"role": "system", "content": "Return JSON."}]]
         ),
-        memory=runtime.memory,
+        history=runtime.history,
         state=runtime.run.state,
         run_id=runtime.run.id,
         step_id="step-1",
@@ -388,7 +388,7 @@ async def test_llm_struct_node_materializes_artifact_images_before_provider_call
                 )
             ]
         ),
-        memory=runtime.memory,
+        history=runtime.history,
         state=runtime.run.state,
         run_id=runtime.run.id,
         step_id="step-1",
@@ -413,7 +413,7 @@ async def test_llm_struct_node_does_not_emit_structured_output_metadata_without_
         window=ContextWindow(
             llm_messages=[llm_from_dict(message) for message in [{"role": "system", "content": "Return JSON."}]]
         ),
-        memory=runtime.memory,
+        history=runtime.history,
         state=runtime.run.state,
         run_id=runtime.run.id,
         step_id="step-1",
@@ -436,7 +436,7 @@ async def test_llm_struct_node_user_stop_during_acquire_does_not_mask_cancel():
         window=ContextWindow(
             llm_messages=[llm_from_dict(message) for message in [{"role": "system", "content": "Return JSON."}]]
         ),
-        memory=runtime.memory,
+        history=runtime.history,
         state=runtime.run.state,
         run_id=runtime.run.id,
         step_id="step-1",
@@ -464,8 +464,8 @@ async def test_llm_node_user_stop_without_text_records_interruption_message():
     llm = SlowNoTextLLM()
     node = LLMNode("llm", SingleModelRouter(llm))
     ctx = NodeContext(
-        window=await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id),
-        memory=runtime.memory,
+        window=await runtime.build_context_builders()[0].build(runtime.history, node_id="llm", run_id=runtime.run.id),
+        history=runtime.history,
         state=runtime.run.state,
         run_id=runtime.run.id,
         step_id="step-1",
@@ -500,8 +500,8 @@ async def test_llm_node_reasoning_only_response_does_not_persist_empty_assistant
     runtime = _make_runtime()
     node = LLMNode("llm", SingleModelRouter(ReasoningOnlyLLM()))
     ctx = NodeContext(
-        window=await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id),
-        memory=runtime.memory,
+        window=await runtime.build_context_builders()[0].build(runtime.history, node_id="llm", run_id=runtime.run.id),
+        history=runtime.history,
         state=runtime.run.state,
         run_id=runtime.run.id,
         step_id="step-1",
@@ -524,8 +524,8 @@ async def test_llm_node_preserves_done_chunk_reasoning_metadata_for_details_only
         SingleModelRouter(DetailsOnlyReasoningLLM(text="answer", wire_format="openai_responses")),
     )
     ctx = NodeContext(
-        window=await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id),
-        memory=runtime.memory,
+        window=await runtime.build_context_builders()[0].build(runtime.history, node_id="llm", run_id=runtime.run.id),
+        history=runtime.history,
         state=runtime.run.state,
         run_id=runtime.run.id,
         step_id="step-1",
@@ -555,7 +555,7 @@ async def test_llm_struct_node_reasoning_only_response_does_not_persist_empty_as
         window=ContextWindow(
             llm_messages=[llm_from_dict(message) for message in [{"role": "system", "content": "Return JSON."}]]
         ),
-        memory=runtime.memory,
+        history=runtime.history,
         state=runtime.run.state,
         run_id=runtime.run.id,
         step_id="step-1",
@@ -581,7 +581,7 @@ async def test_llm_struct_node_preserves_done_chunk_reasoning_metadata_for_detai
         window=ContextWindow(
             llm_messages=[llm_from_dict(message) for message in [{"role": "system", "content": "Return JSON."}]]
         ),
-        memory=runtime.memory,
+        history=runtime.history,
         state=runtime.run.state,
         run_id=runtime.run.id,
         step_id="step-1",
@@ -607,8 +607,8 @@ async def test_llm_node_stream_interrupt_records_partial_message_instead_of_fail
     runtime = _make_runtime()
     node = LLMNode("llm", SingleModelRouter(InterruptedStreamLLM()))
     ctx = NodeContext(
-        window=await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id),
-        memory=runtime.memory,
+        window=await runtime.build_context_builders()[0].build(runtime.history, node_id="llm", run_id=runtime.run.id),
+        history=runtime.history,
         state=runtime.run.state,
         run_id=runtime.run.id,
         step_id="step-1",
@@ -638,8 +638,8 @@ async def test_llm_node_preserves_stream_setup_failures_as_node_errors():
     runtime = _make_runtime()
     node = LLMNode("llm", SingleModelRouter(ConnectFailingLLM()))
     ctx = NodeContext(
-        window=await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id),
-        memory=runtime.memory,
+        window=await runtime.build_context_builders()[0].build(runtime.history, node_id="llm", run_id=runtime.run.id),
+        history=runtime.history,
         state=runtime.run.state,
         run_id=runtime.run.id,
         step_id="step-1",
@@ -667,7 +667,7 @@ async def test_interrupted_message_metadata_is_persisted():
     task.cancel()
     await task
 
-    messages = [item for item in runtime.memory.items(kind=ItemKind.MESSAGE)]
+    messages = [item for item in runtime.history.items(kind=HistoryItemKind.MESSAGE)]
     interrupted = messages[-1]
 
     assert interrupted.content.role == "assistant"
@@ -754,7 +754,7 @@ def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
         run_store_path=tmp_path / "runs",
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "persist me"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "persist me"}))
 
     snapshot = runtime.save_run()
 
@@ -766,7 +766,7 @@ def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
 
     assert loaded.run_id == snapshot.run_id
     assert restored.run.id == runtime.run.id
-    assert llm_text(list(restored.memory.items())[0].content) == "persist me"
+    assert llm_text(list(restored.history.items())[0].content) == "persist me"
     assert [item.run_id for item in restored.list_saved_runs()] == [snapshot.run_id]
 
 
@@ -778,14 +778,14 @@ def test_runtime_resource_resolver_tracks_loaded_run(tmp_path):
     assert runtime.tool_output_store is not None
     uri = "austere://tool-output/shared.txt"
 
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "first"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "first"}))
     first = runtime.save_run()
     first_path = runtime.tool_output_store.output_dir(first.run_id) / "shared.txt"
     first_path.parent.mkdir(parents=True, exist_ok=True)
     first_path.write_text("first run\n", encoding="utf-8")
 
     runtime.clear_memory()
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "second"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "second"}))
     second = runtime.save_run()
     second_path = runtime.tool_output_store.output_dir(second.run_id) / "shared.txt"
     second_path.parent.mkdir(parents=True, exist_ok=True)
@@ -823,7 +823,7 @@ async def test_runtime_rollback_prunes_tool_outputs_after_checkpoint(tmp_path, r
         mcp_workspace=[str(workspace)],
     )
     assert runtime.tool_output_store is not None
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "baseline"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "baseline"}))
     runtime.save_run()
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
@@ -945,7 +945,7 @@ def test_runtime_save_run_preserves_user_attachment_content(tmp_path):
         run_store_path=tmp_path / "runs",
     )
     restored.load_run(snapshot.run_id)
-    message = next(restored.memory.items()).content
+    message = next(restored.history.items()).content
     resolved = resolve_artifact_images_for_llm([message], restored.run.artifacts)
     image_block = next(block for block in resolved[0].content if isinstance(block, ImageBlock))
 
@@ -959,10 +959,10 @@ async def test_context_builder_does_not_replay_historical_image_attachments(tmp_
     image_path.write_bytes(b"png bytes")
     runtime = _make_runtime()
     runtime.begin_turn("describe image", attachments=[image_path])
-    runtime.memory.append_message(llm_from_dict({"role": "assistant", "content": "ok"}))
+    runtime.history.append_message(llm_from_dict({"role": "assistant", "content": "ok"}))
     runtime.begin_turn("no attachment this time")
 
-    window = await runtime.build_context_builders()[0].build(runtime.memory, node_id="llm", run_id=runtime.run.id)
+    window = await runtime.build_context_builders()[0].build(runtime.history, node_id="llm", run_id=runtime.run.id)
     user_messages = [message for message in window.llm_messages if message.role == "user"]
     historical = next(message for message in user_messages if "describe image" in message.content[0].text)
     current = user_messages[-1]
@@ -977,7 +977,7 @@ def test_runtime_save_run_creates_manual_save_checkpoint(tmp_path):
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         run_store=SQLiteRunStore(tmp_path / "runs"),
     )
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "manual save"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "manual save"}))
 
     runtime.save_run()
 
@@ -992,7 +992,7 @@ def test_runtime_incremental_checkpoint_summary_reads_llm_message(tmp_path):
         autosave=True,
         run_store=SQLiteRunStore(tmp_path / "runs"),
     )
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "incremental summary"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "incremental summary"}))
 
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
 
@@ -1021,11 +1021,11 @@ def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
         llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
         run_store_path=tmp_path / "runs",
     )
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "older"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "older"}))
     older = runtime.save_run()
 
     runtime.clear_memory()
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "newer"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "newer"}))
     newer = runtime.save_run()
 
     restored = AgentRuntimeV2(
@@ -1036,7 +1036,7 @@ def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
 
     assert loaded.run_id == newer.run_id
     assert loaded.run_id != older.run_id
-    assert llm_text(list(restored.memory.items())[0].content) == "newer"
+    assert llm_text(list(restored.history.items())[0].content) == "newer"
 
 
 def test_runtime_v2_loads_latest_matching_current_workspace_before_global_latest(tmp_path):
@@ -1049,7 +1049,7 @@ def test_runtime_v2_loads_latest_matching_current_workspace_before_global_latest
         run_store_path=tmp_path / "runs",
         instruction_cwd=first_workspace,
     )
-    first.memory.append_message(llm_from_dict({"role": "user", "content": "first"}))
+    first.history.append_message(llm_from_dict({"role": "user", "content": "first"}))
     first_saved = first.save_run()
     time.sleep(0.001)
 
@@ -1058,7 +1058,7 @@ def test_runtime_v2_loads_latest_matching_current_workspace_before_global_latest
         run_store_path=tmp_path / "runs",
         instruction_cwd=second_workspace,
     )
-    second.memory.append_message(llm_from_dict({"role": "user", "content": "second"}))
+    second.history.append_message(llm_from_dict({"role": "user", "content": "second"}))
     second.save_run()
 
     restored = AgentRuntimeV2(
@@ -1070,7 +1070,7 @@ def test_runtime_v2_loads_latest_matching_current_workspace_before_global_latest
 
     assert loaded.run_id == first_saved.run_id
     assert restored.latest_run_used_workspace_fallback is False
-    assert llm_text(list(restored.memory.items())[0].content) == "first"
+    assert llm_text(list(restored.history.items())[0].content) == "first"
 
 
 def test_runtime_v2_loads_latest_matching_non_primary_workspace_before_global_latest(tmp_path):
@@ -1086,7 +1086,7 @@ def test_runtime_v2_loads_latest_matching_non_primary_workspace_before_global_la
         instruction_cwd=primary_workspace,
         mcp_workspace=[str(primary_workspace), str(shared_workspace)],
     )
-    matching.memory.append_message(llm_from_dict({"role": "user", "content": "shared"}))
+    matching.history.append_message(llm_from_dict({"role": "user", "content": "shared"}))
     matching_saved = matching.save_run()
     time.sleep(0.001)
 
@@ -1095,7 +1095,7 @@ def test_runtime_v2_loads_latest_matching_non_primary_workspace_before_global_la
         run_store_path=tmp_path / "runs",
         instruction_cwd=other_workspace,
     )
-    global_latest.memory.append_message(llm_from_dict({"role": "user", "content": "other"}))
+    global_latest.history.append_message(llm_from_dict({"role": "user", "content": "other"}))
     global_latest.save_run()
 
     restored = AgentRuntimeV2(
@@ -1107,7 +1107,7 @@ def test_runtime_v2_loads_latest_matching_non_primary_workspace_before_global_la
 
     assert loaded.run_id == matching_saved.run_id
     assert restored.latest_run_used_workspace_fallback is False
-    assert llm_text(list(restored.memory.items())[0].content) == "shared"
+    assert llm_text(list(restored.history.items())[0].content) == "shared"
 
 
 def test_runtime_v2_load_latest_falls_back_to_global_latest_when_workspace_has_no_match(tmp_path):
@@ -1120,7 +1120,7 @@ def test_runtime_v2_load_latest_falls_back_to_global_latest_when_workspace_has_n
         run_store_path=tmp_path / "runs",
         instruction_cwd=saved_workspace,
     )
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "global"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "global"}))
     saved = runtime.save_run()
 
     restored = AgentRuntimeV2(
@@ -1160,7 +1160,7 @@ async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
     )
     runtime.model_router = SingleModelRouter(FinalOnlyLLM())
     runtime.executor = ToolExecutor(LocalToolProvider())
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "resume this"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "resume this"}))
     runtime.run.state.current_node = "llm"
     runtime.run.state.done = False
     saved = runtime.save_run()
@@ -1193,7 +1193,7 @@ def _make_runtime() -> AgentRuntimeV2:
 
 def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
     runtime = _make_runtime()
-    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "build it"}))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "build it"}))
     runtime.run.state.pending_tool_calls = [
         ToolCall(id="call_1", name="bash", arguments='{"command": "cmake ."}'),
     ]
@@ -1203,8 +1203,8 @@ def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
 
     runtime.begin_turn("try a smaller scope instead")
 
-    items = list(runtime.memory.items())
-    tool_items = [item for item in items if item.kind == ItemKind.TOOL_RESULT]
+    items = list(runtime.history.items())
+    tool_items = [item for item in items if item.kind == HistoryItemKind.TOOL_RESULT]
     assert len(tool_items) == 1
     observation = tool_items[0].content
     assert observation.tool_call_id == "call_1"
@@ -1247,8 +1247,8 @@ async def test_begin_turn_clears_recovered_stop_after_batch_marker_before_new_ta
     runtime.run.state.pending_tool_calls = [ToolCall(id="new_call", name="echo", arguments='{"command": "new"}')]
     node = ToolNode("tools", runtime.executor)
     ctx = NodeContext(
-        window=await GraphEngine().context_builder.build(runtime.memory, node_id="tools", run_id=runtime.run.id),
-        memory=runtime.memory,
+        window=await GraphEngine().context_builder.build(runtime.history, node_id="tools", run_id=runtime.run.id),
+        history=runtime.history,
         state=runtime.run.state,
         run_id=runtime.run.id,
         step_id="new_step",
@@ -1271,8 +1271,8 @@ def test_begin_turn_marks_human_input_ready_when_awaiting_human():
 
     runtime.begin_turn("continue")
 
-    assert list(runtime.memory.items())[-1].content.role == "user"
-    assert llm_text(list(runtime.memory.items())[-1].content) == "continue"
+    assert list(runtime.history.items())[-1].content.role == "user"
+    assert llm_text(list(runtime.history.items())[-1].content) == "continue"
     assert runtime.run.state.done is False
     assert runtime.run.state.current_node == "human"
     assert runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] is True
@@ -1288,7 +1288,7 @@ def test_begin_turn_falls_back_to_default_reason_when_unrecorded():
 
     runtime.begin_turn("ok stop")
 
-    tool_items = [item for item in runtime.memory.items() if item.kind == ItemKind.TOOL_RESULT]
+    tool_items = [item for item in runtime.history.items() if item.kind == HistoryItemKind.TOOL_RESULT]
     assert len(tool_items) == 1
     observation = tool_items[0].content
     assert observation.result.status == "denied"
@@ -1304,7 +1304,7 @@ def test_begin_turn_consumes_cancel_reason_even_without_pending_calls():
 
     runtime.begin_turn("fresh task")
 
-    tool_items = [item for item in runtime.memory.items() if item.kind == ItemKind.TOOL_RESULT]
+    tool_items = [item for item in runtime.history.items() if item.kind == HistoryItemKind.TOOL_RESULT]
     assert tool_items == []
     # Stale cancel_reason is dropped so it can't leak into a future turn.
     assert InterruptStateKey.CANCEL_REASON.value not in runtime.run.state.data
@@ -1375,7 +1375,7 @@ def _runtime_for_sqlite_journal(tmp_path, store: SQLiteRunStore) -> AgentRuntime
 
 
 def _save_pending_tool_run(store: SQLiteRunStore, run_id: str, *, call_id: str = "call_1") -> None:
-    run = Run(id=run_id, memory=MemoryStore())
+    run = Run(id=run_id, history=HistoryStore())
     run.state.current_node = "tools"
     run.state.pending_tool_calls = [ToolCall(id=call_id, name="bash", arguments='{"command": "touch x"}')]
     store.save(snapshot_run(run, graph_name="plannable_react"))
@@ -1408,7 +1408,7 @@ def test_runtime_load_marks_started_tool_invocation_unknown_and_clears_pending(t
     restored = runtime.tool_journal.get(invocation_id)
     assert restored.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH
     assert runtime.run.state.pending_tool_calls == []
-    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert len(tool_items) == 1
     observation = tool_items[0].content
     assert observation.tool_call_id == "call_1"
@@ -1419,7 +1419,7 @@ def test_runtime_load_marks_started_tool_invocation_unknown_and_clears_pending(t
 
 def test_runtime_load_uses_file_tool_invocation_journal_for_file_run_store(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    run = Run(id="run_file_runtime", memory=MemoryStore())
+    run = Run(id="run_file_runtime", history=HistoryStore())
     run.state.current_node = "tools"
     run.state.pending_tool_calls = [ToolCall(id="call_1", name="bash", arguments='{"command": "touch x"}')]
     store.save(snapshot_run(run, graph_name="plannable_react"))
@@ -1453,7 +1453,7 @@ def test_runtime_load_uses_file_tool_invocation_journal_for_file_run_store(tmp_p
     assert runtime.run.state.pending_tool_calls == []
     restored = runtime.tool_journal.get(invocation_id)
     assert restored.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH
-    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert len(tool_items) == 1
     assert tool_items[0].content.result.metadata["unknown_after_crash"] is True
 
@@ -1484,7 +1484,7 @@ def test_runtime_load_recovers_completed_journal_result_missing_from_memory(tmp_
     runtime.load_run("run_completed")
 
     assert runtime.run.state.pending_tool_calls == []
-    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert len(tool_items) == 1
     observation = tool_items[0].content
     assert observation.result.status == "ok"
@@ -1516,12 +1516,12 @@ def test_runtime_load_keeps_planned_unstarted_invocation_pending(tmp_path):
     runtime.load_run("run_planned")
 
     assert [call.id for call in runtime.run.state.pending_tool_calls] == ["call_1"]
-    assert list(runtime.memory.items(kind=ItemKind.TOOL_RESULT)) == []
+    assert list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT)) == []
 
 
 def test_runtime_load_replays_denied_continue_batch_false_for_remaining_pending_tools(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    run = Run(id="run_denied_batch", memory=MemoryStore())
+    run = Run(id="run_denied_batch", history=HistoryStore())
     run.state.current_node = "tools"
     run.state.pending_tool_calls = [
         ToolCall(id="call_1", name="bash", arguments='{"command": "deny"}'),
@@ -1560,7 +1560,7 @@ def test_runtime_load_replays_denied_continue_batch_false_for_remaining_pending_
     runtime.load_run("run_denied_batch")
 
     assert runtime.run.state.pending_tool_calls == []
-    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert [item.content.tool_call_id for item in tool_items] == ["call_1", "call_2"]
     skipped = tool_items[1].content
     assert skipped.result.status == "denied"
@@ -1610,7 +1610,7 @@ def test_runtime_load_replays_denied_continue_graph_false_as_stopped_run(tmp_pat
 
 def test_runtime_load_replays_user_input_denial_as_stopped_run(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    run = Run(id="run_user_input_denied", memory=MemoryStore())
+    run = Run(id="run_user_input_denied", history=HistoryStore())
     run.state.current_node = "tools"
     run.state.pending_tool_calls = [
         ToolCall(
@@ -1671,7 +1671,7 @@ def test_runtime_load_replays_user_input_denial_as_stopped_run(tmp_path):
 
 def test_runtime_load_replays_legacy_user_input_denial_as_stopped_run(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    run = Run(id="run_legacy_user_input_denied", memory=MemoryStore())
+    run = Run(id="run_legacy_user_input_denied", history=HistoryStore())
     run.state.current_node = "tools"
     run.state.pending_tool_calls = [
         ToolCall(id="call_1", name=ASK_USER_QUESTION_TOOL, arguments='{"questions":[]}')
@@ -1707,7 +1707,7 @@ def test_runtime_load_replays_legacy_user_input_denial_as_stopped_run(tmp_path):
 @pytest.mark.asyncio
 async def test_runtime_load_replays_continue_graph_false_after_remaining_batch_tools(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    run = Run(id="run_stop_after_batch", memory=MemoryStore())
+    run = Run(id="run_stop_after_batch", history=HistoryStore())
     run.state.current_node = "tools"
     run.state.pending_tool_calls = [
         ToolCall(id="call_1", name="bash", arguments='{"command": "deny"}'),
@@ -1757,8 +1757,8 @@ async def test_runtime_load_replays_continue_graph_false_after_remaining_batch_t
     )
     node = ToolNode("tools", ToolExecutor(provider))
     ctx = NodeContext(
-        window=await GraphEngine().context_builder.build(runtime.memory, node_id="tools", run_id=runtime.run.id),
-        memory=runtime.memory,
+        window=await GraphEngine().context_builder.build(runtime.history, node_id="tools", run_id=runtime.run.id),
+        history=runtime.history,
         state=runtime.run.state,
         run_id=runtime.run.id,
         step_id="resume_step",
@@ -1776,8 +1776,8 @@ async def test_runtime_load_replays_continue_graph_false_after_remaining_batch_t
 
 def test_runtime_load_ignores_historical_denied_batch_control_already_in_memory(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    memory = MemoryStore()
-    memory.append_tool_observation(
+    history = HistoryStore()
+    history.append_tool_observation(
         ToolObservation(
             tool_call_id="old_call_1",
             tool_name="bash",
@@ -1786,7 +1786,7 @@ def test_runtime_load_ignores_historical_denied_batch_control_already_in_memory(
         ),
         metadata={"node_id": "tools", "step_id": "old_step", "run_id": "run_history_batch"},
     )
-    run = Run(id="run_history_batch", memory=memory)
+    run = Run(id="run_history_batch", history=history)
     run.state.current_node = "tools"
     run.state.pending_tool_calls = [
         ToolCall(id="new_call_1", name="echo", arguments='{"command": "one"}'),
@@ -1825,14 +1825,14 @@ def test_runtime_load_ignores_historical_denied_batch_control_already_in_memory(
     runtime.load_run("run_history_batch")
 
     assert [call.id for call in runtime.run.state.pending_tool_calls] == ["new_call_1", "new_call_2"]
-    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert [item.content.tool_call_id for item in tool_items] == ["old_call_1"]
 
 
 def test_runtime_load_ignores_historical_denied_graph_stop_already_in_memory(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    memory = MemoryStore()
-    memory.append_tool_observation(
+    history = HistoryStore()
+    history.append_tool_observation(
         ToolObservation(
             tool_call_id="old_call_1",
             tool_name="bash",
@@ -1841,7 +1841,7 @@ def test_runtime_load_ignores_historical_denied_graph_stop_already_in_memory(tmp
         ),
         metadata={"node_id": "tools", "step_id": "old_step", "run_id": "run_history_graph"},
     )
-    run = Run(id="run_history_graph", memory=memory)
+    run = Run(id="run_history_graph", history=history)
     run.state.current_node = "tools"
     run.state.pending_tool_calls = [ToolCall(id="new_call_1", name="echo", arguments='{"command": "new"}')]
     store.save(snapshot_run(run, graph_name="plannable_react"))
@@ -1884,8 +1884,8 @@ def test_runtime_load_ignores_historical_denied_graph_stop_already_in_memory(tmp
 
 def test_runtime_load_matches_journal_observations_by_step_when_tool_call_id_is_reused(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    memory = MemoryStore()
-    memory.append_tool_observation(
+    history = HistoryStore()
+    history.append_tool_observation(
         ToolObservation(
             tool_call_id="call_1",
             tool_name="echo",
@@ -1894,7 +1894,7 @@ def test_runtime_load_matches_journal_observations_by_step_when_tool_call_id_is_
         ),
         metadata={"node_id": "tools", "step_id": "old_step", "run_id": "run_reused_call_id"},
     )
-    run = Run(id="run_reused_call_id", memory=memory)
+    run = Run(id="run_reused_call_id", history=history)
     run.state.current_node = "tools"
     run.state.pending_tool_calls = [ToolCall(id="call_1", name="echo", arguments='{"command": "new"}')]
     store.save(snapshot_run(run, graph_name="plannable_react"))
@@ -1921,7 +1921,7 @@ def test_runtime_load_matches_journal_observations_by_step_when_tool_call_id_is_
     runtime.load_run("run_reused_call_id")
 
     assert runtime.run.state.pending_tool_calls == []
-    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert [(item.content.tool_call_id, item.metadata.get("step_id")) for item in tool_items] == [
         ("call_1", "old_step"),
         ("call_1", "new_step"),
@@ -1932,7 +1932,7 @@ def test_runtime_load_matches_journal_observations_by_step_when_tool_call_id_is_
 
 def test_runtime_load_does_not_clear_current_pending_for_historical_missing_observation(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    run = Run(id="run_historical_missing", memory=MemoryStore())
+    run = Run(id="run_historical_missing", history=HistoryStore())
     run.state.current_node = "tools"
     run.state.pending_tool_calls = [ToolCall(id="call_1", name="echo", arguments='{"command": "new"}')]
     run.state.steps.append(
@@ -1968,7 +1968,7 @@ def test_runtime_load_does_not_clear_current_pending_for_historical_missing_obse
     runtime.load_run("run_historical_missing")
 
     assert [call.id for call in runtime.run.state.pending_tool_calls] == ["call_1"]
-    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert [(item.content.tool_call_id, item.metadata.get("step_id")) for item in tool_items] == [
         ("call_1", "old_step")
     ]
@@ -1977,7 +1977,7 @@ def test_runtime_load_does_not_clear_current_pending_for_historical_missing_obse
 
 def test_runtime_load_does_not_replay_historical_missing_denial_for_current_pending(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    run = Run(id="run_historical_denial", memory=MemoryStore())
+    run = Run(id="run_historical_denial", history=HistoryStore())
     run.state.current_node = "tools"
     run.state.pending_tool_calls = [ToolCall(id="call_1", name="echo", arguments='{"command": "new"}')]
     run.state.steps.append(
@@ -2025,7 +2025,7 @@ def test_runtime_load_does_not_replay_historical_missing_denial_for_current_pend
     assert runtime.run.state.current_node == "tools"
     assert runtime.run.state.done is False
     assert runtime.can_resume() is True
-    tool_items = list(runtime.memory.items(kind=ItemKind.TOOL_RESULT))
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert [(item.content.tool_call_id, item.metadata.get("step_id")) for item in tool_items] == [
         ("call_1", "old_step")
     ]

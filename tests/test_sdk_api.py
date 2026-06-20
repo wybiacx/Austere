@@ -12,7 +12,7 @@ import austere
 from austere.api import AustereConfigurationError, AustereExecutionError
 from austere.api.results import _result_from_run
 from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.llm import LLMFactory, StreamChunk
 from austere.core.llm.messages import ImageBlock, LLMMessage
@@ -144,7 +144,7 @@ async def test_client_ask_with_image_attachment_pipeline(monkeypatch, tmp_path):
         result = await client.ask("describe", attachments=[image_path])
         runtime = client._runtime
         assert runtime is not None
-        memory_message = list(runtime.memory.items())[-2].content
+        memory_message = list(runtime.history.items())[-2].content
         snapshot_text = json.dumps(snapshot_to_dict(snapshot_run(runtime.run)))
 
     assert result.artifacts[0].name == "image.png"
@@ -338,13 +338,13 @@ async def test_missing_api_key_raises_configuration_error(monkeypatch):
 
 
 def test_result_extraction_filters_plan_internal_messages():
-    run = Run(id="run-1", memory=MemoryStore())
-    run.memory.append_message(llm_from_dict({"role": "user", "content": "visible"}))
-    run.memory.append_message(
+    run = Run(id="run-1", history=HistoryStore())
+    run.history.append_message(llm_from_dict({"role": "user", "content": "visible"}))
+    run.history.append_message(
         llm_from_dict({"role": "assistant", "content": "hidden"}),
         metadata={"plan_internal": True},
     )
-    run.memory.append_message(llm_from_dict({"role": "assistant", "content": "shown"}))
+    run.history.append_message(llm_from_dict({"role": "assistant", "content": "shown"}))
 
     result = _result_from_run(run)
 
@@ -353,7 +353,7 @@ def test_result_extraction_filters_plan_internal_messages():
 
 
 def test_result_extraction_matches_reused_tool_call_ids_by_order():
-    run = Run(id="run-reused-call-id", memory=MemoryStore())
+    run = Run(id="run-reused-call-id", history=HistoryStore())
     run.state.steps.extend(
         [
             Step(

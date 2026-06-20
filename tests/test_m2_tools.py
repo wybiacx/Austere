@@ -11,7 +11,7 @@ import pytest
 
 from austere.core.agents import build_react_graph
 from austere.core.artifacts import Artifact, ArtifactRef, InMemoryArtifactStore
-from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
@@ -178,12 +178,12 @@ async def _run_single_tool_node(
     tool_name: str = "echo",
     arguments: str = '{"command": "hello"}',
 ):
-    run = Run(id=run_id, memory=MemoryStore())
+    run = Run(id=run_id, history=HistoryStore())
     run.state.pending_tool_calls = [ToolCall(id="call_1", name=tool_name, arguments=arguments)]
     node = ToolNode("tools", executor)
     ctx = NodeContext(
-        window=await GraphEngine().context_builder.build(run.memory, node_id="tools", run_id=run.id),
-        memory=run.memory,
+        window=await GraphEngine().context_builder.build(run.history, node_id="tools", run_id=run.id),
+        history=run.history,
         state=run.state,
         run_id=run.id,
         step_id=step_id,
@@ -906,7 +906,7 @@ async def test_tool_node_user_stop_preserves_completed_and_cancels_pending_tools
         lambda command: command,
     )
 
-    run = Run(id="run-stop-tools", memory=MemoryStore())
+    run = Run(id="run-stop-tools", history=HistoryStore())
     run.state.pending_tool_calls = [
         ToolCall(id="call_fast", name="fast", arguments='{"command": "one"}'),
         ToolCall(id="call_slow", name="slow", arguments='{"command": "two"}'),
@@ -914,8 +914,8 @@ async def test_tool_node_user_stop_preserves_completed_and_cancels_pending_tools
     ]
     node = ToolNode("tools", ToolExecutor(provider))
     ctx = NodeContext(
-        window=await GraphEngine().context_builder.build(run.memory, node_id="tools", run_id=run.id),
-        memory=run.memory,
+        window=await GraphEngine().context_builder.build(run.history, node_id="tools", run_id=run.id),
+        history=run.history,
         state=run.state,
         run_id=run.id,
         step_id="step-tools",
@@ -1093,13 +1093,13 @@ async def test_tool_node_started_event_includes_display_arguments(tmp_path):
         display_path_mapper=lambda path: "austere://tool-output/output.txt" if path == output_path else None,
     )
     events = []
-    run = Run(id="run-display", memory=MemoryStore())
+    run = Run(id="run-display", history=HistoryStore())
     run.state.pending_tool_calls = [
         ToolCall(id="call_1", name="read_file", arguments=json.dumps({"file_path": output_path}))
     ]
     ctx = NodeContext(
-        window=await GraphEngine().context_builder.build(run.memory, node_id="tools", run_id=run.id),
-        memory=run.memory,
+        window=await GraphEngine().context_builder.build(run.history, node_id="tools", run_id=run.id),
+        history=run.history,
         state=run.state,
         run_id=run.id,
         step_id="step-display",
@@ -1270,8 +1270,8 @@ async def test_m2_tool_journal_does_not_start_invalid_json_arguments():
 
 @pytest.mark.asyncio
 async def test_m2_approval_with_feedback_skips_remaining_tools_and_replans():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "clean files"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "clean files"}))
     approvals = []
 
     async def deny_with_feedback(invocation):
@@ -1284,7 +1284,7 @@ async def test_m2_approval_with_feedback_skips_remaining_tools_and_replans():
         )
 
     executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=deny_with_feedback)
-    run = Run(id="run_m2_feedback", memory=memory)
+    run = Run(id="run_m2_feedback", history=history)
     events = []
 
     await GraphEngine(max_auto_steps=10).run(
@@ -1309,8 +1309,8 @@ async def test_m2_approval_with_feedback_skips_remaining_tools_and_replans():
 
 @pytest.mark.asyncio
 async def test_m2_approval_required_event_is_emitted_before_approval_callback():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "run command"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "run command"}))
     events = []
     seen_before_callback = {}
 
@@ -1319,7 +1319,7 @@ async def test_m2_approval_required_event_is_emitted_before_approval_callback():
         return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
 
     executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=deny)
-    run = Run(id="run_m2_event_timing", memory=memory)
+    run = Run(id="run_m2_event_timing", history=history)
 
     await GraphEngine(max_auto_steps=10).run(
         build_react_graph(SingleModelRouter(ToolThenFinalLLM("bash")), executor),
@@ -1334,8 +1334,8 @@ async def test_m2_approval_required_event_is_emitted_before_approval_callback():
 async def test_m2_preflight_invalid_returns_error_observation_without_stopping_batch():
     from austere.core.tools.preview import ToolPreflight, ToolPreview
 
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "edit then continue"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "edit then continue"}))
     approvals = []
     provider = LocalToolProvider()
 
@@ -1383,7 +1383,7 @@ async def test_m2_preflight_invalid_returns_error_observation_without_stopping_b
         policy=_writes_and_runs_policy(),
         approval_callback=lambda inv: approvals.append(inv) or False,
     )
-    run = Run(id="run_m2_preflight_error", memory=memory)
+    run = Run(id="run_m2_preflight_error", history=history)
 
     await GraphEngine(max_auto_steps=10).run(
         build_react_graph(SingleModelRouter(PreflightErrorBatchLLM()), executor),
@@ -1472,11 +1472,11 @@ async def test_m2_fs_auto_approval_mode_still_requires_code_execution_approval()
 
 @pytest.mark.asyncio
 async def test_m2_approval_denial_without_feedback_stops_graph_after_tool_node():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "run command"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "run command"}))
 
     executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=lambda _inv: False)
-    run = Run(id="run_m2_stop", memory=memory)
+    run = Run(id="run_m2_stop", history=history)
 
     await GraphEngine(max_auto_steps=10).run(
         build_react_graph(SingleModelRouter(ToolThenFinalLLM("bash")), executor),
@@ -1492,8 +1492,8 @@ async def test_m2_approval_denial_without_feedback_stops_graph_after_tool_node()
 
 @pytest.mark.asyncio
 async def test_m2_approval_feedback_does_not_force_graph_to_continue():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "run command"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "run command"}))
 
     def deny_with_feedback_and_stop(_invocation):
         return ToolApprovalResult(
@@ -1504,7 +1504,7 @@ async def test_m2_approval_feedback_does_not_force_graph_to_continue():
         )
 
     executor = ToolExecutor(_provider(), policy=_approval_policy(), approval_callback=deny_with_feedback_and_stop)
-    run = Run(id="run_m2_stop_with_feedback", memory=memory)
+    run = Run(id="run_m2_stop_with_feedback", history=history)
 
     await GraphEngine(max_auto_steps=10).run(
         build_react_graph(SingleModelRouter(ToolThenFinalLLM("bash")), executor),
@@ -1537,8 +1537,8 @@ async def test_m2_approval_feedback_does_not_force_graph_to_continue():
     ],
 )
 async def test_m2_tool_approval_cancel_routes_directly_to_human(tool_name, policy):
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "run command"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "run command"}))
     llm = ToolThenFinalLLM(tool_name)
 
     def cancel_to_human(_invocation):
@@ -1550,7 +1550,7 @@ async def test_m2_tool_approval_cancel_routes_directly_to_human(tool_name, polic
         )
 
     executor = ToolExecutor(_provider(), policy=policy, approval_callback=cancel_to_human)
-    run = Run(id="run_m2_cancel_to_human", memory=memory)
+    run = Run(id="run_m2_cancel_to_human", history=history)
 
     await GraphEngine(max_auto_steps=10).run(
         build_react_graph(SingleModelRouter(llm), executor),
@@ -1569,8 +1569,8 @@ async def test_m2_tool_approval_cancel_routes_directly_to_human(tool_name, polic
 
 @pytest.mark.asyncio
 async def test_m2_policy_deny_does_not_request_approval_and_replans():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "run command"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "run command"}))
     approvals = []
     policy = PolicySet(
         [
@@ -1582,7 +1582,7 @@ async def test_m2_policy_deny_does_not_request_approval_and_replans():
         ]
     )
     executor = ToolExecutor(_provider(), policy=policy, approval_callback=lambda inv: approvals.append(inv) or True)
-    run = Run(id="run_m2_policy_deny", memory=memory)
+    run = Run(id="run_m2_policy_deny", history=history)
 
     await GraphEngine(max_auto_steps=10).run(
         build_react_graph(SingleModelRouter(ToolThenFinalLLM("bash")), executor),
@@ -1600,8 +1600,8 @@ async def test_m2_policy_deny_does_not_request_approval_and_replans():
 
 @pytest.mark.asyncio
 async def test_m2_policy_deny_can_stop_graph():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "run command"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "run command"}))
     policy = PolicySet(
         [
             PolicyRule(
@@ -1613,7 +1613,7 @@ async def test_m2_policy_deny_can_stop_graph():
         ]
     )
     executor = ToolExecutor(_provider(), policy=policy)
-    run = Run(id="run_m2_policy_stop", memory=memory)
+    run = Run(id="run_m2_policy_stop", history=history)
 
     await GraphEngine(max_auto_steps=10).run(
         build_react_graph(SingleModelRouter(ToolThenFinalLLM("bash")), executor),
@@ -1625,10 +1625,10 @@ async def test_m2_policy_deny_can_stop_graph():
 
 @pytest.mark.asyncio
 async def test_m2_invalid_json_tool_call_emits_failure_event():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "bad args"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "bad args"}))
     executor = ToolExecutor(_provider())
-    run = Run(id="run_m2_bad_json", memory=memory)
+    run = Run(id="run_m2_bad_json", history=history)
     events = []
 
     await GraphEngine(max_auto_steps=10).run(
@@ -1646,8 +1646,8 @@ async def test_m2_invalid_json_tool_call_emits_failure_event():
 
 @pytest.mark.asyncio
 async def test_m2_tool_artifacts_are_stored_and_projected_as_summaries():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "make artifact"}))
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "make artifact"}))
     provider = LocalToolProvider()
     artifact = Artifact(name="report.txt", mime_type="text/plain", uri="/tmp/report.txt")
     provider.register(
@@ -1658,7 +1658,7 @@ async def test_m2_tool_artifacts_are_stored_and_projected_as_summaries():
     )
     executor = ToolExecutor(provider)
     llm = ToolThenFinalLLM("make_artifact", "{}")
-    run = Run(id="run_m2_artifact", memory=memory)
+    run = Run(id="run_m2_artifact", history=history)
     events = []
 
     await GraphEngine(max_auto_steps=10).run(
@@ -1667,8 +1667,8 @@ async def test_m2_tool_artifacts_are_stored_and_projected_as_summaries():
         on_event=events.append,
     )
 
-    artifact_items = list(memory.items(kind=ItemKind.ARTIFACT))
-    tool_items = list(memory.items(kind=ItemKind.TOOL_RESULT))
+    artifact_items = list(history.items(kind=HistoryItemKind.ARTIFACT))
+    tool_items = list(history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert len(artifact_items) == 1
     assert artifact_items[0].content == artifact.to_ref()
     assert tool_items[-1].content.result.artifacts == [artifact.to_ref()]

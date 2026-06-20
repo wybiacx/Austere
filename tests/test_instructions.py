@@ -5,7 +5,7 @@ import re
 import pytest
 
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
-from austere.core.context.memory_store import MemoryStore
+from austere.core.context.history_store import HistoryStore
 from austere.core.instructions import (
     EMPTY_INSTRUCTIONS,
     project_instruction_sources,
@@ -184,7 +184,7 @@ async def test_adaptive_builder_injects_instruction_layers_before_history():
         prompt_profile=react_profile(),
         instruction_layers=bundle.layers,
     )
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
 
     window = await builder.build(store, node_id="llm", run_id="run")
@@ -208,7 +208,7 @@ async def test_hostile_project_instructions_remain_before_react_safety_layer(tmp
         prompt_profile=react_profile(),
         instruction_layers=bundle.layers,
     )
-    store = MemoryStore()
+    store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "check whether keys exist"}))
 
     window = await builder.build(store, node_id="llm", run_id="run")

@@ -4,7 +4,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-SNAPSHOT_SCHEMA_VERSION = 2
+SNAPSHOT_SCHEMA_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -22,7 +22,7 @@ class RunSnapshot:
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
     state: dict[str, Any] = field(default_factory=dict)
-    memory: list[dict[str, Any]] = field(default_factory=list)
+    history: list[dict[str, Any]] = field(default_factory=list)
     artifacts: list[dict[str, Any]] = field(default_factory=list)
     steps: list[dict[str, Any]] = field(default_factory=list)
     events: list[dict[str, Any]] = field(default_factory=list)

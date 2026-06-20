@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from austere.core.agents import build_react_graph
-from austere.core.context.memory_store import ItemKind, MemoryStore
+from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.messages import (
     LLMToolSchema,
@@ -74,9 +74,9 @@ def _provider() -> LocalToolProvider:
 
 @pytest.mark.asyncio
 async def test_m0_react_graph_runs_llm_tool_loop():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "say hello with a tool"}))
-    run = Run(id="run_1", memory=memory)
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "say hello with a tool"}))
+    run = Run(id="run_1", history=history)
     executor = ToolExecutor(_provider())
     llm = FakeStreamingLLM()
     graph = build_react_graph(SingleModelRouter(llm), executor)
@@ -105,21 +105,21 @@ async def test_m0_react_graph_runs_llm_tool_loop():
         "content": "hello",
     }
     assert final_llm.output.text == "done"
-    items = list(memory.items())
-    assert items[-2].kind == ItemKind.TOOL_RESULT
+    items = list(history.items())
+    assert items[-2].kind == HistoryItemKind.TOOL_RESULT
     assert items[-2].content.result.text == "hello"
-    assert items[-1].kind == ItemKind.MESSAGE
+    assert items[-1].kind == HistoryItemKind.MESSAGE
     assert llm_text(items[-1].content) == "done"
     assert EventKind.TOOL_CALL_COMPLETED in {event.kind for event in events}
     assert EventKind.TEXT_DELTA in {event.kind for event in events}
     assert EventKind.RUN_PAUSED in {event.kind for event in events}
 
 
-def test_memory_store_len_and_duplicate_ids():
-    memory = MemoryStore()
-    memory.append_message(llm_from_dict({"role": "user", "content": "hi"}))
+def test_history_store_len_and_duplicate_ids():
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "hi"}))
 
-    assert len(memory) == 1
+    assert len(history) == 1
 
 
 def test_local_provider_exposes_tool_definitions_and_llm_tools():
@@ -486,7 +486,7 @@ async def test_executor_preflight_ok_auto_approval_invokes_without_callback():
 
 @pytest.mark.asyncio
 async def test_graph_engine_records_failed_node_step_and_event():
-    run = Run(id="run_fail", memory=MemoryStore())
+    run = Run(id="run_fail", history=HistoryStore())
     graph = Graph(nodes={"fail": FailingNode()}, entry="fail")
     events = []
 

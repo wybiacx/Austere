@@ -68,7 +68,7 @@ def print_help() -> None:
     console = get_console()
     rows = [
         ("/exit, /quit", "exit the repl"),
-        ("/messages", "print memory items"),
+        ("/messages", "print history items"),
         ("/attach <path>", "attach an image to the next prompt"),
         ("/clear", "clear conversation"),
         ("/stats", "run / step / token stats"),
@@ -307,7 +307,7 @@ def print_stats(view: StatsView) -> None:
     pairs = [
         ("run", view.run_id),
         ("steps", str(view.steps)),
-        ("memory items", str(view.memory_items)),
+        ("history items", str(view.history_items)),
         ("artifacts", str(view.artifacts)),
         ("summaries", str(view.summaries)),
         ("usage tokens", f"{view.total_tokens:,}"),

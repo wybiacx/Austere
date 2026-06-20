@@ -114,9 +114,9 @@ Architecture rules:
   `AgentRuntimeV2.begin_turn()` must synthesize denied observations before a
   redirecting user prompt.
 - `NodeResult.message_metadata` attaches metadata to messages by index. Do not
-  create a parallel message abstraction or put memory metadata inside
+  create a parallel message abstraction or put history metadata inside
   provider-shaped message dicts.
-- Plan-mode internals must use memory metadata `plan_internal=True` and stay
+- Plan-mode internals must use history metadata `plan_internal=True` and stay
   out of ReAct context. Reintroduce approved plans through a user message with
   `react_context=True` and `plan_approved=True`.
 - SQLite root `~/.austere/runs.sqlite3` is an index only. Real run data belongs
