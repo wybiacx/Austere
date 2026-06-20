@@ -28,7 +28,7 @@ austere/core/llm             LLM abstraction and providers
 - `orchestration/` 推进 node，记录 step，更新 run state。
 - `instructions/` 负责把运行期环境、项目、用户指令归一化为 prompt layers。
 - `prompts/` 负责 prompt 文本 catalog、分层 profile 和 message 渲染。
-- `context/` 只负责 memory 到 context 的投影。
+- `context/` 只负责 history 到 context 的投影。
 - `tools/` 负责 tool schema、policy、approval、provider invoke 和结果规范化。
 - `resources/` 负责 `austere://` 资源 URI 解析和 tool output resource handler。
 - `api/` 是公共 SDK 边界；外部嵌入优先使用 `austere.ask` / `austere.Client`，而不是直接装配 `AgentRuntimeV2`。
@@ -110,7 +110,7 @@ llm -> [tools | human]
 tools/compact/human -> gate
 ```
 
-`PlanDraftNode` 使用 `LLMStructNode`、planner system prompt、runtime instruction layers 和专用 context builder；`LLMStructNode` 缓冲 planner 正文直到节点完成，不向 UI 流式输出 draft body，也不为该次调用附加 JSON `response_format`。planner 有 tool call 时进入 `plan_tools`；无 tool call 且输出非空时，输出文本就是直接 Markdown plan，并送到 review。需要用户决策或偏好时，planner 调用 `ask_user_question`，由 tool observation 回到 `plan_draft` 继续生成或修订计划。planner context 会先把最近一次 `plan_request` 之前的可见 memory 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`，因此已有 summary 时使用 latest summary + 之后的消息/工具结果），去掉其中的 ReAct system message 后，再投影当前 plan loop 的 planner request、draft/review feedback 以及 `plan_tools` observation。带 `plan_internal=True` 且没有 `react_context=True` 的旧 planner 记录不会进入这个前置上下文。
+`PlanDraftNode` 使用 `LLMStructNode`、planner system prompt、runtime instruction layers 和专用 context builder；`LLMStructNode` 缓冲 planner 正文直到节点完成，不向 UI 流式输出 draft body，也不为该次调用附加 JSON `response_format`。planner 有 tool call 时进入 `plan_tools`；无 tool call 且输出非空时，输出文本就是直接 Markdown plan，并送到 review。需要用户决策或偏好时，planner 调用 `ask_user_question`，由 tool observation 回到 `plan_draft` 继续生成或修订计划。planner context 会先把最近一次 `plan_request` 之前的可见 history 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`，因此已有 summary 时使用 latest summary + 之后的消息/工具结果），去掉其中的 ReAct system message 后，再投影当前 plan loop 的 planner request、draft/review feedback 以及 `plan_tools` observation。带 `plan_internal=True` 且没有 `react_context=True` 的旧 planner 记录不会进入这个前置上下文。
 
 `PlanToolNode` 复用 `ToolNode`，executor 包装 runtime provider 为 planning provider：只允许 `RiskLevel.SAFE`、`RiskLevel.READS_FS` 和 `RiskLevel.USER_INPUT` 工具出现在 schema 中，也只允许这些工具被 invoke。允许的工具仍继续经过原始 `PolicySet`；`USER_INPUT` 工具必须走用户问题回调，不会被 auto approval 跳过。用户取消或缺少 UI 时，`ask_user_question` 返回 denied observation 并按工具执行控制停止当前 graph。
 
@@ -234,7 +234,7 @@ web_search
 
 ## Artifacts
 
-工具结果可能包含大型内容。GraphEngine 会把完整 `Artifact` 放入 `Run.artifacts`，memory 和 context 中只保留 `ArtifactRef` 与 summary。这样可以保留可追踪性，同时避免把大对象直接塞进 LLM context。
+工具结果可能包含大型内容。GraphEngine 会把完整 `Artifact` 放入 `Run.artifacts`，history 和 context 中只保留 `ArtifactRef` 与 summary。这样可以保留可追踪性，同时避免把大对象直接塞进 LLM context。
 
 ## Persistence
 
@@ -244,7 +244,7 @@ web_search
 - run id
 - graph identity 和 metadata（当前 `cwd`、完整 workspace 列表、工具模式）
 - state
-- memory
+- history
 - artifacts
 - steps
 - events

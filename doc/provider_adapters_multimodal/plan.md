@@ -36,7 +36,7 @@ record/replay 和多模态输入会越来越难维护。
 把 Austere 演进为：
 
 ```text
-runtime memory / context projection
+runtime history / context projection
   -> provider-neutral LLMMessage / LLMToolSchema
   -> provider-specific adapter
   -> OpenAI Chat Completions / OpenAI Responses / Anthropic Messages
@@ -50,9 +50,9 @@ runtime memory / context projection
   中。
 - `reasoning_content`、`thinking`、OpenAI `tool_calls` shape、Anthropic `tool_use`
   block 等 provider-specific 字段不泄露到 core 主路径。
-- 多模态输入通过 content block 和 artifact/object store 引用进入上下文，普通 memory、
+- 多模态输入通过 content block 和 artifact/object store 引用进入上下文，普通 history、
   compact、summary、replay 不保存大块 base64 文本。
-- 旧 run snapshot、旧 replay fixture、旧 OpenAI-shaped memory 不做迁移支持；遇到旧格式时
+- 旧 run snapshot、旧 replay fixture、旧 OpenAI-shaped history 不做迁移支持；遇到旧格式时
   显式失败并提示需要重新开始 run 或重录 fixture。
 
 ## 过渡原则
@@ -73,7 +73,7 @@ runtime memory / context projection
   Phase 1 必须让新 provider 适配现有 `StreamChunk` / `EventKind` 语义，而不是要求
   frontend 适配 provider-specific stream event。
 - 本迁移允许 breaking persistence/replay artifacts。项目当前没有真实历史包袱，不为旧
-  run snapshot、旧 replay fixture、旧 OpenAI-shaped memory 维护 legacy 读取路径。
+  run snapshot、旧 replay fixture、旧 OpenAI-shaped history 维护 legacy 读取路径。
 - 旧格式必须显式失败，不能静默错读或自动猜测迁移。
 - 任何检查 API key 的行为只能报告 set/unset，不能输出实际值、长度、前后缀或 hash。
 
@@ -220,7 +220,7 @@ class LLMToolSchema:
 - record/replay 的 request hash 覆盖 provider、model、messages、tools 与合并后的 kwargs；
   fixture 只保存 summary 和 raw response/stream chunks，不保存完整 prompt 或 tool schema。
 - Phase 0 测试只保护“当前语义”。Phase 1+ 若 bump schema 或改 replay fixture，可重录或删除
-  旧 fixture；旧 run snapshot、旧 OpenAI-shaped memory 不作为新 runtime 的兼容目标。
+  旧 fixture；旧 run snapshot、旧 OpenAI-shaped history 不作为新 runtime 的兼容目标。
 
 不改：
 
@@ -394,7 +394,7 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
 状态：已落地。实现集中在 `ContextWindow.llm_messages` / `llm_tools`、context builders、
 token counter、LLM adapter 入参、step input persistence codec，以及
 `tests/test_provider_adapter_phase2.py`。`messages` / `tools` 暂时保留为 Chat Completions
-projection；runtime output 和 memory 主体仍按 Phase 3 计划继续使用旧 `NodeResult.messages`
+projection；runtime output 和 history 主体仍按 Phase 3 计划继续使用旧 `NodeResult.messages`
 双写路径。
 
 改动：
@@ -430,14 +430,14 @@ projection；runtime output 和 memory 主体仍按 Phase 3 计划继续使用�
 - graph 运行主路径使用 `ctx.window.llm_messages` 调 LLM。
 - Chat Completions request 由 `LLMMessage` serialize 得到。
 - reasoning stripping 测试不再依赖 provider key。
-- 旧 snapshot /旧 memory dict 不恢复；遇到旧 schema 时给出明确错误。
+- 旧 snapshot /旧 history dict 不恢复；遇到旧 schema 时给出明确错误。
 
 ### Phase 3 - Runtime output 与 persistence 迁移到中立消息
 
 目标：LLM 节点输出和持久化不再生成 OpenAI-shaped assistant dict。
 
 状态：已落地。实现集中在 `NodeResult.llm_messages`、`HistoryStore.append_message()`、
-`LLMNode` / `LLMStructNode` / plan 节点输出、message memory persistence codec、
+`LLMNode` / `LLMStructNode` / plan 节点输出、message history persistence codec、
 snapshot schema v2，以及 SDK/result、run summary、rollback 和 SQLite projection 的结构化
 message 读取路径。schema v2 full step input snapshot 只保存 `llm_messages` / `llm_tools`，
 deprecated `messages` / `tools` 投影清空；SQLiteRunStore 的 checkpoint
@@ -478,7 +478,7 @@ projection 过渡层保留。
 
 退出条件：
 
-- 新 run 的 memory/persistence 主体不包含 OpenAI `tool_calls` shape。
+- 新 run 的 history/persistence 主体不包含 OpenAI `tool_calls` shape。
 - 旧 run 不能恢复时有明确 schema error，不静默错读。
 - `LLMNode` 不再手写 OpenAI-shaped assistant message。
 - frontend 实时 text/reasoning/content 事件顺序和显示语义由 regression tests 覆盖。
@@ -649,7 +649,7 @@ plan/structured path 的附件透传。
   保存附件内容（手动 `/save` / MemoryRunStore 路径）。
 - `LLMMessage` 用户消息只保存 prompt、附件摘要和 `ImageBlock(source="artifact")`。
 - Provider 调用前临时把当前 turn 的 artifact image materialize 为 `ImageBlock(source="base64")`；
-  该 materialized block 不写回 memory、context snapshot 或 run snapshot。
+  该 materialized block 不写回 history、context snapshot 或 run snapshot。
 - Context projection 只保留最新用户消息的真实 image block；历史附件默认降级为附件摘要文本，
   避免后续 turn 重复发送图片 payload。
 - Plan mode 中 `/attach image && /plan ...` 会让 planner 看图；plan approve 后，approved-plan
@@ -1039,7 +1039,7 @@ raw fixture 回归时，才应重新评估是否启动本阶段。
   并由对应 provider parser 回放。
 - Chat Completions record/replay wrapper 使用 capability-aware request 构造；request hash 基于
   过滤后的实际 messages、tools 和 provider kwargs。
-- 旧 snapshot /旧 OpenAI-shaped memory 遇到新 runtime 时显式失败。
+- 旧 snapshot /旧 OpenAI-shaped history 遇到新 runtime 时显式失败。
 - 新 snapshot 不保存 provider-specific message shape 作为主模型。
 
 ### Structured output / planner

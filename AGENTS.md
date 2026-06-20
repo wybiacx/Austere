@@ -97,7 +97,7 @@ Architecture rules:
 - `austere/core/prompts/` owns static prompt catalog, profiles, and rendering.
 - `austere/core/instructions/` turns runtime environment and project guidance into prompt
   layers.
-- `austere/core/context/` only projects memory/tool observations into context windows.
+- `austere/core/context/` only projects history/tool observations into context windows.
 - `austere/core/tools/` owns provider schema, policy, approval, invocation, and results.
 
 ## Runtime Contracts

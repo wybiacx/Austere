@@ -87,7 +87,7 @@ tests/
 
 `austere/app/views.py` 定义 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `ReplayView`）和对应 `build_*_view()` 构造器。
 
-`austere/app` 下只允许 `cli.py` 一处 `from austere.tui import …`；`tests/test_runners_headless.py` 用子进程 import 验证 runner 不会拉入 TUI；`tests/test_app_views.py` 用 grep 守 renderer 不读 runtime/memory/provider 内部。
+`austere/app` 下只允许 `cli.py` 一处 `from austere.tui import …`；`tests/test_runners_headless.py` 用子进程 import 验证 runner 不会拉入 TUI；`tests/test_app_views.py` 用 grep 守 renderer 不读 runtime/history/provider 内部。
 
 ## First-party 工具模块
 

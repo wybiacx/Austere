@@ -122,7 +122,7 @@ async def _handle_command(
         frontend.print_messages(build_messages_view(runtime.history))
         return None
     if cmd == "/clear":
-        runtime.clear_memory()
+        runtime.clear_history()
         if pending_attachments is not None:
             pending_attachments.clear()
         frontend.print_info("conversation cleared.")

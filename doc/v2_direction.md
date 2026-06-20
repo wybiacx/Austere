@@ -14,7 +14,7 @@ austere/tui/    # Rich/prompt_toolkit 终端交互
 早期学习型 agent 代码已经能展示 tool calling loop、流式输出、MCP 工具接入、REPL/TUI，以及多阶段 graph 等模式。但继续扩展复杂 agent 编排时，大型 Agent 类会暴露几个问题：
 
 - phase 固化在类方法中，不易组合、恢复或观测。
-- loop、tool policy、memory、event callback 混在一起。
+- loop、tool policy、history、event callback 混在一起。
 - tool result 被拍平成字符串，结构化信息丢失。
 - approval 只有布尔开关，缺少风险、scope、audit 的统一模型。
 - 一次运行没有稳定的 run id、step trace、typed event 和恢复点。
@@ -52,7 +52,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - 应用层 (`app/`) 不依赖具体 UI：通过 `austere.app.frontend.Frontend` Protocol 与前端解耦。`TerminalFrontend` 是终端实现，`NullFrontend` 是 headless/SDK 默认实现，使得 `run_react_v2` 等可以在无 UI 环境下执行。
 - 公共 SDK 边界在 `austere/api/`；外部嵌入优先使用 `austere.ask` / `austere.Client`，避免直接依赖 `AgentRuntimeV2`、runner、frontend、policy 等内部装配细节。
 - 用户停止当前轮是 `Frontend.wait_for_stop_signal()` 返回的 UI-neutral `StopSignal`；app 层负责取消 graph task 并写入 `RunState.data`，core 节点只读取 `austere.core.runtime.interrupts` 中的状态枚举。
-- slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 的 view-model dataclass；tui renderer 不直接读 runtime/memory/provider/persistence 对象，第二种前端（Web/SDK）可以复用同一组 view model。
+- slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 的 view-model dataclass；tui renderer 不直接读 runtime/history/provider/persistence 对象，第二种前端（Web/SDK）可以复用同一组 view model。
 - approval 模式是 `PolicySet.approval_mode` 字段，由 `ToolExecutor` 读取；前端只负责在 `manual` / `fs_auto` / `auto` 间切换，不再持有自己的审批模式全局状态。
 - user-input questions 和 plan review 是独立前端协议，不复用普通工具 approval；`RiskLevel.USER_INPUT` 不会被 auto approval 跳过，`NullFrontend` 对用户问题默认 denied、对 review 默认 cancel，TUI 用户问题/review 菜单不绑定 Shift+Tab auto-approve。
 - plan-mode 内部消息用 `plan_internal=True` metadata 保留在 history 中；执行 ReAct context 接收 `react_context=True` 的 plan review handoff。approve handoff 表示执行，defer/cancel handoff 表示未批准或已取消且不可执行；同一 `plan_id` 只投影最新 handoff。

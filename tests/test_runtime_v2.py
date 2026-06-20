@@ -784,7 +784,7 @@ def test_runtime_resource_resolver_tracks_loaded_run(tmp_path):
     first_path.parent.mkdir(parents=True, exist_ok=True)
     first_path.write_text("first run\n", encoding="utf-8")
 
-    runtime.clear_memory()
+    runtime.clear_history()
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "second"}))
     second = runtime.save_run()
     second_path = runtime.tool_output_store.output_dir(second.run_id) / "shared.txt"
@@ -1024,7 +1024,7 @@ def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "older"}))
     older = runtime.save_run()
 
-    runtime.clear_memory()
+    runtime.clear_history()
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "newer"}))
     newer = runtime.save_run()
 

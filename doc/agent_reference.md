@@ -171,7 +171,7 @@ node-boundary autosave updates only the current resume projection; it does not
 create rollback checkpoint rows. SQLite step inputs are persisted in lightweight
 form: token/truncation metadata is kept, while historical input messages and
 tool schemas are omitted. SQLite rollback checkpoints are stored as metadata
-rows plus ordered refs to content-addressed state, memory, artifact, step, and
+rows plus ordered refs to content-addressed state, history, artifact, step, and
 durable-event entities. Streaming `text_delta`, `thinking_delta`, and `content`
 events are live UI events and are not persisted. Tool invocation journal rows
 live in the per-run database and are the source of truth for tool lifecycle
@@ -237,7 +237,7 @@ For plan mode, planner tool calls either inspect read-only context or ask user
 questions through `ask_user_question`; the resulting tool observations route
 back to `plan_draft`. When the planner does not call tools, its direct Markdown
 output is stored as the draft and enters `current_node="plan_review"`. Reject
-feedback and chat feedback are stored as plan-internal memory and route back to
+feedback and chat feedback are stored as plan-internal history and route back to
 `plan_draft`. Approve stores `state.data["plan"]["approved_plan"]`, writes a
 ReAct-visible approved handoff with the approved plan plus user planning
 decisions, and resumes through `gate`. Frontend defer writes a ReAct-visible
@@ -254,7 +254,7 @@ Tool invocation journal records `planned`, policy decision, approval
 required/approved/denied, `started`, terminal result, cancel, and
 `unknown_after_crash`. Recovery must never blindly retry a `STARTED` call after
 a crash; it marks the call unknown and emits a warning event. If a terminal
-result reached the journal but not memory, load recovery appends the missing
+result reached the journal but not history, load recovery appends the missing
 `ToolObservation` and clears only matching pending calls from the current
 unfinished batch.
 
@@ -263,7 +263,7 @@ unfinished batch.
 Built-in safe tools expose calculator, current time, text count, regex, JSON
 parse, date math, text hashing, and optional web search.
 
-Image attachments enter memory as artifact-backed `ImageBlock` references plus a
+Image attachments enter history as artifact-backed `ImageBlock` references plus a
 text summary. Provider calls materialize only the current-turn image artifacts
 to base64, and historical image blocks are stripped from later context windows.
 Attachment payload size is counted for media/wire-risk estimates, but automatic

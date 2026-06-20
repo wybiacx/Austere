@@ -697,7 +697,7 @@ def test_replay_view_projects_approved_plan_from_event_backed_run():
     assert view.entries[2].text == "Plan\n1. Build"
 
 
-def test_tui_renderer_does_not_reach_into_runtime_or_memory_objects():
+def test_tui_renderer_does_not_reach_into_runtime_or_history_objects():
     source = Path("austere/tui/renderer.py").read_text(encoding="utf-8")
 
     forbidden = [

@@ -240,7 +240,7 @@ class AgentRuntimeV2:
             if replay_error is not None:
                 raise replay_error
 
-    def clear_memory(self) -> None:
+    def clear_history(self) -> None:
         self.run = self._new_run()
         self.history = self.run.history
         self.force_compact = False

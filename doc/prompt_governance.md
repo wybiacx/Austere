@@ -29,7 +29,7 @@ The current prompt path is:
    adjacent messages with the same role.
 4. Runtime instruction sources in `austere/core/instructions/sources.py` add
    environment details and project instruction files such as `AGENTS.md`.
-5. `AdaptiveHistoryBuilder` projects prompt layers, latest summary, memory, tool
+5. `AdaptiveHistoryBuilder` projects prompt layers, latest summary, history, tool
    observations, and tool schemas into the `ContextWindow`.
 6. LLM nodes send `ContextWindow.llm_messages` and `ContextWindow.llm_tools` to
    the provider adapter; provider-specific wire projection happens inside the

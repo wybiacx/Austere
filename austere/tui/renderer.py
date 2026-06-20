@@ -95,7 +95,7 @@ def print_help() -> None:
 def print_messages(view: MessagesView) -> None:
     console = get_console()
     console.print()
-    console.print(section_rule(f"memory · {len(view.items)} items"))
+    console.print(section_rule(f"history · {len(view.items)} items"))
 
     for item in view.items:
         prefix = Text(f"[{item.index}] ", style="muted")

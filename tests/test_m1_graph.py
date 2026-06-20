@@ -43,7 +43,7 @@ async def test_conditional_edges_see_latest_step_and_memory_before_routing():
     def route(current_run: Run, current: str, _result) -> str:
         seen["current"] = current
         seen["step_text"] = current_run.state.steps[-1].output.text
-        seen["memory_text"] = llm_text(list(current_run.history.items())[-1].content)
+        seen["history_text"] = llm_text(list(current_run.history.items())[-1].content)
         return "chosen"
 
     graph = Graph(
@@ -61,7 +61,7 @@ async def test_conditional_edges_see_latest_step_and_memory_before_routing():
 
     await GraphEngine(max_auto_steps=3).run(graph, run)
 
-    assert seen == {"current": "start", "step_text": "go", "memory_text": "go"}
+    assert seen == {"current": "start", "step_text": "go", "history_text": "go"}
     assert [step.node_id for step in run.state.steps] == ["start", "chosen"]
 
 
