@@ -38,6 +38,8 @@ T = TypeVar("T")
 class _FilesystemState:
     mode: str = "sandbox"
     workspace: list[str] = field(default_factory=list)
+    readonly_roots: list[str] = field(default_factory=list)
+    readonly_roots_provider: Callable[[], list[str]] | None = None
     sandbox_root: str | None = None
 
 
@@ -71,9 +73,22 @@ _WINDOWS_RESERVED_NAMES = frozenset(
 class FilesystemToolset:
     """Bound first-party filesystem tools with per-provider state."""
 
-    def __init__(self, *, mode: str = "sandbox", workspace: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        mode: str = "sandbox",
+        workspace: list[str] | None = None,
+        readonly_roots: list[str] | None = None,
+        readonly_roots_provider: Callable[[], list[str]] | None = None,
+    ) -> None:
         self._state = _FilesystemState()
-        _apply_config(self._state, mode=mode, workspace=workspace)
+        _apply_config(
+            self._state,
+            mode=mode,
+            workspace=workspace,
+            readonly_roots=readonly_roots,
+            readonly_roots_provider=readonly_roots_provider,
+        )
 
     def _call(self, func: Callable[..., T], *args, **kwargs) -> T:
         token = _state_var.set(self._state)
@@ -214,9 +229,18 @@ class FilesystemToolset:
         return self._call(file_info, file_path=file_path)
 
 
-def _apply_config(state: _FilesystemState, *, mode: str = "sandbox", workspace: list[str] | None = None) -> None:
+def _apply_config(
+    state: _FilesystemState,
+    *,
+    mode: str = "sandbox",
+    workspace: list[str] | None = None,
+    readonly_roots: list[str] | None = None,
+    readonly_roots_provider: Callable[[], list[str]] | None = None,
+) -> None:
     _cleanup_state(state)
     state.mode = mode
+    state.readonly_roots = _normalize_workspace_paths(readonly_roots or [])
+    state.readonly_roots_provider = readonly_roots_provider
     if mode == "host":
         if not workspace:
             raise ValueError("workspace is required for filesystem host mode")
@@ -225,8 +249,20 @@ def _apply_config(state: _FilesystemState, *, mode: str = "sandbox", workspace: 
         state.workspace = []
 
 
-def configure(*, mode: str = "sandbox", workspace: list[str] | None = None) -> None:
-    _apply_config(_default_state, mode=mode, workspace=workspace)
+def configure(
+    *,
+    mode: str = "sandbox",
+    workspace: list[str] | None = None,
+    readonly_roots: list[str] | None = None,
+    readonly_roots_provider: Callable[[], list[str]] | None = None,
+) -> None:
+    _apply_config(
+        _default_state,
+        mode=mode,
+        workspace=workspace,
+        readonly_roots=readonly_roots,
+        readonly_roots_provider=readonly_roots_provider,
+    )
 
 
 def _cleanup_state(state: _FilesystemState) -> None:
@@ -288,6 +324,16 @@ def _normalize_workspace_paths(paths: list[str]) -> list[str]:
     return [_PATH.realpath(_PATH.abspath(_PATH.expanduser(p))) for p in paths]
 
 
+def _readonly_roots(state: _FilesystemState) -> list[str]:
+    roots = list(state.readonly_roots)
+    if state.readonly_roots_provider is not None:
+        try:
+            roots.extend(state.readonly_roots_provider())
+        except Exception:
+            pass
+    return _normalize_workspace_paths(roots)
+
+
 def _is_inside(path: str, root: str) -> bool:
     path_real = _canonical(path)
     root_real = _canonical(root)
@@ -297,7 +343,7 @@ def _is_inside(path: str, root: str) -> bool:
         return False
 
 
-def _resolve(path: str) -> str:
+def _resolve(path: str, *, allow_readonly: bool = False) -> str:
     """Resolve path with full symlink resolution, checking workspace bounds.
 
     In host mode, relative paths are resolved against the first workspace
@@ -306,14 +352,18 @@ def _resolve(path: str) -> str:
     """
     _validate_user_path(path)
     expanded = _PATH.expanduser(path)
-
     state = _state_var.get()
+    readonly_roots = _readonly_roots(state)
     if state.mode == "sandbox":
         root = _get_sandbox_root()
         if _PATH.isabs(expanded):
             real = _PATH.realpath(expanded)
             if _is_inside(real, root):
                 return real
+            if allow_readonly:
+                for readonly_root in readonly_roots:
+                    if _is_inside(real, readonly_root):
+                        return real
             raise PermissionError(f"Path '{path}' escapes filesystem sandbox")
         # relative path: resolve against sandbox root
         real = _PATH.realpath(_PATH.join(root, expanded))
@@ -326,6 +376,12 @@ def _resolve(path: str) -> str:
         expanded = _PATH.join(state.workspace[0], expanded)
 
     real = _PATH.realpath(expanded)
+
+    for readonly_root in readonly_roots:
+        if _is_inside(real, readonly_root):
+            if allow_readonly:
+                return real
+            raise PermissionError(f"Path '{path}' is inside a read-only tool output store")
 
     for ws in state.workspace:
         if _is_inside(real, ws):
@@ -398,7 +454,7 @@ def find_files(
         return "Error: max_depth must be >= 1"
 
     try:
-        safe_path = _resolve(path)
+        safe_path = _resolve(path, allow_readonly=True)
     except PermissionError as e:
         return f"Error: {e}"
 
@@ -482,7 +538,7 @@ def read_file(file_path: str, offset: int = 0, limit: int = -1) -> str:
         return f"Error: absolute path required. Received: {file_path!r}"
 
     try:
-        safe_path = _resolve(file_path)
+        safe_path = _resolve(file_path, allow_readonly=True)
     except PermissionError as e:
         return f"Error: {e}"
 
@@ -967,7 +1023,7 @@ def list_directory(path: str = ".", depth: int = 1) -> str:
         return "Error: depth must be between 1 and 3"
 
     try:
-        safe_path = _resolve(path)
+        safe_path = _resolve(path, allow_readonly=True)
     except PermissionError as e:
         return f"Error: {e}"
 
@@ -1043,7 +1099,7 @@ def grep(
         return "Error: context_lines must be >= 0"
 
     try:
-        safe_path = _resolve(path)
+        safe_path = _resolve(path, allow_readonly=True)
     except PermissionError as e:
         return f"Error: {e}"
 
@@ -1224,7 +1280,7 @@ def file_info(file_path: str) -> str:
         file_path: Absolute path to the file or directory.
     """
     try:
-        safe_path = _resolve(file_path)
+        safe_path = _resolve(file_path, allow_readonly=True)
     except PermissionError as e:
         return f"Error: {e}"
 

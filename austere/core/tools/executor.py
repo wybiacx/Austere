@@ -29,6 +29,7 @@ from austere.core.tools.user_question import ASK_USER_QUESTION_ANSWERS_ARG, AskU
 if TYPE_CHECKING:
     from austere.core.llm.messages import LLMToolSchema
     from austere.core.persistence.checkpoint import WorkspaceMutationRecorder
+    from austere.core.persistence.tool_outputs import ToolOutputStore
 
 ApprovalResponse = bool | ToolApprovalResult
 ApprovalCallback = Callable[[ToolInvocation], ApprovalResponse | Awaitable[ApprovalResponse]]
@@ -37,6 +38,39 @@ UserQuestionCallback = Callable[
     AskUserQuestionResult | Awaitable[AskUserQuestionResult],
 ]
 logger = logging.getLogger(__name__)
+_EXECUTION_CONTEXT_OUTPUT_LIMIT = 50_000
+_EXECUTION_CONTINUE_READ_LIMIT = 200
+_PERSISTED_FOREGROUND_OUTPUT_TOOLS = frozenset({"bash", "shell"})
+_PERSISTED_BACKGROUND_OUTPUT_TOOLS = frozenset({"bash_output", "shell_output"})
+
+
+def _line_column_at_offset(text: str, offset: int) -> tuple[int, int]:
+    prefix = text[:offset]
+    line = prefix.count("\n") + 1
+    last_newline = prefix.rfind("\n")
+    column = offset - last_newline
+    return line, column
+
+
+def _truncated_execution_text(text: str, *, tool_name: str, path: str, line: int, column: int) -> str:
+    visible = text[:_EXECUTION_CONTEXT_OUTPUT_LIMIT]
+    message = (
+        f"[output truncated for context at {_EXECUTION_CONTEXT_OUTPUT_LIMIT} chars, "
+        f"within line {line}, column {column}]"
+    )
+    if path:
+        message += (
+            f"\nFull {tool_name} output saved at: {path}"
+            "\nContinue reading with "
+            f'read_file(file_path="{path}", offset={line}, limit={_EXECUTION_CONTINUE_READ_LIMIT}).'
+        )
+    else:
+        message += f"\nFull {tool_name} output could not be saved to a durable run output file."
+    return f"{visible}\n{message}"
+
+
+def _background_output_text(status: str, output: str) -> str:
+    return f"status: {status}\noutput:\n{output}"
 
 
 class ToolExecutor:
@@ -49,6 +83,7 @@ class ToolExecutor:
         journal: ToolInvocationJournal | None = None,
         mutation_recorder: WorkspaceMutationRecorder | None = None,
         checkpoint_id_provider: Callable[[], str] | None = None,
+        output_store: ToolOutputStore | None = None,
     ):
         self.provider = provider
         self.policy = policy or PolicySet()
@@ -57,6 +92,7 @@ class ToolExecutor:
         self.journal = journal or NullToolInvocationJournal()
         self.mutation_recorder = mutation_recorder
         self.checkpoint_id_provider = checkpoint_id_provider
+        self.output_store = output_store
 
     def llm_tools(self) -> list[LLMToolSchema]:
         from austere.core.llm.messages import LLMToolSchema
@@ -316,7 +352,7 @@ class ToolExecutor:
                 )
 
         self._journal_started(invocation_journal, invocation_id)
-        result, invoke_events = await self._invoke_provider(
+        result, journal_result, invoke_events = await self._invoke_provider(
             invocation,
             policy_result=decision,
             audit=audit,
@@ -325,7 +361,7 @@ class ToolExecutor:
         self._journal_finished(
             invocation_journal,
             invocation_id,
-            result,
+            journal_result,
             continue_batch=True,
             continue_graph=True,
         )
@@ -414,7 +450,7 @@ class ToolExecutor:
             arguments={**invocation.arguments, ASK_USER_QUESTION_ANSWERS_ARG: answer.answers},
         )
         self._journal_started(invocation_journal, invocation_id)
-        result, events = await self._invoke_provider(
+        result, journal_result, events = await self._invoke_provider(
             answered_invocation,
             policy_result=decision,
             audit=audit,
@@ -423,7 +459,7 @@ class ToolExecutor:
         self._journal_finished(
             invocation_journal,
             invocation_id,
-            result,
+            journal_result,
             continue_batch=True,
             continue_graph=True,
         )
@@ -444,7 +480,7 @@ class ToolExecutor:
         policy_result: PolicyDecision | PolicyResult | None = None,
         audit: ToolAuditSink | None = None,
         invocation_id: str | None = None,
-    ) -> tuple[ToolResult, list[ToolAuditEvent]]:
+    ) -> tuple[ToolResult, ToolResult, list[ToolAuditEvent]]:
         decision = normalize_policy_result(policy_result) if policy_result else self.evaluate_policy(invocation)
         execution_invocation = self._strip_resolver_only_args(invocation)
         metadata = self._policy_metadata(decision)
@@ -483,15 +519,143 @@ class ToolExecutor:
                 metadata=metadata,
             )
             self._record(events, audit, self._invocation_finished_event(execution_invocation, result))
-            return result, events
+            return result, result, events
         finally:
             if token is not None:
                 reset_tool_execution_context(token)
         if result.duration_ms == 0:
             result.duration_ms = int((time.monotonic() - started) * 1000)
         result.metadata = {**metadata, **result.metadata}
-        self._record(events, audit, self._invocation_finished_event(execution_invocation, result))
-        return result, events
+        context_result, journal_result = self._prepare_result_for_context(
+            execution_invocation,
+            result,
+            invocation_id=invocation_id,
+        )
+        self._record(events, audit, self._invocation_finished_event(execution_invocation, context_result))
+        return context_result, journal_result, events
+
+    def _prepare_result_for_context(
+        self,
+        invocation: ToolInvocation,
+        result: ToolResult,
+        *,
+        invocation_id: str | None,
+    ) -> tuple[ToolResult, ToolResult]:
+        if invocation.tool_name in _PERSISTED_BACKGROUND_OUTPUT_TOOLS:
+            return self._prepare_background_output_result(invocation, result, invocation_id=invocation_id)
+
+        if (
+            invocation.tool_name not in _PERSISTED_FOREGROUND_OUTPUT_TOOLS
+            or len(result.text) <= _EXECUTION_CONTEXT_OUTPUT_LIMIT
+        ):
+            return result, result
+
+        metadata: dict[str, Any] = {
+            **result.metadata,
+            "output_truncated_for_context": True,
+            "visible_output_chars": _EXECUTION_CONTEXT_OUTPUT_LIMIT,
+        }
+        stored_path = ""
+        if self.output_store is not None and invocation_id:
+            try:
+                stored = self.output_store.write_text(
+                    run_id=invocation.run_id,
+                    invocation_id=invocation_id,
+                    text=result.text,
+                )
+            except Exception as exc:
+                metadata["full_output_persist_error"] = str(exc)
+            else:
+                stored_path = str(stored.path)
+                metadata.update(
+                    {
+                        "full_output_path": stored_path,
+                        "full_output_chars": stored.chars,
+                        "full_output_sha256": stored.sha256,
+                    }
+                )
+
+        line, column = _line_column_at_offset(result.text, _EXECUTION_CONTEXT_OUTPUT_LIMIT)
+        metadata.update(
+            {
+                "truncation_line": line,
+                "truncation_column": column,
+                "continue_read_offset": line,
+            }
+        )
+        visible_text = _truncated_execution_text(
+            result.text,
+            tool_name=invocation.tool_name,
+            path=stored_path,
+            line=line,
+            column=column,
+        )
+        context_result = replace(result, text=visible_text, data=None, metadata=metadata)
+        journal_result = replace(result, text=visible_text, data=None, metadata=metadata)
+        return context_result, journal_result
+
+    def _prepare_background_output_result(
+        self,
+        invocation: ToolInvocation,
+        result: ToolResult,
+        *,
+        invocation_id: str | None,
+    ) -> tuple[ToolResult, ToolResult]:
+        output = result.metadata.get("execution_output")
+        background_status = result.metadata.get("background_status")
+        if not isinstance(output, str) or not isinstance(background_status, str):
+            return result, result
+
+        metadata = {key: value for key, value in result.metadata.items() if key != "execution_output"}
+        if len(output) <= _EXECUTION_CONTEXT_OUTPUT_LIMIT:
+            clean_result = replace(result, metadata=metadata)
+            return clean_result, clean_result
+
+        stored_path = ""
+        metadata.update(
+            {
+                "output_truncated_for_context": True,
+                "visible_output_chars": _EXECUTION_CONTEXT_OUTPUT_LIMIT,
+            }
+        )
+        if self.output_store is not None and invocation_id:
+            try:
+                stored = self.output_store.write_text(
+                    run_id=invocation.run_id,
+                    invocation_id=invocation_id,
+                    text=output,
+                )
+            except Exception as exc:
+                metadata["full_output_persist_error"] = str(exc)
+            else:
+                stored_path = str(stored.path)
+                metadata.update(
+                    {
+                        "full_output_path": stored_path,
+                        "full_output_chars": stored.chars,
+                        "full_output_sha256": stored.sha256,
+                    }
+                )
+
+        line, column = _line_column_at_offset(output, _EXECUTION_CONTEXT_OUTPUT_LIMIT)
+        metadata.update(
+            {
+                "truncation_line": line,
+                "truncation_column": column,
+                "continue_read_offset": line,
+            }
+        )
+        visible_output = _truncated_execution_text(
+            output,
+            tool_name=invocation.tool_name,
+            path=stored_path,
+            line=line,
+            column=column,
+        )
+        visible_text = _background_output_text(background_status, visible_output)
+        context_result = replace(result, text=visible_text, data=None, metadata=metadata)
+        journal_result = replace(result, text=visible_text, data=None, metadata=metadata)
+        return context_result, journal_result
 
     async def _approve(self, invocation: ToolInvocation) -> ToolApprovalResult:
         if self.policy.should_auto_approve(invocation):

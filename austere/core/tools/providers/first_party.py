@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from austere.core.tools.execution import build_execution_provider
@@ -18,13 +19,18 @@ class FirstPartyToolConfig:
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
     trust: bool = False
+    readonly_roots_provider: Callable[[], list[str]] | None = None
 
 
 def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolProvider:
     providers: list[ToolProvider] = [
         build_user_question_provider(),
         build_safe_tools_provider(),
-        build_filesystem_provider(mode=config.tool_mode, workspace=config.workspace),
+        build_filesystem_provider(
+            mode=config.tool_mode,
+            workspace=config.workspace,
+            readonly_roots_provider=config.readonly_roots_provider,
+        ),
         build_execution_provider(
             mode=config.tool_mode,
             workspace=config.workspace,

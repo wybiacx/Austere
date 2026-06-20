@@ -27,6 +27,7 @@ from austere.core.persistence import (
     SavedRunRecord,
     SQLiteRunStore,
     SQLiteToolInvocationJournal,
+    ToolOutputStore,
     restore_run,
     snapshot_run,
 )
@@ -130,6 +131,7 @@ class AgentRuntimeV2:
     executor: ToolExecutor = field(init=False, default=None)
     approval_callback: object = field(init=False, default=None)
     bash_approval_prefix_store: BashApprovalPrefixStore = field(init=False)
+    tool_output_store: ToolOutputStore | None = field(init=False, default=None)
     _active_configs: list[MCPServerConfig] = field(init=False, default_factory=list)
     latest_run_used_workspace_fallback: bool = field(init=False, default=False)
     _active_checkpoint_id: str = field(init=False, default="")
@@ -142,6 +144,8 @@ class AgentRuntimeV2:
             self.instructions = self._resolve_runtime_instructions()
         if self.run_store is None:
             self.run_store = SQLiteRunStore(self.run_store_path)
+        if isinstance(self.run_store, SQLiteRunStore):
+            self.tool_output_store = ToolOutputStore(self.run_store.runs_root)
         if self.tool_journal is None:
             self.tool_journal = self._build_tool_journal()
         self.run = self._new_run()
@@ -169,6 +173,7 @@ class AgentRuntimeV2:
                 minimal_env=self.minimal_env,
                 env_allow=self.env_allow,
                 trust=self._effective_tool_trust(),
+                readonly_roots_provider=self._filesystem_readonly_roots,
             )
         )
         providers: list[ToolProvider] = [first_party]
@@ -185,6 +190,7 @@ class AgentRuntimeV2:
             journal=self.tool_journal,
             mutation_recorder=self.run_store,
             checkpoint_id_provider=self.active_checkpoint_id,
+            output_store=self.tool_output_store,
         )
 
     def remember_bash_approval_prefix(self, invocation: ToolInvocation) -> str:
@@ -719,6 +725,11 @@ class AgentRuntimeV2:
         if self.mcp_workspace:
             return [Path(path) for path in self.mcp_workspace]
         return [cwd]
+
+    def _filesystem_readonly_roots(self) -> list[str]:
+        if self.tool_output_store is None:
+            return []
+        return [str(self.tool_output_store.output_dir(self.run.id))]
 
     def _snapshot_metadata(self) -> dict[str, object]:
         cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()

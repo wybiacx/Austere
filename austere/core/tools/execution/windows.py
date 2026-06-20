@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 from typing import TypeVar
 from urllib.parse import unquote, urlparse
 
+from austere.core.tools.result import ToolResult
+
 T = TypeVar("T")
 
 
@@ -44,6 +46,7 @@ class _ExecutionState:
     env_allow: list[str] = field(default_factory=list)
     backend: str = "auto"
     trust: bool = False
+    preserve_full_output: bool = False
 
 
 _default_state = _ExecutionState()
@@ -62,6 +65,7 @@ class WindowsExecutionToolset:
         env_allow: list[str] | None = None,
         backend: str = "auto",
         trust: bool = False,
+        preserve_full_output: bool = False,
     ) -> None:
         self._state = _ExecutionState()
         _apply_config(
@@ -72,6 +76,7 @@ class WindowsExecutionToolset:
             env_allow=env_allow,
             backend=backend,
             trust=trust,
+            preserve_full_output=preserve_full_output,
         )
 
     def _call(self, func: Callable[..., T], *args, **kwargs) -> T:
@@ -90,10 +95,8 @@ class WindowsExecutionToolset:
             run_in_background=run_in_background,
         )
 
-    def shell_output(self, task_id: str) -> str:
-        # Background tasks live in a module-level registry, so output/kill do
-        # not depend on per-toolset state and need no context switch.
-        return shell_output(task_id)
+    def shell_output(self, task_id: str) -> str | ToolResult:
+        return self._call(shell_output, task_id=task_id)
 
     def shell_kill(self, task_id: str) -> str:
         return shell_kill(task_id)
@@ -108,6 +111,7 @@ def _apply_config(
     env_allow: list[str] | None = None,
     backend: str = "auto",
     trust: bool = False,
+    preserve_full_output: bool = False,
 ) -> None:
     if mode != "host":
         raise RuntimeError("shell tool only supports host mode on Windows")
@@ -119,6 +123,7 @@ def _apply_config(
     state.env_allow = list(env_allow or [])
     state.backend = backend
     state.trust = trust
+    state.preserve_full_output = bool(preserve_full_output)
     state.workspace = _normalize_workspace_paths(workspace)
 
     if "TMP" not in os.environ:
@@ -135,6 +140,7 @@ def configure(
     env_allow: list[str] | None = None,
     backend: str = "auto",
     trust: bool = False,
+    preserve_full_output: bool = False,
 ) -> None:
     _apply_config(
         _default_state,
@@ -144,6 +150,7 @@ def configure(
         env_allow=env_allow,
         backend=backend,
         trust=trust,
+        preserve_full_output=preserve_full_output,
     )
 
 
@@ -744,7 +751,7 @@ def _read_streams(stdout_file, stderr_file) -> tuple[str, str]:
     return stdout_file.read(), stderr_file.read()
 
 
-def _format_output(stdout: str, stderr: str, tail: str) -> str:
+def _format_output(stdout: str, stderr: str, tail: str, *, truncate: bool = True) -> str:
     parts: list[str] = []
     if stdout:
         parts.append(stdout.rstrip())
@@ -752,7 +759,7 @@ def _format_output(stdout: str, stderr: str, tail: str) -> str:
         parts.append(f"[stderr]\n{stderr.rstrip()}")
     parts.append(tail)
     output = "\n".join(parts)
-    if len(output) > _MAX_OUTPUT_CHARS:
+    if truncate and len(output) > _MAX_OUTPUT_CHARS:
         output = output[:_MAX_OUTPUT_CHARS] + f"\n[truncated to {_MAX_OUTPUT_CHARS} chars]"
     return output
 
@@ -832,7 +839,11 @@ def _run_background(command: str, state: _ExecutionState) -> str:
     )
 
 
-def shell_output(task_id: str) -> str:
+def _format_background_output(status: str, output: str) -> str:
+    return f"status: {status}\noutput:\n{output}"
+
+
+def shell_output(task_id: str) -> str | ToolResult:
     """Return output produced since the last read for a background task."""
     task = _background_tasks.get(task_id)
     if task is None:
@@ -844,7 +855,16 @@ def shell_output(task_id: str) -> str:
             task.read_offset = log_file.tell()
     except OSError as exc:
         return f"Error: {exc}"
-    return _format_output(chunk, "", f"[{_task_status(task)}]")
+    status = _task_status(task)
+    state = _state_var.get()
+    if state.preserve_full_output:
+        return ToolResult(
+            status="ok",
+            text=_format_background_output(status, chunk),
+            data={"background_status": status, "output": chunk},
+            metadata={"background_status": status, "execution_output": chunk},
+        )
+    return _format_output(chunk, "", f"[{status}]")
 
 
 def shell_kill(task_id: str) -> str:
@@ -934,10 +954,15 @@ def shell(command: str, explanation: str, timeout: int = 30, run_in_background: 
                     tail = f"[timed out after {timeout}s; process killed]"
                 else:
                     tail = f"[timed out after {timeout}s; process could not be terminated]"
-                return _format_output(stdout, stderr, tail)
+                return _format_output(stdout, stderr, tail, truncate=not state.preserve_full_output)
 
             stdout, stderr = _read_streams(stdout_file, stderr_file)
-        return _format_output(stdout, stderr, f"[exit code: {proc.returncode}]")
+        return _format_output(
+            stdout,
+            stderr,
+            f"[exit code: {proc.returncode}]",
+            truncate=not state.preserve_full_output,
+        )
     except FileNotFoundError as exc:
         return f"Error: {exc}"
     except Exception as exc:

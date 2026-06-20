@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 from typing import TypeVar
 from urllib.parse import unquote, urlparse
 
+from austere.core.tools.result import ToolResult
+
 try:
     import resource
 except ModuleNotFoundError:  # pragma: no cover - Windows import compatibility
@@ -49,6 +51,7 @@ class _ExecutionState:
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
     trust: bool = False
+    preserve_full_output: bool = False
 
 
 _default_state = _ExecutionState()
@@ -66,6 +69,7 @@ class PosixExecutionToolset:
         minimal_env: bool = False,
         env_allow: list[str] | None = None,
         trust: bool = False,
+        preserve_full_output: bool = False,
     ) -> None:
         self._state = _ExecutionState()
         _apply_config(
@@ -75,6 +79,7 @@ class PosixExecutionToolset:
             minimal_env=minimal_env,
             env_allow=env_allow,
             trust=trust,
+            preserve_full_output=preserve_full_output,
         )
 
     def _call(self, func: Callable[..., T], *args, **kwargs) -> T:
@@ -93,10 +98,8 @@ class PosixExecutionToolset:
             run_in_background=run_in_background,
         )
 
-    def bash_output(self, task_id: str) -> str:
-        # Background tasks live in a module-level registry, so output/kill do
-        # not depend on per-toolset state and need no context switch.
-        return bash_output(task_id)
+    def bash_output(self, task_id: str) -> str | ToolResult:
+        return self._call(bash_output, task_id=task_id)
 
     def bash_kill(self, task_id: str) -> str:
         return bash_kill(task_id)
@@ -110,11 +113,13 @@ def _apply_config(
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
     trust: bool = False,
+    preserve_full_output: bool = False,
 ) -> None:
     state.mode = mode
     state.minimal_env = minimal_env
     state.env_allow = list(env_allow or [])
     state.trust = trust
+    state.preserve_full_output = bool(preserve_full_output)
     if mode == "host":
         if not workspace:
             raise ValueError("workspace is required for bash host mode")
@@ -134,6 +139,7 @@ def configure(
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
     trust: bool = False,
+    preserve_full_output: bool = False,
 ) -> None:
     _apply_config(
         _default_state,
@@ -142,6 +148,7 @@ def configure(
         minimal_env=minimal_env,
         env_allow=env_allow,
         trust=trust,
+        preserve_full_output=preserve_full_output,
     )
 
 
@@ -803,7 +810,7 @@ def _read_streams(stdout_file, stderr_file) -> tuple[str, str]:
     return stdout_file.read(), stderr_file.read()
 
 
-def _format_output(stdout: str, stderr: str, tail: str) -> str:
+def _format_output(stdout: str, stderr: str, tail: str, *, truncate: bool = True) -> str:
     parts: list[str] = []
     if stdout:
         parts.append(stdout.rstrip())
@@ -811,7 +818,7 @@ def _format_output(stdout: str, stderr: str, tail: str) -> str:
         parts.append(f"[stderr]\n{stderr.rstrip()}")
     parts.append(tail)
     output = "\n".join(parts)
-    if len(output) > _MAX_OUTPUT_CHARS:
+    if truncate and len(output) > _MAX_OUTPUT_CHARS:
         output = output[:_MAX_OUTPUT_CHARS] + f"\n[truncated to {_MAX_OUTPUT_CHARS} chars]"
     return output
 
@@ -889,7 +896,11 @@ def _run_background(command: str, wrapped: str, state: _ExecutionState, sandbox:
     )
 
 
-def bash_output(task_id: str) -> str:
+def _format_background_output(status: str, output: str) -> str:
+    return f"status: {status}\noutput:\n{output}"
+
+
+def bash_output(task_id: str) -> str | ToolResult:
     """Return output produced since the last read for a background task."""
     task = _background_tasks.get(task_id)
     if task is None:
@@ -901,7 +912,16 @@ def bash_output(task_id: str) -> str:
             task.read_offset = log_file.tell()
     except OSError as e:
         return f"Error: {e}"
-    return _format_output(chunk, "", f"[{_task_status(task)}]")
+    status = _task_status(task)
+    state = _state_var.get()
+    if state.preserve_full_output:
+        return ToolResult(
+            status="ok",
+            text=_format_background_output(status, chunk),
+            data={"background_status": status, "output": chunk},
+            metadata={"background_status": status, "execution_output": chunk},
+        )
+    return _format_output(chunk, "", f"[{status}]")
 
 
 def bash_kill(task_id: str) -> str:
@@ -1000,10 +1020,15 @@ def bash(command: str, explanation: str, timeout: int = 30, run_in_background: b
                     tail = f"[timed out after {timeout}s; process killed]"
                 else:
                     tail = f"[timed out after {timeout}s; process could not be terminated]"
-                return _format_output(stdout, stderr, tail)
+                return _format_output(stdout, stderr, tail, truncate=not state.preserve_full_output)
 
             stdout, stderr = _read_streams(stdout_file, stderr_file)
-        return _format_output(stdout, stderr, f"[exit code: {proc.returncode}]")
+        return _format_output(
+            stdout,
+            stderr,
+            f"[exit code: {proc.returncode}]",
+            truncate=not state.preserve_full_output,
+        )
     except FileNotFoundError as e:
         return f"Error: {e}"
     except Exception as e:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from austere.core.tools.filesystem.toolset import FilesystemToolset
 from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
@@ -25,8 +27,19 @@ def _string_replace_schema() -> dict:
     }
 
 
-def build_filesystem_provider(*, mode: str, workspace: list[str]) -> LocalToolProvider:
-    toolset = FilesystemToolset(mode=mode, workspace=workspace)
+def build_filesystem_provider(
+    *,
+    mode: str,
+    workspace: list[str],
+    readonly_roots: list[str] | None = None,
+    readonly_roots_provider: Callable[[], list[str]] | None = None,
+) -> LocalToolProvider:
+    toolset = FilesystemToolset(
+        mode=mode,
+        workspace=workspace,
+        readonly_roots=readonly_roots,
+        readonly_roots_provider=readonly_roots_provider,
+    )
     provider = LocalToolProvider(provider_name="first_party")
     provider.register(
         "read_file",

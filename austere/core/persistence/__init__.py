@@ -22,6 +22,7 @@ from austere.core.persistence.store import (
     RunStore,
     SavedRunRecord,
 )
+from austere.core.persistence.tool_outputs import StoredToolOutput, ToolOutputStore
 
 __all__ = [
     "FileMutationOperation",
@@ -38,6 +39,8 @@ __all__ = [
     "SnapshotVersionError",
     "SQLiteRunStore",
     "SQLiteToolInvocationJournal",
+    "StoredToolOutput",
+    "ToolOutputStore",
     "WorkspaceMutation",
     "restore_run",
     "snapshot_from_dict",

@@ -16,6 +16,7 @@ from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.tool_node import ToolNode
+from austere.core.persistence.tool_outputs import ToolOutputStore
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
@@ -27,6 +28,7 @@ from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.journal import (
     InMemoryToolInvocationJournal,
+    ToolInvocationRecord,
     ToolInvocationStatus,
     build_invocation_id,
 )
@@ -44,6 +46,7 @@ from austere.core.tools.providers.composite import CompositeToolProvider
 from austere.core.tools.providers.first_party import FirstPartyToolConfig, build_first_party_provider
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig
+from austere.core.tools.result import ToolResult
 from austere.core.tools.shared.calc import calculator
 from austere.core.tools.user_question import (
     ASK_USER_QUESTION_CUSTOM_OPTION_ID,
@@ -480,6 +483,217 @@ async def test_first_party_filesystem_providers_keep_independent_workspaces(tmp_
     assert "second" not in first_result.text
     assert "second" in second_result.text
     assert "first" not in second_result.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["bash", "shell"])
+async def test_executor_persists_long_execution_output_and_returns_readable_truncation(tmp_path, tool_name):
+    provider = LocalToolProvider()
+    full_output = "\n".join(f"line {index:04d} {'x' * 80}" for index in range(700))
+    provider.register(
+        tool_name,
+        "Run command.",
+        {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]},
+        lambda command, explanation, prefix: full_output,
+    )
+    journal = InMemoryToolInvocationJournal()
+    executor = ToolExecutor(
+        provider,
+        journal=journal,
+        output_store=ToolOutputStore(tmp_path / "runs"),
+    )
+    invocation = ToolInvocation(
+        tool_name=tool_name,
+        arguments={"command": "long", "explanation": "test", "prefix": "echo"},
+        run_id="run_long_output",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+    invocation_id = build_invocation_id(
+        run_id=invocation.run_id,
+        step_id=invocation.step_id,
+        tool_call_id=invocation.tool_call_id,
+        batch_index=0,
+    )
+    enriched = executor._enrich_invocation(invocation)
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id=invocation.run_id,
+            step_id=invocation.step_id,
+            node_id=invocation.node_id,
+            tool_call_id=invocation.tool_call_id,
+            batch_index=0,
+            tool_name=invocation.tool_name,
+            arguments=invocation.arguments,
+            risk=enriched.risk,
+            provider=enriched.provider,
+        )
+    )
+
+    outcome = await executor.execute(invocation, invocation_id=invocation_id)
+
+    assert outcome.result.text.startswith(full_output[:50_000])
+    assert "[output truncated for context at 50000 chars" in outcome.result.text
+    assert f"Full {tool_name} output saved at:" in outcome.result.text
+    assert "Continue reading with read_file(" in outcome.result.text
+    metadata = outcome.result.metadata
+    assert metadata["output_truncated_for_context"] is True
+    assert metadata["continue_read_offset"] == metadata["truncation_line"]
+    full_path = metadata["full_output_path"]
+    assert os.path.exists(full_path)
+    assert open(full_path, encoding="utf-8").read() == full_output
+    record = journal.get(invocation_id)
+    assert record is not None
+    assert record.result is not None
+    assert record.result.text == outcome.result.text
+    assert record.result.metadata["full_output_sha256"] == metadata["full_output_sha256"]
+    assert record.result.data is None
+
+
+def test_tool_output_store_avoids_sanitized_invocation_id_collisions(tmp_path):
+    store = ToolOutputStore(tmp_path / "runs")
+
+    first = store.write_text(run_id="run_collision", invocation_id="run:step:a/b:1", text="first")
+    second = store.write_text(run_id="run_collision", invocation_id="run:step:a?b:1", text="second")
+
+    assert first.path != second.path
+    assert first.path.read_text(encoding="utf-8") == "first"
+    assert second.path.read_text(encoding="utf-8") == "second"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["bash_output", "shell_output"])
+async def test_executor_persists_long_background_output_chunk_without_status_header(tmp_path, tool_name):
+    provider = LocalToolProvider()
+    full_output = "\n".join(f"bg line {index:04d} {'y' * 80}" for index in range(700))
+    provider.register(
+        tool_name,
+        "Read background output.",
+        {"type": "object", "properties": {"task_id": {"type": "string"}}, "required": ["task_id"]},
+        lambda task_id: ToolResult(
+            status="ok",
+            text=f"status: running\noutput:\n{full_output}",
+            data={"background_status": "running", "output": full_output},
+            metadata={"background_status": "running", "execution_output": full_output},
+        ),
+    )
+    journal = InMemoryToolInvocationJournal()
+    executor = ToolExecutor(provider, journal=journal, output_store=ToolOutputStore(tmp_path / "runs"))
+    invocation = ToolInvocation(
+        tool_name=tool_name,
+        arguments={"task_id": "task-1"},
+        run_id="run_long_background_output",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+    invocation_id = build_invocation_id(
+        run_id=invocation.run_id,
+        step_id=invocation.step_id,
+        tool_call_id=invocation.tool_call_id,
+        batch_index=0,
+    )
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id=invocation.run_id,
+            step_id=invocation.step_id,
+            node_id=invocation.node_id,
+            tool_call_id=invocation.tool_call_id,
+            batch_index=0,
+            tool_name=invocation.tool_name,
+            arguments=invocation.arguments,
+        )
+    )
+
+    outcome = await executor.execute(invocation, invocation_id=invocation_id)
+
+    assert outcome.result.text.startswith("status: running\noutput:\n" + full_output[:50_000])
+    assert f"Full {tool_name} output saved at:" in outcome.result.text
+    metadata = outcome.result.metadata
+    assert metadata["background_status"] == "running"
+    assert metadata["output_truncated_for_context"] is True
+    assert "execution_output" not in metadata
+    full_path = metadata["full_output_path"]
+    assert open(full_path, encoding="utf-8").read() == full_output
+    assert not open(full_path, encoding="utf-8").read().startswith("status:")
+    record = journal.get(invocation_id)
+    assert record is not None
+    assert record.result is not None
+    assert record.result.data is None
+    assert "execution_output" not in record.result.metadata
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool_name", ["bash_output", "shell_output"])
+async def test_executor_keeps_short_background_output_status_first_without_persisting(tmp_path, tool_name):
+    provider = LocalToolProvider()
+    output = "short output\n"
+    provider.register(
+        tool_name,
+        "Read background output.",
+        {"type": "object", "properties": {"task_id": {"type": "string"}}, "required": ["task_id"]},
+        lambda task_id: ToolResult(
+            status="ok",
+            text=f"status: exited with code 0\noutput:\n{output}",
+            data={"background_status": "exited with code 0", "output": output},
+            metadata={"background_status": "exited with code 0", "execution_output": output},
+        ),
+    )
+    executor = ToolExecutor(provider, output_store=ToolOutputStore(tmp_path / "runs"))
+    invocation = ToolInvocation(
+        tool_name=tool_name,
+        arguments={"task_id": "task-1"},
+        run_id="run_short_background_output",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+
+    outcome = await executor.execute(invocation, invocation_id="run_short_background_output:step_1:call_1:1")
+
+    assert outcome.result.text == f"status: exited with code 0\noutput:\n{output}"
+    assert outcome.result.metadata["background_status"] == "exited with code 0"
+    assert "execution_output" not in outcome.result.metadata
+    assert "output_truncated_for_context" not in outcome.result.metadata
+    assert "full_output_path" not in outcome.result.metadata
+    assert not (tmp_path / "runs" / invocation.run_id / "tool_outputs").exists()
+
+
+@pytest.mark.asyncio
+async def test_filesystem_readonly_roots_are_readable_but_not_writable(tmp_path):
+    workspace = tmp_path / "workspace"
+    output_root = tmp_path / "runs" / "run_1" / "tool_outputs"
+    workspace.mkdir(parents=True)
+    output_root.mkdir(parents=True)
+    output_file = output_root / "bash.txt"
+    output_file.write_text("alpha\nbeta\ngamma\n", encoding="utf-8")
+    provider = build_first_party_provider(
+        FirstPartyToolConfig(
+            tool_mode="host",
+            workspace=[str(workspace)],
+            readonly_roots_provider=lambda: [str(output_root)],
+        )
+    )
+
+    read_result = await provider.invoke("read_file", {"file_path": str(output_file), "offset": 2, "limit": 1})
+    info_result = await provider.invoke("file_info", {"file_path": str(output_file)})
+    write_result = await provider.invoke(
+        "write_file",
+        {"file_path": str(output_file), "content": "changed"},
+    )
+    update_result = await provider.invoke(
+        "update_file",
+        {"file_path": str(output_file), "old_string": "beta", "new_string": "changed"},
+    )
+
+    assert "2\tbeta" in read_result.text
+    assert '"exists": true' in info_result.text
+    assert "read-only tool output store" in write_result.text
+    assert "read-only tool output store" in update_result.text
+    assert output_file.read_text(encoding="utf-8") == "alpha\nbeta\ngamma\n"
 
 
 def test_mcp_filesystem_server_delegates_to_first_party_toolset(monkeypatch, tmp_path):

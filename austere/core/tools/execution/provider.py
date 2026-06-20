@@ -24,6 +24,7 @@ def build_execution_provider(
             minimal_env=minimal_env,
             env_allow=env_allow,
             trust=trust,
+            preserve_full_output=True,
         )
         provider = LocalToolProvider(provider_name="first_party")
         provider.register(
@@ -62,6 +63,7 @@ def build_execution_provider(
         minimal_env=minimal_env,
         env_allow=env_allow,
         trust=trust,
+        preserve_full_output=True,
     )
     provider = LocalToolProvider(provider_name="first_party")
     provider.register(
