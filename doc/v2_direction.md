@@ -63,12 +63,12 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 
 - provider: `deepseek`
 - model: provider-specific 默认；DeepSeek 为 `deepseek-v4-pro`，OpenRouter 为 `openai/gpt-5.4-mini`，local 为 `Qwen3.6-27B`，Anthropic 为 `claude-sonnet-4-5`，OpenAI 为 `gpt-5.4-mini`
-- external MCP: 默认不启用；内建 first-party safe / filesystem / execution 工具默认启用
+- external MCP: 默认不启用；内建 first-party safe / filesystem / git（只读）/ execution 工具默认启用
 - tool mode: `host`
 - workspace: 当前目录
 - run store: 默认 `sqlite`，根索引为 `~/.austere/runs.sqlite3`，真实 run 数据在 `~/.austere/runs/<run_id>/`；可用 `--run-store memory` 切到纯内存后端（不写磁盘）
 
-Provider reasoning override 通过启动环境控制：DeepSeek 默认 thinking `enabled` 且 reasoning effort 为 `high`，支持 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max` 覆盖（兼容 `low` / `medium` -> `high`，`xhigh` -> `max`），thinking 为 `disabled` 时不传 reasoning effort；OpenRouter 默认 reasoning effort 为 `medium`，支持 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 覆盖。无效值会被忽略并回到 provider 默认行为。
+Provider reasoning override 通过启动环境控制：DeepSeek 默认 thinking `enabled` 且 reasoning effort 为 `high`，支持 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max` 覆盖（兼容 `low` / `medium` -> `high`，`xhigh` -> `max`），thinking 为 `disabled` 时不传 reasoning effort；OpenRouter 默认 reasoning effort 为 `medium`，支持 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 覆盖；Anthropic 支持 `ANTHROPIC_EFFORT=low|medium|high|xhigh|max` 控制 `output_config.effort`，`ANTHROPIC_THINKING_TYPE=adaptive|disabled` 控制 thinking；`ANTHROPIC_MAX_TOKENS` 控制输出上限（默认 64000，须为整数，非整数启动报错）。OpenAI 支持 `OPENAI_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 控制 Responses `reasoning.effort`。无效 effort/thinking/reasoning 枚举值会被忽略并回到 provider 默认行为。
 
 常用命令：
 
@@ -85,7 +85,7 @@ uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 
 REPL 中普通输入走 ReAct；`@planner <task>` 和 `/plan <task>` 会进入 planner 子图，必要时通过 `ask_user_question` 请求用户决策，再生成 Markdown 计划并请求审阅，批准后再执行。
 
-默认工具组合：host mode 在 POSIX 上启用内建 `safe`、`filesystem`、`bash`，在 Windows 上启用内建 `safe`、`filesystem`、`shell`；sandbox mode 仍走内建第一方 provider。外部 MCP 只在显式传入 `--mcp-config` 且配置中包含 server 时追加。bash sandbox 依赖 Linux `unshare --net`，不可用时会失败而不是降级；Windows `shell` 当前只支持 host 模式。
+默认工具组合：host mode 在 POSIX 上启用内建 `safe`、`filesystem`、`git`（只读）、`bash`，在 Windows 上启用内建 `safe`、`filesystem`、`git`（只读）、`shell`；sandbox mode 仍走内建第一方 provider。外部 MCP 只在显式传入 `--mcp-config` 且配置中包含 server 时追加。bash sandbox 依赖 Linux `unshare --net`，不可用时会失败而不是降级；Windows `shell` 当前只支持 host 模式。
 
 ## 后续问题
 

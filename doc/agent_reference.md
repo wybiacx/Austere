@@ -8,14 +8,19 @@ agent context; keep explanatory or rarely needed detail here.
 
 The CLI parser leaves `--model` unset by default and resolves provider-specific
 defaults via `austere.app.config.DEFAULT_MODELS`: DeepSeek uses
-`deepseek-v4-pro`, OpenRouter uses `openai/gpt-5.4-mini`, and local uses
-`Qwen3.6-27B`.
+`deepseek-v4-pro`, OpenRouter uses `openai/gpt-5.4-mini`, local uses
+`Qwen3.6-27B`, Anthropic uses `claude-sonnet-4-5`, and OpenAI uses
+`gpt-5.4-mini`.
 
 Provider reasoning overrides are resolved in `austere.app.config.resolve_config`.
 Invalid reasoning env values are ignored and fall back to provider defaults. For
 DeepSeek, the app default is thinking `enabled` with reasoning effort `high`;
 thinking `disabled` sends no reasoning effort. For OpenRouter, the app default
-reasoning effort is `medium`.
+reasoning effort is `medium`. For Anthropic, `ANTHROPIC_EFFORT=low|medium|high|xhigh|max`
+controls `output_config.effort`, `ANTHROPIC_THINKING_TYPE=adaptive|disabled`
+controls thinking, and `ANTHROPIC_MAX_TOKENS` defaults to `64000`. For OpenAI,
+`OPENAI_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` controls Responses
+`reasoning.effort`.
 
 At CLI startup, Austere loads `.env` from the current working directory with
 override enabled, so `.env` values take precedence over already-set system
@@ -267,13 +272,18 @@ summarized away before the main React LLM sees it. Oversized images are rejected
 at attachment ingestion or before provider materialization.
 
 Planning tools are a read-only view of the runtime provider. The planner may
-see/invoke only `SAFE` and `READS_FS` tools, and those calls still pass through
+see/invoke only `SAFE`, `READS_FS`, and `USER_INPUT` tools, and those calls still pass through
 the original `PolicySet`; writes, code execution, network, and dangerous tools
 must be denied in plan mode even if present in the base provider.
 
-Austere defaults to built-in first-party `safe`, `filesystem`, and `bash` tools
-on POSIX, or `safe`, `filesystem`, and `shell` on Windows. MCP is enabled only
-when an explicit config is supplied.
+Austere defaults to built-in first-party `safe`, `filesystem`, `git` (read-only),
+and `bash` tools
+on POSIX, or `safe`, `filesystem`, `git` (read-only), and `shell` on Windows.
+MCP is enabled only when an explicit config is supplied.
+
+The `ask_user_question` tool is also always available as a first-party user-input
+channel, used by the planner node to request structured single/multiple-choice
+decisions from the user.
 
 Filesystem read tools are `read_file`, `find_files`, `list_directory`, `grep`,
 `file_info`, and `preview_update_file`; write tools are `write_file` and
@@ -323,3 +333,24 @@ Windows test runs may skip symlink-specific filesystem coverage when Developer
 Mode/elevated privileges are unavailable. Keep platform behavior tests explicit:
 skip only tests that require real platform capabilities, and use mocks for
 cross-platform logic.
+
+### Git Read-Only Tools
+
+Five first-party read-only git tools are registered as `READS_FS` (zero-approval
+in default policy) and usable in plan mode. All accept an optional `repo_path` to
+a directory inside a git repository; absolute paths may point to read-only
+repositories outside the workspace.
+
+| Tool | Description |
+| --- | --- |
+| `git_status` | Structured working-tree status (JSON) |
+| `git_log` | Commit history with author, message, date-range, path, and branch filters |
+| `git_diff` | Unified diff with unstaged, staged, and inter-ref modes |
+| `git_show` | Single-commit metadata and diff |
+| `git_refs` | Branches and tags with current/tracking info |
+
+The `GitToolset` is workspace-bound: `build_git_provider(workspace=...)` resolves
+the default git root from the runtime workspace. The tools are composed into
+`CompositeToolProvider` via `build_first_party_provider()`. TUI rendering uses
+`json_from_dict` for structured JSON results and `_deduce_git_ref_label()` for
+branch/tag labels in tool call summary lines.

@@ -1,6 +1,6 @@
 # Austere
 
-一个跑在终端里的 LLM agent CLI，也是一个 runtime-first 的 agent 框架。CLI 模式开箱即用：DeepSeek/OpenRouter/本地模型 + plannable ReAct + 内建 safe / filesystem / 平台执行工具；需要外部 MCP 时再显式追加 server。普通对话仍是 ReAct 体验，也可以用 `@planner` / `/plan` 先让 planner 子图产出计划、人工审阅后再执行。同一套核心也可以 headless 嵌入到任意 Python 程序，不强制依赖终端。
+一个跑在终端里的 LLM agent CLI，也是一个 runtime-first 的 agent 框架。CLI 模式开箱即用：DeepSeek/OpenRouter/本地模型 + plannable ReAct + 内建 safe / filesystem / git（只读）/ 平台执行工具；需要外部 MCP 时再显式追加 server。普通对话仍是 ReAct 体验，也可以用 `@planner` / `/plan` 先让 planner 子图产出计划、人工审阅后再执行。同一套核心也可以 headless 嵌入到任意 Python 程序，不强制依赖终端。
 
 ```bash
 $ cd path/to/your/project    # 当前目录会成为内建工具的 workspace
@@ -229,7 +229,7 @@ SDK 默认不加载 `.env`；如果需要和 CLI 一样从文件加载环境变�
 
 ### Windows 注意事项
 
-Windows host 模式默认启用内建 `safe` / `filesystem` / `shell`。`shell` 会优先使用 PowerShell（`pwsh` 或 `powershell.exe`），找不到时回退到 `cmd.exe`。Windows 不支持 `shell` sandbox；需要隔离不可信任务时应避免在 Windows host shell 中执行。
+Windows host 模式默认启用内建 `safe` / `filesystem` / `git`（只读）/ `shell`。`shell` 会优先使用 PowerShell（`pwsh` 或 `powershell.exe`），找不到时回退到 `cmd.exe`。Windows 不支持 `shell` sandbox；需要隔离不可信任务时应避免在 Windows host shell 中执行。
 
 Windows 上运行测试：
 
@@ -319,7 +319,7 @@ fixture 中只保存请求摘要（消息角色、消息数量、tool 名称、k
 --trust                                # 标记执行工具为 trusted；不是安全边界
 ```
 
-host 模式默认启用内建 `safe` / `filesystem` / 平台执行工具：POSIX 上是 `bash`，Windows 上是 `shell`。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不会静默降级）；Windows `shell` 只支持 host 模式，不提供 sandbox 隔离。
+host 模式默认启用内建 `safe` / `filesystem` / `git`（只读）/ 平台执行工具：POSIX 上是 `bash`，Windows 上是 `shell`。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不会静默降级）；Windows `shell` 只支持 host 模式，不提供 sandbox 隔离。
 
 bash/shell 的命令 blocklist 只保留 **hard red line**（不可逆的磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置），始终拒绝，且按归一化命令名匹配，`.exe`/`.com`/全路径/引号变形都绕不过。`--trust` **不是安全边界**：host 模式没有 OS 级隔离，真正的防线是逐条人工审批；不可信任务请用 sandbox 模式。TUI 底部的 `trust` / `non-trust` 标记按实际生效配置推导，不是读 CLI flag。
 
@@ -329,6 +329,8 @@ bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 ru
 
 对于 dev server、watcher 等需要持续运行的命令，使用 `run_in_background`：命令启动后立即返回 task id 而不阻塞，再用 `bash_output` / `shell_output`（`reads_fs`，读增量输出和状态）和 `bash_kill` / `shell_kill`（`runs_code`，停止任务）管理；后台任务登记在模块级 registry，日志目录在进程退出或确认 kill 后回收，后台进程会去掉 CPU 时间上限并强制 `PYTHONUNBUFFERED=1`。这优于旧的 `cmd & > server.log 2>&1` 写法。
 
+默认 git server 提供 5 个只读工具：`git_status`（结构化工作树状态）、`git_log`（提交历史，支持 author/message/date/path/branch 过滤）、`git_diff`（unified diff，支持 unstaged/staged/inter-ref 模式）、`git_show`（单个 commit 详情和 diff）、`git_refs`（分支和标签及 tracking 信息）。均标记为 `reads_fs`，默认零审批，可在计划模式下使用。所有 git 工具接受可选 `repo_path`；显式传入绝对路径时可只读检查 workspace 外的本地 git 仓库。
+
 默认 filesystem server 提供 `read_file`、`find_files`、`list_directory`、`grep`、`file_info`、`preview_update_file`、`write_file`、`update_file`。其中 `read_file` / `find_files` / `list_directory` / `grep` / `file_info` / `preview_update_file` 标记为 `reads_fs`；`write_file` / `update_file` 标记为 `writes_fs`，默认需要审批。所有 filesystem 工具要求绝对路径；host 模式下路径必须位于允许的 workspace 内，filesystem sandbox 模式下路径限制在私有临时目录中。`write_file` / `update_file` 成功执行时会记录 workspace mutation，供 `/rollback` 恢复文件内容。
 
 `preview_update_file` / `update_file` 接收 `file_path`、`old_string`、`new_string` 和可选 `replace_all`（默认 false）进行单字符串替换：在文件中查找 `old_string` 并替换为 `new_string`。`replace_all` 为 true 时替换所有出现；为 false 时，多次匹配会报错并提示使用更精确的字符串或开启 `replace_all`。0 匹配时返回包含最接近行 / CRLF 提示的 `Hint:` 便于自我纠正。`preview_update_file` 只返回将产生的 diff 且不写文件；`update_file` 校验通过后采用原子写（临时文件 + rename，保留权限）。审批 `write_file` / `update_file` 时，会基于真实文件计算一份只读预览，并以带行号、GitHub 风格的彩色 diff 呈现（删除行暗红底、新增行暗绿底，字体保持原色），保证审批所见即执行所做；`preview_update_file` / `update_file` 成功结果也会在 timeline 展示 diff。
@@ -336,7 +338,7 @@ bash/shell 执行时会关闭子进程 stdin，并把 stdout/stderr 捕获到 ru
 ### Context 和限制
 
 ```bash
---token-budget <TOKENS>                # 触发 compact 的 token 预算；默认 DeepSeek 1M / 其它 provider 200K
+--token-budget <TOKENS>                # 触发 compact 的 token 预算；默认 DeepSeek / Anthropic 1M，其它 provider 200K
 --compact-threshold 0.9                # 达到 budget 的多少比例触发
 --max-steps <N>                        # 可选调试保护：单轮自动执行节点预算
 --minimal-env                          # bash/shell 工具只透传白名单 env
@@ -412,13 +414,25 @@ austere/
 ├── core/                      # 纯运行时，不依赖 CLI / TUI
 │   ├── runtime/               # Run / RunState / Step / typed Event / plan state / rollback
 │   ├── orchestration/         # Graph / CompiledGraph / GraphEngine / Node
+│   │   └── nodes/             # LLMNode / ToolNode / HumanNode / SummarizeNode / PlanDraftNode
 │   ├── agents/                # ReAct / plannable ReAct 图 builder
 │   ├── context/               # MemoryStore / ContextBuilder / token counter
+│   │   └── builders/          # AdaptiveHistoryBuilder / FullHistoryBuilder
 │   ├── instructions/          # environment / project instruction source、bundle、resolver
 │   ├── prompts/               # prompt catalog、profile、assembler
 │   ├── llm/                   # provider-neutral message model + Chat Completions / Responses / Anthropic adapters
+│   │   ├── router.py          # ModelRouter / SingleModelRouter
+│   │   └── attachment_*.py    # attachment limits、resolution、materialization
 │   ├── tools/                 # ToolProvider / ToolExecutor / PolicySet / approval / observation
+│   │   ├── builtins/          # calculator、datetime、text count、regex、JSON parse、hash、date math
+│   │   ├── filesystem/        # read_file、write_file、update_file、preview_update_file、find_files、etc.
+│   │   ├── git/               # git_status、git_log、git_diff、git_show、git_refs（READS_FS）
+│   │   ├── execution/         # bash（POSIX）/ shell（Windows）+ background execution
+│   │   ├── safe_tools/        # web_search provider
+│   │   ├── user_question/     # ask_user_question 工具
+│   │   └── providers/         # CompositeToolProvider / FirstPartyProvider / MCPProvider
 │   ├── mcp/servers/           # safe / filesystem / bash / shell 本地 stdio MCP adapter
+│   ├── resources/             # AustereResourceResolver / austere:// URI / ToolOutputResourceHandler
 │   ├── artifacts/             # Artifact / ArtifactRef / ArtifactStore
 │   └── persistence/           # snapshot codec + checkpoint/mutation data + SQLiteRunStore
 ├── tui/                       # TerminalFrontend 实现，Rich + prompt_toolkit
@@ -429,6 +443,7 @@ austere/
 │   ├── tool_renderers.py      # 工具调用 / 结果渲染注册表
 │   ├── renderer.py            # banner / help / slash command 静态屏
 │   ├── prompt.py              # prompt_toolkit style + select-app helper
+│   ├── markdown.py            # terminal markdown renderers
 │   ├── markdown_stream.py     # streaming markdown 段落级稳定提交
 │   ├── layout.py              # left-rule / section-rule / labeled-block 原语
 │   └── theme.py               # Atelier 配色 + glyph 表

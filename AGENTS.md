@@ -32,7 +32,7 @@ uv run python scripts/clean_build.py --dry-run --include-dist
 uv run python scripts/clean_build.py --include-dist
 
 uv run python -m austere
-uv run python -m austere --resume [RUN_ID]
+uv run python -m austere --resume [RUN_ID|latest]
 uv run python -m austere --tool-mode sandbox
 uv run python -m austere --mcp-config config/mcp.servers.json
 uv run python -m austere --provider openrouter
@@ -66,7 +66,7 @@ After installation, `uv run austere --help` should match
 ## Package Boundaries
 
 ```text
-austere/core/         # runtime, graph, context, LLM, tools, MCP, persistence
+austere/core/         # runtime, graph, context, LLM, tools, MCP, resources, persistence
 austere/api/          # public Python SDK
 austere/app/          # CLI, REPL, runtime assembly, graph runners
 austere/app/factory   # headless runtime factory
@@ -81,7 +81,7 @@ tests/tui/            # TUI regression tests
 
 Architecture rules:
 
-- Runtime, graph, context, tools, LLM, MCP, artifacts, and persistence belong
+- Runtime, graph, context, tools, LLM, MCP, resources, artifacts, and persistence belong
   under `austere/core/`.
 - Public SDK code belongs under `austere/api/`; external embedding examples
   should prefer `austere.ask` and `austere.Client`.
@@ -94,18 +94,20 @@ Architecture rules:
 - Slash-command screens cross the app/TUI boundary as dataclasses from
   `austere.app.views`; `austere/tui/renderer.py` must not import or call
   runtime/provider/store internals.
-- `prompts/` owns static prompt catalog, profiles, and rendering.
-- `instructions/` turns runtime environment and project guidance into prompt
+- `austere/core/prompts/` owns static prompt catalog, profiles, and rendering.
+- `austere/core/instructions/` turns runtime environment and project guidance into prompt
   layers.
-- `context/` only projects memory/tool observations into context windows.
-- `tools/` owns provider schema, policy, approval, invocation, and results.
+- `austere/core/context/` only projects memory/tool observations into context windows.
+- `austere/core/tools/` owns provider schema, policy, approval, invocation, and results.
 
 ## Runtime Contracts
 
 - ReAct graph: `gate -> [llm|compact]`, `llm -> [tools|human]`,
   `tools/compact/human -> gate`.
-- Plannable ReAct starts at `plan_draft`, may route through plan tools,
-  clarification, review, stop, then normal ReAct.
+- Plannable ReAct starts at `plan_draft`, may route through plan tools
+  (including `ask_user_question` for user decisions), then plan review.
+  Review may approve (enter ReAct execution), revise (back to plan_draft),
+  defer (graph pause, resumable), or cancel (graph stop).
 - `RunState.current_node` is the persistence/resume contract.
 - `RunState.pending_tool_calls` is the LLM-to-tool-node contract. If a turn
   stops after tool calls are emitted but before observations are recorded,
@@ -132,9 +134,9 @@ Architecture rules:
 
 ## Tools / MCP
 
-- Built-in tools default to safe, filesystem, and bash/shell depending on
-  platform. MCP is enabled only when an explicit config is supplied.
-- Planning tools may only expose safe/read-only capabilities. Writes, code
+- Built-in tools default to safe, filesystem, git (read-only), and bash/shell
+  depending on platform. MCP is enabled only when an explicit config is supplied.
+- Planning tools may only expose safe / read-only / user-input capabilities. Writes, code
   execution, network, and dangerous tools must be denied in plan mode.
 - Filesystem writes are `write_file` and `update_file`; `preview_update_file`
   must remain read-only and use the same validation path as execution.

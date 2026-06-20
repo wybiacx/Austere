@@ -13,6 +13,7 @@ austere/core/agents          预置 graph builder
 austere/core/orchestration   Graph / Node / GraphEngine
 austere/core/runtime         Run / RunState / Step / Event / rollback
 austere/core/persistence     Snapshot / checkpoint / RunStore / SQLiteRunStore / codec
+austere/core/resources       AustereResourceResolver / austere:// URI / ToolOutputResourceHandler
 austere/core/instructions    Instruction sources / bundles / resolver
 austere/core/prompts         Prompt catalog / profiles / assembler
 austere/core/context         MemoryStore / ContextBuilder / ContextWindow
@@ -29,6 +30,7 @@ austere/core/llm             LLM abstraction and providers
 - `prompts/` 负责 prompt 文本 catalog、分层 profile 和 message 渲染。
 - `context/` 只负责 memory 到 context 的投影。
 - `tools/` 负责 tool schema、policy、approval、provider invoke 和结果规范化。
+- `resources/` 负责 `austere://` 资源 URI 解析和 tool output resource handler。
 - `api/` 是公共 SDK 边界；外部嵌入优先使用 `austere.ask` / `austere.Client`，而不是直接装配 `AgentRuntimeV2`。
 - provider/model/env 解析集中在 `austere.app.config`；DeepSeek/OpenRouter reasoning env vars 在 app 层归一化为 Chat Completions 请求参数，core LLM adapter 只透传已解析的调用参数。
 - headless runtime 装配集中在 `austere.app.factory`，供 SDK 和其他无 UI 嵌入复用。
@@ -189,7 +191,7 @@ austere.core.mcp.servers.shell_server
 
 默认 first-party 工具组合：
 
-- `host`：POSIX 为内建 `safe`、`filesystem`、`bash`；Windows 为内建 `safe`、`filesystem`、`shell`
+- `host`：POSIX 为内建 `safe`、`filesystem`、`git`（只读）、`bash`；Windows 为内建 `safe`、`filesystem`、`git`（只读）、`shell`
 - `sandbox`：内建 first-party provider 按 tool mode 配置 filesystem / execution
 
 用户 JSON 配置支持 server name 去重、`${ENV}` 标量/映射占位、`${AUSTERE_PYTHON}` 当前解释器占位、headers、bearer auth、server default risk 和 per-tool risk override。外部 MCP 工具名和第一方工具名共享 namespace，重复名称会启动失败。HTTP 连接错误、401 和 timeout 会被转成面向用户的 `RuntimeError`。

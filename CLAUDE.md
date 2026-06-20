@@ -47,15 +47,18 @@ so uv uses Austere's environment while the target workspace stays as `cwd`.
 Provider reasoning can be tuned through env vars resolved in
 `austere.app.config.resolve_config`: `DEEPSEEK_THINKING_TYPE=enabled|disabled`,
 `DEEPSEEK_REASONING_EFFORT=high|max` (with `low`/`medium` mapped to `high` and
-`xhigh` mapped to `max`), and
-`OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh`. Invalid values
-are ignored and fall back to provider defaults.
+`xhigh` mapped to `max`),
+`OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh`,
+`ANTHROPIC_EFFORT=low|medium|high|xhigh|max` and `ANTHROPIC_THINKING_TYPE=adaptive|disabled`
+(for Claude 4 adaptive thinking),
+and `OPENAI_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` (Responses API).
+Invalid values are ignored and fall back to provider defaults.
 
 ## Architecture: Three Layers
 
 The repo is intentionally layered. Crossing these boundaries is the most common source of regressions.
 
-- **`austere/core/`** — pure reusable runtime. No CLI or terminal code. Subsystems: `runtime/`, `orchestration/`, `context/`, `llm/`, `tools/`, `mcp/servers/`, `persistence/`, `agents/`.
+- **`austere/core/`** — pure reusable runtime. No CLI or terminal code. Subsystems: `runtime/`, `orchestration/`, `context/`, `llm/`, `tools/`, `mcp/servers/`, `persistence/`, `resources/`, `prompts/`, `instructions/`, `artifacts/`, `agents/`.
 - **`austere/api/`** — public Python SDK boundary. Exposes `austere.ask`, `austere.Client`, structured result types, and SDK-specific errors. External embedding should prefer this layer instead of direct `AgentRuntimeV2` / runner / frontend assembly.
 - **`austere/app/`** — CLI, REPL, runtime assembly, graph runners. Only this layer wires providers, executors, run store, and frontends together. App code depends on `austere.app.frontend.Frontend` (a Protocol), never on `austere.tui.*` directly — the **only** place `from austere.tui` appears in `austere/app/` is `cli.py`, which constructs the concrete `TerminalFrontend`. Slash-command screens cross the boundary as typed view models from `austere.app.views`.
 - **`austere/tui/`** — Rich + prompt_toolkit implementation of `Frontend` (`TerminalFrontend`). Event-driven: renders typed `EventKind` payloads and `austere.app.views` dataclasses, never reaches into `runtime.*` / `memory.items()` / `executor.provider` / `list_saved_runs` / `list_saved_run_records`.
@@ -66,9 +69,8 @@ exports both `build_react_graph` and `build_plannable_react_graph`.
 
 Plannable ReAct topology:
 ```text
-plan_draft -> [plan_tools | plan_clarify | plan_review]
+plan_draft -> [plan_tools | plan_review]
 plan_tools -> plan_draft
-plan_clarify -> plan_draft
 plan_review -> [gate | plan_draft | stop]
 gate -> [llm | compact],  llm -> [tools | human],  tools/compact/human -> gate
 ```
@@ -84,7 +86,7 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 - **`ToolExecutor.execute()` is the single tool entry point.** All policy, approval, provider invocation, and audit events flow through it. Don't bypass it from nodes or the app layer.
 - **`Frontend` Protocol is the only app→tui contract.** App-layer files (`runners.py`, `repl.py`, `runtime.py`) must not import `austere.tui.*`. Only `cli.py` constructs `TerminalFrontend`. Headless callers pass `NullFrontend()`.
 - **Public SDK stays under `austere/api/`.** Keep the top-level `austere` re-exports stable. SDK modules may use `austere.app.factory` and runners, but should not leak CLI/TUI concepts.
-- **Plan clarification/review are separate from tool approval.** `Frontend.request_plan_clarification()` returns `PlanClarificationResult`; `NullFrontend` defers so headless runs pause at clarification. `Frontend.request_plan_review()` returns `PlanReviewResult`; `NullFrontend` cancels so headless runs never execute an unreviewed plan.
+- **Plan clarification/review are separate from tool approval.** The legacy `Frontend.request_plan_clarification()` returns `PlanClarificationResult`; the current planner path uses the `ask_user_question` tool (registered as `USER_INPUT` risk) for user decisions. `Frontend.request_plan_review()` returns `PlanReviewResult`; `NullFrontend` cancels so headless runs never execute an unreviewed plan.
 - **TUI renderers consume view models, not runtime objects.** `austere/tui/renderer.py` may not read `runtime.*`, `memory.items()`, `executor.provider`, `list_saved_runs`, or `list_saved_run_records`. `tests/test_app_views.py::test_tui_renderer_does_not_reach_into_runtime_or_memory_objects` greps the renderer source for forbidden tokens.
 - **User stop stays UI-neutral.** `Frontend.wait_for_stop_signal()` returns `StopSignal`; `repl.py` records `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` in `RunState.data` before canceling the graph task. `LLMNode` and `ToolNode` read only `austere.core.runtime.interrupts`.
 - **Approval mode is a `PolicySet` field, not UI state.** `ToolExecutor._approve()` uses `policy.should_auto_approve(invocation)`, backed by `PolicySet.approval_mode` (`manual`, `fs_auto`, `auto`). Frontends cycle that same shared `PolicySet`. Never reintroduce a UI-side global.
@@ -103,8 +105,8 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 
 ## Tools / MCP Notes
 
-- First-party tools are always built in-process (no MCP subprocess) and composed via `CompositeToolProvider`: safe tools, filesystem tools, and the execution tool (`bash`/`shell`). `--mcp-config` adds external MCP servers alongside them. See `AGENTS.md` for the complete tool list and risk levels.
-- Planner mode wraps the runtime provider in a read-only view: only `SAFE` and `READS_FS` tools are listed/invoked, and all allowed planner calls still pass through the same `PolicySet`. Never let planner mode write files, run code, perform network calls, or bypass policy.
+- First-party tools are always built in-process (no MCP subprocess) and composed via `CompositeToolProvider`: safe tools, filesystem tools, git read-only tools (`git_status`, `git_log`, `git_diff`, `git_show`, `git_refs`), user-question tools, and the execution tool (`bash`/`shell`). `--mcp-config` adds external MCP servers alongside them. See `AGENTS.md` for the complete tool list and risk levels.
+- Planner mode wraps the runtime provider in a read-only view: only `SAFE`, `READS_FS`, and `USER_INPUT` tools are listed/invoked, and all allowed planner calls still pass through the same `PolicySet`. Never let planner mode write files, run code, perform network calls, or bypass policy.
 - `--tool-mode` (default `host`) selects host vs sandbox for first-party filesystem and execution tools. Bash sandbox mode requires Linux `unshare --net`; on macOS or environments without it, use `--tool-mode host`.
 - Filesystem read tools: `read_file`, `find_files`, `list_directory`, `grep`, `file_info`, `preview_update_file`; write tools: `write_file`, `update_file`. Filesystem tools require absolute paths. `preview_update_file` and `update_file` accept `file_path`, `old_string`, `new_string`, and optional `replace_all` for exact string replacement; multiple matches with `replace_all=false` are an error, and 0-match misses return a recovery `Hint:`. `update_file` writes atomically (temp file + `os.replace`, preserving mode).
 - First-party `write_file` and `update_file` record before/after hashes, previous bytes, and mode in the active tool execution context so `/rollback` can restore or delete files. Do not bypass `ToolExecutor.execute()` or the context will not be available.

@@ -16,14 +16,26 @@ austere/
 │   ├── agents/                 # ReAct / plannable ReAct graph builder
 │   ├── artifacts/              # Artifact、ArtifactRef、ArtifactStore
 │   ├── context/                # MemoryStore、ContextWindow、ContextBuilder
+│   │   └── builders/           # AdaptiveHistoryBuilder、FullHistoryBuilder
 │   ├── instructions/           # instruction source、bundle、resolver
 │   ├── llm/                    # BaseLLM、provider-neutral message model、Chat Completions / Responses / Anthropic adapters、raw record/replay
+│   │   ├── router.py           # ModelRouter / SingleModelRouter
+│   │   └── attachment_*.py     # attachment limits、resolution、materialization
 │   ├── mcp/servers/            # safe/filesystem/bash/shell stdio MCP adapters
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
+│   │   └── nodes/              # LLMNode、ToolNode、HumanNode、SummarizeNode、...
 │   ├── persistence/            # RunSnapshot、rollback checkpoint/mutation、RunStore、SQLite index/per-run stores、codec
 │   ├── prompts/                # prompt catalog、profile、assembler
+│   ├── resources/              # AustereResourceResolver、austere:// URI resolver、ToolOutputResourceHandler
 │   ├── runtime/                # Run、RunState、Step、Event、plan state、rollback
 │   └── tools/                  # ToolProvider、ToolExecutor、PolicySet、first-party tools、MCP provider
+│       ├── builtins/           # datetime、calculator text count、regex、JSON parse、hash、date math
+│       ├── filesystem/         # read_file、write_file、update_file、preview_update_file、...
+│       ├── git/                # git_status、git_log、git_diff、git_show、git_refs（READS_FS）
+│       ├── execution/          # bash（POSIX）/ shell（Windows）+ background execution
+│       ├── safe_tools/         # web_search provider
+│       ├── user_question/      # ask_user_question 工具
+│       └── providers/          # CompositeToolProvider、FirstPartyProvider、MCPProvider
 ├── app/
 │   ├── cli.py                  # austere CLI；唯一装配 TerminalFrontend 的 app 文件
 │   ├── config.py               # provider/model/env config，含 DeepSeek/OpenRouter reasoning env 解析
@@ -39,6 +51,7 @@ austere/
 │   ├── display.py              # streaming/thinking DisplayManager
 │   ├── events.py               # EventKind dispatch handlers
 │   ├── layout.py               # left-rule layout primitives
+│   ├── markdown.py              # markdown renderers tuned for terminal transcript
 │   ├── markdown_stream.py      # streaming markdown paragraph commit
 │   ├── prompt.py               # PROMPT_STYLE / V2CommandCompleter / _build_select_app
 │   ├── renderer.py             # static screens / run replay（只消费 views.py 的 view model）
@@ -52,6 +65,7 @@ tests/
 ├── test_llm_recording.py       # LLM record/replay tests
 ├── test_llm_router.py          # ModelRouter tests
 ├── test_sqlite_run_store.py    # SQLite persistence tests
+├── test_git_tools.py           # Git read-only tools tests
 └── tui/test_*.py               # TUI tests
 ```
 
@@ -80,7 +94,9 @@ tests/
 ```text
 austere.core.tools.safe_tools    # safe/web_search provider
 austere.core.tools.filesystem    # filesystem toolset + provider
+austere.core.tools.git           # git_status、git_log、git_diff、git_show、git_refs（READS_FS）
 austere.core.tools.execution     # POSIX bash / Windows shell toolset + provider
+austere.core.tools.user_question # ask_user_question 工具
 ```
 
 对应 MCP stdio adapter 保留在：
