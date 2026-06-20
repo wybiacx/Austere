@@ -68,6 +68,21 @@ def test_tool_call_started_hides_display_and_prints(recording_console):
     assert "x.py" in out
 
 
+def test_tool_call_started_prefers_display_arguments(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            name="write_file",
+            arguments={"file_path": "/tmp/runs/run_1/tool_outputs/bash.txt"},
+            display_arguments={"file_path": "austere://tool-output/bash.txt"},
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "austere://tool-output/bash.txt" in out
+    assert "/tmp/runs/run_1/tool_outputs/bash.txt" not in out
+
+
 def test_tool_call_after_content_uses_single_blank_separator(recording_console):
     on_event_v2(_event(EventKind.TEXT_DELTA, text="confirm result:"))
     on_event_v2(
@@ -163,6 +178,40 @@ def test_read_only_tool_batch_is_summarized_on_node_completed(recording_console)
     assert "└─ read_file · benchmark.cpp, mergesort.cpp, quicksort.cpp, shuffle.cpp" in out
     assert out.count("tool · read_file") == 0
     assert "▎" not in out
+
+
+def test_read_only_tool_batch_prefers_display_arguments(recording_console):
+    raw_path = "/tmp/runs/run_1/tool_outputs/bash-output.txt"
+    display_path = "austere://tool-output/bash-output.txt"
+    arguments = {"file_path": raw_path}
+    display_arguments = {"file_path": display_path}
+
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            node_id="tools",
+            name="read_file",
+            arguments=arguments,
+            display_arguments=display_arguments,
+        )
+    )
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="read_file",
+            arguments=arguments,
+            display_arguments=display_arguments,
+            status="ok",
+            text="contents",
+        )
+    )
+    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+
+    out = recording_console.export_text()
+    assert "austere://tool-output/" in out
+    assert "bash-output.txt" in out
+    assert "/tmp/runs/run_1/tool_outputs" not in out
 
 
 def test_read_only_tool_error_flushes_prior_batch_and_renders_error(recording_console):

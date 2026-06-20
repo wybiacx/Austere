@@ -58,6 +58,14 @@ def test_windows_path_validation_rejects_reserved_device_names(monkeypatch):
             raise AssertionError(f"expected Windows reserved device name to be rejected: {path}")
 
 
+def test_austere_resource_uri_without_resolver_is_unsupported(monkeypatch, tmp_path):
+    _use_host_workspace(monkeypatch, tmp_path)
+
+    result = filesystem_server.read_file("austere://tool-output/bash.txt")
+
+    assert "Austere resource URIs are not supported" in result
+
+
 def test_update_file_replaces_exact_text_and_returns_diff(monkeypatch, tmp_path):
     _use_host_workspace(monkeypatch, tmp_path)
     target = tmp_path / "note.txt"

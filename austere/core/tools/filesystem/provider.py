@@ -2,13 +2,17 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from austere.core.resources import AustereResourceResolver
 from austere.core.tools.filesystem.toolset import FilesystemToolset
 from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
 
 
 def _path_schema(target: str) -> dict[str, str]:
-    return {"type": "string", "description": f"Absolute path to the {target.lower()}."}
+    return {
+        "type": "string",
+        "description": f"Absolute path to the {target.lower()}, or a supported austere:// resource URI.",
+    }
 
 
 def _string_replace_schema() -> dict:
@@ -33,12 +37,14 @@ def build_filesystem_provider(
     workspace: list[str],
     readonly_roots: list[str] | None = None,
     readonly_roots_provider: Callable[[], list[str]] | None = None,
+    resource_resolver: AustereResourceResolver | None = None,
 ) -> LocalToolProvider:
     toolset = FilesystemToolset(
         mode=mode,
         workspace=workspace,
         readonly_roots=readonly_roots,
         readonly_roots_provider=readonly_roots_provider,
+        resource_resolver=resource_resolver,
     )
     provider = LocalToolProvider(provider_name="first_party")
     provider.register(
@@ -49,7 +55,7 @@ def build_filesystem_provider(
             "properties": {
                 "file_path": {
                     "type": "string",
-                    "description": "Absolute path to the file to read.",
+                    "description": "Absolute path to the file, or a supported austere:// resource URI.",
                 },
                 "offset": {
                     "type": "integer",

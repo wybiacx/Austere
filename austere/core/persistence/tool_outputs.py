@@ -13,6 +13,7 @@ _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 @dataclass(frozen=True)
 class StoredToolOutput:
     path: Path
+    uri: str
     chars: int
     sha256: str
 
@@ -34,21 +35,70 @@ class ToolOutputStore:
             raise ValueError(f"invalid run id: {run_id!r}") from exc
         return run_dir / "tool_outputs"
 
-    def write_text(self, *, run_id: str, invocation_id: str, text: str) -> StoredToolOutput:
+    def write_text(
+        self,
+        *,
+        run_id: str,
+        invocation_id: str,
+        text: str,
+        label: str = "tool-output",
+    ) -> StoredToolOutput:
         output_dir = self.output_dir(run_id)
         output_dir.mkdir(parents=True, exist_ok=True)
         encoded = text.encode("utf-8")
         digest = hashlib.sha256(encoded).hexdigest()
-        path = output_dir / f"{_safe_filename(invocation_id)}.txt"
+        path = output_dir / f"{_safe_filename(label=label, unique=invocation_id)}.txt"
         path.write_text(text, encoding="utf-8")
-        return StoredToolOutput(path=path, chars=len(text), sha256=digest)
+        return StoredToolOutput(path=path, uri=tool_output_uri(path.name), chars=len(text), sha256=digest)
+
+    def resolve_output_path(self, run_id: str, filename: str) -> Path:
+        _validate_tool_output_filename(filename)
+        output_dir = self.output_dir(run_id).resolve(strict=False)
+        path = (output_dir / filename).resolve(strict=False)
+        try:
+            path.relative_to(output_dir)
+        except ValueError as exc:
+            raise ValueError(f"invalid tool output filename: {filename!r}") from exc
+        return path
+
+    def display_uri_for_path(self, run_id: str, path: str | Path) -> str | None:
+        output_dir = self.output_dir(run_id).resolve(strict=False)
+        candidate = Path(path).expanduser().resolve(strict=False)
+        try:
+            relative = candidate.relative_to(output_dir)
+        except ValueError:
+            return None
+        if len(relative.parts) != 1:
+            return None
+        filename = relative.parts[0]
+        try:
+            _validate_tool_output_filename(filename)
+        except ValueError:
+            return None
+        return tool_output_uri(filename)
 
 
-def _safe_filename(invocation_id: str) -> str:
-    digest = hashlib.sha256(invocation_id.encode("utf-8")).hexdigest()[:12]
-    stem = _SAFE_FILENAME_RE.sub("_", invocation_id).strip("._")
+def _safe_filename(*, label: str, unique: str) -> str:
+    digest = hashlib.sha256(unique.encode("utf-8")).hexdigest()[:12]
+    stem = _SAFE_FILENAME_RE.sub("-", label).strip("._-").lower()
     if not stem:
         stem = "tool-output"
-    if len(stem) > 140:
-        stem = stem[:120]
+    if len(stem) > 48:
+        stem = stem[:48].rstrip("._-") or "tool-output"
     return f"{stem}-{digest}"
+
+
+def tool_output_uri(filename: str) -> str:
+    _validate_tool_output_filename(filename)
+    return f"austere://tool-output/{filename}"
+
+
+def _validate_tool_output_filename(filename: str) -> None:
+    if not filename:
+        raise ValueError("tool output filename must be non-empty")
+    if "\x00" in filename:
+        raise ValueError("tool output filename must not contain null bytes")
+    if "/" in filename or "\\" in filename:
+        raise ValueError("tool output filename must be a basename")
+    if filename in {".", ".."}:
+        raise ValueError("tool output filename must not be '.' or '..'")

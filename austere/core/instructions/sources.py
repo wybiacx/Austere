@@ -66,7 +66,9 @@ def environment_instruction(
         if tool_mode == "host":
             lines.append(
                 "- workspace paths: filesystem tools require absolute paths; relative paths in shell commands resolve "
-                "from the current workspace. Commands start at the workspace root in host mode."
+                "from the current workspace. Supported austere:// resource URIs may also be used with filesystem "
+                "tools, but not every austere:// namespace is file-like. Commands start at the workspace root in "
+                "host mode."
             )
         else:
             lines.append(

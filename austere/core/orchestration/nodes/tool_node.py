@@ -101,7 +101,14 @@ class ToolNode:
                         provider=enriched.provider,
                     )
                 )
-                ctx.emit(EventKind.TOOL_CALL_STARTED, {"name": name, "arguments": arguments})
+                ctx.emit(
+                    EventKind.TOOL_CALL_STARTED,
+                    {
+                        "name": name,
+                        "arguments": arguments,
+                        "display_arguments": self.executor.display_arguments(name, arguments),
+                    },
+                )
                 try:
                     outcome = await self.executor.execute(
                         invocation,

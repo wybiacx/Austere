@@ -47,6 +47,7 @@ _SUMMARY_ITEM_LIMIT = 5
 class _ReadOnlyToolCall:
     name: str
     arguments: dict[str, Any]
+    display_arguments: dict[str, Any]
     status: str = "started"
 
 
@@ -113,7 +114,13 @@ def _on_tool_call_started(event: Event) -> None:
     get_display().hide()
     ctx = ToolRenderContext.from_payload(event.payload)
     if _is_read_only_batch_tool(ctx.name):
-        _read_only_batch.append(_ReadOnlyToolCall(name=ctx.name, arguments=dict(ctx.arguments)))
+        _read_only_batch.append(
+            _ReadOnlyToolCall(
+                name=ctx.name,
+                arguments=dict(ctx.arguments),
+                display_arguments=dict(ctx.arguments_for_display),
+            )
+        )
         return
     _flush_read_only_batch()
     _print_tool_renderable(get_renderer(ctx.name).render_call(ctx))
@@ -139,7 +146,7 @@ def _on_tool_call_completed(event: Event) -> None:
 
     _flush_read_only_batch()
     if _consume_suppressed_update_file_result_diff(ctx):
-        path = str(ctx.arguments.get("file_path", "?"))
+        path = str(ctx.arguments_for_display.get("file_path", "?"))
         _print_tool_renderable(status_line("ok", "update_file", extra=path))
         return
     _print_tool_result(ctx)
@@ -324,14 +331,22 @@ def _flush_read_only_batch() -> None:
     if ok_entries:
         _print_tool_renderable(_render_read_only_batch(ok_entries))
     for entry in pending_entries:
-        ctx = ToolRenderContext(name=entry.name, arguments=entry.arguments)
+        ctx = ToolRenderContext(
+            name=entry.name,
+            arguments=entry.arguments,
+            display_arguments=entry.display_arguments,
+        )
         _print_tool_renderable(get_renderer(entry.name).render_call(ctx))
 
 
 def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
     if len(entries) == 1:
         entry = entries[0]
-        ctx = ToolRenderContext(name=entry.name, arguments=entry.arguments)
+        ctx = ToolRenderContext(
+            name=entry.name,
+            arguments=entry.arguments,
+            display_arguments=entry.display_arguments,
+        )
         return get_renderer(entry.name).render_call(ctx)
 
     head = Text()
@@ -372,21 +387,22 @@ def _read_only_tree_groups(entries: list[_ReadOnlyToolCall]) -> list[tuple[str, 
 
 
 def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
-    path = str(entry.arguments.get("file_path") or entry.arguments.get("path", ".") or ".")
+    arguments = entry.display_arguments or entry.arguments
+    path = str(arguments.get("file_path") or arguments.get("path", ".") or ".")
     if entry.name in _PATH_GROUP_TOOLS:
         parent = os_path.dirname(path)
         leaf = os_path.basename(path) or path
         return _ReadOnlyTreeItem(root=_tree_root(parent or "."), name=entry.name, detail=leaf)
     if entry.name == "list_directory":
-        depth = entry.arguments.get("depth", 1)
+        depth = arguments.get("depth", 1)
         detail = f"depth {depth}" if depth != 1 else ""
         return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=detail)
     if entry.name == "find_files":
-        include = str(entry.arguments.get("include", "*") or "*")
+        include = str(arguments.get("include", "*") or "*")
         detail = include if include != "*" else ""
         return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=detail)
     if entry.name == "grep":
-        pattern = str(entry.arguments.get("pattern", "") or "")
+        pattern = str(arguments.get("pattern", "") or "")
         return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=pattern)
     if entry.name == "git_status":
         return _ReadOnlyTreeItem(root="git", name="git_status")

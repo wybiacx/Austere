@@ -37,9 +37,9 @@ UserQuestionCallback = Callable[
     [ToolInvocation],
     AskUserQuestionResult | Awaitable[AskUserQuestionResult],
 ]
+DisplayPathMapper = Callable[[str], str | None]
 logger = logging.getLogger(__name__)
 _EXECUTION_CONTEXT_OUTPUT_LIMIT = 50_000
-_EXECUTION_CONTINUE_READ_LIMIT = 200
 _PERSISTED_FOREGROUND_OUTPUT_TOOLS = frozenset({"bash", "shell"})
 _PERSISTED_BACKGROUND_OUTPUT_TOOLS = frozenset({"bash_output", "shell_output"})
 
@@ -61,8 +61,8 @@ def _truncated_execution_text(text: str, *, tool_name: str, path: str, line: int
     if path:
         message += (
             f"\nFull {tool_name} output saved at: {path}"
-            "\nContinue reading with "
-            f'read_file(file_path="{path}", offset={line}, limit={_EXECUTION_CONTINUE_READ_LIMIT}).'
+            f"\nOutput was truncated around line {line}. "
+            f"Continue with read_file from offset={line} using a limit appropriate to the task."
         )
     else:
         message += f"\nFull {tool_name} output could not be saved to a durable run output file."
@@ -71,6 +71,15 @@ def _truncated_execution_text(text: str, *, tool_name: str, path: str, line: int
 
 def _background_output_text(status: str, output: str) -> str:
     return f"status: {status}\noutput:\n{output}"
+
+
+def _tool_output_label(tool_name: str) -> str:
+    label = tool_name.replace("_", "-").strip("-")
+    if not label:
+        label = "tool"
+    if not label.endswith("-output"):
+        label = f"{label}-output"
+    return label
 
 
 class ToolExecutor:
@@ -84,6 +93,7 @@ class ToolExecutor:
         mutation_recorder: WorkspaceMutationRecorder | None = None,
         checkpoint_id_provider: Callable[[], str] | None = None,
         output_store: ToolOutputStore | None = None,
+        display_path_mapper: DisplayPathMapper | None = None,
     ):
         self.provider = provider
         self.policy = policy or PolicySet()
@@ -93,6 +103,7 @@ class ToolExecutor:
         self.mutation_recorder = mutation_recorder
         self.checkpoint_id_provider = checkpoint_id_provider
         self.output_store = output_store
+        self.display_path_mapper = display_path_mapper
 
     def llm_tools(self) -> list[LLMToolSchema]:
         from austere.core.llm.messages import LLMToolSchema
@@ -115,6 +126,24 @@ class ToolExecutor:
             if definition.name == name:
                 return definition
         return None
+
+    def display_arguments(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        display_arguments = dict(arguments)
+        mapper = self.display_path_mapper
+        if mapper is None:
+            return display_arguments
+
+        for key in ("file_path", "path"):
+            value = display_arguments.get(key)
+            if not isinstance(value, str):
+                continue
+            try:
+                display_value = mapper(value)
+            except Exception:
+                display_value = None
+            if display_value:
+                display_arguments[key] = display_value
+        return display_arguments
 
     def _enrich_invocation(self, invocation: ToolInvocation) -> ToolInvocation:
         definition = self.definition(invocation.tool_name)
@@ -556,19 +585,23 @@ class ToolExecutor:
             "visible_output_chars": _EXECUTION_CONTEXT_OUTPUT_LIMIT,
         }
         stored_path = ""
+        stored_uri = ""
         if self.output_store is not None and invocation_id:
             try:
                 stored = self.output_store.write_text(
                     run_id=invocation.run_id,
                     invocation_id=invocation_id,
                     text=result.text,
+                    label=_tool_output_label(invocation.tool_name),
                 )
             except Exception as exc:
                 metadata["full_output_persist_error"] = str(exc)
             else:
                 stored_path = str(stored.path)
+                stored_uri = stored.uri
                 metadata.update(
                     {
+                        "full_output_uri": stored_uri,
                         "full_output_path": stored_path,
                         "full_output_chars": stored.chars,
                         "full_output_sha256": stored.sha256,
@@ -586,7 +619,7 @@ class ToolExecutor:
         visible_text = _truncated_execution_text(
             result.text,
             tool_name=invocation.tool_name,
-            path=stored_path,
+            path=stored_uri or stored_path,
             line=line,
             column=column,
         )
@@ -612,6 +645,7 @@ class ToolExecutor:
             return clean_result, clean_result
 
         stored_path = ""
+        stored_uri = ""
         metadata.update(
             {
                 "output_truncated_for_context": True,
@@ -624,13 +658,16 @@ class ToolExecutor:
                     run_id=invocation.run_id,
                     invocation_id=invocation_id,
                     text=output,
+                    label=_tool_output_label(invocation.tool_name),
                 )
             except Exception as exc:
                 metadata["full_output_persist_error"] = str(exc)
             else:
                 stored_path = str(stored.path)
+                stored_uri = stored.uri
                 metadata.update(
                     {
+                        "full_output_uri": stored_uri,
                         "full_output_path": stored_path,
                         "full_output_chars": stored.chars,
                         "full_output_sha256": stored.sha256,
@@ -648,7 +685,7 @@ class ToolExecutor:
         visible_output = _truncated_execution_text(
             output,
             tool_name=invocation.tool_name,
-            path=stored_path,
+            path=stored_uri or stored_path,
             line=line,
             column=column,
         )
@@ -690,29 +727,36 @@ class ToolExecutor:
                 "error": result.error,
                 "exit_code": result.exit_code,
                 "duration_ms": result.duration_ms,
+                "metadata": result.metadata,
             },
         )
 
     def _denied_event(self, invocation: ToolInvocation, result: ToolResult) -> ToolAuditEvent:
+        display_arguments = self.display_arguments(invocation.tool_name, invocation.arguments)
         return ToolAuditEvent(
             ToolAuditKind.TOOL_DENIED,
             {
                 "name": invocation.tool_name,
                 "arguments": invocation.arguments,
+                "display_arguments": display_arguments,
                 "status": result.status,
                 "text": result.text,
+                "metadata": result.metadata,
             },
         )
 
     def _completed_event(self, invocation: ToolInvocation, result: ToolResult) -> ToolAuditEvent:
         event_kind = ToolAuditKind.TOOL_DENIED if result.status == "denied" else ToolAuditKind.TOOL_CALL_COMPLETED
+        display_arguments = self.display_arguments(invocation.tool_name, invocation.arguments)
         return ToolAuditEvent(
             event_kind,
             {
                 "name": invocation.tool_name,
                 "arguments": invocation.arguments,
+                "display_arguments": display_arguments,
                 "status": result.status,
                 "text": result.text,
+                "metadata": result.metadata,
             },
         )
 

@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Protocol
+from urllib.parse import urlparse
+
+from austere.core.persistence.tool_outputs import ToolOutputStore
+from austere.core.resources.model import ResolvedResource, ResourceCapability, ResourceError, ResourceRef
+from austere.core.resources.tool_output import ToolOutputResourceHandler
+
+
+class ResourceHandler(Protocol):
+    namespace: str
+
+    def parse(self, uri: str) -> ResourceRef: ...
+
+    def resolve(self, uri: str, capability: ResourceCapability) -> ResolvedResource: ...
+
+    def display_uri_for_path(self, path: str | Path) -> str | None: ...
+
+
+class AustereResourceResolver:
+    def __init__(self, handlers: list[ResourceHandler] | None = None) -> None:
+        self._handlers = {handler.namespace: handler for handler in handlers or []}
+
+    @classmethod
+    def for_runtime(
+        cls,
+        *,
+        tool_output_store: ToolOutputStore | None,
+        current_run_id: Callable[[], str],
+    ) -> AustereResourceResolver:
+        return cls([ToolOutputResourceHandler(store=tool_output_store, current_run_id=current_run_id)])
+
+    def is_resource_uri(self, value: str) -> bool:
+        return urlparse(value).scheme == "austere"
+
+    def parse(self, uri: str) -> ResourceRef:
+        handler = self._handler_for_uri(uri)
+        return handler.parse(uri)
+
+    def resolve(self, uri: str, capability: ResourceCapability) -> ResolvedResource:
+        handler = self._handler_for_uri(uri)
+        return handler.resolve(uri, capability)
+
+    def display_uri_for_path(self, path: str | Path) -> str | None:
+        for handler in self._handlers.values():
+            display = handler.display_uri_for_path(path)
+            if display is not None:
+                return display
+        return None
+
+    def _handler_for_uri(self, uri: str) -> ResourceHandler:
+        parsed = urlparse(uri)
+        if parsed.scheme != "austere":
+            raise ResourceError(f"unsupported resource scheme: {parsed.scheme!r}")
+        handler = self._handlers.get(parsed.netloc)
+        if handler is None:
+            raise ResourceError(f"unsupported austere resource namespace: {parsed.netloc!r}")
+        return handler

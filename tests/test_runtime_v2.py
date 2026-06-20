@@ -29,6 +29,7 @@ from austere.core.persistence import (
     snapshot_run,
 )
 from austere.core.prompts.catalog import REACT_FINAL_ANSWER_PROMPT, REACT_IDENTITY_PROMPT
+from austere.core.resources import ResourceCapability, ResourceError
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import HumanStateKey, is_awaiting_human
 from austere.core.runtime.interrupts import (
@@ -766,6 +767,47 @@ def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
     assert restored.run.id == runtime.run.id
     assert llm_text(list(restored.memory.items())[0].content) == "persist me"
     assert [item.run_id for item in restored.list_saved_runs()] == [snapshot.run_id]
+
+
+def test_runtime_resource_resolver_tracks_loaded_run(tmp_path):
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store_path=tmp_path / "runs",
+    )
+    assert runtime.tool_output_store is not None
+    uri = "austere://tool-output/shared.txt"
+
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "first"}))
+    first = runtime.save_run()
+    first_path = runtime.tool_output_store.output_dir(first.run_id) / "shared.txt"
+    first_path.parent.mkdir(parents=True, exist_ok=True)
+    first_path.write_text("first run\n", encoding="utf-8")
+
+    runtime.clear_memory()
+    runtime.memory.append_message(llm_from_dict({"role": "user", "content": "second"}))
+    second = runtime.save_run()
+    second_path = runtime.tool_output_store.output_dir(second.run_id) / "shared.txt"
+    second_path.parent.mkdir(parents=True, exist_ok=True)
+    second_path.write_text("second run\n", encoding="utf-8")
+
+    runtime.load_run(first.run_id)
+    assert runtime.resource_resolver.resolve(uri, ResourceCapability.READ_TEXT).path == first_path
+
+    runtime.load_run(second.run_id)
+    assert runtime.resource_resolver.resolve(uri, ResourceCapability.READ_TEXT).path == second_path
+
+
+def test_runtime_resource_resolver_reports_memory_only_tool_outputs_unavailable():
+    from austere.app.factory import InMemoryRunStore
+
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        run_store=InMemoryRunStore(),
+    )
+
+    assert runtime.tool_output_store is None
+    with pytest.raises(ResourceError, match="durable tool output resources are not available"):
+        runtime.resource_resolver.resolve("austere://tool-output/x.txt", ResourceCapability.READ_TEXT)
 
 
 def test_runtime_save_run_preserves_user_attachment_content(tmp_path):

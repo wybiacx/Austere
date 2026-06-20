@@ -88,6 +88,8 @@ Tool use:
 - For file reads, edits, searches, and writes, prefer first-party filesystem
   tools over bash/shell commands such as cat, sed, awk, find, grep, echo >, or
   heredocs, unless command execution is clearly the right tool.
+- Filesystem tools may accept supported `austere://` internal resource URIs;
+  only use URI namespaces whose tool schema/results make them available.
 - For text search, prefer targeted search tools or `rg` over slower broad shell
   commands. Narrow long-output commands before running them when possible.
 - For read-only git inspection, prefer first-party git tools such as

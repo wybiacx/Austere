@@ -38,6 +38,7 @@ class ToolRenderContext:
 
     name: str
     arguments: dict[str, Any] = field(default_factory=dict)
+    display_arguments: dict[str, Any] = field(default_factory=dict)
     status: str = ""
     result_text: str = ""
     # 审批阶段由 ToolInvocation.preview 透传的只读预览（带真实行号 diff）。
@@ -49,12 +50,20 @@ class ToolRenderContext:
         args = payload.get("arguments", {})
         if not isinstance(args, dict):
             args = {}
+        display_args = payload.get("display_arguments", {})
+        if not isinstance(display_args, dict):
+            display_args = args
         return cls(
             name=str(payload.get("name", "") or "tool"),
             arguments=args,
+            display_arguments=display_args,
             status=str(payload.get("status", "") or ""),
             result_text=str(payload.get("text", "") or ""),
         )
+
+    @property
+    def arguments_for_display(self) -> dict[str, Any]:
+        return self.display_arguments or self.arguments
 
 
 # ── base / generic renderer ──────────────────────────────────────────────────
@@ -72,7 +81,7 @@ class ToolRenderer:
         head.append(f" {GLYPHS['label_sep']} ", style="muted")
         head.append(ctx.name, style="label.tool")
 
-        body = self._format_args(ctx.arguments)
+        body = self._format_args(ctx.arguments_for_display)
         return Group(head, Text(""), left_ruled(body, rule_style="left_rule.tool"))
 
     def render_result(self, ctx: ToolRenderContext) -> RenderableType | None:
@@ -96,7 +105,8 @@ class ToolRenderer:
     def render_approval_detail(self, ctx: ToolRenderContext) -> RenderableType:
         if not ctx.arguments:
             return Text("(no arguments)", style="muted")
-        pairs = [(key, _preview_value(ctx.arguments[key])) for key in ctx.arguments]
+        args = ctx.arguments_for_display
+        pairs = [(key, _preview_value(args[key])) for key in args]
         return key_value_lines(pairs, key_style="approval.key", val_style="approval.value")
 
     def approval_title_suffix(self, ctx: ToolRenderContext) -> str:
@@ -119,7 +129,7 @@ class ReadFileRenderer(ToolRenderer):
     quiet_result_on_ok = True
 
     def render_call(self, ctx):
-        path = str(ctx.arguments.get("file_path", "."))
+        path = str(ctx.arguments_for_display.get("file_path", "."))
         return _tool_head(self.name, path)
 
 
@@ -128,8 +138,9 @@ class FindFilesRenderer(ToolRenderer):
     quiet_result_on_ok = True
 
     def render_call(self, ctx):
-        path = str(ctx.arguments.get("path", "."))
-        include = str(ctx.arguments.get("include", "*"))
+        args = ctx.arguments_for_display
+        path = str(args.get("path", "."))
+        include = str(args.get("include", "*"))
         if include != "*":
             path = f"{path} ({include})"
         return _tool_head(self.name, path)
@@ -140,8 +151,9 @@ class ListDirectoryRenderer(ToolRenderer):
     quiet_result_on_ok = True
 
     def render_call(self, ctx):
-        path = str(ctx.arguments.get("path", "."))
-        depth = ctx.arguments.get("depth", 1)
+        args = ctx.arguments_for_display
+        path = str(args.get("path", "."))
+        depth = args.get("depth", 1)
         if depth != 1:
             path = f"{path} (depth {depth})"
         return _tool_head(self.name, path)
@@ -164,18 +176,18 @@ class FileInfoRenderer(ToolRenderer):
     quiet_result_on_ok = True
 
     def render_call(self, ctx):
-        return _tool_head(self.name, str(ctx.arguments.get("file_path", ".")))
+        return _tool_head(self.name, str(ctx.arguments_for_display.get("file_path", ".")))
 
 
 class WriteFileRenderer(ToolRenderer):
     name = "write_file"
 
     def render_call(self, ctx):
-        path = str(ctx.arguments.get("file_path", "?"))
+        path = str(ctx.arguments_for_display.get("file_path", "?"))
         return _tool_head(self.name, path)
 
     def render_approval_detail(self, ctx):
-        path = str(ctx.arguments.get("file_path", "?"))
+        path = str(ctx.arguments_for_display.get("file_path", "?"))
         content = ctx.arguments.get("content")
         if not isinstance(content, str):
             return Text("missing argument: content", style="danger")
@@ -198,12 +210,12 @@ class WriteFileRenderer(ToolRenderer):
         return Group(header, Text(""), _capped_code(content, _guess_lang(path)))
 
     def approval_title_suffix(self, ctx):
-        return str(ctx.arguments.get("file_path", "") or "")
+        return str(ctx.arguments_for_display.get("file_path", "") or "")
 
     def render_result(self, ctx):
         if ctx.status != "ok":
             return _result_block("write_file", ctx.status, ctx.result_text, kind="error")
-        path = str(ctx.arguments.get("file_path", "?"))
+        path = str(ctx.arguments_for_display.get("file_path", "?"))
         return status_line("ok", "write_file", extra=path)
 
 
@@ -211,11 +223,11 @@ class UpdateFileRenderer(ToolRenderer):
     name = "update_file"
 
     def render_call(self, ctx):
-        path = str(ctx.arguments.get("file_path", "?"))
+        path = str(ctx.arguments_for_display.get("file_path", "?"))
         return _tool_head(self.name, path)
 
     def render_approval_detail(self, ctx):
-        path = str(ctx.arguments.get("file_path", "?"))
+        path = str(ctx.arguments_for_display.get("file_path", "?"))
         old_string = ctx.arguments.get("old_string")
         if not isinstance(old_string, str) or not old_string:
             return Text("missing argument: old_string", style="danger")
@@ -241,12 +253,12 @@ class UpdateFileRenderer(ToolRenderer):
         return Group(header, Text(""), _render_review_diff(diff, lang=_guess_lang(path)))
 
     def approval_title_suffix(self, ctx):
-        return str(ctx.arguments.get("file_path", "") or "")
+        return str(ctx.arguments_for_display.get("file_path", "") or "")
 
     def render_result(self, ctx):
         if ctx.status != "ok":
             return _result_block("update_file", ctx.status, ctx.result_text, kind="error")
-        path = str(ctx.arguments.get("file_path", "?"))
+        path = str(ctx.arguments_for_display.get("file_path", "?"))
         return _render_update_diff_result("update_file", path, ctx.result_text)
 
 
@@ -254,7 +266,7 @@ class PreviewUpdateFileRenderer(ToolRenderer):
     name = "preview_update_file"
 
     def render_call(self, ctx):
-        path = str(ctx.arguments.get("file_path", "?"))
+        path = str(ctx.arguments_for_display.get("file_path", "?"))
         return _tool_head(self.name, path)
 
     def render_result(self, ctx):

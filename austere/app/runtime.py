@@ -33,6 +33,7 @@ from austere.core.persistence import (
 )
 from austere.core.prompts.model import PromptLayer
 from austere.core.prompts.profiles import compact_profile, react_profile
+from austere.core.resources import AustereResourceResolver
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.human import (
     clear_human_state,
@@ -132,6 +133,7 @@ class AgentRuntimeV2:
     approval_callback: object = field(init=False, default=None)
     bash_approval_prefix_store: BashApprovalPrefixStore = field(init=False)
     tool_output_store: ToolOutputStore | None = field(init=False, default=None)
+    resource_resolver: AustereResourceResolver = field(init=False)
     _active_configs: list[MCPServerConfig] = field(init=False, default_factory=list)
     latest_run_used_workspace_fallback: bool = field(init=False, default=False)
     _active_checkpoint_id: str = field(init=False, default="")
@@ -150,6 +152,10 @@ class AgentRuntimeV2:
             self.tool_journal = self._build_tool_journal()
         self.run = self._new_run()
         self.memory = self.run.memory
+        self.resource_resolver = AustereResourceResolver.for_runtime(
+            tool_output_store=self.tool_output_store,
+            current_run_id=lambda: self.run.id,
+        )
 
     @staticmethod
     def _new_memory() -> MemoryStore:
@@ -174,6 +180,7 @@ class AgentRuntimeV2:
                 env_allow=self.env_allow,
                 trust=self._effective_tool_trust(),
                 readonly_roots_provider=self._filesystem_readonly_roots,
+                resource_resolver=self.resource_resolver,
             )
         )
         providers: list[ToolProvider] = [first_party]
@@ -191,6 +198,7 @@ class AgentRuntimeV2:
             mutation_recorder=self.run_store,
             checkpoint_id_provider=self.active_checkpoint_id,
             output_store=self.tool_output_store,
+            display_path_mapper=self.resource_resolver.display_uri_for_path,
         )
 
     def remember_bash_approval_prefix(self, invocation: ToolInvocation) -> str:

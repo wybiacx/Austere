@@ -218,6 +218,7 @@ def _print_memory_replay(view: ReplayView) -> None:
                 ToolRenderContext(
                     name=entry.tool_name,
                     arguments=entry.arguments,
+                    display_arguments=entry.display_arguments,
                     status=entry.status,
                     result_text=entry.text,
                 )

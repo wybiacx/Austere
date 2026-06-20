@@ -17,6 +17,7 @@ from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.tool_node import ToolNode
 from austere.core.persistence.tool_outputs import ToolOutputStore
+from austere.core.resources import AustereResourceResolver, ResourceCapability, ResourceError
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
@@ -532,16 +533,25 @@ async def test_executor_persists_long_execution_output_and_returns_readable_trun
         )
     )
 
-    outcome = await executor.execute(invocation, invocation_id=invocation_id)
+    events = []
+    outcome = await executor.execute(invocation, invocation_id=invocation_id, audit=events.append)
 
     assert outcome.result.text.startswith(full_output[:50_000])
     assert "[output truncated for context at 50000 chars" in outcome.result.text
     assert f"Full {tool_name} output saved at:" in outcome.result.text
-    assert "Continue reading with read_file(" in outcome.result.text
+    assert "austere://tool-output/" in outcome.result.text
     metadata = outcome.result.metadata
     assert metadata["output_truncated_for_context"] is True
     assert metadata["continue_read_offset"] == metadata["truncation_line"]
+    assert f"Output was truncated around line {metadata['truncation_line']}" in outcome.result.text
+    assert f"from offset={metadata['truncation_line']}" in outcome.result.text
+    assert "limit appropriate to the task" in outcome.result.text
+    assert "limit=200" not in outcome.result.text
     full_path = metadata["full_output_path"]
+    full_uri = metadata["full_output_uri"]
+    assert full_uri.startswith(f"austere://tool-output/{tool_name}-output-")
+    assert len(os.path.basename(full_path)) == len(f"{tool_name}-output-") + 12 + len(".txt")
+    assert full_path not in outcome.result.text
     assert os.path.exists(full_path)
     assert open(full_path, encoding="utf-8").read() == full_output
     record = journal.get(invocation_id)
@@ -550,6 +560,12 @@ async def test_executor_persists_long_execution_output_and_returns_readable_trun
     assert record.result.text == outcome.result.text
     assert record.result.metadata["full_output_sha256"] == metadata["full_output_sha256"]
     assert record.result.data is None
+    invocation_completed = next(event for event in events if event.kind == ToolAuditKind.TOOL_INVOCATION_COMPLETED)
+    call_completed = next(event for event in events if event.kind == ToolAuditKind.TOOL_CALL_COMPLETED)
+    assert invocation_completed.payload["metadata"]["full_output_uri"] == full_uri
+    assert invocation_completed.payload["metadata"]["full_output_path"] == full_path
+    assert call_completed.payload["metadata"]["full_output_uri"] == full_uri
+    assert call_completed.payload["metadata"]["full_output_path"] == full_path
 
 
 def test_tool_output_store_avoids_sanitized_invocation_id_collisions(tmp_path):
@@ -559,8 +575,58 @@ def test_tool_output_store_avoids_sanitized_invocation_id_collisions(tmp_path):
     second = store.write_text(run_id="run_collision", invocation_id="run:step:a?b:1", text="second")
 
     assert first.path != second.path
+    assert first.uri.startswith("austere://tool-output/")
+    assert second.uri.startswith("austere://tool-output/")
+    assert first.path.name.startswith("tool-output-")
+    assert second.path.name.startswith("tool-output-")
+    assert len(first.path.name) == len("tool-output-") + 12 + len(".txt")
     assert first.path.read_text(encoding="utf-8") == "first"
     assert second.path.read_text(encoding="utf-8") == "second"
+
+
+def test_tool_output_resource_resolver_validates_and_resolves_current_run(tmp_path):
+    store = ToolOutputStore(tmp_path / "runs")
+    current_run = {"id": "run_resources"}
+    stored = store.write_text(run_id=current_run["id"], invocation_id="call_1", text="alpha\n")
+    dotted = store.output_dir(current_run["id"]) / "a..b.txt"
+    dotted.write_text("dotted\n", encoding="utf-8")
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=store,
+        current_run_id=lambda: current_run["id"],
+    )
+
+    resolved = resolver.resolve(stored.uri, ResourceCapability.READ_TEXT)
+    root = resolver.resolve("austere://tool-output/", ResourceCapability.LIST)
+
+    assert resolved.path == stored.path
+    assert resolved.readonly is True
+    assert root.path == store.output_dir(current_run["id"])
+    assert resolver.display_uri_for_path(stored.path) == stored.uri
+    assert resolver.resolve("austere://tool-output/a..b.txt", ResourceCapability.READ_TEXT).path == dotted
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "file://tool-output/x.txt",
+        "austere://memory/x.txt",
+        "austere://tool-output/x.txt?download=1",
+        "austere://tool-output/x.txt#part",
+        "austere://tool-output/",
+        "austere://tool-output/a/b.txt",
+        "austere://tool-output/a\\b.txt",
+        "austere://tool-output/..",
+        "austere://tool-output/a\x00b.txt",
+    ],
+)
+def test_tool_output_resource_resolver_rejects_invalid_file_reads(tmp_path, uri):
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: "run_resources",
+    )
+
+    with pytest.raises(ResourceError):
+        resolver.resolve(uri, ResourceCapability.READ_TEXT)
 
 
 @pytest.mark.asyncio
@@ -612,11 +678,16 @@ async def test_executor_persists_long_background_output_chunk_without_status_hea
 
     assert outcome.result.text.startswith("status: running\noutput:\n" + full_output[:50_000])
     assert f"Full {tool_name} output saved at:" in outcome.result.text
+    assert "austere://tool-output/" in outcome.result.text
     metadata = outcome.result.metadata
     assert metadata["background_status"] == "running"
     assert metadata["output_truncated_for_context"] is True
     assert "execution_output" not in metadata
     full_path = metadata["full_output_path"]
+    full_uri = metadata["full_output_uri"]
+    assert full_uri.startswith(f"austere://tool-output/{tool_name.replace('_', '-')}-")
+    assert len(os.path.basename(full_path)) == len(f"{tool_name.replace('_', '-')}-") + 12 + len(".txt")
+    assert full_path not in outcome.result.text
     assert open(full_path, encoding="utf-8").read() == full_output
     assert not open(full_path, encoding="utf-8").read().startswith("status:")
     record = journal.get(invocation_id)
@@ -660,6 +731,87 @@ async def test_executor_keeps_short_background_output_status_first_without_persi
     assert "output_truncated_for_context" not in outcome.result.metadata
     assert "full_output_path" not in outcome.result.metadata
     assert not (tmp_path / "runs" / invocation.run_id / "tool_outputs").exists()
+
+
+@pytest.mark.asyncio
+async def test_filesystem_tools_support_tool_output_resource_uris(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = ToolOutputStore(tmp_path / "runs")
+    run_id = "run_uri_fs"
+    first = store.write_text(run_id=run_id, invocation_id="bash_one", text="alpha\nneedle one\n")
+    second = store.write_text(run_id=run_id, invocation_id="bash_two", text="needle two\n")
+    resolver = AustereResourceResolver.for_runtime(tool_output_store=store, current_run_id=lambda: run_id)
+    provider = build_first_party_provider(
+        FirstPartyToolConfig(
+            tool_mode="host",
+            workspace=[str(workspace)],
+            resource_resolver=resolver,
+        )
+    )
+
+    read_result = await provider.invoke("read_file", {"file_path": first.uri, "offset": 2, "limit": 1})
+    grep_file_result = await provider.invoke("grep", {"path": first.uri, "pattern": "needle", "literal": True})
+    grep_root_result = await provider.invoke("grep", {"path": "austere://tool-output/", "pattern": "needle"})
+    find_result = await provider.invoke("find_files", {"path": "austere://tool-output/", "include": "*.txt"})
+    find_file_result = await provider.invoke("find_files", {"path": first.uri, "include": "*.txt"})
+    list_result = await provider.invoke("list_directory", {"path": "austere://tool-output/"})
+    list_file_result = await provider.invoke("list_directory", {"path": first.uri})
+    info_result = await provider.invoke("file_info", {"file_path": first.uri})
+
+    assert "2\tneedle one" in read_result.text
+    assert json.loads(grep_file_result.text)["match_count_returned"] == 1
+    assert json.loads(grep_root_result.text)["match_count_returned"] == 2
+    assert {item["path"] for item in json.loads(find_result.text)["results"]} == {str(first.path), str(second.path)}
+    assert json.loads(find_file_result.text)["results"] == [
+        {"path": str(first.path), "relative_path": first.path.name, "type": "file"}
+    ]
+    assert first.path.name in list_result.text
+    assert second.path.name in list_result.text
+    assert "not a directory" in list_file_result.text
+    assert json.loads(info_result.text)["path"] == str(first.path)
+
+
+@pytest.mark.asyncio
+async def test_filesystem_tools_reject_tool_output_resource_writes(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    store = ToolOutputStore(tmp_path / "runs")
+    run_id = "run_uri_write"
+    stored = store.write_text(run_id=run_id, invocation_id="bash_one", text="alpha\n")
+    resolver = AustereResourceResolver.for_runtime(tool_output_store=store, current_run_id=lambda: run_id)
+    provider = build_first_party_provider(
+        FirstPartyToolConfig(
+            tool_mode="host",
+            workspace=[str(workspace)],
+            resource_resolver=resolver,
+        )
+    )
+
+    write_result = await provider.invoke("write_file", {"file_path": stored.uri, "content": "changed"})
+    update_result = await provider.invoke(
+        "update_file",
+        {"file_path": stored.uri, "old_string": "alpha", "new_string": "changed"},
+    )
+    preview_update_result = await provider.invoke(
+        "preview_update_file",
+        {"file_path": stored.uri, "old_string": "alpha", "new_string": "changed"},
+    )
+    preview_write = await provider.preview("write_file", {"file_path": stored.uri, "content": "changed"})
+    preflight = await provider.preflight(
+        "update_file",
+        {"file_path": stored.uri, "old_string": "alpha", "new_string": "changed"},
+    )
+
+    assert "does not support write_text" in write_result.text
+    assert "does not support write_text" in update_result.text
+    assert "does not support write_text" in preview_update_result.text
+    assert preview_write is not None
+    assert "does not support write_text" in preview_write.error
+    assert preflight is not None
+    assert preflight.status == "invalid"
+    assert "does not support write_text" in preflight.message
+    assert stored.path.read_text(encoding="utf-8") == "alpha\n"
 
 
 @pytest.mark.asyncio
@@ -836,6 +988,130 @@ async def test_m2_tool_completed_event_preserves_arguments_for_tui_rendering():
     completed = [event for event in events if event.kind.value == EventKind.TOOL_CALL_COMPLETED.value]
     assert completed
     assert completed[-1].payload["arguments"] == {"command": "hello"}
+    assert completed[-1].payload["display_arguments"] == {"command": "hello"}
+
+
+def test_executor_display_arguments_maps_paths_without_mutating(tmp_path):
+    original = {"file_path": str(tmp_path / "out.txt"), "content": "body"}
+    executor = ToolExecutor(
+        _provider(),
+        display_path_mapper=lambda path: "austere://tool-output/out.txt" if path == original["file_path"] else None,
+    )
+
+    display = executor.display_arguments("write_file", original)
+
+    assert display == {"file_path": "austere://tool-output/out.txt", "content": "body"}
+    assert original == {"file_path": str(tmp_path / "out.txt"), "content": "body"}
+
+
+@pytest.mark.asyncio
+async def test_tool_events_include_display_arguments_and_metadata(tmp_path):
+    output_path = str(tmp_path / "output.txt")
+    provider = LocalToolProvider()
+    provider.register(
+        "read_file",
+        "Read file.",
+        {"type": "object", "properties": {"file_path": {"type": "string"}}},
+        lambda file_path: ToolResult(status="ok", text="contents", metadata={"full_output_path": output_path}),
+    )
+    executor = ToolExecutor(
+        provider,
+        display_path_mapper=lambda path: "austere://tool-output/output.txt" if path == output_path else None,
+    )
+    events = []
+
+    await executor.execute(
+        ToolInvocation(
+            tool_name="read_file",
+            arguments={"file_path": output_path},
+            run_id="run-display",
+            node_id="tools",
+            step_id="step-display",
+            tool_call_id="call-display",
+        ),
+        audit=events.append,
+    )
+
+    invocation_completed = next(event for event in events if event.kind == ToolAuditKind.TOOL_INVOCATION_COMPLETED)
+    call_completed = next(event for event in events if event.kind == ToolAuditKind.TOOL_CALL_COMPLETED)
+    assert call_completed.payload["arguments"] == {"file_path": output_path}
+    assert call_completed.payload["display_arguments"] == {"file_path": "austere://tool-output/output.txt"}
+    assert invocation_completed.payload["metadata"]["full_output_path"] == output_path
+    assert call_completed.payload["metadata"]["full_output_path"] == output_path
+
+
+@pytest.mark.asyncio
+async def test_denied_tool_event_includes_display_arguments(tmp_path):
+    output_path = str(tmp_path / "output.txt")
+    policy = PolicySet(
+        [
+            PolicyRule(
+                decision=PolicyDecision.DENY,
+                tool_names=frozenset({"read_file"}),
+                reason="blocked",
+                name="deny_read_file",
+            )
+        ]
+    )
+    executor = ToolExecutor(
+        _provider(),
+        policy=policy,
+        display_path_mapper=lambda path: "austere://tool-output/output.txt" if path == output_path else None,
+    )
+    events = []
+
+    await executor.execute(
+        ToolInvocation(
+            tool_name="read_file",
+            arguments={"file_path": output_path},
+            run_id="run-display",
+            node_id="tools",
+            step_id="step-display",
+            tool_call_id="call-display",
+        ),
+        audit=events.append,
+    )
+
+    denied = next(event for event in events if event.kind == ToolAuditKind.TOOL_DENIED)
+    assert denied.payload["arguments"] == {"file_path": output_path}
+    assert denied.payload["display_arguments"] == {"file_path": "austere://tool-output/output.txt"}
+    assert denied.payload["metadata"]["policy_rule"] == "deny_read_file"
+
+
+@pytest.mark.asyncio
+async def test_tool_node_started_event_includes_display_arguments(tmp_path):
+    output_path = str(tmp_path / "output.txt")
+    provider = LocalToolProvider()
+    provider.register(
+        "read_file",
+        "Read file.",
+        {"type": "object", "properties": {"file_path": {"type": "string"}}},
+        lambda file_path: "contents",
+    )
+    executor = ToolExecutor(
+        provider,
+        display_path_mapper=lambda path: "austere://tool-output/output.txt" if path == output_path else None,
+    )
+    events = []
+    run = Run(id="run-display", memory=MemoryStore())
+    run.state.pending_tool_calls = [
+        ToolCall(id="call_1", name="read_file", arguments=json.dumps({"file_path": output_path}))
+    ]
+    ctx = NodeContext(
+        window=await GraphEngine().context_builder.build(run.memory, node_id="tools", run_id=run.id),
+        memory=run.memory,
+        state=run.state,
+        run_id=run.id,
+        step_id="step-display",
+        node_id="tools",
+        emit=lambda kind, payload: events.append((kind, payload)),
+    )
+
+    await ToolNode("tools", executor).run(ctx)
+
+    started_payload = next(payload for kind, payload in events if kind == EventKind.TOOL_CALL_STARTED)
+    assert started_payload["arguments"] == {"file_path": output_path}
+    assert started_payload["display_arguments"] == {"file_path": "austere://tool-output/output.txt"}
 
 
 @pytest.mark.asyncio

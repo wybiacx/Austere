@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from austere.core.resources import AustereResourceResolver
 from austere.core.tools.execution import build_execution_provider
 from austere.core.tools.filesystem import build_filesystem_provider
 from austere.core.tools.git import build_git_provider
@@ -20,6 +21,7 @@ class FirstPartyToolConfig:
     env_allow: list[str] = field(default_factory=list)
     trust: bool = False
     readonly_roots_provider: Callable[[], list[str]] | None = None
+    resource_resolver: AustereResourceResolver | None = None
 
 
 def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolProvider:
@@ -30,6 +32,7 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
             mode=config.tool_mode,
             workspace=config.workspace,
             readonly_roots_provider=config.readonly_roots_provider,
+            resource_resolver=config.resource_resolver,
         ),
         build_execution_provider(
             mode=config.tool_mode,

@@ -153,6 +153,7 @@ class ReplayMessage:
 class ReplayToolResult:
     tool_name: str
     arguments: dict[str, Any]
+    display_arguments: dict[str, Any]
     status: str
     text: str
     provider: str = ""
@@ -496,6 +497,10 @@ def _build_memory_replay_view(
                     ReplayToolResult(
                         tool_name=observation.tool_name,
                         arguments=dict(observation.arguments),
+                        display_arguments=_display_arguments_from_result(
+                            dict(observation.arguments),
+                            observation.result,
+                        ),
                         status=observation.result.status,
                         text=observation.result.text or observation.result.error or "",
                         provider=record.provider if record is not None else "",
@@ -643,12 +648,17 @@ def _synthetic_tool_events(
 
     result = observation.result
     arguments = dict(observation.arguments)
+    display_arguments = _display_arguments_from_result(arguments, result)
     started = Event(
         run_id=str(metadata.get("run_id") or run.id),
         step_id=str(metadata.get("step_id") or (record.step_id if record is not None else "")),
         node_id=str(metadata.get("node_id") or (record.node_id if record is not None else "tools")),
         kind=EventKind.TOOL_CALL_STARTED,
-        payload={"name": observation.tool_name, "arguments": arguments},
+        payload={
+            "name": observation.tool_name,
+            "arguments": arguments,
+            "display_arguments": display_arguments,
+        },
         ts=ts,
     )
     terminal_kind = EventKind.TOOL_DENIED if result.status == "denied" else EventKind.TOOL_CALL_COMPLETED
@@ -665,6 +675,8 @@ def _synthetic_tool_events(
             "error": result.error,
             "exit_code": result.exit_code,
             "duration_ms": result.duration_ms,
+            "metadata": result.metadata,
+            "display_arguments": display_arguments,
         },
         ts=ts,
     )
@@ -678,12 +690,17 @@ def _synthetic_tool_record_events(run: Run, record: ToolInvocationRecord) -> lis
         return []
 
     ts = _record_replay_ts(record)
+    display_arguments = _display_arguments_from_result(dict(record.arguments), record.result)
     started = Event(
         run_id=record.run_id or run.id,
         step_id=record.step_id,
         node_id=record.node_id or "tools",
         kind=EventKind.TOOL_CALL_STARTED,
-        payload={"name": record.tool_name, "arguments": dict(record.arguments)},
+        payload={
+            "name": record.tool_name,
+            "arguments": dict(record.arguments),
+            "display_arguments": display_arguments,
+        },
         ts=record.started_at or record.created_at or ts,
     )
     terminal_kind = EventKind.TOOL_DENIED if record.result.status == "denied" else EventKind.TOOL_CALL_COMPLETED
@@ -700,10 +717,27 @@ def _synthetic_tool_record_events(run: Run, record: ToolInvocationRecord) -> lis
             "error": record.result.error,
             "exit_code": record.result.exit_code,
             "duration_ms": record.result.duration_ms,
+            "metadata": record.result.metadata,
+            "display_arguments": display_arguments,
         },
         ts=ts,
     )
     return [started, terminal]
+
+
+def _display_arguments_from_result(arguments: dict[str, Any], result) -> dict[str, Any]:
+    display_arguments = dict(arguments)
+    metadata = getattr(result, "metadata", None)
+    if not isinstance(metadata, dict):
+        return display_arguments
+    full_output_path = metadata.get("full_output_path")
+    full_output_uri = metadata.get("full_output_uri")
+    if not isinstance(full_output_path, str) or not isinstance(full_output_uri, str):
+        return display_arguments
+    for key in ("file_path", "path"):
+        if display_arguments.get(key) == full_output_path:
+            display_arguments[key] = full_output_uri
+    return display_arguments
 
 
 def _synthetic_unknown_tool_event(run: Run, record: ToolInvocationRecord) -> Event:
@@ -733,6 +767,7 @@ def _replay_tool_entry_from_record(record: ToolInvocationRecord) -> ReplayToolRe
     return ReplayToolResult(
         tool_name=record.tool_name,
         arguments=dict(record.arguments),
+        display_arguments=_display_arguments_from_result(dict(record.arguments), result),
         status=status,
         text=text,
         provider=record.provider,

@@ -20,6 +20,26 @@ Austere 已经有多类由运行时管理、但不属于用户 workspace 的资�
 - 保持 workspace 语义干净：内部资源不参与 cwd、AGENTS 扫描、resume workspace 匹配。
 - 让每个 namespace 明确声明自己的 scope、权限和可用能力。
 
+## 当前实现状态
+
+v1 已实现并硬化的范围：
+
+- `austere://tool-output/<basename>` 和 `austere://tool-output/`。
+- 新输出文件名使用短格式 `<tool>-output-<digest12>.txt`，例如 `bash-output-b49184e50d02.txt`。
+- first-party local filesystem 工具支持按 capability 读取、搜索、列出和查询 metadata。
+- 写类 filesystem 工具拒绝 `tool-output` URI。
+- 长 `bash` / `shell` / background output 的用户可见提示优先使用 `full_output_uri`。
+- tool event payload 保留原始 `arguments`，并提供 display-only `display_arguments` 给 TUI/replay 使用。
+- result metadata/journal 保留真实 `full_output_path` 以及短 `full_output_uri`。
+
+仍未实现：
+
+- `austere://memory/...`
+- `austere://artifact/...`
+- `austere://object/...`
+- 跨 run URI
+- 外部 MCP filesystem server 的 run-scoped resource context
+
 ## URI 模型
 
 基础格式：
@@ -258,11 +278,16 @@ Continue reading with read_file(file_path="austere://tool-output/bash-output-b49
 TUI 渲染应使用资源 resolver 的 display 规则：
 
 - 如果某个绝对路径能映射为 `austere://tool-output/<name>`，展示 URI。
-- 不修改实际 tool call 参数。
+- 不修改实际 tool call 参数；事件 payload 中 `arguments` 保留原始参数。
+- 使用 display-only `display_arguments` 渲染普通界面和 read-only batch tree。
 - 不修改持久化 memory。
 - debug/metadata 视图仍可显示真实绝对路径。
 
 这样普通界面短而稳定，审计信息仍完整。
+
+外部 MCP filesystem server 当前没有 loaded-run context。未配置 resolver 时，
+`austere://tool-output/...` 应报告 unsupported resource URI，而不是把 URI 当作
+宿主机路径解析。
 
 ## 未来 Memory Namespace
 

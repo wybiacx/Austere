@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TypeVar
 
 from austere.core.persistence.checkpoint import FileMutationOperation, WorkspaceMutation
+from austere.core.resources import AustereResourceResolver, ResourceCapability, ResourceError
 from austere.core.tools.execution_context import get_tool_execution_context
 from austere.core.tools.preview import ToolPreflight, ToolPreview
 from austere.core.tools.result import ToolResult
@@ -40,6 +41,7 @@ class _FilesystemState:
     workspace: list[str] = field(default_factory=list)
     readonly_roots: list[str] = field(default_factory=list)
     readonly_roots_provider: Callable[[], list[str]] | None = None
+    resource_resolver: AustereResourceResolver | None = None
     sandbox_root: str | None = None
 
 
@@ -80,6 +82,7 @@ class FilesystemToolset:
         workspace: list[str] | None = None,
         readonly_roots: list[str] | None = None,
         readonly_roots_provider: Callable[[], list[str]] | None = None,
+        resource_resolver: AustereResourceResolver | None = None,
     ) -> None:
         self._state = _FilesystemState()
         _apply_config(
@@ -88,6 +91,7 @@ class FilesystemToolset:
             workspace=workspace,
             readonly_roots=readonly_roots,
             readonly_roots_provider=readonly_roots_provider,
+            resource_resolver=resource_resolver,
         )
 
     def _call(self, func: Callable[..., T], *args, **kwargs) -> T:
@@ -236,11 +240,13 @@ def _apply_config(
     workspace: list[str] | None = None,
     readonly_roots: list[str] | None = None,
     readonly_roots_provider: Callable[[], list[str]] | None = None,
+    resource_resolver: AustereResourceResolver | None = None,
 ) -> None:
     _cleanup_state(state)
     state.mode = mode
     state.readonly_roots = _normalize_workspace_paths(readonly_roots or [])
     state.readonly_roots_provider = readonly_roots_provider
+    state.resource_resolver = resource_resolver
     if mode == "host":
         if not workspace:
             raise ValueError("workspace is required for filesystem host mode")
@@ -255,6 +261,7 @@ def configure(
     workspace: list[str] | None = None,
     readonly_roots: list[str] | None = None,
     readonly_roots_provider: Callable[[], list[str]] | None = None,
+    resource_resolver: AustereResourceResolver | None = None,
 ) -> None:
     _apply_config(
         _default_state,
@@ -262,6 +269,7 @@ def configure(
         workspace=workspace,
         readonly_roots=readonly_roots,
         readonly_roots_provider=readonly_roots_provider,
+        resource_resolver=resource_resolver,
     )
 
 
@@ -343,13 +351,42 @@ def _is_inside(path: str, root: str) -> bool:
         return False
 
 
-def _resolve(path: str, *, allow_readonly: bool = False) -> str:
+def _is_resource_uri(path: str) -> bool:
+    return path.startswith("austere://")
+
+
+def _resolve_resource_uri(path: str, capability: ResourceCapability) -> str:
+    state = _state_var.get()
+    resolver = state.resource_resolver
+    if resolver is None:
+        raise PermissionError("Austere resource URIs are not supported by this filesystem tool")
+    try:
+        resolved = resolver.resolve(path, capability)
+    except ResourceError as exc:
+        raise PermissionError(str(exc)) from exc
+    if resolved.path is None:
+        raise PermissionError(f"resource {path!r} is not backed by a filesystem path")
+    return str(resolved.path)
+
+
+def _resolve(
+    path: str,
+    *,
+    allow_readonly: bool = False,
+    resource_capability: ResourceCapability | None = None,
+) -> str:
     """Resolve path with full symlink resolution, checking workspace bounds.
 
     In host mode, relative paths are resolved against the first workspace
     directory (not the process CWD), so the workspace behaves as the agent's
     effective working directory for file operations.
     """
+    if _is_resource_uri(path):
+        capability = resource_capability or (
+            ResourceCapability.READ_TEXT if allow_readonly else ResourceCapability.WRITE_TEXT
+        )
+        return _resolve_resource_uri(path, capability)
+
     _validate_user_path(path)
     expanded = _PATH.expanduser(path)
     state = _state_var.get()
@@ -454,7 +491,7 @@ def find_files(
         return "Error: max_depth must be >= 1"
 
     try:
-        safe_path = _resolve(path, allow_readonly=True)
+        safe_path = _resolve(path, allow_readonly=True, resource_capability=ResourceCapability.LIST)
     except PermissionError as e:
         return f"Error: {e}"
 
@@ -534,11 +571,11 @@ def read_file(file_path: str, offset: int = 0, limit: int = -1) -> str:
         offset = 1
 
     expanded = os.path.expanduser(file_path)
-    if not os.path.isabs(expanded):
+    if not _is_resource_uri(file_path) and not os.path.isabs(expanded):
         return f"Error: absolute path required. Received: {file_path!r}"
 
     try:
-        safe_path = _resolve(file_path, allow_readonly=True)
+        safe_path = _resolve(file_path, allow_readonly=True, resource_capability=ResourceCapability.READ_TEXT)
     except PermissionError as e:
         return f"Error: {e}"
 
@@ -682,7 +719,7 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
         encoding: File encoding, defaults to 'utf-8'.
     """
     expanded = os.path.expanduser(file_path)
-    if not os.path.isabs(expanded):
+    if not _is_resource_uri(file_path) and not os.path.isabs(expanded):
         error = f"Error: absolute path required. Received: {file_path!r}"
         return _rollback_no_change_result(error)
 
@@ -788,7 +825,7 @@ def _prepare_replace(
         )
 
     expanded = os.path.expanduser(file_path)
-    if not os.path.isabs(expanded):
+    if not _is_resource_uri(file_path) and not os.path.isabs(expanded):
         preview = ToolPreview(
             tool="update_file",
             path=file_path,
@@ -1023,7 +1060,7 @@ def list_directory(path: str = ".", depth: int = 1) -> str:
         return "Error: depth must be between 1 and 3"
 
     try:
-        safe_path = _resolve(path, allow_readonly=True)
+        safe_path = _resolve(path, allow_readonly=True, resource_capability=ResourceCapability.LIST)
     except PermissionError as e:
         return f"Error: {e}"
 
@@ -1099,7 +1136,7 @@ def grep(
         return "Error: context_lines must be >= 0"
 
     try:
-        safe_path = _resolve(path, allow_readonly=True)
+        safe_path = _resolve(path, allow_readonly=True, resource_capability=ResourceCapability.SEARCH_TEXT)
     except PermissionError as e:
         return f"Error: {e}"
 
@@ -1280,7 +1317,7 @@ def file_info(file_path: str) -> str:
         file_path: Absolute path to the file or directory.
     """
     try:
-        safe_path = _resolve(file_path, allow_readonly=True)
+        safe_path = _resolve(file_path, allow_readonly=True, resource_capability=ResourceCapability.METADATA)
     except PermissionError as e:
         return f"Error: {e}"
 
