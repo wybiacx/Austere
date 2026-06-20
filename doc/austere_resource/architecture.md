@@ -266,7 +266,7 @@ memory-only run store 下，如果没有 durable output store，`tool-output` UR
 
 ```text
 Full bash_output output saved at: austere://tool-output/bash-output-b49184e50d02.txt
-Continue reading with read_file(file_path="austere://tool-output/bash-output-b49184e50d02.txt", offset=123, limit=200).
+Continue with read_file from offset=123 using a limit appropriate to the task.
 ```
 
 绝对路径保留在 metadata/journal 中，不放进主要提示文本，避免 UI 和上下文过长。

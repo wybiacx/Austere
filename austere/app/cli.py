@@ -259,6 +259,7 @@ async def _run(
         mcp_server_configs=load_mcp_server_configs(args.mcp_config) if args.mcp_config else None,
     )
     frontend.remember_bash_prefix_callback = runtime.remember_bash_approval_prefix
+    frontend.display_path_mapper = runtime.resource_resolver.display_uri_for_path
     if runtime.bash_approval_prefix_store.last_error:
         frontend.print_error(runtime.bash_approval_prefix_store.last_error)
     try:

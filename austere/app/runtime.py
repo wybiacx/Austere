@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import logging
 import time
 import uuid
 from collections.abc import Sequence
@@ -67,6 +68,7 @@ from austere.core.tools.providers.composite import CompositeToolProvider
 from austere.core.tools.providers.first_party import FirstPartyToolConfig, build_first_party_provider
 from austere.core.tools.result import ToolResult
 
+logger = logging.getLogger(__name__)
 _DEFAULT_CANCEL_REASON = "interrupted before execution"
 _EXECUTION_MCP_SERVERS = frozenset({"bash", "shell"})
 RESUME_GRAPH_KEY = "resume_graph"
@@ -586,10 +588,38 @@ class AgentRuntimeV2:
         self.memory = self.run.memory
         self.force_compact = False
         self.run_store.prune_rollback_history(checkpoint.run_id, from_sequence=checkpoint.sequence)
+        self._prune_tool_outputs_after(checkpoint.run_id, created_after=checkpoint.created_at)
         self.tool_journal.prune_after(checkpoint.run_id, created_after=checkpoint.created_at)
         self.run_store.save(rollback_snapshot)
         self.create_run_checkpoint(kind="rollback_result", snapshot=rollback_snapshot, projection_saved=True)
         return result
+
+    def _prune_tool_outputs_after(self, run_id: str, *, created_after: float) -> None:
+        if self.tool_output_store is None:
+            return
+        try:
+            records = self.tool_journal.records_for_run(run_id)
+        except Exception as exc:
+            logger.warning("Failed to inspect tool journal while pruning tool outputs for run %s: %s", run_id, exc)
+            return
+        for record in records:
+            if record.created_at <= created_after or record.result is None:
+                continue
+            metadata = record.result.metadata
+            if not isinstance(metadata, dict):
+                continue
+            full_output_path = metadata.get("full_output_path")
+            if not isinstance(full_output_path, str) or not full_output_path:
+                continue
+            try:
+                self.tool_output_store.delete_output_path(run_id, full_output_path)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to prune tool output %r for run %s during rollback: %s",
+                    full_output_path,
+                    run_id,
+                    exc,
+                )
 
     def _unknown_side_effects_after(self, checkpoint: RunCheckpoint) -> list[str]:
         records = self.tool_journal.records_for_run(checkpoint.run_id)

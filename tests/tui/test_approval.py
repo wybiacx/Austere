@@ -707,6 +707,34 @@ async def test_write_file_approval_title_includes_path(recording_console, monkey
 
 
 @pytest.mark.asyncio
+async def test_approval_prefers_display_arguments_without_mutating_invocation(recording_console, monkeypatch):
+    async def fake_select(self, *a, **kw):
+        return "approve"
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    raw_path = "/tmp/runs/run_1/tool_outputs/bash-output.txt"
+    display_path = "austere://tool-output/bash-output.txt"
+    arguments = {"file_path": raw_path, "content": "body"}
+    invocation = ToolInvocation(
+        tool_name="write_file",
+        arguments=arguments,
+        run_id="run-1",
+        node_id="tools",
+    )
+    frontend = TerminalFrontend(
+        PolicySet(),
+        display_path_mapper=lambda path: display_path if path == raw_path else None,
+    )
+
+    await frontend.request_tool_approval(invocation)
+
+    out = recording_console.export_text()
+    assert display_path in out
+    assert raw_path not in out
+    assert invocation.arguments == arguments
+
+
+@pytest.mark.asyncio
 async def test_cycle_approval_mode_updates_policy():
     frontend = _frontend()
     assert frontend.approval_mode_label() == "manual"

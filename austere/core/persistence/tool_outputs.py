@@ -61,6 +61,23 @@ class ToolOutputStore:
             raise ValueError(f"invalid tool output filename: {filename!r}") from exc
         return path
 
+    def delete_output_path(self, run_id: str, path: str | Path) -> bool:
+        output_dir = self.output_dir(run_id).resolve(strict=False)
+        candidate = Path(path).expanduser().resolve(strict=False)
+        try:
+            relative = candidate.relative_to(output_dir)
+        except ValueError as exc:
+            raise ValueError(f"invalid tool output path: {path!r}") from exc
+        if len(relative.parts) != 1:
+            raise ValueError(f"invalid tool output path: {path!r}")
+        _validate_tool_output_filename(relative.parts[0])
+        if not candidate.exists():
+            return False
+        if not candidate.is_file():
+            raise ValueError(f"tool output path is not a file: {path!r}")
+        candidate.unlink()
+        return True
+
     def display_uri_for_path(self, run_id: str, path: str | Path) -> str | None:
         output_dir = self.output_dir(run_id).resolve(strict=False)
         candidate = Path(path).expanduser().resolve(strict=False)

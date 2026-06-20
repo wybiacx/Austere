@@ -16,6 +16,7 @@ import asyncio
 import inspect
 import shutil
 import sys
+from collections.abc import Callable
 from contextlib import asynccontextmanager, contextmanager, suppress
 from datetime import datetime
 from typing import Any
@@ -107,12 +108,21 @@ def _prompt_continuation(width: int, line_number: int, is_soft_wrap: int) -> str
     return " " * width
 
 
+DisplayPathMapper = Callable[[str], str | None]
+
+
 class TerminalFrontend:
     """Concrete `Frontend` implementation for the local terminal REPL."""
 
-    def __init__(self, policy: PolicySet, remember_bash_prefix_callback=None):
+    def __init__(
+        self,
+        policy: PolicySet,
+        remember_bash_prefix_callback=None,
+        display_path_mapper: DisplayPathMapper | None = None,
+    ):
         self.policy = policy
         self.remember_bash_prefix_callback = remember_bash_prefix_callback
+        self.display_path_mapper = display_path_mapper
         self._status: dict[str, object] = dict(_DEFAULT_STATUS)
         self._session: PromptSession | None = None
         self._input_owner_depth = 0
@@ -249,6 +259,7 @@ class TerminalFrontend:
         ctx = ToolRenderContext(
             name=invocation.tool_name,
             arguments=invocation.arguments,
+            display_arguments=self._display_arguments(invocation.arguments),
             preview=invocation.preview,
         )
         renderer = get_renderer(invocation.tool_name)
@@ -596,6 +607,23 @@ class TerminalFrontend:
         return self.policy.auto_approve
 
     # ── internals ──────────────────────────────────────────────────────────
+
+    def _display_arguments(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        display_arguments = dict(arguments)
+        mapper = self.display_path_mapper
+        if mapper is None:
+            return display_arguments
+        for key in ("file_path", "path"):
+            value = display_arguments.get(key)
+            if not isinstance(value, str):
+                continue
+            try:
+                display_value = mapper(value)
+            except Exception:
+                display_value = None
+            if display_value:
+                display_arguments[key] = display_value
+        return display_arguments
 
     def _get_session(self) -> PromptSession:
         if self._session is None:
