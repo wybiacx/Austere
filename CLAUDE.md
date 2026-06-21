@@ -44,15 +44,39 @@ provider configuration, with `.env` values overriding existing system
 environment variables. When running Austere from a separate target workspace
 without activating the repo venv, use `uv run --project /path/to/Austere austere`
 so uv uses Austere's environment while the target workspace stays as `cwd`.
-Provider reasoning can be tuned through env vars resolved in
-`austere.app.config.resolve_config`: `DEEPSEEK_THINKING_TYPE=enabled|disabled`,
-`DEEPSEEK_REASONING_EFFORT=high|max` (with `low`/`medium` mapped to `high` and
-`xhigh` mapped to `max`),
-`OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh`,
-`ANTHROPIC_EFFORT=low|medium|high|xhigh|max` and `ANTHROPIC_THINKING_TYPE=adaptive|disabled`
-(for Claude 4 adaptive thinking),
-and `OPENAI_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` (Responses API).
-Invalid values are ignored and fall back to provider defaults.
+
+LLM parameters are configured in `~/.austere/setting.json`; the CLI overrides
+the file. **Parameter-class env vars have been abolished** —
+`DEEPSEEK_THINKING_TYPE`, `DEEPSEEK_REASONING_EFFORT`, `OPENROUTER_REASONING_EFFORT`,
+`OPENAI_REASONING_EFFORT`, `ANTHROPIC_EFFORT`, `ANTHROPIC_THINKING_TYPE`,
+`ANTHROPIC_MAX_TOKENS` are no longer read. Tune those via the model's `params`
+instead. The only env vars still honored are `*_API_KEY` (auth) and `*_BASE_URL`
+(transport fallback when `base_url` is unset in the file).
+
+`~/.austere/setting.json` (parsed by `austere.app.settings_file.load_settings`)
+defines named provider aliases — each grouping an API-shape `type`
+(`chat_completions|anthropic_messages|openai_responses`; `chat_completions`
+requires `base_url`), optional `base_url`,
+`api_key_env`/`api_key`, provider-level `defaults`, and a `models` map. Each model
+has a `model_name`, raw `params` (passed through to the LLM request, e.g.
+`temperature`, `reasoning_effort`, `extra_body`), an optional `capabilities`
+object (the `ModelCapabilities` fields — only the keys set override the per-LLM
+defaults; unset keys inherit), and optional runtime overrides
+`token_budget`/`compact_threshold`/`max_steps`. The runtime knobs are resolved by
+`resolve_runtime_settings` (per-model override > provider `defaults` > built-in;
+`DEFAULT_COMPACT_THRESHOLD=0.9`). `active.provider`/`active.model` pick the default
+selection. Selection precedence is `--provider`/`--model` > `active` > built-in
+`deepseek`; parameter precedence is **CLI flag > file > built-in default**. Generation
+`params` merge provider `defaults` under model `params`. When the file is absent
+`load_settings` returns `None` and behavior matches the built-in defaults. API keys
+resolve via `api_key_env` first, then inline `api_key`; a configured-but-unset
+`api_key_env` (with no inline key) errors instead of falling back to the built-in
+default key; only existence is ever surfaced, never the value. Runtime model
+switching is not implemented — the file is read once at startup. The SDK
+(`build_headless_runtime` / `ask` / `Client`) reads setting.json the same way by
+default (`provider`/`compact_threshold` default to `None` so unset follows
+active/file); pass `read_settings=False` or `settings_file=...` to opt out or
+redirect.
 
 ## Architecture: Three Layers
 

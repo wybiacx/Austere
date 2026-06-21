@@ -52,16 +52,33 @@ After installation, `uv run austere --help` should match
 - Provider keys: `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`,
   `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, optional `TAVILY_API_KEY`.
 - Provider/base config: `DEEPSEEK_BASE_URL`, `OPENROUTER_BASE_URL`,
-  `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `LOCAL_BASE_URL`,
-  `AUSTERE_PYTHON`.
-- Reasoning config: `DEEPSEEK_THINKING_TYPE`,
+  `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `LOCAL_BASE_URL` (transport fallback when
+  `base_url` is unset in setting.json), `AUSTERE_PYTHON`.
+- **Parameter-class env vars are abolished**: `DEEPSEEK_THINKING_TYPE`,
   `DEEPSEEK_REASONING_EFFORT`, `OPENROUTER_REASONING_EFFORT`,
-  `OPENAI_REASONING_EFFORT`, `ANTHROPIC_EFFORT`,
-  `ANTHROPIC_THINKING_TYPE`, `ANTHROPIC_MAX_TOKENS`.
+  `OPENAI_REASONING_EFFORT`, `ANTHROPIC_EFFORT`, `ANTHROPIC_THINKING_TYPE`,
+  `ANTHROPIC_MAX_TOKENS` are no longer read. Tune them via the model's `params`.
 - MCP bearer tokens: `MCP_FS_TOKEN`, `MCP_BASH_TOKEN`.
 - CLI startup loads `.env` from the current working directory with override
   enabled.
 - Default models are resolved in `austere.app.config.DEFAULT_MODELS`.
+- `~/.austere/setting.json` (`austere.app.settings_file.load_settings`) defines
+  named provider aliases grouping an API-shape `type`
+  (`chat_completions|anthropic_messages|openai_responses`; `chat_completions`
+  requires `base_url`), optional `base_url`,
+  `api_key_env`/`api_key`, provider-level `defaults`, and a `models` map. Each model
+  has `model_name`, raw `params` (LLM passthrough), optional `capabilities`
+  (`ModelCapabilities` fields; only set keys override, unset inherit), and optional
+  runtime overrides `token_budget`/`compact_threshold`/`max_steps`. `active` picks the
+  default selection. Selection precedence: `--provider`/`--model` > `active` > built-in
+  `deepseek`. Parameter precedence: **CLI flag > file > built-in default**; generation
+  `params` merge provider `defaults` under model `params`; runtime knobs resolve via
+  `resolve_runtime_settings` (per-model > provider `defaults` > built-in, compact
+  default 0.9). Absent file ⇒ `load_settings` returns `None` and behavior matches
+  built-in defaults. An explicitly selected `enabled: false` provider/model is
+  rejected; a configured but unset `api_key_env` (with no inline `api_key`) errors
+  instead of falling back to the built-in default key. Only key existence is ever
+  surfaced, never the value.
 
 ## Package Boundaries
 

@@ -74,26 +74,17 @@ Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 
 Austere 启动时会读取**当前工作目录**下的 `.env`，且 `.env` 中的同名变量优先级高于系统环境变量。最简单的方式是在启动目录创建 `.env`：
 
+`.env` 只用于 **API key 和 base_url**;模型参数(推理强度、thinking、max_tokens 等)
+请在 `~/.austere/setting.json` 里配置(见下文「setting.json」),参数类环境变量已废除。
+
 ```dotenv
 DEEPSEEK_API_KEY=sk-...
 DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
-# DeepSeek reasoning overrides are optional:
-# DEEPSEEK_THINKING_TYPE=disabled
-# DEEPSEEK_REASONING_EFFORT=max
 
-# OpenRouter provider:
+# 其他 provider 的 key / base_url:
 # OPENROUTER_API_KEY=sk-or-...
-# OPENROUTER_REASONING_EFFORT=medium
-
-# Anthropic provider:
 # ANTHROPIC_API_KEY=sk-ant-...
-# ANTHROPIC_MAX_TOKENS=64000
-# ANTHROPIC_EFFORT=medium
-# ANTHROPIC_THINKING_TYPE=adaptive
-
-# OpenAI provider:
 # OPENAI_API_KEY=sk-...
-# OPENAI_REASONING_EFFORT=medium
 
 # local provider 可选：
 LOCAL_BASE_URL=http://127.0.0.1:8000/v1
@@ -225,7 +216,7 @@ async with austere.Client(workspace="./my-project", provider="deepseek") as clie
     second = await client.ask("继续看测试覆盖")
 ```
 
-SDK 默认不加载 `.env`；如果需要和 CLI 一样从文件加载环境变量，显式传 `env_file=".env"`。SDK 可用 `llm_options={...}` 传 provider-specific LLM 参数，例如 OpenAI `{"reasoning_effort": "medium"}` 或 Anthropic `{"output_config": {"effort": "medium"}, "thinking": {"type": "adaptive"}}`。SDK 默认 `approval="deny"`，需要审批的写文件、执行命令、联网等高风险工具会被拒绝；可显式使用 `approval="fs_auto"` 或 `approval="auto"` 放宽。
+SDK 默认不加载 `.env`；如果需要和 CLI 一样从文件加载环境变量，显式传 `env_file=".env"`。**SDK 默认也读取 `~/.austere/setting.json`**（与 CLI 一致，遵循 `active` provider/model、别名、runtime 参数与 capabilities）；传 `read_settings=False` 可关闭，或用 `settings_file="..."` 指向自定义路径。`provider` 默认 `None`（跟随 `active`，否则 deepseek），`compact_threshold` 默认 `None`（跟随文件，否则 0.9）。SDK 可用 `llm_options={...}` 传 provider-specific LLM 参数（优先级高于文件 `params`），例如 OpenAI `{"reasoning_effort": "medium"}` 或 Anthropic `{"output_config": {"effort": "medium"}, "thinking": {"type": "adaptive"}}`。SDK 默认 `approval="deny"`，需要审批的写文件、执行命令、联网等高风险工具会被拒绝；可显式使用 `approval="fs_auto"` 或 `approval="auto"` 放宽。
 
 ### Windows 注意事项
 
@@ -273,11 +264,55 @@ uv run pytest
 ### Provider 和 model
 
 ```bash
---provider deepseek|openrouter|local|anthropic|openai   # 默认 deepseek
---model <name>                         # 默认按 provider 选择
+--provider deepseek|openrouter|local|anthropic|openai   # 或 setting.json 里的 provider 别名；默认取 active，否则 deepseek
+--model <name>                         # 或别名下的 model 别名；默认按 provider / active 选择
 ```
 
-Provider 的推理参数通过环境变量控制。DeepSeek 默认写入 `extra_body.thinking.type=enabled`，并默认设置 `reasoning_effort=high`；可用 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max` 覆盖，兼容别名 `low` / `medium` 会映射为 `high`，`xhigh` 会映射为 `max`；当 thinking 为 `disabled` 时不传 `reasoning_effort`。OpenRouter 默认写入 `extra_body.reasoning.effort=medium`；可用 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 覆盖，未设置或无效时回到默认 `medium`。OpenAI 走 Responses API，可用 `OPENAI_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 显式传 `reasoning.effort`，未设置或无效时不注入，使用模型/API 默认。Anthropic 走 Messages API，可用 `ANTHROPIC_EFFORT=low|medium|high|xhigh|max` 显式传 `output_config.effort`，可用 `ANTHROPIC_THINKING_TYPE=adaptive|disabled` 控制 thinking；不提供 `ANTHROPIC_THINKING_BUDGET_TOKENS` 主配置，Claude 4 新模型推荐使用 adaptive thinking + effort。Anthropic 和 OpenAI 的 raw LLM record/replay 暂不支持。
+所有 LLM 参数都在 `~/.austere/setting.json` 里配置(见下文)。无文件时使用内置默认:DeepSeek `extra_body.thinking.type=enabled` + `reasoning_effort=high`;OpenRouter `extra_body.reasoning.effort=medium`;Anthropic `max_tokens=64000`;OpenAI/Local 不附加推理参数。**参数类环境变量已废除**,改用文件里的 `params` 调整。Anthropic 和 OpenAI 的 raw LLM record/replay 暂不支持。
+
+### setting.json（统一的 LLM 配置文件）
+
+所有 provider / model / 参数都集中在 `~/.austere/setting.json`。文件可选：不存在时使用内置默认(deepseek)。
+
+`type` 是 **LLM API 形状**(不是厂商名),只有三种:`chat_completions`(OpenAI Chat Completions 形状,如 DeepSeek / OpenRouter / vLLM)、`anthropic_messages`(Anthropic Messages API)、`openai_responses`(OpenAI Responses API)。
+
+```jsonc
+{
+  "active": { "provider": "my-deepseek", "model": "pro" },   // 默认选中的 provider/model
+  "providers": {
+    "my-deepseek": {                       // provider 别名（一组）
+      "type": "chat_completions",          // api 形状：chat_completions|anthropic_messages|openai_responses
+      "base_url": "https://api.deepseek.com/v1",   // chat_completions 必填；其余有默认
+      "api_key_env": "DEEPSEEK_API_KEY",   // 推荐：引用环境变量名（不写明文）
+      "enabled": true,
+      "defaults": {                        // provider 级默认，被 model 覆盖
+        "temperature": 0.3,
+        "token_budget": 1000000, "compact_threshold": 0.9, "max_steps": null
+      },
+      "models": {
+        "pro": {
+          "model_name": "deepseek-v4-pro",
+          "params": { "temperature": 0.2, "extra_body": { "thinking": { "type": "enabled" } } },  // raw 透传
+          "capabilities": { "vision": false, "context_window": 128000, "max_output_tokens": 8192 },
+          "token_budget": 200000, "compact_threshold": 0.85   // per-model 覆盖 provider defaults
+        },
+        "flash": { "model_name": "deepseek-v4-flash", "enabled": false, "params": { "temperature": 0.7 } }
+      }
+    }
+  }
+}
+```
+
+要点：
+
+- **`type` 即 API 形状(3 种)**：`chat_completions` / `anthropic_messages` / `openai_responses`。`chat_completions` **必填 `base_url`** 且需显式 `api_key_env`/`api_key`(无厂商默认);`anthropic_messages`/`openai_responses` 的 base_url 与 api_key env 有厂商默认(`ANTHROPIC_*`/`OPENAI_*`)。文件别名不再自动注入任何厂商生成默认(如 deepseek thinking),用 `params` 显式设。
+- **键的分类**：传输/鉴权 `type`/`base_url`/`api_key_env`/`api_key`(provider 级);生成参数 `params`(raw 透传给 LLM 请求,如 `temperature`/`reasoning_effort`/`extra_body`/`max_tokens`);runtime `token_budget`/`compact_threshold`/`max_steps`(框架自用,非 LLM 参数);`capabilities`(per-model 模型能力)。
+- **选择优先级**：`--provider` / `--model` > `active` > 内置默认 `deepseek`。`--provider` 接受内置预设名(deepseek/openrouter/local/anthropic/openai)或文件里的别名;`--model` 在使用别名时接受 model 别名。(内置预设名仅用于 CLI / 无文件路径,与文件的 `type` 是两套概念。)
+- **参数优先级**：`CLI flag`(仅 `--token-budget`/`--compact-threshold`/`--max-steps`)> 文件 > 内置默认。生成参数 `params` 在 provider `defaults` 之上合并(model 覆盖 provider);runtime 参数同样 per-model 覆盖 provider `defaults`,compact 默认 `0.9`。
+- **capabilities**：可写 `ModelCapabilities` 的字段(`vision`/`context_window`/`max_output_tokens`/`tool_calling`/...);只覆盖显式写的字段,其余继承各 LLM 类内置默认。`context_window` 会把 `token_budget` 收窄到不超过该窗口。
+- **enabled**：`enabled: false` 的 provider 或 model 一旦被显式选中（`--provider` / `--model` / `active`）会**报错拒绝**;不指定 model 时会自动跳过 disabled 的 model 选下一个可用的。
+- **API key**：优先用 `api_key_env` 引用环境变量,也支持 inline `api_key`（不推荐写入共享文件）。若配置了 `api_key_env` 但该变量未设置且无 inline key,会**报错并点名该变量**,而不会静默回退到内置默认 key（避免用错账号）;完全没配 key 来源时才回退到该 `type` 的内置默认环境变量。任何输出只显示 key 是否存在,绝不回显内容或长度。
+- 文件只在**启动时读取一次**,暂不支持运行时切换 model。
 
 ### LLM record/replay
 
@@ -371,30 +406,25 @@ ReAct 的普通最终回复不会把 graph 标为 complete，而是停在 `human
 
 ### 环境变量
 
+环境变量只用于 **API key 和 base_url**;模型参数(推理、thinking、max_tokens 等)在 `setting.json` 配置,参数类 env 已废除。
+
 | 变量 | 用途 |
 |---|---|
 | `DEEPSEEK_API_KEY` | DeepSeek API key（默认 provider 必需） |
 | `DEEPSEEK_BASE_URL` | 可选，默认 `https://api.deepseek.com/v1` |
-| `DEEPSEEK_THINKING_TYPE` | 可选，DeepSeek thinking 开关；支持 `enabled` / `disabled`，默认 `enabled`；`disabled` 时不传 reasoning effort |
-| `DEEPSEEK_REASONING_EFFORT` | 可选，DeepSeek reasoning effort；默认 `high`；支持 `high` / `max`，兼容 `low` / `medium` / `xhigh` 映射 |
 | `OPENROUTER_API_KEY` | OpenRouter API key |
 | `OPENROUTER_BASE_URL` | 可选，默认 `https://openrouter.ai/api/v1` |
-| `OPENROUTER_REASONING_EFFORT` | 可选，OpenRouter reasoning effort；默认 `medium`；支持 `none` / `minimal` / `low` / `medium` / `high` / `xhigh` |
 | `LOCAL_BASE_URL` | 可选，本地 Chat Completions-compatible provider 地址，默认 `http://127.0.0.1:8000/v1` |
 | `ANTHROPIC_API_KEY` | Anthropic API key |
 | `ANTHROPIC_BASE_URL` | 可选，默认 `https://api.anthropic.com` |
-| `ANTHROPIC_MAX_TOKENS` | 可选，Anthropic 单次输出上限，默认 `64000` |
-| `ANTHROPIC_EFFORT` | 可选，Anthropic `output_config.effort`；支持 `low` / `medium` / `high` / `xhigh` / `max`，未设置或无效时不注入 |
-| `ANTHROPIC_THINKING_TYPE` | 可选，Anthropic thinking 类型；支持 `adaptive` / `disabled`，不提供 budget token 主配置 |
 | `OPENAI_API_KEY` | OpenAI API key |
 | `OPENAI_BASE_URL` | 可选，默认 `https://api.openai.com/v1` |
-| `OPENAI_REASONING_EFFORT` | 可选，OpenAI Responses `reasoning.effort`；支持 `none` / `minimal` / `low` / `medium` / `high` / `xhigh`，未设置或无效时不注入 |
 | `TAVILY_API_KEY` | 可选，`web_search` 工具用 |
 | `MCP_FS_TOKEN` | 可选，HTTP filesystem MCP server 的 bearer token |
 | `MCP_BASH_TOKEN` | 可选，HTTP bash/shell MCP server 示例使用的 bearer token |
 | `AUSTERE_PYTHON` | 可选，JSON MCP 配置中 stdio server 使用的 Python 命令；未设置时用当前解释器 |
 
-本地 vLLM provider 不需要真实 API key。
+本地 vLLM provider 不需要真实 API key。模型参数(`reasoning_effort` / `extra_body` / `max_tokens` / `capabilities` / `token_budget` / `compact_threshold` 等)请见上文「setting.json」。
 
 ## 项目结构和架构
 

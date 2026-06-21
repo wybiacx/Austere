@@ -68,7 +68,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - workspace: 当前目录
 - run store: 默认 `sqlite`，根索引为 `~/.austere/runs.sqlite3`，真实 run 数据在 `~/.austere/runs/<run_id>/`；可用 `--run-store memory` 切到纯内存后端（不写磁盘）
 
-Provider reasoning override 通过启动环境控制：DeepSeek 默认 thinking `enabled` 且 reasoning effort 为 `high`，支持 `DEEPSEEK_THINKING_TYPE=enabled|disabled` 和 `DEEPSEEK_REASONING_EFFORT=high|max` 覆盖（兼容 `low` / `medium` -> `high`，`xhigh` -> `max`），thinking 为 `disabled` 时不传 reasoning effort；OpenRouter 默认 reasoning effort 为 `medium`，支持 `OPENROUTER_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 覆盖；Anthropic 支持 `ANTHROPIC_EFFORT=low|medium|high|xhigh|max` 控制 `output_config.effort`，`ANTHROPIC_THINKING_TYPE=adaptive|disabled` 控制 thinking；`ANTHROPIC_MAX_TOKENS` 控制输出上限（默认 64000，须为整数，非整数启动报错）。OpenAI 支持 `OPENAI_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` 控制 Responses `reasoning.effort`。无效 effort/thinking/reasoning 枚举值会被忽略并回到 provider 默认行为。
+LLM 参数统一在 `~/.austere/setting.json` 配置（见 `README.md` / `CLAUDE.md`），**参数类环境变量已废除**，改用 model 的 `params`（raw 透传）。无文件时的内置默认：DeepSeek thinking `enabled` + reasoning effort `high`（thinking `disabled` 时不传 effort）；OpenRouter reasoning effort `medium`；Anthropic `max_tokens` `64000`（无默认 `output_config`/`thinking`）；OpenAI/Local 不附加推理参数。runtime 三参 `token_budget`/`compact_threshold`（默认 `0.9`）/`max_steps` 由 `resolve_runtime_settings` 解析（CLI > 文件 per-model > provider `defaults` > 内置）；per-model `capabilities` 覆盖各 LLM 类默认（只覆盖显式字段）。
 
 常用命令：
 

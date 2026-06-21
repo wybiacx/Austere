@@ -38,7 +38,8 @@ austere/
 │       └── providers/          # CompositeToolProvider、FirstPartyProvider、MCPProvider
 ├── app/
 │   ├── cli.py                  # austere CLI；唯一装配 TerminalFrontend 的 app 文件
-│   ├── config.py               # provider/model/env config，含 DeepSeek/OpenRouter reasoning env 解析
+│   ├── config.py               # provider/model/参数解析 + runtime 解析(resolve_runtime_settings)；参数类 env 已废除
+│   ├── settings_file.py        # ~/.austere/setting.json 解析（别名 type=API形状3种 / params / capabilities / runtime 覆盖 / enabled / api_key 来源）
 │   ├── factory.py              # headless runtime factory，供 SDK / 嵌入复用
 │   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet / InstructionBundle 字段）
 │   ├── runners.py              # run_react_v2 / run_plan_v2 / resume_react_v2

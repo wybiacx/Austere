@@ -12,15 +12,17 @@ defaults via `austere.app.config.DEFAULT_MODELS`: DeepSeek uses
 `Qwen3.6-27B`, Anthropic uses `claude-sonnet-4-5`, and OpenAI uses
 `gpt-5.4-mini`.
 
-Provider reasoning overrides are resolved in `austere.app.config.resolve_config`.
-Invalid reasoning env values are ignored and fall back to provider defaults. For
-DeepSeek, the app default is thinking `enabled` with reasoning effort `high`;
-thinking `disabled` sends no reasoning effort. For OpenRouter, the app default
-reasoning effort is `medium`. For Anthropic, `ANTHROPIC_EFFORT=low|medium|high|xhigh|max`
-controls `output_config.effort`, `ANTHROPIC_THINKING_TYPE=adaptive|disabled`
-controls thinking, and `ANTHROPIC_MAX_TOKENS` defaults to `64000`. For OpenAI,
-`OPENAI_REASONING_EFFORT=none|minimal|low|medium|high|xhigh` controls Responses
-`reasoning.effort`.
+LLM parameters are resolved in `austere.app.config.resolve_config` from
+`~/.austere/setting.json`. **Parameter-class env vars have been abolished**; tune
+reasoning/thinking/max_tokens via the model's `params` (raw passthrough). Built-in
+defaults when unset: DeepSeek thinking `enabled` with reasoning effort `high`
+(thinking `disabled` sends no reasoning effort); OpenRouter reasoning effort
+`medium`; Anthropic `max_tokens` `64000` (no default `output_config`/`thinking`);
+OpenAI/Local add no reasoning params. Runtime knobs `token_budget` /
+`compact_threshold` (default `0.9`) / `max_steps` resolve via
+`resolve_runtime_settings` (CLI flag > setting.json per-model > provider
+`defaults` > built-in), and a model's `capabilities` merge over the per-LLM
+defaults (only set fields override).
 
 At CLI startup, Austere loads `.env` from the current working directory with
 override enabled, so `.env` values take precedence over already-set system
