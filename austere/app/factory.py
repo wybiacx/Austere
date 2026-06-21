@@ -8,8 +8,9 @@ from typing import Any, Literal
 
 from dotenv import load_dotenv
 
-from austere.app.config import resolve_config, resolve_model_name, resolve_token_budget
+from austere.app.config import resolve_config, resolve_runtime_settings
 from austere.app.runtime import AgentRuntimeV2, _build_default_policy
+from austere.app.settings_file import load_settings
 from austere.core.persistence import (
     IncrementalRunStore,
     RunCheckpoint,
@@ -32,7 +33,10 @@ ProviderSetting = Literal["deepseek", "openrouter", "local", "anthropic", "opena
 
 @dataclass(frozen=True)
 class HeadlessRuntimeConfig:
-    provider: ProviderSetting = "deepseek"
+    # provider/model/compact_threshold default to None so an unset value follows
+    # setting.json (active / per-model) or the built-in default, mirroring the
+    # CLI. provider accepts a built-in preset name or a setting.json alias.
+    provider: str | None = None
     model: str | None = None
     workspace: str | Path | Sequence[str | Path] | None = None
     tool_mode: ToolMode = "host"
@@ -40,7 +44,7 @@ class HeadlessRuntimeConfig:
     trust: bool = False
     max_steps: int | None = None
     token_budget: int | None = None
-    compact_threshold: float = 0.8
+    compact_threshold: float | None = None
     minimal_env: bool = False
     env_allow: Sequence[str] | None = None
     mcp_config: str | Path | None = None
@@ -50,6 +54,11 @@ class HeadlessRuntimeConfig:
     autosave: bool = True
     env_file: str | Path | None = None
     llm_options: dict[str, Any] | None = None
+    # By default the SDK reads ~/.austere/setting.json like the CLI. Set
+    # read_settings=False to ignore it (pure explicit-config embedding), or point
+    # settings_file at a custom path.
+    read_settings: bool = True
+    settings_file: str | Path | None = None
 
 
 class InMemoryRunStore(IncrementalRunStore):
@@ -195,11 +204,21 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
     if config.env_file is not None:
         load_dotenv(dotenv_path=Path(config.env_file).expanduser(), override=True)
 
+    settings = load_settings(config.settings_file) if config.read_settings else None
+    # Selection precedence: explicit provider > setting.json active > built-in deepseek.
+    provider = config.provider or (settings.active_provider if settings else None) or "deepseek"
+    # Runtime knobs: explicit config field > setting.json (model > provider defaults) > default.
+    token_budget, compact_threshold, max_steps = resolve_runtime_settings(
+        provider,
+        token_budget=config.token_budget,
+        compact_threshold=config.compact_threshold,
+        max_steps=config.max_steps,
+        settings=settings,
+        model=config.model,
+    )
     workspaces = _normalize_workspaces(config.workspace)
-    model_name = resolve_model_name(config.provider, config.model)
-    llm_config = resolve_config(config.provider, model_name)
+    llm_config = resolve_config(provider, config.model, settings=settings)
     llm_config = _merge_llm_options(llm_config, config.llm_options)
-    token_budget = resolve_token_budget(config.provider, config.token_budget)
     policy = _build_default_policy()
     policy.approval_mode = _approval_mode(config.approval)
     run_store_path = (
@@ -213,9 +232,9 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         mcp_workspace=[str(path) for path in workspaces],
         instruction_cwd=workspaces[0],
         tool_trust=config.trust,
-        max_auto_steps=config.max_steps,
+        max_auto_steps=max_steps,
         token_budget=token_budget,
-        compact_threshold=config.compact_threshold,
+        compact_threshold=compact_threshold,
         minimal_env=config.minimal_env,
         env_allow=list(config.env_allow or []),
         autosave=config.autosave,

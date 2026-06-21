@@ -12,7 +12,6 @@ from austere.app.attachments import AttachmentInput
 from austere.app.factory import (
     ApprovalSetting,
     HeadlessRuntimeConfig,
-    ProviderSetting,
     RunStoreSetting,
     ToolMode,
     build_headless_runtime,
@@ -27,14 +26,14 @@ async def ask(
     *,
     attachments: Sequence[AttachmentInput] | None = None,
     workspace: str | Path | Sequence[str | Path] | None = None,
-    provider: ProviderSetting = "deepseek",
+    provider: str | None = None,
     model: str | None = None,
     tool_mode: ToolMode = "host",
     approval: ApprovalSetting = "deny",
     trust: bool = False,
     max_steps: int | None = None,
     token_budget: int | None = None,
-    compact_threshold: float = 0.8,
+    compact_threshold: float | None = None,
     minimal_env: bool = False,
     env_allow: Sequence[str] | None = None,
     mcp_config: str | Path | None = None,
@@ -44,6 +43,8 @@ async def ask(
     autosave: bool = True,
     env_file: str | Path | None = None,
     llm_options: dict[str, Any] | None = None,
+    read_settings: bool = True,
+    settings_file: str | Path | None = None,
 ) -> AskResult:
     async with Client(
         workspace=workspace,
@@ -64,6 +65,8 @@ async def ask(
         autosave=autosave,
         env_file=env_file,
         llm_options=llm_options,
+        read_settings=read_settings,
+        settings_file=settings_file,
     ) as client:
         return await client.ask(prompt, attachments=attachments)
 
@@ -73,14 +76,14 @@ class Client:
         self,
         *,
         workspace: str | Path | Sequence[str | Path] | None = None,
-        provider: ProviderSetting = "deepseek",
+        provider: str | None = None,
         model: str | None = None,
         tool_mode: ToolMode = "host",
         approval: ApprovalSetting = "deny",
         trust: bool = False,
         max_steps: int | None = None,
         token_budget: int | None = None,
-        compact_threshold: float = 0.8,
+        compact_threshold: float | None = None,
         minimal_env: bool = False,
         env_allow: Sequence[str] | None = None,
         mcp_config: str | Path | None = None,
@@ -90,6 +93,8 @@ class Client:
         autosave: bool = True,
         env_file: str | Path | None = None,
         llm_options: dict[str, Any] | None = None,
+        read_settings: bool = True,
+        settings_file: str | Path | None = None,
     ) -> None:
         self._config = HeadlessRuntimeConfig(
             workspace=workspace,
@@ -110,6 +115,8 @@ class Client:
             autosave=autosave,
             env_file=env_file,
             llm_options=llm_options,
+            read_settings=read_settings,
+            settings_file=settings_file,
         )
         self._runtime: AgentRuntimeV2 | None = None
         self._closed = False

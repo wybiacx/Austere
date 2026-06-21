@@ -230,6 +230,109 @@ def test_headless_runtime_uses_provider_specific_token_budget(monkeypatch, tmp_p
     assert explicit_budget.token_budget == 32_000
 
 
+def _write_settings(tmp_path, data: dict) -> Path:
+    path = tmp_path / "setting.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def _alias_settings(tmp_path) -> Path:
+    return _write_settings(
+        tmp_path,
+        {
+            "active": {"provider": "myds", "model": "pro"},
+            "providers": {
+                "myds": {
+                    "type": "chat_completions",
+                    "base_url": "https://my.test/v1",
+                    "api_key_env": "MY_KEY",
+                    "defaults": {"token_budget": 333_000, "compact_threshold": 0.7},
+                    "models": {
+                        "pro": {
+                            "model_name": "my-model",
+                            "params": {"temperature": 0.1},
+                            "capabilities": {"vision": False, "context_window": 50_000},
+                        }
+                    },
+                }
+            },
+        },
+    )
+
+
+def test_headless_runtime_reads_settings_file(monkeypatch, tmp_path):
+    monkeypatch.setenv("MY_KEY", "secret")
+    settings_path = _alias_settings(tmp_path)
+
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(workspace=tmp_path, run_store="memory", settings_file=settings_path)
+    )
+
+    # active provider/model alias, params, capabilities, and runtime overrides all
+    # come from the file (the SDK no longer ignores setting.json).
+    assert runtime.llm_config["provider"] == "chat_completions"
+    assert runtime.llm_config["model_name"] == "my-model"
+    assert runtime.llm_config["base_url"] == "https://my.test/v1"
+    assert runtime.llm_config["api_key"] == "secret"
+    assert runtime.llm_config["temperature"] == 0.1
+    assert runtime.llm_config["capabilities"].context_window == 50_000
+    assert runtime.token_budget == 333_000
+    assert runtime.compact_threshold == 0.7
+
+
+def test_headless_runtime_read_settings_false_ignores_file(monkeypatch, tmp_path):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "k")
+    monkeypatch.setenv("MY_KEY", "secret")
+    settings_path = _alias_settings(tmp_path)
+
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            workspace=tmp_path, run_store="memory", settings_file=settings_path, read_settings=False
+        )
+    )
+
+    # File ignored: falls back to the built-in deepseek default and unified 0.9.
+    assert runtime.llm_config["provider"] == "deepseek"
+    assert runtime.compact_threshold == 0.9
+
+
+def test_headless_runtime_explicit_config_overrides_file(monkeypatch, tmp_path):
+    monkeypatch.setenv("MY_KEY", "secret")
+    settings_path = _alias_settings(tmp_path)
+
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            workspace=tmp_path,
+            run_store="memory",
+            settings_file=settings_path,
+            token_budget=12_345,
+            compact_threshold=0.55,
+            max_steps=7,
+        )
+    )
+
+    assert runtime.token_budget == 12_345
+    assert runtime.compact_threshold == 0.55
+    assert runtime.max_auto_steps == 7
+
+
+def test_headless_runtime_llm_options_override_file_params(monkeypatch, tmp_path):
+    monkeypatch.setenv("MY_KEY", "secret")
+    settings_path = _alias_settings(tmp_path)
+
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            workspace=tmp_path,
+            run_store="memory",
+            settings_file=settings_path,
+            llm_options={"temperature": 0.9},
+        )
+    )
+
+    # llm_options stay the highest-priority generation override.
+    assert runtime.llm_config["temperature"] == 0.9
+
+
 def test_headless_runtime_can_disable_memory(tmp_path):
     runtime = build_headless_runtime(
         HeadlessRuntimeConfig(provider="local", workspace=tmp_path, run_store="memory", memory_enabled=False)
