@@ -28,6 +28,7 @@ class MCPServerConfig:
     default_risk: RiskLevel | None = None
     risk_overrides: dict[str, RiskLevel] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
+    tool_metadata_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def from_mapping(
@@ -48,6 +49,9 @@ class MCPServerConfig:
             default_risk=_coerce_risk(config.get("default_risk", default_risk)),
             risk_overrides={name: _coerce_risk(risk) for name, risk in config.get("risk_overrides", {}).items()},
             metadata=dict(config.get("metadata", {})),
+            tool_metadata_overrides={
+                name: dict(metadata) for name, metadata in config.get("tool_metadata_overrides", {}).items()
+            },
         )
 
 
@@ -253,6 +257,7 @@ class MCPToolProvider(ToolProvider):
                 provider=self.provider_name,
                 metadata={
                     **config.metadata,
+                    **config.tool_metadata_overrides.get(tool.name, {}),
                     "server": config.name,
                     "source": "mcp",
                 },

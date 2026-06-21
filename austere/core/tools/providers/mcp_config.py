@@ -248,6 +248,7 @@ def _bash_config(
             "bash_output": RiskLevel.READS_FS,
             "bash_kill": RiskLevel.RUNS_CODE,
         },
+        tool_metadata_overrides={"bash_output": {"planner_available": False}},
     )
 
 
@@ -280,4 +281,5 @@ def _shell_config(
             "shell_output": RiskLevel.READS_FS,
             "shell_kill": RiskLevel.RUNS_CODE,
         },
+        tool_metadata_overrides={"shell_output": {"planner_available": False}},
     )

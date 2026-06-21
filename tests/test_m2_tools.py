@@ -265,6 +265,7 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert definitions["update_file"].risk == RiskLevel.WRITES_FS
     assert definitions[execution_tool].risk == RiskLevel.RUNS_CODE
     assert definitions[output_tool].risk == RiskLevel.READS_FS
+    assert definitions[output_tool].metadata["planner_available"] is False
     assert definitions[kill_tool].risk == RiskLevel.RUNS_CODE
     assert "tool-managed working directory" in definitions[execution_tool].description
 
@@ -2204,6 +2205,7 @@ def test_m2_mcp_config_factory_builds_default_server_configs(monkeypatch):
     # Background companion tools match the first-party risk levels: reading
     # output is READS_FS (no execution-level approval), killing is RUNS_CODE.
     assert bash.risk_overrides["bash_output"] == RiskLevel.READS_FS
+    assert bash.tool_metadata_overrides["bash_output"] == {"planner_available": False}
     assert bash.risk_overrides["bash_kill"] == RiskLevel.RUNS_CODE
 
 
@@ -2232,6 +2234,7 @@ def test_m2_mcp_config_factory_uses_shell_default_on_windows(monkeypatch):
     assert shell.args[:2] == ["-m", "austere.core.mcp.servers.shell_server"]
     assert shell.risk_overrides["shell"] == RiskLevel.RUNS_CODE
     assert shell.risk_overrides["shell_output"] == RiskLevel.READS_FS
+    assert shell.tool_metadata_overrides["shell_output"] == {"planner_available": False}
     assert shell.risk_overrides["shell_kill"] == RiskLevel.RUNS_CODE
 
 
@@ -2242,6 +2245,7 @@ def test_m2_mcp_config_factory_builds_explicit_shell_server_config():
     assert configs[0].args[:2] == ["-m", "austere.core.mcp.servers.shell_server"]
     assert configs[0].risk_overrides["shell"] == RiskLevel.RUNS_CODE
     assert configs[0].risk_overrides["shell_output"] == RiskLevel.READS_FS
+    assert configs[0].tool_metadata_overrides["shell_output"] == {"planner_available": False}
     assert configs[0].risk_overrides["shell_kill"] == RiskLevel.RUNS_CODE
 
 

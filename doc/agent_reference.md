@@ -285,9 +285,11 @@ summarized away before the main React LLM sees it. Oversized images are rejected
 at attachment ingestion or before provider materialization.
 
 Planning tools are a read-only view of the runtime provider. The planner may
-see/invoke only `SAFE`, `READS_FS`, and `USER_INPUT` tools, and those calls still pass through
-the original `PolicySet`; writes, code execution, network, and dangerous tools
-must be denied in plan mode even if present in the base provider.
+see/invoke only `SAFE`, `READS_FS`, and `USER_INPUT` tools that have not opted
+out with `metadata["planner_available"] = False`, and those calls still pass
+through the original `PolicySet`; writes, code execution, network, dangerous
+tools, and planner-disabled read tools must be denied in plan mode even if
+present in the base provider.
 
 Austere defaults to built-in first-party `safe`, `filesystem`, `git` (read-only),
 and `bash` tools

@@ -27,6 +27,15 @@ from austere.core.tools.providers.base import RiskLevel, ToolDefinition, ToolPro
 from austere.core.tools.result import ToolResult
 
 _PLAN_ALLOWED_RISKS = frozenset({RiskLevel.SAFE, RiskLevel.USER_INPUT, RiskLevel.READS_FS})
+_PLANNER_AVAILABLE_METADATA = "planner_available"
+
+
+def _is_planner_available(definition: ToolDefinition) -> bool:
+    return (
+        definition.risk in _PLAN_ALLOWED_RISKS
+        and definition.resolve_risk is None
+        and definition.metadata.get(_PLANNER_AVAILABLE_METADATA, True) is not False
+    )
 
 
 class ReadOnlyPlanningProvider(ToolProvider):
@@ -40,11 +49,7 @@ class ReadOnlyPlanningProvider(ToolProvider):
         self.provider = provider
 
     def list(self) -> list[ToolDefinition]:
-        return [
-            definition
-            for definition in self.provider.list()
-            if definition.risk in _PLAN_ALLOWED_RISKS and definition.resolve_risk is None
-        ]
+        return [definition for definition in self.provider.list() if _is_planner_available(definition)]
 
     async def invoke(self, name: str, arguments: dict[str, Any]) -> ToolResult:
         allowed = {definition.name for definition in self.list()}
@@ -78,7 +83,7 @@ class PlanningToolExecutor(ToolExecutor):
 
     def evaluate_policy(self, invocation: ToolInvocation) -> PolicyResult:
         definition = self._base_definition(invocation.tool_name)
-        if definition is None or definition.risk not in _PLAN_ALLOWED_RISKS:
+        if definition is None or not _is_planner_available(definition):
             return PolicyResult(
                 decision=PolicyDecision.DENY,
                 reason="Planner may only use safe or read-only tools.",

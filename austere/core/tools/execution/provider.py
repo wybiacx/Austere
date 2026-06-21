@@ -45,6 +45,7 @@ def build_execution_provider(
             _task_id_schema(),
             toolset.shell_output,
             risk=RiskLevel.READS_FS,
+            metadata={"planner_available": False},
         )
         provider.register(
             "shell_kill",
@@ -81,6 +82,7 @@ def build_execution_provider(
         _task_id_schema(),
         toolset.bash_output,
         risk=RiskLevel.READS_FS,
+        metadata={"planner_available": False},
     )
     provider.register(
         "bash_kill",

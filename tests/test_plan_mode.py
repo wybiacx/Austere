@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -26,6 +27,7 @@ from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from austere.core.tools.providers import RiskLevel
+from austere.core.tools.providers.first_party import FirstPartyToolConfig, build_first_party_provider
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.result import ToolResult
 from austere.core.tools.user_question import (
@@ -183,6 +185,14 @@ def _provider(calls: list[str] | None = None) -> LocalToolProvider:
         lambda query: calls.append(f"network:{query}") or "searched",
         risk=RiskLevel.NETWORK,
     )
+    provider.register(
+        "bash_output",
+        "Read new output from a background bash task started with run_in_background.",
+        {"type": "object", "properties": {"task_id": {"type": "string"}}, "required": ["task_id"]},
+        lambda task_id: calls.append(f"bash_output:{task_id}") or "output",
+        risk=RiskLevel.READS_FS,
+        metadata={"planner_available": False},
+    )
     return provider
 
 
@@ -334,6 +344,49 @@ async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
         item.content
         for item in runtime.history.items()
         if item.metadata.get("node_id") == "plan_tools" and item.metadata.get("tool_name") == "write_file"
+    ]
+    assert observations[0].result.status == "denied"
+    assert observations[0].result.metadata["policy_rule"] == "planner_read_only_tools"
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_planner_does_not_see_first_party_background_output_tool(tmp_path):
+    provider = build_first_party_provider(FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)]))
+    graph = build_plannable_react_graph(SingleModelRouter(FinalPlanLLM()), ToolExecutor(provider))
+    history = HistoryStore()
+    history.append_message(
+        llm_from_dict({"role": "user", "content": "inspect safely"}),
+        metadata={"node_id": "plan_request", "run_id": "run_first_party"},
+    )
+
+    window = await graph.context_builder.build(history, node_id="plan_draft", run_id="run_first_party")
+
+    tool_names = {schema.name for schema in window.llm_tools or []}
+    output_tool = "shell_output" if os.name == "nt" else "bash_output"
+    assert output_tool not in tool_names
+    assert ("shell" if os.name == "nt" else "bash") not in tool_names
+    assert ("shell_kill" if os.name == "nt" else "bash_kill") not in tool_names
+    assert "read_file" in tool_names
+
+
+@pytest.mark.asyncio
+async def test_planner_denies_metadata_disabled_readonly_tools(tmp_path):
+    calls: list[str] = []
+    runtime = _runtime(tmp_path, calls=calls)
+    runtime.begin_plan_turn("inspect safely")
+    graph = build_plannable_react_graph(runtime.model_router, runtime.executor)
+    runtime.run.state.current_node = "plan_tools"
+    runtime.run.state.pending_tool_calls = [
+        ToolCall(id="output_1", name="bash_output", arguments='{"task_id": "task-1"}')
+    ]
+
+    await GraphEngine(max_auto_steps=5).run(graph, runtime.run)
+
+    observations = [
+        item.content
+        for item in runtime.history.items()
+        if item.metadata.get("node_id") == "plan_tools" and item.metadata.get("tool_name") == "bash_output"
     ]
     assert observations[0].result.status == "denied"
     assert observations[0].result.metadata["policy_rule"] == "planner_read_only_tools"
