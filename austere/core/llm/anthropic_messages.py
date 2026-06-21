@@ -129,7 +129,15 @@ def build_anthropic_messages_request(
             payload[key] = value
         else:
             ignored[key] = value
+    if _anthropic_thinking_enabled(payload.get("thinking")) and payload.get("temperature") != 1:
+        temperature = payload.pop("temperature", None)
+        if temperature is not None:
+            ignored["temperature"] = temperature
     return AnthropicRequest(payload=payload, ignored_kwargs=ignored)
+
+
+def _anthropic_thinking_enabled(value: Any) -> bool:
+    return isinstance(value, dict) and value.get("type") in {"adaptive", "enabled"}
 
 
 def serialize_llm_messages_to_anthropic(

@@ -370,6 +370,7 @@ def test_phase4_anthropic_request_respects_reasoning_and_max_output_capabilities
         model_name="claude-test",
         default_kwargs={
             "thinking": {"type": "enabled", "budget_tokens": 2048},
+            "temperature": 0.3,
             "max_tokens": 8192,
             "parallel_tool_calls": True,
         },
@@ -378,6 +379,7 @@ def test_phase4_anthropic_request_respects_reasoning_and_max_output_capabilities
     )
 
     assert "thinking" not in request.payload
+    assert request.payload["temperature"] == 0.3
     assert request.payload["max_tokens"] == 1024
     assert "parallel_tool_calls" not in request.payload
     assert request.ignored_kwargs == {
@@ -899,6 +901,31 @@ def test_phase4_anthropic_adapter_passes_output_config_effort():
     )
 
     assert request.payload["output_config"] == {"effort": "medium"}
+    assert request.ignored_kwargs == {}
+
+
+def test_phase4_anthropic_adapter_drops_non_default_temperature_with_thinking():
+    request = build_anthropic_messages_request(
+        model_name="claude-test",
+        default_kwargs={"temperature": 0.3, "thinking": {"type": "adaptive"}},
+        call_kwargs={"temperature": 0.2},
+        messages=[LLMMessage(role="user", content=[TextBlock("Think carefully.")])],
+    )
+
+    assert request.payload["thinking"] == {"type": "adaptive"}
+    assert "temperature" not in request.payload
+    assert request.ignored_kwargs == {"temperature": 0.2}
+
+
+def test_phase4_anthropic_adapter_keeps_temperature_one_with_thinking():
+    request = build_anthropic_messages_request(
+        model_name="claude-test",
+        default_kwargs={"temperature": 1, "thinking": {"type": "enabled", "budget_tokens": 2048}},
+        messages=[LLMMessage(role="user", content=[TextBlock("Think carefully.")])],
+    )
+
+    assert request.payload["temperature"] == 1
+    assert request.payload["thinking"] == {"type": "enabled", "budget_tokens": 2048}
     assert request.ignored_kwargs == {}
 
 
