@@ -70,9 +70,49 @@ uv run python -m austere
 ### 2. 生成参数(raw 透传给 LLM 请求)
 provider `defaults` 里的生成键 + model `params`,**model 覆盖 provider**(浅合并)。
 
-这些键原样进入请求,本框架不做归一化:`temperature`、`reasoning_effort`、`extra_body`、`thinking`、`max_tokens`、`output_config` 等。
+这些键会作为生成参数交给对应 adapter 处理:`temperature`、`reasoning_effort`、`extra_body`、`thinking`、`max_tokens`、`output_config` 等。adapter 会丢弃该 API 形状不支持或当前请求不兼容的键,例如 Anthropic Messages 会忽略 `reasoning_effort` 和 `extra_body`,并在 thinking 开启时不发送 `temperature`。
 
 > `params` 只能**覆盖**继承来的键,不能**删除**。如果某个模型不想要 provider 默认里的某个键(例如关闭 thinking 时不想带 `reasoning_effort`),就把该键从 `defaults` 移到需要它的各个 model `params` 里。
+
+#### Anthropic thinking / effort
+
+Anthropic Messages API 的思考参数和 OpenAI/DeepSeek/OpenRouter 不同:
+
+- 推荐的新模型写法:用 `thinking: { "type": "adaptive" }` 开启 adaptive thinking,用 `output_config.effort` 控制强度。
+- `output_config.effort` 可用值按 Anthropic API 文档为 `low`、`medium`、`high`、`xhigh`、`max`;不写时 API 默认通常等价于 `high`。
+- 旧式 manual thinking 写法是 `thinking: { "type": "enabled", "budget_tokens": N }`;部分新 Claude 模型已不接受或已 deprecated。若使用 manual thinking,`budget_tokens` 必须小于 `max_tokens`。
+- Anthropic 普通非-thinking 请求仍支持 `temperature`;但 thinking 开启时 adapter 会过滤 `temperature`,避免发送 Anthropic thinking 不兼容的采样修改。
+- `reasoning_effort` 是 OpenAI/Chat Completions 风格参数,Anthropic adapter 会忽略;Anthropic 请用 `output_config.effort`。
+
+示例:
+
+```jsonc
+{
+  "providers": {
+    "anthropic": {
+      "type": "anthropic_messages",
+      "api_key_env": "ANTHROPIC_API_KEY",
+      "models": {
+        "sonnet-thinking": {
+          "model_name": "claude-sonnet-4-5",
+          "params": {
+            "max_tokens": 64000,
+            "thinking": { "type": "adaptive" },
+            "output_config": { "effort": "medium" }
+          }
+        },
+        "sonnet-manual-thinking": {
+          "model_name": "claude-sonnet-4-5",
+          "params": {
+            "max_tokens": 16000,
+            "thinking": { "type": "enabled", "budget_tokens": 10000 }
+          }
+        }
+      }
+    }
+  }
+}
+```
 
 ### 3. runtime(框架自用,不进请求)
 `token_budget`、`compact_threshold`、`max_steps`。
@@ -125,10 +165,10 @@ provider `defaults` 里的生成键 + model `params`,**model 覆盖 provider**(�
 | `deepseek` | `chat_completions` | `extra_body.thinking.type = "enabled"`、`reasoning_effort = "high"`、`base_url = ".../v1"` |
 | `openrouter` | `chat_completions` | `extra_body.reasoning.effort = "medium"`、`base_url = ".../api/v1"` |
 | `local` | `chat_completions` | `base_url`(默认 `http://127.0.0.1:8000/v1`) |
-| `anthropic` | `anthropic_messages` | `max_tokens = 64000` |
+| `anthropic` | `anthropic_messages` | `max_tokens = 64000`;需要思考时可加 `thinking.type = "adaptive"` 和 `output_config.effort = "medium"` |
 | `openai` | `openai_responses` | —(无 vendor 专属默认) |
 
-`temperature` 例外:无论哪条路径,`resolve_config` 都会先种入 `temperature = 0.3`,再被文件参数覆盖,所以即使不写也是 0.3。
+`temperature` 例外:`resolve_config` 会先种入 `temperature = 0.3`,再被文件参数覆盖,所以即使不写也是 0.3。Anthropic Messages 普通请求会发送该参数;如果同一请求开启 `thinking.type = "enabled"` 或 `"adaptive"`,adapter 会在发请求前过滤 `temperature`。
 
 [`setting.example.json`](./setting.example.json) 已按上表把 deepseek / openrouter / anthropic 翻译完毕,可直接参考。
 

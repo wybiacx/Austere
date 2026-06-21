@@ -54,7 +54,6 @@
       "api_key_env": "ANTHROPIC_API_KEY",
       "enabled": true,
       "defaults": {
-        "temperature": 0.3,
         "token_budget": 1000000
       },
       "models": {
@@ -62,6 +61,17 @@
           "model_name": "claude-sonnet-4-5",
           "enabled": true,
           "params": { "max_tokens": 64000 },
+          "token_budget": 200000,
+          "compact_threshold": 0.85
+        },
+        "sonnet-thinking": {
+          "model_name": "claude-sonnet-4-5",
+          "enabled": true,
+          "params": {
+            "max_tokens": 64000,
+            "thinking": { "type": "adaptive" },
+            "output_config": { "effort": "medium" }
+          },
           "token_budget": 200000,
           "compact_threshold": 0.85
         }

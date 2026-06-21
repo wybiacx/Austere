@@ -904,7 +904,31 @@ def test_phase4_anthropic_adapter_passes_output_config_effort():
     assert request.ignored_kwargs == {}
 
 
-def test_phase4_anthropic_adapter_drops_non_default_temperature_with_thinking():
+def test_phase4_anthropic_adapter_passes_temperature_without_thinking():
+    request = build_anthropic_messages_request(
+        model_name="claude-test",
+        default_kwargs={"temperature": 0.3},
+        call_kwargs={"temperature": 0.2},
+        messages=[LLMMessage(role="user", content=[TextBlock("Hello.")])],
+    )
+
+    assert request.payload["temperature"] == 0.2
+    assert request.ignored_kwargs == {}
+
+
+def test_phase4_anthropic_adapter_drops_temperature_one_with_thinking():
+    request = build_anthropic_messages_request(
+        model_name="claude-test",
+        default_kwargs={"temperature": 1, "thinking": {"type": "enabled", "budget_tokens": 2048}},
+        messages=[LLMMessage(role="user", content=[TextBlock("Think carefully.")])],
+    )
+
+    assert "temperature" not in request.payload
+    assert request.payload["thinking"] == {"type": "enabled", "budget_tokens": 2048}
+    assert request.ignored_kwargs == {"temperature": 1}
+
+
+def test_phase4_anthropic_adapter_drops_temperature_with_adaptive_thinking():
     request = build_anthropic_messages_request(
         model_name="claude-test",
         default_kwargs={"temperature": 0.3, "thinking": {"type": "adaptive"}},
@@ -912,21 +936,9 @@ def test_phase4_anthropic_adapter_drops_non_default_temperature_with_thinking():
         messages=[LLMMessage(role="user", content=[TextBlock("Think carefully.")])],
     )
 
-    assert request.payload["thinking"] == {"type": "adaptive"}
     assert "temperature" not in request.payload
+    assert request.payload["thinking"] == {"type": "adaptive"}
     assert request.ignored_kwargs == {"temperature": 0.2}
-
-
-def test_phase4_anthropic_adapter_keeps_temperature_one_with_thinking():
-    request = build_anthropic_messages_request(
-        model_name="claude-test",
-        default_kwargs={"temperature": 1, "thinking": {"type": "enabled", "budget_tokens": 2048}},
-        messages=[LLMMessage(role="user", content=[TextBlock("Think carefully.")])],
-    )
-
-    assert request.payload["temperature"] == 1
-    assert request.payload["thinking"] == {"type": "enabled", "budget_tokens": 2048}
-    assert request.ignored_kwargs == {}
 
 
 def test_phase4_openai_responses_default_capabilities():

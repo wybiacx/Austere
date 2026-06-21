@@ -234,6 +234,7 @@ def test_anthropic_default_sets_max_tokens_without_effort_or_thinking(anthropic_
     config = resolve_config("anthropic", None)
 
     assert config["max_tokens"] == 64000
+    assert config["temperature"] == 0.3
     assert "output_config" not in config
     assert "thinking" not in config
     assert resolve_reasoning_display(config) == "default"

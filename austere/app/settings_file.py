@@ -15,12 +15,12 @@ Structure::
           "api_key_env": "DEEPSEEK_API_KEY",   # preferred: env var name
           "api_key": "sk-...",                  # optional inline (discouraged)
           "enabled": true,
-          "defaults": {"temperature": 0.3, "token_budget": 1000000},
+          "defaults": {"token_budget": 1000000},
           "models": {
             "<alias>": {
               "model_name": "deepseek-v4-pro",
               "enabled": true,
-              "params": {"temperature": 0.2, "reasoning_effort": "max"}
+              "params": {"reasoning_effort": "max"}
             }
           }
         }

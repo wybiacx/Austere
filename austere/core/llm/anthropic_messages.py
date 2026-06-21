@@ -129,7 +129,7 @@ def build_anthropic_messages_request(
             payload[key] = value
         else:
             ignored[key] = value
-    if _anthropic_thinking_enabled(payload.get("thinking")) and payload.get("temperature") != 1:
+    if _anthropic_thinking_enabled(payload.get("thinking")):
         temperature = payload.pop("temperature", None)
         if temperature is not None:
             ignored["temperature"] = temperature

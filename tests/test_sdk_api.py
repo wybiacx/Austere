@@ -87,6 +87,14 @@ class _AnswerThenWriteToolLLM:
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
 
+@pytest.fixture(autouse=True)
+def isolate_default_settings_path(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "austere.app.settings_file.DEFAULT_SETTINGS_PATH",
+        tmp_path / "missing-setting.json",
+    )
+
+
 def test_import_austere_does_not_import_tui():
     code = (
         "import sys; "
@@ -361,7 +369,14 @@ async def test_headless_runtime_starts_with_multimodal_providers(monkeypatch, tm
         return _FinalOnlyLLM()
 
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(fake_create_llm))
-    runtime = build_headless_runtime(HeadlessRuntimeConfig(provider=provider, workspace=tmp_path, run_store="memory"))
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider=provider,
+            workspace=tmp_path,
+            run_store="memory",
+            read_settings=False,
+        )
+    )
 
     await runtime.start(approval_callback=None)
     try:
@@ -446,7 +461,7 @@ async def test_missing_api_key_raises_configuration_error(monkeypatch):
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
 
     with pytest.raises(AustereConfigurationError) as exc:
-        await austere.ask("hello", provider="deepseek", run_store="memory")
+        await austere.ask("hello", provider="deepseek", run_store="memory", read_settings=False)
 
     assert "DEEPSEEK_API_KEY not found in environment" in str(exc.value)
 
