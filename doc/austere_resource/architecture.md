@@ -25,20 +25,23 @@ Austere 已经有多类由运行时管理、但不属于用户 workspace 的资�
 v1 已实现并硬化的范围：
 
 - `austere://tool-output/<basename>` 和 `austere://tool-output/`。
+- `austere://memory/`、`austere://memory/global/...` 和
+  `austere://memory/projects/<project_id>/...` 的 Markdown file-like 资源。
 - 新输出文件名使用短格式 `<tool>-output-<digest12>.txt`，例如 `bash-output-b49184e50d02.txt`。
 - first-party local filesystem 工具支持按 capability 读取、搜索、列出和查询 metadata。
 - 写类 filesystem 工具拒绝 `tool-output` URI。
+- filesystem 工具可按 URI 手动读写 `.md` memory 文件；memory 写入不进入 workspace rollback。
 - 长 `bash` / `shell` / background output 的用户可见提示优先使用 `full_output_uri`。
 - tool event payload 保留原始 `arguments`，并提供 display-only `display_arguments` 给 TUI/replay 使用。
 - result metadata/journal 保留真实 `full_output_path` 以及短 `full_output_uri`。
 
 仍未实现：
 
-- `austere://memory/...`
 - `austere://artifact/...`
 - `austere://object/...`
 - 跨 run URI
 - 外部 MCP filesystem server 的 run-scoped resource context
+- 自动记忆提取、清洗、遗忘、专用 memory tools 或 vector index
 
 ## URI 模型
 
@@ -48,10 +51,11 @@ v1 已实现并硬化的范围：
 austere://<namespace>/<resource-id>
 ```
 
-第一期实现的 namespace：
+已实现的 namespace：
 
 ```text
 austere://tool-output/<filename>
+austere://memory/<path>
 ```
 
 语义：
@@ -63,12 +67,12 @@ austere://tool-output/<filename>
 - `access`: 只读
 - `backing store`: `~/.austere/runs/<run_id>/tool_outputs/`
 
-未来预留 namespace：
+Namespace：
 
 | Namespace | Scope | Access | 说明 |
 | --- | --- | --- | --- |
 | `tool-output` | current run | read-only | 当前 run 的工具输出产物 |
-| `memory` | global/user | read/write | 全局记忆，不默认等同于文件 |
+| `memory` | global/user + project | read/write `.md` | 全局和项目 Markdown 记忆 |
 | `artifact` | current run | system-write/read | run 内 artifact |
 | `object` | content-addressed | read-only | content-addressed object store |
 
@@ -88,7 +92,14 @@ austere://run/<run_id>/tool-output/<filename>
 
 但这不是第一期范围。
 
-`austere://memory/...` 预期是 global/user scope，不跟当前 run 生命周期绑定。它虽然使用同一 URI scheme，但解析、权限和生命周期都不同。
+`austere://memory/...` 是 global/user scope，不跟当前 run 生命周期绑定。项目记忆使用当前 workspace
+canonical path 的稳定 hash 作为 `project_id`：
+
+```text
+austere://memory/projects/<project_id>/
+```
+
+memory 虽然使用同一 URI scheme，但解析、权限、生命周期和 rollback 语义都不同于 run-scoped tool output。
 
 ## 核心抽象
 
@@ -157,7 +168,8 @@ namespace handler 负责：
 
 - `write_text`
 
-未来 `memory` namespace 可以有自己的能力集。它不应该因为使用 `austere://memory/...` 就自动被 `read_file` 当作普通文本文件，除非某个 memory resource 被明确声明为 file-like text resource。
+`memory` namespace 仅把 Markdown 文件声明为 file-like text resource。目录可 list/search/metadata；
+`.md` 文件可 read/search/metadata/write。自动记忆维护、冲突处理、清洗和遗忘不是资源层能力。
 
 ## Tool Output Namespace
 
@@ -289,24 +301,36 @@ TUI 渲染应使用资源 resolver 的 display 规则：
 `austere://tool-output/...` 应报告 unsupported resource URI，而不是把 URI 当作
 宿主机路径解析。
 
-## 未来 Memory Namespace
+## Memory Namespace
 
-`austere://memory/...` 不在第一期实现，但设计必须兼容。
+`austere://memory/...` v1 提供基础 Markdown 存储和 URI 访问。
 
-预期语义：
+语义：
 
 - global/user scope。
+- project scope 使用 `projects/<project_id>/`。
 - 生命周期不跟当前 run 绑定。
-- 可能可读写。
-- 写入需要专门策略：
-  - provenance
-  - stale memory 检查
-  - 冲突处理
-  - 删除/更新审计
+- 默认启用；runtime/headless 配置可关闭，CLI 可用 `--no-memory` 关闭。
+- 仅 `.md` 文件可读写。
+- 拒绝 `..`、空字节、反斜杠、非 `.md` 文件、query/fragment 和 symlink escape。
+- memory 写入返回 `memory_mutation` metadata，不记录为 workspace rollback mutation。
+- runtime 启动时会补建基础目录和 index skeleton；只在缺失时创建，不覆盖已有文件。
 
-`read_file("austere://memory/...")` 不应默认可用。只有当某个 memory resource 明确声明为 file-like text 时，filesystem 读工具才能读取。
+Bootstrap 创建：
 
-通用 memory 操作更适合未来专用 memory tools，而不是强行塞进 filesystem 工具语义。
+```text
+~/.austere/memory/
+  index.md
+  global/
+    index.md
+  projects/
+    <project_id>/
+      index.md
+```
+
+`profile.md`、`preferences.md`、`workflows.md`、`facts.md` 等内容文件只作为 index 中的建议入口，不由 bootstrap 自动创建。
+
+通用 memory 操作（自动增加、删除、清洗、遗忘、冲突处理）仍适合未来专用 memory tools，而不是强行塞进 filesystem 工具语义。
 
 ## 测试计划
 
@@ -352,20 +376,24 @@ TUI：
 
 ## 边界与非目标
 
-第一期不实现：
+当前不实现：
 
-- `austere://memory/...`
 - 跨 run URI
 - 通用虚拟文件系统
 - 对 output 文件做软换行或分块
 - 让所有 `austere://` URI 都可被 `read_file` 读取
+- 自动记忆提取、清洗、遗忘或 vector index
 
-第一期只实现：
+当前实现：
 
 - `austere://tool-output/...`
 - current-run scope
 - 只读 file-like text resource
 - 与现有 filesystem 读工具集成
+- `austere://memory/...`
+- global/project scope
+- read/write Markdown file-like resource
+- memory 写入与 workspace rollback 隔离
 
 ## 核心原则
 
@@ -373,4 +401,4 @@ TUI：
 - 每个 namespace 必须显式声明 scope 和 capability。
 - 内部资源不污染 workspace 语义。
 - 可见文本优先短 URI，审计 metadata 保留真实路径。
-- 当前实现服务 tool output，但架构必须能承载未来 memory namespace。
+- 当前实现服务 tool output 和基础 Markdown memory；未来 namespace 仍需保持明确 scope 与 capability。

@@ -134,6 +134,11 @@ def test_react_profile_prefers_filesystem_tools_and_background_tasks_over_bash_h
     assert "Narrow long-output commands" in rendered
     assert "first-party filesystem" in rendered
     assert "over bash/shell commands" in rendered
+    assert "`austere://` values are Austere internal resource URIs, not shell paths" in rendered
+    assert "Never pass `austere://...`" in rendered
+    assert "bash/shell commands such as ls, cat, test" in rendered
+    assert "read_file, list_directory, find_files, grep, file_info" in rendered
+    assert "`austere://memory/...`, use Markdown `.md` files" in rendered
     assert "heredocs" in rendered
     assert "Bash/shell execution guidelines" in rendered
     assert "Avoid `cd`" in rendered

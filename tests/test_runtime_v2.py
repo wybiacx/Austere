@@ -307,6 +307,100 @@ def test_runtime_v2_default_run_store_is_under_home_austere():
     assert runtime.run_store.root == Path.home() / ".austere"
 
 
+def test_runtime_bootstraps_memory_index_skeleton(tmp_path):
+    workspace = tmp_path / "workspace"
+    memory_root = tmp_path / "memory"
+    workspace.mkdir()
+
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=workspace,
+        run_store_path=tmp_path / "runs",
+        memory_root=memory_root,
+    )
+    project_id = runtime._current_workspace_id()
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+
+    assert (memory_root / "index.md").is_file()
+    assert (memory_root / "global" / "index.md").is_file()
+    assert (memory_root / "projects" / project_id / "index.md").is_file()
+    assert "Index from austere://memory/index.md:" in rendered
+    assert "Index from austere://memory/global/index.md:" in rendered
+    assert f"Index from austere://memory/projects/{project_id}/index.md:" in rendered
+
+
+def test_runtime_memory_bootstrap_does_not_overwrite_existing_indexes(tmp_path):
+    workspace = tmp_path / "workspace"
+    memory_root = tmp_path / "memory"
+    project_id = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=workspace,
+        run_store_path=tmp_path / "probe-runs",
+        memory_root=tmp_path / "probe-memory",
+    )._current_workspace_id()
+    project_index = memory_root / "projects" / project_id / "index.md"
+    project_index.parent.mkdir(parents=True)
+    (memory_root / "index.md").write_text("custom root\n", encoding="utf-8")
+    (memory_root / "global").mkdir()
+    (memory_root / "global" / "index.md").write_text("custom global\n", encoding="utf-8")
+    project_index.write_text("custom project\n", encoding="utf-8")
+
+    AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=workspace,
+        run_store_path=tmp_path / "runs",
+        memory_root=memory_root,
+    )
+
+    assert (memory_root / "index.md").read_text(encoding="utf-8") == "custom root\n"
+    assert (memory_root / "global" / "index.md").read_text(encoding="utf-8") == "custom global\n"
+    assert project_index.read_text(encoding="utf-8") == "custom project\n"
+
+
+def test_runtime_memory_can_be_disabled(tmp_path):
+    memory_root = tmp_path / "memory"
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=tmp_path,
+        run_store_path=tmp_path / "runs",
+        memory_enabled=False,
+        memory_root=memory_root,
+    )
+
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+
+    assert not memory_root.exists()
+    assert "Memory:" not in rendered
+    with pytest.raises(ResourceError, match="unsupported austere resource namespace: 'memory'"):
+        runtime.resource_resolver.resolve("austere://memory/global/preferences.md", ResourceCapability.READ_TEXT)
+
+
+def test_runtime_memory_bootstrap_failure_is_reported_without_crashing(tmp_path, monkeypatch):
+    original_mkdir = Path.mkdir
+    memory_root = tmp_path / "memory"
+
+    def fail_memory_mkdir(self, *args, **kwargs):
+        if self == memory_root / "global":
+            raise PermissionError(13, "Permission denied", str(self))
+        return original_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", fail_memory_mkdir)
+
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=tmp_path,
+        run_store_path=tmp_path / "runs",
+        memory_root=memory_root,
+    )
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+
+    assert "Memory:" in rendered
+    assert "memory initialization failed" in rendered
+    assert "PermissionError" in rendered
+    assert "Permission denied" not in rendered
+    assert str(memory_root) not in rendered
+
+
 @pytest.mark.asyncio
 async def test_llm_node_user_stop_suppresses_partial_message():
     runtime = _make_runtime()

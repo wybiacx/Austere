@@ -46,6 +46,7 @@ class HeadlessRuntimeConfig:
     mcp_config: str | Path | None = None
     run_store: RunStoreSetting = "sqlite"
     run_store_path: str | Path | None = None
+    memory_enabled: bool = True
     autosave: bool = True
     env_file: str | Path | None = None
     llm_options: dict[str, Any] | None = None
@@ -219,6 +220,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         env_allow=list(config.env_allow or []),
         autosave=config.autosave,
         run_store_path=run_store_path,
+        memory_enabled=config.memory_enabled,
         run_store=_build_run_store(config.run_store, run_store_path),
         mcp_server_configs=load_mcp_server_configs(str(config.mcp_config)) if config.mcp_config else None,
     )

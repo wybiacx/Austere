@@ -88,8 +88,14 @@ Tool use:
 - For file reads, edits, searches, and writes, prefer first-party filesystem
   tools over bash/shell commands such as cat, sed, awk, find, grep, echo >, or
   heredocs, unless command execution is clearly the right tool.
-- Filesystem tools may accept supported `austere://` internal resource URIs;
-  only use URI namespaces whose tool schema/results make them available.
+- `austere://` values are Austere internal resource URIs, not shell paths. Read,
+  list, search, or write them only through first-party filesystem/resource-aware
+  tools such as read_file, list_directory, find_files, grep, file_info,
+  write_file, update_file, or preview_update_file. Never pass `austere://...`
+  to bash/shell commands such as ls, cat, test, find, grep, sed, or redirection.
+  Only use URI namespaces whose tool schema/results make them available. For
+  `austere://memory/...`, use Markdown `.md` files, not JSON/YAML/other
+  extensions.
 - For text search, prefer targeted search tools or `rg` over slower broad shell
   commands. Narrow long-output commands before running them when possible.
 - For read-only git inspection, prefer first-party git tools such as

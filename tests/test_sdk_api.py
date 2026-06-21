@@ -230,6 +230,17 @@ def test_headless_runtime_uses_provider_specific_token_budget(monkeypatch, tmp_p
     assert explicit_budget.token_budget == 32_000
 
 
+def test_headless_runtime_can_disable_memory(tmp_path):
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="local", workspace=tmp_path, run_store="memory", memory_enabled=False)
+    )
+
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+
+    assert runtime.memory_enabled is False
+    assert "Memory:" not in rendered
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("provider", "env_name"),

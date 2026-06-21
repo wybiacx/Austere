@@ -150,6 +150,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=str(Path.home() / ".austere"),
         help="Run persistence directory (default: ~/.austere)",
     )
+    parser.add_argument(
+        "--no-memory",
+        action="store_true",
+        help="Disable austere://memory resources and memory instruction injection for this run",
+    )
     llm_recording = parser.add_mutually_exclusive_group()
     llm_recording.add_argument(
         "--llm-record",
@@ -254,6 +259,7 @@ async def _run(
         llm_recording=llm_recording,
         autosave=True,
         run_store_path=args.run_store_path,
+        memory_enabled=not args.no_memory,
         run_store=_run_store(args),
         resume_command_base=_resume_command_base(args),
         mcp_server_configs=load_mcp_server_configs(args.mcp_config) if args.mcp_config else None,
@@ -311,6 +317,8 @@ def _resume_command_base(args: argparse.Namespace) -> tuple[str, ...]:
     default_path = str(Path.home() / ".austere")
     if args.run_store_path != default_path:
         command.extend(["--run-store-path", args.run_store_path])
+    if args.no_memory:
+        command.append("--no-memory")
     return tuple(command)
 
 

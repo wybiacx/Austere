@@ -194,14 +194,17 @@ class ToolExecutor:
 
     def _preflight_invalid_result(self, invocation: ToolInvocation, decision: PolicyResult, message: str) -> ToolResult:
         text = message or f"Error: tool '{invocation.tool_name}' failed preflight validation."
+        metadata = {
+            **self._policy_metadata(decision),
+            "preflight_status": "invalid",
+        }
+        if invocation.provider == "first_party" and invocation.tool_name in {"write_file", "update_file"}:
+            metadata["rollback_no_change"] = True
         return ToolResult(
             status="error",
             text=text,
             error=text,
-            metadata={
-                **self._policy_metadata(decision),
-                "preflight_status": "invalid",
-            },
+            metadata=metadata,
         )
 
     def _requires_user_input(self, invocation: ToolInvocation) -> bool:

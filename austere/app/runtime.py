@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import logging
@@ -118,6 +119,8 @@ class AgentRuntimeV2:
     llm_recording: LLMRecordingConfig | None = None
     autosave: bool = False
     run_store_path: str | Path = Path.home() / ".austere"
+    memory_enabled: bool = True
+    memory_root: str | Path | None = None
     run_store: RunStore | None = None
     tool_journal: ToolInvocationJournal | None = None
     resume_command_base: tuple[str, ...] = ("austere",)
@@ -139,11 +142,14 @@ class AgentRuntimeV2:
     _active_configs: list[MCPServerConfig] = field(init=False, default_factory=list)
     latest_run_used_workspace_fallback: bool = field(init=False, default=False)
     _active_checkpoint_id: str = field(init=False, default="")
+    _memory_initialization_error: str | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
         cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
         self.bash_approval_prefix_store = BashApprovalPrefixStore(cwd)
         self.bash_approval_prefix_store.install_into_policy(self.policy)
+        if self.memory_enabled:
+            self._bootstrap_memory_store()
         if self.instructions is None:
             self.instructions = self._resolve_runtime_instructions()
         if self.run_store is None:
@@ -157,6 +163,8 @@ class AgentRuntimeV2:
         self.resource_resolver = AustereResourceResolver.for_runtime(
             tool_output_store=self.tool_output_store,
             current_run_id=lambda: self.run.id,
+            memory_root=self._memory_root_path() if self.memory_enabled else None,
+            current_workspace_id=self._current_workspace_id if self.memory_enabled else None,
         )
 
     @staticmethod
@@ -637,6 +645,7 @@ class AgentRuntimeV2:
                     continue
                 if (
                     metadata.get("rollback_tracked") is True
+                    or metadata.get("memory_mutation") is True
                     or metadata.get("rollback_no_change") is True
                     or metadata.get("preflight_status") == "invalid"
                     or record.invocation_id in tracked_filesystem_invocations
@@ -753,6 +762,11 @@ class AgentRuntimeV2:
             minimal_env=self.minimal_env,
             env_allow=self.env_allow,
             execution_tools_enabled=self._execution_tools_enabled(),
+            memory_root=self._memory_root_path() if self.memory_enabled else None,
+            current_project_memory_uri=(
+                f"austere://memory/projects/{self._current_workspace_id()}/" if self.memory_enabled else None
+            ),
+            memory_initialization_error=self._memory_initialization_error,
         )
         return resolve_instructions(
             sources,
@@ -763,6 +777,51 @@ class AgentRuntimeV2:
         if self.mcp_workspace:
             return [Path(path) for path in self.mcp_workspace]
         return [cwd]
+
+    def _memory_root_path(self) -> Path:
+        if self.memory_root is not None:
+            return Path(self.memory_root).expanduser().resolve(strict=False)
+        return (Path.home() / ".austere" / "memory").resolve(strict=False)
+
+    def _current_workspace_id(self) -> str:
+        cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
+        workspace = self._instruction_workspaces(cwd)[0].expanduser().resolve(strict=False)
+        return hashlib.sha256(str(workspace).encode("utf-8")).hexdigest()[:16]
+
+    def _bootstrap_memory_store(self) -> None:
+        root = self._memory_root_path()
+        project_id = self._current_workspace_id()
+        try:
+            (root / "global").mkdir(parents=True, exist_ok=True)
+            (root / "projects" / project_id).mkdir(parents=True, exist_ok=True)
+            self._write_memory_index_if_missing(
+                root / "index.md",
+                "# Austere Memory Index\n\n"
+                "- global/: Cross-project user preferences and durable context.\n"
+                "- projects/: Project-specific memory keyed by workspace id.\n",
+            )
+            self._write_memory_index_if_missing(
+                root / "global" / "index.md",
+                "# Global Memory Index\n\n"
+                "- preferences.md: Durable user preferences.\n"
+                "- workflows.md: Cross-project workflows.\n"
+                "- profile.md: Long-lived user context.\n",
+            )
+            self._write_memory_index_if_missing(
+                root / "projects" / project_id / "index.md",
+                "# Project Memory Index\n\n"
+                "- facts.md: Durable project facts.\n"
+                "- preferences.md: Project-specific preferences.\n"
+                "- workflows.md: Project-specific workflows.\n",
+            )
+            self._memory_initialization_error = None
+        except OSError as exc:
+            self._memory_initialization_error = exc.__class__.__name__
+
+    def _write_memory_index_if_missing(self, path: Path, content: str) -> None:
+        if path.exists():
+            return
+        path.write_text(content, encoding="utf-8")
 
     def _filesystem_readonly_roots(self) -> list[str]:
         if self.tool_output_store is None:

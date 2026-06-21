@@ -71,6 +71,14 @@ def test_austere_cli_defaults_to_builtin_host_tools():
 
     assert args.tool_mode == "host"
     assert not hasattr(args, "no_mcp")
+    assert args.no_memory is False
+
+
+def test_austere_cli_accepts_no_memory_and_preserves_resume_command():
+    args = build_parser().parse_args(["--no-memory"])
+
+    assert args.no_memory is True
+    assert _resume_command_base(args) == ("austere", "--no-memory")
 
 
 def test_austere_cli_defaults_compact_threshold_to_ninety_percent():

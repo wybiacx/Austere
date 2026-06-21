@@ -123,6 +123,9 @@ def test_runtime_instruction_sources_include_environment_without_secret_values(t
     assert "workspace roots:" in rendered
     assert "filesystem tools require absolute paths" in rendered
     assert "relative paths in shell commands resolve from the current workspace" in rendered
+    assert "austere:// resource URIs are not shell paths" in rendered
+    assert "use first-party filesystem/resource-aware tools" in rendered
+    assert "Never pass austere:// URIs to bash/shell commands" in rendered
     assert "Commands start at the workspace root in host mode" in rendered
     assert ".\\benchmark.exe" not in rendered
     assert "./benchmark" not in rendered
@@ -144,6 +147,8 @@ def test_runtime_instruction_sources_describe_sandbox_shell_cwd(tmp_path):
 
     assert "tool mode: sandbox" in rendered
     assert "sandboxed filesystem and bash tools use isolated temporary directories" in rendered
+    assert "austere:// resource URIs are not shell paths" in rendered
+    assert "never bash/shell commands" in rendered
     assert "relative paths in filesystem tools and shell commands resolve from the current workspace" not in rendered
 
 
@@ -164,6 +169,62 @@ def test_runtime_instruction_sources_omit_shell_env_without_execution_tools(tmp_
     assert "external MCP: disabled" in rendered
     assert "shell env:" not in rendered
     assert "shell env allowlist additions" not in rendered
+
+
+def test_runtime_instruction_sources_include_empty_memory_availability_without_real_path(tmp_path):
+    memory_root = tmp_path / "memory"
+    project_uri = "austere://memory/projects/project123/"
+
+    sources = runtime_instruction_sources(
+        cwd=tmp_path,
+        external_mcp_enabled=False,
+        tool_mode="host",
+        workspaces=[tmp_path],
+        execution_tools_enabled=True,
+        memory_root=memory_root,
+        current_project_memory_uri=project_uri,
+    )
+
+    rendered = "\n".join(source.content for source in sources)
+
+    assert "Memory:" in rendered
+    assert "memory root: austere://memory/" in rendered
+    assert "global memory: austere://memory/global/" in rendered
+    assert f"current project memory: {project_uri}" in rendered
+    assert "Memory records durable user preferences and context" in rendered
+    assert "prefer explicit user memory" in rendered
+    assert "Memory files are Markdown files" in rendered
+    assert "Use .md paths for austere://memory writes" in rendered
+    assert "do not use JSON, YAML" in rendered
+    assert "low-priority" not in rendered
+    assert "memory store empty or uninitialized" in rendered
+    assert str(memory_root) not in rendered
+
+
+def test_runtime_instruction_sources_include_truncated_memory_indexes_by_uri(tmp_path):
+    memory_root = tmp_path / "memory"
+    project_id = "project123"
+    (memory_root / "global").mkdir(parents=True)
+    (memory_root / "projects" / project_id).mkdir(parents=True)
+    (memory_root / "index.md").write_text("root index", encoding="utf-8")
+    (memory_root / "global" / "index.md").write_text("global index", encoding="utf-8")
+    (memory_root / "projects" / project_id / "index.md").write_text("project " + "x" * 5000, encoding="utf-8")
+
+    source = runtime_instruction_sources(
+        cwd=tmp_path,
+        external_mcp_enabled=False,
+        tool_mode="host",
+        workspaces=[tmp_path],
+        memory_root=memory_root,
+        current_project_memory_uri=f"austere://memory/projects/{project_id}/",
+    )[-1]
+
+    assert source.name == "memory"
+    assert "Index from austere://memory/index.md:\nroot index" in source.content
+    assert "Index from austere://memory/global/index.md:\nglobal index" in source.content
+    assert f"Index from austere://memory/projects/{project_id}/index.md:\nproject" in source.content
+    assert "[truncated after" in source.content
+    assert str(memory_root) not in source.content
 
 
 @pytest.mark.asyncio

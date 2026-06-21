@@ -141,6 +141,7 @@ def build_filesystem_provider(
         toolset.write_file,
         risk=RiskLevel.WRITES_FS,
         preview=toolset.preview_write,
+        preflight=toolset.preflight_write,
     )
     provider.register(
         "preview_update_file",

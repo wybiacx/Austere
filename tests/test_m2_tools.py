@@ -629,6 +629,67 @@ def test_tool_output_resource_resolver_rejects_invalid_file_reads(tmp_path, uri)
         resolver.resolve(uri, ResourceCapability.READ_TEXT)
 
 
+def test_memory_resource_resolver_validates_and_resolves_markdown_resources(tmp_path):
+    memory_root = tmp_path / "memory"
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: "run_resources",
+        memory_root=memory_root,
+        current_workspace_id=lambda: "project123",
+    )
+
+    global_file = resolver.resolve("austere://memory/global/preferences.md", ResourceCapability.READ_TEXT)
+    project_file = resolver.resolve("austere://memory/projects/project123/facts.md", ResourceCapability.WRITE_TEXT)
+    root = resolver.resolve("austere://memory/", ResourceCapability.LIST)
+
+    assert global_file.path == memory_root / "global" / "preferences.md"
+    assert global_file.readonly is True
+    assert project_file.path == memory_root / "projects" / "project123" / "facts.md"
+    assert project_file.readonly is False
+    assert root.path == memory_root
+    assert resolver.display_uri_for_path(project_file.path) == "austere://memory/projects/project123/facts.md"
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "austere://memory/global/secrets.txt",
+        "austere://memory/global/../secrets.md",
+        "austere://memory/global/a\\b.md",
+        "austere://memory/global/a\x00b.md",
+        "austere://memory/global/preferences.md?raw=1",
+        "austere://memory/global/preferences.md#part",
+    ],
+)
+def test_memory_resource_resolver_rejects_invalid_paths(tmp_path, uri):
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: "run_resources",
+        memory_root=tmp_path / "memory",
+        current_workspace_id=lambda: "project123",
+    )
+
+    with pytest.raises(ResourceError):
+        resolver.resolve(uri, ResourceCapability.READ_TEXT)
+
+
+def test_memory_resource_resolver_rejects_symlink_escape(tmp_path):
+    memory_root = tmp_path / "memory"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    memory_root.mkdir()
+    (memory_root / "link").symlink_to(outside, target_is_directory=True)
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: "run_resources",
+        memory_root=memory_root,
+        current_workspace_id=lambda: "project123",
+    )
+
+    with pytest.raises(ResourceError, match="escapes the memory root"):
+        resolver.resolve("austere://memory/link/secret.md", ResourceCapability.READ_TEXT)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool_name", ["bash_output", "shell_output"])
 async def test_executor_persists_long_background_output_chunk_without_status_header(tmp_path, tool_name):
@@ -798,6 +859,7 @@ async def test_filesystem_tools_reject_tool_output_resource_writes(tmp_path):
         {"file_path": stored.uri, "old_string": "alpha", "new_string": "changed"},
     )
     preview_write = await provider.preview("write_file", {"file_path": stored.uri, "content": "changed"})
+    preflight_write = await provider.preflight("write_file", {"file_path": stored.uri, "content": "changed"})
     preflight = await provider.preflight(
         "update_file",
         {"file_path": stored.uri, "old_string": "alpha", "new_string": "changed"},
@@ -808,10 +870,133 @@ async def test_filesystem_tools_reject_tool_output_resource_writes(tmp_path):
     assert "does not support write_text" in preview_update_result.text
     assert preview_write is not None
     assert "does not support write_text" in preview_write.error
+    assert preflight_write is not None
+    assert preflight_write.status == "invalid"
+    assert "does not support write_text" in preflight_write.message
     assert preflight is not None
     assert preflight.status == "invalid"
     assert "does not support write_text" in preflight.message
     assert stored.path.read_text(encoding="utf-8") == "alpha\n"
+
+
+class _RecordingMutationRecorder:
+    def __init__(self):
+        self.mutations = []
+
+    def record_workspace_mutation(self, mutation) -> None:
+        self.mutations.append(mutation)
+
+
+@pytest.mark.asyncio
+async def test_filesystem_tools_support_memory_resource_uris_without_workspace_rollback(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    memory_root = tmp_path / "memory"
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: "run_memory_fs",
+        memory_root=memory_root,
+        current_workspace_id=lambda: "project123",
+    )
+    provider = build_first_party_provider(
+        FirstPartyToolConfig(
+            tool_mode="host",
+            workspace=[str(workspace)],
+            resource_resolver=resolver,
+        )
+    )
+    recorder = _RecordingMutationRecorder()
+    executor = ToolExecutor(
+        provider,
+        mutation_recorder=recorder,
+        checkpoint_id_provider=lambda: "checkpoint_1",
+        display_path_mapper=resolver.display_uri_for_path,
+    )
+    uri = "austere://memory/projects/project123/facts.md"
+    invocation = ToolInvocation(
+        tool_name="write_file",
+        arguments={"file_path": uri, "content": "alpha\nneedle\n"},
+        run_id="run_memory_fs",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+
+    outcome = await executor.execute(invocation, invocation_id="invocation_1")
+    read_result = await provider.invoke("read_file", {"file_path": uri})
+    update_result = await provider.invoke(
+        "update_file",
+        {"file_path": uri, "old_string": "alpha", "new_string": "beta"},
+    )
+    grep_result = await provider.invoke("grep", {"path": "austere://memory/projects/project123/", "pattern": "needle"})
+    find_result = await provider.invoke(
+        "find_files",
+        {"path": "austere://memory/projects/project123/", "include": "*.md"},
+    )
+    list_result = await provider.invoke("list_directory", {"path": "austere://memory/projects/project123/"})
+    info_result = await provider.invoke("file_info", {"file_path": uri})
+
+    assert outcome.result.status == "ok"
+    assert outcome.result.metadata["memory_mutation"] is True
+    assert outcome.result.metadata["path"] == uri
+    assert recorder.mutations == []
+    assert (memory_root / "projects" / "project123" / "facts.md").read_text(encoding="utf-8") == "beta\nneedle\n"
+    assert "2\tneedle" in read_result.text
+    assert "austere://memory/projects/project123/facts.md" in update_result.text
+    assert str(memory_root) not in outcome.result.text
+    assert str(memory_root) not in update_result.text
+    grep_data = json.loads(grep_result.text)
+    assert grep_data["matches"][0]["file"] == uri
+    find_data = json.loads(find_result.text)
+    assert find_data["results"] == [{"path": uri, "relative_path": "facts.md", "type": "file"}]
+    assert list_result.text.startswith("austere://memory/projects/project123/")
+    assert json.loads(info_result.text)["path"] == uri
+
+
+@pytest.mark.asyncio
+async def test_write_file_preflight_rejects_invalid_memory_extension_before_approval(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: "run_memory_invalid",
+        memory_root=tmp_path / "memory",
+        current_workspace_id=lambda: "project123",
+    )
+    provider = build_first_party_provider(
+        FirstPartyToolConfig(
+            tool_mode="host",
+            workspace=[str(workspace)],
+            resource_resolver=resolver,
+        )
+    )
+    preflight = await provider.preflight(
+        "write_file",
+        {"file_path": "austere://memory/global/preferences.json", "content": "{}"},
+    )
+
+    def fail_approval(_invocation):
+        raise AssertionError("invalid memory write must not request approval")
+
+    executor = ToolExecutor(provider, policy=_writes_and_runs_policy(), approval_callback=fail_approval)
+    invocation = ToolInvocation(
+        tool_name="write_file",
+        arguments={"file_path": "austere://memory/global/preferences.json", "content": "{}"},
+        run_id="run_memory_invalid",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+
+    outcome = await executor.execute(invocation, invocation_id="invocation_invalid_memory")
+
+    assert preflight is not None
+    assert preflight.status == "invalid"
+    assert "memory resource files must use the .md extension" in preflight.message
+    assert outcome.result.status == "error"
+    assert outcome.result.metadata["preflight_status"] == "invalid"
+    assert outcome.result.metadata["rollback_no_change"] is True
+    assert "memory resource files must use the .md extension" in outcome.result.text
 
 
 @pytest.mark.asyncio

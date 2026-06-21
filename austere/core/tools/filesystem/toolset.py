@@ -50,6 +50,7 @@ class _PreparedReplace:
     preview: ToolPreview
     message: str = ""
     safe_path: str = ""
+    display_path: str = ""
     content: str = ""
     updated: str = ""
     replaced_count: int = 0
@@ -200,6 +201,14 @@ class FilesystemToolset:
             max_diff_chars=max_diff_chars,
             encoding=encoding,
         )
+
+    def preflight_write(
+        self,
+        file_path: str,
+        content: str,
+        encoding: str = "utf-8",
+    ) -> ToolPreflight:
+        return self._call(preflight_write, file_path=file_path, content=content, encoding=encoding)
 
     def list_directory(self, path: str = ".", depth: int = 1) -> str:
         return self._call(list_directory, path=path, depth=depth)
@@ -355,6 +364,19 @@ def _is_resource_uri(path: str) -> bool:
     return path.startswith("austere://")
 
 
+def _is_memory_resource_uri(path: str) -> bool:
+    return path == "austere://memory" or path.startswith("austere://memory/")
+
+
+def _display_path_for_resource(safe_path: str, original_path: str) -> str:
+    if not _is_memory_resource_uri(original_path):
+        return safe_path
+    resolver = _state_var.get().resource_resolver
+    if resolver is None:
+        return original_path
+    return resolver.display_uri_for_path(safe_path) or original_path
+
+
 def _resolve_resource_uri(path: str, capability: ResourceCapability) -> str:
     state = _state_var.get()
     resolver = state.resource_resolver
@@ -494,6 +516,7 @@ def find_files(
         safe_path = _resolve(path, allow_readonly=True, resource_capability=ResourceCapability.LIST)
     except PermissionError as e:
         return f"Error: {e}"
+    display_resource_paths = _is_memory_resource_uri(path)
 
     max_results = max(1, min(max_results, _FIND_FILES_MAX_RESULTS))
     max_depth = min(max_depth, _FIND_FILES_MAX_DEPTH)
@@ -501,6 +524,7 @@ def find_files(
     exclude_patterns = _split_globs(exclude)
 
     root = safe_path if os.path.isdir(safe_path) else os.path.dirname(safe_path) or safe_path
+    display_root = _display_path_for_resource(root, path) if display_resource_paths else root
     results: list[dict] = []
     truncated = False
 
@@ -515,7 +539,8 @@ def find_files(
             return
         if not _matches_any_glob(rel_path, basename, include_patterns):
             return
-        results.append({"path": full_path, "relative_path": rel_path, "type": entry_type})
+        display_path = _display_path_for_resource(full_path, path) if display_resource_paths else full_path
+        results.append({"path": display_path, "relative_path": rel_path, "type": entry_type})
 
     if os.path.isfile(safe_path):
         add_match(safe_path, entry_type="file")
@@ -542,11 +567,12 @@ def find_files(
             if truncated:
                 break
     else:
-        return f"Error: path not found: {safe_path}"
+        display_path = _display_path_for_resource(safe_path, path) if display_resource_paths else safe_path
+        return f"Error: path not found: {display_path}"
 
     return _json_result(
         {
-            "root": root,
+            "root": display_root,
             "include": include_patterns,
             "exclude": exclude_patterns,
             "max_depth": max_depth,
@@ -578,14 +604,15 @@ def read_file(file_path: str, offset: int = 0, limit: int = -1) -> str:
         safe_path = _resolve(file_path, allow_readonly=True, resource_capability=ResourceCapability.READ_TEXT)
     except PermissionError as e:
         return f"Error: {e}"
+    display_path = _display_path_for_resource(safe_path, file_path)
 
     try:
         with open(safe_path, encoding="utf-8") as f:
             content = f.read()
     except FileNotFoundError:
-        return f"Error: file not found: {safe_path}"
+        return f"Error: file not found: {display_path}"
     except UnicodeDecodeError:
-        return f"Error: cannot decode {safe_path} as UTF-8; it may be a binary file"
+        return f"Error: cannot decode {display_path} as UTF-8; it may be a binary file"
     except Exception as e:
         return f"Error reading file: {e}"
 
@@ -727,10 +754,12 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
         safe_path = _resolve(file_path)
     except PermissionError as e:
         return _rollback_no_change_result(f"Error: {e}")
+    display_path = _display_path_for_resource(safe_path, file_path)
 
     try:
         before = _snapshot_file(safe_path)
-        created_dirs = _created_parent_dirs(safe_path) if not before.exists else ()
+        is_memory_resource = _is_memory_resource_uri(file_path)
+        created_dirs = () if is_memory_resource or before.exists else _created_parent_dirs(safe_path)
         os.makedirs(os.path.dirname(safe_path) or ".", exist_ok=True)
         with open(safe_path, "w", encoding=encoding) as f:
             f.write(content)
@@ -738,6 +767,10 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
         operation_type = "overwrite" if before.exists else "create"
     except Exception as e:
         return f"Error writing file: {e}"
+
+    if is_memory_resource:
+        text = f"Successfully wrote {len(content)} bytes to {display_path}"
+        return ToolResult(status="ok", text=text, data=text, metadata={"memory_mutation": True, "path": display_path})
 
     try:
         tracked = _record_file_mutation(
@@ -752,7 +785,7 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
     except Exception as e:
         return _rollback_tracking_failed_result("write_file", safe_path, e)
 
-    text = f"Successfully wrote {len(content)} bytes to {safe_path}"
+    text = f"Successfully wrote {len(content)} bytes to {display_path}"
     return _tracked_tool_result(text) if tracked else text
 
 
@@ -842,26 +875,27 @@ def _prepare_replace(
     except PermissionError as e:
         preview = ToolPreview(tool="update_file", path=file_path, kind="error", error=str(e))
         return _PreparedReplace(preview=preview, message=f"Error: {e}")
+    display_path = _display_path_for_resource(safe_path, file_path)
 
     try:
         with open(safe_path, encoding="utf-8") as f:
             content = f.read()
     except FileNotFoundError:
-        preview = ToolPreview(tool="update_file", path=safe_path, kind="error", error="file not found")
-        return _PreparedReplace(preview=preview, message=f"Error: file not found: {safe_path}")
+        preview = ToolPreview(tool="update_file", path=display_path, kind="error", error="file not found")
+        return _PreparedReplace(preview=preview, message=f"Error: file not found: {display_path}")
     except UnicodeDecodeError:
         preview = ToolPreview(
             tool="update_file",
-            path=safe_path,
+            path=display_path,
             kind="error",
             error="cannot decode as UTF-8",
         )
         return _PreparedReplace(
             preview=preview,
-            message=f"Error: cannot decode {safe_path} as UTF-8; it may be a binary file",
+            message=f"Error: cannot decode {display_path} as UTF-8; it may be a binary file",
         )
     except Exception as e:
-        preview = ToolPreview(tool="update_file", path=safe_path, kind="error", error=str(e))
+        preview = ToolPreview(tool="update_file", path=display_path, kind="error", error=str(e))
         return _PreparedReplace(preview=preview, message=f"Error reading file: {e}")
 
     count = content.count(old_string)
@@ -874,7 +908,7 @@ def _prepare_replace(
             error += ". Use read_file on the file to inspect current content, then retry with exact old_string."
         preview = ToolPreview(
             tool="update_file",
-            path=safe_path,
+            path=display_path,
             kind="error",
             match_count=0,
             expected=1,
@@ -892,7 +926,7 @@ def _prepare_replace(
         )
         preview = ToolPreview(
             tool="update_file",
-            path=safe_path,
+            path=display_path,
             kind="error",
             match_count=count,
             expected=1,
@@ -904,10 +938,10 @@ def _prepare_replace(
         )
 
     updated = content.replace(old_string, new_string)
-    diff, _ = _unified_file_diff(content, updated, safe_path, -1)
+    diff, _ = _unified_file_diff(content, updated, display_path, -1)
     preview = ToolPreview(
         tool="update_file",
-        path=safe_path,
+        path=display_path,
         kind="diff",
         diff=diff,
         match_count=count,
@@ -916,6 +950,7 @@ def _prepare_replace(
     return _PreparedReplace(
         preview=preview,
         safe_path=safe_path,
+        display_path=display_path,
         content=content,
         updated=updated,
         replaced_count=count,
@@ -941,7 +976,8 @@ def _atomic_write(safe_path: str, data: str, encoding: str = "utf-8") -> None:
 
 def _format_replace_result(prefix: str, prepared: _PreparedReplace) -> str:
     count_note = f" (replaced {prepared.replaced_count} occurrence(s))" if prepared.replaced_count > 1 else ""
-    summary = f"{prefix} {prepared.safe_path}: {len(prepared.content)} -> {len(prepared.updated)} chars{count_note}"
+    path = prepared.display_path or prepared.safe_path
+    summary = f"{prefix} {path}: {len(prepared.content)} -> {len(prepared.updated)} chars{count_note}"
     return summary + (f"\n{prepared.preview.diff}" if prepared.preview.diff else "\n(no textual diff)")
 
 
@@ -982,6 +1018,15 @@ def update_file(
         after = _snapshot_file(prepared.safe_path)
     except Exception as e:
         return f"Error writing file: {e}"
+
+    if _is_memory_resource_uri(file_path):
+        text = _format_replace_result("Successfully updated", prepared)
+        return ToolResult(
+            status="ok",
+            text=text,
+            data=text,
+            metadata={"memory_mutation": True, "path": prepared.display_path or file_path},
+        )
 
     try:
         tracked = _record_file_mutation(
@@ -1028,25 +1073,35 @@ def preview_write(file_path: str, content: str, max_diff_chars: int = 20_000, en
         safe_path = _resolve(file_path)
     except PermissionError as e:
         return ToolPreview(tool="write_file", path=file_path, kind="error", error=str(e))
+    display_path = _display_path_for_resource(safe_path, file_path)
 
     try:
         with open(safe_path, encoding=encoding) as f:
             existing = f.read()
     except FileNotFoundError:
-        return ToolPreview(tool="write_file", path=safe_path, kind="create", content=content)
+        return ToolPreview(tool="write_file", path=display_path, kind="create", content=content)
     except Exception:
         # Unreadable existing file (binary / wrong encoding): treat as overwrite, no diff.
-        return ToolPreview(tool="write_file", path=safe_path, kind="overwrite")
+        return ToolPreview(tool="write_file", path=display_path, kind="overwrite")
 
     if existing == content:
         return ToolPreview(
             tool="write_file",
-            path=safe_path,
+            path=display_path,
             kind="overwrite",
             error="new content is identical to the existing file",
         )
-    diff, truncated = _unified_file_diff(existing, content, safe_path, max_diff_chars)
-    return ToolPreview(tool="write_file", path=safe_path, kind="overwrite", diff=diff, truncated=truncated)
+    diff, truncated = _unified_file_diff(existing, content, display_path, max_diff_chars)
+    return ToolPreview(tool="write_file", path=display_path, kind="overwrite", diff=diff, truncated=truncated)
+
+
+def preflight_write(file_path: str, content: str, encoding: str = "utf-8") -> ToolPreflight:
+    """Read-only gate for write_file before approval or execution."""
+    preview = preview_write(file_path, content, encoding=encoding)
+    if preview.kind == "error":
+        message = preview.error or f"Error: write_file could not write {preview.path}"
+        return ToolPreflight(tool="write_file", status="invalid", preview=preview, message=message)
+    return ToolPreflight(tool="write_file", status="ok", preview=preview)
 
 
 def list_directory(path: str = ".", depth: int = 1) -> str:
@@ -1063,15 +1118,16 @@ def list_directory(path: str = ".", depth: int = 1) -> str:
         safe_path = _resolve(path, allow_readonly=True, resource_capability=ResourceCapability.LIST)
     except PermissionError as e:
         return f"Error: {e}"
+    display_path = _display_path_for_resource(safe_path, path)
 
     if not os.path.isdir(safe_path):
-        return f"Error: not a directory: {safe_path}"
+        return f"Error: not a directory: {display_path}"
 
-    return _format_directory_tree(safe_path, max_depth=depth)
+    return _format_directory_tree(safe_path, max_depth=depth, display_root=display_path)
 
 
-def _format_directory_tree(path: str, max_depth: int) -> str:
-    lines = [path]
+def _format_directory_tree(path: str, max_depth: int, *, display_root: str | None = None) -> str:
+    lines = [display_root or path]
     _append_tree_entries(path, lines, prefix="", max_depth=max_depth, current_depth=1)
     return "\n".join(lines)
 
@@ -1139,6 +1195,7 @@ def grep(
         safe_path = _resolve(path, allow_readonly=True, resource_capability=ResourceCapability.SEARCH_TEXT)
     except PermissionError as e:
         return f"Error: {e}"
+    display_resource_paths = _is_memory_resource_uri(path)
 
     max_matches = max(1, min(max_matches, 100))
     max_depth = min(max_depth, _FIND_FILES_MAX_DEPTH)
@@ -1177,14 +1234,20 @@ def grep(
             context_lines=context_lines,
         )
     else:
-        return f"Error: path not found: {safe_path}"
+        display_path = _display_path_for_resource(safe_path, path) if display_resource_paths else safe_path
+        return f"Error: path not found: {display_path}"
 
     truncated = len(matches) >= max_matches
+    display_path = _display_path_for_resource(safe_path, path) if display_resource_paths else safe_path
+    if display_resource_paths:
+        for match in matches:
+            if isinstance(match.get("file"), str):
+                match["file"] = _display_path_for_resource(match["file"], path)
     return _json_result(
         {
             "pattern": pattern,
             "literal": literal,
-            "path": safe_path,
+            "path": display_path,
             "include": include_patterns,
             "exclude": exclude_patterns,
             "max_depth": max_depth,
@@ -1320,11 +1383,12 @@ def file_info(file_path: str) -> str:
         safe_path = _resolve(file_path, allow_readonly=True, resource_capability=ResourceCapability.METADATA)
     except PermissionError as e:
         return f"Error: {e}"
+    display_path = _display_path_for_resource(safe_path, file_path)
 
     try:
         st = os.stat(safe_path)
     except FileNotFoundError:
-        return f"Error: not found: {safe_path}"
+        return f"Error: not found: {display_path}"
     except Exception as e:
         return f"Error: {e}"
 
@@ -1332,7 +1396,7 @@ def file_info(file_path: str) -> str:
     perms = stat_module.filemode(mode)[1:] if hasattr(stat_module, "filemode") else oct(mode)[-3:]
     return _json_result(
         {
-            "path": safe_path,
+            "path": display_path,
             "exists": True,
             "type": "dir" if stat_module.S_ISDIR(mode) else "file",
             "size": st.st_size,

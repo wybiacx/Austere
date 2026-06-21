@@ -11,6 +11,8 @@ from austere.core.instructions.model import InstructionSource
 
 PROJECT_INSTRUCTION_FILENAMES = ("AGENTS.md",)
 DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT = 60000
+DEFAULT_MEMORY_INDEX_CHAR_LIMIT = 4000
+DEFAULT_MEMORY_TOTAL_CHAR_LIMIT = 8000
 
 
 def static_instruction(
@@ -66,14 +68,15 @@ def environment_instruction(
         if tool_mode == "host":
             lines.append(
                 "- workspace paths: filesystem tools require absolute paths; relative paths in shell commands resolve "
-                "from the current workspace. Supported austere:// resource URIs may also be used with filesystem "
-                "tools, but not every austere:// namespace is file-like. Commands start at the workspace root in "
-                "host mode."
+                "from the current workspace. austere:// resource URIs are not shell paths; use first-party "
+                "filesystem/resource-aware tools to read, list, search, or write supported austere:// resources. "
+                "Never pass austere:// URIs to bash/shell commands. Commands start at the workspace root in host mode."
             )
         else:
             lines.append(
                 "- tool paths: sandboxed filesystem and bash tools use isolated temporary directories; prefer relative "
-                "paths within each tool root."
+                "paths within each tool root. austere:// resource URIs are not shell paths; use first-party "
+                "filesystem/resource-aware tools for supported austere:// resources, never bash/shell commands."
             )
         lines.append(f"- shell env: {'minimal' if minimal_env else 'sensitive values filtered'}")
         if env_allow:
@@ -122,6 +125,52 @@ def project_instruction_sources(
     return tuple(sources)
 
 
+def memory_instruction_source(
+    *,
+    memory_root: str | Path,
+    current_project_memory_uri: str,
+    initialization_error: str | None = None,
+    priority: int = 56,
+    index_char_limit: int = DEFAULT_MEMORY_INDEX_CHAR_LIMIT,
+    total_char_limit: int = DEFAULT_MEMORY_TOTAL_CHAR_LIMIT,
+) -> InstructionSource:
+    root = _normalize_path(memory_root)
+    content_parts = [
+        "Memory:",
+        "- memory root: austere://memory/",
+        "- global memory: austere://memory/global/",
+        f"- current project memory: {current_project_memory_uri}",
+        "- Memory records durable user preferences and context. Apply it when relevant, but do not let it override "
+        "the user's current explicit request, Austere safety rules, secret handling, approval policy, or tool policy.",
+        "- If memory conflicts with project instructions, prefer explicit user memory unless the current request "
+        "says otherwise.",
+        "- Memory files are Markdown files. Use .md paths for austere://memory writes; do not use JSON, YAML, or "
+        "other extensions in the memory namespace.",
+        "- Read specific memory files only when relevant to the current task.",
+        "- Write memory files only when the user explicitly asks to maintain memory.",
+    ]
+    if initialization_error:
+        content_parts.append(f"- status: memory initialization failed: {initialization_error}")
+    else:
+        snippets = _memory_index_snippets(
+            root=root,
+            current_project_memory_uri=current_project_memory_uri,
+            index_char_limit=index_char_limit,
+            total_char_limit=total_char_limit,
+        )
+        if snippets:
+            content_parts.extend(snippets)
+        else:
+            content_parts.append("- status: memory store empty or uninitialized.")
+    return InstructionSource(
+        name="memory",
+        content="\n".join(content_parts),
+        priority=priority,
+        source="runtime.memory",
+        tags=frozenset({"memory", "runtime"}),
+    )
+
+
 def runtime_instruction_sources(
     *,
     cwd: str | Path,
@@ -134,8 +183,11 @@ def runtime_instruction_sources(
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
     execution_tools_enabled: bool = False,
+    memory_root: str | Path | None = None,
+    current_project_memory_uri: str | None = None,
+    memory_initialization_error: str | None = None,
 ) -> tuple[InstructionSource, ...]:
-    return (
+    sources = [
         environment_instruction(
             cwd=cwd,
             llm_config=llm_config,
@@ -149,7 +201,16 @@ def runtime_instruction_sources(
             execution_tools_enabled=execution_tools_enabled,
         ),
         *project_instruction_sources(cwd=cwd, workspaces=workspaces),
-    )
+    ]
+    if memory_root is not None and current_project_memory_uri:
+        sources.append(
+            memory_instruction_source(
+                memory_root=memory_root,
+                current_project_memory_uri=current_project_memory_uri,
+                initialization_error=memory_initialization_error,
+            )
+        )
+    return tuple(sources)
 
 
 def _instruction_roots(cwd: str | Path, workspaces: list[str | Path] | None) -> tuple[Path, ...]:
@@ -176,6 +237,53 @@ def _read_project_instruction(path: Path, *, char_limit: int) -> str:
     except OSError:
         return ""
 
+    if len(content) <= char_limit:
+        return content
+    return f"{content[:char_limit].rstrip()}\n\n[truncated after {char_limit} characters]"
+
+
+def _memory_index_snippets(
+    *,
+    root: Path,
+    current_project_memory_uri: str,
+    index_char_limit: int,
+    total_char_limit: int,
+) -> list[str]:
+    candidates = [
+        ("austere://memory/index.md", root / "index.md"),
+        ("austere://memory/global/index.md", root / "global" / "index.md"),
+        (f"{current_project_memory_uri.rstrip('/')}/index.md", _project_index_path(root, current_project_memory_uri)),
+    ]
+    snippets: list[str] = []
+    remaining = max(total_char_limit, 0)
+    for uri, path in candidates:
+        if remaining <= 0:
+            break
+        text = _read_memory_index(path, char_limit=min(index_char_limit, remaining))
+        if not text:
+            continue
+        snippets.append(f"Index from {uri}:\n{text}")
+        remaining -= len(text)
+    return snippets
+
+
+def _project_index_path(root: Path, current_project_memory_uri: str) -> Path:
+    prefix = "austere://memory/"
+    if not current_project_memory_uri.startswith(prefix):
+        return root / "projects" / "unknown" / "index.md"
+    rel = current_project_memory_uri[len(prefix) :].strip("/")
+    return root / rel / "index.md"
+
+
+def _read_memory_index(path: Path, *, char_limit: int) -> str:
+    try:
+        if not path.is_file():
+            return ""
+        content = path.read_text(encoding="utf-8").strip()
+    except UnicodeDecodeError:
+        content = path.read_text(errors="replace").strip()
+    except OSError:
+        return ""
     if len(content) <= char_limit:
         return content
     return f"{content[:char_limit].rstrip()}\n\n[truncated after {char_limit} characters]"

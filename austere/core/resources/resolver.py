@@ -6,6 +6,7 @@ from typing import Protocol
 from urllib.parse import urlparse
 
 from austere.core.persistence.tool_outputs import ToolOutputStore
+from austere.core.resources.memory import MemoryResourceHandler
 from austere.core.resources.model import ResolvedResource, ResourceCapability, ResourceError, ResourceRef
 from austere.core.resources.tool_output import ToolOutputResourceHandler
 
@@ -30,8 +31,15 @@ class AustereResourceResolver:
         *,
         tool_output_store: ToolOutputStore | None,
         current_run_id: Callable[[], str],
+        memory_root: Path | None = None,
+        current_workspace_id: Callable[[], str] | None = None,
     ) -> AustereResourceResolver:
-        return cls([ToolOutputResourceHandler(store=tool_output_store, current_run_id=current_run_id)])
+        handlers: list[ResourceHandler] = [
+            ToolOutputResourceHandler(store=tool_output_store, current_run_id=current_run_id)
+        ]
+        if memory_root is not None and current_workspace_id is not None:
+            handlers.append(MemoryResourceHandler(root=memory_root, current_workspace_id=current_workspace_id))
+        return cls(handlers)
 
     def is_resource_uri(self, value: str) -> bool:
         return urlparse(value).scheme == "austere"
