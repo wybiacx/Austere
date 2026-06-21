@@ -1,0 +1,71 @@
+{
+  "active": {
+    "provider": "deepseek",
+    "model": "pro"
+  },
+  "providers": {
+    "deepseek": {
+      "type": "chat_completions",
+      "base_url": "https://api.deepseek.com/v1",
+      "api_key_env": "DEEPSEEK_API_KEY",
+      "enabled": true,
+      "defaults": {
+        "temperature": 0.3,
+        "token_budget": 1000000,
+        "compact_threshold": 0.9
+      },
+      "models": {
+        "pro": {
+          "model_name": "deepseek-v4-pro",
+          "enabled": true,
+          "params": {
+            "reasoning_effort": "high",
+            "extra_body": { "thinking": { "type": "enabled" } }
+          },
+          "capabilities": { "vision": false, "context_window": 128000, "max_output_tokens": 8192 }
+        },
+        "chat-no-thinking": {
+          "model_name": "deepseek-v4-pro",
+          "enabled": true,
+          "params": { "extra_body": { "thinking": { "type": "disabled" } } }
+        }
+      }
+    },
+    "openrouter": {
+      "type": "chat_completions",
+      "base_url": "https://openrouter.ai/api/v1",
+      "api_key_env": "OPENROUTER_API_KEY",
+      "enabled": true,
+      "defaults": {
+        "temperature": 0.3,
+        "token_budget": 200000
+      },
+      "models": {
+        "gpt-mini": {
+          "model_name": "openai/gpt-5.4-mini",
+          "enabled": true,
+          "params": { "extra_body": { "reasoning": { "effort": "medium" } } }
+        }
+      }
+    },
+    "anthropic": {
+      "type": "anthropic_messages",
+      "base_url": "https://api.anthropic.com",
+      "api_key_env": "ANTHROPIC_API_KEY",
+      "enabled": true,
+      "defaults": {
+        "temperature": 0.3,
+        "token_budget": 1000000
+      },
+      "models": {
+        "sonnet": {
+          "model_name": "claude-sonnet-4-5",
+          "enabled": true,
+          "params": { "max_tokens": 64000 },
+          "token_budget": 200000,
+          "compact_threshold": 0.85
+        }
+      }
+    }
+  }
+}

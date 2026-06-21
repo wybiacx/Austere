@@ -272,47 +272,13 @@ uv run pytest
 
 ### setting.json（统一的 LLM 配置文件）
 
-所有 provider / model / 参数都集中在 `~/.austere/setting.json`。文件可选：不存在时使用内置默认(deepseek)。
+所有 LLM 配置——API 形状、`base_url`、API key(env 引用)、生成参数、上下文预算、compact 阈值、模型能力——都集中在 `~/.austere/setting.json`。文件可选：不存在时使用内置默认(deepseek)。
 
-`type` 是 **LLM API 形状**(不是厂商名),只有三种:`chat_completions`(OpenAI Chat Completions 形状,如 DeepSeek / OpenRouter / vLLM)、`anthropic_messages`(Anthropic Messages API)、`openai_responses`(OpenAI Responses API)。
+- `type` 是 **LLM API 形状**(不是厂商名),只有三种:`chat_completions`(OpenAI Chat Completions 形状,如 DeepSeek / OpenRouter / vLLM)、`anthropic_messages`、`openai_responses`。
+- **选择优先级**:`--provider` / `--model` > `active` > 内置 `deepseek`。**参数优先级**:CLI flag(仅 `--token-budget`/`--compact-threshold`/`--max-steps`)> 文件 > 内置默认。
+- **参数类环境变量已废除**,只剩 `*_API_KEY`(鉴权)与 `*_BASE_URL`(传输回退)。
 
-```jsonc
-{
-  "active": { "provider": "my-deepseek", "model": "pro" },   // 默认选中的 provider/model
-  "providers": {
-    "my-deepseek": {                       // provider 别名（一组）
-      "type": "chat_completions",          // api 形状：chat_completions|anthropic_messages|openai_responses
-      "base_url": "https://api.deepseek.com/v1",   // chat_completions 必填；其余有默认
-      "api_key_env": "DEEPSEEK_API_KEY",   // 推荐：引用环境变量名（不写明文）
-      "enabled": true,
-      "defaults": {                        // provider 级默认，被 model 覆盖
-        "temperature": 0.3,
-        "token_budget": 1000000, "compact_threshold": 0.9, "max_steps": null
-      },
-      "models": {
-        "pro": {
-          "model_name": "deepseek-v4-pro",
-          "params": { "temperature": 0.2, "extra_body": { "thinking": { "type": "enabled" } } },  // raw 透传
-          "capabilities": { "vision": false, "context_window": 128000, "max_output_tokens": 8192 },
-          "token_budget": 200000, "compact_threshold": 0.85   // per-model 覆盖 provider defaults
-        },
-        "flash": { "model_name": "deepseek-v4-flash", "enabled": false, "params": { "temperature": 0.7 } }
-      }
-    }
-  }
-}
-```
-
-要点：
-
-- **`type` 即 API 形状(3 种)**：`chat_completions` / `anthropic_messages` / `openai_responses`。`chat_completions` **必填 `base_url`** 且需显式 `api_key_env`/`api_key`(无厂商默认);`anthropic_messages`/`openai_responses` 的 base_url 与 api_key env 有厂商默认(`ANTHROPIC_*`/`OPENAI_*`)。文件别名不再自动注入任何厂商生成默认(如 deepseek thinking),用 `params` 显式设。
-- **键的分类**：传输/鉴权 `type`/`base_url`/`api_key_env`/`api_key`(provider 级);生成参数 `params`(raw 透传给 LLM 请求,如 `temperature`/`reasoning_effort`/`extra_body`/`max_tokens`);runtime `token_budget`/`compact_threshold`/`max_steps`(框架自用,非 LLM 参数);`capabilities`(per-model 模型能力)。
-- **选择优先级**：`--provider` / `--model` > `active` > 内置默认 `deepseek`。`--provider` 接受内置预设名(deepseek/openrouter/local/anthropic/openai)或文件里的别名;`--model` 在使用别名时接受 model 别名。(内置预设名仅用于 CLI / 无文件路径,与文件的 `type` 是两套概念。)
-- **参数优先级**：`CLI flag`(仅 `--token-budget`/`--compact-threshold`/`--max-steps`)> 文件 > 内置默认。生成参数 `params` 在 provider `defaults` 之上合并(model 覆盖 provider);runtime 参数同样 per-model 覆盖 provider `defaults`,compact 默认 `0.9`。
-- **capabilities**：可写 `ModelCapabilities` 的字段(`vision`/`context_window`/`max_output_tokens`/`tool_calling`/...);只覆盖显式写的字段,其余继承各 LLM 类内置默认。`context_window` 会把 `token_budget` 收窄到不超过该窗口。
-- **enabled**：`enabled: false` 的 provider 或 model 一旦被显式选中（`--provider` / `--model` / `active`）会**报错拒绝**;不指定 model 时会自动跳过 disabled 的 model 选下一个可用的。
-- **API key**：优先用 `api_key_env` 引用环境变量,也支持 inline `api_key`（不推荐写入共享文件）。若配置了 `api_key_env` 但该变量未设置且无 inline key,会**报错并点名该变量**,而不会静默回退到内置默认 key（避免用错账号）;完全没配 key 来源时才回退到该 `type` 的内置默认环境变量。任何输出只显示 key 是否存在,绝不回显内容或长度。
-- 文件只在**启动时读取一次**,暂不支持运行时切换 model。
+完整 schema、字段分类、capabilities、内置 preset → adapter kind 翻译表,以及一份可直接 `cp` 的模板,见 **[`doc/setting_json/`](doc/setting_json/README.md)**（含 [`setting.example.json`](doc/setting_json/setting.example.json)）。
 
 ### LLM record/replay
 
@@ -492,6 +458,7 @@ CLI 当前的默认普通输入路径是 ReAct；`@planner <task>` / `/plan <tas
 - [`doc/v2_architecture.md`](doc/v2_architecture.md) — 分层、数据流与关键机制详解
 - [`doc/v2_current_structure.md`](doc/v2_current_structure.md) — 代码目录索引
 - [`doc/v2_direction.md`](doc/v2_direction.md) — 设计方向与里程碑
+- [`doc/setting_json/`](doc/setting_json/README.md) — `setting.json` LLM 配置写法与示例
 - [`doc/llm_record_replay.md`](doc/llm_record_replay.md) — LLM 录制回放机制
 
 ## 开发
