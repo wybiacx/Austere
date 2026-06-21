@@ -81,10 +81,12 @@ def test_austere_cli_accepts_no_memory_and_preserves_resume_command():
     assert _resume_command_base(args) == ("austere", "--no-memory")
 
 
-def test_austere_cli_defaults_compact_threshold_to_ninety_percent():
+def test_austere_cli_compact_threshold_defaults_to_unset():
+    # Default is None so resolve_runtime_settings can tell "not set on CLI" apart
+    # from an explicit value; the resolved default (0.9) is applied downstream.
     args = build_parser().parse_args([])
 
-    assert args.compact_threshold == 0.9
+    assert args.compact_threshold is None
 
 
 def test_austere_cli_max_steps_is_optional_debug_cap():
@@ -214,53 +216,6 @@ def test_deepseek_default_enables_thinking_with_high_effort(deepseek_env):
     assert resolve_reasoning_display(config) == "high"
 
 
-def test_deepseek_thinking_type_disabled_sets_extra_body(deepseek_env, monkeypatch):
-    monkeypatch.setenv("DEEPSEEK_THINKING_TYPE", " disabled ")
-
-    config = resolve_config("deepseek", None)
-
-    assert config["extra_body"] == {"thinking": {"type": "disabled"}}
-    assert "reasoning_effort" not in config
-    assert resolve_reasoning_display(config) == "none"
-
-
-def test_deepseek_disabled_omits_reasoning_effort_even_when_env_is_set(deepseek_env, monkeypatch):
-    monkeypatch.setenv("DEEPSEEK_THINKING_TYPE", "disabled")
-    monkeypatch.setenv("DEEPSEEK_REASONING_EFFORT", "max")
-
-    config = resolve_config("deepseek", None)
-
-    assert config["extra_body"] == {"thinking": {"type": "disabled"}}
-    assert "reasoning_effort" not in config
-    assert resolve_reasoning_display(config) == "none"
-
-
-def test_deepseek_reasoning_effort_mapping(deepseek_env, monkeypatch):
-    cases = {
-        "low": "high",
-        "medium": "high",
-        "high": "high",
-        "max": "max",
-        "xhigh": "max",
-    }
-    for raw, expected in cases.items():
-        monkeypatch.setenv("DEEPSEEK_REASONING_EFFORT", raw)
-        config = resolve_config("deepseek", None)
-        assert config["reasoning_effort"] == expected
-        assert resolve_reasoning_display(config) == expected
-
-
-def test_deepseek_invalid_reasoning_envs_fall_back_to_defaults(deepseek_env, monkeypatch):
-    monkeypatch.setenv("DEEPSEEK_THINKING_TYPE", "maybe")
-    monkeypatch.setenv("DEEPSEEK_REASONING_EFFORT", "turbo")
-
-    config = resolve_config("deepseek", None)
-
-    assert config["extra_body"] == {"thinking": {"type": "enabled"}}
-    assert config["reasoning_effort"] == "high"
-    assert resolve_reasoning_display(config) == "high"
-
-
 def test_openrouter_default_uses_medium_reasoning_effort(openrouter_env):
     config = resolve_config("openrouter", None)
 
@@ -268,99 +223,37 @@ def test_openrouter_default_uses_medium_reasoning_effort(openrouter_env):
     assert resolve_reasoning_display(config) == "medium"
 
 
-@pytest.mark.parametrize(
-    "effort",
-    ["none", "minimal", "low", "medium", "high", "xhigh"],
-)
-def test_openrouter_reasoning_effort_sets_extra_body(openrouter_env, monkeypatch, effort):
-    monkeypatch.setenv("OPENROUTER_REASONING_EFFORT", f" {effort.upper()} ")
-
-    config = resolve_config("openrouter", None)
-
-    assert config["extra_body"] == {"reasoning": {"effort": effort}}
-    assert resolve_reasoning_display(config) == effort
-
-
-def test_openrouter_invalid_reasoning_effort_keeps_default(openrouter_env, monkeypatch):
-    monkeypatch.setenv("OPENROUTER_REASONING_EFFORT", "turbo")
-
-    config = resolve_config("openrouter", None)
-
-    assert config["extra_body"] == {"reasoning": {"effort": "medium"}}
-    assert resolve_reasoning_display(config) == "medium"
-
-
-@pytest.mark.parametrize(
-    "effort",
-    ["none", "minimal", "low", "medium", "high", "xhigh"],
-)
-def test_openai_reasoning_effort_sets_responses_option(openai_env, monkeypatch, effort):
-    monkeypatch.setenv("OPENAI_REASONING_EFFORT", f" {effort.upper()} ")
-
-    config = resolve_config("openai", None)
-
-    assert config["reasoning_effort"] == effort
-    assert resolve_reasoning_display(config) == effort
-
-
-def test_openai_invalid_reasoning_effort_is_omitted(openai_env, monkeypatch):
-    monkeypatch.setenv("OPENAI_REASONING_EFFORT", "turbo")
-
+def test_openai_default_omits_reasoning_effort(openai_env):
     config = resolve_config("openai", None)
 
     assert "reasoning_effort" not in config
     assert resolve_reasoning_display(config) == "default"
 
 
-@pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh", "max"])
-def test_anthropic_effort_sets_output_config(anthropic_env, monkeypatch, effort):
-    monkeypatch.setenv("ANTHROPIC_EFFORT", f" {effort.upper()} ")
-
+def test_anthropic_default_sets_max_tokens_without_effort_or_thinking(anthropic_env):
     config = resolve_config("anthropic", None)
 
-    assert config["output_config"] == {"effort": effort}
-    assert resolve_reasoning_display(config) == effort
-
-
-def test_anthropic_thinking_type_supports_adaptive_without_budget_tokens(anthropic_env, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_THINKING_TYPE", " adaptive ")
-
-    config = resolve_config("anthropic", None)
-
-    assert config["thinking"] == {"type": "adaptive"}
-    assert "budget_tokens" not in config["thinking"]
-    assert resolve_reasoning_display(config) == "default"
-
-
-def test_anthropic_effort_display_wins_over_adaptive_thinking(anthropic_env, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_EFFORT", "high")
-    monkeypatch.setenv("ANTHROPIC_THINKING_TYPE", "adaptive")
-
-    config = resolve_config("anthropic", None)
-
-    assert config["output_config"] == {"effort": "high"}
-    assert config["thinking"] == {"type": "adaptive"}
-    assert resolve_reasoning_display(config) == "high"
-
-
-def test_anthropic_disabled_thinking_displays_none(anthropic_env, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_THINKING_TYPE", "disabled")
-
-    config = resolve_config("anthropic", None)
-
-    assert config["thinking"] == {"type": "disabled"}
-    assert resolve_reasoning_display(config) == "none"
-
-
-def test_anthropic_invalid_reasoning_envs_are_omitted(anthropic_env, monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_EFFORT", "turbo")
-    monkeypatch.setenv("ANTHROPIC_THINKING_TYPE", "enabled")
-
-    config = resolve_config("anthropic", None)
-
+    assert config["max_tokens"] == 64000
     assert "output_config" not in config
     assert "thinking" not in config
     assert resolve_reasoning_display(config) == "default"
+
+
+@pytest.mark.parametrize(
+    "llm_config, expected",
+    [
+        ({"reasoning_effort": "high"}, "high"),
+        ({"extra_body": {"reasoning": {"effort": "low"}}}, "low"),
+        ({"output_config": {"effort": "max"}}, "max"),
+        ({"extra_body": {"thinking": {"type": "disabled"}}}, "none"),
+        ({"thinking": {"type": "disabled"}}, "none"),
+        ({}, "default"),
+    ],
+)
+def test_resolve_reasoning_display_reads_resolved_config(llm_config, expected):
+    # Display logic is provider-agnostic and reads the resolved llm_config,
+    # regardless of whether values came from setting.json params or defaults.
+    assert resolve_reasoning_display(llm_config) == expected
 
 
 class TestVersionFlag:

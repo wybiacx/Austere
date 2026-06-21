@@ -27,13 +27,13 @@ from dotenv import load_dotenv
 from austere.app.config import (
     SUPPORTED_PROVIDERS,
     resolve_config,
-    resolve_model_name,
     resolve_reasoning_display,
-    resolve_token_budget,
+    resolve_runtime_settings,
 )
 from austere.app.factory import InMemoryRunStore
 from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2, _build_default_policy
+from austere.app.settings_file import load_settings
 from austere.core.llm import LLMRecordingConfig
 from austere.core.persistence import RunStore, SQLiteRunStore
 from austere.core.tools.providers import load_mcp_server_configs
@@ -56,14 +56,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--provider",
-        default="deepseek",
-        choices=SUPPORTED_PROVIDERS,
-        help="LLM provider (default: deepseek)",
+        default=None,
+        help=(
+            "LLM provider: a built-in name "
+            f"({', '.join(SUPPORTED_PROVIDERS)}) or a provider alias defined in "
+            "~/.austere/setting.json (default: setting.json 'active', else deepseek)"
+        ),
     )
     parser.add_argument(
         "--model",
         default=None,
-        help="Model name (default: provider-specific)",
+        help="Model name, or a model alias when --provider is a setting.json alias",
     )
     parser.add_argument(
         "--tool-mode",
@@ -101,8 +104,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--compact-threshold",
         type=float,
-        default=0.9,
-        help="Fraction of token budget that triggers compact (0.0-1.0)",
+        default=None,
+        help="Fraction of token budget that triggers compact (0.0-1.0); default setting.json or 0.9",
     )
     parser.add_argument(
         "--max-steps",
@@ -233,10 +236,23 @@ async def _run(
     policy = _build_default_policy()
     frontend = TerminalFrontend(policy)
 
-    model_name = resolve_model_name(args.provider, args.model)
-    token_budget = resolve_token_budget(args.provider, args.token_budget)
+    settings = load_settings()
+    # Selection precedence: --provider > setting.json active > built-in deepseek.
+    provider = args.provider or (settings.active_provider if settings else None) or "deepseek"
+    # Runtime knobs precedence: CLI arg > setting.json (model > provider defaults) > default.
+    token_budget, compact_threshold, max_steps = resolve_runtime_settings(
+        provider,
+        token_budget=args.token_budget,
+        compact_threshold=args.compact_threshold,
+        max_steps=args.max_steps,
+        settings=settings,
+        model=args.model,
+    )
     llm_recording = _llm_recording_config(args)
-    llm_config = resolve_config(args.provider, model_name, require_api_key=not _is_llm_replay(args))
+    llm_config = resolve_config(
+        provider, args.model, settings=settings, require_api_key=not _is_llm_replay(args)
+    )
+    model_name = llm_config["model_name"]
     reasoning_display = resolve_reasoning_display(llm_config)
     frontend.set_status(
         mode="react-v2",
@@ -251,9 +267,9 @@ async def _run(
         tool_mode=args.tool_mode,
         mcp_workspace=workspace,
         tool_trust=args.trust,
-        max_auto_steps=args.max_steps,
+        max_auto_steps=max_steps,
         token_budget=token_budget,
-        compact_threshold=args.compact_threshold,
+        compact_threshold=compact_threshold,
         minimal_env=args.minimal_env,
         env_allow=env_allow or [],
         llm_recording=llm_recording,
@@ -276,7 +292,7 @@ async def _run(
         # Derive the trust indicator from the resolved server args, not the raw
         # CLI flag, so it stays truthful for default and custom-config runs alike.
         frontend.set_status(trust=runtime.execution_trust_active())
-        frontend.print_banner(args.provider, model_name, mcp=bool(args.mcp_config), reasoning=reasoning_display)
+        frontend.print_banner(provider, model_name, mcp=bool(args.mcp_config), reasoning=reasoning_display)
         await repl_v2(runtime, frontend, resume_run_id=args.resume)
     finally:
         await runtime.close()

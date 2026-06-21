@@ -1,0 +1,338 @@
+"""User settings file (``~/.austere/setting.json``) for LLM providers/models.
+
+This is an optional, additive layer on top of the built-in provider defaults and
+environment variables. When the file is absent, :func:`load_settings` returns
+``None`` and the CLI behaves exactly as before.
+
+Structure::
+
+    {
+      "active": {"provider": "<alias>", "model": "<alias>"},
+      "providers": {
+        "<alias>": {
+          "type": "chat_completions|anthropic_messages|openai_responses",
+          "base_url": "...",                    # required for chat_completions
+          "api_key_env": "DEEPSEEK_API_KEY",   # preferred: env var name
+          "api_key": "sk-...",                  # optional inline (discouraged)
+          "enabled": true,
+          "defaults": {"temperature": 0.3, "token_budget": 1000000},
+          "models": {
+            "<alias>": {
+              "model_name": "deepseek-v4-pro",
+              "enabled": true,
+              "params": {"temperature": 0.2, "reasoning_effort": "max"}
+            }
+          }
+        }
+      }
+    }
+
+``type`` is the LLM API adapter shape, not a vendor name: ``chat_completions``
+(OpenAI Chat Completions, e.g. DeepSeek / OpenRouter / vLLM), ``anthropic_messages``
+(Anthropic Messages API), or ``openai_responses`` (OpenAI Responses API). Precedence
+is resolved elsewhere (CLI > file > built-in defaults). This module only parses and
+validates the file shape.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+__all__ = [
+    "DEFAULT_SETTINGS_PATH",
+    "ModelEntry",
+    "ProviderEntry",
+    "Settings",
+    "SettingsError",
+    "load_settings",
+    "resolve_api_key",
+]
+
+DEFAULT_SETTINGS_PATH = Path.home() / ".austere" / "setting.json"
+
+# LLM API adapter shapes a file alias may reference via ``type``.
+_KNOWN_TYPES = frozenset({"chat_completions", "anthropic_messages", "openai_responses"})
+
+
+class SettingsError(ValueError):
+    """Raised when ``setting.json`` exists but is malformed or invalid."""
+
+
+@dataclass(frozen=True)
+class ModelEntry:
+    alias: str
+    model_name: str
+    enabled: bool = True
+    params: dict = field(default_factory=dict)
+    capabilities: dict = field(default_factory=dict)
+    token_budget: int | None = None
+    compact_threshold: float | None = None
+    max_steps: int | None = None
+
+
+@dataclass(frozen=True)
+class ProviderEntry:
+    alias: str
+    type: str
+    base_url: str | None = None
+    api_key_env: str | None = None
+    api_key: str | None = None
+    enabled: bool = True
+    defaults: dict = field(default_factory=dict)
+    models: dict[str, ModelEntry] = field(default_factory=dict)
+
+    def default_model(self) -> ModelEntry | None:
+        """Return the first enabled model, or None when none are usable."""
+        for entry in self.models.values():
+            if entry.enabled:
+                return entry
+        return None
+
+
+@dataclass(frozen=True)
+class Settings:
+    providers: dict[str, ProviderEntry] = field(default_factory=dict)
+    active_provider: str | None = None
+    active_model: str | None = None
+
+    def provider(self, alias: str) -> ProviderEntry | None:
+        return self.providers.get(alias)
+
+
+def load_settings(path: Path | str | None = None) -> Settings | None:
+    """Load and validate the settings file.
+
+    Returns ``None`` when the file does not exist (fully backward compatible).
+    Raises :class:`SettingsError` when it exists but cannot be parsed/validated.
+    """
+    settings_path = Path(path) if path is not None else DEFAULT_SETTINGS_PATH
+    if not settings_path.exists():
+        return None
+
+    try:
+        raw = json.loads(settings_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SettingsError(f"Failed to read settings file {settings_path}: {exc}") from exc
+
+    if not isinstance(raw, dict):
+        raise SettingsError(f"Settings file {settings_path} must contain a JSON object")
+
+    providers = _parse_providers(raw.get("providers"), settings_path)
+    active_provider, active_model = _parse_active(raw.get("active"), providers, settings_path)
+    return Settings(
+        providers=providers,
+        active_provider=active_provider,
+        active_model=active_model,
+    )
+
+
+def _parse_providers(raw: object, settings_path: Path) -> dict[str, ProviderEntry]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise SettingsError(f"'providers' in {settings_path} must be an object")
+
+    providers: dict[str, ProviderEntry] = {}
+    for alias, value in raw.items():
+        if not isinstance(value, dict):
+            raise SettingsError(f"Provider '{alias}' in {settings_path} must be an object")
+
+        ptype = value.get("type")
+        if not isinstance(ptype, str) or ptype.lower() not in _KNOWN_TYPES:
+            raise SettingsError(
+                f"Provider '{alias}' has invalid 'type' {ptype!r}; "
+                f"expected one of {sorted(_KNOWN_TYPES)}"
+            )
+        ptype = ptype.lower()
+
+        base_url = _opt_str(value.get("base_url"), f"providers.{alias}.base_url", settings_path)
+        if ptype == "chat_completions" and not base_url:
+            raise SettingsError(
+                f"Provider '{alias}' of type 'chat_completions' requires a 'base_url' "
+                f"in {settings_path}"
+            )
+
+        providers[alias] = ProviderEntry(
+            alias=alias,
+            type=ptype,
+            base_url=base_url,
+            api_key_env=_opt_str(
+                value.get("api_key_env"), f"providers.{alias}.api_key_env", settings_path
+            ),
+            api_key=_opt_str(value.get("api_key"), f"providers.{alias}.api_key", settings_path),
+            enabled=_as_bool(value.get("enabled", True), f"providers.{alias}.enabled", settings_path),
+            defaults=_as_dict(
+                value.get("defaults", {}), f"providers.{alias}.defaults", settings_path
+            ),
+            models=_parse_models(value.get("models"), alias, settings_path),
+        )
+    return providers
+
+
+def _parse_models(raw: object, provider_alias: str, settings_path: Path) -> dict[str, ModelEntry]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise SettingsError(
+            f"'models' for provider '{provider_alias}' in {settings_path} must be an object"
+        )
+
+    models: dict[str, ModelEntry] = {}
+    for alias, value in raw.items():
+        if not isinstance(value, dict):
+            raise SettingsError(
+                f"Model '{provider_alias}.{alias}' in {settings_path} must be an object"
+            )
+        model_name = value.get("model_name")
+        if not isinstance(model_name, str) or not model_name:
+            raise SettingsError(
+                f"Model '{provider_alias}.{alias}' is missing a non-empty 'model_name'"
+            )
+        where = f"models.{provider_alias}.{alias}"
+        models[alias] = ModelEntry(
+            alias=alias,
+            model_name=model_name,
+            enabled=_as_bool(value.get("enabled", True), f"{where}.enabled", settings_path),
+            params=_as_dict(value.get("params", {}), f"{where}.params", settings_path),
+            capabilities=_as_capabilities(
+                value.get("capabilities", {}), f"{where}.capabilities", settings_path
+            ),
+            token_budget=_opt_int(value.get("token_budget"), f"{where}.token_budget", settings_path),
+            compact_threshold=_opt_threshold(
+                value.get("compact_threshold"), f"{where}.compact_threshold", settings_path
+            ),
+            max_steps=_opt_int(value.get("max_steps"), f"{where}.max_steps", settings_path),
+        )
+    return models
+
+
+def _parse_active(
+    raw: object, providers: dict[str, ProviderEntry], settings_path: Path
+) -> tuple[str | None, str | None]:
+    if raw is None:
+        return None, None
+    if not isinstance(raw, dict):
+        raise SettingsError(f"'active' in {settings_path} must be an object")
+
+    provider = _opt_str(raw.get("provider"), "active.provider", settings_path)
+    model = _opt_str(raw.get("model"), "active.model", settings_path)
+
+    if provider is not None and provider not in providers:
+        raise SettingsError(
+            f"active.provider '{provider}' is not defined under 'providers' in {settings_path}"
+        )
+    if model is not None:
+        if provider is None:
+            raise SettingsError(
+                f"active.model '{model}' set without active.provider in {settings_path}"
+            )
+        if model not in providers[provider].models:
+            raise SettingsError(
+                f"active.model '{model}' is not defined under provider '{provider}' in {settings_path}"
+            )
+    return provider, model
+
+
+def resolve_api_key(entry: ProviderEntry) -> tuple[str | None, str]:
+    """Resolve a provider's API key, preferring an env-var reference.
+
+    Returns ``(key, source)`` where ``source`` is one of:
+
+    - ``"env"`` — resolved from the ``api_key_env`` variable.
+    - ``"inline"`` — resolved from the inline ``api_key``.
+    - ``"env_missing"`` — ``api_key_env`` was configured but the variable is
+      unset/empty and no inline key is available. The caller should treat this as
+      a configuration error rather than silently falling back to a default key.
+    - ``"unconfigured"`` — no key source was configured at all; the caller may
+      fall back to the built-in provider default env var.
+
+    The caller must never log or echo the key value/length.
+    """
+    if entry.api_key_env:
+        value = os.getenv(entry.api_key_env)
+        if value:
+            return value, "env"
+        if entry.api_key:
+            return entry.api_key, "inline"
+        return None, "env_missing"
+    if entry.api_key:
+        return entry.api_key, "inline"
+    return None, "unconfigured"
+
+
+def _opt_str(value: object, where: str, settings_path: Path) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise SettingsError(f"'{where}' in {settings_path} must be a string")
+    return value
+
+
+def _as_bool(value: object, where: str, settings_path: Path) -> bool:
+    if not isinstance(value, bool):
+        raise SettingsError(f"'{where}' in {settings_path} must be a boolean")
+    return value
+
+
+def _as_dict(value: object, where: str, settings_path: Path) -> dict:
+    if not isinstance(value, dict):
+        raise SettingsError(f"'{where}' in {settings_path} must be an object")
+    return value
+
+
+def _opt_int(value: object, where: str, settings_path: Path) -> int | None:
+    if value is None:
+        return None
+    # bool is a subclass of int; reject it so `true`/`false` aren't silently 1/0.
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise SettingsError(f"'{where}' in {settings_path} must be an integer")
+    return value
+
+
+def _opt_threshold(value: object, where: str, settings_path: Path) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise SettingsError(f"'{where}' in {settings_path} must be a number between 0 and 1")
+    if not 0.0 <= float(value) <= 1.0:
+        raise SettingsError(f"'{where}' in {settings_path} must be between 0 and 1")
+    return float(value)
+
+
+# Capability field name -> accepted JSON value type, derived from ModelCapabilities.
+_CAPABILITY_FIELDS: dict[str, type] = {
+    "tool_calling": bool,
+    "json_mode": bool,
+    "structured_output": bool,
+    "reasoning": bool,
+    "vision": bool,
+    "stream_usage": bool,
+    "parallel_tool_calls": bool,
+    "context_window": int,
+    "max_output_tokens": int,
+}
+
+
+def _as_capabilities(value: object, where: str, settings_path: Path) -> dict:
+    if not isinstance(value, dict):
+        raise SettingsError(f"'{where}' in {settings_path} must be an object")
+    result: dict = {}
+    for key, raw in value.items():
+        expected = _CAPABILITY_FIELDS.get(key)
+        if expected is None:
+            raise SettingsError(
+                f"'{where}.{key}' in {settings_path} is not a known capability; "
+                f"expected one of {sorted(_CAPABILITY_FIELDS)}"
+            )
+        if raw is None:
+            continue  # explicit null means "inherit"; drop it
+        # bool is a subclass of int; guard both directions.
+        if expected is bool and not isinstance(raw, bool):
+            raise SettingsError(f"'{where}.{key}' in {settings_path} must be a boolean")
+        if expected is int and (isinstance(raw, bool) or not isinstance(raw, int)):
+            raise SettingsError(f"'{where}.{key}' in {settings_path} must be an integer")
+        result[key] = raw
+    return result
