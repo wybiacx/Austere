@@ -144,5 +144,13 @@ def test_chat_completions_capabilities_are_not_request_kwargs():
         temperature=0.2,
     )
 
-    assert llm.capabilities == capabilities
+    # Partial capabilities override only the fields they set; unset fields inherit
+    # the class defaults (None == inherit), so explicit fields win and the rest
+    # fall back to ChatCompletionsCompatibleLLM defaults.
+    assert llm.capabilities.tool_calling is True
+    assert llm.capabilities.json_mode is True
+    assert llm.capabilities.context_window == 128000
+    assert llm.capabilities.stream_usage is True  # inherited from class default
+    assert llm.capabilities.parallel_tool_calls is True  # inherited from class default
+    # The key invariant: capabilities never leak into the request kwargs.
     assert llm.kwargs == {"temperature": 0.2}

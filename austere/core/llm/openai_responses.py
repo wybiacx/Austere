@@ -417,6 +417,18 @@ def is_model_stream_delta(chunk: StreamChunk) -> bool:
     return chunk.delta_type in {"text", "reasoning", "tool_call"}
 
 
+_DEFAULT_CAPABILITIES = ModelCapabilities(
+    tool_calling=True,
+    json_mode=True,
+    structured_output=True,
+    reasoning=True,
+    vision=True,
+    stream_usage=True,
+    parallel_tool_calls=True,
+    context_window=200_000,
+)
+
+
 class OpenAIResponsesLLM(BaseLLM):
     def __init__(
         self,
@@ -431,17 +443,7 @@ class OpenAIResponsesLLM(BaseLLM):
             model_name,
             api_key,
             base_url,
-            capabilities=capabilities
-            or ModelCapabilities(
-                tool_calling=True,
-                json_mode=True,
-                structured_output=True,
-                reasoning=True,
-                vision=True,
-                stream_usage=True,
-                parallel_tool_calls=True,
-                context_window=200_000,
-            ),
+            capabilities=_DEFAULT_CAPABILITIES.merge(capabilities),
             **kwargs,
         )
         self.client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url)
