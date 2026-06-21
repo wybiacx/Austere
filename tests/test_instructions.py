@@ -227,6 +227,76 @@ def test_runtime_instruction_sources_include_truncated_memory_indexes_by_uri(tmp
     assert str(memory_root) not in source.content
 
 
+def test_runtime_instruction_sources_inline_global_preferences_and_profile(tmp_path):
+    memory_root = tmp_path / "memory"
+    project_id = "project123"
+    (memory_root / "global").mkdir(parents=True)
+    (memory_root / "projects" / project_id).mkdir(parents=True)
+    (memory_root / "global" / "index.md").write_text("global index", encoding="utf-8")
+    (memory_root / "global" / "preferences.md").write_text("Always respond in Chinese.", encoding="utf-8")
+    (memory_root / "global" / "profile.md").write_text("User is a backend engineer.", encoding="utf-8")
+    (memory_root / "global" / "workflows.md").write_text("workflow body kept out of prompt", encoding="utf-8")
+
+    source = runtime_instruction_sources(
+        cwd=tmp_path,
+        external_mcp_enabled=False,
+        tool_mode="host",
+        workspaces=[tmp_path],
+        memory_root=memory_root,
+        current_project_memory_uri=f"austere://memory/projects/{project_id}/",
+    )[-1]
+
+    assert source.name == "memory"
+    assert "Memory from austere://memory/global/preferences.md:\nAlways respond in Chinese." in source.content
+    assert "Memory from austere://memory/global/profile.md:\nUser is a backend engineer." in source.content
+    # workflows.md is not whitelisted for inlining; it stays read-on-demand.
+    assert "workflow body kept out of prompt" not in source.content
+
+
+def test_runtime_instruction_sources_skip_memory_symlink_escaping_root(tmp_path):
+    memory_root = tmp_path / "memory"
+    project_id = "project123"
+    (memory_root / "global").mkdir(parents=True)
+    (memory_root / "projects" / project_id).mkdir(parents=True)
+    secret = tmp_path / "secret.txt"
+    secret.write_text("SSH PRIVATE KEY", encoding="utf-8")
+    (memory_root / "global" / "preferences.md").symlink_to(secret)
+
+    source = runtime_instruction_sources(
+        cwd=tmp_path,
+        external_mcp_enabled=False,
+        tool_mode="host",
+        workspaces=[tmp_path],
+        memory_root=memory_root,
+        current_project_memory_uri=f"austere://memory/projects/{project_id}/",
+    )[-1]
+
+    assert source.name == "memory"
+    assert "SSH PRIVATE KEY" not in source.content
+
+
+def test_runtime_instruction_sources_large_global_memory_does_not_starve_project_index(tmp_path):
+    memory_root = tmp_path / "memory"
+    project_id = "project123"
+    (memory_root / "global").mkdir(parents=True)
+    (memory_root / "projects" / project_id).mkdir(parents=True)
+    (memory_root / "global" / "index.md").write_text("global index", encoding="utf-8")
+    (memory_root / "projects" / project_id / "index.md").write_text("project index here", encoding="utf-8")
+    (memory_root / "global" / "preferences.md").write_text("p" * 5000, encoding="utf-8")
+    (memory_root / "global" / "profile.md").write_text("q" * 5000, encoding="utf-8")
+
+    source = runtime_instruction_sources(
+        cwd=tmp_path,
+        external_mcp_enabled=False,
+        tool_mode="host",
+        workspaces=[tmp_path],
+        memory_root=memory_root,
+        current_project_memory_uri=f"austere://memory/projects/{project_id}/",
+    )[-1]
+
+    assert f"Index from austere://memory/projects/{project_id}/index.md:\nproject index here" in source.content
+
+
 @pytest.mark.asyncio
 async def test_adaptive_builder_injects_instruction_layers_before_history():
     bundle = resolve_instructions(

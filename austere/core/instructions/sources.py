@@ -13,6 +13,7 @@ PROJECT_INSTRUCTION_FILENAMES = ("AGENTS.md",)
 DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT = 60000
 DEFAULT_MEMORY_INDEX_CHAR_LIMIT = 4000
 DEFAULT_MEMORY_TOTAL_CHAR_LIMIT = 8000
+GLOBAL_MEMORY_INLINE_FILES = ("preferences.md", "profile.md")
 
 
 def static_instruction(
@@ -146,7 +147,8 @@ def memory_instruction_source(
         "says otherwise.",
         "- Memory files are Markdown files. Use .md paths for austere://memory writes; do not use JSON, YAML, or "
         "other extensions in the memory namespace.",
-        "- Read specific memory files only when relevant to the current task.",
+        "- Any global preferences and profile memory is inlined below and applies by default.",
+        "- Read other specific memory files only when relevant to the current task.",
         "- Write memory files only when the user explicitly asks to maintain memory.",
     ]
     if initialization_error:
@@ -249,20 +251,26 @@ def _memory_index_snippets(
     index_char_limit: int,
     total_char_limit: int,
 ) -> list[str]:
-    candidates = [
-        ("austere://memory/index.md", root / "index.md"),
-        ("austere://memory/global/index.md", root / "global" / "index.md"),
-        (f"{current_project_memory_uri.rstrip('/')}/index.md", _project_index_path(root, current_project_memory_uri)),
+    candidates: list[tuple[str, str, Path]] = [
+        ("Index", "austere://memory/index.md", root / "index.md"),
+        ("Index", "austere://memory/global/index.md", root / "global" / "index.md"),
+        (
+            "Index",
+            f"{current_project_memory_uri.rstrip('/')}/index.md",
+            _project_index_path(root, current_project_memory_uri),
+        ),
     ]
+    for filename in GLOBAL_MEMORY_INLINE_FILES:
+        candidates.append(("Memory", f"austere://memory/global/{filename}", root / "global" / filename))
     snippets: list[str] = []
     remaining = max(total_char_limit, 0)
-    for uri, path in candidates:
+    for label, uri, path in candidates:
         if remaining <= 0:
             break
-        text = _read_memory_index(path, char_limit=min(index_char_limit, remaining))
+        text = _read_memory_text(path, root=root, char_limit=min(index_char_limit, remaining))
         if not text:
             continue
-        snippets.append(f"Index from {uri}:\n{text}")
+        snippets.append(f"{label} from {uri}:\n{text}")
         remaining -= len(text)
     return snippets
 
@@ -275,14 +283,19 @@ def _project_index_path(root: Path, current_project_memory_uri: str) -> Path:
     return root / rel / "index.md"
 
 
-def _read_memory_index(path: Path, *, char_limit: int) -> str:
+def _read_memory_text(path: Path, *, root: Path, char_limit: int) -> str:
     try:
-        if not path.is_file():
+        # Follow symlinks, then refuse anything that escapes the memory root so a
+        # symlink planted under the memory store cannot inline arbitrary host files.
+        resolved = path.resolve(strict=False)
+        if os.path.commonpath([os.fspath(resolved), os.fspath(root)]) != os.fspath(root):
             return ""
-        content = path.read_text(encoding="utf-8").strip()
+        if not resolved.is_file():
+            return ""
+        content = resolved.read_text(encoding="utf-8").strip()
     except UnicodeDecodeError:
-        content = path.read_text(errors="replace").strip()
-    except OSError:
+        content = resolved.read_text(errors="replace").strip()
+    except (OSError, ValueError):
         return ""
     if len(content) <= char_limit:
         return content
