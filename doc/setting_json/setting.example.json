@@ -10,7 +10,7 @@
       "api_key_env": "DEEPSEEK_API_KEY",
       "enabled": true,
       "defaults": {
-        "temperature": 0.3,
+        "temperature": 0.1,
         "token_budget": 1000000,
         "compact_threshold": 0.9
       },
@@ -19,15 +19,19 @@
           "model_name": "deepseek-v4-pro",
           "enabled": true,
           "params": {
+            "reasoning_effort": "max",
+            "extra_body": { "thinking": { "type": "enabled" } }
+          },
+          "capabilities": { "vision": false, "context_window": 1000000 }
+        },
+        "flash": {
+          "model_name": "deepseek-v4-flash",
+          "enabled": true,
+          "params": {
             "reasoning_effort": "high",
             "extra_body": { "thinking": { "type": "enabled" } }
           },
-          "capabilities": { "vision": false, "context_window": 128000, "max_output_tokens": 8192 }
-        },
-        "chat-no-thinking": {
-          "model_name": "deepseek-v4-pro",
-          "enabled": true,
-          "params": { "extra_body": { "thinking": { "type": "disabled" } } }
+          "capabilities": { "vision": false, "context_window": 1000000 }
         }
       }
     },
@@ -58,14 +62,14 @@
       },
       "models": {
         "sonnet": {
-          "model_name": "claude-sonnet-4-5",
+          "model_name": "claude-sonnet-4-6",
           "enabled": true,
           "params": { "max_tokens": 64000 },
           "token_budget": 200000,
           "compact_threshold": 0.85
         },
         "sonnet-thinking": {
-          "model_name": "claude-sonnet-4-5",
+          "model_name": "claude-sonnet-4-6",
           "enabled": true,
           "params": {
             "max_tokens": 64000,

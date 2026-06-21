@@ -125,21 +125,71 @@ Anthropic Messages API 的思考参数和 OpenAI/DeepSeek/OpenRouter 不同:
 ### 4. 能力 `capabilities`(model 级,可选)
 对齐 `austere/core/llm/capabilities.py` 的 `ModelCapabilities`。**只覆盖显式写出的字段,其余继承各 LLM 类的内置默认**(`None` = 继承)。
 
+`capabilities` 主要用于**修正/收窄**模型能力,而不是替代生成参数。它不会把模型自动切到某种 API 模式;实际的请求参数仍然写在 `params` 里。
+
+值的语义:
+
+- 不写字段:继承 adapter 默认值。
+- 写 `null`:同样表示继承,解析时会丢弃该字段。
+- 写 `false`:明确声明该能力不可用,Austere 会拒绝对应输入或过滤相关请求参数。
+- 写 `true`:明确声明该能力可用,覆盖 adapter 默认值。
+
 可用字段:
 
-| 字段 | 类型 |
-|---|---|
-| `tool_calling` | bool |
-| `json_mode` | bool |
-| `structured_output` | bool |
-| `reasoning` | bool |
-| `vision` | bool |
-| `stream_usage` | bool |
-| `parallel_tool_calls` | bool |
-| `context_window` | int |
-| `max_output_tokens` | int |
+| 字段 | 类型 | 影响 |
+|---|---|---|
+| `tool_calling` | bool | `false` 时,如果请求携带工具或历史里已有 tool loop,直接报错。 |
+| `json_mode` | bool | 声明模型是否支持 JSON mode;当前主要作为能力元数据保留。 |
+| `structured_output` | bool | 声明模型是否支持 structured output;当前主要作为能力元数据保留。 |
+| `reasoning` | bool | `false` 时过滤 reasoning/thinking 请求参数,并不把历史 reasoning/thinking blocks 回传给模型。 |
+| `vision` | bool | `false` 时,如果消息里有图片输入,直接报错。 |
+| `stream_usage` | bool | 声明 streaming 是否能返回 usage;当前主要作为能力元数据保留。 |
+| `parallel_tool_calls` | bool | `false` 时过滤 `parallel_tool_calls` 请求参数。 |
+| `context_window` | int | runtime 启动后用 `min(token_budget, context_window)` 收窄上下文预算。 |
+| `max_output_tokens` | int | 请求构造时把 `max_tokens`/`max_output_tokens` cap 到该值。 |
+
+> 注意:`None`/未设置不是"关闭"。例如 `chat_completions` 默认没有显式设置 `vision`,但这只表示 Austere 不主动拒绝图片;真实端点是否支持图片仍由 provider/API 决定。
+
+#### adapter 默认能力
+
+| `type` | 默认启用 / 设置 | 默认未启用或未声明 |
+|---|---|---|
+| `chat_completions` | `tool_calling=true`, `json_mode=true`, `stream_usage=true`, `parallel_tool_calls=true` | `structured_output=null`, `reasoning=null`, `vision=null`, `context_window=null`, `max_output_tokens=null` |
+| `anthropic_messages` | `tool_calling=true`, `reasoning=true`, `vision=true`, `stream_usage=true`, `parallel_tool_calls=true`, `context_window=1000000` | `json_mode=false`, `structured_output=null`, `max_output_tokens=null` |
+| `openai_responses` | `tool_calling=true`, `json_mode=true`, `structured_output=true`, `reasoning=true`, `vision=true`, `stream_usage=true`, `parallel_tool_calls=true`, `context_window=200000` | `max_output_tokens=null` |
 
 `context_window` 会经 `_apply_llm_context_window` 收窄 `token_budget`(取两者较小值)。
+
+常见写法:
+
+```jsonc
+{
+  "models": {
+    "local-chat": {
+      "model_name": "Qwen3.6-27B",
+      "capabilities": {
+        "tool_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "parallel_tool_calls": false,
+        "context_window": 128000,
+        "max_output_tokens": 8192
+      }
+    }
+  }
+}
+```
+
+如果只是想继承默认值,不要写该字段,或写 `null`:
+
+```jsonc
+{
+  "capabilities": {
+    "vision": null,
+    "context_window": 128000
+  }
+}
+```
 
 ## 优先级
 
