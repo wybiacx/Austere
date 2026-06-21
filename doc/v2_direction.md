@@ -35,6 +35,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - Rollback 第一版：新增 `/checkpoints` 和 `/rollback [checkpoint_id|--last-turn] [--force]`，checkpoint snapshot 可恢复 conversation/runtime state；内建 filesystem `write_file` / `update_file` 记录 workspace mutation，支持预览冲突、反向恢复文件内容，并对非可逆外部副作用给出 warning。
 - M6：产品化 planner 子图（`@planner <task>` / `/plan <task>`）；planner 只使用 safe/read-only/user-input tools，必要用户决策通过 `ask_user_question` 完成，前端提供独立 plan review，approve 后把批准计划交给 ReAct 执行，用户问题回答/reject/chat 回到 planner 修订。
 - SDK 第一版：新增 `austere/api/` 公共边界，提供 `austere.ask`、`austere.Client`、结构化 result types 和 SDK 错误类型；`austere.app.factory` 负责复用 app 层配置装配 headless runtime。
+- Memory 第一版：跨 run 的 Markdown memory 存储（默认 `~/.austere/memory/`，分 `global/` 与 `projects/<workspace_id>/`），通过 `austere://memory/` 资源（`MemoryResourceHandler`）和 filesystem 工具读写，并由 `memory_instruction_source` 注入根/索引/使用规则；默认开启，`--no-memory` / SDK `memory_enabled=False` 可关。
 
 ## 当前核心原则
 
@@ -67,6 +68,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - tool mode: `host`
 - workspace: 当前目录
 - run store: 默认 `sqlite`，根索引为 `~/.austere/runs.sqlite3`，真实 run 数据在 `~/.austere/runs/<run_id>/`；可用 `--run-store memory` 切到纯内存后端（不写磁盘）
+- memory: 默认开启，存储在 `~/.austere/memory/`，模型经 `austere://memory/` 资源读写；可用 `--no-memory` 关闭
 
 LLM 参数统一在 `~/.austere/setting.json` 配置（见 `README.md` / `CLAUDE.md`），**参数类环境变量已废除**，改用 model 的 `params`（raw 透传）。无文件时的内置默认：DeepSeek thinking `enabled` + reasoning effort `high`（thinking `disabled` 时不传 effort）；OpenRouter reasoning effort `medium`；Anthropic `max_tokens` `64000`（无默认 `output_config`/`thinking`）；OpenAI/Local 不附加推理参数。runtime 三参 `token_budget`/`compact_threshold`（默认 `0.9`）/`max_steps` 由 `resolve_runtime_settings` 解析（CLI > 文件 per-model > provider `defaults` > 内置）；per-model `capabilities` 覆盖各 LLM 类默认（只覆盖显式字段）。
 

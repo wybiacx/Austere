@@ -13,7 +13,7 @@ austere/
 │   ├── results.py              # Run -> AskResult extraction
 │   └── types.py                # AskResult / SDKMessage / SDKToolCall / SDKArtifact / SDKUsage
 ├── core/
-│   ├── agents/                 # ReAct / plannable ReAct graph builder
+│   ├── agents/                 # ReAct / plannable ReAct / manual-compact graph builder
 │   ├── artifacts/              # Artifact、ArtifactRef、ArtifactStore
 │   ├── context/                # HistoryStore、ContextWindow、ContextBuilder
 │   │   └── builders/           # AdaptiveHistoryBuilder、FullHistoryBuilder
@@ -23,14 +23,16 @@ austere/
 │   │   └── attachment_*.py     # attachment limits、resolution、materialization
 │   ├── mcp/servers/            # safe/filesystem/bash/shell stdio MCP adapters
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
-│   │   └── nodes/              # LLMNode、ToolNode、HumanNode、SummarizeNode、...
+│   │   └── nodes/              # LLMNode、ToolNode、HumanNode、SummarizeNode、PlanDraft/Tool/Review、LLMStruct（plan_node.py 含 legacy 未接线 PlanClarifyNode）
 │   ├── persistence/            # RunSnapshot、rollback checkpoint/mutation、RunStore、SQLite index/per-run stores、codec
 │   ├── prompts/                # prompt catalog、profile、assembler
-│   ├── resources/              # AustereResourceResolver、austere:// URI resolver、ToolOutputResourceHandler
+│   ├── resources/              # AustereResourceResolver、austere:// URI resolver、ToolOutputResourceHandler、MemoryResourceHandler
 │   ├── runtime/                # Run、RunState、Step、Event、plan state、rollback
-│   └── tools/                  # ToolProvider、ToolExecutor、PolicySet、first-party tools、MCP provider
-│       ├── builtins/           # datetime、calculator text count、regex、JSON parse、hash、date math
-│       ├── filesystem/         # read_file、write_file、update_file、preview_update_file、...
+│   └── tools/                  # ToolProvider、ToolExecutor、first-party tools、MCP provider
+│       ├── policy/             # PolicySet、ApprovalMode、PolicyRule/Decision/Result
+│       ├── shared/             # 跨工具共享纯实现：calculator、regex、text utils
+│       ├── builtins/           # datetime、calculator、text count、regex、JSON parse、hash、date math
+│       ├── filesystem/         # read_file、write_file、update_file、preview_update_file、...（也接受 austere://memory URI）
 │       ├── git/                # git_status、git_log、git_diff、git_show、git_refs（READS_FS）
 │       ├── execution/          # bash（POSIX）/ shell（Windows）+ background execution
 │       ├── safe_tools/         # web_search provider
@@ -77,6 +79,7 @@ tests/
 - `EventSink` — `on_event` / `reset_event_stream` / `flush_display`
 - `PromptIO` — `read_prompt` / `wait_for_stop_signal`
 - `RunSelectionUI` — `request_run_selection`
+- `RollbackUI` — `request_checkpoint_selection` / `request_rollback_scope`（`/rollback` 选择与范围）
 - `ApprovalUI` — `request_tool_approval`
 - `UserQuestionUI` — `request_user_questions`，返回 ask_user_question 的结构化选择题答案
 - `PlanClarificationUI` — legacy `request_plan_clarification`，返回 answer/defer/cancel；当前 planner 澄清路径使用 `ask_user_question`
@@ -86,7 +89,7 @@ tests/
 
 `StopSignal` 是 UI-neutral 停止信号。`NullFrontend` 是所有方法 no-op 的 fail-safe 默认实现。
 
-`austere/app/views.py` 定义 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `ReplayView`）和对应 `build_*_view()` 构造器。
+`austere/app/views.py` 定义 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `CheckpointsView` / `ReplayView` 等）和对应 `build_*_view()` 构造器。
 
 `austere/app` 下只允许 `cli.py` 一处 `from austere.tui import …`；`tests/test_runners_headless.py` 用子进程 import 验证 runner 不会拉入 TUI；`tests/test_app_views.py` 用 grep 守 renderer 不读 runtime/history/provider 内部。
 

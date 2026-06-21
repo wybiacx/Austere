@@ -60,6 +60,13 @@ workspace roots. Shell environment strategy is only injected when
 bash/shell tools are enabled. Environment variable values and API keys are
 never injected into prompts.
 
+When memory is enabled (`memory_enabled=True`, the default; disable with the CLI
+`--no-memory` flag), `runtime_instruction_sources` also adds
+`memory_instruction_source`, which injects the memory roots
+(`austere://memory/`, `austere://memory/global/`, the current project memory
+`austere://memory/projects/<workspace_id>/`), index snippets, and usage rules.
+See "Memory" below.
+
 `AgentRuntimeV2` resolves the `InstructionBundle` before building context
 builders. ReAct `gate` / `llm` receive instructions via
 `AdaptiveHistoryBuilder(instruction_layers=...)`; planner's
@@ -82,10 +89,14 @@ class ModelRouter(Protocol):
 behavior. `node_id` and `purpose` values such as `react`, `compact`, and
 `planner` are reserved for future multi-model routing.
 
-`BaseLLM` exposes a `capabilities: ModelCapabilities` property covering
-`tool_calling`, `json_mode`, `reasoning`, `vision`, `stream_usage`, and
-`context_window`. Nodes and graph builders should consult capabilities rather
-than hard-coding provider-specific assumptions.
+`BaseLLM` exposes a `capabilities: ModelCapabilities` property. The fields are
+`tool_calling`, `json_mode`, `structured_output`, `reasoning`, `vision`,
+`stream_usage`, `parallel_tool_calls`, `context_window`, and
+`max_output_tokens` (each `bool | None` or `int | None`; `None` means inherit
+the per-LLM default). `ModelCapabilities.merge(other)` returns a copy where
+`other`'s non-`None` fields override `self`, so a model's `capabilities` block in
+setting.json overrides only the keys it sets. Nodes and graph builders should
+consult capabilities rather than hard-coding provider-specific assumptions.
 
 For raw record/replay details, see `doc/llm_record_replay.md`.
 
@@ -289,7 +300,9 @@ decisions from the user.
 
 Filesystem read tools are `read_file`, `find_files`, `list_directory`, `grep`,
 `file_info`, and `preview_update_file`; write tools are `write_file` and
-`update_file`. `preview_update_file` and `update_file` accept `file_path`,
+`update_file`. Besides absolute filesystem paths, filesystem tools also accept
+`austere://memory/...` resource URIs, which the resource resolver maps to the
+on-disk memory store (see "Memory"). `preview_update_file` and `update_file` accept `file_path`,
 `old_string`, `new_string`, and optional `replace_all` for exact string
 replacement. Multiple matches without `replace_all` are an error; 0-match
 misses return recovery hints. `preview_update_file` returns the diff without
@@ -356,3 +369,33 @@ the default git root from the runtime workspace. The tools are composed into
 `CompositeToolProvider` via `build_first_party_provider()`. TUI rendering uses
 `json_from_dict` for structured JSON results and `_deduce_git_ref_label()` for
 branch/tag labels in tool call summary lines.
+
+## Memory
+
+Memory is a durable Markdown store the model can read and write across runs. It
+is enabled by default (`memory_enabled=True`) and disabled per run with the CLI
+`--no-memory` flag or the SDK `memory_enabled=False` argument; disabling turns
+off both the `austere://memory` resources and the memory instruction injection.
+
+The store lives under `memory_root`, defaulting to `~/.austere/memory/`. On
+startup `AgentRuntimeV2._bootstrap_memory_store()` creates the layout and seeds
+`index.md` files if missing:
+
+- `austere://memory/` — memory root (directory)
+- `austere://memory/index.md` — root index file
+- `austere://memory/global/` — cross-project user preferences and durable context
+- `austere://memory/projects/<workspace_id>/` — per-workspace memory, where
+  `<workspace_id>` is `sha256(first workspace path)[:16]`
+
+The model accesses memory through the ordinary filesystem tools using
+`austere://memory/...` URIs (read via `READS_FS` tools, write via
+`write_file` / `update_file`). `MemoryResourceHandler`
+(`austere.core.resources.memory`) resolves those URIs to real files under
+`memory_root` and is registered in `AustereResourceResolver` only when both
+`memory_root` and `current_workspace_id` are provided. `memory_instruction_source`
+(`austere.core.instructions.sources`) injects the memory roots, index snippets,
+and usage rules (memory files are Markdown only; read specific files only when
+relevant; write only when the user explicitly asks). Memory must not override
+the user's current explicit request, safety rules, secret handling, approval
+policy, or tool policy. If memory store initialization fails, the instruction
+reports the error class instead of snippets.

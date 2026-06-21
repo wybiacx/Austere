@@ -13,7 +13,7 @@ austere/core/agents          预置 graph builder
 austere/core/orchestration   Graph / Node / GraphEngine
 austere/core/runtime         Run / RunState / Step / Event / rollback
 austere/core/persistence     Snapshot / checkpoint / RunStore / SQLiteRunStore / codec
-austere/core/resources       AustereResourceResolver / austere:// URI / ToolOutputResourceHandler
+austere/core/resources       AustereResourceResolver / austere:// URI / ToolOutputResourceHandler / MemoryResourceHandler
 austere/core/instructions    Instruction sources / bundles / resolver
 austere/core/prompts         Prompt catalog / profiles / assembler
 austere/core/context         HistoryStore / ContextBuilder / ContextWindow
@@ -29,8 +29,8 @@ austere/core/llm             LLM abstraction and providers
 - `instructions/` 负责把运行期环境、项目、用户指令归一化为 prompt layers。
 - `prompts/` 负责 prompt 文本 catalog、分层 profile 和 message 渲染。
 - `context/` 只负责 history 到 context 的投影。
-- `tools/` 负责 tool schema、policy、approval、provider invoke 和结果规范化。
-- `resources/` 负责 `austere://` 资源 URI 解析和 tool output resource handler。
+- `tools/` 负责 tool schema、policy、approval、provider invoke 和结果规范化；`PolicySet` / `ApprovalMode` 在 `tools/policy/`，跨工具共享的纯实现（calculator / regex / text utils）在 `tools/shared/`。
+- `resources/` 负责 `austere://` 资源 URI 解析、tool output resource handler 和 memory resource handler。
 - `api/` 是公共 SDK 边界；外部嵌入优先使用 `austere.ask` / `austere.Client`，而不是直接装配 `AgentRuntimeV2`。
 - provider/model/参数解析集中在 `austere.app.config`；LLM 配置统一来自 `~/.austere/setting.json`（`austere.app.settings_file`），core LLM adapter 只透传已解析的调用参数。setting.json 提供命名 provider 别名：`type`(API 形状:`chat_completions`/`anthropic_messages`/`openai_responses`,`chat_completions` 必填 `base_url`)/`base_url`/`api_key_env`、provider `defaults`、per-model `params`(raw 透传)/`capabilities`(per-field merge over LLM 类默认)/runtime 覆盖(`token_budget`/`compact_threshold`/`max_steps`)。`LLMFactory` 同时分发内置预设名(CLI 路径)与这 3 个 adapter kind(文件路径)。选择优先级 `--provider`/`--model` > `active` > 内置默认；参数优先级 **CLI flag > 文件 > 内置默认**。**参数类环境变量已废除**(仅保留 `*_API_KEY` 鉴权与 `*_BASE_URL` 传输回退)；runtime 三参由 `resolve_runtime_settings` 解析，文件缺失时退回内置默认。
 - headless runtime 装配集中在 `austere.app.factory`，供 SDK 和其他无 UI 嵌入复用。
@@ -80,6 +80,8 @@ plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 
 `ContextWindow` 仍然是 provider 调用边界，最终只包含 `llm_messages` 和 `llm_tools`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、history message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.llm_messages` / `ContextWindow.llm_tools`。Provider-specific wire shape 只在 adapter 层由 `LLMMessage` / `LLMToolSchema` 投影生成。
 
 `austere.core.instructions` 是运行期指令入口：`InstructionSource` / `InstructionBundle` 把 environment、project、user preference 等外部指令归一化为 `PromptLayer`，再由 context builder 注入当前 prompt profile。默认 runtime source 会生成当前工作目录、workspace、OS/Python、当前日期和时区、内建工具模式、外部 MCP 状态等稳定环境摘要，并读取工作目录/workspace 根目录中的 `AGENTS.md`。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会注入 prompt。`prompts/` 不负责读取 workspace 文件，只保存静态 prompt 文本和 profile。
+
+memory 启用时（默认；`--no-memory` 关闭），`runtime_instruction_sources` 还会加入 `memory_instruction_source`，注入 memory 根（`austere://memory/`、`austere://memory/global/`、当前 project memory `austere://memory/projects/<workspace_id>/`）、index 摘要片段和使用规则（memory 仅 Markdown，相关时才读、用户明确要求才写）。memory 仅在 `memory_root` 和 `current_project_memory_uri` 都存在时注入；初始化失败时改为注入错误类名。详见 `## Memory`。
 
 ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers；planner 的 `PlanDraftContextBuilder` 也单独接收同一批 layers，因为它会从 prior ReAct context 中剔除 system messages；compact context 不注入项目指令。
 
@@ -235,6 +237,23 @@ web_search
 ## Artifacts
 
 工具结果可能包含大型内容。GraphEngine 会把完整 `Artifact` 放入 `Run.artifacts`，history 和 context 中只保留 `ArtifactRef` 与 summary。这样可以保留可追踪性，同时避免把大对象直接塞进 LLM context。
+
+## Memory
+
+memory 是跨 run 持久的 Markdown 存储，模型可读可写，默认开启（`memory_enabled=True`），`--no-memory` / SDK `memory_enabled=False` 可按 run 关闭（同时关闭 `austere://memory` 资源和 memory instruction 注入）。
+
+存储位于 `memory_root`，默认 `~/.austere/memory/`。`AgentRuntimeV2._bootstrap_memory_store()` 在启动时创建目录布局并补齐缺失的 `index.md`：
+
+```text
+austere://memory/                          memory 根目录
+austere://memory/index.md                  根索引文件
+austere://memory/global/                   跨项目用户偏好和长期上下文
+austere://memory/projects/<workspace_id>/  按 workspace 区分的项目 memory
+```
+
+`<workspace_id>` 为 `sha256(第一个 workspace 路径)[:16]`。
+
+模型通过普通 filesystem 工具用 `austere://memory/...` URI 访问 memory（读走 `READS_FS`，写走 `write_file` / `update_file`）。`MemoryResourceHandler`（`austere.core.resources.memory`）把这些 URI 解析到 `memory_root` 下的真实文件，仅当 `memory_root` 和 `current_workspace_id` 都提供时才注册进 `AustereResourceResolver`。资源解析层是 memory 与 filesystem 工具的衔接点，工具本身不感知 memory 物理路径。
 
 ## Persistence
 
