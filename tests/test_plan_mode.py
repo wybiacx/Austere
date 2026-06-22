@@ -16,6 +16,7 @@ from austere.core.instructions import InstructionBundle, resolve_instructions, s
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.messages import ImageBlock
 from austere.core.orchestration.engine import GraphEngine
+from austere.core.orchestration.nodes.plan_node import _ask_user_question_entries
 from austere.core.runtime.plan import (
     PlanReviewAction,
     PlanReviewResult,
@@ -151,6 +152,41 @@ class RecordingUserQuestionFrontend(NullFrontend):
 
 def _draft_decision(plan: str) -> str:
     return plan
+
+
+def test_plan_handoff_entries_normalize_compact_user_question_arguments():
+    observation = ToolObservation(
+        tool_call_id="call_1",
+        tool_name=ASK_USER_QUESTION_TOOL,
+        arguments={
+            "questions": [
+                {
+                    "text": "Risk level?",
+                    "choices": ["Low risk", "Fast"],
+                    "why": "This affects rollout.",
+                }
+            ]
+        },
+        result=ToolResult(
+            status="ok",
+            text="User answered the questions:\n- q1: Low risk",
+            data={
+                "answers": {
+                    "q1": {
+                        "mode": "single",
+                        "selected": ["1"],
+                        "custom": "",
+                        "text": "Low risk",
+                    }
+                }
+            },
+        ),
+    )
+
+    assert _ask_user_question_entries(observation) == [
+        "- Risk level?: Low risk",
+        "  Reason this mattered: This affects rollout.",
+    ]
 
 
 def _provider(calls: list[str] | None = None) -> LocalToolProvider:

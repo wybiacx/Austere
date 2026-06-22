@@ -30,7 +30,7 @@ from austere.core.runtime.plan import (
     store_plan_feedback,
 )
 from austere.core.tools.executor import ToolExecutor
-from austere.core.tools.user_question import ASK_USER_QUESTION_TOOL
+from austere.core.tools.user_question import ASK_USER_QUESTION_TOOL, normalize_ask_user_question_arguments
 
 PlanReviewCallback = Callable[[PlanReviewRequest], PlanReviewResult | Awaitable[PlanReviewResult]]
 PlanClarificationCallback = Callable[
@@ -298,6 +298,8 @@ def _ask_user_question_entries(observation: Any) -> list[str]:
     if result is None or getattr(result, "status", "") != "ok":
         return []
     arguments = getattr(observation, "arguments", {})
+    if isinstance(arguments, dict):
+        arguments = normalize_ask_user_question_arguments(arguments)
     questions = arguments.get("questions") if isinstance(arguments, dict) else None
     data = getattr(result, "data", None)
     answers = data.get("answers") if isinstance(data, dict) else None

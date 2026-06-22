@@ -25,36 +25,23 @@ ASK_USER_QUESTION_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "id": {"type": "string", "description": "Stable answer key for this question."},
-                    "question": {"type": "string", "description": "The question shown to the user."},
-                    "mode": {
-                        "type": "string",
-                        "enum": ["single", "multiple"],
-                        "description": "Whether the user should select one option or multiple options.",
-                    },
-                    "options": {
+                    "text": {"type": "string", "description": "The question shown to the user."},
+                    "choices": {
                         "type": "array",
                         "minItems": 2,
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "id": {"type": "string", "description": "Stable option key."},
-                                "label": {"type": "string", "description": "Short user-visible option label."},
-                                "description": {
-                                    "type": "string",
-                                    "description": "Optional tradeoff or consequence shown with the option.",
-                                },
-                            },
-                            "required": ["id", "label"],
-                            "additionalProperties": False,
-                        },
+                        "items": {"type": "string"},
+                        "description": "Concrete user-visible choices.",
+                    },
+                    "multi": {
+                        "type": "boolean",
+                        "description": "Set true when the user may select multiple choices. Defaults to false.",
                     },
                     "why": {
                         "type": "string",
                         "description": "Optional reason why the answer affects the task.",
                     },
                 },
-                "required": ["id", "question", "mode", "options"],
+                "required": ["text", "choices"],
                 "additionalProperties": False,
             },
         },
@@ -99,6 +86,7 @@ def ask_user_question(
     metadata: dict[str, Any] | None = None,
     _answers: dict[str, Any] | None = None,
 ) -> ToolResult:
+    questions = normalize_ask_user_questions(questions)
     if not _answers:
         return ToolResult(
             status="error",
@@ -113,6 +101,35 @@ def ask_user_question(
     )
 
 
+def normalize_ask_user_question_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
+    questions = arguments.get("questions")
+    if _validation_error(questions):
+        return arguments
+    return {**arguments, "questions": normalize_ask_user_questions(questions)}
+
+
+def normalize_ask_user_questions(questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    normalized: list[dict[str, Any]] = []
+    for index, question in enumerate(questions, start=1):
+        if _is_compact_question(question):
+            normalized_question: dict[str, Any] = {
+                "id": f"q{index}",
+                "question": _nonempty_string(question.get("text")),
+                "mode": "multiple" if question.get("multi") is True else "single",
+                "options": [
+                    {"id": str(option_index), "label": _nonempty_string(choice)}
+                    for option_index, choice in enumerate(question.get("choices") or [], start=1)
+                ],
+            }
+            why = _nonempty_string(question.get("why"))
+            if why:
+                normalized_question["why"] = why
+            normalized.append(normalized_question)
+        else:
+            normalized.append(dict(question))
+    return normalized
+
+
 def _validation_error(questions: Any) -> str:
     if not isinstance(questions, list):
         return "questions must be an array."
@@ -122,6 +139,18 @@ def _validation_error(questions: Any) -> str:
     for index, question in enumerate(questions, start=1):
         if not isinstance(question, dict):
             return f"questions[{index}] must be an object."
+        if _is_compact_question(question):
+            if not _nonempty_string(question.get("text")):
+                return f"questions[{index}].text is required."
+            choices = question.get("choices")
+            if not isinstance(choices, list) or len(choices) < 2:
+                return f"questions[{index}].choices must contain at least 2 items."
+            for choice_index, choice in enumerate(choices, start=1):
+                if not _nonempty_string(choice):
+                    return f"questions[{index}].choices[{choice_index}] must be a non-empty string."
+            if "multi" in question and not isinstance(question.get("multi"), bool):
+                return f"questions[{index}].multi must be a boolean."
+            continue
         question_id = _nonempty_string(question.get("id"))
         if not question_id:
             return f"questions[{index}].id is required."
@@ -150,6 +179,10 @@ def _validation_error(questions: Any) -> str:
             if not _nonempty_string(option.get("label")):
                 return f"questions[{index}].options[{option_index}].label is required."
     return ""
+
+
+def _is_compact_question(question: dict[str, Any]) -> bool:
+    return "choices" in question or "text" in question or "multi" in question
 
 
 def _nonempty_string(value: Any) -> str:

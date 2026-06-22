@@ -18,6 +18,7 @@ from austere.core.tools.journal import (
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.outcome import ToolAuditEvent, ToolAuditKind
 from austere.core.tools.result import ToolResult
+from austere.core.tools.user_question import ASK_USER_QUESTION_TOOL, normalize_ask_user_question_arguments
 
 _AUDIT_TO_EVENT: dict[ToolAuditKind, EventKind] = {
     ToolAuditKind.POLICY_DECIDED: EventKind.POLICY_DECIDED,
@@ -73,6 +74,8 @@ class ToolNode:
                     {"name": name, "status": result.status, "text": result.text},
                 )
             else:
+                if name == ASK_USER_QUESTION_TOOL:
+                    arguments = normalize_ask_user_question_arguments(arguments)
                 invocation = ToolInvocation(
                     tool_name=name,
                     arguments=arguments,

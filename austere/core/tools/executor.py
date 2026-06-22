@@ -26,7 +26,12 @@ from austere.core.tools.policy.set import (
 )
 from austere.core.tools.providers.base import RiskLevel, ToolDefinition, ToolProvider
 from austere.core.tools.result import ToolResult
-from austere.core.tools.user_question import ASK_USER_QUESTION_ANSWERS_ARG, AskUserQuestionResult
+from austere.core.tools.user_question import (
+    ASK_USER_QUESTION_ANSWERS_ARG,
+    ASK_USER_QUESTION_TOOL,
+    AskUserQuestionResult,
+    normalize_ask_user_question_arguments,
+)
 
 if TYPE_CHECKING:
     from austere.core.llm.messages import LLMToolSchema
@@ -439,6 +444,8 @@ class ToolExecutor:
         invocation_journal: ToolInvocationJournal,
         invocation_id: str | None,
     ) -> ToolExecutionOutcome:
+        if invocation.tool_name == ASK_USER_QUESTION_TOOL:
+            invocation = replace(invocation, arguments=normalize_ask_user_question_arguments(invocation.arguments))
         if self.user_question_callback is None:
             result = ToolResult(
                 status="denied",

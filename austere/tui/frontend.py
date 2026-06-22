@@ -63,6 +63,7 @@ from austere.core.tools.user_question import (
     ASK_USER_QUESTION_CUSTOM_OPTION_ID,
     ASK_USER_QUESTION_DONE_OPTION_ID,
     AskUserQuestionResult,
+    normalize_ask_user_question_arguments,
 )
 from austere.tui import renderer as static_renderer
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, get_console, without_output_margin
@@ -370,6 +371,9 @@ class TerminalFrontend:
         get_display().hide()
 
         questions = invocation.arguments.get("questions")
+        if not isinstance(questions, list):
+            return AskUserQuestionResult(answered=False, feedback="invalid question payload", continue_graph=False)
+        questions = normalize_ask_user_question_arguments(invocation.arguments).get("questions")
         if not isinstance(questions, list):
             return AskUserQuestionResult(answered=False, feedback="invalid question payload", continue_graph=False)
 

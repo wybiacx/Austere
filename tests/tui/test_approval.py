@@ -502,6 +502,35 @@ async def test_user_question_single_choice_returns_structured_answer(recording_c
 
 
 @pytest.mark.asyncio
+async def test_user_question_compact_single_choice_returns_structured_answer(recording_console, monkeypatch):
+    async def fake_select(self, title, choices, *args, **kwargs):
+        assert title == "1/1 · Risk level?"
+        assert choices[0] == ("1", "1 Low risk")
+        assert choices[1] == ("2", "2 Fast")
+        assert choices[-1] == ("__custom__", "3 输入你的看法")
+        return "1"
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    result = await _frontend().request_user_questions(
+        _invocation(
+            "ask_user_question",
+            {
+                "questions": [
+                    {
+                        "text": "Risk level?",
+                        "choices": ["Low risk", "Fast"],
+                    }
+                ]
+            },
+        )
+    )
+
+    assert result.answered is True
+    assert result.answers["q1"]["selected"] == ["1"]
+    assert result.answers["q1"]["text"] == "Low risk"
+
+
+@pytest.mark.asyncio
 async def test_user_question_multiple_choice_and_custom_returns_structured_answer(recording_console, monkeypatch):
     async def fake_multi(self, title, choices, **kwargs):
         assert title == "1/1 · Verification? · 多选"
@@ -549,6 +578,46 @@ async def test_user_question_multiple_choice_and_custom_returns_structured_answe
     out = recording_console.export_text()
     assert "1/1 · Verification? · 多选" in out
     assert "Enter toggle/done" not in out
+
+
+@pytest.mark.asyncio
+async def test_user_question_compact_multiple_choice_and_custom_returns_structured_answer(
+    recording_console, monkeypatch
+):
+    async def fake_multi(self, title, choices, **kwargs):
+        assert title == "1/1 · Verification? · 多选"
+        assert choices[0] == ("1", "1 Unit tests")
+        assert choices[1] == ("2", "2 Integration tests")
+        assert choices[-2] == ("__custom__", "3 输入你的看法")
+        assert choices[-1] == ("__done__", "4 完成选择")
+        return ["1", "__custom__"]
+
+    async def fake_one_shot(self, label, **kwargs):
+        return " also run smoke tests "
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_multi_select_prompt", fake_multi)
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_one_shot_prompt", fake_one_shot)
+    monkeypatch.setattr(v2_frontend.sys, "stdin", _TtyStdin())
+
+    result = await _frontend().request_user_questions(
+        _invocation(
+            "ask_user_question",
+            {
+                "questions": [
+                    {
+                        "text": "Verification?",
+                        "choices": ["Unit tests", "Integration tests"],
+                        "multi": True,
+                    }
+                ]
+            },
+        )
+    )
+
+    assert result.answered is True
+    assert result.answers["q1"]["selected"] == ["1"]
+    assert result.answers["q1"]["custom"] == "also run smoke tests"
+    assert result.answers["q1"]["text"] == "Unit tests；自定义：also run smoke tests"
 
 
 @pytest.mark.asyncio
