@@ -45,6 +45,7 @@ from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_K
 from austere.core.tools.builtins import ALL_BUILTIN_TOOL_NAMES
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
+from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.observation import ToolObservation
 from austere.core.tools.policy import PolicyDecision, PolicyResult
@@ -979,8 +980,18 @@ async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch,
     await runtime.start(approval_callback=None)
 
     names = {definition.name for definition in runtime.provider.list()}
-    assert {"web_search", "read_file", "write_file", "bash"} <= names
+    assert {"web_search", "web_fetch", "read_file", "write_file", "bash"} <= names
     assert not (ALL_BUILTIN_TOOL_NAMES & names)
+    decision = runtime.executor.evaluate_policy(
+        ToolInvocation(
+            run_id=runtime.run.id,
+            tool_name="web_fetch",
+            arguments={"url": "https://example.com"},
+            node_id="tools",
+        )
+    )
+    assert decision.decision == PolicyDecision.REQUIRE_APPROVAL
+    assert decision.rule_name == "manual_approval_for_risky_tools"
 
 
 @pytest.mark.asyncio

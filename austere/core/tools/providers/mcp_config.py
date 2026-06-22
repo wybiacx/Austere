@@ -191,7 +191,7 @@ def _safe_config() -> MCPServerConfig:
         args=["-m", "austere.core.mcp.servers.safe_server"],
         env=_forward_env("TAVILY_API_KEY"),
         default_risk=RiskLevel.SAFE,
-        risk_overrides={"web_search": RiskLevel.NETWORK},
+        risk_overrides={"web_search": RiskLevel.NETWORK, "web_fetch": RiskLevel.NETWORK},
     )
 
 

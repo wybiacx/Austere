@@ -40,7 +40,7 @@ austere/core/tools/git/
 └── commands.py           # _find_git_root() / _run_git() / 5 个实现函数（~510 行）
 ```
 
-无 toolset 类——git 工具无运行时配置，无需 ContextVar 状态管理。直接对标 `safe_tools/` 的简洁模式。
+无 toolset 类——git 工具无运行时配置，无需 ContextVar 状态管理。直接对标 `web/` 的简洁模式。
 
 ---
 
@@ -53,7 +53,7 @@ from austere.core.tools.git import build_git_provider
 
 def build_first_party_provider(config):
     providers = [
-        build_safe_tools_provider(),
+        build_web_provider(),
         build_filesystem_provider(...),
         build_execution_provider(...),
         build_git_provider(),           # 永远注册，不检查 .git

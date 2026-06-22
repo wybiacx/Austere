@@ -186,6 +186,13 @@ def _provider(calls: list[str] | None = None) -> LocalToolProvider:
         risk=RiskLevel.NETWORK,
     )
     provider.register(
+        "web_fetch",
+        "Fetch a web page.",
+        {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]},
+        lambda url: calls.append(f"network:{url}") or "fetched",
+        risk=RiskLevel.NETWORK,
+    )
+    provider.register(
         "bash_output",
         "Read new output from a background bash task started with run_in_background.",
         {"type": "object", "properties": {"task_id": {"type": "string"}}, "required": ["task_id"]},
@@ -332,6 +339,7 @@ async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
 
     tool_names = [schema.name for schema in window.llm_tools or []]
     assert tool_names == ["read_file", ASK_USER_QUESTION_TOOL]
+    assert "web_fetch" not in tool_names
 
     runtime.run.state.current_node = "plan_tools"
     runtime.run.state.pending_tool_calls = [

@@ -1,15 +1,15 @@
 """
-MCP server for safe tools: calculator, get_current_time, web_search,
-text_count, regex_match, json_parse, date_math, hash_text.
+MCP server for default low-risk tools plus explicit network web tools:
+calculator, get_current_time, web_search, web_fetch, text_count, regex_match,
+json_parse, date_math, hash_text.
 
-This module only provides MCP FastMCP wrappers around first-party safe tools.
+This module only provides MCP FastMCP wrappers around first-party tools.
 """
 
 from datetime import UTC, datetime
 
 from mcp.server.fastmcp import FastMCP
 
-from austere.core.tools.safe_tools.web_search import web_search as _web_search
 from austere.core.tools.shared.calc import calculator
 from austere.core.tools.shared.regex import regex_match as _regex_match
 from austere.core.tools.shared.text_utils import (
@@ -24,6 +24,8 @@ from austere.core.tools.shared.text_utils import (
 from austere.core.tools.shared.text_utils import (
     text_count as _text_count,
 )
+from austere.core.tools.web.web_fetch import web_fetch as _web_fetch
+from austere.core.tools.web.web_search import web_search as _web_search
 
 mcp = FastMCP("safe-tools", log_level="WARNING")
 
@@ -68,6 +70,37 @@ def web_search(
         max_results=max_results,
         include_answer=include_answer,
         search_depth=search_depth,
+    )
+
+
+@mcp.tool()
+def web_fetch(
+    url: str,
+    max_chars: int = 20_000,
+    timeout: float = 10.0,
+    follow_redirects: bool = True,
+    raw_limit_bytes: int = 2_000_000,
+) -> str:
+    """Fetch an HTTP(S) URL and return Markdown with diagnostic metadata.
+
+    Args:
+        url: HTTP(S) URL. HTTP is upgraded to HTTPS. Explicit localhost, private
+            IP, link-local, multicast, unspecified, reserved, single-label,
+            .local, .home.arpa, and credential-bearing URLs are rejected. This
+            tool applies URL-level safeguards and is not a strict SSRF boundary.
+        max_chars: Maximum returned Markdown characters, clamped to 1..100000.
+        timeout: Request timeout in seconds, clamped to 1..30.
+        follow_redirects: Whether to follow same-host redirects. Cross-host redirects
+            require an explicit fetch.
+        raw_limit_bytes: Maximum raw response bytes to read before Markdown extraction,
+            clamped to 8192..5000000.
+    """
+    return _web_fetch(
+        url=url,
+        max_chars=max_chars,
+        timeout=timeout,
+        follow_redirects=follow_redirects,
+        raw_limit_bytes=raw_limit_bytes,
     )
 
 

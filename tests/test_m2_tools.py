@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import os
 from contextlib import AsyncExitStack
@@ -60,6 +61,8 @@ from austere.core.tools.user_question import (
     preflight_ask_user_question,
 )
 from tests.llm_helpers import llm_from_dict, llm_text
+
+web_fetch_module = importlib.import_module("austere.core.tools.web.web_fetch")
 
 
 class ToolThenFinalLLM:
@@ -266,6 +269,302 @@ def test_composite_tool_provider_rejects_duplicate_tool_names():
         CompositeToolProvider([first, second])
 
 
+class _FakeHTTPXStream:
+    def __init__(self, response: httpx.Response):
+        self.response = response
+
+    def __enter__(self):
+        return self.response
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+class _FakeHTTPXClient:
+    def __init__(self, handler):
+        self.handler = handler
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def stream(self, method, url, follow_redirects=False):
+        return _FakeHTTPXStream(self.handler(method, url, follow_redirects))
+
+
+def _install_fake_web_fetch_client(monkeypatch, handler):
+    monkeypatch.setattr(web_fetch_module.httpx, "Client", lambda headers, timeout: _FakeHTTPXClient(handler))
+
+
+def _web_response(method: str, url: str, status: int = 200, headers=None, content: bytes = b"") -> httpx.Response:
+    return httpx.Response(status, headers=headers or {}, content=content, request=httpx.Request(method, url))
+
+
+def test_web_fetch_rejects_invalid_and_private_urls():
+    assert web_fetch_module.web_fetch("") == "Error: url is required"
+    assert web_fetch_module.web_fetch("file:///tmp/x").startswith("Error: url must use http or https")
+    assert "localhost URLs are not allowed" in web_fetch_module.web_fetch("https://localhost/docs")
+    assert "host IP address is not allowed" in web_fetch_module.web_fetch("https://127.0.0.1/docs")
+    for url in (
+        "https://100.64.0.1/docs",
+        "https://100.127.255.254/docs",
+        "https://192.0.2.1/docs",
+        "https://198.51.100.1/docs",
+        "https://203.0.113.1/docs",
+        "https://224.0.0.1/docs",
+    ):
+        assert "host IP address is not allowed" in web_fetch_module.web_fetch(url)
+    for url in (
+        "https://127.1/docs",
+        "https://192.168.1/docs",
+        "https://0300.0250.0001.0001/docs",
+        "https://0x7f.1/docs",
+        "https://2130706433/docs",
+    ):
+        assert "non-standard IPv4-like hosts are not allowed" in web_fetch_module.web_fetch(url)
+    assert "single-label hosts are not allowed" in web_fetch_module.web_fetch("https://printer/docs")
+    assert "local network hostnames are not allowed" in web_fetch_module.web_fetch("https://service.local/docs")
+    assert "url must not include credentials" in web_fetch_module.web_fetch("https://u:p@example.com/docs")
+
+
+def test_web_fetch_allows_numeric_domain_labels(monkeypatch):
+    _install_fake_web_fetch_client(
+        monkeypatch,
+        lambda method, url, follow_redirects: _web_response(
+            method,
+            url,
+            headers={"content-type": "text/plain"},
+            content=b"ok",
+        ),
+    )
+
+    result = web_fetch_module.web_fetch("https://v1.2.example.com/docs")
+
+    assert "[Content]\nok" in result
+
+
+def test_web_fetch_allows_global_ip_literal(monkeypatch):
+    _install_fake_web_fetch_client(
+        monkeypatch,
+        lambda method, url, follow_redirects: _web_response(
+            method,
+            url,
+            headers={"content-type": "text/plain"},
+            content=b"ok",
+        ),
+    )
+
+    result = web_fetch_module.web_fetch("https://100.128.0.1/docs")
+
+    assert "[Content]\nok" in result
+
+
+def test_web_fetch_filters_html_noise(monkeypatch):
+    html = b"""
+    <html>
+      <head><style>.x { display: none; }</style><script>secret()</script></head>
+      <body>
+        <header>Global nav</header>
+        <main>
+          <h1>Title</h1>
+          <p>Useful paragraph.</p>
+          <p><a href="https://example.com/more">More info</a></p>
+          <nav>Skip this nav</nav>
+          <ul><li>First item</li><li hidden>Hidden item</li></ul>
+          <table><tr><th>Name</th><th>Value</th></tr><tr><td>alpha</td><td>1</td></tr></table>
+          <pre><code>print("ok")</code></pre>
+          <p aria-hidden="true">Hidden paragraph</p>
+        </main>
+        <footer>Footer links</footer>
+      </body>
+    </html>
+    """
+    _install_fake_web_fetch_client(
+        monkeypatch,
+        lambda method, url, follow_redirects: _web_response(
+            method,
+            url,
+            headers={"content-type": "text/html; charset=utf-8"},
+            content=html,
+        ),
+    )
+
+    result = web_fetch_module.web_fetch("https://example.com/article")
+
+    assert "Status: 200" in result
+    assert "Extractor: html_markdown" in result
+    assert "# Title" in result
+    assert "Useful paragraph." in result
+    assert "[More info](https://example.com/more)" in result
+    assert "First item" in result
+    assert "alpha" in result
+    assert 'print("ok")' in result
+    assert "secret" not in result
+    assert "Global nav" not in result
+    assert "Skip this nav" not in result
+    assert "Footer links" not in result
+    assert "Hidden paragraph" not in result
+    assert "Hidden item" not in result
+
+
+def test_web_fetch_formats_json_and_plain_text(monkeypatch):
+    def handler(method, url, follow_redirects):
+        if url.endswith("/json"):
+            return _web_response(
+                method,
+                url,
+                headers={"content-type": "application/json"},
+                content=b'{"b": 2, "a": 1}',
+            )
+        return _web_response(method, url, headers={"content-type": "text/plain"}, content=b"hello\n\nworld")
+
+    _install_fake_web_fetch_client(monkeypatch, handler)
+
+    json_result = web_fetch_module.web_fetch("https://example.com/json")
+    text_result = web_fetch_module.web_fetch("https://example.com/text")
+
+    assert "Extractor: json" in json_result
+    assert "[Content]\n```json" in json_result
+    assert '"a": 1' in json_result
+    assert '"b": 2' in json_result
+    assert "Extractor: text" in text_result
+    assert "[Content]\nhello\n\nworld" in text_result
+
+
+def test_web_fetch_separates_raw_and_content_truncation(monkeypatch):
+    _install_fake_web_fetch_client(
+        monkeypatch,
+        lambda method, url, follow_redirects: _web_response(
+            method,
+            url,
+            headers={"content-type": "text/plain"},
+            content=b"abcdefghijklmnopqrstuvwxyz",
+        ),
+    )
+
+    result = web_fetch_module.web_fetch("https://example.com/long", max_chars=5)
+
+    assert "Raw-Truncated: false" in result
+    assert "Content-Truncated: true" in result
+    assert result.endswith("abcde")
+
+    raw_result = web_fetch_module.web_fetch("https://example.com/long", max_chars=100, raw_limit_bytes=8)
+    assert "Raw-Bytes-Read: 8192" not in raw_result
+    assert "Raw-Truncated: false" in raw_result
+    assert "Content-Truncated: false" in raw_result
+
+
+def test_web_fetch_raw_limit_can_truncate_before_markdown_extraction(monkeypatch):
+    _install_fake_web_fetch_client(
+        monkeypatch,
+        lambda method, url, follow_redirects: _web_response(
+            method,
+            url,
+            headers={"content-type": "text/plain"},
+            content=b"x" * 9000,
+        ),
+    )
+
+    result = web_fetch_module.web_fetch("https://example.com/raw", max_chars=20_000, raw_limit_bytes=8192)
+
+    assert "Raw-Bytes-Read: 8192" in result
+    assert "Raw-Truncated: true" in result
+    assert "Content-Truncated: false" in result
+
+
+def test_web_fetch_short_html_notice(monkeypatch):
+    _install_fake_web_fetch_client(
+        monkeypatch,
+        lambda method, url, follow_redirects: _web_response(
+            method,
+            url,
+            headers={"content-type": "text/html; charset=utf-8"},
+            content=b"<html><head><title>Only title</title></head><body></body></html>",
+        ),
+    )
+
+    result = web_fetch_module.web_fetch("https://example.com/app")
+
+    assert "Notice: Only a small amount of Markdown was extracted" in result
+
+
+def test_web_fetch_revalidates_redirect_targets(monkeypatch):
+    def handler(method, url, follow_redirects):
+        return _web_response(method, url, status=302, headers={"location": "http://127.0.0.1/internal"})
+
+    _install_fake_web_fetch_client(monkeypatch, handler)
+
+    result = web_fetch_module.web_fetch("https://example.com/redirect")
+
+    assert "Error: host IP address is not allowed" in result
+
+
+def test_web_fetch_redirect_policy_and_http_upgrade(monkeypatch):
+    calls: list[str] = []
+
+    def handler(method, url, follow_redirects):
+        calls.append(url)
+        if url == "https://example.com/start":
+            return _web_response(method, url, status=302, headers={"location": "/final"})
+        if url == "https://example.com/final":
+            return _web_response(method, url, headers={"content-type": "text/plain"}, content=b"done")
+        return _web_response(method, url, status=500)
+
+    _install_fake_web_fetch_client(monkeypatch, handler)
+
+    result = web_fetch_module.web_fetch("http://example.com/start")
+
+    assert calls == ["https://example.com/start", "https://example.com/final"]
+    assert "URL: http://example.com/start" in result
+    assert "Final URL: https://example.com/final" in result
+    assert "[Content]\ndone" in result
+
+
+def test_web_fetch_cross_host_redirect_requires_explicit_fetch(monkeypatch):
+    calls: list[str] = []
+
+    def handler(method, url, follow_redirects):
+        calls.append(url)
+        return _web_response(method, url, status=302, headers={"location": "https://other.example/final"})
+
+    _install_fake_web_fetch_client(monkeypatch, handler)
+
+    result = web_fetch_module.web_fetch("https://example.com/start")
+
+    assert calls == ["https://example.com/start"]
+    assert result.startswith("Error: cross-host redirect requires explicit fetch")
+    assert "Redirect-To: https://other.example/final" in result
+
+
+def test_web_fetch_reports_http_network_and_binary_errors(monkeypatch):
+    _install_fake_web_fetch_client(
+        monkeypatch,
+        lambda method, url, follow_redirects: _web_response(
+            method,
+            url,
+            status=404,
+            headers={"content-type": "text/plain"},
+            content=b"missing",
+        ),
+    )
+    assert web_fetch_module.web_fetch("https://example.com/missing").startswith("Error: web fetch returned HTTP 404")
+
+    def binary_handler(method, url, follow_redirects):
+        return _web_response(method, url, headers={"content-type": "application/octet-stream"}, content=b"\x00\x01")
+
+    _install_fake_web_fetch_client(monkeypatch, binary_handler)
+    assert "unsupported or binary content type" in web_fetch_module.web_fetch("https://example.com/file")
+
+    def failing_client(headers, timeout):
+        request = httpx.Request("GET", "https://example.com/fail")
+        raise httpx.ConnectError("boom", request=request)
+
+    monkeypatch.setattr(web_fetch_module.httpx, "Client", failing_client)
+    assert web_fetch_module.web_fetch("https://example.com/fail").startswith("Error: web fetch failed: boom")
+
+
 def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_path):
     provider = build_first_party_provider(FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)]))
     definitions = {definition.name: definition for definition in provider.list()}
@@ -277,6 +576,7 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert definitions[ASK_USER_QUESTION_TOOL].risk == RiskLevel.USER_INPUT
     assert "answers" not in definitions[ASK_USER_QUESTION_TOOL].schema["properties"]
     assert definitions["web_search"].risk == RiskLevel.NETWORK
+    assert definitions["web_fetch"].risk == RiskLevel.NETWORK
     assert definitions["read_file"].risk == RiskLevel.READS_FS
     assert definitions["write_file"].risk == RiskLevel.WRITES_FS
     assert definitions["preview_update_file"].risk == RiskLevel.READS_FS
@@ -2210,6 +2510,7 @@ def test_m2_mcp_config_factory_builds_default_server_configs(monkeypatch):
     assert sandbox[0].args[:2] == ["-m", "austere.core.mcp.servers.safe_server"]
     assert sandbox[0].env == {"TAVILY_API_KEY": "tvly-test"}
     assert sandbox[0].risk_overrides["web_search"] == RiskLevel.NETWORK
+    assert sandbox[0].risk_overrides["web_fetch"] == RiskLevel.NETWORK
     assert [config.name for config in host] == ["safe", "filesystem", "bash"]
     filesystem = next(config for config in host if config.name == "filesystem")
     bash = next(config for config in host if config.name == "bash")
@@ -2380,7 +2681,7 @@ def test_m2_load_mcp_server_configs_loads_mixed_stdio_and_http(monkeypatch, tmp_
                         "args": ["-m", "austere.core.mcp.servers.safe_server"],
                         "default_risk": "safe",
                         "env": {"TAVILY_API_KEY": "${TAVILY_API_KEY}", "OMITTED": "${MISSING_VAR}"},
-                        "risk_overrides": {"web_search": "network"},
+                        "risk_overrides": {"web_search": "network", "web_fetch": "network"},
                     },
                     {
                         "name": "remote",
@@ -2398,6 +2699,7 @@ def test_m2_load_mcp_server_configs_loads_mixed_stdio_and_http(monkeypatch, tmp_
     assert configs[0].transport == "stdio"
     assert configs[0].env == {"TAVILY_API_KEY": "tvly-test"}
     assert configs[0].risk_overrides["web_search"] == RiskLevel.NETWORK
+    assert configs[0].risk_overrides["web_fetch"] == RiskLevel.NETWORK
     assert configs[1].transport == "streamable-http"
     assert configs[1].default_risk == RiskLevel.DANGEROUS
 

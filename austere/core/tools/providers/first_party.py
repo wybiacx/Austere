@@ -9,8 +9,8 @@ from austere.core.tools.filesystem import build_filesystem_provider
 from austere.core.tools.git import build_git_provider
 from austere.core.tools.providers.base import ToolProvider
 from austere.core.tools.providers.composite import CompositeToolProvider
-from austere.core.tools.safe_tools import build_safe_tools_provider
 from austere.core.tools.user_question import build_user_question_provider
+from austere.core.tools.web import build_web_provider
 
 
 @dataclass(frozen=True)
@@ -27,7 +27,7 @@ class FirstPartyToolConfig:
 def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolProvider:
     providers: list[ToolProvider] = [
         build_user_question_provider(),
-        build_safe_tools_provider(),
+        build_web_provider(),
         build_filesystem_provider(
             mode=config.tool_mode,
             workspace=config.workspace,

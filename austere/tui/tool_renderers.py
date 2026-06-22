@@ -620,6 +620,66 @@ class WebSearchRenderer(ToolRenderer):
         return Group(head, body) if body.plain else head
 
 
+class WebFetchRenderer(ToolRenderer):
+    name = "web_fetch"
+
+    def render_call(self, ctx):
+        url = str(ctx.arguments.get("url", "") or "")
+        domain = urlparse(url).netloc or url
+        extra = _compact_text(domain, 80)
+        max_chars = ctx.arguments.get("max_chars")
+        if max_chars is not None:
+            extra = f"{extra} {GLYPHS['label_sep']} {max_chars} chars"
+        return _tool_head("web_fetch", extra)
+
+    def render_result(self, ctx):
+        if _is_error_result(ctx):
+            return _safe_error_block("web_fetch", ctx)
+        summary = _parse_web_fetch_result(ctx.result_text)
+        if summary is None:
+            return _result_block("web_fetch", "ok", ctx.result_text, kind="ok")
+
+        status = summary.get("Status", "")
+        content_type = summary.get("Content-Type", "")
+        characters = summary.get("Extracted-Characters", "")
+        raw_truncated = summary.get("Raw-Truncated", "").lower() == "true"
+        content_truncated = summary.get("Content-Truncated", "").lower() == "true"
+        extra_parts = [part for part in (status, f"extracted {characters} chars" if characters else "") if part]
+        if raw_truncated:
+            extra_parts.append("raw truncated")
+        if content_truncated:
+            extra_parts.append("content truncated")
+        head = status_line("ok", "web_fetch", extra=f" {GLYPHS['label_sep']} ".join(extra_parts))
+
+        body = Text()
+        final_url = summary.get("Final URL", "")
+        domain = urlparse(final_url).netloc or final_url
+        if domain:
+            body.append("  source ", style="label.tool")
+            body.append(f"{GLYPHS['label_sep']} ", style="muted")
+            body.append(_compact_text(domain, 100), style="muted")
+        if content_type:
+            if body.plain:
+                body.append("\n")
+            body.append("  type ", style="label.tool")
+            body.append(f"{GLYPHS['label_sep']} ", style="muted")
+            body.append(_compact_text(content_type, 100), style="muted")
+        notice = summary.get("Notice", "")
+        if notice:
+            if body.plain:
+                body.append("\n")
+            body.append("  notice ", style="label.tool")
+            body.append(f"{GLYPHS['label_sep']} ", style="muted")
+            body.append(_compact_text(notice, 140), style="muted")
+        content = summary.get("_content", "")
+        if content:
+            if body.plain:
+                body.append("\n")
+            body.append("  ")
+            body.append(_compact_text(content, 180), style="body")
+        return Group(head, body) if body.plain else head
+
+
 class GitStatusRenderer(ToolRenderer):
     """Show nothing on success — works through the read-only batch tree."""
 
@@ -743,6 +803,7 @@ def _register_builtins() -> None:
         DateMathRenderer(),
         HashTextRenderer(),
         WebSearchRenderer(),
+        WebFetchRenderer(),
         GitStatusRenderer(),
         GitLogRenderer(),
         GitDiffRenderer(),
@@ -833,6 +894,21 @@ def _parse_web_search_result(text: str) -> tuple[str, list[tuple[str, str]]] | N
                     break
             results.append((title, url))
     return answer, results
+
+
+def _parse_web_fetch_result(text: str) -> dict[str, str] | None:
+    if "[Fetch]" not in text or "[Content]" not in text:
+        return None
+    fetch_part, content = text.split("[Content]", 1)
+    summary: dict[str, str] = {}
+    for raw_line in fetch_part.splitlines():
+        line = raw_line.strip()
+        if not line or line == "[Fetch]" or ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        summary[key.strip()] = value.strip()
+    summary["_content"] = content.strip()
+    return summary
 
 
 def _strip_exit_code(text: str) -> tuple[int | None, str]:

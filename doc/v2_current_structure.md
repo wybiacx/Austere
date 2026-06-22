@@ -35,7 +35,7 @@ austere/
 │       ├── filesystem/         # read_file、write_file、update_file、preview_update_file、...（也接受 austere://memory URI）
 │       ├── git/                # git_status、git_log、git_diff、git_show、git_refs（READS_FS）
 │       ├── execution/          # bash（POSIX）/ shell（Windows）+ background execution
-│       ├── safe_tools/         # web_search provider
+│       ├── web/                # web_search、web_fetch provider
 │       ├── user_question/      # ask_user_question 工具
 │       └── providers/          # CompositeToolProvider、FirstPartyProvider、MCPProvider
 ├── app/
@@ -96,7 +96,7 @@ tests/
 ## First-party 工具模块
 
 ```text
-austere.core.tools.safe_tools    # safe/web_search provider
+austere.core.tools.web           # web_search、web_fetch provider
 austere.core.tools.filesystem    # filesystem toolset + provider
 austere.core.tools.git           # git_status、git_log、git_diff、git_show、git_refs（READS_FS）
 austere.core.tools.execution     # POSIX bash / Windows shell toolset + provider

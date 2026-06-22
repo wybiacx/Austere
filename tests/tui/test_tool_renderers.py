@@ -62,6 +62,7 @@ def test_registry_finds_registered():
     assert get_renderer("date_math").name == "date_math"
     assert get_renderer("hash_text").name == "hash_text"
     assert get_renderer("web_search").name == "web_search"
+    assert get_renderer("web_fetch").name == "web_fetch"
 
 
 def test_register_custom_renderer_overrides():
@@ -774,6 +775,32 @@ def test_web_search_result_is_compact_summary(recording_console):
     assert "Repo · github.com" in out
 
 
+def test_web_fetch_result_is_compact_summary(recording_console):
+    text = (
+        "[Fetch]\n"
+        "URL: https://example.com/docs\n"
+        "Final URL: https://www.example.com/docs\n"
+        "Status: 200\n"
+        "Content-Type: text/html; charset=utf-8\n"
+        "Content-Length: 5000\n"
+        "Raw-Bytes-Read: 2048\n"
+        "Raw-Truncated: true\n"
+        "Extractor: html_markdown\n"
+        "Extracted-Characters: 120\n"
+        "Content-Truncated: true\n"
+        "Notice: Only a small amount of Markdown was extracted.\n\n"
+        "[Content]\n"
+        "Austere documentation with enough content to render a compact preview."
+    )
+    ctx = ToolRenderContext(name="web_fetch", status="ok", result_text=text)
+    out = _render_to_text(recording_console, get_renderer("web_fetch").render_result(ctx))
+    assert "tool · web_fetch · ok · 200 · extracted 120 chars · raw truncated · content truncated" in out
+    assert "source · www.example.com" in out
+    assert "type · text/html; charset=utf-8" in out
+    assert "notice · Only a small amount of Markdown was extracted." in out
+    assert "Austere documentation" in out
+
+
 def test_safe_renderer_error_paths_use_error_blocks(recording_console):
     cases = [
         ("text_count", "Error: text exceeds 100000 characters"),
@@ -782,6 +809,7 @@ def test_safe_renderer_error_paths_use_error_blocks(recording_console):
         ("json_parse", "Error: Expecting value"),
         ("regex_match", "Error: regex timed out (2s limit)"),
         ("web_search", "Error: web search failed: TAVILY_API_KEY not found in environment"),
+        ("web_fetch", "Error: web fetch failed: boom"),
     ]
     for name, result_text in cases:
         rendered = get_renderer(name).render_result(ToolRenderContext(name=name, status="ok", result_text=result_text))
