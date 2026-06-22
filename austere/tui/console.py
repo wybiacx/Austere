@@ -66,10 +66,22 @@ _console: Console | None = None
 def get_console() -> Console:
     global _console
     if _console is None:
-        _console = create_console(
-            file=sys.stdout,
-        )
+        # Pass no file so Rich resolves sys.stdout dynamically on every write.
+        # This is load-bearing: prompt_toolkit's patch_stdout() swaps sys.stdout
+        # for a proxy that draws above the persistent prompt. A Console pinned to
+        # the original sys.stdout would bypass the proxy and print below the
+        # prompt. force_terminal is set from the *real* terminal (the proxy
+        # reports isatty()=False) so colors still render through the proxy.
+        _console = create_console(force_terminal=_real_stdout_is_tty())
     return _console
+
+
+def _real_stdout_is_tty() -> bool:
+    stream = sys.__stdout__
+    try:
+        return bool(stream) and stream.isatty()
+    except (ValueError, OSError):
+        return False
 
 
 def create_console(**kwargs: Any) -> AustereConsole:

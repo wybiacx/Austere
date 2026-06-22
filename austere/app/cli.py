@@ -289,11 +289,15 @@ async def _run(
             approval_callback=frontend.request_tool_approval,
             user_question_callback=frontend.request_user_questions,
         )
-        # Derive the trust indicator from the resolved server args, not the raw
-        # CLI flag, so it stays truthful for default and custom-config runs alike.
-        frontend.set_status(trust=runtime.execution_trust_active())
-        frontend.print_banner(provider, model_name, mcp=bool(args.mcp_config), reasoning=reasoning_display)
-        await repl_v2(runtime, frontend, resume_run_id=args.resume)
+        # The persistent input box + status bar live inside interactive_session:
+        # it enters patch_stdout and starts the always-on prompt so output streams
+        # above the prompt during execution. Non-TTY runs make this a no-op.
+        async with frontend.interactive_session():
+            # Derive the trust indicator from the resolved server args, not the raw
+            # CLI flag, so it stays truthful for default and custom-config runs alike.
+            frontend.set_status(trust=runtime.execution_trust_active())
+            frontend.print_banner(provider, model_name, mcp=bool(args.mcp_config), reasoning=reasoning_display)
+            await repl_v2(runtime, frontend, resume_run_id=args.resume)
     finally:
         await runtime.close()
 

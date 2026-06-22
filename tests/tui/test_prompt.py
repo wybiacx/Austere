@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 from os import terminal_size
 from types import SimpleNamespace
 
@@ -158,18 +157,18 @@ async def test_read_prompt_rules_print_without_transcript_margin(recording_conso
             return True
 
     class FakeSession:
+        def __init__(self, **kwargs) -> None:
+            pass
+
         async def prompt_async(self, prompt_text, **kwargs):
             captured_keys.append([binding.keys for binding in kwargs["key_bindings"].bindings])
             return "hello"
 
-    @asynccontextmanager
-    async def fake_terminal_input():
-        yield
-
     frontend = TerminalFrontend(PolicySet())
+    # With no persistent controller, read_prompt falls to the modal one-shot path,
+    # which constructs a PromptSession; stub it so no real TTY is touched.
     monkeypatch.setattr(v2_frontend.sys, "stdin", TtyStdin())
-    monkeypatch.setattr(frontend, "_get_session", lambda: FakeSession())
-    monkeypatch.setattr(frontend, "_own_terminal_input", lambda: fake_terminal_input())
+    monkeypatch.setattr(v2_frontend, "PromptSession", FakeSession)
 
     assert await frontend.read_prompt() == "hello"
     assert ("escape", "escape") not in captured_keys[-1]

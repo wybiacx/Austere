@@ -37,6 +37,8 @@ ATELIER_THEME = Theme(
         "danger": PALETTE["danger"],
         "prompt": f"{PALETTE['accent']} bold",
         "user_input": PALETTE["body"],
+        # Echoed user message in the transcript — subtle full-width highlight.
+        "user_message": "on #2a2622",
         "rule": PALETTE["subtle"],
         "label": f"{PALETTE['muted']}",
         "label.tool": f"{PALETTE['tool']}",
@@ -98,4 +100,6 @@ GLYPHS = {
     "prompt_prefix": "›",
     "label_sep": "·",
     "spinner": "dots",
+    "done": "✓",
+    "canceled": "✕",
 }

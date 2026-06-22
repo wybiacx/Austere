@@ -62,6 +62,18 @@ PROMPT_STYLE = Style.from_dict(
         "toolbar.sep": f"{PALETTE['accent']}",
         "toolbar.trust": f"{PALETTE['accent']} bold",
         "toolbar.hint": "ansiwhite",
+        # Execution status row + streaming tool-output tail (the live region).
+        "toolbar.spinner": f"{PALETTE['accent']} bold",
+        "toolbar.done": f"{PALETTE['success']} bold",
+        "toolbar.canceled": f"{PALETTE['warning']} bold",
+        "toolbar.status": PALETTE["muted"],
+        "toolbar.tool.line": PALETTE["muted"],
+        "toolbar.tool.stderr": f"{PALETTE['warning']}",
+        # Horizontal rules bracketing the persistent input box.
+        "rule": f"{PALETTE['subtle']} noreverse noinherit",
+        # Queued type-ahead lines shown above the input box.
+        "pending.marker": f"{PALETTE['accent']} noreverse noinherit",
+        "pending": f"{PALETTE['muted']} noreverse noinherit",
         "toolbar.ctx.empty": PALETTE["subtle"],
         "toolbar.ctx.low": f"{PALETTE['success']} bold",
         "toolbar.ctx.mid": f"{PALETTE['warning']} bold",

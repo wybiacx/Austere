@@ -1,15 +1,13 @@
-"""DisplayManager state transitions — single-Live coordinator."""
+"""DisplayManager state transitions — streaming coordinator (no Rich Live)."""
 
 from __future__ import annotations
-
-from rich.text import Text
 
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.display import (
     _STREAM_STATUS_WORDS,
+    _TOOL_TAIL_LINES,
     DisplayManager,
     _choose_stream_status_word,
-    _live_renderable,
     _stream_status_text,
     get_display,
 )
@@ -32,60 +30,9 @@ def test_feed_markdown_transitions_to_streaming(recording_console):
     dm = DisplayManager()
     dm.feed_markdown("hello")
     assert dm.mode == "streaming"
-    assert dm._spinner is not None
     assert dm._stream_status_word in _STREAM_STATUS_WORDS
     dm.hide()
     assert dm.mode == "idle"
-
-
-def test_live_renderable_uses_transcript_margin(recording_console):
-    lines = recording_console.render_lines(_live_renderable(Text("live body")))
-
-    assert lines[0][0].text == _MARGIN
-
-
-def test_thinking_spinner_is_not_transcript_margin_wrapped(recording_console):
-    dm = DisplayManager()
-    dm.show_thinking()
-
-    assert dm._live is not None
-    assert dm._live.renderable.renderables == [dm._spinner]
-    dm.hide()
-
-
-def test_show_tool_output_adds_spinner_footer(recording_console):
-    dm = DisplayManager()
-    dm.show_tool_output(Text("line"))
-
-    renderable = dm._tool_output_live_renderable()
-    lines = recording_console.render_lines(renderable)
-    text = "".join(segment.text for line in lines for segment in line)
-
-    assert lines[0][0].text == _MARGIN
-    assert "".join(segment.text for segment in lines[-2]).strip() == ""
-    assert lines[-1][0].text != _MARGIN
-    assert "line" in text
-    assert "running" in text
-    assert "Esc stop" in text
-    dm.hide()
-
-
-def test_show_tool_output_throttles_live_updates(recording_console):
-    dm = DisplayManager()
-    dm.show_tool_output(Text("first"))
-
-    calls = []
-
-    class FakeLive:
-        def update(self, renderable):
-            calls.append(renderable)
-
-    dm._live = FakeLive()
-    dm.show_tool_output(Text("second"))
-
-    assert calls == []
-    assert dm._tool_output_update_pending is True
-    dm.hide()
 
 
 def test_feed_markdown_accumulates_buffer(recording_console):
@@ -96,7 +43,7 @@ def test_feed_markdown_accumulates_buffer(recording_console):
     dm.hide()
 
 
-def test_streaming_then_thinking_swaps_live(recording_console):
+def test_streaming_then_thinking_keeps_streaming(recording_console):
     dm = DisplayManager()
     dm.feed_markdown("partial")
     dm.show_thinking()
@@ -121,9 +68,9 @@ def test_thinking_after_streaming_does_not_drop_markdown_buffer(recording_consol
 def test_show_thinking_idempotent(recording_console):
     dm = DisplayManager()
     dm.show_thinking()
-    live_first = dm._live
+    assert dm.mode == "thinking"
     dm.show_thinking()
-    assert dm._live is live_first
+    assert dm.mode == "thinking"
 
 
 def test_reset_clears_buffer(recording_console):
@@ -144,6 +91,57 @@ def test_feed_markdown_empty_delta_is_noop(recording_console):
     dm = DisplayManager()
     dm.feed_markdown("")
     assert dm.mode == "idle"
+
+
+# ── status accessors (toolbar feed) ──────────────────────────────────────────
+
+
+def test_status_line_idle_is_none():
+    dm = DisplayManager()
+    assert dm.status_line() is None
+
+
+def test_status_line_reports_thinking():
+    dm = DisplayManager()
+    dm.show_thinking()
+    status = dm.status_line()
+    assert status is not None
+    assert status.kind == "thinking"
+    assert status.label == "thinking"
+    assert status.elapsed >= 0.0
+
+
+def test_status_line_reports_streaming(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("hi")
+    status = dm.status_line()
+    assert status is not None
+    assert status.kind == "streaming"
+    assert status.label in _STREAM_STATUS_WORDS
+    dm.hide()
+
+
+def test_tool_output_lines_status_and_tail():
+    dm = DisplayManager()
+    lines = [("stdout", f"line {i}") for i in range(_TOOL_TAIL_LINES + 5)]
+    lines.append(("stderr", "boom"))
+    dm.show_tool_output_lines("bash", lines)
+
+    assert dm.mode == "tool_output"
+    status = dm.status_line()
+    assert status is not None
+    assert status.kind == "tool_output"
+    assert status.label == "running"
+
+    tail = dm.tool_tail()
+    assert tail is not None
+    assert tail.name == "bash"
+    assert len(tail.lines) == _TOOL_TAIL_LINES
+    assert tail.lines[-1] == ("stderr", "boom")
+
+    dm.hide()
+    assert dm.tool_tail() is None
+    assert dm.status_line() is None
 
 
 def test_stream_status_does_not_include_raw_markdown_body(recording_console):

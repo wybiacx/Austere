@@ -225,7 +225,15 @@ def _on_tool_output_delta(event: Event) -> None:
         _tool_output_windows[key] = window
     window.name = name
     _append_tool_output(window, stream, text)
-    display.show_tool_output(_render_tool_output_window(window))
+    display.show_tool_output_lines(window.name, _tool_output_tail_lines(window))
+
+
+def _tool_output_tail_lines(window: _ToolOutputWindow) -> list[tuple[str, str]]:
+    """Last N (stream, line) tuples for the live toolbar tail (incl. pending)."""
+    lines = list(window.lines)
+    if window.pending_text:
+        lines.append((window.pending_stream, window.pending_text))
+    return lines[-_TOOL_OUTPUT_BOX_LINES:]
 
 
 def _print_tool_result(ctx: ToolRenderContext) -> None:

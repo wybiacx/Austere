@@ -6,8 +6,6 @@ test_executor / test_policy for that path.
 
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 
 from austere.app.views import CheckpointRow, CheckpointsView, RunRow, RunsView
@@ -31,60 +29,6 @@ def _invocation(tool_name: str = "run_bash", arguments=None) -> ToolInvocation:
         run_id="run-1",
         node_id="tools",
     )
-
-
-@pytest.mark.asyncio
-async def test_terminal_input_owner_blocks_and_releases_stop_listener():
-    frontend = _frontend()
-
-    async with frontend._own_terminal_input():
-        owned = asyncio.create_task(frontend._wait_until_terminal_input_owned())
-        await asyncio.wait_for(owned, timeout=1)
-
-        free = asyncio.create_task(frontend._wait_until_terminal_input_free())
-        await asyncio.sleep(0)
-        assert not free.done()
-
-    await asyncio.wait_for(free, timeout=1)
-
-
-@pytest.mark.asyncio
-async def test_terminal_input_owner_waits_for_active_stop_reader_to_detach():
-    frontend = _frontend()
-    entered = asyncio.Event()
-
-    async def acquire_terminal_input():
-        async with frontend._own_terminal_input():
-            entered.set()
-
-    async with frontend._own_stop_reader():
-        task = asyncio.create_task(acquire_terminal_input())
-        await asyncio.sleep(0)
-        assert not entered.is_set()
-
-        owned = asyncio.create_task(frontend._wait_until_terminal_input_owned())
-        await asyncio.wait_for(owned, timeout=1)
-
-    await asyncio.wait_for(entered.wait(), timeout=1)
-    await asyncio.wait_for(task, timeout=1)
-
-
-@pytest.mark.asyncio
-async def test_stop_reader_waits_for_active_terminal_input_to_release():
-    frontend = _frontend()
-    entered = asyncio.Event()
-
-    async def acquire_stop_reader():
-        async with frontend._own_stop_reader():
-            entered.set()
-
-    async with frontend._own_terminal_input():
-        task = asyncio.create_task(acquire_stop_reader())
-        await asyncio.sleep(0)
-        assert not entered.is_set()
-
-    await asyncio.wait_for(entered.wait(), timeout=1)
-    await asyncio.wait_for(task, timeout=1)
 
 
 @pytest.mark.asyncio

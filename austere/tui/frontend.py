@@ -16,17 +16,17 @@ import asyncio
 import inspect
 import shutil
 import sys
+import time
 from collections.abc import Callable
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import asynccontextmanager
 from datetime import datetime
 from typing import Any
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
 from prompt_toolkit.history import InMemoryHistory
-from prompt_toolkit.input.defaults import create_input
 from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.keys import Keys
+from prompt_toolkit.patch_stdout import patch_stdout
 from rich import box
 from rich.panel import Panel
 from rich.text import Text
@@ -65,26 +65,23 @@ from austere.core.tools.user_question import (
     AskUserQuestionResult,
 )
 from austere.tui import renderer as static_renderer
-from austere.tui.console import get_console, without_output_margin
-from austere.tui.display import get_display
+from austere.tui.console import OUTPUT_MARGIN_COLUMNS, get_console, without_output_margin
+from austere.tui.display import ToolTail, get_display
 from austere.tui.events import (
     flush_event_stream_v2,
     on_event_v2,
     reset_event_stream_v2,
     suppress_next_update_file_result_diff,
 )
+from austere.tui.input_app import ReplInputController
 from austere.tui.layout import section_rule
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.prompt import PROMPT_STYLE, V2CommandCompleter, _build_multi_select_app, _build_select_app
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
 
-try:
-    import termios
-    import tty
-except ModuleNotFoundError:  # pragma: no cover - Windows compatibility
-    termios = None
-    tty = None
+_SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+_SPINNER_PERIOD = 0.12
 
 _DEFAULT_STATUS: dict[str, object] = {
     "mode": "react-v2",
@@ -124,10 +121,17 @@ class TerminalFrontend:
         self.remember_bash_prefix_callback = remember_bash_prefix_callback
         self.display_path_mapper = display_path_mapper
         self._status: dict[str, object] = dict(_DEFAULT_STATUS)
-        self._session: PromptSession | None = None
-        self._input_owner_depth = 0
-        self._stop_reader_depth = 0
-        self._input_owner_condition: asyncio.Condition | None = None
+        self._controller: ReplInputController | None = None
+        # The spinner persists for a whole turn (not per node/mode) and times the
+        # whole turn; a ticker repaints it while the turn runs.
+        self._turn_active = False
+        self._turn_started = 0.0
+        self._turn_ticker: asyncio.Task[None] | None = None
+        self._last_turn_elapsed: float | None = None
+        # None = completed normally; otherwise "canceled" / "stopped".
+        self._turn_outcome: str | None = None
+        # Whether the current turn actually ran a graph (vs a REPL command).
+        self._turn_executed = False
 
     # ── EventSink ──────────────────────────────────────────────────────────
 
@@ -135,6 +139,9 @@ class TerminalFrontend:
         on_event_v2(event)
 
     def reset_event_stream(self) -> None:
+        # Called only when a graph actually runs (not for /help, /messages, …).
+        # Marks the current turn as a real execution so it gets a done indicator.
+        self._turn_executed = True
         reset_event_stream_v2()
 
     def flush_display(self) -> None:
@@ -147,59 +154,74 @@ class TerminalFrontend:
             prefix = f"{GLYPHS['prompt_prefix']} {label} " if label else f"{GLYPHS['prompt_prefix']} "
             return await asyncio.to_thread(input, prefix)
 
+        # The primary turn prompt (no label) is served by the persistent input
+        # owner so it stays visible during execution. Labeled sub-prompts
+        # (feedback / clarify / your view) are modal one-shots.
+        if not label and self._controller is not None and self._controller.running:
+            # Awaiting input means the previous turn finished — stop its timer.
+            self._end_turn()
+            text = await self._controller.next_submission()
+            self._begin_turn()
+            # The persistent input box clears on submit, so echo what the user
+            # sent into the transcript: flush-left, every line padded to full
+            # width with a subtle background highlight (no rules). Continuation
+            # lines align under the first like the live input box.
+            console = get_console()
+            with without_output_margin(console):
+                for index, line_text in enumerate(text.split("\n")):
+                    line = Text()
+                    if index == 0:
+                        line.append(f"{GLYPHS['prompt_prefix']} ", style="prompt")
+                    else:
+                        line.append("  ")
+                    line.append(line_text, style="user_input")
+                    pad = max(0, console.width - line.cell_len)
+                    if pad:
+                        line.append(" " * pad)
+                    console.print(line, style="user_message")
+            return text
+
+        async with self._modal():
+            return await self._one_shot_prompt(label, allow_rollback_shortcut=allow_rollback_shortcut)
+
+    async def _one_shot_prompt(self, label: str, *, allow_rollback_shortcut: bool) -> str:
         console = get_console()
         with without_output_margin(console):
             console.print(section_rule())
-
-        session = self._get_session()
+        session: PromptSession = PromptSession(
+            completer=V2CommandCompleter(),
+            history=InMemoryHistory(),
+            auto_suggest=AutoSuggestFromHistory(),
+            complete_while_typing=True,
+            style=PROMPT_STYLE,
+            bottom_toolbar=self._bottom_toolbar,
+        )
         prompt_text: list[tuple[str, str]] = [("class:prompt", f"{GLYPHS['prompt_prefix']} ")]
         if label:
             prompt_text.append(("class:muted", f"{label} "))
-
-        async with self._own_terminal_input():
-            try:
-                return await session.prompt_async(
-                    prompt_text,
-                    key_bindings=self._read_prompt_keys(allow_rollback_shortcut=allow_rollback_shortcut),
-                    prompt_continuation=_prompt_continuation,
-                )
-            finally:
-                with without_output_margin(console):
-                    console.print(section_rule())
+        try:
+            return await session.prompt_async(
+                prompt_text,
+                key_bindings=self._read_prompt_keys(allow_rollback_shortcut=allow_rollback_shortcut),
+                prompt_continuation=_prompt_continuation,
+            )
+        finally:
+            with without_output_margin(console):
+                console.print(section_rule())
 
     async def wait_for_stop_signal(self) -> StopSignal:
-        if not sys.stdin.isatty():
+        if not sys.stdin.isatty() or self._controller is None:
             await asyncio.Future()
 
-        while True:
-            await self._wait_until_terminal_input_free()
-            loop = asyncio.get_running_loop()
-            stopped = loop.create_future()
-            input_owned = asyncio.create_task(self._wait_until_terminal_input_owned())
-            input_obj = create_input()
-
-            def _on_input_ready(input_obj=input_obj, stopped=stopped) -> None:
-                for key_press in input_obj.read_keys():
-                    if key_press.key == Keys.Escape or key_press.data == "\x1b":
-                        if not stopped.done():
-                            stopped.set_result(StopSignal(reason="user pressed Esc to stop the current turn"))
-                        return
-
-            try:
-                async with self._own_stop_reader():
-                    with _cbreak_mode_preserve_sig(input_obj.fileno()), input_obj.attach(_on_input_ready):
-                        done, _pending = await asyncio.wait(
-                            {stopped, input_owned},
-                            return_when=asyncio.FIRST_COMPLETED,
-                        )
-                        if stopped in done:
-                            return stopped.result()
-            finally:
-                input_obj.close()
-                if not input_owned.done():
-                    input_owned.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await input_owned
+        controller = self._controller
+        assert controller is not None
+        # Do NOT clear before waiting: an Esc pressed between _begin_turn() and here
+        # is a real stop request and must be honored. Stale (idle) Esc was already
+        # cleared in _begin_turn(). Clear after consuming so it doesn't re-fire.
+        await controller.stop_event.wait()
+        controller.stop_event.clear()
+        self._turn_outcome = "stopped"
+        return StopSignal(reason="user pressed Esc to stop the current turn")
 
     async def request_run_selection(self, view: RunsView) -> str | None:
         get_display().hide()
@@ -304,6 +326,7 @@ class TerminalFrontend:
             suppress_next_update_file_result_diff(invocation.tool_name, invocation.arguments)
             return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
         if choice == "cancel_to_human":
+            self._turn_outcome = "canceled"
             return ToolApprovalResult(
                 approved=False,
                 reason=BASH_APPROVAL_CANCEL_REASON,
@@ -321,6 +344,7 @@ class TerminalFrontend:
                 continue_batch=False,
                 continue_graph=True,
             )
+        self._turn_outcome = "canceled"
         return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
 
     async def request_user_questions(self, invocation: ToolInvocation) -> AskUserQuestionResult:
@@ -625,17 +649,121 @@ class TerminalFrontend:
                 display_arguments[key] = display_value
         return display_arguments
 
-    def _get_session(self) -> PromptSession:
-        if self._session is None:
-            self._session = PromptSession(
-                completer=V2CommandCompleter(),
-                history=InMemoryHistory(),
-                auto_suggest=AutoSuggestFromHistory(),
-                complete_while_typing=True,
-                style=PROMPT_STYLE,
-                bottom_toolbar=self._bottom_toolbar,
-            )
-        return self._session
+    @asynccontextmanager
+    async def interactive_session(self):
+        """Own the terminal for the REPL: persistent prompt + patch_stdout.
+
+        Non-TTY callers get a no-op so headless/piped runs keep using input().
+        """
+        if not sys.stdin.isatty():
+            yield
+            return
+        self._controller = ReplInputController(
+            status_row=self._bottom_toolbar,
+            exec_region=self._exec_region,
+            cycle_approval_mode=self.cycle_approval_mode,
+        )
+        # raw=True: Rich already emits its own ANSI (force_terminal). With
+        # raw=False the proxy would re-encode those escapes as literal text.
+        with patch_stdout(raw=True):
+            self._controller.start()
+            try:
+                yield
+            finally:
+                self._end_turn()
+                await self._controller.stop()
+                self._controller = None
+
+    @asynccontextmanager
+    async def _modal(self):
+        """Fully stop the persistent prompt so a modal Application owns input.
+
+        Stopping (not merely pausing) awaits the prompt's teardown, so the modal
+        is the sole stdin reader — otherwise a half-detached prompt steals keys
+        (arrow keys stop working). The Buffer persists, so type-ahead survives.
+        Re-entrant: a nested modal sees the prompt already stopped and no-ops.
+        """
+        controller = self._controller
+        if controller is not None and controller.running:
+            await controller.stop()
+            try:
+                yield
+            finally:
+                controller.start()
+        else:
+            yield
+
+    def _begin_turn(self) -> None:
+        self._turn_active = True
+        self._turn_started = time.monotonic()
+        self._turn_outcome = None
+        self._turn_executed = False
+        # Discard any Esc pressed while idle at the prompt. Clearing here (the real
+        # turn boundary) rather than in wait_for_stop_signal() means an Esc pressed
+        # AFTER the turn begins but before wait_for_stop_signal() starts is kept.
+        if self._controller is not None:
+            self._controller.stop_event.clear()
+        if self._turn_ticker is None or self._turn_ticker.done():
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                self._turn_ticker = None  # no loop (tests); spinner won't animate
+            else:
+                self._turn_ticker = loop.create_task(self._turn_tick())
+
+    def _end_turn(self) -> None:
+        # Only a real graph execution gets a done indicator; REPL commands
+        # (/help, /messages, …) begin a turn but never set _turn_executed.
+        if self._turn_active and self._turn_executed:
+            self._last_turn_elapsed = time.monotonic() - self._turn_started
+        self._turn_active = False
+        if self._turn_ticker is not None:
+            self._turn_ticker.cancel()
+            self._turn_ticker = None
+        if self._controller is not None:
+            self._controller.invalidate()
+
+    async def _turn_tick(self) -> None:
+        try:
+            while self._turn_active:
+                if self._controller is not None:
+                    self._controller.invalidate()
+                await asyncio.sleep(0.15)
+        except asyncio.CancelledError:
+            pass
+
+    def _exec_region(self):
+        """Live region rendered ABOVE the input box: spinner + tool-output tail.
+
+        During a turn: an animated spinner that times the whole turn. After a
+        turn: a static "done" marker with the final time, until the next turn.
+        Empty before the first turn.
+        """
+        if not self._turn_active:
+            if self._last_turn_elapsed is None:
+                return []
+            return _done_row(self._last_turn_elapsed, self._turn_outcome)
+        status = get_display().status_line()
+        label = status.label if status is not None else "working"
+        kind = status.kind if status is not None else None
+        elapsed = time.monotonic() - self._turn_started
+        rows: list[list[tuple[str, str]]] = []
+        # thinking/streaming content above leaves no trailing blank in scrollback,
+        # so the spinner supplies its own leading blank for a consistent 1-line
+        # gap. tool-output and done follow a line that already ends with a blank.
+        if kind in ("thinking", "streaming"):
+            rows.append([])
+        rows.append(_execution_row(label, elapsed))
+        tail = get_display().tool_tail()
+        if tail is not None:
+            rows.append([])  # blank line between the spinner row and tool output
+            rows.extend(_tool_tail_rows(tail))
+        fragments: list[tuple[str, str]] = []
+        for index, row in enumerate(rows):
+            if index:
+                fragments.append(("", "\n"))
+            fragments.extend(row)
+        return fragments
 
     def _bottom_toolbar(self):
         approval = self.approval_mode_label()
@@ -726,7 +854,7 @@ class TerminalFrontend:
             show_hint=show_hint,
             cancel_hint=cancel_hint,
         )
-        async with self._own_terminal_input():
+        async with self._modal():
             return await app.run_async()
 
     async def _select_fallback(self, title: str, choices: list[tuple[str, str]]) -> str | None:
@@ -767,7 +895,7 @@ class TerminalFrontend:
             erase_when_done=erase_when_done,
             show_hint=show_hint,
         )
-        async with self._own_terminal_input():
+        async with self._modal():
             return await app.run_async()
 
     async def _multi_select_fallback(self, title: str, choices: list[tuple[str, str]]) -> list[str] | None:
@@ -790,52 +918,53 @@ class TerminalFrontend:
             if valid:
                 return selected
 
-    @asynccontextmanager
-    async def _own_terminal_input(self):
-        condition = self._terminal_input_condition()
-        async with condition:
-            self._input_owner_depth += 1
-            condition.notify_all()
-            while self._stop_reader_depth > 0:
-                await condition.wait()
-        try:
-            yield
-        finally:
-            async with condition:
-                self._input_owner_depth -= 1
-                condition.notify_all()
 
-    @asynccontextmanager
-    async def _own_stop_reader(self):
-        condition = self._terminal_input_condition()
-        async with condition:
-            while self._input_owner_depth > 0:
-                await condition.wait()
-            self._stop_reader_depth += 1
-            condition.notify_all()
-        try:
-            yield
-        finally:
-            async with condition:
-                self._stop_reader_depth -= 1
-                condition.notify_all()
+def _format_elapsed(seconds: float) -> str:
+    total = int(seconds)
+    if total < 60:
+        return f"{total}s"
+    return f"{total // 60}m {total % 60}s"
 
-    async def _wait_until_terminal_input_free(self) -> None:
-        condition = self._terminal_input_condition()
-        async with condition:
-            while self._input_owner_depth > 0:
-                await condition.wait()
 
-    async def _wait_until_terminal_input_owned(self) -> None:
-        condition = self._terminal_input_condition()
-        async with condition:
-            while self._input_owner_depth == 0:
-                await condition.wait()
+def _execution_row(label: str, elapsed: float) -> list[tuple[str, str]]:
+    frame = _SPINNER_FRAMES[int(elapsed / _SPINNER_PERIOD) % len(_SPINNER_FRAMES)]
+    sep = f"  {GLYPHS['label_sep']}  "
+    return [
+        ("class:toolbar.spinner", f"{frame} "),
+        ("class:toolbar.status", label),
+        ("class:toolbar.status", f"{sep}{_format_elapsed(elapsed)}"),
+        ("class:toolbar.status", f"{sep}Esc stop"),
+    ]
 
-    def _terminal_input_condition(self) -> asyncio.Condition:
-        if self._input_owner_condition is None:
-            self._input_owner_condition = asyncio.Condition()
-        return self._input_owner_condition
+
+def _done_row(elapsed: float, outcome: str | None) -> list[tuple[str, str]]:
+    sep = f"  {GLYPHS['label_sep']}  "
+    if outcome is None:
+        icon_style, icon, label = "class:toolbar.done", GLYPHS["done"], "done"
+    else:
+        icon_style, icon, label = "class:toolbar.canceled", GLYPHS["canceled"], outcome
+    return [
+        (icon_style, f"{icon} "),
+        ("class:toolbar.status", label),
+        ("class:toolbar.status", f"{sep}{_format_elapsed(elapsed)}"),
+    ]
+
+
+def _tool_tail_rows(tail: ToolTail) -> list[list[tuple[str, str]]]:
+    # Indent + left-rule glyph so the live tail aligns with the committed tool
+    # output blocks in the transcript (which carry the same margin).
+    margin = " " * OUTPUT_MARGIN_COLUMNS
+    sep = f" {GLYPHS['label_sep']} "
+    rule = GLYPHS["left_rule"]
+    rows: list[list[tuple[str, str]]] = [
+        [("", margin), ("class:toolbar.tool.line", f"tool{sep}{tail.name}{sep}output")]
+    ]
+    for stream, line in tail.lines:
+        if stream == "stderr":
+            rows.append([("", margin), ("class:toolbar.tool.stderr", f"{rule} [stderr] {line}")])
+        else:
+            rows.append([("", margin), ("class:toolbar.tool.line", f"{rule} {line}")])
+    return rows
 
 
 def _approval_mode_label(mode: ApprovalMode) -> str:
@@ -954,29 +1083,3 @@ def _coerce_nonnegative_int(value: object) -> int:
     except (TypeError, ValueError):
         return 0
     return max(0, number)
-
-
-@contextmanager
-def _cbreak_mode_preserve_sig(fileno: int):
-    if termios is None or tty is None:
-        yield
-        return
-
-    try:
-        attrs_before = termios.tcgetattr(fileno)
-    except termios.error:
-        yield
-        return
-
-    try:
-        attrs = termios.tcgetattr(fileno)
-        attrs[tty.LFLAG] &= ~(termios.ECHO | termios.ICANON | termios.IEXTEN)
-        attrs[tty.IFLAG] &= ~(termios.IXON | termios.IXOFF | termios.ICRNL | termios.INLCR | termios.IGNCR)
-        attrs[tty.CC][termios.VMIN] = 1
-        termios.tcsetattr(fileno, termios.TCSANOW, attrs)
-        yield
-    finally:
-        try:
-            termios.tcsetattr(fileno, termios.TCSANOW, attrs_before)
-        except termios.error:
-            pass
