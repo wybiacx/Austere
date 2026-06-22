@@ -14,6 +14,7 @@ from austere.core.llm.messages import (
     ReasoningContent,
     TextBlock,
 )
+from austere.core.llm.retry import generate_stream_with_retries
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.interrupts import (
@@ -51,7 +52,10 @@ class LLMNode:
 
         try:
             llm = await self.model_router.acquire(self.id, self.purpose)
-            async for chunk in llm.generate_stream(llm_messages, tools or None):
+            async for chunk in generate_stream_with_retries(
+                lambda: llm.generate_stream(llm_messages, tools or None),
+                on_retry=lambda payload: ctx.emit(EventKind.LLM_RETRYING, payload),
+            ):
                 if chunk.delta_type == "text":
                     content += chunk.text
                     ctx.emit(EventKind.TEXT_DELTA, {"text": chunk.text})

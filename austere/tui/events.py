@@ -107,6 +107,25 @@ def _on_thinking_delta(_event: Event) -> None:
     get_display().show_thinking()
 
 
+def _on_llm_retrying(event: Event) -> None:
+    _flush_read_only_batch()
+    get_display().hide()
+    delay = event.payload.get("delay_seconds")
+    attempt = event.payload.get("attempt")
+    max_retries = event.payload.get("max_retries")
+    error_type = str(event.payload.get("error_type") or "network error")
+    try:
+        delay_text = f"{float(delay):g}"
+    except (TypeError, ValueError):
+        delay_text = "soon"
+    text = Text("llm", style="label")
+    text.append(f" {GLYPHS['label_sep']} ", style="muted")
+    text.append("retry", style="warning")
+    text.append(f" {GLYPHS['label_sep']} ", style="muted")
+    text.append(f"network unstable; retrying in {delay_text}s {attempt}/{max_retries} ({error_type})", style="muted")
+    _print_tool_renderable(text)
+
+
 # ── tool lifecycle ───────────────────────────────────────────────────────────
 
 
@@ -482,6 +501,7 @@ def _print_tool_renderable(renderable: RenderableType) -> None:
 _HANDLERS = {
     EventKind.TEXT_DELTA: _on_text_delta,
     EventKind.THINKING_DELTA: _on_thinking_delta,
+    EventKind.LLM_RETRYING: _on_llm_retrying,
     EventKind.TOOL_CALL_STARTED: _on_tool_call_started,
     EventKind.TOOL_CALL_COMPLETED: _on_tool_call_completed,
     EventKind.TOOL_DENIED: _on_tool_denied,

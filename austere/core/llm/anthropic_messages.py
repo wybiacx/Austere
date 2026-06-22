@@ -26,6 +26,7 @@ from austere.core.llm.messages import (
     ReasoningContent,
     TextBlock,
 )
+from austere.core.llm.retry import LLM_REQUEST_TIMEOUT
 
 DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 DEFAULT_MAX_TOKENS = 64_000
@@ -491,7 +492,12 @@ class AnthropicMessagesLLM(BaseLLM):
             capabilities=_DEFAULT_CAPABILITIES.merge(capabilities),
             **kwargs,
         )
-        self.client = anthropic.AsyncAnthropic(api_key=api_key, base_url=_normalize_anthropic_sdk_base_url(base_url))
+        self.client = anthropic.AsyncAnthropic(
+            api_key=api_key,
+            base_url=_normalize_anthropic_sdk_base_url(base_url),
+            timeout=LLM_REQUEST_TIMEOUT,
+            max_retries=0,
+        )
 
     async def generate(
         self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs

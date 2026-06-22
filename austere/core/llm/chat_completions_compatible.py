@@ -28,6 +28,7 @@ from austere.core.llm.messages import (
     serialize_llm_tools_to_openai_chat,
 )
 from austere.core.llm.reasoning_details import normalize_chat_reasoning_details
+from austere.core.llm.retry import LLM_REQUEST_TIMEOUT
 
 _TRANSPORT_ERROR_NAMES = frozenset(
     (
@@ -342,7 +343,12 @@ class ChatCompletionsCompatibleLLM(BaseLLM):
             capabilities=_DEFAULT_CAPABILITIES.merge(capabilities),
             **kwargs,
         )
-        self.client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url)
+        self.client = openai.AsyncOpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            timeout=LLM_REQUEST_TIMEOUT,
+            max_retries=0,
+        )
 
     async def generate(
         self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs

@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 
 from austere.core.llm import ModelRouter
 from austere.core.llm.messages import LLMMessage, TextBlock
+from austere.core.llm.retry import generate_stream_with_retries
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.step import Usage
@@ -24,7 +25,10 @@ class SummarizeNode:
         usage: dict | None = None
         llm = await self.model_router.acquire(self.id, self.purpose)
 
-        async for chunk in llm.generate_stream(ctx.window.llm_messages, None):
+        async for chunk in generate_stream_with_retries(
+            lambda: llm.generate_stream(ctx.window.llm_messages, None),
+            on_retry=lambda payload: ctx.emit(EventKind.LLM_RETRYING, payload),
+        ):
             if chunk.delta_type == "text":
                 content += chunk.text
             elif chunk.delta_type == "reasoning":

@@ -532,6 +532,26 @@ def test_node_failed_renders_error(recording_console):
     assert "boom" in out
 
 
+def test_llm_retrying_renders_network_retry_notice(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.LLM_RETRYING,
+            attempt=1,
+            max_retries=2,
+            next_attempt=2,
+            delay_seconds=1.0,
+            error_type="SSLError",
+            phase="stream_setup_or_pre_delta",
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "llm" in out
+    assert "retry" in out
+    assert "network unstable" in out
+    assert "SSLError" in out
+
+
 def test_content_event_is_silent(recording_console):
     """CONTENT is intentionally NOT dispatched — TEXT_DELTA already rendered it."""
     on_event_v2(_event(EventKind.TEXT_DELTA, text="hello"))

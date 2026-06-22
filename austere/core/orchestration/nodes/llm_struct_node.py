@@ -9,6 +9,7 @@ from austere.core.llm import ModelRouter
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
 from austere.core.llm.errors import LLMStreamInterrupted
 from austere.core.llm.messages import LLMMessage, LLMToolCall
+from austere.core.llm.retry import generate_stream_with_retries
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.orchestration.nodes.llm_node import (
     _assistant_message,
@@ -49,7 +50,10 @@ class LLMStructNode:
 
         try:
             llm = await self.model_router.acquire(self.id, self.purpose)
-            async for chunk in llm.generate_stream(llm_messages, tools or None):
+            async for chunk in generate_stream_with_retries(
+                lambda: llm.generate_stream(llm_messages, tools or None),
+                on_retry=lambda payload: ctx.emit(EventKind.LLM_RETRYING, payload),
+            ):
                 if chunk.delta_type == "text":
                     content += chunk.text
                 elif chunk.delta_type == "reasoning":

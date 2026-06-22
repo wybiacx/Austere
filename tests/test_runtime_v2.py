@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import ssl
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 
 from austere.app.config import ROLE_PROMPT
@@ -266,6 +268,53 @@ class ConnectFailingLLM:
         raise RuntimeError("connect failed")
         if False:
             yield StreamChunk(delta_type="done")
+
+
+class RetryThenSuccessLLM:
+    def __init__(self, *failures: Exception):
+        self.failures = list(failures)
+        self.calls = 0
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        self.calls += 1
+        if self.failures:
+            raise self.failures.pop(0)
+        yield StreamChunk(delta_type="text", text="ok")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 3})
+
+
+class AlwaysFailingLLM:
+    def __init__(self, exc: Exception):
+        self.exc = exc
+        self.calls = 0
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        self.calls += 1
+        raise self.exc
+        if False:
+            yield StreamChunk(delta_type="done")
+
+
+class StatusCodeError(RuntimeError):
+    def __init__(self, status_code: int):
+        self.status_code = status_code
+        super().__init__(f"HTTP {status_code}")
+
+
+async def _llm_node_context(runtime: AgentRuntimeV2, events: list[tuple[EventKind, dict]] | None = None) -> NodeContext:
+    def emit(kind: EventKind, payload: dict) -> None:
+        if events is not None:
+            events.append((kind, payload))
+
+    return NodeContext(
+        window=await runtime.build_context_builders()[0].build(runtime.history, node_id="llm", run_id=runtime.run.id),
+        history=runtime.history,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="llm",
+        emit=emit,
+    )
 
 
 class RecordingStructLLM:
@@ -725,6 +774,92 @@ async def test_llm_node_stream_interrupt_records_partial_message_instead_of_fail
         }
     }
     assert result.output_text == "partial"
+
+
+@pytest.mark.asyncio
+async def test_llm_node_retries_retryable_setup_failure_before_delta(monkeypatch):
+    async def no_sleep(_delay):
+        return None
+
+    monkeypatch.setattr("austere.core.llm.retry.asyncio.sleep", no_sleep)
+    runtime = _make_runtime()
+    llm = RetryThenSuccessLLM(ssl.SSLError("record layer failure"))
+    node = LLMNode("llm", SingleModelRouter(llm))
+    events: list[tuple[EventKind, dict]] = []
+    ctx = await _llm_node_context(runtime, events)
+
+    result = await node.run(ctx)
+
+    assert llm.calls == 2
+    assert result.output_text == "ok"
+    retry_events = [payload for kind, payload in events if kind == EventKind.LLM_RETRYING]
+    assert retry_events == [
+        {
+            "attempt": 1,
+            "max_retries": 5,
+            "next_attempt": 2,
+            "delay_seconds": 1.0,
+            "error_type": "SSLError",
+            "phase": "stream_setup_or_pre_delta",
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_llm_node_retries_pre_delta_transport_failure(monkeypatch):
+    async def no_sleep(_delay):
+        return None
+
+    monkeypatch.setattr("austere.core.llm.retry.asyncio.sleep", no_sleep)
+    runtime = _make_runtime()
+    llm = RetryThenSuccessLLM(httpx.RemoteProtocolError("server disconnected before model output"))
+    node = LLMNode("llm", SingleModelRouter(llm))
+    events: list[tuple[EventKind, dict]] = []
+    ctx = await _llm_node_context(runtime, events)
+
+    result = await node.run(ctx)
+
+    assert llm.calls == 2
+    assert result.output_text == "ok"
+    assert [kind for kind, _payload in events].count(EventKind.LLM_RETRYING) == 1
+
+
+@pytest.mark.asyncio
+async def test_llm_node_retry_exhausted_reports_attempts(monkeypatch):
+    async def no_sleep(_delay):
+        return None
+
+    monkeypatch.setattr("austere.core.llm.retry.asyncio.sleep", no_sleep)
+    runtime = _make_runtime()
+    llm = AlwaysFailingLLM(ssl.SSLError("record layer failure"))
+    node = LLMNode("llm", SingleModelRouter(llm))
+    events: list[tuple[EventKind, dict]] = []
+    ctx = await _llm_node_context(runtime, events)
+
+    with pytest.raises(RuntimeError, match="failed after 6 attempts"):
+        await node.run(ctx)
+
+    assert llm.calls == 6
+    assert [payload["attempt"] for kind, payload in events if kind == EventKind.LLM_RETRYING] == [1, 2, 3, 4, 5]
+
+
+@pytest.mark.asyncio
+async def test_llm_node_does_not_retry_non_retryable_status(monkeypatch):
+    async def no_sleep(_delay):
+        return None
+
+    monkeypatch.setattr("austere.core.llm.retry.asyncio.sleep", no_sleep)
+    runtime = _make_runtime()
+    llm = AlwaysFailingLLM(StatusCodeError(401))
+    node = LLMNode("llm", SingleModelRouter(llm))
+    events: list[tuple[EventKind, dict]] = []
+    ctx = await _llm_node_context(runtime, events)
+
+    with pytest.raises(StatusCodeError):
+        await node.run(ctx)
+
+    assert llm.calls == 1
+    assert [kind for kind, _payload in events if kind == EventKind.LLM_RETRYING] == []
 
 
 @pytest.mark.asyncio

@@ -35,6 +35,7 @@ from austere.app.views import (
     build_summary_view,
     build_tools_view,
 )
+from austere.core.llm.retry import LLMRetryExhaustedError
 from austere.core.persistence import PersistenceError
 from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
@@ -97,7 +98,7 @@ async def repl_v2(
         except Exception as exc:
             if len(runtime.history) > history_len:
                 pending_attachments.clear()
-            frontend.print_error(str(exc))
+            frontend.print_error(_format_repl_error(exc))
 
 
 async def _handle_command(
@@ -139,7 +140,7 @@ async def _handle_command(
                 frontend.print_info("conversation compacted.")
                 frontend.print_blank()
         except Exception as exc:
-            frontend.print_error(str(exc))
+            frontend.print_error(_format_repl_error(exc))
         return None
     if cmd == "/summary":
         frontend.print_summary(build_summary_view(runtime.history))
@@ -174,7 +175,7 @@ async def _handle_command(
         except Exception as exc:
             if pending_attachments is not None and len(runtime.history) > history_len:
                 pending_attachments.clear()
-            frontend.print_error(str(exc))
+            frontend.print_error(_format_repl_error(exc))
         return None
     if cmd == "/tools":
         frontend.print_tools(build_tools_view(runtime))
@@ -224,7 +225,7 @@ async def _handle_command(
             try:
                 await _run_with_stop(runtime, frontend, lambda: _resume_current_run(runtime, frontend))
             except Exception as exc:
-                frontend.print_error(str(exc))
+                frontend.print_error(_format_repl_error(exc))
             return None
         runs = build_resumable_runs_view(runtime)
         if not runs.runs:
@@ -242,6 +243,13 @@ async def _handle_command(
         return None
     frontend.print_error(f"unknown command: {cmd}. type /help for available commands.")
     return None
+
+
+def _format_repl_error(exc: Exception) -> str:
+    message = str(exc)
+    if isinstance(exc, LLMRetryExhaustedError):
+        return f"{message}\nUse /resume to retry from the failed node."
+    return message
 
 
 def _handle_attach_command(
@@ -401,7 +409,7 @@ async def _load_for_resume(runtime: AgentRuntimeV2, run_id: str, frontend: Front
         try:
             await _run_with_stop(runtime, frontend, lambda: _resume_current_run(runtime, frontend))
         except Exception as exc:
-            frontend.print_error(str(exc))
+            frontend.print_error(_format_repl_error(exc))
         return
     frontend.print_info("run is already complete; nothing to resume.")
     frontend.print_blank()

@@ -9,7 +9,13 @@ import pytest
 from austere.app import repl as repl_module
 from austere.app.attachments import MAX_IMAGE_ATTACHMENT_BYTES, ingest_user_attachments
 from austere.app.frontend import NullFrontend, StopSignal
-from austere.app.repl import _handle_command, _print_exit_resume_hint, _refresh_context_status, _run_with_stop
+from austere.app.repl import (
+    _format_repl_error,
+    _handle_command,
+    _print_exit_resume_hint,
+    _refresh_context_status,
+    _run_with_stop,
+)
 from austere.app.runners import run_manual_compact_v2
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, RESUME_GRAPH_KEY, AgentRuntimeV2
 from austere.app.views import CheckpointsView, RollbackScope, RunsView
@@ -19,6 +25,7 @@ from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.messages import ImageBlock, LLMMessage
+from austere.core.llm.retry import LLMRetryExhaustedError
 from austere.core.persistence import FileMutationOperation, WorkspaceMutation
 from austere.core.runtime.human import HumanStateKey, is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptStateKey
@@ -162,6 +169,17 @@ class RollbackSelectingFrontend(RecordingFrontend):
 
     async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False) -> str:
         raise AssertionError(f"rollback should not prompt for raw input: {label}")
+
+
+def test_format_repl_error_adds_resume_hint_for_llm_retry_exhaustion():
+    message = _format_repl_error(LLMRetryExhaustedError("LLM request failed after 6 attempts."))
+
+    assert "LLM request failed after 6 attempts." in message
+    assert "Use /resume to retry from the failed node." in message
+
+
+def test_format_repl_error_leaves_regular_errors_unchanged():
+    assert _format_repl_error(RuntimeError("boom")) == "boom"
 
 
 class PromptingFrontend(RecordingFrontend):

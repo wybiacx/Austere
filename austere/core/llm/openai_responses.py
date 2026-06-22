@@ -27,6 +27,7 @@ from austere.core.llm.messages import (
     TextBlock,
     content_blocks_text,
 )
+from austere.core.llm.retry import LLM_REQUEST_TIMEOUT
 
 DEFAULT_OPENAI_RESPONSES_BASE_URL = "https://api.openai.com/v1"
 _RESPONSES_KWARGS = frozenset(
@@ -446,7 +447,12 @@ class OpenAIResponsesLLM(BaseLLM):
             capabilities=_DEFAULT_CAPABILITIES.merge(capabilities),
             **kwargs,
         )
-        self.client = openai.AsyncOpenAI(api_key=api_key, base_url=base_url)
+        self.client = openai.AsyncOpenAI(
+            api_key=api_key,
+            base_url=base_url,
+            timeout=LLM_REQUEST_TIMEOUT,
+            max_retries=0,
+        )
 
     async def generate(
         self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None, **kwargs

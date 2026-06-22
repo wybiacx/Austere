@@ -10,6 +10,7 @@ class EventKind(StrEnum):
     # streaming deltas
     THINKING_DELTA = "thinking_delta"
     TEXT_DELTA = "text_delta"
+    LLM_RETRYING = "llm_retrying"
 
     # Tool lifecycle
     TOOL_CALL_STARTED = "tool_call_started"
