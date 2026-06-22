@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from austere.core.runtime.event import Event, EventKind
 from austere.tui import display as v2_display
+from austere.tui import events as events_module
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.events import on_event_v2, reset_event_stream_v2, suppress_next_update_file_result_diff
 
@@ -147,6 +148,153 @@ def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):
     )
     out = recording_console.export_text()
     assert "file contents" not in out
+
+
+def test_tool_output_delta_renders_latest_ten_lines(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_1",
+            tool_call_id="call_1",
+            stream="stdout",
+            text="".join(f"line {index}\n" for index in range(1, 13)),
+            sequence=1,
+        )
+    )
+
+    out = recording_console.export_text()
+    assert out == ""
+    assert v2_display.get_display().mode == "tool_output"
+    window = events_module._tool_output_windows["invocation:invocation_1"]
+    assert window.omitted == 0
+    assert [line for _stream, line in window.lines] == [f"line {index}" for index in range(1, 13)]
+
+    lines = recording_console.render_lines(events_module._render_tool_output_window(window))
+    rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
+    assert len(lines) == 10
+    assert "tool · bash · output · latest 10 lines" in rendered
+    assert "... earlier output omitted" in rendered
+    assert "line 5" not in rendered
+    assert "line 6" in rendered
+    assert "line 12" in rendered
+
+
+def test_tool_output_delta_marks_stderr(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_1",
+            stream="stderr",
+            text="warning\n",
+            sequence=1,
+        )
+    )
+
+    out = recording_console.export_text()
+    assert out == ""
+    window = events_module._tool_output_windows["invocation:invocation_1"]
+    assert window.lines == [("stderr", "warning")]
+
+
+def test_streamed_tool_completion_does_not_repeat_full_output(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_1",
+            tool_call_id="call_1",
+            stream="stdout",
+            text="hello\n",
+            sequence=1,
+        )
+    )
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_1",
+            tool_call_id="call_1",
+            arguments={"command": "echo hello"},
+            status="ok",
+            text="hello\n[exit code: 0]",
+            duration_ms=12,
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "tool · bash · ok · exit 0 · 12ms" in out
+    assert "tool · bash · output\n  \n  ▎ hello" in out
+    assert "latest 10 lines" not in out
+    assert "hello" in out
+    assert out.count("hello") == 1
+    assert "invocation:invocation_1" not in events_module._tool_output_windows
+
+
+def test_tool_output_rendered_box_caps_wrapped_visual_lines(recording_console):
+    window = events_module._ToolOutputWindow(name="bash", lines=[("stdout", "x" * 1000)])
+
+    lines = recording_console.render_lines(events_module._render_tool_output_window(window))
+    rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
+
+    assert len(lines) == 10
+    assert "tool · bash · output · latest 10 lines" in rendered
+    assert "... earlier output omitted" in rendered
+
+
+def test_tool_output_rendering_reads_from_tail(recording_console, monkeypatch):
+    window = events_module._ToolOutputWindow(
+        name="bash",
+        lines=[("stdout", f"line {index}") for index in range(500)],
+    )
+    original_render_lines = recording_console.render_lines
+    calls = 0
+
+    def counted_render_lines(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original_render_lines(*args, **kwargs)
+
+    monkeypatch.setattr(recording_console, "render_lines", counted_render_lines)
+
+    recording_console.render_lines(events_module._render_tool_output_window(window))
+
+    assert calls < 20
+
+
+def test_tool_output_delta_updates_live_without_scrollback_blocks(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_1",
+            stream="stdout",
+            text="one\n",
+            sequence=1,
+        )
+    )
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_1",
+            stream="stdout",
+            text="two\n",
+            sequence=2,
+        )
+    )
+
+    assert recording_console.export_text() == ""
+    assert v2_display.get_display().mode == "tool_output"
+    window = events_module._tool_output_windows["invocation:invocation_1"]
+    assert window.lines == [("stdout", "one"), ("stdout", "two")]
 
 
 def test_read_only_tool_batch_is_summarized_on_node_completed(recording_console):

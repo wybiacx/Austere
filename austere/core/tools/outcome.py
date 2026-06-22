@@ -16,6 +16,7 @@ class ToolAuditKind(StrEnum):
     APPROVAL_REQUIRED = "approval_required"
     TOOL_DENIED = "tool_denied"
     TOOL_CALL_COMPLETED = "tool_call_completed"
+    TOOL_OUTPUT_DELTA = "tool_output_delta"
     TOOL_INVOCATION_STARTED = "tool_invocation_started"
     TOOL_INVOCATION_COMPLETED = "tool_invocation_completed"
     TOOL_INVOCATION_FAILED = "tool_invocation_failed"

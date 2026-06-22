@@ -31,17 +31,20 @@ import asyncio
 import random
 import time
 
+from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
 from rich.live import Live
+from rich.segment import Segment
 from rich.spinner import Spinner
 from rich.text import Text
 
-from austere.tui.console import get_console
+from austere.tui.console import OutputMargin, get_console
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.markdown_stream import split_committable_markdown
 from austere.tui.theme import GLYPHS
 
 _REFRESH_PER_SECOND = 10
 _THINKING_TICK = 0.15
+_TOOL_OUTPUT_UPDATE_INTERVAL = 0.1
 _STREAM_STATUS_ROTATE_SECONDS = 10.0
 _STREAM_STATUS_WORDS = (
     "scribbling",
@@ -62,6 +65,10 @@ class DisplayManager:
         self._spinner: Spinner | None = None
         self._thinking_started: float | None = None
         self._streaming_started: float | None = None
+        self._tool_output_started: float | None = None
+        self._tool_output_renderable: RenderableType | None = None
+        self._tool_output_last_update = 0.0
+        self._tool_output_update_pending = False
         self._stream_status_word: str = ""
         self._stream_status_next_rotate: float = 0.0
         self._timer_task: asyncio.Task[None] | None = None
@@ -148,6 +155,37 @@ class DisplayManager:
             elapsed = now - (self._streaming_started or now)
             self._spinner.update(text=_stream_status_text(self._stream_status_label(now), elapsed))
 
+    # ── tool output stream ─────────────────────────────────────────────────
+
+    def show_tool_output(self, renderable: RenderableType) -> None:
+        self._tool_output_renderable = renderable
+        if self._mode != "tool_output":
+            self._teardown_live()
+            self._tool_output_renderable = renderable
+            self._md_buffer = ""
+            self._stream_has_blank_separator = False
+            self._pending_blank_separator = False
+            self._tool_output_started = time.time()
+            self._tool_output_last_update = time.monotonic()
+            self._tool_output_update_pending = False
+            self._live = Live(
+                self._tool_output_live_renderable(),
+                console=get_console(),
+                transient=True,
+                refresh_per_second=_REFRESH_PER_SECOND,
+                vertical_overflow="crop",
+            )
+            self._live.start()
+            self._mode = "tool_output"
+            self._start_timer()
+            return
+        if self._live is not None and self._should_update_tool_output_now():
+            self._live.update(self._tool_output_live_renderable())
+            self._tool_output_last_update = time.monotonic()
+            self._tool_output_update_pending = False
+        else:
+            self._tool_output_update_pending = True
+
     # ── transitions ────────────────────────────────────────────────────────
 
     def hide(self) -> None:
@@ -162,6 +200,8 @@ class DisplayManager:
             final_markdown = self._md_buffer.rstrip("\n")
         if was_streaming and self._live is not None:
             # 先让 Live 渲染空 Text，避免 stop 时把预览尾段又再次绘一次
+            self._live.update(Text(""))
+        if self._mode == "tool_output" and self._live is not None:
             self._live.update(Text(""))
         self._teardown_live()
         self._md_buffer = ""
@@ -202,6 +242,10 @@ class DisplayManager:
         self._spinner = None
         self._thinking_started = None
         self._streaming_started = None
+        self._tool_output_started = None
+        self._tool_output_renderable = None
+        self._tool_output_last_update = 0.0
+        self._tool_output_update_pending = False
         self._stream_status_word = ""
         self._stream_status_next_rotate = 0.0
 
@@ -260,7 +304,10 @@ class DisplayManager:
 
     async def _tick_status(self) -> None:
         try:
-            while self._mode in {"thinking", "streaming"} and self._spinner is not None:
+            while (
+                (self._mode in {"thinking", "streaming"} and self._spinner is not None)
+                or self._mode == "tool_output"
+            ):
                 if self._mode == "thinking":
                     elapsed = time.time() - (self._thinking_started or time.time())
                     text = Text()
@@ -270,10 +317,14 @@ class DisplayManager:
                     text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
                     text.append("Esc stop", style="muted")
                     self._spinner.update(text=text)
-                else:
+                elif self._mode == "streaming":
                     now = time.time()
                     elapsed = now - (self._streaming_started or now)
                     self._spinner.update(text=_stream_status_text(self._stream_status_label(now), elapsed))
+                elif self._tool_output_update_pending and self._live is not None:
+                    self._live.update(self._tool_output_live_renderable())
+                    self._tool_output_last_update = time.monotonic()
+                    self._tool_output_update_pending = False
                 await asyncio.sleep(_THINKING_TICK)
         except asyncio.CancelledError:
             pass
@@ -290,6 +341,16 @@ class DisplayManager:
             self._stream_status_next_rotate = now + _STREAM_STATUS_ROTATE_SECONDS
         return self._stream_status_word
 
+    def _should_update_tool_output_now(self) -> bool:
+        return time.monotonic() - self._tool_output_last_update >= _TOOL_OUTPUT_UPDATE_INTERVAL
+
+    def _tool_output_live_renderable(self) -> RenderableType:
+        if self._tool_output_renderable is None:
+            body: RenderableType = Text("")
+        else:
+            body = self._tool_output_renderable
+        return _ToolOutputLive(body, self._tool_output_started or time.time())
+
 
 def _choose_stream_status_word(current: str | None = None) -> str:
     choices = [word for word in _STREAM_STATUS_WORDS if word != current]
@@ -303,6 +364,34 @@ def _stream_status_text(label: str, elapsed: float) -> Text:
     text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
     text.append("Esc stop", style="muted")
     return text
+
+
+def _tool_output_status_text(elapsed: float) -> Text:
+    text = Text("running", style="thinking")
+    text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+    text.append(f"{elapsed:0.1f}s", style="muted")
+    text.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+    text.append("Esc stop", style="muted")
+    return text
+
+
+class _ToolOutputLive:
+    def __init__(self, body: RenderableType, started_at: float) -> None:
+        self.body = body
+        self.started_at = started_at
+        self.spinner = Spinner(GLYPHS["spinner"], style="thinking")
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        yield from console.render(_live_renderable(self.body), options)
+        yield Segment.line()
+        elapsed = max(0.0, time.time() - self.started_at)
+        self.spinner.update(text=_tool_output_status_text(elapsed))
+        yield from console.render(self.spinner, options)
+
+
+def _live_renderable(renderable: RenderableType) -> RenderableType:
+    columns = int(getattr(get_console(), "output_margin_columns", 0) or 0)
+    return OutputMargin(renderable, columns)
 
 
 _display: DisplayManager | None = None

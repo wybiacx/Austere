@@ -153,6 +153,32 @@ def test_sqlite_run_store_round_trips_run_state_memory_steps_events_and_artifact
         store.load("run_sqlite")
 
 
+def test_sqlite_run_store_does_not_restore_tool_output_delta_events(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("run_live_delta")
+    live_event = Event(
+        run_id=run.id,
+        step_id="step_1",
+        node_id="tools",
+        kind=EventKind.TOOL_OUTPUT_DELTA,
+        payload={"name": "bash", "stream": "stdout", "text": "unique-live-delta-output"},
+        ts=201.0,
+    )
+    run.state.steps[0].events.append(live_event)
+    run.events.append(live_event)
+
+    store.save(snapshot_run(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]}))
+    restored = restore_run(store.load("run_live_delta"))
+
+    assert all(event.kind != EventKind.TOOL_OUTPUT_DELTA for event in restored.events)
+    assert all(
+        event.kind != EventKind.TOOL_OUTPUT_DELTA
+        for step in restored.state.steps
+        for event in step.events
+    )
+    assert EventKind.RUN_PAUSED in {event.kind for event in restored.events}
+
+
 def test_sqlite_run_store_save_replaces_snapshot_projection_rows(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     store.save(snapshot_run(_make_run("replace_projection"), graph_name="react"))

@@ -14,7 +14,8 @@ from dataclasses import dataclass
 from os import path as os_path
 from typing import Any
 
-from rich.console import Group, RenderableType
+from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
+from rich.segment import Segment
 from rich.text import Text
 
 from austere.core.runtime.event import Event, EventKind
@@ -41,6 +42,9 @@ _READ_ONLY_BATCH_TOOLS = frozenset(
 )
 _PATH_GROUP_TOOLS = frozenset({"read_file", "file_info", "preview_update_file"})
 _SUMMARY_ITEM_LIMIT = 5
+_TOOL_OUTPUT_BOX_LINES = 10
+_TOOL_OUTPUT_HEADER_LINES = 2
+_TOOL_OUTPUT_RAW_LINE_LIMIT = 500
 
 
 @dataclass
@@ -58,6 +62,15 @@ class _ReadOnlyTreeItem:
     detail: str = ""
 
 
+@dataclass
+class _ToolOutputWindow:
+    name: str
+    lines: list[tuple[str, str]]
+    omitted: int = 0
+    pending_stream: str = "stdout"
+    pending_text: str = ""
+
+
 def on_event_v2(event: Event) -> None:
     handler = _HANDLERS.get(event.kind)
     if handler is None:
@@ -67,6 +80,7 @@ def on_event_v2(event: Event) -> None:
 
 def reset_event_stream_v2() -> None:
     _reset_read_only_batch()
+    _reset_tool_output_windows()
     _reset_suppressed_update_file_result_diffs()
     reset_display()
 
@@ -183,7 +197,35 @@ def _on_tool_call_completed(event: Event) -> None:
         path = str(ctx.arguments_for_display.get("file_path", "?"))
         _print_tool_renderable(status_line("ok", "update_file", extra=path))
         return
+    streamed_window = _consume_streamed_tool_output(event.payload)
+    if streamed_window is not None:
+        _print_tool_renderable(_render_tool_output_window(streamed_window))
+        _print_tool_renderable(_render_streamed_tool_completion(event.payload, ctx))
+        return
     _print_tool_result(ctx)
+
+
+def _on_tool_output_delta(event: Event) -> None:
+    display = get_display()
+    if display.mode != "tool_output":
+        display.hide()
+    _flush_read_only_batch()
+    payload = event.payload
+    text = payload.get("text")
+    if not isinstance(text, str) or not text:
+        return
+    key = _tool_output_key(payload)
+    stream = str(payload.get("stream") or "combined")
+    if stream not in {"stdout", "stderr", "combined"}:
+        stream = "combined"
+    name = str(payload.get("name") or "tool")
+    window = _tool_output_windows.get(key)
+    if window is None:
+        window = _ToolOutputWindow(name=name, lines=[])
+        _tool_output_windows[key] = window
+    window.name = name
+    _append_tool_output(window, stream, text)
+    display.show_tool_output(_render_tool_output_window(window))
 
 
 def _print_tool_result(ctx: ToolRenderContext) -> None:
@@ -319,6 +361,7 @@ def _on_run_completed(_event: Event) -> None:
 
 
 _read_only_batch: list[_ReadOnlyToolCall] = []
+_tool_output_windows: dict[str, _ToolOutputWindow] = {}
 _suppressed_update_file_result_diffs: set[str] = set()
 
 
@@ -351,6 +394,10 @@ def _is_read_only_batch_tool(name: str) -> bool:
 
 def _reset_read_only_batch() -> None:
     _read_only_batch.clear()
+
+
+def _reset_tool_output_windows() -> None:
+    _tool_output_windows.clear()
 
 
 def _flush_read_only_batch() -> None:
@@ -504,6 +551,186 @@ def _remove_read_only_batch_call(name: str, arguments: Any) -> None:
         _read_only_batch.pop(index)
 
 
+def _tool_output_key(payload: dict[str, Any]) -> str:
+    invocation_id = str(payload.get("invocation_id") or "")
+    if invocation_id:
+        return f"invocation:{invocation_id}"
+    tool_call_id = str(payload.get("tool_call_id") or "")
+    if tool_call_id:
+        return f"tool-call:{tool_call_id}"
+    return f"name:{payload.get('name') or 'tool'}"
+
+
+def _append_tool_output(window: _ToolOutputWindow, stream: str, text: str) -> None:
+    if window.pending_text:
+        if stream == window.pending_stream:
+            text = window.pending_text + text
+        else:
+            _append_tool_output_line(window, window.pending_stream, window.pending_text)
+        window.pending_text = ""
+
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    parts = normalized.split("\n")
+    for line in parts[:-1]:
+        _append_tool_output_line(window, stream, line)
+    if normalized.endswith("\n"):
+        window.pending_text = ""
+        window.pending_stream = stream
+    else:
+        window.pending_text = parts[-1]
+        window.pending_stream = stream
+
+
+def _append_tool_output_line(window: _ToolOutputWindow, stream: str, line: str) -> None:
+    window.lines.append((stream, line))
+    while len(window.lines) > _TOOL_OUTPUT_RAW_LINE_LIMIT:
+        window.lines.pop(0)
+        window.omitted += 1
+
+
+def _render_tool_output_window(window: _ToolOutputWindow) -> RenderableType:
+    return _ToolOutputRenderable(window)
+
+
+class _ToolOutputRenderable:
+    def __init__(self, window: _ToolOutputWindow) -> None:
+        self.window = window
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        body_budget = max(1, _TOOL_OUTPUT_BOX_LINES - _TOOL_OUTPUT_HEADER_LINES)
+        body_options = _tool_output_body_options(options)
+        rendered = _rendered_tool_output_tail(
+            self.window,
+            console,
+            body_options,
+            limit=body_budget,
+        )
+        omitted = rendered.omitted
+        output_budget = max(1, body_budget - (1 if omitted else 0))
+        shown = rendered.lines[-output_budget:]
+
+        for line in console.render_lines(_tool_output_head(self.window.name, latest=omitted), options, pad=False):
+            yield from line
+            yield Segment.line()
+        yield Segment.line()
+        if omitted:
+            omitted_line = Text("... earlier output omitted", style="muted")
+            yield from _render_left_rule_segments(console, console.render_lines(omitted_line, body_options, pad=False))
+        if not shown:
+            empty_line = Text("(no output yet)", style="muted")
+            yield from _render_left_rule_segments(console, console.render_lines(empty_line, body_options, pad=False))
+            return
+        yield from _render_left_rule_segments(console, shown)
+
+
+def _tool_output_head(name: str, *, latest: bool) -> Text:
+    head = Text()
+    head.append("tool", style="label.tool")
+    head.append(f" {GLYPHS['label_sep']} ", style="muted")
+    head.append(name, style="label.tool")
+    head.append(f" {GLYPHS['label_sep']} ", style="muted")
+    head.append("output", style="label.tool")
+    if latest:
+        head.append(f" {GLYPHS['label_sep']} ", style="muted")
+        head.append("latest 10 lines", style="muted")
+    return head
+
+
+@dataclass
+class _RenderedToolOutputTail:
+    lines: list[list[Segment]]
+    omitted: bool
+
+
+def _rendered_tool_output_tail(
+    window: _ToolOutputWindow,
+    console: Console,
+    body_options: ConsoleOptions,
+    *,
+    limit: int,
+) -> _RenderedToolOutputTail:
+    display_lines = list(window.lines)
+    if window.pending_text:
+        display_lines.append((window.pending_stream, window.pending_text))
+
+    if not display_lines:
+        return _RenderedToolOutputTail(lines=[], omitted=window.omitted > 0)
+
+    rendered_tail: list[list[Segment]] = []
+    omitted = window.omitted > 0
+    for index in range(len(display_lines) - 1, -1, -1):
+        stream, line = display_lines[index]
+        wrapped = console.render_lines(_tool_output_line_text(stream, line), body_options, pad=False)
+        remaining = limit - len(rendered_tail)
+        if remaining <= 0:
+            omitted = True
+            break
+        if len(wrapped) > remaining:
+            rendered_tail = wrapped[-remaining:] + rendered_tail
+            omitted = True
+            break
+        rendered_tail = wrapped + rendered_tail
+        if index > 0 and len(rendered_tail) >= limit:
+            omitted = True
+            break
+    return _RenderedToolOutputTail(lines=rendered_tail, omitted=omitted)
+
+
+def _tool_output_body_options(options: ConsoleOptions) -> ConsoleOptions:
+    body_width = max(1, options.max_width - 2)
+    return options.update(width=body_width, max_width=body_width)
+
+
+def _tool_output_line_text(stream: str, line: str) -> Text:
+    text = Text()
+    if stream == "stderr":
+        text.append("[stderr] ", style="warning")
+        text.append(line, style="warning")
+    else:
+        text.append(line, style="body")
+    return text
+
+
+def _render_left_rule_segments(console: Console, lines: list[list[Segment]]) -> RenderResult:
+    rule_style = console.get_style("left_rule.tool")
+    spacer = Segment(" ")
+    for line in lines:
+        yield Segment(GLYPHS["left_rule"], rule_style)
+        yield spacer
+        yield from line
+        yield Segment.line()
+
+
+def _consume_streamed_tool_output(payload: dict[str, Any]) -> _ToolOutputWindow | None:
+    key = _tool_output_key(payload)
+    return _tool_output_windows.pop(key, None)
+
+
+def _render_streamed_tool_completion(payload: dict[str, Any], ctx: ToolRenderContext) -> RenderableType:
+    exit_code = _exit_code_from_text(ctx.result_text)
+    ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
+    status = "ok" if ok else (ctx.status or "error")
+    extra_parts: list[str] = []
+    if exit_code is not None:
+        extra_parts.append(f"exit {exit_code}")
+    duration_ms = payload.get("duration_ms")
+    if isinstance(duration_ms, int) and duration_ms > 0:
+        extra_parts.append(f"{duration_ms}ms")
+    return status_line(status, ctx.name, extra=f" {GLYPHS['label_sep']} ".join(extra_parts))
+
+
+def _exit_code_from_text(text: str) -> int | None:
+    for line in reversed(text.splitlines()):
+        stripped = line.strip()
+        if stripped.startswith("[exit code: ") and stripped.endswith("]"):
+            value = stripped.removeprefix("[exit code: ").removesuffix("]")
+            try:
+                return int(value)
+            except ValueError:
+                return None
+    return None
+
+
 def _print_tool_renderable(renderable: RenderableType) -> None:
     console = get_console()
     console.print(renderable)
@@ -520,6 +747,7 @@ _HANDLERS = {
     EventKind.LLM_STREAM_INTERRUPTED: _on_llm_stream_interrupted,
     EventKind.TOOL_CALL_STARTED: _on_tool_call_started,
     EventKind.TOOL_CALL_COMPLETED: _on_tool_call_completed,
+    EventKind.TOOL_OUTPUT_DELTA: _on_tool_output_delta,
     EventKind.TOOL_DENIED: _on_tool_denied,
     EventKind.TOOL_INVOCATION_UNKNOWN: _on_tool_invocation_unknown,
     EventKind.POLICY_DECIDED: _on_policy_decided,

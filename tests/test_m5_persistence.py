@@ -175,6 +175,57 @@ def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():
     assert restored.events[0].payload["arguments"] == {"format": "txt"}
 
 
+def test_m5_snapshot_filters_live_only_events_from_steps_and_top_level():
+    run = _make_run()
+    secret_marker = "unique-live-delta-output"
+    live_step_events = [
+        Event(
+            run_id=run.id,
+            step_id="step_2",
+            node_id="tools",
+            kind=EventKind.TOOL_OUTPUT_DELTA,
+            payload={"name": "bash", "stream": "stdout", "text": secret_marker},
+            ts=124.0,
+        ),
+        Event(
+            run_id=run.id,
+            step_id="step_2",
+            node_id="llm",
+            kind=EventKind.TEXT_DELTA,
+            payload={"text": "live text"},
+            ts=125.0,
+        ),
+        Event(
+            run_id=run.id,
+            step_id="step_2",
+            node_id="llm",
+            kind=EventKind.THINKING_DELTA,
+            payload={"text": "live thinking"},
+            ts=126.0,
+        ),
+    ]
+    graph_live_event = Event(
+        run_id=run.id,
+        step_id="",
+        node_id="",
+        kind=EventKind.TOOL_OUTPUT_DELTA,
+        payload={"name": "bash", "stream": "stdout", "text": "graph-live-output"},
+        ts=127.0,
+    )
+    run.state.steps[0].events.extend(live_step_events)
+    run.events.extend([*live_step_events, graph_live_event])
+
+    encoded = snapshot_to_dict(snapshot_run(run))
+    encoded_text = json.dumps(encoded)
+
+    assert secret_marker not in encoded_text
+    assert "graph-live-output" not in encoded_text
+    assert EventKind.TOOL_OUTPUT_DELTA.value not in encoded_text
+    assert EventKind.TEXT_DELTA.value not in encoded_text
+    assert EventKind.THINKING_DELTA.value not in encoded_text
+    assert [event["kind"] for event in encoded["steps"][0]["events"]] == [EventKind.TOOL_CALL_COMPLETED.value]
+
+
 def test_m5_unserializable_tool_data_degrades_to_none():
     history = HistoryStore()
     observation = ToolObservation(

@@ -32,6 +32,12 @@ _ENCODING_KEY = "__austere.core_persistence_encoding__"
 
 _LOG = logging.getLogger(__name__)
 
+_LIVE_ONLY_EVENT_KINDS = {
+    EventKind.TEXT_DELTA,
+    EventKind.THINKING_DELTA,
+    EventKind.TOOL_OUTPUT_DELTA,
+}
+
 
 def snapshot_run(
     run: Run,
@@ -49,7 +55,7 @@ def snapshot_run(
     # at the top level — otherwise every event would be serialized twice and
     # the snapshot would grow linearly with two events per emit.
     run_events = getattr(run, "events", None) or []
-    graph_events = [event for event in run_events if not event.step_id]
+    graph_events = _snapshot_events(event for event in run_events if not event.step_id)
     return RunSnapshot(
         schema_version=SNAPSHOT_SCHEMA_VERSION,
         run_id=run.id,
@@ -223,8 +229,12 @@ def _encode_step(step: Step, *, input_mode: StepInputMode = "full") -> dict[str,
         "output": _encode_step_output(step.output),
         "usage": _encode_usage(step.usage),
         "duration_ms": step.duration_ms,
-        "events": [_encode_event(event) for event in step.events],
+        "events": [_encode_event(event) for event in _snapshot_events(step.events)],
     }
+
+
+def _snapshot_events(events) -> list[Event]:
+    return [event for event in events if event.kind not in _LIVE_ONLY_EVENT_KINDS]
 
 
 def _decode_step(data: dict[str, Any]) -> Step:

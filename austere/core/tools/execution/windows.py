@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import uuid
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -33,6 +34,7 @@ from dataclasses import dataclass, field
 from typing import TypeVar
 from urllib.parse import unquote, urlparse
 
+from austere.core.tools.execution_context import emit_tool_output_delta
 from austere.core.tools.result import ToolResult
 
 T = TypeVar("T")
@@ -276,6 +278,7 @@ _ATTACHED_REDIRECT_RE = re.compile(r"^(?:\d*)(?:>>?|<)(.+)$")
 _SAFE_DEVICE_NAMES = {"nul"}
 _MAX_OUTPUT_CHARS = 50_000
 _MAX_TIMEOUT_HOST = 600
+_OUTPUT_POLL_SECONDS = 0.05
 _TERMINATION_GRACE_SECONDS = 5
 
 
@@ -743,12 +746,40 @@ def _wait_after_terminate(proc: subprocess.Popen[str]) -> bool:
     return True
 
 
+def _poll_process(proc: subprocess.Popen[str]) -> int | None:
+    poll = getattr(proc, "poll", None)
+    if poll is not None:
+        return poll()
+    try:
+        proc.wait(timeout=0)
+    except subprocess.TimeoutExpired:
+        return None
+    return proc.returncode
+
+
 def _read_streams(stdout_file, stderr_file) -> tuple[str, str]:
     stdout_file.flush()
     stderr_file.flush()
     stdout_file.seek(0)
     stderr_file.seek(0)
     return stdout_file.read(), stderr_file.read()
+
+
+def _read_new_output(stream_file, offset: int) -> tuple[str, int]:
+    stream_file.flush()
+    stream_file.seek(offset)
+    chunk = stream_file.read()
+    return chunk, stream_file.tell()
+
+
+def _emit_new_output(stdout_file, stderr_file, stdout_offset: int, stderr_offset: int) -> tuple[int, int]:
+    stdout_chunk, stdout_offset = _read_new_output(stdout_file, stdout_offset)
+    if stdout_chunk:
+        emit_tool_output_delta("stdout", stdout_chunk)
+    stderr_chunk, stderr_offset = _read_new_output(stderr_file, stderr_offset)
+    if stderr_chunk:
+        emit_tool_output_delta("stderr", stderr_chunk)
+    return stdout_offset, stderr_offset
 
 
 def _format_output(stdout: str, stderr: str, tail: str, *, truncate: bool = True) -> str:
@@ -944,11 +975,49 @@ def shell(command: str, explanation: str, timeout: int = 30, run_in_background: 
                 shell=False,
                 creationflags=creationflags,
             )
+            deadline = time.monotonic() + timeout
+            stdout_offset = 0
+            stderr_offset = 0
+            while _poll_process(proc) is None:
+                stdout_offset, stderr_offset = _emit_new_output(
+                    stdout_file,
+                    stderr_file,
+                    stdout_offset,
+                    stderr_offset,
+                )
+                if time.monotonic() >= deadline:
+                    _terminate_process_tree(proc)
+                    terminated = _wait_after_terminate(proc)
+                    stdout_offset, stderr_offset = _emit_new_output(
+                        stdout_file,
+                        stderr_file,
+                        stdout_offset,
+                        stderr_offset,
+                    )
+                    stdout, stderr = _read_streams(stdout_file, stderr_file)
+                    if terminated:
+                        tail = f"[timed out after {timeout}s; process killed]"
+                    else:
+                        tail = f"[timed out after {timeout}s; process could not be terminated]"
+                    return _format_output(stdout, stderr, tail, truncate=not state.preserve_full_output)
+                time.sleep(min(_OUTPUT_POLL_SECONDS, max(0.0, deadline - time.monotonic())))
+            stdout_offset, stderr_offset = _emit_new_output(
+                stdout_file,
+                stderr_file,
+                stdout_offset,
+                stderr_offset,
+            )
             try:
-                proc.wait(timeout=timeout)
+                proc.wait(timeout=0)
             except subprocess.TimeoutExpired:
                 _terminate_process_tree(proc)
                 terminated = _wait_after_terminate(proc)
+                stdout_offset, stderr_offset = _emit_new_output(
+                    stdout_file,
+                    stderr_file,
+                    stdout_offset,
+                    stderr_offset,
+                )
                 stdout, stderr = _read_streams(stdout_file, stderr_file)
                 if terminated:
                     tail = f"[timed out after {timeout}s; process killed]"

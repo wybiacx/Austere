@@ -4,6 +4,7 @@ import asyncio
 import importlib
 import json
 import os
+import threading
 from contextlib import AsyncExitStack
 from types import SimpleNamespace
 
@@ -27,6 +28,7 @@ from austere.core.tools import ToolApprovalResult
 from austere.core.tools.builtins import ALL_BUILTIN_TOOL_NAMES, build_local_provider
 from austere.core.tools.call import ToolCall
 from austere.core.tools.execution.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
+from austere.core.tools.execution_context import emit_tool_output_delta
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.journal import (
@@ -63,6 +65,146 @@ from austere.core.tools.user_question import (
 from tests.llm_helpers import llm_from_dict, llm_text
 
 web_fetch_module = importlib.import_module("austere.core.tools.web.web_fetch")
+
+
+@pytest.mark.asyncio
+async def test_executor_streams_tool_output_delta_with_invocation_identity():
+    def streaming_tool() -> str:
+        emit_tool_output_delta("stdout", "one\n")
+        emit_tool_output_delta("stderr", "two\n")
+        return "done"
+
+    provider = LocalToolProvider()
+    provider.register("streaming_tool", "Stream output.", {"type": "object", "properties": {}}, streaming_tool)
+    executor = ToolExecutor(provider)
+    invocation = ToolInvocation(
+        tool_name="streaming_tool",
+        arguments={},
+        run_id="run_stream",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+    events = []
+
+    outcome = await executor.execute(invocation, invocation_id="invocation_1", audit=events.append)
+
+    deltas = [event for event in events if event.kind == ToolAuditKind.TOOL_OUTPUT_DELTA]
+    assert outcome.result.text == "done"
+    assert [event.payload["sequence"] for event in deltas] == [1, 2]
+    assert [event.payload["stream"] for event in deltas] == ["stdout", "stderr"]
+    assert [event.payload["text"] for event in deltas] == ["one\n", "two\n"]
+    assert all(event.payload["name"] == "streaming_tool" for event in deltas)
+    assert all(event.payload["tool_call_id"] == "call_1" for event in deltas)
+    assert all(event.payload["invocation_id"] == "invocation_1" for event in deltas)
+
+
+@pytest.mark.asyncio
+async def test_executor_ignores_tool_output_delta_audit_failure():
+    def streaming_tool() -> str:
+        emit_tool_output_delta("stdout", "one\n")
+        return "done"
+
+    provider = LocalToolProvider()
+    provider.register("streaming_tool", "Stream output.", {"type": "object", "properties": {}}, streaming_tool)
+    executor = ToolExecutor(provider)
+    invocation = ToolInvocation(
+        tool_name="streaming_tool",
+        arguments={},
+        run_id="run_stream",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+    events = []
+
+    def audit(event):
+        if event.kind == ToolAuditKind.TOOL_OUTPUT_DELTA:
+            raise RuntimeError("callback failure")
+        events.append(event)
+
+    outcome = await executor.execute(invocation, invocation_id="invocation_1", audit=audit)
+
+    assert outcome.result.text == "done"
+    assert outcome.result.status == "ok"
+    assert ToolAuditKind.TOOL_INVOCATION_COMPLETED in {event.kind for event in events}
+    assert ToolAuditKind.TOOL_CALL_COMPLETED in {event.kind for event in events}
+
+
+@pytest.mark.asyncio
+async def test_executor_dispatches_tool_output_delta_on_event_loop_thread():
+    worker_thread_ids = []
+
+    def streaming_tool() -> str:
+        worker_thread_ids.append(threading.get_ident())
+        emit_tool_output_delta("stdout", "one\n")
+        return "done"
+
+    provider = LocalToolProvider()
+    provider.register("streaming_tool", "Stream output.", {"type": "object", "properties": {}}, streaming_tool)
+    executor = ToolExecutor(provider)
+    invocation = ToolInvocation(
+        tool_name="streaming_tool",
+        arguments={},
+        run_id="run_stream",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+    loop_thread_id = threading.get_ident()
+    delta_thread_ids = []
+
+    def audit(event):
+        if event.kind == ToolAuditKind.TOOL_OUTPUT_DELTA:
+            delta_thread_ids.append(threading.get_ident())
+
+    outcome = await executor.execute(invocation, invocation_id="invocation_1", audit=audit)
+
+    assert outcome.result.text == "done"
+    assert worker_thread_ids and worker_thread_ids[0] != loop_thread_id
+    assert delta_thread_ids == [loop_thread_id]
+
+
+@pytest.mark.asyncio
+async def test_executor_drops_tool_output_delta_after_cancellation():
+    first_emitted = threading.Event()
+    release_second = threading.Event()
+    worker_done = threading.Event()
+
+    def streaming_tool() -> str:
+        emit_tool_output_delta("stdout", "before\n")
+        first_emitted.set()
+        release_second.wait(timeout=5)
+        emit_tool_output_delta("stdout", "after\n")
+        worker_done.set()
+        return "done"
+
+    provider = LocalToolProvider()
+    provider.register("streaming_tool", "Stream output.", {"type": "object", "properties": {}}, streaming_tool)
+    executor = ToolExecutor(provider)
+    invocation = ToolInvocation(
+        tool_name="streaming_tool",
+        arguments={},
+        run_id="run_stream",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+    events = []
+
+    task = asyncio.create_task(executor.execute(invocation, invocation_id="invocation_1", audit=events.append))
+    assert await asyncio.to_thread(first_emitted.wait, 5)
+    await asyncio.sleep(0)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    release_second.set()
+    assert await asyncio.to_thread(worker_done.wait, 5)
+    await asyncio.sleep(0.05)
+
+    deltas = [event for event in events if event.kind == ToolAuditKind.TOOL_OUTPUT_DELTA]
+    assert [event.payload["text"] for event in deltas] == ["before\n"]
 
 
 class ToolThenFinalLLM:

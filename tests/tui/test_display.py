@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from rich.text import Text
+
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.display import (
     _STREAM_STATUS_WORDS,
     DisplayManager,
     _choose_stream_status_word,
+    _live_renderable,
     _stream_status_text,
     get_display,
 )
@@ -33,6 +36,56 @@ def test_feed_markdown_transitions_to_streaming(recording_console):
     assert dm._stream_status_word in _STREAM_STATUS_WORDS
     dm.hide()
     assert dm.mode == "idle"
+
+
+def test_live_renderable_uses_transcript_margin(recording_console):
+    lines = recording_console.render_lines(_live_renderable(Text("live body")))
+
+    assert lines[0][0].text == _MARGIN
+
+
+def test_thinking_spinner_is_not_transcript_margin_wrapped(recording_console):
+    dm = DisplayManager()
+    dm.show_thinking()
+
+    assert dm._live is not None
+    assert dm._live.renderable.renderables == [dm._spinner]
+    dm.hide()
+
+
+def test_show_tool_output_adds_spinner_footer(recording_console):
+    dm = DisplayManager()
+    dm.show_tool_output(Text("line"))
+
+    renderable = dm._tool_output_live_renderable()
+    lines = recording_console.render_lines(renderable)
+    text = "".join(segment.text for line in lines for segment in line)
+
+    assert lines[0][0].text == _MARGIN
+    assert "".join(segment.text for segment in lines[-2]).strip() == ""
+    assert lines[-1][0].text != _MARGIN
+    assert "line" in text
+    assert "running" in text
+    assert "Esc stop" in text
+    dm.hide()
+
+
+def test_show_tool_output_throttles_live_updates(recording_console):
+    dm = DisplayManager()
+    dm.show_tool_output(Text("first"))
+
+    calls = []
+
+    class FakeLive:
+        def update(self, renderable):
+            calls.append(renderable)
+
+    dm._live = FakeLive()
+    dm.show_tool_output(Text("second"))
+
+    assert calls == []
+    assert dm._tool_output_update_pending is True
+    dm.hide()
 
 
 def test_feed_markdown_accumulates_buffer(recording_console):

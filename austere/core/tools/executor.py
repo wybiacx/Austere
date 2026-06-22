@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
@@ -418,7 +420,7 @@ class ToolExecutor:
             continue_graph=True,
         )
         events.extend(invoke_events)
-        self._record(events, audit, self._completed_event(invocation, result))
+        self._record(events, audit, self._completed_event(invocation, result, invocation_id=invocation_id))
         return ToolExecutionOutcome(
             invocation=invocation,
             policy=decision,
@@ -515,7 +517,7 @@ class ToolExecutor:
             continue_batch=True,
             continue_graph=True,
         )
-        self._record(events, audit, self._completed_event(invocation, result))
+        self._record(events, audit, self._completed_event(invocation, result, invocation_id=invocation_id))
         return ToolExecutionOutcome(
             invocation=invocation,
             policy=decision,
@@ -542,36 +544,104 @@ class ToolExecutor:
             audit,
             ToolAuditEvent(
                 ToolAuditKind.TOOL_INVOCATION_STARTED,
-                {"name": execution_invocation.tool_name, "arguments": execution_invocation.arguments},
+                {
+                    "name": execution_invocation.tool_name,
+                    "arguments": execution_invocation.arguments,
+                    "tool_call_id": execution_invocation.tool_call_id,
+                    "invocation_id": invocation_id,
+                },
             ),
         )
         started = time.monotonic()
         token = None
-        if invocation_id is not None and self.checkpoint_id_provider is not None:
-            checkpoint_id = self.checkpoint_id_provider()
-            if checkpoint_id:
-                token = set_tool_execution_context(
-                    ToolExecutionContext(
-                        run_id=invocation.run_id,
-                        step_id=invocation.step_id,
-                        node_id=invocation.node_id,
-                        invocation_id=invocation_id,
-                        checkpoint_id=checkpoint_id,
-                        mutation_recorder=self.mutation_recorder,
-                    )
-                )
-        try:
-            result = await self.provider.invoke(execution_invocation.tool_name, execution_invocation.arguments)
-        except Exception as exc:
-            duration_ms = int((time.monotonic() - started) * 1000)
-            result = ToolResult(
-                status="error",
-                text=f"Error executing {execution_invocation.tool_name}: {exc}",
-                duration_ms=duration_ms,
-                metadata=metadata,
+        loop = asyncio.get_running_loop()
+        loop_thread_id = threading.get_ident()
+        stream_active = threading.Event()
+        stream_active.set()
+        output_lock = threading.Lock()
+        output_sequence = 0
+
+        def record_stream_delta(event: ToolAuditEvent) -> None:
+            if not stream_active.is_set():
+                return
+            try:
+                self._record(events, audit, event)
+            except Exception:
+                logger.debug("tool output delta audit sink failed", exc_info=True)
+
+        def stream_sink(payload: dict[str, Any]) -> None:
+            nonlocal output_sequence
+            if not stream_active.is_set() or loop.is_closed():
+                return
+            text = payload.get("text")
+            if not isinstance(text, str) or not text:
+                return
+            stream = str(payload.get("stream") or "combined")
+            if stream not in {"stdout", "stderr", "combined"}:
+                stream = "combined"
+            with output_lock:
+                output_sequence += 1
+                sequence = output_sequence
+            event = ToolAuditEvent(
+                ToolAuditKind.TOOL_OUTPUT_DELTA,
+                {
+                    "name": execution_invocation.tool_name,
+                    "tool_call_id": execution_invocation.tool_call_id,
+                    "invocation_id": invocation_id,
+                    "stream": stream,
+                    "text": text,
+                    "sequence": sequence,
+                },
             )
-            self._record(events, audit, self._invocation_finished_event(execution_invocation, result))
-            return result, result, events
+            if threading.get_ident() == loop_thread_id:
+                record_stream_delta(event)
+                return
+            try:
+                loop.call_soon_threadsafe(record_stream_delta, event)
+            except RuntimeError:
+                logger.debug("tool output delta loop scheduling failed", exc_info=True)
+
+        if invocation_id is not None:
+            checkpoint_id = ""
+            mutation_recorder = None
+            if self.checkpoint_id_provider is not None:
+                checkpoint_id = self.checkpoint_id_provider()
+                if checkpoint_id:
+                    mutation_recorder = self.mutation_recorder
+            token = set_tool_execution_context(
+                ToolExecutionContext(
+                    run_id=invocation.run_id,
+                    step_id=invocation.step_id,
+                    node_id=invocation.node_id,
+                    invocation_id=invocation_id,
+                    checkpoint_id=checkpoint_id,
+                    mutation_recorder=mutation_recorder,
+                    stream_sink=stream_sink,
+                )
+            )
+        try:
+            try:
+                result = await self.provider.invoke(execution_invocation.tool_name, execution_invocation.arguments)
+            except asyncio.CancelledError:
+                stream_active.clear()
+                raise
+            except Exception as exc:
+                stream_active.clear()
+                duration_ms = int((time.monotonic() - started) * 1000)
+                result = ToolResult(
+                    status="error",
+                    text=f"Error executing {execution_invocation.tool_name}: {exc}",
+                    duration_ms=duration_ms,
+                    metadata=metadata,
+                )
+                self._record(
+                    events,
+                    audit,
+                    self._invocation_finished_event(execution_invocation, result, invocation_id=invocation_id),
+                )
+                return result, result, events
+            await asyncio.sleep(0)
+            stream_active.clear()
         finally:
             if token is not None:
                 reset_tool_execution_context(token)
@@ -583,7 +653,11 @@ class ToolExecutor:
             result,
             invocation_id=invocation_id,
         )
-        self._record(events, audit, self._invocation_finished_event(execution_invocation, context_result))
+        self._record(
+            events,
+            audit,
+            self._invocation_finished_event(execution_invocation, context_result, invocation_id=invocation_id),
+        )
         return context_result, journal_result, events
 
     def _prepare_result_for_context(
@@ -801,6 +875,8 @@ class ToolExecutor:
         self,
         invocation: ToolInvocation,
         result: ToolResult,
+        *,
+        invocation_id: str | None = None,
     ) -> ToolAuditEvent:
         kind = (
             ToolAuditKind.TOOL_INVOCATION_COMPLETED if result.status == "ok" else ToolAuditKind.TOOL_INVOCATION_FAILED
@@ -809,6 +885,8 @@ class ToolExecutor:
             kind,
             {
                 "name": invocation.tool_name,
+                "tool_call_id": invocation.tool_call_id,
+                "invocation_id": invocation_id,
                 "status": result.status,
                 "text": result.text,
                 "error": result.error,
@@ -832,13 +910,21 @@ class ToolExecutor:
             },
         )
 
-    def _completed_event(self, invocation: ToolInvocation, result: ToolResult) -> ToolAuditEvent:
+    def _completed_event(
+        self,
+        invocation: ToolInvocation,
+        result: ToolResult,
+        *,
+        invocation_id: str | None = None,
+    ) -> ToolAuditEvent:
         event_kind = ToolAuditKind.TOOL_DENIED if result.status == "denied" else ToolAuditKind.TOOL_CALL_COMPLETED
         display_arguments = self.display_arguments(invocation.tool_name, invocation.arguments)
         return ToolAuditEvent(
             event_kind,
             {
                 "name": invocation.tool_name,
+                "tool_call_id": invocation.tool_call_id,
+                "invocation_id": invocation_id,
                 "arguments": invocation.arguments,
                 "display_arguments": display_arguments,
                 "status": result.status,

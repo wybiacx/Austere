@@ -10,6 +10,12 @@ import time
 import pytest
 
 from austere.core.tools.execution import posix as bash_server
+from austere.core.tools.execution_context import (
+    ToolExecutionContext,
+    emit_tool_output_delta,
+    reset_tool_execution_context,
+    set_tool_execution_context,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -104,6 +110,77 @@ def test_bash_server_format_output_caps_long_output():
     assert len(output) < len(stdout)
     assert output.startswith("x" * bash_server._MAX_OUTPUT_CHARS)
     assert output.endswith(f"[truncated to {bash_server._MAX_OUTPUT_CHARS} chars]")
+
+
+def test_bash_server_streams_foreground_output_delta():
+    events = []
+    token = set_tool_execution_context(
+        ToolExecutionContext(
+            run_id="run_stream",
+            step_id="step_1",
+            node_id="tools",
+            invocation_id="invocation_1",
+            checkpoint_id="",
+            stream_sink=events.append,
+        )
+    )
+    try:
+        script = "import time; print('one', flush=True); time.sleep(0.1); print('two', flush=True)"
+        output = bash_server.bash(
+            f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}",
+            explanation="test streaming output",
+            timeout=5,
+        )
+    finally:
+        reset_tool_execution_context(token)
+
+    assert "one" in output
+    assert "two" in output
+    assert "[exit code: 0]" in output
+    assert any(event["stream"] == "stdout" and "one" in event["text"] for event in events)
+
+
+def test_emit_tool_output_delta_ignores_stream_sink_failure():
+    token = set_tool_execution_context(
+        ToolExecutionContext(
+            run_id="run_stream",
+            step_id="step_1",
+            node_id="tools",
+            invocation_id="invocation_1",
+            checkpoint_id="",
+            stream_sink=lambda _event: (_ for _ in ()).throw(RuntimeError("callback failure")),
+        )
+    )
+    try:
+        emit_tool_output_delta("stdout", "one\n")
+    finally:
+        reset_tool_execution_context(token)
+
+
+def test_bash_server_ignores_stream_sink_failure():
+    token = set_tool_execution_context(
+        ToolExecutionContext(
+            run_id="run_stream",
+            step_id="step_1",
+            node_id="tools",
+            invocation_id="invocation_1",
+            checkpoint_id="",
+            stream_sink=lambda _event: (_ for _ in ()).throw(RuntimeError("callback failure")),
+        )
+    )
+    try:
+        script = "print('one', flush=True)"
+        output = bash_server.bash(
+            f"{shlex.quote(sys.executable)} -c {shlex.quote(script)}",
+            explanation="test streaming output",
+            timeout=5,
+        )
+    finally:
+        reset_tool_execution_context(token)
+
+    assert "one" in output
+    assert "[exit code: 0]" in output
+    assert "callback failure" not in output
 
 
 def test_bash_server_rejects_shell_variable_paths_in_host_mode():
