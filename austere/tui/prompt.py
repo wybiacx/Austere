@@ -109,6 +109,7 @@ def _build_select_app(
     cancel_hint: str = "cancel",
     erase_when_done: bool = True,
     show_hint: bool = True,
+    leading_blank: bool = False,
     input=None,
     output=None,
 ) -> Application[str | None]:
@@ -123,10 +124,15 @@ def _build_select_app(
     kb = KeyBindings()
 
     def get_fragments() -> AnyFormattedText:
-        fragments: list[tuple[str, str]] = [
-            ("class:menu.title", f"  {title}\n"),
-            ("", "\n"),
-        ]
+        fragments: list[tuple[str, str]] = []
+        if leading_blank:
+            fragments.append(("", "\n"))
+        fragments.extend(
+            [
+                ("class:menu.title", f"  {title}\n"),
+                ("", "\n"),
+            ]
+        )
         for i, (_value, label) in enumerate(choices):
             if i == selected:
                 fragments.append(("class:menu.marker", "  ▎ "))
@@ -196,6 +202,7 @@ def _build_multi_select_app(
     done_value: str | None = None,
     erase_when_done: bool = True,
     show_hint: bool = True,
+    leading_blank: bool = False,
     input=None,
     output=None,
 ) -> Application[list[str] | None]:
@@ -205,10 +212,15 @@ def _build_multi_select_app(
     kb = KeyBindings()
 
     def get_fragments() -> AnyFormattedText:
-        fragments: list[tuple[str, str]] = [
-            ("class:menu.title", f"  {title}\n"),
-            ("", "\n"),
-        ]
+        fragments: list[tuple[str, str]] = []
+        if leading_blank:
+            fragments.append(("", "\n"))
+        fragments.extend(
+            [
+                ("class:menu.title", f"  {title}\n"),
+                ("", "\n"),
+            ]
+        )
         for i, (value, label) in enumerate(choices):
             mark = "✓" if value == done_value else "☑" if value in checked else "☐"
             if i == selected_index:

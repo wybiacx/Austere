@@ -179,6 +179,66 @@ async def test_read_prompt_rules_print_without_transcript_margin(recording_conso
     assert all(line.startswith("─") for line in lines)
 
 
+@pytest.mark.asyncio
+async def test_one_shot_prompt_can_echo_as_user_message_without_rules(recording_console, monkeypatch):
+    captured: dict[str, object] = {}
+
+    class FakeSession:
+        def __init__(self, **kwargs) -> None:
+            captured["erase_when_done"] = kwargs["erase_when_done"]
+
+        async def prompt_async(self, prompt_text, **kwargs):
+            captured["prompt_text"] = prompt_text
+            return "hello"
+
+    frontend = TerminalFrontend(PolicySet())
+    monkeypatch.setattr(v2_frontend, "PromptSession", FakeSession)
+
+    result = await frontend._one_shot_prompt(
+        "your view ",
+        allow_rollback_shortcut=False,
+        echo_as_user_message=True,
+    )
+
+    assert result == "hello"
+    assert captured["erase_when_done"] is True
+    assert captured["prompt_text"] == [("class:prompt", "› "), ("class:muted", "your view  ")]
+    lines = recording_console.export_text().splitlines()
+    assert len(lines) == 2
+    assert "› your view  hello" in lines[0]
+    assert lines[1] == ""
+    assert not lines[0].startswith("─")
+
+
+def test_select_prompt_can_start_with_leading_blank():
+    app = _build_select_app(
+        "answer drink",
+        [("coffee", "1 Coffee"), ("tea", "2 Tea")],
+        leading_blank=True,
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+
+    fragments = app.layout.container.content.text()
+    text = "".join(fragment for _style, fragment in fragments)
+    assert text.startswith("\n  answer drink\n")
+
+
+def test_multi_select_prompt_can_start_with_leading_blank():
+    app = _build_multi_select_app(
+        "answer work",
+        [("focus", "1 Focus"), ("done", "完成选择")],
+        done_value="done",
+        leading_blank=True,
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+
+    fragments = app.layout.container.content.text()
+    text = "".join(fragment for _style, fragment in fragments)
+    assert text.startswith("\n  answer work\n")
+
+
 def test_select_prompt_app_window_uses_menu_style():
     app = _build_select_app(
         "select an action",

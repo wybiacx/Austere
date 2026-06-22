@@ -105,6 +105,29 @@ def _prompt_continuation(width: int, line_number: int, is_soft_wrap: int) -> str
     return " " * width
 
 
+def _print_user_message_echo(text: str, *, label: str = "", trailing_blank: bool = False) -> None:
+    """Echo submitted input into the transcript with the user-message highlight."""
+    console = get_console()
+    with without_output_margin(console):
+        for index, line_text in enumerate(text.split("\n")):
+            line = Text()
+            if index == 0:
+                line.append(f"{GLYPHS['prompt_prefix']} ", style="prompt")
+                if label:
+                    line.append(f"{label} ", style="muted")
+            else:
+                line.append("  ")
+                if label:
+                    line.append(" " * (len(label) + 1))
+            line.append(line_text, style="user_input")
+            pad = max(0, console.width - line.cell_len)
+            if pad:
+                line.append(" " * pad)
+            console.print(line, style="user_message")
+        if trailing_blank:
+            console.print()
+
+
 DisplayPathMapper = Callable[[str], str | None]
 
 
@@ -162,32 +185,23 @@ class TerminalFrontend:
             self._end_turn()
             text = await self._controller.next_submission()
             self._begin_turn()
-            # The persistent input box clears on submit, so echo what the user
-            # sent into the transcript: flush-left, every line padded to full
-            # width with a subtle background highlight (no rules). Continuation
-            # lines align under the first like the live input box.
-            console = get_console()
-            with without_output_margin(console):
-                for index, line_text in enumerate(text.split("\n")):
-                    line = Text()
-                    if index == 0:
-                        line.append(f"{GLYPHS['prompt_prefix']} ", style="prompt")
-                    else:
-                        line.append("  ")
-                    line.append(line_text, style="user_input")
-                    pad = max(0, console.width - line.cell_len)
-                    if pad:
-                        line.append(" " * pad)
-                    console.print(line, style="user_message")
+            _print_user_message_echo(text)
             return text
 
         async with self._modal():
             return await self._one_shot_prompt(label, allow_rollback_shortcut=allow_rollback_shortcut)
 
-    async def _one_shot_prompt(self, label: str, *, allow_rollback_shortcut: bool) -> str:
+    async def _one_shot_prompt(
+        self,
+        label: str,
+        *,
+        allow_rollback_shortcut: bool,
+        echo_as_user_message: bool = False,
+    ) -> str:
         console = get_console()
-        with without_output_margin(console):
-            console.print(section_rule())
+        if not echo_as_user_message:
+            with without_output_margin(console):
+                console.print(section_rule())
         session: PromptSession = PromptSession(
             completer=V2CommandCompleter(),
             history=InMemoryHistory(),
@@ -195,19 +209,24 @@ class TerminalFrontend:
             complete_while_typing=True,
             style=PROMPT_STYLE,
             bottom_toolbar=self._bottom_toolbar,
+            erase_when_done=echo_as_user_message,
         )
         prompt_text: list[tuple[str, str]] = [("class:prompt", f"{GLYPHS['prompt_prefix']} ")]
         if label:
             prompt_text.append(("class:muted", f"{label} "))
         try:
-            return await session.prompt_async(
+            text = await session.prompt_async(
                 prompt_text,
                 key_bindings=self._read_prompt_keys(allow_rollback_shortcut=allow_rollback_shortcut),
                 prompt_continuation=_prompt_continuation,
             )
+            if echo_as_user_message:
+                _print_user_message_echo(text, label=label, trailing_blank=True)
+            return text
         finally:
-            with without_output_margin(console):
-                console.print(section_rule())
+            if not echo_as_user_message:
+                with without_output_margin(console):
+                    console.print(section_rule())
 
     async def wait_for_stop_signal(self) -> StopSignal:
         if not sys.stdin.isatty() or self._controller is None:
@@ -358,7 +377,12 @@ class TerminalFrontend:
         for index, question in enumerate(questions, start=1):
             if not isinstance(question, dict):
                 return AskUserQuestionResult(answered=False, feedback="invalid question payload", continue_graph=False)
-            answer = await self._request_single_user_question(question, index=index, total=len(questions))
+            answer = await self._request_single_user_question(
+                question,
+                index=index,
+                total=len(questions),
+                leading_blank=index > 1,
+            )
             if answer is None:
                 return AskUserQuestionResult(
                     answered=False,
@@ -375,6 +399,7 @@ class TerminalFrontend:
         *,
         index: int,
         total: int,
+        leading_blank: bool = False,
     ) -> dict[str, object] | None:
         mode = str(question.get("mode") or "single")
         raw_options = question.get("options")
@@ -395,6 +420,7 @@ class TerminalFrontend:
                 choices,
                 erase_when_done=True,
                 show_hint=True,
+                leading_blank=leading_blank,
             )
             if selected is None:
                 return None
@@ -406,6 +432,7 @@ class TerminalFrontend:
                 allow_approval_mode_cycle=False,
                 erase_when_done=True,
                 show_hint=True,
+                leading_blank=leading_blank,
             )
             if selected_value is None:
                 return None
@@ -417,7 +444,17 @@ class TerminalFrontend:
         custom = ""
         if wants_custom:
             try:
-                custom = (await self.read_prompt("your view ")).strip()
+                if sys.stdin.isatty():
+                    async with self._modal():
+                        custom = (
+                            await self._one_shot_prompt(
+                                "your view ",
+                                allow_rollback_shortcut=False,
+                                echo_as_user_message=True,
+                            )
+                        ).strip()
+                else:
+                    custom = (await self.read_prompt("your view ")).strip()
             except (EOFError, KeyboardInterrupt):
                 custom = ""
         if not selected_ids and not custom:
@@ -448,7 +485,7 @@ class TerminalFrontend:
         active_value = (
             _DONE_OPTION_ID if multiple and _DONE_OPTION_ID in selected_set else selected[-1] if selected else ""
         )
-        for value, label in choices:
+        for index, (value, label) in enumerate(choices):
             is_active = value == active_value
             marker = "  ▎ " if is_active else "    "
             style = "approval.title" if is_active else "body"
@@ -458,9 +495,10 @@ class TerminalFrontend:
                 text.append(f" {mark} {label} ", style=style)
             else:
                 text.append(f" {label} ", style=style)
-            text.append("\n")
-        get_console().print()
+            if index < len(choices) - 1:
+                text.append("\n")
         get_console().print(text)
+        get_console().print()
 
     async def _request_bash_approval_choice(self, invocation: ToolInvocation) -> str:
         choices = [("approve", "accept · execute once")]
@@ -835,6 +873,7 @@ class TerminalFrontend:
         erase_when_done: bool = True,
         show_hint: bool = True,
         cancel_hint: str = "cancel",
+        leading_blank: bool = False,
     ) -> str | None:
         if not choices:
             raise ValueError("_select_prompt requires at least one choice")
@@ -854,6 +893,7 @@ class TerminalFrontend:
             erase_when_done=erase_when_done,
             show_hint=show_hint,
             cancel_hint=cancel_hint,
+            leading_blank=leading_blank,
         )
         async with self._modal():
             return await app.run_async()
@@ -882,6 +922,7 @@ class TerminalFrontend:
         *,
         erase_when_done: bool = True,
         show_hint: bool = True,
+        leading_blank: bool = False,
     ) -> list[str] | None:
         if not choices:
             raise ValueError("_multi_select_prompt requires at least one choice")
@@ -895,6 +936,7 @@ class TerminalFrontend:
             done_value=_DONE_OPTION_ID,
             erase_when_done=erase_when_done,
             show_hint=show_hint,
+            leading_blank=leading_blank,
         )
         async with self._modal():
             return await app.run_async()

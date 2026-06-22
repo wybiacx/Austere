@@ -31,6 +31,11 @@ def _invocation(tool_name: str = "run_bash", arguments=None) -> ToolInvocation:
     )
 
 
+class _TtyStdin:
+    def isatty(self) -> bool:
+        return True
+
+
 @pytest.mark.asyncio
 async def test_approve_choice_returns_approved(recording_console, monkeypatch):
     captured = {}
@@ -462,6 +467,7 @@ async def test_user_question_single_choice_returns_structured_answer(recording_c
         assert title == "1/1 · Risk level?"
         assert kwargs["erase_when_done"] is True
         assert kwargs["show_hint"] is True
+        assert kwargs["leading_blank"] is False
         assert choices[0] == ("low", "1 Low risk")
         assert choices[-1] == ("__custom__", "3 输入你的看法")
         return "low"
@@ -501,17 +507,21 @@ async def test_user_question_multiple_choice_and_custom_returns_structured_answe
         assert title == "1/1 · Verification? · 多选"
         assert kwargs["erase_when_done"] is True
         assert kwargs["show_hint"] is True
+        assert kwargs["leading_blank"] is False
         assert choices[0] == ("unit", "1 Unit tests")
         assert choices[-2] == ("__custom__", "3 输入你的看法")
         assert choices[-1] == ("__done__", "4 完成选择")
         return ["unit", "__custom__"]
 
-    async def fake_read(self, label="you", **kwargs):
+    async def fake_one_shot(self, label, **kwargs):
         assert label == "your view "
+        assert kwargs["allow_rollback_shortcut"] is False
+        assert kwargs["echo_as_user_message"] is True
         return " also run smoke tests "
 
     monkeypatch.setattr(v2_frontend.TerminalFrontend, "_multi_select_prompt", fake_multi)
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "read_prompt", fake_read)
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_one_shot_prompt", fake_one_shot)
+    monkeypatch.setattr(v2_frontend.sys, "stdin", _TtyStdin())
 
     result = await _frontend().request_user_questions(
         _invocation(
@@ -542,16 +552,69 @@ async def test_user_question_multiple_choice_and_custom_returns_structured_answe
 
 
 @pytest.mark.asyncio
+async def test_user_question_adds_live_menu_leading_blank_after_first_question(monkeypatch):
+    leading_blanks: list[bool] = []
+
+    async def fake_select(self, title, choices, *args, **kwargs):
+        leading_blanks.append(kwargs["leading_blank"])
+        return choices[0][0]
+
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+
+    result = await _frontend().request_user_questions(
+        _invocation(
+            "ask_user_question",
+            {
+                "questions": [
+                    {
+                        "id": "first",
+                        "question": "First?",
+                        "mode": "single",
+                        "options": [{"id": "a", "label": "A"}],
+                    },
+                    {
+                        "id": "second",
+                        "question": "Second?",
+                        "mode": "single",
+                        "options": [{"id": "b", "label": "B"}],
+                    },
+                ]
+            },
+        )
+    )
+
+    assert result.answered is True
+    assert leading_blanks == [False, True]
+
+
+def test_static_user_question_menus_have_single_blank_between(recording_console):
+    frontend = _frontend()
+    choices = [("a", "1 A"), ("b", "2 B")]
+
+    frontend._print_static_question_menu("1/2 · First?", choices, ["a"], multiple=False)
+    frontend._print_static_question_menu("2/2 · Second?", choices, ["b"], multiple=False)
+
+    lines = recording_console.export_text().splitlines()
+    first_last = next(index for index, line in enumerate(lines) if "2 B" in line)
+    second_title = next(index for index, line in enumerate(lines) if "2/2 · Second?" in line)
+    assert lines[first_last + 1].strip() == ""
+    assert second_title == first_last + 2
+
+
+@pytest.mark.asyncio
 async def test_user_question_custom_choice_prompts_for_text(monkeypatch):
     async def fake_select(self, title, choices, *args, **kwargs):
         return "__custom__"
 
-    async def fake_read(self, label="you", **kwargs):
+    async def fake_one_shot(self, label, **kwargs):
         assert label == "your view "
+        assert kwargs["allow_rollback_shortcut"] is False
+        assert kwargs["echo_as_user_message"] is True
         return "我更想先学后端"
 
     monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "read_prompt", fake_read)
+    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_one_shot_prompt", fake_one_shot)
+    monkeypatch.setattr(v2_frontend.sys, "stdin", _TtyStdin())
 
     result = await _frontend().request_user_questions(
         _invocation(
