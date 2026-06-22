@@ -263,6 +263,12 @@ class InterruptedStreamLLM:
         raise LLMStreamInterrupted("peer closed connection without sending complete message body")
 
 
+class RawTransportInterruptedStreamLLM:
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        yield StreamChunk(delta_type="text", text="partial")
+        raise ssl.SSLError("record layer failure")
+
+
 class ConnectFailingLLM:
     async def generate_stream(self, messages, tools=None, **kwargs):
         raise RuntimeError("connect failed")
@@ -749,6 +755,7 @@ async def test_llm_struct_node_preserves_done_chunk_reasoning_metadata_for_detai
 async def test_llm_node_stream_interrupt_records_partial_message_instead_of_failing():
     runtime = _make_runtime()
     node = LLMNode("llm", SingleModelRouter(InterruptedStreamLLM()))
+    events: list[tuple[EventKind, dict]] = []
     ctx = NodeContext(
         window=await runtime.build_context_builders()[0].build(runtime.history, node_id="llm", run_id=runtime.run.id),
         history=runtime.history,
@@ -756,7 +763,7 @@ async def test_llm_node_stream_interrupt_records_partial_message_instead_of_fail
         run_id=runtime.run.id,
         step_id="step-1",
         node_id="llm",
-        emit=lambda _kind, _payload: None,
+        emit=lambda kind, payload: events.append((kind, payload)),
     )
 
     result = await node.run(ctx)
@@ -774,6 +781,31 @@ async def test_llm_node_stream_interrupt_records_partial_message_instead_of_fail
         }
     }
     assert result.output_text == "partial"
+    assert [
+        payload for kind, payload in events if kind == EventKind.LLM_STREAM_INTERRUPTED
+    ] == [
+        {
+            "partial": True,
+            "reason": "peer closed connection without sending complete message body",
+            "message": InterruptMessage.STREAM_INTERRUPTED.value,
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_llm_node_raw_transport_error_after_delta_is_stream_interrupted():
+    runtime = _make_runtime()
+    node = LLMNode("llm", SingleModelRouter(RawTransportInterruptedStreamLLM()))
+    events: list[tuple[EventKind, dict]] = []
+    ctx = await _llm_node_context(runtime, events)
+
+    result = await node.run(ctx)
+
+    assert result.stop is True
+    assert llm_text(result.llm_messages[0]) == f"partial\n\n{InterruptMessage.STREAM_INTERRUPTED.value}"
+    assert result.message_metadata[0]["source"] == "provider_stream"
+    assert "record layer failure" in result.message_metadata[0]["reason"]
+    assert [kind for kind, _payload in events].count(EventKind.LLM_STREAM_INTERRUPTED) == 1
 
 
 @pytest.mark.asyncio

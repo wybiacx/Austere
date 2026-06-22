@@ -95,6 +95,7 @@ class LLMNode:
             raise
         except LLMStreamInterrupted as exc:
             reason = str(exc) or InterruptReason.STREAM_INTERRUPTED.value
+            ctx.emit(EventKind.LLM_STREAM_INTERRUPTED, _stream_interrupted_event_payload(content, reason))
             message = _stream_interrupted_message(content, reasoning, reasoning_metadata, reasoning_details)
             return NodeResult(
                 llm_messages=[message],
@@ -199,6 +200,14 @@ def _stream_interrupted_metadata(content: str, reason: str) -> dict[str, Any]:
         "partial": bool(content),
         "reason": reason,
         "source": "provider_stream",
+    }
+
+
+def _stream_interrupted_event_payload(content: str, reason: str) -> dict[str, Any]:
+    return {
+        "partial": bool(content),
+        "reason": reason,
+        "message": InterruptMessage.STREAM_INTERRUPTED.value,
     }
 
 

@@ -60,7 +60,11 @@ async def generate_stream_with_retries(
         except LLMStreamInterrupted:
             raise
         except Exception as exc:
-            if yielded_model_delta or not is_retryable_llm_error(exc):
+            if yielded_model_delta:
+                if is_retryable_llm_error(exc):
+                    raise LLMStreamInterrupted(str(exc) or type(exc).__name__) from exc
+                raise
+            if not is_retryable_llm_error(exc):
                 raise
             if attempt >= LLM_TOTAL_ATTEMPTS:
                 raise retry_exhausted_error(exc) from exc

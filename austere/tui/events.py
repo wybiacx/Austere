@@ -126,6 +126,21 @@ def _on_llm_retrying(event: Event) -> None:
     _print_tool_renderable(text)
 
 
+def _on_llm_stream_interrupted(event: Event) -> None:
+    _flush_read_only_batch()
+    get_display().hide()
+    message = str(event.payload.get("message") or "model stream closed before completion")
+    reason = str(event.payload.get("reason") or "")
+    text = Text("llm", style="label")
+    text.append(f" {GLYPHS['label_sep']} ", style="muted")
+    text.append("interrupted", style="warning")
+    text.append(f" {GLYPHS['label_sep']} ", style="muted")
+    text.append(message, style="muted")
+    if reason and reason != message:
+        text.append(f" ({reason})", style="muted")
+    _print_tool_renderable(text)
+
+
 # ── tool lifecycle ───────────────────────────────────────────────────────────
 
 
@@ -502,6 +517,7 @@ _HANDLERS = {
     EventKind.TEXT_DELTA: _on_text_delta,
     EventKind.THINKING_DELTA: _on_thinking_delta,
     EventKind.LLM_RETRYING: _on_llm_retrying,
+    EventKind.LLM_STREAM_INTERRUPTED: _on_llm_stream_interrupted,
     EventKind.TOOL_CALL_STARTED: _on_tool_call_started,
     EventKind.TOOL_CALL_COMPLETED: _on_tool_call_completed,
     EventKind.TOOL_DENIED: _on_tool_denied,

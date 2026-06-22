@@ -15,6 +15,7 @@ from austere.core.orchestration.nodes.llm_node import (
     _assistant_message,
     _is_legal_llm_message,
     _reasoning_delta_payload,
+    _stream_interrupted_event_payload,
 )
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.interrupts import InterruptMessage, InterruptReason, InterruptStateKey
@@ -92,6 +93,7 @@ class LLMStructNode:
             raise
         except LLMStreamInterrupted as exc:
             reason = str(exc) or InterruptReason.STREAM_INTERRUPTED.value
+            ctx.emit(EventKind.LLM_STREAM_INTERRUPTED, _stream_interrupted_event_payload(content, reason))
             message = _stream_interrupted_message(content, reasoning, reasoning_metadata, reasoning_details)
             return NodeResult(
                 llm_messages=[message],

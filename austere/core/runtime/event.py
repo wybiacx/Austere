@@ -11,6 +11,7 @@ class EventKind(StrEnum):
     THINKING_DELTA = "thinking_delta"
     TEXT_DELTA = "text_delta"
     LLM_RETRYING = "llm_retrying"
+    LLM_STREAM_INTERRUPTED = "llm_stream_interrupted"
 
     # Tool lifecycle
     TOOL_CALL_STARTED = "tool_call_started"

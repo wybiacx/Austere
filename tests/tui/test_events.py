@@ -552,6 +552,22 @@ def test_llm_retrying_renders_network_retry_notice(recording_console):
     assert "SSLError" in out
 
 
+def test_llm_stream_interrupted_renders_notice(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.LLM_STREAM_INTERRUPTED,
+            partial=True,
+            reason="peer closed connection",
+            message="[Assistant response interrupted because the model stream closed before completion.]",
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "llm" in out
+    assert "interrupted" in out
+    assert "model stream closed before" in out
+
+
 def test_content_event_is_silent(recording_console):
     """CONTENT is intentionally NOT dispatched — TEXT_DELTA already rendered it."""
     on_event_v2(_event(EventKind.TEXT_DELTA, text="hello"))
