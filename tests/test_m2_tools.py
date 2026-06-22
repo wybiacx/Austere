@@ -415,6 +415,38 @@ def test_web_fetch_filters_html_noise(monkeypatch):
     assert "Hidden item" not in result
 
 
+def test_web_fetch_handles_hidden_parent_subtree(monkeypatch):
+    html = b"""
+    <html>
+      <body>
+        <div hidden>
+          <button><span>Hidden menu item</span></button>
+        </div>
+        <section aria-hidden="true">
+          <p>Hidden panel text</p>
+        </section>
+        <main><p>Visible repository text.</p></main>
+      </body>
+    </html>
+    """
+    _install_fake_web_fetch_client(
+        monkeypatch,
+        lambda method, url, follow_redirects: _web_response(
+            method,
+            url,
+            headers={"content-type": "text/html; charset=utf-8"},
+            content=html,
+        ),
+    )
+
+    result = _web_fetch_text("https://example.com/hidden")
+
+    assert "Visible repository text." in result
+    assert "Hidden menu item" not in result
+    assert "Hidden panel text" not in result
+    assert "web fetch failed" not in result
+
+
 def test_web_fetch_formats_json_and_plain_text(monkeypatch):
     def handler(method, url, follow_redirects):
         if url.endswith("/json"):

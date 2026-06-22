@@ -372,9 +372,15 @@ def _html_to_markdown(html: str) -> str:
         element.decompose()
     for comment in soup.find_all(string=lambda value: isinstance(value, Comment)):
         comment.extract()
+    hidden_elements = []
     for element in soup.find_all(True):
+        if element.attrs is None:
+            continue
         attrs = {str(key).lower(): str(value) for key, value in element.attrs.items()}
         if _is_hidden(attrs):
+            hidden_elements.append(element)
+    for element in hidden_elements:
+        if element.parent is not None:
             element.decompose()
     markdown = markdownify(
         str(soup),
