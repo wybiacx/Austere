@@ -3,7 +3,7 @@ from __future__ import annotations
 import shutil
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +34,7 @@ from austere.core.tools.result import ToolResult
 
 @dataclass
 class SQLiteRunStore:
-    root: Path | str = Path.home() / ".austere"
+    root: Path | str = field(default_factory=lambda: Path.home() / ".austere")
     db_name: str = "runs.sqlite3"
 
     def __post_init__(self) -> None:
@@ -280,7 +280,7 @@ class SQLiteToolInvocationJournal:
         if isinstance(root, SQLiteRunStore):
             self.store = root
         else:
-            self.store = SQLiteRunStore(Path.home() / ".austere" if root is None else root, db_name=db_name)
+            self.store = SQLiteRunStore(db_name=db_name) if root is None else SQLiteRunStore(root, db_name=db_name)
 
     def record_planned(self, record: ToolInvocationRecord) -> None:
         data = self._existing_data_store(record.run_id)

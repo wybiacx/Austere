@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from austere.core.instructions.model import InstructionSource
+from austere.core.resources.memory import memory_path_for_uri
 
 PROJECT_INSTRUCTION_FILENAMES = ("AGENTS.md",)
 DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT = 60000
@@ -276,11 +277,7 @@ def _memory_index_snippets(
 
 
 def _project_index_path(root: Path, current_project_memory_uri: str) -> Path:
-    prefix = "austere://memory/"
-    if not current_project_memory_uri.startswith(prefix):
-        return root / "projects" / "unknown" / "index.md"
-    rel = current_project_memory_uri[len(prefix) :].strip("/")
-    return root / rel / "index.md"
+    return memory_path_for_uri(root, f"{current_project_memory_uri.rstrip('/')}/index.md")
 
 
 def _read_memory_text(path: Path, *, root: Path, char_limit: int) -> str:

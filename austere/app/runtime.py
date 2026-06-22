@@ -118,7 +118,7 @@ class AgentRuntimeV2:
     instruction_cwd: str | Path | None = None
     llm_recording: LLMRecordingConfig | None = None
     autosave: bool = False
-    run_store_path: str | Path = Path.home() / ".austere"
+    run_store_path: str | Path = field(default_factory=lambda: Path.home() / ".austere")
     memory_enabled: bool = True
     memory_root: str | Path | None = None
     run_store: RunStore | None = None
@@ -143,10 +143,17 @@ class AgentRuntimeV2:
     latest_run_used_workspace_fallback: bool = field(init=False, default=False)
     _active_checkpoint_id: str = field(init=False, default="")
     _memory_initialization_error: str | None = field(init=False, default=None)
+    _instruction_cwd_path: Path = field(init=False)
+    _workspace_roots: tuple[Path, ...] = field(init=False, default_factory=tuple)
+    _current_project_memory_id: str = field(init=False, default="")
 
     def __post_init__(self) -> None:
-        cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
-        self.bash_approval_prefix_store = BashApprovalPrefixStore(cwd)
+        self._instruction_cwd_path = (
+            Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
+        ).expanduser().resolve(strict=False)
+        self._workspace_roots = self._resolve_instruction_workspaces(self._instruction_cwd_path)
+        self._current_project_memory_id = self._derive_project_memory_id(self._workspace_roots[0])
+        self.bash_approval_prefix_store = BashApprovalPrefixStore(self._instruction_cwd_path)
         self.bash_approval_prefix_store.install_into_policy(self.policy)
         if self.memory_enabled:
             self._bootstrap_memory_store()
@@ -181,7 +188,7 @@ class AgentRuntimeV2:
         self._apply_llm_context_window()
         self.model_router = SingleModelRouter(self._llm)
         tool_mode = self._effective_tool_mode()
-        cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
+        cwd = self._instruction_cwd_path
         first_party = build_first_party_provider(
             FirstPartyToolConfig(
                 tool_mode=tool_mode,
@@ -751,7 +758,7 @@ class AgentRuntimeV2:
         return self.instructions.layers if self.instructions is not None else ()
 
     def _resolve_runtime_instructions(self) -> InstructionBundle:
-        cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
+        cwd = self._instruction_cwd_path
         workspaces = self._instruction_workspaces(cwd)
         sources = runtime_instruction_sources(
             cwd=cwd,
@@ -774,9 +781,16 @@ class AgentRuntimeV2:
         )
 
     def _instruction_workspaces(self, cwd: Path) -> list[Path]:
+        if self._workspace_roots:
+            return list(self._workspace_roots)
+        return list(self._resolve_instruction_workspaces(cwd))
+
+    def _resolve_instruction_workspaces(self, cwd: Path) -> tuple[Path, ...]:
         if self.mcp_workspace:
-            return [Path(path) for path in self.mcp_workspace]
-        return [cwd]
+            workspaces = tuple(Path(path).expanduser().resolve(strict=False) for path in self.mcp_workspace)
+        else:
+            workspaces = (cwd.expanduser().resolve(strict=False),)
+        return workspaces or (cwd.expanduser().resolve(strict=False),)
 
     def _memory_root_path(self) -> Path:
         if self.memory_root is not None:
@@ -784,16 +798,23 @@ class AgentRuntimeV2:
         return (Path.home() / ".austere" / "memory").resolve(strict=False)
 
     def _current_workspace_id(self) -> str:
-        cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
-        workspace = self._instruction_workspaces(cwd)[0].expanduser().resolve(strict=False)
-        return hashlib.sha256(str(workspace).encode("utf-8")).hexdigest()[:16]
+        return self._current_project_memory_id
+
+    def _derive_project_memory_id(self, workspace: Path) -> str:
+        identity = self._project_identity_path(workspace)
+        return hashlib.sha256(str(identity).encode("utf-8")).hexdigest()[:16]
+
+    def _project_identity_path(self, workspace: Path) -> Path:
+        resolved = workspace.expanduser().resolve(strict=False)
+        for candidate in (resolved, *resolved.parents):
+            if (candidate / ".git").exists():
+                return candidate.resolve(strict=False)
+        return resolved
 
     def _bootstrap_memory_store(self) -> None:
         root = self._memory_root_path()
-        project_id = self._current_workspace_id()
         try:
             (root / "global").mkdir(parents=True, exist_ok=True)
-            (root / "projects" / project_id).mkdir(parents=True, exist_ok=True)
             self._write_memory_index_if_missing(
                 root / "index.md",
                 "# Austere Memory Index\n\n"
@@ -806,13 +827,6 @@ class AgentRuntimeV2:
                 "- preferences.md: Durable user preferences.\n"
                 "- workflows.md: Cross-project workflows.\n"
                 "- profile.md: Long-lived user context.\n",
-            )
-            self._write_memory_index_if_missing(
-                root / "projects" / project_id / "index.md",
-                "# Project Memory Index\n\n"
-                "- facts.md: Durable project facts.\n"
-                "- preferences.md: Project-specific preferences.\n"
-                "- workflows.md: Project-specific workflows.\n",
             )
             self._memory_initialization_error = None
         except OSError as exc:
@@ -829,7 +843,7 @@ class AgentRuntimeV2:
         return [str(self.tool_output_store.output_dir(self.run.id))]
 
     def _snapshot_metadata(self) -> dict[str, object]:
-        cwd = Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
+        cwd = self._instruction_cwd_path
         workspaces = self._instruction_workspaces(cwd)
         return {
             "cwd": str(cwd.resolve(strict=False)),

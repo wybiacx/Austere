@@ -380,10 +380,11 @@ def test_runtime_bootstraps_memory_index_skeleton(tmp_path):
 
     assert (memory_root / "index.md").is_file()
     assert (memory_root / "global" / "index.md").is_file()
-    assert (memory_root / "projects" / project_id / "index.md").is_file()
+    assert not (memory_root / "projects" / project_id).exists()
     assert "Index from austere://memory/index.md:" in rendered
     assert "Index from austere://memory/global/index.md:" in rendered
-    assert f"Index from austere://memory/projects/{project_id}/index.md:" in rendered
+    assert f"current project memory: austere://memory/projects/{project_id}/" in rendered
+    assert f"Index from austere://memory/projects/{project_id}/index.md:" not in rendered
 
 
 def test_runtime_memory_bootstrap_does_not_overwrite_existing_indexes(tmp_path):
@@ -412,6 +413,74 @@ def test_runtime_memory_bootstrap_does_not_overwrite_existing_indexes(tmp_path):
     assert (memory_root / "index.md").read_text(encoding="utf-8") == "custom root\n"
     assert (memory_root / "global" / "index.md").read_text(encoding="utf-8") == "custom global\n"
     assert project_index.read_text(encoding="utf-8") == "custom project\n"
+
+
+def test_runtime_project_memory_id_is_frozen_after_startup_cwd_changes(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspace"
+    other = tmp_path / "other"
+    workspace.mkdir()
+    other.mkdir()
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=workspace,
+        run_store_path=tmp_path / "runs",
+        memory_root=tmp_path / "memory",
+    )
+    project_id = runtime._current_workspace_id()
+
+    monkeypatch.chdir(other)
+
+    assert runtime._current_workspace_id() == project_id
+    rendered = "\n".join(layer.content for layer in runtime._resolve_runtime_instructions().layers)
+    assert f"current project memory: austere://memory/projects/{project_id}/" in rendered
+
+
+def test_runtime_project_memory_id_uses_git_root_for_subdirectories(tmp_path):
+    repo = tmp_path / "repo"
+    subdir = repo / "pkg" / "module"
+    subdir.mkdir(parents=True)
+    (repo / ".git").mkdir()
+
+    root_runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=repo,
+        run_store_path=tmp_path / "root-runs",
+        memory_root=tmp_path / "root-memory",
+    )
+    subdir_runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=subdir,
+        run_store_path=tmp_path / "subdir-runs",
+        memory_root=tmp_path / "subdir-memory",
+    )
+
+    assert subdir_runtime._current_workspace_id() == root_runtime._current_workspace_id()
+
+
+def test_runtime_project_memory_id_uses_first_workspace_git_root(tmp_path):
+    first = tmp_path / "first"
+    first_subdir = first / "src"
+    second = tmp_path / "second"
+    first_subdir.mkdir(parents=True)
+    second.mkdir()
+    (first / ".git").mkdir()
+    (second / ".git").mkdir()
+
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=second,
+        mcp_workspace=[str(first_subdir), str(second)],
+        run_store_path=tmp_path / "runs",
+        memory_root=tmp_path / "memory",
+    )
+    expected = AgentRuntimeV2(
+        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        instruction_cwd=first,
+        run_store_path=tmp_path / "expected-runs",
+        memory_root=tmp_path / "expected-memory",
+    )
+
+    assert runtime._current_workspace_id() == expected._current_workspace_id()
 
 
 def test_runtime_memory_can_be_disabled(tmp_path):

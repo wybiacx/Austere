@@ -20,6 +20,7 @@ from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.tool_node import ToolNode
 from austere.core.persistence.tool_outputs import ToolOutputStore
 from austere.core.resources import AustereResourceResolver, ResourceCapability, ResourceError
+from austere.core.resources.memory import project_index_path_for_memory_uri_path
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
@@ -1275,14 +1276,76 @@ def test_memory_resource_resolver_validates_and_resolves_markdown_resources(tmp_
 
     global_file = resolver.resolve("austere://memory/global/preferences.md", ResourceCapability.READ_TEXT)
     project_file = resolver.resolve("austere://memory/projects/project123/facts.md", ResourceCapability.WRITE_TEXT)
-    root = resolver.resolve("austere://memory/", ResourceCapability.LIST)
 
     assert global_file.path == memory_root / "global" / "preferences.md"
     assert global_file.readonly is True
     assert project_file.path == memory_root / "projects" / "project123" / "facts.md"
     assert project_file.readonly is False
-    assert root.path == memory_root
     assert resolver.display_uri_for_path(project_file.path) == "austere://memory/projects/project123/facts.md"
+
+
+def test_memory_resource_resolver_rejects_other_project_ids(tmp_path):
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: "run_resources",
+        memory_root=tmp_path / "memory",
+        current_workspace_id=lambda: "project123",
+    )
+
+    with pytest.raises(ResourceError, match="does not match the current workspace"):
+        resolver.resolve("austere://memory/projects/other/facts.md", ResourceCapability.WRITE_TEXT)
+
+    global_file = resolver.resolve("austere://memory/global/preferences.md", ResourceCapability.WRITE_TEXT)
+    assert global_file.path == tmp_path / "memory" / "global" / "preferences.md"
+
+
+@pytest.mark.parametrize("uri", ["austere://memory/projects", "austere://memory/projects/"])
+def test_memory_resource_resolver_rejects_projects_root(tmp_path, uri):
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: "run_resources",
+        memory_root=tmp_path / "memory",
+        current_workspace_id=lambda: "project123",
+    )
+
+    with pytest.raises(ResourceError, match="projects root is not accessible"):
+        resolver.resolve(uri, ResourceCapability.LIST)
+
+
+def test_memory_resource_resolver_rejects_root_search_but_allows_scoped_search(tmp_path):
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: "run_resources",
+        memory_root=tmp_path / "memory",
+        current_workspace_id=lambda: "project123",
+    )
+
+    with pytest.raises(ResourceError, match="root does not support search"):
+        resolver.resolve("austere://memory/", ResourceCapability.SEARCH_TEXT)
+    with pytest.raises(ResourceError, match="root does not support list"):
+        resolver.resolve("austere://memory/", ResourceCapability.LIST)
+
+    project = resolver.resolve("austere://memory/projects/project123/", ResourceCapability.SEARCH_TEXT)
+    global_dir = resolver.resolve("austere://memory/global/", ResourceCapability.SEARCH_TEXT)
+    assert project.path == tmp_path / "memory" / "projects" / "project123"
+    assert global_dir.path == tmp_path / "memory" / "global"
+
+
+def test_project_index_path_for_memory_uri_path_uses_uri_not_parent_directory_names(tmp_path):
+    memory_root = tmp_path / "projects" / "memory"
+    facts = memory_root / "projects" / "project123" / "nested" / "facts.md"
+
+    assert (
+        project_index_path_for_memory_uri_path(
+            facts,
+            "austere://memory/projects/project123/nested/facts.md",
+        )
+        == memory_root / "projects" / "project123" / "index.md"
+    )
+    assert (
+        project_index_path_for_memory_uri_path(facts, "austere://memory/global/preferences.md")
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -1527,6 +1590,7 @@ async def test_filesystem_tools_support_memory_resource_uris_without_workspace_r
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     memory_root = tmp_path / "memory"
+    (memory_root / "global").mkdir(parents=True)
     resolver = AustereResourceResolver.for_runtime(
         tool_output_store=ToolOutputStore(tmp_path / "runs"),
         current_run_id=lambda: "run_memory_fs",
@@ -1569,6 +1633,9 @@ async def test_filesystem_tools_support_memory_resource_uris_without_workspace_r
         {"path": "austere://memory/projects/project123/", "include": "*.md"},
     )
     list_result = await provider.invoke("list_directory", {"path": "austere://memory/projects/project123/"})
+    global_list_result = await provider.invoke("list_directory", {"path": "austere://memory/global/"})
+    root_list_result = await provider.invoke("list_directory", {"path": "austere://memory/"})
+    root_find_result = await provider.invoke("find_files", {"path": "austere://memory/"})
     info_result = await provider.invoke("file_info", {"file_path": uri})
 
     assert outcome.result.status == "ok"
@@ -1576,6 +1643,7 @@ async def test_filesystem_tools_support_memory_resource_uris_without_workspace_r
     assert outcome.result.metadata["path"] == uri
     assert recorder.mutations == []
     assert (memory_root / "projects" / "project123" / "facts.md").read_text(encoding="utf-8") == "beta\nneedle\n"
+    assert (memory_root / "projects" / "project123" / "index.md").is_file()
     assert "2\tneedle" in read_result.text
     assert "austere://memory/projects/project123/facts.md" in update_result.text
     assert str(memory_root) not in outcome.result.text
@@ -1583,8 +1651,18 @@ async def test_filesystem_tools_support_memory_resource_uris_without_workspace_r
     grep_data = json.loads(grep_result.text)
     assert grep_data["matches"][0]["file"] == uri
     find_data = json.loads(find_result.text)
-    assert find_data["results"] == [{"path": uri, "relative_path": "facts.md", "type": "file"}]
+    assert find_data["results"] == [
+        {"path": uri, "relative_path": "facts.md", "type": "file"},
+        {
+            "path": "austere://memory/projects/project123/index.md",
+            "relative_path": "index.md",
+            "type": "file",
+        },
+    ]
     assert list_result.text.startswith("austere://memory/projects/project123/")
+    assert global_list_result.text.startswith("austere://memory/global/")
+    assert "memory root does not support list" in root_list_result.text
+    assert "memory root does not support list" in root_find_result.text
     assert json.loads(info_result.text)["path"] == uri
 
 

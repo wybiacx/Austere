@@ -7,6 +7,34 @@ from urllib.parse import unquote, urlparse
 
 from austere.core.resources.model import ResolvedResource, ResourceCapability, ResourceError, ResourceRef
 
+DEFAULT_PROJECT_MEMORY_INDEX = (
+    "# Project Memory Index\n\n"
+    "- facts.md: Durable project facts.\n"
+    "- preferences.md: Project-specific preferences.\n"
+    "- workflows.md: Project-specific workflows.\n"
+)
+
+
+def memory_path_for_uri(root: Path, uri: str) -> Path:
+    prefix = "austere://memory/"
+    if not uri.startswith(prefix):
+        return root / "unknown"
+    rel = uri[len(prefix) :].strip("/")
+    return root / rel
+
+
+def project_index_path_for_memory_uri_path(path: str | Path, uri: str) -> Path | None:
+    prefix = "austere://memory/projects/"
+    if not uri.startswith(prefix):
+        return None
+    rel_parts = uri[len(prefix) :].strip("/").split("/")
+    if len(rel_parts) < 2 or rel_parts[-1] == "index.md":
+        return None
+    index_path = Path(path).parent
+    for _ in rel_parts[1:-1]:
+        index_path = index_path.parent
+    return index_path / "index.md"
+
 
 class MemoryResourceHandler:
     namespace = "memory"
@@ -43,10 +71,12 @@ class MemoryResourceHandler:
         path = unquote(parsed.path[1:])
         self._validate_path(path)
         name = path.rstrip("/")
+        self._validate_project_scope(name)
         return ResourceRef(uri=uri, namespace=self.namespace, scope=self._scope_for_path(name), name=name, path=name)
 
     def resolve(self, uri: str, capability: ResourceCapability) -> ResolvedResource:
         ref = self.parse(uri)
+        self._validate_capability_scope(ref.path or "", capability)
         is_root = ref.path in {None, ""}
         is_file = bool(ref.path) and Path(ref.path).suffix == ".md"
         if capability in self._write_capabilities and not is_file:
@@ -115,6 +145,20 @@ class MemoryResourceHandler:
         if parts[:1] == ["global"]:
             return "global-user"
         return "global-user"
+
+    def _validate_project_scope(self, path: str) -> None:
+        parts = path.split("/")
+        if parts[:1] == ["projects"] and len(parts) >= 2 and parts[1] != self._current_workspace_id():
+            raise ResourceError("memory project id does not match the current workspace")
+
+    def _validate_capability_scope(self, path: str, capability: ResourceCapability) -> None:
+        normalized = path.rstrip("/")
+        if normalized == "projects":
+            raise ResourceError("memory projects root is not accessible")
+        if capability == ResourceCapability.LIST and normalized == "":
+            raise ResourceError("memory root does not support list")
+        if capability == ResourceCapability.SEARCH_TEXT and normalized == "":
+            raise ResourceError("memory root does not support search")
 
     def _is_inside_root(self, path: Path) -> bool:
         try:

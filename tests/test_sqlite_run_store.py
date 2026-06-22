@@ -108,6 +108,18 @@ def _encoded_user_message(text: str) -> dict:
     }
 
 
+def test_sqlite_run_store_default_root_uses_current_home(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+    store = SQLiteRunStore()
+    journal = SQLiteToolInvocationJournal()
+
+    assert store.root == home / ".austere"
+    assert journal.store.root == home / ".austere"
+
+
 def test_sqlite_run_store_round_trips_run_state_memory_steps_events_and_artifacts(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     snapshot = snapshot_run(_make_run(), graph_name="react", graph_metadata={"workspaces": ["/workspace"]})

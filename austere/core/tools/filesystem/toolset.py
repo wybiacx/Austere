@@ -28,6 +28,7 @@ from typing import TypeVar
 
 from austere.core.persistence.checkpoint import FileMutationOperation, WorkspaceMutation
 from austere.core.resources import AustereResourceResolver, ResourceCapability, ResourceError
+from austere.core.resources.memory import DEFAULT_PROJECT_MEMORY_INDEX, project_index_path_for_memory_uri_path
 from austere.core.tools.execution_context import get_tool_execution_context
 from austere.core.tools.preview import ToolPreflight, ToolPreview
 from austere.core.tools.result import ToolResult
@@ -375,6 +376,17 @@ def _display_path_for_resource(safe_path: str, original_path: str) -> str:
     if resolver is None:
         return original_path
     return resolver.display_uri_for_path(safe_path) or original_path
+
+
+def _ensure_project_memory_index(safe_path: str, original_path: str) -> None:
+    if not _is_memory_resource_uri(original_path):
+        return
+    display_path = _display_path_for_resource(safe_path, original_path)
+    index_file = project_index_path_for_memory_uri_path(safe_path, display_path)
+    if index_file is None:
+        return
+    if not index_file.exists():
+        index_file.write_text(DEFAULT_PROJECT_MEMORY_INDEX, encoding="utf-8")
 
 
 def _resolve_resource_uri(path: str, capability: ResourceCapability) -> str:
@@ -769,6 +781,7 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
         return f"Error writing file: {e}"
 
     if is_memory_resource:
+        _ensure_project_memory_index(safe_path, file_path)
         text = f"Successfully wrote {len(content)} bytes to {display_path}"
         return ToolResult(status="ok", text=text, data=text, metadata={"memory_mutation": True, "path": display_path})
 
@@ -1020,6 +1033,7 @@ def update_file(
         return f"Error writing file: {e}"
 
     if _is_memory_resource_uri(file_path):
+        _ensure_project_memory_index(prepared.safe_path, file_path)
         text = _format_replace_result("Successfully updated", prepared)
         return ToolResult(
             status="ok",
