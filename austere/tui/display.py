@@ -8,8 +8,9 @@
   (spinner/计时/工具输出尾巴) 通过访问器交给 frontend 渲染进 bottom_toolbar：
     idle       —— 无流式状态
     thinking   —— 思考中,状态栏显示 "thinking · {elapsed}s · Esc stop"
-    streaming  —— 稳定 markdown 块即时 console.print() 落到上方;未稳定尾部用
-                  状态栏的动态状态词表示,hide() 时整块 flush
+    streaming  —— 稳定 markdown 块先进入 deferred buffer,由 frontend ticker
+                  以 300ms cadence 批量落到 scrollback;未稳定尾部用状态栏的
+                  动态状态词表示,hide() 时强制 flush
     tool_output—— 工具实时输出的最后 N 行交给状态栏滚动显示(不刷屏)
 - 任何静态渲染(工具盒子、approval 面板、错误等)都先 hide() 提交当前尾巴,
   再用 Rich Console 打印。events.py 在分发非流事件前会调用 hide。
@@ -24,9 +25,10 @@ constructs all depend on surrounding context. Rendering each completed
 paragraph as an independent Markdown document loses that context and changes
 line breaks.
 
-The streaming path therefore commits only block-stable Markdown prefixes into
-scrollback. The unstable tail stays in memory; hide() flushes the remaining
-tail as Markdown when streaming finishes.
+The streaming path therefore commits only block-stable Markdown prefixes into a
+deferred transcript buffer. The frontend flushes that buffer at a short cadence
+to reduce prompt_toolkit run_in_terminal flicker, while the unstable tail stays
+in memory; hide() force-flushes both.
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from austere.tui.markdown_stream import split_committable_markdown
 from austere.tui.theme import GLYPHS
 
 _STREAM_STATUS_ROTATE_SECONDS = 10.0
+_STREAM_TRANSCRIPT_FLUSH_INTERVAL = 0.30
 _TOOL_TAIL_LINES = 8
 _STREAM_STATUS_WORDS = (
     "scribbling",
@@ -85,6 +88,8 @@ class DisplayManager:
         self._stream_status_next_rotate: float = 0.0
         self._stream_has_blank_separator = False
         self._pending_blank_separator = False
+        self._deferred_markdown_chunks: list[str] = []
+        self._last_transcript_flush: float | None = None
 
     @property
     def mode(self) -> str:
@@ -111,6 +116,8 @@ class DisplayManager:
             return
         if self._mode != "streaming":
             self._md_buffer = ""
+            self._deferred_markdown_chunks = []
+            self._last_transcript_flush = None
             self._stream_has_blank_separator = False
             self._pending_blank_separator = False
             now = time.time()
@@ -123,17 +130,15 @@ class DisplayManager:
             self._md_buffer = commit.rest
             committed = commit.text
             if committed:
-                self._flush_pending_blank_separator(committed)
-                get_console().print(CompactMarkdown(committed))
-                if committed.endswith("\n\n"):
-                    self._pending_blank_separator = True
-                self._stream_has_blank_separator = False
+                self._deferred_markdown_chunks.append(committed)
 
     # ── tool output stream ─────────────────────────────────────────────────
 
     def show_tool_output_lines(self, name: str, lines: list[tuple[str, str]]) -> None:
         if self._mode != "tool_output":
             self._md_buffer = ""
+            self._deferred_markdown_chunks = []
+            self._last_transcript_flush = None
             self._stream_has_blank_separator = False
             self._pending_blank_separator = False
             self._tool_output_started = time.time()
@@ -155,11 +160,15 @@ class DisplayManager:
         self._md_buffer = ""
         self._tool_output_lines = []
         self._mode = "idle"
-        if final_markdown:
-            self._flush_pending_blank_separator(final_markdown)
-            get_console().print(CompactMarkdown(final_markdown))
-            self._stream_has_blank_separator = False
-        elif self._pending_blank_separator:
+        if was_streaming:
+            chunks = list(self._deferred_markdown_chunks)
+            self._deferred_markdown_chunks = []
+            self._last_transcript_flush = None
+            if final_markdown:
+                chunks.append(final_markdown)
+            for chunk in chunks:
+                self._print_markdown_chunk(chunk)
+        if self._pending_blank_separator:
             get_console().line(1)
             self._pending_blank_separator = False
             self._stream_has_blank_separator = True
@@ -172,6 +181,8 @@ class DisplayManager:
         """彻底清状态，REPL 每轮开始时调用。"""
         self.hide()
         self._md_buffer = ""
+        self._deferred_markdown_chunks = []
+        self._last_transcript_flush = None
         self._stream_has_blank_separator = False
         self._pending_blank_separator = False
 
@@ -196,7 +207,36 @@ class DisplayManager:
             return None
         return ToolTail(self._tool_output_name, tuple(self._tool_output_lines[-_TOOL_TAIL_LINES:]))
 
+    def flush_deferred_markdown(self, *, force: bool = False, now: float | None = None) -> bool:
+        """Flush stable streaming markdown at a bounded cadence.
+
+        Text-delta handling only enqueues stable markdown. The frontend ticker
+        owns flushing so prompt redraws happen at a predictable low cadence.
+        """
+        if not self._deferred_markdown_chunks:
+            return False
+        now = time.monotonic() if now is None else now
+        if (
+            not force
+            and self._last_transcript_flush is not None
+            and now - self._last_transcript_flush < _STREAM_TRANSCRIPT_FLUSH_INTERVAL
+        ):
+            return False
+        chunks = list(self._deferred_markdown_chunks)
+        self._deferred_markdown_chunks = []
+        self._last_transcript_flush = now
+        for chunk in chunks:
+            self._print_markdown_chunk(chunk)
+        return True
+
     # ── internals ──────────────────────────────────────────────────────────
+
+    def _print_markdown_chunk(self, markdown: str) -> None:
+        self._flush_pending_blank_separator(markdown)
+        get_console().print(CompactMarkdown(markdown))
+        if markdown.endswith("\n\n"):
+            self._pending_blank_separator = True
+        self._stream_has_blank_separator = False
 
     def _flush_pending_blank_separator(self, next_markdown: str) -> None:
         if not self._pending_blank_separator:

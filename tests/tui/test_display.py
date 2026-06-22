@@ -5,6 +5,7 @@ from __future__ import annotations
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.display import (
     _STREAM_STATUS_WORDS,
+    _STREAM_TRANSCRIPT_FLUSH_INTERVAL,
     _TOOL_TAIL_LINES,
     DisplayManager,
     _choose_stream_status_word,
@@ -198,6 +199,51 @@ def test_feed_markdown_keeps_full_buffer_until_hide(recording_console):
     out = recording_console.export_text()
     assert "First paragraph" in out
     assert "Second" in out
+
+
+def test_feed_markdown_defers_stable_blocks_until_ticker_flush(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("First paragraph.\n\n")
+
+    assert "First paragraph" not in recording_console.export_text()
+    assert dm._deferred_markdown_chunks
+
+    assert dm.flush_deferred_markdown(now=100.0) is True
+
+    assert "First paragraph" in recording_console.export_text()
+    assert dm._deferred_markdown_chunks == []
+
+
+def test_stable_markdown_blocks_are_batched_until_flush_interval(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("First paragraph.\n\n")
+    assert dm.flush_deferred_markdown(now=100.0) is True
+
+    dm.feed_markdown("Second paragraph.\n\n")
+
+    assert "Second paragraph" not in recording_console.export_text()
+    assert dm._deferred_markdown_chunks
+
+    assert dm.flush_deferred_markdown(now=100.0 + _STREAM_TRANSCRIPT_FLUSH_INTERVAL - 0.01) is False
+    assert dm.flush_deferred_markdown(now=100.0 + _STREAM_TRANSCRIPT_FLUSH_INTERVAL + 0.001) is True
+
+    assert "Second paragraph" in recording_console.export_text()
+    assert dm._deferred_markdown_chunks == []
+
+
+def test_hide_force_flushes_deferred_markdown_with_final_tail(recording_console):
+    dm = DisplayManager()
+    dm.feed_markdown("First paragraph.\n\n")
+    dm.feed_markdown("Second paragraph.\n\nTail in progress")
+
+    assert "First paragraph" not in recording_console.export_text()
+    assert "Second paragraph" not in recording_console.export_text()
+    dm.hide()
+
+    out = recording_console.export_text()
+    assert "First paragraph" in out
+    assert "Second paragraph" in out
+    assert "Tail in progress" in out
 
 
 def test_feed_markdown_preserves_spacing_between_committed_paragraphs(recording_console):

@@ -142,6 +142,30 @@ class ReplInputController:
         if self._app.is_running:
             self._app.invalidate()
 
+    def request_urgent_redraw(self, app: Application | object | None = None) -> None:
+        """Best-effort immediate redraw for latency-sensitive prompt changes.
+
+        Esc retracting a queued pending line should be visible even while agent
+        output is busy. Direct redraw is only attempted when prompt_toolkit is
+        not in its temporary terminal-output section; otherwise, fall back to
+        the normal coalesced invalidate path.
+        """
+        app = app or self._app
+        invalidate = getattr(app, "invalidate", None)
+        if not getattr(app, "is_running", False) or getattr(app, "_running_in_terminal", False):
+            if callable(invalidate):
+                invalidate()
+            return
+        redraw = getattr(app, "_redraw", None)
+        if callable(redraw):
+            try:
+                redraw()
+                return
+            except Exception:
+                pass
+        if callable(invalidate):
+            invalidate()
+
     def _submit(self, text: str) -> None:
         self._pending.append(text)
         self._item_event.set()
@@ -286,9 +310,10 @@ class ReplInputController:
                 self._pending.pop()
                 if not self._pending:
                     self._item_event.clear()
+                self.request_urgent_redraw(event.app)
             else:
                 self.stop_event.set()
-            event.app.invalidate()
+                event.app.invalidate()
 
         @kb.add("c-c")
         @kb.add("c-d")

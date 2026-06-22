@@ -726,7 +726,8 @@ class TerminalFrontend:
     async def _turn_tick(self) -> None:
         try:
             while self._turn_active:
-                if self._controller is not None:
+                flushed_transcript = get_display().flush_deferred_markdown()
+                if self._controller is not None and not flushed_transcript:
                     self._controller.invalidate()
                 await asyncio.sleep(0.15)
         except asyncio.CancelledError:

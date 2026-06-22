@@ -57,6 +57,46 @@ def test_escape_retracts_last_pending_before_stopping():
     assert controller.stop_event.is_set()
 
 
+def test_escape_retract_uses_urgent_redraw_when_safe():
+    controller = _controller()
+    controller._submit("first")
+    binding = _bindings(controller)[("escape",)]
+    calls: list[str] = []
+    ev = SimpleNamespace(
+        app=SimpleNamespace(
+            is_running=True,
+            _running_in_terminal=False,
+            _redraw=lambda: calls.append("redraw"),
+            invalidate=lambda: calls.append("invalidate"),
+        )
+    )
+
+    binding.handler(ev)
+
+    assert controller.pending() == []
+    assert calls == ["redraw"]
+
+
+def test_escape_retract_falls_back_to_invalidate_during_terminal_output():
+    controller = _controller()
+    controller._submit("first")
+    binding = _bindings(controller)[("escape",)]
+    calls: list[str] = []
+    ev = SimpleNamespace(
+        app=SimpleNamespace(
+            is_running=True,
+            _running_in_terminal=True,
+            _redraw=lambda: calls.append("redraw"),
+            invalidate=lambda: calls.append("invalidate"),
+        )
+    )
+
+    binding.handler(ev)
+
+    assert controller.pending() == []
+    assert calls == ["invalidate"]
+
+
 def test_accept_handler_queues_and_clears():
     controller = _controller()
     controller._buffer.text = "hello"
@@ -250,6 +290,51 @@ async def test_wait_for_stop_signal_without_controller_blocks():
     frontend = TerminalFrontend(PolicySet())
     with pytest.raises(asyncio.TimeoutError):
         await asyncio.wait_for(frontend.wait_for_stop_signal(), timeout=0.05)
+
+
+@pytest.mark.asyncio
+async def test_turn_tick_flushes_deferred_markdown_before_invalidating(monkeypatch):
+    frontend = TerminalFrontend(PolicySet())
+    calls: list[str] = []
+
+    class FakeController:
+        def invalidate(self):
+            calls.append("invalidate")
+
+    display = v2_display.get_display()
+    monkeypatch.setattr(display, "flush_deferred_markdown", lambda: calls.append("flush"))
+    frontend._controller = FakeController()
+    frontend._turn_active = True
+
+    await asyncio.wait_for(_run_one_tick(frontend), timeout=1)
+
+    assert calls == ["flush", "invalidate"]
+
+
+@pytest.mark.asyncio
+async def test_turn_tick_skips_extra_invalidate_after_transcript_flush(monkeypatch):
+    frontend = TerminalFrontend(PolicySet())
+    calls: list[str] = []
+
+    class FakeController:
+        def invalidate(self):
+            calls.append("invalidate")
+
+    display = v2_display.get_display()
+    monkeypatch.setattr(display, "flush_deferred_markdown", lambda: calls.append("flush") or True)
+    frontend._controller = FakeController()
+    frontend._turn_active = True
+
+    await asyncio.wait_for(_run_one_tick(frontend), timeout=1)
+
+    assert calls == ["flush"]
+
+
+async def _run_one_tick(frontend: TerminalFrontend) -> None:
+    task = asyncio.create_task(frontend._turn_tick())
+    await asyncio.sleep(0)
+    frontend._turn_active = False
+    await task
 
 
 class _TtyStdin:
