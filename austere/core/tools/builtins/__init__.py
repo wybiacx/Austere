@@ -13,9 +13,10 @@ from austere.core.tools.builtins._tools import (
     text_count,
 )
 from austere.core.tools.builtins.datetime_tool import CURRENT_TIME_SCHEMA, get_current_time
-from austere.core.tools.builtins.provider import build_local_provider
+from austere.core.tools.builtins.provider import ALL_BUILTIN_TOOL_NAMES, build_local_provider
 
 __all__ = [
+    "ALL_BUILTIN_TOOL_NAMES",
     "CALCULATOR_SCHEMA",
     "CURRENT_TIME_SCHEMA",
     "DATE_MATH_SCHEMA",

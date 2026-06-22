@@ -42,6 +42,7 @@ from austere.core.runtime.interrupts import (
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
+from austere.core.tools.builtins import ALL_BUILTIN_TOOL_NAMES
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.journal import ToolInvocationRecord, ToolInvocationStatus
@@ -978,7 +979,8 @@ async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch,
     await runtime.start(approval_callback=None)
 
     names = {definition.name for definition in runtime.provider.list()}
-    assert {"calculator", "web_search", "read_file", "write_file", "bash"} <= names
+    assert {"web_search", "read_file", "write_file", "bash"} <= names
+    assert not (ALL_BUILTIN_TOOL_NAMES & names)
 
 
 @pytest.mark.asyncio

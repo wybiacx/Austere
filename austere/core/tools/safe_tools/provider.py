@@ -7,7 +7,7 @@ from austere.core.tools.safe_tools.web_search import WEB_SEARCH_SCHEMA, web_sear
 
 
 def build_safe_tools_provider() -> LocalToolProvider:
-    provider = build_local_provider(provider_name="first_party")
+    provider = build_local_provider(provider_name="first_party", enabled_tools=())
     provider.register(
         name="web_search",
         description="Search the web using Tavily and return structured results.",

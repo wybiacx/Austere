@@ -273,8 +273,11 @@ unfinished batch.
 
 ## Tools / MCP Details
 
-Built-in safe tools expose calculator, current time, text count, regex, JSON
-parse, date math, text hashing, and optional web search.
+The default first-party safe provider exposes `web_search`. Helper builtins
+(`calculator`, `get_current_time`, `text_count`, `regex_match`, `json_parse`,
+`date_math`, and `hash_text`) remain implemented and exported, but are not
+registered by default; callers must opt in with the local builtin provider's
+`enabled_tools` filter or expose them through the MCP safe server.
 
 Image attachments enter history as artifact-backed `ImageBlock` references plus a
 text summary. Provider calls materialize only the current-turn image artifacts

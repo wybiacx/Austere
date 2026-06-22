@@ -23,6 +23,7 @@ from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 from austere.core.runtime.run import Run
 from austere.core.tools import ToolApprovalResult
+from austere.core.tools.builtins import ALL_BUILTIN_TOOL_NAMES, build_local_provider
 from austere.core.tools.call import ToolCall
 from austere.core.tools.execution.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.core.tools.executor import ToolExecutor
@@ -203,6 +204,23 @@ def test_calculator_rejects_large_sequence_multiplication():
     assert calculator("'x' * 3") == "xxx"
 
 
+def test_local_builtin_provider_defaults_to_empty_tool_set():
+    provider = build_local_provider()
+
+    assert provider.list() == []
+
+
+def test_local_builtin_provider_registers_enabled_tools_in_stable_order():
+    provider = build_local_provider(enabled_tools={"hash_text", "calculator"})
+
+    assert [definition.name for definition in provider.list()] == ["calculator", "hash_text"]
+
+
+def test_local_builtin_provider_rejects_unknown_enabled_tool():
+    with pytest.raises(ValueError, match="unknown built-in tool"):
+        build_local_provider(enabled_tools={"missing_tool"})
+
+
 @pytest.mark.asyncio
 async def test_composite_tool_provider_routes_invocations_and_closes():
     from austere.core.tools.preview import ToolPreflight
@@ -255,7 +273,7 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     output_tool = "shell_output" if os.name == "nt" else "bash_output"
     kill_tool = "shell_kill" if os.name == "nt" else "bash_kill"
 
-    assert definitions["calculator"].risk == RiskLevel.SAFE
+    assert not (ALL_BUILTIN_TOOL_NAMES & set(definitions))
     assert definitions[ASK_USER_QUESTION_TOOL].risk == RiskLevel.USER_INPUT
     assert "answers" not in definitions[ASK_USER_QUESTION_TOOL].schema["properties"]
     assert definitions["web_search"].risk == RiskLevel.NETWORK

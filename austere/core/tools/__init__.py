@@ -1,5 +1,5 @@
 from austere.core.tools.approval import ToolApprovalResult
-from austere.core.tools.builtins import build_local_provider
+from austere.core.tools.builtins import ALL_BUILTIN_TOOL_NAMES, build_local_provider
 from austere.core.tools.call import ToolCall
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.invocation import ToolInvocation
@@ -18,6 +18,7 @@ from austere.core.tools.user_question import AskUserQuestionResult
 
 __all__ = [
     "AskUserQuestionResult",
+    "ALL_BUILTIN_TOOL_NAMES",
     "ToolAuditEvent",
     "ToolApprovalResult",
     "ToolCall",

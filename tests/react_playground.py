@@ -51,7 +51,7 @@ from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
 from austere.core.tools import ToolApprovalResult
-from austere.core.tools.builtins import build_local_provider
+from austere.core.tools.builtins import ALL_BUILTIN_TOOL_NAMES, build_local_provider
 from austere.core.tools.executor import ToolExecutor
 from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from austere.core.tools.providers import (
@@ -138,7 +138,7 @@ async def build_tool_executor(
     mcp_workspace: str | None,
 ) -> tuple[ToolExecutor, ToolProvider]:
     if tools == "local":
-        provider: ToolProvider = build_local_provider()
+        provider: ToolProvider = build_local_provider(enabled_tools=ALL_BUILTIN_TOOL_NAMES)
     elif tools == "mcp":
         configs = create_default_mcp_server_configs(
             servers=_parse_csv(mcp_servers),
