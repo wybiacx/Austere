@@ -11,15 +11,18 @@ import httpx
 from bs4 import BeautifulSoup, Comment
 from markdownify import markdownify
 
+from austere.core.tools.result import ToolResult
+
 _DEFAULT_MAX_CHARS = 20_000
 _MAX_FETCH_CHARS = 100_000
-_DEFAULT_RAW_LIMIT_BYTES = 2_000_000
-_MAX_RAW_LIMIT_BYTES = 5_000_000
+_MAX_RESPONSE_BYTES = 10_000_000
 _MAX_URL_CHARS = 2_000
 _DEFAULT_TIMEOUT_SECONDS = 10.0
 _MAX_TIMEOUT_SECONDS = 30.0
 _MAX_REDIRECTS = 5
 _USER_AGENT = "Austere web_fetch/2.0"
+_FULL_CONTENT_METADATA_KEY = "web_fetch_full_content"
+_CONTENT_TRUNCATED_METADATA_KEY = "web_fetch_content_truncated"
 _NOISE_TAGS = frozenset(
     {
         "script",
@@ -72,10 +75,6 @@ WEB_FETCH_SCHEMA = {
             "type": "boolean",
             "description": "Whether to follow same-host redirects. Cross-host redirects require an explicit fetch.",
         },
-        "raw_limit_bytes": {
-            "type": "integer",
-            "description": "Maximum raw response bytes to read before Markdown extraction. Clamped to 8192..5000000.",
-        },
     },
     "required": ["url"],
 }
@@ -91,12 +90,12 @@ class _FetchData:
     content_type: str
     content_length: str
     content: bytes
-    raw_truncated: bool
 
 
 @dataclass(frozen=True)
 class _ExtractedContent:
     text: str
+    full_text: str
     extractor: str
     extracted_characters: int
     content_truncated: bool
@@ -108,38 +107,42 @@ def web_fetch(
     max_chars: int = _DEFAULT_MAX_CHARS,
     timeout: float = _DEFAULT_TIMEOUT_SECONDS,
     follow_redirects: bool = True,
-    raw_limit_bytes: int = _DEFAULT_RAW_LIMIT_BYTES,
-) -> str:
+) -> ToolResult:
     try:
         original_url, request_url = _validate_url_input(url)
         max_chars = _clamp_int(max_chars, minimum=1, maximum=_MAX_FETCH_CHARS, name="max_chars")
         timeout = _clamp_float(timeout, minimum=1.0, maximum=_MAX_TIMEOUT_SECONDS, name="timeout")
-        raw_limit_bytes = _clamp_int(
-            raw_limit_bytes,
-            minimum=8192,
-            maximum=_MAX_RAW_LIMIT_BYTES,
-            name="raw_limit_bytes",
-        )
         fetched = _fetch(
             original_url=original_url,
             request_url=request_url,
-            raw_limit_bytes=raw_limit_bytes,
             timeout=timeout,
             follow_redirects=follow_redirects,
         )
         if not 200 <= fetched.status_code < 300:
-            return _format_http_error(fetched)
+            text = _format_http_error(fetched)
+            return ToolResult(status="error", text=text, error=text)
         extracted = _extract_content(fetched, max_chars=max_chars)
     except ValueError as exc:
-        return f"Error: {exc}"
+        text = f"Error: {exc}"
+        return ToolResult(status="error", text=text, error=str(exc))
     except httpx.TimeoutException:
-        return "Error: web fetch timed out"
+        text = "Error: web fetch timed out"
+        return ToolResult(status="timeout", text=text, error="web fetch timed out")
     except httpx.HTTPError as exc:
-        return f"Error: web fetch failed: {exc}"
+        text = f"Error: web fetch failed: {exc}"
+        return ToolResult(status="error", text=text, error=str(exc))
     except Exception as exc:
-        return f"Error: web fetch failed: {exc}"
+        text = f"Error: web fetch failed: {exc}"
+        return ToolResult(status="error", text=text, error=str(exc))
 
-    return _format_fetch_result(fetched, extracted)
+    return ToolResult(
+        status="ok",
+        text=_format_fetch_result(fetched, extracted),
+        metadata={
+            _CONTENT_TRUNCATED_METADATA_KEY: extracted.content_truncated,
+            _FULL_CONTENT_METADATA_KEY: extracted.full_text,
+        },
+    )
 
 
 def _validate_url_input(url: str) -> tuple[str, str]:
@@ -222,7 +225,6 @@ def _fetch(
     *,
     original_url: str,
     request_url: str,
-    raw_limit_bytes: int,
     timeout: float,
     follow_redirects: bool,
 ) -> _FetchData:
@@ -242,10 +244,21 @@ def _fetch(
                             "cross-host redirect requires explicit fetch\n"
                             f"URL: {current_url}\n"
                             f"Redirect-To: {redirect_to}"
-                        )
+                    )
                     current_url = redirect_to
                     continue
-                content, raw_truncated = _read_limited(response, raw_limit_bytes)
+                if not 200 <= response.status_code < 300:
+                    return _FetchData(
+                        original_url=original_url,
+                        request_url=request_url,
+                        final_url=str(response.url),
+                        status_code=response.status_code,
+                        reason_phrase=response.reason_phrase,
+                        content_type=response.headers.get("content-type", ""),
+                        content_length=response.headers.get("content-length", ""),
+                        content=b"",
+                    )
+                content = _read_response(response, _MAX_RESPONSE_BYTES)
                 return _FetchData(
                     original_url=original_url,
                     request_url=request_url,
@@ -255,7 +268,6 @@ def _fetch(
                     content_type=response.headers.get("content-type", ""),
                     content_length=response.headers.get("content-length", ""),
                     content=content,
-                    raw_truncated=raw_truncated,
                 )
 
 
@@ -275,25 +287,28 @@ def _host_key(url: str) -> str:
     return (parsed.hostname or "").rstrip(".").lower()
 
 
-def _read_limited(response: httpx.Response, byte_limit: int) -> tuple[bytes, bool]:
+def _read_response(response: httpx.Response, byte_limit: int) -> bytes:
+    content_length = _parse_content_length(response.headers.get("content-length", ""))
+    if content_length is not None and content_length > byte_limit:
+        raise ValueError(f"response exceeds web_fetch maximum response size ({byte_limit} bytes)")
     chunks: list[bytes] = []
     total = 0
-    truncated = False
     for chunk in response.iter_bytes():
         if not chunk:
             continue
-        remaining = byte_limit - total
-        if remaining <= 0:
-            truncated = True
-            break
-        if len(chunk) > remaining:
-            chunks.append(chunk[:remaining])
-            truncated = True
-            total += remaining
-            break
-        chunks.append(chunk)
         total += len(chunk)
-    return b"".join(chunks), truncated
+        if total > byte_limit:
+            raise ValueError(f"response exceeds web_fetch maximum response size ({byte_limit} bytes)")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _parse_content_length(value: str) -> int | None:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 0 else None
 
 
 def _extract_content(fetched: _FetchData, *, max_chars: int) -> _ExtractedContent:
@@ -309,6 +324,7 @@ def _extract_content(fetched: _FetchData, *, max_chars: int) -> _ExtractedConten
             )
         return _ExtractedContent(
             text=text,
+            full_text=markdown,
             extractor="html_markdown",
             extracted_characters=len(markdown),
             content_truncated=content_truncated,
@@ -319,6 +335,7 @@ def _extract_content(fetched: _FetchData, *, max_chars: int) -> _ExtractedConten
         text, content_truncated = _truncate_text(markdown, max_chars)
         return _ExtractedContent(
             text=text,
+            full_text=markdown,
             extractor="json",
             extracted_characters=len(markdown),
             content_truncated=content_truncated,
@@ -328,15 +345,17 @@ def _extract_content(fetched: _FetchData, *, max_chars: int) -> _ExtractedConten
         text, content_truncated = _truncate_text(markdown, max_chars)
         return _ExtractedContent(
             text=text,
+            full_text=markdown,
             extractor="text",
             extracted_characters=len(markdown),
             content_truncated=content_truncated,
         )
-    if not media_type and not fetched.raw_truncated and not _looks_binary(fetched.content):
+    if not media_type and not _looks_binary(fetched.content):
         markdown = _normalize_text(_decode_bytes(fetched.content, fetched.content_type))
         text, content_truncated = _truncate_text(markdown, max_chars)
         return _ExtractedContent(
             text=text,
+            full_text=markdown,
             extractor="text",
             extracted_characters=len(markdown),
             content_truncated=content_truncated,
@@ -494,8 +513,6 @@ def _format_fetch_result(fetched: _FetchData, extracted: _ExtractedContent) -> s
         f"Status: {fetched.status_code}",
         f"Content-Type: {fetched.content_type or 'unknown'}",
         f"Content-Length: {fetched.content_length or 'unknown'}",
-        f"Raw-Bytes-Read: {len(fetched.content)}",
-        f"Raw-Truncated: {str(fetched.raw_truncated).lower()}",
         f"Extractor: {extracted.extractor}",
         f"Extracted-Characters: {extracted.extracted_characters}",
         f"Content-Truncated: {str(extracted.content_truncated).lower()}",

@@ -302,11 +302,17 @@ def _web_response(method: str, url: str, status: int = 200, headers=None, conten
     return httpx.Response(status, headers=headers or {}, content=content, request=httpx.Request(method, url))
 
 
+def _web_fetch_text(*args, **kwargs) -> str:
+    result = web_fetch_module.web_fetch(*args, **kwargs)
+    assert isinstance(result, ToolResult)
+    return result.text
+
+
 def test_web_fetch_rejects_invalid_and_private_urls():
-    assert web_fetch_module.web_fetch("") == "Error: url is required"
-    assert web_fetch_module.web_fetch("file:///tmp/x").startswith("Error: url must use http or https")
-    assert "localhost URLs are not allowed" in web_fetch_module.web_fetch("https://localhost/docs")
-    assert "host IP address is not allowed" in web_fetch_module.web_fetch("https://127.0.0.1/docs")
+    assert _web_fetch_text("") == "Error: url is required"
+    assert _web_fetch_text("file:///tmp/x").startswith("Error: url must use http or https")
+    assert "localhost URLs are not allowed" in _web_fetch_text("https://localhost/docs")
+    assert "host IP address is not allowed" in _web_fetch_text("https://127.0.0.1/docs")
     for url in (
         "https://100.64.0.1/docs",
         "https://100.127.255.254/docs",
@@ -315,7 +321,7 @@ def test_web_fetch_rejects_invalid_and_private_urls():
         "https://203.0.113.1/docs",
         "https://224.0.0.1/docs",
     ):
-        assert "host IP address is not allowed" in web_fetch_module.web_fetch(url)
+        assert "host IP address is not allowed" in _web_fetch_text(url)
     for url in (
         "https://127.1/docs",
         "https://192.168.1/docs",
@@ -323,10 +329,10 @@ def test_web_fetch_rejects_invalid_and_private_urls():
         "https://0x7f.1/docs",
         "https://2130706433/docs",
     ):
-        assert "non-standard IPv4-like hosts are not allowed" in web_fetch_module.web_fetch(url)
-    assert "single-label hosts are not allowed" in web_fetch_module.web_fetch("https://printer/docs")
-    assert "local network hostnames are not allowed" in web_fetch_module.web_fetch("https://service.local/docs")
-    assert "url must not include credentials" in web_fetch_module.web_fetch("https://u:p@example.com/docs")
+        assert "non-standard IPv4-like hosts are not allowed" in _web_fetch_text(url)
+    assert "single-label hosts are not allowed" in _web_fetch_text("https://printer/docs")
+    assert "local network hostnames are not allowed" in _web_fetch_text("https://service.local/docs")
+    assert "url must not include credentials" in _web_fetch_text("https://u:p@example.com/docs")
 
 
 def test_web_fetch_allows_numeric_domain_labels(monkeypatch):
@@ -340,7 +346,7 @@ def test_web_fetch_allows_numeric_domain_labels(monkeypatch):
         ),
     )
 
-    result = web_fetch_module.web_fetch("https://v1.2.example.com/docs")
+    result = _web_fetch_text("https://v1.2.example.com/docs")
 
     assert "[Content]\nok" in result
 
@@ -356,7 +362,7 @@ def test_web_fetch_allows_global_ip_literal(monkeypatch):
         ),
     )
 
-    result = web_fetch_module.web_fetch("https://100.128.0.1/docs")
+    result = _web_fetch_text("https://100.128.0.1/docs")
 
     assert "[Content]\nok" in result
 
@@ -391,7 +397,7 @@ def test_web_fetch_filters_html_noise(monkeypatch):
         ),
     )
 
-    result = web_fetch_module.web_fetch("https://example.com/article")
+    result = _web_fetch_text("https://example.com/article")
 
     assert "Status: 200" in result
     assert "Extractor: html_markdown" in result
@@ -422,8 +428,8 @@ def test_web_fetch_formats_json_and_plain_text(monkeypatch):
 
     _install_fake_web_fetch_client(monkeypatch, handler)
 
-    json_result = web_fetch_module.web_fetch("https://example.com/json")
-    text_result = web_fetch_module.web_fetch("https://example.com/text")
+    json_result = _web_fetch_text("https://example.com/json")
+    text_result = _web_fetch_text("https://example.com/text")
 
     assert "Extractor: json" in json_result
     assert "[Content]\n```json" in json_result
@@ -433,7 +439,7 @@ def test_web_fetch_formats_json_and_plain_text(monkeypatch):
     assert "[Content]\nhello\n\nworld" in text_result
 
 
-def test_web_fetch_separates_raw_and_content_truncation(monkeypatch):
+def test_web_fetch_truncates_only_extracted_content(monkeypatch):
     _install_fake_web_fetch_client(
         monkeypatch,
         lambda method, url, follow_redirects: _web_response(
@@ -444,34 +450,35 @@ def test_web_fetch_separates_raw_and_content_truncation(monkeypatch):
         ),
     )
 
-    result = web_fetch_module.web_fetch("https://example.com/long", max_chars=5)
+    result = _web_fetch_text("https://example.com/long", max_chars=5)
 
-    assert "Raw-Truncated: false" in result
+    assert "Raw-Truncated:" not in result
+    assert "Raw-Bytes-Read:" not in result
     assert "Content-Truncated: true" in result
     assert result.endswith("abcde")
 
-    raw_result = web_fetch_module.web_fetch("https://example.com/long", max_chars=100, raw_limit_bytes=8)
-    assert "Raw-Bytes-Read: 8192" not in raw_result
-    assert "Raw-Truncated: false" in raw_result
-    assert "Content-Truncated: false" in raw_result
+    untruncated = _web_fetch_text("https://example.com/long", max_chars=100)
+    assert "Content-Truncated: false" in untruncated
 
 
-def test_web_fetch_raw_limit_can_truncate_before_markdown_extraction(monkeypatch):
+def test_web_fetch_rejects_responses_over_internal_size_limit(monkeypatch):
+    chunk = b"x" * (web_fetch_module._MAX_RESPONSE_BYTES + 1)
     _install_fake_web_fetch_client(
         monkeypatch,
         lambda method, url, follow_redirects: _web_response(
             method,
             url,
             headers={"content-type": "text/plain"},
-            content=b"x" * 9000,
+            content=chunk,
         ),
     )
 
-    result = web_fetch_module.web_fetch("https://example.com/raw", max_chars=20_000, raw_limit_bytes=8192)
+    result = _web_fetch_text("https://example.com/raw", max_chars=20_000)
 
-    assert "Raw-Bytes-Read: 8192" in result
-    assert "Raw-Truncated: true" in result
-    assert "Content-Truncated: false" in result
+    assert result == (
+        f"Error: response exceeds web_fetch maximum response size ({web_fetch_module._MAX_RESPONSE_BYTES} bytes)"
+    )
+    assert "[Content]" not in result
 
 
 def test_web_fetch_short_html_notice(monkeypatch):
@@ -485,7 +492,7 @@ def test_web_fetch_short_html_notice(monkeypatch):
         ),
     )
 
-    result = web_fetch_module.web_fetch("https://example.com/app")
+    result = _web_fetch_text("https://example.com/app")
 
     assert "Notice: Only a small amount of Markdown was extracted" in result
 
@@ -496,7 +503,7 @@ def test_web_fetch_revalidates_redirect_targets(monkeypatch):
 
     _install_fake_web_fetch_client(monkeypatch, handler)
 
-    result = web_fetch_module.web_fetch("https://example.com/redirect")
+    result = _web_fetch_text("https://example.com/redirect")
 
     assert "Error: host IP address is not allowed" in result
 
@@ -514,7 +521,7 @@ def test_web_fetch_redirect_policy_and_http_upgrade(monkeypatch):
 
     _install_fake_web_fetch_client(monkeypatch, handler)
 
-    result = web_fetch_module.web_fetch("http://example.com/start")
+    result = _web_fetch_text("http://example.com/start")
 
     assert calls == ["https://example.com/start", "https://example.com/final"]
     assert "URL: http://example.com/start" in result
@@ -531,7 +538,7 @@ def test_web_fetch_cross_host_redirect_requires_explicit_fetch(monkeypatch):
 
     _install_fake_web_fetch_client(monkeypatch, handler)
 
-    result = web_fetch_module.web_fetch("https://example.com/start")
+    result = _web_fetch_text("https://example.com/start")
 
     assert calls == ["https://example.com/start"]
     assert result.startswith("Error: cross-host redirect requires explicit fetch")
@@ -549,20 +556,63 @@ def test_web_fetch_reports_http_network_and_binary_errors(monkeypatch):
             content=b"missing",
         ),
     )
-    assert web_fetch_module.web_fetch("https://example.com/missing").startswith("Error: web fetch returned HTTP 404")
+    assert _web_fetch_text("https://example.com/missing").startswith("Error: web fetch returned HTTP 404")
 
     def binary_handler(method, url, follow_redirects):
         return _web_response(method, url, headers={"content-type": "application/octet-stream"}, content=b"\x00\x01")
 
     _install_fake_web_fetch_client(monkeypatch, binary_handler)
-    assert "unsupported or binary content type" in web_fetch_module.web_fetch("https://example.com/file")
+    assert "unsupported or binary content type" in _web_fetch_text("https://example.com/file")
 
     def failing_client(headers, timeout):
         request = httpx.Request("GET", "https://example.com/fail")
         raise httpx.ConnectError("boom", request=request)
 
     monkeypatch.setattr(web_fetch_module.httpx, "Client", failing_client)
-    assert web_fetch_module.web_fetch("https://example.com/fail").startswith("Error: web fetch failed: boom")
+    assert _web_fetch_text("https://example.com/fail").startswith("Error: web fetch failed: boom")
+
+
+def test_web_fetch_large_error_response_preserves_http_status(monkeypatch):
+    content = b"x" * (web_fetch_module._MAX_RESPONSE_BYTES + 1)
+    _install_fake_web_fetch_client(
+        monkeypatch,
+        lambda method, url, follow_redirects: _web_response(
+            method,
+            url,
+            status=500,
+            headers={"content-type": "text/plain", "content-length": str(len(content))},
+            content=content,
+        ),
+    )
+
+    result = _web_fetch_text("https://example.com/error")
+
+    assert result.startswith("Error: web fetch returned HTTP 500")
+    assert "response exceeds web_fetch maximum response size" not in result
+
+
+def test_web_fetch_large_unfollowed_redirect_response_preserves_redirect_status(monkeypatch):
+    content = b"x" * (web_fetch_module._MAX_RESPONSE_BYTES + 1)
+    _install_fake_web_fetch_client(
+        monkeypatch,
+        lambda method, url, follow_redirects: _web_response(
+            method,
+            url,
+            status=302,
+            headers={
+                "content-type": "text/html",
+                "content-length": str(len(content)),
+                "location": "/next",
+            },
+            content=content,
+        ),
+    )
+
+    result = _web_fetch_text("https://example.com/start", follow_redirects=False)
+
+    assert result.startswith("Error: web fetch returned HTTP 302")
+    assert "Redirect-To: see response Location header" in result
+    assert "response exceeds web_fetch maximum response size" not in result
 
 
 def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_path):
@@ -901,6 +951,98 @@ def test_tool_output_store_avoids_sanitized_invocation_id_collisions(tmp_path):
     assert len(first.path.name) == len("tool-output-") + 12 + len(".txt")
     assert first.path.read_text(encoding="utf-8") == "first"
     assert second.path.read_text(encoding="utf-8") == "second"
+
+
+@pytest.mark.asyncio
+async def test_executor_persists_truncated_web_fetch_content_for_read_file(tmp_path, monkeypatch):
+    full_content = "\n".join(f"line {index:03d} {'z' * 20}" for index in range(1, 40))
+    _install_fake_web_fetch_client(
+        monkeypatch,
+        lambda method, url, follow_redirects: _web_response(
+            method,
+            url,
+            headers={"content-type": "text/plain"},
+            content=full_content.encode(),
+        ),
+    )
+    provider = LocalToolProvider()
+    provider.register(
+        "web_fetch",
+        "Fetch URL.",
+        web_fetch_module.WEB_FETCH_SCHEMA,
+        web_fetch_module.web_fetch,
+        risk=RiskLevel.NETWORK,
+    )
+    journal = InMemoryToolInvocationJournal()
+    output_store = ToolOutputStore(tmp_path / "runs")
+    executor = ToolExecutor(provider, journal=journal, output_store=output_store)
+    invocation = ToolInvocation(
+        tool_name="web_fetch",
+        arguments={"url": "https://example.com/long", "max_chars": 50},
+        run_id="run_web_fetch_output",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+    invocation_id = build_invocation_id(
+        run_id=invocation.run_id,
+        step_id=invocation.step_id,
+        tool_call_id=invocation.tool_call_id,
+        batch_index=0,
+    )
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id=invocation.run_id,
+            step_id=invocation.step_id,
+            node_id=invocation.node_id,
+            tool_call_id=invocation.tool_call_id,
+            batch_index=0,
+            tool_name=invocation.tool_name,
+            arguments=invocation.arguments,
+        )
+    )
+
+    outcome = await executor.execute(invocation, invocation_id=invocation_id)
+
+    assert "Content-Truncated: true" in outcome.result.text
+    assert "\n\n[Truncation]\n" in outcome.result.text
+    assert "Full web_fetch content saved at: austere://tool-output/web-fetch-output-" in outcome.result.text
+    assert "Content was truncated around line" in outcome.result.text
+    metadata = outcome.result.metadata
+    assert metadata["output_truncated_for_context"] is True
+    assert metadata["continue_read_offset"] == metadata["truncation_line"]
+    full_path = metadata["full_output_path"]
+    full_uri = metadata["full_output_uri"]
+    assert full_uri.startswith("austere://tool-output/web-fetch-output-")
+    assert full_path not in outcome.result.text
+    stored_text = open(full_path, encoding="utf-8").read()
+    assert stored_text == full_content
+    assert "[Fetch]" not in stored_text
+    assert "web_fetch_full_content" not in metadata
+    assert "web_fetch_content_truncated" not in metadata
+    record = journal.get(invocation_id)
+    assert record is not None
+    assert record.result is not None
+    assert "web_fetch_full_content" not in record.result.metadata
+    assert "web_fetch_content_truncated" not in record.result.metadata
+    assert record.result.data is None
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=output_store,
+        current_run_id=lambda: invocation.run_id,
+    )
+    filesystem_provider = build_first_party_provider(
+        FirstPartyToolConfig(tool_mode="host", workspace=[str(workspace)], resource_resolver=resolver)
+    )
+    read_result = await filesystem_provider.invoke(
+        "read_file",
+        {"file_path": full_uri, "offset": metadata["continue_read_offset"], "limit": 2},
+    )
+    expected_line = full_content.splitlines()[metadata["continue_read_offset"] - 1]
+    assert expected_line in read_result.text
 
 
 def test_tool_output_resource_resolver_validates_and_resolves_current_run(tmp_path):

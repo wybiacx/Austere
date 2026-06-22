@@ -42,6 +42,8 @@ logger = logging.getLogger(__name__)
 _EXECUTION_CONTEXT_OUTPUT_LIMIT = 50_000
 _PERSISTED_FOREGROUND_OUTPUT_TOOLS = frozenset({"bash", "shell"})
 _PERSISTED_BACKGROUND_OUTPUT_TOOLS = frozenset({"bash_output", "shell_output"})
+_WEB_FETCH_FULL_CONTENT_METADATA_KEY = "web_fetch_full_content"
+_WEB_FETCH_CONTENT_TRUNCATED_METADATA_KEY = "web_fetch_content_truncated"
 
 
 def _line_column_at_offset(text: str, offset: int) -> tuple[int, int]:
@@ -73,6 +75,12 @@ def _background_output_text(status: str, output: str) -> str:
     return f"status: {status}\noutput:\n{output}"
 
 
+def _extract_web_fetch_visible_content(text: str) -> str:
+    if "[Content]" not in text:
+        return ""
+    return text.split("[Content]", 1)[1].lstrip("\n")
+
+
 def _tool_output_label(tool_name: str) -> str:
     label = tool_name.replace("_", "-").strip("-")
     if not label:
@@ -80,6 +88,18 @@ def _tool_output_label(tool_name: str) -> str:
     if not label.endswith("-output"):
         label = f"{label}-output"
     return label
+
+
+def _web_fetch_truncation_text(text: str, *, path: str, line: int) -> str:
+    if path:
+        message = (
+            f"Full web_fetch content saved at: {path}"
+            f"\nContent was truncated around line {line}. "
+            f"Continue with read_file from offset={line} using a limit appropriate to the task."
+        )
+    else:
+        message = "Full web_fetch content could not be saved to a durable run output file."
+    return f"{text}\n\n[Truncation]\n{message}"
 
 
 class ToolExecutor:
@@ -573,6 +593,9 @@ class ToolExecutor:
         *,
         invocation_id: str | None,
     ) -> tuple[ToolResult, ToolResult]:
+        if invocation.tool_name == "web_fetch":
+            return self._prepare_web_fetch_result(invocation, result, invocation_id=invocation_id)
+
         if invocation.tool_name in _PERSISTED_BACKGROUND_OUTPUT_TOOLS:
             return self._prepare_background_output_result(invocation, result, invocation_id=invocation_id)
 
@@ -626,6 +649,67 @@ class ToolExecutor:
             line=line,
             column=column,
         )
+        context_result = replace(result, text=visible_text, data=None, metadata=metadata)
+        journal_result = replace(result, text=visible_text, data=None, metadata=metadata)
+        return context_result, journal_result
+
+    def _prepare_web_fetch_result(
+        self,
+        invocation: ToolInvocation,
+        result: ToolResult,
+        *,
+        invocation_id: str | None,
+    ) -> tuple[ToolResult, ToolResult]:
+        full_content = result.metadata.get(_WEB_FETCH_FULL_CONTENT_METADATA_KEY)
+        content_truncated = result.metadata.get(_WEB_FETCH_CONTENT_TRUNCATED_METADATA_KEY) is True
+        metadata = {
+            key: value
+            for key, value in result.metadata.items()
+            if key not in {_WEB_FETCH_FULL_CONTENT_METADATA_KEY, _WEB_FETCH_CONTENT_TRUNCATED_METADATA_KEY}
+        }
+        if not content_truncated or not isinstance(full_content, str):
+            clean_result = replace(result, data=None, metadata=metadata)
+            return clean_result, clean_result
+
+        metadata.update(
+            {
+                "output_truncated_for_context": True,
+                "visible_output_chars": len(result.text),
+            }
+        )
+        stored_path = ""
+        stored_uri = ""
+        if self.output_store is not None and invocation_id:
+            try:
+                stored = self.output_store.write_text(
+                    run_id=invocation.run_id,
+                    invocation_id=invocation_id,
+                    text=full_content,
+                    label=_tool_output_label(invocation.tool_name),
+                )
+            except Exception as exc:
+                metadata["full_output_persist_error"] = str(exc)
+            else:
+                stored_path = str(stored.path)
+                stored_uri = stored.uri
+                metadata.update(
+                    {
+                        "full_output_uri": stored_uri,
+                        "full_output_path": stored_path,
+                        "full_output_chars": stored.chars,
+                        "full_output_sha256": stored.sha256,
+                    }
+                )
+
+        line, column = _line_column_at_offset(full_content, len(_extract_web_fetch_visible_content(result.text)))
+        metadata.update(
+            {
+                "truncation_line": line,
+                "truncation_column": column,
+                "continue_read_offset": line,
+            }
+        )
+        visible_text = _web_fetch_truncation_text(result.text, path=stored_uri or stored_path, line=line)
         context_result = replace(result, text=visible_text, data=None, metadata=metadata)
         journal_result = replace(result, text=visible_text, data=None, metadata=metadata)
         return context_result, journal_result

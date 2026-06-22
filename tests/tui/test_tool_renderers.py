@@ -783,8 +783,6 @@ def test_web_fetch_result_is_compact_summary(recording_console):
         "Status: 200\n"
         "Content-Type: text/html; charset=utf-8\n"
         "Content-Length: 5000\n"
-        "Raw-Bytes-Read: 2048\n"
-        "Raw-Truncated: true\n"
         "Extractor: html_markdown\n"
         "Extracted-Characters: 120\n"
         "Content-Truncated: true\n"
@@ -794,7 +792,7 @@ def test_web_fetch_result_is_compact_summary(recording_console):
     )
     ctx = ToolRenderContext(name="web_fetch", status="ok", result_text=text)
     out = _render_to_text(recording_console, get_renderer("web_fetch").render_result(ctx))
-    assert "tool · web_fetch · ok · 200 · extracted 120 chars · raw truncated · content truncated" in out
+    assert "tool · web_fetch · ok · 200 · extracted 120 chars · content truncated" in out
     assert "source · www.example.com" in out
     assert "type · text/html; charset=utf-8" in out
     assert "notice · Only a small amount of Markdown was extracted." in out

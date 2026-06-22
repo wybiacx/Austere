@@ -642,11 +642,8 @@ class WebFetchRenderer(ToolRenderer):
         status = summary.get("Status", "")
         content_type = summary.get("Content-Type", "")
         characters = summary.get("Extracted-Characters", "")
-        raw_truncated = summary.get("Raw-Truncated", "").lower() == "true"
         content_truncated = summary.get("Content-Truncated", "").lower() == "true"
         extra_parts = [part for part in (status, f"extracted {characters} chars" if characters else "") if part]
-        if raw_truncated:
-            extra_parts.append("raw truncated")
         if content_truncated:
             extra_parts.append("content truncated")
         head = status_line("ok", "web_fetch", extra=f" {GLYPHS['label_sep']} ".join(extra_parts))

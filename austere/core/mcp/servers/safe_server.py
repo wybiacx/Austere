@@ -79,7 +79,6 @@ def web_fetch(
     max_chars: int = 20_000,
     timeout: float = 10.0,
     follow_redirects: bool = True,
-    raw_limit_bytes: int = 2_000_000,
 ) -> str:
     """Fetch an HTTP(S) URL and return Markdown with diagnostic metadata.
 
@@ -92,16 +91,13 @@ def web_fetch(
         timeout: Request timeout in seconds, clamped to 1..30.
         follow_redirects: Whether to follow same-host redirects. Cross-host redirects
             require an explicit fetch.
-        raw_limit_bytes: Maximum raw response bytes to read before Markdown extraction,
-            clamped to 8192..5000000.
     """
     return _web_fetch(
         url=url,
         max_chars=max_chars,
         timeout=timeout,
         follow_redirects=follow_redirects,
-        raw_limit_bytes=raw_limit_bytes,
-    )
+    ).text
 
 
 # ── shared tool wrappers ───────────────────────────────────────────────────────────
