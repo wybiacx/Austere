@@ -705,6 +705,7 @@ class TerminalFrontend:
             exec_region=self._exec_region,
             cycle_approval_mode=self.cycle_approval_mode,
         )
+        get_display().set_redraw_hook(self._controller.invalidate)
         # raw=True: Rich already emits its own ANSI (force_terminal). With
         # raw=False the proxy would re-encode those escapes as literal text.
         with patch_stdout(raw=True):
@@ -714,6 +715,7 @@ class TerminalFrontend:
             finally:
                 self._end_turn()
                 await self._controller.stop()
+                get_display().set_redraw_hook(None)
                 self._controller = None
 
     @asynccontextmanager

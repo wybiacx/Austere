@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import random
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from rich.text import Text
@@ -46,6 +47,7 @@ from austere.tui.theme import GLYPHS
 
 _STREAM_STATUS_ROTATE_SECONDS = 10.0
 _STREAM_TRANSCRIPT_FLUSH_INTERVAL = 0.30
+_TOOL_OUTPUT_REDRAW_INTERVAL = 0.05
 _TOOL_TAIL_LINES = 8
 _STREAM_STATUS_WORDS = (
     "scribbling",
@@ -90,10 +92,16 @@ class DisplayManager:
         self._pending_blank_separator = False
         self._deferred_markdown_chunks: list[str] = []
         self._last_transcript_flush: float | None = None
+        self._redraw_hook: Callable[[], None] | None = None
+        self._last_tool_redraw: float | None = None
 
     @property
     def mode(self) -> str:
         return self._mode
+
+    def set_redraw_hook(self, hook: Callable[[], None] | None) -> None:
+        """Register the frontend's invalidate so tool deltas can nudge a redraw."""
+        self._redraw_hook = hook
 
     # ── thinking ───────────────────────────────────────────────────────────
 
@@ -145,6 +153,25 @@ class DisplayManager:
             self._mode = "tool_output"
         self._tool_output_name = name
         self._tool_output_lines = list(lines)
+        self._request_tool_redraw()
+
+    def _request_tool_redraw(self) -> None:
+        """Throttled invalidate so the tool-output tail tracks deltas tightly.
+
+        The turn ticker still repaints as a backstop; this only closes the gap
+        between a delta arriving and the toolbar tail updating, without raising
+        the global redraw cadence.
+        """
+        if self._redraw_hook is None:
+            return
+        now = time.monotonic()
+        if (
+            self._last_tool_redraw is not None
+            and now - self._last_tool_redraw < _TOOL_OUTPUT_REDRAW_INTERVAL
+        ):
+            return
+        self._last_tool_redraw = now
+        self._redraw_hook()
 
     # ── transitions ────────────────────────────────────────────────────────
 

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from austere.tui import display as display_module
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.display import (
     _STREAM_STATUS_WORDS,
     _STREAM_TRANSCRIPT_FLUSH_INTERVAL,
+    _TOOL_OUTPUT_REDRAW_INTERVAL,
     _TOOL_TAIL_LINES,
     DisplayManager,
     _choose_stream_status_word,
@@ -143,6 +145,34 @@ def test_tool_output_lines_status_and_tail():
     dm.hide()
     assert dm.tool_tail() is None
     assert dm.status_line() is None
+
+
+def test_tool_output_redraw_hook_is_throttled(monkeypatch):
+    dm = DisplayManager()
+    calls: list[int] = []
+    dm.set_redraw_hook(lambda: calls.append(1))
+
+    clock = {"now": 100.0}
+    monkeypatch.setattr(display_module.time, "monotonic", lambda: clock["now"])
+
+    # First delta always redraws; rapid follow-ups inside the window are coalesced.
+    dm.show_tool_output_lines("bash", [("stdout", "a")])
+    dm.show_tool_output_lines("bash", [("stdout", "ab")])
+    clock["now"] += _TOOL_OUTPUT_REDRAW_INTERVAL / 2
+    dm.show_tool_output_lines("bash", [("stdout", "abc")])
+    assert len(calls) == 1
+
+    # Past the throttle window the next delta redraws again.
+    clock["now"] += _TOOL_OUTPUT_REDRAW_INTERVAL
+    dm.show_tool_output_lines("bash", [("stdout", "abcd")])
+    assert len(calls) == 2
+
+
+def test_tool_output_redraw_hook_noop_without_hook():
+    dm = DisplayManager()
+    # No hook registered: updating the tail must not raise.
+    dm.show_tool_output_lines("bash", [("stdout", "a")])
+    assert dm.mode == "tool_output"
 
 
 def test_stream_status_does_not_include_raw_markdown_body(recording_console):
