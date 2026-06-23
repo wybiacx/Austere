@@ -209,6 +209,8 @@ master 拿到所有交付后,逐个判断 git node 是否达成要求:
 - 不新增任何 graph 节点。纯实验,目的是在投入前把命门 de-risk。
 - **验证**:压缩报告是否够 master/人剪掉坏方向、选下一步?失败分支的障碍地图是否真的有信息量?
 
+实验记录:`doc/experiments/stage0_remote_bash.md` 记录了一次 remote-bash 项目上的 Stage 0 离线验证。结论是通过:三个子分支的 evidence 经蒸馏后足以指导剪枝和下一轮整合,且“干净心智 + 提纯先验”的整合分支最终达到 `cargo test` 72 passed、`cargo fmt --check` 和 `cargo clippy -- -D warnings` 通过。
+
 ### Stage 1 —— 单分支闭环(N=1):派发 → 验收 → merge / 再委派
 
 最小的真实循环,**不并行**。master 派**一个**子 agent 进 worktree 干活,跑**验收 gate**,然后 merge 或带经验再委派。
