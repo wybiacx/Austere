@@ -31,6 +31,7 @@ class GraphMetadata:
         if not isinstance(metadata, dict):
             raise TypeError("GraphMetadata.from_dict() requires a dict or None")
         allowed = {field.name for field in fields(cls)}
+        # Graph metadata is strict; forward compatibility is gated by snapshot schema version bumps.
         unknown = set(metadata) - allowed
         if unknown:
             keys = ", ".join(sorted(unknown))

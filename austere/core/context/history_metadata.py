@@ -73,6 +73,7 @@ class HistoryMetadata:
 
     @classmethod
     def from_dict(cls, metadata: dict[str, Any] | None) -> HistoryMetadata:
+        # History metadata is a sparse annotation layer; unknown keys are ignored so older snapshots stay readable.
         source = dict(metadata or {})
         return cls(
             run_id=_string(source.get(HistoryMetadataKey.RUN_ID.value)),
@@ -113,6 +114,7 @@ class HistoryMetadata:
         return self.react_context
 
     def merge(self, overlay: HistoryMetadata | None) -> HistoryMetadata:
+        """Apply overlay's non-default fields; default values do not clear existing metadata."""
         if overlay is None:
             return self
         values: dict[str, Any] = {}
