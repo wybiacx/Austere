@@ -13,6 +13,7 @@ wheels/
 
 .env
 .austere/*.local.json
+config/*.local.json
 .pytest_cache/
 .ruff_cache/
 .claude/

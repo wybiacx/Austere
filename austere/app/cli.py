@@ -8,7 +8,7 @@ Usage:
   austere --resume <run-id>           # load a specific saved run
   austere --run-store memory            # use in-memory persistence (no disk)
   austere --workspace /foo,/bar        # custom workspace paths
-  austere --mcp-config ./mcp.servers.json  # add external MCP servers
+  austere --mcp-config config/mcp.local.json  # add external MCP servers
   austere --token-budget 32000 --compact-threshold 0.7
 """
 

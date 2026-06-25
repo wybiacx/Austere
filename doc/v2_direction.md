@@ -79,7 +79,7 @@ uv run python -m austere
 uv run python -m austere --resume
 uv run python -m austere --resume <RUN_ID>
 uv run python -m austere --tool-mode sandbox
-uv run python -m austere --mcp-config config/mcp.servers.json
+uv run python -m austere --mcp-config config/mcp.local.json
 uv run python -m austere --provider openrouter
 uv run python -m austere --provider local --model Qwen3.6-27B
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV

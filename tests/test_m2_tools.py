@@ -2753,6 +2753,33 @@ def test_m2_mcp_server_config_from_mapping_allows_http_without_command():
     assert config.url == "http://127.0.0.1:8081/mcp"
 
 
+def test_m2_mcp_server_config_from_mapping_allows_sse_without_command():
+    config = MCPServerConfig.from_mapping(
+        {
+            "name": "remote-bash",
+            "transport": "sse",
+            "url": "http://127.0.0.1:9020/sse",
+        }
+    )
+
+    assert config.command == ""
+    assert config.transport == "sse"
+    assert config.url == "http://127.0.0.1:9020/sse"
+    assert config.trust_env is False
+
+
+def test_m2_mcp_server_config_from_mapping_rejects_non_bool_trust_env():
+    with pytest.raises(ValueError, match="trust_env"):
+        MCPServerConfig.from_mapping(
+            {
+                "name": "remote-bash",
+                "transport": "sse",
+                "url": "http://127.0.0.1:9020/sse",
+                "trust_env": "false",
+            }
+        )
+
+
 @pytest.mark.asyncio
 async def test_m2_mcp_provider_uses_server_default_risk_for_discovered_tools():
     session = FakeMCPSession()
@@ -2888,6 +2915,203 @@ async def test_m2_mcp_provider_connect_discovers_tools_and_closes(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_m2_mcp_provider_connects_to_sse_server_and_discovers_tools(monkeypatch):
+    captured = {}
+    closed = {"sse": False, "session": False}
+
+    class FakeSSEContext:
+        async def __aenter__(self):
+            return "sse-read", "sse-write"
+
+        async def __aexit__(self, exc_type, exc, tb):
+            closed["sse"] = True
+
+    class FakeClientSession:
+        def __init__(self, read, write):
+            captured["session_args"] = (read, write)
+            self.calls = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            closed["session"] = True
+
+        async def initialize(self):
+            captured["initialized"] = True
+
+        async def list_tools(self):
+            return SimpleNamespace(
+                tools=[
+                    SimpleNamespace(
+                        name="execute_command",
+                        description="Execute command.",
+                        inputSchema={"type": "object", "properties": {"command": {"type": "string"}}},
+                    )
+                ]
+            )
+
+        async def call_tool(self, name: str, arguments: dict):
+            self.calls.append((name, arguments))
+            return SimpleNamespace(content=[SimpleNamespace(text="remote-ok")], isError=False)
+
+    def fake_sse_client(url, *, headers=None, httpx_client_factory=None):
+        captured["sse_args"] = (url, headers)
+        captured["httpx_client_factory"] = httpx_client_factory
+        return FakeSSEContext()
+
+    monkeypatch.setattr("austere.core.tools.providers.mcp.sse_client", fake_sse_client)
+    monkeypatch.setattr("austere.core.tools.providers.mcp.ClientSession", FakeClientSession)
+
+    provider = MCPToolProvider(
+        [
+            MCPServerConfig(
+                name="remote-bash",
+                transport="sse",
+                url="http://127.0.0.1:9020/sse",
+                headers={"Authorization": "Bearer test"},
+                default_risk=RiskLevel.RUNS_CODE,
+            )
+        ]
+    )
+    await provider.connect()
+
+    definitions = provider.list()
+    assert definitions[0].name == "execute_command"
+    assert definitions[0].risk == RiskLevel.RUNS_CODE
+    assert captured["sse_args"] == ("http://127.0.0.1:9020/sse", {"Authorization": "Bearer test"})
+    assert captured["session_args"] == ("sse-read", "sse-write")
+    assert captured["initialized"] is True
+    client = captured["httpx_client_factory"](headers={"Authorization": "Bearer test"})
+    try:
+        assert client.trust_env is False
+    finally:
+        await client.aclose()
+    result = await provider.invoke("execute_command", {"command": "echo ok"})
+    assert result.status == "ok"
+    assert result.text == "remote-ok"
+
+    await provider.close()
+    assert closed == {"sse": True, "session": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exc", "message"),
+    [
+        (
+            ExceptionGroup("unhandled errors in a TaskGroup", [httpx.ConnectError("refused")]),
+            "Cannot reach MCP server 'remote-bash'",
+        ),
+        (
+            ExceptionGroup("unhandled errors in a TaskGroup", [httpx.ReadTimeout("timed out")]),
+            "Timed out connecting to MCP server 'remote-bash'",
+        ),
+        (
+            ExceptionGroup(
+                "unhandled errors in a TaskGroup",
+                [
+                    httpx.HTTPStatusError(
+                        "Unauthorized",
+                        request=httpx.Request("GET", "http://127.0.0.1:9020/sse"),
+                        response=httpx.Response(
+                            401,
+                            request=httpx.Request("GET", "http://127.0.0.1:9020/sse"),
+                        ),
+                    )
+                ],
+            ),
+            "requires authentication",
+        ),
+        (
+            ExceptionGroup(
+                "unhandled errors in a TaskGroup",
+                [
+                    httpx.HTTPStatusError(
+                        "Bad Gateway",
+                        request=httpx.Request("GET", "http://127.0.0.1:9020/sse"),
+                        response=httpx.Response(
+                            502,
+                            request=httpx.Request("GET", "http://127.0.0.1:9020/sse"),
+                        ),
+                    )
+                ],
+            ),
+            "returned HTTP 502",
+        ),
+    ],
+)
+async def test_m2_mcp_provider_normalizes_sse_connect_errors(monkeypatch, exc, message):
+    class FailingSSEContext:
+        async def __aenter__(self):
+            raise exc
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+    monkeypatch.setattr(
+        "austere.core.tools.providers.mcp.sse_client",
+        lambda *args, **kwargs: FailingSSEContext(),
+    )
+
+    provider = MCPToolProvider(
+        [
+            MCPServerConfig(
+                name="remote-bash",
+                transport="sse",
+                url="http://127.0.0.1:9020/sse",
+            )
+        ]
+    )
+
+    with pytest.raises(RuntimeError, match=message):
+        await provider.connect()
+
+    assert provider.connected is False
+
+
+@pytest.mark.asyncio
+async def test_m2_mcp_provider_streamable_http_honors_trust_env(monkeypatch):
+    captured = {}
+
+    class FailingHTTPContext:
+        async def __aenter__(self):
+            raise ExceptionGroup("unhandled errors in a TaskGroup", [httpx.ConnectError("refused")])
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return None
+
+    def fake_streamable_http_client(url, *, http_client=None):
+        captured["url"] = url
+        captured["trust_env"] = http_client.trust_env
+        return FailingHTTPContext()
+
+    monkeypatch.setattr(
+        "austere.core.tools.providers.mcp.streamable_http_client",
+        fake_streamable_http_client,
+    )
+
+    provider = MCPToolProvider(
+        [
+            MCPServerConfig(
+                name="remote-filesystem",
+                transport="streamable-http",
+                url="http://127.0.0.1:59999/mcp",
+                trust_env=True,
+            )
+        ]
+    )
+
+    with pytest.raises(RuntimeError, match="Cannot reach MCP server 'remote-filesystem'"):
+        await provider.connect()
+
+    assert captured == {
+        "url": "http://127.0.0.1:59999/mcp",
+        "trust_env": True,
+    }
+
+
+@pytest.mark.asyncio
 async def test_m2_mcp_provider_unwraps_http_connect_error_from_exception_group(monkeypatch):
     class FailingHTTPContext:
         async def __aenter__(self):
@@ -3009,6 +3233,37 @@ def test_m2_load_mcp_server_configs_loads_multiple_servers_with_independent_auth
     ]
     assert configs[0].default_risk == RiskLevel.WRITES_FS
     assert configs[1].default_risk == RiskLevel.RUNS_CODE
+
+
+def test_m2_load_mcp_server_configs_loads_sse_server_with_bearer_auth(monkeypatch, tmp_path):
+    monkeypatch.setenv("MCP_BASH_TOKEN", "bash-token")
+    config_path = tmp_path / "mcp.servers.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "servers": [
+                    {
+                        "name": "remote-bash",
+                        "transport": "sse",
+                        "url": "http://127.0.0.1:9020/sse",
+                        "default_risk": "runs_code",
+                        "trust_env": True,
+                        "auth": {"type": "bearer", "token_env": "MCP_BASH_TOKEN"},
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    configs = load_mcp_server_configs(config_path)
+
+    assert configs[0].name == "remote-bash"
+    assert configs[0].transport == "sse"
+    assert configs[0].url == "http://127.0.0.1:9020/sse"
+    assert configs[0].headers == {"Authorization": "Bearer bash-token"}
+    assert configs[0].default_risk == RiskLevel.RUNS_CODE
+    assert configs[0].trust_env is True
 
 
 def test_m2_load_mcp_server_configs_loads_mixed_stdio_and_http(monkeypatch, tmp_path):
@@ -3206,9 +3461,14 @@ def test_m2_load_mcp_server_configs_rejects_unsupported_auth_type(tmp_path):
 @pytest.mark.parametrize(
     ("server", "error"),
     [
-        ({"name": "remote", "transport": "sse", "url": "http://127.0.0.1:8081/mcp"}, "unsupported transport"),
+        ({"name": "remote", "transport": "websocket", "url": "http://127.0.0.1:8081/mcp"}, "unsupported transport"),
         ({"name": "safe", "transport": "stdio"}, "must define 'command'"),
         ({"name": "remote", "transport": "streamable-http"}, "must define 'url'"),
+        ({"name": "remote", "transport": "sse"}, "must define 'url'"),
+        (
+            {"name": "remote", "transport": "sse", "url": "http://127.0.0.1:9020/sse", "trust_env": "false"},
+            "trust_env",
+        ),
     ],
 )
 def test_m2_load_mcp_server_configs_validates_server_shape(tmp_path, server, error):

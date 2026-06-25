@@ -126,7 +126,7 @@ uv run --project path/to/Austere austere
 ```bash
 --tool-mode host|sandbox          # 内建工具模式，默认 host（workspace = 当前目录）
 --workspace /foo,/bar             # 自定义 host 模式 workspace
---mcp-config ./mcp.servers.json   # 追加外部 MCP（stdio + streamable-http）
+--mcp-config config/mcp.local.json # 追加外部 MCP（stdio + streamable-http + SSE）
 --trust                           # 标记执行工具为 trusted；不是安全边界
 --no-memory                       # 关闭 austere://memory 资源与 memory 指令注入
 --token-budget <TOKENS>           # 触发 compact 的 token 预算；DeepSeek/Anthropic 默认 1M，其它 200K

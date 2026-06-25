@@ -59,13 +59,15 @@ def _parse_user_server_config(server: dict[str, Any], index: int) -> MCPServerCo
         raise ValueError(f"MCP server at index {index} must define a non-empty string 'name'.")
 
     transport = server.get("transport")
-    if transport not in {"stdio", "streamable-http"}:
+    if transport not in {"stdio", "streamable-http", "sse"}:
         raise ValueError(f"MCP server {name!r} has unsupported transport: {transport!r}")
 
     if transport == "stdio" and not server.get("command"):
         raise ValueError(f"MCP stdio server {name!r} must define 'command'.")
-    if transport == "streamable-http" and not server.get("url"):
-        raise ValueError(f"MCP streamable-http server {name!r} must define 'url'.")
+    if transport in {"streamable-http", "sse"} and not server.get("url"):
+        raise ValueError(f"MCP {transport} server {name!r} must define 'url'.")
+    if "trust_env" in server and not isinstance(server["trust_env"], bool):
+        raise ValueError(f"MCP server {name!r} field 'trust_env' must be a boolean.")
 
     parsed = dict(server)
     parsed["default_risk"] = server.get("default_risk", RiskLevel.DANGEROUS)

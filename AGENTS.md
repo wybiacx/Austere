@@ -34,7 +34,7 @@ uv run python scripts/clean_build.py --include-dist
 uv run python -m austere
 uv run python -m austere --resume [RUN_ID|latest]
 uv run python -m austere --tool-mode sandbox
-uv run python -m austere --mcp-config config/mcp.servers.json
+uv run python -m austere --mcp-config config/mcp.local.json
 uv run python -m austere --provider openrouter
 uv run python -m austere --provider anthropic
 uv run python -m austere --provider openai

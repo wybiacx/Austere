@@ -1,15 +1,24 @@
 # MCP Server Config Examples
 
-`mcp.servers.json` is strict JSON, so it cannot contain comments. Keep examples and notes here, and keep the JSON file parseable.
+MCP server config files are strict JSON, so they cannot contain comments. Keep
+examples and notes here, and keep JSON files parseable.
 
-The checked-in `mcp.servers.json` is intentionally an empty skeleton. Austere
-already starts with first-party safe, filesystem, and execution tools; external
-MCP tools are appended only when this file contains server entries.
+`mcp.server.json.example` is the checked-in empty template. Personal or
+network-specific configuration belongs in `mcp.local.json`, which is ignored by
+git. Copy one of the stdio, streamable-http, or SSE snippets below into your
+local config only for servers you actually run.
 
-Run after adding external, non-overlapping MCP tools:
+Austere already starts with first-party safe, filesystem, and execution tools;
+external MCP tools are appended only when the config passed to `--mcp-config`
+contains server entries.
+
+Create a local config, edit it, and keep only server entries that are reachable
+in your environment:
 
 ```bash
-austere --mcp-config config/mcp.servers.json
+cp config/mcp.server.json.example config/mcp.local.json
+$EDITOR config/mcp.local.json
+austere --mcp-config config/mcp.local.json
 ```
 
 External MCP tool names share the same model-visible namespace as first-party
@@ -64,6 +73,59 @@ schemas.
       "headers": {
         "X-Workspace": "austere"
       }
+    }
+  ]
+}
+```
+
+## SSE With Bearer Auth
+
+Use this for legacy MCP SSE servers that expose a long-lived `/sse` endpoint and
+send JSON-RPC requests to the server-provided `/messages?...` endpoint. For
+example, `remote-bash` can be reached this way over plain HTTP or a trusted
+network tunnel:
+
+```json
+{
+  "servers": [
+    {
+      "name": "remote-bash",
+      "transport": "sse",
+      "url": "http://127.0.0.1:9020/sse",
+      "default_risk": "runs_code",
+      "trust_env": false,
+      "auth": {
+        "type": "bearer",
+        "token_env": "MCP_BASH_TOKEN"
+      }
+    }
+  ]
+}
+```
+
+`cert_sha256` certificate pinning is not implemented by Austere yet. Do not add
+that field expecting it to affect TLS verification; use HTTP on a trusted
+network path or a tunnel until TLS pinning is added.
+
+## HTTP Proxy Environment
+
+For `streamable-http` and `sse` transports, Austere ignores proxy-related
+environment variables by default (`trust_env: false`). This avoids accidentally
+sending localhost, private network, or bearer-authenticated MCP traffic through
+`HTTP_PROXY`, `HTTPS_PROXY`, or similar shell environment settings.
+
+Set `trust_env` to `true` only when the MCP server is intentionally reached
+through a trusted proxy:
+
+```json
+{
+  "servers": [
+    {
+      "name": "proxied-tools",
+      "transport": "streamable-http",
+      "url": "https://mcp.example.com/mcp",
+      "default_risk": "dangerous",
+      "trust_env": true
     }
   ]
 }

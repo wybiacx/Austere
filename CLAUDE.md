@@ -23,7 +23,7 @@ uv run python scripts/clean_build.py --include-dist
 uv run python -m austere                                # default: deepseek + plannable ReAct + first-party host tools
 uv run python -m austere --resume [RUN_ID|latest]       # load a run; executable runs resume from node boundary
 uv run python -m austere --tool-mode sandbox            # built-in tools in sandbox mode
-uv run python -m austere --mcp-config config/mcp.servers.json  # add external MCP servers
+uv run python -m austere --mcp-config config/mcp.local.json    # add external MCP servers
 uv run python -m austere --provider openrouter
 uv run python -m austere --provider local --model Qwen3.6-27B
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV

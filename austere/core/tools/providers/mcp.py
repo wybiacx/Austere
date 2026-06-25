@@ -6,6 +6,7 @@ from typing import Any, TypeVar
 
 import httpx
 from mcp.client.session import ClientSession
+from mcp.client.sse import sse_client
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
@@ -25,6 +26,7 @@ class MCPServerConfig:
     transport: str = "stdio"
     url: str = ""
     headers: dict[str, str] | None = None
+    trust_env: bool = False
     default_risk: RiskLevel | None = None
     risk_overrides: dict[str, RiskLevel] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -46,6 +48,7 @@ class MCPServerConfig:
             transport=config.get("transport", "stdio"),
             url=config.get("url", ""),
             headers=config.get("headers"),
+            trust_env=_coerce_trust_env(config.get("trust_env", False)),
             default_risk=_coerce_risk(config.get("default_risk", default_risk)),
             risk_overrides={name: _coerce_risk(risk) for name, risk in config.get("risk_overrides", {}).items()},
             metadata=dict(config.get("metadata", {})),
@@ -57,6 +60,12 @@ class MCPServerConfig:
 
 def _coerce_risk(value: RiskLevel | str) -> RiskLevel:
     return value if isinstance(value, RiskLevel) else RiskLevel(value)
+
+
+def _coerce_trust_env(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    raise ValueError("MCP server config field 'trust_env' must be a boolean.")
 
 
 def _find_error(exc: BaseException, error_type: type[E]) -> E | None:  # noqa: UP047
@@ -105,6 +114,41 @@ def _extract_text(content: list[Any]) -> str:
     return "\n".join(parts)
 
 
+def _create_sse_http_client(
+    headers: dict[str, str] | None = None,
+    timeout: httpx.Timeout | None = None,
+    auth: httpx.Auth | None = None,
+    trust_env: bool = False,
+) -> httpx.AsyncClient:
+    kwargs: dict[str, Any] = {
+        "follow_redirects": True,
+        "trust_env": trust_env,
+    }
+    if headers is not None:
+        kwargs["headers"] = headers
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+    if auth is not None:
+        kwargs["auth"] = auth
+    return httpx.AsyncClient(**kwargs)
+
+
+def _sse_http_client_factory(config: MCPServerConfig):
+    def factory(
+        headers: dict[str, str] | None = None,
+        timeout: httpx.Timeout | None = None,
+        auth: httpx.Auth | None = None,
+    ) -> httpx.AsyncClient:
+        return _create_sse_http_client(
+            headers=headers,
+            timeout=timeout,
+            auth=auth,
+            trust_env=config.trust_env,
+        )
+
+    return factory
+
+
 class MCPToolProvider(ToolProvider):
     def __init__(
         self,
@@ -147,7 +191,7 @@ class MCPToolProvider(ToolProvider):
         try:
             for config in self.server_configs:
                 if config.transport == "streamable-http":
-                    http_client = httpx.AsyncClient(headers=config.headers, trust_env=False)
+                    http_client = httpx.AsyncClient(headers=config.headers, trust_env=config.trust_env)
                     self._http_clients.append(http_client)
 
                     # Pre-flight: connect outside the exit stack so HTTP errors
@@ -166,6 +210,19 @@ class MCPToolProvider(ToolProvider):
                     )
                     session = await self._exit_stack.enter_async_context(ClientSession(read, write))
                     await session.initialize()
+                elif config.transport == "sse":
+                    try:
+                        read, write = await self._exit_stack.enter_async_context(
+                            sse_client(
+                                config.url,
+                                headers=config.headers,
+                                httpx_client_factory=_sse_http_client_factory(config),
+                            )
+                        )
+                        session = await self._exit_stack.enter_async_context(ClientSession(read, write))
+                        await session.initialize()
+                    except Exception as exc:
+                        _raise_http_error(exc, config)
                 else:
                     server_params = StdioServerParameters(
                         command=config.command,

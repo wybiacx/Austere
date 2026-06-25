@@ -180,7 +180,7 @@ LLM stream chunks
 - per-tool risk overrides
 - duplicate tool name 检测
 
-MCP 是外部扩展边界，不再承载 Austere first-party 工具的本地 stdio adapter。`load_mcp_server_configs()` 可从 `config/mcp.servers.json` 加载混合 stdio / streamable-http 配置；默认文件是空 skeleton，只有用户加入 server 条目时才追加外部 MCP 工具。
+MCP 是外部扩展边界，不再承载 Austere first-party 工具的本地 stdio adapter。`load_mcp_server_configs()` 可从本地 JSON 配置（例如 ignored 的 `config/mcp.local.json`）加载混合 stdio / streamable-http / SSE 配置；`config/mcp.server.json.example` 提供可复制模板。只有用户加入 server 条目时才追加外部 MCP 工具。
 
 默认 first-party 工具组合：
 
