@@ -35,9 +35,8 @@ Release builds use Cython platform wheels. Prefer
 `uv run python scripts/build_wheel.py` over raw `uv build`; it removes stale
 build outputs, runs `uv build --wheel`, and validates the wheel is not
 `py3-none-any` and does not contain compiled implementation source files.
-Default MCP stdio server modules must stay as `.py` because they are launched
-with `python -m austere.core.mcp.servers.*`; package `__init__` files outside
-the top-level public entry are compiled extensions.
+Package `__init__.py` files stay readable plain Python; implementation modules
+under the compiled package prefixes are platform extensions.
 
 The CLI loads `.env` from the current working directory before resolving
 provider configuration, with `.env` values overriding existing system
@@ -82,7 +81,7 @@ redirect.
 
 The repo is intentionally layered. Crossing these boundaries is the most common source of regressions.
 
-- **`austere/core/`** — pure reusable runtime. No CLI or terminal code. Subsystems: `runtime/`, `orchestration/`, `context/`, `llm/`, `tools/`, `mcp/servers/`, `persistence/`, `resources/`, `prompts/`, `instructions/`, `artifacts/`, `agents/`.
+- **`austere/core/`** — pure reusable runtime. No CLI or terminal code. Subsystems: `runtime/`, `orchestration/`, `context/`, `llm/`, `tools/`, `persistence/`, `resources/`, `prompts/`, `instructions/`, `artifacts/`, `agents/`.
 - **`austere/api/`** — public Python SDK boundary. Exposes `austere.ask`, `austere.Client`, structured result types, and SDK-specific errors. External embedding should prefer this layer instead of direct `AgentRuntimeV2` / runner / frontend assembly.
 - **`austere/app/`** — CLI, REPL, runtime assembly, graph runners. Only this layer wires providers, executors, run store, and frontends together. App code depends on `austere.app.frontend.Frontend` (a Protocol), never on `austere.tui.*` directly — the **only** place `from austere.tui` appears in `austere/app/` is `cli.py`, which constructs the concrete `TerminalFrontend`. Slash-command screens cross the boundary as typed view models from `austere.app.views`.
 - **`austere/tui/`** — Rich + prompt_toolkit implementation of `Frontend` (`TerminalFrontend`). Event-driven: renders typed `EventKind` payloads and `austere.app.views` dataclasses, never reaches into `runtime.*` / `history.items()` / `executor.provider` / `list_saved_runs` / `list_saved_run_records`.

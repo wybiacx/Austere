@@ -5,9 +5,7 @@ Usage:
   PYTHONPATH=. uv run python tests/react_playground.py
   PYTHONPATH=. uv run python tests/react_playground.py --provider openrouter
   PYTHONPATH=. uv run python tests/react_playground.py --provider local --model Qwen3.6-27B
-  PYTHONPATH=. uv run python tests/react_playground.py --tools mcp
-  PYTHONPATH=. uv run python tests/react_playground.py --tools mcp --mcp-mode host \
-    --mcp-workspace /home/user/projects
+  PYTHONPATH=. uv run python tests/react_playground.py --tools mcp --mcp-config config/mcp.servers.json
   PYTHONPATH=. uv run python tests/react_playground.py --token-budget 16000 --compact-threshold 0.8
 
 Commands:
@@ -57,7 +55,7 @@ from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from austere.core.tools.providers import (
     RiskLevel,
     build_mcp_provider,
-    create_default_mcp_server_configs,
+    load_mcp_server_configs,
 )
 from austere.core.tools.providers.base import ToolProvider
 
@@ -123,28 +121,18 @@ def _approval_callback(state: PlaygroundState):
     return approve
 
 
-def _parse_csv(value: str | None) -> list[str] | None:
-    if not value:
-        return None
-    return [part.strip() for part in value.split(",") if part.strip()]
-
-
 async def build_tool_executor(
     state: PlaygroundState,
     *,
     tools: str,
-    mcp_mode: str,
-    mcp_servers: str | None,
-    mcp_workspace: str | None,
+    mcp_config: str | None,
 ) -> tuple[ToolExecutor, ToolProvider]:
     if tools == "local":
         provider: ToolProvider = build_local_provider(enabled_tools=ALL_BUILTIN_TOOL_NAMES)
     elif tools == "mcp":
-        configs = create_default_mcp_server_configs(
-            servers=_parse_csv(mcp_servers),
-            mode=mcp_mode,
-            workspace=_parse_csv(mcp_workspace),
-        )
+        if not mcp_config:
+            raise ValueError("--mcp-config is required when --tools=mcp")
+        configs = load_mcp_server_configs(mcp_config)
         provider = await build_mcp_provider(configs)
     else:
         raise ValueError(f"Unknown tool backend: {tools}")
@@ -464,9 +452,7 @@ async def interactive_loop(provider: str, model: str | None, max_steps: int | No
         model,
         max_steps,
         tools="local",
-        mcp_mode="sandbox",
-        mcp_servers=None,
-        mcp_workspace=None,
+        mcp_config=None,
         auto_approve=False,
         token_budget=8000,
         compact_threshold=0.8,
@@ -479,9 +465,7 @@ async def interactive_loop_with_tools(
     max_steps: int | None,
     *,
     tools: str,
-    mcp_mode: str,
-    mcp_servers: str | None,
-    mcp_workspace: str | None,
+    mcp_config: str | None,
     auto_approve: bool,
     token_budget: int,
     compact_threshold: float,
@@ -497,9 +481,7 @@ async def interactive_loop_with_tools(
     executor, tool_provider = await build_tool_executor(
         state,
         tools=tools,
-        mcp_mode=mcp_mode,
-        mcp_servers=mcp_servers,
-        mcp_workspace=mcp_workspace,
+        mcp_config=mcp_config,
     )
 
     print(f"\n{'=' * 56}")
@@ -592,9 +574,7 @@ def main() -> None:
         help="Optional debug cap for automatic node steps per turn before pause/stop/completion",
     )
     parser.add_argument("--tools", default="local", choices=["local", "mcp"], help="Tool backend")
-    parser.add_argument("--mcp-mode", default="sandbox", choices=["sandbox", "host"], help="MCP server mode")
-    parser.add_argument("--mcp-servers", default=None, help="Comma-separated MCP servers: safe,filesystem,bash,shell")
-    parser.add_argument("--mcp-workspace", default=None, help="Comma-separated MCP host workspace paths")
+    parser.add_argument("--mcp-config", default=None, help="Path to an external MCP server config JSON")
     parser.add_argument("--auto-approve", action="store_true", help="Auto-approve tools requiring approval")
     parser.add_argument("--token-budget", type=int, default=8000, help="Context token budget")
     parser.add_argument("--compact-threshold", type=float, default=0.8, help="Compact trigger threshold (0.0-1.0)")
@@ -606,9 +586,7 @@ def main() -> None:
             args.model,
             args.max_steps,
             tools=args.tools,
-            mcp_mode=args.mcp_mode,
-            mcp_servers=args.mcp_servers,
-            mcp_workspace=args.mcp_workspace,
+            mcp_config=args.mcp_config,
             auto_approve=args.auto_approve,
             token_budget=args.token_budget,
             compact_threshold=args.compact_threshold,

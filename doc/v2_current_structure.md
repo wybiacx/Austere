@@ -21,7 +21,6 @@ austere/
 │   ├── llm/                    # BaseLLM、provider-neutral message model、Chat Completions / Responses / Anthropic adapters、raw record/replay
 │   │   ├── router.py           # ModelRouter / SingleModelRouter
 │   │   └── attachment_*.py     # attachment limits、resolution、materialization
-│   ├── mcp/servers/            # safe/filesystem/bash/shell stdio MCP adapters
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
 │   │   └── nodes/              # LLMNode、ToolNode、HumanNode、SummarizeNode、PlanDraft/Tool/Review、LLMStruct（plan_node.py 含 legacy 未接线 PlanClarifyNode）
 │   ├── persistence/            # RunSnapshot、rollback checkpoint/mutation、RunStore、SQLite index/per-run stores、codec
@@ -103,14 +102,7 @@ austere.core.tools.execution     # POSIX bash / Windows shell toolset + provider
 austere.core.tools.user_question # ask_user_question 工具
 ```
 
-对应 MCP stdio adapter 保留在：
-
-```text
-austere.core.mcp.servers.safe_server
-austere.core.mcp.servers.filesystem_server
-austere.core.mcp.servers.bash_server
-austere.core.mcp.servers.shell_server
-```
+外部 MCP 接入位于 `austere.core.tools.providers.mcp` / `mcp_config`；Austere 不再提供 first-party 工具的本地 MCP stdio adapter。
 
 ## 测试
 

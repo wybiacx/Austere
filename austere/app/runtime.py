@@ -104,7 +104,6 @@ class AgentRuntimeV2:
     tool_mode: str = "host"
     mcp_mode: str | None = None
     mcp_workspace: list[str] | None = None
-    mcp_servers: list[str] | None = None
     tool_trust: bool = False
     mcp_trust: bool | None = None
     max_auto_steps: int | None = None

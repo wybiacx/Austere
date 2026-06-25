@@ -69,28 +69,24 @@ schemas.
 }
 ```
 
-## Mixed Local And HTTP Servers
+## Mixed Stdio And HTTP Servers
 
-The local stdio servers below are compatibility adapters around Austere's
-first-party toolsets. Their default tool names overlap with the first-party
-tools, so this is an adapter reference, not a config to append to the default
-runtime unchanged.
+Stdio entries are for external MCP servers only. Austere no longer ships local
+MCP adapters for its first-party tools; built-in filesystem, execution, web, and
+git capabilities are already available through the first-party provider.
 
 ```json
 {
   "servers": [
     {
-      "name": "safe",
+      "name": "external-stdio-tools",
       "transport": "stdio",
       "command": "${AUSTERE_PYTHON}",
-      "args": ["-m", "austere.core.mcp.servers.safe_server"],
-      "default_risk": "safe",
-      "risk_overrides": {
-        "web_search": "network"
-      }
+      "args": ["-m", "example_mcp_server"],
+      "default_risk": "dangerous"
     },
     {
-      "name": "filesystem",
+      "name": "remote-filesystem",
       "transport": "streamable-http",
       "url": "http://127.0.0.1:8081/mcp",
       "default_risk": "writes_fs",
@@ -103,7 +99,7 @@ runtime unchanged.
       }
     },
     {
-      "name": "bash",
+      "name": "remote-shell",
       "transport": "streamable-http",
       "url": "http://127.0.0.1:8082/mcp",
       "default_risk": "runs_code"
@@ -112,12 +108,14 @@ runtime unchanged.
 }
 ```
 
-On Windows, Austere's default host-mode local execution server is `shell`
-(`austere.core.mcp.servers.shell_server`) instead of `bash`.
-
 The CLI `--trust` flag still applies to Austere's built-in first-party
 execution provider when `--mcp-config` is present. External MCP servers are
-configured as-is; to relax an external bash/shell adapter's blocklist to its
-hard red line, add `"--trust"` to that server's own `args`, e.g.
-`"args": ["-m", "austere.core.mcp.servers.bash_server", "--mode", "host", "--workspace", "/proj", "--trust"]`.
-`--trust` is not a security boundary; see the bash/shell notes in the main README.
+configured as-is; any trust or sandbox behavior must be implemented by that
+external server and represented through its own args, headers, or auth.
+`--trust` is not a security boundary; see the bash/shell notes in the main
+README.
+
+MCP tool results are normalized into Austere `ToolResult` text. External MCP
+tools do not get first-party-only integration such as filesystem preview,
+preflight validation, rollback mutation recording, or Austere resource
+resolution unless a future bridge explicitly adds those capabilities.

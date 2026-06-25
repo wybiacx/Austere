@@ -180,16 +180,7 @@ LLM stream chunks
 - per-tool risk overrides
 - duplicate tool name 检测
 
-兼容用本地 stdio MCP adapter module path：
-
-```text
-austere.core.mcp.servers.safe_server
-austere.core.mcp.servers.filesystem_server
-austere.core.mcp.servers.bash_server
-austere.core.mcp.servers.shell_server
-```
-
-`load_mcp_server_configs()` 可从 `config/mcp.servers.json` 加载混合 stdio / streamable-http 配置；默认文件是空 skeleton，只有用户加入 server 条目时才追加外部 MCP 工具。
+MCP 是外部扩展边界，不再承载 Austere first-party 工具的本地 stdio adapter。`load_mcp_server_configs()` 可从 `config/mcp.servers.json` 加载混合 stdio / streamable-http 配置；默认文件是空 skeleton，只有用户加入 server 条目时才追加外部 MCP 工具。
 
 默认 first-party 工具组合：
 
@@ -198,7 +189,9 @@ austere.core.mcp.servers.shell_server
 
 用户 JSON 配置支持 server name 去重、`${ENV}` 标量/映射占位、`${AUSTERE_PYTHON}` 当前解释器占位、headers、bearer auth、server default risk 和 per-tool risk override。外部 MCP 工具名和第一方工具名共享 namespace，重复名称会启动失败。HTTP 连接错误、401 和 timeout 会被转成面向用户的 `RuntimeError`。
 
-filesystem MCP server 的工具集合：
+外部 MCP 调用结果会被归一化为 `ToolResult` text，不获得 first-party-only 深集成能力，例如 filesystem approval preview、preflight validation、rollback mutation 记录、artifact/resource 解析或 execution 动态风险。
+
+first-party filesystem 工具集合：
 
 ```text
 read_file
@@ -223,7 +216,7 @@ Austere 默认使用内建 first-party provider，不启动本地 MCP server。�
 web_search
 ```
 
-`web_search` 用于显式联网搜索，标为 `NETWORK` 风险。calculator、get_current_time、text_count、regex_match、json_parse、date_math、hash_text 等 helper builtins 保留实现和 schema，但默认不注册到 first-party 工具集；需要时通过 `build_local_provider(enabled_tools=...)` 显式打开，或通过 MCP safe server 暴露。filesystem 和 bash/shell 也作为 first-party provider 直接接入 `ToolExecutor`，MCP server module path 只保留为 adapter。
+`web_search` 用于显式联网搜索，标为 `NETWORK` 风险。calculator、get_current_time、text_count、regex_match、json_parse、date_math、hash_text 等 helper builtins 保留实现和 schema，但默认不注册到 first-party 工具集；需要时通过 `build_local_provider(enabled_tools=...)` 显式打开。filesystem 和 bash/shell 作为 first-party provider 直接接入 `ToolExecutor`。
 
 执行工具除前台同步执行外，还支持 `run_in_background`：立即返回 task id 而不阻塞，由 `bash_output` / `shell_output`（`READS_FS`，读增量日志和状态）和 `bash_kill` / `shell_kill`（`RUNS_CODE`，停止任务）管理。后台任务登记在模块级 registry，日志目录在进程退出（`atexit`）或确认 kill 后回收；确认 kill 指进程 `poll()` 已返回退出码，still-terminating 的任务会保留以便重试/查看/兜底回收。后台进程去掉 CPU 时间 rlimit（否则会误杀 CPU 密集的长任务）并强制 `PYTHONUNBUFFERED=1`。`LocalToolProvider.invoke` 通过 `asyncio.to_thread` 把同步工具放到事件循环外执行，长命令不会阻塞 loop（用户停止信号保持可响应），async 工具仍在 loop 上运行；前台命令超时会返回已捕获的部分输出。
 
@@ -289,16 +282,16 @@ Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果�
 
 ## Bash sandbox
 
-`austere.core.mcp.servers.bash_server` 有两种模式：
+first-party POSIX `bash` execution toolset 有两种模式：
 
 - `sandbox`：临时工作目录、受限 env、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程组清理、bounded timeout cleanup，并要求 `unshare --net` 做网络 namespace 隔离。
 - `host`：以第一个 workspace 为 cwd，过滤敏感 env，使用命令 blocklist、rm 目标检查、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、bounded timeout cleanup 和输出截断。
 
-如果 sandbox 模式找不到 `unshare`，server 会打印错误并退出。这是故意的：sandbox 模式不能静默降级成普通 shell。
+如果 sandbox 模式找不到 `unshare`，工具配置会失败。这是故意的：sandbox 模式不能静默降级成普通 shell。
 
 执行工具不再做 workspace 路径 guardrail：普通文件参数、重定向目标、`file://` URL、shell 展开和字面绝对路径不会被执行工具按 workspace 边界静态拒绝。它仍保留命令 blocklist 和删除目标检查；删除目标检查拒绝 workspace root 删除和通配删除，降低误删风险。host 模式没有 OS 级隔离，因此不可信任务应使用 sandbox 模式，并保持人工审批。
 
-stdout/stderr 不直接挂在 subprocess PIPE 上等待 EOF，而是写入 runtime 临时文件，shell wrapper 退出后由 server 读取并截断。这样 `cmd &` / `command &` 启动的后台任务如果继承了输出句柄，也不会让工具一直等待 EOF；后台任务可在 wrapper 正常退出后继续运行。需要稳定查看输出时，应显式重定向到 workspace 内日志文件，例如 `> server.log 2>&1`。timeout 仍作用于 shell wrapper，超时路径继续负责清理 POSIX 进程组或 Windows 进程树。
+stdout/stderr 不直接挂在 subprocess PIPE 上等待 EOF，而是写入 runtime 临时文件，shell wrapper 退出后由 toolset 读取并截断。这样 `cmd &` / `command &` 启动的后台任务如果继承了输出句柄，也不会让工具一直等待 EOF；后台任务可在 wrapper 正常退出后继续运行。需要稳定查看输出时，应显式重定向到 workspace 内日志文件，例如 `> server.log 2>&1`。timeout 仍作用于 shell wrapper，超时路径继续负责清理 POSIX 进程组或 Windows 进程树。
 
 ### 命令 blocklist 与 `--trust`
 
@@ -308,11 +301,11 @@ bash/shell 的命令 blocklist 只保留 `_HARD_RED_LINE`：无条件拒绝，`-
 
 外部 MCP execution server 的 trust 仍由用户在 config args 中显式配置。TUI 底部的 `trust` / `non-trust` 标记由 `AgentRuntimeV2.execution_trust_active()` 从 first-party execution config 和外部 MCP execution server args 推导，而不是只读 CLI flag。
 
-## Windows shell server
+## Windows shell toolset
 
-`austere.core.mcp.servers.shell_server` 是 Windows 专用的执行 server，工具名为 `shell`。它只支持 `host` 模式，以第一个 workspace 为 cwd，过滤敏感 env，使用命令 blocklist、删除目标检查、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程树超时清理、bounded timeout cleanup 和输出截断。后端自动选择 `pwsh` / `powershell.exe` / `cmd.exe`，也可通过 `--backend` 指定。
+first-party Windows `shell` execution toolset 只支持 `host` 模式，以第一个 workspace 为 cwd，过滤敏感 env，使用命令 blocklist、删除目标检查、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程树超时清理、bounded timeout cleanup 和输出截断。后端自动选择 `pwsh` / `powershell.exe` / `cmd.exe`。
 
-`shell_server` 不支持 sandbox 模式：Windows 当前实现没有提供等价于 Linux `unshare --net` 的 OS-level 隔离，因此会显式退出而不是静默降级。
+Windows `shell` 不支持 sandbox 模式：Windows 当前实现没有提供等价于 Linux `unshare --net` 的 OS-level 隔离，因此会显式失败而不是静默降级。
 
 Windows 测试中，符号链接覆盖可能因为未开启 Developer Mode 或缺少管理员权限而跳过；这属于平台能力限制，不代表 filesystem guardrail 行为失败。
 
@@ -323,4 +316,4 @@ Windows 测试中，符号链接覆盖可能因为未开启 Developer Mode 或�
 - rollback 只精确回滚 first-party filesystem `write_file` / `update_file` 的 workspace mutation；命令、网络、危险工具和第三方写入只能作为 unknown side effects 提醒用户。
 - bash sandbox 依赖 `unshare --net`，并且不是完整文件系统隔离。
 - bash/shell 执行工具不做 workspace 路径守卫；host 模式无 OS 隔离，安全依赖人工审批、命令 blocklist、删除目标检查，以及不可信任务使用 sandbox 模式。
-- Windows `shell_server` 只支持 host 模式；真实 Windows 环境需要额外 smoke test 覆盖 PowerShell/cmd 启动和超时清理。
+- Windows `shell` 只支持 host 模式；真实 Windows 环境需要额外 smoke test 覆盖 PowerShell/cmd 启动和超时清理。

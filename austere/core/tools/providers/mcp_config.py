@@ -14,36 +14,6 @@ _ENV_PLACEHOLDER_SUFFIX = "}"
 _CURRENT_PYTHON_PLACEHOLDER = "AUSTERE_PYTHON"
 
 
-def create_default_mcp_server_configs(
-    servers: list[str] | None = None,
-    *,
-    mode: str = "sandbox",
-    workspace: list[str] | None = None,
-    minimal_env: bool = False,
-    env_allow: list[str] | None = None,
-    trust: bool = False,
-) -> list[MCPServerConfig]:
-    if servers is None:
-        servers = ["safe"] if mode == "sandbox" else ["safe", "filesystem", _default_execution_server_name()]
-
-    if env_allow is None:
-        env_allow = []
-
-    configs: list[MCPServerConfig] = []
-    for name in servers:
-        if name == "safe":
-            configs.append(_safe_config())
-        elif name == "filesystem":
-            configs.append(_filesystem_config(mode, workspace))
-        elif name == "bash":
-            configs.append(_bash_config(mode, workspace, minimal_env=minimal_env, env_allow=env_allow, trust=trust))
-        elif name == "shell":
-            configs.append(_shell_config(mode, workspace, minimal_env=minimal_env, env_allow=env_allow, trust=trust))
-        else:
-            raise ValueError(f"Unknown MCP server: {name!r}. Available: safe, filesystem, bash, shell")
-    return configs
-
-
 async def build_mcp_provider(
     configs: list[MCPServerConfig | dict[str, Any]],
     *,
@@ -81,14 +51,6 @@ def load_mcp_server_configs(path: str | Path) -> list[MCPServerConfig]:
         seen_names.add(config.name)
         configs.append(config)
     return configs
-
-
-def _forward_env(*names: str) -> dict[str, str]:
-    return {name: value for name in names if (value := os.getenv(name)) is not None}
-
-
-def _default_execution_server_name() -> str:
-    return "shell" if os.name == "nt" else "bash"
 
 
 def _parse_user_server_config(server: dict[str, Any], index: int) -> MCPServerConfig:
@@ -182,104 +144,3 @@ def _env_placeholder_name(value: str) -> str | None:
         return None
     env_name = value[len(_ENV_PLACEHOLDER_PREFIX) : -len(_ENV_PLACEHOLDER_SUFFIX)]
     return env_name or None
-
-
-def _safe_config() -> MCPServerConfig:
-    return MCPServerConfig(
-        name="safe",
-        command=sys.executable,
-        args=["-m", "austere.core.mcp.servers.safe_server"],
-        env=_forward_env("TAVILY_API_KEY"),
-        default_risk=RiskLevel.SAFE,
-        risk_overrides={"web_search": RiskLevel.NETWORK, "web_fetch": RiskLevel.NETWORK},
-    )
-
-
-def _filesystem_config(mode: str, workspace: list[str] | None) -> MCPServerConfig:
-    args = ["-m", "austere.core.mcp.servers.filesystem_server", "--mode", mode]
-    if mode == "host":
-        if not workspace:
-            raise ValueError("workspace is required for filesystem host mode")
-        args.extend(["--workspace", ",".join(workspace)])
-    return MCPServerConfig(
-        name="filesystem",
-        command=sys.executable,
-        args=args,
-        default_risk=RiskLevel.READS_FS,
-        risk_overrides={
-            "read_file": RiskLevel.READS_FS,
-            "find_files": RiskLevel.READS_FS,
-            "write_file": RiskLevel.WRITES_FS,
-            "preview_update_file": RiskLevel.READS_FS,
-            "update_file": RiskLevel.WRITES_FS,
-            "list_directory": RiskLevel.READS_FS,
-            "grep": RiskLevel.READS_FS,
-            "file_info": RiskLevel.READS_FS,
-        },
-    )
-
-
-def _bash_config(
-    mode: str,
-    workspace: list[str] | None,
-    *,
-    minimal_env: bool = False,
-    env_allow: list[str] | None = None,
-    trust: bool = False,
-) -> MCPServerConfig:
-    args = ["-m", "austere.core.mcp.servers.bash_server", "--mode", mode]
-    if mode == "host":
-        if not workspace:
-            raise ValueError("workspace is required for bash host mode")
-        args.extend(["--workspace", ",".join(workspace)])
-    if minimal_env:
-        args.append("--minimal-env")
-    for var in env_allow or []:
-        args.extend(["--env-allow", var])
-    if trust:
-        args.append("--trust")
-    return MCPServerConfig(
-        name="bash",
-        command=sys.executable,
-        args=args,
-        default_risk=RiskLevel.RUNS_CODE,
-        risk_overrides={
-            "bash": RiskLevel.RUNS_CODE,
-            "bash_output": RiskLevel.READS_FS,
-            "bash_kill": RiskLevel.RUNS_CODE,
-        },
-        tool_metadata_overrides={"bash_output": {"planner_available": False}},
-    )
-
-
-def _shell_config(
-    mode: str,
-    workspace: list[str] | None,
-    *,
-    minimal_env: bool = False,
-    env_allow: list[str] | None = None,
-    trust: bool = False,
-) -> MCPServerConfig:
-    args = ["-m", "austere.core.mcp.servers.shell_server", "--mode", mode]
-    if mode == "host":
-        if not workspace:
-            raise ValueError("workspace is required for shell host mode")
-        args.extend(["--workspace", ",".join(workspace)])
-    if minimal_env:
-        args.append("--minimal-env")
-    for var in env_allow or []:
-        args.extend(["--env-allow", var])
-    if trust:
-        args.append("--trust")
-    return MCPServerConfig(
-        name="shell",
-        command=sys.executable,
-        args=args,
-        default_risk=RiskLevel.RUNS_CODE,
-        risk_overrides={
-            "shell": RiskLevel.RUNS_CODE,
-            "shell_output": RiskLevel.READS_FS,
-            "shell_kill": RiskLevel.RUNS_CODE,
-        },
-        tool_metadata_overrides={"shell_output": {"planner_available": False}},
-    )

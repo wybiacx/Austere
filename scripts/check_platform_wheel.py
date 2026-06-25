@@ -28,12 +28,7 @@ COMPILED_EXACT = {
 }
 # wheel 中预期保留为 .py 的特定入口文件（精确路径，非 __init__.py 通配）。
 # 所有 __init__.py 通过 _is_init_py() 豁免 leaked-source 检查，不需在此枚举。
-KEPT_ENTRY_FILES = {
-    "austere/core/mcp/servers/bash_server.py",
-    "austere/core/mcp/servers/filesystem_server.py",
-    "austere/core/mcp/servers/safe_server.py",
-    "austere/core/mcp/servers/shell_server.py",
-}
+KEPT_ENTRY_FILES: set[str] = set()
 
 
 def main() -> int:

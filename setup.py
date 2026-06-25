@@ -21,8 +21,6 @@ COMPILED_PATTERNS = (
 )
 
 # 处于 COMPILED_PATTERNS glob 范围内，但因运行时需求必须保留为 .py 的文件。
-# 当前仅有 MCP stdio 入口点：这些模块会被 subprocess 以 `python -m` 方式启动，
-# Cython .so 模块虽然可 import，但不能作为 `python -m` 的直接入口。
 #
 # 注意：`austere/__init__.py` 和 `austere/__main__.py` 不在任何 COMPILED_PATTERNS
 # glob 范围内（它们位于 `austere/` 顶层，不在 `austere/core/`、`austere/api/` 等
@@ -30,12 +28,7 @@ COMPILED_PATTERNS = (
 #
 # 所有子包 `__init__.py` 通过 `should_compile()` 中的 `path.name == "__init__.py"`
 # 规则全局排除，不在此按路径枚举。
-COMPILE_EXCLUDED_FILES = {
-    "austere/core/mcp/servers/bash_server.py",
-    "austere/core/mcp/servers/filesystem_server.py",
-    "austere/core/mcp/servers/safe_server.py",
-    "austere/core/mcp/servers/shell_server.py",
-}
+COMPILE_EXCLUDED_FILES: set[str] = set()
 
 Options.docstrings = False
 

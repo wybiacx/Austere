@@ -44,9 +44,7 @@ from austere.core.tools.providers import (
     MCPToolProvider,
     RiskLevel,
     ToolDefinition,
-    create_default_mcp_server_configs,
     load_mcp_server_configs,
-    mcp_config,
 )
 from austere.core.tools.providers.composite import CompositeToolProvider
 from austere.core.tools.providers.first_party import FirstPartyToolConfig, build_first_party_provider
@@ -1856,35 +1854,6 @@ async def test_filesystem_readonly_roots_are_readable_but_not_writable(tmp_path)
     assert output_file.read_text(encoding="utf-8") == "alpha\nbeta\ngamma\n"
 
 
-def test_mcp_filesystem_server_delegates_to_first_party_toolset(monkeypatch, tmp_path):
-    from austere.core.mcp.servers import filesystem_server
-
-    calls = []
-    monkeypatch.setattr(filesystem_server.toolset, "read_file", lambda **kwargs: calls.append(kwargs) or "ok")
-    monkeypatch.setattr(
-        filesystem_server.toolset,
-        "preview_update_file",
-        lambda **kwargs: calls.append(kwargs) or "preview ok",
-    )
-
-    note_path = str(tmp_path / "note.txt")
-    assert filesystem_server.read_file(note_path, offset=2) == "ok"
-    assert filesystem_server.preview_update_file(note_path, "a", "b") == "preview ok"
-    assert calls == [
-        {
-            "file_path": note_path,
-            "offset": 2,
-            "limit": -1,
-        },
-        {
-            "file_path": note_path,
-            "old_string": "a",
-            "new_string": "b",
-            "replace_all": False,
-        },
-    ]
-
-
 @pytest.mark.asyncio
 async def test_tool_node_user_stop_preserves_completed_and_cancels_pending_tools():
     provider = LocalToolProvider()
@@ -3003,135 +2972,6 @@ async def test_m2_mcp_provider_close_resets_state_even_when_aclose_raises():
     await provider.close()
 
 
-def test_m2_mcp_config_factory_builds_default_server_configs(monkeypatch):
-    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
-    monkeypatch.setattr(mcp_config, "_default_execution_server_name", lambda: "bash")
-
-    sandbox = create_default_mcp_server_configs(mode="sandbox")
-    host = create_default_mcp_server_configs(mode="host", workspace=["/tmp/work"])
-
-    assert [config.name for config in sandbox] == ["safe"]
-    assert sandbox[0].args[:2] == ["-m", "austere.core.mcp.servers.safe_server"]
-    assert sandbox[0].env == {"TAVILY_API_KEY": "tvly-test"}
-    assert sandbox[0].risk_overrides["web_search"] == RiskLevel.NETWORK
-    assert sandbox[0].risk_overrides["web_fetch"] == RiskLevel.NETWORK
-    assert [config.name for config in host] == ["safe", "filesystem", "bash"]
-    filesystem = next(config for config in host if config.name == "filesystem")
-    bash = next(config for config in host if config.name == "bash")
-    assert filesystem.args[:2] == ["-m", "austere.core.mcp.servers.filesystem_server"]
-    assert bash.args[:2] == ["-m", "austere.core.mcp.servers.bash_server"]
-    assert filesystem.risk_overrides["find_files"] == RiskLevel.READS_FS
-    assert filesystem.risk_overrides["write_file"] == RiskLevel.WRITES_FS
-    assert filesystem.risk_overrides["preview_update_file"] == RiskLevel.READS_FS
-    assert filesystem.risk_overrides["update_file"] == RiskLevel.WRITES_FS
-    assert bash.risk_overrides["bash"] == RiskLevel.RUNS_CODE
-    # Background companion tools match the first-party risk levels: reading
-    # output is READS_FS (no execution-level approval), killing is RUNS_CODE.
-    assert bash.risk_overrides["bash_output"] == RiskLevel.READS_FS
-    assert bash.tool_metadata_overrides["bash_output"] == {"planner_available": False}
-    assert bash.risk_overrides["bash_kill"] == RiskLevel.RUNS_CODE
-
-
-def test_m2_mcp_config_factory_passes_trust_flag_to_execution_servers(monkeypatch):
-    monkeypatch.setattr(mcp_config, "_default_execution_server_name", lambda: "bash")
-
-    without_trust = create_default_mcp_server_configs(mode="host", workspace=["/tmp/work"])
-    with_trust = create_default_mcp_server_configs(mode="host", workspace=["/tmp/work"], trust=True)
-
-    bash_off = next(config for config in without_trust if config.name == "bash")
-    bash_on = next(config for config in with_trust if config.name == "bash")
-    assert "--trust" not in bash_off.args
-    assert "--trust" in bash_on.args
-    # Trust only relaxes the execution server, not safe/filesystem.
-    filesystem_on = next(config for config in with_trust if config.name == "filesystem")
-    assert "--trust" not in filesystem_on.args
-
-
-def test_m2_mcp_config_factory_uses_shell_default_on_windows(monkeypatch):
-    monkeypatch.setattr(mcp_config, "_default_execution_server_name", lambda: "shell")
-
-    host = create_default_mcp_server_configs(mode="host", workspace=[r"C:\work"])
-
-    assert [config.name for config in host] == ["safe", "filesystem", "shell"]
-    shell = next(config for config in host if config.name == "shell")
-    assert shell.args[:2] == ["-m", "austere.core.mcp.servers.shell_server"]
-    assert shell.risk_overrides["shell"] == RiskLevel.RUNS_CODE
-    assert shell.risk_overrides["shell_output"] == RiskLevel.READS_FS
-    assert shell.tool_metadata_overrides["shell_output"] == {"planner_available": False}
-    assert shell.risk_overrides["shell_kill"] == RiskLevel.RUNS_CODE
-
-
-def test_m2_mcp_config_factory_builds_explicit_shell_server_config():
-    configs = create_default_mcp_server_configs(servers=["shell"], mode="host", workspace=[r"C:\work"])
-
-    assert [config.name for config in configs] == ["shell"]
-    assert configs[0].args[:2] == ["-m", "austere.core.mcp.servers.shell_server"]
-    assert configs[0].risk_overrides["shell"] == RiskLevel.RUNS_CODE
-    assert configs[0].risk_overrides["shell_output"] == RiskLevel.READS_FS
-    assert configs[0].tool_metadata_overrides["shell_output"] == {"planner_available": False}
-    assert configs[0].risk_overrides["shell_kill"] == RiskLevel.RUNS_CODE
-
-
-def test_m2_mcp_bash_adapter_accepts_prefix_without_passing_it_to_execution(monkeypatch):
-    from austere.core.mcp.servers import bash_server
-
-    seen = {}
-
-    def fake_bash(command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
-        seen.update(
-            {
-                "command": command,
-                "explanation": explanation,
-                "timeout": timeout,
-                "run_in_background": run_in_background,
-            }
-        )
-        return "ok"
-
-    monkeypatch.setattr(bash_server.posix, "bash", fake_bash)
-
-    tool = bash_server.mcp._tool_manager._tools["bash"]
-    assert "prefix" in tool.parameters["properties"]
-    assert "prefix" not in tool.parameters["required"]
-    assert bash_server.bash("echo ok", "smoke test", prefix="echo") == "ok"
-    assert seen == {
-        "command": "echo ok",
-        "explanation": "smoke test",
-        "timeout": 30,
-        "run_in_background": False,
-    }
-
-
-def test_m2_mcp_shell_adapter_accepts_prefix_without_passing_it_to_execution(monkeypatch):
-    from austere.core.mcp.servers import shell_server
-
-    seen = {}
-
-    def fake_shell(command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
-        seen.update(
-            {
-                "command": command,
-                "explanation": explanation,
-                "timeout": timeout,
-                "run_in_background": run_in_background,
-            }
-        )
-        return "ok"
-
-    monkeypatch.setattr(shell_server.windows, "shell", fake_shell)
-
-    tool = shell_server.mcp._tool_manager._tools["shell"]
-    assert "prefix" in tool.parameters["properties"]
-    assert "prefix" not in tool.parameters["required"]
-    assert shell_server.shell("echo ok", "smoke test", prefix="echo") == "ok"
-    assert seen == {
-        "command": "echo ok",
-        "explanation": "smoke test",
-        "timeout": 30,
-        "run_in_background": False,
-    }
-
-
 def test_m2_load_mcp_server_configs_loads_multiple_servers_with_independent_auth(monkeypatch, tmp_path):
     monkeypatch.setenv("MCP_FS_TOKEN", "fs-token")
     monkeypatch.setenv("MCP_BASH_TOKEN", "bash-token")
@@ -3182,7 +3022,7 @@ def test_m2_load_mcp_server_configs_loads_mixed_stdio_and_http(monkeypatch, tmp_
                         "name": "safe",
                         "transport": "stdio",
                         "command": "python",
-                        "args": ["-m", "austere.core.mcp.servers.safe_server"],
+                        "args": ["-m", "example_mcp_server"],
                         "default_risk": "safe",
                         "env": {"TAVILY_API_KEY": "${TAVILY_API_KEY}", "OMITTED": "${MISSING_VAR}"},
                         "risk_overrides": {"web_search": "network", "web_fetch": "network"},
@@ -3218,7 +3058,7 @@ def test_m2_load_mcp_server_configs_expands_current_python_placeholder(tmp_path)
                         "name": "safe",
                         "transport": "stdio",
                         "command": "${AUSTERE_PYTHON}",
-                        "args": ["-m", "austere.core.mcp.servers.safe_server"],
+                        "args": ["-m", "example_mcp_server"],
                     }
                 ]
             }
@@ -3377,13 +3217,6 @@ def test_m2_load_mcp_server_configs_validates_server_shape(tmp_path, server, err
 
     with pytest.raises(ValueError, match=error):
         load_mcp_server_configs(config_path)
-
-
-def test_m2_mcp_config_factory_requires_workspace_for_host_tools():
-    with pytest.raises(ValueError, match="workspace"):
-        create_default_mcp_server_configs(servers=["filesystem"], mode="host")
-    with pytest.raises(ValueError, match="workspace"):
-        create_default_mcp_server_configs(servers=["shell"], mode="host")
 
 
 def test_m2_in_memory_artifact_store_preserves_insertion_order():

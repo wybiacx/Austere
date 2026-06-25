@@ -153,9 +153,6 @@ Packaging deliberately keeps certain files as plain `.py`:
 - **All `__init__.py`** — every package marker stays readable `.py` so that
   tooling (mypy, IDE indexers, debuggers) can discover the package tree
   without needing to inspect `.so` files.
-- **Default MCP stdio server modules** — these are launched by `python -m
-  austere.core.mcp.servers.<name>`; Cython extension modules can be imported
-  but should not be the direct `python -m` target for those entry points.
 
 All other implementation modules under `austere/core/`, `austere/api/`,
 `austere/app/`, `austere/tui/`, and `austere/logging.py` are compiled to
@@ -277,7 +274,7 @@ The default first-party safe provider exposes `web_search`. Helper builtins
 (`calculator`, `get_current_time`, `text_count`, `regex_match`, `json_parse`,
 `date_math`, and `hash_text`) remain implemented and exported, but are not
 registered by default; callers must opt in with the local builtin provider's
-`enabled_tools` filter or expose them through the MCP safe server.
+`enabled_tools` filter.
 
 Image attachments enter history as artifact-backed `ImageBlock` references plus a
 text summary. Provider calls materialize only the current-turn image artifacts
@@ -320,12 +317,14 @@ best-effort basis. The filesystem provider implements previews for
 so preview cannot disagree with execution.
 
 User MCP config JSON supports `stdio` and `streamable-http`, bearer auth, env
-placeholders, server default risk, and per-tool risk overrides. MCP bash tool
-name is `bash`; MCP Windows shell tool name is `shell`; TUI also has a
-`run_bash` renderer for compatibility with older/local tool names.
+placeholders, server default risk, and per-tool risk overrides. External MCP
+tool names share the first-party namespace and duplicate names fail startup.
+TUI also has a `run_bash` renderer for compatibility with older/local tool
+names.
 
 Bash sandbox mode requires Linux `unshare --net`. If `unshare` is missing, the
-bash server exits instead of silently running without network isolation.
+bash tool configuration fails instead of silently running without network
+isolation.
 
 The bash/shell command blocklist keeps only the hard red line: irreversible
 disk/boot destruction, privilege escalation, fork bombs, mount/chroot, and
