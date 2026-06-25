@@ -15,6 +15,7 @@ from austere.core.llm.attachment_resolution import resolve_artifact_images_for_l
 from austere.core.llm.messages import ImageBlock, LLMToolSchema
 from austere.core.persistence import (
     FileMutationOperation,
+    GraphMetadata,
     PersistenceError,
     RunCheckpoint,
     SnapshotVersionError,
@@ -122,7 +123,7 @@ def test_sqlite_run_store_default_root_uses_current_home(monkeypatch, tmp_path):
 
 def test_sqlite_run_store_round_trips_run_state_memory_steps_events_and_artifacts(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    snapshot = snapshot_run(_make_run(), graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    snapshot = snapshot_run(_make_run(), graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
 
     store.save(snapshot)
     loaded = store.load("run_sqlite")
@@ -179,7 +180,7 @@ def test_sqlite_run_store_does_not_restore_tool_output_delta_events(tmp_path):
     run.state.steps[0].events.append(live_event)
     run.events.append(live_event)
 
-    store.save(snapshot_run(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]}))
+    store.save(snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",))))
     restored = restore_run(store.load("run_live_delta"))
 
     assert all(event.kind != EventKind.TOOL_OUTPUT_DELTA for event in restored.events)
@@ -221,7 +222,11 @@ def test_sqlite_run_store_save_replaces_snapshot_projection_rows(tmp_path):
 
 def test_sqlite_run_store_repairs_orphan_run_index_after_crash_window(monkeypatch, tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
-    snapshot = snapshot_run(_make_run("orphan_repair"), graph_name="react", graph_metadata={"workspaces": ["/w"]})
+    snapshot = snapshot_run(
+        _make_run("orphan_repair"),
+        graph_name="react",
+        graph_metadata=GraphMetadata(workspaces=("/w",)),
+    )
 
     def fail_upsert(**_kwargs):
         raise RuntimeError("crash after data commit")
@@ -278,7 +283,7 @@ def test_sqlite_run_store_lists_resumable_records_from_sqlite(tmp_path):
         snapshot_run(
             older,
             graph_name="react",
-            graph_metadata={"workspaces": [str(workspace.resolve())]},
+            graph_metadata=GraphMetadata(workspaces=(str(workspace.resolve()),)),
         )
     )
     newer = _make_run("newer_incomplete")
@@ -287,19 +292,25 @@ def test_sqlite_run_store_lists_resumable_records_from_sqlite(tmp_path):
         snapshot_run(
             newer,
             graph_name="react",
-            graph_metadata={"workspaces": [str(workspace.resolve())]},
+            graph_metadata=GraphMetadata(workspaces=(str(workspace.resolve()),)),
         )
     )
     done = _make_run("done")
     done.state.done = True
-    store.save(snapshot_run(done, graph_name="react", graph_metadata={"workspaces": [str(workspace.resolve())]}))
+    store.save(
+        snapshot_run(
+            done,
+            graph_name="react",
+            graph_metadata=GraphMetadata(workspaces=(str(workspace.resolve()),)),
+        )
+    )
     elsewhere = _make_run("elsewhere")
     elsewhere.state.current_node = "llm"
     store.save(
         snapshot_run(
             elsewhere,
             graph_name="react",
-            graph_metadata={"workspaces": [str(other_workspace.resolve())]},
+            graph_metadata=GraphMetadata(workspaces=(str(other_workspace.resolve()),)),
         )
     )
     with sqlite3.connect(store.db_path) as conn:
@@ -314,7 +325,7 @@ def test_sqlite_run_store_lists_resumable_records_from_sqlite(tmp_path):
 def test_sqlite_tool_invocation_journal_round_trips_and_appends_events(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     run = _make_run("run_journal")
-    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    store.save_checkpoint(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
     journal = SQLiteToolInvocationJournal(store)
     record = ToolInvocationRecord(
         invocation_id="run_journal:step_1:call_1:1",
@@ -582,7 +593,7 @@ def test_sqlite_run_store_incremental_checkpoint_appends_new_runtime_rows(tmp_pa
     store = SQLiteRunStore(tmp_path / "runs")
     run = _make_run("checkpoint")
 
-    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    store.save_checkpoint(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
     run.history.append_message(llm_from_dict({"role": "user", "content": "second"}))
     run_event = Event(
         run_id="checkpoint",
@@ -593,7 +604,7 @@ def test_sqlite_run_store_incremental_checkpoint_appends_new_runtime_rows(tmp_pa
         ts=300.0,
     )
     run.events.append(run_event)
-    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    store.save_checkpoint(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
 
     restored = restore_run(store.load("checkpoint"))
 
@@ -612,7 +623,7 @@ def test_sqlite_run_store_incremental_checkpoint_appends_new_runtime_rows(tmp_pa
 def test_sqlite_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     run = _make_run("rollback_sqlite")
-    snapshot = snapshot_run(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    snapshot = snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
     store.save(snapshot)
     checkpoint = RunCheckpoint(
         checkpoint_id="cp_1",
@@ -620,7 +631,7 @@ def test_sqlite_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_pa
         sequence=1,
         kind="turn_start",
         snapshot=snapshot,
-        graph_metadata={"workspaces": ["/workspace"]},
+        graph_metadata=GraphMetadata(workspaces=("/workspace",)),
         summary="make report",
         created_at=10.0,
     )
@@ -664,27 +675,27 @@ def test_sqlite_run_store_round_trips_checkpoints_and_workspace_mutations(tmp_pa
 def test_sqlite_run_store_checkpoint_markers_reconstruct_boundary_snapshots(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     run = _make_run("marker_checkpoint")
-    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    store.save_checkpoint(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
     first = store.save_run_checkpoint_marker(
         run,
         checkpoint_id="cp_1",
         sequence=1,
         kind="node_boundary",
         graph_name="react",
-        graph_metadata={"workspaces": ["/workspace"]},
+        graph_metadata=GraphMetadata(workspaces=("/workspace",)),
         summary="first",
         created_at=10.0,
     )
 
     run.history.append_message(llm_from_dict({"role": "user", "content": "second"}))
-    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    store.save_checkpoint(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
     store.save_run_checkpoint_marker(
         run,
         checkpoint_id="cp_2",
         sequence=2,
         kind="node_boundary",
         graph_name="react",
-        graph_metadata={"workspaces": ["/workspace"]},
+        graph_metadata=GraphMetadata(workspaces=("/workspace",)),
         summary="second",
         created_at=20.0,
     )
@@ -733,7 +744,7 @@ def test_sqlite_run_store_checkpoint_snapshot_is_independent_of_current_projecti
     checkpoint_snapshot = snapshot_run(
         checkpoint_run,
         graph_name="react",
-        graph_metadata={"workspaces": ["/workspace"]},
+        graph_metadata=GraphMetadata(workspaces=("/workspace",)),
     )
     checkpoint = RunCheckpoint(
         checkpoint_id="cp_independent",
@@ -741,7 +752,7 @@ def test_sqlite_run_store_checkpoint_snapshot_is_independent_of_current_projecti
         sequence=1,
         kind="turn_start",
         snapshot=checkpoint_snapshot,
-        graph_metadata={"workspaces": ["/workspace"]},
+        graph_metadata=GraphMetadata(workspaces=("/workspace",)),
         summary="checkpoint",
         created_at=10.0,
     )
@@ -752,7 +763,7 @@ def test_sqlite_run_store_checkpoint_snapshot_is_independent_of_current_projecti
     current_memory.append_message(llm_from_dict({"role": "user", "content": "current only"}))
     current_run = Run(id=checkpoint_snapshot.run_id, history=current_memory)
     current_run.state.current_node = "human"
-    store.save(snapshot_run(current_run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]}))
+    store.save(snapshot_run(current_run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",))))
 
     loaded = store.load_run_checkpoint(checkpoint_snapshot.run_id, checkpoint.checkpoint_id).snapshot
     current = store.load(checkpoint_snapshot.run_id)
@@ -801,7 +812,7 @@ def test_sqlite_run_store_rejects_checkpoint_marker_for_unsaved_run(tmp_path):
 def test_sqlite_run_store_checkpoint_preserves_snapshot_graph_metadata(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     run = _make_run("checkpoint_graph_metadata")
-    snapshot = snapshot_run(run, graph_name="react", graph_metadata={"snapshot": True})
+    snapshot = snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(cwd="/snapshot"))
     store.save(snapshot)
     checkpoint = RunCheckpoint(
         checkpoint_id="cp_graph_metadata",
@@ -809,22 +820,22 @@ def test_sqlite_run_store_checkpoint_preserves_snapshot_graph_metadata(tmp_path)
         sequence=1,
         kind="turn_start",
         snapshot=snapshot,
-        graph_metadata={"checkpoint": True},
+        graph_metadata=GraphMetadata(cwd="/checkpoint"),
     )
 
     store.save_run_checkpoint(checkpoint)
     loaded = store.load_run_checkpoint(snapshot.run_id, checkpoint.checkpoint_id)
 
-    assert loaded.graph_metadata == {"checkpoint": True}
-    assert loaded.snapshot.graph.metadata == {"snapshot": True}
+    assert loaded.graph_metadata == GraphMetadata(cwd="/checkpoint")
+    assert loaded.snapshot.graph.metadata == GraphMetadata(cwd="/snapshot")
 
 
 def test_sqlite_run_store_checkpoint_artifact_entities_are_content_addressed(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     run = Run(id="artifact_versions", history=HistoryStore())
-    store.save(snapshot_run(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]}))
+    store.save(snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",))))
 
-    first_snapshot = snapshot_run(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    first_snapshot = snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
     first_snapshot.artifacts.append(
         {
             "id": "a1",
@@ -836,7 +847,7 @@ def test_sqlite_run_store_checkpoint_artifact_entities_are_content_addressed(tmp
             "metadata": {},
         }
     )
-    second_snapshot = snapshot_run(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    second_snapshot = snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
     second_snapshot.artifacts.append(
         {
             "id": "a1",
@@ -856,7 +867,7 @@ def test_sqlite_run_store_checkpoint_artifact_entities_are_content_addressed(tmp
             sequence=1,
             kind="turn_start",
             snapshot=first_snapshot,
-            graph_metadata={"workspaces": ["/workspace"]},
+            graph_metadata=GraphMetadata(workspaces=("/workspace",)),
         )
     )
     store.save_run_checkpoint(
@@ -866,7 +877,7 @@ def test_sqlite_run_store_checkpoint_artifact_entities_are_content_addressed(tmp
             sequence=2,
             kind="turn_start",
             snapshot=second_snapshot,
-            graph_metadata={"workspaces": ["/workspace"]},
+            graph_metadata=GraphMetadata(workspaces=("/workspace",)),
         )
     )
 
@@ -891,7 +902,7 @@ def test_sqlite_incremental_artifact_upsert_updates_current_projection(tmp_path)
             content="v1",
         )
     )
-    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    store.save_checkpoint(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
 
     run.artifacts.put(
         Artifact(
@@ -903,7 +914,7 @@ def test_sqlite_incremental_artifact_upsert_updates_current_projection(tmp_path)
             metadata={"version": 2},
         )
     )
-    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    store.save_checkpoint(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
 
     loaded = store.load(run.id)
 
@@ -917,7 +928,7 @@ def test_sqlite_user_attachment_artifact_content_survives_missing_source_file(tm
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
     run.history.append_message(ingest_user_attachments("describe", [image_path], run.artifacts))
-    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    store.save_checkpoint(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
     image_path.unlink()
 
     restored = restore_run(store.load(run.id))
@@ -936,7 +947,7 @@ def test_sqlite_save_snapshot_preserves_user_attachment_content(tmp_path):
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
     run.history.append_message(ingest_user_attachments("describe", [image_path], run.artifacts))
-    store.save(snapshot_run(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]}))
+    store.save(snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",))))
     image_path.unlink()
 
     restored = restore_run(store.load(run.id))
@@ -960,7 +971,7 @@ def test_sqlite_compact_removes_objects_for_orphan_artifact_entities(tmp_path):
             content="v1",
         )
     )
-    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    store.save_checkpoint(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
     with sqlite3.connect(store.run_db_path(run.id)) as conn:
         first_hash = conn.execute("SELECT content_hash FROM artifact_entities").fetchone()[0]
 
@@ -973,7 +984,7 @@ def test_sqlite_compact_removes_objects_for_orphan_artifact_entities(tmp_path):
             content="v2",
         )
     )
-    store.save_checkpoint(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    store.save_checkpoint(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
     with sqlite3.connect(store.run_db_path(run.id)) as conn:
         hashes = {row[0] for row in conn.execute("SELECT content_hash FROM artifact_entities")}
         current_hash = conn.execute(
@@ -1150,7 +1161,7 @@ def test_agent_runtime_v2_latest_skips_unsupported_sqlite_schema_version(tmp_pat
 def test_sqlite_run_store_checkpoint_load_rejects_unsupported_run_schema(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     run = _make_run("checkpoint_old_schema")
-    snapshot = snapshot_run(run, graph_name="react", graph_metadata={"workspaces": ["/workspace"]})
+    snapshot = snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
     store.save(snapshot)
     checkpoint = RunCheckpoint(
         checkpoint_id="cp_old_schema",
@@ -1158,7 +1169,7 @@ def test_sqlite_run_store_checkpoint_load_rejects_unsupported_run_schema(tmp_pat
         sequence=1,
         kind="turn_start",
         snapshot=snapshot,
-        graph_metadata={"workspaces": ["/workspace"]},
+        graph_metadata=GraphMetadata(workspaces=("/workspace",)),
         summary="checkpoint",
     )
     store.save_run_checkpoint(checkpoint)
@@ -1174,10 +1185,10 @@ def test_sqlite_run_store_rejects_old_per_run_schema_before_history_refs(tmp_pat
     run = _make_run("old_per_run_schema")
     store.save(snapshot_run(run))
     with sqlite3.connect(store.run_db_path(run.id)) as conn:
-        conn.execute("UPDATE run_meta SET schema_version = 2")
+        conn.execute("UPDATE run_meta SET schema_version = 3")
         conn.execute("DROP TABLE current_history_refs")
 
-    with pytest.raises(SnapshotVersionError, match="unsupported snapshot schema version: 2"):
+    with pytest.raises(SnapshotVersionError, match="unsupported snapshot schema version: 3"):
         store.load(run.id)
 
 

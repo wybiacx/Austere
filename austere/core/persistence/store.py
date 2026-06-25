@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
+from austere.core.orchestration.metadata import GraphMetadata
 from austere.core.persistence.checkpoint import (
     CheckpointKind,
     FileMutationOperation,
@@ -89,7 +90,7 @@ class IncrementalRunStore(RunStore, Protocol):
         *,
         graph_name: str = "",
         graph_version: int = 1,
-        graph_metadata: dict | None = None,
+        graph_metadata: GraphMetadata | None = None,
     ) -> None: ...
 
     def save_run_checkpoint_marker(
@@ -101,7 +102,7 @@ class IncrementalRunStore(RunStore, Protocol):
         kind: CheckpointKind,
         graph_name: str = "",
         graph_version: int = 1,
-        graph_metadata: dict | None = None,
+        graph_metadata: GraphMetadata | None = None,
         summary: str = "",
         created_at: float | None = None,
     ) -> RunCheckpointRecord: ...
@@ -144,13 +145,11 @@ def _snapshot_workspace(snapshot: RunSnapshot) -> str:
 
 
 def _snapshot_workspaces(snapshot: RunSnapshot) -> tuple[str, ...]:
-    metadata = snapshot.graph.metadata or {}
-    workspaces = metadata.get("workspaces")
-    if isinstance(workspaces, list) and workspaces:
-        return tuple(str(path) for path in workspaces)
-    cwd = metadata.get("cwd")
-    if isinstance(cwd, str):
-        return (cwd,)
+    metadata = snapshot.graph.metadata
+    if metadata.workspaces:
+        return metadata.workspaces
+    if metadata.cwd:
+        return (metadata.cwd,)
     return ()
 
 
@@ -201,7 +200,7 @@ def _encode_checkpoint(checkpoint: RunCheckpoint) -> dict[str, Any]:
         "kind": checkpoint.kind,
         "created_at": checkpoint.created_at,
         "summary": checkpoint.summary,
-        "graph_metadata": _encode_value(checkpoint.graph_metadata),
+        "graph_metadata": checkpoint.graph_metadata.to_dict(),
         "snapshot": snapshot_to_dict(checkpoint.snapshot),
     }
 
@@ -217,7 +216,7 @@ def _decode_checkpoint(data: dict[str, Any]) -> RunCheckpoint:
         kind=data["kind"],
         created_at=float(data.get("created_at", 0.0)),
         summary=str(data.get("summary", "")),
-        graph_metadata=_decode_value(data.get("graph_metadata", {})) or {},
+        graph_metadata=GraphMetadata.from_dict(_decode_value(data.get("graph_metadata", {})) or {}),
         snapshot=snapshot,
     )
 

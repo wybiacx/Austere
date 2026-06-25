@@ -13,6 +13,7 @@ from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.persistence import (
     FileMutationOperation,
+    GraphMetadata,
     IncrementalRunStore,
     RunCheckpoint,
     SQLiteRunStore,
@@ -115,14 +116,14 @@ def test_in_memory_run_store_satisfies_incremental_protocol():
         run,
         graph_name="plannable_react",
         graph_version=2,
-        graph_metadata={"workspaces": ["/tmp/workspace"]},
+        graph_metadata=GraphMetadata(workspaces=("/tmp/workspace",)),
     )
 
     assert isinstance(store, IncrementalRunStore)
     snapshot = store.load(run.id)
     assert snapshot.graph.name == "plannable_react"
     assert snapshot.graph.version == 2
-    assert snapshot.graph.metadata == {"workspaces": ["/tmp/workspace"]}
+    assert snapshot.graph.metadata == GraphMetadata(workspaces=("/tmp/workspace",))
     assert snapshot.history[0]["content"] == _encoded_user_message("hello")
 
     record = store.save_run_checkpoint_marker(
@@ -132,7 +133,7 @@ def test_in_memory_run_store_satisfies_incremental_protocol():
         kind="turn_start",
         graph_name="plannable_react",
         graph_version=2,
-        graph_metadata={"workspaces": ["/tmp/workspace"]},
+        graph_metadata=GraphMetadata(workspaces=("/tmp/workspace",)),
         summary="hello",
         created_at=123.0,
     )
@@ -141,7 +142,7 @@ def test_in_memory_run_store_satisfies_incremental_protocol():
     checkpoint = store.load_run_checkpoint(run.id, record.checkpoint_id)
     assert checkpoint.snapshot.graph.name == "plannable_react"
     assert checkpoint.snapshot.graph.version == 2
-    assert checkpoint.graph_metadata == {"workspaces": ["/tmp/workspace"]}
+    assert checkpoint.graph_metadata == GraphMetadata(workspaces=("/tmp/workspace",))
     assert checkpoint.summary == "hello"
     assert checkpoint.created_at == 123.0
 

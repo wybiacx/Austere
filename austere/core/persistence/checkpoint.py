@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol
+from typing import Literal, Protocol
 
+from austere.core.orchestration.metadata import GraphMetadata, require_graph_metadata
 from austere.core.persistence.snapshot import RunSnapshot
 
 CheckpointKind = Literal["turn_start", "node_boundary", "manual_save", "rollback_result"]
@@ -17,9 +18,16 @@ class RunCheckpoint:
     sequence: int
     kind: CheckpointKind
     snapshot: RunSnapshot
-    graph_metadata: dict[str, Any] = field(default_factory=dict)
+    graph_metadata: GraphMetadata = field(default_factory=GraphMetadata)
     summary: str = ""
     created_at: float = field(default_factory=time.time)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "graph_metadata",
+            require_graph_metadata(self.graph_metadata, owner="RunCheckpoint.graph_metadata"),
+        )
 
 
 @dataclass(frozen=True)
@@ -28,9 +36,16 @@ class RunCheckpointRecord:
     run_id: str
     sequence: int
     kind: CheckpointKind
-    graph_metadata: dict[str, Any] = field(default_factory=dict)
+    graph_metadata: GraphMetadata = field(default_factory=GraphMetadata)
     summary: str = ""
     created_at: float = field(default_factory=time.time)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "graph_metadata",
+            require_graph_metadata(self.graph_metadata, owner="RunCheckpointRecord.graph_metadata"),
+        )
 
     @classmethod
     def from_checkpoint(cls, checkpoint: RunCheckpoint) -> RunCheckpointRecord:
@@ -39,7 +54,7 @@ class RunCheckpointRecord:
             run_id=checkpoint.run_id,
             sequence=checkpoint.sequence,
             kind=checkpoint.kind,
-            graph_metadata=dict(checkpoint.graph_metadata),
+            graph_metadata=checkpoint.graph_metadata,
             summary=checkpoint.summary,
             created_at=checkpoint.created_at,
         )

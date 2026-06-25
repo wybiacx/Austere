@@ -9,6 +9,7 @@ from typing import Any
 
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm.messages import llm_message_text
+from austere.core.orchestration.metadata import GraphMetadata, require_graph_metadata
 from austere.core.persistence.checkpoint import CheckpointKind, RunCheckpoint, RunCheckpointRecord, WorkspaceMutation
 from austere.core.persistence.codec import _encode_run_state, _encode_tool_result
 from austere.core.persistence.errors import SnapshotVersionError
@@ -56,11 +57,11 @@ class SQLiteRunStore:
         *,
         graph_name: str = "",
         graph_version: int = 1,
-        graph_metadata: dict[str, Any] | None = None,
+        graph_metadata: GraphMetadata | None = None,
     ) -> None:
         validate_run_id(run.id)
         now = time.time()
-        metadata = graph_metadata or {}
+        metadata = require_graph_metadata(graph_metadata, owner="SQLiteRunStore.save_checkpoint graph_metadata")
         state = _encode_run_state(run.state)
         workspaces = _workspaces_from_metadata(metadata)
         workspace = workspaces[0] if workspaces else ""
@@ -140,7 +141,7 @@ class SQLiteRunStore:
         kind: CheckpointKind,
         graph_name: str = "",
         graph_version: int = 1,
-        graph_metadata: dict | None = None,
+        graph_metadata: GraphMetadata | None = None,
         summary: str = "",
         created_at: float | None = None,
     ) -> RunCheckpointRecord:
@@ -156,7 +157,10 @@ class SQLiteRunStore:
             kind=kind,
             graph_name=graph_name,
             graph_version=graph_version,
-            graph_metadata=dict(graph_metadata or {}),
+            graph_metadata=require_graph_metadata(
+                graph_metadata,
+                owner="SQLiteRunStore.save_run_checkpoint_marker graph_metadata",
+            ),
             summary=summary,
             created_at=created,
             snapshot_created_at=snapshot_created_at,
@@ -405,13 +409,11 @@ def _status_from_state(state: dict[str, Any]) -> str:
     return "incomplete"
 
 
-def _workspaces_from_metadata(metadata: dict[str, Any]) -> tuple[str, ...]:
-    workspaces = metadata.get("workspaces")
-    if isinstance(workspaces, list) and workspaces:
-        return tuple(str(path) for path in workspaces)
-    cwd = metadata.get("cwd")
-    if isinstance(cwd, str):
-        return (cwd,)
+def _workspaces_from_metadata(metadata: GraphMetadata) -> tuple[str, ...]:
+    if metadata.workspaces:
+        return metadata.workspaces
+    if metadata.cwd:
+        return (metadata.cwd,)
     return ()
 
 

@@ -1,3 +1,4 @@
+from austere.core.orchestration.metadata import GraphMetadata
 from austere.core.persistence.checkpoint import (
     FileMutationOperation,
     RunCheckpoint,
@@ -26,6 +27,7 @@ from austere.core.persistence.tool_outputs import StoredToolOutput, ToolOutputSt
 
 __all__ = [
     "FileMutationOperation",
+    "GraphMetadata",
     "IncrementalRunStore",
     "PersistenceError",
     "RunCheckpoint",

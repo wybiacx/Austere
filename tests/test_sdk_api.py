@@ -454,7 +454,7 @@ def test_workspace_does_not_change_cwd_and_updates_metadata(tmp_path):
     assert Path.cwd() == cwd
     assert runtime.instruction_cwd == tmp_path
     metadata = runtime._snapshot_metadata()
-    assert metadata["workspaces"] == [str(tmp_path.resolve(strict=False)), str(other.resolve(strict=False))]
+    assert metadata.workspaces == (str(tmp_path.resolve(strict=False)), str(other.resolve(strict=False)))
 
 
 @pytest.mark.asyncio

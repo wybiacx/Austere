@@ -20,6 +20,7 @@ from austere.core.llm.messages import (
     ReasoningContent,
     TextBlock,
 )
+from austere.core.orchestration.metadata import GraphMetadata, require_graph_metadata
 from austere.core.persistence.errors import SnapshotVersionError
 from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot, SnapshotGraph
 from austere.core.runtime.event import Event, EventKind
@@ -54,12 +55,13 @@ def snapshot_run(
     *,
     graph_name: str = "",
     graph_version: int = 1,
-    graph_metadata: dict[str, Any] | None = None,
+    graph_metadata: GraphMetadata | None = None,
     created_at: float | None = None,
     updated_at: float | None = None,
 ) -> RunSnapshot:
     """Convert a live Run into a versioned, JSON-serializable snapshot."""
     now = time.time()
+    metadata = require_graph_metadata(graph_metadata, owner="snapshot_run graph_metadata")
     # Step-scoped events are persisted inside each Step. Persist only
     # graph-level events (those not attached to a step, e.g. RUN_COMPLETED/RUN_PAUSED)
     # at the top level — otherwise every event would be serialized twice and
@@ -72,7 +74,7 @@ def snapshot_run(
         graph=SnapshotGraph(
             name=graph_name,
             version=graph_version,
-            metadata=_encode_value(graph_metadata or {}),
+            metadata=metadata,
         ),
         created_at=created_at if created_at is not None else now,
         updated_at=updated_at if updated_at is not None else now,
@@ -124,7 +126,7 @@ def snapshot_to_dict(snapshot: RunSnapshot) -> dict[str, Any]:
         "graph": {
             "name": snapshot.graph.name,
             "version": snapshot.graph.version,
-            "metadata": snapshot.graph.metadata,
+            "metadata": snapshot.graph.metadata.to_dict(),
         },
         "created_at": snapshot.created_at,
         "updated_at": snapshot.updated_at,
@@ -137,14 +139,17 @@ def snapshot_to_dict(snapshot: RunSnapshot) -> dict[str, Any]:
 
 
 def snapshot_from_dict(data: dict[str, Any]) -> RunSnapshot:
+    schema_version = int(data.get("schema_version", 0))
+    if schema_version != SNAPSHOT_SCHEMA_VERSION:
+        raise SnapshotVersionError(f"unsupported snapshot schema version: {schema_version}")
     graph_data = data.get("graph") or {}
     return RunSnapshot(
-        schema_version=int(data.get("schema_version", 0)),
+        schema_version=schema_version,
         run_id=str(data["run_id"]),
         graph=SnapshotGraph(
             name=str(graph_data.get("name", "")),
             version=int(graph_data.get("version", 1)),
-            metadata=dict(graph_data.get("metadata") or {}),
+            metadata=GraphMetadata.from_dict(graph_data.get("metadata") or {}),
         ),
         created_at=float(data.get("created_at", 0.0)),
         updated_at=float(data.get("updated_at", 0.0)),

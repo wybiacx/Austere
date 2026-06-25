@@ -22,6 +22,7 @@ from austere.core.llm import LLMFactory, LLMRecordingConfig, ModelRouter, Single
 from austere.core.llm.messages import llm_message_text
 from austere.core.llm.recording import ChatCompletionsRecordingLLM, default_llm_kwargs
 from austere.core.persistence import (
+    GraphMetadata,
     IncrementalRunStore,
     RunCheckpoint,
     RunCheckpointRecord,
@@ -515,7 +516,7 @@ class AgentRuntimeV2:
             sequence=sequence,
             kind=kind,
             snapshot=snapshot,
-            graph_metadata=dict(snapshot.graph.metadata or {}),
+            graph_metadata=snapshot.graph.metadata,
             summary=summary if summary is not None else self._checkpoint_summary(snapshot),
         )
         self.run_store.save_run_checkpoint(checkpoint)
@@ -843,21 +844,20 @@ class AgentRuntimeV2:
             return []
         return [str(self.tool_output_store.output_dir(self.run.id))]
 
-    def _snapshot_metadata(self) -> dict[str, object]:
+    def _snapshot_metadata(self) -> GraphMetadata:
         cwd = self._instruction_cwd_path
         workspaces = self._instruction_workspaces(cwd)
-        return {
-            "cwd": str(cwd.resolve(strict=False)),
-            "workspaces": [str(path.resolve(strict=False)) for path in workspaces],
-            "tool_mode": self._effective_tool_mode(),
-        }
+        return GraphMetadata(
+            cwd=str(cwd.resolve(strict=False)),
+            workspaces=tuple(str(path.resolve(strict=False)) for path in workspaces),
+            tool_mode=self._effective_tool_mode(),
+        )
 
     def _current_workspace_keys(self) -> list[str]:
         metadata = self._snapshot_metadata()
-        workspaces = metadata.get("workspaces")
-        if isinstance(workspaces, list) and workspaces:
-            return [self._normalize_workspace_key(str(path)) for path in workspaces]
-        return [self._normalize_workspace_key(str(metadata.get("cwd", "")))]
+        if metadata.workspaces:
+            return [self._normalize_workspace_key(path) for path in metadata.workspaces]
+        return [self._normalize_workspace_key(metadata.cwd)]
 
     def _normalize_workspace_key(self, path: str) -> str:
         return str(Path(path).expanduser().resolve(strict=False))

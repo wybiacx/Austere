@@ -4,14 +4,19 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-SNAPSHOT_SCHEMA_VERSION = 3
+from austere.core.orchestration.metadata import GraphMetadata, require_graph_metadata
+
+SNAPSHOT_SCHEMA_VERSION = 4
 
 
 @dataclass(frozen=True)
 class SnapshotGraph:
     name: str = ""
     version: int = 1
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: GraphMetadata = field(default_factory=GraphMetadata)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "metadata", require_graph_metadata(self.metadata, owner="SnapshotGraph.metadata"))
 
 
 @dataclass(frozen=True)

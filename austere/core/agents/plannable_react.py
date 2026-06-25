@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from austere.core.agents.react import build_react_graph
@@ -320,7 +321,7 @@ def build_plannable_react_graph(
             *react.graph.edges,
             Edge("plan_tools", "plan_draft"),
         ],
-        metadata={**react.graph.metadata, "plan_mode": True},
+        metadata=replace(react.graph.metadata, plan_mode=True),
     )
 
     react_context = react.context_builder

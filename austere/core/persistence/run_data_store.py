@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
+from austere.core.orchestration.metadata import GraphMetadata
 from austere.core.persistence.checkpoint import CheckpointKind, RunCheckpoint, RunCheckpointRecord, WorkspaceMutation
 from austere.core.persistence.codec import (
     _decode_tool_result,
@@ -80,7 +81,7 @@ class RunDataStore:
         *,
         graph_name: str,
         graph_version: int,
-        graph_metadata: dict[str, Any],
+        graph_metadata: GraphMetadata,
         created_at: float,
         updated_at: float,
     ) -> None:
@@ -122,7 +123,7 @@ class RunDataStore:
             graph=SnapshotGraph(
                 name=str(meta["graph_name"]),
                 version=int(meta["graph_version"]),
-                metadata=_json_load(meta["graph_metadata_json"], {}) or {},
+                metadata=GraphMetadata.from_dict(_json_load(meta["graph_metadata_json"], {}) or {}),
             ),
             created_at=float(meta["created_at"]),
             updated_at=float(meta["updated_at"]),
@@ -169,7 +170,7 @@ class RunDataStore:
         kind: CheckpointKind,
         graph_name: str,
         graph_version: int,
-        graph_metadata: dict[str, Any],
+        graph_metadata: GraphMetadata,
         summary: str,
         created_at: float,
         snapshot_created_at: float,
@@ -203,7 +204,7 @@ class RunDataStore:
             run_id=run.id,
             sequence=sequence,
             kind=kind,
-            graph_metadata=dict(graph_metadata),
+            graph_metadata=graph_metadata,
             summary=summary,
             created_at=created_at,
         )
@@ -223,7 +224,7 @@ class RunDataStore:
                 run_id=self.run_id,
                 sequence=int(row["sequence"]),
                 kind=_checkpoint_kind(row["kind"]),
-                graph_metadata=_json_load(row["graph_metadata_json"], {}) or {},
+                graph_metadata=GraphMetadata.from_dict(_json_load(row["graph_metadata_json"], {}) or {}),
                 summary=str(row["summary"] or ""),
                 created_at=float(row["created_at"]),
             )
@@ -255,7 +256,7 @@ class RunDataStore:
             graph=SnapshotGraph(
                 name=str(row["graph_name"]),
                 version=int(row["graph_version"]),
-                metadata=_json_load(row["snapshot_graph_metadata_json"], {}) or {},
+                metadata=GraphMetadata.from_dict(_json_load(row["snapshot_graph_metadata_json"], {}) or {}),
             ),
             created_at=float(row["snapshot_created_at"]),
             updated_at=float(row["snapshot_updated_at"]),
@@ -271,7 +272,7 @@ class RunDataStore:
             sequence=int(row["sequence"]),
             kind=_checkpoint_kind(row["kind"]),
             snapshot=snapshot,
-            graph_metadata=_json_load(row["graph_metadata_json"], {}) or {},
+            graph_metadata=GraphMetadata.from_dict(_json_load(row["graph_metadata_json"], {}) or {}),
             summary=str(row["summary"] or ""),
             created_at=float(row["created_at"]),
         )
@@ -624,7 +625,7 @@ class RunDataStore:
                 SNAPSHOT_SCHEMA_VERSION,
                 values["graph_name"],
                 values["graph_version"],
-                _json_dump(values["graph_metadata"]),
+                _json_dump(values["graph_metadata"].to_dict()),
                 values["created_at"],
                 values["updated_at"],
             ),
@@ -771,8 +772,8 @@ class RunDataStore:
                 values["summary"],
                 values["graph_name"],
                 values["graph_version"],
-                _json_dump(values["graph_metadata"]),
-                _json_dump(values["snapshot_graph_metadata"]),
+                _json_dump(values["graph_metadata"].to_dict()),
+                _json_dump(values["snapshot_graph_metadata"].to_dict()),
                 values["snapshot_created_at"],
                 values["snapshot_updated_at"],
                 values["state_hash"],

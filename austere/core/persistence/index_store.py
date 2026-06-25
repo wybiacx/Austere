@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from austere.core.orchestration.metadata import GraphMetadata
 from austere.core.persistence.errors import PersistenceError
 from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION
 from austere.core.persistence.store import SavedRunRecord, _record_matches_workspace_keys, validate_run_id
@@ -46,7 +47,7 @@ class RunIndexStore:
         run_id: str,
         graph_name: str,
         graph_version: int,
-        graph_metadata: dict[str, Any],
+        graph_metadata: GraphMetadata,
         created_at: float,
         updated_at: float,
         status: str,
@@ -86,7 +87,7 @@ class RunIndexStore:
                     SNAPSHOT_SCHEMA_VERSION,
                     graph_name,
                     graph_version,
-                    _json_dump(graph_metadata),
+                    _json_dump(graph_metadata.to_dict()),
                     created_at,
                     updated_at,
                     status,

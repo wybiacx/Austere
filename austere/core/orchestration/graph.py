@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from austere.core.orchestration.metadata import GraphMetadata, require_graph_metadata
 from austere.core.orchestration.node import Node, NodeResult
 
 RouteFn = Callable[[Any, str, NodeResult], str | None]
@@ -41,7 +42,10 @@ class Graph:
     entry: str
     edges: list[Edge] = field(default_factory=list)
     conditional_routes: list[ConditionalRoute] = field(default_factory=list)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: GraphMetadata = field(default_factory=GraphMetadata)
+
+    def __post_init__(self) -> None:
+        self.metadata = require_graph_metadata(self.metadata, owner="Graph.metadata")
 
     def get_node(self, node_id: str) -> Node:
         try:

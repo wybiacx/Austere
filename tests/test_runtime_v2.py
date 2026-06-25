@@ -1359,9 +1359,9 @@ def test_runtime_v2_save_run_records_workspace_metadata(tmp_path):
 
     snapshot = runtime.save_run()
 
-    assert snapshot.graph.metadata["cwd"] == str(workspace.resolve())
-    assert snapshot.graph.metadata["workspaces"] == [str(workspace.resolve())]
-    assert snapshot.graph.metadata["tool_mode"] == "host"
+    assert snapshot.graph.metadata.cwd == str(workspace.resolve())
+    assert snapshot.graph.metadata.workspaces == (str(workspace.resolve()),)
+    assert snapshot.graph.metadata.tool_mode == "host"
 
 
 def test_runtime_v2_loads_latest_run_snapshot(tmp_path):

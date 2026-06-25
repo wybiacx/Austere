@@ -11,7 +11,9 @@ from dotenv import load_dotenv
 from austere.app.config import resolve_config, resolve_runtime_settings
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.settings_file import load_settings
+from austere.core.orchestration.metadata import require_graph_metadata
 from austere.core.persistence import (
+    GraphMetadata,
     IncrementalRunStore,
     RunCheckpoint,
     RunCheckpointRecord,
@@ -76,7 +78,7 @@ class InMemoryRunStore(IncrementalRunStore):
         *,
         graph_name: str = "",
         graph_version: int = 1,
-        graph_metadata: dict | None = None,
+        graph_metadata: GraphMetadata | None = None,
     ) -> None:
         existing = self._snapshots.get(run.id)
         self.save(
@@ -130,12 +132,13 @@ class InMemoryRunStore(IncrementalRunStore):
         kind,
         graph_name: str = "",
         graph_version: int = 1,
-        graph_metadata: dict | None = None,
+        graph_metadata: GraphMetadata | None = None,
         summary: str = "",
         created_at: float | None = None,
     ) -> RunCheckpointRecord:
         created = time.time() if created_at is None else created_at
         existing = self._snapshots.get(run.id)
+        metadata = require_graph_metadata(graph_metadata, owner="InMemoryRunStore checkpoint graph_metadata")
         checkpoint = RunCheckpoint(
             checkpoint_id=checkpoint_id,
             run_id=run.id,
@@ -145,11 +148,11 @@ class InMemoryRunStore(IncrementalRunStore):
                 run,
                 graph_name=graph_name,
                 graph_version=graph_version,
-                graph_metadata=graph_metadata,
+                graph_metadata=metadata,
                 created_at=existing.created_at if existing is not None else created,
                 updated_at=created,
             ),
-            graph_metadata=dict(graph_metadata or {}),
+            graph_metadata=metadata,
             summary=summary,
             created_at=created,
         )
@@ -292,9 +295,8 @@ def _memory_record(snapshot: RunSnapshot) -> SavedRunRecord:
     status = "done" if state.get("done") else "incomplete"
     if bool(data.get("awaiting_human")) and not bool(data.get("human_input_ready")):
         status = "waiting"
-    metadata = snapshot.graph.metadata or {}
-    workspaces = metadata.get("workspaces") if isinstance(metadata.get("workspaces"), list) else []
-    workspace_values = tuple(str(path) for path in workspaces)
+    metadata = snapshot.graph.metadata
+    workspace_values = metadata.workspaces or ((metadata.cwd,) if metadata.cwd else ())
     return SavedRunRecord(
         run_id=snapshot.run_id,
         graph_name=snapshot.graph.name or "-",
