@@ -1,31 +1,32 @@
 from __future__ import annotations
 
-import asyncio
 import inspect
 import logging
-import threading
-import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from austere.core.tools import metadata as tool_metadata
 from austere.core.tools.approval import ToolApprovalResult
-from austere.core.tools.execution_context import (
-    ToolExecutionContext,
-    reset_tool_execution_context,
-    set_tool_execution_context,
-)
+from austere.core.tools.approval_flow import ToolApprovalFlow
+from austere.core.tools.audit_events import ToolAuditEventFactory
 from austere.core.tools.invocation import ToolInvocation
 from austere.core.tools.journal import NullToolInvocationJournal, ToolInvocationJournal
-from austere.core.tools.outcome import ToolAuditEvent, ToolAuditKind, ToolAuditSink, ToolExecutionOutcome
+from austere.core.tools.outcome import ToolAuditEvent, ToolAuditSink, ToolExecutionOutcome
 from austere.core.tools.policy.set import (
     PolicyDecision,
     PolicyResult,
     PolicySet,
     normalize_policy_result,
 )
-from austere.core.tools.providers.base import RiskLevel, ToolDefinition, ToolProvider
+from austere.core.tools.provider_invoker import ToolProviderInvoker
+from austere.core.tools.providers.base import (
+    RiskLevel,
+    ToolDefinition,
+    ToolProvider,
+)
 from austere.core.tools.result import ToolResult
+from austere.core.tools.result_preparer import ToolResultPreparer
 from austere.core.tools.user_question import (
     ASK_USER_QUESTION_ANSWERS_ARG,
     ASK_USER_QUESTION_TOOL,
@@ -46,67 +47,6 @@ UserQuestionCallback = Callable[
 ]
 DisplayPathMapper = Callable[[str], str | None]
 logger = logging.getLogger(__name__)
-_EXECUTION_CONTEXT_OUTPUT_LIMIT = 50_000
-_PERSISTED_FOREGROUND_OUTPUT_TOOLS = frozenset({"bash", "shell"})
-_PERSISTED_BACKGROUND_OUTPUT_TOOLS = frozenset({"bash_output", "shell_output"})
-_WEB_FETCH_FULL_CONTENT_METADATA_KEY = "web_fetch_full_content"
-_WEB_FETCH_CONTENT_TRUNCATED_METADATA_KEY = "web_fetch_content_truncated"
-
-
-def _line_column_at_offset(text: str, offset: int) -> tuple[int, int]:
-    prefix = text[:offset]
-    line = prefix.count("\n") + 1
-    last_newline = prefix.rfind("\n")
-    column = offset - last_newline
-    return line, column
-
-
-def _truncated_execution_text(text: str, *, tool_name: str, path: str, line: int, column: int) -> str:
-    visible = text[:_EXECUTION_CONTEXT_OUTPUT_LIMIT]
-    message = (
-        f"[output truncated for context at {_EXECUTION_CONTEXT_OUTPUT_LIMIT} chars, "
-        f"within line {line}, column {column}]"
-    )
-    if path:
-        message += (
-            f"\nFull {tool_name} output saved at: {path}"
-            f"\nOutput was truncated around line {line}. "
-            f"Continue with read_file from offset={line} using a limit appropriate to the task."
-        )
-    else:
-        message += f"\nFull {tool_name} output could not be saved to a durable run output file."
-    return f"{visible}\n{message}"
-
-
-def _background_output_text(status: str, output: str) -> str:
-    return f"status: {status}\noutput:\n{output}"
-
-
-def _extract_web_fetch_visible_content(text: str) -> str:
-    if "[Content]" not in text:
-        return ""
-    return text.split("[Content]", 1)[1].lstrip("\n")
-
-
-def _tool_output_label(tool_name: str) -> str:
-    label = tool_name.replace("_", "-").strip("-")
-    if not label:
-        label = "tool"
-    if not label.endswith("-output"):
-        label = f"{label}-output"
-    return label
-
-
-def _web_fetch_truncation_text(text: str, *, path: str, line: int) -> str:
-    if path:
-        message = (
-            f"Full web_fetch content saved at: {path}"
-            f"\nContent was truncated around line {line}. "
-            f"Continue with read_file from offset={line} using a limit appropriate to the task."
-        )
-    else:
-        message = "Full web_fetch content could not be saved to a durable run output file."
-    return f"{text}\n\n[Truncation]\n{message}"
 
 
 class ToolExecutor:
@@ -131,6 +71,15 @@ class ToolExecutor:
         self.checkpoint_id_provider = checkpoint_id_provider
         self.output_store = output_store
         self.display_path_mapper = display_path_mapper
+        self.result_preparer = ToolResultPreparer(output_store)
+        self.audit_events = ToolAuditEventFactory(self.display_arguments)
+        self.approval_flow = ToolApprovalFlow(provider, self.policy, approval_callback)
+        self.provider_invoker = ToolProviderInvoker(
+            provider,
+            audit_events=self.audit_events,
+            mutation_recorder=mutation_recorder,
+            checkpoint_id_provider=checkpoint_id_provider,
+        )
 
     def llm_tools(self) -> list[LLMToolSchema]:
         from austere.core.llm.messages import LLMToolSchema
@@ -199,34 +148,21 @@ class ToolExecutor:
 
     async def _with_preview(self, invocation: ToolInvocation) -> ToolInvocation:
         """Attach the provider's read-only preview for the approval UI (best effort)."""
-        preview_fn = getattr(self.provider, "preview", None)
-        if preview_fn is None:
-            return invocation
-        try:
-            preview = await preview_fn(invocation.tool_name, invocation.arguments)
-        except Exception:
-            return invocation
-        if preview is None:
-            return invocation
-        return replace(invocation, preview=preview)
+        self._sync_approval_flow()
+        return await self.approval_flow.with_preview(invocation)
 
     async def _preflight(self, invocation: ToolInvocation):
-        preflight_fn = getattr(self.provider, "preflight", None)
-        if preflight_fn is None:
-            return None
-        try:
-            return await preflight_fn(invocation.tool_name, invocation.arguments)
-        except Exception:
-            return None
+        self._sync_approval_flow()
+        return await self.approval_flow.preflight(invocation)
 
     def _preflight_invalid_result(self, invocation: ToolInvocation, decision: PolicyResult, message: str) -> ToolResult:
         text = message or f"Error: tool '{invocation.tool_name}' failed preflight validation."
         metadata = {
             **self._policy_metadata(decision),
-            "preflight_status": "invalid",
+            tool_metadata.PREFLIGHT_STATUS: "invalid",
         }
         if invocation.provider == "first_party" and invocation.tool_name in {"write_file", "update_file"}:
-            metadata["rollback_no_change"] = True
+            metadata[tool_metadata.ROLLBACK_NO_CHANGE] = True
         return ToolResult(
             status="error",
             text=text,
@@ -242,9 +178,9 @@ class ToolExecutor:
 
     def _policy_metadata(self, decision: PolicyResult) -> dict[str, Any]:
         metadata = {
-            "policy_decision": decision.decision.value,
-            "policy_reason": decision.reason,
-            "policy_rule": decision.rule_name,
+            tool_metadata.POLICY_DECISION: decision.decision.value,
+            tool_metadata.POLICY_REASON: decision.reason,
+            tool_metadata.POLICY_RULE: decision.rule_name,
         }
         metadata.update(decision.metadata)
         return metadata
@@ -272,9 +208,9 @@ class ToolExecutor:
             text=text,
             metadata={
                 **self._policy_metadata(decision),
-                "approval_approved": False,
-                "approval_reason": approval.reason,
-                "approval_feedback": approval.feedback,
+                tool_metadata.APPROVAL_APPROVED: False,
+                tool_metadata.APPROVAL_REASON: approval.reason,
+                tool_metadata.APPROVAL_FEEDBACK: approval.feedback,
             },
         )
 
@@ -300,16 +236,11 @@ class ToolExecutor:
         self._record(
             events,
             audit,
-            ToolAuditEvent(
-                ToolAuditKind.POLICY_DECIDED,
-                {
-                    "name": invocation.tool_name,
-                    "decision": decision.decision.value,
-                    "reason": decision.reason,
-                    "rule": decision.rule_name,
-                    "auto_approved": auto_approved,
-                    "approval_mode": self.policy.approval_mode.value,
-                },
+            self.audit_events.policy_decided(
+                invocation,
+                decision,
+                auto_approved=auto_approved,
+                approval_mode=self.policy.approval_mode.value,
             ),
         )
         if decision.decision == PolicyDecision.DENY:
@@ -321,7 +252,7 @@ class ToolExecutor:
                 continue_batch=decision.continue_batch,
                 continue_graph=decision.continue_graph,
             )
-            self._record(events, audit, self._denied_event(invocation, result))
+            self._record(events, audit, self.audit_events.denied(invocation, result))
             return ToolExecutionOutcome(
                 invocation=invocation,
                 policy=decision,
@@ -343,8 +274,8 @@ class ToolExecutor:
                     continue_batch=True,
                     continue_graph=True,
                 )
-                self._record(events, audit, self._invocation_finished_event(enriched_invocation, result))
-                self._record(events, audit, self._completed_event(enriched_invocation, result))
+                self._record(events, audit, self.audit_events.invocation_finished(enriched_invocation, result))
+                self._record(events, audit, self.audit_events.completed(enriched_invocation, result))
                 return ToolExecutionOutcome(
                     invocation=invocation,
                     policy=decision,
@@ -376,15 +307,7 @@ class ToolExecutor:
                 self._record(
                     events,
                     audit,
-                    ToolAuditEvent(
-                        ToolAuditKind.APPROVAL_REQUIRED,
-                        {
-                            "name": invocation.tool_name,
-                            "arguments": invocation.arguments,
-                            "reason": decision.reason,
-                            "rule": decision.rule_name,
-                        },
-                    ),
+                    self.audit_events.approval_required(invocation, decision),
                 )
                 if approval_invocation.preview is None:
                     approval_invocation = await self._with_preview(approval_invocation)
@@ -399,7 +322,7 @@ class ToolExecutor:
                     continue_batch=approved.continue_batch,
                     continue_graph=approved.continue_graph,
                 )
-                self._record(events, audit, self._denied_event(invocation, result))
+                self._record(events, audit, self.audit_events.denied(invocation, result))
                 return ToolExecutionOutcome(
                     invocation=invocation,
                     policy=decision,
@@ -425,7 +348,7 @@ class ToolExecutor:
             continue_graph=True,
         )
         events.extend(invoke_events)
-        self._record(events, audit, self._completed_event(invocation, result, invocation_id=invocation_id))
+        self._record(events, audit, self.audit_events.completed(invocation, result, invocation_id=invocation_id))
         return ToolExecutionOutcome(
             invocation=invocation,
             policy=decision,
@@ -459,7 +382,7 @@ class ToolExecutor:
                 continue_batch=False,
                 continue_graph=False,
             )
-            events = [self._denied_event(invocation, result)]
+            events = [self.audit_events.denied(invocation, result)]
             if audit:
                 audit(events[0])
             return ToolExecutionOutcome(
@@ -494,7 +417,7 @@ class ToolExecutor:
                 continue_batch=False,
                 continue_graph=answer.continue_graph,
             )
-            events = [self._denied_event(invocation, result)]
+            events = [self.audit_events.denied(invocation, result)]
             if audit:
                 audit(events[0])
             return ToolExecutionOutcome(
@@ -524,7 +447,7 @@ class ToolExecutor:
             continue_batch=True,
             continue_graph=True,
         )
-        self._record(events, audit, self._completed_event(invocation, result, invocation_id=invocation_id))
+        self._record(events, audit, self.audit_events.completed(invocation, result, invocation_id=invocation_id))
         return ToolExecutionOutcome(
             invocation=invocation,
             policy=decision,
@@ -545,117 +468,20 @@ class ToolExecutor:
         decision = normalize_policy_result(policy_result) if policy_result else self.evaluate_policy(invocation)
         execution_invocation = self._strip_resolver_only_args(invocation)
         metadata = self._policy_metadata(decision)
-        events: list[ToolAuditEvent] = []
-        self._record(
-            events,
-            audit,
-            ToolAuditEvent(
-                ToolAuditKind.TOOL_INVOCATION_STARTED,
-                {
-                    "name": execution_invocation.tool_name,
-                    "arguments": execution_invocation.arguments,
-                    "tool_call_id": execution_invocation.tool_call_id,
-                    "invocation_id": invocation_id,
-                },
-            ),
+        self.provider_invoker.provider = self.provider
+        self.provider_invoker.mutation_recorder = self.mutation_recorder
+        self.provider_invoker.checkpoint_id_provider = self.checkpoint_id_provider
+        invocation_result = await self.provider_invoker.invoke(
+            execution_invocation,
+            metadata=metadata,
+            audit=audit,
+            invocation_id=invocation_id,
         )
-        started = time.monotonic()
-        token = None
-        loop = asyncio.get_running_loop()
-        loop_thread_id = threading.get_ident()
-        stream_active = threading.Event()
-        stream_active.set()
-        output_lock = threading.Lock()
-        output_sequence = 0
-
-        def record_stream_delta(event: ToolAuditEvent) -> None:
-            if not stream_active.is_set():
-                return
-            try:
-                self._record(events, audit, event)
-            except Exception:
-                logger.debug("tool output delta audit sink failed", exc_info=True)
-
-        def stream_sink(payload: dict[str, Any]) -> None:
-            nonlocal output_sequence
-            if not stream_active.is_set() or loop.is_closed():
-                return
-            text = payload.get("text")
-            if not isinstance(text, str) or not text:
-                return
-            stream = str(payload.get("stream") or "combined")
-            if stream not in {"stdout", "stderr", "combined"}:
-                stream = "combined"
-            with output_lock:
-                output_sequence += 1
-                sequence = output_sequence
-            event = ToolAuditEvent(
-                ToolAuditKind.TOOL_OUTPUT_DELTA,
-                {
-                    "name": execution_invocation.tool_name,
-                    "tool_call_id": execution_invocation.tool_call_id,
-                    "invocation_id": invocation_id,
-                    "stream": stream,
-                    "text": text,
-                    "sequence": sequence,
-                },
-            )
-            if threading.get_ident() == loop_thread_id:
-                record_stream_delta(event)
-                return
-            try:
-                loop.call_soon_threadsafe(record_stream_delta, event)
-            except RuntimeError:
-                logger.debug("tool output delta loop scheduling failed", exc_info=True)
-
-        if invocation_id is not None:
-            checkpoint_id = ""
-            mutation_recorder = None
-            if self.checkpoint_id_provider is not None:
-                checkpoint_id = self.checkpoint_id_provider()
-                if checkpoint_id:
-                    mutation_recorder = self.mutation_recorder
-            token = set_tool_execution_context(
-                ToolExecutionContext(
-                    run_id=invocation.run_id,
-                    step_id=invocation.step_id,
-                    node_id=invocation.node_id,
-                    invocation_id=invocation_id,
-                    checkpoint_id=checkpoint_id,
-                    mutation_recorder=mutation_recorder,
-                    stream_sink=stream_sink,
-                )
-            )
-        try:
-            try:
-                result = await self.provider.invoke(execution_invocation.tool_name, execution_invocation.arguments)
-            except asyncio.CancelledError:
-                stream_active.clear()
-                raise
-            except Exception as exc:
-                stream_active.clear()
-                duration_ms = int((time.monotonic() - started) * 1000)
-                result = ToolResult(
-                    status="error",
-                    text=f"Error executing {execution_invocation.tool_name}: {exc}",
-                    duration_ms=duration_ms,
-                    metadata=metadata,
-                )
-                self._record(
-                    events,
-                    audit,
-                    self._invocation_finished_event(execution_invocation, result, invocation_id=invocation_id),
-                )
-                return result, result, events
-            await asyncio.sleep(0)
-            stream_active.clear()
-        finally:
-            if token is not None:
-                reset_tool_execution_context(token)
-        if result.duration_ms == 0:
-            result.duration_ms = int((time.monotonic() - started) * 1000)
-        result.metadata = {**metadata, **result.metadata}
-        context_result, journal_result = self._prepare_result_for_context(
+        result = invocation_result.result
+        events = list(invocation_result.events)
+        if invocation_result.finished_event_recorded:
+            return result, result, events
+        context_result, journal_result = self.result_preparer.prepare(
             execution_invocation,
             result,
             invocation_id=invocation_id,
@@ -663,282 +489,18 @@ class ToolExecutor:
         self._record(
             events,
             audit,
-            self._invocation_finished_event(execution_invocation, context_result, invocation_id=invocation_id),
+            self.audit_events.invocation_finished(execution_invocation, context_result, invocation_id=invocation_id),
         )
         return context_result, journal_result, events
 
-    def _prepare_result_for_context(
-        self,
-        invocation: ToolInvocation,
-        result: ToolResult,
-        *,
-        invocation_id: str | None,
-    ) -> tuple[ToolResult, ToolResult]:
-        if invocation.tool_name == "web_fetch":
-            return self._prepare_web_fetch_result(invocation, result, invocation_id=invocation_id)
-
-        if invocation.tool_name in _PERSISTED_BACKGROUND_OUTPUT_TOOLS:
-            return self._prepare_background_output_result(invocation, result, invocation_id=invocation_id)
-
-        if (
-            invocation.tool_name not in _PERSISTED_FOREGROUND_OUTPUT_TOOLS
-            or len(result.text) <= _EXECUTION_CONTEXT_OUTPUT_LIMIT
-        ):
-            return result, result
-
-        metadata: dict[str, Any] = {
-            **result.metadata,
-            "output_truncated_for_context": True,
-            "visible_output_chars": _EXECUTION_CONTEXT_OUTPUT_LIMIT,
-        }
-        stored_path = ""
-        stored_uri = ""
-        if self.output_store is not None and invocation_id:
-            try:
-                stored = self.output_store.write_text(
-                    run_id=invocation.run_id,
-                    invocation_id=invocation_id,
-                    text=result.text,
-                    label=_tool_output_label(invocation.tool_name),
-                )
-            except Exception as exc:
-                metadata["full_output_persist_error"] = str(exc)
-            else:
-                stored_path = str(stored.path)
-                stored_uri = stored.uri
-                metadata.update(
-                    {
-                        "full_output_uri": stored_uri,
-                        "full_output_path": stored_path,
-                        "full_output_chars": stored.chars,
-                        "full_output_sha256": stored.sha256,
-                    }
-                )
-
-        line, column = _line_column_at_offset(result.text, _EXECUTION_CONTEXT_OUTPUT_LIMIT)
-        metadata.update(
-            {
-                "truncation_line": line,
-                "truncation_column": column,
-                "continue_read_offset": line,
-            }
-        )
-        visible_text = _truncated_execution_text(
-            result.text,
-            tool_name=invocation.tool_name,
-            path=stored_uri or stored_path,
-            line=line,
-            column=column,
-        )
-        context_result = replace(result, text=visible_text, data=None, metadata=metadata)
-        journal_result = replace(result, text=visible_text, data=None, metadata=metadata)
-        return context_result, journal_result
-
-    def _prepare_web_fetch_result(
-        self,
-        invocation: ToolInvocation,
-        result: ToolResult,
-        *,
-        invocation_id: str | None,
-    ) -> tuple[ToolResult, ToolResult]:
-        full_content = result.metadata.get(_WEB_FETCH_FULL_CONTENT_METADATA_KEY)
-        content_truncated = result.metadata.get(_WEB_FETCH_CONTENT_TRUNCATED_METADATA_KEY) is True
-        metadata = {
-            key: value
-            for key, value in result.metadata.items()
-            if key not in {_WEB_FETCH_FULL_CONTENT_METADATA_KEY, _WEB_FETCH_CONTENT_TRUNCATED_METADATA_KEY}
-        }
-        if not content_truncated or not isinstance(full_content, str):
-            clean_result = replace(result, data=None, metadata=metadata)
-            return clean_result, clean_result
-
-        metadata.update(
-            {
-                "output_truncated_for_context": True,
-                "visible_output_chars": len(result.text),
-            }
-        )
-        stored_path = ""
-        stored_uri = ""
-        if self.output_store is not None and invocation_id:
-            try:
-                stored = self.output_store.write_text(
-                    run_id=invocation.run_id,
-                    invocation_id=invocation_id,
-                    text=full_content,
-                    label=_tool_output_label(invocation.tool_name),
-                )
-            except Exception as exc:
-                metadata["full_output_persist_error"] = str(exc)
-            else:
-                stored_path = str(stored.path)
-                stored_uri = stored.uri
-                metadata.update(
-                    {
-                        "full_output_uri": stored_uri,
-                        "full_output_path": stored_path,
-                        "full_output_chars": stored.chars,
-                        "full_output_sha256": stored.sha256,
-                    }
-                )
-
-        line, column = _line_column_at_offset(full_content, len(_extract_web_fetch_visible_content(result.text)))
-        metadata.update(
-            {
-                "truncation_line": line,
-                "truncation_column": column,
-                "continue_read_offset": line,
-            }
-        )
-        visible_text = _web_fetch_truncation_text(result.text, path=stored_uri or stored_path, line=line)
-        context_result = replace(result, text=visible_text, data=None, metadata=metadata)
-        journal_result = replace(result, text=visible_text, data=None, metadata=metadata)
-        return context_result, journal_result
-
-    def _prepare_background_output_result(
-        self,
-        invocation: ToolInvocation,
-        result: ToolResult,
-        *,
-        invocation_id: str | None,
-    ) -> tuple[ToolResult, ToolResult]:
-        output = result.metadata.get("execution_output")
-        background_status = result.metadata.get("background_status")
-        if not isinstance(output, str) or not isinstance(background_status, str):
-            return result, result
-
-        metadata = {key: value for key, value in result.metadata.items() if key != "execution_output"}
-        if len(output) <= _EXECUTION_CONTEXT_OUTPUT_LIMIT:
-            clean_result = replace(result, metadata=metadata)
-            return clean_result, clean_result
-
-        stored_path = ""
-        stored_uri = ""
-        metadata.update(
-            {
-                "output_truncated_for_context": True,
-                "visible_output_chars": _EXECUTION_CONTEXT_OUTPUT_LIMIT,
-            }
-        )
-        if self.output_store is not None and invocation_id:
-            try:
-                stored = self.output_store.write_text(
-                    run_id=invocation.run_id,
-                    invocation_id=invocation_id,
-                    text=output,
-                    label=_tool_output_label(invocation.tool_name),
-                )
-            except Exception as exc:
-                metadata["full_output_persist_error"] = str(exc)
-            else:
-                stored_path = str(stored.path)
-                stored_uri = stored.uri
-                metadata.update(
-                    {
-                        "full_output_uri": stored_uri,
-                        "full_output_path": stored_path,
-                        "full_output_chars": stored.chars,
-                        "full_output_sha256": stored.sha256,
-                    }
-                )
-
-        line, column = _line_column_at_offset(output, _EXECUTION_CONTEXT_OUTPUT_LIMIT)
-        metadata.update(
-            {
-                "truncation_line": line,
-                "truncation_column": column,
-                "continue_read_offset": line,
-            }
-        )
-        visible_output = _truncated_execution_text(
-            output,
-            tool_name=invocation.tool_name,
-            path=stored_uri or stored_path,
-            line=line,
-            column=column,
-        )
-        visible_text = _background_output_text(background_status, visible_output)
-        context_result = replace(result, text=visible_text, data=None, metadata=metadata)
-        journal_result = replace(result, text=visible_text, data=None, metadata=metadata)
-        return context_result, journal_result
-
     async def _approve(self, invocation: ToolInvocation) -> ToolApprovalResult:
-        if self.policy.should_auto_approve(invocation):
-            return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
-        if self.approval_callback is None:
-            return ToolApprovalResult(approved=False, continue_batch=False, continue_graph=False)
-        approved = self.approval_callback(invocation)
-        if inspect.isawaitable(approved):
-            approved = await approved
-        if isinstance(approved, ToolApprovalResult):
-            return approved
-        return ToolApprovalResult(
-            approved=bool(approved),
-            continue_batch=bool(approved),
-            continue_graph=bool(approved),
-        )
+        self._sync_approval_flow()
+        return await self.approval_flow.approve(invocation)
 
-    def _invocation_finished_event(
-        self,
-        invocation: ToolInvocation,
-        result: ToolResult,
-        *,
-        invocation_id: str | None = None,
-    ) -> ToolAuditEvent:
-        kind = (
-            ToolAuditKind.TOOL_INVOCATION_COMPLETED if result.status == "ok" else ToolAuditKind.TOOL_INVOCATION_FAILED
-        )
-        return ToolAuditEvent(
-            kind,
-            {
-                "name": invocation.tool_name,
-                "tool_call_id": invocation.tool_call_id,
-                "invocation_id": invocation_id,
-                "status": result.status,
-                "text": result.text,
-                "error": result.error,
-                "exit_code": result.exit_code,
-                "duration_ms": result.duration_ms,
-                "metadata": result.metadata,
-            },
-        )
-
-    def _denied_event(self, invocation: ToolInvocation, result: ToolResult) -> ToolAuditEvent:
-        display_arguments = self.display_arguments(invocation.tool_name, invocation.arguments)
-        return ToolAuditEvent(
-            ToolAuditKind.TOOL_DENIED,
-            {
-                "name": invocation.tool_name,
-                "arguments": invocation.arguments,
-                "display_arguments": display_arguments,
-                "status": result.status,
-                "text": result.text,
-                "metadata": result.metadata,
-            },
-        )
-
-    def _completed_event(
-        self,
-        invocation: ToolInvocation,
-        result: ToolResult,
-        *,
-        invocation_id: str | None = None,
-    ) -> ToolAuditEvent:
-        event_kind = ToolAuditKind.TOOL_DENIED if result.status == "denied" else ToolAuditKind.TOOL_CALL_COMPLETED
-        display_arguments = self.display_arguments(invocation.tool_name, invocation.arguments)
-        return ToolAuditEvent(
-            event_kind,
-            {
-                "name": invocation.tool_name,
-                "tool_call_id": invocation.tool_call_id,
-                "invocation_id": invocation_id,
-                "arguments": invocation.arguments,
-                "display_arguments": display_arguments,
-                "status": result.status,
-                "text": result.text,
-                "metadata": result.metadata,
-            },
-        )
+    def _sync_approval_flow(self) -> None:
+        self.approval_flow.provider = self.provider
+        self.approval_flow.policy = self.policy
+        self.approval_flow.approval_callback = self.approval_callback
 
     def _record(
         self,

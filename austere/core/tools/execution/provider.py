@@ -3,8 +3,11 @@ from __future__ import annotations
 import os
 
 from austere.core.tools.execution.command_risk import resolve_bash_risk
+from austere.core.tools.metadata import TOOL_CATEGORY
 from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
+
+_CATEGORY_METADATA = {TOOL_CATEGORY: "execution"}
 
 
 def build_execution_provider(
@@ -38,6 +41,7 @@ def build_execution_provider(
             risk=RiskLevel.RUNS_CODE,
             resolve_risk=resolve_bash_risk,
             resolver_only_args=frozenset({"prefix"}),
+            metadata=_CATEGORY_METADATA,
         )
         provider.register(
             "shell_output",
@@ -45,7 +49,7 @@ def build_execution_provider(
             _task_id_schema(),
             toolset.shell_output,
             risk=RiskLevel.READS_FS,
-            metadata={"planner_available": False},
+            metadata={**_CATEGORY_METADATA, "planner_available": False},
         )
         provider.register(
             "shell_kill",
@@ -53,6 +57,7 @@ def build_execution_provider(
             _task_id_schema(),
             toolset.shell_kill,
             risk=RiskLevel.RUNS_CODE,
+            metadata=_CATEGORY_METADATA,
         )
         return provider
 
@@ -75,6 +80,7 @@ def build_execution_provider(
         risk=RiskLevel.RUNS_CODE,
         resolve_risk=resolve_bash_risk,
         resolver_only_args=frozenset({"prefix"}),
+        metadata=_CATEGORY_METADATA,
     )
     provider.register(
         "bash_output",
@@ -82,7 +88,7 @@ def build_execution_provider(
         _task_id_schema(),
         toolset.bash_output,
         risk=RiskLevel.READS_FS,
-        metadata={"planner_available": False},
+        metadata={**_CATEGORY_METADATA, "planner_available": False},
     )
     provider.register(
         "bash_kill",
@@ -90,6 +96,7 @@ def build_execution_provider(
         _task_id_schema(),
         toolset.bash_kill,
         risk=RiskLevel.RUNS_CODE,
+        metadata=_CATEGORY_METADATA,
     )
     return provider
 

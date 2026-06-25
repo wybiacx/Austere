@@ -17,6 +17,7 @@ from austere.core.llm.messages import LLMMessage, llm_message_text
 from austere.core.persistence import RunCheckpointRecord
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
+from austere.core.tools import metadata as tool_metadata
 from austere.core.tools.journal import ToolInvocationRecord, ToolInvocationStatus
 
 if TYPE_CHECKING:
@@ -730,8 +731,8 @@ def _display_arguments_from_result(arguments: dict[str, Any], result) -> dict[st
     metadata = getattr(result, "metadata", None)
     if not isinstance(metadata, dict):
         return display_arguments
-    full_output_path = metadata.get("full_output_path")
-    full_output_uri = metadata.get("full_output_uri")
+    full_output_path = metadata.get(tool_metadata.FULL_OUTPUT_PATH)
+    full_output_uri = metadata.get(tool_metadata.FULL_OUTPUT_URI)
     if not isinstance(full_output_path, str) or not isinstance(full_output_uri, str):
         return display_arguments
     for key in ("file_path", "path"):

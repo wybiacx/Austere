@@ -26,6 +26,7 @@ from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 from austere.core.runtime.run import Run
 from austere.core.tools import ToolApprovalResult
+from austere.core.tools import metadata as tool_metadata
 from austere.core.tools.builtins import ALL_BUILTIN_TOOL_NAMES, build_local_provider
 from austere.core.tools.call import ToolCall
 from austere.core.tools.execution.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
@@ -39,7 +40,14 @@ from austere.core.tools.journal import (
     build_invocation_id,
 )
 from austere.core.tools.outcome import ToolAuditKind
-from austere.core.tools.policy import ApprovalMode, PolicyDecision, PolicyRule, PolicySet
+from austere.core.tools.policy import (
+    ApprovalMode,
+    PolicyDecision,
+    PolicyRule,
+    PolicySet,
+    build_default_tool_policy,
+    build_open_tool_policy_for_tests,
+)
 from austere.core.tools.providers import (
     MCPToolProvider,
     RiskLevel,
@@ -400,6 +408,31 @@ async def test_composite_tool_provider_routes_invocations_and_closes():
     assert (await provider.invoke("two", {})).text == "second"
     await provider.close()
     assert closed == ["second"]
+
+
+@pytest.mark.asyncio
+async def test_executor_accepts_provider_without_optional_preview_or_preflight():
+    class MinimalProvider:
+        def list(self) -> list[ToolDefinition]:
+            return [
+                ToolDefinition(
+                    name="minimal",
+                    description="Minimal tool.",
+                    schema={"type": "object", "properties": {}},
+                    risk=RiskLevel.SAFE,
+                    provider="minimal",
+                )
+            ]
+
+        async def invoke(self, name: str, arguments: dict) -> ToolResult:
+            return ToolResult(status="ok", text=f"{name}:{arguments}")
+
+    outcome = await ToolExecutor(MinimalProvider()).execute(
+        ToolInvocation(tool_name="minimal", arguments={}, run_id="run_minimal", node_id="tools")
+    )
+
+    assert outcome.result.status == "ok"
+    assert outcome.result.text == "minimal:{}"
 
 
 def test_composite_tool_provider_rejects_duplicate_tool_names():
@@ -801,15 +834,24 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert definitions[ASK_USER_QUESTION_TOOL].risk == RiskLevel.USER_INPUT
     assert "answers" not in definitions[ASK_USER_QUESTION_TOOL].schema["properties"]
     assert definitions["web_search"].risk == RiskLevel.NETWORK
+    assert definitions["web_search"].metadata[tool_metadata.TOOL_CATEGORY] == "web"
     assert definitions["web_fetch"].risk == RiskLevel.NETWORK
+    assert definitions["web_fetch"].metadata[tool_metadata.TOOL_CATEGORY] == "web"
     assert definitions["read_file"].risk == RiskLevel.READS_FS
+    assert definitions["read_file"].metadata[tool_metadata.TOOL_CATEGORY] == "filesystem"
     assert definitions["write_file"].risk == RiskLevel.WRITES_FS
+    assert definitions["write_file"].metadata[tool_metadata.TOOL_CATEGORY] == "filesystem"
     assert definitions["preview_update_file"].risk == RiskLevel.READS_FS
     assert definitions["update_file"].risk == RiskLevel.WRITES_FS
     assert definitions[execution_tool].risk == RiskLevel.RUNS_CODE
+    assert definitions[execution_tool].metadata[tool_metadata.TOOL_CATEGORY] == "execution"
     assert definitions[output_tool].risk == RiskLevel.READS_FS
     assert definitions[output_tool].metadata["planner_available"] is False
+    assert definitions[output_tool].metadata[tool_metadata.TOOL_CATEGORY] == "execution"
     assert definitions[kill_tool].risk == RiskLevel.RUNS_CODE
+    assert definitions[kill_tool].metadata[tool_metadata.TOOL_CATEGORY] == "execution"
+    assert definitions["git_status"].metadata[tool_metadata.TOOL_CATEGORY] == "git"
+    assert definitions[ASK_USER_QUESTION_TOOL].metadata[tool_metadata.TOOL_CATEGORY] == "user_question"
     assert "tool-managed working directory" in definitions[execution_tool].description
 
     execution_parameters = definitions[execution_tool].schema["properties"]
@@ -1918,6 +1960,35 @@ async def test_tool_node_user_stop_preserves_completed_and_cancels_pending_tools
     assert result.tool_observations[1].result.status == "denied"
     assert result.tool_observations[2].result.status == "denied"
     assert result.tool_observations[1].result.metadata["reason"] == InterruptReason.USER_STOP.value
+
+
+def test_default_tool_policy_requires_approval_for_risky_tools():
+    policy = build_default_tool_policy()
+    invocation = ToolInvocation(
+        tool_name="bash",
+        arguments={"command": "echo hi"},
+        run_id="run_policy",
+        node_id="tools",
+        risk=RiskLevel.RUNS_CODE,
+    )
+
+    decision = policy.decide(invocation)
+
+    assert decision.decision == PolicyDecision.REQUIRE_APPROVAL
+    assert decision.rule_name == "manual_approval_for_risky_tools"
+
+
+def test_open_tool_policy_for_tests_allows_risky_tools():
+    policy = build_open_tool_policy_for_tests()
+    invocation = ToolInvocation(
+        tool_name="bash",
+        arguments={"command": "echo hi"},
+        run_id="run_policy",
+        node_id="tools",
+        risk=RiskLevel.RUNS_CODE,
+    )
+
+    assert policy.decide(invocation).decision == PolicyDecision.ALLOW
 
 
 def _approval_policy() -> PolicySet:

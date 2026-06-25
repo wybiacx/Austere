@@ -116,3 +116,20 @@ def normalize_policy_result(result: PolicyDecision | PolicyResult) -> PolicyResu
     if isinstance(result, PolicyResult):
         return result
     return PolicyResult(decision=result)
+
+
+def build_default_tool_policy() -> PolicySet:
+    return PolicySet(
+        [
+            PolicyRule(
+                decision=PolicyDecision.REQUIRE_APPROVAL,
+                risks=frozenset({RiskLevel.WRITES_FS, RiskLevel.RUNS_CODE, RiskLevel.NETWORK, RiskLevel.DANGEROUS}),
+                reason="This tool can modify state, execute code, or reach the network.",
+                name="manual_approval_for_risky_tools",
+            )
+        ]
+    )
+
+
+def build_open_tool_policy_for_tests() -> PolicySet:
+    return PolicySet()

@@ -29,6 +29,7 @@ from typing import TypeVar
 from austere.core.persistence.checkpoint import FileMutationOperation, WorkspaceMutation
 from austere.core.resources import AustereResourceResolver, ResourceCapability, ResourceError
 from austere.core.resources.memory import DEFAULT_PROJECT_MEMORY_INDEX, project_index_path_for_memory_uri_path
+from austere.core.tools import metadata as tool_metadata
 from austere.core.tools.execution_context import get_tool_execution_context
 from austere.core.tools.preview import ToolPreflight, ToolPreview
 from austere.core.tools.result import ToolResult
@@ -745,7 +746,7 @@ def _rollback_no_change_result(text: str) -> str | ToolResult:
         status="error",
         text=text,
         error=text,
-        metadata={"rollback_no_change": True},
+        metadata={tool_metadata.ROLLBACK_NO_CHANGE: True},
     )
 
 

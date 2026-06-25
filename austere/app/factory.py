@@ -9,7 +9,7 @@ from typing import Any, Literal
 from dotenv import load_dotenv
 
 from austere.app.config import resolve_config, resolve_runtime_settings
-from austere.app.runtime import AgentRuntimeV2, _build_default_policy
+from austere.app.runtime import AgentRuntimeV2
 from austere.app.settings_file import load_settings
 from austere.core.persistence import (
     IncrementalRunStore,
@@ -22,7 +22,7 @@ from austere.core.persistence import (
     WorkspaceMutation,
     snapshot_run,
 )
-from austere.core.tools.policy import ApprovalMode
+from austere.core.tools.policy import ApprovalMode, build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
 
 ToolMode = Literal["host", "sandbox"]
@@ -219,7 +219,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
     workspaces = _normalize_workspaces(config.workspace)
     llm_config = resolve_config(provider, config.model, settings=settings)
     llm_config = _merge_llm_options(llm_config, config.llm_options)
-    policy = _build_default_policy()
+    policy = build_default_tool_policy()
     policy.approval_mode = _approval_mode(config.approval)
     run_store_path = (
         Path(config.run_store_path).expanduser() if config.run_store_path is not None else Path.home() / ".austere"

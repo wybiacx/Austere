@@ -13,6 +13,7 @@ from austere.core.tools.git.commands import (
     git_show,
     git_status,
 )
+from austere.core.tools.metadata import TOOL_CATEGORY
 from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
 
@@ -23,6 +24,7 @@ _REPO_PATH_SCHEMA = {
         "Absolute paths may point to read-only repositories outside the workspace."
     ),
 }
+_CATEGORY_METADATA = {TOOL_CATEGORY: "git"}
 
 
 class GitToolset:
@@ -133,6 +135,7 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         },
         func=toolset.git_status,
         risk=RiskLevel.READS_FS,
+        metadata=_CATEGORY_METADATA,
     )
 
     # ── git_log ──
@@ -183,6 +186,7 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         },
         func=toolset.git_log,
         risk=RiskLevel.READS_FS,
+        metadata=_CATEGORY_METADATA,
     )
 
     # ── git_diff ──
@@ -217,6 +221,7 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         },
         func=toolset.git_diff,
         risk=RiskLevel.READS_FS,
+        metadata=_CATEGORY_METADATA,
     )
 
     # ── git_show ──
@@ -243,6 +248,7 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         },
         func=toolset.git_show,
         risk=RiskLevel.READS_FS,
+        metadata=_CATEGORY_METADATA,
     )
 
     # ── git_refs ──
@@ -268,6 +274,7 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         },
         func=toolset.git_refs,
         risk=RiskLevel.READS_FS,
+        metadata=_CATEGORY_METADATA,
     )
 
     return provider

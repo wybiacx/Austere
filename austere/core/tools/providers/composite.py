@@ -3,7 +3,13 @@ from __future__ import annotations
 import inspect
 
 from austere.core.tools.preview import ToolPreflight, ToolPreview
-from austere.core.tools.providers.base import ToolDefinition, ToolProvider
+from austere.core.tools.providers.base import (
+    ToolDefinition,
+    ToolProvider,
+    closable_provider,
+    preflight_provider,
+    previewable_provider,
+)
 from austere.core.tools.result import ToolResult
 
 
@@ -31,23 +37,23 @@ class CompositeToolProvider(ToolProvider):
 
     async def preview(self, name: str, arguments: dict) -> ToolPreview | None:
         provider = self._tool_map.get(name)
-        preview = getattr(provider, "preview", None)
-        if preview is None:
+        previewable = previewable_provider(provider)
+        if previewable is None:
             return None
-        return await preview(name, arguments)
+        return await previewable.preview(name, arguments)
 
     async def preflight(self, name: str, arguments: dict) -> ToolPreflight | None:
         provider = self._tool_map.get(name)
-        preflight = getattr(provider, "preflight", None)
-        if preflight is None:
+        preflightable = preflight_provider(provider)
+        if preflightable is None:
             return None
-        return await preflight(name, arguments)
+        return await preflightable.preflight(name, arguments)
 
     async def close(self) -> None:
         for provider in reversed(self.providers):
-            close = getattr(provider, "close", None)
-            if close is None:
+            closable = closable_provider(provider)
+            if closable is None:
                 continue
-            result = close()
+            result = closable.close()
             if inspect.isawaitable(result):
                 await result

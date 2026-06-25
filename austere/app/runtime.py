@@ -48,6 +48,7 @@ from austere.core.runtime.plan import init_plan_state, mark_plan_canceled
 from austere.core.runtime.rollback import RollbackPreview, RollbackResult, apply_rollback, build_rollback_preview
 from austere.core.runtime.run import Run
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
+from austere.core.tools import metadata as tool_metadata
 from austere.core.tools.call import ToolCall
 from austere.core.tools.execution.bash_prefix_approval import (
     BashApprovalPrefixStore,
@@ -62,7 +63,7 @@ from austere.core.tools.journal import (
     ToolInvocationStatus,
 )
 from austere.core.tools.observation import ToolObservation
-from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
+from austere.core.tools.policy import PolicyDecision, PolicySet, build_default_tool_policy
 from austere.core.tools.providers import MCPServerConfig, RiskLevel, build_mcp_provider
 from austere.core.tools.providers.base import ToolProvider
 from austere.core.tools.providers.composite import CompositeToolProvider
@@ -83,20 +84,6 @@ _PRE_START_TOOL_STATUSES = frozenset(
         ToolInvocationStatus.APPROVED,
     }
 )
-
-
-def _build_default_policy() -> PolicySet:
-    return PolicySet(
-        [
-            PolicyRule(
-                decision=PolicyDecision.REQUIRE_APPROVAL,
-                risks=frozenset({RiskLevel.WRITES_FS, RiskLevel.RUNS_CODE, RiskLevel.NETWORK, RiskLevel.DANGEROUS}),
-                reason="This tool can modify state, execute code, or reach the network.",
-                name="manual_approval_for_risky_tools",
-            )
-        ]
-    )
-
 
 @dataclass
 class AgentRuntimeV2:
@@ -126,7 +113,7 @@ class AgentRuntimeV2:
     # PolicySet is built eagerly so the frontend can share it (e.g. Shift+Tab
     # cycling `policy.approval_mode` must update the same instance the
     # ToolExecutor consults).
-    policy: PolicySet = field(default_factory=_build_default_policy)
+    policy: PolicySet = field(default_factory=build_default_tool_policy)
 
     run: Run = field(init=False)
     history: HistoryStore = field(init=False)
@@ -622,7 +609,7 @@ class AgentRuntimeV2:
             metadata = record.result.metadata
             if not isinstance(metadata, dict):
                 continue
-            full_output_path = metadata.get("full_output_path")
+            full_output_path = metadata.get(tool_metadata.FULL_OUTPUT_PATH)
             if not isinstance(full_output_path, str) or not full_output_path:
                 continue
             try:
@@ -652,8 +639,8 @@ class AgentRuntimeV2:
                 if (
                     metadata.get("rollback_tracked") is True
                     or metadata.get("memory_mutation") is True
-                    or metadata.get("rollback_no_change") is True
-                    or metadata.get("preflight_status") == "invalid"
+                    or metadata.get(tool_metadata.ROLLBACK_NO_CHANGE) is True
+                    or metadata.get(tool_metadata.PREFLIGHT_STATUS) == "invalid"
                     or record.invocation_id in tracked_filesystem_invocations
                     or record.status in {ToolInvocationStatus.DENIED, ToolInvocationStatus.CANCELED}
                 ):

@@ -32,10 +32,11 @@ from austere.app.config import (
 )
 from austere.app.factory import InMemoryRunStore
 from austere.app.repl import repl_v2
-from austere.app.runtime import AgentRuntimeV2, _build_default_policy
+from austere.app.runtime import AgentRuntimeV2
 from austere.app.settings_file import load_settings
 from austere.core.llm import LLMRecordingConfig
 from austere.core.persistence import RunStore, SQLiteRunStore
+from austere.core.tools.policy import build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging
 from austere.tui.frontend import TerminalFrontend
@@ -233,7 +234,7 @@ async def _run(
     # runtime (so ToolExecutor reads the same instance). Routing it through
     # a single owner here prevents the frontend and executor from ever
     # diverging on which PolicySet is "live".
-    policy = _build_default_policy()
+    policy = build_default_tool_policy()
     frontend = TerminalFrontend(policy)
 
     settings = load_settings()

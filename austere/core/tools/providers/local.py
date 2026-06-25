@@ -39,7 +39,7 @@ class LocalToolProvider(ToolProvider):
             schema=parameters,
             risk=risk,
             provider=self.provider_name,
-            metadata=metadata or {},
+            metadata=dict(metadata or {}),
             resolve_risk=resolve_risk,
             resolver_only_args=resolver_only_args or frozenset(),
         )

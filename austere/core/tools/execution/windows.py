@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from typing import TypeVar
 from urllib.parse import unquote, urlparse
 
+from austere.core.tools import metadata as tool_metadata
 from austere.core.tools.execution_context import emit_tool_output_delta
 from austere.core.tools.result import ToolResult
 
@@ -893,7 +894,7 @@ def shell_output(task_id: str) -> str | ToolResult:
             status="ok",
             text=_format_background_output(status, chunk),
             data={"background_status": status, "output": chunk},
-            metadata={"background_status": status, "execution_output": chunk},
+            metadata={tool_metadata.BACKGROUND_STATUS: status, tool_metadata.EXECUTION_OUTPUT: chunk},
         )
     return _format_output(chunk, "", f"[{status}]")
 

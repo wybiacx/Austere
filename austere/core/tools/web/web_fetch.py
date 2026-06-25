@@ -11,6 +11,7 @@ import httpx
 from bs4 import BeautifulSoup, Comment
 from markdownify import markdownify
 
+from austere.core.tools import metadata as tool_metadata
 from austere.core.tools.result import ToolResult
 
 _DEFAULT_MAX_CHARS = 20_000
@@ -21,8 +22,8 @@ _DEFAULT_TIMEOUT_SECONDS = 10.0
 _MAX_TIMEOUT_SECONDS = 30.0
 _MAX_REDIRECTS = 5
 _USER_AGENT = "Austere web_fetch/2.0"
-_FULL_CONTENT_METADATA_KEY = "web_fetch_full_content"
-_CONTENT_TRUNCATED_METADATA_KEY = "web_fetch_content_truncated"
+_FULL_CONTENT_METADATA_KEY = tool_metadata.WEB_FETCH_FULL_CONTENT
+_CONTENT_TRUNCATED_METADATA_KEY = tool_metadata.WEB_FETCH_CONTENT_TRUNCATED
 _NOISE_TAGS = frozenset(
     {
         "script",

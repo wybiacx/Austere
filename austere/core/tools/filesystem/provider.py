@@ -4,8 +4,11 @@ from collections.abc import Callable
 
 from austere.core.resources import AustereResourceResolver
 from austere.core.tools.filesystem.toolset import FilesystemToolset
+from austere.core.tools.metadata import TOOL_CATEGORY
 from austere.core.tools.providers.base import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
+
+_CATEGORY_METADATA = {TOOL_CATEGORY: "filesystem"}
 
 
 def _path_schema(target: str) -> dict[str, str]:
@@ -70,6 +73,7 @@ def build_filesystem_provider(
         },
         toolset.read_file,
         risk=RiskLevel.READS_FS,
+        metadata=_CATEGORY_METADATA,
     )
     provider.register(
         "find_files",
@@ -87,6 +91,7 @@ def build_filesystem_provider(
         },
         toolset.find_files,
         risk=RiskLevel.READS_FS,
+        metadata=_CATEGORY_METADATA,
     )
     provider.register(
         "list_directory",
@@ -94,6 +99,7 @@ def build_filesystem_provider(
         {"type": "object", "properties": {"path": _path_schema("Directory"), "depth": {"type": "integer"}}},
         toolset.list_directory,
         risk=RiskLevel.READS_FS,
+        metadata=_CATEGORY_METADATA,
     )
     provider.register(
         "grep",
@@ -114,6 +120,7 @@ def build_filesystem_provider(
         },
         toolset.grep,
         risk=RiskLevel.READS_FS,
+        metadata=_CATEGORY_METADATA,
     )
     provider.register(
         "file_info",
@@ -125,6 +132,7 @@ def build_filesystem_provider(
         },
         toolset.file_info,
         risk=RiskLevel.READS_FS,
+        metadata=_CATEGORY_METADATA,
     )
     provider.register(
         "write_file",
@@ -142,6 +150,7 @@ def build_filesystem_provider(
         risk=RiskLevel.WRITES_FS,
         preview=toolset.preview_write,
         preflight=toolset.preflight_write,
+        metadata=_CATEGORY_METADATA,
     )
     provider.register(
         "preview_update_file",
@@ -149,6 +158,7 @@ def build_filesystem_provider(
         _string_replace_schema(),
         toolset.preview_update_file,
         risk=RiskLevel.READS_FS,
+        metadata=_CATEGORY_METADATA,
     )
     provider.register(
         "update_file",
@@ -158,5 +168,6 @@ def build_filesystem_provider(
         risk=RiskLevel.WRITES_FS,
         preview=toolset.preview_update,
         preflight=toolset.preflight_update,
+        metadata=_CATEGORY_METADATA,
     )
     return provider
