@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import Any
 
 from austere.core.artifacts import Artifact, ArtifactRef
+from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.llm.messages import LLMMessage
 from austere.core.tools.contracts.observation import ToolObservation
 
@@ -24,8 +25,12 @@ class HistoryItem:
     id: str
     kind: HistoryItemKind
     content: Any
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: HistoryMetadata = field(default_factory=HistoryMetadata)
     ts: float = field(default_factory=time.time)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.metadata, HistoryMetadata):
+            raise TypeError("HistoryItem.metadata expects HistoryMetadata; dict metadata is no longer accepted")
 
 
 class HistoryStore:
@@ -34,6 +39,8 @@ class HistoryStore:
         self._order: list[str] = []
 
     def append(self, item: HistoryItem) -> str:
+        if not isinstance(item.metadata, HistoryMetadata):
+            raise TypeError("HistoryStore.append() expects HistoryItem.metadata to be HistoryMetadata")
         if item.id in self._items:
             raise ValueError(f"duplicate history item id: {item.id}")
         self._items[item.id] = item
@@ -44,7 +51,7 @@ class HistoryStore:
         self,
         message: LLMMessage,
         *,
-        metadata: dict[str, Any] | None = None,
+        metadata: HistoryMetadata | None = None,
     ) -> str:
         if not isinstance(message, LLMMessage):
             raise TypeError("HistoryStore.append_message() expects LLMMessage; dict messages are no longer accepted")
@@ -53,7 +60,7 @@ class HistoryStore:
                 id=str(uuid.uuid4()),
                 kind=HistoryItemKind.MESSAGE,
                 content=message,
-                metadata=metadata or {},
+                metadata=_metadata_or_default(metadata, "HistoryStore.append_message()"),
             )
         )
 
@@ -61,20 +68,10 @@ class HistoryStore:
         self,
         observation: ToolObservation,
         *,
-        metadata: dict[str, Any] | None = None,
+        metadata: HistoryMetadata | None = None,
     ) -> str:
-        merged_metadata = {
-            "tool_call_id": observation.tool_call_id,
-            "tool_name": observation.tool_name,
-            "arguments": observation.arguments,
-        }
-        if observation.invocation_id:
-            merged_metadata["invocation_id"] = observation.invocation_id
-        if observation.recovery is not None:
-            merged_metadata["recovered_from_journal"] = True
-            merged_metadata["recovery_invocation_id"] = observation.recovery.invocation_id
-        if metadata:
-            merged_metadata.update(metadata)
+        metadata = _metadata_or_default(metadata, "HistoryStore.append_tool_observation()")
+        merged_metadata = tool_observation_metadata(observation).merge(metadata)
         return self.append(
             HistoryItem(
                 id=str(uuid.uuid4()),
@@ -88,11 +85,10 @@ class HistoryStore:
         self,
         artifact: ArtifactRef,
         *,
-        metadata: dict[str, Any] | None = None,
+        metadata: HistoryMetadata | None = None,
     ) -> str:
-        merged_metadata = {"artifact_id": artifact.id, "name": artifact.name, "kind": artifact.kind}
-        if metadata:
-            merged_metadata.update(metadata)
+        metadata = _metadata_or_default(metadata, "HistoryStore.append_artifact_ref()")
+        merged_metadata = artifact_ref_metadata(artifact).merge(metadata)
         return self.append(
             HistoryItem(
                 id=str(uuid.uuid4()),
@@ -106,17 +102,17 @@ class HistoryStore:
         self,
         artifact: Artifact,
         *,
-        metadata: dict[str, Any] | None = None,
+        metadata: HistoryMetadata | None = None,
     ) -> str:
         return self.append_artifact_ref(artifact.to_ref(), metadata=metadata)
 
-    def append_summary(self, text: str, *, metadata: dict[str, Any] | None = None) -> str:
+    def append_summary(self, text: str, *, metadata: HistoryMetadata | None = None) -> str:
         return self.append(
             HistoryItem(
                 id=str(uuid.uuid4()),
                 kind=HistoryItemKind.SUMMARY,
                 content=text,
-                metadata=metadata or {},
+                metadata=_metadata_or_default(metadata, "HistoryStore.append_summary()"),
             )
         )
 
@@ -146,3 +142,26 @@ class HistoryStore:
 
     def __len__(self) -> int:
         return len(self._order)
+
+
+def tool_observation_metadata(observation: ToolObservation) -> HistoryMetadata:
+    return HistoryMetadata(
+        tool_call_id=observation.tool_call_id,
+        tool_name=observation.tool_name,
+        arguments=observation.arguments,
+        invocation_id=observation.invocation_id,
+        recovered_from_journal=observation.recovery is not None,
+        recovery_invocation_id=observation.recovery.invocation_id if observation.recovery is not None else "",
+    )
+
+
+def artifact_ref_metadata(artifact: ArtifactRef) -> HistoryMetadata:
+    return HistoryMetadata(artifact_id=artifact.id, name=artifact.name, kind=artifact.kind)
+
+
+def _metadata_or_default(metadata: HistoryMetadata | None, owner: str) -> HistoryMetadata:
+    if metadata is None:
+        return HistoryMetadata()
+    if not isinstance(metadata, HistoryMetadata):
+        raise TypeError(f"{owner} expects HistoryMetadata; dict metadata is no longer accepted")
+    return metadata

@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from austere.core.artifacts import Artifact
+from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.llm import SingleModelRouter, StreamChunk
@@ -338,17 +339,17 @@ def test_phase0_node_result_message_metadata_is_indexed_by_message_position():
             llm_from_dict({"role": "assistant", "content": "first"}),
             llm_from_dict({"role": "assistant", "content": "second"}),
         ],
-        message_metadata={1: {"interrupted": True}},
+        message_metadata={1: HistoryMetadata(interrupted=True)},
     )
 
     GraphEngine()._persist_result(result, run, node_id="llm", step_id="step-1")
 
     messages = list(run.history.items())
     assert llm_text(messages[0].content) == "first"
-    assert messages[0].metadata["node_id"] == "llm"
-    assert "interrupted" not in messages[0].metadata
+    assert messages[0].metadata.node_id == "llm"
+    assert messages[0].metadata.interrupted is False
     assert llm_text(messages[1].content) == "second"
-    assert messages[1].metadata["interrupted"] is True
+    assert messages[1].metadata.interrupted is True
 
 
 def test_phase0_record_replay_request_hash_includes_provider_model_messages_tools_and_kwargs():

@@ -11,6 +11,7 @@ from austere.app.runners import resume_react_v2, run_plan_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.agents import build_plannable_react_graph
 from austere.core.context.builders.adaptive import SUMMARY_HEADER, AdaptiveHistoryBuilder
+from austere.core.context.history_metadata import HistoryMetadata, node_metadata, plan_internal_metadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, static_instruction
 from austere.core.llm import SingleModelRouter, StreamChunk
@@ -257,7 +258,7 @@ async def test_plan_graph_loops_through_tools_review_feedback_and_approved_react
     history = HistoryStore()
     history.append_message(
         llm_from_dict({"role": "user", "content": "ship the feature"}),
-        metadata={"node_id": "plan_request", "run_id": "run_plan"},
+        metadata=node_metadata("run_plan", "plan_request"),
     )
     run = Run(id="run_plan", history=history)
     run.state.current_node = "plan_draft"
@@ -304,7 +305,7 @@ async def test_plan_graph_clarifies_before_first_draft_and_then_executes():
     history = HistoryStore()
     history.append_message(
         llm_from_dict({"role": "user", "content": "ship the migration"}),
-        metadata={"node_id": "plan_request", "run_id": "run_clarify"},
+        metadata=node_metadata("run_clarify", "plan_request"),
     )
     run = Run(id="run_clarify", history=history)
     run.state.current_node = "plan_draft"
@@ -388,7 +389,7 @@ async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
     observations = [
         item.content
         for item in runtime.history.items()
-        if item.metadata.get("node_id") == "plan_tools" and item.metadata.get("tool_name") == "write_file"
+        if item.metadata.node_id == "plan_tools" and item.metadata.tool_name == "write_file"
     ]
     assert observations[0].result.status == "denied"
     assert observations[0].result.text == "Tool 'write_file' denied by policy."
@@ -402,7 +403,7 @@ async def test_planner_does_not_see_first_party_background_output_tool(tmp_path)
     history = HistoryStore()
     history.append_message(
         llm_from_dict({"role": "user", "content": "inspect safely"}),
-        metadata={"node_id": "plan_request", "run_id": "run_first_party"},
+        metadata=node_metadata("run_first_party", "plan_request"),
     )
 
     window = await graph.context_builder.build(history, node_id="plan_draft", run_id="run_first_party")
@@ -431,7 +432,7 @@ async def test_planner_denies_metadata_disabled_readonly_tools(tmp_path):
     observations = [
         item.content
         for item in runtime.history.items()
-        if item.metadata.get("node_id") == "plan_tools" and item.metadata.get("tool_name") == "bash_output"
+        if item.metadata.node_id == "plan_tools" and item.metadata.tool_name == "bash_output"
     ]
     assert observations[0].result.status == "denied"
     assert observations[0].result.text == "Tool 'bash_output' denied by policy."
@@ -459,20 +460,20 @@ async def test_plan_context_includes_prior_visible_history_before_plan_request(t
     )
     runtime.history.append_message(
         llm_from_dict({"role": "assistant", "content": "Acknowledged"}),
-        metadata={"node_id": "llm", "run_id": runtime.run.id},
+        metadata=node_metadata(runtime.run.id, "llm"),
     )
     runtime.history.append_message(
         llm_from_dict({"role": "assistant", "content": "old hidden planner draft"}),
-        metadata={"node_id": "plan_draft", "run_id": runtime.run.id, "plan_internal": True},
+        metadata=plan_internal_metadata(runtime.run.id, "plan_draft"),
     )
     runtime.history.append_message(
         llm_from_dict({"role": "user", "content": "The user approved this previous plan."}),
-        metadata={
-            "node_id": "plan_review",
-            "run_id": runtime.run.id,
-            "plan_internal": True,
-            "react_context": True,
-        },
+        metadata=HistoryMetadata(
+            node_id="plan_review",
+            run_id=runtime.run.id,
+            plan_internal=True,
+            react_context=True,
+        ),
     )
     runtime.begin_plan_turn("plan the next change")
     graph = build_plannable_react_graph(runtime.model_router, runtime.executor)
@@ -549,7 +550,7 @@ async def test_planner_respects_original_tool_policy_for_readonly_tools():
     history = HistoryStore()
     history.append_message(
         llm_from_dict({"role": "user", "content": "ship the feature"}),
-        metadata={"node_id": "plan_request", "run_id": "run_policy"},
+        metadata=node_metadata("run_policy", "plan_request"),
     )
     run = Run(id="run_policy", history=history)
     run.state.current_node = "plan_draft"
@@ -571,7 +572,7 @@ async def test_planner_respects_original_tool_policy_for_readonly_tools():
     observations = [
         item.content
         for item in run.history.items()
-        if item.metadata.get("node_id") == "plan_tools" and item.metadata.get("tool_name") == "read_file"
+        if item.metadata.node_id == "plan_tools" and item.metadata.tool_name == "read_file"
     ]
     assert observations[0].result.status == "denied"
     assert "denied by policy" in observations[0].result.text
@@ -584,7 +585,7 @@ async def test_react_context_after_approval_filters_plan_internal_history():
     history = HistoryStore()
     history.append_message(
         llm_from_dict({"role": "user", "content": "ship the feature"}),
-        metadata={"node_id": "plan_request", "run_id": "run_filter"},
+        metadata=node_metadata("run_filter", "plan_request"),
     )
     run = Run(id="run_filter", history=history)
     run.state.current_node = "plan_draft"
@@ -606,7 +607,7 @@ async def test_react_context_after_approval_filters_plan_internal_history():
     await GraphEngine(max_auto_steps=20).run(graph, run)
     run.history.append_message(
         llm_from_dict({"role": "assistant", "content": "kept despite plan-prefixed node"}),
-        metadata={"node_id": "plan_external", "run_id": run.id},
+        metadata=node_metadata(run.id, "plan_external"),
     )
     window = await graph.context_builder.build(run.history, node_id="llm", run_id=run.id)
     rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
@@ -625,7 +626,7 @@ async def test_plan_review_handoff_discussion_starts_at_current_plan_request(tmp
     run_id = runtime.run.id
     runtime.history.append_message(
         llm_from_dict({"role": "user", "content": "old plan request"}),
-        metadata={"node_id": "plan_request", "run_id": run_id, "plan_internal": True},
+        metadata=plan_internal_metadata(run_id, "plan_request"),
     )
     runtime.history.append_tool_observation(
         ToolObservation(
@@ -656,11 +657,11 @@ async def test_plan_review_handoff_discussion_starts_at_current_plan_request(tmp
                 },
             ),
         ),
-        metadata={"node_id": "plan_tools", "run_id": run_id, "plan_internal": True},
+        metadata=plan_internal_metadata(run_id, "plan_tools"),
     )
     runtime.history.append_message(
         llm_from_dict({"role": "user", "content": "Plan review reject feedback:\nstale retry feedback"}),
-        metadata={"node_id": "plan_review", "run_id": run_id, "plan_internal": True},
+        metadata=plan_internal_metadata(run_id, "plan_review"),
     )
     runtime.begin_plan_turn("new plan request")
     graph = build_plannable_react_graph(
@@ -718,10 +719,10 @@ def test_plan_pending_tool_cancellation_records_plan_tool_node(tmp_path):
     observations = [
         item
         for item in runtime.history.items()
-        if item.kind == "tool_result" and item.metadata.get("tool_name") == "read_file"
+        if item.kind == "tool_result" and item.metadata.tool_name == "read_file"
     ]
-    assert observations[0].metadata["node_id"] == "plan_tools"
-    assert observations[0].metadata["plan_internal"] is True
+    assert observations[0].metadata.node_id == "plan_tools"
+    assert observations[0].metadata.plan_internal is True
 
 
 def test_begin_plan_turn_sets_plan_state_and_plan_entry(tmp_path):
@@ -732,8 +733,8 @@ def test_begin_plan_turn_sets_plan_state_and_plan_entry(tmp_path):
     assert run.state.current_node == "plan_draft"
     assert run.state.data["plan"]["request"] == "draft a migration plan"
     metadata = list(runtime.history.items())[-1].metadata
-    assert metadata["node_id"] == "plan_request"
-    assert metadata["plan_internal"] is True
+    assert metadata.node_id == "plan_request"
+    assert metadata.plan_internal is True
 
 
 @pytest.mark.asyncio
@@ -762,7 +763,7 @@ async def test_headless_plan_user_question_denial_does_not_hang(tmp_path):
     observations = [
         item.content
         for item in runtime.run.history.items()
-        if item.kind == HistoryItemKind.TOOL_RESULT and item.metadata.get("tool_name") == ASK_USER_QUESTION_TOOL
+        if item.kind == HistoryItemKind.TOOL_RESULT and item.metadata.tool_name == ASK_USER_QUESTION_TOOL
     ]
     assert observations
     assert observations[-1].result.status == "denied"
@@ -875,7 +876,7 @@ async def test_plan_review_defer_pauses_at_review_with_current_plan(tmp_path):
     handoffs = [
         item
         for item in runtime.history.items()
-        if item.metadata.get("plan_handoff_status") == "deferred" and item.metadata.get("react_context")
+        if item.metadata.plan_handoff_status == "deferred" and item.metadata.react_context
     ]
     assert handoffs
     rendered = "\n".join(str(llm_text(message) or "") for message in (await graph.context_builder.build(
@@ -929,7 +930,7 @@ async def test_plan_review_cancel_marks_plan_canceled_and_stops(tmp_path):
     handoffs = [
         item
         for item in runtime.history.items()
-        if item.metadata.get("plan_handoff_status") == "canceled" and item.metadata.get("react_context")
+        if item.metadata.plan_handoff_status == "canceled" and item.metadata.react_context
     ]
     assert handoffs
     rendered = "\n".join(str(llm_text(message) or "") for message in (await graph.context_builder.build(
@@ -961,9 +962,9 @@ async def test_plan_review_handoff_dedupes_defer_before_approval(tmp_path):
     await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
     await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
 
-    handoffs = [item for item in runtime.history.items() if item.metadata.get("plan_handoff")]
-    assert [item.metadata["plan_handoff_status"] for item in handoffs] == ["deferred", "approved"]
-    assert len({item.metadata["plan_id"] for item in handoffs}) == 1
+    handoffs = [item for item in runtime.history.items() if item.metadata.plan_handoff]
+    assert [item.metadata.plan_handoff_status for item in handoffs] == ["deferred", "approved"]
+    assert len({item.metadata.plan_id for item in handoffs}) == 1
     window = await graph.context_builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
     rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
 

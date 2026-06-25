@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any
 
+from austere.core.context.history_metadata import HistoryMetadata, PlanHandoffStatus, plan_handoff_metadata
 from austere.core.context.history_store import HistoryItemKind
 from austere.core.llm import ModelRouter
 from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
@@ -94,7 +95,7 @@ class PlanClarifyNode:
             store_plan_clarification_answer(ctx.state, answer)
             return _message_result(
                 _clarification_message(questions, answer),
-                message_metadata={0: {"plan_internal": True}},
+                message_metadata={0: HistoryMetadata(plan_internal=True)},
                 output_text=answer,
                 outcome="answered",
             )
@@ -137,7 +138,9 @@ class PlanReviewNode:
             return _message_result(
                 build_plan_review_handoff(ctx, action, plan_text, feedback),
                 attachment_blocks=_plan_request_attachment_blocks(ctx),
-                message_metadata={0: _handoff_metadata(ctx.state, "approved", plan_text, approved=True)},
+                message_metadata={
+                    0: _handoff_metadata(ctx.state, PlanHandoffStatus.APPROVED, plan_text, approved=True)
+                },
                 output_text="plan approved",
                 outcome="approved",
             )
@@ -147,7 +150,7 @@ class PlanReviewNode:
             label = "reject" if action == PlanReviewAction.REJECT else "chat"
             return _message_result(
                 _feedback_message(label, feedback),
-                message_metadata={0: {"plan_internal": True}},
+                message_metadata={0: HistoryMetadata(plan_internal=True)},
                 output_text=feedback,
                 outcome="revise",
             )
@@ -156,7 +159,7 @@ class PlanReviewNode:
             mark_plan_deferred(ctx.state, feedback)
             result = _message_result(
                 build_plan_review_handoff(ctx, action, plan_text, feedback),
-                message_metadata={0: _handoff_metadata(ctx.state, "deferred", plan_text)},
+                message_metadata={0: _handoff_metadata(ctx.state, PlanHandoffStatus.DEFERRED, plan_text)},
                 output_text="plan review deferred",
                 outcome="deferred",
             )
@@ -166,7 +169,7 @@ class PlanReviewNode:
         mark_plan_canceled(ctx.state, feedback or "plan review canceled")
         result = _message_result(
             build_plan_review_handoff(ctx, action, plan_text, feedback),
-            message_metadata={0: _handoff_metadata(ctx.state, "canceled", plan_text)},
+            message_metadata={0: _handoff_metadata(ctx.state, PlanHandoffStatus.CANCELED, plan_text)},
             output_text="plan review canceled",
             outcome="canceled",
         )
@@ -243,18 +246,18 @@ def build_plan_review_handoff(
     return "\n".join(lines).strip()
 
 
-def _handoff_status(action: PlanReviewAction) -> str:
+def _handoff_status(action: PlanReviewAction) -> PlanHandoffStatus:
     if action == PlanReviewAction.APPROVE:
-        return "approved"
+        return PlanHandoffStatus.APPROVED
     if action == PlanReviewAction.DEFER:
-        return "deferred"
-    return "canceled"
+        return PlanHandoffStatus.DEFERRED
+    return PlanHandoffStatus.CANCELED
 
 
-def _handoff_instruction(status: str) -> str:
-    if status == "approved":
+def _handoff_instruction(status: PlanHandoffStatus) -> str:
+    if status == PlanHandoffStatus.APPROVED:
         return "The user approved this plan. Execute it according to the approved planning context."
-    if status == "deferred":
+    if status == PlanHandoffStatus.DEFERRED:
         return (
             "The user deferred this plan review. This plan is not approved and must not be executed unless the "
             "user later resumes, approves, or explicitly asks to use it."
@@ -267,11 +270,12 @@ def _handoff_instruction(status: str) -> str:
 def _planning_discussion(ctx: NodeContext, review_feedback: str) -> list[str]:
     entries: list[str] = []
     for item in _current_plan_items(ctx):
-        if item.metadata.get("run_id") != ctx.run_id:
+        metadata = item.metadata
+        if metadata.run_id != ctx.run_id:
             continue
-        if item.kind == HistoryItemKind.TOOL_RESULT and item.metadata.get("node_id") == "plan_tools":
+        if item.kind == HistoryItemKind.TOOL_RESULT and metadata.node_id == "plan_tools":
             entries.extend(_ask_user_question_entries(item.content))
-        elif item.kind == HistoryItemKind.MESSAGE and item.metadata.get("node_id") == "plan_review":
+        elif item.kind == HistoryItemKind.MESSAGE and metadata.node_id == "plan_review":
             text = _message_text(item.content).strip()
             if text.startswith("Plan review reject feedback:") or text.startswith("Plan review chat feedback:"):
                 entries.append(f"- {text}")
@@ -286,9 +290,10 @@ def _current_plan_items(ctx: NodeContext) -> list[Any]:
     for index, item in enumerate(items):
         if item.kind != HistoryItemKind.MESSAGE:
             continue
-        if item.metadata.get("node_id") != "plan_request":
+        metadata = item.metadata
+        if metadata.node_id != "plan_request":
             continue
-        if item.metadata.get("run_id") != ctx.run_id:
+        if metadata.run_id != ctx.run_id:
             continue
         start = index
     return items[start:]
@@ -334,18 +339,21 @@ def _message_text(message: Any) -> str:
     return "\n".join(block.text for block in message.content if isinstance(block, TextBlock))
 
 
-def _handoff_metadata(state: Any, status: str, plan_text: str, *, approved: bool = False) -> dict[str, Any]:
+def _handoff_metadata(
+    state: Any,
+    status: PlanHandoffStatus,
+    plan_text: str,
+    *,
+    approved: bool = False,
+) -> HistoryMetadata:
     plan = get_plan_state(state)
-    metadata: dict[str, Any] = {
-        "react_context": True,
-        "plan_handoff": True,
-        "plan_handoff_status": status,
-        "plan_id": str(plan.get("plan_id") or ""),
-        "plan_version": int(plan.get("version") or 0),
-    }
-    if approved:
-        metadata.update({"plan_approved": True, "approved_plan": plan_text})
-    return metadata
+    return plan_handoff_metadata(
+        status=status,
+        plan_id=str(plan.get("plan_id") or ""),
+        plan_version=int(plan.get("version") or 0),
+        approved=approved,
+        approved_plan=plan_text if approved else "",
+    )
 
 
 class PlanToolNode:
@@ -360,10 +368,9 @@ class PlanToolNode:
 def _mark_messages_plan_internal(result: NodeResult) -> None:
     count = len(result.llm_messages)
     for index in range(count):
-        result.message_metadata[index] = {
-            **result.message_metadata.get(index, {}),
-            "plan_internal": True,
-        }
+        result.message_metadata[index] = (result.message_metadata.get(index) or HistoryMetadata()).merge(
+            HistoryMetadata(plan_internal=True)
+        )
 
 
 def _user_message(content: str) -> LLMMessage:
@@ -374,7 +381,8 @@ def _plan_request_attachment_blocks(ctx: NodeContext) -> list[TextBlock | ImageB
     plan = get_plan_state(ctx.state)
     request = str(plan.get("request") or "")
     for item in reversed(list(ctx.history.items(kind=HistoryItemKind.MESSAGE))):
-        if item.metadata.get("node_id") != "plan_request" or item.metadata.get("run_id") != ctx.run_id:
+        metadata = item.metadata
+        if metadata.node_id != "plan_request" or metadata.run_id != ctx.run_id:
             continue
         message = item.content if isinstance(item.content, LLMMessage) else None
         if message is None or message.role != "user":
@@ -397,7 +405,7 @@ def _message_result(
     content: str,
     *,
     attachment_blocks: list[TextBlock | ImageBlock] | None = None,
-    message_metadata: dict[int, dict[str, Any]],
+    message_metadata: dict[int, HistoryMetadata],
     output_text: str,
     outcome: str,
 ) -> NodeResult:

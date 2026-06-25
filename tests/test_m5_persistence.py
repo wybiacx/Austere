@@ -6,6 +6,7 @@ import pytest
 
 from austere.app.attachments import ingest_user_attachments
 from austere.core.artifacts import Artifact, ArtifactRef
+from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
@@ -58,7 +59,7 @@ def _make_run() -> Run:
                 ],
             }
         ),
-        metadata={"node_id": "llm", "step_id": "step_1", "run_id": "run_m5"},
+        metadata=node_metadata("run_m5", "llm", "step_1"),
     )
     artifact = Artifact(
         id="artifact_1",
@@ -81,10 +82,10 @@ def _make_run() -> Run:
             duration_ms=12,
         ),
     )
-    history.append_artifact_ref(ref, metadata={"node_id": "tools", "run_id": "run_m5"})
+    history.append_artifact_ref(ref, metadata=node_metadata("run_m5", "tools"))
     history.append_tool_observation(
         observation,
-        metadata={"node_id": "tools", "step_id": "step_2", "run_id": "run_m5"},
+        metadata=node_metadata("run_m5", "tools", "step_2"),
     )
     history.append_summary("<summary>report created</summary>")
 
@@ -144,13 +145,32 @@ def test_m5_tool_recovery_source_round_trips_through_snapshot_codec():
     )
     history.append_tool_observation(
         observation,
-        metadata={"node_id": "tools", "step_id": "step_recovered", "run_id": "run_recovered"},
+        metadata=node_metadata("run_recovered", "tools", "step_recovered"),
     )
     encoded = snapshot_to_dict(snapshot_run(Run(id="run_recovered", history=history), graph_name="react"))
     restored = restore_run(encoded)
 
     restored_item = next(restored.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert restored_item.content.recovery == ToolRecovery(source="journal", invocation_id="inv_recovered")
+
+
+def test_m5_snapshot_serializes_history_metadata_as_dict():
+    history = HistoryStore()
+    history.append_message(
+        llm_from_dict({"role": "assistant", "content": "answer"}),
+        metadata=node_metadata("run_legacy", "llm", "step_legacy"),
+    )
+
+    encoded = snapshot_to_dict(snapshot_run(Run(id="run_legacy", history=history), graph_name="react"))
+    restored = restore_run(encoded)
+    restored_item = next(restored.history.items(kind=HistoryItemKind.MESSAGE))
+
+    assert encoded["history"][0]["metadata"] == {
+        "node_id": "llm",
+        "step_id": "step_legacy",
+        "run_id": "run_legacy",
+    }
+    assert restored_item.metadata == HistoryMetadata(run_id="run_legacy", node_id="llm", step_id="step_legacy")
 
 
 def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():

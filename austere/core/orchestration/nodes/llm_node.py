@@ -5,6 +5,7 @@ import json
 from collections.abc import Callable
 from typing import Any
 
+from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.llm import ModelRouter
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
 from austere.core.llm.errors import LLMStreamInterrupted
@@ -164,13 +165,8 @@ def _append_stop_marker(content: str) -> str:
     return f"{stripped}\n\n{InterruptMessage.USER_STOP.value}"
 
 
-def _interrupted_metadata(content: str, reason: str) -> dict[str, Any]:
-    return {
-        "interrupted": True,
-        "partial": bool(content),
-        "reason": reason,
-        "canceled_by": "user",
-    }
+def _interrupted_metadata(content: str, reason: str) -> HistoryMetadata:
+    return HistoryMetadata(interrupted=True, partial=bool(content), reason=reason, canceled_by="user")
 
 
 def _stream_interrupted_message(
@@ -194,13 +190,8 @@ def _append_stream_interrupted_marker(content: str) -> str:
     return f"{stripped}\n\n{InterruptMessage.STREAM_INTERRUPTED.value}"
 
 
-def _stream_interrupted_metadata(content: str, reason: str) -> dict[str, Any]:
-    return {
-        "interrupted": True,
-        "partial": bool(content),
-        "reason": reason,
-        "source": "provider_stream",
-    }
+def _stream_interrupted_metadata(content: str, reason: str) -> HistoryMetadata:
+    return HistoryMetadata(interrupted=True, partial=bool(content), reason=reason, source="provider_stream")
 
 
 def _stream_interrupted_event_payload(content: str, reason: str) -> dict[str, Any]:

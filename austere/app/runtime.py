@@ -15,6 +15,7 @@ from pathlib import Path
 from austere.app.attachments import AttachmentInput, ingest_user_attachments
 from austere.core.context import TiktokenCounter
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
+from austere.core.context.history_metadata import HistoryMetadata, plan_internal_metadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
 from austere.core.llm import LLMFactory, LLMRecordingConfig, ModelRouter, SingleModelRouter
@@ -328,7 +329,12 @@ class AgentRuntimeV2:
         user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
         self.history.append_message(
             user_message,
-            metadata={"node_id": "plan_request", "run_id": self.run.id, "plan": True, "plan_internal": True},
+            metadata=HistoryMetadata(
+                node_id="plan_request",
+                run_id=self.run.id,
+                plan=True,
+                plan_internal=True,
+            ),
         )
         init_plan_state(self.run.state, user_input)
         self.run.state.done = False
@@ -359,15 +365,13 @@ class AgentRuntimeV2:
     def _pending_tool_node_id(self) -> str:
         return self.run.state.current_node or "tools"
 
-    def _pending_tool_metadata(self, node_id: str) -> dict[str, object]:
-        metadata: dict[str, object] = {
-            "node_id": node_id,
-            "run_id": self.run.id,
-            "synthetic": True,
-        }
-        if node_id == "plan_tools":
-            metadata["plan_internal"] = True
-        return metadata
+    def _pending_tool_metadata(self, node_id: str) -> HistoryMetadata:
+        return HistoryMetadata(
+            node_id=node_id,
+            run_id=self.run.id,
+            synthetic=True,
+            plan_internal=node_id == "plan_tools",
+        )
 
     def _record_canceled_tool_calls(self, calls: list[ToolCall], reason: str, node_id: str) -> None:
         for call in calls:
@@ -928,14 +932,15 @@ class AgentRuntimeV2:
             invocation_id=record.invocation_id,
             recovery=ToolRecovery(source="journal", invocation_id=record.invocation_id),
         )
-        metadata: dict[str, object] = {
-            "node_id": record.node_id,
-            "step_id": record.step_id,
-            "run_id": record.run_id,
-            "recovered_from_journal": True,
-        }
         if record.node_id == "plan_tools":
-            metadata["plan_internal"] = True
+            metadata = plan_internal_metadata(record.run_id, record.node_id, record.step_id)
+        else:
+            metadata = HistoryMetadata(
+                node_id=record.node_id,
+                step_id=record.step_id,
+                run_id=record.run_id,
+            )
+        metadata = metadata.merge(HistoryMetadata(recovered_from_journal=True))
         self.run.history.append_tool_observation(observation, metadata=metadata)
         return True
 
@@ -1033,7 +1038,7 @@ class AgentRuntimeV2:
         )
         self.run.history.append_tool_observation(
             observation,
-            metadata={**self._pending_tool_metadata(node_id), "recovered_from_journal": True},
+            metadata=self._pending_tool_metadata(node_id).merge(HistoryMetadata(recovered_from_journal=True)),
         )
 
     def _mark_recovered_stop_after_batch(self, node_id: str) -> None:
@@ -1047,11 +1052,11 @@ class AgentRuntimeV2:
     def _has_tool_observation_for_record(self, record: ToolInvocationRecord) -> bool:
         for item in self.run.history.items(kind=HistoryItemKind.TOOL_RESULT):
             metadata = item.metadata
-            if metadata.get("invocation_id") == record.invocation_id:
+            if metadata.invocation_id == record.invocation_id:
                 return True
-            if metadata.get("tool_call_id") != record.tool_call_id:
+            if metadata.tool_call_id != record.tool_call_id:
                 continue
-            if metadata.get("step_id") == record.step_id and metadata.get("node_id") == record.node_id:
+            if metadata.step_id == record.step_id and metadata.node_id == record.node_id:
                 return True
         return False
 

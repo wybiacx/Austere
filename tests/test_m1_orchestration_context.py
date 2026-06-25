@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from austere.core.context.history_metadata import node_metadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.context import (
@@ -296,7 +297,7 @@ async def test_policy_context_graph_runs_tool_loop_and_filters_history_by_run_id
     history.append_message(llm_from_dict({"role": "user", "content": "make a test plan"}))
     history.append_message(
         llm_from_dict({"role": "assistant", "content": "old execution"}),
-        metadata={"node_id": "work", "run_id": "old_run"},
+        metadata=node_metadata("old_run", "work"),
     )
     run = Run(id="run_work", history=history)
 

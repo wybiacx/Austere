@@ -8,6 +8,7 @@ from austere.app.attachments import ingest_user_attachments
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.views import build_replay_view
 from austere.core.artifacts import Artifact
+from austere.core.context.history_metadata import node_metadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
@@ -57,8 +58,8 @@ def _make_run(run_id: str = "run_sqlite") -> Run:
             duration_ms=12,
         ),
     )
-    history.append_artifact_ref(artifact.to_ref(), metadata={"node_id": "tools", "run_id": run_id})
-    history.append_tool_observation(observation, metadata={"node_id": "tools", "step_id": "step_1", "run_id": run_id})
+    history.append_artifact_ref(artifact.to_ref(), metadata=node_metadata(run_id, "tools"))
+    history.append_tool_observation(observation, metadata=node_metadata(run_id, "tools", "step_1"))
     history.append_summary("<summary>report created</summary>")
 
     step_event = Event(

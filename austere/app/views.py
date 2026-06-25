@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
+from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.llm.messages import LLMMessage, llm_message_text
 from austere.core.persistence import RunCheckpointRecord
@@ -465,7 +466,7 @@ def _build_history_replay_view(
         if item.kind == HistoryItemKind.MESSAGE:
             message = item.content
             role = message.role
-            if role == "user" and item.metadata.get("plan_approved"):
+            if role == "user" and item.metadata.plan_approved:
                 entries.append((item.ts, sequence, _replay_user_entry(message, item.metadata)))
             else:
                 entries.append(
@@ -541,12 +542,12 @@ def _tool_record_indexes(
 
 
 def _matching_tool_record(
-    metadata: dict[str, Any],
+    metadata: HistoryMetadata,
     tool_call_id: str,
     records_by_step_call: dict[tuple[str, str], ToolInvocationRecord],
     unique_records_by_call_id: dict[str, ToolInvocationRecord],
 ) -> ToolInvocationRecord | None:
-    step_id = str(metadata.get("step_id") or "")
+    step_id = metadata.step_id
     if step_id:
         return records_by_step_call.get((step_id, tool_call_id))
     return unique_records_by_call_id.get(tool_call_id)
@@ -624,11 +625,11 @@ def _tool_call_names(message: LLMMessage) -> tuple[str, ...]:
     return tuple(call.name for call in message.tool_calls if call.name)
 
 
-def _synthetic_text_event(run: Run, metadata: dict[str, Any], text: str, ts: float) -> Event:
+def _synthetic_text_event(run: Run, metadata: HistoryMetadata, text: str, ts: float) -> Event:
     return Event(
-        run_id=str(metadata.get("run_id") or run.id),
-        step_id=str(metadata.get("step_id") or ""),
-        node_id=str(metadata.get("node_id") or "llm"),
+        run_id=metadata.run_id or run.id,
+        step_id=metadata.step_id,
+        node_id=metadata.node_id or "llm",
         kind=EventKind.TEXT_DELTA,
         payload={"text": text},
         ts=ts,
@@ -637,7 +638,7 @@ def _synthetic_text_event(run: Run, metadata: dict[str, Any], text: str, ts: flo
 
 def _synthetic_tool_events(
     run: Run,
-    metadata: dict[str, Any],
+    metadata: HistoryMetadata,
     observation: Any,
     ts: float,
     *,
@@ -650,9 +651,9 @@ def _synthetic_tool_events(
     arguments = dict(observation.arguments)
     display_arguments = _display_arguments_from_result(arguments, result)
     started = Event(
-        run_id=str(metadata.get("run_id") or run.id),
-        step_id=str(metadata.get("step_id") or (record.step_id if record is not None else "")),
-        node_id=str(metadata.get("node_id") or (record.node_id if record is not None else "tools")),
+        run_id=metadata.run_id or run.id,
+        step_id=metadata.step_id or (record.step_id if record is not None else ""),
+        node_id=metadata.node_id or (record.node_id if record is not None else "tools"),
         kind=EventKind.TOOL_CALL_STARTED,
         payload={
             "name": observation.tool_name,
@@ -835,16 +836,16 @@ def _record_replay_ts(record: ToolInvocationRecord) -> float:
     return record.finished_at or record.started_at or record.updated_at or record.created_at
 
 
-def _replay_user_entry(message: LLMMessage, metadata: dict[str, Any]) -> ReplayUserPrompt | ReplayApprovedPlan:
+def _replay_user_entry(message: LLMMessage, metadata: HistoryMetadata) -> ReplayUserPrompt | ReplayApprovedPlan:
     text = llm_message_text(message)
-    if metadata.get("plan_approved"):
+    if metadata.plan_approved:
         return ReplayApprovedPlan(text=_approved_plan_text(text, metadata))
     return ReplayUserPrompt(text)
 
 
-def _approved_plan_text(text: str, metadata: dict[str, Any]) -> str:
-    plan_text = metadata.get("approved_plan")
-    if isinstance(plan_text, str) and plan_text:
+def _approved_plan_text(text: str, metadata: HistoryMetadata) -> str:
+    plan_text = metadata.approved_plan
+    if plan_text:
         return plan_text
     marker = "The user approved this plan. Execute the task according to the approved plan:"
     if text.startswith(marker):

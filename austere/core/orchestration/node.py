@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from austere.core.artifacts import ArtifactStore, InMemoryArtifactStore
+from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.llm.messages import LLMMessage
@@ -30,7 +31,7 @@ class NodeContext:
 @dataclass
 class NodeResult:
     llm_messages: list[LLMMessage] = field(default_factory=list)
-    message_metadata: dict[int, dict[str, Any]] = field(default_factory=dict)
+    message_metadata: dict[int, HistoryMetadata] = field(default_factory=dict)
     tool_observations: list[ToolObservation] = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
     output_text: str = ""

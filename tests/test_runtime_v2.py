@@ -13,6 +13,7 @@ from austere.app.runners import resume_react_v2, run_react_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.agents import build_react_graph
 from austere.core.artifacts import Artifact
+from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.instructions import InstructionBundle
@@ -556,12 +557,12 @@ async def test_llm_node_user_stop_suppresses_partial_message():
     assert message.role == "assistant"
     assert llm_text(message) == f"partial\n\n{InterruptMessage.USER_STOP.value}"
     assert result.message_metadata == {
-        0: {
-            "interrupted": True,
-            "partial": True,
-            "reason": InterruptReason.USER_STOP.value,
-            "canceled_by": "user",
-        }
+        0: HistoryMetadata(
+            interrupted=True,
+            partial=True,
+            reason=InterruptReason.USER_STOP.value,
+            canceled_by="user",
+        )
     }
     assert result.output_text == "partial"
 
@@ -669,12 +670,12 @@ async def test_llm_struct_node_user_stop_during_acquire_does_not_mask_cancel():
     assert result.stop is True
     assert result.output_text == ""
     assert result.message_metadata == {
-        0: {
-            "interrupted": True,
-            "partial": False,
-            "reason": InterruptReason.USER_STOP.value,
-            "canceled_by": "user",
-        }
+        0: HistoryMetadata(
+            interrupted=True,
+            partial=False,
+            reason=InterruptReason.USER_STOP.value,
+            canceled_by="user",
+        )
     }
 
 
@@ -705,12 +706,12 @@ async def test_llm_node_user_stop_without_text_records_interruption_message():
     assert result.llm_messages[0].role == "assistant"
     assert llm_text(result.llm_messages[0]) == InterruptMessage.USER_STOP.value
     assert result.message_metadata == {
-        0: {
-            "interrupted": True,
-            "partial": False,
-            "reason": InterruptReason.USER_STOP.value,
-            "canceled_by": "user",
-        }
+        0: HistoryMetadata(
+            interrupted=True,
+            partial=False,
+            reason=InterruptReason.USER_STOP.value,
+            canceled_by="user",
+        )
     }
     assert result.output_text == ""
 
@@ -844,12 +845,12 @@ async def test_llm_node_stream_interrupt_records_partial_message_instead_of_fail
     assert result.llm_messages[0].role == "assistant"
     assert llm_text(result.llm_messages[0]) == f"partial\n\n{InterruptMessage.STREAM_INTERRUPTED.value}"
     assert result.message_metadata == {
-        0: {
-            "interrupted": True,
-            "partial": True,
-            "reason": "peer closed connection without sending complete message body",
-            "source": "provider_stream",
-        }
+        0: HistoryMetadata(
+            interrupted=True,
+            partial=True,
+            reason="peer closed connection without sending complete message body",
+            source="provider_stream",
+        )
     }
     assert result.output_text == "partial"
     assert [
@@ -874,8 +875,8 @@ async def test_llm_node_raw_transport_error_after_delta_is_stream_interrupted():
 
     assert result.stop is True
     assert llm_text(result.llm_messages[0]) == f"partial\n\n{InterruptMessage.STREAM_INTERRUPTED.value}"
-    assert result.message_metadata[0]["source"] == "provider_stream"
-    assert "record layer failure" in result.message_metadata[0]["reason"]
+    assert result.message_metadata[0].source == "provider_stream"
+    assert "record layer failure" in result.message_metadata[0].reason
     assert [kind for kind, _payload in events].count(EventKind.LLM_STREAM_INTERRUPTED) == 1
 
 
@@ -1003,10 +1004,10 @@ async def test_interrupted_message_metadata_is_persisted():
     interrupted = messages[-1]
 
     assert interrupted.content.role == "assistant"
-    assert interrupted.metadata["interrupted"] is True
-    assert interrupted.metadata["partial"] is True
-    assert interrupted.metadata["reason"] == "frontend stop signal"
-    assert interrupted.metadata["canceled_by"] == "user"
+    assert interrupted.metadata.interrupted is True
+    assert interrupted.metadata.partial is True
+    assert interrupted.metadata.reason == "frontend stop signal"
+    assert interrupted.metadata.canceled_by == "user"
 
 
 @pytest.mark.asyncio
@@ -1838,7 +1839,7 @@ def test_runtime_load_recovers_completed_journal_result_missing_from_memory(tmp_
     observation = tool_items[0].content
     assert observation.result.status == "ok"
     assert observation.result.text == "created"
-    assert tool_items[0].metadata["recovered_from_journal"] is True
+    assert tool_items[0].metadata.recovered_from_journal is True
 
 
 def test_runtime_load_keeps_planned_unstarted_invocation_pending(tmp_path):
@@ -2134,7 +2135,7 @@ def test_runtime_load_ignores_historical_denied_batch_control_already_in_memory(
             arguments={"command": "old"},
             result=ToolResult(status="denied", text="old denied"),
         ),
-        metadata={"node_id": "tools", "step_id": "old_step", "run_id": "run_history_batch"},
+        metadata=node_metadata("run_history_batch", "tools", "old_step"),
     )
     run = Run(id="run_history_batch", history=history)
     run.state.current_node = "tools"
@@ -2189,7 +2190,7 @@ def test_runtime_load_ignores_historical_denied_graph_stop_already_in_memory(tmp
             arguments={"command": "old"},
             result=ToolResult(status="denied", text="old denied"),
         ),
-        metadata={"node_id": "tools", "step_id": "old_step", "run_id": "run_history_graph"},
+        metadata=node_metadata("run_history_graph", "tools", "old_step"),
     )
     run = Run(id="run_history_graph", history=history)
     run.state.current_node = "tools"
@@ -2242,7 +2243,7 @@ def test_runtime_load_matches_journal_observations_by_step_when_tool_call_id_is_
             arguments={"command": "old"},
             result=ToolResult(status="ok", text="old"),
         ),
-        metadata={"node_id": "tools", "step_id": "old_step", "run_id": "run_reused_call_id"},
+        metadata=node_metadata("run_reused_call_id", "tools", "old_step"),
     )
     run = Run(id="run_reused_call_id", history=history)
     run.state.current_node = "tools"
@@ -2272,11 +2273,11 @@ def test_runtime_load_matches_journal_observations_by_step_when_tool_call_id_is_
 
     assert runtime.run.state.pending_tool_calls == []
     tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
-    assert [(item.content.tool_call_id, item.metadata.get("step_id")) for item in tool_items] == [
+    assert [(item.content.tool_call_id, item.metadata.step_id) for item in tool_items] == [
         ("call_1", "old_step"),
         ("call_1", "new_step"),
     ]
-    assert tool_items[-1].metadata["invocation_id"] == invocation_id
+    assert tool_items[-1].metadata.invocation_id == invocation_id
     assert tool_items[-1].content.result.text == "new"
 
 
@@ -2319,7 +2320,7 @@ def test_runtime_load_does_not_clear_current_pending_for_historical_missing_obse
 
     assert [call.id for call in runtime.run.state.pending_tool_calls] == ["call_1"]
     tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
-    assert [(item.content.tool_call_id, item.metadata.get("step_id")) for item in tool_items] == [
+    assert [(item.content.tool_call_id, item.metadata.step_id) for item in tool_items] == [
         ("call_1", "old_step")
     ]
     assert tool_items[0].content.result.text == "old"
@@ -2376,6 +2377,6 @@ def test_runtime_load_does_not_replay_historical_missing_denial_for_current_pend
     assert runtime.run.state.done is False
     assert runtime.can_resume() is True
     tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
-    assert [(item.content.tool_call_id, item.metadata.get("step_id")) for item in tool_items] == [
+    assert [(item.content.tool_call_id, item.metadata.step_id) for item in tool_items] == [
         ("call_1", "old_step")
     ]

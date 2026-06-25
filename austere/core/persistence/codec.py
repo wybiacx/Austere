@@ -7,6 +7,7 @@ from enum import Enum
 from typing import Any, Literal
 
 from austere.core.artifacts import Artifact, ArtifactRef, InMemoryArtifactStore
+from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.messages import (
@@ -187,7 +188,7 @@ def _encode_history_item(item: HistoryItem) -> dict[str, Any]:
         "id": item.id,
         "kind": item.kind.value,
         "content": _encode_history_content(item.kind, item.content),
-        "metadata": _encode_value(item.metadata),
+        "metadata": _encode_value(item.metadata.to_dict()),
         "ts": item.ts,
     }
 
@@ -198,7 +199,7 @@ def _decode_history_item(data: dict[str, Any]) -> HistoryItem:
         id=str(data["id"]),
         kind=kind,
         content=_decode_history_content(kind, data.get("content")),
-        metadata=_decode_value(data.get("metadata", {})) or {},
+        metadata=HistoryMetadata.from_dict(_decode_value(data.get("metadata", {})) or {}),
         ts=float(data.get("ts", 0.0)),
     )
 

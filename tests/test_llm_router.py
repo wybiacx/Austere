@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
+from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.llm import BaseLLM, LLMCallResult, ModelCapabilities, SingleModelRouter, StreamChunk
@@ -118,12 +119,12 @@ async def test_llm_node_user_stop_during_model_acquire_records_interruption_mess
     assert [message.role for message in result.llm_messages] == ["assistant"]
     assert [llm_text(message) for message in result.llm_messages] == [InterruptMessage.USER_STOP.value]
     assert result.message_metadata == {
-        0: {
-            "interrupted": True,
-            "partial": False,
-            "reason": InterruptReason.USER_STOP.value,
-            "canceled_by": "user",
-        }
+        0: HistoryMetadata(
+            interrupted=True,
+            partial=False,
+            reason=InterruptReason.USER_STOP.value,
+            canceled_by="user",
+        )
     }
 
 

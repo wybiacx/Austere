@@ -8,6 +8,7 @@ import pytest
 
 from austere.app.factory import InMemoryRunStore
 from austere.app.runtime import AgentRuntimeV2
+from austere.core.context.history_metadata import node_metadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.persistence import (
@@ -336,7 +337,7 @@ async def test_runtime_rollback_replaces_saved_sqlite_projection_before_resume(t
     )
     runtime.history.append_tool_observation(
         observation,
-        metadata={"node_id": "tools", "step_id": "future_step", "run_id": runtime.run.id},
+        metadata=node_metadata(runtime.run.id, "tools", "future_step"),
     )
     step_event = Event(
         run_id=runtime.run.id,
@@ -482,7 +483,7 @@ async def test_runtime_load_syncs_memory_to_latest_rollback_result(tmp_path):
     )
     runtime.history.append_tool_observation(
         observation,
-        metadata={"node_id": "tools", "step_id": "stale_step", "run_id": runtime.run.id},
+        metadata=node_metadata(runtime.run.id, "tools", "stale_step"),
     )
     stale_item = runtime.snapshot().history[-1]
 

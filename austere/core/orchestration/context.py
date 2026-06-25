@@ -139,9 +139,10 @@ def latest_user_text(history: HistoryStore) -> str:
 def latest_node_text(history: HistoryStore, node_id: str, run_id: str | None = None) -> str:
     latest = ""
     for item in history.items(kind=HistoryItemKind.MESSAGE):
-        if item.metadata.get("node_id") != node_id:
+        metadata = item.metadata
+        if metadata.node_id != node_id:
             continue
-        if not _matches_run(item.metadata.get("run_id"), run_id):
+        if not _matches_run(metadata.run_id, run_id):
             continue
         message = item.content
         if message.role == "assistant":
@@ -153,9 +154,10 @@ def latest_any_node_text(history: HistoryStore, node_ids: list[str], run_id: str
     latest = ""
     node_set = set(node_ids)
     for item in history.items(kind=HistoryItemKind.MESSAGE):
-        if item.metadata.get("node_id") not in node_set:
+        metadata = item.metadata
+        if metadata.node_id not in node_set:
             continue
-        if not _matches_run(item.metadata.get("run_id"), run_id):
+        if not _matches_run(metadata.run_id, run_id):
             continue
         message = item.content
         if message.role == "assistant":
@@ -166,9 +168,10 @@ def latest_any_node_text(history: HistoryStore, node_ids: list[str], run_id: str
 def all_node_text(history: HistoryStore, node_id: str, run_id: str | None = None) -> str:
     chunks = []
     for item in history.items(kind=HistoryItemKind.MESSAGE):
-        if item.metadata.get("node_id") != node_id:
+        metadata = item.metadata
+        if metadata.node_id != node_id:
             continue
-        if not _matches_run(item.metadata.get("run_id"), run_id):
+        if not _matches_run(metadata.run_id, run_id):
             continue
         message = item.content
         if message.role == "assistant":
@@ -190,21 +193,21 @@ def phase_history_messages(
     start = 0
     if after_latest_node_id:
         for index, item in enumerate(items):
-            if item.metadata.get("node_id") != after_latest_node_id:
+            metadata = item.metadata
+            if metadata.node_id != after_latest_node_id:
                 continue
-            if not _matches_run(item.metadata.get("run_id"), run_id):
+            if not _matches_run(metadata.run_id, run_id):
                 continue
             start = index + 1
 
     messages: list[LLMMessage] = []
     for item in items[start:]:
-        node_id = item.metadata.get("node_id")
-        item_run_id = item.metadata.get("run_id")
-        if not _matches_run(item_run_id, run_id):
+        metadata = item.metadata
+        if not _matches_run(metadata.run_id, run_id):
             continue
-        if item.kind == HistoryItemKind.MESSAGE and node_id == message_node_id:
+        if item.kind == HistoryItemKind.MESSAGE and metadata.node_id == message_node_id:
             messages.append(item.content)
-        elif item.kind == HistoryItemKind.TOOL_RESULT and tool_node_id and node_id == tool_node_id:
+        elif item.kind == HistoryItemKind.TOOL_RESULT and tool_node_id and metadata.node_id == tool_node_id:
             messages.append(tool_observation_to_llm_message(item.content))
     return messages
 

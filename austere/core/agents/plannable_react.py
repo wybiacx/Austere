@@ -174,9 +174,10 @@ def _latest_plan_request_index(items: list, run_id: str | None) -> int | None:
     for index, item in enumerate(items):
         if item.kind != HistoryItemKind.MESSAGE:
             continue
-        if item.metadata.get("node_id") != "plan_request":
+        metadata = item.metadata
+        if metadata.node_id != "plan_request":
             continue
-        if not _matches_run(item.metadata.get("run_id"), run_id):
+        if not _matches_run(metadata.run_id, run_id):
             continue
         start = index
     return start
@@ -185,8 +186,9 @@ def _latest_plan_request_index(items: list, run_id: str | None) -> int | None:
 def _plan_loop_messages(items: list, run_id: str | None) -> list[LLMMessage]:
     messages: list[LLMMessage] = []
     for item in items:
-        node_id = item.metadata.get("node_id")
-        if not _matches_run(item.metadata.get("run_id"), run_id):
+        metadata = item.metadata
+        node_id = metadata.node_id
+        if not _matches_run(metadata.run_id, run_id):
             continue
         if item.kind == HistoryItemKind.MESSAGE and node_id in {"plan_request", "plan_draft", "plan_review"}:
             messages.append(item.content)
@@ -200,7 +202,7 @@ def _previous_context_store(items: list, run_id: str | None) -> HistoryStore:
     visible_items = [
         item
         for item in items
-        if _matches_context_run(item.metadata.get("run_id"), run_id) and not _is_plan_internal_item(item)
+        if _matches_context_run(item.metadata.run_id or None, run_id) and not _is_plan_internal_item(item)
     ]
     for item in _dedupe_plan_handoffs(visible_items):
         store.append(item)
@@ -252,16 +254,17 @@ def _dedupe_plan_handoffs(items: list) -> list:
 
 
 def _handoff_plan_id(item) -> str:
-    if not item.metadata.get("plan_handoff"):
+    metadata = item.metadata
+    if not metadata.plan_handoff:
         return ""
-    plan_id = item.metadata.get("plan_id")
-    return str(plan_id) if plan_id else ""
+    return metadata.plan_id
 
 
 def _is_plan_internal_item(item) -> bool:
-    if item.metadata.get("react_context"):
+    metadata = item.metadata
+    if metadata.is_react_context:
         return False
-    return bool(item.metadata.get("plan_internal"))
+    return metadata.is_plan_internal
 
 
 def build_plannable_react_graph(

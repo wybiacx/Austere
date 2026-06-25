@@ -12,6 +12,7 @@ import austere
 from austere.api import AustereConfigurationError, AustereExecutionError
 from austere.api.results import _result_from_run
 from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
+from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.llm import LLMFactory, StreamChunk
@@ -471,7 +472,7 @@ def test_result_extraction_filters_plan_internal_messages():
     run.history.append_message(llm_from_dict({"role": "user", "content": "visible"}))
     run.history.append_message(
         llm_from_dict({"role": "assistant", "content": "hidden"}),
-        metadata={"plan_internal": True},
+        metadata=HistoryMetadata(plan_internal=True),
     )
     run.history.append_message(llm_from_dict({"role": "assistant", "content": "shown"}))
 

@@ -35,7 +35,7 @@ def _latest_answer(run: Run, steps: list[Step] | None = None) -> str:
     for item in reversed(list(run.history.items(kind=HistoryItemKind.MESSAGE))):
         if _is_internal(item):
             continue
-        if step_ids is not None and item.metadata.get("step_id") not in step_ids:
+        if step_ids is not None and item.metadata.step_id not in step_ids:
             continue
         content = item.content
         if content.role != "assistant" or content.tool_calls:
@@ -60,7 +60,7 @@ def _messages(run: Run) -> list[SDKMessage]:
 
 
 def _is_internal(item: HistoryItem) -> bool:
-    return bool(item.metadata.get("plan_internal"))
+    return item.metadata.is_plan_internal
 
 
 def _message_text(message: LLMMessage) -> str:

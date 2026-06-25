@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.builders import ContextBuilder, FullHistoryBuilder
+from austere.core.context.history_metadata import HistoryMetadata, node_metadata, plan_internal_metadata
 from austere.core.context.window import ContextWindow
 from austere.core.llm.messages import LLMMessage
 from austere.core.orchestration.graph import Graph
@@ -164,15 +165,17 @@ class GraphEngine:
         node_id: str,
         step_id: str,
     ) -> None:
-        meta = {"node_id": node_id, "step_id": step_id, "run_id": run.id}
-        if node_id == "plan_tools":
-            meta["plan_internal"] = True
+        meta = (
+            plan_internal_metadata(run.id, node_id, step_id)
+            if node_id == "plan_tools"
+            else node_metadata(run.id, node_id, step_id)
+        )
         if result.summary:
             run.history.append_summary(result.summary, metadata=meta)
         else:
             messages = _result_llm_messages(result)
             for index, message in enumerate(messages):
-                run.history.append_message(message, metadata={**meta, **result.message_metadata.get(index, {})})
+                run.history.append_message(message, metadata=meta.merge(result.message_metadata.get(index)))
         processed: list[ToolObservation] = []
         for observation in result.tool_observations:
             processed.append(self._process_artifacts(observation, run, node_id, step_id))
@@ -196,13 +199,13 @@ class GraphEngine:
                 ref = stored.to_ref()
                 run.history.append_artifact_ref(
                     ref,
-                    metadata={
-                        "node_id": node_id,
-                        "step_id": step_id,
-                        "run_id": run.id,
-                        "tool_call_id": observation.tool_call_id,
-                        "tool_name": observation.tool_name,
-                    },
+                    metadata=HistoryMetadata(
+                        run_id=run.id,
+                        node_id=node_id,
+                        step_id=step_id,
+                        tool_call_id=observation.tool_call_id,
+                        tool_name=observation.tool_name,
+                    ),
                 )
             else:
                 ref = artifact

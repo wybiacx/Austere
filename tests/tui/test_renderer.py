@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from austere.app.views import StatsView, build_replay_view
+from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.runtime.event import Event, EventKind
@@ -129,7 +130,7 @@ def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(
     history.append_message(llm_from_dict({"role": "user", "content": "inspect"}))
     history.append_message(
         llm_from_dict({"role": "assistant", "content": "I will inspect the file."}),
-        metadata={"step_id": "step_llm", "node_id": "llm", "run_id": "run_1"},
+        metadata=node_metadata("run_1", "llm", "step_llm"),
     )
     history.append_tool_observation(
         ToolObservation(
@@ -138,7 +139,7 @@ def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(
             arguments={"file_path": "secret.txt"},
             result=ToolResult(status="ok", text="quiet content"),
         ),
-        metadata={"step_id": "step_tools", "node_id": "tools", "run_id": "run_1"},
+        metadata=node_metadata("run_1", "tools", "step_tools"),
     )
     run = Run(id="run_1", history=history)
     run.events.append(Event(run_id="run_1", step_id="", node_id="", kind=EventKind.RUN_PAUSED, payload={}))
@@ -163,7 +164,7 @@ def test_semantic_run_replay_uses_tool_renderer_for_bash_output(recording_consol
             arguments={"command": "echo hi"},
             result=ToolResult(status="ok", text="hi\n[exit code: 0]"),
         ),
-        metadata={"step_id": "step_tools", "node_id": "tools", "run_id": "run_1"},
+        metadata=node_metadata("run_1", "tools", "step_tools"),
     )
     run = Run(id="run_1", history=history)
 
@@ -230,7 +231,7 @@ def test_run_replay_replays_user_prompts_and_step_events(recording_console):
     )
     history.append_message(
         llm_from_dict({"role": "assistant", "content": "bench done"}),
-        metadata={"step_id": "step_1", "node_id": "llm", "run_id": "run_1"},
+        metadata=node_metadata("run_1", "llm", "step_1"),
     )
     run = Run(id="run_1", history=history)
     run.state.steps.append(step)
@@ -287,7 +288,7 @@ def test_run_replay_renders_approved_plan_as_plan_block(recording_console):
     approved_content = "The user approved this plan. Execute the task according to the approved plan:\n\nPlan\n1. Build"
     history.append_message(
         llm_from_dict({"role": "user", "content": approved_content}),
-        metadata={"plan_approved": True, "approved_plan": "Plan\n1. Build"},
+        metadata=HistoryMetadata(plan_approved=True, approved_plan="Plan\n1. Build"),
     )
 
     print_run_replay(build_replay_view(history))
@@ -303,7 +304,7 @@ def test_event_backed_run_replay_renders_approved_plan_as_plan_block(recording_c
     approved_content = "The user approved this plan. Execute the task according to the approved plan:\n\nPlan\n1. Build"
     approved_id = history.append_message(
         llm_from_dict({"role": "user", "content": approved_content}),
-        metadata={"plan_approved": True, "approved_plan": "Plan\n1. Build"},
+        metadata=HistoryMetadata(plan_approved=True, approved_plan="Plan\n1. Build"),
     )
     history.get(approved_id).ts = 2.0
     event = Event(

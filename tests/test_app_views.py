@@ -11,6 +11,7 @@ from austere.app.views import (
     build_summary_view,
     build_tools_view,
 )
+from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.instructions import InstructionBundle
@@ -410,7 +411,7 @@ def test_replay_view_synthesizes_events_when_events_are_only_durable_state_marke
     history.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
     history.append_message(
         llm_from_dict({"role": "assistant", "content": "bench done"}),
-        metadata={"node_id": "llm", "step_id": "step_1", "run_id": "run_1"},
+        metadata=node_metadata("run_1", "llm", "step_1"),
     )
     run = Run(id="run_1", history=history)
     run.events.append(
@@ -484,7 +485,7 @@ def test_run_replay_view_synthesizes_tool_lifecycle_events_from_memory_and_journ
             arguments={"file_path": "a.txt"},
             result=ToolResult(status="ok", text="file text"),
         ),
-        metadata={"step_id": "step_ok", "node_id": "tools", "run_id": "run_1"},
+        metadata=node_metadata("run_1", "tools", "step_ok"),
     )
     history.get(ok_id).ts = 1.0
     denied_id = history.append_tool_observation(
@@ -494,7 +495,7 @@ def test_run_replay_view_synthesizes_tool_lifecycle_events_from_memory_and_journ
             arguments={"command": "rm x"},
             result=ToolResult(status="denied", text="not allowed"),
         ),
-        metadata={"step_id": "step_denied", "node_id": "tools", "run_id": "run_1"},
+        metadata=node_metadata("run_1", "tools", "step_denied"),
     )
     history.get(denied_id).ts = 2.0
     record = ToolInvocationRecord(
@@ -540,7 +541,7 @@ def test_replay_view_matches_journal_records_by_step_and_tool_call_id():
             arguments={"command": "echo old"},
             result=ToolResult(status="ok", text="old"),
         ),
-        metadata={"step_id": "step_old"},
+        metadata=HistoryMetadata(step_id="step_old"),
     )
     history.append_tool_observation(
         ToolObservation(
@@ -549,7 +550,7 @@ def test_replay_view_matches_journal_records_by_step_and_tool_call_id():
             arguments={"command": "echo new"},
             result=ToolResult(status="ok", text="new"),
         ),
-        metadata={"step_id": "step_new"},
+        metadata=HistoryMetadata(step_id="step_new"),
     )
     old_record = ToolInvocationRecord(
         invocation_id="run_1:step_old:call_1:1",
@@ -672,7 +673,7 @@ def test_replay_view_projects_approved_plan_from_event_backed_run():
     approved_content = "The user approved this plan. Execute the task according to the approved plan:\n\nPlan\n1. Build"
     approved_id = history.append_message(
         llm_from_dict({"role": "user", "content": approved_content}),
-        metadata={"plan_approved": True, "approved_plan": "Plan\n1. Build"},
+        metadata=HistoryMetadata(plan_approved=True, approved_plan="Plan\n1. Build"),
     )
     history.get(approved_id).ts = 3.0
     event = Event(
