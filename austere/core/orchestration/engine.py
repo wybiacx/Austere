@@ -165,6 +165,8 @@ class GraphEngine:
         step_id: str,
     ) -> None:
         meta = {"node_id": node_id, "step_id": step_id, "run_id": run.id}
+        if node_id == "plan_tools":
+            meta["plan_internal"] = True
         if result.summary:
             run.history.append_summary(result.summary, metadata=meta)
         else:

@@ -25,7 +25,7 @@ from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.provider import RiskLevel
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.result import FilesystemEffectKind, ToolResult
 from austere.core.tools.flow.journal import ToolInvocationRecord
 from austere.core.tools.flow.policy import PolicyDecision, PolicyResult
 from tests.llm_helpers import llm_from_dict, llm_text
@@ -693,11 +693,13 @@ async def test_runtime_rollback_warns_when_filesystem_write_tracking_fails(tmp_p
 
     assert created.read_text(encoding="utf-8") == "new"
     assert outcome.result.status == "error"
-    assert outcome.result.metadata["rollback_tracking_failed"] is True
+    assert outcome.result.filesystem_effect is not None
+    assert outcome.result.filesystem_effect.kind == FilesystemEffectKind.TRACKING_FAILED
     record = runtime.tool_journal.get(invocation_id)
     assert record is not None
     assert record.result is not None
-    assert record.result.metadata["rollback_tracking_failed"] is True
+    assert record.result.filesystem_effect is not None
+    assert record.result.filesystem_effect.kind == FilesystemEffectKind.TRACKING_FAILED
 
     preview = runtime.preview_rollback(checkpoint.checkpoint_id)
     result = runtime.rollback(checkpoint.checkpoint_id)
@@ -791,7 +793,8 @@ async def test_runtime_rollback_does_not_warn_for_filesystem_write_before_write_
     )
 
     assert outcome.result.status == "error"
-    assert outcome.result.metadata["rollback_no_change"] is True
+    assert outcome.result.filesystem_effect is not None
+    assert outcome.result.filesystem_effect.kind == FilesystemEffectKind.NO_CHANGE
     assert not (tmp_path / "outside.txt").exists()
     preview = runtime.preview_rollback(checkpoint.checkpoint_id)
     assert preview.changes == ()

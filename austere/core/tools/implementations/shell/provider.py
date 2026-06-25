@@ -2,26 +2,19 @@ from __future__ import annotations
 
 import os
 
-from austere.core.tools.contracts.metadata import (
-    OUTPUT_PERSISTENCE_BACKGROUND,
-    OUTPUT_PERSISTENCE_FOREGROUND,
-    OUTPUT_PERSISTENCE_KIND,
-    TOOL_CATEGORY,
+from austere.core.tools.contracts.provider import (
+    OutputPersistenceKind,
+    RiskLevel,
+    ToolCategory,
+    ToolOutputHandling,
+    ToolPlanning,
 )
-from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.implementations.shell.command_risk import resolve_bash_risk
 from austere.core.tools.providers.local import LocalToolProvider
 
-_CATEGORY_METADATA = {TOOL_CATEGORY: "execution"}
-_FOREGROUND_OUTPUT_METADATA = {
-    **_CATEGORY_METADATA,
-    OUTPUT_PERSISTENCE_KIND: OUTPUT_PERSISTENCE_FOREGROUND,
-}
-_BACKGROUND_OUTPUT_METADATA = {
-    **_CATEGORY_METADATA,
-    OUTPUT_PERSISTENCE_KIND: OUTPUT_PERSISTENCE_BACKGROUND,
-    "planner_available": False,
-}
+_FOREGROUND_OUTPUT_HANDLING = ToolOutputHandling(OutputPersistenceKind.FOREGROUND)
+_BACKGROUND_OUTPUT_HANDLING = ToolOutputHandling(OutputPersistenceKind.BACKGROUND)
+_PLANNING_UNAVAILABLE = ToolPlanning(available=False)
 
 
 def build_execution_provider(
@@ -55,7 +48,8 @@ def build_execution_provider(
             risk=RiskLevel.RUNS_CODE,
             resolve_risk=resolve_bash_risk,
             resolver_only_args=frozenset({"prefix"}),
-            metadata=_FOREGROUND_OUTPUT_METADATA,
+            category=ToolCategory.EXECUTION,
+            output_handling=_FOREGROUND_OUTPUT_HANDLING,
         )
         provider.register(
             "shell_output",
@@ -63,7 +57,9 @@ def build_execution_provider(
             _task_id_schema(),
             toolset.shell_output,
             risk=RiskLevel.READS_FS,
-            metadata=_BACKGROUND_OUTPUT_METADATA,
+            category=ToolCategory.EXECUTION,
+            planning=_PLANNING_UNAVAILABLE,
+            output_handling=_BACKGROUND_OUTPUT_HANDLING,
         )
         provider.register(
             "shell_kill",
@@ -71,7 +67,7 @@ def build_execution_provider(
             _task_id_schema(),
             toolset.shell_kill,
             risk=RiskLevel.RUNS_CODE,
-            metadata=_CATEGORY_METADATA,
+            category=ToolCategory.EXECUTION,
         )
         return provider
 
@@ -94,7 +90,8 @@ def build_execution_provider(
         risk=RiskLevel.RUNS_CODE,
         resolve_risk=resolve_bash_risk,
         resolver_only_args=frozenset({"prefix"}),
-        metadata=_FOREGROUND_OUTPUT_METADATA,
+        category=ToolCategory.EXECUTION,
+        output_handling=_FOREGROUND_OUTPUT_HANDLING,
     )
     provider.register(
         "bash_output",
@@ -102,7 +99,9 @@ def build_execution_provider(
         _task_id_schema(),
         toolset.bash_output,
         risk=RiskLevel.READS_FS,
-        metadata=_BACKGROUND_OUTPUT_METADATA,
+        category=ToolCategory.EXECUTION,
+        planning=_PLANNING_UNAVAILABLE,
+        output_handling=_BACKGROUND_OUTPUT_HANDLING,
     )
     provider.register(
         "bash_kill",
@@ -110,7 +109,7 @@ def build_execution_provider(
         _task_id_schema(),
         toolset.bash_kill,
         risk=RiskLevel.RUNS_CODE,
-        metadata=_CATEGORY_METADATA,
+        category=ToolCategory.EXECUTION,
     )
     return provider
 

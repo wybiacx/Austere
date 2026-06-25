@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from austere.core.tools.contracts.metadata import TOOL_CATEGORY
-from austere.core.tools.contracts.provider import RiskLevel
+from austere.core.tools.contracts.provider import RiskLevel, ToolCategory
 from austere.core.tools.implementations.git.commands import (
     GitError,
     _find_git_root,
@@ -24,9 +23,6 @@ _REPO_PATH_SCHEMA = {
         "Absolute paths may point to read-only repositories outside the workspace."
     ),
 }
-_CATEGORY_METADATA = {TOOL_CATEGORY: "git"}
-
-
 class GitToolset:
     def __init__(self, *, workspace: list[str] | None = None):
         self.workspace = [Path(path).expanduser().resolve(strict=False) for path in (workspace or [])]
@@ -135,7 +131,7 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         },
         func=toolset.git_status,
         risk=RiskLevel.READS_FS,
-        metadata=_CATEGORY_METADATA,
+        category=ToolCategory.GIT,
     )
 
     # ── git_log ──
@@ -186,7 +182,7 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         },
         func=toolset.git_log,
         risk=RiskLevel.READS_FS,
-        metadata=_CATEGORY_METADATA,
+        category=ToolCategory.GIT,
     )
 
     # ── git_diff ──
@@ -221,7 +217,7 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         },
         func=toolset.git_diff,
         risk=RiskLevel.READS_FS,
-        metadata=_CATEGORY_METADATA,
+        category=ToolCategory.GIT,
     )
 
     # ── git_show ──
@@ -248,7 +244,7 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         },
         func=toolset.git_show,
         risk=RiskLevel.READS_FS,
-        metadata=_CATEGORY_METADATA,
+        category=ToolCategory.GIT,
     )
 
     # ── git_refs ──
@@ -274,7 +270,7 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         },
         func=toolset.git_refs,
         risk=RiskLevel.READS_FS,
-        metadata=_CATEGORY_METADATA,
+        category=ToolCategory.GIT,
     )
 
     return provider

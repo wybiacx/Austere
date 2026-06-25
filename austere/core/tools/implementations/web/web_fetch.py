@@ -11,8 +11,7 @@ import httpx
 from bs4 import BeautifulSoup, Comment
 from markdownify import markdownify
 
-from austere.core.tools.contracts import metadata as tool_metadata
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.result import ToolResult, ToolResultOutput
 
 _DEFAULT_MAX_CHARS = 20_000
 _MAX_FETCH_CHARS = 100_000
@@ -22,8 +21,6 @@ _DEFAULT_TIMEOUT_SECONDS = 10.0
 _MAX_TIMEOUT_SECONDS = 30.0
 _MAX_REDIRECTS = 5
 _USER_AGENT = "Austere web_fetch/2.0"
-_FULL_CONTENT_METADATA_KEY = tool_metadata.WEB_FETCH_FULL_CONTENT
-_CONTENT_TRUNCATED_METADATA_KEY = tool_metadata.WEB_FETCH_CONTENT_TRUNCATED
 _NOISE_TAGS = frozenset(
     {
         "script",
@@ -139,10 +136,10 @@ def web_fetch(
     return ToolResult(
         status="ok",
         text=_format_fetch_result(fetched, extracted),
-        metadata={
-            _CONTENT_TRUNCATED_METADATA_KEY: extracted.content_truncated,
-            _FULL_CONTENT_METADATA_KEY: extracted.full_text,
-        },
+        output=ToolResultOutput(
+            full_text=extracted.full_text,
+            source_truncated=extracted.content_truncated,
+        ),
     )
 
 

@@ -407,7 +407,7 @@ async def test_executor_preflight_invalid_skips_approval_and_invoke():
     assert outcome.result.status == "error"
     assert "File was not changed" in outcome.result.text
     assert "old_string not found" in outcome.result.text
-    assert outcome.result.metadata["preflight_status"] == "invalid"
+    assert outcome.result.filesystem_effect is None
 
 
 @pytest.mark.asyncio

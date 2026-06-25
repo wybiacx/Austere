@@ -29,9 +29,8 @@ from typing import TypeVar
 from austere.core.persistence.checkpoint import FileMutationOperation, WorkspaceMutation
 from austere.core.resources import AustereResourceResolver, ResourceCapability, ResourceError
 from austere.core.resources.memory import DEFAULT_PROJECT_MEMORY_INDEX, project_index_path_for_memory_uri_path
-from austere.core.tools.contracts import metadata as tool_metadata
 from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.result import FilesystemEffect, FilesystemEffectKind, ToolResult
 from austere.core.tools.flow.execution_context import get_tool_execution_context
 
 T = TypeVar("T")
@@ -720,7 +719,12 @@ def _created_parent_dirs(safe_path: str) -> tuple[str, ...]:
 
 
 def _tracked_tool_result(text: str) -> ToolResult:
-    return ToolResult(status="ok", text=text, data=text, metadata={"rollback_tracked": True})
+    return ToolResult(
+        status="ok",
+        text=text,
+        data=text,
+        filesystem_effect=FilesystemEffect(FilesystemEffectKind.TRACKED),
+    )
 
 
 def _rollback_tracking_failed_result(tool_name: str, safe_path: str, exc: Exception) -> ToolResult:
@@ -732,10 +736,11 @@ def _rollback_tracking_failed_result(tool_name: str, safe_path: str, exc: Except
         status="error",
         text=text,
         error=text,
-        metadata={
-            "rollback_tracking_failed": True,
-            "path": safe_path,
-        },
+        filesystem_effect=FilesystemEffect(
+            FilesystemEffectKind.TRACKING_FAILED,
+            path=safe_path,
+            reason=str(exc),
+        ),
     )
 
 
@@ -746,7 +751,7 @@ def _rollback_no_change_result(text: str) -> str | ToolResult:
         status="error",
         text=text,
         error=text,
-        metadata={tool_metadata.ROLLBACK_NO_CHANGE: True},
+        filesystem_effect=FilesystemEffect(FilesystemEffectKind.NO_CHANGE),
     )
 
 
@@ -784,7 +789,12 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
     if is_memory_resource:
         _ensure_project_memory_index(safe_path, file_path)
         text = f"Successfully wrote {len(content)} bytes to {display_path}"
-        return ToolResult(status="ok", text=text, data=text, metadata={"memory_mutation": True, "path": display_path})
+        return ToolResult(
+            status="ok",
+            text=text,
+            data=text,
+            filesystem_effect=FilesystemEffect(FilesystemEffectKind.MEMORY_MUTATION, path=display_path),
+        )
 
     try:
         tracked = _record_file_mutation(
@@ -1040,7 +1050,10 @@ def update_file(
             status="ok",
             text=text,
             data=text,
-            metadata={"memory_mutation": True, "path": prepared.display_path or file_path},
+            filesystem_effect=FilesystemEffect(
+                FilesystemEffectKind.MEMORY_MUTATION,
+                path=prepared.display_path or file_path,
+            ),
         )
 
     try:

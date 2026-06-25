@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from austere.core.tools.contracts.metadata import TOOL_CATEGORY
 from austere.core.tools.contracts.preview import ToolPreflight
-from austere.core.tools.contracts.provider import RiskLevel
+from austere.core.tools.contracts.provider import RiskLevel, ToolCategory
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.providers.local import LocalToolProvider
 
@@ -71,7 +70,7 @@ def build_user_question_provider() -> LocalToolProvider:
         func=ask_user_question,
         risk=RiskLevel.USER_INPUT,
         preflight=preflight_ask_user_question,
-        metadata={TOOL_CATEGORY: "user_question"},
+        category=ToolCategory.USER_QUESTION,
     )
     return provider
 
@@ -99,7 +98,7 @@ def ask_user_question(
         status="ok",
         text=text,
         data={"answers": _answers},
-        metadata={"question_count": len(questions)},
+        provider_metadata={"question_count": len(questions)},
     )
 
 

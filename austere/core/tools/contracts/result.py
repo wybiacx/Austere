@@ -1,9 +1,66 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any, Literal
 
 from austere.core.artifacts import Artifact, ArtifactRef
+
+
+@dataclass(frozen=True)
+class PersistedToolOutput:
+    path: str
+    uri: str
+    chars: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class OutputTruncation:
+    line: int
+    column: int
+    continue_read_offset: int
+
+
+@dataclass(frozen=True)
+class ToolResultOutput:
+    full_text: str | None = None
+    background_status: str | None = None
+    source_truncated: bool = False
+    context_truncated: bool = False
+    visible_output_chars: int | None = None
+    persisted: PersistedToolOutput | None = None
+    truncation: OutputTruncation | None = None
+    persist_error: str = ""
+
+
+class FilesystemEffectKind(StrEnum):
+    TRACKED = "tracked"
+    NO_CHANGE = "no_change"
+    MEMORY_MUTATION = "memory_mutation"
+    TRACKING_FAILED = "tracking_failed"
+
+
+@dataclass(frozen=True)
+class FilesystemEffect:
+    kind: FilesystemEffectKind
+    path: str = ""
+    reason: str = ""
+
+
+class ToolTerminationKind(StrEnum):
+    CANCELED = "canceled"
+    SKIPPED_AFTER_DENIAL = "skipped_after_denial"
+    INTERRUPTED_AFTER_START = "interrupted_after_start"
+    UNKNOWN_AFTER_CRASH = "unknown_after_crash"
+    USER_QUESTION_UNANSWERED = "user_question_unanswered"
+
+
+@dataclass(frozen=True)
+class ToolTermination:
+    kind: ToolTerminationKind
+    reason: str = ""
+    canceled_by: str = ""
 
 
 @dataclass
@@ -15,4 +72,7 @@ class ToolResult:
     error: str | None = None
     exit_code: int | None = None
     duration_ms: int = 0
-    metadata: dict[str, Any] = field(default_factory=dict)
+    output: ToolResultOutput = field(default_factory=ToolResultOutput)
+    filesystem_effect: FilesystemEffect | None = None
+    termination: ToolTermination | None = None
+    provider_metadata: dict[str, Any] = field(default_factory=dict)

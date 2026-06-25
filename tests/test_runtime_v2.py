@@ -47,7 +47,7 @@ from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.provider import RiskLevel
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.result import PersistedToolOutput, ToolResult, ToolResultOutput, ToolTerminationKind
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.flow.policy import PolicyDecision, PolicyResult
@@ -1262,10 +1262,14 @@ def _record_finished_tool_output_path(
         ToolResult(
             status="ok",
             text="truncated",
-            metadata={
-                "full_output_path": full_output_path,
-                "full_output_uri": full_output_uri,
-            },
+            output=ToolResultOutput(
+                persisted=PersistedToolOutput(
+                    path=full_output_path,
+                    uri=full_output_uri,
+                    chars=0,
+                    sha256="",
+                )
+            ),
         ),
         continue_batch=True,
         continue_graph=True,
@@ -1555,7 +1559,8 @@ def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
     assert observation.arguments == {"command": "cmake ."}
     assert observation.result.status == "denied"
     assert "max_auto_steps limit (30)" in observation.result.text
-    assert observation.result.metadata["canceled_by"] == "runtime"
+    assert observation.result.termination is not None
+    assert observation.result.termination.canceled_by == "runtime"
 
     # New user message must follow the synthetic tool result, so OpenAI-shaped
     # APIs see a legal assistant(tool_calls) -> tool -> user chain.
@@ -1798,7 +1803,8 @@ def test_runtime_load_uses_file_tool_invocation_journal_for_file_run_store(tmp_p
     assert restored.status == ToolInvocationStatus.UNKNOWN_AFTER_CRASH
     tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert len(tool_items) == 1
-    assert tool_items[0].content.result.metadata["unknown_after_crash"] is True
+    assert tool_items[0].content.result.termination is not None
+    assert tool_items[0].content.result.termination.kind == ToolTerminationKind.UNKNOWN_AFTER_CRASH
 
 
 def test_runtime_load_recovers_completed_journal_result_missing_from_memory(tmp_path):
@@ -1907,7 +1913,8 @@ def test_runtime_load_replays_denied_continue_batch_false_for_remaining_pending_
     assert [item.content.tool_call_id for item in tool_items] == ["call_1", "call_2"]
     skipped = tool_items[1].content
     assert skipped.result.status == "denied"
-    assert skipped.result.metadata["skipped_after_denial"] is True
+    assert skipped.result.termination is not None
+    assert skipped.result.termination.kind == ToolTerminationKind.SKIPPED_AFTER_DENIAL
     assert runtime.can_resume() is True
 
 

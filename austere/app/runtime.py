@@ -49,12 +49,16 @@ from austere.core.runtime.rollback import RollbackPreview, RollbackResult, apply
 from austere.core.runtime.run import Run
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
 from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
-from austere.core.tools.contracts import metadata as tool_metadata
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.invocation import ToolInvocation
-from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.tools.contracts.observation import ToolObservation, ToolRecovery
 from austere.core.tools.contracts.provider import ToolProvider
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.result import (
+    FilesystemEffectKind,
+    ToolResult,
+    ToolTermination,
+    ToolTerminationKind,
+)
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.journal import (
     NullToolInvocationJournal,
@@ -378,7 +382,11 @@ class AgentRuntimeV2:
                 result=ToolResult(
                     status="denied",
                     text=f"Tool execution was canceled: {reason}",
-                    metadata={"canceled_by": "runtime", "reason": reason},
+                    termination=ToolTermination(
+                        kind=ToolTerminationKind.CANCELED,
+                        reason=reason,
+                        canceled_by="runtime",
+                    ),
                 ),
             )
             self.run.history.append_tool_observation(
@@ -606,10 +614,8 @@ class AgentRuntimeV2:
         for record in records:
             if record.created_at <= created_after or record.result is None:
                 continue
-            metadata = record.result.metadata
-            if not isinstance(metadata, dict):
-                continue
-            full_output_path = metadata.get(tool_metadata.FULL_OUTPUT_PATH)
+            persisted = record.result.output.persisted
+            full_output_path = persisted.path if persisted is not None else ""
             if not isinstance(full_output_path, str) or not full_output_path:
                 continue
             try:
@@ -632,15 +638,20 @@ class AgentRuntimeV2:
             if record.status in _PRE_START_TOOL_STATUSES:
                 continue
             if record.tool_name in {"write_file", "update_file"} and record.provider == "first_party":
-                metadata = record.result.metadata if record.result is not None else {}
-                if metadata.get("rollback_tracking_failed") is True:
+                effect = record.result.filesystem_effect if record.result is not None else None
+                if effect is not None and effect.kind == FilesystemEffectKind.TRACKING_FAILED:
                     unknown.append(record.tool_name)
                     continue
                 if (
-                    metadata.get("rollback_tracked") is True
-                    or metadata.get("memory_mutation") is True
-                    or metadata.get(tool_metadata.ROLLBACK_NO_CHANGE) is True
-                    or metadata.get(tool_metadata.PREFLIGHT_STATUS) == "invalid"
+                    (
+                        effect is not None
+                        and effect.kind
+                        in {
+                            FilesystemEffectKind.TRACKED,
+                            FilesystemEffectKind.MEMORY_MUTATION,
+                            FilesystemEffectKind.NO_CHANGE,
+                        }
+                    )
                     or record.invocation_id in tracked_filesystem_invocations
                     or record.status in {ToolInvocationStatus.DENIED, ToolInvocationStatus.CANCELED}
                 ):
@@ -914,7 +925,8 @@ class AgentRuntimeV2:
             tool_name=record.tool_name,
             arguments=record.arguments,
             result=record.result,
-            metadata={"recovered_from_journal": True, "invocation_id": record.invocation_id},
+            invocation_id=record.invocation_id,
+            recovery=ToolRecovery(source="journal", invocation_id=record.invocation_id),
         )
         metadata: dict[str, object] = {
             "node_id": record.node_id,
@@ -1016,7 +1028,7 @@ class AgentRuntimeV2:
             result=ToolResult(
                 status="denied",
                 text="Tool execution skipped because the current tool batch was stopped after denial.",
-                metadata={"skipped_after_denial": True, "recovered_from_journal": True},
+                termination=ToolTermination(kind=ToolTerminationKind.SKIPPED_AFTER_DENIAL),
             ),
         )
         self.run.history.append_tool_observation(

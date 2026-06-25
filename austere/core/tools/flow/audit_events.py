@@ -80,7 +80,7 @@ class ToolAuditEventFactory:
                 "error": result.error,
                 "exit_code": result.exit_code,
                 "duration_ms": result.duration_ms,
-                "metadata": result.metadata,
+                **_result_payload(result),
             },
         )
 
@@ -94,7 +94,7 @@ class ToolAuditEventFactory:
                 "display_arguments": display_arguments,
                 "status": result.status,
                 "text": result.text,
-                "metadata": result.metadata,
+                **_result_payload(result),
             },
         )
 
@@ -117,6 +117,47 @@ class ToolAuditEventFactory:
                 "display_arguments": display_arguments,
                 "status": result.status,
                 "text": result.text,
-                "metadata": result.metadata,
+                **_result_payload(result),
             },
         )
+
+
+def _result_payload(result: ToolResult) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    if result.output.context_truncated or result.output.persisted is not None or result.output.background_status:
+        output: dict[str, Any] = {
+            "background_status": result.output.background_status,
+            "source_truncated": result.output.source_truncated,
+            "context_truncated": result.output.context_truncated,
+            "visible_output_chars": result.output.visible_output_chars,
+            "persist_error": result.output.persist_error,
+        }
+        if result.output.persisted is not None:
+            output["persisted"] = {
+                "path": result.output.persisted.path,
+                "uri": result.output.persisted.uri,
+                "chars": result.output.persisted.chars,
+                "sha256": result.output.persisted.sha256,
+            }
+        if result.output.truncation is not None:
+            output["truncation"] = {
+                "line": result.output.truncation.line,
+                "column": result.output.truncation.column,
+                "continue_read_offset": result.output.truncation.continue_read_offset,
+            }
+        payload["output"] = {key: value for key, value in output.items() if value is not None and value != ""}
+    if result.filesystem_effect is not None:
+        payload["filesystem_effect"] = {
+            "kind": result.filesystem_effect.kind.value,
+            "path": result.filesystem_effect.path,
+            "reason": result.filesystem_effect.reason,
+        }
+    if result.termination is not None:
+        payload["termination"] = {
+            "kind": result.termination.kind.value,
+            "reason": result.termination.reason,
+            "canceled_by": result.termination.canceled_by,
+        }
+    if result.provider_metadata:
+        payload["provider_metadata"] = result.provider_metadata
+    return payload

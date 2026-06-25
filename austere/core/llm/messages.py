@@ -111,10 +111,26 @@ def tool_observation_to_llm_message(observation: ToolObservation) -> LLMMessage:
         "arguments": observation.arguments,
         "status": observation.result.status,
     }
-    if observation.metadata:
-        metadata.update(observation.metadata)
-    if observation.result.metadata:
-        metadata["result_metadata"] = observation.result.metadata
+    if observation.invocation_id:
+        metadata["invocation_id"] = observation.invocation_id
+    if observation.recovery is not None:
+        metadata["recovered_from_journal"] = True
+    if observation.result.output.context_truncated or observation.result.output.persisted is not None:
+        metadata["result_output"] = _tool_result_output_metadata(observation.result.output)
+    if observation.result.filesystem_effect is not None:
+        metadata["filesystem_effect"] = {
+            "kind": observation.result.filesystem_effect.kind.value,
+            "path": observation.result.filesystem_effect.path,
+            "reason": observation.result.filesystem_effect.reason,
+        }
+    if observation.result.termination is not None:
+        metadata["termination"] = {
+            "kind": observation.result.termination.kind.value,
+            "reason": observation.result.termination.reason,
+            "canceled_by": observation.result.termination.canceled_by,
+        }
+    if observation.result.provider_metadata:
+        metadata["provider_metadata"] = observation.result.provider_metadata
     tool_result = LLMToolResult(
         tool_call_id=observation.tool_call_id,
         content=content,
@@ -127,6 +143,27 @@ def tool_observation_to_llm_message(observation: ToolObservation) -> LLMMessage:
         tool_result=tool_result,
         metadata=metadata,
     )
+
+
+def _tool_result_output_metadata(output) -> dict:
+    data = {
+        "context_truncated": output.context_truncated,
+        "visible_output_chars": output.visible_output_chars,
+        "persist_error": output.persist_error,
+    }
+    if output.persisted is not None:
+        data["persisted"] = {
+            "uri": output.persisted.uri,
+            "chars": output.persisted.chars,
+            "sha256": output.persisted.sha256,
+        }
+    if output.truncation is not None:
+        data["truncation"] = {
+            "line": output.truncation.line,
+            "column": output.truncation.column,
+            "continue_read_offset": output.truncation.continue_read_offset,
+        }
+    return {key: value for key, value in data.items() if value is not None and value != ""}
 
 
 def tool_observation_content(observation: ToolObservation) -> str:

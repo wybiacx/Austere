@@ -6,7 +6,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from austere.core.tools.contracts import metadata as tool_metadata
 from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.provider import (
@@ -14,7 +13,13 @@ from austere.core.tools.contracts.provider import (
     ToolDefinition,
     ToolProvider,
 )
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.result import (
+    FilesystemEffect,
+    FilesystemEffectKind,
+    ToolResult,
+    ToolTermination,
+    ToolTerminationKind,
+)
 from austere.core.tools.flow.approval_flow import ToolApprovalFlow
 from austere.core.tools.flow.audit_events import ToolAuditEventFactory
 from austere.core.tools.flow.journal import NullToolInvocationJournal, ToolInvocationJournal
@@ -86,7 +91,9 @@ class ToolExecutor:
 
         tools: list[LLMToolSchema] = []
         for definition in self.provider.list():
-            raw = {key: definition.metadata[key] for key in ("strict",) if key in definition.metadata}
+            raw: dict[str, Any] = {}
+            if definition.llm_options.strict is not None:
+                raw["strict"] = definition.llm_options.strict
             tools.append(
                 LLMToolSchema(
                     name=definition.name,
@@ -137,7 +144,8 @@ class ToolExecutor:
             invocation,
             risk=risk,
             provider=definition.provider,
-            metadata={**definition.metadata, **invocation.metadata},
+            category=definition.category,
+            output_handling=definition.output_handling,
         )
 
     def _strip_resolver_only_args(self, invocation: ToolInvocation) -> ToolInvocation:
@@ -162,17 +170,14 @@ class ToolExecutor:
 
     def _preflight_invalid_result(self, invocation: ToolInvocation, decision: PolicyResult, message: str) -> ToolResult:
         text = message or f"Error: tool '{invocation.tool_name}' failed preflight validation."
-        metadata = {
-            **self._policy_metadata(decision),
-            tool_metadata.PREFLIGHT_STATUS: "invalid",
-        }
+        filesystem_effect = None
         if invocation.provider == "first_party" and invocation.tool_name in {"write_file", "update_file"}:
-            metadata[tool_metadata.ROLLBACK_NO_CHANGE] = True
+            filesystem_effect = FilesystemEffect(FilesystemEffectKind.NO_CHANGE, reason="preflight_invalid")
         return ToolResult(
             status="error",
             text=text,
             error=text,
-            metadata=metadata,
+            filesystem_effect=filesystem_effect,
         )
 
     def _requires_user_input(self, invocation: ToolInvocation) -> bool:
@@ -181,20 +186,10 @@ class ToolExecutor:
     def evaluate_policy(self, invocation: ToolInvocation) -> PolicyResult:
         return normalize_policy_result(self.policy.decide(self._enrich_invocation(invocation)))
 
-    def _policy_metadata(self, decision: PolicyResult) -> dict[str, Any]:
-        metadata = {
-            tool_metadata.POLICY_DECISION: decision.decision.value,
-            tool_metadata.POLICY_REASON: decision.reason,
-            tool_metadata.POLICY_RULE: decision.rule_name,
-        }
-        metadata.update(decision.metadata)
-        return metadata
-
     def _denied_by_policy(self, invocation: ToolInvocation, decision: PolicyResult) -> ToolResult:
         return ToolResult(
             status="denied",
             text=f"Tool '{invocation.tool_name}' denied by policy.",
-            metadata=self._policy_metadata(decision),
         )
 
     def _denied_by_approval(
@@ -211,12 +206,6 @@ class ToolExecutor:
         return ToolResult(
             status="denied",
             text=text,
-            metadata={
-                **self._policy_metadata(decision),
-                tool_metadata.APPROVAL_APPROVED: False,
-                tool_metadata.APPROVAL_REASON: approval.reason,
-                tool_metadata.APPROVAL_FEEDBACK: approval.feedback,
-            },
         )
 
     async def execute(
@@ -341,7 +330,6 @@ class ToolExecutor:
         self._journal_started(invocation_journal, invocation_id)
         result, journal_result, invoke_events = await self._invoke_provider(
             invocation,
-            policy_result=decision,
             audit=audit,
             invocation_id=invocation_id,
         )
@@ -380,7 +368,10 @@ class ToolExecutor:
             result = ToolResult(
                 status="denied",
                 text=f"Tool '{invocation.tool_name}' requires user input, but no user question UI is available.",
-                metadata=self._policy_metadata(decision),
+                termination=ToolTermination(
+                    kind=ToolTerminationKind.USER_QUESTION_UNANSWERED,
+                    reason="no user question UI is available",
+                ),
             )
             self._journal_finished(
                 invocation_journal,
@@ -411,11 +402,10 @@ class ToolExecutor:
             result = ToolResult(
                 status="denied",
                 text=text,
-                metadata={
-                    **self._policy_metadata(decision),
-                    "user_question_answered": False,
-                    "user_question_feedback": answer.feedback,
-                },
+                termination=ToolTermination(
+                    kind=ToolTerminationKind.USER_QUESTION_UNANSWERED,
+                    reason=answer.feedback,
+                ),
             )
             self._journal_finished(
                 invocation_journal,
@@ -443,7 +433,6 @@ class ToolExecutor:
         self._journal_started(invocation_journal, invocation_id)
         result, journal_result, events = await self._invoke_provider(
             answered_invocation,
-            policy_result=decision,
             audit=audit,
             invocation_id=invocation_id,
         )
@@ -468,19 +457,15 @@ class ToolExecutor:
         self,
         invocation: ToolInvocation,
         *,
-        policy_result: PolicyDecision | PolicyResult | None = None,
         audit: ToolAuditSink | None = None,
         invocation_id: str | None = None,
     ) -> tuple[ToolResult, ToolResult, list[ToolAuditEvent]]:
-        decision = normalize_policy_result(policy_result) if policy_result else self.evaluate_policy(invocation)
         execution_invocation = self._strip_resolver_only_args(self._enrich_invocation(invocation))
-        metadata = self._policy_metadata(decision)
         self.provider_invoker.provider = self.provider
         self.provider_invoker.mutation_recorder = self.mutation_recorder
         self.provider_invoker.checkpoint_id_provider = self.checkpoint_id_provider
         invocation_result = await self.provider_invoker.invoke(
             execution_invocation,
-            metadata=metadata,
             audit=audit,
             invocation_id=invocation_id,
         )

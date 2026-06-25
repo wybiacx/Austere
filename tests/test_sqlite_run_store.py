@@ -55,7 +55,6 @@ def _make_run(run_id: str = "run_sqlite") -> Run:
             data={"path": "/tmp/report.txt"},
             artifacts=[artifact.to_ref()],
             duration_ms=12,
-            metadata={"policy_decision": "allow"},
         ),
     )
     history.append_artifact_ref(artifact.to_ref(), metadata={"node_id": "tools", "run_id": run_id})

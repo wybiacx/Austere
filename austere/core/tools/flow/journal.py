@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.provider import RiskLevel
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.result import ToolResult, ToolTermination, ToolTerminationKind
 from austere.core.tools.flow.policy import PolicyDecision, PolicyResult
 
 
@@ -193,7 +193,15 @@ class InMemoryToolInvocationJournal:
         )
 
     def record_canceled(self, invocation_id: str, reason: str) -> None:
-        result = ToolResult(status="denied", text=f"Tool execution was canceled: {reason}", metadata={"reason": reason})
+        result = ToolResult(
+            status="denied",
+            text=f"Tool execution was canceled: {reason}",
+            termination=ToolTermination(
+                kind=ToolTerminationKind.CANCELED,
+                reason=reason,
+                canceled_by="runtime",
+            ),
+        )
         now = time.time()
         self._update(
             invocation_id,
@@ -212,7 +220,7 @@ class InMemoryToolInvocationJournal:
             result = ToolResult(
                 status="error",
                 text="Tool may have executed, but Austere crashed before the result was persisted.",
-                metadata={"unknown_after_crash": True},
+                termination=ToolTermination(kind=ToolTerminationKind.UNKNOWN_AFTER_CRASH),
             )
             updated = replace(
                 record,
@@ -269,7 +277,6 @@ def encode_policy_result(policy: PolicyResult | None) -> dict[str, Any]:
         "decision": policy.decision.value,
         "reason": policy.reason,
         "rule_name": policy.rule_name,
-        "metadata": policy.metadata,
         "continue_batch": policy.continue_batch,
         "continue_graph": policy.continue_graph,
     }
@@ -282,7 +289,6 @@ def decode_policy_result(data: dict[str, Any] | None) -> PolicyResult | None:
         decision=PolicyDecision(str(data.get("decision", PolicyDecision.ALLOW.value))),
         reason=str(data.get("reason", "")),
         rule_name=str(data.get("rule_name", "")),
-        metadata=dict(data.get("metadata") or {}),
         continue_batch=bool(data.get("continue_batch", False)),
         continue_graph=bool(data.get("continue_graph", True)),
     )

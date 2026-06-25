@@ -35,7 +35,7 @@ from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.contracts.call import ToolCall
-from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.tools.contracts.observation import ToolObservation, ToolRecovery
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.journal import ToolInvocationRecord
 from tests.llm_helpers import llm_from_dict
@@ -79,7 +79,6 @@ def _make_run() -> Run:
             data={"path": "/tmp/report.txt"},
             artifacts=[ref],
             duration_ms=12,
-            metadata={"policy_decision": "allow"},
         ),
     )
     history.append_artifact_ref(ref, metadata={"node_id": "tools", "run_id": "run_m5"})
@@ -131,6 +130,27 @@ def _make_run() -> Run:
     run.state.steps.append(step)
     run.events.append(event)
     return run
+
+
+def test_m5_tool_recovery_source_round_trips_through_snapshot_codec():
+    history = HistoryStore()
+    observation = ToolObservation(
+        tool_call_id="call_recovered",
+        tool_name="read_file",
+        arguments={"file_path": "/tmp/example.txt"},
+        result=ToolResult(status="ok", text="content"),
+        invocation_id="inv_recovered",
+        recovery=ToolRecovery(source="journal", invocation_id="inv_recovered"),
+    )
+    history.append_tool_observation(
+        observation,
+        metadata={"node_id": "tools", "step_id": "step_recovered", "run_id": "run_recovered"},
+    )
+    encoded = snapshot_to_dict(snapshot_run(Run(id="run_recovered", history=history), graph_name="react"))
+    restored = restore_run(encoded)
+
+    restored_item = next(restored.history.items(kind=HistoryItemKind.TOOL_RESULT))
+    assert restored_item.content.recovery == ToolRecovery(source="journal", invocation_id="inv_recovered")
 
 
 def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():

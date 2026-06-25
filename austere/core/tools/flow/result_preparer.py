@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from austere.core.tools.contracts import metadata as tool_metadata
 from austere.core.tools.contracts.invocation import ToolInvocation
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.provider import OutputPersistenceKind
+from austere.core.tools.contracts.result import OutputTruncation, PersistedToolOutput, ToolResult
 
 if TYPE_CHECKING:
     from austere.core.persistence.tool_outputs import ToolOutputStore
@@ -81,42 +81,39 @@ class ToolResultPreparer:
         *,
         invocation_id: str | None,
     ) -> tuple[ToolResult, ToolResult]:
-        persistence_kind = invocation.metadata.get(tool_metadata.OUTPUT_PERSISTENCE_KIND)
-        if persistence_kind == tool_metadata.OUTPUT_PERSISTENCE_WEB_FETCH:
+        persistence_kind = invocation.output_handling.persistence
+        if persistence_kind == OutputPersistenceKind.WEB_FETCH:
             return self._prepare_web_fetch_result(invocation, result, invocation_id=invocation_id)
 
-        if persistence_kind == tool_metadata.OUTPUT_PERSISTENCE_BACKGROUND:
+        if persistence_kind == OutputPersistenceKind.BACKGROUND:
             return self._prepare_background_output_result(invocation, result, invocation_id=invocation_id)
 
         if (
-            persistence_kind != tool_metadata.OUTPUT_PERSISTENCE_FOREGROUND
+            persistence_kind != OutputPersistenceKind.FOREGROUND
             or len(result.text) <= EXECUTION_CONTEXT_OUTPUT_LIMIT
         ):
             return result, result
 
-        metadata: dict[str, Any] = {
-            **result.metadata,
-            tool_metadata.OUTPUT_TRUNCATED_FOR_CONTEXT: True,
-            tool_metadata.VISIBLE_OUTPUT_CHARS: EXECUTION_CONTEXT_OUTPUT_LIMIT,
-        }
-        stored_path, stored_uri = self._store_output(invocation, invocation_id, result.text, metadata)
+        stored, persist_error = self._store_output(invocation, invocation_id, result.text)
         line, column = _line_column_at_offset(result.text, EXECUTION_CONTEXT_OUTPUT_LIMIT)
-        metadata.update(
-            {
-                tool_metadata.TRUNCATION_LINE: line,
-                tool_metadata.TRUNCATION_COLUMN: column,
-                tool_metadata.CONTINUE_READ_OFFSET: line,
-            }
+        output = replace(
+            result.output,
+            full_text=None,
+            context_truncated=True,
+            visible_output_chars=EXECUTION_CONTEXT_OUTPUT_LIMIT,
+            persisted=stored,
+            truncation=OutputTruncation(line=line, column=column, continue_read_offset=line),
+            persist_error=persist_error,
         )
         visible_text = _truncated_execution_text(
             result.text,
             tool_name=invocation.tool_name,
-            path=stored_uri or stored_path,
+            path=(stored.uri or stored.path) if stored is not None else "",
             line=line,
             column=column,
         )
-        context_result = replace(result, text=visible_text, data=None, metadata=metadata)
-        journal_result = replace(result, text=visible_text, data=None, metadata=metadata)
+        context_result = replace(result, text=visible_text, data=None, output=output)
+        journal_result = replace(result, text=visible_text, data=None, output=output)
         return context_result, journal_result
 
     def _prepare_web_fetch_result(
@@ -126,35 +123,30 @@ class ToolResultPreparer:
         *,
         invocation_id: str | None,
     ) -> tuple[ToolResult, ToolResult]:
-        full_content = result.metadata.get(tool_metadata.WEB_FETCH_FULL_CONTENT)
-        content_truncated = result.metadata.get(tool_metadata.WEB_FETCH_CONTENT_TRUNCATED) is True
-        metadata = {
-            key: value
-            for key, value in result.metadata.items()
-            if key not in {tool_metadata.WEB_FETCH_FULL_CONTENT, tool_metadata.WEB_FETCH_CONTENT_TRUNCATED}
-        }
+        full_content = result.output.full_text
+        content_truncated = result.output.source_truncated
         if not content_truncated or not isinstance(full_content, str):
-            clean_result = replace(result, data=None, metadata=metadata)
+            clean_result = replace(result, data=None, output=replace(result.output, full_text=None))
             return clean_result, clean_result
 
-        metadata.update(
-            {
-                tool_metadata.OUTPUT_TRUNCATED_FOR_CONTEXT: True,
-                tool_metadata.VISIBLE_OUTPUT_CHARS: len(result.text),
-            }
-        )
-        stored_path, stored_uri = self._store_output(invocation, invocation_id, full_content, metadata)
+        stored, persist_error = self._store_output(invocation, invocation_id, full_content)
         line, column = _line_column_at_offset(full_content, len(_extract_web_fetch_visible_content(result.text)))
-        metadata.update(
-            {
-                tool_metadata.TRUNCATION_LINE: line,
-                tool_metadata.TRUNCATION_COLUMN: column,
-                tool_metadata.CONTINUE_READ_OFFSET: line,
-            }
+        output = replace(
+            result.output,
+            full_text=None,
+            context_truncated=True,
+            visible_output_chars=len(result.text),
+            persisted=stored,
+            truncation=OutputTruncation(line=line, column=column, continue_read_offset=line),
+            persist_error=persist_error,
         )
-        visible_text = _web_fetch_truncation_text(result.text, path=stored_uri or stored_path, line=line)
-        context_result = replace(result, text=visible_text, data=None, metadata=metadata)
-        journal_result = replace(result, text=visible_text, data=None, metadata=metadata)
+        visible_text = _web_fetch_truncation_text(
+            result.text,
+            path=(stored.uri or stored.path) if stored is not None else "",
+            line=line,
+        )
+        context_result = replace(result, text=visible_text, data=None, output=output)
+        journal_result = replace(result, text=visible_text, data=None, output=output)
         return context_result, journal_result
 
     def _prepare_background_output_result(
@@ -164,41 +156,36 @@ class ToolResultPreparer:
         *,
         invocation_id: str | None,
     ) -> tuple[ToolResult, ToolResult]:
-        output = result.metadata.get(tool_metadata.EXECUTION_OUTPUT)
-        background_status = result.metadata.get(tool_metadata.BACKGROUND_STATUS)
+        output = result.output.full_text
+        background_status = result.output.background_status
         if not isinstance(output, str) or not isinstance(background_status, str):
             return result, result
 
-        metadata = {key: value for key, value in result.metadata.items() if key != tool_metadata.EXECUTION_OUTPUT}
         if len(output) <= EXECUTION_CONTEXT_OUTPUT_LIMIT:
-            clean_result = replace(result, metadata=metadata)
+            clean_result = replace(result, output=replace(result.output, full_text=None))
             return clean_result, clean_result
 
-        metadata.update(
-            {
-                tool_metadata.OUTPUT_TRUNCATED_FOR_CONTEXT: True,
-                tool_metadata.VISIBLE_OUTPUT_CHARS: EXECUTION_CONTEXT_OUTPUT_LIMIT,
-            }
-        )
-        stored_path, stored_uri = self._store_output(invocation, invocation_id, output, metadata)
+        stored, persist_error = self._store_output(invocation, invocation_id, output)
         line, column = _line_column_at_offset(output, EXECUTION_CONTEXT_OUTPUT_LIMIT)
-        metadata.update(
-            {
-                tool_metadata.TRUNCATION_LINE: line,
-                tool_metadata.TRUNCATION_COLUMN: column,
-                tool_metadata.CONTINUE_READ_OFFSET: line,
-            }
+        result_output = replace(
+            result.output,
+            full_text=None,
+            context_truncated=True,
+            visible_output_chars=EXECUTION_CONTEXT_OUTPUT_LIMIT,
+            persisted=stored,
+            truncation=OutputTruncation(line=line, column=column, continue_read_offset=line),
+            persist_error=persist_error,
         )
         visible_output = _truncated_execution_text(
             output,
             tool_name=invocation.tool_name,
-            path=stored_uri or stored_path,
+            path=(stored.uri or stored.path) if stored is not None else "",
             line=line,
             column=column,
         )
         visible_text = _background_output_text(background_status, visible_output)
-        context_result = replace(result, text=visible_text, data=None, metadata=metadata)
-        journal_result = replace(result, text=visible_text, data=None, metadata=metadata)
+        context_result = replace(result, text=visible_text, data=None, output=result_output)
+        journal_result = replace(result, text=visible_text, data=None, output=result_output)
         return context_result, journal_result
 
     def _store_output(
@@ -206,10 +193,9 @@ class ToolResultPreparer:
         invocation: ToolInvocation,
         invocation_id: str | None,
         text: str,
-        metadata: dict[str, Any],
-    ) -> tuple[str, str]:
+    ) -> tuple[PersistedToolOutput | None, str]:
         if self.output_store is None or not invocation_id:
-            return "", ""
+            return None, ""
         try:
             stored = self.output_store.write_text(
                 run_id=invocation.run_id,
@@ -218,16 +204,13 @@ class ToolResultPreparer:
                 label=_tool_output_label(invocation.tool_name),
             )
         except Exception as exc:
-            metadata[tool_metadata.FULL_OUTPUT_PERSIST_ERROR] = str(exc)
-            return "", ""
-        stored_path = str(stored.path)
-        stored_uri = stored.uri
-        metadata.update(
-            {
-                tool_metadata.FULL_OUTPUT_URI: stored_uri,
-                tool_metadata.FULL_OUTPUT_PATH: stored_path,
-                tool_metadata.FULL_OUTPUT_CHARS: stored.chars,
-                tool_metadata.FULL_OUTPUT_SHA256: stored.sha256,
-            }
+            return None, str(exc)
+        return (
+            PersistedToolOutput(
+                path=str(stored.path),
+                uri=stored.uri,
+                chars=stored.chars,
+                sha256=stored.sha256,
+            ),
+            "",
         )
-        return stored_path, stored_uri

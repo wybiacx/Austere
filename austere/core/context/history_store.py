@@ -68,8 +68,11 @@ class HistoryStore:
             "tool_name": observation.tool_name,
             "arguments": observation.arguments,
         }
-        if observation.metadata:
-            merged_metadata.update(observation.metadata)
+        if observation.invocation_id:
+            merged_metadata["invocation_id"] = observation.invocation_id
+        if observation.recovery is not None:
+            merged_metadata["recovered_from_journal"] = True
+            merged_metadata["recovery_invocation_id"] = observation.recovery.invocation_id
         if metadata:
             merged_metadata.update(metadata)
         return self.append(

@@ -10,7 +10,13 @@ from mcp.client.sse import sse_client
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
-from austere.core.tools.contracts.provider import RiskLevel, ToolDefinition, ToolProvider
+from austere.core.tools.contracts.provider import (
+    RiskLevel,
+    ToolCategory,
+    ToolDefinition,
+    ToolProvider,
+    ToolProviderInfo,
+)
 from austere.core.tools.contracts.result import ToolResult
 
 E = TypeVar("E", bound=BaseException)
@@ -29,8 +35,8 @@ class MCPServerConfig:
     trust_env: bool = False
     default_risk: RiskLevel | None = None
     risk_overrides: dict[str, RiskLevel] = field(default_factory=dict)
-    metadata: dict[str, Any] = field(default_factory=dict)
-    tool_metadata_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
+    provider_metadata: dict[str, Any] = field(default_factory=dict)
+    tool_provider_metadata_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @classmethod
     def from_mapping(
@@ -39,6 +45,15 @@ class MCPServerConfig:
         *,
         default_risk: RiskLevel = RiskLevel.SAFE,
     ) -> MCPServerConfig:
+        legacy_fields = {
+            "metadata": "provider_metadata",
+            "tool_metadata_overrides": "tool_provider_metadata_overrides",
+        }
+        for legacy_name, replacement in legacy_fields.items():
+            if legacy_name in config:
+                raise ValueError(
+                    f"MCP server config field '{legacy_name}' was removed; use '{replacement}' instead."
+                )
         return cls(
             name=config["name"],
             command=config.get("command", ""),
@@ -51,9 +66,9 @@ class MCPServerConfig:
             trust_env=_coerce_trust_env(config.get("trust_env", False)),
             default_risk=_coerce_risk(config.get("default_risk", default_risk)),
             risk_overrides={name: _coerce_risk(risk) for name, risk in config.get("risk_overrides", {}).items()},
-            metadata=dict(config.get("metadata", {})),
-            tool_metadata_overrides={
-                name: dict(metadata) for name, metadata in config.get("tool_metadata_overrides", {}).items()
+            provider_metadata=dict(config.get("provider_metadata", {})),
+            tool_provider_metadata_overrides={
+                name: dict(metadata) for name, metadata in config.get("tool_provider_metadata_overrides", {}).items()
             },
         )
 
@@ -312,11 +327,11 @@ class MCPToolProvider(ToolProvider):
                 schema=tool.inputSchema,
                 risk=risk,
                 provider=self.provider_name,
-                metadata={
-                    **config.metadata,
-                    **config.tool_metadata_overrides.get(tool.name, {}),
-                    "server": config.name,
-                    "source": "mcp",
+                category=ToolCategory.MCP,
+                provider_info=ToolProviderInfo(source="mcp", server=config.name),
+                provider_metadata={
+                    **config.provider_metadata,
+                    **config.tool_provider_metadata_overrides.get(tool.name, {}),
                 },
             )
 

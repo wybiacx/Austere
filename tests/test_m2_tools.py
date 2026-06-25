@@ -27,10 +27,16 @@ from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 from austere.core.runtime.run import Run
 from austere.core.tools import ToolApprovalResult
 from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
-from austere.core.tools.contracts import metadata as tool_metadata
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.invocation import ToolInvocation
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.provider import OutputPersistenceKind, ToolCategory, ToolOutputHandling
+from austere.core.tools.contracts.result import (
+    FilesystemEffectKind,
+    PersistedToolOutput,
+    ToolResult,
+    ToolResultOutput,
+    ToolTerminationKind,
+)
 from austere.core.tools.flow.execution_context import emit_tool_output_delta
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.journal import (
@@ -834,29 +840,28 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert definitions[ASK_USER_QUESTION_TOOL].risk == RiskLevel.USER_INPUT
     assert "answers" not in definitions[ASK_USER_QUESTION_TOOL].schema["properties"]
     assert definitions["web_search"].risk == RiskLevel.NETWORK
-    assert definitions["web_search"].metadata[tool_metadata.TOOL_CATEGORY] == "web"
-    assert tool_metadata.OUTPUT_PERSISTENCE_KIND not in definitions["web_search"].metadata
+    assert definitions["web_search"].category == ToolCategory.WEB
+    assert definitions["web_search"].output_handling.persistence == OutputPersistenceKind.INLINE
     assert definitions["web_fetch"].risk == RiskLevel.NETWORK
-    assert definitions["web_fetch"].metadata[tool_metadata.TOOL_CATEGORY] == "web"
-    assert (
-        definitions["web_fetch"].metadata[tool_metadata.OUTPUT_PERSISTENCE_KIND]
-        == tool_metadata.OUTPUT_PERSISTENCE_WEB_FETCH
-    )
+    assert definitions["web_fetch"].category == ToolCategory.WEB
+    assert definitions["web_fetch"].output_handling.persistence == OutputPersistenceKind.WEB_FETCH
     assert definitions["read_file"].risk == RiskLevel.READS_FS
-    assert definitions["read_file"].metadata[tool_metadata.TOOL_CATEGORY] == "filesystem"
+    assert definitions["read_file"].category == ToolCategory.FILESYSTEM
     assert definitions["write_file"].risk == RiskLevel.WRITES_FS
-    assert definitions["write_file"].metadata[tool_metadata.TOOL_CATEGORY] == "filesystem"
+    assert definitions["write_file"].category == ToolCategory.FILESYSTEM
     assert definitions["preview_update_file"].risk == RiskLevel.READS_FS
     assert definitions["update_file"].risk == RiskLevel.WRITES_FS
     assert definitions[execution_tool].risk == RiskLevel.RUNS_CODE
-    assert definitions[execution_tool].metadata[tool_metadata.TOOL_CATEGORY] == "execution"
+    assert definitions[execution_tool].category == ToolCategory.EXECUTION
+    assert definitions[execution_tool].output_handling.persistence == OutputPersistenceKind.FOREGROUND
     assert definitions[output_tool].risk == RiskLevel.READS_FS
-    assert definitions[output_tool].metadata["planner_available"] is False
-    assert definitions[output_tool].metadata[tool_metadata.TOOL_CATEGORY] == "execution"
+    assert definitions[output_tool].planning.available is False
+    assert definitions[output_tool].category == ToolCategory.EXECUTION
+    assert definitions[output_tool].output_handling.persistence == OutputPersistenceKind.BACKGROUND
     assert definitions[kill_tool].risk == RiskLevel.RUNS_CODE
-    assert definitions[kill_tool].metadata[tool_metadata.TOOL_CATEGORY] == "execution"
-    assert definitions["git_status"].metadata[tool_metadata.TOOL_CATEGORY] == "git"
-    assert definitions[ASK_USER_QUESTION_TOOL].metadata[tool_metadata.TOOL_CATEGORY] == "user_question"
+    assert definitions[kill_tool].category == ToolCategory.EXECUTION
+    assert definitions["git_status"].category == ToolCategory.GIT
+    assert definitions[ASK_USER_QUESTION_TOOL].category == ToolCategory.USER_QUESTION
     assert "tool-managed working directory" in definitions[execution_tool].description
 
     execution_parameters = definitions[execution_tool].schema["properties"]
@@ -1195,7 +1200,7 @@ async def test_executor_persists_long_execution_output_and_returns_readable_trun
         "Run command.",
         {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]},
         lambda command, explanation, prefix: full_output,
-        metadata={tool_metadata.OUTPUT_PERSISTENCE_KIND: tool_metadata.OUTPUT_PERSISTENCE_FOREGROUND},
+        output_handling=ToolOutputHandling(OutputPersistenceKind.FOREGROUND),
     )
     journal = InMemoryToolInvocationJournal()
     executor = ToolExecutor(
@@ -1240,15 +1245,17 @@ async def test_executor_persists_long_execution_output_and_returns_readable_trun
     assert "[output truncated for context at 50000 chars" in outcome.result.text
     assert f"Full {tool_name} output saved at:" in outcome.result.text
     assert "austere://tool-output/" in outcome.result.text
-    metadata = outcome.result.metadata
-    assert metadata["output_truncated_for_context"] is True
-    assert metadata["continue_read_offset"] == metadata["truncation_line"]
-    assert f"Output was truncated around line {metadata['truncation_line']}" in outcome.result.text
-    assert f"from offset={metadata['truncation_line']}" in outcome.result.text
+    output = outcome.result.output
+    assert output.context_truncated is True
+    assert output.truncation is not None
+    assert output.truncation.continue_read_offset == output.truncation.line
+    assert f"Output was truncated around line {output.truncation.line}" in outcome.result.text
+    assert f"from offset={output.truncation.line}" in outcome.result.text
     assert "limit appropriate to the task" in outcome.result.text
     assert "limit=200" not in outcome.result.text
-    full_path = metadata["full_output_path"]
-    full_uri = metadata["full_output_uri"]
+    assert output.persisted is not None
+    full_path = output.persisted.path
+    full_uri = output.persisted.uri
     assert full_uri.startswith(f"austere://tool-output/{tool_name}-output-")
     assert len(os.path.basename(full_path)) == len(f"{tool_name}-output-") + 12 + len(".txt")
     assert full_path not in outcome.result.text
@@ -1258,14 +1265,15 @@ async def test_executor_persists_long_execution_output_and_returns_readable_trun
     assert record is not None
     assert record.result is not None
     assert record.result.text == outcome.result.text
-    assert record.result.metadata["full_output_sha256"] == metadata["full_output_sha256"]
+    assert record.result.output.persisted is not None
+    assert record.result.output.persisted.sha256 == output.persisted.sha256
     assert record.result.data is None
     invocation_completed = next(event for event in events if event.kind == ToolAuditKind.TOOL_INVOCATION_COMPLETED)
     call_completed = next(event for event in events if event.kind == ToolAuditKind.TOOL_CALL_COMPLETED)
-    assert invocation_completed.payload["metadata"]["full_output_uri"] == full_uri
-    assert invocation_completed.payload["metadata"]["full_output_path"] == full_path
-    assert call_completed.payload["metadata"]["full_output_uri"] == full_uri
-    assert call_completed.payload["metadata"]["full_output_path"] == full_path
+    assert invocation_completed.payload["output"]["persisted"]["uri"] == full_uri
+    assert invocation_completed.payload["output"]["persisted"]["path"] == full_path
+    assert call_completed.payload["output"]["persisted"]["uri"] == full_uri
+    assert call_completed.payload["output"]["persisted"]["path"] == full_path
 
 
 def test_tool_output_store_avoids_sanitized_invocation_id_collisions(tmp_path):
@@ -1303,7 +1311,7 @@ async def test_executor_persists_truncated_web_fetch_content_for_read_file(tmp_p
         web_fetch_module.WEB_FETCH_SCHEMA,
         web_fetch_module.web_fetch,
         risk=RiskLevel.NETWORK,
-        metadata={tool_metadata.OUTPUT_PERSISTENCE_KIND: tool_metadata.OUTPUT_PERSISTENCE_WEB_FETCH},
+        output_handling=ToolOutputHandling(OutputPersistenceKind.WEB_FETCH),
     )
     journal = InMemoryToolInvocationJournal()
     output_store = ToolOutputStore(tmp_path / "runs")
@@ -1341,23 +1349,22 @@ async def test_executor_persists_truncated_web_fetch_content_for_read_file(tmp_p
     assert "\n\n[Truncation]\n" in outcome.result.text
     assert "Full web_fetch content saved at: austere://tool-output/web-fetch-output-" in outcome.result.text
     assert "Content was truncated around line" in outcome.result.text
-    metadata = outcome.result.metadata
-    assert metadata["output_truncated_for_context"] is True
-    assert metadata["continue_read_offset"] == metadata["truncation_line"]
-    full_path = metadata["full_output_path"]
-    full_uri = metadata["full_output_uri"]
+    output = outcome.result.output
+    assert output.context_truncated is True
+    assert output.truncation is not None
+    assert output.truncation.continue_read_offset == output.truncation.line
+    assert output.persisted is not None
+    full_path = output.persisted.path
+    full_uri = output.persisted.uri
     assert full_uri.startswith("austere://tool-output/web-fetch-output-")
     assert full_path not in outcome.result.text
     stored_text = open(full_path, encoding="utf-8").read()
     assert stored_text == full_content
     assert "[Fetch]" not in stored_text
-    assert "web_fetch_full_content" not in metadata
-    assert "web_fetch_content_truncated" not in metadata
     record = journal.get(invocation_id)
     assert record is not None
     assert record.result is not None
-    assert "web_fetch_full_content" not in record.result.metadata
-    assert "web_fetch_content_truncated" not in record.result.metadata
+    assert record.result.output.full_text is None
     assert record.result.data is None
 
     workspace = tmp_path / "workspace"
@@ -1371,9 +1378,9 @@ async def test_executor_persists_truncated_web_fetch_content_for_read_file(tmp_p
     )
     read_result = await filesystem_provider.invoke(
         "read_file",
-        {"file_path": full_uri, "offset": metadata["continue_read_offset"], "limit": 2},
+        {"file_path": full_uri, "offset": output.truncation.continue_read_offset, "limit": 2},
     )
-    expected_line = full_content.splitlines()[metadata["continue_read_offset"] - 1]
+    expected_line = full_content.splitlines()[output.truncation.continue_read_offset - 1]
     assert expected_line in read_result.text
 
 
@@ -1558,9 +1565,9 @@ async def test_executor_persists_long_background_output_chunk_without_status_hea
             status="ok",
             text=f"status: running\noutput:\n{full_output}",
             data={"background_status": "running", "output": full_output},
-            metadata={"background_status": "running", "execution_output": full_output},
+            output=ToolResultOutput(full_text=full_output, background_status="running"),
         ),
-        metadata={tool_metadata.OUTPUT_PERSISTENCE_KIND: tool_metadata.OUTPUT_PERSISTENCE_BACKGROUND},
+        output_handling=ToolOutputHandling(OutputPersistenceKind.BACKGROUND),
     )
     journal = InMemoryToolInvocationJournal()
     executor = ToolExecutor(provider, journal=journal, output_store=ToolOutputStore(tmp_path / "runs"))
@@ -1596,12 +1603,13 @@ async def test_executor_persists_long_background_output_chunk_without_status_hea
     assert outcome.result.text.startswith("status: running\noutput:\n" + full_output[:50_000])
     assert f"Full {tool_name} output saved at:" in outcome.result.text
     assert "austere://tool-output/" in outcome.result.text
-    metadata = outcome.result.metadata
-    assert metadata["background_status"] == "running"
-    assert metadata["output_truncated_for_context"] is True
-    assert "execution_output" not in metadata
-    full_path = metadata["full_output_path"]
-    full_uri = metadata["full_output_uri"]
+    output = outcome.result.output
+    assert output.background_status == "running"
+    assert output.context_truncated is True
+    assert output.full_text is None
+    assert output.persisted is not None
+    full_path = output.persisted.path
+    full_uri = output.persisted.uri
     assert full_uri.startswith(f"austere://tool-output/{tool_name.replace('_', '-')}-")
     assert len(os.path.basename(full_path)) == len(f"{tool_name.replace('_', '-')}-") + 12 + len(".txt")
     assert full_path not in outcome.result.text
@@ -1611,7 +1619,7 @@ async def test_executor_persists_long_background_output_chunk_without_status_hea
     assert record is not None
     assert record.result is not None
     assert record.result.data is None
-    assert "execution_output" not in record.result.metadata
+    assert record.result.output.full_text is None
 
 
 @pytest.mark.asyncio
@@ -1627,9 +1635,9 @@ async def test_executor_keeps_short_background_output_status_first_without_persi
             status="ok",
             text=f"status: exited with code 0\noutput:\n{output}",
             data={"background_status": "exited with code 0", "output": output},
-            metadata={"background_status": "exited with code 0", "execution_output": output},
+            output=ToolResultOutput(full_text=output, background_status="exited with code 0"),
         ),
-        metadata={tool_metadata.OUTPUT_PERSISTENCE_KIND: tool_metadata.OUTPUT_PERSISTENCE_BACKGROUND},
+        output_handling=ToolOutputHandling(OutputPersistenceKind.BACKGROUND),
     )
     executor = ToolExecutor(provider, output_store=ToolOutputStore(tmp_path / "runs"))
     invocation = ToolInvocation(
@@ -1644,10 +1652,10 @@ async def test_executor_keeps_short_background_output_status_first_without_persi
     outcome = await executor.execute(invocation, invocation_id="run_short_background_output:step_1:call_1:1")
 
     assert outcome.result.text == f"status: exited with code 0\noutput:\n{output}"
-    assert outcome.result.metadata["background_status"] == "exited with code 0"
-    assert "execution_output" not in outcome.result.metadata
-    assert "output_truncated_for_context" not in outcome.result.metadata
-    assert "full_output_path" not in outcome.result.metadata
+    assert outcome.result.output.background_status == "exited with code 0"
+    assert outcome.result.output.full_text is None
+    assert outcome.result.output.context_truncated is False
+    assert outcome.result.output.persisted is None
     assert not (tmp_path / "runs" / invocation.run_id / "tool_outputs").exists()
 
 
@@ -1798,8 +1806,9 @@ async def test_filesystem_tools_support_memory_resource_uris_without_workspace_r
     info_result = await provider.invoke("file_info", {"file_path": uri})
 
     assert outcome.result.status == "ok"
-    assert outcome.result.metadata["memory_mutation"] is True
-    assert outcome.result.metadata["path"] == uri
+    assert outcome.result.filesystem_effect is not None
+    assert outcome.result.filesystem_effect.kind == FilesystemEffectKind.MEMORY_MUTATION
+    assert outcome.result.filesystem_effect.path == uri
     assert recorder.mutations == []
     assert (memory_root / "projects" / "project123" / "facts.md").read_text(encoding="utf-8") == "beta\nneedle\n"
     assert (memory_root / "projects" / "project123" / "index.md").is_file()
@@ -1866,8 +1875,8 @@ async def test_write_file_preflight_rejects_invalid_memory_extension_before_appr
     assert preflight.status == "invalid"
     assert "memory resource files must use the .md extension" in preflight.message
     assert outcome.result.status == "error"
-    assert outcome.result.metadata["preflight_status"] == "invalid"
-    assert outcome.result.metadata["rollback_no_change"] is True
+    assert outcome.result.filesystem_effect is not None
+    assert outcome.result.filesystem_effect.kind == FilesystemEffectKind.NO_CHANGE
     assert "memory resource files must use the .md extension" in outcome.result.text
 
 
@@ -1968,7 +1977,8 @@ async def test_tool_node_user_stop_preserves_completed_and_cancels_pending_tools
     assert result.tool_observations[0].result.status == "ok"
     assert result.tool_observations[1].result.status == "denied"
     assert result.tool_observations[2].result.status == "denied"
-    assert result.tool_observations[1].result.metadata["reason"] == InterruptReason.USER_STOP.value
+    assert result.tool_observations[1].result.termination is not None
+    assert result.tool_observations[1].result.termination.reason == InterruptReason.USER_STOP.value
 
 
 def test_default_tool_policy_requires_approval_for_risky_tools():
@@ -2069,7 +2079,18 @@ async def test_tool_events_include_display_arguments_and_metadata(tmp_path):
         "read_file",
         "Read file.",
         {"type": "object", "properties": {"file_path": {"type": "string"}}},
-        lambda file_path: ToolResult(status="ok", text="contents", metadata={"full_output_path": output_path}),
+        lambda file_path: ToolResult(
+            status="ok",
+            text="contents",
+            output=ToolResultOutput(
+                persisted=PersistedToolOutput(
+                    path=output_path,
+                    uri="austere://tool-output/output.txt",
+                    chars=8,
+                    sha256="",
+                )
+            ),
+        ),
     )
     executor = ToolExecutor(
         provider,
@@ -2093,8 +2114,8 @@ async def test_tool_events_include_display_arguments_and_metadata(tmp_path):
     call_completed = next(event for event in events if event.kind == ToolAuditKind.TOOL_CALL_COMPLETED)
     assert call_completed.payload["arguments"] == {"file_path": output_path}
     assert call_completed.payload["display_arguments"] == {"file_path": "austere://tool-output/output.txt"}
-    assert invocation_completed.payload["metadata"]["full_output_path"] == output_path
-    assert call_completed.payload["metadata"]["full_output_path"] == output_path
+    assert invocation_completed.payload["output"]["persisted"]["path"] == output_path
+    assert call_completed.payload["output"]["persisted"]["path"] == output_path
 
 
 @pytest.mark.asyncio
@@ -2130,9 +2151,10 @@ async def test_denied_tool_event_includes_display_arguments(tmp_path):
     )
 
     denied = next(event for event in events if event.kind == ToolAuditKind.TOOL_DENIED)
+    policy_decided = next(event for event in events if event.kind == ToolAuditKind.POLICY_DECIDED)
     assert denied.payload["arguments"] == {"file_path": output_path}
     assert denied.payload["display_arguments"] == {"file_path": "austere://tool-output/output.txt"}
-    assert denied.payload["metadata"]["policy_rule"] == "deny_read_file"
+    assert policy_decided.payload["rule"] == "deny_read_file"
 
 
 @pytest.mark.asyncio
@@ -2311,7 +2333,7 @@ async def test_m2_tool_journal_records_provider_exception_as_failed():
         ToolInvocationStatus.STARTED,
         ToolInvocationStatus.FAILED,
     ]
-    assert journal.get(invocation_id).result.metadata["policy_decision"] == "allow"
+    assert journal.get(invocation_id).policy.decision == PolicyDecision.ALLOW
 
 
 @pytest.mark.asyncio
@@ -2358,7 +2380,8 @@ async def test_m2_approval_with_feedback_skips_remaining_tools_and_replans():
     tool_observations = run.state.steps[2].output.tool_observations
     assert tool_observations[0].result.status == "denied"
     assert "Do not delete files" in tool_observations[0].result.text
-    assert tool_observations[1].result.metadata["skipped_after_denial"] is True
+    assert tool_observations[1].result.termination is not None
+    assert tool_observations[1].result.termination.kind == ToolTerminationKind.SKIPPED_AFTER_DENIAL
     assert EventKind.APPROVAL_REQUIRED in {event.kind for event in events}
     assert EventKind.POLICY_DECIDED in {event.kind for event in events}
     assert EventKind.TOOL_DENIED in {event.kind for event in events}
@@ -2621,7 +2644,7 @@ async def test_m2_tool_approval_cancel_routes_directly_to_human(tool_name, polic
     assert llm.calls == 1
     observation = run.state.steps[2].output.tool_observations[0]
     assert observation.result.status == "denied"
-    assert observation.result.metadata["approval_reason"] == BASH_APPROVAL_CANCEL_REASON
+    assert BASH_APPROVAL_CANCEL_REASON in observation.result.text
 
 
 @pytest.mark.asyncio
@@ -2817,6 +2840,27 @@ def test_m2_mcp_server_config_from_mapping_ignores_unknown_fields():
 
     assert config.name == "bash"
     assert config.command == "python"
+
+
+@pytest.mark.parametrize(
+    ("legacy_name", "replacement"),
+    [
+        ("metadata", "provider_metadata"),
+        ("tool_metadata_overrides", "tool_provider_metadata_overrides"),
+    ],
+)
+def test_m2_mcp_server_config_from_mapping_rejects_legacy_metadata_fields(
+    legacy_name: str,
+    replacement: str,
+):
+    with pytest.raises(ValueError, match=f"{legacy_name}.*{replacement}"):
+        MCPServerConfig.from_mapping(
+            {
+                "name": "bash",
+                "command": "python",
+                legacy_name: {},
+            }
+        )
 
 
 def test_m2_mcp_server_config_from_mapping_allows_http_without_command():

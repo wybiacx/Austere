@@ -19,6 +19,44 @@ class RiskLevel(StrEnum):
     DANGEROUS = "dangerous"
 
 
+class ToolCategory(StrEnum):
+    USER_QUESTION = "user_question"
+    WEB = "web"
+    FILESYSTEM = "filesystem"
+    EXECUTION = "execution"
+    GIT = "git"
+    BUILTIN = "builtin"
+    MCP = "mcp"
+
+
+class OutputPersistenceKind(StrEnum):
+    INLINE = "inline"
+    FOREGROUND = "foreground"
+    BACKGROUND = "background"
+    WEB_FETCH = "web_fetch"
+
+
+@dataclass(frozen=True)
+class ToolPlanning:
+    available: bool = True
+
+
+@dataclass(frozen=True)
+class ToolOutputHandling:
+    persistence: OutputPersistenceKind = OutputPersistenceKind.INLINE
+
+
+@dataclass(frozen=True)
+class ToolLLMOptions:
+    strict: bool | None = None
+
+
+@dataclass(frozen=True)
+class ToolProviderInfo:
+    source: str = ""
+    server: str = ""
+
+
 @dataclass(frozen=True)
 class ToolDefinition:
     name: str
@@ -26,7 +64,12 @@ class ToolDefinition:
     schema: dict[str, Any]
     risk: RiskLevel = RiskLevel.SAFE
     provider: str = ""
-    metadata: dict[str, Any] = field(default_factory=dict)
+    category: ToolCategory | None = None
+    planning: ToolPlanning = field(default_factory=ToolPlanning)
+    output_handling: ToolOutputHandling = field(default_factory=ToolOutputHandling)
+    llm_options: ToolLLMOptions = field(default_factory=ToolLLMOptions)
+    provider_info: ToolProviderInfo = field(default_factory=ToolProviderInfo)
+    provider_metadata: dict[str, Any] = field(default_factory=dict)
     resolve_risk: Callable[[dict[str, Any]], RiskLevel | None] | None = None
     resolver_only_args: frozenset[str] = frozenset()
 

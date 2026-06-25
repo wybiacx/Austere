@@ -25,8 +25,17 @@ from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run, RunState
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.contracts.call import ToolCall
-from austere.core.tools.contracts.observation import ToolObservation
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.observation import ToolObservation, ToolRecovery
+from austere.core.tools.contracts.result import (
+    FilesystemEffect,
+    FilesystemEffectKind,
+    OutputTruncation,
+    PersistedToolOutput,
+    ToolResult,
+    ToolResultOutput,
+    ToolTermination,
+    ToolTerminationKind,
+)
 
 _ENCODING_KEY = "__austere.core_persistence_encoding__"
 
@@ -513,7 +522,8 @@ def _encode_tool_observation(observation: ToolObservation) -> dict[str, Any]:
         "tool_name": observation.tool_name,
         "arguments": _encode_value(observation.arguments),
         "result": _encode_tool_result(observation.result),
-        "metadata": _encode_value(observation.metadata),
+        "invocation_id": observation.invocation_id,
+        "recovery": _encode_tool_recovery(observation.recovery),
     }
 
 
@@ -523,8 +533,24 @@ def _decode_tool_observation(data: dict[str, Any]) -> ToolObservation:
         tool_name=str(data.get("tool_name", "")),
         arguments=_decode_value(data.get("arguments", {})) or {},
         result=_decode_tool_result(data.get("result", {})),
-        metadata=_decode_value(data.get("metadata", {})) or {},
+        invocation_id=str(data.get("invocation_id", "")),
+        recovery=_decode_tool_recovery(data.get("recovery") if isinstance(data.get("recovery"), dict) else None),
     )
+
+
+def _encode_tool_recovery(recovery: ToolRecovery | None) -> dict[str, Any]:
+    if recovery is None:
+        return {}
+    return {"source": recovery.source, "invocation_id": recovery.invocation_id}
+
+
+def _decode_tool_recovery(data: dict[str, Any] | None) -> ToolRecovery | None:
+    if not data:
+        return None
+    source = data.get("source")
+    if source != "journal":
+        return None
+    return ToolRecovery(source=source, invocation_id=str(data.get("invocation_id", "")))
 
 
 def _encode_tool_result(result: ToolResult) -> dict[str, Any]:
@@ -536,7 +562,10 @@ def _encode_tool_result(result: ToolResult) -> dict[str, Any]:
         "error": result.error,
         "exit_code": result.exit_code,
         "duration_ms": result.duration_ms,
-        "metadata": _encode_value(result.metadata),
+        "output": _encode_tool_result_output(result.output),
+        "filesystem_effect": _encode_filesystem_effect(result.filesystem_effect),
+        "termination": _encode_tool_termination(result.termination),
+        "provider_metadata": _encode_value(result.provider_metadata),
     }
 
 
@@ -549,7 +578,121 @@ def _decode_tool_result(data: dict[str, Any]) -> ToolResult:
         error=data.get("error"),
         exit_code=data.get("exit_code"),
         duration_ms=int(data.get("duration_ms", 0)),
-        metadata=_decode_value(data.get("metadata", {})) or {},
+        output=_decode_tool_result_output(data.get("output") if isinstance(data.get("output"), dict) else {}),
+        filesystem_effect=_decode_filesystem_effect(
+            data.get("filesystem_effect") if isinstance(data.get("filesystem_effect"), dict) else None
+        ),
+        termination=_decode_tool_termination(
+            data.get("termination") if isinstance(data.get("termination"), dict) else None
+        ),
+        provider_metadata=_decode_value(data.get("provider_metadata", {})) or {},
+    )
+
+
+def _encode_tool_result_output(output: ToolResultOutput) -> dict[str, Any]:
+    return {
+        "full_text": output.full_text,
+        "background_status": output.background_status,
+        "source_truncated": output.source_truncated,
+        "context_truncated": output.context_truncated,
+        "visible_output_chars": output.visible_output_chars,
+        "persisted": _encode_persisted_tool_output(output.persisted),
+        "truncation": _encode_output_truncation(output.truncation),
+        "persist_error": output.persist_error,
+    }
+
+
+def _decode_tool_result_output(data: dict[str, Any] | None) -> ToolResultOutput:
+    if not data:
+        return ToolResultOutput()
+    return ToolResultOutput(
+        full_text=data.get("full_text") if isinstance(data.get("full_text"), str) else None,
+        background_status=data.get("background_status") if isinstance(data.get("background_status"), str) else None,
+        source_truncated=bool(data.get("source_truncated", False)),
+        context_truncated=bool(data.get("context_truncated", False)),
+        visible_output_chars=(
+            int(data["visible_output_chars"]) if data.get("visible_output_chars") is not None else None
+        ),
+        persisted=_decode_persisted_tool_output(
+            data.get("persisted") if isinstance(data.get("persisted"), dict) else None
+        ),
+        truncation=_decode_output_truncation(
+            data.get("truncation") if isinstance(data.get("truncation"), dict) else None
+        ),
+        persist_error=str(data.get("persist_error", "")),
+    )
+
+
+def _encode_persisted_tool_output(output: PersistedToolOutput | None) -> dict[str, Any]:
+    if output is None:
+        return {}
+    return {"path": output.path, "uri": output.uri, "chars": output.chars, "sha256": output.sha256}
+
+
+def _decode_persisted_tool_output(data: dict[str, Any] | None) -> PersistedToolOutput | None:
+    if not data:
+        return None
+    return PersistedToolOutput(
+        path=str(data.get("path", "")),
+        uri=str(data.get("uri", "")),
+        chars=int(data.get("chars", 0)),
+        sha256=str(data.get("sha256", "")),
+    )
+
+
+def _encode_output_truncation(truncation: OutputTruncation | None) -> dict[str, Any]:
+    if truncation is None:
+        return {}
+    return {
+        "line": truncation.line,
+        "column": truncation.column,
+        "continue_read_offset": truncation.continue_read_offset,
+    }
+
+
+def _decode_output_truncation(data: dict[str, Any] | None) -> OutputTruncation | None:
+    if not data:
+        return None
+    return OutputTruncation(
+        line=int(data.get("line", 0)),
+        column=int(data.get("column", 0)),
+        continue_read_offset=int(data.get("continue_read_offset", 0)),
+    )
+
+
+def _encode_filesystem_effect(effect: FilesystemEffect | None) -> dict[str, Any]:
+    if effect is None:
+        return {}
+    return {"kind": effect.kind.value, "path": effect.path, "reason": effect.reason}
+
+
+def _decode_filesystem_effect(data: dict[str, Any] | None) -> FilesystemEffect | None:
+    if not data:
+        return None
+    return FilesystemEffect(
+        kind=FilesystemEffectKind(str(data.get("kind", FilesystemEffectKind.TRACKED.value))),
+        path=str(data.get("path", "")),
+        reason=str(data.get("reason", "")),
+    )
+
+
+def _encode_tool_termination(termination: ToolTermination | None) -> dict[str, Any]:
+    if termination is None:
+        return {}
+    return {
+        "kind": termination.kind.value,
+        "reason": termination.reason,
+        "canceled_by": termination.canceled_by,
+    }
+
+
+def _decode_tool_termination(data: dict[str, Any] | None) -> ToolTermination | None:
+    if not data:
+        return None
+    return ToolTermination(
+        kind=ToolTerminationKind(str(data.get("kind", ToolTerminationKind.CANCELED.value))),
+        reason=str(data.get("reason", "")),
+        canceled_by=str(data.get("canceled_by", "")),
     )
 
 

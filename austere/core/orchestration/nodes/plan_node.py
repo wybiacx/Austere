@@ -354,12 +354,7 @@ class PlanToolNode:
         self._tool_node = ToolNode(id, executor)
 
     async def run(self, ctx: NodeContext) -> NodeResult:
-        result = await self._tool_node.run(ctx)
-        result.tool_observations = [
-            replace(observation, metadata={**observation.metadata, "plan_internal": True})
-            for observation in result.tool_observations
-        ]
-        return result
+        return await self._tool_node.run(ctx)
 
 
 def _mark_messages_plan_internal(result: NodeResult) -> None:

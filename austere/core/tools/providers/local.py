@@ -7,7 +7,16 @@ from typing import Any
 
 from austere.core.artifacts import Artifact
 from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
-from austere.core.tools.contracts.provider import RiskLevel, ToolDefinition, ToolProvider
+from austere.core.tools.contracts.provider import (
+    RiskLevel,
+    ToolCategory,
+    ToolDefinition,
+    ToolLLMOptions,
+    ToolOutputHandling,
+    ToolPlanning,
+    ToolProvider,
+    ToolProviderInfo,
+)
 from austere.core.tools.contracts.result import ToolResult
 
 
@@ -31,7 +40,12 @@ class LocalToolProvider(ToolProvider):
         preflight: Callable[..., ToolPreflight] | None = None,
         resolve_risk: Callable[[dict[str, Any]], RiskLevel | None] | None = None,
         resolver_only_args: frozenset[str] | None = None,
-        metadata: dict[str, Any] | None = None,
+        category: ToolCategory | None = None,
+        planning: ToolPlanning | None = None,
+        output_handling: ToolOutputHandling | None = None,
+        llm_options: ToolLLMOptions | None = None,
+        provider_info: ToolProviderInfo | None = None,
+        provider_metadata: dict[str, Any] | None = None,
     ) -> None:
         self._definitions[name] = ToolDefinition(
             name=name,
@@ -39,7 +53,12 @@ class LocalToolProvider(ToolProvider):
             schema=parameters,
             risk=risk,
             provider=self.provider_name,
-            metadata=dict(metadata or {}),
+            category=category,
+            planning=planning or ToolPlanning(),
+            output_handling=output_handling or ToolOutputHandling(),
+            llm_options=llm_options or ToolLLMOptions(),
+            provider_info=provider_info or ToolProviderInfo(),
+            provider_metadata=dict(provider_metadata or {}),
             resolve_risk=resolve_risk,
             resolver_only_args=resolver_only_args or frozenset(),
         )

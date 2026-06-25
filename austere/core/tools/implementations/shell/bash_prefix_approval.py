@@ -171,10 +171,6 @@ def _policy_rule_for_prefix(prefix: BashApprovalPrefix) -> PolicyRule:
             inv.tool_name,
             inv.arguments,
         ),
-        metadata={
-            "bash_approval_prefix": prefix.pattern,
-            "policy_source": "project_bash_approval_prefixes",
-        },
     )
 
 

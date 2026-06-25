@@ -50,7 +50,6 @@ class ToolProviderInvoker:
         self,
         invocation: ToolInvocation,
         *,
-        metadata: dict[str, Any],
         audit: ToolAuditSink | None = None,
         invocation_id: str | None = None,
     ) -> ProviderInvocation:
@@ -136,7 +135,6 @@ class ToolProviderInvoker:
                     status="error",
                     text=f"Error executing {invocation.tool_name}: {exc}",
                     duration_ms=duration_ms,
-                    metadata=metadata,
                 )
                 self._record(
                     events,
@@ -151,7 +149,6 @@ class ToolProviderInvoker:
                 reset_tool_execution_context(token)
         if result.duration_ms == 0:
             result.duration_ms = int((time.monotonic() - started) * 1000)
-        result.metadata = {**metadata, **result.metadata}
         return ProviderInvocation(result=result, events=events)
 
     def _record(

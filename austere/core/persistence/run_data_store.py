@@ -31,7 +31,7 @@ from austere.core.persistence.store import (
 )
 from austere.core.runtime.run import Run
 from austere.core.tools.contracts.provider import RiskLevel
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.result import ToolResult, ToolTermination, ToolTerminationKind
 from austere.core.tools.flow.journal import (
     ToolInvocationRecord,
     ToolInvocationStatus,
@@ -424,7 +424,7 @@ class RunDataStore:
                 result = ToolResult(
                     status="error",
                     text="Tool may have executed, but Austere crashed before the result was persisted.",
-                    metadata={"unknown_after_crash": True},
+                    termination=ToolTermination(kind=ToolTerminationKind.UNKNOWN_AFTER_CRASH),
                 )
                 now = time.time()
                 conn.execute(

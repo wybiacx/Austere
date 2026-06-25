@@ -22,7 +22,7 @@ from austere.core.persistence.store import (
     validate_run_id,
 )
 from austere.core.runtime.run import Run
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.result import ToolResult, ToolTermination, ToolTerminationKind
 from austere.core.tools.flow.journal import (
     ToolInvocationRecord,
     ToolInvocationStatus,
@@ -323,7 +323,15 @@ class SQLiteToolInvocationJournal:
         )
 
     def record_canceled(self, invocation_id: str, reason: str) -> None:
-        result = ToolResult(status="denied", text=f"Tool execution was canceled: {reason}", metadata={"reason": reason})
+        result = ToolResult(
+            status="denied",
+            text=f"Tool execution was canceled: {reason}",
+            termination=ToolTermination(
+                kind=ToolTerminationKind.CANCELED,
+                reason=reason,
+                canceled_by="runtime",
+            ),
+        )
         now = time.time()
         self._update(
             invocation_id,

@@ -9,7 +9,7 @@ from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.observation import ToolObservation
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.result import ToolResult, ToolTermination, ToolTerminationKind
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.journal import (
     ToolInvocationRecord,
@@ -187,10 +187,14 @@ class ToolNode:
     def _cancel_tool_call(self, tool_call, arguments: dict, reason: str | None = None) -> ToolObservation:
         if reason is None:
             text = "Tool execution skipped because the current tool batch was stopped after denial."
-            metadata = {"skipped_after_denial": True}
+            termination = ToolTermination(kind=ToolTerminationKind.SKIPPED_AFTER_DENIAL)
         else:
             text = f"Tool execution was canceled: {reason}"
-            metadata = {"canceled_by": "runtime", "reason": reason}
+            termination = ToolTermination(
+                kind=ToolTerminationKind.CANCELED,
+                reason=reason,
+                canceled_by="runtime",
+            )
         return ToolObservation(
             tool_call_id=tool_call.id,
             tool_name=tool_call.name,
@@ -198,7 +202,7 @@ class ToolNode:
             result=ToolResult(
                 status="denied",
                 text=text,
-                metadata=metadata,
+                termination=termination,
             ),
         )
 
@@ -220,7 +224,7 @@ class ToolNode:
                 f"Tool execution was interrupted after it may have started: {reason}. "
                 "The tool may have executed, but no result was persisted."
             ),
-            metadata={"interrupted_after_start": True, "reason": reason},
+            termination=ToolTermination(kind=ToolTerminationKind.INTERRUPTED_AFTER_START, reason=reason),
         )
         self.executor.journal.record_finished(invocation_id, result)
         return ToolObservation(

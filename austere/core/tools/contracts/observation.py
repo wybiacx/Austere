@@ -1,9 +1,15 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from austere.core.tools.contracts.result import ToolResult
+
+
+@dataclass(frozen=True)
+class ToolRecovery:
+    source: Literal["journal"]
+    invocation_id: str
 
 
 @dataclass(frozen=True)
@@ -12,4 +18,5 @@ class ToolObservation:
     tool_name: str
     arguments: dict[str, Any]
     result: ToolResult
-    metadata: dict[str, Any] = field(default_factory=dict)
+    invocation_id: str = ""
+    recovery: ToolRecovery | None = None

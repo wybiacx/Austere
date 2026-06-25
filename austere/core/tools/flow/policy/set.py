@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any
 
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.provider import RiskLevel
@@ -26,7 +25,6 @@ class PolicyResult:
     decision: PolicyDecision
     reason: str = ""
     rule_name: str = ""
-    metadata: dict[str, Any] = field(default_factory=dict)
     continue_batch: bool = False
     continue_graph: bool = True
 
@@ -41,7 +39,6 @@ class PolicyRule:
     reason: str = ""
     name: str = ""
     argument_matcher: Callable[[ToolInvocation], bool] | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
     continue_batch: bool = False
     continue_graph: bool = True
 
@@ -105,7 +102,6 @@ class PolicySet:
                     decision=rule.decision,
                     reason=rule.reason,
                     rule_name=rule.name,
-                    metadata=dict(rule.metadata),
                     continue_batch=rule.continue_batch,
                     continue_graph=rule.continue_graph,
                 )

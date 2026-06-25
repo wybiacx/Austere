@@ -4,6 +4,7 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any
 
+from austere.core.tools.contracts.provider import ToolCategory
 from austere.core.tools.implementations.builtins._tools import (
     CALCULATOR_SCHEMA,
     DATE_MATH_SCHEMA,
@@ -101,5 +102,6 @@ def build_local_provider(
             description=registration.description,
             parameters=registration.parameters,
             func=registration.func,
+            category=ToolCategory.BUILTIN,
         )
     return provider

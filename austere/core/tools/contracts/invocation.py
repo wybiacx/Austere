@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from austere.core.tools.contracts.preview import ToolPreview
-from austere.core.tools.contracts.provider import RiskLevel
+from austere.core.tools.contracts.provider import RiskLevel, ToolCategory, ToolOutputHandling
 
 
 @dataclass(frozen=True)
@@ -17,7 +17,8 @@ class ToolInvocation:
     tool_call_id: str = ""
     risk: RiskLevel | None = None
     provider: str = ""
-    metadata: dict[str, Any] = field(default_factory=dict)
+    category: ToolCategory | None = None
+    output_handling: ToolOutputHandling = field(default_factory=ToolOutputHandling)
     # Transient, approval-only: the provider's read-only preview of a mutating
     # call. Attached by ToolExecutor before the approval prompt; never persisted.
     preview: ToolPreview | None = None

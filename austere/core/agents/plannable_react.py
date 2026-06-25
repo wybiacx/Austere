@@ -27,14 +27,13 @@ from austere.core.tools.flow.journal import ToolInvocationJournal
 from austere.core.tools.flow.policy import PolicyDecision, PolicyResult, PolicySet
 
 _PLAN_ALLOWED_RISKS = frozenset({RiskLevel.SAFE, RiskLevel.USER_INPUT, RiskLevel.READS_FS})
-_PLANNER_AVAILABLE_METADATA = "planner_available"
 
 
 def _is_planner_available(definition: ToolDefinition) -> bool:
     return (
         definition.risk in _PLAN_ALLOWED_RISKS
         and definition.resolve_risk is None
-        and definition.metadata.get(_PLANNER_AVAILABLE_METADATA, True) is not False
+        and definition.planning.available
     )
 
 
@@ -57,7 +56,6 @@ class ReadOnlyPlanningProvider(ToolProvider):
             return ToolResult(
                 status="denied",
                 text=(f"Planner may only use read-only tools. Tool '{name}' is not available during planning mode."),
-                metadata={"planner_read_only": True},
             )
         return await self.provider.invoke(name, arguments)
 
@@ -88,7 +86,6 @@ class PlanningToolExecutor(ToolExecutor):
                 decision=PolicyDecision.DENY,
                 reason="Planner may only use safe or read-only tools.",
                 rule_name="planner_read_only_tools",
-                metadata={"planner_read_only": True},
             )
         return super().evaluate_policy(invocation)
 

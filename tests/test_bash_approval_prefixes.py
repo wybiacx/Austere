@@ -109,8 +109,7 @@ async def test_bash_prefix_policy_allows_matching_command_without_approval(tmp_p
     assert outcome.result.status == "ok"
     assert outcome.result.text == "ran uv run pytest"
     assert outcome.policy.decision == PolicyDecision.ALLOW
-    assert outcome.result.metadata["policy_rule"] == BASH_APPROVAL_PREFIX_RULE_NAME
-    assert outcome.result.metadata["bash_approval_prefix"] == "uv run *"
+    assert outcome.policy.rule_name == BASH_APPROVAL_PREFIX_RULE_NAME
     assert (
         executor._enrich_invocation(
             ToolInvocation(tool_name="bash", arguments={"command": "uv run pytest"}, run_id="run-1", node_id="tools")
@@ -197,7 +196,7 @@ async def test_bash_prefix_policy_does_not_override_explicit_deny(tmp_path):
     assert approvals == []
     assert outcome.policy.decision == PolicyDecision.DENY
     assert outcome.result.status == "denied"
-    assert outcome.result.metadata["policy_rule"] == "deny_bash"
+    assert outcome.policy.rule_name == "deny_bash"
 
 
 def _approval_policy() -> PolicySet:

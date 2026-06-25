@@ -3,7 +3,24 @@ from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.provider import (
+    OutputPersistenceKind,
+    ToolCategory,
+    ToolLLMOptions,
+    ToolOutputHandling,
+    ToolPlanning,
+    ToolProviderInfo,
+)
+from austere.core.tools.contracts.result import (
+    FilesystemEffect,
+    FilesystemEffectKind,
+    OutputTruncation,
+    PersistedToolOutput,
+    ToolResult,
+    ToolResultOutput,
+    ToolTermination,
+    ToolTerminationKind,
+)
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.journal import (
     InMemoryToolInvocationJournal,
@@ -22,8 +39,13 @@ __all__ = [
     "ToolAuditEvent",
     "ToolApprovalResult",
     "ToolCall",
+    "ToolCategory",
     "ToolExecutor",
     "ToolExecutionOutcome",
+    "ToolLLMOptions",
+    "ToolOutputHandling",
+    "ToolPlanning",
+    "ToolProviderInfo",
     "ToolInvocation",
     "ToolInvocationJournal",
     "ToolInvocationRecord",
@@ -32,6 +54,14 @@ __all__ = [
     "ToolPreflight",
     "ToolPreview",
     "ToolResult",
+    "ToolResultOutput",
+    "OutputPersistenceKind",
+    "OutputTruncation",
+    "PersistedToolOutput",
+    "FilesystemEffect",
+    "FilesystemEffectKind",
+    "ToolTermination",
+    "ToolTerminationKind",
     "InMemoryToolInvocationJournal",
     "NullToolInvocationJournal",
     "build_local_provider",

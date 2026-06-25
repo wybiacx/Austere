@@ -17,7 +17,6 @@ from austere.core.llm.messages import LLMMessage, llm_message_text
 from austere.core.persistence import RunCheckpointRecord
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
-from austere.core.tools.contracts import metadata as tool_metadata
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 
 if TYPE_CHECKING:
@@ -676,8 +675,8 @@ def _synthetic_tool_events(
             "error": result.error,
             "exit_code": result.exit_code,
             "duration_ms": result.duration_ms,
-            "metadata": result.metadata,
             "display_arguments": display_arguments,
+            **_tool_result_payload(result),
         },
         ts=ts,
     )
@@ -718,8 +717,8 @@ def _synthetic_tool_record_events(run: Run, record: ToolInvocationRecord) -> lis
             "error": record.result.error,
             "exit_code": record.result.exit_code,
             "duration_ms": record.result.duration_ms,
-            "metadata": record.result.metadata,
             "display_arguments": display_arguments,
+            **_tool_result_payload(record.result),
         },
         ts=ts,
     )
@@ -728,17 +727,66 @@ def _synthetic_tool_record_events(run: Run, record: ToolInvocationRecord) -> lis
 
 def _display_arguments_from_result(arguments: dict[str, Any], result) -> dict[str, Any]:
     display_arguments = dict(arguments)
-    metadata = getattr(result, "metadata", None)
-    if not isinstance(metadata, dict):
+    if result is None:
         return display_arguments
-    full_output_path = metadata.get(tool_metadata.FULL_OUTPUT_PATH)
-    full_output_uri = metadata.get(tool_metadata.FULL_OUTPUT_URI)
+    persisted = getattr(getattr(result, "output", None), "persisted", None)
+    if persisted is None:
+        return display_arguments
+    full_output_path = persisted.path
+    full_output_uri = persisted.uri
     if not isinstance(full_output_path, str) or not isinstance(full_output_uri, str):
         return display_arguments
     for key in ("file_path", "path"):
         if display_arguments.get(key) == full_output_path:
             display_arguments[key] = full_output_uri
     return display_arguments
+
+
+def _tool_result_payload(result) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    output = getattr(result, "output", None)
+    if output is not None and (output.context_truncated or output.persisted is not None or output.background_status):
+        output_payload: dict[str, Any] = {
+            "background_status": output.background_status,
+            "source_truncated": output.source_truncated,
+            "context_truncated": output.context_truncated,
+            "visible_output_chars": output.visible_output_chars,
+            "persist_error": output.persist_error,
+        }
+        if output.persisted is not None:
+            output_payload["persisted"] = {
+                "path": output.persisted.path,
+                "uri": output.persisted.uri,
+                "chars": output.persisted.chars,
+                "sha256": output.persisted.sha256,
+            }
+        if output.truncation is not None:
+            output_payload["truncation"] = {
+                "line": output.truncation.line,
+                "column": output.truncation.column,
+                "continue_read_offset": output.truncation.continue_read_offset,
+            }
+        payload["output"] = {
+            key: value for key, value in output_payload.items() if value is not None and value != ""
+        }
+    filesystem_effect = getattr(result, "filesystem_effect", None)
+    if filesystem_effect is not None:
+        payload["filesystem_effect"] = {
+            "kind": filesystem_effect.kind.value,
+            "path": filesystem_effect.path,
+            "reason": filesystem_effect.reason,
+        }
+    termination = getattr(result, "termination", None)
+    if termination is not None:
+        payload["termination"] = {
+            "kind": termination.kind.value,
+            "reason": termination.reason,
+            "canceled_by": termination.canceled_by,
+        }
+    provider_metadata = getattr(result, "provider_metadata", None)
+    if provider_metadata:
+        payload["provider_metadata"] = provider_metadata
+    return payload
 
 
 def _synthetic_unknown_tool_event(run: Run, record: ToolInvocationRecord) -> Event:

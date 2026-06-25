@@ -26,6 +26,7 @@ from austere.core.runtime.run import Run
 from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.tools.contracts.provider import ToolPlanning
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.policy import PolicyDecision, PolicyRule, PolicySet
@@ -234,7 +235,7 @@ def _provider(calls: list[str] | None = None) -> LocalToolProvider:
         {"type": "object", "properties": {"task_id": {"type": "string"}}, "required": ["task_id"]},
         lambda task_id: calls.append(f"bash_output:{task_id}") or "output",
         risk=RiskLevel.READS_FS,
-        metadata={"planner_available": False},
+        planning=ToolPlanning(available=False),
     )
     return provider
 
@@ -390,7 +391,7 @@ async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
         if item.metadata.get("node_id") == "plan_tools" and item.metadata.get("tool_name") == "write_file"
     ]
     assert observations[0].result.status == "denied"
-    assert observations[0].result.metadata["policy_rule"] == "planner_read_only_tools"
+    assert observations[0].result.text == "Tool 'write_file' denied by policy."
     assert calls == []
 
 
@@ -433,7 +434,7 @@ async def test_planner_denies_metadata_disabled_readonly_tools(tmp_path):
         if item.metadata.get("node_id") == "plan_tools" and item.metadata.get("tool_name") == "bash_output"
     ]
     assert observations[0].result.status == "denied"
-    assert observations[0].result.metadata["policy_rule"] == "planner_read_only_tools"
+    assert observations[0].result.text == "Tool 'bash_output' denied by policy."
     assert calls == []
 
 
@@ -573,7 +574,7 @@ async def test_planner_respects_original_tool_policy_for_readonly_tools():
         if item.metadata.get("node_id") == "plan_tools" and item.metadata.get("tool_name") == "read_file"
     ]
     assert observations[0].result.status == "denied"
-    assert observations[0].result.metadata["policy_rule"] == "deny_read_file"
+    assert "denied by policy" in observations[0].result.text
     assert calls == []
 
 
