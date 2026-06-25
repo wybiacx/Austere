@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import inspect
 import os
 
 import pytest
 
 from austere.app.cli import _get_version, _load_env_file, _resume_command_base, _run_store, build_parser, main
 from austere.app.config import resolve_config, resolve_model_name, resolve_reasoning_display, resolve_token_budget
-from austere.core.llm.local_llm import LocalLLM
 from austere.core.persistence import SQLiteRunStore
 
 
@@ -157,29 +155,12 @@ def test_austere_cli_token_budget_explicit_value_wins():
 def test_provider_specific_default_models():
     assert resolve_model_name("deepseek", None) == "deepseek-v4-pro"
     assert resolve_model_name("openrouter", None) == "openai/gpt-5.4-mini"
-    assert resolve_model_name("local", None) == "Qwen3.6-27B"
 
 
-def test_local_provider_uses_local_base_url_env(monkeypatch):
-    monkeypatch.setenv("LOCAL_BASE_URL", "http://localhost:9999/v1")
-
-    config = resolve_config("local", "local-model")
-
-    assert config["base_url"] == "http://localhost:9999/v1"
-
-
-def test_local_provider_defaults_to_loopback_base_url(monkeypatch):
-    monkeypatch.delenv("LOCAL_BASE_URL", raising=False)
-
-    config = resolve_config("local", "local-model")
-
-    assert config["base_url"] == "http://127.0.0.1:8000/v1"
-
-
-def test_local_llm_does_not_define_base_url_default():
-    parameter = inspect.signature(LocalLLM).parameters["base_url"]
-
-    assert parameter.default is inspect.Signature.empty
+@pytest.mark.parametrize("provider", ["local", "anthropic", "openai"])
+def test_removed_builtin_providers_are_rejected(provider):
+    with pytest.raises(ValueError, match="Unknown provider"):
+        resolve_model_name(provider, None)
 
 
 @pytest.fixture
@@ -221,23 +202,6 @@ def test_openrouter_default_uses_medium_reasoning_effort(openrouter_env):
 
     assert config["extra_body"] == {"reasoning": {"effort": "medium"}}
     assert resolve_reasoning_display(config) == "medium"
-
-
-def test_openai_default_omits_reasoning_effort(openai_env):
-    config = resolve_config("openai", None)
-
-    assert "reasoning_effort" not in config
-    assert resolve_reasoning_display(config) == "default"
-
-
-def test_anthropic_default_sets_max_tokens_without_effort_or_thinking(anthropic_env):
-    config = resolve_config("anthropic", None)
-
-    assert config["max_tokens"] == 64000
-    assert config["temperature"] == 0.3
-    assert "output_config" not in config
-    assert "thinking" not in config
-    assert resolve_reasoning_display(config) == "default"
 
 
 @pytest.mark.parametrize(

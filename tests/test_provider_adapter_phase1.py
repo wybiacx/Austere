@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import json
+
 import anthropic
 import httpx
 import pytest
 
-from austere.app.cli import build_parser
 from austere.app.config import resolve_config, resolve_model_name, resolve_token_budget
 from austere.app.runtime import AgentRuntimeV2
+from austere.app.settings_file import load_settings
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.instructions import InstructionBundle
@@ -306,17 +308,31 @@ async def test_phase1_anthropic_generate_uses_sdk_messages_create_to_dict():
     assert fake_client.closed is True
 
 
-def test_phase1_anthropic_config_and_cli_are_registered(monkeypatch):
+def test_phase1_anthropic_config_alias_is_registered(monkeypatch, tmp_path):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
-    args = build_parser().parse_args(["--provider", "anthropic"])
+    path = tmp_path / "setting.json"
+    path.write_text(
+        json.dumps(
+            {
+                "providers": {
+                    "anthropic-main": {
+                        "type": "anthropic_messages",
+                        "api_key_env": "ANTHROPIC_API_KEY",
+                        "models": {"sonnet": {"model_name": "claude-sonnet-4-5", "params": {"max_tokens": 64_000}}},
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = load_settings(path)
 
-    config = resolve_config("anthropic", None)
+    config = resolve_config("anthropic-main", "sonnet", settings=settings)
 
-    assert args.provider == "anthropic"
-    assert resolve_model_name("anthropic", None) == "claude-sonnet-4-5"
-    assert resolve_token_budget("anthropic", None) == 1_000_000
-    assert config["provider"] == "anthropic"
+    assert resolve_model_name("anthropic-main", "sonnet", settings=settings) == "claude-sonnet-4-5"
+    assert resolve_token_budget("anthropic-main", None, settings, "sonnet") == 1_000_000
+    assert config["provider"] == "anthropic_messages"
     assert config["api_key"] == "test-key"
     assert config["base_url"] == "https://api.anthropic.com"
     assert config["max_tokens"] == 64_000
@@ -326,7 +342,12 @@ def test_phase1_anthropic_config_and_cli_are_registered(monkeypatch):
 async def test_phase1_anthropic_record_replay_is_explicitly_unsupported(monkeypatch, tmp_path):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     runtime = AgentRuntimeV2(
-        llm_config=resolve_config("anthropic", None, require_api_key=False),
+        llm_config={
+            "provider": "anthropic_messages",
+            "model_name": "claude-test",
+            "api_key": "replay-not-needed",
+            "base_url": "https://api.anthropic.com",
+        },
         instructions=InstructionBundle(),
         llm_recording=LLMRecordingConfig(
             mode="replay",
@@ -336,7 +357,7 @@ async def test_phase1_anthropic_record_replay_is_explicitly_unsupported(monkeypa
         ),
     )
 
-    with pytest.raises(RuntimeError, match="not supported for anthropic"):
+    with pytest.raises(RuntimeError, match="not supported for anthropic_messages"):
         await runtime.start(approval_callback=None)
 
 

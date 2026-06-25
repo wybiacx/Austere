@@ -60,7 +60,6 @@ DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
 # OPENROUTER_API_KEY=sk-or-...
 # ANTHROPIC_API_KEY=sk-ant-...
 # OPENAI_API_KEY=sk-...
-# LOCAL_BASE_URL=http://127.0.0.1:8000/v1   # 本地 provider 不需要真实 key
 ```
 
 也可以直接设置 shell 环境变量（如 `export DEEPSEEK_API_KEY=sk-...`）。
@@ -115,11 +114,11 @@ uv run --project path/to/Austere austere
 ### Provider 和 model
 
 ```bash
---provider deepseek|openrouter|local|anthropic|openai   # 或 setting.json 的 provider 别名；默认取 active，否则 deepseek
---model <name>                                          # 或别名下的 model 别名；默认按 provider / active 选择
+--provider deepseek|openrouter   # 或 setting.json 的 provider 别名；默认取 active，否则 deepseek
+--model <name>                   # 或别名下的 model 别名；默认按 provider / active 选择
 ```
 
-所有 LLM 参数都在 `~/.austere/setting.json` 配置。文件可选：不存在时使用内置默认——DeepSeek `thinking.type=enabled` + `reasoning_effort=high`；OpenRouter `reasoning.effort=medium`；Anthropic `max_tokens=64000`；OpenAI/Local 不附加推理参数。**参数类环境变量已废除**，仅保留 `*_API_KEY`（鉴权）与 `*_BASE_URL`（传输回退）。完整 schema、capabilities、preset 翻译表和可直接 `cp` 的模板见 **[`doc/setting_json/`](doc/setting_json/README.md)**。
+所有 LLM 参数都在 `~/.austere/setting.json` 配置。文件可选：不存在时使用内置默认——DeepSeek `thinking.type=enabled` + `reasoning_effort=high`；OpenRouter `reasoning.effort=medium`，并按当前 run 自动注入 OpenRouter `session_id`。Anthropic、OpenAI、本地 OpenAI-compatible endpoint 通过 setting alias 配置。**参数类环境变量已废除**，仅保留 API key（鉴权）与相关 `*_BASE_URL`（传输回退）。完整 schema、capabilities、preset 和可直接 `cp` 的模板见 **[`doc/setting_json/`](doc/setting_json/README.md)**。
 
 ### 常用 CLI flag
 
@@ -129,7 +128,7 @@ uv run --project path/to/Austere austere
 --mcp-config config/mcp.local.json # 追加外部 MCP（stdio + streamable-http + SSE）
 --trust                           # 标记执行工具为 trusted；不是安全边界
 --no-memory                       # 关闭 austere://memory 资源与 memory 指令注入
---token-budget <TOKENS>           # 触发 compact 的 token 预算；DeepSeek/Anthropic 默认 1M，其它 200K
+--token-budget <TOKENS>           # 触发 compact 的 token 预算；DeepSeek 默认 1M，其它默认 200K
 --compact-threshold 0.9           # 达到 budget 的多少比例触发
 --max-steps <N>                   # 可选调试保护：单轮自动执行节点预算
 --minimal-env --env-allow PATH    # bash/shell 工具只透传白名单 env

@@ -62,7 +62,7 @@ from tests.llm_helpers import llm_from_dict, llm_text
 @pytest.mark.asyncio
 async def test_runtime_v2_injects_role_prompt_once_before_summary():
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instructions=InstructionBundle(),
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
@@ -81,7 +81,7 @@ async def test_runtime_v2_injects_role_prompt_once_before_summary():
 @pytest.mark.asyncio
 async def test_runtime_v2_keeps_role_prompt_after_summary_compaction():
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instructions=InstructionBundle(),
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
@@ -102,7 +102,7 @@ async def test_runtime_v2_keeps_role_prompt_after_summary_compaction():
 async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path):
     (tmp_path / "AGENTS.md").write_text("Project rule: keep CLI stable.", encoding="utf-8")
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=tmp_path,
         mcp_workspace=[str(tmp_path)],
     )
@@ -128,7 +128,7 @@ async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path)
 
 def test_runtime_v2_marks_first_party_tool_environment(tmp_path):
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         mcp_mode="sandbox",
         instruction_cwd=tmp_path,
     )
@@ -143,7 +143,7 @@ def test_runtime_v2_marks_first_party_tool_environment(tmp_path):
 
 def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         mcp_mode="host",
         minimal_env=True,
         env_allow=["PATH"],
@@ -160,7 +160,7 @@ def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
 
 def test_runtime_v2_execution_trust_active_reflects_server_args(tmp_path):
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         mcp_mode="host",
         instruction_cwd=tmp_path,
     )
@@ -192,7 +192,7 @@ def test_runtime_v2_execution_trust_active_reflects_server_args(tmp_path):
 async def test_runtime_v2_caps_token_budget_to_model_context_window(monkeypatch, tmp_path):
     monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **_kwargs: CapabilityOnlyLLM())
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instructions=InstructionBundle(),
         token_budget=1000,
         run_store_path=tmp_path,
@@ -359,7 +359,7 @@ class CapabilityOnlyLLM:
 
 def test_runtime_v2_default_run_store_is_under_home_austere():
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
     )
 
     assert runtime.run_store.root == Path.home() / ".austere"
@@ -371,7 +371,7 @@ def test_runtime_bootstraps_memory_index_skeleton(tmp_path):
     workspace.mkdir()
 
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=workspace,
         run_store_path=tmp_path / "runs",
         memory_root=memory_root,
@@ -392,7 +392,7 @@ def test_runtime_memory_bootstrap_does_not_overwrite_existing_indexes(tmp_path):
     workspace = tmp_path / "workspace"
     memory_root = tmp_path / "memory"
     project_id = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=workspace,
         run_store_path=tmp_path / "probe-runs",
         memory_root=tmp_path / "probe-memory",
@@ -405,7 +405,7 @@ def test_runtime_memory_bootstrap_does_not_overwrite_existing_indexes(tmp_path):
     project_index.write_text("custom project\n", encoding="utf-8")
 
     AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=workspace,
         run_store_path=tmp_path / "runs",
         memory_root=memory_root,
@@ -422,7 +422,7 @@ def test_runtime_project_memory_id_is_frozen_after_startup_cwd_changes(tmp_path,
     workspace.mkdir()
     other.mkdir()
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=workspace,
         run_store_path=tmp_path / "runs",
         memory_root=tmp_path / "memory",
@@ -443,13 +443,13 @@ def test_runtime_project_memory_id_uses_git_root_for_subdirectories(tmp_path):
     (repo / ".git").mkdir()
 
     root_runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=repo,
         run_store_path=tmp_path / "root-runs",
         memory_root=tmp_path / "root-memory",
     )
     subdir_runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=subdir,
         run_store_path=tmp_path / "subdir-runs",
         memory_root=tmp_path / "subdir-memory",
@@ -468,14 +468,14 @@ def test_runtime_project_memory_id_uses_first_workspace_git_root(tmp_path):
     (second / ".git").mkdir()
 
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=second,
         mcp_workspace=[str(first_subdir), str(second)],
         run_store_path=tmp_path / "runs",
         memory_root=tmp_path / "memory",
     )
     expected = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=first,
         run_store_path=tmp_path / "expected-runs",
         memory_root=tmp_path / "expected-memory",
@@ -487,7 +487,7 @@ def test_runtime_project_memory_id_uses_first_workspace_git_root(tmp_path):
 def test_runtime_memory_can_be_disabled(tmp_path):
     memory_root = tmp_path / "memory"
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=tmp_path,
         run_store_path=tmp_path / "runs",
         memory_enabled=False,
@@ -514,7 +514,7 @@ def test_runtime_memory_bootstrap_failure_is_reported_without_crashing(tmp_path,
     monkeypatch.setattr(Path, "mkdir", fail_memory_mkdir)
 
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=tmp_path,
         run_store_path=tmp_path / "runs",
         memory_root=memory_root,
@@ -1026,7 +1026,7 @@ async def test_runtime_v2_uses_explicit_mcp_server_configs(monkeypatch):
     monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: object())
 
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         mcp_server_configs=explicit_configs,
     )
     await runtime.start(approval_callback=None)
@@ -1043,7 +1043,7 @@ async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch,
     monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: object())
 
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         tool_mode="host",
         mcp_workspace=[str(tmp_path)],
     )
@@ -1067,7 +1067,7 @@ async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch,
 @pytest.mark.asyncio
 async def test_runtime_v2_reuses_one_run_for_repl_session(monkeypatch):
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
     )
     runtime.model_router = SingleModelRouter(FinalOnlyLLM())
     runtime.executor = ToolExecutor(LocalToolProvider())
@@ -1094,7 +1094,7 @@ async def test_runtime_v2_reuses_one_run_for_repl_session(monkeypatch):
 
 def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
@@ -1103,7 +1103,7 @@ def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
     snapshot = runtime.save_run()
 
     restored = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
     )
     loaded = restored.load_run(snapshot.run_id)
@@ -1116,7 +1116,7 @@ def test_runtime_v2_saves_and_loads_run_snapshot(tmp_path):
 
 def test_runtime_resource_resolver_tracks_loaded_run(tmp_path):
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
     )
     assert runtime.tool_output_store is not None
@@ -1146,7 +1146,7 @@ def test_runtime_resource_resolver_reports_memory_only_tool_outputs_unavailable(
     from austere.app.factory import InMemoryRunStore
 
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store=InMemoryRunStore(),
     )
 
@@ -1161,7 +1161,7 @@ async def test_runtime_rollback_prunes_tool_outputs_after_checkpoint(tmp_path, r
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
         autosave=True,
         mcp_workspace=[str(workspace)],
@@ -1281,7 +1281,7 @@ def test_runtime_save_run_preserves_user_attachment_content(tmp_path):
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
     )
     runtime.begin_turn("describe", attachments=[image_path])
@@ -1289,7 +1289,7 @@ def test_runtime_save_run_preserves_user_attachment_content(tmp_path):
     image_path.unlink()
 
     restored = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
     )
     restored.load_run(snapshot.run_id)
@@ -1322,7 +1322,7 @@ async def test_context_builder_does_not_replay_historical_image_attachments(tmp_
 
 def test_runtime_save_run_creates_manual_save_checkpoint(tmp_path):
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store=SQLiteRunStore(tmp_path / "runs"),
     )
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "manual save"}))
@@ -1336,7 +1336,7 @@ def test_runtime_save_run_creates_manual_save_checkpoint(tmp_path):
 
 def test_runtime_incremental_checkpoint_summary_reads_llm_message(tmp_path):
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         autosave=True,
         run_store=SQLiteRunStore(tmp_path / "runs"),
     )
@@ -1352,7 +1352,7 @@ def test_runtime_v2_save_run_records_workspace_metadata(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
         instruction_cwd=workspace,
     )
@@ -1366,7 +1366,7 @@ def test_runtime_v2_save_run_records_workspace_metadata(tmp_path):
 
 def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
     )
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "older"}))
@@ -1377,7 +1377,7 @@ def test_runtime_v2_loads_latest_run_snapshot(tmp_path):
     newer = runtime.save_run()
 
     restored = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
     )
     loaded = restored.load_latest_run()
@@ -1393,7 +1393,7 @@ def test_runtime_v2_loads_latest_matching_current_workspace_before_global_latest
     first_workspace.mkdir()
     second_workspace.mkdir()
     first = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
         instruction_cwd=first_workspace,
     )
@@ -1402,7 +1402,7 @@ def test_runtime_v2_loads_latest_matching_current_workspace_before_global_latest
     time.sleep(0.001)
 
     second = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
         instruction_cwd=second_workspace,
     )
@@ -1410,7 +1410,7 @@ def test_runtime_v2_loads_latest_matching_current_workspace_before_global_latest
     second.save_run()
 
     restored = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
         instruction_cwd=first_workspace,
     )
@@ -1429,7 +1429,7 @@ def test_runtime_v2_loads_latest_matching_non_primary_workspace_before_global_la
     shared_workspace.mkdir()
     other_workspace.mkdir()
     matching = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
         instruction_cwd=primary_workspace,
         mcp_workspace=[str(primary_workspace), str(shared_workspace)],
@@ -1439,7 +1439,7 @@ def test_runtime_v2_loads_latest_matching_non_primary_workspace_before_global_la
     time.sleep(0.001)
 
     global_latest = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
         instruction_cwd=other_workspace,
     )
@@ -1447,7 +1447,7 @@ def test_runtime_v2_loads_latest_matching_non_primary_workspace_before_global_la
     global_latest.save_run()
 
     restored = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
         instruction_cwd=shared_workspace,
     )
@@ -1464,7 +1464,7 @@ def test_runtime_v2_load_latest_falls_back_to_global_latest_when_workspace_has_n
     saved_workspace.mkdir()
     other_workspace.mkdir()
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
         instruction_cwd=saved_workspace,
     )
@@ -1472,7 +1472,7 @@ def test_runtime_v2_load_latest_falls_back_to_global_latest_when_workspace_has_n
     saved = runtime.save_run()
 
     restored = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
         instruction_cwd=other_workspace,
     )
@@ -1485,7 +1485,7 @@ def test_runtime_v2_load_latest_falls_back_to_global_latest_when_workspace_has_n
 @pytest.mark.asyncio
 async def test_runtime_v2_autosaves_checkpoints(monkeypatch, tmp_path):
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         autosave=True,
         run_store_path=tmp_path / "runs",
     )
@@ -1503,7 +1503,7 @@ async def test_runtime_v2_autosaves_checkpoints(monkeypatch, tmp_path):
 @pytest.mark.asyncio
 async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
     )
     runtime.model_router = SingleModelRouter(FinalOnlyLLM())
@@ -1514,7 +1514,7 @@ async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
     saved = runtime.save_run()
 
     restored = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
     )
     restored.model_router = SingleModelRouter(FinalOnlyLLM())
@@ -1532,7 +1532,7 @@ async def test_runtime_v2_resumes_loaded_incomplete_run(monkeypatch, tmp_path):
 
 def _make_runtime() -> AgentRuntimeV2:
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instructions=InstructionBundle(),
     )
     runtime.executor = ToolExecutor(LocalToolProvider())
@@ -1674,7 +1674,7 @@ class CalculatorLoopLLM:
 @pytest.mark.asyncio
 async def test_run_react_v2_writes_cancel_reason_on_max_auto_steps(monkeypatch):
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         max_auto_steps=4,
     )
     runtime.model_router = SingleModelRouter(CalculatorLoopLLM())
@@ -1691,7 +1691,7 @@ async def test_run_react_v2_writes_cancel_reason_on_max_auto_steps(monkeypatch):
 @pytest.mark.asyncio
 async def test_run_react_v2_autosaves_cancel_reason_on_max_auto_steps(monkeypatch, tmp_path):
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         max_auto_steps=4,
         autosave=True,
         run_store_path=tmp_path / "runs",
@@ -1703,7 +1703,7 @@ async def test_run_react_v2_autosaves_cancel_reason_on_max_auto_steps(monkeypatc
         await run_react_v2(runtime, "go")
 
     restored = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=tmp_path / "runs",
     )
     restored.load_run(runtime.run.id)
@@ -1716,7 +1716,7 @@ async def test_run_react_v2_autosaves_cancel_reason_on_max_auto_steps(monkeypatc
 
 def _runtime_for_sqlite_journal(tmp_path, store: SQLiteRunStore) -> AgentRuntimeV2:
     return AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instructions=InstructionBundle(),
         run_store_path=tmp_path / "runs",
         run_store=store,
@@ -1791,7 +1791,7 @@ def test_runtime_load_uses_file_tool_invocation_journal_for_file_run_store(tmp_p
     journal.record_started(invocation_id)
 
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instructions=InstructionBundle(),
         run_store_path=tmp_path / "runs",
         run_store=store,

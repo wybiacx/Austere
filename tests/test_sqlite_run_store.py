@@ -1015,7 +1015,7 @@ def test_agent_runtime_v2_checkpoint_uses_incremental_sqlite_store(tmp_path):
 
     store = CheckpointOnlySQLiteRunStore(tmp_path / "runs")
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         autosave=True,
         run_store=store,
     )
@@ -1035,7 +1035,7 @@ def test_agent_runtime_v2_checkpoint_uses_incremental_sqlite_store(tmp_path):
 def test_sqlite_autosave_skips_node_boundary_and_lightweights_step_inputs(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         autosave=True,
         run_store=store,
     )
@@ -1097,14 +1097,14 @@ def test_agent_runtime_v2_uses_injected_sqlite_store_and_latest_workspace_match(
     second_workspace.mkdir()
     store = SQLiteRunStore(tmp_path / "runs")
     first = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=first_workspace,
         run_store=store,
     )
     first.history.append_message(llm_from_dict({"role": "user", "content": "first"}))
     first_saved = first.save_run()
     second = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=second_workspace,
         run_store=store,
     )
@@ -1112,7 +1112,7 @@ def test_agent_runtime_v2_uses_injected_sqlite_store_and_latest_workspace_match(
     second.save_run()
 
     restored = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=first_workspace,
         run_store=SQLiteRunStore(tmp_path / "runs"),
     )
@@ -1128,14 +1128,14 @@ def test_agent_runtime_v2_latest_skips_unsupported_sqlite_schema_version(tmp_pat
     workspace.mkdir()
     store = SQLiteRunStore(tmp_path / "runs")
     bad = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=workspace,
         run_store=store,
     )
     bad.history.append_message(llm_from_dict({"role": "user", "content": "bad"}))
     bad_saved = bad.save_run()
     good = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=workspace,
         run_store=store,
     )
@@ -1148,7 +1148,7 @@ def test_agent_runtime_v2_latest_skips_unsupported_sqlite_schema_version(tmp_pat
         )
 
     restored = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         instruction_cwd=workspace,
         run_store=SQLiteRunStore(tmp_path / "runs"),
     )

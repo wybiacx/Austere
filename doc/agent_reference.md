@@ -8,17 +8,16 @@ agent context; keep explanatory or rarely needed detail here.
 
 The CLI parser leaves `--model` unset by default and resolves provider-specific
 defaults via `austere.app.config.DEFAULT_MODELS`: DeepSeek uses
-`deepseek-v4-pro`, OpenRouter uses `openai/gpt-5.4-mini`, local uses
-`Qwen3.6-27B`, Anthropic uses `claude-sonnet-4-5`, and OpenAI uses
-`gpt-5.4-mini`.
+`deepseek-v4-pro`, and OpenRouter uses `openai/gpt-5.4-mini`. Anthropic,
+OpenAI, and local OpenAI-compatible endpoints are configured through
+`~/.austere/setting.json` aliases.
 
 LLM parameters are resolved in `austere.app.config.resolve_config` from
 `~/.austere/setting.json`. **Parameter-class env vars have been abolished**; tune
 reasoning/thinking/max_tokens via the model's `params` (raw passthrough). Built-in
 defaults when unset: DeepSeek thinking `enabled` with reasoning effort `high`
 (thinking `disabled` sends no reasoning effort); OpenRouter reasoning effort
-`medium`; Anthropic `max_tokens` `64000` (no default `output_config`/`thinking`);
-OpenAI/Local add no reasoning params. Runtime knobs `token_budget` /
+`medium` plus run-scoped `session_id`. Runtime knobs `token_budget` /
 `compact_threshold` (default `0.9`) / `max_steps` resolve via
 `resolve_runtime_settings` (CLI flag > setting.json per-model > provider
 `defaults` > built-in), and a model's `capabilities` merge over the per-LLM

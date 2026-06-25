@@ -140,4 +140,4 @@ raw provider 输出会保存模型返回的文本、reasoning、tool call 和 us
 - planner direct Markdown draft / tool-call 路径
 - summarization/compact 路径
 
-如果 provider 新增非 Chat Completions 响应形态，应为该 provider 定义自己的 raw fixture adapter，再映射到 `BaseLLM` 抽象；不要通过录制 `StreamChunk` 来规避 adapter 解析。当前 raw record/replay 只支持 DeepSeek、OpenRouter、local 这类 Chat Completions provider；Anthropic Messages 和 OpenAI Responses 不走这个 wrapper。
+如果 provider 新增非 Chat Completions 响应形态，应为该 provider 定义自己的 raw fixture adapter，再映射到 `BaseLLM` 抽象；不要通过录制 `StreamChunk` 来规避 adapter 解析。当前 raw record/replay 只支持 DeepSeek、OpenRouter 和 `chat_completions` 这类 Chat Completions provider；Anthropic Messages 和 OpenAI Responses 不走这个 wrapper。

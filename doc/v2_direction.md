@@ -63,14 +63,14 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 `Austere` CLI 默认：
 
 - provider: `deepseek`
-- model: provider-specific 默认；DeepSeek 为 `deepseek-v4-pro`，OpenRouter 为 `openai/gpt-5.4-mini`，local 为 `Qwen3.6-27B`，Anthropic 为 `claude-sonnet-4-5`，OpenAI 为 `gpt-5.4-mini`
+- model: provider-specific 默认；内置 preset 只有 DeepSeek (`deepseek-v4-pro`) 和 OpenRouter (`openai/gpt-5.4-mini`)；local / Anthropic / OpenAI 通过 `setting.json` alias 配置
 - external MCP: 默认不启用；内建 first-party safe / filesystem / git（只读）/ execution 工具默认启用
 - tool mode: `host`
 - workspace: 当前目录
 - run store: 默认 `sqlite`，根索引为 `~/.austere/runs.sqlite3`，真实 run 数据在 `~/.austere/runs/<run_id>/`；可用 `--run-store memory` 切到纯内存后端（不写磁盘）
 - memory: 默认开启，存储在 `~/.austere/memory/`，模型经 `austere://memory/` 资源读写；可用 `--no-memory` 关闭
 
-LLM 参数统一在 `~/.austere/setting.json` 配置（见 `README.md` / `CLAUDE.md`），**参数类环境变量已废除**，改用 model 的 `params`（raw 透传）。无文件时的内置默认：DeepSeek thinking `enabled` + reasoning effort `high`（thinking `disabled` 时不传 effort）；OpenRouter reasoning effort `medium`；Anthropic `max_tokens` `64000`（无默认 `output_config`/`thinking`）；OpenAI/Local 不附加推理参数。runtime 三参 `token_budget`/`compact_threshold`（默认 `0.9`）/`max_steps` 由 `resolve_runtime_settings` 解析（CLI > 文件 per-model > provider `defaults` > 内置）；per-model `capabilities` 覆盖各 LLM 类默认（只覆盖显式字段）。
+LLM 参数统一在 `~/.austere/setting.json` 配置（见 `README.md` / `CLAUDE.md`），**参数类环境变量已废除**，改用 model 的 `params`（raw 透传）。无文件时的内置默认：DeepSeek thinking `enabled` + reasoning effort `high`（thinking `disabled` 时不传 effort）；OpenRouter reasoning effort `medium` 并按 run 注入 `session_id`。Anthropic/OpenAI/local 通过标准 adapter alias 配置。runtime 三参 `token_budget`/`compact_threshold`（默认 `0.9`）/`max_steps` 由 `resolve_runtime_settings` 解析（CLI > 文件 per-model > provider `defaults` > 内置）；per-model `capabilities` 覆盖各 LLM 类默认（只覆盖显式字段）。
 
 常用命令：
 
@@ -81,7 +81,6 @@ uv run python -m austere --resume <RUN_ID>
 uv run python -m austere --tool-mode sandbox
 uv run python -m austere --mcp-config config/mcp.local.json
 uv run python -m austere --provider openrouter
-uv run python -m austere --provider local --model Qwen3.6-27B
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 ```
 

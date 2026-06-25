@@ -30,7 +30,7 @@ from tests.llm_helpers import llm_from_dict
 
 def _runtime(tmp_path: Path | None = None) -> AgentRuntimeV2:
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "local", "model_name": "test", "api_key": "not-needed"},
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
         run_store_path=(tmp_path / "runs") if tmp_path else Path("/tmp/austere-test-runs"),
         instructions=InstructionBundle(),
     )

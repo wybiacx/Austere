@@ -2,10 +2,10 @@
 
 `~/.austere/setting.json` 把 LLM 的全部配置收进一个文件:API 形状、`base_url`、API key(用环境变量引用)、上下文预算、compact 阈值、模型能力,以及任意要透传给请求的原始参数(如 `extra_body`)。
 
-- 文件**不存在**时,行为与内置默认完全一致(向后兼容),解析器返回 `None`。
+- 文件**不存在**时,使用内置 `deepseek` preset,解析器返回 `None`。
 - 文件**存在但格式错误**时,启动报 `SettingsError`,不会静默降级。
 - 文件**只读一次**(启动时);运行中不支持热切换模型。
-- 同目录的 [`setting.example.json`](./setting.example.json) 是一份可直接 `cp` 到 `~/.austere/setting.json` 的起步模板,复刻了内置 deepseek / openrouter / anthropic 三个 preset。
+- 同目录的 [`setting.example.json`](./setting.example.json) 是一份可直接 `cp` 到 `~/.austere/setting.json` 的起步模板,包含 deepseek / openrouter preset、本地 Chat Completions、Anthropic Messages 示例。
 
 ```bash
 cp doc/setting_json/setting.example.json ~/.austere/setting.json
@@ -23,7 +23,9 @@ uv run python -m austere
   "providers": {
     "<别名>": {
       "type": "chat_completions | anthropic_messages | openai_responses",
-      "base_url": "...",                  // chat_completions 必填;其余可省(走 vendor 默认)
+      "preset": "deepseek | openrouter",  // 可选:复用内置特化 provider;设置后 type 可省
+      "preset_options": {},               // 可选:preset 专属选项
+      "base_url": "...",                  // 普通 chat_completions 必填;preset/其余可省
       "api_key_env": "DEEPSEEK_API_KEY",  // 推荐:环境变量名
       "api_key": "sk-...",                // 可选:内联明文(不推荐)
       "enabled": true,                    // false 则拒绝被选中
@@ -50,11 +52,38 @@ uv run python -m austere
 
 | `type` | 适用 | 说明 |
 |---|---|---|
-| `chat_completions` | DeepSeek、OpenRouter、vLLM/本地、任何 OpenAI Chat Completions 兼容端点 | **必须填 `base_url`** |
+| `chat_completions` | DeepSeek、OpenRouter、vLLM/本地、任何 OpenAI Chat Completions 兼容端点 | 普通 alias **必须填 `base_url`**；`preset` alias 可省 |
 | `anthropic_messages` | Anthropic Messages API | `base_url` 可省,默认 `https://api.anthropic.com` |
 | `openai_responses` | OpenAI Responses API | `base_url` 可省,默认 `https://api.openai.com/v1` |
 
-> ⚠️ 内置 preset 名(`deepseek`/`openrouter`/`local`/`anthropic`/`openai`)是 `--provider` 的另一条路径,**不能**写进 `setting.json` 的 `type`。详见下方[内置 preset 翻译表](#内置-preset-→-adapter-kind-翻译)。
+> ⚠️ 内置 preset 名只有 `deepseek` / `openrouter`,可写在 `preset` 或作为 `--provider`;**不能**写进 `setting.json` 的 `type`。Anthropic、OpenAI、本地端点请用标准 `type` alias。
+
+## `preset` —— 复用内置特化 provider
+
+`preset` 让 setting alias 复用内置 provider 的默认 base URL、API key 回退、默认生成参数和特化 LLM 类,同时仍可定义多个模型别名。
+
+当前支持:
+
+| `preset` | 底层 `type` | 内置默认 |
+|---|---|---|
+| `deepseek` | `chat_completions` | `base_url=https://api.deepseek.com/v1`, `extra_body.thinking.type=enabled`, `reasoning_effort=high` |
+| `openrouter` | `chat_completions` | `base_url=https://openrouter.ai/api/v1`, `extra_body.reasoning.effort=medium`, run-scoped `session_id` |
+
+OpenRouter preset 默认会在每次请求的 `extra_body.session_id` 写入当前 Austere `run.id`:同一 run 稳定,`/resume` 后延续,`/clear` 或新 run 自动变化。这样可以帮助 OpenRouter sticky routing 尽量保持同一供应商,提高 cache hit 率。若你显式写了 `extra_body.session_id`,Austere 会尊重该值;不建议长期全局复用同一个值。
+
+关闭自动 session:
+
+```jsonc
+{
+  "providers": {
+    "openrouter": {
+      "preset": "openrouter",
+      "preset_options": { "openrouter_session": false },
+      "models": { "mini": { "model_name": "openai/gpt-5.4-mini" } }
+    }
+  }
+}
+```
 
 ## 键的四个类别
 
@@ -68,7 +97,7 @@ uv run python -m austere
 - 任何场景都**只判断 key 是否存在,绝不回显内容或长度**。
 
 ### 2. 生成参数(raw 透传给 LLM 请求)
-provider `defaults` 里的生成键 + model `params`,**model 覆盖 provider**(浅合并)。
+provider `defaults` 里的生成键 + model `params`,**model 覆盖 provider**。普通键按整值覆盖;`extra_body` 递归合并,便于保留 OpenRouter/DeepSeek preset 默认值。
 
 这些键会作为生成参数交给对应 adapter 处理:`temperature`、`reasoning_effort`、`extra_body`、`thinking`、`max_tokens`、`output_config` 等。adapter 会丢弃该 API 形状不支持或当前请求不兼容的键,例如 Anthropic Messages 会忽略 `reasoning_effort` 和 `extra_body`,并在 thinking 开启时不发送 `temperature`。
 
@@ -204,23 +233,20 @@ Anthropic Messages API 的思考参数和 OpenAI/DeepSeek/OpenRouter 不同:
 仍然生效的 env 只有两类:
 
 - `*_API_KEY`(鉴权):始终从环境读取。
-- `*_BASE_URL`(传输):仅在**内置 preset / 无别名路径**且文件未设 `base_url` 时作回退。
+- `*_BASE_URL`(传输):`DEEPSEEK_BASE_URL` / `OPENROUTER_BASE_URL` 仅在对应内置 preset 或 preset alias 未设 `base_url` 时作回退;`ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` 是对应标准 adapter 的默认传输回退。
 
 ## 内置 preset → adapter kind 翻译
 
-内置 preset 分支会**自动注入** vendor 专属的生成默认;`setting.json` 的三个 adapter kind **不会**——所以要在 `params` 里**显式写出**这些参数才能复刻同等行为:
+内置 preset 分支会**自动注入** vendor 专属的生成默认;普通 `type` alias **不会**。若想在 `setting.json` 里复用这些默认,优先写 `preset`,不要手动复制。
 
-| 内置 preset | `setting.json` `type` | 需在 `params` 显式写出 |
+| 内置 preset | 推荐写法 | 普通 `type` alias 需要手动写出 |
 |---|---|---|
-| `deepseek` | `chat_completions` | `extra_body.thinking.type = "enabled"`、`reasoning_effort = "high"`、`base_url = ".../v1"` |
-| `openrouter` | `chat_completions` | `extra_body.reasoning.effort = "medium"`、`base_url = ".../api/v1"` |
-| `local` | `chat_completions` | `base_url`(默认 `http://127.0.0.1:8000/v1`) |
-| `anthropic` | `anthropic_messages` | `max_tokens = 64000`;需要思考时可加 `thinking.type = "adaptive"` 和 `output_config.effort = "medium"` |
-| `openai` | `openai_responses` | —(无 vendor 专属默认) |
+| `deepseek` | `preset: "deepseek"` | `extra_body.thinking.type = "enabled"`、`reasoning_effort = "high"`、`base_url = ".../v1"` |
+| `openrouter` | `preset: "openrouter"` | `extra_body.reasoning.effort = "medium"`、`base_url = ".../api/v1"`、run-scoped `session_id` |
 
 `temperature` 例外:`resolve_config` 会先种入 `temperature = 0.3`,再被文件参数覆盖,所以即使不写也是 0.3。Anthropic Messages 普通请求会发送该参数;如果同一请求开启 `thinking.type = "enabled"` 或 `"adaptive"`,adapter 会在发请求前过滤 `temperature`。
 
-[`setting.example.json`](./setting.example.json) 已按上表把 deepseek / openrouter / anthropic 翻译完毕,可直接参考。
+本地 endpoint 使用普通 `chat_completions` alias 并显式写 `base_url` / `api_key`;Anthropic 和 OpenAI 分别使用 `anthropic_messages` / `openai_responses` alias。可直接参考 [`setting.example.json`](./setting.example.json)。
 
 ## SDK
 

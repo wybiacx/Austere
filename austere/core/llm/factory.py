@@ -1,7 +1,6 @@
 from austere.core.llm.anthropic_messages import AnthropicMessagesLLM
 from austere.core.llm.chat_completions_compatible import ChatCompletionsCompatibleLLM
 from austere.core.llm.deepseek import DeepSeekLLM
-from austere.core.llm.local_llm import LocalLLM
 from austere.core.llm.openai_responses import OpenAIResponsesLLM
 from austere.core.llm.openrouter import OpenRouterLLM
 
@@ -15,12 +14,6 @@ class LLMFactory:
             return DeepSeekLLM(model_name=model_name, api_key=api_key, **kwargs)
         elif provider == "openrouter":
             return OpenRouterLLM(model_name=model_name, api_key=api_key, **kwargs)
-        elif provider == "local":
-            return LocalLLM(model_name=model_name, api_key=api_key, **kwargs)
-        elif provider == "anthropic":
-            return AnthropicMessagesLLM(model_name=model_name, api_key=api_key, **kwargs)
-        elif provider == "openai":
-            return OpenAIResponsesLLM(model_name=model_name, api_key=api_key, **kwargs)
         # setting.json adapter kinds (API shapes).
         elif provider == "chat_completions":
             return ChatCompletionsCompatibleLLM(model_name=model_name, api_key=api_key, **kwargs)

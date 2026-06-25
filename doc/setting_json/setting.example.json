@@ -5,8 +5,7 @@
   },
   "providers": {
     "deepseek": {
-      "type": "chat_completions",
-      "base_url": "https://api.deepseek.com/v1",
+      "preset": "deepseek",
       "api_key_env": "DEEPSEEK_API_KEY",
       "enabled": true,
       "defaults": {
@@ -18,26 +17,19 @@
         "pro": {
           "model_name": "deepseek-v4-pro",
           "enabled": true,
-          "params": {
-            "reasoning_effort": "max",
-            "extra_body": { "thinking": { "type": "enabled" } }
-          },
+          "params": { "reasoning_effort": "max" },
           "capabilities": { "vision": false, "context_window": 1000000 }
         },
         "flash": {
           "model_name": "deepseek-v4-flash",
           "enabled": true,
-          "params": {
-            "reasoning_effort": "high",
-            "extra_body": { "thinking": { "type": "enabled" } }
-          },
+          "params": {},
           "capabilities": { "vision": false, "context_window": 1000000 }
         }
       }
     },
     "openrouter": {
-      "type": "chat_completions",
-      "base_url": "https://openrouter.ai/api/v1",
+      "preset": "openrouter",
       "api_key_env": "OPENROUTER_API_KEY",
       "enabled": true,
       "defaults": {
@@ -48,7 +40,24 @@
         "gpt-mini": {
           "model_name": "openai/gpt-5.4-mini",
           "enabled": true,
-          "params": { "extra_body": { "reasoning": { "effort": "medium" } } }
+          "params": {}
+        },
+        "sonnet": {
+          "model_name": "anthropic/claude-sonnet-4",
+          "enabled": true,
+          "params": { "extra_body": { "provider": { "order": ["Anthropic"] } } }
+        }
+      }
+    },
+    "local-chat": {
+      "type": "chat_completions",
+      "base_url": "http://127.0.0.1:8000/v1",
+      "api_key": "not-needed",
+      "enabled": true,
+      "models": {
+        "qwen": {
+          "model_name": "Qwen3.6-27B",
+          "enabled": true
         }
       }
     },

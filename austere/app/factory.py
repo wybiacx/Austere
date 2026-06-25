@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from dotenv import load_dotenv
 
-from austere.app.config import resolve_config, resolve_runtime_settings
+from austere.app.config import resolve_config, resolve_provider_model_selection, resolve_runtime_settings
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.settings_file import load_settings
 from austere.core.orchestration.metadata import require_graph_metadata
@@ -30,7 +30,7 @@ from austere.core.tools.providers import load_mcp_server_configs
 ToolMode = Literal["host", "sandbox"]
 ApprovalSetting = Literal["deny", "fs_auto", "auto"]
 RunStoreSetting = Literal["sqlite", "memory"]
-ProviderSetting = Literal["deepseek", "openrouter", "local", "anthropic", "openai"]
+ProviderSetting = Literal["deepseek", "openrouter"]
 
 
 @dataclass(frozen=True)
@@ -208,8 +208,8 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         load_dotenv(dotenv_path=Path(config.env_file).expanduser(), override=True)
 
     settings = load_settings(config.settings_file) if config.read_settings else None
-    # Selection precedence: explicit provider > setting.json active > built-in deepseek.
-    provider = config.provider or (settings.active_provider if settings else None) or "deepseek"
+    # Selection precedence: explicit provider/model > setting.json active > built-in deepseek.
+    provider, model = resolve_provider_model_selection(config.provider, config.model, settings)
     # Runtime knobs: explicit config field > setting.json (model > provider defaults) > default.
     token_budget, compact_threshold, max_steps = resolve_runtime_settings(
         provider,
@@ -217,10 +217,10 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         compact_threshold=config.compact_threshold,
         max_steps=config.max_steps,
         settings=settings,
-        model=config.model,
+        model=model,
     )
     workspaces = _normalize_workspaces(config.workspace)
-    llm_config = resolve_config(provider, config.model, settings=settings)
+    llm_config = resolve_config(provider, model, settings=settings)
     llm_config = _merge_llm_options(llm_config, config.llm_options)
     policy = build_default_tool_policy()
     policy.approval_mode = _approval_mode(config.approval)

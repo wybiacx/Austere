@@ -53,7 +53,7 @@ async def _started_runtime(tmp_path) -> AgentRuntimeV2:
     workspace.mkdir()
     runtime = AgentRuntimeV2(
         llm_config={
-            "provider": "local",
+            "provider": "chat_completions",
             "model_name": "test",
             "api_key": "not-needed",
             "base_url": "http://127.0.0.1:11434/v1",
@@ -376,7 +376,7 @@ async def test_runtime_rollback_replaces_saved_sqlite_projection_before_resume(t
     assert result.applied is True
     restored = AgentRuntimeV2(
         llm_config={
-            "provider": "local",
+            "provider": "chat_completions",
             "model_name": "test",
             "api_key": "not-needed",
             "base_url": "http://127.0.0.1:11434/v1",
@@ -456,7 +456,7 @@ async def test_runtime_rollback_prunes_future_tool_journal_records(tmp_path):
     assert runtime.tool_journal.get(invocation_id) is None
     restored = AgentRuntimeV2(
         llm_config={
-            "provider": "local",
+            "provider": "chat_completions",
             "model_name": "test",
             "api_key": "not-needed",
             "base_url": "http://127.0.0.1:11434/v1",
@@ -506,7 +506,7 @@ async def test_runtime_load_syncs_memory_to_latest_rollback_result(tmp_path):
     runtime.run_store.save(dirty_snapshot)
     restored = AgentRuntimeV2(
         llm_config={
-            "provider": "local",
+            "provider": "chat_completions",
             "model_name": "test",
             "api_key": "not-needed",
             "base_url": "http://127.0.0.1:11434/v1",

@@ -10,13 +10,13 @@ from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.chat_completions_compatible import (
+    ChatCompletionsCompatibleLLM,
     StreamParseState,
     build_chat_completion_kwargs,
     finish_chat_completion_stream,
     parse_chat_completion_stream_chunk,
 )
 from austere.core.llm.deepseek import DeepSeekLLM
-from austere.core.llm.local_llm import LocalLLM
 from austere.core.llm.messages import (
     LLMToolSchema,
     serialize_llm_message_to_openai_chat,
@@ -98,7 +98,12 @@ def test_phase0_chat_completion_stream_kwargs_add_only_current_stream_options():
     [
         (DeepSeekLLM(model_name="deepseek-test", api_key="not-needed"), "deepseek-test"),
         (OpenRouterLLM(model_name="openrouter-test", api_key="not-needed"), "openrouter-test"),
-        (LocalLLM(model_name="local-test", api_key="not-needed", base_url="http://127.0.0.1/v1"), "local-test"),
+        (
+            ChatCompletionsCompatibleLLM(
+                model_name="local-test", api_key="not-needed", base_url="http://127.0.0.1/v1"
+            ),
+            "local-test",
+        ),
     ],
 )
 async def test_phase0_current_providers_send_chat_completion_wire_shape(llm, expected_model):
@@ -138,6 +143,81 @@ async def test_phase0_current_providers_send_chat_completion_wire_shape(llm, exp
         "stream": True,
         "stream_options": {"include_usage": True},
         "tools": expected_tools,
+    }
+
+
+@pytest.mark.asyncio
+async def test_openrouter_injects_run_scoped_session_without_dropping_reasoning():
+    llm = OpenRouterLLM(
+        model_name="openrouter-test",
+        api_key="not-needed",
+        openrouter_session=True,
+        current_run_id=lambda: "run-123",
+        extra_body={"reasoning": {"effort": "medium"}},
+    )
+    capture = _CaptureClient(
+        stream_chunks=[
+            {"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}], "usage": {"total_tokens": 1}},
+        ],
+        response={"choices": [{"message": {"role": "assistant", "content": "ok"}}], "usage": {"total_tokens": 1}},
+    )
+    llm.client = capture
+
+    await llm.generate([llm_from_dict({"role": "user", "content": "hello"})])
+
+    assert capture.calls[0]["extra_body"] == {
+        "reasoning": {"effort": "medium"},
+        "session_id": "run-123",
+    }
+
+
+@pytest.mark.asyncio
+async def test_openrouter_preserves_explicit_session_id():
+    llm = OpenRouterLLM(
+        model_name="openrouter-test",
+        api_key="not-needed",
+        openrouter_session=True,
+        current_run_id=lambda: "run-123",
+        extra_body={"reasoning": {"effort": "medium"}, "session_id": "manual"},
+    )
+    capture = _CaptureClient(
+        stream_chunks=[],
+        response={"choices": [{"message": {"role": "assistant", "content": "ok"}}], "usage": {"total_tokens": 1}},
+    )
+    llm.client = capture
+
+    await llm.generate([llm_from_dict({"role": "user", "content": "hello"})])
+
+    assert capture.calls[0]["extra_body"] == {
+        "reasoning": {"effort": "medium"},
+        "session_id": "manual",
+    }
+
+
+@pytest.mark.asyncio
+async def test_openrouter_session_disabled_still_deep_merges_extra_body():
+    llm = OpenRouterLLM(
+        model_name="openrouter-test",
+        api_key="not-needed",
+        openrouter_session=False,
+        current_run_id=lambda: "run-123",
+        extra_body={"reasoning": {"effort": "medium"}, "default": True},
+    )
+    capture = _CaptureClient(
+        stream_chunks=[],
+        response={"choices": [{"message": {"role": "assistant", "content": "ok"}}], "usage": {"total_tokens": 1}},
+    )
+    llm.client = capture
+
+    await llm.generate(
+        [llm_from_dict({"role": "user", "content": "hello"})],
+        extra_body={"reasoning": {"exclude": True}, "provider": {"order": ["Anthropic"]}},
+    )
+
+    assert capture.calls[0]["extra_body"] == {
+        "reasoning": {"effort": "medium", "exclude": True},
+        "default": True,
+        "provider": {"order": ["Anthropic"]},
     }
 
 

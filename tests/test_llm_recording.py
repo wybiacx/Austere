@@ -27,7 +27,8 @@ from austere.core.llm.messages import (
     TextBlock,
     serialize_llm_message_to_openai_chat,
 )
-from austere.core.llm.recording import ChatCompletionsRecordingLLM, LLMRecordingConfig
+from austere.core.llm.openrouter import OpenRouterLLM
+from austere.core.llm.recording import ChatCompletionsRecordingLLM, LLMRecordingConfig, _request_metadata
 from tests.llm_helpers import llm_user
 
 _LLM_FIXTURE_DIR = Path(__file__).parent / "fixtures" / "llm"
@@ -438,6 +439,128 @@ def test_recording_llm_inherits_wrapped_capabilities_in_record_mode(tmp_path):
     )
 
     assert llm.capabilities == capabilities
+
+
+@pytest.mark.asyncio
+async def test_recording_llm_record_mode_applies_openrouter_session_kwargs(tmp_path):
+    fixture_dir = tmp_path / "fixtures"
+    wrapped = OpenRouterLLM(
+        model_name="openrouter-model",
+        api_key="not-needed",
+        openrouter_session=True,
+        current_run_id=lambda: "run-record",
+        extra_body={"reasoning": {"effort": "medium"}},
+    )
+    wrapped.client = _FakeClient(
+        [
+            {
+                "choices": [{"delta": {"content": "answer"}, "finish_reason": "stop"}],
+                "usage": {"total_tokens": 4},
+            }
+        ]
+    )
+    llm = ChatCompletionsRecordingLLM(
+        provider="openrouter",
+        model_name="openrouter-model",
+        config=LLMRecordingConfig(
+            mode="record",
+            fixture_name="stream",
+            fixture_dir=fixture_dir,
+        ),
+        wrapped=wrapped,
+    )
+
+    [_ async for _ in llm.generate_stream([llm_user("hello")])]
+
+    call = wrapped.client.chat.completions.calls[0]
+    assert call["extra_body"] == {
+        "reasoning": {"effort": "medium"},
+        "session_id": "run-record",
+    }
+    fixture = json.loads((fixture_dir / "stream.json").read_text(encoding="utf-8"))
+    assert "extra_body" in fixture["entries"][0]["request_summary"]["kwargs_keys"]
+
+
+@pytest.mark.asyncio
+async def test_openrouter_recorded_session_id_does_not_affect_replay_hash(tmp_path):
+    fixture_dir = tmp_path / "fixtures"
+    wrapped = OpenRouterLLM(
+        model_name="openrouter-model",
+        api_key="not-needed",
+        openrouter_session=True,
+        current_run_id=lambda: "record-run",
+        extra_body={"reasoning": {"effort": "medium"}},
+    )
+    wrapped.client = _FakeClient(
+        [
+            {
+                "choices": [{"delta": {"content": "answer"}, "finish_reason": "stop"}],
+                "usage": {"total_tokens": 4},
+            }
+        ]
+    )
+    recorder = ChatCompletionsRecordingLLM(
+        provider="openrouter",
+        model_name="openrouter-model",
+        config=LLMRecordingConfig(mode="record", fixture_name="stream", fixture_dir=fixture_dir),
+        wrapped=wrapped,
+    )
+    [_ async for _ in recorder.generate_stream([llm_user("hello")])]
+
+    replay = ChatCompletionsRecordingLLM(
+        provider="openrouter",
+        model_name="openrouter-model",
+        config=LLMRecordingConfig(mode="replay", fixture_name="stream", fixture_dir=fixture_dir),
+        default_kwargs={"extra_body": {"reasoning": {"effort": "medium"}}},
+    )
+
+    chunks = [chunk async for chunk in replay.generate_stream([llm_user("hello")])]
+
+    assert [chunk.delta_type for chunk in chunks] == ["text", "done"]
+
+
+def test_request_hash_ignores_openrouter_session_id():
+    messages = [{"role": "user", "content": "hello"}]
+    first = _request_metadata(
+        provider="openrouter",
+        model="model",
+        method="generate_stream",
+        messages=messages,
+        tools=None,
+        kwargs={"extra_body": {"reasoning": {"effort": "medium"}, "session_id": "run-a"}},
+    )
+    second = _request_metadata(
+        provider="openrouter",
+        model="model",
+        method="generate_stream",
+        messages=messages,
+        tools=None,
+        kwargs={"extra_body": {"reasoning": {"effort": "medium"}, "session_id": "run-b"}},
+    )
+
+    assert first["request_hash"] == second["request_hash"]
+
+
+def test_request_hash_keeps_non_openrouter_session_id():
+    messages = [{"role": "user", "content": "hello"}]
+    first = _request_metadata(
+        provider="deepseek",
+        model="model",
+        method="generate_stream",
+        messages=messages,
+        tools=None,
+        kwargs={"extra_body": {"session_id": "run-a"}},
+    )
+    second = _request_metadata(
+        provider="deepseek",
+        model="model",
+        method="generate_stream",
+        messages=messages,
+        tools=None,
+        kwargs={"extra_body": {"session_id": "run-b"}},
+    )
+
+    assert first["request_hash"] != second["request_hash"]
 
 
 def test_recording_llm_accepts_explicit_capabilities_in_replay_mode(tmp_path):
@@ -891,7 +1014,12 @@ async def test_runtime_replay_starts_without_provider_api_key(monkeypatch, tmp_p
 async def test_openai_responses_record_replay_is_explicitly_unsupported(monkeypatch, tmp_path):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     runtime = AgentRuntimeV2(
-        llm_config=resolve_config("openai", None, require_api_key=False),
+        llm_config={
+            "provider": "openai_responses",
+            "model_name": "gpt-test",
+            "api_key": "replay-not-needed",
+            "base_url": "https://api.openai.com/v1",
+        },
         instructions=InstructionBundle(),
         llm_recording=LLMRecordingConfig(
             mode="replay",
@@ -901,7 +1029,7 @@ async def test_openai_responses_record_replay_is_explicitly_unsupported(monkeypa
         ),
     )
 
-    with pytest.raises(RuntimeError, match="not supported for openai"):
+    with pytest.raises(RuntimeError, match="not supported for openai_responses"):
         await runtime.start(approval_callback=None)
 
 

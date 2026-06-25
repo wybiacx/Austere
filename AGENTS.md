@@ -36,9 +36,6 @@ uv run python -m austere --resume [RUN_ID|latest]
 uv run python -m austere --tool-mode sandbox
 uv run python -m austere --mcp-config config/mcp.local.json
 uv run python -m austere --provider openrouter
-uv run python -m austere --provider anthropic
-uv run python -m austere --provider openai
-uv run python -m austere --provider local --model Qwen3.6-27B
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 uv run python -m austere --trust
 ```
@@ -52,7 +49,7 @@ After installation, `uv run austere --help` should match
 - Provider keys: `DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`,
   `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, optional `TAVILY_API_KEY`.
 - Provider/base config: `DEEPSEEK_BASE_URL`, `OPENROUTER_BASE_URL`,
-  `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `LOCAL_BASE_URL` (transport fallback when
+  `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL` (transport fallback when
   `base_url` is unset in setting.json), `AUSTERE_PYTHON`.
 - **Parameter-class env vars are abolished**: `DEEPSEEK_THINKING_TYPE`,
   `DEEPSEEK_REASONING_EFFORT`, `OPENROUTER_REASONING_EFFORT`,
@@ -63,9 +60,9 @@ After installation, `uv run austere --help` should match
   enabled.
 - Default models are resolved in `austere.app.config.DEFAULT_MODELS`.
 - `~/.austere/setting.json` (`austere.app.settings_file.load_settings`) defines
-  named provider aliases grouping an API-shape `type`
+  named provider aliases grouping an API-shape `type` or a built-in `preset`
   (`chat_completions|anthropic_messages|openai_responses`; `chat_completions`
-  requires `base_url`), optional `base_url`,
+  requires `base_url` unless using a preset; presets: `deepseek|openrouter`), optional `base_url`,
   `api_key_env`/`api_key`, provider-level `defaults`, and a `models` map. Each model
   has `model_name`, raw `params` (LLM passthrough), optional `capabilities`
   (`ModelCapabilities` fields; only set keys override, unset inherit), and optional
@@ -74,8 +71,10 @@ After installation, `uv run austere --help` should match
   `deepseek`. Parameter precedence: **CLI flag > file > built-in default**; generation
   `params` merge provider `defaults` under model `params`; runtime knobs resolve via
   `resolve_runtime_settings` (per-model > provider `defaults` > built-in, compact
-  default 0.9). Absent file ⇒ `load_settings` returns `None` and behavior matches
-  built-in defaults. An explicitly selected `enabled: false` provider/model is
+  default 0.9). Absent file ⇒ `load_settings` returns `None` and behavior uses
+  built-in `deepseek`; built-in CLI presets are only `deepseek` and `openrouter`.
+  OpenRouter preset injects a run-scoped `extra_body.session_id` unless disabled by
+  `preset_options.openrouter_session=false`. An explicitly selected `enabled: false` provider/model is
   rejected; a configured but unset `api_key_env` (with no inline `api_key`) errors
   instead of falling back to the built-in default key. Only key existence is ever
   surfaced, never the value.

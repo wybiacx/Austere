@@ -35,6 +35,9 @@ def clean_env(monkeypatch):
         "DEEPSEEK_BASE_URL",
         "DEEPSEEK_THINKING_TYPE",
         "DEEPSEEK_REASONING_EFFORT",
+        "OPENROUTER_API_KEY",
+        "OPENROUTER_BASE_URL",
+        "OPENROUTER_REASONING_EFFORT",
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_BASE_URL",
         "ANTHROPIC_EFFORT",
@@ -61,10 +64,22 @@ def test_load_settings_rejects_unknown_provider_type(tmp_path):
         load_settings(path)
 
 
+def test_load_settings_rejects_unknown_provider_preset(tmp_path):
+    path = _write(tmp_path, {"providers": {"p": {"preset": "local", "models": {}}}})
+    with pytest.raises(SettingsError, match="preset"):
+        load_settings(path)
+
+
 def test_load_settings_rejects_active_pointing_at_missing_provider(tmp_path):
     path = _write(tmp_path, {"active": {"provider": "nope"}, "providers": {}})
     with pytest.raises(SettingsError):
         load_settings(path)
+
+
+def test_load_settings_allows_active_builtin_preset(tmp_path):
+    settings = load_settings(_write(tmp_path, {"active": {"provider": "openrouter", "model": "custom-model"}}))
+    assert settings.active_provider == "openrouter"
+    assert settings.active_model == "custom-model"
 
 
 def test_load_settings_rejects_model_without_model_name(tmp_path):
@@ -365,6 +380,148 @@ def test_chat_completions_resolves_base_url_and_dispatch_type(tmp_path, clean_en
     assert config["base_url"] == "https://my-endpoint.test/v1"
     assert config["api_key"] == "secret"
     assert config["temperature"] == 0.4
+
+
+def test_openrouter_preset_can_omit_type_and_base_url(tmp_path, clean_env, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "secret")
+    settings = load_settings(
+        _write(
+            tmp_path,
+            {
+                "active": {"provider": "openrouter", "model": "sonnet"},
+                "providers": {
+                    "openrouter": {
+                        "preset": "openrouter",
+                        "models": {"sonnet": {"model_name": "anthropic/claude-sonnet-4"}},
+                    }
+                },
+            },
+        )
+    )
+
+    config = resolve_config("openrouter", None, settings=settings)
+
+    assert config["provider"] == "openrouter"
+    assert config["model_name"] == "anthropic/claude-sonnet-4"
+    assert config["base_url"] == "https://openrouter.ai/api/v1"
+    assert config["api_key"] == "secret"
+    assert config["extra_body"] == {"reasoning": {"effort": "medium"}}
+    assert config["openrouter_session"] is True
+
+
+def test_openrouter_preset_accepts_matching_type(tmp_path):
+    settings = load_settings(
+        _write(
+            tmp_path,
+            {
+                "providers": {
+                    "or": {
+                        "preset": "openrouter",
+                        "type": "chat_completions",
+                        "models": {"m": {"model_name": "model"}},
+                    }
+                }
+            },
+        )
+    )
+
+    assert settings.provider("or").type == "chat_completions"
+    assert settings.provider("or").preset == "openrouter"
+
+
+def test_openrouter_preset_rejects_mismatched_type(tmp_path):
+    with pytest.raises(SettingsError, match="requires type"):
+        load_settings(
+            _write(
+                tmp_path,
+                {
+                    "providers": {
+                        "or": {
+                            "preset": "openrouter",
+                            "type": "openai_responses",
+                            "models": {"m": {"model_name": "model"}},
+                        }
+                    }
+                },
+            )
+        )
+
+
+def test_openrouter_preset_merges_nested_extra_body(tmp_path, clean_env, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "secret")
+    settings = load_settings(
+        _write(
+            tmp_path,
+            {
+                "providers": {
+                    "or": {
+                        "preset": "openrouter",
+                        "defaults": {"extra_body": {"provider": {"order": ["anthropic"]}}},
+                        "models": {
+                            "sonnet": {
+                                "model_name": "anthropic/claude-sonnet-4",
+                                "params": {"extra_body": {"transforms": ["middle-out"]}},
+                            }
+                        },
+                    }
+                }
+            },
+        )
+    )
+
+    config = resolve_config("or", "sonnet", settings=settings)
+
+    assert config["extra_body"] == {
+        "reasoning": {"effort": "medium"},
+        "provider": {"order": ["anthropic"]},
+        "transforms": ["middle-out"],
+    }
+
+
+def test_openrouter_model_params_can_override_nested_reasoning_effort(
+    tmp_path, clean_env, monkeypatch
+):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "secret")
+    settings = load_settings(
+        _write(
+            tmp_path,
+            {
+                "providers": {
+                    "or": {
+                        "preset": "openrouter",
+                        "models": {
+                            "m": {
+                                "model_name": "model",
+                                "params": {"extra_body": {"reasoning": {"effort": "high"}}},
+                            }
+                        },
+                    }
+                }
+            },
+        )
+    )
+
+    assert resolve_config("or", "m", settings=settings)["extra_body"]["reasoning"]["effort"] == "high"
+
+
+def test_openrouter_session_can_be_disabled(tmp_path, clean_env, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "secret")
+    settings = load_settings(
+        _write(
+            tmp_path,
+            {
+                "providers": {
+                    "or": {
+                        "preset": "openrouter",
+                        "preset_options": {"openrouter_session": False},
+                        "models": {"m": {"model_name": "model"}},
+                    }
+                }
+            },
+        )
+    )
+
+    assert resolve_config("or", "m", settings=settings)["openrouter_session"] is False
 
 
 def test_disabled_provider_is_rejected(tmp_path, clean_env, monkeypatch):

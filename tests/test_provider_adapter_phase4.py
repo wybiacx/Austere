@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from austere.app.cli import build_parser
+import json
+
 from austere.app.config import resolve_config, resolve_model_name, resolve_token_budget
+from austere.app.settings_file import load_settings
 from austere.core.llm.anthropic_messages import build_anthropic_messages_request, serialize_llm_messages_to_anthropic
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.llm.capability_policy import require_vision_capability
@@ -42,17 +44,31 @@ def test_phase4_chat_completions_adapter_has_compatibility_module_name():
     assert llm.capabilities.json_mode is True
 
 
-def test_phase4_openai_responses_config_and_cli_are_registered(monkeypatch):
+def test_phase4_openai_responses_config_alias_is_registered(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
-    args = build_parser().parse_args(["--provider", "openai"])
+    path = tmp_path / "setting.json"
+    path.write_text(
+        json.dumps(
+            {
+                "providers": {
+                    "openai-main": {
+                        "type": "openai_responses",
+                        "api_key_env": "OPENAI_API_KEY",
+                        "models": {"mini": {"model_name": "gpt-5.4-mini"}},
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = load_settings(path)
 
-    config = resolve_config("openai", None)
+    config = resolve_config("openai-main", "mini", settings=settings)
 
-    assert args.provider == "openai"
-    assert resolve_model_name("openai", None) == "gpt-5.4-mini"
-    assert resolve_token_budget("openai", None) == 200_000
-    assert config["provider"] == "openai"
+    assert resolve_model_name("openai-main", "mini", settings=settings) == "gpt-5.4-mini"
+    assert resolve_token_budget("openai-main", None, settings, "mini") == 200_000
+    assert config["provider"] == "openai_responses"
     assert config["api_key"] == "test-key"
     assert config["base_url"] == "https://api.openai.com/v1"
 

@@ -256,12 +256,12 @@ class AgentRuntimeV2:
     def _create_llm(self) -> object:
         recording = self.llm_recording
         if recording is None or not recording.enabled:
-            return LLMFactory.create_llm(**self.llm_config)
+            return LLMFactory.create_llm(**self._llm_config_for_create())
 
         provider = str(self.llm_config["provider"])
         model_name = str(self.llm_config["model_name"])
         kwargs = default_llm_kwargs(self.llm_config)
-        if provider in {"anthropic", "openai"}:
+        if provider not in {"deepseek", "openrouter", "chat_completions"}:
             raise RuntimeError(f"LLM record/replay is not supported for {provider} yet")
         if recording.mode == "replay":
             return ChatCompletionsRecordingLLM(
@@ -275,9 +275,15 @@ class AgentRuntimeV2:
             provider=provider,
             model_name=model_name,
             config=recording,
-            wrapped=LLMFactory.create_llm(**self.llm_config),
+            wrapped=LLMFactory.create_llm(**self._llm_config_for_create()),
             default_kwargs=kwargs,
         )
+
+    def _llm_config_for_create(self) -> dict:
+        config = dict(self.llm_config)
+        if config.get("provider") == "openrouter" and config.get("openrouter_session"):
+            config["current_run_id"] = lambda: self.run.id
+        return config
 
     def _apply_llm_context_window(self) -> None:
         capabilities = getattr(self._llm, "capabilities", None)

@@ -27,6 +27,7 @@ from dotenv import load_dotenv
 from austere.app.config import (
     SUPPORTED_PROVIDERS,
     resolve_config,
+    resolve_provider_model_selection,
     resolve_reasoning_display,
     resolve_runtime_settings,
 )
@@ -238,8 +239,8 @@ async def _run(
     frontend = TerminalFrontend(policy)
 
     settings = load_settings()
-    # Selection precedence: --provider > setting.json active > built-in deepseek.
-    provider = args.provider or (settings.active_provider if settings else None) or "deepseek"
+    # Selection precedence: --provider/--model > setting.json active > built-in deepseek.
+    provider, model = resolve_provider_model_selection(args.provider, args.model, settings)
     # Runtime knobs precedence: CLI arg > setting.json (model > provider defaults) > default.
     token_budget, compact_threshold, max_steps = resolve_runtime_settings(
         provider,
@@ -247,11 +248,11 @@ async def _run(
         compact_threshold=args.compact_threshold,
         max_steps=args.max_steps,
         settings=settings,
-        model=args.model,
+        model=model,
     )
     llm_recording = _llm_recording_config(args)
     llm_config = resolve_config(
-        provider, args.model, settings=settings, require_api_key=not _is_llm_replay(args)
+        provider, model, settings=settings, require_api_key=not _is_llm_replay(args)
     )
     model_name = llm_config["model_name"]
     reasoning_display = resolve_reasoning_display(llm_config)

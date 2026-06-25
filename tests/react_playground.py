@@ -4,7 +4,6 @@
 Usage:
   PYTHONPATH=. uv run python tests/react_playground.py
   PYTHONPATH=. uv run python tests/react_playground.py --provider openrouter
-  PYTHONPATH=. uv run python tests/react_playground.py --provider local --model Qwen3.6-27B
   PYTHONPATH=. uv run python tests/react_playground.py --tools mcp --mcp-config config/mcp.local.json
   PYTHONPATH=. uv run python tests/react_playground.py --token-budget 16000 --compact-threshold 0.8
 

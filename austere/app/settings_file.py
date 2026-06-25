@@ -11,7 +11,8 @@ Structure::
       "providers": {
         "<alias>": {
           "type": "chat_completions|anthropic_messages|openai_responses",
-          "base_url": "...",                    # required for chat_completions
+          "preset": "deepseek|openrouter",
+          "base_url": "...",                    # required for plain chat_completions
           "api_key_env": "DEEPSEEK_API_KEY",   # preferred: env var name
           "api_key": "sk-...",                  # optional inline (discouraged)
           "enabled": true,
@@ -29,9 +30,11 @@ Structure::
 
 ``type`` is the LLM API adapter shape, not a vendor name: ``chat_completions``
 (OpenAI Chat Completions, e.g. DeepSeek / OpenRouter / vLLM), ``anthropic_messages``
-(Anthropic Messages API), or ``openai_responses`` (OpenAI Responses API). Precedence
-is resolved elsewhere (CLI > file > built-in defaults). This module only parses and
-validates the file shape.
+(Anthropic Messages API), or ``openai_responses`` (OpenAI Responses API). ``preset``
+is optional and lets a file alias reuse a built-in provider preset such as
+``openrouter`` while still defining its own model aliases. Precedence is resolved
+elsewhere (CLI > file > built-in defaults). This module only parses and validates
+the file shape.
 """
 
 from __future__ import annotations
@@ -40,6 +43,8 @@ import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from austere.app.provider_presets import BUILTIN_PRESET_TYPES, BUILTIN_PROVIDER_PRESETS
 
 __all__ = [
     "DEFAULT_SETTINGS_PATH",
@@ -77,11 +82,13 @@ class ModelEntry:
 class ProviderEntry:
     alias: str
     type: str
+    preset: str | None = None
     base_url: str | None = None
     api_key_env: str | None = None
     api_key: str | None = None
     enabled: bool = True
     defaults: dict = field(default_factory=dict)
+    preset_options: dict = field(default_factory=dict)
     models: dict[str, ModelEntry] = field(default_factory=dict)
 
     def default_model(self) -> ModelEntry | None:
@@ -140,16 +147,34 @@ def _parse_providers(raw: object, settings_path: Path) -> dict[str, ProviderEntr
         if not isinstance(value, dict):
             raise SettingsError(f"Provider '{alias}' in {settings_path} must be an object")
 
-        ptype = value.get("type")
-        if not isinstance(ptype, str) or ptype.lower() not in _KNOWN_TYPES:
+        preset = _opt_str(value.get("preset"), f"providers.{alias}.preset", settings_path)
+        if preset is not None:
+            preset = preset.lower()
+            if preset not in BUILTIN_PRESET_TYPES:
+                raise SettingsError(
+                    f"Provider '{alias}' has invalid 'preset' {preset!r}; "
+                    f"expected one of {sorted(BUILTIN_PRESET_TYPES)}"
+                )
+
+        raw_type = value.get("type")
+        if raw_type is None and preset is not None:
+            ptype = BUILTIN_PRESET_TYPES[preset]
+        elif isinstance(raw_type, str) and raw_type.lower() in _KNOWN_TYPES:
+            ptype = raw_type.lower()
+        else:
             raise SettingsError(
-                f"Provider '{alias}' has invalid 'type' {ptype!r}; "
+                f"Provider '{alias}' has invalid 'type' {raw_type!r}; "
                 f"expected one of {sorted(_KNOWN_TYPES)}"
             )
-        ptype = ptype.lower()
+
+        if preset is not None and ptype != BUILTIN_PRESET_TYPES[preset]:
+            raise SettingsError(
+                f"Provider '{alias}' preset '{preset}' requires type "
+                f"'{BUILTIN_PRESET_TYPES[preset]}', got '{ptype}'"
+            )
 
         base_url = _opt_str(value.get("base_url"), f"providers.{alias}.base_url", settings_path)
-        if ptype == "chat_completions" and not base_url:
+        if ptype == "chat_completions" and preset is None and not base_url:
             raise SettingsError(
                 f"Provider '{alias}' of type 'chat_completions' requires a 'base_url' "
                 f"in {settings_path}"
@@ -158,6 +183,7 @@ def _parse_providers(raw: object, settings_path: Path) -> dict[str, ProviderEntr
         providers[alias] = ProviderEntry(
             alias=alias,
             type=ptype,
+            preset=preset,
             base_url=base_url,
             api_key_env=_opt_str(
                 value.get("api_key_env"), f"providers.{alias}.api_key_env", settings_path
@@ -166,6 +192,9 @@ def _parse_providers(raw: object, settings_path: Path) -> dict[str, ProviderEntr
             enabled=_as_bool(value.get("enabled", True), f"providers.{alias}.enabled", settings_path),
             defaults=_as_dict(
                 value.get("defaults", {}), f"providers.{alias}.defaults", settings_path
+            ),
+            preset_options=_as_dict(
+                value.get("preset_options", {}), f"providers.{alias}.preset_options", settings_path
             ),
             models=_parse_models(value.get("models"), alias, settings_path),
         )
@@ -220,16 +249,21 @@ def _parse_active(
     provider = _opt_str(raw.get("provider"), "active.provider", settings_path)
     model = _opt_str(raw.get("model"), "active.model", settings_path)
 
-    if provider is not None and provider not in providers:
+    if (
+        provider is not None
+        and provider not in providers
+        and provider.lower() not in BUILTIN_PROVIDER_PRESETS
+    ):
         raise SettingsError(
-            f"active.provider '{provider}' is not defined under 'providers' in {settings_path}"
+            f"active.provider '{provider}' is not defined under 'providers' "
+            f"and is not a built-in preset in {settings_path}"
         )
     if model is not None:
         if provider is None:
             raise SettingsError(
                 f"active.model '{model}' set without active.provider in {settings_path}"
             )
-        if model not in providers[provider].models:
+        if provider in providers and model not in providers[provider].models:
             raise SettingsError(
                 f"active.model '{model}' is not defined under provider '{provider}' in {settings_path}"
             )

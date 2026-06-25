@@ -31,7 +31,9 @@ from austere.core.llm.chat_completions_compatible import (
 from austere.core.llm.messages import ImageBlock, LLMMessage, LLMToolSchema
 
 SCHEMA_VERSION = 1
-_CONTROL_KEYS = frozenset({"provider", "model_name", "api_key", "base_url"})
+_CONTROL_KEYS = frozenset(
+    {"provider", "model_name", "api_key", "base_url", "openrouter_session", "current_run_id"}
+)
 
 
 @dataclass(frozen=True)
@@ -100,7 +102,7 @@ class ChatCompletionsRecordingLLM(BaseLLM):
             messages=messages,
             tools=tools,
             default_kwargs=self.wrapped.kwargs if self.wrapped is not None else self.kwargs,
-            call_kwargs=kwargs,
+            call_kwargs=_prepare_wrapped_call_kwargs(self.wrapped, kwargs),
             capabilities=self.capabilities,
         )
         if self.config.mode == "replay":
@@ -124,7 +126,7 @@ class ChatCompletionsRecordingLLM(BaseLLM):
             messages=messages,
             tools=tools,
             default_kwargs=self.wrapped.kwargs if self.wrapped is not None else self.kwargs,
-            call_kwargs=kwargs,
+            call_kwargs=_prepare_wrapped_call_kwargs(self.wrapped, kwargs),
             capabilities=self.capabilities,
             stream=True,
         )
@@ -220,6 +222,13 @@ def default_llm_kwargs(llm_config: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in llm_config.items() if key not in _CONTROL_KEYS}
 
 
+def _prepare_wrapped_call_kwargs(wrapped: BaseLLM | None, kwargs: dict[str, Any]) -> dict[str, Any]:
+    prepare = getattr(wrapped, "_prepare_call_kwargs", None)
+    if prepare is None:
+        return kwargs
+    return prepare(kwargs)
+
+
 def _prepare_chat_completion_recording_request(
     *,
     provider: str,
@@ -278,21 +287,37 @@ def _request_metadata(
     call_kwargs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     request_kwargs = kwargs if kwargs is not None else {**(default_kwargs or {}), **(call_kwargs or {})}
+    stable_kwargs = _stable_request_kwargs(provider, request_kwargs)
     request = {
         "method": method,
         "provider": provider,
         "model": model,
         "messages": messages,
         "tools": tools,
-        "kwargs": request_kwargs,
+        "kwargs": stable_kwargs,
     }
     return {
         "provider": provider,
         "model": model,
         "method": method,
         "request_hash": _hash_json(request),
-        "request_summary": _request_summary(messages, tools, request["kwargs"]),
+        "request_summary": _request_summary(messages, tools, stable_kwargs),
     }
+
+
+def _stable_request_kwargs(provider: str, kwargs: dict[str, Any]) -> dict[str, Any]:
+    if provider.lower() != "openrouter":
+        return kwargs
+    stable = dict(kwargs)
+    extra_body = stable.get("extra_body")
+    if isinstance(extra_body, dict) and "session_id" in extra_body:
+        stable_extra_body = dict(extra_body)
+        stable_extra_body.pop("session_id", None)
+        if stable_extra_body:
+            stable["extra_body"] = stable_extra_body
+        else:
+            stable.pop("extra_body", None)
+    return stable
 
 
 def _request_summary(messages: list[dict], tools: list[dict] | None, kwargs: dict[str, Any]) -> dict[str, Any]:

@@ -94,6 +94,7 @@ def isolate_default_settings_path(monkeypatch, tmp_path):
         "austere.app.settings_file.DEFAULT_SETTINGS_PATH",
         tmp_path / "missing-setting.json",
     )
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
 
 
 def test_import_austere_does_not_import_tui():
@@ -117,7 +118,7 @@ def test_import_austere_does_not_import_tui():
 async def test_ask_returns_structured_result(monkeypatch):
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _FinalOnlyLLM()))
 
-    result = await austere.ask("hello", provider="local", run_store="memory")
+    result = await austere.ask("hello", provider="deepseek", run_store="memory")
 
     assert isinstance(result, austere.AskResult)
     assert result.answer == "ok"
@@ -131,7 +132,7 @@ async def test_client_reuses_run_and_memory(monkeypatch):
     llm = _CountingLLM()
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
 
-    async with austere.Client(provider="local", run_store="memory") as client:
+    async with austere.Client(provider="deepseek", run_store="memory") as client:
         first = await client.ask("first")
         second = await client.ask("second")
 
@@ -149,7 +150,7 @@ async def test_client_ask_with_image_attachment_pipeline(monkeypatch, tmp_path):
     llm = _CaptureMessagesLLM()
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
 
-    async with austere.Client(provider="local", run_store="memory") as client:
+    async with austere.Client(provider="deepseek", run_store="memory") as client:
         result = await client.ask("describe", attachments=[image_path])
         runtime = client._runtime
         assert runtime is not None
@@ -179,7 +180,7 @@ async def test_client_ask_rejects_non_image_attachment(monkeypatch, tmp_path):
     document_path.write_text("hello", encoding="utf-8")
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _CaptureMessagesLLM()))
 
-    async with austere.Client(provider="local", run_store="memory") as client:
+    async with austere.Client(provider="deepseek", run_store="memory") as client:
         with pytest.raises(AustereExecutionError, match="only image attachments are supported"):
             await client.ask("read this", attachments=[document_path])
 
@@ -188,7 +189,7 @@ async def test_client_ask_rejects_non_image_attachment(monkeypatch, tmp_path):
 async def test_default_approval_denies_risky_tools(monkeypatch, tmp_path):
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _WriteToolLLM()))
 
-    result = await austere.ask("write a file", provider="local", workspace=tmp_path, run_store="memory")
+    result = await austere.ask("write a file", provider="deepseek", workspace=tmp_path, run_store="memory")
 
     assert result.status == "stopped"
     assert result.tool_calls[0].name == "write_file"
@@ -201,7 +202,7 @@ async def test_client_turn_with_denied_tool_does_not_reuse_previous_answer(monke
     llm = _AnswerThenWriteToolLLM()
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
 
-    async with austere.Client(provider="local", workspace=tmp_path, run_store="memory") as client:
+    async with austere.Client(provider="deepseek", workspace=tmp_path, run_store="memory") as client:
         first = await client.ask("first")
         second = await client.ask("write a file")
 
@@ -215,10 +216,10 @@ async def test_client_turn_with_denied_tool_does_not_reuse_previous_answer(monke
 
 def test_headless_runtime_maps_approval_mode(tmp_path):
     fs_auto = build_headless_runtime(
-        HeadlessRuntimeConfig(provider="local", workspace=tmp_path, run_store="memory", approval="fs_auto")
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", approval="fs_auto")
     )
     auto = build_headless_runtime(
-        HeadlessRuntimeConfig(provider="local", workspace=tmp_path, run_store="memory", approval="auto")
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", approval="auto")
     )
 
     assert fs_auto.policy.approval_mode == ApprovalMode.FS_AUTO
@@ -344,7 +345,7 @@ def test_headless_runtime_llm_options_override_file_params(monkeypatch, tmp_path
 
 def test_headless_runtime_can_disable_memory(tmp_path):
     runtime = build_headless_runtime(
-        HeadlessRuntimeConfig(provider="local", workspace=tmp_path, run_store="memory", memory_enabled=False)
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", memory_enabled=False)
     )
 
     rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
@@ -355,15 +356,29 @@ def test_headless_runtime_can_disable_memory(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("provider", "env_name"),
+    ("provider_alias", "adapter_type", "env_name", "expected_budget"),
     [
-        ("anthropic", "ANTHROPIC_API_KEY"),
-        ("openai", "OPENAI_API_KEY"),
+        ("anthropic-main", "anthropic_messages", "ANTHROPIC_API_KEY", 1_000_000),
+        ("openai-main", "openai_responses", "OPENAI_API_KEY", 200_000),
     ],
 )
-async def test_headless_runtime_starts_with_multimodal_providers(monkeypatch, tmp_path, provider, env_name):
+async def test_headless_runtime_starts_with_multimodal_provider_aliases(
+    monkeypatch, tmp_path, provider_alias, adapter_type, env_name, expected_budget
+):
     captured = {}
     monkeypatch.setenv(env_name, "test-key")
+    settings_path = _write_settings(
+        tmp_path,
+        {
+            "providers": {
+                provider_alias: {
+                    "type": adapter_type,
+                    "api_key_env": env_name,
+                    "models": {"m": {"model_name": "model"}},
+                }
+            }
+        },
+    )
 
     def fake_create_llm(**kwargs):
         captured.update(kwargs)
@@ -372,17 +387,16 @@ async def test_headless_runtime_starts_with_multimodal_providers(monkeypatch, tm
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(fake_create_llm))
     runtime = build_headless_runtime(
         HeadlessRuntimeConfig(
-            provider=provider,
+            provider=provider_alias,
             workspace=tmp_path,
             run_store="memory",
-            read_settings=False,
+            settings_file=settings_path,
         )
     )
 
     await runtime.start(approval_callback=None)
     try:
-        assert captured["provider"] == provider
-        expected_budget = 1_000_000 if provider == "anthropic" else 200_000
+        assert captured["provider"] == adapter_type
         assert runtime.token_budget == expected_budget
     finally:
         await runtime.close()
@@ -398,7 +412,7 @@ def test_headless_runtime_merges_llm_options(monkeypatch, tmp_path):
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(fake_create_llm))
     runtime = build_headless_runtime(
         HeadlessRuntimeConfig(
-            provider="local",
+            provider="deepseek",
             workspace=tmp_path,
             run_store="memory",
             llm_options={"reasoning_effort": "low", "temperature": 0.1},
@@ -409,11 +423,81 @@ def test_headless_runtime_merges_llm_options(monkeypatch, tmp_path):
     assert runtime.llm_config["temperature"] == 0.1
 
 
+@pytest.mark.asyncio
+async def test_openrouter_runtime_session_tracks_current_run(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    captured = {}
+
+    def fake_create_llm(**kwargs):
+        captured.update(kwargs)
+        return _FinalOnlyLLM()
+
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(fake_create_llm))
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="openrouter", workspace=tmp_path, run_store="memory")
+    )
+
+    await runtime.start(approval_callback=None)
+    try:
+        first_run_id = runtime.run.id
+        assert captured["openrouter_session"] is True
+        assert captured["current_run_id"]() == first_run_id
+
+        runtime.clear_history()
+        assert runtime.run.id != first_run_id
+        assert captured["current_run_id"]() == runtime.run.id
+
+        runtime.run_store.save(runtime.snapshot())
+        second_run_id = runtime.run.id
+        runtime.clear_history()
+        runtime.load_run(second_run_id)
+        assert captured["current_run_id"]() == second_run_id
+    finally:
+        await runtime.close()
+
+
+@pytest.mark.asyncio
+async def test_openrouter_runtime_session_can_be_disabled(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    captured = {}
+    settings_path = _write_settings(
+        tmp_path,
+        {
+            "providers": {
+                "or": {
+                    "preset": "openrouter",
+                    "preset_options": {"openrouter_session": False},
+                    "models": {"m": {"model_name": "openrouter-model"}},
+                }
+            }
+        },
+    )
+
+    def fake_create_llm(**kwargs):
+        captured.update(kwargs)
+        return _FinalOnlyLLM()
+
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(fake_create_llm))
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="or", model="m", workspace=tmp_path, run_store="memory", settings_file=settings_path
+        )
+    )
+
+    await runtime.start(approval_callback=None)
+    try:
+        assert captured["provider"] == "openrouter"
+        assert captured["openrouter_session"] is False
+        assert "current_run_id" not in captured
+    finally:
+        await runtime.close()
+
+
 def test_headless_runtime_rejects_control_keys_in_llm_options(tmp_path):
     with pytest.raises(ValueError, match="llm_options cannot override api_key"):
         build_headless_runtime(
             HeadlessRuntimeConfig(
-                provider="local",
+                provider="deepseek",
                 workspace=tmp_path,
                 run_store="memory",
                 llm_options={"api_key": "not-allowed"},
@@ -433,7 +517,7 @@ async def test_sdk_ask_passes_llm_options(monkeypatch, tmp_path):
 
     await austere.ask(
         "hello",
-        provider="local",
+        provider="deepseek",
         workspace=tmp_path,
         run_store="memory",
         llm_options={"reasoning_effort": "medium"},
@@ -448,7 +532,7 @@ def test_workspace_does_not_change_cwd_and_updates_metadata(tmp_path):
     other.mkdir()
 
     runtime = build_headless_runtime(
-        HeadlessRuntimeConfig(provider="local", workspace=[tmp_path, other], run_store="memory")
+        HeadlessRuntimeConfig(provider="deepseek", workspace=[tmp_path, other], run_store="memory")
     )
 
     assert Path.cwd() == cwd

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from typing import Any
 
+from austere.app.provider_presets import BUILTIN_PROVIDER_PRESETS
 from austere.app.settings_file import ProviderEntry, Settings, resolve_api_key
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.prompts.catalog import ROLE_PROMPT
@@ -17,12 +19,13 @@ __all__ = [
     "ROLE_PROMPT",
     "resolve_config",
     "resolve_model_name",
+    "resolve_provider_model_selection",
     "resolve_reasoning_display",
     "resolve_runtime_settings",
     "resolve_token_budget",
 ]
 
-SUPPORTED_PROVIDERS = ("deepseek", "openrouter", "local", "anthropic", "openai")
+SUPPORTED_PROVIDERS = BUILTIN_PROVIDER_PRESETS
 
 # Default fraction of the token budget at which compact triggers, used when
 # neither the CLI nor setting.json specifies one.
@@ -31,18 +34,12 @@ DEFAULT_COMPACT_THRESHOLD = 0.9
 DEFAULT_MODELS = {
     "deepseek": "deepseek-v4-pro",
     "openrouter": "openai/gpt-5.4-mini",
-    "local": "Qwen3.6-27B",
-    "anthropic": "claude-sonnet-4-5",
-    "openai": "gpt-5.4-mini",
 }
 
 DEFAULT_TOKEN_BUDGETS = {
     # Built-in provider presets (CLI --provider / no-file path).
     "deepseek": 1_000_000,
     "openrouter": 200_000,
-    "local": 200_000,
-    "anthropic": 1_000_000,
-    "openai": 200_000,
     # setting.json adapter kinds (file aliases); used when the alias omits
     # token_budget in both model and provider defaults.
     "chat_completions": 200_000,
@@ -69,6 +66,7 @@ class _Selection:
     compact_threshold: float | None = None
     max_steps: int | None = None
     capabilities: ModelCapabilities | None = None
+    openrouter_session: bool = False
 
 
 def _resolve_selection(provider: str, model: str | None, settings: Settings | None) -> _Selection:
@@ -84,7 +82,28 @@ def _resolve_selection(provider: str, model: str | None, settings: Settings | No
     ptype = provider.lower()
     if ptype not in DEFAULT_MODELS:
         raise ValueError(f"Unknown provider: {provider}")
-    return _Selection(type=ptype, model_name=model or DEFAULT_MODELS[ptype])
+    return _Selection(
+        type=ptype,
+        model_name=model or DEFAULT_MODELS[ptype],
+        openrouter_session=ptype == "openrouter",
+    )
+
+
+def resolve_provider_model_selection(
+    explicit_provider: str | None,
+    explicit_model: str | None,
+    settings: Settings | None,
+) -> tuple[str, str | None]:
+    """Resolve provider/model names before full config resolution.
+
+    ``active.model`` is a model alias for file providers and a raw model name
+    for built-in presets. Explicit CLI/SDK values always win.
+    """
+    provider = explicit_provider or (settings.active_provider if settings else None) or "deepseek"
+    model = explicit_model
+    if model is None and settings is not None and settings.active_provider == provider:
+        model = settings.active_model
+    return provider, model
 
 
 def _resolve_file_selection(
@@ -120,7 +139,7 @@ def _resolve_file_selection(
     gen_defaults = {
         k: v for k, v in entry.defaults.items() if k not in _RUNTIME_KEYS and k != "capabilities"
     }
-    merged = {**gen_defaults, **model_entry.params}
+    merged = _merge_generation_params(gen_defaults, model_entry.params)
 
     # Runtime params: per-model override > provider defaults.
     token_budget = (
@@ -142,7 +161,7 @@ def _resolve_file_selection(
     capabilities = ModelCapabilities(**model_entry.capabilities) if model_entry.capabilities else None
 
     return _Selection(
-        type=entry.type,
+        type=entry.preset or entry.type,
         model_name=model_entry.model_name,
         base_url_override=entry.base_url,
         api_key=api_key,
@@ -153,10 +172,44 @@ def _resolve_file_selection(
         compact_threshold=compact_threshold,
         max_steps=max_steps,
         capabilities=capabilities,
+        openrouter_session=_openrouter_session_enabled(entry),
     )
 
 
 _RUNTIME_KEYS = ("token_budget", "compact_threshold", "max_steps")
+
+
+def _openrouter_session_enabled(entry: ProviderEntry) -> bool:
+    if entry.preset != "openrouter":
+        return False
+    value = entry.preset_options.get("openrouter_session")
+    if value is None:
+        return True
+    if not isinstance(value, bool):
+        raise ValueError(f"openrouter_session for provider '{entry.alias}' must be a boolean")
+    return value
+
+
+def _merge_generation_params(*sources: dict[str, Any]) -> dict[str, Any]:
+    merged: dict[str, Any] = {}
+    for source in sources:
+        for key, value in source.items():
+            if key == "extra_body" and isinstance(value, dict) and isinstance(merged.get(key), dict):
+                merged[key] = _deep_merge_dicts(merged[key], value)
+            else:
+                merged[key] = value
+    return merged
+
+
+def _deep_merge_dicts(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    result = dict(base)
+    for key, value in override.items():
+        existing = result.get(key)
+        if isinstance(existing, dict) and isinstance(value, dict):
+            result[key] = _deep_merge_dicts(existing, value)
+        else:
+            result[key] = value
+    return result
 
 
 def _defaults_int(defaults: dict, key: str, alias: str) -> int | None:
@@ -229,12 +282,6 @@ def _env_api_key(provider_type: str) -> str | None:
         return os.getenv("DEEPSEEK_API_KEY")
     if provider_type == "openrouter":
         return os.getenv("OPENROUTER_API_KEY")
-    if provider_type == "local":
-        return "not-needed"
-    if provider_type == "anthropic":
-        return os.getenv("ANTHROPIC_API_KEY")
-    if provider_type == "openai":
-        return os.getenv("OPENAI_API_KEY")
     # Adapter kinds (file aliases): only the vendor-specific shapes have a
     # canonical env var; chat_completions has none, so the alias must declare an
     # api_key_env or inline api_key.
@@ -291,44 +338,19 @@ def resolve_config(
         "api_key": api_key,
         "temperature": 0.3,
     }
-    for key, value in file_params.items():
-        llm_config[key] = value
 
     if provider_type == "openrouter":
         llm_config["base_url"] = (
             selection.base_url_override or os.getenv("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1"
         )
-        if "extra_body" not in file_params:
-            llm_config["extra_body"] = {"reasoning": {"effort": "medium"}}
+        llm_config["extra_body"] = {"reasoning": {"effort": "medium"}}
+        llm_config["openrouter_session"] = selection.openrouter_session
     elif provider_type == "deepseek":
         llm_config["base_url"] = (
             selection.base_url_override or os.getenv("DEEPSEEK_BASE_URL") or "https://api.deepseek.com/v1"
         )
-        if "extra_body" not in file_params:
-            thinking_type = "enabled"
-            llm_config["extra_body"] = {"thinking": {"type": thinking_type}}
-        else:
-            extra_body = file_params["extra_body"]
-            thinking = extra_body.get("thinking") if isinstance(extra_body, dict) else None
-            thinking_type = thinking.get("type") if isinstance(thinking, dict) else "enabled"
-        if thinking_type == "disabled":
-            llm_config.pop("reasoning_effort", None)
-        elif "reasoning_effort" not in file_params:
-            llm_config["reasoning_effort"] = "high"
-    elif provider_type == "local":
-        llm_config["base_url"] = (
-            selection.base_url_override or os.getenv("LOCAL_BASE_URL") or "http://127.0.0.1:8000/v1"
-        )
-    elif provider_type == "anthropic":
-        llm_config["base_url"] = (
-            selection.base_url_override or os.getenv("ANTHROPIC_BASE_URL") or "https://api.anthropic.com"
-        )
-        if "max_tokens" not in file_params:
-            llm_config["max_tokens"] = 64000
-    elif provider_type == "openai":
-        llm_config["base_url"] = (
-            selection.base_url_override or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1"
-        )
+        llm_config["extra_body"] = {"thinking": {"type": "enabled"}}
+        llm_config["reasoning_effort"] = "high"
     # setting.json adapter kinds: base_url comes from the file (chat_completions
     # has no sensible default and is required); no vendor-specific generation
     # defaults are injected — tune everything through the model's params.
@@ -344,6 +366,15 @@ def resolve_config(
         llm_config["base_url"] = (
             selection.base_url_override or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1"
         )
+
+    llm_config = _merge_generation_params(llm_config, file_params)
+
+    if provider_type == "deepseek":
+        extra_body = llm_config.get("extra_body")
+        thinking = extra_body.get("thinking") if isinstance(extra_body, dict) else None
+        thinking_type = thinking.get("type") if isinstance(thinking, dict) else "enabled"
+        if thinking_type == "disabled":
+            llm_config.pop("reasoning_effort", None)
 
     if selection.capabilities is not None:
         llm_config["capabilities"] = selection.capabilities

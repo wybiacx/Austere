@@ -25,7 +25,6 @@ uv run python -m austere --resume [RUN_ID|latest]       # load a run; executable
 uv run python -m austere --tool-mode sandbox            # built-in tools in sandbox mode
 uv run python -m austere --mcp-config config/mcp.local.json    # add external MCP servers
 uv run python -m austere --provider openrouter
-uv run python -m austere --provider local --model Qwen3.6-27B
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 ```
 
