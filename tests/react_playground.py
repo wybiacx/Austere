@@ -49,15 +49,15 @@ from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
 from austere.core.tools import ToolApprovalResult
-from austere.core.tools.builtins import ALL_BUILTIN_TOOL_NAMES, build_local_provider
-from austere.core.tools.executor import ToolExecutor
-from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
+from austere.core.tools.contracts.provider import ToolProvider
+from austere.core.tools.flow.executor import ToolExecutor
+from austere.core.tools.flow.policy import PolicyDecision, PolicyRule, PolicySet
+from austere.core.tools.implementations.builtins import ALL_BUILTIN_TOOL_NAMES, build_local_provider
 from austere.core.tools.providers import (
     RiskLevel,
     build_mcp_provider,
     load_mcp_server_configs,
 )
-from austere.core.tools.providers.base import ToolProvider
 
 _THINKING = "\033[2m\033[48;5;235m"
 _TOOL_CALL = "\033[33m"

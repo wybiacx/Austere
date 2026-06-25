@@ -12,11 +12,11 @@
 
 | # | 文件 | 操作 |
 |---|---|---|
-| 1 | `austere/core/tools/providers/base.py` | 修改，`ToolDefinition` 新增 `resolve_risk` 与 `resolver_only_args` 字段 |
+| 1 | `austere/core/tools/contracts/provider.py` | 修改，`ToolDefinition` 新增 `resolve_risk` 与 `resolver_only_args` 字段 |
 | 2 | `austere/core/tools/providers/local.py` | 修改，`register()` 新增 `resolve_risk` 与 `resolver_only_args` 参数 |
-| 3 | `austere/core/tools/executor.py` | 修改，`_enrich_invocation()` 调用 `resolve_risk`，provider invoke 前剥离 resolver-only 参数 |
-| 4 | `austere/core/tools/execution/command_risk.py` | 新建，`PREFIX_RISK_MAP` + 验证函数 + bash 适配回调 |
-| 5 | `austere/core/tools/execution/provider.py` | 修改，bash/shell 注册传入回调，schema 新增 `prefix` |
+| 3 | `austere/core/tools/flow/executor.py` | 修改，`_enrich_invocation()` 调用 `resolve_risk`，provider invoke 前剥离 resolver-only 参数 |
+| 4 | `austere/core/tools/implementations/shell/command_risk.py` | 新建，`PREFIX_RISK_MAP` + 验证函数 + bash 适配回调 |
+| 5 | `austere/core/tools/implementations/shell/provider.py` | 修改，bash/shell 注册传入回调，schema 新增 `prefix` |
 | 6 | `austere/core/agents/plannable_react.py` | 修改，`ReadOnlyPlanningProvider.list()` 排除动态风险工具 |
 | 7 | `tests/test_command_risk.py` / `tests/test_m0.py` | 新增纯函数测试与 executor/provider 集成测试 |
 
@@ -191,12 +191,12 @@ Phase 1 的专用 git 工具（无 `resolve_risk`，纯 `READS_FS`）不受影�
 
 ## `command_risk.py` 实现
 
-文件：`austere/core/tools/execution/command_risk.py`
+文件：`austere/core/tools/implementations/shell/command_risk.py`
 
 ### PREFIX_RISK_MAP
 
 ```python
-from austere.core.tools.providers.base import RiskLevel
+from austere.core.tools.contracts.provider import RiskLevel
 
 PREFIX_RISK_MAP: dict[str, RiskLevel] = {
     # ── Python ──
@@ -567,7 +567,7 @@ uv run ruff check .
 
 # 4. 手动验证
 uv run python -c "
-from austere.core.tools.execution.command_risk import (
+from austere.core.tools.implementations.shell.command_risk import (
     resolve_command_risk, _is_simple_command, _prefix_matches_tokens,
 )
 # 参数级分类: pip list 普通查询 READS_FS，联网查询 NETWORK

@@ -20,7 +20,7 @@ from austere.core.orchestration.nodes.llm_node import (
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.interrupts import InterruptMessage, InterruptReason, InterruptStateKey
 from austere.core.runtime.step import Usage
-from austere.core.tools.call import ToolCall
+from austere.core.tools.contracts.call import ToolCall
 
 
 class LLMStructNode:

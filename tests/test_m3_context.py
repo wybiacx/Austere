@@ -17,10 +17,10 @@ from austere.core.prompts.model import PromptLayer
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.run import Run
-from austere.core.tools.executor import ToolExecutor
-from austere.core.tools.observation import ToolObservation
+from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
-from austere.core.tools.result import ToolResult
 from tests.llm_helpers import llm_assistant, llm_from_dict, llm_text, llm_user
 
 # ── HistoryStore summary ──────────────────────────────────────────────────────

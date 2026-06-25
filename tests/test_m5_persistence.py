@@ -34,10 +34,10 @@ from austere.core.persistence.snapshot import RunSnapshot
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
-from austere.core.tools.call import ToolCall
-from austere.core.tools.journal import ToolInvocationRecord
-from austere.core.tools.observation import ToolObservation
-from austere.core.tools.result import ToolResult
+from austere.core.tools.contracts.call import ToolCall
+from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.flow.journal import ToolInvocationRecord
 from tests.llm_helpers import llm_from_dict
 
 

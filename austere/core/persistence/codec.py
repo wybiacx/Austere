@@ -24,9 +24,9 @@ from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapsh
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run, RunState
 from austere.core.runtime.step import Step, StepOutput, Usage
-from austere.core.tools.call import ToolCall
-from austere.core.tools.observation import ToolObservation
-from austere.core.tools.result import ToolResult
+from austere.core.tools.contracts.call import ToolCall
+from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.tools.contracts.result import ToolResult
 
 _ENCODING_KEY = "__austere.core_persistence_encoding__"
 

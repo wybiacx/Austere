@@ -6,10 +6,10 @@ from austere.core.context.window import ContextWindow
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
-from austere.core.tools.journal import ToolInvocationRecord, ToolInvocationStatus
-from austere.core.tools.observation import ToolObservation
+from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.providers import RiskLevel
-from austere.core.tools.result import ToolResult
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.renderer import print_banner, print_info, print_run_replay, print_stats
 from tests.llm_helpers import llm_from_dict

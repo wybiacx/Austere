@@ -15,7 +15,7 @@ from austere.core.orchestration.spec import CompiledGraph
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run, RunState
 from austere.core.runtime.step import Step, StepOutput
-from austere.core.tools.observation import ToolObservation
+from austere.core.tools.contracts.observation import ToolObservation
 
 
 class GraphEngine:

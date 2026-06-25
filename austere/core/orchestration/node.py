@@ -11,8 +11,8 @@ from austere.core.llm.messages import LLMMessage
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.run import RunState
 from austere.core.runtime.step import Usage
-from austere.core.tools.call import ToolCall
-from austere.core.tools.observation import ToolObservation
+from austere.core.tools.contracts.call import ToolCall
+from austere.core.tools.contracts.observation import ToolObservation
 
 
 @dataclass

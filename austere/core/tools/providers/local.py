@@ -6,9 +6,9 @@ from collections.abc import Callable
 from typing import Any
 
 from austere.core.artifacts import Artifact
-from austere.core.tools.preview import ToolPreflight, ToolPreview
-from austere.core.tools.providers.base import RiskLevel, ToolDefinition, ToolProvider
-from austere.core.tools.result import ToolResult
+from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
+from austere.core.tools.contracts.provider import RiskLevel, ToolDefinition, ToolProvider
+from austere.core.tools.contracts.result import ToolResult
 
 
 class LocalToolProvider(ToolProvider):

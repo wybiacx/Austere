@@ -9,7 +9,7 @@ from austere.core.orchestration.nodes import ContextGateNode, HumanNode, LLMNode
 from austere.core.orchestration.spec import CompiledGraph
 from austere.core.prompts.profiles import compact_profile, react_profile
 from austere.core.runtime.run import Run
-from austere.core.tools.executor import ToolExecutor
+from austere.core.tools.flow.executor import ToolExecutor
 
 
 def _gate_route(_run: Run, _current: str, result) -> str:

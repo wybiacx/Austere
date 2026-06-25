@@ -10,8 +10,8 @@ from mcp.client.sse import sse_client
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
-from austere.core.tools.providers.base import RiskLevel, ToolDefinition, ToolProvider
-from austere.core.tools.result import ToolResult
+from austere.core.tools.contracts.provider import RiskLevel, ToolDefinition, ToolProvider
+from austere.core.tools.contracts.result import ToolResult
 
 E = TypeVar("E", bound=BaseException)
 

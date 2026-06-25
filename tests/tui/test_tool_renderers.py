@@ -8,7 +8,7 @@ from rich.console import Group
 from rich.padding import Padding
 from rich.syntax import Syntax
 
-from austere.core.tools.preview import ToolPreview
+from austere.core.tools.contracts.preview import ToolPreview
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.tool_renderers import (
     ToolRenderContext,

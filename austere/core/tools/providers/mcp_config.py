@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from austere.core.tools.providers.base import RiskLevel
+from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.providers.mcp import MCPServerConfig, MCPToolProvider
 
 _ENV_PLACEHOLDER_PREFIX = "${"

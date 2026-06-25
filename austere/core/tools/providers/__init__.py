@@ -1,4 +1,4 @@
-from austere.core.tools.providers.base import (
+from austere.core.tools.contracts.provider import (
     ClosableToolProvider,
     PreflightToolProvider,
     PreviewableToolProvider,

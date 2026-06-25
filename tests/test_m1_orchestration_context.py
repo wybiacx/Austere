@@ -21,7 +21,7 @@ from austere.core.orchestration.node import NodeResult
 from austere.core.orchestration.nodes import LLMNode, ToolNode
 from austere.core.orchestration.spec import CompiledGraph
 from austere.core.runtime.run import Run
-from austere.core.tools.executor import ToolExecutor
+from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
 from tests.llm_helpers import llm_from_dict, llm_text
 

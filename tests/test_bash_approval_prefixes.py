@@ -4,16 +4,16 @@ import json
 
 import pytest
 
-from austere.core.tools.execution.bash_prefix_approval import (
+from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.flow.executor import ToolExecutor
+from austere.core.tools.flow.policy import PolicyDecision, PolicyRule, PolicySet
+from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BASH_APPROVAL_PREFIX_RULE_NAME,
     BashApprovalPrefix,
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
     prefix_matches_invocation,
 )
-from austere.core.tools.executor import ToolExecutor
-from austere.core.tools.invocation import ToolInvocation
-from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
 from austere.core.tools.providers import RiskLevel
 from austere.core.tools.providers.local import LocalToolProvider
 

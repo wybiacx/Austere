@@ -22,7 +22,8 @@ from austere.core.persistence.codec import (
 )
 from austere.core.persistence.errors import SnapshotVersionError
 from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot
-from austere.core.tools.journal import (
+from austere.core.tools.contracts.provider import RiskLevel
+from austere.core.tools.flow.journal import (
     ToolInvocationRecord,
     ToolInvocationStatus,
     decode_approval_result,
@@ -30,7 +31,6 @@ from austere.core.tools.journal import (
     encode_approval_result,
     encode_policy_result,
 )
-from austere.core.tools.providers.base import RiskLevel
 
 RunStatus = Literal["done", "waiting", "incomplete", "corrupted"]
 

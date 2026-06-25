@@ -4,7 +4,7 @@ import subprocess
 
 import pytest
 
-from austere.core.tools.execution import windows as shell_server
+from austere.core.tools.implementations.shell import windows as shell_server
 
 
 @pytest.fixture(autouse=True)

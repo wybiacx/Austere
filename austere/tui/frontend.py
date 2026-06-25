@@ -52,14 +52,14 @@ from austere.core.runtime.plan import (
     PlanReviewRequest,
     PlanReviewResult,
 )
-from austere.core.tools.approval import ToolApprovalResult
-from austere.core.tools.execution.bash_prefix_approval import (
+from austere.core.tools.contracts.approval import ToolApprovalResult
+from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.flow.policy import ApprovalMode, PolicySet
+from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BASH_APPROVAL_CANCEL_REASON,
     derive_bash_approval_pattern,
 )
-from austere.core.tools.invocation import ToolInvocation
-from austere.core.tools.policy import ApprovalMode, PolicySet
-from austere.core.tools.user_question import (
+from austere.core.tools.implementations.user_question import (
     ASK_USER_QUESTION_CUSTOM_OPTION_ID,
     ASK_USER_QUESTION_DONE_OPTION_ID,
     AskUserQuestionResult,

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from austere.core.tools.policy import PolicySet
+from austere.core.tools.flow.policy import PolicySet
 from austere.tui import display as v2_display
 from austere.tui.frontend import TerminalFrontend
 from austere.tui.input_app import ReplInputController

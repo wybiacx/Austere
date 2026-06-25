@@ -221,7 +221,7 @@ async def _defer_plan_clarification(_request) -> PlanClarificationResult:
 
 
 async def _deny_user_questions(_request):
-    from austere.core.tools.user_question import AskUserQuestionResult
+    from austere.core.tools.implementations.user_question import AskUserQuestionResult
 
     return AskUserQuestionResult(
         answered=False,

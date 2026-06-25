@@ -162,7 +162,7 @@ class LLMToolSchema:
 - `LLMMessage.tool_calls` 只允许出现在 assistant message 上。
 - provider 原始字段名只能进入 adapter-private raw/metadata，不能作为 core dataclass
   的一等字段。
-- 现有 `austere.core.tools.call.ToolCall` 继续作为 runtime 与 `ToolNode` 的协议，直到
+- 现有 `austere.core.tools.contracts.call.ToolCall` 继续作为 runtime 与 `ToolNode` 的协议，直到
   runtime output 迁移阶段再收口转换点。
 
 ## 分阶段计划
@@ -201,7 +201,7 @@ class LLMToolSchema:
   `StreamChunk.reasoning_field` 保留 provider 字段名。未知字段如 `thinking` 不进入
   reasoning。
 - `LLMNode` 将 tool call delta 按 `tool_index` 聚合为
-  `austere.core.tools.call.ToolCall`：
+  `austere.core.tools.contracts.call.ToolCall`：
   - `ToolCall.arguments` 是原始 JSON 字符串。
   - `ToolCall.raw` 和 persisted assistant message 使用 OpenAI `tool_calls` shape。
   - active tool chain 中的 reasoning 与 `reasoning_details` 仍保留在当前 assistant

@@ -296,6 +296,17 @@ and `bash` tools
 on POSIX, or `safe`, `filesystem`, `git` (read-only), and `shell` on Windows.
 MCP is enabled only when an explicit config is supplied.
 
+The tools package is split by responsibility:
+
+- `austere.core.tools.contracts`: data contracts, provider protocol, risk levels,
+  and shared metadata keys.
+- `austere.core.tools.flow`: executor, policy/approval flow, journal, audit,
+  provider invocation, result preparation, and execution context.
+- `austere.core.tools.providers`: local/composite/MCP provider adapters.
+- `austere.core.tools.implementations`: first-party concrete toolsets
+  (`filesystem`, `shell`, `git`, `web`, `user_question`, `builtins`, `shared`).
+- `austere.core.tools.assembly`: first-party provider composition.
+
 The `ask_user_question` tool is also always available as a first-party user-input
 channel, used by the planner node to request structured single/multiple-choice
 decisions from the user.
@@ -347,6 +358,14 @@ incremental output and report status; `bash_kill`/`shell_kill` stop a task.
 Tasks live in a module-level registry with a stable log dir cleaned at process
 exit or on confirmed kill. Background processes drop the CPU-time rlimit and
 force `PYTHONUNBUFFERED=1`.
+
+Long-output persistence is capability-driven rather than name-driven. Providers
+set `metadata[OUTPUT_PERSISTENCE_KIND]` on the relevant `ToolDefinition`:
+foreground shell output uses `foreground`, background output readers use
+`background`, and `web_fetch` uses `web_fetch`; `web_search` must not set this
+kind. `ToolResultPreparer` uses that metadata to store full output in
+`ToolOutputStore`, return a readable truncated context result, and strip
+internal web-fetch full-content metadata before journal/audit persistence.
 
 Windows test runs may skip symlink-specific filesystem coverage when Developer
 Mode/elevated privileges are unavailable. Keep platform behavior tests explicit:

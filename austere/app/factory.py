@@ -22,7 +22,7 @@ from austere.core.persistence import (
     WorkspaceMutation,
     snapshot_run,
 )
-from austere.core.tools.policy import ApprovalMode, build_default_tool_policy
+from austere.core.tools.flow.policy import ApprovalMode, build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
 
 ToolMode = Literal["host", "sandbox"]

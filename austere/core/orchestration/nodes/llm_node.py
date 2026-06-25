@@ -23,7 +23,7 @@ from austere.core.runtime.interrupts import (
     InterruptStateKey,
 )
 from austere.core.runtime.step import Usage
-from austere.core.tools.call import ToolCall
+from austere.core.tools.contracts.call import ToolCall
 
 
 class LLMNode:

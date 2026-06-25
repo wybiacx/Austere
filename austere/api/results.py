@@ -13,7 +13,7 @@ from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step
-from austere.core.tools.observation import ToolObservation
+from austere.core.tools.contracts.observation import ToolObservation
 
 
 def _result_from_run(run: Run, *, start_step_index: int = 0) -> AskResult:

@@ -9,7 +9,7 @@ from typing import Any
 
 from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.llm.messages import LLMMessage
-from austere.core.tools.observation import ToolObservation
+from austere.core.tools.contracts.observation import ToolObservation
 
 
 class HistoryItemKind(StrEnum):

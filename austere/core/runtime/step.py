@@ -5,8 +5,8 @@ from typing import Any
 
 from austere.core.context.window import ContextWindow
 from austere.core.runtime.event import Event
-from austere.core.tools.call import ToolCall
-from austere.core.tools.observation import ToolObservation
+from austere.core.tools.contracts.call import ToolCall
+from austere.core.tools.contracts.observation import ToolObservation
 
 
 @dataclass

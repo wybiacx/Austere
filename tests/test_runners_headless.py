@@ -19,7 +19,7 @@ from austere.app.runtime import AgentRuntimeV2
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.runtime.human import is_awaiting_human
-from austere.core.tools.executor import ToolExecutor
+from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
 
 

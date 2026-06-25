@@ -115,7 +115,11 @@ Architecture rules:
 - `austere/core/instructions/` turns runtime environment and project guidance into prompt
   layers.
 - `austere/core/context/` only projects history/tool observations into context windows.
-- `austere/core/tools/` owns provider schema, policy, approval, invocation, and results.
+- `austere/core/tools/` owns tool contracts, provider adapters, policy/approval
+  flow, invocation/results, first-party tool implementations, and first-party
+  provider assembly. Keep system flow under `tools/flow/`, pure types/protocols
+  under `tools/contracts/`, adapters under `tools/providers/`, concrete tools
+  under `tools/implementations/`, and composition under `tools/assembly/`.
 
 ## Runtime Contracts
 

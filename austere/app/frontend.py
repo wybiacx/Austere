@@ -34,9 +34,9 @@ from austere.core.runtime.plan import (
     PlanReviewRequest,
     PlanReviewResult,
 )
-from austere.core.tools.approval import ToolApprovalResult
-from austere.core.tools.invocation import ToolInvocation
-from austere.core.tools.user_question import AskUserQuestionResult
+from austere.core.tools.contracts.approval import ToolApprovalResult
+from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.implementations.user_question import AskUserQuestionResult
 
 
 @dataclass(frozen=True)

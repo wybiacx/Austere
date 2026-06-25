@@ -19,10 +19,10 @@
 
 | # | 文件 | 操作 |
 |---|---|---|
-| 1 | `austere/core/tools/git/__init__.py` | 新建，导出 `build_git_provider` |
-| 2 | `austere/core/tools/git/provider.py` | 新建，5 个工具的 schema + 注册 |
-| 3 | `austere/core/tools/git/commands.py` | 新建，底层执行 + 解析器 + 5 个实现函数 |
-| 4 | `austere/core/tools/providers/first_party.py` | 修改，新增 `build_git_provider()` 调用 |
+| 1 | `austere/core/tools/implementations/git/__init__.py` | 新建，导出 `build_git_provider` |
+| 2 | `austere/core/tools/implementations/git/provider.py` | 新建，5 个工具的 schema + 注册 |
+| 3 | `austere/core/tools/implementations/git/commands.py` | 新建，底层执行 + 解析器 + 5 个实现函数 |
+| 4 | `austere/core/tools/assembly/first_party.py` | 修改，新增 `build_git_provider()` 调用 |
 | 5 | `austere/tui/tool_renderers.py` | 修改，新增 5 个 `ToolRenderer` 子类（~80 行） |
 | 6 | `austere/tui/events.py` | 修改，批处理白名单扩展 + 树形条目解析（~38 行） |
 | 7 | `tests/test_git_tools.py` | 新建，34 个测试用例 |
@@ -34,7 +34,7 @@
 ## 文件布局
 
 ```
-austere/core/tools/git/
+austere/core/tools/implementations/git/
 ├── __init__.py          # from .provider import build_git_provider
 ├── provider.py           # build_git_provider() — 注册 5 个工具（~170 行）
 └── commands.py           # _find_git_root() / _run_git() / 5 个实现函数（~510 行）
@@ -49,7 +49,7 @@ austere/core/tools/git/
 **`first_party.py` 修改**：
 
 ```python
-from austere.core.tools.git import build_git_provider
+from austere.core.tools.implementations.git import build_git_provider
 
 def build_first_party_provider(config):
     providers = [
@@ -547,7 +547,7 @@ uv run ruff check .
 
 # 4. 手动验证工具注册
 uv run python -c "
-from austere.core.tools.git import build_git_provider
+from austere.core.tools.implementations.git import build_git_provider
 p = build_git_provider()
 for d in p.list():
     print(f'{d.name}: {d.risk}')

@@ -10,9 +10,9 @@ import pytest
 
 from austere.app.views import CheckpointRow, CheckpointsView, RunRow, RunsView
 from austere.core.runtime.plan import PlanClarificationQuestion, PlanClarificationRequest, PlanReviewRequest
-from austere.core.tools.execution.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
-from austere.core.tools.invocation import ToolInvocation
-from austere.core.tools.policy import ApprovalMode, PolicySet
+from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.flow.policy import ApprovalMode, PolicySet
+from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.core.tools.providers import RiskLevel
 from austere.tui import frontend as v2_frontend
 from austere.tui.frontend import TerminalFrontend

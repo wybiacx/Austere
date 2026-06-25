@@ -7,7 +7,7 @@ from austere.core.artifacts import ArtifactStore, InMemoryArtifactStore
 from austere.core.context.history_store import HistoryStore
 from austere.core.runtime.event import Event
 from austere.core.runtime.step import Step
-from austere.core.tools.call import ToolCall
+from austere.core.tools.contracts.call import ToolCall
 
 
 @dataclass

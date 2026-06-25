@@ -27,16 +27,19 @@ austere/
 │   ├── prompts/                # prompt catalog、profile、assembler
 │   ├── resources/              # AustereResourceResolver、austere:// URI resolver、ToolOutputResourceHandler、MemoryResourceHandler
 │   ├── runtime/                # Run、RunState、Step、Event、plan state、rollback
-│   └── tools/                  # ToolProvider、ToolExecutor、first-party tools、MCP provider
-│       ├── policy/             # PolicySet、ApprovalMode、PolicyRule/Decision/Result
-│       ├── shared/             # 跨工具共享纯实现：calculator、regex、text utils
-│       ├── builtins/           # datetime、calculator、text count、regex、JSON parse、hash、date math
-│       ├── filesystem/         # read_file、write_file、update_file、preview_update_file、...（也接受 austere://memory URI）
-│       ├── git/                # git_status、git_log、git_diff、git_show、git_refs（READS_FS）
-│       ├── execution/          # bash（POSIX）/ shell（Windows）+ background execution
-│       ├── web/                # web_search、web_fetch provider
-│       ├── user_question/      # ask_user_question 工具
-│       └── providers/          # CompositeToolProvider、FirstPartyProvider、MCPProvider
+│   └── tools/                  # tool contracts、flow、providers、first-party implementations
+│       ├── contracts/          # ToolCall/Invocation/Result/Preview、RiskLevel、ToolDefinition、ToolProvider、metadata keys
+│       ├── flow/               # ToolExecutor、policy、approval、journal、audit、result preparation、ToolExecutionContext
+│       ├── providers/          # LocalToolProvider、CompositeToolProvider、MCP provider/config
+│       ├── implementations/    # first-party concrete toolsets
+│       │   ├── builtins/       # datetime、calculator、text count、regex、JSON parse、hash、date math
+│       │   ├── filesystem/     # read_file、write_file、update_file、preview_update_file、...（也接受 austere://memory URI）
+│       │   ├── git/            # git_status、git_log、git_diff、git_show、git_refs（READS_FS）
+│       │   ├── shell/          # bash（POSIX）/ shell（Windows）+ background execution
+│       │   ├── web/            # web_search、web_fetch provider
+│       │   ├── user_question/  # ask_user_question 工具
+│       │   └── shared/         # 跨工具共享纯实现：calculator、regex、text utils
+│       └── assembly/           # first-party provider composition
 ├── app/
 │   ├── cli.py                  # austere CLI；唯一装配 TerminalFrontend 的 app 文件
 │   ├── config.py               # provider/model/参数解析 + runtime 解析(resolve_runtime_settings)；参数类 env 已废除
@@ -95,14 +98,14 @@ tests/
 ## First-party 工具模块
 
 ```text
-austere.core.tools.web           # web_search、web_fetch provider
-austere.core.tools.filesystem    # filesystem toolset + provider
-austere.core.tools.git           # git_status、git_log、git_diff、git_show、git_refs（READS_FS）
-austere.core.tools.execution     # POSIX bash / Windows shell toolset + provider
-austere.core.tools.user_question # ask_user_question 工具
+austere.core.tools.implementations.web           # web_search、web_fetch provider
+austere.core.tools.implementations.filesystem    # filesystem toolset + provider
+austere.core.tools.implementations.git           # git_status、git_log、git_diff、git_show、git_refs（READS_FS）
+austere.core.tools.implementations.shell         # POSIX bash / Windows shell toolset + provider
+austere.core.tools.implementations.user_question # ask_user_question 工具
 ```
 
-外部 MCP 接入位于 `austere.core.tools.providers.mcp` / `mcp_config`；Austere 不再提供 first-party 工具的本地 MCP stdio adapter。
+First-party provider 装配位于 `austere.core.tools.assembly.first_party`。外部 MCP 接入位于 `austere.core.tools.providers.mcp` / `mcp_config`；Austere 不再提供 first-party 工具的本地 MCP stdio adapter。
 
 ## 测试
 

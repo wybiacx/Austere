@@ -36,7 +36,7 @@ from austere.app.runtime import AgentRuntimeV2
 from austere.app.settings_file import load_settings
 from austere.core.llm import LLMRecordingConfig
 from austere.core.persistence import RunStore, SQLiteRunStore
-from austere.core.tools.policy import build_default_tool_policy
+from austere.core.tools.flow.policy import build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging
 from austere.tui.frontend import TerminalFrontend

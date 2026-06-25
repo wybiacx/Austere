@@ -8,7 +8,7 @@ from austere.core.llm.reasoning_details import (
     normalize_chat_reasoning_details,
     requires_structured_reasoning_replay,
 )
-from austere.core.tools.observation import ToolObservation
+from austere.core.tools.contracts.observation import ToolObservation
 
 
 @dataclass(frozen=True)

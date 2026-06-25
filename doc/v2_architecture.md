@@ -170,6 +170,15 @@ LLM stream chunks
 
 用户问题和 plan review 不等于普通工具 auto-approve。`RiskLevel.USER_INPUT` 工具不绑定 Shift+Tab auto approve，必须走 user question callback；`NullFrontend` 会拒绝用户问题，`NullFrontend.request_plan_review()` 默认返回 cancel，避免无 UI 场景自动执行未审阅计划。
 
+Tools 包按职责分层：`contracts/` 放 `ToolInvocation`、`ToolResult`、
+`ToolDefinition`、`ToolProvider`、`RiskLevel` 和 metadata key；`flow/` 放
+`ToolExecutor`、policy、approval、journal、audit、provider invocation、result
+preparation 和 `ToolExecutionContext`；`providers/` 放 Local/Composite/MCP
+adapter；`implementations/` 放 first-party concrete tools；`assembly/` 只负责把
+first-party providers 组合成 runtime provider。flow 层不应按具体工具名识别
+filesystem/shell/web 行为；需要跨层协作时通过 `ToolDefinition.metadata` /
+`ToolInvocation.metadata` 的 capability key 表达。
+
 ## MCP Provider
 
 `MCPToolProvider` 直接使用 MCP SDK，支持：
@@ -217,6 +226,14 @@ web_search
 ```
 
 `web_search` 用于显式联网搜索，标为 `NETWORK` 风险。calculator、get_current_time、text_count、regex_match、json_parse、date_math、hash_text 等 helper builtins 保留实现和 schema，但默认不注册到 first-party 工具集；需要时通过 `build_local_provider(enabled_tools=...)` 显式打开。filesystem 和 bash/shell 作为 first-party provider 直接接入 `ToolExecutor`。
+
+大型工具输出由 provider 在 `ToolDefinition.metadata` 中声明
+`OUTPUT_PERSISTENCE_KIND`：shell 前台输出声明 `foreground`，`bash_output` /
+`shell_output` 声明 `background`，`web_fetch` 声明 `web_fetch`；`web_search` 只
+声明 web category，不声明输出持久化策略。`ToolExecutor` enrich invocation 时把
+definition metadata 带入 `ToolInvocation.metadata`，`ToolResultPreparer` 再按该
+capability 决定是否保存完整输出、截断 context 文本，并剥离
+`web_fetch_full_content` / `web_fetch_content_truncated` 这类内部 metadata。
 
 执行工具除前台同步执行外，还支持 `run_in_background`：立即返回 task id 而不阻塞，由 `bash_output` / `shell_output`（`READS_FS`，读增量日志和状态）和 `bash_kill` / `shell_kill`（`RUNS_CODE`，停止任务）管理。后台任务登记在模块级 registry，日志目录在进程退出（`atexit`）或确认 kill 后回收；确认 kill 指进程 `poll()` 已返回退出码，still-terminating 的任务会保留以便重试/查看/兜底回收。后台进程去掉 CPU 时间 rlimit（否则会误杀 CPU 密集的长任务）并强制 `PYTHONUNBUFFERED=1`。`LocalToolProvider.invoke` 通过 `asyncio.to_thread` 把同步工具放到事件循环外执行，长命令不会阻塞 loop（用户停止信号保持可响应），async 工具仍在 loop 上运行；前台命令超时会返回已捕获的部分输出。
 

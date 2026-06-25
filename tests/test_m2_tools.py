@@ -26,21 +26,21 @@ from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 from austere.core.runtime.run import Run
 from austere.core.tools import ToolApprovalResult
-from austere.core.tools import metadata as tool_metadata
-from austere.core.tools.builtins import ALL_BUILTIN_TOOL_NAMES, build_local_provider
-from austere.core.tools.call import ToolCall
-from austere.core.tools.execution.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
-from austere.core.tools.execution_context import emit_tool_output_delta
-from austere.core.tools.executor import ToolExecutor
-from austere.core.tools.invocation import ToolInvocation
-from austere.core.tools.journal import (
+from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
+from austere.core.tools.contracts import metadata as tool_metadata
+from austere.core.tools.contracts.call import ToolCall
+from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.flow.execution_context import emit_tool_output_delta
+from austere.core.tools.flow.executor import ToolExecutor
+from austere.core.tools.flow.journal import (
     InMemoryToolInvocationJournal,
     ToolInvocationRecord,
     ToolInvocationStatus,
     build_invocation_id,
 )
-from austere.core.tools.outcome import ToolAuditKind
-from austere.core.tools.policy import (
+from austere.core.tools.flow.outcome import ToolAuditKind
+from austere.core.tools.flow.policy import (
     ApprovalMode,
     PolicyDecision,
     PolicyRule,
@@ -48,19 +48,10 @@ from austere.core.tools.policy import (
     build_default_tool_policy,
     build_open_tool_policy_for_tests,
 )
-from austere.core.tools.providers import (
-    MCPToolProvider,
-    RiskLevel,
-    ToolDefinition,
-    load_mcp_server_configs,
-)
-from austere.core.tools.providers.composite import CompositeToolProvider
-from austere.core.tools.providers.first_party import FirstPartyToolConfig, build_first_party_provider
-from austere.core.tools.providers.local import LocalToolProvider
-from austere.core.tools.providers.mcp import MCPServerConfig
-from austere.core.tools.result import ToolResult
-from austere.core.tools.shared.calc import calculator
-from austere.core.tools.user_question import (
+from austere.core.tools.implementations.builtins import ALL_BUILTIN_TOOL_NAMES, build_local_provider
+from austere.core.tools.implementations.shared.calc import calculator
+from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
+from austere.core.tools.implementations.user_question import (
     ASK_USER_QUESTION_CUSTOM_OPTION_ID,
     ASK_USER_QUESTION_DONE_OPTION_ID,
     ASK_USER_QUESTION_SCHEMA,
@@ -71,9 +62,18 @@ from austere.core.tools.user_question import (
     normalize_ask_user_question_arguments,
     preflight_ask_user_question,
 )
+from austere.core.tools.providers import (
+    MCPToolProvider,
+    RiskLevel,
+    ToolDefinition,
+    load_mcp_server_configs,
+)
+from austere.core.tools.providers.composite import CompositeToolProvider
+from austere.core.tools.providers.local import LocalToolProvider
+from austere.core.tools.providers.mcp import MCPServerConfig
 from tests.llm_helpers import llm_from_dict, llm_text
 
-web_fetch_module = importlib.import_module("austere.core.tools.web.web_fetch")
+web_fetch_module = importlib.import_module("austere.core.tools.implementations.web.web_fetch")
 
 
 @pytest.mark.asyncio
@@ -377,7 +377,7 @@ def test_local_builtin_provider_rejects_unknown_enabled_tool():
 
 @pytest.mark.asyncio
 async def test_composite_tool_provider_routes_invocations_and_closes():
-    from austere.core.tools.preview import ToolPreflight
+    from austere.core.tools.contracts.preview import ToolPreflight
 
     closed: list[str] = []
     first = LocalToolProvider(provider_name="first")
@@ -835,8 +835,13 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert "answers" not in definitions[ASK_USER_QUESTION_TOOL].schema["properties"]
     assert definitions["web_search"].risk == RiskLevel.NETWORK
     assert definitions["web_search"].metadata[tool_metadata.TOOL_CATEGORY] == "web"
+    assert tool_metadata.OUTPUT_PERSISTENCE_KIND not in definitions["web_search"].metadata
     assert definitions["web_fetch"].risk == RiskLevel.NETWORK
     assert definitions["web_fetch"].metadata[tool_metadata.TOOL_CATEGORY] == "web"
+    assert (
+        definitions["web_fetch"].metadata[tool_metadata.OUTPUT_PERSISTENCE_KIND]
+        == tool_metadata.OUTPUT_PERSISTENCE_WEB_FETCH
+    )
     assert definitions["read_file"].risk == RiskLevel.READS_FS
     assert definitions["read_file"].metadata[tool_metadata.TOOL_CATEGORY] == "filesystem"
     assert definitions["write_file"].risk == RiskLevel.WRITES_FS
@@ -1190,6 +1195,7 @@ async def test_executor_persists_long_execution_output_and_returns_readable_trun
         "Run command.",
         {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]},
         lambda command, explanation, prefix: full_output,
+        metadata={tool_metadata.OUTPUT_PERSISTENCE_KIND: tool_metadata.OUTPUT_PERSISTENCE_FOREGROUND},
     )
     journal = InMemoryToolInvocationJournal()
     executor = ToolExecutor(
@@ -1297,6 +1303,7 @@ async def test_executor_persists_truncated_web_fetch_content_for_read_file(tmp_p
         web_fetch_module.WEB_FETCH_SCHEMA,
         web_fetch_module.web_fetch,
         risk=RiskLevel.NETWORK,
+        metadata={tool_metadata.OUTPUT_PERSISTENCE_KIND: tool_metadata.OUTPUT_PERSISTENCE_WEB_FETCH},
     )
     journal = InMemoryToolInvocationJournal()
     output_store = ToolOutputStore(tmp_path / "runs")
@@ -1553,6 +1560,7 @@ async def test_executor_persists_long_background_output_chunk_without_status_hea
             data={"background_status": "running", "output": full_output},
             metadata={"background_status": "running", "execution_output": full_output},
         ),
+        metadata={tool_metadata.OUTPUT_PERSISTENCE_KIND: tool_metadata.OUTPUT_PERSISTENCE_BACKGROUND},
     )
     journal = InMemoryToolInvocationJournal()
     executor = ToolExecutor(provider, journal=journal, output_store=ToolOutputStore(tmp_path / "runs"))
@@ -1621,6 +1629,7 @@ async def test_executor_keeps_short_background_output_status_first_without_persi
             data={"background_status": "exited with code 0", "output": output},
             metadata={"background_status": "exited with code 0", "execution_output": output},
         ),
+        metadata={tool_metadata.OUTPUT_PERSISTENCE_KIND: tool_metadata.OUTPUT_PERSISTENCE_BACKGROUND},
     )
     executor = ToolExecutor(provider, output_store=ToolOutputStore(tmp_path / "runs"))
     invocation = ToolInvocation(
@@ -2380,7 +2389,7 @@ async def test_m2_approval_required_event_is_emitted_before_approval_callback():
 
 @pytest.mark.asyncio
 async def test_m2_preflight_invalid_returns_error_observation_without_stopping_batch():
-    from austere.core.tools.preview import ToolPreflight, ToolPreview
+    from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
 
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "edit then continue"}))

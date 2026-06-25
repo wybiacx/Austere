@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import inspect
 
-from austere.core.tools.preview import ToolPreflight, ToolPreview
-from austere.core.tools.providers.base import (
+from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
+from austere.core.tools.contracts.provider import (
     ToolDefinition,
     ToolProvider,
     closable_provider,
     preflight_provider,
     previewable_provider,
 )
-from austere.core.tools.result import ToolResult
+from austere.core.tools.contracts.result import ToolResult
 
 
 class CompositeToolProvider(ToolProvider):

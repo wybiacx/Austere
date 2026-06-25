@@ -1,12 +1,12 @@
-"""Tests for austere.core.tools.execution.command_risk."""
+"""Tests for austere.core.tools.implementations.shell.command_risk."""
 
-from austere.core.tools.execution.command_risk import (
+from austere.core.tools.contracts.provider import RiskLevel
+from austere.core.tools.implementations.shell.command_risk import (
     PREFIX_RISK_MAP,
     _is_simple_command,
     _prefix_matches_tokens,
     resolve_command_risk,
 )
-from austere.core.tools.providers.base import RiskLevel
 
 
 class TestIsSimpleCommand:

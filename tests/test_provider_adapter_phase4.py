@@ -31,8 +31,8 @@ from austere.core.llm.openai_responses import (
     serialize_llm_messages_to_openai_responses,
     serialize_tool_schema_to_openai_responses,
 )
-from austere.core.tools.execution.provider import build_execution_provider
-from austere.core.tools.filesystem.provider import build_filesystem_provider
+from austere.core.tools.implementations.filesystem.provider import build_filesystem_provider
+from austere.core.tools.implementations.shell.provider import build_execution_provider
 
 
 def test_phase4_chat_completions_adapter_has_compatibility_module_name():

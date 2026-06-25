@@ -7,7 +7,7 @@ import pytest
 from prompt_toolkit.input import DummyInput
 from prompt_toolkit.output import DummyOutput
 
-from austere.core.tools.policy import PolicySet
+from austere.core.tools.flow.policy import PolicySet
 from austere.tui import frontend as v2_frontend
 from austere.tui.frontend import TerminalFrontend, _context_status_fragments
 from austere.tui.prompt import PROMPT_STYLE, _build_multi_select_app, _build_select_app

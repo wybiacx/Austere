@@ -1,4 +1,4 @@
-"""Tests for austere.core.tools.git — first-party read-only git tools."""
+"""Tests for austere.core.tools.implementations.git — first-party read-only git tools."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from austere.core.tools.git.commands import GitError, _find_git_root
-from austere.core.tools.providers.first_party import FirstPartyToolConfig, build_first_party_provider
+from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
+from austere.core.tools.implementations.git.commands import GitError, _find_git_root
 
 # ── Fixtures ──────────────────────────────────────────────────────────────
 
@@ -101,7 +101,7 @@ class TestFindGitRoot:
 
 class TestGitStatus:
     def test_clean_repo(self, repo: Path):
-        from austere.core.tools.git.commands import git_status
+        from austere.core.tools.implementations.git.commands import git_status
 
         result = json.loads(git_status())
         assert result["branch"] is not None
@@ -114,14 +114,14 @@ class TestGitStatus:
         assert result["conflicts"] == []
 
     def test_modified_file(self, populated_repo: Path):
-        from austere.core.tools.git.commands import git_status
+        from austere.core.tools.implementations.git.commands import git_status
 
         result = json.loads(git_status())
         unstaged_paths = [e["path"] for e in result["unstaged"]]
         assert "a.py" in unstaged_paths
 
     def test_modified_file_with_space_in_path(self, repo: Path):
-        from austere.core.tools.git.commands import git_status
+        from austere.core.tools.implementations.git.commands import git_status
 
         (repo / "space file.txt").write_text("one\n")
         subprocess.run(["git", "add", "space file.txt"], cwd=repo, capture_output=True, check=True)
@@ -133,7 +133,7 @@ class TestGitStatus:
         assert {"path": "space file.txt", "status": "M"} in result["unstaged"]
 
     def test_staged_file(self, repo: Path):
-        from austere.core.tools.git.commands import git_status
+        from austere.core.tools.implementations.git.commands import git_status
 
         (repo / "staged.py").write_text("x")
         subprocess.run(["git", "add", "staged.py"], cwd=repo, capture_output=True, check=True)
@@ -142,14 +142,14 @@ class TestGitStatus:
         assert "staged.py" in staged_paths
 
     def test_untracked_file(self, repo: Path):
-        from austere.core.tools.git.commands import git_status
+        from austere.core.tools.implementations.git.commands import git_status
 
         (repo / "new.py").write_text("untracked")
         result = json.loads(git_status())
         assert "new.py" in result["untracked"]
 
     def test_renamed_file_with_spaces(self, repo: Path):
-        from austere.core.tools.git.commands import git_status
+        from austere.core.tools.implementations.git.commands import git_status
 
         (repo / "old name.txt").write_text("one\n")
         subprocess.run(["git", "add", "old name.txt"], cwd=repo, capture_output=True, check=True)
@@ -161,7 +161,7 @@ class TestGitStatus:
         assert {"path": "new name.txt", "status": "R", "orig_path": "old name.txt"} in result["staged"]
 
     def test_status_does_not_run_fsmonitor(self, repo: Path):
-        from austere.core.tools.git.commands import git_status
+        from austere.core.tools.implementations.git.commands import git_status
 
         marker = repo / "marker"
         subprocess.run(
@@ -180,7 +180,7 @@ class TestGitStatus:
         assert not marker.exists()
 
     def test_status_does_not_refresh_index(self, repo: Path):
-        from austere.core.tools.git.commands import git_status
+        from austere.core.tools.implementations.git.commands import git_status
 
         (repo / "tracked.txt").write_text("one\n")
         subprocess.run(["git", "add", "tracked.txt"], cwd=repo, capture_output=True, check=True)
@@ -196,14 +196,14 @@ class TestGitStatus:
         assert index_path.stat().st_mtime_ns == before
 
     def test_detached_head(self, repo: Path):
-        from austere.core.tools.git.commands import git_status
+        from austere.core.tools.implementations.git.commands import git_status
 
         subprocess.run(["git", "checkout", "--detach"], cwd=repo, capture_output=True, check=True)
         result = json.loads(git_status())
         assert result["detached"] is True
 
     def test_not_a_repo_returns_error(self, tmp_path: Path):
-        from austere.core.tools.git.commands import git_status
+        from austere.core.tools.implementations.git.commands import git_status
 
         non_repo = tmp_path / "non_repo"
         non_repo.mkdir()
@@ -215,7 +215,7 @@ class TestGitStatus:
             os.chdir(tmp_path)
 
     def test_invalid_repo_path(self, repo: Path):
-        from austere.core.tools.git.commands import git_status
+        from austere.core.tools.implementations.git.commands import git_status
 
         result = git_status(repo_path="/tmp/nonexistent_dir_xyz")
         assert "not a valid directory" in result
@@ -226,7 +226,7 @@ class TestGitStatus:
 
 class TestGitLog:
     def test_default(self, populated_repo: Path):
-        from austere.core.tools.git.commands import git_log
+        from austere.core.tools.implementations.git.commands import git_log
 
         result = json.loads(git_log())
         assert isinstance(result, list)
@@ -236,19 +236,19 @@ class TestGitLog:
             assert "subject" in entry
 
     def test_max_count(self, populated_repo: Path):
-        from austere.core.tools.git.commands import git_log
+        from austere.core.tools.implementations.git.commands import git_log
 
         result = json.loads(git_log(max_count=1))
         assert len(result) == 1
 
     def test_capped_at_100(self, populated_repo: Path):
-        from austere.core.tools.git.commands import git_log
+        from austere.core.tools.implementations.git.commands import git_log
 
         result = json.loads(git_log(max_count=500))
         assert len(result) <= 2  # only 2 commits exist
 
     def test_author_filter(self, populated_repo: Path):
-        from austere.core.tools.git.commands import git_log
+        from austere.core.tools.implementations.git.commands import git_log
 
         result = json.loads(git_log(author="Test"))
         assert len(result) >= 2
@@ -256,20 +256,20 @@ class TestGitLog:
         assert len(result) == 0
 
     def test_path_filter(self, populated_repo: Path):
-        from austere.core.tools.git.commands import git_log
+        from austere.core.tools.implementations.git.commands import git_log
 
         result = json.loads(git_log(path="a.py"))
         assert len(result) == 1
         assert "feat" in result[0]["subject"]
 
     def test_invalid_since_rejected(self, populated_repo: Path):
-        from austere.core.tools.git.commands import git_log
+        from austere.core.tools.implementations.git.commands import git_log
 
         result = git_log(since="not-a-date; rm -rf /")
         assert result.startswith("Error: 'since' must be an ISO date")
 
     def test_no_repo_error(self, tmp_path: Path):
-        from austere.core.tools.git.commands import git_log
+        from austere.core.tools.implementations.git.commands import git_log
 
         non_repo = tmp_path / "non_repo"
         non_repo.mkdir()
@@ -286,14 +286,14 @@ class TestGitLog:
 
 class TestGitDiff:
     def test_unstaged_diff(self, populated_repo: Path):
-        from austere.core.tools.git.commands import git_diff
+        from austere.core.tools.implementations.git.commands import git_diff
 
         result = git_diff()
         assert "diff --git" in result
         assert "a.py" in result
 
     def test_staged_diff(self, repo: Path):
-        from austere.core.tools.git.commands import git_diff
+        from austere.core.tools.implementations.git.commands import git_diff
 
         (repo / "staged.py").write_text("staged content\n")
         subprocess.run(["git", "add", "staged.py"], cwd=repo, capture_output=True, check=True)
@@ -301,7 +301,7 @@ class TestGitDiff:
         assert "staged.py" in result
 
     def test_between_refs(self, populated_repo: Path):
-        from austere.core.tools.git.commands import git_diff
+        from austere.core.tools.implementations.git.commands import git_diff
 
         # diff between first and second commit
         result = git_diff(from_ref="HEAD~1", to_ref="HEAD")
@@ -309,7 +309,7 @@ class TestGitDiff:
         assert "a.py" in result
 
     def test_path_filter(self, repo: Path):
-        from austere.core.tools.git.commands import git_diff
+        from austere.core.tools.implementations.git.commands import git_diff
 
         (repo / "a.py").write_text("hello")
         subprocess.run(["git", "add", "a.py"], cwd=repo, capture_output=True, check=True)
@@ -321,7 +321,7 @@ class TestGitDiff:
         assert "b.py" not in result
 
     def test_ignores_external_diff_config(self, populated_repo: Path):
-        from austere.core.tools.git.commands import git_diff
+        from austere.core.tools.implementations.git.commands import git_diff
 
         marker = populated_repo / "marker"
         subprocess.run(
@@ -340,7 +340,7 @@ class TestGitDiff:
         assert not marker.exists()
 
     def test_ignores_external_diff_environment(self, populated_repo: Path, monkeypatch: pytest.MonkeyPatch):
-        from austere.core.tools.git.commands import git_diff
+        from austere.core.tools.implementations.git.commands import git_diff
 
         marker = populated_repo / "marker"
         monkeypatch.setenv("GIT_EXTERNAL_DIFF", _write_marker_command(populated_repo))
@@ -351,7 +351,7 @@ class TestGitDiff:
         assert not marker.exists()
 
     def test_no_repo_error(self, tmp_path: Path):
-        from austere.core.tools.git.commands import git_diff
+        from austere.core.tools.implementations.git.commands import git_diff
 
         non_repo = tmp_path / "non_repo"
         non_repo.mkdir()
@@ -368,7 +368,7 @@ class TestGitDiff:
 
 class TestGitShow:
     def test_show_head(self, populated_repo: Path):
-        from austere.core.tools.git.commands import git_show
+        from austere.core.tools.implementations.git.commands import git_show
 
         result = git_show(ref="HEAD")
         assert "commit" in result
@@ -376,19 +376,19 @@ class TestGitShow:
         assert "diff --git" in result
 
     def test_bad_ref(self, repo: Path):
-        from austere.core.tools.git.commands import git_show
+        from austere.core.tools.implementations.git.commands import git_show
 
         result = git_show(ref="nonexistent-ref-12345")
         assert result.startswith("Error:")
 
     def test_empty_ref(self, repo: Path):
-        from austere.core.tools.git.commands import git_show
+        from austere.core.tools.implementations.git.commands import git_show
 
         result = git_show(ref="")
         assert result.startswith("Error: ref is required")
 
     def test_no_repo_error(self, tmp_path: Path):
-        from austere.core.tools.git.commands import git_show
+        from austere.core.tools.implementations.git.commands import git_show
 
         non_repo = tmp_path / "non_repo"
         non_repo.mkdir()
@@ -405,7 +405,7 @@ class TestGitShow:
 
 class TestGitRefs:
     def test_branches(self, repo: Path):
-        from austere.core.tools.git.commands import git_refs
+        from austere.core.tools.implementations.git.commands import git_refs
 
         result = json.loads(git_refs(ref_type="branches"))
         branches = result.get("branches", [])
@@ -417,7 +417,7 @@ class TestGitRefs:
         assert len(current) == 1
 
     def test_tags(self, repo: Path):
-        from austere.core.tools.git.commands import git_refs
+        from austere.core.tools.implementations.git.commands import git_refs
 
         subprocess.run(["git", "tag", "v0.1.0"], cwd=repo, capture_output=True, check=True)
         result = json.loads(git_refs(ref_type="tags"))
@@ -428,7 +428,7 @@ class TestGitRefs:
 
     def test_remote_branches(self, repo: Path):
         """remote=True should include remote tracking branches."""
-        from austere.core.tools.git.commands import git_refs
+        from austere.core.tools.implementations.git.commands import git_refs
 
         # Create a local clone to serve as the remote source
         clone_path = repo.parent / "clone"
@@ -461,20 +461,20 @@ class TestGitRefs:
         assert len(remote_names) >= 1, f"no remote branches in {names}"
 
     def test_all(self, repo: Path):
-        from austere.core.tools.git.commands import git_refs
+        from austere.core.tools.implementations.git.commands import git_refs
 
         result = json.loads(git_refs(ref_type="all"))
         assert "branches" in result
         assert "tags" in result
 
     def test_invalid_ref_type(self, repo: Path):
-        from austere.core.tools.git.commands import git_refs
+        from austere.core.tools.implementations.git.commands import git_refs
 
         result = git_refs(ref_type="invalid")
         assert result.startswith("Error:")
 
     def test_no_repo_error(self, tmp_path: Path):
-        from austere.core.tools.git.commands import git_refs
+        from austere.core.tools.implementations.git.commands import git_refs
 
         non_repo = tmp_path / "non_repo"
         non_repo.mkdir()
@@ -491,15 +491,15 @@ class TestGitRefs:
 
 class TestRegistration:
     def test_all_five_tools_registered(self):
-        from austere.core.tools.git import build_git_provider
+        from austere.core.tools.implementations.git import build_git_provider
 
         provider = build_git_provider()
         names = {d.name for d in provider.list()}
         assert names == {"git_status", "git_log", "git_diff", "git_show", "git_refs"}
 
     def test_all_reads_fs(self):
-        from austere.core.tools.git import build_git_provider
-        from austere.core.tools.providers.base import RiskLevel
+        from austere.core.tools.contracts.provider import RiskLevel
+        from austere.core.tools.implementations.git import build_git_provider
 
         provider = build_git_provider()
         for d in provider.list():

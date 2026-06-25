@@ -16,7 +16,7 @@ from austere.core.orchestration.node import NodeContext
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import is_awaiting_human
 from austere.core.runtime.run import Run
-from austere.core.tools.executor import ToolExecutor
+from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
 from tests.llm_helpers import llm_from_dict, llm_text
 
@@ -178,9 +178,9 @@ async def test_local_provider_offloads_sync_tools_to_thread():
 
 @pytest.mark.asyncio
 async def test_executor_strips_resolver_only_args_after_risk_resolution():
-    from austere.core.tools.invocation import ToolInvocation
-    from austere.core.tools.outcome import ToolAuditKind
-    from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
+    from austere.core.tools.contracts.invocation import ToolInvocation
+    from austere.core.tools.flow.outcome import ToolAuditKind
+    from austere.core.tools.flow.policy import PolicyDecision, PolicyRule, PolicySet
     from austere.core.tools.providers import RiskLevel
 
     received: dict = {}
@@ -241,8 +241,8 @@ async def test_executor_strips_resolver_only_args_after_risk_resolution():
 
 @pytest.mark.asyncio
 async def test_executor_logs_resolver_failure_and_falls_back_to_static_risk(caplog):
-    from austere.core.tools.invocation import ToolInvocation
-    from austere.core.tools.policy import PolicyDecision, PolicyRule, PolicySet
+    from austere.core.tools.contracts.invocation import ToolInvocation
+    from austere.core.tools.flow.policy import PolicyDecision, PolicyRule, PolicySet
     from austere.core.tools.providers import RiskLevel
 
     def run(command: str) -> str:
@@ -274,7 +274,7 @@ async def test_executor_logs_resolver_failure_and_falls_back_to_static_risk(capl
         ]
     )
 
-    with caplog.at_level("DEBUG", logger="austere.core.tools.executor"):
+    with caplog.at_level("DEBUG", logger="austere.core.tools.flow.executor"):
         decision = ToolExecutor(provider, policy=policy).evaluate_policy(
             ToolInvocation(
                 tool_name="run",
@@ -291,7 +291,7 @@ async def test_executor_logs_resolver_failure_and_falls_back_to_static_risk(capl
 def test_execution_provider_marks_prefix_as_resolver_only(tmp_path):
     import os
 
-    from austere.core.tools.execution.provider import build_execution_provider
+    from austere.core.tools.implementations.shell.provider import build_execution_provider
 
     provider = build_execution_provider(mode="host", workspace=[str(tmp_path)])
     tool_name = "shell" if os.name == "nt" else "bash"
@@ -312,10 +312,10 @@ def test_execution_provider_marks_prefix_as_resolver_only(tmp_path):
 
 @pytest.mark.asyncio
 async def test_executor_attaches_preview_before_approval():
-    from austere.core.tools.approval import ToolApprovalResult
-    from austere.core.tools.invocation import ToolInvocation
-    from austere.core.tools.policy.set import PolicyDecision
-    from austere.core.tools.preview import ToolPreview
+    from austere.core.tools.contracts.approval import ToolApprovalResult
+    from austere.core.tools.contracts.invocation import ToolInvocation
+    from austere.core.tools.contracts.preview import ToolPreview
+    from austere.core.tools.flow.policy.set import PolicyDecision
 
     provider = LocalToolProvider()
     provider.register(
@@ -343,9 +343,9 @@ async def test_executor_attaches_preview_before_approval():
 
 @pytest.mark.asyncio
 async def test_executor_policy_deny_skips_preflight():
-    from austere.core.tools.invocation import ToolInvocation
-    from austere.core.tools.policy.set import PolicyDecision
-    from austere.core.tools.preview import ToolPreflight
+    from austere.core.tools.contracts.invocation import ToolInvocation
+    from austere.core.tools.contracts.preview import ToolPreflight
+    from austere.core.tools.flow.policy.set import PolicyDecision
 
     calls = {"preflight": 0}
     provider = LocalToolProvider()
@@ -371,9 +371,9 @@ async def test_executor_policy_deny_skips_preflight():
 
 @pytest.mark.asyncio
 async def test_executor_preflight_invalid_skips_approval_and_invoke():
-    from austere.core.tools.invocation import ToolInvocation
-    from austere.core.tools.policy.set import PolicyDecision
-    from austere.core.tools.preview import ToolPreflight, ToolPreview
+    from austere.core.tools.contracts.invocation import ToolInvocation
+    from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
+    from austere.core.tools.flow.policy.set import PolicyDecision
 
     calls = {"approval": 0, "invoke": 0}
     provider = LocalToolProvider()
@@ -412,10 +412,10 @@ async def test_executor_preflight_invalid_skips_approval_and_invoke():
 
 @pytest.mark.asyncio
 async def test_executor_preflight_ok_reuses_preview_for_manual_approval():
-    from austere.core.tools.approval import ToolApprovalResult
-    from austere.core.tools.invocation import ToolInvocation
-    from austere.core.tools.policy.set import PolicyDecision
-    from austere.core.tools.preview import ToolPreflight, ToolPreview
+    from austere.core.tools.contracts.approval import ToolApprovalResult
+    from austere.core.tools.contracts.invocation import ToolInvocation
+    from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
+    from austere.core.tools.flow.policy.set import PolicyDecision
 
     preview = ToolPreview(tool="edit", path="p", kind="diff", diff="d")
     provider = LocalToolProvider()
@@ -443,9 +443,9 @@ async def test_executor_preflight_ok_reuses_preview_for_manual_approval():
 
 @pytest.mark.asyncio
 async def test_executor_preflight_ok_auto_approval_invokes_without_callback():
-    from austere.core.tools.invocation import ToolInvocation
-    from austere.core.tools.policy import ApprovalMode, PolicyDecision, PolicyRule, PolicySet
-    from austere.core.tools.preview import ToolPreflight, ToolPreview
+    from austere.core.tools.contracts.invocation import ToolInvocation
+    from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
+    from austere.core.tools.flow.policy import ApprovalMode, PolicyDecision, PolicyRule, PolicySet
     from austere.core.tools.providers import RiskLevel
 
     calls = {"approval": 0, "invoke": 0}

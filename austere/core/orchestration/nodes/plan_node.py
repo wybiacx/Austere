@@ -29,8 +29,11 @@ from austere.core.runtime.plan import (
     store_plan_draft,
     store_plan_feedback,
 )
-from austere.core.tools.executor import ToolExecutor
-from austere.core.tools.user_question import ASK_USER_QUESTION_TOOL, normalize_ask_user_question_arguments
+from austere.core.tools.flow.executor import ToolExecutor
+from austere.core.tools.implementations.user_question import (
+    ASK_USER_QUESTION_TOOL,
+    normalize_ask_user_question_arguments,
+)
 
 PlanReviewCallback = Callable[[PlanReviewRequest], PlanReviewResult | Awaitable[PlanReviewResult]]
 PlanClarificationCallback = Callable[
