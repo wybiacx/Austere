@@ -75,6 +75,7 @@ def print_help() -> None:
         ("/summary", "print latest summary"),
         ("@planner <task>, /plan <task>", "draft and review a plan before execution"),
         ("/tools", "list available tools"),
+        ("/skill [list | reload | <name> [task]]", "list / reload skills, or load one"),
         ("/save", "save current run snapshot"),
         ("/runs", "list saved run snapshots"),
         ("/checkpoints", "list conversation rollback points"),

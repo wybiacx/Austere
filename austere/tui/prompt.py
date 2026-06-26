@@ -34,6 +34,7 @@ _V2_COMMANDS = [
     "@planner",
     "/plan",
     "/tools",
+    "/skill",
     "/save",
     "/runs",
     "/checkpoints",

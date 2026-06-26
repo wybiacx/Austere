@@ -40,6 +40,7 @@ from austere.core.persistence import PersistenceError
 from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 from austere.core.runtime.run import Run
+from austere.core.skills import load_skill_body, render_skill_body
 
 
 async def repl_v2(
@@ -179,6 +180,53 @@ async def _handle_command(
         return None
     if cmd == "/tools":
         frontend.print_tools(build_tools_view(runtime))
+        return None
+    if cmd == "/skill":
+        if len(parts) < 2 or parts[1].lower() == "list":
+            _print_skills(runtime, frontend)
+            return None
+        if parts[1].lower() == "reload":
+            runtime.reload_skills()
+            frontend.print_info("skills reloaded.")
+            _print_skills(runtime, frontend)
+            return None
+        name = parts[1]
+        descriptor = runtime.skill_registry.get(name)
+        if descriptor is None:
+            available = ", ".join(d.name for d in runtime.skill_registry.descriptors()) or "(none)"
+            frontend.print_info(f"unknown skill: {name}. available: {available}")
+            frontend.print_blank()
+            return None
+        task = user_input.split(maxsplit=2)[2] if len(parts) >= 3 else ""
+        try:
+            loaded = load_skill_body(descriptor)
+        except (OSError, UnicodeDecodeError) as exc:
+            # The descriptor came from the cached scan; the SKILL.md may have been
+            # deleted/moved or replaced with non-UTF-8 content since. Fail
+            # gracefully and point at the refresh path.
+            frontend.print_error(f"failed to read skill '{name}': {exc}. Try /skill reload.")
+            frontend.print_blank()
+            return None
+        content = f"[Loaded skill: {name}]\n\n{render_skill_body(loaded)}"
+        if task:
+            content = f"{content}\n\n{task}"
+        frontend.print_blank()
+        attachments = tuple(pending_attachments or ())
+        history_len = len(runtime.history)
+        try:
+            await _run_with_stop(
+                runtime,
+                frontend,
+                lambda content=content, attachments=attachments: run_react_v2(
+                    runtime, content, frontend, attachments=attachments
+                ),
+            )
+            if pending_attachments is not None:
+                pending_attachments.clear()
+        except Exception as exc:
+            if pending_attachments is not None and len(runtime.history) > history_len:
+                pending_attachments.clear()
+            frontend.print_error(_format_repl_error(exc))
         return None
     if cmd == "/save":
         snapshot = runtime.save_run()
@@ -341,6 +389,21 @@ async def _handle_rollback(parts: list[str], runtime: AgentRuntimeV2, frontend: 
         frontend.print_info(f"rollback applied: {len(result.restored_paths)} file operation(s) restored.")
     else:
         frontend.print_info("rollback applied: conversation restored; workspace files unchanged.")
+    frontend.print_blank()
+
+
+def _print_skills(runtime: AgentRuntimeV2, frontend: Frontend) -> None:
+    descriptors = runtime.skill_registry.descriptors()
+    if not descriptors:
+        frontend.print_info(
+            "no skills found. Add a SKILL.md under ~/.austere/skills/<name>/ "
+            "or <workspace>/.austere/skills/<name>/."
+        )
+        frontend.print_blank()
+        return
+    frontend.print_info("available skills:")
+    for descriptor in descriptors:
+        frontend.print_info(f"- {descriptor.name} ({descriptor.source}): {descriptor.description}")
     frontend.print_blank()
 
 

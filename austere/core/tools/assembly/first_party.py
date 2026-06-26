@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from austere.core.resources import AustereResourceResolver
+from austere.core.skills import SkillRegistry, build_skill_provider
 from austere.core.tools.contracts.provider import ToolProvider
 from austere.core.tools.implementations.filesystem import build_filesystem_provider
 from austere.core.tools.implementations.git import build_git_provider
@@ -22,6 +23,7 @@ class FirstPartyToolConfig:
     trust: bool = False
     readonly_roots_provider: Callable[[], list[str]] | None = None
     resource_resolver: AustereResourceResolver | None = None
+    skill_registry: SkillRegistry | None = None
 
 
 def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolProvider:
@@ -43,4 +45,6 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
         ),
         build_git_provider(workspace=config.workspace),
     ]
+    if config.skill_registry is not None:
+        providers.append(build_skill_provider(config.skill_registry))
     return CompositeToolProvider(providers)

@@ -29,6 +29,11 @@ COMPILED_EXACT = {
 # wheel 中预期保留为 .py 的特定入口文件（精确路径，非 __init__.py 通配）。
 # 所有 __init__.py 通过 _is_init_py() 豁免 leaked-source 检查，不需在此枚举。
 KEPT_ENTRY_FILES: set[str] = set()
+# 内置 skill 以 package-data 形式随 wheel 发布；防止 package-data 配置回归后静默丢失。
+REQUIRED_DATA_FILES = (
+    "austere/core/skills/builtin/skill-creator/SKILL.md",
+    "austere/core/skills/builtin/skill-installer/SKILL.md",
+)
 
 
 def main() -> int:
@@ -97,6 +102,10 @@ def _validate_wheel(wheel: Path) -> list[str]:
     missing_keep_files = sorted(path for path in KEPT_ENTRY_FILES if path not in names)
     if missing_keep_files:
         errors.append("required Python entry files are missing: " + ", ".join(missing_keep_files))
+
+    missing_data_files = sorted(path for path in REQUIRED_DATA_FILES if path not in names)
+    if missing_data_files:
+        errors.append("required built-in skill data files are missing: " + ", ".join(missing_data_files))
 
     metadata_files = sorted(name for name in names if name.endswith(".dist-info/METADATA"))
     if len(metadata_files) != 1:

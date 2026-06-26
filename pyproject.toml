@@ -32,6 +32,10 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools.packages.find]
 include = ["austere", "austere.*"]
 
+[tool.setuptools.package-data]
+# Built-in skills ship as Markdown data alongside the compiled package.
+"austere.core.skills" = ["builtin/**/*.md"]
+
 [tool.uv]
 package = true
 

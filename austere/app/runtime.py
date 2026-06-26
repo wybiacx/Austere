@@ -50,6 +50,7 @@ from austere.core.runtime.plan import init_plan_state, mark_plan_canceled
 from austere.core.runtime.rollback import RollbackPreview, RollbackResult, apply_rollback, build_rollback_preview
 from austere.core.runtime.run import Run
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
+from austere.core.skills import SkillRegistry, builtin_skills_root, skill_manifest_instruction
 from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.invocation import ToolInvocation
@@ -131,6 +132,7 @@ class AgentRuntimeV2:
     bash_approval_prefix_store: BashApprovalPrefixStore = field(init=False)
     tool_output_store: ToolOutputStore | None = field(init=False, default=None)
     resource_resolver: AustereResourceResolver = field(init=False)
+    skill_registry: SkillRegistry = field(init=False)
     _active_configs: list[MCPServerConfig] = field(init=False, default_factory=list)
     latest_run_used_workspace_fallback: bool = field(init=False, default=False)
     _active_checkpoint_id: str = field(init=False, default="")
@@ -149,6 +151,11 @@ class AgentRuntimeV2:
         self.bash_approval_prefix_store.install_into_policy(self.policy)
         if self.memory_enabled:
             self._bootstrap_memory_store()
+        self.skill_registry = SkillRegistry(
+            builtin_root=builtin_skills_root(),
+            global_root=self._skills_root_path(),
+            project_roots=[path / ".austere" / "skills" for path in self._workspace_roots],
+        )
         if self.instructions is None:
             self.instructions = self._resolve_runtime_instructions()
         if self.run_store is None:
@@ -190,6 +197,7 @@ class AgentRuntimeV2:
                 trust=self._effective_tool_trust(),
                 readonly_roots_provider=self._filesystem_readonly_roots,
                 resource_resolver=self.resource_resolver,
+                skill_registry=self.skill_registry,
             )
         )
         providers: list[ToolProvider] = [first_party]
@@ -765,6 +773,17 @@ class AgentRuntimeV2:
     def instruction_layers(self) -> tuple[PromptLayer, ...]:
         return self.instructions.layers if self.instructions is not None else ()
 
+    def reload_skills(self) -> None:
+        """Re-scan skill directories and rebuild the instruction bundle.
+
+        Refreshes the registry cache and the skill manifest so newly added or
+        edited skills become visible to ``/skill``, the skill tool, and the LLM's
+        ``Available Skills`` list on the next turn (the graph reads
+        ``instruction_layers`` each turn)."""
+
+        self.skill_registry.reload()
+        self.instructions = self._resolve_runtime_instructions()
+
     def _resolve_runtime_instructions(self) -> InstructionBundle:
         cwd = self._instruction_cwd_path
         workspaces = self._instruction_workspaces(cwd)
@@ -783,6 +802,9 @@ class AgentRuntimeV2:
             ),
             memory_initialization_error=self._memory_initialization_error,
         )
+        manifest = skill_manifest_instruction(self.skill_registry.descriptors())
+        if manifest is not None:
+            sources = (*sources, manifest)
         return resolve_instructions(
             sources,
             metadata={"cwd": str(cwd), "workspaces": [str(path) for path in workspaces]},
@@ -804,6 +826,9 @@ class AgentRuntimeV2:
         if self.memory_root is not None:
             return Path(self.memory_root).expanduser().resolve(strict=False)
         return (Path.home() / ".austere" / "memory").resolve(strict=False)
+
+    def _skills_root_path(self) -> Path:
+        return (Path.home() / ".austere" / "skills").resolve(strict=False)
 
     def _current_workspace_id(self) -> str:
         return self._current_project_memory_id
@@ -846,9 +871,15 @@ class AgentRuntimeV2:
         path.write_text(content, encoding="utf-8")
 
     def _filesystem_readonly_roots(self) -> list[str]:
-        if self.tool_output_store is None:
-            return []
-        return [str(self.tool_output_store.output_dir(self.run.id))]
+        # Skill roots sit outside the workspace (built-in ships in the package,
+        # global lives under ~/.austere/skills), so expose them read-only here
+        # to let read_file load a skill's bundled files. Project skills already
+        # live inside the workspace, so they are not (and must not be) added —
+        # that would make them unwritable.
+        roots = [str(builtin_skills_root()), str(self._skills_root_path())]
+        if self.tool_output_store is not None:
+            roots.append(str(self.tool_output_store.output_dir(self.run.id)))
+        return roots
 
     def _snapshot_metadata(self) -> GraphMetadata:
         cwd = self._instruction_cwd_path

@@ -43,6 +43,7 @@ from austere.core.runtime.interrupts import (
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
+from austere.core.skills import builtin_skills_root
 from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.invocation import ToolInvocation
@@ -203,6 +204,22 @@ async def test_runtime_v2_caps_token_budget_to_model_context_window(monkeypatch,
         assert runtime.token_budget == 128
     finally:
         await runtime.close()
+
+
+def test_runtime_exposes_skill_roots_as_readonly(tmp_path):
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        instructions=InstructionBundle(),
+        memory_enabled=False,
+        run_store_path=tmp_path,
+    )
+
+    roots = runtime._filesystem_readonly_roots()
+
+    # Built-in and global skill roots are exposed read-only so read_file can load
+    # bundled files that live outside the workspace.
+    assert str(builtin_skills_root()) in roots
+    assert str(runtime._skills_root_path()) in roots
 
 
 class FinalOnlyLLM:
