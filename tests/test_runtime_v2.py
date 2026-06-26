@@ -127,6 +127,48 @@ async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path)
     assert llm_text(window.llm_messages[1]) == "hello"
 
 
+def test_refresh_runtime_instructions_picks_up_a_new_current_date(monkeypatch, tmp_path):
+    # Regression: instruction_layers used to be cached at startup, so a long-lived
+    # session crossing midnight kept a stale `current date`. refresh_runtime_instructions()
+    # must re-resolve the environment layer so the date is fresh each turn.
+    import austere.core.instructions.sources as sources
+
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-01")
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+    )
+
+    runtime.refresh_runtime_instructions()
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+    assert "current date: 2099-01-01" in rendered
+
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-02")
+    runtime.refresh_runtime_instructions()
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+    assert "current date: 2099-01-02" in rendered
+    assert "2099-01-01" not in rendered
+
+
+def test_refresh_runtime_instructions_preserves_caller_owned_bundle(tmp_path):
+    # A caller-provided bundle is owned by the caller; per-turn refresh must not
+    # replace it with workspace-discovered environment/project/memory layers.
+    (tmp_path / "AGENTS.md").write_text("Project rule: keep CLI stable.", encoding="utf-8")
+    custom = InstructionBundle()
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        instructions=custom,
+    )
+
+    runtime.refresh_runtime_instructions()
+
+    assert runtime.instructions is custom
+    assert runtime.instruction_layers == ()
+
+
 def test_runtime_v2_marks_first_party_tool_environment(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},

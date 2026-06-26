@@ -137,6 +137,10 @@ class AgentRuntimeV2:
     latest_run_used_workspace_fallback: bool = field(init=False, default=False)
     _active_checkpoint_id: str = field(init=False, default="")
     _memory_initialization_error: str | None = field(init=False, default=None)
+    # True only when the runtime auto-resolved its own instruction bundle
+    # (constructed with instructions=None). A caller-provided bundle is owned by
+    # the caller and must not be overwritten by runtime re-resolution.
+    _runtime_owned_instructions: bool = field(init=False, default=False)
     _instruction_cwd_path: Path = field(init=False)
     _workspace_roots: tuple[Path, ...] = field(init=False, default_factory=tuple)
     _current_project_memory_id: str = field(init=False, default="")
@@ -158,6 +162,7 @@ class AgentRuntimeV2:
         )
         if self.instructions is None:
             self.instructions = self._resolve_runtime_instructions()
+            self._runtime_owned_instructions = True
         if self.run_store is None:
             self.run_store = SQLiteRunStore(self.run_store_path)
         if isinstance(self.run_store, SQLiteRunStore):
@@ -773,16 +778,34 @@ class AgentRuntimeV2:
     def instruction_layers(self) -> tuple[PromptLayer, ...]:
         return self.instructions.layers if self.instructions is not None else ()
 
+    def refresh_runtime_instructions(self) -> None:
+        """Re-resolve runtime instruction sources for a new turn.
+
+        The environment instruction captures the current date/timezone at
+        resolution time, so re-resolving each turn keeps ``current date`` fresh
+        across long-lived sessions (e.g. a REPL spanning midnight) and picks up
+        mid-session edits to project instruction files and memory. This does not
+        re-scan skill directories; that remains ``reload_skills``'s job.
+
+        No-op when the instruction bundle was supplied by the caller
+        (``instructions=...``): that bundle is caller-owned and must not be
+        silently replaced with workspace-discovered layers."""
+
+        if not self._runtime_owned_instructions:
+            return
+        self.instructions = self._resolve_runtime_instructions()
+
     def reload_skills(self) -> None:
         """Re-scan skill directories and rebuild the instruction bundle.
 
         Refreshes the registry cache and the skill manifest so newly added or
         edited skills become visible to ``/skill``, the skill tool, and the LLM's
         ``Available Skills`` list on the next turn (the graph reads
-        ``instruction_layers`` each turn)."""
+        ``instruction_layers`` each turn). The instruction rebuild is skipped for
+        caller-owned bundles, matching ``refresh_runtime_instructions``."""
 
         self.skill_registry.reload()
-        self.instructions = self._resolve_runtime_instructions()
+        self.refresh_runtime_instructions()
 
     def _resolve_runtime_instructions(self) -> InstructionBundle:
         cwd = self._instruction_cwd_path

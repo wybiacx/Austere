@@ -11,7 +11,7 @@ from austere.core.instructions.model import InstructionSource
 from austere.core.resources.memory import memory_path_for_uri
 
 PROJECT_INSTRUCTION_FILENAMES = ("AGENTS.md",)
-DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT = 60000
+DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT = 16000
 DEFAULT_MEMORY_INDEX_CHAR_LIMIT = 4000
 DEFAULT_MEMORY_TOTAL_CHAR_LIMIT = 8000
 GLOBAL_MEMORY_INLINE_FILES = ("preferences.md", "profile.md")
@@ -70,15 +70,12 @@ def environment_instruction(
         if tool_mode == "host":
             lines.append(
                 "- workspace paths: filesystem tools require absolute paths; relative paths in shell commands resolve "
-                "from the current workspace. austere:// resource URIs are not shell paths; use first-party "
-                "filesystem/resource-aware tools to read, list, search, or write supported austere:// resources. "
-                "Never pass austere:// URIs to bash/shell commands. Commands start at the workspace root in host mode."
+                "from the current workspace. Commands start at the workspace root in host mode."
             )
         else:
             lines.append(
                 "- tool paths: sandboxed filesystem and bash tools use isolated temporary directories; prefer relative "
-                "paths within each tool root. austere:// resource URIs are not shell paths; use first-party "
-                "filesystem/resource-aware tools for supported austere:// resources, never bash/shell commands."
+                "paths within each tool root."
             )
         lines.append(f"- shell env: {'minimal' if minimal_env else 'sensitive values filtered'}")
         if env_allow:

@@ -119,9 +119,10 @@ def test_react_profile_prefers_read_only_investigation_before_clarifying():
     messages = PromptAssembler(react_profile()).render_profile_messages()
     rendered = llm_text(messages[0])
 
-    assert "Before asking a clarification question" in rendered
-    assert "quick read-only investigation" in rendered
-    assert "decisions they must make" in rendered
+    # The "investigate first, ask only for decisions the user must make" rule is
+    # stated once authoritatively in the intent-handling layer.
+    assert "Resolve discoverable facts with read-only inspection before asking the user" in rendered
+    assert "decisions the user must make" in rendered
     assert "risk tolerance" in rendered
     assert "safe and reversible" in rendered
 

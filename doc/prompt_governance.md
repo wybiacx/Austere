@@ -44,15 +44,19 @@ workspace:
 
 | Component | Approx tokens |
 | --- | ---: |
-| ReAct static prompt only | 3,289 |
-| `AGENTS.md` only | 1,811 |
-| ReAct rendered with runtime instructions and `AGENTS.md` | 5,329 |
-| Planner rendered with runtime instructions and `AGENTS.md` | 2,793 |
+| ReAct static prompt only | 3,416 |
+| `AGENTS.md` only (this repo) | 2,398 |
+| ReAct rendered with runtime instructions and `AGENTS.md` | 6,043 |
+| Planner rendered with runtime instructions and `AGENTS.md` | 3,391 |
 | Compact profile | 736 |
 
-> **Note:** These counts were measured before the addition of git tools, the
-> `austere://` resource system, and Anthropic/OpenAI provider entries in
-> instruction sources. Re-measure when prompt regression scenarios are updated.
+> **Note:** Re-measured with `scripts/prompt_inventory.py` against this
+> workspace. The runtime instruction layers now drop the duplicated `austere://`
+> guidance from the environment facts (it is owned solely by the tool-use prompt
+> layer), and project instruction files are capped at
+> `DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT` (16,000 characters) so a large
+> `AGENTS.md` cannot dominate the prompt. Re-measure when prompt regression
+> scenarios change.
 
 The size is manageable for current default context windows, but project
 instruction text remains one of the largest prompt contributors.
@@ -88,7 +92,9 @@ Inject as short runtime facts:
 - Available Skills list (name + description per discovered skill) when skills
   exist; absent when no skills are found.
 
-Inject project guidance only when it is compact and clearly scoped:
+Inject project guidance only when it is compact and clearly scoped (project
+instruction files are truncated at `DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT`,
+16,000 characters, to enforce this):
 
 - Repository workflow requirements.
 - Build, test, and verification commands that are likely to be used every turn.

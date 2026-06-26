@@ -173,6 +173,9 @@ def _checkpoint_cancel_reason(runtime: AgentRuntimeV2, run: Run, *, graph_name: 
 
 
 async def _run_current_react(runtime: AgentRuntimeV2, run: Run, frontend: EventSink) -> None:
+    # Re-resolve instruction sources so the environment layer's current date and
+    # any mid-session project/memory edits are fresh for this turn.
+    runtime.refresh_runtime_instructions()
     llm_context, compact_context = runtime.build_context_builders()
     runtime.executor.user_question_callback = getattr(frontend, "request_user_questions", _deny_user_questions)
     graph = build_plannable_react_graph(
