@@ -300,7 +300,7 @@ The tools package is split by responsibility:
 
 - `austere.core.tools.contracts`: data contracts, provider protocol, risk levels,
   and shared metadata keys.
-- `austere.core.tools.flow`: executor, policy/approval flow, journal, audit,
+- `austere.core.tools.flow`: executor, policy/approval flow (`flow/policy/`), journal, audit,
   provider invocation, result preparation, and execution context.
 - `austere.core.tools.providers`: local/composite/MCP provider adapters.
 - `austere.core.tools.implementations`: first-party concrete toolsets

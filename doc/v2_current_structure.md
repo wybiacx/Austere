@@ -16,7 +16,7 @@ austere/
 │   ├── agents/                 # ReAct / plannable ReAct / manual-compact graph builder
 │   ├── artifacts/              # Artifact、ArtifactRef、ArtifactStore
 │   ├── context/                # HistoryStore、ContextWindow、ContextBuilder
-│   │   └── builders/           # AdaptiveHistoryBuilder、FullHistoryBuilder
+│   │   └── builders/           # ContextBuilder Protocol (base.py)、AdaptiveHistoryBuilder、FullHistoryBuilder
 │   ├── instructions/           # instruction source、bundle、resolver
 │   ├── llm/                    # BaseLLM、provider-neutral message model、Chat Completions / Responses / Anthropic adapters、raw record/replay
 │   │   ├── router.py           # ModelRouter / SingleModelRouter
@@ -37,7 +37,7 @@ austere/
 │   │   └── tool.py             # build_skill_provider（SAFE skill 工具，progressive disclosure）
 │   └── tools/                  # tool contracts、flow、providers、first-party implementations
 │       ├── contracts/          # ToolCall/Invocation/Result/Preview、RiskLevel、ToolDefinition、ToolProvider、metadata keys
-│       ├── flow/               # ToolExecutor、policy、approval、journal、audit、result preparation、ToolExecutionContext
+│       ├── flow/               # ToolExecutor、policy (flow/policy/)、approval、journal、audit、result preparation、ToolExecutionContext
 │       ├── providers/          # LocalToolProvider、CompositeToolProvider、MCP provider/config
 │       ├── implementations/    # first-party concrete toolsets
 │       │   ├── builtins/       # datetime、calculator、text count、regex、JSON parse、hash、date math
@@ -46,8 +46,9 @@ austere/
 │       │   ├── shell/          # bash（POSIX）/ shell（Windows）+ background execution
 │       │   ├── web/            # web_search、web_fetch provider
 │       │   ├── user_question/  # ask_user_question 工具
+│       │   ├── tasks/           # task_create / task_list / task_get / task_update
 │       │   └── shared/         # 跨工具共享纯实现：calculator、regex、text utils
-│       └── assembly/           # first-party provider composition（含 skill provider）
+│       └── assembly/           # first-party provider composition（first_party.py + instructions.py），含 skill/tasks provider
 ├── app/
 │   ├── cli.py                  # austere CLI；唯一装配 TerminalFrontend 的 app 文件
 │   ├── config.py               # provider/model/参数解析 + runtime 解析(resolve_runtime_settings)；参数类 env 已废除
@@ -101,7 +102,7 @@ tests/
 
 `StopSignal` 是 UI-neutral 停止信号。`NullFrontend` 是所有方法 no-op 的 fail-safe 默认实现。
 
-`austere/app/views.py` 定义 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `CheckpointsView` / `ReplayView` 等）和对应 `build_*_view()` 构造器。
+`austere/app/views.py` 定义 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `CheckpointsView` / `ReplayView` / `TaskPanelView` 等）和对应 `build_*_view()` 构造器。
 
 `austere/app` 下只允许 `cli.py` 一处 `from austere.tui import …`；`tests/test_runners_headless.py` 用子进程 import 验证 runner 不会拉入 TUI；`tests/test_app_views.py` 用 grep 守 renderer 不读 runtime/history/provider 内部。
 
@@ -113,6 +114,7 @@ austere.core.tools.implementations.filesystem    # filesystem toolset + provider
 austere.core.tools.implementations.git           # git_status、git_log、git_diff、git_show、git_refs（READS_FS）
 austere.core.tools.implementations.shell         # POSIX bash / Windows shell toolset + provider
 austere.core.tools.implementations.user_question # ask_user_question 工具
+austere.core.tools.implementations.tasks          # task_create / task_list / task_get / task_update
 austere.core.skills.tool                         # skill 工具（SAFE，progressive disclosure）
 ```
 

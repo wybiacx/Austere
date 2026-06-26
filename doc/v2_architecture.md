@@ -76,9 +76,9 @@ plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 
 
 - `catalog.py` 保存 ROLE、compact、planner、approved-plan、repair 等 prompt 文本。
 - `profiles.py` 定义 `react`、`compact`、`planner` 三类 profile，每个 profile 由有序 `PromptLayer` 组成。
-- `PromptAssembler` 按 `priority` 和定义顺序把 profile 渲染成 provider-neutral `LLMMessage`。
+- `PromptAssembler` 按 `priority` 和定义顺序把 profile 渲染成 `list[LLMMessage]`（`render_profile_messages` / `render_messages` 都返回 list）。`PromptAssembly`（`prompts/model.py`）定义了 profile + messages + tools 的聚合结构，当前已定义和导出但 PromptAssembler 尚未消费，为预留数据结构。
 
-`ContextWindow` 仍然是 provider 调用边界，最终只包含 `llm_messages` 和 `llm_tools`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、history message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.llm_messages` / `ContextWindow.llm_tools`。Provider-specific wire shape 只在 adapter 层由 `LLMMessage` / `LLMToolSchema` 投影生成。
+`ContextWindow` 仍然是 provider 调用边界，包含 `llm_messages`、`llm_tools`、`estimated_tokens` 和 `truncation_report`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、history message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.llm_messages` / `ContextWindow.llm_tools`。Provider-specific wire shape 只在 adapter 层由 `LLMMessage` / `LLMToolSchema` 投影生成。
 
 `austere.core.instructions` 是运行期指令入口：`InstructionSource` / `InstructionBundle` 把 environment、project、user preference 等外部指令归一化为 `PromptLayer`，再由 context builder 注入当前 prompt profile。默认 runtime source 会生成当前工作目录、workspace、OS/Python、当前日期和时区、内建工具模式、外部 MCP 状态等稳定环境摘要，并读取工作目录/workspace 根目录中的 `AGENTS.md`（截断上限 `DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT`，16000 字符，避免大文件主导 prompt）。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会注入 prompt。环境层只放短事实，`austere://` 的行为规则归 tool-use prompt 层独有，不在此重复。`runtime.instructions` 在启动时解析一次，每个用户轮次开始（`runners._run_current_react` 调用 `runtime.refresh_runtime_instructions()`）重新解析一遍，使 `current date` 跨长会话保持新鲜，并让 `AGENTS.md`/memory 的中途编辑当轮生效。`prompts/` 不负责读取 workspace 文件，只保存静态 prompt 文本和 profile。
 
@@ -123,8 +123,8 @@ tools/compact/human -> gate
 
 - approve：`state.data["plan"]` 标为 approved，并追加一条 `react_context=True` / `plan_handoff=True` / `plan_approved=True` 的 user message，包含原始请求、批准计划、`ask_user_question` 用户答案和 review feedback，随后路由到 `gate` 执行。
 - reject/chat：把反馈写成 `plan_internal=True` 的 user message，路由回 `plan_draft` 修订。
-- defer：追加一条 `react_context=True` / `plan_handoff=True` 的 deferred handoff，标记该计划未批准不可执行，然后 pause 在 `plan_review`，保留当前计划供 `/resume` 继续审阅。
-- cancel：追加一条 canceled handoff，标记该计划已取消不可执行，然后标记计划 canceled 并结束当前图。
+- defer：追加一条 `react_context=True` / `plan_handoff=True` 的 deferred handoff，标记该计划未批准不可执行，然后 pause 在 `plan_review`（`_plan_review_route` 返回 `None` → stop），保留当前计划供 `/resume` 继续审阅。
+- cancel：追加一条 canceled handoff，标记该计划已取消不可执行，然后标记计划 canceled 并结束当前图（返回 `None` → stop）。
 - 未知 action：fail-closed 为 cancel，避免继续执行未确认计划。
 
 ReAct 的 `gate` / `llm` / `compact` context builder 被 `ReactPlanFilterContextBuilder` 包装，会过滤 `plan_internal=True` 的 history item。显式 `react_context=True` 的 plan review handoff 会进入执行上下文；同一 `plan_id` 只保留最新 handoff，避免 deferred 后又 approved 时产生冲突上下文。
@@ -175,7 +175,7 @@ LLM stream chunks
 
 Tools 包按职责分层：`contracts/` 放 `ToolInvocation`、`ToolResult`、
 `ToolDefinition`、`ToolProvider`、`RiskLevel` 和 metadata key；`flow/` 放
-`ToolExecutor`、policy、approval、journal、audit、provider invocation、result
+`ToolExecutor`、policy（`flow/policy/`）、approval、journal、audit、provider invocation、result
 preparation 和 `ToolExecutionContext`；`providers/` 放 Local/Composite/MCP
 adapter；`implementations/` 放 first-party concrete tools；`assembly/` 只负责把
 first-party providers 组合成 runtime provider。flow 层不应按具体工具名识别
