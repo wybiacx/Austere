@@ -30,7 +30,7 @@ austere/core/skills          SkillRegistry / SKILL.md 解析 / skill tool / mani
 - `instructions/` 负责把运行期环境、项目、用户指令归一化为 prompt layers。
 - `prompts/` 负责 prompt 文本 catalog、分层 profile 和 message 渲染。
 - `context/` 只负责 history 到 context 的投影。
-- `tools/` 负责 tool schema、policy、approval、provider invoke 和结果规范化；`PolicySet` / `ApprovalMode` 在 `tools/policy/`，跨工具共享的纯实现（calculator / regex / text utils）在 `tools/shared/`。
+- `tools/` 负责 tool schema、policy、approval、provider invoke 和结果规范化；`PolicySet` / `ApprovalMode` 在 `tools/flow/policy/`，跨工具共享的纯实现（calculator / regex / text utils）在 `tools/implementations/shared/`。
 - `resources/` 负责 `austere://` 资源 URI 解析、tool output resource handler 和 memory resource handler。
 - `api/` 是公共 SDK 边界；外部嵌入优先使用 `austere.ask` / `austere.Client`，而不是直接装配 `AgentRuntimeV2`。
 - provider/model/参数解析集中在 `austere.app.config`；LLM 配置统一来自 `~/.austere/setting.json`（`austere.app.settings_file`），core LLM adapter 只透传已解析的调用参数。setting.json 提供命名 provider 别名：`type`(API 形状:`chat_completions`/`anthropic_messages`/`openai_responses`,`chat_completions` 必填 `base_url`)/`base_url`/`api_key_env`、provider `defaults`、per-model `params`(raw 透传)/`capabilities`(per-field merge over LLM 类默认)/runtime 覆盖(`token_budget`/`compact_threshold`/`max_steps`)。`LLMFactory` 同时分发内置预设名(CLI 路径)与这 3 个 adapter kind(文件路径)。选择优先级 `--provider`/`--model` > `active` > 内置默认；参数优先级 **CLI flag > 文件 > 内置默认**。**参数类环境变量已废除**(仅保留 `*_API_KEY` 鉴权与 `*_BASE_URL` 传输回退)；runtime 三参由 `resolve_runtime_settings` 解析，文件缺失时退回内置默认。

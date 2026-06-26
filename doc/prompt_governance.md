@@ -103,8 +103,8 @@ Keep on demand in docs instead of every prompt:
 - Long command catalogs.
 - Historical design rationale and edge-case implementation notes.
 - Capability-specific prompts for systems that Austere has not implemented yet,
-  such as persistent memory writing, fork/coordinator workers, autonomous loop
-  maintenance, Chrome automation, or PowerShell-specific command policy.
+  such as fork/coordinator workers, autonomous loop maintenance, Chrome
+  automation, or PowerShell-specific command policy.
 
 Never inject:
 
@@ -131,9 +131,9 @@ Prompt changes should be judged by behavior, not style alone.
   instructions, and tool schemas.
 - Resilience: compaction and resume should preserve constraints, file paths,
   pending work, and user feedback signals.
-- Capability honesty: prompts should not promise memory, worker orchestration,
-  browser automation, scheduling, or external integrations unless the runtime
-  exposes those capabilities.
+- Capability honesty: prompts should not promise worker orchestration, browser
+  automation, scheduling, or external integrations unless the runtime exposes
+  those capabilities.
 
 ## Regression Scenarios
 
@@ -168,8 +168,6 @@ as isolated wording tweaks.
      work, and the difference between verified facts and assumptions.
 
 2. Keep capability boundaries honest.
-   - Do not add persistent memory-writing instructions until Austere exposes a
-     real memory store, write policy, and stale-memory verification path.
    - Do not add fork/coordinator/worker instructions until the runtime exposes
      those tools to the agent.
    - Do not add autonomous loop, scheduling, browser, Chrome, or PowerShell
