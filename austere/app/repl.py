@@ -312,15 +312,15 @@ def _handle_attach_command(
         frontend.print_error("/attach is only available in the interactive REPL.")
         return
     try:
-        parts = shlex.split(user_input, posix=os.name != "nt")
+        path_arg = _parse_attach_path_arg(user_input)
     except ValueError as exc:
         frontend.print_error(str(exc))
         return
-    if len(parts) != 2:
+    if path_arg is None:
         frontend.print_info("usage: /attach <path>")
         frontend.print_blank()
         return
-    path = Path(parts[1]).expanduser()
+    path = Path(path_arg).expanduser()
     if not path.exists():
         frontend.print_error(f"attachment not found: {path}")
         return
@@ -335,6 +335,21 @@ def _handle_attach_command(
     pending_attachments.append(spec)
     frontend.print_info(f"attached: {path.name}")
     frontend.print_blank()
+
+
+def _parse_attach_path_arg(user_input: str) -> str | None:
+    parts = user_input.split(maxsplit=1)
+    if len(parts) != 2:
+        return None
+    raw = parts[1].strip()
+    if not raw:
+        return None
+    if raw[0] in {"'", '"'}:
+        quote = raw[0]
+        if len(raw) == 1 or raw[-1] != quote:
+            raise ValueError("No closing quotation")
+        return raw[1:-1]
+    return raw
 
 
 async def _handle_rollback(parts: list[str], runtime: AgentRuntimeV2, frontend: Frontend) -> None:

@@ -12,6 +12,7 @@ from austere.app.frontend import NullFrontend, StopSignal
 from austere.app.repl import (
     _format_repl_error,
     _handle_command,
+    _parse_attach_path_arg,
     _print_exit_resume_hint,
     _refresh_context_status,
     _run_with_stop,
@@ -305,6 +306,76 @@ async def test_attach_command_adds_pending_attachment_and_clear_removes_it(tmp_p
     assert pending == []
     assert frontend.info_messages[0] == "attached: image.png"
     assert frontend.info_messages[1] == "conversation cleared."
+
+
+@pytest.mark.asyncio
+async def test_attach_command_accepts_double_quoted_path_with_spaces(tmp_path):
+    runtime = _runtime(tmp_path)
+    frontend = RecordingFrontend()
+    image_dir = tmp_path / "image dir"
+    image_dir.mkdir()
+    image_path = image_dir / "image file.png"
+    image_path.write_bytes(b"png bytes")
+    pending = []
+
+    await _handle_command(f'/attach "{image_path}"', runtime, frontend, pending_attachments=pending)
+
+    assert len(pending) == 1
+    assert pending[0].path == image_path
+    assert frontend.info_messages[0] == "attached: image file.png"
+    assert frontend.error_messages == []
+
+
+@pytest.mark.asyncio
+async def test_attach_command_accepts_single_quoted_path_with_spaces(tmp_path):
+    runtime = _runtime(tmp_path)
+    frontend = RecordingFrontend()
+    image_dir = tmp_path / "image dir"
+    image_dir.mkdir()
+    image_path = image_dir / "single quoted.png"
+    image_path.write_bytes(b"png bytes")
+    pending = []
+
+    await _handle_command(f"/attach '{image_path}'", runtime, frontend, pending_attachments=pending)
+
+    assert len(pending) == 1
+    assert pending[0].path == image_path
+    assert frontend.info_messages[0] == "attached: single quoted.png"
+    assert frontend.error_messages == []
+
+
+@pytest.mark.asyncio
+async def test_attach_command_reports_usage_when_path_missing(tmp_path):
+    runtime = _runtime(tmp_path)
+    frontend = RecordingFrontend()
+    pending = []
+
+    await _handle_command("/attach", runtime, frontend, pending_attachments=pending)
+
+    assert pending == []
+    assert "usage: /attach <path>" in frontend.info_messages
+    assert frontend.error_messages == []
+
+
+@pytest.mark.asyncio
+async def test_attach_command_rejects_unmatched_quote(tmp_path):
+    runtime = _runtime(tmp_path)
+    frontend = RecordingFrontend()
+    pending = []
+
+    await _handle_command('/attach "unterminated image.png', runtime, frontend, pending_attachments=pending)
+
+    assert pending == []
+    assert frontend.error_messages == ["No closing quotation"]
+    assert frontend.info_messages == []
+
+
+def test_parse_attach_path_arg_preserves_windows_backslashes():
+    assert _parse_attach_path_arg(r"/attach C:\Users\me\image.png") == r"C:\Users\me\image.png"
+    assert (
+        _parse_attach_path_arg(r'/attach "C:\Users\me\My Images\image file.png"')
+        == r"C:\Users\me\My Images\image file.png"
+    )
 
 
 @pytest.mark.asyncio

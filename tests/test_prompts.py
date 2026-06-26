@@ -404,6 +404,8 @@ def test_shell_execution_instruction_includes_expected_guidance():
     assert "Quote paths that contain spaces" in content
     assert "Verify parent directories" in content
     assert "Avoid sleep-based waiting" in content
+    assert "`run_in_background` argument" in content
+    assert "execution tools bash/shell, run_in_background" not in content
     assert "`run_in_background` instead of appending `&`" in content
     assert "bash_output/shell_output" in content
     assert "bash_kill/shell_kill" in content

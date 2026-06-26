@@ -4,8 +4,9 @@ from __future__ import annotations
 SHELL_EXECUTION_PRIORITY = 59
 
 _SHELL_EXECUTION_GUIDANCE = """\
-Bash/shell execution guidelines (the execution tools bash/shell, run_in_background, \
-bash_output/shell_output, bash_kill/shell_kill are available):
+Bash/shell execution guidelines (bash/shell are available; use their \
+`run_in_background` argument for background commands; bash_output/shell_output \
+and bash_kill/shell_kill are available for background tasks):
 - Prefer the tool-managed working directory. Avoid `cd` when a relative path,
   workspace-relative path, or dedicated filesystem tool is sufficient.
 - Do not prepend `cd <current-workspace>` before git commands or workspace-root
