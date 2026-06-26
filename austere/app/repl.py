@@ -9,7 +9,9 @@ command dispatch.
 from __future__ import annotations
 
 import asyncio
+import os
 import shlex
+import subprocess
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
@@ -310,7 +312,7 @@ def _handle_attach_command(
         frontend.print_error("/attach is only available in the interactive REPL.")
         return
     try:
-        parts = shlex.split(user_input)
+        parts = shlex.split(user_input, posix=os.name != "nt")
     except ValueError as exc:
         frontend.print_error(str(exc))
         return
@@ -517,7 +519,11 @@ def _print_exit_resume_hint(runtime: AgentRuntimeV2, frontend: Frontend) -> None
     if isinstance(runtime.run_store, InMemoryRunStore):
         frontend.print_info(f"Goodbye. Run {runtime.run.id} is memory-only and cannot be resumed.")
         return
-    command = shlex.join([*runtime.resume_command_base, "--resume", runtime.run.id])
+    args = [*runtime.resume_command_base, "--resume", runtime.run.id]
+    if os.name == "nt":
+        command = subprocess.list2cmdline(args)
+    else:
+        command = shlex.join(args)
     frontend.print_info("Goodbye. You can resume this run with:")
     frontend.print_info(command)
 
