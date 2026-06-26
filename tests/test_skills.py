@@ -242,6 +242,38 @@ async def test_skill_tool_unknown_name_returns_hint(tmp_path):
     assert "demo" in result.text
 
 
+@pytest.mark.asyncio
+async def test_skill_tool_missing_cached_file_suggests_reload(tmp_path):
+    root = tmp_path / "skills"
+    _write_skill(root, "gone")
+    registry = SkillRegistry(global_root=root)
+    assert registry.get("gone") is not None
+    (root / "gone" / "SKILL.md").unlink()
+    provider = build_skill_provider(registry)
+
+    result = await provider.invoke("skill", {"name": "gone"})
+
+    assert result.status == "error"
+    assert "failed to read skill 'gone'" in result.text
+    assert "Try /skill reload." in result.text
+
+
+@pytest.mark.asyncio
+async def test_skill_tool_non_utf8_cached_file_suggests_reload(tmp_path):
+    root = tmp_path / "skills"
+    _write_skill(root, "binary")
+    registry = SkillRegistry(global_root=root)
+    assert registry.get("binary") is not None
+    (root / "binary" / "SKILL.md").write_bytes(b"\xff\xfe\x00\x01not utf-8")
+    provider = build_skill_provider(registry)
+
+    result = await provider.invoke("skill", {"name": "binary"})
+
+    assert result.status == "error"
+    assert "failed to read skill 'binary'" in result.text
+    assert "Try /skill reload." in result.text
+
+
 # --- manifest instruction ------------------------------------------------
 
 

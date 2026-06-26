@@ -39,7 +39,13 @@ def build_skill_provider(registry: SkillRegistry) -> LocalToolProvider:
                 status="error",
                 text=f"unknown skill '{name}'.\nHint: available skills: {available}",
             )
-        loaded = load_skill_body(descriptor)
+        try:
+            loaded = load_skill_body(descriptor)
+        except (OSError, UnicodeDecodeError) as exc:
+            return ToolResult(
+                status="error",
+                text=f"failed to read skill '{name}': {exc}. Try /skill reload.",
+            )
         return ToolResult(status="ok", text=render_skill_body(loaded))
 
     provider.register(
