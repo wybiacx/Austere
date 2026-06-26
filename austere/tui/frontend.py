@@ -45,9 +45,6 @@ from austere.app.views import (
 )
 from austere.core.runtime.event import Event
 from austere.core.runtime.plan import (
-    PlanClarificationAction,
-    PlanClarificationRequest,
-    PlanClarificationResult,
     PlanReviewAction,
     PlanReviewRequest,
     PlanReviewResult,
@@ -533,43 +530,6 @@ class TerminalFrontend:
             self.print_info(f"remembered bash approval prefix: {_format_bash_approval_prefix_label(str(saved))}")
             self.print_blank()
             return "approve"
-
-    async def request_plan_clarification(self, request: PlanClarificationRequest) -> PlanClarificationResult:
-        get_display().hide()
-
-        title = Text()
-        title.append("plan clarify", style="approval.title")
-        title.append("  ·  ", style="muted")
-        title.append(f"round {request.round}", style="approval.title")
-
-        lines: list[str] = []
-        for index, question in enumerate(request.questions, start=1):
-            lines.append(f"{index}. **{question.question}**")
-            if question.why:
-                lines.append(f"   - {question.why}")
-        panel = Panel(
-            CompactMarkdown("\n".join(lines) or "(no clarification questions)"),
-            title=title,
-            title_align="left",
-            box=_NO_VERTICAL_PANEL_BOX,
-            border_style="approval.border",
-            padding=(0, 1),
-        )
-        console = get_console()
-        console.print()
-        console.print(panel)
-        console.print()
-
-        try:
-            answer = (await self.read_prompt("clarify")).strip()
-        except (EOFError, KeyboardInterrupt):
-            answer = ""
-        if not answer:
-            return PlanClarificationResult(
-                action=PlanClarificationAction.DEFER,
-                feedback="plan clarification deferred",
-            )
-        return PlanClarificationResult(action=PlanClarificationAction.ANSWER, answer=answer)
 
     async def request_plan_review(self, request: PlanReviewRequest) -> PlanReviewResult:
         get_display().hide()

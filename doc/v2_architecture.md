@@ -36,7 +36,7 @@ austere/core/llm             LLM abstraction and providers
 - headless runtime 装配集中在 `austere.app.factory`，供 SDK 和其他无 UI 嵌入复用。
 - 除 `austere/app/cli.py` 负责构造 `TerminalFrontend` 外，app 层不 import `tui`：只依赖 `austere.app.frontend.Frontend` Protocol。`tui/frontend.py::TerminalFrontend` 是终端实现，`NullFrontend` 是 headless/SDK 默认实现。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 中的 view-model dataclass；`tui/renderer.py` 不允许读 `runtime.*` / `history.items()` / `executor.provider` / `list_saved_runs`（meta-test 守契约）。
-- 用户问题和 plan review 跨 app↔tui 的数据形状分别通过 `ask_user_question` 的工具回调结果和 `PlanReviewRequest` / `PlanReviewResult` 承载；它们和普通工具 approval 是不同协议。
+- 用户问题和 plan review 跨 app↔tui 的数据形状分别通过 `ask_user_question` 的工具回调结果和 `PlanReviewRequest` / `PlanReviewResult` 承载；它们和普通工具 approval 是不同协议。计划澄清没有单独的 frontend callback；planner 需要用户决策时统一调用 `ask_user_question`。
 - `tui` 只渲染 typed runtime event 和 view model，不实现 provider 策略。
 - `persistence/` 不序列化 graph/LLM/provider/executor。
 
@@ -65,7 +65,7 @@ user input
 
 ReAct 的普通最终回复会进入 `human` pause，而不是 graph completion。`HumanNode` 在没有新用户输入时写入 `awaiting_human` 并返回 `NodeResult(pause=True)`；GraphEngine 记录 `RUN_PAUSED`，snapshot 中保持 `done=false`、`current_node="human"`。下一条普通用户消息由 `AgentRuntimeV2.begin_turn()` 写入 history，并把 `human_input_ready` 标记为 true，使 graph 从 `human -> gate` 继续。
 
-plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；planner 可通过 `ask_user_question` 工具请求必要用户决策，回答作为 tool observation 回到 `plan_draft`，再生成计划并停在 `plan_review` 等待 frontend。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。
+plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；planner 可通过 `ask_user_question` 工具请求必要用户决策，回答作为 tool observation 回到 `plan_draft`，再生成计划并停在 `plan_review` 等待 frontend。不存在独立的 plan clarify node 或 `request_plan_clarification` 回调。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。
 
 用户主动停止当前轮的信号从 `Frontend.wait_for_stop_signal()` 进入 app 层。`repl.py` race stop signal 和 graph runner；收到 stop 后写入 `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` 并取消 graph task。`LLMNode` 在流式生成阶段被取消时保存 partial assistant message 和 interrupted metadata；`ToolNode` 在工具阶段被取消时保留已完成 observation，并把当前/剩余工具调用记录为 denied/canceled observation。core 只依赖 `austere.core.runtime.interrupts` 中的 `StrEnum`，不认识 Esc、prompt_toolkit 或任何 TUI 细节。
 

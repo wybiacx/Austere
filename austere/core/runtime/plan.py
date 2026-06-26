@@ -18,33 +18,6 @@ class PlanReviewAction(StrEnum):
     CANCEL = "cancel"
 
 
-class PlanClarificationAction(StrEnum):
-    ANSWER = "answer"
-    DEFER = "defer"
-    CANCEL = "cancel"
-
-
-@dataclass(frozen=True)
-class PlanClarificationQuestion:
-    id: str
-    question: str
-    why: str = ""
-
-
-@dataclass(frozen=True)
-class PlanClarificationRequest:
-    questions: list[PlanClarificationQuestion]
-    round: int
-    request: str
-
-
-@dataclass(frozen=True)
-class PlanClarificationResult:
-    action: PlanClarificationAction | str
-    answer: str = ""
-    feedback: str = ""
-
-
 @dataclass(frozen=True)
 class PlanReviewRequest:
     plan_text: str
@@ -68,9 +41,6 @@ def init_plan_state(state: Any, request: str) -> dict[str, Any]:
         "version": 0,
         "last_feedback": "",
         "approved_plan": "",
-        "clarification_round": 0,
-        "clarification_questions": [],
-        "clarification_answers": [],
     }
     state.data[PlanStateKey.PLAN.value] = plan
     return plan
@@ -105,40 +75,6 @@ def store_plan_draft(state: Any, text: str) -> dict[str, Any]:
     plan["status"] = "review"
     plan["current"] = text
     plan["version"] = int(plan.get("version") or 0) + 1
-    return plan
-
-
-def store_plan_clarification_questions(
-    state: Any,
-    questions: list[PlanClarificationQuestion],
-) -> dict[str, Any]:
-    plan = get_plan_state(state)
-    round_number = int(plan.get("clarification_round") or 0) + 1
-    plan["active"] = True
-    plan["status"] = "clarify"
-    plan["clarification_round"] = round_number
-    plan["clarification_questions"] = [
-        {"id": question.id, "question": question.question, "why": question.why} for question in questions
-    ]
-    return plan
-
-
-def store_plan_clarification_answer(state: Any, answer: str) -> dict[str, Any]:
-    plan = get_plan_state(state)
-    questions = list(plan.get("clarification_questions") or [])
-    round_number = int(plan.get("clarification_round") or 0)
-    answers = list(plan.get("clarification_answers") or [])
-    answers.append(
-        {
-            "round": round_number,
-            "questions": questions,
-            "answer": answer,
-        }
-    )
-    plan["active"] = True
-    plan["status"] = "clarified"
-    plan["last_clarification_answer"] = answer
-    plan["clarification_answers"] = answers
     return plan
 
 

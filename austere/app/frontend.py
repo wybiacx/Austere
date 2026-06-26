@@ -28,12 +28,7 @@ from austere.app.views import (
     ToolsView,
 )
 from austere.core.runtime.event import Event
-from austere.core.runtime.plan import (
-    PlanClarificationRequest,
-    PlanClarificationResult,
-    PlanReviewRequest,
-    PlanReviewResult,
-)
+from austere.core.runtime.plan import PlanReviewRequest, PlanReviewResult
 from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.implementations.user_question import AskUserQuestionResult
@@ -88,11 +83,6 @@ class UserQuestionUI(Protocol):
 
 
 @runtime_checkable
-class PlanClarificationUI(Protocol):
-    async def request_plan_clarification(self, request: PlanClarificationRequest) -> PlanClarificationResult: ...
-
-
-@runtime_checkable
 class PlanReviewUI(Protocol):
     async def request_plan_review(self, request: PlanReviewRequest) -> PlanReviewResult: ...
 
@@ -128,7 +118,6 @@ class Frontend(
     RollbackUI,
     ApprovalUI,
     UserQuestionUI,
-    PlanClarificationUI,
     PlanReviewUI,
     Screens,
     StatusBar,
@@ -179,9 +168,6 @@ class NullFrontend:
             feedback="user question UI unavailable",
             continue_graph=False,
         )
-
-    async def request_plan_clarification(self, request: PlanClarificationRequest) -> PlanClarificationResult:
-        return PlanClarificationResult(action="defer", feedback="plan clarification unavailable")
 
     async def request_plan_review(self, request: PlanReviewRequest) -> PlanReviewResult:
         return PlanReviewResult(action="cancel", feedback="plan review unavailable")

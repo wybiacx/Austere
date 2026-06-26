@@ -14,7 +14,7 @@ from austere.core.orchestration.context import DispatchContextBuilder, NullConte
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
 from austere.core.orchestration.node import NodeResult
 from austere.core.orchestration.nodes import PlanDraftNode, PlanReviewNode, PlanToolNode
-from austere.core.orchestration.nodes.plan_node import PlanClarificationCallback, PlanReviewCallback
+from austere.core.orchestration.nodes.plan_node import PlanReviewCallback
 from austere.core.orchestration.spec import CompiledGraph
 from austere.core.prompts.assembler import PromptAssembler
 from austere.core.prompts.model import PromptLayer
@@ -272,7 +272,6 @@ def build_plannable_react_graph(
     model_router: ModelRouter,
     tool_executor: ToolExecutor,
     *,
-    plan_clarification_callback: PlanClarificationCallback | None = None,
     plan_review_callback: PlanReviewCallback | None = None,
     llm_context=None,
     compact_context=None,

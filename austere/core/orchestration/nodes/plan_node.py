@@ -13,10 +13,6 @@ from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
 from austere.core.orchestration.nodes.tool_node import ToolNode
 from austere.core.runtime.plan import (
-    PlanClarificationAction,
-    PlanClarificationQuestion,
-    PlanClarificationRequest,
-    PlanClarificationResult,
     PlanReviewAction,
     PlanReviewRequest,
     PlanReviewResult,
@@ -26,7 +22,6 @@ from austere.core.runtime.plan import (
     mark_plan_deferred,
     mark_plan_drafting,
     mark_plan_inspecting,
-    store_plan_clarification_answer,
     store_plan_draft,
     store_plan_feedback,
 )
@@ -37,10 +32,6 @@ from austere.core.tools.implementations.user_question import (
 )
 
 PlanReviewCallback = Callable[[PlanReviewRequest], PlanReviewResult | Awaitable[PlanReviewResult]]
-PlanClarificationCallback = Callable[
-    [PlanClarificationRequest],
-    PlanClarificationResult | Awaitable[PlanClarificationResult],
-]
 
 
 class PlanDraftNode:
@@ -70,51 +61,6 @@ class PlanDraftNode:
         store_plan_draft(ctx.state, plan_text)
         result.output_text = plan_text
         result.outcome = "review"
-        return result
-
-
-class PlanClarifyNode:
-    def __init__(self, id: str, clarification_callback: PlanClarificationCallback | None = None):
-        self.id = id
-        self.clarification_callback = clarification_callback
-
-    async def run(self, ctx: NodeContext) -> NodeResult:
-        plan = get_plan_state(ctx.state)
-        questions = _plan_questions(plan)
-        request = str(plan.get("request") or "")
-        round_number = int(plan.get("clarification_round") or 0)
-
-        clarification = await self._request_clarification(
-            PlanClarificationRequest(questions=questions, round=round_number, request=request)
-        )
-        action = _coerce_clarification_action(clarification.action)
-        answer = clarification.answer.strip()
-        feedback = clarification.feedback.strip()
-
-        if action == PlanClarificationAction.ANSWER and answer:
-            store_plan_clarification_answer(ctx.state, answer)
-            return _message_result(
-                _clarification_message(questions, answer),
-                message_metadata={0: HistoryMetadata(plan_internal=True)},
-                output_text=answer,
-                outcome="answered",
-            )
-
-        if action in {PlanClarificationAction.ANSWER, PlanClarificationAction.DEFER}:
-            return NodeResult(pause=True, output_text="plan clarification deferred", outcome="deferred")
-
-        mark_plan_canceled(ctx.state, feedback or "plan clarification canceled")
-        return NodeResult(stop=True, output_text="plan clarification canceled", outcome="canceled")
-
-    async def _request_clarification(self, request: PlanClarificationRequest) -> PlanClarificationResult:
-        if self.clarification_callback is None:
-            return PlanClarificationResult(
-                action=PlanClarificationAction.DEFER,
-                feedback="plan clarification unavailable",
-            )
-        result = self.clarification_callback(request)
-        if inspect.isawaitable(result):
-            result = await result
         return result
 
 
@@ -195,23 +141,9 @@ def _coerce_action(action: PlanReviewAction | str) -> PlanReviewAction:
         return PlanReviewAction.CANCEL
 
 
-def _coerce_clarification_action(action: PlanClarificationAction | str) -> PlanClarificationAction:
-    try:
-        return action if isinstance(action, PlanClarificationAction) else PlanClarificationAction(str(action))
-    except ValueError:
-        return PlanClarificationAction.CANCEL
-
-
 def _feedback_message(kind: str, feedback: str) -> str:
     text = feedback or "(no feedback provided)"
     return f"Plan review {kind} feedback:\n{text}"
-
-
-def _clarification_message(questions: list[PlanClarificationQuestion], answer: str) -> str:
-    rendered_questions = "\n".join(
-        f"{index}. [{question.id}] {question.question}" for index, question in enumerate(questions, start=1)
-    )
-    return f"Plan clarification answer:\n{rendered_questions}\n\nUser answer:\n{answer}"
 
 
 def build_plan_review_handoff(
@@ -418,23 +350,3 @@ def _message_result(
         output_text=output_text,
         outcome=outcome,
     )
-
-
-def _parse_clarification_questions(value: Any) -> list[PlanClarificationQuestion]:
-    if not isinstance(value, list):
-        return []
-    questions: list[PlanClarificationQuestion] = []
-    for index, item in enumerate(value, start=1):
-        if not isinstance(item, dict):
-            continue
-        question = str(item.get("question") or "").strip()
-        if not question:
-            continue
-        question_id = str(item.get("id") or f"q{index}").strip() or f"q{index}"
-        why = str(item.get("why") or "").strip()
-        questions.append(PlanClarificationQuestion(id=question_id, question=question, why=why))
-    return questions
-
-
-def _plan_questions(plan: dict[str, Any]) -> list[PlanClarificationQuestion]:
-    return _parse_clarification_questions(plan.get("clarification_questions"))

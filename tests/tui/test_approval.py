@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 
 from austere.app.views import CheckpointRow, CheckpointsView, RunRow, RunsView
-from austere.core.runtime.plan import PlanClarificationQuestion, PlanClarificationRequest, PlanReviewRequest
+from austere.core.runtime.plan import PlanReviewRequest
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet
 from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
@@ -391,74 +391,6 @@ async def test_plan_review_escape_returns_cancel(recording_console, monkeypatch)
 
     assert result.action == "cancel"
     assert result.feedback == "plan review canceled"
-
-
-@pytest.mark.asyncio
-async def test_plan_clarification_collects_answer(recording_console, monkeypatch):
-    async def fake_read(self, label="you"):
-        assert label == "clarify"
-        return "  prefer low risk  "
-
-    frontend = _frontend()
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "read_prompt", fake_read)
-
-    result = await frontend.request_plan_clarification(
-        PlanClarificationRequest(
-            questions=[
-                PlanClarificationQuestion(
-                    id="q1",
-                    question="What risk level should the migration prefer?",
-                    why="Risk tolerance changes the rollout plan.",
-                )
-            ],
-            round=1,
-            request="ship",
-        )
-    )
-
-    out = recording_console.export_text()
-    assert result.action == "answer"
-    assert result.answer == "prefer low risk"
-    assert frontend.policy.auto_approve is False
-    assert "plan clarify" in out
-    assert "Risk tolerance changes the rollout plan" in out
-
-
-@pytest.mark.asyncio
-async def test_plan_clarification_empty_answer_returns_defer(recording_console, monkeypatch):
-    async def fake_read(self, label="you"):
-        return "   "
-
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "read_prompt", fake_read)
-
-    result = await _frontend().request_plan_clarification(
-        PlanClarificationRequest(
-            questions=[PlanClarificationQuestion(id="q1", question="Clarify?", why="Needed.")],
-            round=1,
-            request="ship",
-        )
-    )
-
-    assert result.action == "defer"
-    assert result.feedback == "plan clarification deferred"
-
-
-@pytest.mark.asyncio
-async def test_plan_clarification_keyboard_interrupt_returns_defer(recording_console, monkeypatch):
-    async def fake_read(self, label="you"):
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "read_prompt", fake_read)
-
-    result = await _frontend().request_plan_clarification(
-        PlanClarificationRequest(
-            questions=[PlanClarificationQuestion(id="q1", question="Clarify?", why="Needed.")],
-            round=1,
-            request="ship",
-        )
-    )
-
-    assert result.action == "defer"
 
 
 @pytest.mark.asyncio

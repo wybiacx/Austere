@@ -22,7 +22,7 @@ austere/
 │   │   ├── router.py           # ModelRouter / SingleModelRouter
 │   │   └── attachment_*.py     # attachment limits、resolution、materialization
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
-│   │   └── nodes/              # LLMNode、ToolNode、HumanNode、SummarizeNode、PlanDraft/Tool/Review、LLMStruct（plan_node.py 含 legacy 未接线 PlanClarifyNode）
+│   │   └── nodes/              # LLMNode、ToolNode、HumanNode、SummarizeNode、PlanDraft/Tool/Review、LLMStruct
 │   ├── persistence/            # RunSnapshot、rollback checkpoint/mutation、RunStore、SQLite index/per-run stores、codec
 │   ├── prompts/                # prompt catalog、profile、assembler
 │   ├── resources/              # AustereResourceResolver、austere:// URI resolver、ToolOutputResourceHandler、MemoryResourceHandler
@@ -84,7 +84,6 @@ tests/
 - `RollbackUI` — `request_checkpoint_selection` / `request_rollback_scope`（`/rollback` 选择与范围）
 - `ApprovalUI` — `request_tool_approval`
 - `UserQuestionUI` — `request_user_questions`，返回 ask_user_question 的结构化选择题答案
-- `PlanClarificationUI` — legacy `request_plan_clarification`，返回 answer/defer/cancel；当前 planner 澄清路径使用 `ask_user_question`
 - `PlanReviewUI` — `request_plan_review`，返回 approve/reject/chat/defer/cancel
 - `Screens` — `print_banner` / `print_help` / `print_messages` 等静态屏；除 banner 外都接受 `austere.app.views` 的 view-model dataclass
 - `StatusBar` — `set_status` / `approval_mode_label` / `cycle_approval_mode`
