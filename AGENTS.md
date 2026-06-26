@@ -157,8 +157,10 @@ Architecture rules:
 
 ## Tools / MCP
 
-- Built-in tools default to safe, filesystem, git (read-only), bash/shell, and
-  the `skill` tool (SAFE, progressive disclosure) depending on platform. MCP is
+- Built-in tools default to safe, filesystem, git (read-only), bash/shell, the
+  `skill` tool (SAFE, progressive disclosure), and the task tools
+  `task_create` / `task_list` / `task_get` / `task_update` (SAFE, per-run task
+  list backed by `RunState.data["tasks"]`) depending on platform. MCP is
   enabled only when an explicit config is supplied.
 - Planning tools may only expose safe / read-only / user-input capabilities. Writes, code
   execution, network, and dangerous tools must be denied in plan mode.

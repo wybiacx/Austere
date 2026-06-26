@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from austere.core.resources import AustereResourceResolver
 from austere.core.skills import SkillRegistry, build_skill_provider
@@ -9,6 +10,7 @@ from austere.core.tools.contracts.provider import ToolProvider
 from austere.core.tools.implementations.filesystem import build_filesystem_provider
 from austere.core.tools.implementations.git import build_git_provider
 from austere.core.tools.implementations.shell import build_execution_provider
+from austere.core.tools.implementations.tasks import build_tasks_provider
 from austere.core.tools.implementations.user_question import build_user_question_provider
 from austere.core.tools.implementations.web import build_web_provider
 from austere.core.tools.providers.composite import CompositeToolProvider
@@ -24,6 +26,7 @@ class FirstPartyToolConfig:
     readonly_roots_provider: Callable[[], list[str]] | None = None
     resource_resolver: AustereResourceResolver | None = None
     skill_registry: SkillRegistry | None = None
+    task_state_provider: Callable[[], dict[str, Any]] | None = None
 
 
 def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolProvider:
@@ -47,4 +50,6 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
     ]
     if config.skill_registry is not None:
         providers.append(build_skill_provider(config.skill_registry))
+    if config.task_state_provider is not None:
+        providers.append(build_tasks_provider(config.task_state_provider))
     return CompositeToolProvider(providers)

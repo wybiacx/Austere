@@ -203,6 +203,7 @@ class AgentRuntimeV2:
                 readonly_roots_provider=self._filesystem_readonly_roots,
                 resource_resolver=self.resource_resolver,
                 skill_registry=self.skill_registry,
+                task_state_provider=lambda: self.run.state.data,
             )
         )
         providers: list[ToolProvider] = [first_party]
