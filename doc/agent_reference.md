@@ -310,6 +310,12 @@ The `ask_user_question` tool is also always available as a first-party user-inpu
 channel, used by the planner node to request structured single/multiple-choice
 decisions from the user.
 
+The `skill` tool loads cached skill descriptors lazily from disk. If a cached
+`SKILL.md` was deleted, moved, or replaced with non-UTF-8 bytes, the tool
+returns an error with `Try /skill reload.` instead of letting provider-level
+exception wrapping hide the recovery path. This matches the manual `/skill`
+command behavior.
+
 Filesystem read tools are `read_file`, `find_files`, `list_directory`, `grep`,
 `file_info`, and `preview_update_file`; write tools are `write_file` and
 `update_file`. Besides absolute filesystem paths, filesystem tools also accept
@@ -391,6 +397,13 @@ the default git root from the runtime workspace. The tools are composed into
 `CompositeToolProvider` via `build_first_party_provider()`. TUI rendering uses
 `json_from_dict` for structured JSON results and `_deduce_git_ref_label()` for
 branch/tag labels in tool call summary lines.
+
+Revision arguments are constrained before invoking git. `git_log.ref`,
+`git_diff.from_ref`, `git_diff.to_ref`, and `git_show.ref` reject option-like
+values that begin with `-`, and the implementation inserts `--end-of-options`
+before validated revision operands. This preserves the `READS_FS` contract by
+preventing ref fields such as `--output=...` or `--help` from being interpreted
+as git options.
 
 ## Memory
 

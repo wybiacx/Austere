@@ -11,7 +11,9 @@
 > workspace 传给 `build_git_provider(workspace=...)`；默认 git root 从当前
 > workspace 查找，而不是从进程 cwd 查找。所有 git 工具都支持可选
 > `repo_path`；显式传入绝对路径时，可以只读检查 workspace 外的本地
-> git 仓库。
+> git 仓库。当前实现还会拒绝 option-like revision 参数，并在传给 git
+> 的 revision 前使用 `--end-of-options`，防止 `ref` / `from_ref` /
+> `to_ref` 被解析为 `--output=...` 等 git 选项。
 
 ---
 
@@ -25,9 +27,9 @@
 | 4 | `austere/core/tools/assembly/first_party.py` | 修改，新增 `build_git_provider()` 调用 |
 | 5 | `austere/tui/tool_renderers.py` | 修改，新增 5 个 `ToolRenderer` 子类（~80 行） |
 | 6 | `austere/tui/events.py` | 修改，批处理白名单扩展 + 树形条目解析（~38 行） |
-| 7 | `tests/test_git_tools.py` | 新建，34 个测试用例 |
+| 7 | `tests/test_git_tools.py` | 新建，初始 34 个测试用例；当前为 47 个 |
 
-代码量约 630 行（核心 430 行 + TUI 120 行 + 测试 80 行），零新增依赖。
+代码量约 630 行（核心 430 行 + TUI 120 行 + 测试 80 行），零新增依赖。后续安全修复增加了 option-like revision 拒绝和相关回归测试。
 
 ---
 
@@ -40,7 +42,9 @@ austere/core/tools/implementations/git/
 └── commands.py           # _find_git_root() / _run_git() / 5 个实现函数（~510 行）
 ```
 
-无 toolset 类——git 工具无运行时配置，无需 ContextVar 状态管理。直接对标 `web/` 的简洁模式。
+> 历史设计曾计划无 toolset 类。当前实现使用 `GitToolset` 保存 runtime
+> workspace，并由 `build_git_provider(workspace=...)` 注入默认仓库定位
+> 起点；底层命令仍集中在 `commands.py`。
 
 ---
 
@@ -212,7 +216,7 @@ git -C <repo_path> status --porcelain=v2 --branch
 git log --format='%H%x00%h%x00%an%x00%ae%x00%aI%x00%s%x00%b%x00--GITLOG--' \
   -n <max_count> [--author=<author>] [--grep=<grep>] \
   [--since=<since>] [--until=<until>] \
-  [--all] [-- <path>] <ref>
+  [--all] --end-of-options <ref> [-- <path>]
 ```
 
 ### 分隔符策略
@@ -239,6 +243,7 @@ git log --format='%H%x00%h%x00%an%x00%ae%x00%aI%x00%s%x00%b%x00--GITLOG--' \
 
 - `max_count` 硬上限 100
 - `since` / `until` 只接受 ISO 日期格式（传入 git 前做正则校验，防止任意字符串注入）
+- `ref` 不能为空且不能以 `-` 开头；通过校验后放在 `--end-of-options` 之后，避免被 git 解释为选项
 
 ---
 
@@ -270,7 +275,7 @@ git log --format='%H%x00%h%x00%an%x00%ae%x00%aI%x00%s%x00%b%x00--GITLOG--' \
 ### 三种模式
 
 1. `staged=true` → `git diff --staged`
-2. `from_ref` 有值 → `git diff <from_ref>..<to_ref>` 或 `git diff <from_ref>`
+2. `from_ref` 有值 → `git diff --end-of-options <from_ref>..<to_ref>` 或 `git diff --end-of-options <from_ref>`
 3. 都不传 → `git diff`（工作区未暂存）
 
 ### 输出
@@ -281,6 +286,7 @@ git log --format='%H%x00%h%x00%an%x00%ae%x00%aI%x00%s%x00%b%x00--GITLOG--' \
 
 - 删除了 `max_size` 参数——上下文窗口已有的 token budget 机制提供系统级保护
 - 删除了 `context` 参数——git 默认 3 行上下文，与 bash 行为一致
+- 分别校验 `from_ref` 和 `to_ref`，拒绝以 `-` 开头的 option-like 值；这会阻止 `--output=...` 通过只读工具写入文件
 
 ---
 
@@ -306,7 +312,7 @@ git log --format='%H%x00%h%x00%an%x00%ae%x00%aI%x00%s%x00%b%x00--GITLOG--' \
 ### 底层命令
 
 ```
-git show --stat -p <ref> [-- <path>]
+git show --stat -p --end-of-options <ref> [-- <path>]
 ```
 
 `--stat -p` 确保同时输出文件变更摘要和完整 diff。
@@ -320,6 +326,7 @@ git show --stat -p <ref> [-- <path>]
 - 删除了 `max_size` 参数
 - 删除了自定义 NUL 分隔符格式——git 原生 commit 头格式对 LLM 完全可读
 - 不使用 JSON 包装——commit 元数据和 diff 按 git 原生顺序排列，LLM 按阅读顺序处理
+- `ref` 不能为空且不能以 `-` 开头；通过校验后放在 `--end-of-options` 之后，避免 `--help` 等值改变命令语义
 
 ---
 
@@ -390,10 +397,11 @@ git for-each-ref --format='%(refname:short)%00%(objectname:short)%00' refs/tags/
 
 ```python
 # plannable_react.py
-_PLAN_ALLOWED_RISKS = frozenset({RiskLevel.SAFE, RiskLevel.READS_FS})
+_PLAN_ALLOWED_RISKS = frozenset({RiskLevel.SAFE, RiskLevel.USER_INPUT, RiskLevel.READS_FS})
 ```
 
-计划模式中自动可见且零审批。
+Git 工具作为 `READS_FS` 在计划模式中自动可见，并按默认策略零审批；`USER_INPUT`
+工具同样允许出现在计划模式，但必须走用户问题回调。
 
 **仓库不存在时的降级**：如果计划模式中仓库不存在，调用时返回 `"Error: no git repository found..."`。语义正确——观察不到的东西如实报错。
 
@@ -451,7 +459,7 @@ _READ_ONLY_BATCH_TOOLS = frozenset({
 
 ## 测试策略
 
-文件：`tests/test_git_tools.py`（34 个用例）
+文件：`tests/test_git_tools.py`（47 个用例）
 
 ### 基础设施测试
 
@@ -483,6 +491,7 @@ _READ_ONLY_BATCH_TOOLS = frozenset({
 | `test_git_log_author_filter` | 作者过滤生效；不存在作者返回空 |
 | `test_git_log_path_filter` | 路径过滤生效 |
 | `test_git_log_invalid_since_rejected` | 非 ISO 日期被拒绝 |
+| `test_git_log_option_like_ref_rejected` | `--help` 等 option-like ref 被拒绝 |
 | `test_git_log_no_repo_error` | 非仓库中返回错误信息 |
 
 ### `git_diff` 测试
@@ -492,6 +501,8 @@ _READ_ONLY_BATCH_TOOLS = frozenset({
 | `test_git_diff_unstaged` | 工作区未暂存变更输出含 `diff --git` |
 | `test_git_diff_staged` | `staged=true` 输出含目标文件名 |
 | `test_git_diff_between_refs` | `from_ref` + `to_ref` 模式正确 |
+| `test_git_diff_option_like_from_ref_cannot_write_output` | `--output=...` 作为 `from_ref` 被拒绝且不落盘 |
+| `test_git_diff_option_like_to_ref_rejected` | `--output=...` 作为 `to_ref` 被拒绝且不落盘 |
 | `test_git_diff_path_filter` | path 过滤生效，排除非目标文件 |
 | `test_git_diff_no_repo_error` | 非仓库中返回错误信息 |
 
@@ -502,6 +513,7 @@ _READ_ONLY_BATCH_TOOLS = frozenset({
 | `test_git_show_head` | 输出含 `commit`, `Author:`, `diff --git` |
 | `test_git_show_bad_ref` | 无效 ref 返回错误信息 |
 | `test_git_show_empty_ref` | 空 ref 返回 `Error: ref is required` |
+| `test_git_show_option_like_ref_rejected` | `--help` 等 option-like ref 被拒绝 |
 | `test_git_show_no_repo_error` | 非仓库中返回错误信息 |
 
 ### `git_refs` 测试
@@ -574,3 +586,4 @@ for name in ['git_status','git_log','git_diff','git_show','git_refs']:
 | `_parse_porcelain_v2` 的 `branch` 默认值为 `repo_root`（文件系统路径），detached HEAD 时泄露路径 | `branch` 默认值改为 `"unknown"`，且 detached HEAD 时正确设为 `"(detached)"` |
 | `_parse_ref_output` 的 `tag_format` / `branch_format` 末尾 `%00` 产生尾部空 `fields` 元素，缺少防御 | `split("\0")` 后 `pop()` 最后一个空字段 |
 | `_run_git` 中 `FileNotFoundError` handler 不区分 cwd 不存在 vs git 不在 PATH | handler 分叉 cwd 检查，`git_status` 增加 `repo_path` 目录验证 |
+| `git_log.ref` / `git_diff.from_ref` / `git_diff.to_ref` / `git_show.ref` 直接拼进 argv，`--help` 或 `--output=...` 会被 git 当作选项 | revision 参数拒绝以 `-` 开头的值，并在 revision 前加入 `--end-of-options`；`git_diff --output=...` 回归测试确认不落盘 |
