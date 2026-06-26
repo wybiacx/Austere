@@ -268,6 +268,13 @@ class TestGitLog:
         result = git_log(since="not-a-date; rm -rf /")
         assert result.startswith("Error: 'since' must be an ISO date")
 
+    def test_option_like_ref_rejected(self, populated_repo: Path):
+        from austere.core.tools.implementations.git.commands import git_log
+
+        result = git_log(ref="--help")
+        assert result.startswith("Error:")
+        assert "not a git option" in result
+
     def test_no_repo_error(self, tmp_path: Path):
         from austere.core.tools.implementations.git.commands import git_log
 
@@ -307,6 +314,28 @@ class TestGitDiff:
         result = git_diff(from_ref="HEAD~1", to_ref="HEAD")
         assert "diff --git" in result
         assert "a.py" in result
+
+    def test_option_like_from_ref_cannot_write_output(self, populated_repo: Path):
+        from austere.core.tools.implementations.git.commands import git_diff
+
+        output_path = populated_repo / "diff.out"
+
+        result = git_diff(from_ref=f"--output={output_path}")
+
+        assert result.startswith("Error:")
+        assert "not a git option" in result
+        assert not output_path.exists()
+
+    def test_option_like_to_ref_rejected(self, populated_repo: Path):
+        from austere.core.tools.implementations.git.commands import git_diff
+
+        output_path = populated_repo / "diff.out"
+
+        result = git_diff(from_ref="HEAD~1", to_ref=f"--output={output_path}")
+
+        assert result.startswith("Error:")
+        assert "not a git option" in result
+        assert not output_path.exists()
 
     def test_path_filter(self, repo: Path):
         from austere.core.tools.implementations.git.commands import git_diff
@@ -386,6 +415,13 @@ class TestGitShow:
 
         result = git_show(ref="")
         assert result.startswith("Error: ref is required")
+
+    def test_option_like_ref_rejected(self, populated_repo: Path):
+        from austere.core.tools.implementations.git.commands import git_show
+
+        result = git_show(ref="--help")
+        assert result.startswith("Error:")
+        assert "not a git option" in result
 
     def test_no_repo_error(self, tmp_path: Path):
         from austere.core.tools.implementations.git.commands import git_show

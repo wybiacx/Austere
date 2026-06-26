@@ -21,6 +21,15 @@ class GitError(Exception):
     """Raised when a git-specific precondition is not met."""
 
 
+def _validate_git_revision_arg(value: str, *, field: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise GitError(f"{field} is required.")
+    if cleaned.startswith("-"):
+        raise GitError(f"{field} must be a git revision, not a git option.")
+    return cleaned
+
+
 # ── Shared infrastructure ────────────────────────────────────────────────
 
 
@@ -392,6 +401,11 @@ def git_log(
     # Build format with NUL-delimited fields and a terminator
     format_spec = "%H%x00%h%x00%an%x00%ae%x00%aI%x00%s%x00%b%x00--GITLOG--"
 
+    try:
+        ref = _validate_git_revision_arg(ref, field="ref")
+    except GitError as e:
+        return f"Error: {e}"
+
     cmd = ["log", f"--format={format_spec}", f"-n{max_count}"]
     if author:
         cmd.extend(["--author", author])
@@ -403,7 +417,7 @@ def git_log(
         cmd.extend(["--until", until])
     if all_branches:
         cmd.append("--all")
-    cmd.append(ref)
+    cmd.extend(["--end-of-options", ref])
     if path:
         cmd.extend(["--", path])
 
@@ -441,8 +455,13 @@ def git_diff(
     if staged:
         cmd.append("--staged")
     elif from_ref:
+        try:
+            from_ref = _validate_git_revision_arg(from_ref, field="from_ref")
+            to_ref = _validate_git_revision_arg(to_ref, field="to_ref") if to_ref.strip() else ""
+        except GitError as e:
+            return f"Error: {e}"
         range_spec = f"{from_ref}..{to_ref}" if to_ref else from_ref
-        cmd.append(range_spec)
+        cmd.extend(["--end-of-options", range_spec])
     if path:
         cmd.extend(["--", path])
 
@@ -464,13 +483,17 @@ def git_show(
     """
     if not ref or not ref.strip():
         return "Error: ref is required."
+    try:
+        ref = _validate_git_revision_arg(ref, field="ref")
+    except GitError as e:
+        return f"Error: {e}"
 
     try:
         root = repo_root or _find_git_root()
     except GitError as e:
         return f"Error: {e}"
 
-    cmd = ["show", "--stat", "-p", "--no-ext-diff", "--no-textconv", ref]
+    cmd = ["show", "--stat", "-p", "--no-ext-diff", "--no-textconv", "--end-of-options", ref]
     if path:
         cmd.extend(["--", path])
 
