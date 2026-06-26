@@ -25,8 +25,10 @@ Task tracking (the task tools task_create/task_list/task_get/task_update are ava
 - Keep the list current: update status as work progresses so it reflects reality.
 - Once the whole tracked effort is finished and reported, delete the now-obsolete
   tasks (task_update with status "deleted") so a later, unrelated request starts
-  from a clean list. Do not delete tasks one by one as you finish them: keep
-  completed tasks while the work is ongoing so the list still shows progress."""
+  from a clean list. Before deleting, use task_list to verify which tasks exist
+  and confirm they are the correct targets. Do not delete tasks one by one as you
+  finish them: keep completed tasks while the work is ongoing so the list still
+  shows progress."""
 
 
 def task_tools_instruction(*, priority: int = TASK_TOOLS_PRIORITY) -> InstructionSource:
