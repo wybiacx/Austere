@@ -2,12 +2,46 @@
 
 from __future__ import annotations
 
+import os
 from io import StringIO
 
 import pytest
 
 from austere.tui import console as v2_console
 from austere.tui.events import reset_event_stream_v2
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip TUI input tests that require a real Windows console when none is available."""
+    if os.name != "nt":
+        return
+    try:
+        from prompt_toolkit.output.win32 import Win32Output
+
+        Win32Output()
+    except Exception:
+        # These tests create a ReplInputController, which needs a real console.
+        _console_tests = {
+            "test_controller_binds_expected_keys",
+            "test_escape_stops_when_no_pending",
+            "test_escape_retracts_last_pending_before_stopping",
+            "test_escape_retract_uses_urgent_redraw_when_safe",
+            "test_escape_retract_falls_back_to_invalidate_during_terminal_output",
+            "test_accept_handler_queues_and_clears",
+            "test_accept_handler_ignores_blank_input",
+            "test_next_submission_returns_queued_text",
+            "test_next_submission_drains_in_order_and_clears_pending",
+            "test_next_submission_reraises_interrupt",
+            "test_pending_fragments_render_indented_marker",
+            "test_signal_interrupt_keeps_active_set",
+            "test_ctrl_c_signals_interrupt_and_clears_line",
+            "test_esc_after_begin_turn_is_honored",
+            "test_idle_esc_is_discarded_at_turn_start",
+        }
+        skip_input = pytest.mark.skip(reason="TUI input tests require a real Windows console")
+        for item in items:
+            if item.name in _console_tests:
+                item.add_marker(skip_input)
 
 
 @pytest.fixture

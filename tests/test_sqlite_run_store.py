@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -112,7 +113,7 @@ def _encoded_user_message(text: str) -> dict:
 def test_sqlite_run_store_default_root_uses_current_home(monkeypatch, tmp_path):
     home = tmp_path / "home"
     home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(Path, "home", lambda: home)
 
     store = SQLiteRunStore()
     journal = SQLiteToolInvocationJournal()

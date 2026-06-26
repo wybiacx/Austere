@@ -1540,7 +1540,12 @@ def test_memory_resource_resolver_rejects_symlink_escape(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     memory_root.mkdir()
-    (memory_root / "link").symlink_to(outside, target_is_directory=True)
+    try:
+        (memory_root / "link").symlink_to(outside, target_is_directory=True)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows symlink creation requires Developer Mode or elevated privileges")
+        raise
     resolver = AustereResourceResolver.for_runtime(
         tool_output_store=ToolOutputStore(tmp_path / "runs"),
         current_run_id=lambda: "run_resources",

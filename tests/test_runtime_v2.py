@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import ssl
 import time
 from pathlib import Path
@@ -1123,7 +1124,8 @@ async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch,
     await runtime.start(approval_callback=None)
 
     names = {definition.name for definition in runtime.provider.list()}
-    assert {"web_search", "web_fetch", "read_file", "write_file", "bash"} <= names
+    exec_tool = "shell" if os.name == "nt" else "bash"
+    assert {"web_search", "web_fetch", "read_file", "write_file", exec_tool} <= names
     assert not (ALL_BUILTIN_TOOL_NAMES & names)
     decision = runtime.executor.evaluate_policy(
         ToolInvocation(
