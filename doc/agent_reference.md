@@ -291,8 +291,9 @@ tools, and planner-disabled read tools must be denied in plan mode even if
 present in the base provider.
 
 Austere defaults to built-in first-party `safe`, `filesystem`, `git` (read-only),
-and `bash` tools
-on POSIX, or `safe`, `filesystem`, `git` (read-only), and `shell` on Windows.
+`bash` tools, and the `skill` tool
+on POSIX, or `safe`, `filesystem`, `git` (read-only), `shell`, and the `skill`
+tool on Windows.
 MCP is enabled only when an explicit config is supplied.
 
 The tools package is split by responsibility:
@@ -310,11 +311,8 @@ The `ask_user_question` tool is also always available as a first-party user-inpu
 channel, used by the planner node to request structured single/multiple-choice
 decisions from the user.
 
-The `skill` tool loads cached skill descriptors lazily from disk. If a cached
-`SKILL.md` was deleted, moved, or replaced with non-UTF-8 bytes, the tool
-returns an error with `Try /skill reload.` instead of letting provider-level
-exception wrapping hide the recovery path. This matches the manual `/skill`
-command behavior.
+The `skill` tool (`RiskLevel.SAFE`) loads on-demand instruction manuals; see
+"Skills" for discovery, the `/skill` command, and read-failure recovery.
 
 Filesystem read tools are `read_file`, `find_files`, `list_directory`, `grep`,
 `file_info`, and `preview_update_file`; write tools are `write_file` and
@@ -404,6 +402,72 @@ values that begin with `-`, and the implementation inserts `--end-of-options`
 before validated revision operands. This preserves the `READS_FS` contract by
 preventing ref fields such as `--output=...` or `--help` from being interpreted
 as git options.
+
+## Skills
+
+Skills are on-demand instruction manuals for specific kinds of tasks. Each skill
+is a directory containing a `SKILL.md` file (YAML-style frontmatter declaring
+`name` and `description`; the body is the full instruction text) and optional
+bundled files. Skills use progressive disclosure: only the lightweight
+name + description enter the prompt manifest, and the full `SKILL.md` body is
+loaded on demand by the LLM via the `skill` tool or by the user via the `/skill`
+command.
+
+### Discovery and registry
+
+`SkillRegistry` (`austere.core.skills.registry`) discovers skills under three
+roots with precedence built-in < global < project (a same-named skill in a higher
+tier overrides a lower one):
+
+- **built-in**: ships with the package under `austere/core/skills/builtin/`.
+- **global**: `~/.austere/skills/<name>/`.
+- **project**: `<workspace>/.austere/skills/<name>/`.
+
+Layout is `<root>/<name>/SKILL.md`. The directory name is the authoritative
+skill name; a mismatching `name` in frontmatter is ignored. Skills without a
+description are skipped (never raised), since a skill with no description has no
+discovery basis.
+
+The discovery layer (name/description) is cached within a session. `reload()`
+clears the cache and re-scans. Skill bodies (`SKILL.md` body) are read live by
+`load_skill_body()`, so editing a body takes effect immediately, while
+adding/removing skills or editing frontmatter needs a reload.
+
+### The `skill` tool
+
+The `skill` tool (`austere.core.skills.tool`, `RiskLevel.SAFE`) is a first-party
+always-on tool. It takes a skill `name` and returns the `SKILL.md` body plus a
+listing of bundled files (relative and absolute paths, for `read_file` / `bash`).
+If a cached `SKILL.md` was deleted, moved, or replaced with non-UTF-8 bytes, the
+tool returns an error with `Try /skill reload.` instead of letting provider-level
+exception wrapping hide the recovery path. This matches the manual `/skill`
+command behavior.
+
+### The `/skill` REPL command
+
+`/skill [list | reload | <name> [task]]`:
+
+- `/skill` or `/skill list` — list available skills with source and description.
+- `/skill reload` — re-scan skill directories and rebuild the instruction bundle;
+  newly added or edited skills become visible to `/skill`, the `skill` tool, and
+  the prompt's Available Skills list on the next turn.
+- `/skill <name> [task]` — load the skill body and, if a task is given, send it
+  as a normal user message with the loaded skill content prepended.
+
+### Built-in skills
+
+The package ships `skill-creator` (author a new Austere skill) and
+`skill-installer` (install an external skill from a local path, git repository,
+or remote URL) as built-in skills via package-data, with a wheel-content guard
+against regressions.
+
+### Filesystem roots
+
+Built-in and global skill roots sit outside the workspace, so
+`AgentRuntimeV2._filesystem_readonly_roots()` exposes them as read-only
+filesystem roots, letting `read_file` load a skill's bundled files. Project
+skills already live inside the workspace and are not added (that would make them
+unwritable).
 
 ## Memory
 

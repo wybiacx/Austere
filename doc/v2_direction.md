@@ -36,6 +36,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - M6：产品化 planner 子图（`@planner <task>` / `/plan <task>`）；planner 只使用 safe/read-only/user-input tools，必要用户决策通过 `ask_user_question` 完成，前端提供独立 plan review，approve 后把批准计划交给 ReAct 执行，用户问题回答/reject/chat 回到 planner 修订。
 - SDK 第一版：新增 `austere/api/` 公共边界，提供 `austere.ask`、`austere.Client`、结构化 result types 和 SDK 错误类型；`austere.app.factory` 负责复用 app 层配置装配 headless runtime。
 - Memory 第一版：跨 run 的 Markdown memory 存储（默认 `~/.austere/memory/`，分 `global/` 与 `projects/<workspace_id>/`），通过 `austere://memory/` 资源（`MemoryResourceHandler`）和 filesystem 工具读写，并由 `memory_instruction_source` 注入根/索引/使用规则；默认开启，`--no-memory` / SDK `memory_enabled=False` 可关。
+- Skills 第一版：按需加载的 skill 指令手册子系统。三层 registry（built-in < global < project）发现 skill，name + description 注入 prompt manifest（progressive disclosure），完整 `SKILL.md` 正文由 `skill` 工具（SAFE）或 `/skill` 命令按需加载；`/skill reload` 刷新发现缓存和 instruction bundle。随包发布 `skill-creator` 和 `skill-installer` 两个 built-in skill。
 
 ## 当前核心原则
 
@@ -64,11 +65,12 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 
 - provider: `deepseek`
 - model: provider-specific 默认；内置 preset 只有 DeepSeek (`deepseek-v4-pro`) 和 OpenRouter (`openai/gpt-5.4-mini`)；local / Anthropic / OpenAI 通过 `setting.json` alias 配置
-- external MCP: 默认不启用；内建 first-party safe / filesystem / git（只读）/ execution 工具默认启用
+- external MCP: 默认不启用；内建 first-party safe / filesystem / git（只读）/ execution / skill 工具默认启用
 - tool mode: `host`
 - workspace: 当前目录
 - run store: 默认 `sqlite`，根索引为 `~/.austere/runs.sqlite3`，真实 run 数据在 `~/.austere/runs/<run_id>/`；可用 `--run-store memory` 切到纯内存后端（不写磁盘）
 - memory: 默认开启，存储在 `~/.austere/memory/`，模型经 `austere://memory/` 资源读写；可用 `--no-memory` 关闭
+- skills: 默认开启，三层 registry（built-in / global `~/.austere/skills/` / project `.austere/skills/`）发现 skill，name + description 注入 prompt，`skill` 工具和 `/skill` 命令按需加载完整指令
 
 LLM 参数统一在 `~/.austere/setting.json` 配置（见 `README.md` / `CLAUDE.md`），**参数类环境变量已废除**，改用 model 的 `params`（raw 透传）。无文件时的内置默认：DeepSeek thinking `enabled` + reasoning effort `high`（thinking `disabled` 时不传 effort）；OpenRouter reasoning effort `medium` 并按 run 注入 `session_id`。Anthropic/OpenAI/local 通过标准 adapter alias 配置。runtime 三参 `token_budget`/`compact_threshold`（默认 `0.9`）/`max_steps` 由 `resolve_runtime_settings` 解析（CLI > 文件 per-model > provider `defaults` > 内置）；per-model `capabilities` 覆盖各 LLM 类默认（只覆盖显式字段）。
 
@@ -86,7 +88,7 @@ uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 
 REPL 中普通输入走 ReAct；`@planner <task>` 和 `/plan <task>` 会进入 planner 子图，必要时通过 `ask_user_question` 请求用户决策，再生成 Markdown 计划并请求审阅，批准后再执行。
 
-默认工具组合：host mode 在 POSIX 上启用内建 `safe`、`filesystem`、`git`（只读）、`bash`，在 Windows 上启用内建 `safe`、`filesystem`、`git`（只读）、`shell`；sandbox mode 仍走内建第一方 provider。外部 MCP 只在显式传入 `--mcp-config` 且配置中包含 server 时追加。bash sandbox 依赖 Linux `unshare --net`，不可用时会失败而不是降级；Windows `shell` 当前只支持 host 模式。
+默认工具组合：host mode 在 POSIX 上启用内建 `safe`、`filesystem`、`git`（只读）、`bash`、`skill`，在 Windows 上启用内建 `safe`、`filesystem`、`git`（只读）、`shell`、`skill`；sandbox mode 仍走内建第一方 provider。外部 MCP 只在显式传入 `--mcp-config` 且配置中包含 server 时追加。bash sandbox 依赖 Linux `unshare --net`，不可用时会失败而不是降级；Windows `shell` 当前只支持 host 模式。
 
 ## 后续问题
 

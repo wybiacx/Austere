@@ -95,6 +95,7 @@ uv run --project path/to/Austere austere
 | `/summary` | 打印最近一次 summary |
 | `@planner <task>`, `/plan <task>` | 进入 planner 子图，必要时通过 `ask_user_question` 请求决策，生成 Markdown 计划进入审阅；批准后执行 |
 | `/tools` | 列出可用工具 |
+| `/skill [list\|reload\|<name> [task]]` | 列出 / 重新扫描 / 加载 skill 指令手册 |
 | `/save` | 把当前 run 写到磁盘快照 |
 | `/runs` | 列出最近的已保存 run 快照 |
 | `/checkpoints` | 列出当前 run 可回滚的 checkpoint |
@@ -140,7 +141,7 @@ uv run --project path/to/Austere austere
 
 ### 默认工具
 
-host 模式默认启用内建 `safe`（`web_search`）、`filesystem`（read/write/update/preview/find/list/grep/file_info）、`git`（5 个只读工具）、平台执行工具（POSIX `bash` / Windows `shell`，含 `run_in_background` + `*_output` / `*_kill`）。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现，但不进入默认 first-party 工具集；需要时可在代码中显式调用 `build_local_provider(enabled_tools=...)`。`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认需要人工审批。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不静默降级）；Windows `shell` 只支持 host 模式。`--trust` **不是安全边界**，host 模式无 OS 隔离，真正的防线是逐条人工审批。工具/MCP/审批/预览的完整行为见 [`doc/agent_reference.md`](doc/agent_reference.md) 与 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
+host 模式默认启用内建 `safe`（`web_search`）、`filesystem`（read/write/update/preview/find/list/grep/file_info）、`git`（5 个只读工具）、平台执行工具（POSIX `bash` / Windows `shell`，含 `run_in_background` + `*_output` / `*_kill`）、以及 `skill` 工具（SAFE，按需加载 skill 指令手册）。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现，但不进入默认 first-party 工具集；需要时可在代码中显式调用 `build_local_provider(enabled_tools=...)`。`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认需要人工审批。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不静默降级）；Windows `shell` 只支持 host 模式。`--trust` **不是安全边界**，host 模式无 OS 隔离，真正的防线是逐条人工审批。工具/MCP/审批/预览的完整行为见 [`doc/agent_reference.md`](doc/agent_reference.md) 与 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
 
 ### Memory
 

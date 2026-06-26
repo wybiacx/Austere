@@ -27,6 +27,14 @@ austere/
 │   ├── prompts/                # prompt catalog、profile、assembler
 │   ├── resources/              # AustereResourceResolver、austere:// URI resolver、ToolOutputResourceHandler、MemoryResourceHandler
 │   ├── runtime/                # Run、RunState、Step、Event、plan state、rollback
+│   ├── skills/                 # SkillRegistry、SKILL.md 解析、skill tool provider、manifest instruction
+│   │   ├── builtin/            # 随包发布的内置 skill（skill-creator、skill-installer）
+│   │   ├── model.py            # SkillDescriptor（name/description/path/source）
+│   │   ├── registry.py         # 三层 registry（builtin < global < project）、缓存发现、reload
+│   │   ├── parse.py            # YAML-style frontmatter 分割（name/description）
+│   │   ├── loader.py           # load_skill_body / render_skill_body、bundled file 枚举
+│   │   ├── instruction.py      # skill_manifest_instruction（priority 57，注入 Available Skills 列表）
+│   │   └── tool.py             # build_skill_provider（SAFE skill 工具，progressive disclosure）
 │   └── tools/                  # tool contracts、flow、providers、first-party implementations
 │       ├── contracts/          # ToolCall/Invocation/Result/Preview、RiskLevel、ToolDefinition、ToolProvider、metadata keys
 │       ├── flow/               # ToolExecutor、policy、approval、journal、audit、result preparation、ToolExecutionContext
@@ -39,13 +47,15 @@ austere/
 │       │   ├── web/            # web_search、web_fetch provider
 │       │   ├── user_question/  # ask_user_question 工具
 │       │   └── shared/         # 跨工具共享纯实现：calculator、regex、text utils
-│       └── assembly/           # first-party provider composition
+│       └── assembly/           # first-party provider composition（含 skill provider）
 ├── app/
 │   ├── cli.py                  # austere CLI；唯一装配 TerminalFrontend 的 app 文件
 │   ├── config.py               # provider/model/参数解析 + runtime 解析(resolve_runtime_settings)；参数类 env 已废除
 │   ├── settings_file.py        # ~/.austere/setting.json 解析（别名 type=API形状3种 / params / capabilities / runtime 覆盖 / enabled / api_key 来源）
+│   ├── provider_presets.py     # 内置 provider preset 名（deepseek / openrouter）与对应 type 映射
+│   ├── attachments.py          # /attach 图片附件 ingestion（AttachmentSpec → LLMMessage，大小限制、materialization）
 │   ├── factory.py              # headless runtime factory，供 SDK / 嵌入复用
-│   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet / InstructionBundle 字段）
+│   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet / InstructionBundle / SkillRegistry 字段）
 │   ├── runners.py              # run_react_v2 / run_plan_v2 / resume_react_v2
 │   ├── repl.py                 # REPL loop 和 slash commands；接受 Frontend，调用 build_*_view
 │   ├── frontend.py             # Frontend Protocol（含子 Protocol）+ NullFrontend
@@ -71,6 +81,7 @@ tests/
 ├── test_llm_router.py          # ModelRouter tests
 ├── test_sqlite_run_store.py    # SQLite persistence tests
 ├── test_git_tools.py           # Git read-only tools tests
+├── test_skills.py              # Skill registry / tool / manifest tests
 └── tui/test_*.py               # TUI tests
 ```
 
@@ -102,9 +113,10 @@ austere.core.tools.implementations.filesystem    # filesystem toolset + provider
 austere.core.tools.implementations.git           # git_status、git_log、git_diff、git_show、git_refs（READS_FS）
 austere.core.tools.implementations.shell         # POSIX bash / Windows shell toolset + provider
 austere.core.tools.implementations.user_question # ask_user_question 工具
+austere.core.skills.tool                         # skill 工具（SAFE，progressive disclosure）
 ```
 
-First-party provider 装配位于 `austere.core.tools.assembly.first_party`。外部 MCP 接入位于 `austere.core.tools.providers.mcp` / `mcp_config`；Austere 不再提供 first-party 工具的本地 MCP stdio adapter。
+First-party provider 装配位于 `austere.core.tools.assembly.first_party`。`build_first_party_provider` 组合 user_question / web / filesystem / execution / git provider，并在传入 `skill_registry` 时追加 skill provider。外部 MCP 接入位于 `austere.core.tools.providers.mcp` / `mcp_config`；Austere 不再提供 first-party 工具的本地 MCP stdio adapter。
 
 ## 测试
 

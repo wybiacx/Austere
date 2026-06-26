@@ -82,7 +82,7 @@ After installation, `uv run austere --help` should match
 ## Package Boundaries
 
 ```text
-austere/core/         # runtime, graph, context, LLM, tools, MCP, resources, persistence
+austere/core/         # runtime, graph, context, LLM, tools, MCP, resources, persistence, skills
 austere/api/          # public Python SDK
 austere/app/          # CLI, REPL, runtime assembly, graph runners
 austere/app/factory   # headless runtime factory
@@ -97,7 +97,7 @@ tests/tui/            # TUI regression tests
 
 Architecture rules:
 
-- Runtime, graph, context, tools, LLM, MCP, resources, artifacts, and persistence belong
+- Runtime, graph, context, tools, LLM, MCP, resources, artifacts, persistence, and skills belong
   under `austere/core/`.
 - Public SDK code belongs under `austere/api/`; external embedding examples
   should prefer `austere.ask` and `austere.Client`.
@@ -119,6 +119,9 @@ Architecture rules:
   provider assembly. Keep system flow under `tools/flow/`, pure types/protocols
   under `tools/contracts/`, adapters under `tools/providers/`, concrete tools
   under `tools/implementations/`, and composition under `tools/assembly/`.
+- `austere/core/skills/` owns skill discovery (three-tier registry), SKILL.md
+  parsing, the `skill` tool provider, and the skill manifest instruction source.
+  Built-in skills ship under `skills/builtin/` as package-data.
 
 ## Runtime Contracts
 
@@ -154,8 +157,9 @@ Architecture rules:
 
 ## Tools / MCP
 
-- Built-in tools default to safe, filesystem, git (read-only), and bash/shell
-  depending on platform. MCP is enabled only when an explicit config is supplied.
+- Built-in tools default to safe, filesystem, git (read-only), bash/shell, and
+  the `skill` tool (SAFE, progressive disclosure) depending on platform. MCP is
+  enabled only when an explicit config is supplied.
 - Planning tools may only expose safe / read-only / user-input capabilities. Writes, code
   execution, network, and dangerous tools must be denied in plan mode.
 - Filesystem writes are `write_file` and `update_file`; `preview_update_file`

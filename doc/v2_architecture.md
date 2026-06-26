@@ -20,6 +20,7 @@ austere/core/context         HistoryStore / ContextBuilder / ContextWindow
 austere/core/artifacts       Artifact / ArtifactRef / ArtifactStore
 austere/core/tools           Provider / Policy / Executor / Result
 austere/core/llm             LLM abstraction and providers
+austere/core/skills          SkillRegistry / SKILL.md 解析 / skill tool / manifest instruction
 ```
 
 核心约束：
@@ -82,6 +83,8 @@ plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 
 `austere.core.instructions` 是运行期指令入口：`InstructionSource` / `InstructionBundle` 把 environment、project、user preference 等外部指令归一化为 `PromptLayer`，再由 context builder 注入当前 prompt profile。默认 runtime source 会生成当前工作目录、workspace、OS/Python、当前日期和时区、内建工具模式、外部 MCP 状态等稳定环境摘要，并读取工作目录/workspace 根目录中的 `AGENTS.md`。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会注入 prompt。`prompts/` 不负责读取 workspace 文件，只保存静态 prompt 文本和 profile。
 
 memory 启用时（默认；`--no-memory` 关闭），`runtime_instruction_sources` 还会加入 `memory_instruction_source`，注入 memory 根（`austere://memory/`、`austere://memory/global/`、当前 project memory `austere://memory/projects/<workspace_id>/`）、index 摘要片段和使用规则（memory 仅 Markdown，相关时才读、用户明确要求才写）。memory 仅在 `memory_root` 和 `current_project_memory_uri` 都存在时注入；初始化失败时改为注入错误类名。详见 `## Memory`。
+
+skill 子系统（默认开启）通过 `skill_manifest_instruction` 把已发现 skill 的 name + description 列表注入 prompt（priority 57，位于 memory 56 和 safety 70 之间）。这是 progressive disclosure 的发现层：只有轻量的 name/description 进入 prompt，skill 的完整 `SKILL.md` 正文由 LLM 按需通过 `skill` 工具加载。无 skill 时返回 `None`，不注入任何内容。详见 `## Skills`。
 
 ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers；planner 的 `PlanDraftContextBuilder` 也单独接收同一批 layers，因为它会从 prior ReAct context 中剔除 system messages；compact context 不注入项目指令。
 
@@ -257,6 +260,20 @@ austere://memory/projects/<workspace_id>/  按 workspace 区分的项目 memory
 `<workspace_id>` 为 `sha256(第一个 workspace 路径)[:16]`。
 
 模型通过普通 filesystem 工具用 `austere://memory/...` URI 访问 memory（读走 `READS_FS`，写走 `write_file` / `update_file`）。`MemoryResourceHandler`（`austere.core.resources.memory`）把这些 URI 解析到 `memory_root` 下的真实文件，仅当 `memory_root` 和 `current_workspace_id` 都提供时才注册进 `AustereResourceResolver`。资源解析层是 memory 与 filesystem 工具的衔接点，工具本身不感知 memory 物理路径。
+
+## Skills
+
+skill 是按需加载的指令手册（on-demand instruction manuals）。每个 skill 是一个目录，内含 `SKILL.md`（YAML-style frontmatter 声明 `name` 和 `description`，正文是完整指令）和可选的 bundled files。skill 子系统采用 progressive disclosure：只有轻量的 name + description 进入 prompt manifest，完整 `SKILL.md` 正文由 LLM 按需通过 `skill` 工具加载，或由用户通过 `/skill` 命令加载。
+
+`SkillRegistry`（`austere.core.skills.registry`）按三层优先级发现 skill：built-in（随包发布，`austere/core/skills/builtin/`）< global（`~/.austere/skills/<name>/`）< project（`<workspace>/.austere/skills/<name>/`）。同名 skill 按优先级覆盖，project 覆盖 global，global 覆盖 built-in。目录名是权威 skill 名；frontmatter 中不匹配的 `name` 被忽略。缺少 description 的 skill 被跳过（不报错），因为没有 description 就没有发现基础。
+
+发现层（name/description）在 session 内缓存；`reload()` 清空缓存重新扫描。skill 正文（`SKILL.md` body）由 `load_skill_body()` 每次实时读取，所以编辑正文立即生效，而新增/删除 skill 或编辑 frontmatter 需要 `/skill reload` 刷新。`AgentRuntimeV2.reload_skills()` 同时刷新 registry 缓存和 instruction bundle，使新 skill 在下一轮对 `skill` 工具、`/skill` 命令和 prompt 中的 Available Skills 列表可见。
+
+`skill` 工具（`austere.core.skills.tool`，`RiskLevel.SAFE`）是 first-party always-on 工具，由 `build_first_party_provider` 在传入 `skill_registry` 时无条件追加。它接收 skill name，返回 `SKILL.md` 正文和 bundled file 列表（相对路径 + 绝对路径，供 `read_file` / `bash` 使用）。加载失败（文件被删除/移动/非 UTF-8）返回带 `Try /skill reload.` 的错误，而不是让 provider 层异常包装掩盖恢复路径。
+
+built-in/global skill root 位于 workspace 之外，所以 `AgentRuntimeV2._filesystem_readonly_roots()` 把它们暴露为只读 filesystem roots，让 `read_file` 能加载 skill 的 bundled files。project skill 已经在 workspace 内，不需要（也不应该）额外暴露——那会让它们变得不可写。
+
+当前随包发布的 built-in skill：`skill-creator`（创建新 Austere skill）和 `skill-installer`（从本地路径/git/URL 安装外部 skill）。
 
 ## Persistence
 

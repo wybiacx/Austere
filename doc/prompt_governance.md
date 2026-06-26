@@ -28,7 +28,11 @@ The current prompt path is:
 3. `PromptAssembler` sorts layers by priority and definition order, then merges
    adjacent messages with the same role.
 4. Runtime instruction sources in `austere/core/instructions/sources.py` add
-   environment details and project instruction files such as `AGENTS.md`.
+   environment details and project instruction files such as `AGENTS.md`. The
+   skill manifest instruction (`austere/core/skills/instruction.py`, priority 57)
+   injects the Available Skills list (name + description per discovered skill)
+   when skills exist; it returns `None` and injects nothing when no skills are
+   found.
 5. `AdaptiveHistoryBuilder` projects prompt layers, latest summary, history, tool
    observations, and tool schemas into the `ContextWindow`.
 6. LLM nodes send `ContextWindow.llm_messages` and `ContextWindow.llm_tools` to
@@ -81,6 +85,8 @@ Inject as short runtime facts:
 - OS and Python major/minor version.
 - Tool mode and external MCP status.
 - Shell environment strategy only when execution tools are enabled.
+- Available Skills list (name + description per discovered skill) when skills
+  exist; absent when no skills are found.
 
 Inject project guidance only when it is compact and clearly scoped:
 
