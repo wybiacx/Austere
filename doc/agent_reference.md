@@ -1,8 +1,8 @@
 # Agent Reference
 
-This document holds detailed background that was previously embedded in
-`AGENTS.md`. Keep `AGENTS.md` focused on rules that must always be present in
-agent context; keep explanatory or rarely needed detail here.
+This document holds detailed background for repository constraints that should
+not live in always-injected `AGENTS.md`. Keep `AGENTS.md` compact; keep
+explanatory or rarely needed detail here.
 
 ## Environment Details
 
@@ -290,11 +290,11 @@ through the original `PolicySet`; writes, code execution, network, dangerous
 tools, and planner-disabled read tools must be denied in plan mode even if
 present in the base provider.
 
-Austere defaults to built-in first-party `safe`, `filesystem`, `git` (read-only),
-`bash` tools, and the `skill` tool
-on POSIX, or `safe`, `filesystem`, `git` (read-only), `shell`, and the `skill`
-tool on Windows.
-MCP is enabled only when an explicit config is supplied.
+Austere runtime defaults to built-in first-party `safe`, `filesystem`, `git`
+(read-only), task, and `skill` tools, plus `bash` tools on POSIX or `shell`
+tools on Windows. Direct callers of `build_first_party_provider()` only get task
+tools when they supply a `task_state_provider`. MCP is enabled only when an
+explicit config is supplied.
 
 The tools package is split by responsibility:
 
@@ -304,12 +304,19 @@ The tools package is split by responsibility:
   provider invocation, result preparation, and execution context.
 - `austere.core.tools.providers`: local/composite/MCP provider adapters.
 - `austere.core.tools.implementations`: first-party concrete toolsets
-  (`filesystem`, `shell`, `git`, `web`, `user_question`, `builtins`, `shared`).
+  (`filesystem`, `shell`, `git`, `web`, `user_question`, `tasks`, `builtins`,
+  `shared`).
 - `austere.core.tools.assembly`: first-party provider composition.
 
 The `ask_user_question` tool is also always available as a first-party user-input
 channel, used by the planner node to request structured single/multiple-choice
 decisions from the user.
+
+Task tools (`task_create`, `task_list`, `task_get`, `task_update`) are
+`RiskLevel.SAFE` and available in plan mode when registered. Runtime assembly
+stores their per-run state in `RunState.data["tasks"]`; direct first-party
+provider assembly must pass `task_state_provider` to register them. Their
+when-to-use guidance is injected only when the tools are registered.
 
 The `skill` tool (`RiskLevel.SAFE`) loads on-demand instruction manuals; see
 "Skills" for discovery, the `/skill` command, and read-failure recovery.

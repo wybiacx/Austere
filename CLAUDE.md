@@ -2,7 +2,10 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Austere is a standalone runtime-first LLM agent framework and CLI REPL. See `AGENTS.md` for the full coding-agent guide and `doc/v2_architecture.md` for the detailed architecture.
+Austere is a standalone runtime-first LLM agent framework and CLI REPL. See
+`AGENTS.md` for always-injected repository constraints,
+`doc/agent_reference.md` for the detailed coding-agent reference, and
+`doc/v2_architecture.md` for the detailed architecture.
 
 ## Common Commands
 
@@ -127,7 +130,7 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 
 ## Tools / MCP Notes
 
-- First-party tools are always built in-process (no MCP subprocess) and composed via `CompositeToolProvider`: safe tools, filesystem tools, git read-only tools (`git_status`, `git_log`, `git_diff`, `git_show`, `git_refs`), user-question tools, the execution tool (`bash`/`shell`), the `skill` tool (SAFE, progressive disclosure of on-demand instruction manuals), and the task tools (`task_create`/`task_list`/`task_get`/`task_update`, SAFE; a per-run task list with dependencies stored in `RunState.data["tasks"]`, surfaced as a pinned live task panel in the TUI via `provider_metadata["tasks"]` on tool results plus `set_status` between turns). `--mcp-config` adds external MCP servers alongside them. See `AGENTS.md` for the complete tool list and risk levels.
+- First-party tools are always built in-process (no MCP subprocess) and composed via `CompositeToolProvider`: safe tools, filesystem tools, git read-only tools (`git_status`, `git_log`, `git_diff`, `git_show`, `git_refs`), user-question tools, the execution tool (`bash`/`shell`), the `skill` tool (SAFE, progressive disclosure of on-demand instruction manuals), and the task tools (`task_create`/`task_list`/`task_get`/`task_update`, SAFE; a per-run task list with dependencies stored in `RunState.data["tasks"]`, surfaced as a pinned live task panel in the TUI via `provider_metadata["tasks"]` on tool results plus `set_status` between turns). `--mcp-config` adds external MCP servers alongside them. See `doc/agent_reference.md` for detailed tool behavior and risk levels.
 - Planner mode wraps the runtime provider in a read-only view: only `SAFE`, `READS_FS`, and `USER_INPUT` tools are listed/invoked, and all allowed planner calls still pass through the same `PolicySet`. Never let planner mode write files, run code, perform network calls, or bypass policy.
 - `--tool-mode` (default `host`) selects host vs sandbox for first-party filesystem and execution tools. Bash sandbox mode requires Linux `unshare --net`; on macOS or environments without it, use `--tool-mode host`.
 - Filesystem read tools: `read_file`, `find_files`, `list_directory`, `grep`, `file_info`, `preview_update_file`; write tools: `write_file`, `update_file`. Filesystem tools require absolute paths. `preview_update_file` and `update_file` accept `file_path`, `old_string`, `new_string`, and optional `replace_all` for exact string replacement; multiple matches with `replace_all=false` are an error, and 0-match misses return a recovery `Hint:`. `update_file` writes atomically (temp file + `os.replace`, preserving mode).

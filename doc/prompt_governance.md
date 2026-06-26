@@ -45,9 +45,9 @@ workspace:
 | Component | Approx tokens |
 | --- | ---: |
 | ReAct static prompt only | 2,664 |
-| `AGENTS.md` only (this repo) | 2,706 |
-| ReAct rendered with runtime and tool instructions plus `AGENTS.md` | 6,913 |
-| Planner rendered with runtime and shared tool instructions plus `AGENTS.md` | 4,383 |
+| `AGENTS.md` only (this repo) | 1,063 |
+| ReAct rendered with runtime and tool instructions plus `AGENTS.md` | 5,392 |
+| Planner rendered with runtime and shared tool instructions plus `AGENTS.md` | 2,862 |
 | Compact profile | 736 |
 
 > **Note:** Re-measured with `scripts/prompt_inventory.py` against this
@@ -59,8 +59,9 @@ workspace:
 > `AGENTS.md` cannot dominate the prompt. Re-measure when prompt regression
 > scenarios change.
 
-The size is manageable for current default context windows, but project
-instruction text remains one of the largest prompt contributors.
+The size is manageable for current default context windows, and the repository
+`AGENTS.md` is intentionally kept compact so project instruction text does not
+dominate the prompt.
 
 ## Residency Policy
 

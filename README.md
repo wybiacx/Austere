@@ -205,7 +205,7 @@ uv run ruff check . && uv run ruff format .
 
 详细文档：
 
-- [`AGENTS.md`](AGENTS.md) — coding-agent 指南、架构约束清单
+- [`AGENTS.md`](AGENTS.md) — always-injected repository constraints
 - [`doc/v2_architecture.md`](doc/v2_architecture.md) — 分层、数据流与关键机制详解
 - [`doc/v2_current_structure.md`](doc/v2_current_structure.md) — 代码目录索引
 - [`doc/v2_direction.md`](doc/v2_direction.md) — 设计方向与里程碑
