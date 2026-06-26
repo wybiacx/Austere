@@ -545,6 +545,39 @@ async def test_plan_context_injects_runtime_instructions(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_planner_context_excludes_react_only_shell_web_guidance(tmp_path):
+    # A runtime that resolves its own instructions (instructions=None) injects
+    # shell/web guidance only into the react context, never the shared layers
+    # the planner receives.
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        run_store_path=tmp_path / "runs",
+        instruction_cwd=tmp_path,
+    )
+    runtime.model_router = SingleModelRouter(FinalPlanLLM())
+    runtime.executor = ToolExecutor(_provider(None))
+    runtime.begin_plan_turn("plan the runner change")
+    llm_context, compact_context = runtime.build_context_builders()
+    graph = build_plannable_react_graph(
+        runtime.model_router,
+        runtime.executor,
+        llm_context=llm_context,
+        compact_context=compact_context,
+        instruction_layers=runtime.instruction_layers,
+    )
+
+    window = await graph.context_builder.build(runtime.history, node_id="plan_draft", run_id=runtime.run.id)
+    rendered = llm_text(window.llm_messages[0])
+
+    # Shell and web tools are denied in plan mode, so their guidance must not
+    # leak into the planner system prompt.
+    assert "Bash/shell execution guidelines" not in rendered
+    assert "Web tools" not in rendered
+    # ask_user_question is allowed in plan mode and stays in the shared layers.
+    assert "ask_user_question usage" in rendered
+
+
+@pytest.mark.asyncio
 async def test_planner_respects_original_tool_policy_for_readonly_tools():
     calls: list[str] = []
     history = HistoryStore()

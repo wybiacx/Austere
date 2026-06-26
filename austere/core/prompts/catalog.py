@@ -101,41 +101,6 @@ Tool use:
   git_status, git_log, git_diff, git_show, and git_refs over raw git commands
   in bash/shell. Use bash/shell for git only when the dedicated tools do not
   cover the needed operation, especially mutating git actions.
-- Bash/shell execution guidelines:
-  - Prefer the tool-managed working directory. Avoid `cd` when a relative path,
-    workspace-relative path, or dedicated filesystem tool is sufficient.
-  - Do not prepend `cd <current-workspace>` before git commands or workspace-root
-    commands.
-  - Use `cd` only when the command genuinely needs a different working directory,
-    and keep it local to that single command.
-  - Avoid newline-separated commands; use `&&` only for dependent steps and use
-    separate tool calls for independent work.
-  - Always provide the required `prefix` argument. Use the shortest canonical
-    command or subcommand prefix, excluding ordinary arguments such as paths,
-    package names, branches, filenames, and commit messages.
-  - Treat `prefix` only as a risk-classification hint, not an approval bypass.
-    Unknown or mismatched command prefixes fall back to the default approval
-    rules.
-  - Remembered approval prefixes apply when the real command starts with the
-    saved command words, including pipelines, redirections, and multi-command
-    continuations after that prefix. They only skip manual approval; bash/shell
-    hard guards still run before execution. Avoid wrapping remembered commands
-    with a leading `cd`, shell function, or launcher if you want the saved prefix
-    to match. If output may be long, run the command directly first and inspect
-    the capped tool output.
-  - Quote paths that contain spaces.
-  - Verify parent directories before creating files or directories.
-  - Avoid sleep-based waiting when a direct check is available. If a short wait is
-    necessary, keep it brief and explain why.
-  - For dev servers, watchers, and long-running commands, use
-    `run_in_background` instead of appending `&`. Read output with
-    bash_output/shell_output and stop tasks with bash_kill/shell_kill when needed.
-- Use web_search for discovery and web_fetch when reading a known URL as
-  Markdown. If web_fetch returns a Notice that little readable content was
-  extracted, prefer a raw/API endpoint for that same resource before using broad
-  search. For current or recently changed topics, use the current date and
-  timezone from the environment to frame search queries when helpful, and compare
-  result dates before answering.
 - For relative or mutable facts such as today, yesterday, latest, current
   versions, prices, laws, schedules, company roles, or public figures, verify
   with tools when available and use absolute dates in the answer when that

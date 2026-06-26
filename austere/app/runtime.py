@@ -70,11 +70,14 @@ from austere.core.tools.flow.journal import (
     ToolInvocationStatus,
 )
 from austere.core.tools.flow.policy import PolicyDecision, PolicySet, build_default_tool_policy
+from austere.core.tools.implementations.shell import shell_execution_instruction
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
 )
 from austere.core.tools.implementations.tasks import task_tools_instruction
+from austere.core.tools.implementations.user_question import ask_user_question_instruction
+from austere.core.tools.implementations.web import web_tools_instruction
 from austere.core.tools.providers import MCPServerConfig, RiskLevel, build_mcp_provider
 from austere.core.tools.providers.composite import CompositeToolProvider
 
@@ -830,10 +833,12 @@ class AgentRuntimeV2:
         manifest = skill_manifest_instruction(self.skill_registry.descriptors())
         if manifest is not None:
             sources = (*sources, manifest)
-        # The task tools are always registered by start(); inject their usage
-        # guidance alongside the skill manifest so it appears only when the tools
-        # actually exist (mirroring skill_manifest_instruction).
+        # task_tools and ask_user_question are always registered by start(), so
+        # their guidance is always injected alongside the skill manifest. Shell
+        # and web guidance is react-only — those tools are denied in plan mode —
+        # and is appended to the react context in build_context_builders.
         sources = (*sources, task_tools_instruction())
+        sources = (*sources, ask_user_question_instruction())
         return resolve_instructions(
             sources,
             metadata={"cwd": str(cwd), "workspaces": [str(path) for path in workspaces]},
@@ -1141,6 +1146,21 @@ class AgentRuntimeV2:
         )
         self.run.events.append(event)
 
+    def _react_execution_instruction_layers(self) -> tuple[PromptLayer, ...]:
+        """Instruction layers for tools only available in the react execution path.
+
+        Shell and web tools are denied in plan mode, so their usage guidance must
+        stay out of the shared ``instruction_layers`` (which the planner receives)
+        and be appended to the react context only. Skipped for caller-owned
+        instruction bundles, matching ``refresh_runtime_instructions``.
+        """
+        if not self._runtime_owned_instructions:
+            return ()
+        return (
+            shell_execution_instruction().to_prompt_layer(),
+            web_tools_instruction().to_prompt_layer(),
+        )
+
     def build_context_builders(self) -> tuple[AdaptiveHistoryBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()
         llm_context = AdaptiveHistoryBuilder(
@@ -1148,7 +1168,7 @@ class AgentRuntimeV2:
             token_counter=counter,
             compact_threshold=self.compact_threshold,
             prompt_profile=react_profile(),
-            instruction_layers=self.instruction_layers,
+            instruction_layers=(*self.instruction_layers, *self._react_execution_instruction_layers()),
             tools=self.executor.llm_tools(),
         )
         compact_context = AdaptiveHistoryBuilder(

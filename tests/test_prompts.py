@@ -20,6 +20,9 @@ from austere.core.prompts.catalog import (
 )
 from austere.core.prompts.model import PromptLayer, PromptProfile
 from austere.core.prompts.profiles import compact_profile, planner_profile, react_profile
+from austere.core.tools.implementations.shell import shell_execution_instruction
+from austere.core.tools.implementations.user_question import ask_user_question_instruction
+from austere.core.tools.implementations.web import web_tools_instruction
 from scripts.prompt_inventory import build_inventory
 from tests.llm_helpers import llm_text
 
@@ -141,22 +144,6 @@ def test_react_profile_prefers_filesystem_tools_and_background_tasks_over_bash_h
     assert "read_file, list_directory, find_files, grep, file_info" in rendered
     assert "`austere://memory/...`, use Markdown `.md` files" in rendered
     assert "heredocs" in rendered
-    assert "Bash/shell execution guidelines" in rendered
-    assert "Avoid `cd`" in rendered
-    assert "Do not prepend `cd <current-workspace>`" in rendered
-    assert "git commands" in rendered
-    assert "Use `cd` only when" in rendered
-    assert "Avoid newline-separated commands" in rendered
-    assert "Remembered approval prefixes" in rendered
-    assert "multi-command" in rendered
-    assert "only skip manual approval" in rendered
-    assert "hard guards still run" in rendered
-    assert "Quote paths that contain spaces" in rendered
-    assert "Verify parent directories" in rendered
-    assert "Avoid sleep-based waiting" in rendered
-    assert "`run_in_background` instead of appending `&`" in rendered
-    assert "bash_output/shell_output" in rendered
-    assert "bash_kill/shell_kill" in rendered
     assert "parallel read-only calls" in rendered
     assert "approval, policy, or hook failures" in rendered
     assert "trying to bypass the decision" in rendered
@@ -172,11 +159,6 @@ def test_react_profile_prefers_git_tools_and_explains_bash_prefix():
     assert "git_diff" in rendered
     assert "git_show" in rendered
     assert "git_refs" in rendered
-    assert "Always provide the required `prefix` argument" in rendered
-    assert "shortest canonical" in rendered
-    assert "not an approval bypass" in rendered
-    assert "default approval" in rendered
-    assert "rules" in rendered
 
 
 def test_react_profile_includes_minimal_intervention_engineering_rules():
@@ -402,3 +384,59 @@ def test_planner_profile_requires_executable_markdown_plan_structure():
     assert '"decision":"draft"' not in rendered
     assert '"questions":[]' not in rendered
     assert "Planner output was not a valid structured decision" not in rendered
+
+
+def test_shell_execution_instruction_includes_expected_guidance():
+    source = shell_execution_instruction()
+    content = source.content
+
+    assert "Bash/shell execution guidelines" in content
+    assert "Avoid `cd`" in content
+    assert "Do not prepend `cd <current-workspace>`" in content
+    assert "Use `cd` only when" in content
+    assert "Avoid newline-separated commands" in content
+    assert "Always provide the required `prefix` argument" in content
+    assert "shortest canonical" in content
+    assert "not an approval bypass" in content
+    assert "Remembered approval prefixes" in content
+    assert "only skip manual approval" in content
+    assert "hard guards still run" in content
+    assert "Quote paths that contain spaces" in content
+    assert "Verify parent directories" in content
+    assert "Avoid sleep-based waiting" in content
+    assert "`run_in_background` instead of appending `&`" in content
+    assert "bash_output/shell_output" in content
+    assert "bash_kill/shell_kill" in content
+    assert source.name == "shell_execution"
+    assert source.priority == 59
+
+
+def test_web_tools_instruction_includes_expected_guidance():
+    source = web_tools_instruction()
+    content = source.content
+
+    assert "web_search" in content
+    assert "web_fetch" in content
+    assert "Use web_search for discovery" in content
+    assert "raw/API endpoint" in content
+    assert "current date and timezone" in content
+    assert source.name == "web_tools"
+    assert source.priority == 60
+
+
+def test_ask_user_question_instruction_includes_expected_guidance():
+    source = ask_user_question_instruction()
+    content = source.content
+
+    assert "ask_user_question usage" in content
+    assert "cannot be inferred from" in content
+    assert "Do not ask the user to confirm facts" in content
+    assert "at most 4 questions" in content
+    assert "at least 2 concrete options" in content
+    assert "always adds a final custom-response option" in content
+    assert "do not include a custom" in content
+    assert "Socratic questions" in content
+    assert "plan mode" in content
+    assert "execution mode" in content
+    assert source.name == "ask_user_question"
+    assert source.priority == 61

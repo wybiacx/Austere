@@ -199,6 +199,30 @@ def test_runtime_v2_injects_task_tools_guidance(tmp_path):
     assert "in_progress before starting" in rendered
 
 
+def test_runtime_v2_shell_web_guidance_is_react_only_not_in_shared_layers(tmp_path):
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        mcp_mode="sandbox",
+        instruction_cwd=tmp_path,
+    )
+
+    # Shared instruction_layers go to the planner; shell/web must be absent
+    # because those tools are denied in plan mode.
+    shared_names = {layer.name for layer in runtime.instruction_layers}
+    assert "instructions.shell_execution" not in shared_names
+    assert "instructions.web_tools" not in shared_names
+    # task_tools and ask_user_question remain shared (allowed in plan mode).
+    assert "instructions.task_tools" in shared_names
+    assert "instructions.ask_user_question" in shared_names
+
+    # React context appends shell/web guidance alongside the shared layers.
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    llm_context, _compact_context = runtime.build_context_builders()
+    react_names = {layer.name for layer in llm_context.instruction_layers}
+    assert "instructions.shell_execution" in react_names
+    assert "instructions.web_tools" in react_names
+
+
 def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
