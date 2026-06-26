@@ -50,6 +50,7 @@ def test_task_tools_instruction_carries_when_to_use_and_status_rules():
     assert "completed only when it is truly done" in content
     assert "blockedBy" in content
     assert "lowest id first" in content
+    assert 'status "deleted"' in content  # cleanup guidance after the work is done
 
 
 # --- create / list / get -------------------------------------------------
