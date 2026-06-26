@@ -287,6 +287,16 @@ class TestGitLog:
         finally:
             os.chdir(tmp_path)
 
+    def test_non_ascii_commit_message_does_not_crash(self, repo: Path):
+        # Regression: _run_git used text=True without encoding on Windows,
+        # so non-ASCII commit messages (UTF-8) raised UnicodeDecodeError under
+        # the default GBK/CP936 locale.
+        from austere.core.tools.implementations.git.commands import git_log
+
+        _make_commit(repo, "修复: 中文提交信息")
+        result = json.loads(git_log())
+        assert any("修复" in entry["subject"] for entry in result)
+
 
 # ── git_diff ──────────────────────────────────────────────────────────────
 
@@ -390,6 +400,20 @@ class TestGitDiff:
             assert result.startswith("Error:")
         finally:
             os.chdir(tmp_path)
+
+    def test_non_ascii_diff_content_does_not_crash(self, repo: Path):
+        # Regression: _run_git used text=True without encoding on Windows,
+        # so diff output containing non-ASCII bytes (UTF-8) raised
+        # UnicodeDecodeError under the default GBK/CP936 locale.
+        from austere.core.tools.implementations.git.commands import git_diff
+
+        (repo / "unicode.txt").write_text("中文内容\n", encoding="utf-8")
+        subprocess.run(["git", "add", "unicode.txt"], cwd=repo, capture_output=True, check=True)
+        _make_commit(repo, "add unicode content")
+        (repo / "unicode.txt").write_text("中文内容已修改\n", encoding="utf-8")
+        result = git_diff()
+        assert "diff --git" in result
+        assert "中文内容" in result
 
 
 # ── git_show ──────────────────────────────────────────────────────────────
