@@ -74,6 +74,7 @@ from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
 )
+from austere.core.tools.implementations.tasks import task_tools_instruction
 from austere.core.tools.providers import MCPServerConfig, RiskLevel, build_mcp_provider
 from austere.core.tools.providers.composite import CompositeToolProvider
 
@@ -829,6 +830,10 @@ class AgentRuntimeV2:
         manifest = skill_manifest_instruction(self.skill_registry.descriptors())
         if manifest is not None:
             sources = (*sources, manifest)
+        # The task tools are always registered by start(); inject their usage
+        # guidance alongside the skill manifest so it appears only when the tools
+        # actually exist (mirroring skill_manifest_instruction).
+        sources = (*sources, task_tools_instruction())
         return resolve_instructions(
             sources,
             metadata={"cwd": str(cwd), "workspaces": [str(path) for path in workspaces]},

@@ -184,6 +184,20 @@ def test_runtime_v2_marks_first_party_tool_environment(tmp_path):
     assert "shell env: sensitive values filtered" in rendered
 
 
+def test_runtime_v2_injects_task_tools_guidance(tmp_path):
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        mcp_mode="sandbox",
+        instruction_cwd=tmp_path,
+    )
+
+    layer_names = {layer.name for layer in runtime.instruction_layers}
+    assert "instructions.task_tools" in layer_names
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+    assert "task_create" in rendered
+    assert "in_progress before starting" in rendered
+
+
 def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
     runtime = AgentRuntimeV2(
         llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},

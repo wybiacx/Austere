@@ -7,7 +7,7 @@ from austere.core.tools.assembly.first_party import (
     build_first_party_provider,
 )
 from austere.core.tools.contracts.provider import RiskLevel, ToolCategory
-from austere.core.tools.implementations.tasks import build_tasks_provider
+from austere.core.tools.implementations.tasks import build_tasks_provider, task_tools_instruction
 
 _TASK_TOOLS = {"task_create", "task_list", "task_get", "task_update"}
 
@@ -39,6 +39,17 @@ def test_first_party_includes_tasks_only_when_state_provider_set(tmp_path):
         FirstPartyToolConfig(workspace=workspace, task_state_provider=lambda: state)
     )
     assert _TASK_TOOLS.issubset({d.name for d in with_tasks.list()})
+
+
+def test_task_tools_instruction_carries_when_to_use_and_status_rules():
+    source = task_tools_instruction()
+    assert source.name == "task_tools"
+    assert 57 < source.priority < 70  # after skills, before safety
+    content = source.content
+    assert "3+ distinct steps" in content
+    assert "completed only when it is truly done" in content
+    assert "blockedBy" in content
+    assert "lowest id first" in content
 
 
 # --- create / list / get -------------------------------------------------

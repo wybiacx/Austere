@@ -168,6 +168,10 @@ Architecture rules:
   mid-turn; the REPL loop also pushes `build_task_panel_view` via `set_status`
   between turns and after resume. In the timeline, task tools skip the call/args
   block and print only a one-line completion marker (`ToolRenderer.suppress_call`).
+- When-to-use guidance for the task tools lives in a capability-gated instruction
+  (`task_tools_instruction`), injected by the runtime alongside the skill manifest
+  so it appears only when the tools are registered — not hardcoded into the shared
+  ROLE_PROMPT.
 - Planning tools may only expose safe / read-only / user-input capabilities. Writes, code
   execution, network, and dangerous tools must be denied in plan mode.
 - Filesystem writes are `write_file` and `update_file`; `preview_update_file`
