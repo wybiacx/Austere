@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from austere.app.config import ROLE_PROMPT as APP_ROLE_PROMPT
+from austere.core.context.token_counter import TiktokenCounter
+from austere.core.instructions import resolve_instructions, runtime_instruction_sources
 from austere.core.prompts.assembler import PromptAssembler
 from austere.core.prompts.catalog import (
     COMPACT_SYSTEM_PROMPT,
@@ -20,6 +22,11 @@ from austere.core.prompts.catalog import (
 )
 from austere.core.prompts.model import PromptLayer, PromptProfile
 from austere.core.prompts.profiles import compact_profile, planner_profile, react_profile
+from austere.core.tools.implementations.filesystem import (
+    filesystem_read_instruction,
+    filesystem_write_instruction,
+)
+from austere.core.tools.implementations.git import git_tools_instruction
 from austere.core.tools.implementations.shell import shell_execution_instruction
 from austere.core.tools.implementations.user_question import ask_user_question_instruction
 from austere.core.tools.implementations.web import web_tools_instruction
@@ -130,35 +137,79 @@ def test_react_profile_prefers_read_only_investigation_before_clarifying():
     assert "safe and reversible" in rendered
 
 
-def test_react_profile_prefers_filesystem_tools_and_background_tasks_over_bash_habits():
+def test_react_profile_tool_use_keeps_generic_tool_policy():
     messages = PromptAssembler(react_profile()).render_profile_messages()
     rendered = llm_text(messages[0])
 
-    assert "prefer targeted search tools or `rg`" in rendered
-    assert "Narrow long-output commands" in rendered
-    assert "first-party filesystem" in rendered
-    assert "over bash/shell commands" in rendered
-    assert "`austere://` values are Austere internal resource URIs, not shell paths" in rendered
-    assert "Never pass `austere://...`" in rendered
-    assert "bash/shell commands such as ls, cat, test" in rendered
-    assert "read_file, list_directory, find_files, grep, file_info" in rendered
-    assert "`austere://memory/...`, use Markdown `.md` files" in rendered
-    assert "heredocs" in rendered
+    assert "Use tools when they materially improve accuracy" in rendered
+    assert "Prefer the narrowest, lowest-risk tool" in rendered
+    assert "Prefer dedicated first-party tools over command execution" in rendered
+    assert "relative or mutable facts" in rendered
+    assert "Do not call tools for simple questions" in rendered
     assert "parallel read-only calls" in rendered
     assert "approval, policy, or hook failures" in rendered
     assert "trying to bypass the decision" in rendered
+    assert "`austere://` values are Austere internal resource URIs" not in rendered
+    assert "For read-only git inspection" not in rendered
 
 
-def test_react_profile_prefers_git_tools_and_explains_bash_prefix():
-    messages = PromptAssembler(react_profile()).render_profile_messages()
-    rendered = llm_text(messages[0])
+def test_filesystem_read_instruction_includes_expected_guidance():
+    source = filesystem_read_instruction()
+    content = source.content
 
-    assert "For read-only git inspection" in rendered
-    assert "git_status" in rendered
-    assert "git_log" in rendered
-    assert "git_diff" in rendered
-    assert "git_show" in rendered
-    assert "git_refs" in rendered
+    assert "Filesystem read/search guidance" in content
+    assert "read_file" in content
+    assert "list_directory" in content
+    assert "find_files" in content
+    assert "grep" in content
+    assert "file_info" in content
+    assert "`austere://` values are Austere internal resource URIs, not shell paths" in content
+    assert "Never pass `austere://...`" in content
+    assert "shell redirection" in content
+    assert "Only use URI namespaces" in content
+    assert "targeted search tools or `rg`" in content
+    assert "Narrow long-output commands" in content
+    assert source.name == "filesystem_read"
+    assert source.priority == 58
+
+
+def test_filesystem_write_instruction_includes_expected_guidance():
+    source = filesystem_write_instruction()
+    content = source.content
+
+    assert "Filesystem write guidance" in content
+    assert "write_file" in content
+    assert "update_file" in content
+    assert "preview_update_file" in content
+    assert "echo >" in content
+    assert "heredocs" in content
+    assert "`austere://memory/...`, use Markdown `.md` files" in content
+    assert "not JSON, YAML, or other" in content
+    assert "verify parent directories" in content
+    assert "preview/diff output" in content
+    assert "trying to bypass the decision" in content
+    assert source.name == "filesystem_write"
+    assert source.priority == 64
+
+
+def test_git_tools_instruction_includes_expected_guidance():
+    source = git_tools_instruction()
+    content = source.content
+
+    assert "Git tool guidance" in content
+    assert "For read-only git inspection" in content
+    assert "git_status" in content
+    assert "git_log" in content
+    assert "git_diff" in content
+    assert "git_show" in content
+    assert "git_refs" in content
+    assert "raw git commands" in content
+    assert "dedicated git tools do not cover" in content
+    assert "Mutating git actions" in content
+    assert "shell/approval path" in content
+    assert "staging, committing" in content
+    assert source.name == "git_tools"
+    assert source.priority == 59
 
 
 def test_react_profile_includes_minimal_intervention_engineering_rules():
@@ -289,11 +340,28 @@ def test_prompt_inventory_reports_core_profiles_without_thresholds(tmp_path):
     (tmp_path / "AGENTS.md").write_text("Project rule: keep prompt inventory stable.", encoding="utf-8")
 
     counts = dict(build_inventory(workspace=tmp_path, tool_mode="host", execution_tools_enabled=True))
+    counter = TiktokenCounter()
+    runtime_only = resolve_instructions(
+        runtime_instruction_sources(
+            cwd=tmp_path,
+            tool_mode="host",
+            workspaces=[tmp_path],
+            execution_tools_enabled=True,
+        )
+    )
+    react_without_tool_instructions = counter.count(
+        PromptAssembler(react_profile()).render_profile_messages(extra_layers=runtime_only.layers)
+    )
+    planner_without_tool_instructions = counter.count(
+        PromptAssembler(planner_profile()).render_profile_messages(extra_layers=runtime_only.layers)
+    )
 
     assert set(counts) == {"react", "planner", "compact"}
     assert all(isinstance(tokens, int) and tokens > 0 for tokens in counts.values())
     assert counts["react"] > counts["compact"]
     assert counts["planner"] > counts["compact"]
+    assert counts["react"] > react_without_tool_instructions
+    assert counts["planner"] > planner_without_tool_instructions
 
 
 def test_compact_profile_renders_system_then_task_message():
@@ -410,7 +478,7 @@ def test_shell_execution_instruction_includes_expected_guidance():
     assert "bash_output/shell_output" in content
     assert "bash_kill/shell_kill" in content
     assert source.name == "shell_execution"
-    assert source.priority == 59
+    assert source.priority == 61
 
 
 def test_web_tools_instruction_includes_expected_guidance():
@@ -423,7 +491,7 @@ def test_web_tools_instruction_includes_expected_guidance():
     assert "raw/API endpoint" in content
     assert "current date and timezone" in content
     assert source.name == "web_tools"
-    assert source.priority == 60
+    assert source.priority == 62
 
 
 def test_ask_user_question_instruction_includes_expected_guidance():
@@ -441,4 +509,4 @@ def test_ask_user_question_instruction_includes_expected_guidance():
     assert "plan mode" in content
     assert "execution mode" in content
     assert source.name == "ask_user_question"
-    assert source.priority == 61
+    assert source.priority == 63

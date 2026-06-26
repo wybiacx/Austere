@@ -44,16 +44,17 @@ workspace:
 
 | Component | Approx tokens |
 | --- | ---: |
-| ReAct static prompt only | 3,416 |
-| `AGENTS.md` only (this repo) | 2,398 |
-| ReAct rendered with runtime instructions and `AGENTS.md` | 6,043 |
-| Planner rendered with runtime instructions and `AGENTS.md` | 3,391 |
+| ReAct static prompt only | 2,664 |
+| `AGENTS.md` only (this repo) | 2,706 |
+| ReAct rendered with runtime and tool instructions plus `AGENTS.md` | 6,913 |
+| Planner rendered with runtime and shared tool instructions plus `AGENTS.md` | 4,383 |
 | Compact profile | 736 |
 
 > **Note:** Re-measured with `scripts/prompt_inventory.py` against this
-> workspace. The runtime instruction layers now drop the duplicated `austere://`
-> guidance from the environment facts (it is owned solely by the tool-use prompt
-> layer), and project instruction files are capped at
+> workspace. The inventory includes runtime environment/project instructions,
+> shared first-party tool instructions, and ReAct-only tool instructions for the
+> ReAct profile. `austere://` guidance is owned by filesystem tool
+> instructions, not the environment facts, and project instruction files are capped at
 > `DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT` (16,000 characters) so a large
 > `AGENTS.md` cannot dominate the prompt. Re-measure when prompt regression
 > scenarios change.

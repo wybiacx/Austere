@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-ASK_USER_QUESTION_PRIORITY = 61
+ASK_USER_QUESTION_PRIORITY = 63
 
 _ASK_USER_QUESTION_GUIDANCE = """\
 ask_user_question usage:

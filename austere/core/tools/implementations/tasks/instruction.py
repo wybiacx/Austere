@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from austere.core.instructions.model import InstructionSource
 
-# Sits after the skill manifest (57) and before the safety layer (70) so safety
-# always wins. Injected only when the task tools are registered.
-TASK_TOOLS_PRIORITY = 58
+# Sits in the first-party tool guidance block (58-64) before the safety layer
+# (70) so safety always wins. Injected only when the task tools are registered.
+TASK_TOOLS_PRIORITY = 60
 
 _TASK_TOOLS_GUIDANCE = """\
 Task tracking (the task tools task_create/task_list/task_get/task_update are available):

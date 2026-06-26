@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-# Sits between task_tools (58) and safety (70).
-SHELL_EXECUTION_PRIORITY = 59
+# Sits in the first-party tool guidance block (58-64) before safety (70).
+SHELL_EXECUTION_PRIORITY = 61
 
 _SHELL_EXECUTION_GUIDANCE = """\
 Bash/shell execution guidelines (bash/shell are available; use their \

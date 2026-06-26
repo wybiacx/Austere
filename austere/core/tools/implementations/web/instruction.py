@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-WEB_TOOLS_PRIORITY = 60
+WEB_TOOLS_PRIORITY = 62
 
 _WEB_TOOLS_GUIDANCE = """\
 Web tools (web_search and web_fetch are available):

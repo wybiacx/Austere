@@ -124,7 +124,8 @@ def test_runtime_instruction_sources_include_environment_without_secret_values(t
     assert "filesystem tools require absolute paths" in rendered
     assert "relative paths in shell commands resolve from the current workspace" in rendered
     assert "Commands start at the workspace root in host mode" in rendered
-    # austere:// guidance is owned by the tool_use prompt layer, not the environment facts.
+    # austere:// usage guidance is owned by filesystem tool instructions, not
+    # the environment facts.
     assert "austere://" not in rendered
     assert ".\\benchmark.exe" not in rendered
     assert "./benchmark" not in rendered
@@ -146,7 +147,8 @@ def test_runtime_instruction_sources_describe_sandbox_shell_cwd(tmp_path):
 
     assert "tool mode: sandbox" in rendered
     assert "sandboxed filesystem and bash tools use isolated temporary directories" in rendered
-    # austere:// guidance is owned by the tool_use prompt layer, not the environment facts.
+    # austere:// usage guidance is owned by filesystem tool instructions, not
+    # the environment facts.
     assert "austere://" not in rendered
     assert "relative paths in filesystem tools and shell commands resolve from the current workspace" not in rendered
 

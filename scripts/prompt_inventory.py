@@ -7,6 +7,10 @@ from austere.core.context.token_counter import TiktokenCounter
 from austere.core.instructions import resolve_instructions, runtime_instruction_sources
 from austere.core.prompts.assembler import PromptAssembler
 from austere.core.prompts.profiles import compact_profile, planner_profile, react_profile
+from austere.core.tools.assembly import (
+    react_execution_tool_instruction_sources,
+    shared_first_party_tool_instruction_sources,
+)
 
 
 def build_inventory(
@@ -16,17 +20,26 @@ def build_inventory(
     execution_tools_enabled: bool,
 ) -> list[tuple[str, int]]:
     counter = TiktokenCounter()
-    instructions = resolve_instructions(
-        runtime_instruction_sources(
-            cwd=workspace,
-            tool_mode=tool_mode,
-            workspaces=[workspace],
-            execution_tools_enabled=execution_tools_enabled,
+    shared_instructions = resolve_instructions(
+        (
+            *runtime_instruction_sources(
+                cwd=workspace,
+                tool_mode=tool_mode,
+                workspaces=[workspace],
+                execution_tools_enabled=execution_tools_enabled,
+            ),
+            *shared_first_party_tool_instruction_sources(),
+        )
+    )
+    react_instructions = resolve_instructions(
+        (
+            *shared_instructions.layers,
+            *react_execution_tool_instruction_sources(),
         )
     )
     return [
-        ("react", _profile_tokens(react_profile(), instructions.layers, counter)),
-        ("planner", _profile_tokens(planner_profile(), instructions.layers, counter)),
+        ("react", _profile_tokens(react_profile(), react_instructions.layers, counter)),
+        ("planner", _profile_tokens(planner_profile(), shared_instructions.layers, counter)),
         ("compact", _profile_tokens(compact_profile(), (), counter)),
     ]
 
