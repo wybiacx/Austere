@@ -259,7 +259,10 @@ def test_runtime_instruction_sources_skip_memory_symlink_escaping_root(tmp_path)
     (memory_root / "projects" / project_id).mkdir(parents=True)
     secret = tmp_path / "secret.txt"
     secret.write_text("SSH PRIVATE KEY", encoding="utf-8")
-    (memory_root / "global" / "preferences.md").symlink_to(secret)
+    try:
+        (memory_root / "global" / "preferences.md").symlink_to(secret)
+    except OSError:
+        pytest.skip("symlink creation unavailable on this platform")
 
     source = runtime_instruction_sources(
         cwd=tmp_path,

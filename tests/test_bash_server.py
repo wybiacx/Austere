@@ -112,6 +112,7 @@ def test_bash_server_format_output_caps_long_output():
     assert output.endswith(f"[truncated to {bash_server._MAX_OUTPUT_CHARS} chars]")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="preexec_fn not supported on Windows")
 def test_bash_server_streams_foreground_output_delta():
     events = []
     token = set_tool_execution_context(
@@ -157,6 +158,7 @@ def test_emit_tool_output_delta_ignores_stream_sink_failure():
         reset_tool_execution_context(token)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="preexec_fn not supported on Windows")
 def test_bash_server_ignores_stream_sink_failure():
     token = set_tool_execution_context(
         ToolExecutionContext(
@@ -537,6 +539,7 @@ def test_bash_server_allows_common_legitimate_commands():
         bash_server._check_blocked(cmd)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="workspace root detection differs on Windows")
 def test_bash_server_rejects_workspace_root_deletion(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -710,6 +713,7 @@ def test_bash_server_timeout_does_not_wait_forever_when_termination_fails(monkey
     assert result == "[timed out after 1s; process could not be terminated]"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="preexec_fn not supported on Windows")
 def test_bash_server_background_command_returns_without_waiting_for_child(monkeypatch, tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()

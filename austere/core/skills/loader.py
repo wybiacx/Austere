@@ -38,7 +38,7 @@ def load_skill_body(descriptor: SkillDescriptor) -> SkillBody:
             continue
         resources.append(
             SkillResourceRef(
-                relative_path=str(path.relative_to(root)),
+                relative_path=path.relative_to(root).as_posix(),
                 absolute_path=str(path),
             )
         )

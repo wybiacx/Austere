@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
@@ -170,9 +172,14 @@ def test_load_skill_body_strips_frontmatter_and_lists_resources(tmp_path):
 
     assert loaded.body == "Step one.\nStep two."
     rels = sorted(r.relative_path for r in loaded.resources)
+    # relative_path always uses forward slashes regardless of platform
     assert rels == ["reference.md", "scripts/run.py"]
-    # absolute paths are real and SKILL.md is excluded
-    assert all(r.absolute_path.endswith(r.relative_path) for r in loaded.resources)
+    # absolute paths are real and SKILL.md is excluded.
+    # Normalize to posix so the suffix check is cross-platform.
+    assert all(
+        Path(r.absolute_path).as_posix().endswith(r.relative_path)
+        for r in loaded.resources
+    )
     assert not any(r.relative_path == "SKILL.md" for r in loaded.resources)
 
 

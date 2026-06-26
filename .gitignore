@@ -18,6 +18,7 @@ config/*.local.json
 .ruff_cache/
 .claude/
 .github/
+.vscode/
 
 # Understand Anything generated graph/cache
 .understand-anything/
