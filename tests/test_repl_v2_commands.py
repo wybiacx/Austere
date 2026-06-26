@@ -266,6 +266,7 @@ def test_refresh_context_status_uses_stats_view_values(tmp_path):
         "context_tokens": 75,
         "context_limit_tokens": 160000,
         "context_overflow_tokens": 15,
+        "task_panel": (),
     }
 
 

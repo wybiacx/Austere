@@ -33,6 +33,7 @@ from austere.app.views import (
     build_runs_view,
     build_stats_view,
     build_summary_view,
+    build_task_panel_view,
     build_tools_view,
 )
 from austere.core.llm.retry import LLMRetryExhaustedError
@@ -527,6 +528,7 @@ def _refresh_context_status(runtime: AgentRuntimeV2, frontend: Frontend) -> None
         context_tokens=stats.context_tokens,
         context_limit_tokens=stats.compact_at_tokens,
         context_overflow_tokens=stats.context_overflow_tokens,
+        task_panel=build_task_panel_view(runtime).rows,
     )
 
 

@@ -9,6 +9,7 @@ from austere.app.views import (
     build_runs_view,
     build_stats_view,
     build_summary_view,
+    build_task_panel_view,
     build_tools_view,
 )
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
@@ -113,6 +114,24 @@ def test_views_project_tools_runs_and_stats(tmp_path):
     assert stats.compact_at_tokens == 160000
     assert stats.context_overflow_tokens == 0
     assert stats.steps_by_node == {"llm": 1}
+
+
+def test_build_task_panel_view_projects_run_state_tasks():
+    runtime = _runtime()
+    assert build_task_panel_view(runtime).rows == ()
+
+    runtime.run.state.data["tasks"] = {
+        "seq": 2,
+        "items": {
+            "1": {"id": "1", "status": "completed", "subject": "A", "extra": "ignored"},
+            "2": {"id": "2", "status": "in_progress", "subject": "B"},
+        },
+    }
+    rows = build_task_panel_view(runtime).rows
+    assert [(r.id, r.status, r.subject) for r in rows] == [
+        ("1", "completed", "A"),
+        ("2", "in_progress", "B"),
+    ]
 
 
 def test_stats_last_reported_prompt_tokens_skips_unreported_usage(tmp_path):

@@ -200,6 +200,23 @@ async def test_delete_removes_task_and_cleans_references():
 
 
 @pytest.mark.asyncio
+async def test_results_carry_full_roster_in_provider_metadata():
+    provider, _ = _provider()
+    await provider.invoke("task_create", {"subject": "A", "description": "do a"})
+    created = await provider.invoke("task_create", {"subject": "B", "description": "do b"})
+    # Every successful task tool carries the full current roster for the TUI panel.
+    assert created.provider_metadata["tasks"] == [
+        {"id": "1", "status": "pending", "subject": "A"},
+        {"id": "2", "status": "pending", "subject": "B"},
+    ]
+
+    updated = await provider.invoke("task_update", {"taskId": "1", "status": "in_progress"})
+    roster = updated.provider_metadata["tasks"]
+    assert roster[0] == {"id": "1", "status": "in_progress", "subject": "A"}
+    assert len(roster) == 2
+
+
+@pytest.mark.asyncio
 async def test_update_unknown_task_returns_error_with_hint():
     provider, _ = _provider()
     result = await provider.invoke("task_update", {"taskId": "99", "status": "completed"})

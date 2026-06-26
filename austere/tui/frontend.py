@@ -41,9 +41,10 @@ from austere.app.views import (
     RunsView,
     StatsView,
     SummaryView,
+    TaskPanelRow,
     ToolsView,
 )
-from austere.core.runtime.event import Event
+from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.plan import (
     PlanReviewAction,
     PlanReviewRequest,
@@ -56,6 +57,7 @@ from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BASH_APPROVAL_CANCEL_REASON,
     derive_bash_approval_pattern,
 )
+from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.core.tools.implementations.user_question import (
     ASK_USER_QUESTION_CUSTOM_OPTION_ID,
     ASK_USER_QUESTION_DONE_OPTION_ID,
@@ -90,6 +92,14 @@ _DEFAULT_STATUS: dict[str, object] = {
     "context_tokens": 0,
     "context_limit_tokens": 0,
     "context_overflow_tokens": 0,
+    "task_panel": (),
+}
+_TASK_PANEL_MAX_ROWS = 4
+_TASK_PANEL_INDENT = "  "
+_TASK_PANEL_GLYPHS = {
+    "completed": ("class:toolbar.done", "✓"),
+    "in_progress": ("class:toolbar.spinner", "▶"),
+    "pending": ("class:toolbar.status", "○"),
 }
 _NO_VERTICAL_PANEL_BOX = box.Box("────\n    \n────\n    \n────\n────\n    \n────\n")
 _CONTEXT_STATUS_RIGHT_PADDING = 4
@@ -157,7 +167,32 @@ class TerminalFrontend:
     # ── EventSink ──────────────────────────────────────────────────────────
 
     def on_event(self, event: Event) -> None:
+        self._maybe_update_task_panel(event)
         on_event_v2(event)
+
+    def _maybe_update_task_panel(self, event: Event) -> None:
+        """Live task panel: refresh from a task tool's roster as it completes."""
+        if event.kind is not EventKind.TOOL_CALL_COMPLETED:
+            return
+        # Only the task tools own the panel: gate on the tool name so an unrelated
+        # tool that happens to carry a "tasks" metadata key can't clobber it.
+        if event.payload.get("name") not in TASK_TOOL_NAMES:
+            return
+        metadata = event.payload.get("provider_metadata")
+        tasks = metadata.get("tasks") if isinstance(metadata, dict) else None
+        if not isinstance(tasks, list):
+            return
+        self._status["task_panel"] = tuple(
+            TaskPanelRow(
+                id=str(task.get("id", "")),
+                status=str(task.get("status", "")),
+                subject=str(task.get("subject", "")),
+            )
+            for task in tasks
+            if isinstance(task, dict)
+        )
+        if self._controller is not None:
+            self._controller.invalidate()
 
     def reset_event_stream(self) -> None:
         # Called only when a graph actually runs (not for /help, /messages, …).
@@ -738,37 +773,79 @@ class TerminalFrontend:
             pass
 
     def _exec_region(self):
-        """Live region rendered ABOVE the input box: spinner + tool-output tail.
+        """Live region rendered ABOVE the input box: task panel + spinner + tail.
 
-        During a turn: an animated spinner that times the whole turn. After a
-        turn: a static "done" marker with the final time, until the next turn.
-        Empty before the first turn.
+        The task panel (when there are tasks) stays pinned at the top across the
+        whole session. Below it, during a turn: an animated spinner that times
+        the turn; after a turn: a static "done" marker until the next turn.
         """
+        rows: list[list[tuple[str, str]]] = list(self._task_panel_rows())
         if not self._turn_active:
-            if self._last_turn_elapsed is None:
-                return []
-            return _done_row(self._last_turn_elapsed, self._turn_outcome)
-        status = get_display().status_line()
-        label = status.label if status is not None else "working"
-        kind = status.kind if status is not None else None
-        elapsed = time.monotonic() - self._turn_started
-        rows: list[list[tuple[str, str]]] = []
-        # thinking/streaming content above leaves no trailing blank in scrollback,
-        # so the spinner supplies its own leading blank for a consistent 1-line
-        # gap. tool-output and done follow a line that already ends with a blank.
-        if kind in ("thinking", "streaming"):
-            rows.append([])
-        rows.append(_execution_row(label, elapsed))
-        tail = get_display().tool_tail()
-        if tail is not None:
-            rows.append([])  # blank line between the spinner row and tool output
-            rows.extend(_tool_tail_rows(tail))
+            if self._last_turn_elapsed is not None:
+                if rows:
+                    rows.append([])  # blank line between panel and done marker
+                rows.append(_done_row(self._last_turn_elapsed, self._turn_outcome))
+        else:
+            status = get_display().status_line()
+            label = status.label if status is not None else "working"
+            kind = status.kind if status is not None else None
+            elapsed = time.monotonic() - self._turn_started
+            # thinking/streaming content above leaves no trailing blank in
+            # scrollback, so the spinner supplies its own leading blank for a
+            # consistent 1-line gap. tool-output/done follow a blank-ended line.
+            if rows or kind in ("thinking", "streaming"):
+                rows.append([])
+            rows.append(_execution_row(label, elapsed))
+            tail = get_display().tool_tail()
+            if tail is not None:
+                rows.append([])  # blank line between the spinner row and tool output
+                rows.extend(_tool_tail_rows(tail))
+        if not rows:
+            return []
         fragments: list[tuple[str, str]] = []
         for index, row in enumerate(rows):
             if index:
                 fragments.append(("", "\n"))
             fragments.extend(row)
         return fragments
+
+    def _task_panel_rows(self) -> list[list[tuple[str, str]]]:
+        """Pinned task list rendered above the input; empty when there are none.
+
+        Carries the same left margin as committed transcript blocks so the panel
+        aligns with the rest of the output instead of hugging the left edge.
+        """
+        panel = self._status.get("task_panel") or ()
+        if not panel:
+            return []
+        margin = " " * OUTPUT_MARGIN_COLUMNS
+        done = sum(1 for row in panel if row.status == "completed")
+        # Keep order, but push completed tasks to the end so the in-progress and
+        # pending work stays at the front (and survives the row cap).
+        ordered = [row for row in panel if row.status != "completed"] + [
+            row for row in panel if row.status == "completed"
+        ]
+        rows: list[list[tuple[str, str]]] = [
+            [
+                ("", margin),
+                ("class:toolbar.key", "tasks "),
+                ("class:toolbar.status", f"{done}/{len(panel)}"),
+            ]
+        ]
+        for row in ordered[:_TASK_PANEL_MAX_ROWS]:
+            style, glyph = _TASK_PANEL_GLYPHS.get(row.status, ("class:toolbar.status", "○"))
+            subject_style = "class:toolbar.value" if row.status == "in_progress" else "class:toolbar.status"
+            rows.append(
+                [
+                    ("", margin + _TASK_PANEL_INDENT),
+                    (style, f"{glyph} "),
+                    (subject_style, row.subject),
+                ]
+            )
+        remaining = len(ordered) - _TASK_PANEL_MAX_ROWS
+        if remaining > 0:
+            rows.append([("", margin + _TASK_PANEL_INDENT), ("class:toolbar.status", f"+{remaining} more")])
+        return rows
 
     def _bottom_toolbar(self):
         approval = self.approval_mode_label()

@@ -69,6 +69,38 @@ def test_tool_call_started_hides_display_and_prints(recording_console):
     assert "x.py" in out
 
 
+def test_task_tools_render_only_a_one_line_completion(recording_console):
+    # Task tools surface in the pinned task panel. The timeline skips the call
+    # block (no args detail) but keeps a single completion line so the user sees
+    # that a task tool ran.
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            name="task_update",
+            arguments={"taskId": "2", "status": "in_progress"},
+        )
+    )
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="task_update",
+            arguments={"taskId": "2", "status": "in_progress"},
+            status="ok",
+            text="[2] 设计数据库 schema (in_progress)\ndescription: 设计字段\nblocks: ['3']",
+            provider_metadata={"tasks": [{"id": "2", "status": "in_progress", "subject": "设计数据库 schema"}]},
+        )
+    )
+    out = recording_console.export_text()
+    # One-line completion marker is present...
+    assert "task_update" in out
+    assert "[2] 设计数据库 schema (in_progress)" in out
+    # ...but the detailed call args and multi-line result body are not.
+    assert "taskId" not in out
+    assert "description: 设计字段" not in out
+    assert "blocks: ['3']" not in out
+
+
 def test_tool_call_started_prefers_display_arguments(recording_console):
     on_event_v2(
         _event(

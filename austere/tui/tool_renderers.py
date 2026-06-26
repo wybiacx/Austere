@@ -18,6 +18,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
+from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui.layout import (
     key_value_lines,
     left_ruled,
@@ -74,6 +75,10 @@ class ToolRenderer:
 
     name: str = "generic"
     quiet_result_on_ok: bool = False
+    # Skip the call block (args preview) in the timeline. Used by tools whose
+    # detail is surfaced elsewhere — e.g. task tools render to the pinned task
+    # panel — but still want a one-line completion marker.
+    suppress_call: bool = False
 
     def render_call(self, ctx: ToolRenderContext) -> RenderableType:
         head = Text()
@@ -753,6 +758,19 @@ class GitRefsRenderer(ToolRenderer):
 # ── registry ────────────────────────────────────────────────────────────────
 
 
+class _TaskToolRenderer(ToolRenderer):
+    """Task tools surface in the pinned task panel, so the timeline only needs a
+    single completion line (no call block, no detailed result body)."""
+
+    suppress_call = True
+
+    def render_result(self, ctx: ToolRenderContext) -> RenderableType | None:
+        status = ctx.status or "ok"
+        body = ctx.result_text.strip()
+        extra = body.splitlines()[0] if body else ""
+        return status_line(status, ctx.name, extra=extra)
+
+
 _REGISTRY: dict[str, ToolRenderer] = {}
 _GENERIC = ToolRenderer()
 
@@ -807,6 +825,10 @@ def _register_builtins() -> None:
         GitShowRenderer(),
         GitRefsRenderer(),
     ):
+        register(renderer)
+    for name in TASK_TOOL_NAMES:
+        renderer = _TaskToolRenderer()
+        renderer.name = name
         register(renderer)
 
 

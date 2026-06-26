@@ -9,6 +9,7 @@ from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.providers.local import LocalToolProvider
 
 TASK_STATE_KEY = "tasks"
+TASK_TOOL_NAMES = ("task_create", "task_list", "task_get", "task_update")
 _UPDATE_STATUSES = ("pending", "in_progress", "completed", "deleted")
 
 TASK_CREATE_SCHEMA: dict[str, Any] = {
@@ -102,6 +103,22 @@ class TaskToolset:
             container["items"] = {}
         return container
 
+    def _roster(self) -> list[dict[str, str]]:
+        """Compact snapshot of the full task list for the TUI panel."""
+        return [
+            {"id": task["id"], "status": task["status"], "subject": task["subject"]}
+            for task in self._container()["items"].values()
+        ]
+
+    def _ok(self, text: str, data: Any) -> ToolResult:
+        """Successful result carrying the current task roster for the TUI panel."""
+        return ToolResult(
+            status="ok",
+            text=text,
+            data=data,
+            provider_metadata={"tasks": self._roster()},
+        )
+
     def task_create(
         self,
         subject: str,
@@ -130,16 +147,12 @@ class TaskToolset:
             "metadata": dict(metadata) if isinstance(metadata, dict) else {},
         }
         container["items"][task_id] = task
-        return ToolResult(
-            status="ok",
-            text=f"Created task {task_id}: {subject}",
-            data=copy.deepcopy(task),
-        )
+        return self._ok(f"Created task {task_id}: {subject}", copy.deepcopy(task))
 
     def task_list(self) -> ToolResult:
         items = self._container()["items"]
         if not items:
-            return ToolResult(status="ok", text="No tasks.", data=[])
+            return self._ok("No tasks.", [])
         summaries: list[dict[str, Any]] = []
         lines: list[str] = []
         for task in items.values():
@@ -154,14 +167,14 @@ class TaskToolset:
             owner = f" owner={summary['owner']}" if summary["owner"] else ""
             blocked = f" blockedBy={summary['blockedBy']}" if summary["blockedBy"] else ""
             lines.append(f"[{task['id']}] ({task['status']}) {task['subject']}{owner}{blocked}")
-        return ToolResult(status="ok", text="\n".join(lines), data=summaries)
+        return self._ok("\n".join(lines), summaries)
 
     def task_get(self, taskId: str) -> ToolResult:
         items = self._container()["items"]
         task = items.get(str(taskId))
         if task is None:
             return ToolResult(status="error", text=self._not_found(taskId, items))
-        return ToolResult(status="ok", text=self._render_task(task), data=copy.deepcopy(task))
+        return self._ok(self._render_task(task), copy.deepcopy(task))
 
     def task_update(
         self,
@@ -191,11 +204,7 @@ class TaskToolset:
         if status == "deleted":
             self._remove_references(items, task_id)
             del items[task_id]
-            return ToolResult(
-                status="ok",
-                text=f"Deleted task {task_id}.",
-                data={"id": task_id, "deleted": True},
-            )
+            return self._ok(f"Deleted task {task_id}.", {"id": task_id, "deleted": True})
 
         # Validate dependency references before mutating anything.
         new_blocked_by = [str(dep) for dep in (addBlockedBy or [])]
@@ -248,7 +257,7 @@ class TaskToolset:
                 else:
                     meta[key] = value
 
-        return ToolResult(status="ok", text=self._render_task(task), data=copy.deepcopy(task))
+        return self._ok(self._render_task(task), copy.deepcopy(task))
 
     @staticmethod
     def _link(items: dict[str, Any], *, blocked: str, blocker: str) -> None:

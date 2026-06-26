@@ -161,6 +161,9 @@ def _on_llm_stream_interrupted(event: Event) -> None:
 def _on_tool_call_started(event: Event) -> None:
     get_display().hide()
     ctx = ToolRenderContext.from_payload(event.payload)
+    if get_renderer(ctx.name).suppress_call:
+        _flush_read_only_batch()
+        return
     if _is_read_only_batch_tool(ctx.name):
         _read_only_batch.append(
             _ReadOnlyToolCall(

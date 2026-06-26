@@ -162,6 +162,12 @@ Architecture rules:
   `task_create` / `task_list` / `task_get` / `task_update` (SAFE, per-run task
   list backed by `RunState.data["tasks"]`) depending on platform. MCP is
   enabled only when an explicit config is supplied.
+- The TUI keeps a pinned task panel above the input. Task tools attach the full
+  roster to `ToolResult.provider_metadata["tasks"]`, which rides the
+  `tool_call_completed` event so `TerminalFrontend` refreshes the panel live
+  mid-turn; the REPL loop also pushes `build_task_panel_view` via `set_status`
+  between turns and after resume. In the timeline, task tools skip the call/args
+  block and print only a one-line completion marker (`ToolRenderer.suppress_call`).
 - Planning tools may only expose safe / read-only / user-input capabilities. Writes, code
   execution, network, and dangerous tools must be denied in plan mode.
 - Filesystem writes are `write_file` and `update_file`; `preview_update_file`

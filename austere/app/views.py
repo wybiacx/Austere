@@ -82,6 +82,18 @@ class ToolsView:
 
 
 @dataclass(frozen=True)
+class TaskPanelRow:
+    id: str
+    status: str
+    subject: str
+
+
+@dataclass(frozen=True)
+class TaskPanelView:
+    rows: tuple[TaskPanelRow, ...]
+
+
+@dataclass(frozen=True)
 class RunRow:
     run_id: str
     graph_name: str
@@ -234,6 +246,15 @@ def build_tools_view(runtime: AgentRuntimeV2) -> ToolsView:
             for definition in runtime.executor.provider.list()
         )
     )
+
+
+def build_task_panel_view(runtime: AgentRuntimeV2) -> TaskPanelView:
+    items = runtime.run.state.data.get("tasks", {}).get("items", {})
+    rows = tuple(
+        TaskPanelRow(id=task["id"], status=task["status"], subject=task["subject"])
+        for task in items.values()
+    )
+    return TaskPanelView(rows=rows)
 
 
 def build_runs_view(runtime: AgentRuntimeV2) -> RunsView:
