@@ -1,4 +1,4 @@
-"""austere.core ReAct execution adapter for the REPL loop."""
+"""austere.core ReAct execution adapter for app sessions."""
 
 from __future__ import annotations
 
@@ -6,118 +6,129 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 
 from austere.app.attachments import AttachmentInput
-from austere.app.frontend import NULL_FRONTEND, EventSink
+from austere.app.events import NULL_RUN_EVENT_SINK, RunEventSink
+from austere.app.interactions import DENY_USER_INTERACTION_PORT, UserInteractionPort
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, AgentRuntimeV2
 from austere.core.agents import build_manual_compact_graph, build_plannable_react_graph
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptStateKey
-from austere.core.runtime.plan import PlanReviewResult
 from austere.core.runtime.run import Run
 
 
 async def run_react_v2(
     runtime: AgentRuntimeV2,
     user_input: str,
-    frontend: EventSink = NULL_FRONTEND,
     *,
+    events: RunEventSink = NULL_RUN_EVENT_SINK,
+    interactions: UserInteractionPort = DENY_USER_INTERACTION_PORT,
     attachments: Sequence[AttachmentInput] | None = None,
 ) -> Run:
     try:
-        frontend.reset_event_stream()
+        events.reset_run_events()
         run = runtime.begin_turn(user_input, attachments=attachments)
-        await _execute_with_reason_capture(runtime, run, frontend)
+        await _execute_with_reason_capture(runtime, run, events=events, interactions=interactions)
     finally:
-        frontend.flush_display()
+        events.flush_run_events()
     return run
 
 
 async def run_plan_v2(
     runtime: AgentRuntimeV2,
     user_input: str,
-    frontend: EventSink = NULL_FRONTEND,
     *,
+    events: RunEventSink = NULL_RUN_EVENT_SINK,
+    interactions: UserInteractionPort = DENY_USER_INTERACTION_PORT,
     attachments: Sequence[AttachmentInput] | None = None,
 ) -> Run:
     try:
-        frontend.reset_event_stream()
+        events.reset_run_events()
         run = runtime.begin_plan_turn(user_input, attachments=attachments)
-        await _execute_with_reason_capture(runtime, run, frontend)
+        await _execute_with_reason_capture(runtime, run, events=events, interactions=interactions)
     finally:
-        frontend.flush_display()
+        events.flush_run_events()
     return run
 
 
 async def resume_react_v2(
     runtime: AgentRuntimeV2,
-    frontend: EventSink = NULL_FRONTEND,
+    *,
+    events: RunEventSink = NULL_RUN_EVENT_SINK,
+    interactions: UserInteractionPort = DENY_USER_INTERACTION_PORT,
 ) -> Run:
     try:
-        frontend.reset_event_stream()
+        events.reset_run_events()
         run = runtime.run
         if not runtime.can_resume():
             return run
-        await _execute_with_reason_capture(runtime, run, frontend)
+        await _execute_with_reason_capture(runtime, run, events=events, interactions=interactions)
     finally:
-        frontend.flush_display()
+        events.flush_run_events()
     return run
 
 
 async def run_manual_compact_v2(
     runtime: AgentRuntimeV2,
-    frontend: EventSink = NULL_FRONTEND,
+    *,
+    events: RunEventSink = NULL_RUN_EVENT_SINK,
+    interactions: UserInteractionPort = DENY_USER_INTERACTION_PORT,
 ) -> Run:
     try:
-        frontend.reset_event_stream()
+        events.reset_run_events()
         run = runtime.begin_manual_compact()
         await _execute_with_reason_capture(
             runtime,
             run,
-            frontend,
-            _run_manual_compact,
+            run_graph=_run_manual_compact,
+            events=events,
+            interactions=interactions,
             graph_name=MANUAL_COMPACT_GRAPH,
         )
         if is_waiting_for_human(run.state):
             runtime.clear_resume_graph(MANUAL_COMPACT_GRAPH)
             runtime.checkpoint_run(run, graph_name=MANUAL_COMPACT_GRAPH)
     finally:
-        frontend.flush_display()
+        events.flush_run_events()
     return run
 
 
 async def resume_manual_compact_v2(
     runtime: AgentRuntimeV2,
-    frontend: EventSink = NULL_FRONTEND,
+    *,
+    events: RunEventSink = NULL_RUN_EVENT_SINK,
+    interactions: UserInteractionPort = DENY_USER_INTERACTION_PORT,
 ) -> Run:
     try:
-        frontend.reset_event_stream()
+        events.reset_run_events()
         run = runtime.run
         if not runtime.can_resume():
             return run
         await _execute_with_reason_capture(
             runtime,
             run,
-            frontend,
-            _run_manual_compact,
+            run_graph=_run_manual_compact,
+            events=events,
+            interactions=interactions,
             graph_name=MANUAL_COMPACT_GRAPH,
         )
         if is_waiting_for_human(run.state):
             runtime.clear_resume_graph(MANUAL_COMPACT_GRAPH)
             runtime.checkpoint_run(run, graph_name=MANUAL_COMPACT_GRAPH)
     finally:
-        frontend.flush_display()
+        events.flush_run_events()
     return run
 
 
-RunGraph = Callable[[AgentRuntimeV2, Run, EventSink], Awaitable[None]]
+RunGraph = Callable[[AgentRuntimeV2, Run, RunEventSink, UserInteractionPort], Awaitable[None]]
 
 
 async def _execute_with_reason_capture(
     runtime: AgentRuntimeV2,
     run: Run,
-    frontend: EventSink,
-    run_graph: RunGraph | None = None,
     *,
+    events: RunEventSink,
+    interactions: UserInteractionPort,
+    run_graph: RunGraph | None = None,
     graph_name: str = "plannable_react",
 ) -> None:
     """Run the graph and record why it stopped if it stops abnormally.
@@ -129,7 +140,7 @@ async def _execute_with_reason_capture(
     if run_graph is None:
         run_graph = _run_current_react
     try:
-        await run_graph(runtime, run, frontend)
+        await run_graph(runtime, run, events, interactions)
     except KeyboardInterrupt:
         run.state.data.setdefault(
             InterruptStateKey.CANCEL_REASON.value,
@@ -172,16 +183,21 @@ def _checkpoint_cancel_reason(runtime: AgentRuntimeV2, run: Run, *, graph_name: 
         pass
 
 
-async def _run_current_react(runtime: AgentRuntimeV2, run: Run, frontend: EventSink) -> None:
+async def _run_current_react(
+    runtime: AgentRuntimeV2,
+    run: Run,
+    events: RunEventSink,
+    interactions: UserInteractionPort,
+) -> None:
     # Re-resolve instruction sources so the environment layer's current date and
     # any mid-session project/memory edits are fresh for this turn.
     runtime.refresh_runtime_instructions()
     llm_context, compact_context = runtime.build_context_builders()
-    runtime.executor.user_question_callback = getattr(frontend, "request_user_questions", _deny_user_questions)
+    runtime.executor.user_question_callback = interactions.request_user_questions
     graph = build_plannable_react_graph(
         runtime.model_router,
         runtime.executor,
-        plan_review_callback=getattr(frontend, "request_plan_review", _cancel_plan_review),
+        plan_review_callback=interactions.request_plan_review,
         llm_context=llm_context,
         compact_context=compact_context,
         instruction_layers=runtime.instruction_layers,
@@ -191,12 +207,17 @@ async def _run_current_react(runtime: AgentRuntimeV2, run: Run, frontend: EventS
     await engine.run(
         graph,
         run,
-        on_event=frontend.on_event,
+        on_event=events.on_event,
         checkpoint=runtime.checkpoint_run if runtime.autosave else None,
     )
 
 
-async def _run_manual_compact(runtime: AgentRuntimeV2, run: Run, frontend: EventSink) -> None:
+async def _run_manual_compact(
+    runtime: AgentRuntimeV2,
+    run: Run,
+    events: RunEventSink,
+    interactions: UserInteractionPort,
+) -> None:
     _llm_context, compact_context = runtime.build_context_builders()
     graph = build_manual_compact_graph(runtime.model_router, compact_context=compact_context)
     engine = GraphEngine(max_auto_steps=runtime.max_auto_steps)
@@ -209,20 +230,6 @@ async def _run_manual_compact(runtime: AgentRuntimeV2, run: Run, frontend: Event
     await engine.run(
         graph,
         run,
-        on_event=frontend.on_event,
+        on_event=events.on_event,
         checkpoint=checkpoint,
-    )
-
-
-async def _cancel_plan_review(_request) -> PlanReviewResult:
-    return PlanReviewResult(action="cancel", feedback="plan review unavailable")
-
-
-async def _deny_user_questions(_request):
-    from austere.core.tools.implementations.user_question import AskUserQuestionResult
-
-    return AskUserQuestionResult(
-        answered=False,
-        feedback="user question UI unavailable",
-        continue_graph=False,
     )

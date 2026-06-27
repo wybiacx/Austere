@@ -1,7 +1,7 @@
-"""Reusable prompt_toolkit pieces shared by TerminalFrontend.
+"""Reusable prompt_toolkit pieces shared by TerminalAdapter.
 
 Only data and stateless helpers live here. Session lifecycle, key bindings,
-and the read/select entry points belong to TerminalFrontend so they can hold
+and the read/select entry points belong to TerminalAdapter so they can hold
 per-session state instead of module globals.
 """
 

@@ -1,13 +1,13 @@
-"""TerminalFrontend — Rich + prompt_toolkit implementation of `Frontend`.
+"""TerminalAdapter — Rich + prompt_toolkit adapter for AgentSession.
 
 Owns the per-session UI state that used to live in module-level globals:
 - `PromptSession` (previously `tui.prompt._session`)
 - Status fields shown in the bottom toolbar (previously `tui.state.UI_STATUS_V2`)
-- Approval-mode toggle, which mutates the shared `PolicySet.approval_mode`
+- Approval-mode display and shortcuts, routed through AgentSession when bound.
 
 The Rich `Console` and `DisplayManager` remain TUI-internal singletons because
 Rich requires a single Live owner per console; that limit is unrelated to the
-app/tui decoupling and stays out of the protocol.
+app/tui decoupling and stays out of the app protocol.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from rich import box
 from rich.panel import Panel
 from rich.text import Text
 
-from austere.app.frontend import StopSignal
+from austere.app.session import AgentSession, SessionStatus, StopSignal
 from austere.app.views import (
     CheckpointsView,
     MessagesView,
@@ -52,7 +52,7 @@ from austere.core.runtime.plan import (
 )
 from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
-from austere.core.tools.flow.policy import ApprovalMode, PolicySet
+from austere.core.tools.flow.policy import PolicySet, approval_mode_label
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BASH_APPROVAL_CANCEL_REASON,
     derive_bash_approval_pattern,
@@ -139,16 +139,17 @@ def _print_user_message_echo(text: str, *, label: str = "", trailing_blank: bool
 DisplayPathMapper = Callable[[str], str | None]
 
 
-class TerminalFrontend:
-    """Concrete `Frontend` implementation for the local terminal REPL."""
+class TerminalAdapter:
+    """Concrete terminal adapter for the local REPL."""
 
     def __init__(
         self,
-        policy: PolicySet,
+        policy: PolicySet | None = None,
         remember_bash_prefix_callback=None,
         display_path_mapper: DisplayPathMapper | None = None,
     ):
         self.policy = policy
+        self.session: AgentSession | None = None
         self.remember_bash_prefix_callback = remember_bash_prefix_callback
         self.display_path_mapper = display_path_mapper
         self._status: dict[str, object] = dict(_DEFAULT_STATUS)
@@ -164,7 +165,7 @@ class TerminalFrontend:
         # Whether the current turn actually ran a graph (vs a REPL command).
         self._turn_executed = False
 
-    # ── EventSink ──────────────────────────────────────────────────────────
+    # ── RunEventSink ───────────────────────────────────────────────────────
 
     def on_event(self, event: Event) -> None:
         self._maybe_update_task_panel(event)
@@ -194,13 +195,13 @@ class TerminalFrontend:
         if self._controller is not None:
             self._controller.invalidate()
 
-    def reset_event_stream(self) -> None:
+    def reset_run_events(self) -> None:
         # Called only when a graph actually runs (not for /help, /messages, …).
         # Marks the current turn as a real execution so it gets a done indicator.
         self._turn_executed = True
         reset_event_stream_v2()
 
-    def flush_display(self) -> None:
+    def flush_run_events(self) -> None:
         flush_event_stream_v2()
 
     # ── PromptIO ───────────────────────────────────────────────────────────
@@ -275,7 +276,7 @@ class TerminalFrontend:
         self._turn_outcome = "stopped"
         return StopSignal(reason="user pressed Esc to stop the current turn")
 
-    async def request_run_selection(self, view: RunsView) -> str | None:
+    async def select_run(self, view: RunsView) -> str | None:
         get_display().hide()
         choices = [(run.run_id, _run_selection_label(run)) for run in view.runs]
         if not choices:
@@ -287,7 +288,7 @@ class TerminalFrontend:
             allow_approval_mode_cycle=False,
         )
 
-    async def request_checkpoint_selection(self, view: CheckpointsView) -> str | None:
+    async def select_checkpoint(self, view: CheckpointsView) -> str | None:
         get_display().hide()
         choices = [(str(index), checkpoint.label) for index, checkpoint in enumerate(view.checkpoints, start=1)]
         if not choices:
@@ -305,7 +306,7 @@ class TerminalFrontend:
         except (ValueError, IndexError):
             return None
 
-    async def request_rollback_scope(self) -> RollbackScope | None:
+    async def select_rollback_scope(self) -> RollbackScope | None:
         get_display().hide()
         selected = await self._select_prompt(
             "select rollback scope",
@@ -645,27 +646,55 @@ class TerminalFrontend:
     def print_blank(self) -> None:
         static_renderer.print_blank()
 
-    # ── StatusBar ──────────────────────────────────────────────────────────
+    # ── status ─────────────────────────────────────────────────────────────
 
-    def set_status(self, **kwargs: Any) -> None:
-        self._status.update(kwargs)
+    def bind_session(self, session: AgentSession) -> None:
+        self.session = session
+        self.apply_status(session.status())
+
+    def apply_status(self, status: SessionStatus) -> None:
+        self._status.update(
+            {
+                "mode": status.mode,
+                "model": status.model,
+                "reasoning": status.reasoning,
+                "mcp": status.mcp_enabled,
+                "trust": status.trust_enabled,
+                "context_tokens": status.context_tokens,
+                "context_limit_tokens": status.context_limit_tokens,
+                "context_overflow_tokens": status.context_overflow_tokens,
+                "task_panel": status.tasks,
+            }
+        )
 
     def approval_mode_label(self) -> str:
-        return _approval_mode_label(self.policy.approval_mode)
+        if self.session is not None:
+            return self.session.approval_mode_label()
+        if self.policy is not None:
+            return approval_mode_label(self.policy.approval_mode)
+        return "manual"
 
     def cycle_approval_mode(self) -> str:
-        modes = (ApprovalMode.MANUAL, ApprovalMode.FS_AUTO, ApprovalMode.AUTO)
-        index = modes.index(self.policy.approval_mode)
-        self.policy.approval_mode = modes[(index + 1) % len(modes)]
+        if self.session is not None:
+            self.session.cycle_approval_mode()
+            self.apply_status(self.session.status())
+            return self.approval_mode_label()
+        if self.policy is None:
+            return "manual"
+        self.policy.cycle_approval_mode()
         return self.approval_mode_label()
 
     def _cycle_approval_mode_for_invocation(self, invocation: ToolInvocation) -> bool:
         self.cycle_approval_mode()
-        return self.policy.should_auto_approve(invocation)
+        if self.session is not None:
+            return self.session.runtime.policy.should_auto_approve(invocation)
+        return bool(self.policy and self.policy.should_auto_approve(invocation))
 
     def _cycle_approval_mode_for_menu(self) -> bool:
         self.cycle_approval_mode()
-        return self.policy.auto_approve
+        if self.session is not None:
+            return self.session.runtime.policy.auto_approve
+        return bool(self.policy and self.policy.auto_approve)
 
     # ── internals ──────────────────────────────────────────────────────────
 
@@ -687,14 +716,18 @@ class TerminalFrontend:
         return display_arguments
 
     @asynccontextmanager
-    async def interactive_session(self):
+    async def interactive_session(self, session: AgentSession | None = None):
         """Own the terminal for the REPL: persistent prompt + patch_stdout.
 
         Non-TTY callers get a no-op so headless/piped runs keep using input().
         """
         if not sys.stdin.isatty():
+            if session is not None:
+                self.bind_session(session)
             yield
             return
+        if session is not None:
+            self.bind_session(session)
         self._controller = ReplInputController(
             status_row=self._bottom_toolbar,
             exec_region=self._exec_region,
@@ -1051,12 +1084,6 @@ def _tool_tail_rows(tail: ToolTail) -> list[list[tuple[str, str]]]:
         else:
             rows.append([("", margin), ("class:toolbar.tool.line", f"{rule} {line}")])
     return rows
-
-
-def _approval_mode_label(mode: ApprovalMode) -> str:
-    if mode == ApprovalMode.FS_AUTO:
-        return "fs auto"
-    return mode.value
 
 
 def _option_id(option: dict[str, object]) -> str:

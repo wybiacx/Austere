@@ -8,17 +8,22 @@ import pytest
 
 from austere.app import repl as repl_module
 from austere.app.attachments import MAX_IMAGE_ATTACHMENT_BYTES, ingest_user_attachments
-from austere.app.frontend import NullFrontend, StopSignal
 from austere.app.repl import (
     _format_repl_error,
-    _handle_command,
     _parse_attach_path_arg,
-    _print_exit_resume_hint,
-    _refresh_context_status,
-    _run_with_stop,
 )
-from austere.app.runners import run_manual_compact_v2
+from austere.app.repl import (
+    _handle_command as _session_handle_command,
+)
+from austere.app.repl import (
+    _print_exit_resume_hint as _session_print_exit_resume_hint,
+)
+from austere.app.repl import (
+    _refresh_context_status as _session_refresh_context_status,
+)
+from austere.app.runners import run_manual_compact_v2 as _run_manual_compact_v2
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, RESUME_GRAPH_KEY, AgentRuntimeV2
+from austere.app.session import AgentSession, SessionCommandResult, StopSignal
 from austere.app.views import CheckpointsView, RollbackScope, RunsView
 from austere.core.context.builders.adaptive import COMPACT_SYSTEM_PROMPT
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
@@ -79,6 +84,16 @@ class BlockingCompactLLM:
             yield StreamChunk(delta_type="text", text="<summary>unreachable</summary>")
 
 
+class BlockingReactLLM:
+    def __init__(self):
+        self.started = asyncio.Event()
+
+    async def generate_stream(self, messages, tools=None):
+        self.started.set()
+        await asyncio.sleep(30)
+        yield StreamChunk(delta_type="text", text="unreachable")
+
+
 class CaptureMessagesLLM:
     def __init__(self):
         self.messages: list[LLMMessage] = []
@@ -94,7 +109,27 @@ def _install_compact_llm(runtime: AgentRuntimeV2, llm: CompactOnlyLLM) -> None:
     runtime.executor = ToolExecutor(LocalToolProvider())
 
 
-class StopFrontend(NullFrontend):
+def _session(runtime: AgentRuntimeV2) -> AgentSession:
+    return AgentSession(runtime)
+
+
+async def _handle_command(user_input: str, runtime: AgentRuntimeV2, frontend, **kwargs):
+    return await _session_handle_command(user_input, _session(runtime), frontend, **kwargs)
+
+
+def _print_exit_resume_hint(runtime: AgentRuntimeV2, frontend) -> None:
+    _session_print_exit_resume_hint(_session(runtime), frontend)
+
+
+def _refresh_context_status(runtime: AgentRuntimeV2, frontend) -> None:
+    _session_refresh_context_status(_session(runtime), frontend)
+
+
+async def run_manual_compact_v2(runtime: AgentRuntimeV2, _frontend=None):
+    return await _run_manual_compact_v2(runtime)
+
+
+class StopReplUI:
     def __init__(self, started: asyncio.Event):
         self.started = started
         self.info_messages: list[str] = []
@@ -106,8 +141,14 @@ class StopFrontend(NullFrontend):
     def print_info(self, message: str) -> None:
         self.info_messages.append(message)
 
+    def print_blank(self) -> None:
+        return None
 
-class CleanupFrontend(NullFrontend):
+    def print_run_replay(self, view) -> None:
+        return None
+
+
+class CleanupReplUI:
     def __init__(self):
         self.cleaned_up = asyncio.Event()
 
@@ -118,12 +159,12 @@ class CleanupFrontend(NullFrontend):
             self.cleaned_up.set()
 
 
-class FailingStopFrontend(NullFrontend):
+class FailingStopReplUI:
     async def wait_for_stop_signal(self) -> None:
         raise RuntimeError("stop listener failed")
 
 
-class RecordingFrontend(NullFrontend):
+class RecordingReplUI:
     def __init__(self):
         self.info_messages: list[str] = []
         self.error_messages: list[str] = []
@@ -135,22 +176,41 @@ class RecordingFrontend(NullFrontend):
     def print_error(self, message: str) -> None:
         self.error_messages.append(message)
 
+    def print_blank(self) -> None:
+        return None
+
+    def print_run_replay(self, view) -> None:
+        return None
+
     def set_status(self, **kwargs) -> None:
         self.status.update(kwargs)
 
+    def apply_status(self, status) -> None:
+        self.status.update(
+            {
+                "context_tokens": status.context_tokens,
+                "context_limit_tokens": status.context_limit_tokens,
+                "context_overflow_tokens": status.context_overflow_tokens,
+                "task_panel": status.tasks,
+            }
+        )
 
-class SelectingFrontend(RecordingFrontend):
+    async def wait_for_stop_signal(self) -> StopSignal:
+        await asyncio.Future()
+
+
+class SelectingReplUI(RecordingReplUI):
     def __init__(self, selected_run_id: str | None):
         super().__init__()
         self.selected_run_id = selected_run_id
         self.selection_view: RunsView | None = None
 
-    async def request_run_selection(self, view: RunsView) -> str | None:
+    async def select_run(self, view: RunsView) -> str | None:
         self.selection_view = view
         return self.selected_run_id
 
 
-class RollbackSelectingFrontend(RecordingFrontend):
+class RollbackSelectingReplUI(RecordingReplUI):
     def __init__(self, *, selected_checkpoint_id: str | None = None, scope: RollbackScope | None = "conversation"):
         super().__init__()
         self.selected_checkpoint_id = selected_checkpoint_id
@@ -158,13 +218,13 @@ class RollbackSelectingFrontend(RecordingFrontend):
         self.checkpoint_view: CheckpointsView | None = None
         self.scope_requests = 0
 
-    async def request_checkpoint_selection(self, view: CheckpointsView) -> str | None:
+    async def select_checkpoint(self, view: CheckpointsView) -> str | None:
         self.checkpoint_view = view
         if self.selected_checkpoint_id is not None:
             return self.selected_checkpoint_id
         return view.checkpoints[0].checkpoint_id if view.checkpoints else None
 
-    async def request_rollback_scope(self) -> RollbackScope | None:
+    async def select_rollback_scope(self) -> RollbackScope | None:
         self.scope_requests += 1
         return self.scope
 
@@ -183,7 +243,7 @@ def test_format_repl_error_leaves_regular_errors_unchanged():
     assert _format_repl_error(RuntimeError("boom")) == "boom"
 
 
-class PromptingFrontend(RecordingFrontend):
+class PromptingReplUI(RecordingReplUI):
     def __init__(self, answers: list[str]):
         super().__init__()
         self.answers = list(answers)
@@ -192,7 +252,17 @@ class PromptingFrontend(RecordingFrontend):
         return self.answers.pop(0) if self.answers else ""
 
 
-class SinglePromptFrontend(RecordingFrontend):
+class StopPromptingReplUI(PromptingReplUI):
+    def __init__(self, answers: list[str], started: asyncio.Event):
+        super().__init__(answers)
+        self.started = started
+
+    async def wait_for_stop_signal(self) -> StopSignal:
+        await self.started.wait()
+        return StopSignal(reason="test stop signal")
+
+
+class SinglePromptReplUI(RecordingReplUI):
     def __init__(self, answer: str):
         super().__init__()
         self.answer = answer
@@ -234,7 +304,7 @@ def test_print_exit_resume_hint_includes_runtime_resume_command_base(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.run.id = "run-hint"
     runtime.resume_command_base = ("austere", "--run-store", "sqlite", "--run-store-path", str(tmp_path / "runs"))
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
 
     _print_exit_resume_hint(runtime, frontend)
 
@@ -259,7 +329,7 @@ def test_refresh_context_status_uses_stats_view_values(tmp_path):
             usage=None,
         )
     )
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
 
     _refresh_context_status(runtime, frontend)
 
@@ -274,9 +344,9 @@ def test_refresh_context_status_uses_stats_view_values(tmp_path):
 @pytest.mark.asyncio
 async def test_repl_top_level_prompt_enables_rollback_shortcut(tmp_path):
     runtime = _runtime(tmp_path)
-    frontend = SinglePromptFrontend("/exit")
+    frontend = SinglePromptReplUI("/exit")
 
-    await repl_module.repl_v2(runtime, frontend)
+    await repl_module.repl_v2(_session(runtime), frontend)
 
     assert frontend.rollback_shortcut_flags == [True]
 
@@ -284,7 +354,7 @@ async def test_repl_top_level_prompt_enables_rollback_shortcut(tmp_path):
 @pytest.mark.asyncio
 async def test_bare_exit_command_exits(tmp_path):
     runtime = _runtime(tmp_path)
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
 
     result = await _handle_command("exit", runtime, frontend)
 
@@ -295,7 +365,7 @@ async def test_bare_exit_command_exits(tmp_path):
 @pytest.mark.asyncio
 async def test_attach_command_adds_pending_attachment_and_clear_removes_it(tmp_path):
     runtime = _runtime(tmp_path)
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
     pending = []
@@ -311,7 +381,7 @@ async def test_attach_command_adds_pending_attachment_and_clear_removes_it(tmp_p
 @pytest.mark.asyncio
 async def test_attach_command_accepts_double_quoted_path_with_spaces(tmp_path):
     runtime = _runtime(tmp_path)
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
     image_dir = tmp_path / "image dir"
     image_dir.mkdir()
     image_path = image_dir / "image file.png"
@@ -329,7 +399,7 @@ async def test_attach_command_accepts_double_quoted_path_with_spaces(tmp_path):
 @pytest.mark.asyncio
 async def test_attach_command_accepts_single_quoted_path_with_spaces(tmp_path):
     runtime = _runtime(tmp_path)
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
     image_dir = tmp_path / "image dir"
     image_dir.mkdir()
     image_path = image_dir / "single quoted.png"
@@ -347,7 +417,7 @@ async def test_attach_command_accepts_single_quoted_path_with_spaces(tmp_path):
 @pytest.mark.asyncio
 async def test_attach_command_reports_usage_when_path_missing(tmp_path):
     runtime = _runtime(tmp_path)
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
     pending = []
 
     await _handle_command("/attach", runtime, frontend, pending_attachments=pending)
@@ -360,7 +430,7 @@ async def test_attach_command_reports_usage_when_path_missing(tmp_path):
 @pytest.mark.asyncio
 async def test_attach_command_rejects_unmatched_quote(tmp_path):
     runtime = _runtime(tmp_path)
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
     pending = []
 
     await _handle_command('/attach "unterminated image.png', runtime, frontend, pending_attachments=pending)
@@ -381,7 +451,7 @@ def test_parse_attach_path_arg_preserves_windows_backslashes():
 @pytest.mark.asyncio
 async def test_attach_command_rejects_non_image_without_pending_attachment(tmp_path):
     runtime = _runtime(tmp_path)
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
     document_path = tmp_path / "doc.txt"
     document_path.write_text("hello", encoding="utf-8")
     pending = []
@@ -395,7 +465,7 @@ async def test_attach_command_rejects_non_image_without_pending_attachment(tmp_p
 @pytest.mark.asyncio
 async def test_attach_command_rejects_oversized_image_without_pending_attachment(tmp_path):
     runtime = _runtime(tmp_path)
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
     image_path = tmp_path / "large.png"
     image_path.write_bytes(b"x" * (MAX_IMAGE_ATTACHMENT_BYTES + 1))
     pending = []
@@ -411,18 +481,18 @@ async def test_attach_command_rejects_oversized_image_without_pending_attachment
 @pytest.mark.asyncio
 async def test_plan_command_consumes_pending_attachment(monkeypatch, tmp_path):
     runtime = _runtime(tmp_path)
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
     pending = []
     captured = {}
 
-    async def fake_run_plan(runtime_arg, task, frontend_arg, *, attachments=None):
-        runtime_arg.begin_plan_turn(task, attachments=attachments)
+    async def fake_submit_plan(self, task, *, attachments=None):
+        self.runtime.begin_plan_turn(task, attachments=attachments)
         captured["attachments"] = attachments
-        return runtime_arg.run
+        return SessionCommandResult("ok", run=self.runtime.run)
 
-    monkeypatch.setattr(repl_module, "run_plan_v2", fake_run_plan)
+    monkeypatch.setattr(AgentSession, "submit_plan", fake_submit_plan)
     await _handle_command(f"/attach {image_path}", runtime, frontend, pending_attachments=pending)
     await _handle_command("/plan describe it", runtime, frontend, pending_attachments=pending)
 
@@ -439,9 +509,9 @@ async def test_repl_sends_pending_attachment_with_next_prompt(tmp_path):
     runtime.executor = ToolExecutor(LocalToolProvider())
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
-    frontend = PromptingFrontend([f"/attach {image_path}", "describe it", "/exit"])
+    frontend = PromptingReplUI([f"/attach {image_path}", "describe it", "/exit"])
 
-    await repl_module.repl_v2(runtime, frontend)
+    await repl_module.repl_v2(_session(runtime), frontend)
 
     image_blocks = [block for block in llm.messages[-1].content if isinstance(block, ImageBlock)]
     assert image_blocks[0].source == "base64"
@@ -457,7 +527,7 @@ async def test_manual_compact_transcript_uses_attachment_summary_not_payload(tmp
     image_path.write_bytes(b"png bytes")
     runtime.history.append_message(ingest_user_attachments("describe", [image_path], runtime.run.artifacts))
 
-    await run_manual_compact_v2(runtime, RecordingFrontend())
+    await run_manual_compact_v2(runtime, RecordingReplUI())
 
     assert "Attachments:" in llm.transcripts[0]
     assert "image.png" in llm.transcripts[0]
@@ -471,7 +541,7 @@ async def test_checkpoints_command_lists_current_run_checkpoints(tmp_path):
     runtime.create_run_checkpoint(kind="turn_start", summary="write code")
     runtime.create_run_checkpoint(kind="node_boundary")
     runtime.create_run_checkpoint(kind="manual_save")
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
 
     await _handle_command("/checkpoints", runtime, frontend)
 
@@ -491,7 +561,7 @@ async def test_rollback_last_turn_restores_checkpoint_snapshot(tmp_path):
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "after"}))
-    frontend = RollbackSelectingFrontend(scope="conversation")
+    frontend = RollbackSelectingReplUI(scope="conversation")
 
     await _handle_command("/rollback --last-turn", runtime, frontend)
 
@@ -508,7 +578,7 @@ async def test_rollback_without_args_uses_checkpoint_selection(tmp_path):
     assert selected is not None
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "after"}))
     runtime.create_run_checkpoint(kind="node_boundary")
-    frontend = RollbackSelectingFrontend(selected_checkpoint_id=selected.checkpoint_id, scope="conversation")
+    frontend = RollbackSelectingReplUI(selected_checkpoint_id=selected.checkpoint_id, scope="conversation")
 
     await _handle_command("/rollback", runtime, frontend)
 
@@ -531,19 +601,19 @@ async def test_rollback_hides_current_rollback_baseline_from_default_selection(t
     result = runtime.rollback(second.checkpoint_id, restore_workspace=False)
 
     assert result.applied is True
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
     await _handle_command("/checkpoints", runtime, frontend)
     output = "\n".join(frontend.info_messages)
     assert "first request" in output
     assert "second request" not in output
 
-    rollback_frontend = RollbackSelectingFrontend(scope=None)
+    rollback_frontend = RollbackSelectingReplUI(scope=None)
     await _handle_command("/rollback", runtime, rollback_frontend)
     assert rollback_frontend.checkpoint_view is not None
     assert [row.checkpoint_id for row in rollback_frontend.checkpoint_view.checkpoints] == [first.checkpoint_id]
     assert "rollback canceled." in rollback_frontend.info_messages
 
-    explicit_frontend = RollbackSelectingFrontend(scope="conversation")
+    explicit_frontend = RollbackSelectingReplUI(scope="conversation")
     await _handle_command(f"/rollback {second.checkpoint_id}", runtime, explicit_frontend)
     assert explicit_frontend.checkpoint_view is None
     assert any("rollback applied" in message for message in explicit_frontend.info_messages)
@@ -555,14 +625,14 @@ async def test_rollback_cancel_target_selection(tmp_path):
     runtime.autosave = True
     checkpoint = runtime.create_run_checkpoint(kind="turn_start", summary="request")
     assert checkpoint is not None
-    frontend = RollbackSelectingFrontend(selected_checkpoint_id=None, scope="conversation")
+    frontend = RollbackSelectingReplUI(selected_checkpoint_id=None, scope="conversation")
     frontend.selected_checkpoint_id = None
 
     async def cancel_selection(view: CheckpointsView) -> str | None:
         frontend.checkpoint_view = view
         return None
 
-    frontend.request_checkpoint_selection = cancel_selection
+    frontend.select_checkpoint = cancel_selection
 
     await _handle_command("/rollback", runtime, frontend)
 
@@ -578,7 +648,7 @@ async def test_rollback_cancel_scope_selection(tmp_path):
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "after"}))
-    frontend = RollbackSelectingFrontend(scope=None)
+    frontend = RollbackSelectingReplUI(scope=None)
 
     await _handle_command("/rollback --last-turn", runtime, frontend)
 
@@ -595,7 +665,7 @@ async def test_rollback_conversation_only_keeps_workspace_files(tmp_path):
     assert checkpoint is not None
     target = _record_created_file_mutation(tmp_path, runtime, checkpoint.checkpoint_id, "new")
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "after"}))
-    frontend = RollbackSelectingFrontend(scope="conversation")
+    frontend = RollbackSelectingReplUI(scope="conversation")
 
     await _handle_command("/rollback --last-turn", runtime, frontend)
 
@@ -614,7 +684,7 @@ async def test_rollback_all_restores_workspace_files(tmp_path):
     assert checkpoint is not None
     target = _record_created_file_mutation(tmp_path, runtime, checkpoint.checkpoint_id, "new")
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "after"}))
-    frontend = RollbackSelectingFrontend(scope="all")
+    frontend = RollbackSelectingReplUI(scope="all")
 
     await _handle_command("/rollback --last-turn", runtime, frontend)
 
@@ -633,7 +703,7 @@ async def test_rollback_all_blocks_conflicts_but_conversation_only_applies(tmp_p
     target = _record_created_file_mutation(tmp_path, runtime, checkpoint.checkpoint_id, "new")
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "after"}))
     target.write_text("user changed it", encoding="utf-8")
-    frontend = RollbackSelectingFrontend(scope="all")
+    frontend = RollbackSelectingReplUI(scope="all")
 
     await _handle_command("/rollback --last-turn", runtime, frontend)
 
@@ -641,7 +711,7 @@ async def test_rollback_all_blocks_conflicts_but_conversation_only_applies(tmp_p
     assert any("rollback blocked by conflicts" in message for message in frontend.info_messages)
     assert _message_texts(runtime.history) == ["before", "after"]
 
-    frontend = RollbackSelectingFrontend(scope="conversation")
+    frontend = RollbackSelectingReplUI(scope="conversation")
     await _handle_command("/rollback --last-turn", runtime, frontend)
 
     assert target.read_text(encoding="utf-8") == "user changed it"
@@ -654,7 +724,7 @@ async def test_compact_command_runs_immediately_and_waits_for_human(tmp_path):
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "existing request"}))
     llm = CompactOnlyLLM("manual compacted")
     _install_compact_llm(runtime, llm)
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
 
     await _handle_command("/compact", runtime, frontend)
 
@@ -672,15 +742,15 @@ async def test_compact_command_runs_immediately_and_waits_for_human(tmp_path):
 async def test_compact_command_stop_does_not_print_compacted(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     started = asyncio.Event()
-    frontend = StopFrontend(started)
+    frontend = StopReplUI(started)
 
-    async def fake_manual_compact(runtime_arg, frontend_arg):
-        assert runtime_arg is runtime
-        assert frontend_arg is frontend
+    async def fake_manual_compact(self):
+        assert self.runtime is runtime
+        self._active_task = asyncio.current_task()
         started.set()
         await asyncio.sleep(30)
 
-    monkeypatch.setattr(repl_module, "run_manual_compact_v2", fake_manual_compact)
+    monkeypatch.setattr(AgentSession, "compact", fake_manual_compact)
 
     await _handle_command("/compact", runtime, frontend)
 
@@ -712,7 +782,7 @@ async def test_manual_compact_cancels_pending_tools_before_summary(tmp_path):
     llm = CompactOnlyLLM("pending canceled")
     _install_compact_llm(runtime, llm)
 
-    await run_manual_compact_v2(runtime, NullFrontend())
+    await run_manual_compact_v2(runtime, RecordingReplUI())
 
     observations = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert len(observations) == 1
@@ -734,7 +804,7 @@ async def test_manual_compact_clears_deferred_force_compact(tmp_path):
     llm = CompactOnlyLLM("forced flag cleared")
     _install_compact_llm(runtime, llm)
 
-    await run_manual_compact_v2(runtime, NullFrontend())
+    await run_manual_compact_v2(runtime, RecordingReplUI())
 
     assert runtime.force_compact is False
     assert runtime.run.state.data.get("force_compact") is None
@@ -749,7 +819,7 @@ async def test_manual_compact_cancel_preserves_resume_graph(tmp_path):
     llm = BlockingCompactLLM()
     _install_compact_llm(runtime, llm)
 
-    task = asyncio.create_task(run_manual_compact_v2(runtime, NullFrontend()))
+    task = asyncio.create_task(run_manual_compact_v2(runtime, RecordingReplUI()))
     await llm.started.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -766,33 +836,34 @@ async def test_manual_compact_cancel_preserves_resume_graph(tmp_path):
 @pytest.mark.asyncio
 async def test_run_with_stop_marks_user_stop_and_cancels_turn(tmp_path):
     runtime = _runtime(tmp_path)
-    started = asyncio.Event()
-    frontend = StopFrontend(started)
+    llm = BlockingReactLLM()
+    runtime.model_router = SingleModelRouter(llm)
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    session = AgentSession(runtime)
+    frontend = StopReplUI(llm.started)
 
-    async def long_turn():
-        started.set()
-        await asyncio.sleep(30)
+    result = await repl_module._run_with_stop(session, frontend, lambda: session.submit_message("hello"))
 
-    await _run_with_stop(runtime, frontend, long_turn)
-
+    assert result is not None
+    assert result.status == "stopped"
     assert InterruptStateKey.USER_STOP_REQUESTED.value not in runtime.run.state.data
     assert runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] == "test stop signal"
-    assert "stopped current turn." in frontend.info_messages
 
 
 @pytest.mark.asyncio
 async def test_run_with_stop_autosave_clears_transient_user_stop(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.autosave = True
-    started = asyncio.Event()
-    frontend = StopFrontend(started)
+    llm = BlockingReactLLM()
+    runtime.model_router = SingleModelRouter(llm)
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    session = AgentSession(runtime)
+    frontend = StopReplUI(llm.started)
 
-    async def long_turn():
-        started.set()
-        await asyncio.sleep(30)
+    result = await repl_module._run_with_stop(session, frontend, lambda: session.submit_message("hello"))
 
-    await _run_with_stop(runtime, frontend, long_turn)
-
+    assert result is not None
+    assert result.status == "stopped"
     restored = _runtime(tmp_path)
     restored.load_run(runtime.run.id)
 
@@ -803,21 +874,23 @@ async def test_run_with_stop_autosave_clears_transient_user_stop(tmp_path):
 @pytest.mark.asyncio
 async def test_run_with_stop_waits_for_stop_listener_cleanup(tmp_path):
     runtime = _runtime(tmp_path)
-    frontend = CleanupFrontend()
+    session = AgentSession(runtime)
+    frontend = CleanupReplUI()
 
     async def short_turn():
-        return "done"
+        return SessionCommandResult("ok", "done", runtime.run)
 
-    result = await _run_with_stop(runtime, frontend, short_turn)
+    result = await repl_module._run_with_stop(session, frontend, short_turn)
 
-    assert result == "done"
+    assert result == SessionCommandResult("ok", "done", runtime.run)
     assert frontend.cleaned_up.is_set()
 
 
 @pytest.mark.asyncio
 async def test_run_with_stop_propagates_stop_listener_failure(tmp_path):
     runtime = _runtime(tmp_path)
-    frontend = FailingStopFrontend()
+    session = AgentSession(runtime)
+    frontend = FailingStopReplUI()
     turn_cancelled = asyncio.Event()
 
     async def long_turn():
@@ -825,12 +898,66 @@ async def test_run_with_stop_propagates_stop_listener_failure(tmp_path):
             await asyncio.sleep(30)
         finally:
             turn_cancelled.set()
+        return SessionCommandResult("ok", run=runtime.run)
 
     with pytest.raises(RuntimeError, match="stop listener failed"):
-        await _run_with_stop(runtime, frontend, long_turn)
+        await repl_module._run_with_stop(session, frontend, long_turn)
 
     assert turn_cancelled.is_set()
     assert InterruptStateKey.USER_STOP_REQUESTED.value not in runtime.run.state.data
+
+
+@pytest.mark.asyncio
+async def test_repl_message_stop_prints_feedback(tmp_path):
+    runtime = _runtime(tmp_path)
+    llm = BlockingReactLLM()
+    runtime.model_router = SingleModelRouter(llm)
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    session = AgentSession(runtime)
+    frontend = StopPromptingReplUI(["hello", "/exit"], llm.started)
+
+    await repl_module.repl_v2(session, frontend)
+
+    assert "stopped current turn." in frontend.info_messages
+
+
+@pytest.mark.asyncio
+async def test_plan_command_stop_prints_feedback(tmp_path):
+    runtime = _runtime(tmp_path)
+    llm = BlockingReactLLM()
+    runtime.model_router = SingleModelRouter(llm)
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    frontend = StopReplUI(llm.started)
+
+    await _handle_command("@planner make a plan", runtime, frontend)
+
+    assert "stopped current turn." in frontend.info_messages
+
+
+@pytest.mark.asyncio
+async def test_skill_command_can_be_stopped(tmp_path):
+    skill_dir = tmp_path / ".austere" / "skills" / "demo"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\ndescription: demo skill\n---\nFollow these steps.",
+        encoding="utf-8",
+    )
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        run_store_path=tmp_path / "runs",
+        instruction_cwd=tmp_path,
+        instructions=InstructionBundle(),
+    )
+    llm = BlockingReactLLM()
+    runtime.model_router = SingleModelRouter(llm)
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    frontend = StopReplUI(llm.started)
+
+    await _handle_command("/skill demo do it", runtime, frontend)
+
+    assert "stopped current turn." in frontend.info_messages
+    assert InterruptStateKey.USER_STOP_REQUESTED.value not in runtime.run.state.data
+    assert _message_texts(runtime.history)
 
 
 @pytest.mark.asyncio
@@ -841,10 +968,61 @@ async def test_resume_command_with_run_id_loads_saved_run(tmp_path):
 
     runtime = _runtime(tmp_path)
 
-    await _handle_command(f"/resume {snapshot.run_id}", runtime, NullFrontend())
+    await _handle_command(f"/resume {snapshot.run_id}", runtime, RecordingReplUI())
 
     assert runtime.run.id == snapshot.run_id
     assert _message_texts(runtime.history) == ["saved"]
+
+
+@pytest.mark.asyncio
+async def test_resume_command_with_run_id_continues_resumable_run(tmp_path, monkeypatch):
+    saved_runtime = _runtime(tmp_path)
+    saved_runtime.history.append_message(llm_from_dict({"role": "user", "content": "saved"}))
+    saved_runtime.run.state.current_node = "llm"
+    snapshot = saved_runtime.save_run()
+
+    runtime = _runtime(tmp_path)
+    resumed = False
+
+    async def fake_resume_current(self):
+        nonlocal resumed
+        resumed = True
+        assert self.runtime.run.id == snapshot.run_id
+        return SessionCommandResult("ok", "resumed", self.runtime.run)
+
+    monkeypatch.setattr(AgentSession, "resume_current", fake_resume_current)
+
+    frontend = RecordingReplUI()
+    await _handle_command(f"/resume {snapshot.run_id}", runtime, frontend)
+
+    assert runtime.run.id == snapshot.run_id
+    assert resumed is True
+    assert "resumed" in frontend.info_messages
+
+
+@pytest.mark.asyncio
+async def test_repl_resume_startup_continues_resumable_run(tmp_path, monkeypatch):
+    saved_runtime = _runtime(tmp_path)
+    saved_runtime.history.append_message(llm_from_dict({"role": "user", "content": "saved"}))
+    saved_runtime.run.state.current_node = "llm"
+    snapshot = saved_runtime.save_run()
+
+    runtime = _runtime(tmp_path)
+    session = AgentSession(runtime)
+    resumed = False
+
+    async def fake_resume_current(self):
+        nonlocal resumed
+        resumed = True
+        assert self.runtime.run.id == snapshot.run_id
+        return SessionCommandResult("ok", "resumed", self.runtime.run)
+
+    monkeypatch.setattr(AgentSession, "resume_current", fake_resume_current)
+
+    await repl_module.repl_v2(session, SinglePromptReplUI("/exit"), resume_run_id=snapshot.run_id)
+
+    assert runtime.run.id == snapshot.run_id
+    assert resumed is True
 
 
 @pytest.mark.asyncio
@@ -860,7 +1038,7 @@ async def test_resume_command_latest_loads_latest_saved_run(tmp_path):
 
     runtime = _runtime(tmp_path)
 
-    await _handle_command("/resume latest", runtime, NullFrontend())
+    await _handle_command("/resume latest", runtime, RecordingReplUI())
 
     assert runtime.run.id == newer.run_id
     assert _message_texts(runtime.history) == ["newer"]
@@ -876,16 +1054,16 @@ async def test_resume_command_without_id_resumes_current_run_before_saved_select
 
     runtime = _runtime(tmp_path)
     runtime.run.state.current_node = "llm"
-    frontend = SelectingFrontend(saved.run_id)
+    frontend = SelectingReplUI(saved.run_id)
     resumed = False
 
-    async def fake_resume(runtime_arg, frontend_arg):
+    async def fake_resume(self):
         nonlocal resumed
         resumed = True
-        assert runtime_arg is runtime
-        assert frontend_arg is frontend
+        assert self.runtime is runtime
+        return SessionCommandResult("ok", run=self.runtime.run)
 
-    monkeypatch.setattr(repl_module, "resume_react_v2", fake_resume)
+    monkeypatch.setattr(AgentSession, "resume_current", fake_resume)
 
     await _handle_command("/resume", runtime, frontend)
 
@@ -899,24 +1077,27 @@ async def test_resume_command_dispatches_manual_compact_run(tmp_path, monkeypatc
     runtime = _runtime(tmp_path)
     runtime.run.state.current_node = "compact"
     runtime.run.state.data[RESUME_GRAPH_KEY] = MANUAL_COMPACT_GRAPH
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
     manual_resumed = False
     react_resumed = False
 
-    async def fake_manual_resume(runtime_arg, frontend_arg):
+    async def fake_manual_resume(self):
         nonlocal manual_resumed
         manual_resumed = True
-        assert runtime_arg is runtime
-        assert frontend_arg is frontend
-        return runtime.run
+        assert self.runtime is runtime
+        return SessionCommandResult("ok", run=self.runtime.run)
 
-    async def fake_react_resume(runtime_arg, frontend_arg):
+    async def fake_react_resume(self):
         nonlocal react_resumed
         react_resumed = True
-        return runtime.run
+        return SessionCommandResult("ok", run=self.runtime.run)
 
-    monkeypatch.setattr(repl_module, "resume_manual_compact_v2", fake_manual_resume)
-    monkeypatch.setattr(repl_module, "resume_react_v2", fake_react_resume)
+    async def fake_resume_current(self):
+        if self.runtime.is_resume_graph(MANUAL_COMPACT_GRAPH):
+            return await fake_manual_resume(self)
+        return await fake_react_resume(self)
+
+    monkeypatch.setattr(AgentSession, "resume_current", fake_resume_current)
 
     await _handle_command("/resume", runtime, frontend)
 
@@ -933,7 +1114,7 @@ async def test_resume_command_continues_manual_compact_to_human(tmp_path):
     llm = CompactOnlyLLM("resumed manual compact")
     _install_compact_llm(runtime, llm)
 
-    await _handle_command("/resume", runtime, NullFrontend())
+    await _handle_command("/resume", runtime, RecordingReplUI())
 
     assert [step.node_id for step in runtime.run.state.steps] == ["compact", "human"]
     assert [item.content for item in runtime.history.items(kind=HistoryItemKind.SUMMARY)] == ["resumed manual compact"]
@@ -973,7 +1154,7 @@ async def test_resume_command_without_id_selects_saved_run(tmp_path):
     newer = saved_runtime.save_run()
 
     runtime = _runtime(tmp_path)
-    frontend = SelectingFrontend(newer.run_id)
+    frontend = SelectingReplUI(newer.run_id)
 
     await _handle_command("/resume", runtime, frontend)
 
@@ -1017,7 +1198,7 @@ async def test_resume_command_without_id_shows_only_current_workspace_runs(tmp_p
         instruction_cwd=current_workspace,
         instructions=InstructionBundle(),
     )
-    frontend = SelectingFrontend(current.run_id)
+    frontend = SelectingReplUI(current.run_id)
 
     await _handle_command("/resume", runtime, frontend)
 
@@ -1034,7 +1215,7 @@ async def test_resume_command_without_resumable_runs_reports_empty(tmp_path):
     saved_runtime.save_run()
 
     runtime = _runtime(tmp_path)
-    frontend = SelectingFrontend(None)
+    frontend = SelectingReplUI(None)
 
     await _handle_command("/resume", runtime, frontend)
 
@@ -1066,7 +1247,7 @@ async def test_resume_latest_reports_workspace_fallback(tmp_path):
         instruction_cwd=current_workspace,
         instructions=InstructionBundle(),
     )
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
 
     await _handle_command("/resume latest", runtime, frontend)
 
@@ -1085,7 +1266,7 @@ async def test_resume_command_reports_pending_tool_availability_warning(tmp_path
 
     runtime = _runtime(tmp_path)
     runtime.executor = ToolExecutor(LocalToolProvider())
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
 
     await _handle_command(f"/resume {snapshot.run_id}", runtime, frontend)
 
@@ -1097,7 +1278,7 @@ async def test_delete_run_command_deletes_specific_saved_run(tmp_path):
     saved_runtime = _runtime(tmp_path)
     saved_runtime.history.append_message(llm_from_dict({"role": "user", "content": "delete me"}))
     snapshot = saved_runtime.save_run()
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
 
     await _handle_command(f"/delete-run {snapshot.run_id}", saved_runtime, frontend)
 
@@ -1109,7 +1290,7 @@ async def test_delete_run_command_deletes_specific_saved_run(tmp_path):
 @pytest.mark.asyncio
 async def test_delete_run_command_rejects_latest_alias(tmp_path):
     runtime = _runtime(tmp_path)
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
 
     await _handle_command("/delete-run latest", runtime, frontend)
 
@@ -1125,7 +1306,7 @@ async def test_prune_runs_done_deletes_only_completed_runs(tmp_path):
     runtime.history = runtime.run.history
     runtime.run.state.current_node = "human"
     waiting = runtime.save_run()
-    frontend = RecordingFrontend()
+    frontend = RecordingReplUI()
 
     await _handle_command("/prune-runs --done", runtime, frontend)
 

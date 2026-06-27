@@ -9,7 +9,7 @@ import pytest
 
 from austere.core.tools.flow.policy import PolicySet
 from austere.tui import display as v2_display
-from austere.tui.frontend import TerminalFrontend
+from austere.tui.adapter import TerminalAdapter
 from austere.tui.input_app import ReplInputController
 
 
@@ -147,13 +147,13 @@ def test_pending_fragments_render_indented_marker():
 
 
 def test_exec_region_empty_while_idle():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     v2_display.reset_display()
     assert frontend._exec_region() == []
 
 
 def test_exec_region_empty_when_turn_inactive_even_if_streaming(recording_console):
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     v2_display.get_display().feed_markdown("hi")
     try:
         assert frontend._exec_region() == []  # spinner only shows during a turn
@@ -162,7 +162,7 @@ def test_exec_region_empty_when_turn_inactive_even_if_streaming(recording_consol
 
 
 def test_exec_region_shows_spinner_during_turn(recording_console):
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     frontend._turn_active = True
     frontend._turn_started = 0.0
     display = v2_display.get_display()
@@ -175,7 +175,7 @@ def test_exec_region_shows_spinner_during_turn(recording_console):
 
 
 def test_exec_region_includes_tool_tail_during_turn(recording_console):
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     frontend._turn_active = True
     frontend._turn_started = 0.0
     display = v2_display.get_display()
@@ -190,7 +190,7 @@ def test_exec_region_includes_tool_tail_during_turn(recording_console):
 
 
 def test_exec_region_shows_done_after_a_turn():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     # Before any turn: nothing.
     assert frontend._exec_region() == []
     # After a turn ends, a static done marker with the elapsed time persists.
@@ -204,7 +204,7 @@ def test_exec_region_shows_done_after_a_turn():
 
 
 def test_format_elapsed_uses_minutes_over_60s():
-    from austere.tui.frontend import _format_elapsed
+    from austere.tui.adapter import _format_elapsed
 
     assert _format_elapsed(0.0) == "0s"
     assert _format_elapsed(59.9) == "59s"
@@ -213,7 +213,7 @@ def test_format_elapsed_uses_minutes_over_60s():
 
 
 def test_exec_region_shows_canceled_outcome():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     frontend._last_turn_elapsed = 5.0
     frontend._turn_outcome = "canceled"
     text = "".join(fragment for _style, fragment in frontend._exec_region())
@@ -223,7 +223,7 @@ def test_exec_region_shows_canceled_outcome():
 
 
 def test_exec_region_shows_stopped_outcome():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     frontend._last_turn_elapsed = 5.0
     frontend._turn_outcome = "stopped"
     text = "".join(fragment for _style, fragment in frontend._exec_region())
@@ -233,7 +233,7 @@ def test_exec_region_shows_stopped_outcome():
 
 def test_command_turn_records_no_done_indicator():
     # A turn that begins but never runs a graph (a REPL command) shows no done.
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     frontend._begin_turn()  # ticker no-ops without a running loop
     frontend._end_turn()
     assert frontend._last_turn_elapsed is None
@@ -241,9 +241,9 @@ def test_command_turn_records_no_done_indicator():
 
 
 def test_executed_turn_records_done_indicator():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     frontend._begin_turn()
-    frontend.reset_event_stream()  # marks a real graph execution
+    frontend.reset_run_events()  # marks a real graph execution
     frontend._end_turn()
     assert frontend._last_turn_elapsed is not None
     text = "".join(fragment for _style, fragment in frontend._exec_region())
@@ -278,7 +278,7 @@ def test_ctrl_c_signals_interrupt_and_clears_line():
 
 
 def test_bottom_toolbar_has_no_execution_status_when_idle():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     v2_display.reset_display()
     text = "".join(fragment for _style, fragment in frontend._bottom_toolbar())
     assert "Esc stop" not in text
@@ -287,14 +287,14 @@ def test_bottom_toolbar_has_no_execution_status_when_idle():
 
 @pytest.mark.asyncio
 async def test_wait_for_stop_signal_without_controller_blocks():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     with pytest.raises(asyncio.TimeoutError):
         await asyncio.wait_for(frontend.wait_for_stop_signal(), timeout=0.05)
 
 
 @pytest.mark.asyncio
 async def test_turn_tick_flushes_deferred_markdown_before_invalidating(monkeypatch):
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     calls: list[str] = []
 
     class FakeController:
@@ -313,7 +313,7 @@ async def test_turn_tick_flushes_deferred_markdown_before_invalidating(monkeypat
 
 @pytest.mark.asyncio
 async def test_turn_tick_skips_extra_invalidate_after_transcript_flush(monkeypatch):
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     calls: list[str] = []
 
     class FakeController:
@@ -330,7 +330,7 @@ async def test_turn_tick_skips_extra_invalidate_after_transcript_flush(monkeypat
     assert calls == ["flush"]
 
 
-async def _run_one_tick(frontend: TerminalFrontend) -> None:
+async def _run_one_tick(frontend: TerminalAdapter) -> None:
     task = asyncio.create_task(frontend._turn_tick())
     await asyncio.sleep(0)
     frontend._turn_active = False
@@ -345,8 +345,8 @@ class _TtyStdin:
 @pytest.mark.asyncio
 async def test_esc_after_begin_turn_is_honored(monkeypatch):
     # An Esc landing between _begin_turn() and wait_for_stop_signal() must stop.
-    monkeypatch.setattr("austere.tui.frontend.sys.stdin", _TtyStdin())
-    frontend = TerminalFrontend(PolicySet())
+    monkeypatch.setattr("austere.tui.adapter.sys.stdin", _TtyStdin())
+    frontend = TerminalAdapter(PolicySet())
     frontend._controller = _controller()
     frontend._begin_turn()
     try:
@@ -361,8 +361,8 @@ async def test_esc_after_begin_turn_is_honored(monkeypatch):
 @pytest.mark.asyncio
 async def test_idle_esc_is_discarded_at_turn_start(monkeypatch):
     # An Esc pressed while idle (before the turn) must NOT auto-stop the next turn.
-    monkeypatch.setattr("austere.tui.frontend.sys.stdin", _TtyStdin())
-    frontend = TerminalFrontend(PolicySet())
+    monkeypatch.setattr("austere.tui.adapter.sys.stdin", _TtyStdin())
+    frontend = TerminalAdapter(PolicySet())
     frontend._controller = _controller()
     frontend._controller.stop_event.set()  # stale idle Esc
     frontend._begin_turn()  # clears it

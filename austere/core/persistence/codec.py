@@ -24,6 +24,7 @@ from austere.core.orchestration.metadata import GraphMetadata, require_graph_met
 from austere.core.persistence.errors import SnapshotVersionError
 from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot, SnapshotGraph
 from austere.core.runtime.event import Event, EventKind
+from austere.core.runtime.interrupts import TRANSIENT_STATE_KEYS
 from austere.core.runtime.run import Run, RunState
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.contracts.call import ToolCall
@@ -169,12 +170,16 @@ def _events_from_steps(steps: list[Step]) -> list[Event]:
 
 
 def _encode_run_state(state: RunState) -> dict[str, Any]:
+    # Transient interrupt signals (e.g. USER_STOP_REQUESTED) live only in-process
+    # for the duration of a turn; never persist them, or a resumed run could act
+    # on a stop it never saw.
+    persisted_data = {key: value for key, value in state.data.items() if key not in TRANSIENT_STATE_KEYS}
     return {
         "iteration": state.iteration,
         "current_node": state.current_node,
         "done": state.done,
         "pending_tool_calls": [_encode_tool_call(call) for call in state.pending_tool_calls],
-        "data": _encode_value(state.data),
+        "data": _encode_value(persisted_data),
     }
 
 

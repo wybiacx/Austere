@@ -13,7 +13,8 @@ import sys
 
 import pytest
 
-from austere.app.frontend import NullFrontend
+from austere.app.events import NULL_RUN_EVENT_SINK
+from austere.app.interactions import DENY_USER_INTERACTION_PORT
 from austere.app.runners import run_react_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.core.instructions import InstructionBundle
@@ -53,7 +54,7 @@ def test_runners_module_does_not_import_tui():
 
 
 @pytest.mark.asyncio
-async def test_run_react_v2_runs_with_null_frontend():
+async def test_run_react_v2_runs_headless():
     """A turn must complete end-to-end with no UI attached."""
     runtime = AgentRuntimeV2(
         llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
@@ -62,7 +63,12 @@ async def test_run_react_v2_runs_with_null_frontend():
     runtime.model_router = SingleModelRouter(_FinalOnlyLLM())
     runtime.executor = ToolExecutor(LocalToolProvider())
 
-    run = await run_react_v2(runtime, "headless hello", NullFrontend())
+    run = await run_react_v2(
+        runtime,
+        "headless hello",
+        events=NULL_RUN_EVENT_SINK,
+        interactions=DENY_USER_INTERACTION_PORT,
+    )
 
     assert run.state.done is False
     assert run.state.current_node == "human"

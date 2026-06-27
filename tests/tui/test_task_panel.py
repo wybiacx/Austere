@@ -1,9 +1,25 @@
 from __future__ import annotations
 
+from austere.app.session import SessionStatus
 from austere.app.views import TaskPanelRow
 from austere.core.runtime.event import Event, EventKind
-from austere.core.tools.flow.policy import PolicySet
-from austere.tui.frontend import TerminalFrontend
+from austere.core.tools.flow.policy import ApprovalMode, PolicySet
+from austere.tui.adapter import TerminalAdapter
+
+
+def _status(*, task_panel=()) -> SessionStatus:
+    return SessionStatus(
+        mode="react-v2",
+        model="",
+        reasoning="default",
+        mcp_enabled=False,
+        trust_enabled=False,
+        approval_mode=ApprovalMode.MANUAL,
+        context_tokens=0,
+        context_limit_tokens=0,
+        context_overflow_tokens=0,
+        tasks=task_panel,
+    )
 
 
 def _completed_event(tasks):
@@ -22,7 +38,7 @@ def _completed_event(tasks):
 
 
 def test_on_event_updates_task_panel_from_provider_metadata():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     frontend.on_event(
         _completed_event(
             [
@@ -39,7 +55,7 @@ def test_on_event_updates_task_panel_from_provider_metadata():
 
 
 def test_on_event_ignores_non_task_completions():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     frontend.on_event(
         Event(
             run_id="run-1",
@@ -53,7 +69,7 @@ def test_on_event_ignores_non_task_completions():
 
 
 def test_unrelated_tool_with_tasks_metadata_does_not_touch_panel():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     frontend.on_event(
         Event(
             run_id="run-1",
@@ -72,11 +88,13 @@ def test_unrelated_tool_with_tasks_metadata_does_not_touch_panel():
 
 
 def test_exec_region_renders_pinned_task_panel_when_idle():
-    frontend = TerminalFrontend(PolicySet())
-    frontend.set_status(
-        task_panel=(
+    frontend = TerminalAdapter(PolicySet())
+    frontend.apply_status(
+        _status(
+            task_panel=(
             TaskPanelRow(id="1", status="completed", subject="Alpha"),
             TaskPanelRow(id="2", status="in_progress", subject="Beta"),
+            )
         )
     )
     text = "".join(fragment for _style, fragment in frontend._exec_region())
@@ -87,7 +105,7 @@ def test_exec_region_renders_pinned_task_panel_when_idle():
 
 
 def test_exec_region_empty_without_tasks():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     assert frontend._exec_region() == []
 
 
@@ -96,12 +114,14 @@ def _row_texts(rows):
 
 
 def test_task_panel_pushes_completed_to_end_in_order():
-    frontend = TerminalFrontend(PolicySet())
-    frontend.set_status(
-        task_panel=(
+    frontend = TerminalAdapter(PolicySet())
+    frontend.apply_status(
+        _status(
+            task_panel=(
             TaskPanelRow(id="1", status="in_progress", subject="A"),
             TaskPanelRow(id="2", status="completed", subject="B"),
             TaskPanelRow(id="3", status="pending", subject="C"),
+            )
         )
     )
     items = _row_texts(frontend._task_panel_rows())[1:]  # drop header
@@ -110,14 +130,16 @@ def test_task_panel_pushes_completed_to_end_in_order():
 
 
 def test_task_panel_caps_at_four_and_drops_completed_overflow():
-    frontend = TerminalFrontend(PolicySet())
-    frontend.set_status(
-        task_panel=(
+    frontend = TerminalAdapter(PolicySet())
+    frontend.apply_status(
+        _status(
+            task_panel=(
             TaskPanelRow(id="1", status="completed", subject="done1"),
             TaskPanelRow(id="2", status="pending", subject="p2"),
             TaskPanelRow(id="3", status="in_progress", subject="ip3"),
             TaskPanelRow(id="4", status="pending", subject="p4"),
             TaskPanelRow(id="5", status="pending", subject="p5"),
+            )
         )
     )
     rows = _row_texts(frontend._task_panel_rows())

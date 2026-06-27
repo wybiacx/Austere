@@ -50,19 +50,21 @@ austere/
 │       │   └── shared/         # 跨工具共享纯实现：calculator、regex、text utils
 │       └── assembly/           # first-party provider composition（first_party.py + instructions.py），含 skill/tasks provider
 ├── app/
-│   ├── cli.py                  # austere CLI；唯一装配 TerminalFrontend 的 app 文件
+│   ├── cli.py                  # austere CLI；唯一装配 TerminalAdapter 的 app 文件
 │   ├── config.py               # provider/model/参数解析 + runtime 解析(resolve_runtime_settings)；参数类 env 已废除
 │   ├── settings_file.py        # ~/.austere/setting.json 解析（别名 type=API形状3种 / params / capabilities / runtime 覆盖 / enabled / api_key 来源）
 │   ├── provider_presets.py     # 内置 provider preset 名（deepseek / openrouter）与对应 type 映射
 │   ├── attachments.py          # /attach 图片附件 ingestion（AttachmentSpec → LLMMessage，大小限制、materialization）
 │   ├── factory.py              # headless runtime factory，供 SDK / 嵌入复用
 │   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet / InstructionBundle / SkillRegistry 字段）
-│   ├── runners.py              # run_react_v2 / run_plan_v2 / resume_react_v2
-│   ├── repl.py                 # REPL loop 和 slash commands；接受 Frontend，调用 build_*_view
-│   ├── frontend.py             # Frontend Protocol（含子 Protocol）+ NullFrontend
+│   ├── runners.py              # run_react_v2 / run_plan_v2 / resume_react_v2；接受 events + interactions
+│   ├── repl.py                 # REPL loop 和 slash commands；围绕 AgentSession 调用
+│   ├── events.py               # RunEventSink + NullRunEventSink
+│   ├── interactions.py         # UserInteractionPort + DenyUserInteractionPort
+│   ├── session.py              # AgentSession command/query protocol
 │   └── views.py                # slash-command 屏的 view-model dataclass + build_*_view 构造器
 ├── tui/
-│   ├── frontend.py             # TerminalFrontend（Frontend Protocol 的终端实现）
+│   ├── adapter.py              # TerminalAdapter（AgentSession 的终端适配器）
 │   ├── console.py              # Rich Console singleton
 │   ├── display.py              # streaming/thinking DisplayManager
 │   ├── events.py               # EventKind dispatch handlers
@@ -86,21 +88,13 @@ tests/
 └── tui/test_*.py               # TUI tests
 ```
 
-## App ↔ TUI 契约
+## App Session 契约
 
-`austere/app/frontend.py` 定义 `Frontend` Protocol，由多个子 Protocol 组合：
+`austere/app/session.py` 定义 `AgentSession`，作为平台无关的 command/query 边界；`austere/app/events.py` 定义 `RunEventSink`，负责 runtime event lifecycle；`austere/app/interactions.py` 定义 `UserInteractionPort`，负责 tool approval、ask_user_question 和 plan review。
 
-- `EventSink` — `on_event` / `reset_event_stream` / `flush_display`
-- `PromptIO` — `read_prompt` / `wait_for_stop_signal`
-- `RunSelectionUI` — `request_run_selection`
-- `RollbackUI` — `request_checkpoint_selection` / `request_rollback_scope`（`/rollback` 选择与范围）
-- `ApprovalUI` — `request_tool_approval`
-- `UserQuestionUI` — `request_user_questions`，返回 ask_user_question 的结构化选择题答案
-- `PlanReviewUI` — `request_plan_review`，返回 approve/reject/chat/defer/cancel
-- `Screens` — `print_banner` / `print_help` / `print_messages` 等静态屏；除 banner 外都接受 `austere.app.views` 的 view-model dataclass
-- `StatusBar` — `set_status` / `approval_mode_label` / `cycle_approval_mode`
+`NullRunEventSink` 是无输出默认实现；`DenyUserInteractionPort` 是 headless fail-safe 默认实现，会拒绝工具审批、拒绝用户问题并取消 plan review。
 
-`StopSignal` 是 UI-neutral 停止信号。`NullFrontend` 是所有方法 no-op 的 fail-safe 默认实现。
+TUI 侧的 `TerminalAdapter` 实现事件渲染、用户交互菜单和 REPL 输入/静态屏渲染。`austere/app` 下只允许 `cli.py` 实例化 TUI adapter；其他 app 模块只依赖 session/events/interactions 协议。
 
 `austere/app/views.py` 定义 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `CheckpointsView` / `ReplayView` / `TaskPanelView` 等）和对应 `build_*_view()` 构造器。
 

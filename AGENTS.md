@@ -24,7 +24,9 @@ austere/core/         # runtime, graph, context, LLM, tools, MCP, resources, per
 austere/api/          # public Python SDK
 austere/app/          # CLI, REPL, runtime assembly, graph runners
 austere/app/factory   # headless runtime factory
-austere/app/frontend  # Frontend protocol + NullFrontend
+austere/app/events    # RunEventSink + null event sink
+austere/app/interactions # user interaction ports + deny defaults
+austere/app/session   # AgentSession command/query protocol
 austere/app/views     # typed slash-command view models
 austere/tui/          # terminal frontend and renderers
 ```
@@ -33,7 +35,7 @@ austere/tui/          # terminal frontend and renderers
 - Public SDK code belongs under `austere/api/`; external embedding should prefer `austere.ask` and `austere.Client`.
 - CLI parsing, REPL commands, runtime assembly, and graph runners belong under `austere/app/`.
 - Terminal rendering, approval panels, prompt input, static screens, and tool renderers belong under `austere/tui/`.
-- App code depends on `austere.app.frontend.Frontend`, not `austere.tui.*`; only `austere/app/cli.py` may import TUI code.
+- App code depends on `AgentSession`, `RunEventSink`, and `UserInteractionPort`, not `austere.tui.*`; only `austere/app/cli.py` may instantiate the TUI adapter.
 - Slash-command screens cross the app/TUI boundary as dataclasses from `austere.app.views`.
 - `austere/core/prompts/` owns static prompt catalog, profiles, and rendering.
 - `austere/core/instructions/` turns runtime environment and project guidance into prompt layers.

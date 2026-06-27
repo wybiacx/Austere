@@ -33,6 +33,7 @@ from austere.core.persistence import (
 )
 from austere.core.persistence.snapshot import RunSnapshot
 from austere.core.runtime.event import Event, EventKind
+from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.contracts.call import ToolCall
@@ -171,6 +172,38 @@ def test_m5_snapshot_serializes_history_metadata_as_dict():
         "run_id": "run_legacy",
     }
     assert restored_item.metadata == HistoryMetadata(run_id="run_legacy", node_id="llm", step_id="step_legacy")
+
+
+def test_m5_snapshot_drops_transient_user_stop_but_keeps_cancel_reason():
+    run = Run(id="run_stop", history=HistoryStore())
+    run.state.data = {
+        InterruptStateKey.USER_STOP_REQUESTED.value: True,
+        InterruptStateKey.CANCEL_REASON.value: "user requested to stop the current turn",
+        "force_compact": True,
+    }
+
+    encoded = snapshot_to_dict(snapshot_run(run, graph_name="react"))
+
+    # The transient stop flag must never be persisted, or a resumed run could
+    # act on a stop it never saw. CANCEL_REASON is intentionally retained so the
+    # next begin_turn() can explain unmatched pending tool calls.
+    assert InterruptStateKey.USER_STOP_REQUESTED.value not in encoded["state"]["data"]
+    assert (
+        encoded["state"]["data"][InterruptStateKey.CANCEL_REASON.value]
+        == "user requested to stop the current turn"
+    )
+    assert encoded["state"]["data"]["force_compact"] is True
+
+    # Filtering happens only at the serialization boundary; the live RunState
+    # keeps the flag so in-flight nodes still see the stop in their handlers.
+    assert run.state.data[InterruptStateKey.USER_STOP_REQUESTED.value] is True
+
+    restored = restore_run(encoded)
+    assert InterruptStateKey.USER_STOP_REQUESTED.value not in restored.state.data
+    assert (
+        restored.state.data[InterruptStateKey.CANCEL_REASON.value]
+        == "user requested to stop the current turn"
+    )
 
 
 def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():

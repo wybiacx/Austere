@@ -201,7 +201,7 @@ uv run ruff check . && uv run ruff format .
 
 ## 项目结构和架构
 
-分层职责清晰：`core` 是可复用的运行时和图编排，`app` 装配运行时并通过 `Frontend` Protocol 跟 UI 交互，`tui` 是 Protocol 的终端实现，`api` 是公共 Python SDK 边界。除 CLI 入口 `austere/app/cli.py` 构造 `TerminalFrontend` 外，app 层不 import `tui`，所以 headless / Web / SDK 嵌入都可复用同一份 `app`。
+分层职责清晰：`core` 是可复用的运行时和图编排，`app` 装配运行时并通过 `AgentSession`、`RunEventSink` 和 `UserInteractionPort` 暴露平台无关的会话协议，`tui` 是终端适配器，`api` 是公共 Python SDK 边界。除 CLI 入口 `austere/app/cli.py` 构造 `TerminalAdapter` 外，app 层不 import `tui`，所以 headless / Web / SDK 嵌入都可复用同一份 `app`。
 
 详细文档：
 

@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 
 import pytest
 
-from austere.app.frontend import NullFrontend
+from austere.app.events import NULL_RUN_EVENT_SINK
+from austere.app.interactions import DENY_USER_INTERACTION_PORT, DenyUserInteractionPort
 from austere.app.repl import _handle_command
 from austere.app.runners import resume_react_v2, run_plan_v2
 from austere.app.runtime import AgentRuntimeV2
+from austere.app.session import AgentSession, StopSignal
 from austere.core.agents import build_plannable_react_graph
 from austere.core.context.builders.adaptive import SUMMARY_HEADER, AdaptiveHistoryBuilder
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata, plan_internal_metadata
@@ -116,7 +119,7 @@ class ClarifyingPlanLLM:
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
 
-class RecordingPlanReviewFrontend(NullFrontend):
+class RecordingPlanReviewPort(DenyUserInteractionPort):
     def __init__(self, action: PlanReviewAction | str):
         self.action = action
         self.requests = []
@@ -126,7 +129,7 @@ class RecordingPlanReviewFrontend(NullFrontend):
         return PlanReviewResult(action=self.action, feedback="test review response")
 
 
-class RecordingUserQuestionFrontend(NullFrontend):
+class RecordingUserQuestionPort(DenyUserInteractionPort):
     def __init__(self, *, answered: bool = True):
         self.answered = answered
         self.requests = []
@@ -150,6 +153,20 @@ class RecordingUserQuestionFrontend(NullFrontend):
                 }
             },
         )
+
+
+class _SilentReplUI:
+    async def wait_for_stop_signal(self) -> StopSignal:
+        await asyncio.Future()
+
+    def print_blank(self) -> None:
+        return None
+
+    def print_info(self, message: str) -> None:
+        return None
+
+    def print_error(self, message: str) -> None:
+        return None
 
 
 def _draft_decision(plan: str) -> str:
@@ -311,7 +328,7 @@ async def test_plan_graph_clarifies_before_first_draft_and_then_executes():
     run.state.current_node = "plan_draft"
     init_plan_state(run.state, "ship the migration")
     llm = ClarifyingPlanLLM()
-    user_question_frontend = RecordingUserQuestionFrontend()
+    user_question_frontend = RecordingUserQuestionPort()
     reviews = []
 
     def review(request):
@@ -774,7 +791,12 @@ def test_begin_plan_turn_sets_plan_state_and_plan_entry(tmp_path):
 async def test_headless_plan_command_cancels_at_review(tmp_path):
     runtime = _runtime(tmp_path)
 
-    await _handle_command("@planner draft a release plan", runtime, NullFrontend())
+    session = AgentSession(
+        runtime,
+        events=NULL_RUN_EVENT_SINK,
+        interactions=DENY_USER_INTERACTION_PORT,
+    )
+    await _handle_command("@planner draft a release plan", session, _SilentReplUI())
 
     assert runtime.run.state.done is True
     assert runtime.run.state.current_node is None
@@ -788,7 +810,12 @@ async def test_headless_plan_user_question_denial_does_not_hang(tmp_path):
     calls: list[str] = []
     runtime = _runtime(tmp_path, llm=ClarifyingPlanLLM(), calls=calls)
 
-    await run_plan_v2(runtime, "ship the migration", NullFrontend())
+    await run_plan_v2(
+        runtime,
+        "ship the migration",
+        events=NULL_RUN_EVENT_SINK,
+        interactions=DENY_USER_INTERACTION_PORT,
+    )
 
     assert calls == ["read:config.toml"]
     assert runtime.run.state.done is True
@@ -923,16 +950,25 @@ async def test_plan_review_defer_pauses_at_review_with_current_plan(tmp_path):
 @pytest.mark.asyncio
 async def test_resume_deferred_plan_review_displays_same_plan_after_reload(tmp_path):
     runtime = _runtime(tmp_path)
-    first_frontend = RecordingPlanReviewFrontend(PlanReviewAction.DEFER)
+    first_frontend = RecordingPlanReviewPort(PlanReviewAction.DEFER)
 
-    await run_plan_v2(runtime, "draft a release plan", first_frontend)
+    await run_plan_v2(
+        runtime,
+        "draft a release plan",
+        events=NULL_RUN_EVENT_SINK,
+        interactions=first_frontend,
+    )
     saved = runtime.save_run()
 
     restored = _runtime(tmp_path)
     restored.load_run(saved.run_id)
-    resume_frontend = RecordingPlanReviewFrontend(PlanReviewAction.DEFER)
+    resume_frontend = RecordingPlanReviewPort(PlanReviewAction.DEFER)
 
-    await resume_react_v2(restored, resume_frontend)
+    await resume_react_v2(
+        restored,
+        events=NULL_RUN_EVENT_SINK,
+        interactions=resume_frontend,
+    )
 
     assert first_frontend.requests[0].plan_text == "Plan\n1. Inspect\n2. Execute"
     assert resume_frontend.requests[0].plan_text == first_frontend.requests[0].plan_text

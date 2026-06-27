@@ -2,7 +2,7 @@
 
 The whole TTY session keeps ONE Application alive so the input box stays visible
 while the agent executes. Agent output is printed above it via `patch_stdout()`
-(entered by `TerminalFrontend.interactive_session`).
+(entered by `TerminalAdapter.interactive_session`).
 
 Layout (pinned at the bottom, output scrolls above it)::
 

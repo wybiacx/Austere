@@ -7,11 +7,29 @@ import pytest
 from prompt_toolkit.input import DummyInput
 from prompt_toolkit.output import DummyOutput
 
-from austere.core.tools.flow.policy import PolicySet
-from austere.tui import frontend as v2_frontend
-from austere.tui.frontend import TerminalFrontend, _context_status_fragments
+from austere.app.session import SessionStatus
+from austere.core.tools.flow.policy import ApprovalMode, PolicySet
+from austere.tui import adapter as v2_adapter
+from austere.tui.adapter import TerminalAdapter, _context_status_fragments
 from austere.tui.prompt import PROMPT_STYLE, _build_multi_select_app, _build_select_app
 from austere.tui.theme import PALETTE
+
+
+def _status(**kwargs) -> SessionStatus:
+    values = {
+        "mode": "react-v2",
+        "model": "",
+        "reasoning": "default",
+        "mcp_enabled": False,
+        "trust_enabled": False,
+        "approval_mode": ApprovalMode.MANUAL,
+        "context_tokens": 0,
+        "context_limit_tokens": 0,
+        "context_overflow_tokens": 0,
+        "tasks": (),
+    }
+    values.update(kwargs)
+    return SessionStatus(**values)
 
 
 def _style_rules() -> dict[str, str]:
@@ -45,8 +63,8 @@ def test_bottom_toolbar_uses_prompt_accent():
 
 
 def test_bottom_toolbar_shows_model_reasoning_and_lowercase_trust():
-    frontend = TerminalFrontend(PolicySet())
-    frontend.set_status(model="deepseek-v4-pro", reasoning="high", trust=True)
+    frontend = TerminalAdapter(PolicySet())
+    frontend.apply_status(_status(model="deepseek-v4-pro", reasoning="high", trust_enabled=True))
 
     fragments = frontend._bottom_toolbar()
     text = "".join(fragment for _style, fragment in fragments)
@@ -67,7 +85,7 @@ def test_bottom_toolbar_shows_model_reasoning_and_lowercase_trust():
 
 
 def test_bottom_toolbar_shows_lowercase_non_trust():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
 
     fragments = frontend._bottom_toolbar()
     text = "".join(fragment for _style, fragment in fragments)
@@ -76,14 +94,14 @@ def test_bottom_toolbar_shows_lowercase_non_trust():
 
 
 def test_bottom_toolbar_shows_context_usage_on_the_right(monkeypatch):
-    monkeypatch.setattr("austere.tui.frontend.shutil.get_terminal_size", lambda fallback: terminal_size((100, 24)))
-    frontend = TerminalFrontend(PolicySet())
-    frontend.set_status(
+    monkeypatch.setattr("austere.tui.adapter.shutil.get_terminal_size", lambda fallback: terminal_size((100, 24)))
+    frontend = TerminalAdapter(PolicySet())
+    frontend.apply_status(_status(
         model="deepseek-v4-pro",
         reasoning="max",
         context_tokens=8177,
         context_limit_tokens=800000,
-    )
+    ))
 
     fragments = frontend._bottom_toolbar()
     text = "".join(fragment for _style, fragment in fragments)
@@ -111,7 +129,7 @@ def test_context_status_fragments_include_danger_marker_on_overflow():
 
 
 def test_read_prompt_binds_input_shortcuts():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
 
     keys = [binding.keys for binding in frontend._read_prompt_keys().bindings]
 
@@ -120,7 +138,7 @@ def test_read_prompt_binds_input_shortcuts():
 
 
 def test_read_prompt_binds_rollback_shortcut_when_enabled():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
 
     keys = [binding.keys for binding in frontend._read_prompt_keys(allow_rollback_shortcut=True).bindings]
 
@@ -129,7 +147,7 @@ def test_read_prompt_binds_rollback_shortcut_when_enabled():
 
 
 def test_read_prompt_double_escape_returns_rollback_command():
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     binding = next(
         binding
         for binding in frontend._read_prompt_keys(allow_rollback_shortcut=True).bindings
@@ -164,11 +182,11 @@ async def test_read_prompt_rules_print_without_transcript_margin(recording_conso
             captured_keys.append([binding.keys for binding in kwargs["key_bindings"].bindings])
             return "hello"
 
-    frontend = TerminalFrontend(PolicySet())
+    frontend = TerminalAdapter(PolicySet())
     # With no persistent controller, read_prompt falls to the modal one-shot path,
     # which constructs a PromptSession; stub it so no real TTY is touched.
-    monkeypatch.setattr(v2_frontend.sys, "stdin", TtyStdin())
-    monkeypatch.setattr(v2_frontend, "PromptSession", FakeSession)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", TtyStdin())
+    monkeypatch.setattr(v2_adapter, "PromptSession", FakeSession)
 
     assert await frontend.read_prompt() == "hello"
     assert ("escape", "escape") not in captured_keys[-1]
@@ -191,8 +209,8 @@ async def test_one_shot_prompt_can_echo_as_user_message_without_rules(recording_
             captured["prompt_text"] = prompt_text
             return "hello"
 
-    frontend = TerminalFrontend(PolicySet())
-    monkeypatch.setattr(v2_frontend, "PromptSession", FakeSession)
+    frontend = TerminalAdapter(PolicySet())
+    monkeypatch.setattr(v2_adapter, "PromptSession", FakeSession)
 
     result = await frontend._one_shot_prompt(
         "your view ",

@@ -9,6 +9,7 @@ from austere.api.errors import AustereConfigurationError, AustereExecutionError
 from austere.api.results import _result_from_run
 from austere.api.types import AskResult
 from austere.app.attachments import AttachmentInput
+from austere.app.events import NULL_RUN_EVENT_SINK
 from austere.app.factory import (
     ApprovalSetting,
     HeadlessRuntimeConfig,
@@ -16,7 +17,7 @@ from austere.app.factory import (
     ToolMode,
     build_headless_runtime,
 )
-from austere.app.frontend import NULL_FRONTEND
+from austere.app.interactions import DENY_USER_INTERACTION_PORT
 from austere.app.runners import run_react_v2
 from austere.app.runtime import AgentRuntimeV2
 
@@ -140,7 +141,7 @@ class Client:
         except (RuntimeError, ValueError, OSError) as exc:
             raise AustereConfigurationError(str(exc)) from exc
         try:
-            await runtime.start(approval_callback=NULL_FRONTEND.request_tool_approval)
+            await runtime.start(approval_callback=DENY_USER_INTERACTION_PORT.request_tool_approval)
         except (RuntimeError, ValueError, OSError) as exc:
             raise AustereConfigurationError(str(exc)) from exc
         self._runtime = runtime
@@ -159,7 +160,13 @@ class Client:
         runtime = self._require_runtime()
         start_step = len(runtime.run.state.steps)
         try:
-            run = await run_react_v2(runtime, prompt, NULL_FRONTEND, attachments=attachments)
+            run = await run_react_v2(
+                runtime,
+                prompt,
+                events=NULL_RUN_EVENT_SINK,
+                interactions=DENY_USER_INTERACTION_PORT,
+                attachments=attachments,
+            )
         except (KeyboardInterrupt, asyncio.CancelledError):
             raise
         except Exception as exc:

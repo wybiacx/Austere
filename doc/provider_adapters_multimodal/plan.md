@@ -67,11 +67,11 @@ runtime history / context projection
 - 实时流显示链路是稳定契约：
 
   ```text
-  provider stream -> StreamChunk -> LLMNode -> EventKind -> Frontend
+  provider stream -> StreamChunk -> LLMNode -> EventKind -> RunEventSink
   ```
 
   Phase 1 必须让新 provider 适配现有 `StreamChunk` / `EventKind` 语义，而不是要求
-  frontend 适配 provider-specific stream event。
+  adapter 适配 provider-specific stream event。
 - 本迁移允许 breaking persistence/replay artifacts。项目当前没有真实历史包袱，不为旧
   run snapshot、旧 replay fixture、旧 OpenAI-shaped history 维护 legacy 读取路径。
 - 旧格式必须显式失败，不能静默错读或自动猜测迁移。

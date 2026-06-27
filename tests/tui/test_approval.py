@@ -1,4 +1,4 @@
-"""TerminalFrontend.request_tool_approval — panel rendering, choice → ToolApprovalResult.
+"""TerminalAdapter.request_tool_approval — panel rendering, choice → ToolApprovalResult.
 
 Auto-approval is now a policy concern handled by ToolExecutor; see
 test_executor / test_policy for that path.
@@ -14,12 +14,12 @@ from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet
 from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.core.tools.providers import RiskLevel
-from austere.tui import frontend as v2_frontend
-from austere.tui.frontend import TerminalFrontend
+from austere.tui import adapter as v2_adapter
+from austere.tui.adapter import TerminalAdapter
 
 
-def _frontend(remember_bash_prefix_callback=None) -> TerminalFrontend:
-    return TerminalFrontend(PolicySet(), remember_bash_prefix_callback=remember_bash_prefix_callback)
+def _frontend(remember_bash_prefix_callback=None) -> TerminalAdapter:
+    return TerminalAdapter(PolicySet(), remember_bash_prefix_callback=remember_bash_prefix_callback)
 
 
 def _invocation(tool_name: str = "run_bash", arguments=None) -> ToolInvocation:
@@ -44,7 +44,7 @@ async def test_approve_choice_returns_approved(recording_console, monkeypatch):
         captured["choices"] = choices
         return "approve"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     result = await _frontend().request_tool_approval(_invocation())
     assert result.approved is True
     assert result.continue_batch is True
@@ -61,9 +61,9 @@ async def test_update_file_approve_registers_result_diff_suppression(recording_c
     async def fake_select(self, title, choices, default_index=0, **kw):
         return "approve"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     monkeypatch.setattr(
-        v2_frontend,
+        v2_adapter,
         "suppress_next_update_file_result_diff",
         lambda tool_name, arguments: calls.append((tool_name, arguments)),
     )
@@ -84,7 +84,7 @@ async def test_bash_approval_shows_accept_remember_and_cancel(recording_console,
         captured["choices"] = choices
         return "approve"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
 
     result = await _frontend(lambda _inv: "uv run *").request_tool_approval(
         _invocation("bash", {"command": "uv run pytest", "prefix": "uv run"})
@@ -106,7 +106,7 @@ async def test_bash_approval_hides_remember_for_spoofed_prefix(recording_console
         captured["choices"] = choices
         return "approve"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
 
     result = await _frontend(lambda _inv: "uv run *").request_tool_approval(
         _invocation("bash", {"command": "rm -rf .", "prefix": "uv run pytest"})
@@ -124,7 +124,7 @@ async def test_bash_approval_shows_remember_for_compound_command_with_matching_p
         captured["choices"] = choices
         return "approve"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
 
     result = await _frontend(lambda _inv: "uv run *").request_tool_approval(
         _invocation("bash", {"command": "uv run pytest | tail -20", "prefix": "uv run pytest"})
@@ -143,8 +143,8 @@ async def test_bash_approval_remember_writes_prefix_and_approves(recording_conso
     async def fake_select(self, title, choices, default_index=0, **kw):
         return "remember"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "print_info", lambda self, message: messages.append(message))
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "print_info", lambda self, message: messages.append(message))
 
     frontend = _frontend(lambda inv: remembered.append(inv.arguments["command"]) or "uv run *")
     result = await frontend.request_tool_approval(_invocation("bash", {"command": "uv run pytest"}))
@@ -161,7 +161,7 @@ async def test_bash_approval_cancel_returns_to_human(recording_console, monkeypa
     async def fake_select(self, title, choices, default_index=0, **kw):
         return "cancel_to_human"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
 
     result = await _frontend(lambda _inv: "uv run *").request_tool_approval(
         _invocation("shell", {"command": "uv run pytest"})
@@ -184,7 +184,7 @@ async def test_run_selection_uses_latest_top_run_as_default(recording_console, m
         captured["kwargs"] = kw
         return "newer-run"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     view = RunsView(
         runs=(
             RunRow(
@@ -206,7 +206,7 @@ async def test_run_selection_uses_latest_top_run_as_default(recording_console, m
         )
     )
 
-    result = await _frontend().request_run_selection(view)
+    result = await _frontend().select_run(view)
 
     assert result == "newer-run"
     assert captured["title"] == "select run to resume"
@@ -230,7 +230,7 @@ async def test_checkpoint_selection_uses_numbered_values(recording_console, monk
         captured["kwargs"] = kw
         return "2"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     view = CheckpointsView(
         checkpoints=(
             CheckpointRow(checkpoint_id="000002-new", created_at=2, summary="new", label="new label"),
@@ -238,7 +238,7 @@ async def test_checkpoint_selection_uses_numbered_values(recording_console, monk
         )
     )
 
-    result = await _frontend().request_checkpoint_selection(view)
+    result = await _frontend().select_checkpoint(view)
 
     assert result == "000001-old"
     assert captured["title"] == "select rollback point"
@@ -267,9 +267,9 @@ async def test_rollback_scope_selection(recording_console, monkeypatch, selected
         captured["kwargs"] = kw
         return selected
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
 
-    result = await _frontend().request_rollback_scope()
+    result = await _frontend().select_rollback_scope()
 
     assert result == expected
     assert captured["title"] == "select rollback scope"
@@ -285,9 +285,9 @@ async def test_cancel_choice_returns_to_human(recording_console, monkeypatch):
     async def fake_select(self, *a, **kw):
         return "cancel_to_human"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     monkeypatch.setattr(
-        v2_frontend,
+        v2_adapter,
         "suppress_next_update_file_result_diff",
         lambda tool_name, arguments: calls.append((tool_name, arguments)),
     )
@@ -308,9 +308,9 @@ async def test_escape_cancel_choice_returns_to_human(recording_console, monkeypa
     async def fake_select(self, *a, **kw):
         return None
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     monkeypatch.setattr(
-        v2_frontend,
+        v2_adapter,
         "suppress_next_update_file_result_diff",
         lambda tool_name, arguments: calls.append((tool_name, arguments)),
     )
@@ -333,8 +333,8 @@ async def test_plan_review_reject_collects_feedback(recording_console, monkeypat
     async def fake_read(self, label="you"):
         return "  add retry logic  "
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "read_prompt", fake_read)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "read_prompt", fake_read)
 
     result = await _frontend().request_plan_review(
         PlanReviewRequest(plan_text="Plan\n1. Call API", version=1, request="ship")
@@ -356,7 +356,7 @@ async def test_plan_review_approve_does_not_cycle_tool_approval_mode(recording_c
         return "approve"
 
     frontend = _frontend()
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
 
     result = await frontend.request_plan_review(PlanReviewRequest(plan_text="Plan", version=2, request="ship"))
 
@@ -370,7 +370,7 @@ async def test_plan_review_explicit_cancel_returns_cancel(recording_console, mon
         assert kw["cancel_hint"] == "cancel"
         return "cancel"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
 
     result = await _frontend().request_plan_review(PlanReviewRequest(plan_text="Plan", version=2, request="ship"))
 
@@ -385,7 +385,7 @@ async def test_plan_review_escape_returns_cancel(recording_console, monkeypatch)
         assert kw["cancel_hint"] == "cancel"
         return None
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
 
     result = await _frontend().request_plan_review(PlanReviewRequest(plan_text="Plan", version=2, request="ship"))
 
@@ -404,7 +404,7 @@ async def test_user_question_single_choice_returns_structured_answer(recording_c
         assert choices[-1] == ("__custom__", "3 输入你的看法")
         return "low"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
@@ -442,7 +442,7 @@ async def test_user_question_compact_single_choice_returns_structured_answer(rec
         assert choices[-1] == ("__custom__", "3 输入你的看法")
         return "1"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
@@ -480,9 +480,9 @@ async def test_user_question_multiple_choice_and_custom_returns_structured_answe
         assert kwargs["echo_as_user_message"] is True
         return " also run smoke tests "
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_multi_select_prompt", fake_multi)
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_one_shot_prompt", fake_one_shot)
-    monkeypatch.setattr(v2_frontend.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_multi_select_prompt", fake_multi)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_one_shot_prompt", fake_one_shot)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
 
     result = await _frontend().request_user_questions(
         _invocation(
@@ -527,9 +527,9 @@ async def test_user_question_compact_multiple_choice_and_custom_returns_structur
     async def fake_one_shot(self, label, **kwargs):
         return " also run smoke tests "
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_multi_select_prompt", fake_multi)
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_one_shot_prompt", fake_one_shot)
-    monkeypatch.setattr(v2_frontend.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_multi_select_prompt", fake_multi)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_one_shot_prompt", fake_one_shot)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
 
     result = await _frontend().request_user_questions(
         _invocation(
@@ -560,7 +560,7 @@ async def test_user_question_adds_live_menu_leading_blank_after_first_question(m
         leading_blanks.append(kwargs["leading_blank"])
         return choices[0][0]
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
 
     result = await _frontend().request_user_questions(
         _invocation(
@@ -613,9 +613,9 @@ async def test_user_question_custom_choice_prompts_for_text(monkeypatch):
         assert kwargs["echo_as_user_message"] is True
         return "我更想先学后端"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_one_shot_prompt", fake_one_shot)
-    monkeypatch.setattr(v2_frontend.sys, "stdin", _TtyStdin())
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_one_shot_prompt", fake_one_shot)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
 
     result = await _frontend().request_user_questions(
         _invocation(
@@ -644,7 +644,7 @@ async def test_user_question_cancel_returns_unanswered(monkeypatch):
     async def fake_select(self, title, choices, *args, **kwargs):
         return None
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
@@ -670,7 +670,7 @@ async def test_update_file_approval_includes_diff(recording_console, monkeypatch
     async def fake_select(self, *a, **kw):
         return "approve"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
 
     invocation = ToolInvocation(
         tool_name="update_file",
@@ -692,7 +692,7 @@ async def test_write_file_approval_title_includes_path(recording_console, monkey
     async def fake_select(self, *a, **kw):
         return "approve"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
 
     invocation = ToolInvocation(
         tool_name="write_file",
@@ -719,7 +719,7 @@ async def test_approval_prefers_display_arguments_without_mutating_invocation(re
     async def fake_select(self, *a, **kw):
         return "approve"
 
-    monkeypatch.setattr(v2_frontend.TerminalFrontend, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     raw_path = "/tmp/runs/run_1/tool_outputs/bash-output.txt"
     display_path = "austere://tool-output/bash-output.txt"
     arguments = {"file_path": raw_path, "content": "body"}
@@ -729,7 +729,7 @@ async def test_approval_prefers_display_arguments_without_mutating_invocation(re
         run_id="run-1",
         node_id="tools",
     )
-    frontend = TerminalFrontend(
+    frontend = TerminalAdapter(
         PolicySet(),
         display_path_mapper=lambda path: display_path if path == raw_path else None,
     )

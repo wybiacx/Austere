@@ -20,6 +20,20 @@ class ApprovalMode(StrEnum):
     AUTO = "auto"
 
 
+APPROVAL_MODE_CYCLE = (ApprovalMode.MANUAL, ApprovalMode.FS_AUTO, ApprovalMode.AUTO)
+
+
+def approval_mode_label(mode: ApprovalMode) -> str:
+    if mode == ApprovalMode.FS_AUTO:
+        return "fs auto"
+    return mode.value
+
+
+def next_approval_mode(mode: ApprovalMode) -> ApprovalMode:
+    index = APPROVAL_MODE_CYCLE.index(mode)
+    return APPROVAL_MODE_CYCLE[(index + 1) % len(APPROVAL_MODE_CYCLE)]
+
+
 @dataclass(frozen=True)
 class PolicyResult:
     decision: PolicyDecision
@@ -71,7 +85,7 @@ class PolicySet:
         self.default_reason = default_reason
         # Session-level approval mode. ToolExecutor consults this only after
         # a rule has returned REQUIRE_APPROVAL, so DENY rules still win.
-        # Frontends flip this in response to the user (e.g. Shift+Tab) so the
+        # Sessions flip this in response to the user (e.g. Shift+Tab) so the
         # policy stays the single source of truth instead of a UI-layer global.
         if approval_mode is None:
             self.approval_mode = ApprovalMode.AUTO if auto_approve else ApprovalMode.MANUAL
@@ -94,6 +108,10 @@ class PolicySet:
         if self.approval_mode == ApprovalMode.FS_AUTO:
             return inv.risk in {RiskLevel.READS_FS, RiskLevel.WRITES_FS}
         return False
+
+    def cycle_approval_mode(self) -> ApprovalMode:
+        self.approval_mode = next_approval_mode(self.approval_mode)
+        return self.approval_mode
 
     def decide(self, inv: ToolInvocation) -> PolicyResult:
         for rule in self.rules:

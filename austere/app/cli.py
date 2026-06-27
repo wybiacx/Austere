@@ -34,13 +34,14 @@ from austere.app.config import (
 from austere.app.factory import InMemoryRunStore
 from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2
+from austere.app.session import AgentSession
 from austere.app.settings_file import load_settings
 from austere.core.llm import LLMRecordingConfig
 from austere.core.persistence import RunStore, SQLiteRunStore
 from austere.core.tools.flow.policy import build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging
-from austere.tui.frontend import TerminalFrontend
+from austere.tui.adapter import TerminalAdapter
 
 
 def _get_version() -> str:
@@ -236,7 +237,7 @@ async def _run(
     # a single owner here prevents the frontend and executor from ever
     # diverging on which PolicySet is "live".
     policy = build_default_tool_policy()
-    frontend = TerminalFrontend(policy)
+    adapter = TerminalAdapter(policy)
 
     settings = load_settings()
     # Selection precedence: --provider/--model > setting.json active > built-in deepseek.
@@ -256,13 +257,6 @@ async def _run(
     )
     model_name = llm_config["model_name"]
     reasoning_display = resolve_reasoning_display(llm_config)
-    frontend.set_status(
-        mode="react-v2",
-        model=model_name,
-        reasoning=reasoning_display,
-        mcp=bool(args.mcp_config),
-    )
-
     runtime = AgentRuntimeV2(
         llm_config=llm_config,
         policy=policy,
@@ -282,24 +276,32 @@ async def _run(
         resume_command_base=_resume_command_base(args),
         mcp_server_configs=load_mcp_server_configs(args.mcp_config) if args.mcp_config else None,
     )
-    frontend.remember_bash_prefix_callback = runtime.remember_bash_approval_prefix
-    frontend.display_path_mapper = runtime.resource_resolver.display_uri_for_path
+    adapter.remember_bash_prefix_callback = runtime.remember_bash_approval_prefix
+    adapter.display_path_mapper = runtime.resource_resolver.display_uri_for_path
     if runtime.bash_approval_prefix_store.last_error:
-        frontend.print_error(runtime.bash_approval_prefix_store.last_error)
+        adapter.print_error(runtime.bash_approval_prefix_store.last_error)
+    session = AgentSession(
+        runtime,
+        events=adapter,
+        interactions=adapter,
+        mode="react-v2",
+        model=model_name,
+        reasoning=reasoning_display,
+        mcp_enabled=bool(args.mcp_config),
+    )
     try:
         await runtime.start(
-            approval_callback=frontend.request_tool_approval,
-            user_question_callback=frontend.request_user_questions,
+            approval_callback=adapter.request_tool_approval,
+            user_question_callback=adapter.request_user_questions,
         )
         # The persistent input box + status bar live inside interactive_session:
         # it enters patch_stdout and starts the always-on prompt so output streams
         # above the prompt during execution. Non-TTY runs make this a no-op.
-        async with frontend.interactive_session():
-            # Derive the trust indicator from the resolved server args, not the raw
-            # CLI flag, so it stays truthful for default and custom-config runs alike.
-            frontend.set_status(trust=runtime.execution_trust_active())
-            frontend.print_banner(provider, model_name, mcp=bool(args.mcp_config), reasoning=reasoning_display)
-            await repl_v2(runtime, frontend, resume_run_id=args.resume)
+        async with adapter.interactive_session(session):
+            # interactive_session() binds the session, which already pushes the
+            # initial status to the toolbar — no need to recompute it here.
+            adapter.print_banner(provider, model_name, mcp=bool(args.mcp_config), reasoning=reasoning_display)
+            await repl_v2(session, adapter, resume_run_id=args.resume)
     finally:
         await runtime.close()
 
