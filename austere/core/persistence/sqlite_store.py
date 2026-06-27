@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from austere.core.context.history_store import HistoryItemKind
+from austere.core.instructions import InstructionBundle
 from austere.core.llm.messages import llm_message_text
 from austere.core.orchestration.metadata import GraphMetadata, require_graph_metadata
 from austere.core.persistence.checkpoint import CheckpointKind, RunCheckpoint, RunCheckpointRecord, WorkspaceMutation
@@ -58,6 +59,7 @@ class SQLiteRunStore:
         graph_name: str = "",
         graph_version: int = 1,
         graph_metadata: GraphMetadata | None = None,
+        runtime_instructions: InstructionBundle | None = None,
     ) -> None:
         validate_run_id(run.id)
         now = time.time()
@@ -72,6 +74,7 @@ class SQLiteRunStore:
             graph_name=graph_name,
             graph_version=graph_version,
             graph_metadata=metadata,
+            runtime_instructions=runtime_instructions,
             created_at=created_at,
             updated_at=now,
         )
@@ -142,6 +145,7 @@ class SQLiteRunStore:
         graph_name: str = "",
         graph_version: int = 1,
         graph_metadata: GraphMetadata | None = None,
+        runtime_instructions: InstructionBundle | None = None,
         summary: str = "",
         created_at: float | None = None,
     ) -> RunCheckpointRecord:
@@ -161,6 +165,7 @@ class SQLiteRunStore:
                 graph_metadata,
                 owner="SQLiteRunStore.save_run_checkpoint_marker graph_metadata",
             ),
+            runtime_instructions=runtime_instructions,
             summary=summary,
             created_at=created,
             snapshot_created_at=snapshot_created_at,

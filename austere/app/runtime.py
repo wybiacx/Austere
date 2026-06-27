@@ -270,6 +270,8 @@ class AgentRuntimeV2:
         self.history = self.run.history
         self.force_compact = False
         self._active_checkpoint_id = ""
+        if self._runtime_owned_instructions:
+            self.instructions = self._resolve_runtime_instructions()
 
     def _create_llm(self) -> object:
         recording = self.llm_recording
@@ -455,6 +457,7 @@ class AgentRuntimeV2:
             graph_name=graph_name,
             graph_version=graph_version,
             graph_metadata=self._snapshot_metadata(),
+            runtime_instructions=self._snapshot_runtime_instructions(),
         )
 
     def save_run(self, *, graph_name: str = "plannable_react", graph_version: int = 1) -> RunSnapshot:
@@ -479,6 +482,7 @@ class AgentRuntimeV2:
                     graph_name=graph_name,
                     graph_version=graph_version,
                     graph_metadata=self._snapshot_metadata(),
+                    runtime_instructions=self._snapshot_runtime_instructions(),
                 )
                 return
             else:
@@ -514,6 +518,7 @@ class AgentRuntimeV2:
                     graph_name=graph_name,
                     graph_version=graph_version,
                     graph_metadata=self._snapshot_metadata(),
+                    runtime_instructions=self._snapshot_runtime_instructions(),
                 )
             sequence = self._next_checkpoint_sequence(self.run.id)
             created_at = time.time()
@@ -525,6 +530,7 @@ class AgentRuntimeV2:
                 graph_name=graph_name,
                 graph_version=graph_version,
                 graph_metadata=self._snapshot_metadata(),
+                runtime_instructions=self._snapshot_runtime_instructions(),
                 summary=summary if summary is not None else self._checkpoint_summary_from_run(self.run),
                 created_at=created_at,
             )
@@ -622,6 +628,7 @@ class AgentRuntimeV2:
         if not result.applied:
             return result
         rollback_snapshot = replace(checkpoint.snapshot, updated_at=time.time())
+        self._restore_runtime_instructions(rollback_snapshot)
         self.run = restore_run(rollback_snapshot)
         self.history = self.run.history
         self.force_compact = False
@@ -727,6 +734,7 @@ class AgentRuntimeV2:
         snapshot = self.run_store.load(run_id)
         checkpoints = self.run_store.list_run_checkpoints(snapshot.run_id)
         snapshot = self._sync_loaded_snapshot_to_latest_rollback(snapshot, checkpoints)
+        self._restore_runtime_instructions(snapshot)
         self.run = restore_run(snapshot)
         self.history = self.run.history
         self.force_compact = False
@@ -784,13 +792,14 @@ class AgentRuntimeV2:
         return self.instructions.layers if self.instructions is not None else ()
 
     def refresh_runtime_instructions(self) -> None:
-        """Re-resolve runtime instruction sources for a new turn.
+        """Explicitly re-resolve runtime instruction sources.
 
-        The environment instruction captures the current date/timezone at
-        resolution time, so re-resolving each turn keeps ``current date`` fresh
-        across long-lived sessions (e.g. a REPL spanning midnight) and picks up
-        mid-session edits to project instruction files and memory. This does not
-        re-scan skill directories; that remains ``reload_skills``'s job.
+        Runtime-owned instruction bundles are normally captured when a new run
+        starts, persisted with that run, and restored across resume so the LLM
+        system prompt prefix remains cache-friendly and reproducible. This
+        method is an explicit maintenance/debug boundary for rebuilding the full
+        bundle from the current workspace state. It does not re-scan skill
+        directories; that remains ``reload_skills``'s job.
 
         No-op when the instruction bundle was supplied by the caller
         (``instructions=...``): that bundle is caller-owned and must not be
@@ -800,17 +809,33 @@ class AgentRuntimeV2:
             return
         self.instructions = self._resolve_runtime_instructions()
 
+    def _snapshot_runtime_instructions(self) -> InstructionBundle | None:
+        if not self._runtime_owned_instructions:
+            return None
+        return self.instructions
+
+    def _restore_runtime_instructions(self, snapshot: RunSnapshot) -> None:
+        if not self._runtime_owned_instructions or snapshot.runtime_instructions is None:
+            return
+        self.instructions = snapshot.runtime_instructions
+
     def reload_skills(self) -> None:
-        """Re-scan skill directories and rebuild the instruction bundle.
+        """Re-scan skill directories and refresh only the skill manifest layer.
 
         Refreshes the registry cache and the skill manifest so newly added or
         edited skills become visible to ``/skill``, the skill tool, and the LLM's
-        ``Available Skills`` list on the next turn (the graph reads
-        ``instruction_layers`` each turn). The instruction rebuild is skipped for
-        caller-owned bundles, matching ``refresh_runtime_instructions``."""
+        ``Available Skills`` list. Project, environment, memory, and shared tool
+        instruction layers are intentionally kept stable for the loaded run."""
 
         self.skill_registry.reload()
-        self.refresh_runtime_instructions()
+        if not self._runtime_owned_instructions or self.instructions is None:
+            return
+        manifest = skill_manifest_instruction(self.skill_registry.descriptors())
+        manifest_layer = manifest.to_prompt_layer() if manifest is not None else None
+        layers = tuple(layer for layer in self.instructions.layers if layer.name != "instructions.skills")
+        if manifest_layer is not None:
+            layers = (*layers, manifest_layer)
+        self.instructions = InstructionBundle(layers=layers, metadata=dict(self.instructions.metadata))
 
     def _resolve_runtime_instructions(self) -> InstructionBundle:
         cwd = self._instruction_cwd_path
@@ -1152,8 +1177,8 @@ class AgentRuntimeV2:
         Filesystem writes, shell, and web tools are denied in plan mode, so
         their usage guidance must stay out of the shared ``instruction_layers``
         (which the planner receives) and be appended to the react context only.
-        Skipped for caller-owned instruction bundles, matching
-        ``refresh_runtime_instructions``.
+        Skipped for caller-owned instruction bundles, matching runtime-owned
+        instruction handling.
         """
         if not self._runtime_owned_instructions:
             return ()

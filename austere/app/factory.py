@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 from austere.app.config import resolve_config, resolve_provider_model_selection, resolve_runtime_settings
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.settings_file import load_settings
+from austere.core.instructions import InstructionBundle
 from austere.core.orchestration.metadata import require_graph_metadata
 from austere.core.persistence import (
     GraphMetadata,
@@ -24,6 +25,8 @@ from austere.core.persistence import (
     WorkspaceMutation,
     snapshot_run,
 )
+from austere.core.persistence.checkpoint import CheckpointKind
+from austere.core.runtime.run import Run
 from austere.core.tools.flow.policy import ApprovalMode, build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
 
@@ -74,11 +77,12 @@ class InMemoryRunStore(IncrementalRunStore):
 
     def save_checkpoint(
         self,
-        run,
+        run: Run,
         *,
         graph_name: str = "",
         graph_version: int = 1,
         graph_metadata: GraphMetadata | None = None,
+        runtime_instructions: InstructionBundle | None = None,
     ) -> None:
         existing = self._snapshots.get(run.id)
         self.save(
@@ -87,6 +91,7 @@ class InMemoryRunStore(IncrementalRunStore):
                 graph_name=graph_name,
                 graph_version=graph_version,
                 graph_metadata=graph_metadata,
+                runtime_instructions=runtime_instructions,
                 created_at=existing.created_at if existing is not None else None,
             )
         )
@@ -125,14 +130,15 @@ class InMemoryRunStore(IncrementalRunStore):
 
     def save_run_checkpoint_marker(
         self,
-        run,
+        run: Run,
         *,
         checkpoint_id: str,
         sequence: int,
-        kind,
+        kind: CheckpointKind,
         graph_name: str = "",
         graph_version: int = 1,
         graph_metadata: GraphMetadata | None = None,
+        runtime_instructions: InstructionBundle | None = None,
         summary: str = "",
         created_at: float | None = None,
     ) -> RunCheckpointRecord:
@@ -149,6 +155,7 @@ class InMemoryRunStore(IncrementalRunStore):
                 graph_name=graph_name,
                 graph_version=graph_version,
                 graph_metadata=metadata,
+                runtime_instructions=runtime_instructions,
                 created_at=existing.created_at if existing is not None else created,
                 updated_at=created,
             ),

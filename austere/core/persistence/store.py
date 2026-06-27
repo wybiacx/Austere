@@ -36,6 +36,7 @@ from austere.core.tools.flow.journal import (
 RunStatus = Literal["done", "waiting", "incomplete", "corrupted"]
 
 if TYPE_CHECKING:
+    from austere.core.instructions import InstructionBundle
     from austere.core.runtime.run import Run
 
 
@@ -91,6 +92,7 @@ class IncrementalRunStore(RunStore, Protocol):
         graph_name: str = "",
         graph_version: int = 1,
         graph_metadata: GraphMetadata | None = None,
+        runtime_instructions: InstructionBundle | None = None,
     ) -> None: ...
 
     def save_run_checkpoint_marker(
@@ -103,6 +105,7 @@ class IncrementalRunStore(RunStore, Protocol):
         graph_name: str = "",
         graph_version: int = 1,
         graph_metadata: GraphMetadata | None = None,
+        runtime_instructions: InstructionBundle | None = None,
         summary: str = "",
         created_at: float | None = None,
     ) -> RunCheckpointRecord: ...

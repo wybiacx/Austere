@@ -9,13 +9,16 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
+from austere.core.instructions import InstructionBundle
 from austere.core.orchestration.metadata import GraphMetadata
 from austere.core.persistence.checkpoint import CheckpointKind, RunCheckpoint, RunCheckpointRecord, WorkspaceMutation
 from austere.core.persistence.codec import (
+    _decode_instruction_bundle,
     _decode_tool_result,
     _encode_artifact,
     _encode_event,
     _encode_history_item,
+    _encode_instruction_bundle,
     _encode_run_state,
     _encode_step,
     _encode_tool_result,
@@ -24,7 +27,11 @@ from austere.core.persistence.codec import (
 from austere.core.persistence.errors import SnapshotVersionError
 from austere.core.persistence.event_policy import is_durable_event
 from austere.core.persistence.object_store import ContentObjectStore
-from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot, SnapshotGraph
+from austere.core.persistence.snapshot import (
+    SNAPSHOT_SCHEMA_VERSION,
+    RunSnapshot,
+    SnapshotGraph,
+)
 from austere.core.persistence.store import (
     _decode_workspace_mutation,
     _encode_workspace_mutation,
@@ -68,6 +75,7 @@ class RunDataStore:
                 graph_name=snapshot.graph.name,
                 graph_version=snapshot.graph.version,
                 graph_metadata=snapshot.graph.metadata,
+                runtime_instructions=snapshot.runtime_instructions,
                 created_at=snapshot.created_at,
                 updated_at=snapshot.updated_at,
             )
@@ -84,6 +92,7 @@ class RunDataStore:
         graph_metadata: GraphMetadata,
         created_at: float,
         updated_at: float,
+        runtime_instructions: InstructionBundle | None = None,
     ) -> None:
         with self._connection() as conn:
             self._upsert_meta(
@@ -92,6 +101,7 @@ class RunDataStore:
                 graph_name=graph_name,
                 graph_version=graph_version,
                 graph_metadata=graph_metadata,
+                runtime_instructions=runtime_instructions,
                 created_at=created_at,
                 updated_at=updated_at,
             )
@@ -117,6 +127,7 @@ class RunDataStore:
             steps = self._load_ref_entities(conn, "current_step_refs", self._step_from_row)
             self._attach_events(conn, "current_event_refs", steps)
             events = self._load_events(conn, "current_event_refs", scope="run")
+            runtime_instructions = self._load_runtime_instructions(conn, meta["runtime_instructions_hash"])
         return RunSnapshot(
             schema_version=schema_version,
             run_id=self.run_id,
@@ -132,6 +143,7 @@ class RunDataStore:
             artifacts=artifacts,
             steps=steps,
             events=events,
+            runtime_instructions=runtime_instructions,
         )
 
     def save_run_checkpoint(self, checkpoint: RunCheckpoint) -> None:
@@ -148,6 +160,7 @@ class RunDataStore:
                 graph_version=checkpoint.snapshot.graph.version,
                 graph_metadata=checkpoint.graph_metadata,
                 snapshot_graph_metadata=checkpoint.snapshot.graph.metadata,
+                snapshot_runtime_instructions=checkpoint.snapshot.runtime_instructions,
                 snapshot_created_at=checkpoint.snapshot.created_at,
                 snapshot_updated_at=checkpoint.snapshot.updated_at,
                 state_hash=state_hash,
@@ -174,6 +187,7 @@ class RunDataStore:
         summary: str,
         created_at: float,
         snapshot_created_at: float,
+        runtime_instructions: InstructionBundle | None = None,
     ) -> RunCheckpointRecord:
         with self._connection() as conn:
             state_hash = self._upsert_state(conn, _encode_run_state(run.state))
@@ -188,6 +202,7 @@ class RunDataStore:
                 graph_version=graph_version,
                 graph_metadata=graph_metadata,
                 snapshot_graph_metadata=graph_metadata,
+                snapshot_runtime_instructions=runtime_instructions,
                 snapshot_created_at=snapshot_created_at,
                 snapshot_updated_at=created_at,
                 state_hash=state_hash,
@@ -250,6 +265,7 @@ class RunDataStore:
             )
             self._attach_events(conn, "checkpoint_event_refs", steps, checkpoint_id=checkpoint_id)
             events = self._load_events(conn, "checkpoint_event_refs", scope="run", checkpoint_id=checkpoint_id)
+            runtime_instructions = self._load_runtime_instructions(conn, row["snapshot_runtime_instructions_hash"])
         snapshot = RunSnapshot(
             schema_version=SNAPSHOT_SCHEMA_VERSION,
             run_id=self.run_id,
@@ -265,6 +281,7 @@ class RunDataStore:
             artifacts=artifacts,
             steps=steps,
             events=events,
+            runtime_instructions=runtime_instructions,
         )
         return RunCheckpoint(
             checkpoint_id=checkpoint_id,
@@ -609,14 +626,16 @@ class RunDataStore:
         conn.execute(
             """
             INSERT INTO run_meta (
-                run_id, schema_version, graph_name, graph_version, graph_metadata_json, created_at, updated_at
+                run_id, schema_version, graph_name, graph_version, graph_metadata_json,
+                runtime_instructions_hash, created_at, updated_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(run_id) DO UPDATE SET
                 schema_version=excluded.schema_version,
                 graph_name=excluded.graph_name,
                 graph_version=excluded.graph_version,
                 graph_metadata_json=excluded.graph_metadata_json,
+                runtime_instructions_hash=excluded.runtime_instructions_hash,
                 created_at=excluded.created_at,
                 updated_at=excluded.updated_at
             """,
@@ -626,6 +645,7 @@ class RunDataStore:
                 values["graph_name"],
                 values["graph_version"],
                 _json_dump(values["graph_metadata"].to_dict()),
+                self._upsert_runtime_instructions(conn, values.get("runtime_instructions")),
                 values["created_at"],
                 values["updated_at"],
             ),
@@ -638,6 +658,40 @@ class RunDataStore:
             (entity_hash, _json_dump(state)),
         )
         return entity_hash
+
+    def _upsert_runtime_instructions(
+        self,
+        conn: sqlite3.Connection,
+        bundle: InstructionBundle | None,
+    ) -> str | None:
+        if bundle is None:
+            return None
+        encoded = _encode_instruction_bundle(bundle)
+        instruction_hash = _stable_hash({"kind": "runtime_instructions", "content": encoded})
+        conn.execute(
+            """
+            INSERT INTO runtime_instruction_entities (instruction_hash, instruction_json)
+            VALUES (?, ?)
+            ON CONFLICT(instruction_hash) DO NOTHING
+            """,
+            (instruction_hash, _json_dump(encoded)),
+        )
+        return instruction_hash
+
+    def _load_runtime_instructions(
+        self,
+        conn: sqlite3.Connection,
+        instruction_hash: Any,
+    ) -> InstructionBundle | None:
+        if not instruction_hash:
+            return None
+        row = conn.execute(
+            "SELECT instruction_json FROM runtime_instruction_entities WHERE instruction_hash = ?",
+            (str(instruction_hash),),
+        ).fetchone()
+        if row is None:
+            raise SnapshotVersionError(f"missing runtime instruction entity: {instruction_hash}")
+        return _decode_instruction_bundle(_json_load(row["instruction_json"], {}))
 
     def _set_current_state(self, conn: sqlite3.Connection, state_hash: str) -> None:
         conn.execute("DELETE FROM current_state")
@@ -748,9 +802,10 @@ class RunDataStore:
             INSERT INTO run_checkpoints (
                 checkpoint_id, sequence, kind, created_at, summary, graph_name, graph_version,
                 graph_metadata_json, snapshot_graph_metadata_json, snapshot_created_at,
+                snapshot_runtime_instructions_hash,
                 snapshot_updated_at, state_hash
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(checkpoint_id) DO UPDATE SET
                 sequence=excluded.sequence,
                 kind=excluded.kind,
@@ -761,6 +816,7 @@ class RunDataStore:
                 graph_metadata_json=excluded.graph_metadata_json,
                 snapshot_graph_metadata_json=excluded.snapshot_graph_metadata_json,
                 snapshot_created_at=excluded.snapshot_created_at,
+                snapshot_runtime_instructions_hash=excluded.snapshot_runtime_instructions_hash,
                 snapshot_updated_at=excluded.snapshot_updated_at,
                 state_hash=excluded.state_hash
             """,
@@ -775,6 +831,7 @@ class RunDataStore:
                 _json_dump(values["graph_metadata"].to_dict()),
                 _json_dump(values["snapshot_graph_metadata"].to_dict()),
                 values["snapshot_created_at"],
+                self._upsert_runtime_instructions(conn, values.get("snapshot_runtime_instructions")),
                 values["snapshot_updated_at"],
                 values["state_hash"],
             ),
@@ -929,6 +986,18 @@ class RunDataStore:
             )
             """
         )
+        conn.execute(
+            """
+            DELETE FROM runtime_instruction_entities
+            WHERE instruction_hash NOT IN (
+                SELECT runtime_instructions_hash FROM run_meta WHERE runtime_instructions_hash IS NOT NULL
+                UNION
+                SELECT snapshot_runtime_instructions_hash
+                FROM run_checkpoints
+                WHERE snapshot_runtime_instructions_hash IS NOT NULL
+            )
+            """
+        )
 
     def _append_invocation_event(
         self,
@@ -988,8 +1057,13 @@ class RunDataStore:
                     graph_name TEXT NOT NULL,
                     graph_version INTEGER NOT NULL,
                     graph_metadata_json TEXT NOT NULL,
+                    runtime_instructions_hash TEXT,
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS runtime_instruction_entities (
+                    instruction_hash TEXT PRIMARY KEY,
+                    instruction_json TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS state_entities (
                     entity_hash TEXT PRIMARY KEY,
@@ -1065,6 +1139,7 @@ class RunDataStore:
                     graph_metadata_json TEXT NOT NULL,
                     snapshot_graph_metadata_json TEXT NOT NULL,
                     snapshot_created_at REAL NOT NULL,
+                    snapshot_runtime_instructions_hash TEXT,
                     snapshot_updated_at REAL NOT NULL,
                     state_hash TEXT NOT NULL REFERENCES state_entities(entity_hash)
                 );

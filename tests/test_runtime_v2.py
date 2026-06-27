@@ -128,12 +128,10 @@ async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path)
     assert llm_text(window.llm_messages[1]) == "hello"
 
 
-def test_refresh_runtime_instructions_picks_up_a_new_current_date(monkeypatch, tmp_path):
-    # Regression: instruction_layers used to be cached at startup, so a long-lived
-    # session crossing midnight kept a stale `current date`. refresh_runtime_instructions()
-    # must re-resolve the environment layer so the date is fresh each turn.
+def test_runtime_instructions_stay_stable_within_loaded_run(monkeypatch, tmp_path):
     import austere.core.instructions.sources as sources
 
+    (tmp_path / "AGENTS.md").write_text("Project rule: initial.", encoding="utf-8")
     monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-01")
     runtime = AgentRuntimeV2(
         llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
@@ -141,19 +139,265 @@ def test_refresh_runtime_instructions_picks_up_a_new_current_date(monkeypatch, t
         mcp_workspace=[str(tmp_path)],
     )
 
-    runtime.refresh_runtime_instructions()
     rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
     assert "current date: 2099-01-01" in rendered
+    assert "Project rule: initial." in rendered
 
     monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-02")
+    (tmp_path / "AGENTS.md").write_text("Project rule: changed mid-run.", encoding="utf-8")
+    runtime.begin_turn("continue")
+
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+    assert "current date: 2099-01-01" in rendered
+    assert "Project rule: initial." in rendered
+    assert "2099-01-02" not in rendered
+    assert "changed mid-run" not in rendered
+
+
+def test_clear_history_starts_new_run_with_refreshed_runtime_instructions(monkeypatch, tmp_path):
+    import austere.core.instructions.sources as sources
+
+    (tmp_path / "AGENTS.md").write_text("Project rule: initial.", encoding="utf-8")
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-01")
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+    )
+    first_run_id = runtime.run.id
+
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-02")
+    (tmp_path / "AGENTS.md").write_text("Project rule: after clear.", encoding="utf-8")
+    runtime.clear_history()
+
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+    assert runtime.run.id != first_run_id
+    assert "current date: 2099-01-02" in rendered
+    assert "Project rule: after clear." in rendered
+    assert "2099-01-01" not in rendered
+    assert "Project rule: initial." not in rendered
+
+
+def test_load_run_restores_captured_runtime_instructions(monkeypatch, tmp_path):
+    import austere.core.instructions.sources as sources
+
+    (tmp_path / "AGENTS.md").write_text("Project rule: initial.", encoding="utf-8")
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-01")
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+    )
+    runtime.run.state.current_node = "llm"
+    runtime.run.state.done = False
+    saved = runtime.save_run()
+
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-02")
+    (tmp_path / "AGENTS.md").write_text("Project rule: changed before resume.", encoding="utf-8")
+    restored = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+    )
+    restored.load_run(saved.run_id)
+
+    rendered = "\n".join(layer.content for layer in restored.instruction_layers)
+    assert "current date: 2099-01-01" in rendered
+    assert "Project rule: initial." in rendered
+    assert "2099-01-02" not in rendered
+    assert "changed before resume" not in rendered
+
+
+def test_load_legacy_run_keeps_current_runtime_instructions(monkeypatch, tmp_path):
+    import austere.core.instructions.sources as sources
+
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-02")
+    (tmp_path / "AGENTS.md").write_text("Project rule: current legacy fallback.", encoding="utf-8")
+    restored = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+    )
+    legacy = Run(id="run_legacy_runtime_instructions", history=HistoryStore())
+    legacy.state.current_node = "llm"
+    legacy.state.done = False
+    restored.run_store.save(snapshot_run(legacy, graph_name="plannable_react"))
+
+    restored.load_run(legacy.id)
+
+    rendered = "\n".join(layer.content for layer in restored.instruction_layers)
+    assert "current date: 2099-01-02" in rendered
+    assert "Project rule: current legacy fallback." in rendered
+
+
+@pytest.mark.asyncio
+async def test_react_execution_does_not_refresh_runtime_instructions(monkeypatch, tmp_path):
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+    )
+    runtime.model_router = SingleModelRouter(FinalOnlyLLM())
+    runtime.executor = ToolExecutor(LocalToolProvider())
+
+    def fail_refresh():
+        raise AssertionError("runtime instructions must stay stable within a loaded run")
+
+    monkeypatch.setattr(runtime, "refresh_runtime_instructions", fail_refresh)
+
+    await run_react_v2(runtime, "hello")
+
+    messages = list(runtime.history.items(kind=HistoryItemKind.MESSAGE))
+    assert llm_text(messages[-1].content) == "ok"
+
+
+@pytest.mark.asyncio
+async def test_resume_react_execution_uses_restored_runtime_instructions(monkeypatch, tmp_path):
+    import austere.core.instructions.sources as sources
+
+    (tmp_path / "AGENTS.md").write_text("Project rule: initial.", encoding="utf-8")
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-01")
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+    )
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "resume this"}))
+    runtime.run.state.current_node = "llm"
+    runtime.run.state.done = False
+    saved = runtime.save_run()
+
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-02")
+    (tmp_path / "AGENTS.md").write_text("Project rule: changed before resume.", encoding="utf-8")
+    restored = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+    )
+    restored.model_router = SingleModelRouter(FinalOnlyLLM())
+    restored.executor = ToolExecutor(LocalToolProvider())
+    restored.load_run(saved.run_id)
+
+    def fail_refresh():
+        raise AssertionError("resume must use run-captured runtime instructions")
+
+    monkeypatch.setattr(restored, "refresh_runtime_instructions", fail_refresh)
+
+    await resume_react_v2(restored)
+
+    rendered = "\n".join(layer.content for layer in restored.instruction_layers)
+    assert "current date: 2099-01-01" in rendered
+    assert "Project rule: initial." in rendered
+    assert "2099-01-02" not in rendered
+    assert "changed before resume" not in rendered
+
+
+def test_explicit_refresh_runtime_instructions_picks_up_current_workspace_state(monkeypatch, tmp_path):
+    import austere.core.instructions.sources as sources
+
+    (tmp_path / "AGENTS.md").write_text("Project rule: initial.", encoding="utf-8")
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-01")
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+    )
+
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-02")
+    (tmp_path / "AGENTS.md").write_text("Project rule: refreshed.", encoding="utf-8")
     runtime.refresh_runtime_instructions()
+
     rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
     assert "current date: 2099-01-02" in rendered
+    assert "Project rule: refreshed." in rendered
     assert "2099-01-01" not in rendered
+    assert "Project rule: initial." not in rendered
+
+
+def test_reload_skills_only_refreshes_skill_manifest_layer(monkeypatch, tmp_path):
+    import austere.core.instructions.sources as sources
+
+    (tmp_path / "AGENTS.md").write_text("Project rule: initial.", encoding="utf-8")
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-01")
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+    )
+    before_non_skill = tuple(layer for layer in runtime.instruction_layers if layer.name != "instructions.skills")
+
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-02")
+    (tmp_path / "AGENTS.md").write_text("Project rule: changed mid-run.", encoding="utf-8")
+    skill_dir = tmp_path / ".austere" / "skills" / "project-skill"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: project-skill\ndescription: project skill visible after reload\n---\nUse it.\n",
+        encoding="utf-8",
+    )
+
+    runtime.reload_skills()
+
+    after_non_skill = tuple(layer for layer in runtime.instruction_layers if layer.name != "instructions.skills")
+    assert after_non_skill == before_non_skill
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+    assert "project-skill: project skill visible after reload" in rendered
+    assert "current date: 2099-01-01" in rendered
+    assert "Project rule: initial." in rendered
+    assert "2099-01-02" not in rendered
+    assert "changed mid-run" not in rendered
+
+
+def test_reload_skills_after_resume_only_refreshes_skill_manifest_layer(monkeypatch, tmp_path):
+    import austere.core.instructions.sources as sources
+
+    (tmp_path / "AGENTS.md").write_text("Project rule: initial.", encoding="utf-8")
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-01")
+    runtime = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+    )
+    runtime.run.state.current_node = "llm"
+    runtime.run.state.done = False
+    saved = runtime.save_run()
+
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-02")
+    (tmp_path / "AGENTS.md").write_text("Project rule: changed before resume.", encoding="utf-8")
+    restored = AgentRuntimeV2(
+        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+    )
+    restored.load_run(saved.run_id)
+    before_non_skill = tuple(layer for layer in restored.instruction_layers if layer.name != "instructions.skills")
+    skill_dir = tmp_path / ".austere" / "skills" / "resumed-skill"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: resumed-skill\ndescription: visible after resume reload\n---\nUse it.\n",
+        encoding="utf-8",
+    )
+
+    restored.reload_skills()
+
+    after_non_skill = tuple(layer for layer in restored.instruction_layers if layer.name != "instructions.skills")
+    assert after_non_skill == before_non_skill
+    rendered = "\n".join(layer.content for layer in restored.instruction_layers)
+    assert "resumed-skill: visible after resume reload" in rendered
+    assert "current date: 2099-01-01" in rendered
+    assert "Project rule: initial." in rendered
+    assert "2099-01-02" not in rendered
+    assert "changed before resume" not in rendered
 
 
 def test_refresh_runtime_instructions_preserves_caller_owned_bundle(tmp_path):
-    # A caller-provided bundle is owned by the caller; per-turn refresh must not
+    # A caller-provided bundle is owned by the caller; explicit refresh must not
     # replace it with workspace-discovered environment/project/memory layers.
     (tmp_path / "AGENTS.md").write_text("Project rule: keep CLI stable.", encoding="utf-8")
     custom = InstructionBundle()

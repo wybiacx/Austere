@@ -10,6 +10,7 @@ from austere.core.artifacts import Artifact, ArtifactRef, InMemoryArtifactStore
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
+from austere.core.instructions import InstructionBundle
 from austere.core.llm.messages import (
     ContentBlock,
     ImageBlock,
@@ -22,7 +23,12 @@ from austere.core.llm.messages import (
 )
 from austere.core.orchestration.metadata import GraphMetadata, require_graph_metadata
 from austere.core.persistence.errors import SnapshotVersionError
-from austere.core.persistence.snapshot import SNAPSHOT_SCHEMA_VERSION, RunSnapshot, SnapshotGraph
+from austere.core.persistence.snapshot import (
+    SNAPSHOT_SCHEMA_VERSION,
+    RunSnapshot,
+    SnapshotGraph,
+)
+from austere.core.prompts.model import PromptLayer
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.interrupts import TRANSIENT_STATE_KEYS
 from austere.core.runtime.run import Run, RunState
@@ -57,6 +63,7 @@ def snapshot_run(
     graph_name: str = "",
     graph_version: int = 1,
     graph_metadata: GraphMetadata | None = None,
+    runtime_instructions: InstructionBundle | None = None,
     created_at: float | None = None,
     updated_at: float | None = None,
 ) -> RunSnapshot:
@@ -86,6 +93,7 @@ def snapshot_run(
         ],
         steps=[_encode_step(step) for step in run.state.steps],
         events=[_encode_event(event) for event in graph_events],
+        runtime_instructions=runtime_instructions,
     )
 
 
@@ -121,7 +129,7 @@ def restore_run(snapshot: RunSnapshot | dict[str, Any]) -> Run:
 
 
 def snapshot_to_dict(snapshot: RunSnapshot) -> dict[str, Any]:
-    return {
+    data = {
         "schema_version": snapshot.schema_version,
         "run_id": snapshot.run_id,
         "graph": {
@@ -137,6 +145,9 @@ def snapshot_to_dict(snapshot: RunSnapshot) -> dict[str, Any]:
         "steps": snapshot.steps,
         "events": snapshot.events,
     }
+    if snapshot.runtime_instructions is not None:
+        data["runtime_instructions"] = _encode_instruction_bundle(snapshot.runtime_instructions)
+    return data
 
 
 def snapshot_from_dict(data: dict[str, Any]) -> RunSnapshot:
@@ -159,6 +170,87 @@ def snapshot_from_dict(data: dict[str, Any]) -> RunSnapshot:
         artifacts=list(data.get("artifacts") or []),
         steps=list(data.get("steps") or []),
         events=list(data.get("events") or []),
+        runtime_instructions=_decode_instruction_bundle(data["runtime_instructions"])
+        if "runtime_instructions" in data
+        else None,
+    )
+
+
+def _encode_instruction_bundle(bundle: InstructionBundle) -> dict[str, Any]:
+    return {
+        "layers": [
+            {
+                "name": layer.name,
+                "role": layer.role,
+                "content": layer.content,
+                "priority": layer.priority,
+                "source": layer.source,
+                "tags": sorted(layer.tags),
+            }
+            for layer in bundle.layers
+        ],
+        "metadata": _encode_instruction_metadata(dict(bundle.metadata)),
+    }
+
+
+def _decode_instruction_bundle(data: Any) -> InstructionBundle:
+    if not isinstance(data, dict):
+        raise SnapshotVersionError("runtime_instructions must be an object")
+    if "layers" not in data:
+        raise SnapshotVersionError("runtime_instructions.layers is required")
+    raw_layers = data.get("layers", [])
+    if not isinstance(raw_layers, list):
+        raise SnapshotVersionError("runtime_instructions.layers must be a list")
+    layers = tuple(_decode_prompt_layer(layer) for layer in raw_layers)
+    metadata = data.get("metadata", {})
+    if not isinstance(metadata, dict):
+        raise SnapshotVersionError("runtime_instructions.metadata must be an object")
+    return InstructionBundle(layers=layers, metadata=metadata)
+
+
+def _encode_instruction_metadata(value: Any, *, path: str = "runtime_instructions.metadata") -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, list):
+        return [_encode_instruction_metadata(item, path=f"{path}[]") for item in value]
+    if isinstance(value, dict):
+        encoded: dict[str, Any] = {}
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise SnapshotVersionError(f"{path} keys must be strings")
+            encoded[key] = _encode_instruction_metadata(item, path=f"{path}.{key}")
+        return encoded
+    raise SnapshotVersionError(f"{path} contains non-JSON value: {type(value).__name__}")
+
+
+def _decode_prompt_layer(data: Any) -> PromptLayer:
+    if not isinstance(data, dict):
+        raise SnapshotVersionError("runtime_instructions.layers[] must be an object")
+    name = data.get("name")
+    role = data.get("role")
+    content = data.get("content")
+    source = data.get("source", "")
+    priority = data.get("priority", 0)
+    tags = data.get("tags", [])
+    if not isinstance(name, str):
+        raise SnapshotVersionError("runtime_instructions layer name must be a string")
+    if role not in {"system", "user"}:
+        raise SnapshotVersionError("runtime_instructions layer role must be 'system' or 'user'")
+    if not isinstance(content, str):
+        raise SnapshotVersionError("runtime_instructions layer content must be a string")
+    if not isinstance(source, str):
+        raise SnapshotVersionError("runtime_instructions layer source must be a string")
+    if not isinstance(priority, int):
+        raise SnapshotVersionError("runtime_instructions layer priority must be an int")
+    if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
+        raise SnapshotVersionError("runtime_instructions layer tags must be a list[str]")
+    return PromptLayer(
+        name=name,
+        role=role,
+        content=content,
+        priority=priority,
+        source=source,
+        tags=frozenset(tags),
     )
 
 

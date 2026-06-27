@@ -9,6 +9,7 @@ from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
+from austere.core.instructions import InstructionBundle
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
 from austere.core.llm.messages import (
     ImageBlock,
@@ -28,10 +29,12 @@ from austere.core.persistence import (
     SQLiteToolInvocationJournal,
     WorkspaceMutation,
     restore_run,
+    snapshot_from_dict,
     snapshot_run,
     snapshot_to_dict,
 )
 from austere.core.persistence.snapshot import RunSnapshot
+from austere.core.prompts.model import PromptLayer
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.run import Run
@@ -172,6 +175,73 @@ def test_m5_snapshot_serializes_history_metadata_as_dict():
         "run_id": "run_legacy",
     }
     assert restored_item.metadata == HistoryMetadata(run_id="run_legacy", node_id="llm", step_id="step_legacy")
+
+
+def test_m5_snapshot_runtime_instructions_round_trip():
+    instructions = InstructionBundle(
+        layers=(
+            PromptLayer(
+                name="instructions.environment",
+                role="system",
+                content="current date: 2099-01-01",
+                priority=10,
+                source="runtime",
+                tags=frozenset({"instructions", "environment"}),
+            ),
+        ),
+        metadata={"workspace": "/tmp/project"},
+    )
+    snapshot = snapshot_run(
+        Run(id="run_instructions", history=HistoryStore()),
+        graph_name="react",
+        runtime_instructions=instructions,
+    )
+
+    encoded = snapshot_to_dict(snapshot)
+    restored = snapshot_from_dict(encoded)
+
+    assert encoded["schema_version"] == 5
+    assert encoded["runtime_instructions"]["layers"][0]["tags"] == ["environment", "instructions"]
+    assert restored.runtime_instructions == instructions
+
+
+def test_m5_snapshot_runtime_instructions_are_optional():
+    snapshot = snapshot_run(Run(id="run_no_instructions", history=HistoryStore()), graph_name="react")
+    encoded = snapshot_to_dict(snapshot)
+    encoded.pop("runtime_instructions", None)
+
+    restored = snapshot_from_dict(encoded)
+
+    assert restored.runtime_instructions is None
+
+
+def test_m5_snapshot_rejects_invalid_runtime_instruction_metadata():
+    instructions = InstructionBundle(
+        layers=(
+            PromptLayer(
+                name="instructions.environment",
+                role="system",
+                content="content",
+            ),
+        ),
+        metadata={"path": object()},
+    )
+    snapshot = snapshot_run(
+        Run(id="run_bad_instruction_metadata", history=HistoryStore()),
+        graph_name="react",
+        runtime_instructions=instructions,
+    )
+
+    with pytest.raises(SnapshotVersionError, match="non-JSON value"):
+        snapshot_to_dict(snapshot)
+
+
+def test_m5_snapshot_rejects_malformed_runtime_instructions():
+    encoded = snapshot_to_dict(snapshot_run(Run(id="run_bad_runtime_instructions", history=HistoryStore())))
+    encoded["runtime_instructions"] = {}
+
+    with pytest.raises(SnapshotVersionError, match="runtime_instructions.layers is required"):
+        snapshot_from_dict(encoded)
 
 
 def test_m5_snapshot_drops_transient_user_stop_but_keeps_cancel_reason():

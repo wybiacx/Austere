@@ -189,9 +189,6 @@ async def _run_current_react(
     events: RunEventSink,
     interactions: UserInteractionPort,
 ) -> None:
-    # Re-resolve instruction sources so the environment layer's current date and
-    # any mid-session project/memory edits are fresh for this turn.
-    runtime.refresh_runtime_instructions()
     llm_context, compact_context = runtime.build_context_builders()
     runtime.executor.user_question_callback = interactions.request_user_questions
     graph = build_plannable_react_graph(
