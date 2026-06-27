@@ -28,7 +28,7 @@ austere/app/events    # RunEventSink + null event sink
 austere/app/interactions # user interaction ports + deny defaults
 austere/app/session   # AgentSession command/query protocol
 austere/app/views     # typed slash-command view models
-austere/tui/          # terminal frontend and renderers
+austere/tui/          # terminal adapter and renderers
 ```
 
 - Runtime, graph, context, tools, LLM, MCP, resources, artifacts, persistence, and skills belong under `austere/core/`.

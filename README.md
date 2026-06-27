@@ -153,7 +153,7 @@ host 模式默认启用内建 `safe`（`web_search`）、`filesystem`（read/wri
 
 ## Python SDK
 
-Headless 嵌入优先使用公共 SDK，不需手动装配 runtime / frontend / policy / run store：
+Headless 嵌入优先使用公共 SDK，不需手动装配 runtime / session / policy / run store：
 
 ```python
 import austere

@@ -41,7 +41,7 @@ Plannable ReAct:  plan_draft -> [plan_tools|plan_review],
 Ordinary CLI input follows the ReAct path. `@planner <task>` and
 `/plan <task>` call `AgentRuntimeV2.begin_plan_turn()`, start at `plan_draft`,
 may ask user questions through the `ask_user_question` tool, and require
-frontend review before execution. `austere.core.agents` exposes both
+user review before execution. `austere.core.agents` exposes both
 `build_react_graph` and `build_plannable_react_graph`.
 
 ## Prompt And Instructions
@@ -102,7 +102,7 @@ For raw record/replay details, see `doc/llm_record_replay.md`.
 ## SDK API
 
 External embedding should prefer `austere.ask` / `austere.Client` over direct
-`AgentRuntimeV2` / runner / frontend assembly:
+`AgentRuntimeV2` / runner / `AgentSession` assembly:
 
 ```python
 import austere
@@ -239,7 +239,7 @@ not graph completion: snapshots show `done=False` and `current_node="human"`.
 `/resume` continues executable incomplete runs, but waiting runs need the next
 ordinary user message. `AgentRuntimeV2.begin_turn()` marks `human_input_ready`
 and resumes through `human -> gate`. Bare `/resume` first continues the current
-loaded run when `runtime.can_resume()` is true; otherwise it shows frontend
+loaded run when `runtime.can_resume()` is true; otherwise it shows a
 selection of resumable saved runs for the current workspace.
 
 For plan mode, planner tool calls either inspect read-only context or ask user
