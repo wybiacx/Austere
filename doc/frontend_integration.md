@@ -1,0 +1,133 @@
+# GUI / WebUI 集成边界
+
+本文记录未来 GUI、WebUI、IDE 插件或其他非终端前端接入 Austere runtime 时应遵守的边界。目标是让新前端复用现有 app/core 能力，而不是复用终端 REPL 或 TUI 实现细节。
+
+## 总体原则
+
+- 非终端前端不应复用 `austere.app.repl.repl_v2()` 作为主循环；`repl.py` 是 terminal shell orchestration。
+- 非终端前端应通过 `AgentSession` 或 `austere.app.runners` 驱动 graph turn。
+- 运行时事件通过 `RunEventSink` 输出。
+- 用户决策通过 `UserInteractionPort` 输入，包括 tool approval、`ask_user_question` 和 plan review。
+- 静态屏幕数据通过 `austere.app.views` 中的 view-model dataclass 获取；前端自行渲染。
+- 除 `austere/app/cli.py` 外，app 层不应依赖 `austere.tui`。
+
+## 推荐接入结构
+
+GUI / WebUI 建议在自身适配层中实现三类对象：
+
+- 会话驱动：管理 `AgentSession` 生命周期、后台 turn task、停止请求和 turn 状态。
+- 事件桥：实现 `RunEventSink`，把同步 runtime event 写入队列，供 WebSocket、SSE、GUI event loop 或插件 host 消费。
+- 交互桥：实现 `UserInteractionPort`，把审批、用户问题和 plan review 暂存为 pending interaction，并等待前端提交用户选择。
+
+典型 Web 请求流：
+
+```text
+POST /messages
+  -> 校验输入和附件
+  -> SessionDriver.start_message(...)
+  -> 返回 {run_id, turn_id}
+
+Graph turn 在后台运行
+  -> RunEventSink.on_event(event)
+  -> 事件入队
+  -> WebSocket/SSE client 消费事件队列
+
+Tool approval / user question / plan review
+  -> UserInteractionPort 创建 pending interaction
+  -> 前端渲染该交互请求
+  -> POST /interactions/{id}/answer
+  -> graph 继续执行
+```
+
+HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用，除非该接口明确设计成长时间运行的 async 操作。普通请求/响应 API 应创建后台 turn，并立即返回标识符。
+
+## `AgentSession` 使用约束
+
+`AgentSession` 是 CLI、Web、GUI、SDK 和 headless 调用方共享的 command/query 边界。
+
+- `submit_message()`、`submit_plan()`、`compact()` 和 `resume_current()` 是 async command；它们会运行完整 graph turn 后再返回。
+- 每个 session 同一时间只允许一个 active graph turn。如果已有 turn 正在运行，`AgentSession` 会返回 blocked 结果。
+- `request_stop()` 是停止当前 turn 的平台无关入口。前端应把取消按钮、Esc handler 或 HTTP cancel action 映射到这个方法。
+- `messages_view()`、`stats_view()`、`runs_view()`、`checkpoints_view()`、`replay_view()` 等 query 方法是安全的 UI 数据边界；它们返回 app 层 view model，而不是终端 renderable。
+
+如果前端需要非阻塞命令提交，应在 `AgentSession` 外加一层小的 driver，而不是修改 `repl.py`。未来 driver 可以暴露类似方法：
+
+- `start_message(...) -> turn_id`
+- `start_plan(...) -> turn_id`
+- `await_turn(turn_id)`
+- `stop_turn(turn_id, reason)`
+- `active_turn()`
+
+这些属于前端 orchestration 关注点。core graph runner 不应感知 HTTP、WebSocket、GUI toolkit 或终端概念。
+
+## Event Bridge
+
+`RunEventSink.on_event(event)` 目前按同步接口设计。WebSocket、SSE 和 GUI toolkit 通常需要 async 或绑定特定线程的投递方式，因此前端实现不应在 `on_event()` 中直接执行网络发送或 GUI 渲染。
+
+推荐行为：
+
+- `on_event()` 只做快速、非阻塞的入队。
+- 独立 async task 消费队列，并把事件发送给 client。
+- 明确 backpressure 策略：有界队列、丢弃策略、断连策略或持久化 event log。
+- `reset_run_events()` 表示开始新的 turn stream。
+- `flush_run_events()` 表示当前 turn 已发出的事件已经交给 bridge。
+
+事件桥可以 fan out 到多个 client，但必须为同一 session 保持每个 turn 内的事件顺序。
+
+## Interaction Bridge
+
+`UserInteractionPort` 是 runtime 请求用户决策的唯一平台无关入口。
+
+- `request_tool_approval(invocation)` 询问某个 tool invocation 是否可以执行。
+- `request_user_questions(invocation)` 处理 `ask_user_question` 工具 payload。
+- `request_plan_review(request)` 要求用户 approve、reject 或 cancel 生成的 plan。
+
+Web/GUI 交互桥应当：
+
+- 创建稳定的 interaction id；
+- 保存 request payload 和预期 result type；
+- 向前端发布 pending-interaction event；
+- 等待前端提交有效 answer 或 cancellation；
+- 向 graph 返回对应的 domain result object。
+
+Tool approval、用户问题和 plan review 是不同协议。不要把 plan review 合并成 generic tool approval，也不要让 approval auto-mode 绕过 `RiskLevel.USER_INPUT` question。
+
+无法询问用户的 headless 调用方应使用 `DenyUserInteractionPort` 或等价的 fail-safe 实现。
+
+## Slash Commands
+
+`repl.py` 当前拥有终端 slash-command parsing 和终端展示。GUI / WebUI 不应调用 `repl_v2()` 或实现 `ReplUI`，除非它明确要模拟终端 REPL。
+
+初期 Web/GUI 工作应优先使用明确的前端动作，而不是解析终端命令：
+
+- "clear conversation" -> `AgentSession.clear_conversation()`
+- "save run" -> `AgentSession.save_run()`
+- "resume run" -> `AgentSession.load_run()`，必要时再调用 `resume_current()`
+- "show messages/stats/tools/runs" -> 对应 view 方法
+- "start planner" -> `AgentSession.submit_plan()`
+
+如果后续多个前端都需要 slash-command 兼容，再从 `repl.py` 中提取平台无关的 command dispatcher，让它返回结构化 command result 和 view model。不要让 Web/GUI 依赖终端打印方法。
+
+## TerminalAdapter
+
+`TerminalAdapter` 当前在一个具体类中同时实现 `RunEventSink`、`UserInteractionPort`、REPL input、终端状态和静态终端渲染。这是可接受的，因为它是终端前端实现，不是平台边界。
+
+未来 GUI / WebUI 实现应实现自己的小 adapter，而不是 subclass 或 import `TerminalAdapter`。
+
+不要仅为了理论上的复用拆分 `TerminalAdapter`。只有当终端维护变困难，或已经有具体第二实现可以共享提取出的代码且不会把 TUI 依赖带入 app/core 时，再拆分。
+
+## 应保留的边界测试
+
+以下约束应继续由测试覆盖：
+
+- `austere.app.runners` 不 import `austere.tui` 模块。
+- `austere.app.session`、`austere.app.events`、`austere.app.interactions` 和 `austere.app.views` 不 import `austere.tui` 模块。
+- fake 非终端 `RunEventSink` 和 `UserInteractionPort` 可以 headless 跑完整 turn。
+- Renderer tests 保持 TUI renderer 消费 app 层 view model，而不是直接读取 runtime 内部状态。
+
+## 暂不做
+
+- 在另一个前端实际需要共享 command parsing 前，不重写 `repl.py`。
+- 除非有明确需求，不把 `RunEventSink` 改成 async；同步 enqueue 边界更简单，也适用于终端、Web、GUI 和测试。
+- 不把 HTTP/WebSocket 概念引入 `austere.core`。
+- 不让 SDK 依赖 Web/GUI session driver。
