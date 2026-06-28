@@ -5,7 +5,7 @@ from collections import deque
 from collections.abc import Iterator
 from typing import Any
 
-from austere.api.types import AskResult, SDKArtifact, SDKMessage, SDKToolCall, SDKUsage
+from austere.api.types import AskResult, SDKArtifact, SDKMessage, SDKStatus, SDKToolCall, SDKUsage
 from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.history_store import HistoryItem, HistoryItemKind
 from austere.core.llm.messages import LLMMessage, llm_message_text
@@ -19,12 +19,13 @@ from austere.core.tools.contracts.observation import ToolObservation
 def _result_from_run(run: Run, *, start_step_index: int = 0) -> AskResult:
     steps = run.state.steps[start_step_index:]
     answer = _latest_answer(run, steps)
+    tool_calls = _tool_calls(steps)
     return AskResult(
         answer=answer,
         run_id=run.id,
-        status=_status(run, steps, answer),
+        status=_status(run, steps, answer, tool_calls),
         messages=_messages(run),
-        tool_calls=_tool_calls(steps),
+        tool_calls=tool_calls,
         artifacts=_artifacts(run),
         usage=_usage(steps),
     )
@@ -161,12 +162,11 @@ def _usage(steps: list[Step]) -> SDKUsage:
     )
 
 
-def _status(run: Run, steps: list[Step], answer: str) -> str:
+def _status(run: Run, steps: list[Step], answer: str, tool_calls: list[SDKToolCall]) -> SDKStatus:
     if any(step.output.error for step in steps):
         return "error"
     if run.state.data.get(InterruptStateKey.USER_STOP_REQUESTED.value):
         return "stopped"
-    tool_calls = _tool_calls(steps)
     if any(call.status == "denied" for call in tool_calls) and not answer:
         return "stopped"
     if run.state.done:

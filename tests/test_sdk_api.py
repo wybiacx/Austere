@@ -186,6 +186,32 @@ async def test_client_ask_rejects_non_image_attachment(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_client_start_failure_closes_runtime(monkeypatch):
+    close_calls = []
+
+    class _FailingRuntime:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def start(self, approval_callback=None, user_question_callback=None):
+            raise RuntimeError("boom")
+
+        async def close(self):
+            close_calls.append(True)
+
+    monkeypatch.setattr(
+        "austere.api.client.build_headless_runtime",
+        lambda config: _FailingRuntime(),
+    )
+
+    client = austere.Client(provider="deepseek", run_store="memory")
+    with pytest.raises(AustereConfigurationError, match="boom"):
+        await client.start()
+
+    assert close_calls == [True]
+
+
+@pytest.mark.asyncio
 async def test_default_approval_denies_risky_tools(monkeypatch, tmp_path):
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _WriteToolLLM()))
 

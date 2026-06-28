@@ -143,9 +143,17 @@ class Client:
         try:
             await runtime.start(approval_callback=DENY_USER_INTERACTION_PORT.request_tool_approval)
         except (RuntimeError, ValueError, OSError) as exc:
+            await self._safely_close_runtime(runtime)
             raise AustereConfigurationError(str(exc)) from exc
         self._runtime = runtime
         self._closed = False
+
+    @staticmethod
+    async def _safely_close_runtime(runtime: AgentRuntimeV2) -> None:
+        try:
+            await runtime.close()
+        except Exception:
+            pass
 
     async def close(self) -> None:
         if self._runtime is None or self._closed:
