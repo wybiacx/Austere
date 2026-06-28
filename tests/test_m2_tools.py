@@ -882,8 +882,16 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert "user's latest request" in explanation_description
     assert "important context or risk" in explanation_description
     assert "do not append '&'" in background_description
-    assert "bash_output/shell_output" in background_description
-    assert "bash_kill/shell_kill" in background_description
+    if os.name == "nt":
+        assert "shell_output" in background_description
+        assert "shell_kill" in background_description
+        assert "bash_output" not in background_description
+        assert "bash_kill" not in background_description
+    else:
+        assert "bash_output" in background_description
+        assert "bash_kill" in background_description
+        assert "shell_output" not in background_description
+        assert "shell_kill" not in background_description
 
     grep_parameters = definitions["grep"].schema["properties"]
     assert "max_file_size" not in grep_parameters

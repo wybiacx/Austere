@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from austere.app.config import ROLE_PROMPT as APP_ROLE_PROMPT
 from austere.core.context.token_counter import TiktokenCounter
 from austere.core.instructions import resolve_instructions, runtime_instruction_sources
@@ -458,7 +460,25 @@ def test_shell_execution_instruction_includes_expected_guidance():
     source = shell_execution_instruction()
     content = source.content
 
-    assert "Bash/shell execution guidelines" in content
+    if os.name == "nt":
+        assert "Shell execution guidelines" in content
+        assert "runs PowerShell by default" in content
+        assert "falling back to cmd.exe" in content
+        assert "shell_output" in content
+        assert "shell_kill" in content
+        assert "bash_output" not in content
+        assert "bash_kill" not in content
+        assert "shell_output and stop tasks with shell_kill" in content
+    else:
+        assert "Bash execution guidelines" in content
+        assert "bash_output" in content
+        assert "bash_kill" in content
+        assert "shell_output" not in content.lower()
+        assert "shell_kill" not in content.lower()
+        assert "bash_output and stop tasks with bash_kill" in content
+
+    assert "Bash/shell execution guidelines" not in content
+    assert "bash/shell" not in content
     assert "Avoid `cd`" in content
     assert "Do not prepend `cd <current-workspace>`" in content
     assert "Use `cd` only when" in content
@@ -475,8 +495,6 @@ def test_shell_execution_instruction_includes_expected_guidance():
     assert "`run_in_background` argument" in content
     assert "execution tools bash/shell, run_in_background" not in content
     assert "`run_in_background` instead of appending `&`" in content
-    assert "bash_output/shell_output" in content
-    assert "bash_kill/shell_kill" in content
     assert source.name == "shell_execution"
     assert source.priority == 61
 

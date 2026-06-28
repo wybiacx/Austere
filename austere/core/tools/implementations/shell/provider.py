@@ -115,6 +115,14 @@ def build_execution_provider(
 
 
 def _execution_schema() -> dict:
+    if os.name == "nt":
+        hard_guard_term = "shell"
+        output_tool = "shell_output"
+        kill_tool = "shell_kill"
+    else:
+        hard_guard_term = "bash"
+        output_tool = "bash_output"
+        kill_tool = "bash_kill"
     return {
         "type": "object",
         "properties": {
@@ -127,7 +135,7 @@ def _execution_schema() -> dict:
                     "directories. Use run_in_background instead of appending '&' for long-running commands. "
                     "For commands expected to use remembered approval prefixes, start the real command with "
                     "the prefix; pipelines, redirections, and multi-command continuations after that prefix "
-                    "can still match. Remembered prefixes only skip manual approval, not bash/shell hard "
+                    f"can still match. Remembered prefixes only skip manual approval, not {hard_guard_term} hard "
                     "guards. Leading wrappers such as cd prevent the saved prefix from matching."
                 ),
             },
@@ -150,8 +158,8 @@ def _execution_schema() -> dict:
                 "type": "boolean",
                 "description": (
                     "Start the command without waiting and return a task id; do not append '&' to the "
-                    "command. Read its output with bash_output/shell_output and stop it with "
-                    "bash_kill/shell_kill. Use this for long-running processes such as dev servers "
+                    f"command. Read its output with {output_tool} and stop it with "
+                    f"{kill_tool}. Use this for long-running processes such as dev servers "
                     "and watchers."
                 ),
             },
