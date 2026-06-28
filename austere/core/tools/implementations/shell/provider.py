@@ -139,7 +139,13 @@ def _execution_schema() -> dict:
                     "context or risk."
                 ),
             },
-            "timeout": {"type": "integer"},
+            "timeout": {
+                "type": "integer",
+                "description": (
+                    "Maximum execution time in seconds (default 30, capped at 600). On timeout the process is killed "
+                    "and any captured output is returned with a timeout marker."
+                ),
+            },
             "run_in_background": {
                 "type": "boolean",
                 "description": (
