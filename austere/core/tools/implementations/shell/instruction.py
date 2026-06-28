@@ -48,7 +48,10 @@ and shell_kill are available for background tasks):
   `dir` (not `ls`), `findstr` or `Select-String` (not `grep`),
   `type` or `Get-Content` (not `cat`), `copy` (not `cp`), `move` (not `mv`),
   `del` or `Remove-Item` (not `rm`), `where` (not `which`),
-  `New-Item` (not `touch`). {ampersand_syntax}
+  `New-Item` (not `touch`). `mkdir` creates parent directories by default
+  (no `-p` needed) but errors if the directory already exists; use
+  `New-Item -ItemType Directory -Force` for idempotent creation.
+  {ampersand_syntax}
 - Prefer the tool-managed working directory. Avoid `cd` when a relative path,
   workspace-relative path, or dedicated filesystem tool is sufficient.
 - Do not prepend `cd <current-workspace>` before git commands or workspace-root
