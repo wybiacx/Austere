@@ -499,6 +499,24 @@ def test_shell_execution_instruction_includes_expected_guidance():
     assert source.priority == 61
 
 
+def test_shell_execution_instruction_detects_powershell_pipeline_chain(monkeypatch):
+    from austere.core.tools.implementations.shell import instruction as shell_instruction
+
+    monkeypatch.setattr(shell_instruction.os, "name", "nt")
+
+    monkeypatch.setattr(shell_instruction, "_powershell_supports_pipeline_chain", lambda: True)
+    supported = shell_instruction.shell_execution_instruction().content
+    assert "The `&&`, `||`, and `|` operators work in PowerShell." in supported
+    assert "use `&&` only for dependent steps" in supported
+    assert "Windows PowerShell 5.1" not in supported
+
+    monkeypatch.setattr(shell_instruction, "_powershell_supports_pipeline_chain", lambda: False)
+    unsupported = shell_instruction.shell_execution_instruction().content
+    assert "not supported in Windows PowerShell 5.1" in unsupported
+    assert "do not use `&&`" in unsupported
+    assert "The `&&`, `||`, and `|` operators work" not in unsupported
+
+
 def test_web_tools_instruction_includes_expected_guidance():
     source = web_tools_instruction()
     content = source.content

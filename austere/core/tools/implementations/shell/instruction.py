@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 
 # Sits in the first-party tool guidance block (58-64) before safety (70).
 SHELL_EXECUTION_PRIORITY = 61
@@ -47,15 +48,14 @@ and shell_kill are available for background tasks):
   `dir` (not `ls`), `findstr` or `Select-String` (not `grep`),
   `type` or `Get-Content` (not `cat`), `copy` (not `cp`), `move` (not `mv`),
   `del` or `Remove-Item` (not `rm`), `where` (not `which`),
-  `New-Item` (not `touch`). The `&&` and `|` operators work in PowerShell.
+  `New-Item` (not `touch`). {ampersand_syntax}
 - Prefer the tool-managed working directory. Avoid `cd` when a relative path,
   workspace-relative path, or dedicated filesystem tool is sufficient.
 - Do not prepend `cd <current-workspace>` before git commands or workspace-root
   commands.
 - Use `cd` only when the command genuinely needs a different working directory,
   and keep it local to that single command.
-- Avoid newline-separated commands; use `&&` only for dependent steps and use
-  separate tool calls for independent work.
+- Avoid newline-separated commands; {ampersand_usage}
 - Always provide the required `prefix` argument. Use the shortest canonical
   command or subcommand prefix, excluding ordinary arguments such as paths,
   package names, branches, filenames, and commit messages.
@@ -77,10 +77,50 @@ and shell_kill are available for background tasks):
   `run_in_background` instead of appending `&`. Read output with
   shell_output and stop tasks with shell_kill when needed."""
 
+# PowerShell 7+ (pwsh) and cmd both support && / || pipeline-chain operators.
+_AMPERSAND_SYNTAX_SUPPORTED = "The `&&`, `||`, and `|` operators work in PowerShell."
+_AMPERSAND_USAGE_SUPPORTED = (
+    "use `&&` only for dependent steps and use separate tool calls for "
+    "independent work."
+)
+
+# Windows PowerShell 5.1 does not support && / ||.
+_AMPERSAND_SYNTAX_UNSUPPORTED = (
+    "`|` works in PowerShell; `&&`/`||` are not supported in Windows "
+    "PowerShell 5.1 (use `;` or separate tool calls)."
+)
+_AMPERSAND_USAGE_UNSUPPORTED = (
+    "do not use `&&` (unsupported in Windows PowerShell 5.1); use separate "
+    "tool calls for dependent and independent work."
+)
+
+
+def _powershell_supports_pipeline_chain() -> bool:
+    """Whether the default shell backend supports `&&` / `||` operators.
+
+    Mirrors windows.py `_select_backend`: pwsh (PowerShell 7+) wins over
+    powershell.exe (Windows PowerShell 5.1), which lacks pipeline-chain
+    operators; cmd (the final fallback) supports them.
+    """
+    if shutil.which("pwsh"):
+        return True
+    if shutil.which("powershell.exe"):
+        return False
+    return True
+
 
 def _execution_guidance() -> str:
     if os.name == "nt":
-        return _SHELL_EXECUTION_GUIDANCE_WINDOWS
+        if _powershell_supports_pipeline_chain():
+            ampersand_syntax = _AMPERSAND_SYNTAX_SUPPORTED
+            ampersand_usage = _AMPERSAND_USAGE_SUPPORTED
+        else:
+            ampersand_syntax = _AMPERSAND_SYNTAX_UNSUPPORTED
+            ampersand_usage = _AMPERSAND_USAGE_UNSUPPORTED
+        return _SHELL_EXECUTION_GUIDANCE_WINDOWS.format(
+            ampersand_syntax=ampersand_syntax,
+            ampersand_usage=ampersand_usage,
+        )
     return _SHELL_EXECUTION_GUIDANCE_POSIX
 
 
