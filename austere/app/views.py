@@ -137,6 +137,10 @@ class StatsView:
     context_overflow_tokens: int
     token_budget: int
     compact_threshold: float
+    cache_hit_tokens: int = 0
+    cache_miss_tokens: int = 0
+    cache_write_tokens: int = 0
+    cache_hit_rate: float | None = None
     steps_by_node: dict[str, int] = field(default_factory=dict)
 
 
@@ -342,6 +346,9 @@ def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
     context_step = _latest_context_step(steps)
     context_tokens = context_step.inputs.estimated_tokens if context_step is not None else 0
     report = context_step.inputs.truncation_report if context_step is not None else None
+    cache_hit_tokens = sum((step.usage.cache_hit_tokens if step.usage else 0) for step in steps)
+    cache_miss_tokens = sum((step.usage.cache_miss_tokens if step.usage else 0) for step in steps)
+    cache_measured_tokens = cache_hit_tokens + cache_miss_tokens
     return StatsView(
         run_id=run.id,
         steps=len(steps),
@@ -350,6 +357,10 @@ def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
         summaries=sum(1 for _ in runtime.history.items(kind=HistoryItemKind.SUMMARY)),
         total_tokens=sum((step.usage.total_tokens if step.usage else 0) for step in steps),
         last_reported_prompt_tokens=_latest_reported_prompt_tokens(steps),
+        cache_hit_tokens=cache_hit_tokens,
+        cache_miss_tokens=cache_miss_tokens,
+        cache_write_tokens=sum((step.usage.cache_write_tokens if step.usage else 0) for step in steps),
+        cache_hit_rate=(cache_hit_tokens / cache_measured_tokens) if cache_measured_tokens else None,
         context_tokens=context_tokens,
         compact_at_tokens=int(runtime.token_budget * runtime.compact_threshold),
         context_overflow_tokens=report.overflow_tokens if report is not None else 0,

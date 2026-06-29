@@ -279,7 +279,7 @@ async def test_m3_adaptive_builder_includes_tool_observations():
 
 
 @pytest.mark.asyncio
-async def test_m3_adaptive_builder_strips_reasoning_from_plain_assistant_history():
+async def test_m3_adaptive_builder_preserves_reasoning_from_plain_assistant_history():
     store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     store.append_message(
@@ -297,6 +297,9 @@ async def test_m3_adaptive_builder_strips_reasoning_from_plain_assistant_history
     messages = await _adaptive_messages(store)
 
     assert [(message.role, llm_text(message)) for message in messages] == [("user", "hello"), ("assistant", "answer")]
+    assert messages[1].reasoning is not None
+    assert messages[1].reasoning.text == "hidden"
+    assert messages[1].reasoning.details == [{"type": "summary", "text": "hidden details"}]
 
 
 @pytest.mark.asyncio
@@ -320,7 +323,7 @@ async def test_m3_adaptive_builder_drops_reasoning_only_assistant_history():
 
 
 @pytest.mark.asyncio
-async def test_m3_adaptive_builder_strips_reasoning_from_historical_tool_turn():
+async def test_m3_adaptive_builder_preserves_reasoning_from_historical_tool_turn():
     store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "calculate"}))
     store.append_message(
@@ -344,11 +347,15 @@ async def test_m3_adaptive_builder_strips_reasoning_from_historical_tool_turn():
     assert messages[1].role == "assistant"
     assert not messages[1].content
     assert [call.id for call in messages[1].tool_calls] == ["call_1"]
+    assert messages[1].reasoning is not None
+    assert messages[1].reasoning.text == "need a tool"
     assert messages[2].role == "tool"
     assert messages[2].tool_result is not None
     assert messages[2].tool_result.tool_call_id == "call_1"
     assert messages[3].role == "assistant"
     assert llm_text(messages[3]) == "answer"
+    assert messages[3].reasoning is not None
+    assert messages[3].reasoning.text == "final thought"
 
 
 @pytest.mark.asyncio
@@ -376,6 +383,8 @@ async def test_m3_adaptive_builder_preserves_current_tool_call_reasoning_after_t
 
     assert messages[1].role == "assistant"
     assert llm_text(messages[1]) == "old answer"
+    assert messages[1].reasoning is not None
+    assert messages[1].reasoning.text == "old hidden"
     assert messages[3].role == "assistant"
     assert not messages[3].content
     assert [call.id for call in messages[3].tool_calls] == ["call_1"]
@@ -488,7 +497,7 @@ async def test_m3_adaptive_builder_preserves_current_multistep_tool_call_reasoni
 
 
 @pytest.mark.asyncio
-async def test_m3_adaptive_builder_strips_current_final_answer_reasoning():
+async def test_m3_adaptive_builder_preserves_current_final_answer_reasoning():
     store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "calculate"}))
     store.append_message(
@@ -514,6 +523,8 @@ async def test_m3_adaptive_builder_strips_current_final_answer_reasoning():
     assert messages[2].role == "tool"
     assert messages[3].role == "assistant"
     assert llm_text(messages[3]) == "answer"
+    assert messages[3].reasoning is not None
+    assert messages[3].reasoning.text == "final thought"
 
 
 @pytest.mark.asyncio
@@ -533,6 +544,9 @@ async def test_m3_adaptive_builder_reasoning_projection_does_not_mutate_memory()
 
     assert messages[1].role == "assistant"
     assert llm_text(messages[1]) == "answer"
+    assert messages[1].reasoning is not None
+    assert messages[1].reasoning.text == "hidden"
+    assert messages[1].reasoning.details == [{"type": "summary", "text": "hidden details"}]
     stored_messages = [item.content for item in store.items(kind=HistoryItemKind.MESSAGE)]
     assert isinstance(stored_messages[1], LLMMessage)
     assert stored_messages[1].reasoning is not None

@@ -401,11 +401,17 @@ def normalize_openai_responses_usage(raw: Any) -> dict[str, Any]:
     input_tokens = _int_token_count(raw.get("input_tokens"))
     output_tokens = _int_token_count(raw.get("output_tokens"))
     total_tokens = _int_token_count(raw.get("total_tokens")) or input_tokens + output_tokens
-    return {
+    usage = {
         "prompt_tokens": input_tokens,
         "completion_tokens": output_tokens,
         "total_tokens": total_tokens,
     }
+    input_details = raw.get("input_tokens_details")
+    if isinstance(input_details, dict) and "cached_tokens" in input_details:
+        cached_tokens = _int_token_count(input_details.get("cached_tokens"))
+        usage["cache_hit_tokens"] = cached_tokens
+        usage["cache_miss_tokens"] = max(input_tokens - cached_tokens, 0)
+    return usage
 
 
 def is_openai_responses_stream_transport_error(exc: Exception) -> bool:

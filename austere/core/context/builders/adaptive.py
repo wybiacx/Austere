@@ -31,7 +31,6 @@ def _project_items(
     items,
     *,
     prefix_messages: list[LLMMessage] | None = None,
-    preserve_current_tool_reasoning: bool = True,
 ) -> list[LLMMessage]:
     messages: list[LLMMessage] = []
     for item in items:
@@ -43,19 +42,12 @@ def _project_items(
     prefix = prefix_messages or []
     indexed_messages = [*prefix, *messages]
     current_user_index = _latest_user_index(indexed_messages)
-    has_active_tool_chain = (
-        preserve_current_tool_reasoning
-        and current_user_index is not None
-        and _current_turn_has_active_tool_chain(indexed_messages, current_user_index)
-    )
     message_offset = len(prefix)
 
     projected: list[LLMMessage] = []
     for index, message in enumerate(messages):
         if _is_historical_user_message_with_attachments(message, index + message_offset, current_user_index):
             message = _strip_image_blocks(message)
-        if not _should_preserve_reasoning(message, index + message_offset, current_user_index, has_active_tool_chain):
-            message = _strip_reasoning(message)
         if _is_legal_llm_message(message):
             projected.append(message)
     return projected
@@ -76,48 +68,11 @@ def _strip_image_blocks(message: LLMMessage) -> LLMMessage:
     return replace(message, content=content)
 
 
-def _strip_reasoning(message: LLMMessage) -> LLMMessage:
-    if message.reasoning is None:
-        return message
-    return replace(message, reasoning=None)
-
-
 def _latest_user_index(messages: list[LLMMessage]) -> int | None:
     for index in range(len(messages) - 1, -1, -1):
         if messages[index].role == "user":
             return index
     return None
-
-
-def _current_turn_has_active_tool_chain(messages: list[LLMMessage], current_user_index: int) -> bool:
-    seen_tool_call = False
-    active_tool_chain = False
-    for message in messages[current_user_index + 1 :]:
-        role = message.role
-        if role == "assistant":
-            if message.tool_calls:
-                seen_tool_call = True
-                active_tool_chain = True
-            else:
-                active_tool_chain = False
-        elif role == "tool" and seen_tool_call:
-            active_tool_chain = True
-    return seen_tool_call and active_tool_chain
-
-
-def _should_preserve_reasoning(
-    message: LLMMessage,
-    index: int,
-    current_user_index: int | None,
-    has_active_tool_chain: bool,
-) -> bool:
-    return (
-        has_active_tool_chain
-        and current_user_index is not None
-        and index > current_user_index
-        and message.role == "assistant"
-        and bool(message.tool_calls)
-    )
 
 
 def _is_legal_llm_message(message: LLMMessage) -> bool:

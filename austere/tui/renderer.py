@@ -316,6 +316,10 @@ def print_stats(view: StatsView) -> None:
             f"{view.last_reported_prompt_tokens:,}" if view.last_reported_prompt_tokens is not None else "-",
         ),
         (
+            "cache hit rate",
+            _format_cache_hit_rate(view),
+        ),
+        (
             "context estimate",
             f"latest={view.context_tokens:,}  compact_at={view.compact_at_tokens:,}",
         ),
@@ -334,6 +338,15 @@ def print_stats(view: StatsView) -> None:
     console.print(key_value_lines(pairs, key_style="muted", val_style="body"))
     console.print(section_rule())
     console.print()
+
+
+def _format_cache_hit_rate(view: StatsView) -> str:
+    if view.cache_hit_rate is None:
+        return "-"
+    return (
+        f"{view.cache_hit_rate:.1%}  "
+        f"hit={view.cache_hit_tokens:,}  miss={view.cache_miss_tokens:,}  write={view.cache_write_tokens:,}"
+    )
 
 
 def print_error(message: str) -> None:

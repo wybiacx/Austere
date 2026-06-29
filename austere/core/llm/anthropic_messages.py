@@ -447,11 +447,18 @@ def normalize_anthropic_usage(raw: Any) -> dict[str, Any]:
         return dict(raw)
     input_tokens = _int_token_count(raw.get("input_tokens"))
     output_tokens = _int_token_count(raw.get("output_tokens"))
-    return {
+    cache_hit_tokens = _int_token_count(raw.get("cache_read_input_tokens"))
+    cache_write_tokens = _int_token_count(raw.get("cache_creation_input_tokens"))
+    usage = {
         "prompt_tokens": input_tokens,
         "completion_tokens": output_tokens,
         "total_tokens": input_tokens + output_tokens,
     }
+    if cache_hit_tokens or cache_write_tokens:
+        usage["cache_hit_tokens"] = cache_hit_tokens
+        usage["cache_miss_tokens"] = input_tokens + cache_write_tokens
+        usage["cache_write_tokens"] = cache_write_tokens
+    return usage
 
 
 def is_anthropic_stream_transport_error(exc: Exception) -> bool:

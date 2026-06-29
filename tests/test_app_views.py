@@ -92,7 +92,14 @@ def test_views_project_tools_runs_and_stats(tmp_path):
                 truncation_report=TruncationReport(original_tokens=75, final_tokens=75, overflow_tokens=0),
             ),
             output=StepOutput(text="ok"),
-            usage=Usage(prompt_tokens=31, completion_tokens=11, total_tokens=42),
+            usage=Usage(
+                prompt_tokens=31,
+                completion_tokens=11,
+                total_tokens=42,
+                cache_hit_tokens=20,
+                cache_miss_tokens=10,
+                cache_write_tokens=4,
+            ),
         )
     )
     saved = runtime.save_run()
@@ -110,10 +117,50 @@ def test_views_project_tools_runs_and_stats(tmp_path):
     assert stats.steps == 1
     assert stats.total_tokens == 42
     assert stats.last_reported_prompt_tokens == 31
+    assert stats.cache_hit_tokens == 20
+    assert stats.cache_miss_tokens == 10
+    assert stats.cache_write_tokens == 4
+    assert stats.cache_hit_rate == 20 / 30
     assert stats.context_tokens == 75
     assert stats.compact_at_tokens == 160000
     assert stats.context_overflow_tokens == 0
     assert stats.steps_by_node == {"llm": 1}
+
+
+def test_usage_projects_provider_cache_fields():
+    deepseek_usage = Usage.from_dict(
+        {
+            "prompt_tokens": 100,
+            "completion_tokens": 10,
+            "total_tokens": 110,
+            "prompt_cache_hit_tokens": 64,
+            "prompt_cache_miss_tokens": 36,
+        }
+    )
+    openrouter_usage = Usage.from_dict(
+        {
+            "prompt_tokens": 100,
+            "completion_tokens": 10,
+            "prompt_tokens_details": {"cached_tokens": 75, "cache_write_tokens": 8},
+        }
+    )
+    zero_hit_usage = Usage.from_dict(
+        {
+            "prompt_tokens": 100,
+            "completion_tokens": 10,
+            "prompt_tokens_details": {"cached_tokens": 0},
+        }
+    )
+
+    assert deepseek_usage.cache_hit_tokens == 64
+    assert deepseek_usage.cache_miss_tokens == 36
+    assert deepseek_usage.cache_hit_rate == 0.64
+    assert openrouter_usage.cache_hit_tokens == 75
+    assert openrouter_usage.cache_miss_tokens == 25
+    assert openrouter_usage.cache_write_tokens == 8
+    assert zero_hit_usage.cache_hit_tokens == 0
+    assert zero_hit_usage.cache_miss_tokens == 100
+    assert zero_hit_usage.cache_hit_rate == 0.0
 
 
 def test_build_task_panel_view_projects_run_state_tasks():

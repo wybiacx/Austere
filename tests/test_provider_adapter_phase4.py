@@ -675,6 +675,50 @@ def test_phase4_openai_responses_parser_returns_neutral_message():
     assert result.message_raw["tool_calls"][0]["function"]["arguments"] == '{"text":"hi"}'
 
 
+def test_phase4_openai_responses_usage_maps_cached_tokens():
+    result = parse_openai_responses_response(
+        {
+            "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}],
+            "usage": {
+                "input_tokens": 100,
+                "output_tokens": 3,
+                "total_tokens": 103,
+                "input_tokens_details": {"cached_tokens": 80},
+            },
+        }
+    )
+
+    assert result.usage == {
+        "prompt_tokens": 100,
+        "completion_tokens": 3,
+        "total_tokens": 103,
+        "cache_hit_tokens": 80,
+        "cache_miss_tokens": 20,
+    }
+
+
+def test_phase4_openai_responses_usage_maps_zero_cached_tokens():
+    result = parse_openai_responses_response(
+        {
+            "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}],
+            "usage": {
+                "input_tokens": 100,
+                "output_tokens": 3,
+                "total_tokens": 103,
+                "input_tokens_details": {"cached_tokens": 0},
+            },
+        }
+    )
+
+    assert result.usage == {
+        "prompt_tokens": 100,
+        "completion_tokens": 3,
+        "total_tokens": 103,
+        "cache_hit_tokens": 0,
+        "cache_miss_tokens": 100,
+    }
+
+
 def test_phase4_openai_responses_round_trips_reasoning_item_for_tool_loop():
     reasoning_item = {
         "type": "reasoning",

@@ -282,6 +282,29 @@ def test_phase1_anthropic_response_parser_returns_openai_shaped_message_for_comp
     }
 
 
+def test_phase1_anthropic_usage_maps_cache_tokens():
+    result = parse_anthropic_message_response(
+        {
+            "content": [{"type": "text", "text": "ok"}],
+            "usage": {
+                "input_tokens": 10,
+                "output_tokens": 2,
+                "cache_read_input_tokens": 70,
+                "cache_creation_input_tokens": 20,
+            },
+        }
+    )
+
+    assert result.usage == {
+        "prompt_tokens": 10,
+        "completion_tokens": 2,
+        "total_tokens": 12,
+        "cache_hit_tokens": 70,
+        "cache_miss_tokens": 30,
+        "cache_write_tokens": 20,
+    }
+
+
 @pytest.mark.asyncio
 async def test_phase1_anthropic_generate_uses_sdk_messages_create_to_dict():
     llm = AnthropicMessagesLLM(model_name="claude-test", api_key="not-needed")

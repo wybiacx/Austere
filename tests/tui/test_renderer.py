@@ -53,6 +53,10 @@ def test_print_stats_shows_last_reported_prompt_tokens(recording_console):
             context_overflow_tokens=0,
             token_budget=1000000,
             compact_threshold=0.8,
+            cache_hit_tokens=80,
+            cache_miss_tokens=20,
+            cache_write_tokens=5,
+            cache_hit_rate=0.8,
         )
     )
 
@@ -61,6 +65,11 @@ def test_print_stats_shows_last_reported_prompt_tokens(recording_console):
     assert "12,345" in output
     assert "last reported prompt tokens" in output
     assert "8,612" in output
+    assert "cache hit rate" in output
+    assert "80.0%" in output
+    assert "hit=80" in output
+    assert "miss=20" in output
+    assert "write=5" in output
 
 
 def test_replay_uses_tool_renderer_quiet_results(recording_console):
