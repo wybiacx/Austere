@@ -20,6 +20,7 @@ uv run python -m austere
 ```jsonc
 {
   "active": { "provider": "<别名>", "model": "<别名>" },  // 默认选哪个 provider/model;缺省时用内置 deepseek
+  "llm_user_agent": "austere/0.1",                   // 可选:LLM SDK 请求 User-Agent
   "providers": {
     "<别名>": {
       "type": "chat_completions | anthropic_messages | openai_responses",
@@ -89,9 +90,10 @@ OpenRouter preset 默认会在每次请求的 `extra_body.session_id` 写入当�
 
 为避免"参数到处散落",字段按用途分四类:
 
-### 1. 传输 / 鉴权(provider 级)
-`type`、`base_url`、`api_key_env`、`api_key`。
+### 1. 传输 / 鉴权
+顶层 `llm_user_agent`;provider 级 `type`、`base_url`、`api_key_env`、`api_key`。
 
+- `llm_user_agent` 可选,用于设置 LLM SDK 请求的 `User-Agent`;未配置时回退读取环境变量 `LLM_USER_AGENT`。
 - API key 解析顺序:`api_key_env` 指向的环境变量 → 内联 `api_key`。
 - 配了 `api_key_env` 但变量**未设置**且无内联 key → **报错**(避免静默回退到别的账号),除非提供 `api_key`。
 - 任何场景都**只判断 key 是否存在,绝不回显内容或长度**。
@@ -230,10 +232,11 @@ Anthropic Messages API 的思考参数和 OpenAI/DeepSeek/OpenRouter 不同:
 **参数类 env 已全部废除**,以下不再被读取:
 `DEEPSEEK_THINKING_TYPE`、`DEEPSEEK_REASONING_EFFORT`、`OPENROUTER_REASONING_EFFORT`、`OPENAI_REASONING_EFFORT`、`ANTHROPIC_EFFORT`、`ANTHROPIC_THINKING_TYPE`、`ANTHROPIC_MAX_TOKENS`。请改用 `setting.json` 的 `params` 调这些。
 
-仍然生效的 env 只有两类:
+仍然生效的 env 只有三类:
 
 - `*_API_KEY`(鉴权):始终从环境读取。
 - `*_BASE_URL`(传输):`DEEPSEEK_BASE_URL` / `OPENROUTER_BASE_URL` 仅在对应内置 preset 或 preset alias 未设 `base_url` 时作回退;`ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` 是对应标准 adapter 的默认传输回退。
+- `LLM_USER_AGENT`(User-Agent 回退):顶层 `llm_user_agent` 未配置时,用于设置 LLM SDK client 的 `User-Agent`。可以设成简单值如 `austere`,或更规范的 `austere/0.1`。
 
 ## 内置 preset → adapter kind 翻译
 

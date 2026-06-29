@@ -17,6 +17,7 @@ from austere.app.settings_file import (
     load_settings,
     resolve_api_key,
 )
+from austere.core.llm.base import resolve_default_headers
 from austere.core.llm.capabilities import ModelCapabilities
 
 
@@ -197,6 +198,29 @@ def test_resolve_config_file_alias_maps_type_and_seeds_params(tmp_path, clean_en
     assert config["base_url"] == "https://example.test/v1"
     assert config["temperature"] == 0.15
     assert config["reasoning_effort"] == "max"  # from file params
+
+
+def test_resolve_config_includes_file_llm_user_agent(tmp_path, clean_env, monkeypatch):
+    monkeypatch.setenv("MY_DS_KEY", "secret")
+    settings = load_settings(
+        _write(
+            tmp_path,
+            {
+                "llm_user_agent": "austere-file/1.0",
+                "providers": {
+                    "my-ds": {
+                        "type": "anthropic_messages",
+                        "api_key_env": "MY_DS_KEY",
+                        "models": {"pro": {"model_name": "deepseek-v4-pro"}},
+                    }
+                },
+            },
+        )
+    )
+
+    config = resolve_config("my-ds", "pro", settings=settings)
+
+    assert config["llm_user_agent"] == "austere-file/1.0"
 
 
 def test_file_params_win_and_generation_env_is_ignored(tmp_path, clean_env, monkeypatch):
@@ -771,3 +795,21 @@ def test_invalid_compact_threshold_in_file_is_rejected(tmp_path):
                 },
             )
         )
+
+
+def test_resolve_default_headers_uses_configured_user_agent(monkeypatch):
+    monkeypatch.setenv("LLM_USER_AGENT", "austere-env")
+
+    assert resolve_default_headers("austere-file") == {"User-Agent": "austere-file"}
+
+
+def test_resolve_default_headers_uses_llm_user_agent(monkeypatch):
+    monkeypatch.setenv("LLM_USER_AGENT", "austere-test")
+
+    assert resolve_default_headers() == {"User-Agent": "austere-test"}
+
+
+def test_resolve_default_headers_returns_none_without_llm_user_agent(monkeypatch):
+    monkeypatch.delenv("LLM_USER_AGENT", raising=False)
+
+    assert resolve_default_headers() is None

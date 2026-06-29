@@ -139,7 +139,12 @@ def _resolve_file_selection(
     gen_defaults = {
         k: v for k, v in entry.defaults.items() if k not in _RUNTIME_KEYS and k != "capabilities"
     }
-    merged = _merge_generation_params(gen_defaults, model_entry.params)
+    model_params = {
+        k: v
+        for k, v in model_entry.params.items()
+        if k not in _RUNTIME_KEYS and k != "capabilities"
+    }
+    merged = _merge_generation_params(gen_defaults, model_params)
 
     # Runtime params: per-model override > provider defaults.
     token_budget = (
@@ -368,6 +373,9 @@ def resolve_config(
         )
 
     llm_config = _merge_generation_params(llm_config, file_params)
+
+    if settings is not None and settings.llm_user_agent is not None:
+        llm_config["llm_user_agent"] = settings.llm_user_agent
 
     if provider_type == "deepseek":
         extra_body = llm_config.get("extra_body")

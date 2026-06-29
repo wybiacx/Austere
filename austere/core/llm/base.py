@@ -1,3 +1,4 @@
+import os
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -5,6 +6,14 @@ from typing import Any
 
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.llm.messages import LLMMessage, LLMToolSchema
+
+
+def resolve_default_headers(user_agent: str | None = None) -> dict[str, str] | None:
+    """Return SDK default headers derived from configured or environment User-Agent."""
+    value = user_agent if user_agent is not None else os.getenv("LLM_USER_AGENT")
+    if not value:
+        return None
+    return {"User-Agent": value}
 
 
 @dataclass
@@ -41,6 +50,7 @@ class BaseLLM(ABC):
         self.model_name = model_name
         self.api_key = api_key
         self.base_url = base_url
+        self.llm_user_agent = kwargs.pop("llm_user_agent", None)
         self.kwargs = kwargs
         self._capabilities = capabilities or ModelCapabilities()
 

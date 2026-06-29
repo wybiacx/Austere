@@ -3,6 +3,7 @@
     "provider": "deepseek",
     "model": "pro"
   },
+  "llm_user_agent": "austere/0.1",
   "providers": {
     "deepseek": {
       "preset": "deepseek",

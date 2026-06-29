@@ -8,6 +8,7 @@ Structure::
 
     {
       "active": {"provider": "<alias>", "model": "<alias>"},
+      "llm_user_agent": "austere/0.1",
       "providers": {
         "<alias>": {
           "type": "chat_completions|anthropic_messages|openai_responses",
@@ -104,6 +105,7 @@ class Settings:
     providers: dict[str, ProviderEntry] = field(default_factory=dict)
     active_provider: str | None = None
     active_model: str | None = None
+    llm_user_agent: str | None = None
 
     def provider(self, alias: str) -> ProviderEntry | None:
         return self.providers.get(alias)
@@ -133,6 +135,9 @@ def load_settings(path: Path | str | None = None) -> Settings | None:
         providers=providers,
         active_provider=active_provider,
         active_model=active_model,
+        llm_user_agent=_opt_str(
+            raw.get("llm_user_agent"), "llm_user_agent", settings_path
+        ),
     )
 
 

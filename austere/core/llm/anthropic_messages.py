@@ -8,7 +8,7 @@ from typing import Any
 
 import anthropic
 
-from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk
+from austere.core.llm.base import BaseLLM, LLMCallResult, StreamChunk, resolve_default_headers
 from austere.core.llm.capabilities import ModelCapabilities
 from austere.core.llm.capability_policy import (
     cap_max_output_tokens,
@@ -497,6 +497,7 @@ class AnthropicMessagesLLM(BaseLLM):
             base_url=_normalize_anthropic_sdk_base_url(base_url),
             timeout=LLM_REQUEST_TIMEOUT,
             max_retries=0,
+            default_headers=resolve_default_headers(self.llm_user_agent),
         )
 
     async def generate(
