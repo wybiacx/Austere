@@ -873,7 +873,7 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert "Avoid newline-separated commands" in command_description
     assert "Quote paths that contain spaces" in command_description
     assert "Verify parent directories" in command_description
-    assert "run_in_background instead of appending '&'" in command_description
+    assert "run_in_background instead of shell-level backgrounding" in command_description
     assert "without cd" not in command_description
     assert "./benchmark" not in command_description
     assert ".\\benchmark.exe" not in command_description
@@ -881,7 +881,7 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert "same language" in explanation_description
     assert "user's latest request" in explanation_description
     assert "important context or risk" in explanation_description
-    assert "do not append '&'" in background_description
+    assert "do not use shell-level backgrounding inside the command" in background_description
     if os.name == "nt":
         assert "shell_output" in background_description
         assert "shell_kill" in background_description

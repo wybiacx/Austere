@@ -132,8 +132,8 @@ def _execution_schema() -> dict:
                     "Command to execute from the tool-managed working directory. Use paths relative "
                     "to that directory when possible. Quote paths that contain spaces. Avoid "
                     "newline-separated commands. Verify parent directories before creating files or "
-                    "directories. Use run_in_background instead of appending '&' for long-running commands. "
-                    "For commands expected to use remembered approval prefixes, start the real command with "
+                    "directories. Use run_in_background instead of shell-level backgrounding for long-running "
+                    "commands. For commands expected to use remembered approval prefixes, start the real command with "
                     "the prefix; pipelines, redirections, and multi-command continuations after that prefix "
                     f"can still match. Remembered prefixes only skip manual approval, not {hard_guard_term} hard "
                     "guards. Leading wrappers such as cd prevent the saved prefix from matching."
@@ -149,18 +149,23 @@ def _execution_schema() -> dict:
             },
             "timeout": {
                 "type": "integer",
+                "default": 30,
+                "minimum": 1,
+                "maximum": 600,
                 "description": (
                     "Maximum execution time in seconds (default 30, capped at 600). On timeout the process is killed "
-                    "and any captured output is returned with a timeout marker."
+                    "and any captured output is returned with a timeout marker. For tests, builds, installs, or other "
+                    "commands likely to exceed 30 seconds, set an explicit larger timeout such as 300 or 600, or use "
+                    "run_in_background=true."
                 ),
             },
             "run_in_background": {
                 "type": "boolean",
                 "description": (
-                    "Start the command without waiting and return a task id; do not append '&' to the "
-                    f"command. Read its output with {output_tool} and stop it with "
-                    f"{kill_tool}. Use this for long-running processes such as dev servers "
-                    "and watchers."
+                    "Set this to true to start the command in the background. Pass the command normally; do not use "
+                    "shell-level backgrounding inside the command. Read its output with "
+                    f"{output_tool} and stop it with {kill_tool}. Use this for long-running tests, builds, "
+                    "dev servers, watchers, and commands whose duration is uncertain."
                 ),
             },
             "prefix": {

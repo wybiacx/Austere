@@ -46,11 +46,13 @@ def test_task_tools_instruction_carries_when_to_use_and_status_rules():
     assert source.name == "task_tools"
     assert 57 < source.priority < 70  # after skills, before safety
     content = source.content
-    assert "3+ distinct steps" in content
+    assert "substantial multi-step work" in content
+    assert "user-visible goals" in content
     assert "completed only when it is truly done" in content
+    assert "Keep blocked tasks truthful" in content
     assert "blockedBy" in content
     assert "lowest id first" in content
-    assert 'status "deleted"' in content  # cleanup guidance after the work is done
+    assert "Before the final response" in content
 
 
 # --- create / list / get -------------------------------------------------
