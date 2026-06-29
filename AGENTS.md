@@ -41,6 +41,7 @@ austere/tui/          # terminal adapter and renderers
 - `austere/core/instructions/` turns runtime environment and project guidance into prompt layers.
 - `austere/core/context/` only projects history/tool observations into context windows.
 - `austere/core/tools/` owns tool contracts, provider adapters, policy, approval flow, invocation/results, implementations, and assembly.
+- `austere/core/tools/implementations/filesystem/` keeps `toolset.py` as the public facade and splits implementation details across `state.py`, `paths.py`, `reads.py`, `search.py`, `replace.py`, `mutations.py`, `writes.py`, and `common.py`; shared path policy belongs in `paths._resolve()`.
 - `austere/core/skills/` owns skill discovery, SKILL.md parsing, the `skill` tool provider, and the skill manifest instruction source.
 
 ## Load-Bearing Contracts
@@ -59,6 +60,7 @@ austere/tui/          # terminal adapter and renderers
 - MCP is enabled only when an explicit config is supplied.
 - Planning tools may only expose safe / read-only / user-input capabilities; writes, code execution, network, and dangerous tools must be denied in plan mode.
 - Filesystem writes are `write_file` and `update_file`; `preview_update_file` must remain read-only.
+- Filesystem path parameters accept absolute paths, workspace-relative paths resolved against the first workspace in host mode, and supported `austere://` resource URIs. Do not add ad-hoc absolute-path prechecks outside `paths._resolve()`.
 - Successful first-party filesystem writes must record rollback mutation data through `ToolExecutor.execute()`'s active tool execution context.
 - Bash/shell sandbox mode requires Linux `unshare --net`; if unavailable, fail rather than silently running without network isolation.
 - `--trust` is not a security boundary.

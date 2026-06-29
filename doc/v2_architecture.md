@@ -216,7 +216,9 @@ write_file
 update_file
 ```
 
-默认风险分级中，`read_file` / `find_files` / `list_directory` / `grep` / `file_info` / `preview_update_file` 是 `READS_FS`，`write_file` / `update_file` 是 `WRITES_FS`。所有 filesystem 工具要求绝对路径，并通过 realpath 限制路径不能逃出允许 workspace；sandbox 模式允许 sandbox 内的绝对路径，并限制在私有临时目录中。
+默认风险分级中，`read_file` / `find_files` / `list_directory` / `grep` / `file_info` / `preview_update_file` 是 `READS_FS`，`write_file` / `update_file` 是 `WRITES_FS`。filesystem path 参数接受绝对路径、host mode 下相对第一个 workspace 解析的 workspace-relative path，以及受支持的 `austere://` resource URI。所有普通路径都会经过 realpath 和 workspace/read-only root containment 校验；sandbox 模式下相对路径解析到私有临时目录，绝对路径必须留在 sandbox 或允许的只读根内。工具 schema 使用统一基础描述 `Absolute path, workspace-relative path, or supported austere:// resource URI.`，并追加 file/directory/file-or-directory 的目标类型语义，避免 LLM 丢失参数用途。
+
+filesystem implementation 保持 `toolset.py` 作为 public facade 和 per-provider state binder，具体职责拆分到 `state.py`（mode/workspace/resource state）、`paths.py`（路径校验、resource URI、read-only roots、workspace containment）、`reads.py`（`read_file` / `list_directory` / `file_info`）、`search.py`（`find_files` / `grep`）、`replace.py`（exact replace 准备和 diff）、`mutations.py`（snapshot、atomic write、rollback mutation recording）、`writes.py`（write/update/preview/preflight）和 `common.py`（JSON/glob/path formatting helper）。新增路径行为应集中修改 `paths._resolve()`，不要在单个工具入口再加绝对路径预检。
 
 `preview_update_file` 和 `update_file` 的契约都是 `file_path`、`old_string`、`new_string` 加可选 `replace_all`，在文件中查找 `old_string` 并替换为 `new_string`。`replace_all` 为 true 时替换所有出现；为 false 时，0 匹配会拒绝并用 `Hint:` 指导纠正，多次匹配也会拒绝并提示开启 `replace_all`。`preview_update_file` 只返回 diff；`update_file` 校验通过后执行替换并原子写入，保留文件权限。
 

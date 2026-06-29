@@ -323,13 +323,29 @@ The `skill` tool (`RiskLevel.SAFE`) loads on-demand instruction manuals; see
 
 Filesystem read tools are `read_file`, `find_files`, `list_directory`, `grep`,
 `file_info`, and `preview_update_file`; write tools are `write_file` and
-`update_file`. Besides absolute filesystem paths, filesystem tools also accept
-`austere://memory/...` resource URIs, which the resource resolver maps to the
-on-disk memory store (see "Memory"). `preview_update_file` and `update_file` accept `file_path`,
-`old_string`, `new_string`, and optional `replace_all` for exact string
-replacement. Multiple matches without `replace_all` are an error; 0-match
-misses return recovery hints. `preview_update_file` returns the diff without
-writing; `update_file` writes atomically while preserving mode.
+`update_file`. Filesystem path parameters accept absolute paths,
+host-mode workspace-relative paths resolved against the first workspace, and
+supported `austere://` resource URIs. `austere://memory/...` resource URIs map
+to the on-disk memory store through the resource resolver (see "Memory"). The
+provider schema describes path parameters as "Absolute path, workspace-relative
+path, or supported austere:// resource URI" and adds the expected target type
+(file, directory, or file/directory) for tool-call guidance. `preview_update_file`
+and `update_file` accept `file_path`, `old_string`, `new_string`, and optional
+`replace_all` for exact string replacement. Multiple matches without
+`replace_all` are an error; 0-match misses return recovery hints.
+`preview_update_file` returns the diff without writing; `update_file` writes
+atomically while preserving mode.
+
+The filesystem implementation is split into focused modules while
+`toolset.py` remains the public facade and per-provider state binder:
+`state.py` owns mode/workspace/resource configuration, `paths.py` owns path
+validation, resource URI resolution, read-only roots, and workspace containment,
+`reads.py` owns `read_file`/`list_directory`/`file_info`, `search.py` owns
+`find_files`/`grep`, `replace.py` prepares exact replacements and diffs,
+`mutations.py` owns snapshots, atomic writes, and rollback mutation recording,
+`writes.py` owns write/update/preview/preflight tools, and `common.py` holds
+shared JSON/glob/path formatting helpers. New filesystem path behavior should
+flow through `paths._resolve()` rather than tool-specific absolute-path checks.
 
 Mutating tools may expose a read-only `preview(name, args)` hook returning a
 `ToolPreview`. `ToolExecutor` attaches it before the approval prompt on a

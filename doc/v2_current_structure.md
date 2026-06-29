@@ -41,7 +41,7 @@ austere/
 │       ├── providers/          # LocalToolProvider、CompositeToolProvider、MCP provider/config
 │       ├── implementations/    # first-party concrete toolsets
 │       │   ├── builtins/       # datetime、calculator、text count、regex、JSON parse、hash、date math
-│       │   ├── filesystem/     # read_file、write_file、update_file、preview_update_file、...（也接受 austere://memory URI）
+│       │   ├── filesystem/     # toolset facade + provider；paths/reads/search/writes/replace/mutations/state/common split（支持 workspace-relative path 与 austere:// URI）
 │       │   ├── git/            # git_status、git_log、git_diff、git_show、git_refs（READS_FS）
 │       │   ├── shell/          # bash（POSIX）/ shell（Windows）+ background execution
 │       │   ├── web/            # web_search、web_fetch provider
@@ -79,6 +79,7 @@ austere/
 
 tests/
 ├── test_*.py                   # core/app tests
+├── test_filesystem_*.py        # filesystem split tests: paths/provider/reads/search/writes/facade
 ├── test_sdk_api.py             # SDK Client/ask tests
 ├── test_llm_recording.py       # LLM record/replay tests
 ├── test_llm_router.py          # ModelRouter tests
@@ -104,13 +105,15 @@ TUI 侧的 `TerminalAdapter` 实现事件渲染、用户交互菜单和 REPL 输
 
 ```text
 austere.core.tools.implementations.web           # web_search、web_fetch provider
-austere.core.tools.implementations.filesystem    # filesystem toolset + provider
+austere.core.tools.implementations.filesystem    # filesystem facade + provider + split implementation modules
 austere.core.tools.implementations.git           # git_status、git_log、git_diff、git_show、git_refs（READS_FS）
 austere.core.tools.implementations.shell         # POSIX bash / Windows shell toolset + provider
 austere.core.tools.implementations.user_question # ask_user_question 工具
 austere.core.tools.implementations.tasks          # task_create / task_list / task_get / task_update
 austere.core.skills.tool                         # skill 工具（SAFE，progressive disclosure）
 ```
+
+`austere.core.tools.implementations.filesystem` 内部按职责拆分：`toolset.py` 保持 public facade 和 `FilesystemToolset` per-provider state binder，`provider.py` 注册 schema/risk/preview/preflight，`state.py` 管理 mode/workspace/resource resolver，`paths.py` 统一处理 path validation、workspace-relative resolution、resource URI 和 read-only roots，`reads.py` / `search.py` / `writes.py` 承载具体工具，`replace.py` 准备 exact string replacement 与 diff，`mutations.py` 记录 rollback mutation 与 atomic write，`common.py` 放共享 JSON/glob/path helper。
 
 First-party provider 装配位于 `austere.core.tools.assembly.first_party`。`build_first_party_provider` 组合 user_question / web / filesystem / execution / git provider，并在传入 `skill_registry` 时追加 skill provider。外部 MCP 接入位于 `austere.core.tools.providers.mcp` / `mcp_config`；Austere 不再提供 first-party 工具的本地 MCP stdio adapter。
 
