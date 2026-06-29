@@ -7,11 +7,13 @@ from austere.core.tools.contracts.provider import RiskLevel, ToolCategory
 from austere.core.tools.implementations.filesystem.toolset import FilesystemToolset
 from austere.core.tools.providers.local import LocalToolProvider
 
+_PATH_DESCRIPTION = "Absolute path, workspace-relative path, or supported austere:// resource URI."
+
 
 def _path_schema(target: str) -> dict[str, str]:
     return {
         "type": "string",
-        "description": f"Absolute path to the {target.lower()}, or a supported austere:// resource URI.",
+        "description": f"{_PATH_DESCRIPTION} Must refer to a {target.lower()}.",
     }
 
 
@@ -53,10 +55,7 @@ def build_filesystem_provider(
         {
             "type": "object",
             "properties": {
-                "file_path": {
-                    "type": "string",
-                    "description": "Absolute path to the file, or a supported austere:// resource URI.",
-                },
+                "file_path": _path_schema("File"),
                 "offset": {
                     "type": "integer",
                     "description": ("1-based line number to start from. 0 means from the beginning."),
@@ -109,6 +108,7 @@ def build_filesystem_provider(
                 "include": {"type": "string"},
                 "exclude": {"type": "string"},
                 "ignore_case": {"type": "boolean"},
+                "literal": {"type": "boolean"},
                 "max_matches": {"type": "integer"},
                 "context_lines": {"type": "integer"},
                 "max_depth": {"type": "integer"},
