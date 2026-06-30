@@ -502,6 +502,113 @@ def test_replay_view_synthesizes_events_when_events_are_only_durable_state_marke
     assert event.payload["text"] == "bench done"
 
 
+def test_event_backed_replay_synthesizes_assistant_text_when_only_node_failed_event_remains():
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "check fix"}))
+    history.get(user_id).ts = 1.0
+    assistant_id = history.append_message(
+        llm_from_dict({"role": "assistant", "content": "fix looks good"}),
+        metadata=node_metadata("run_1", "llm", "step_1"),
+    )
+    history.get(assistant_id).ts = 2.0
+    run = Run(id="run_1", history=history)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="step_failed",
+            node_id="llm",
+            kind=EventKind.NODE_FAILED,
+            payload={"error": "LLMRetryExhaustedError: connection error"},
+            ts=3.0,
+        )
+    )
+
+    view = build_replay_view(run)
+
+    assert view.event_backed is True
+    assert [type(entry).__name__ for entry in view.entries] == [
+        "ReplayUserPrompt",
+        "ReplayEvent",
+        "ReplayEvent",
+    ]
+    synthesized, failed = (entry.event for entry in view.entries[1:])
+    assert synthesized.kind == EventKind.TEXT_DELTA
+    assert synthesized.step_id == "step_1"
+    assert synthesized.payload["text"] == "fix looks good"
+    assert failed.kind == EventKind.NODE_FAILED
+
+
+def test_event_backed_replay_does_not_duplicate_assistant_text_when_step_has_text_delta():
+    history = HistoryStore()
+    history.append_message(
+        llm_from_dict({"role": "assistant", "content": "already streamed"}),
+        metadata=node_metadata("run_1", "llm", "step_1"),
+    )
+    run = Run(id="run_1", history=history)
+    run.events.extend(
+        [
+            Event(
+                run_id="run_1",
+                step_id="step_1",
+                node_id="llm",
+                kind=EventKind.TEXT_DELTA,
+                payload={"text": "already streamed"},
+                ts=1.0,
+            ),
+            Event(
+                run_id="run_1",
+                step_id="step_failed",
+                node_id="llm",
+                kind=EventKind.NODE_FAILED,
+                payload={"error": "LLMRetryExhaustedError: connection error"},
+                ts=2.0,
+            ),
+        ]
+    )
+
+    view = build_replay_view(run)
+
+    events = [entry.event for entry in view.entries if type(entry).__name__ == "ReplayEvent"]
+    assert [event.kind for event in events] == [EventKind.TEXT_DELTA, EventKind.NODE_FAILED]
+    assert [event.payload.get("text") for event in events].count("already streamed") == 1
+
+
+def test_event_backed_replay_content_event_does_not_block_assistant_text_synthesis():
+    history = HistoryStore()
+    assistant_id = history.append_message(
+        llm_from_dict({"role": "assistant", "content": "content event is not replayed"}),
+        metadata=node_metadata("run_1", "llm", "step_1"),
+    )
+    history.get(assistant_id).ts = 1.5
+    run = Run(id="run_1", history=history)
+    run.events.extend(
+        [
+            Event(
+                run_id="run_1",
+                step_id="step_1",
+                node_id="llm",
+                kind=EventKind.CONTENT,
+                payload={"text": "content event is not replayed"},
+                ts=1.0,
+            ),
+            Event(
+                run_id="run_1",
+                step_id="step_failed",
+                node_id="llm",
+                kind=EventKind.NODE_FAILED,
+                payload={"error": "LLMRetryExhaustedError: connection error"},
+                ts=2.0,
+            ),
+        ]
+    )
+
+    view = build_replay_view(run)
+
+    events = [entry.event for entry in view.entries if type(entry).__name__ == "ReplayEvent"]
+    assert [event.kind for event in events] == [EventKind.CONTENT, EventKind.TEXT_DELTA, EventKind.NODE_FAILED]
+    assert events[1].payload["text"] == "content event is not replayed"
+
+
 def test_replay_view_enriches_memory_tool_results_from_journal():
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "inspect"}))

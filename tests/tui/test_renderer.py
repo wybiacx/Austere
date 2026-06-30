@@ -258,6 +258,38 @@ def test_run_replay_replays_user_prompts_and_step_events(recording_console):
     assert "assistant\n  bench done" not in output
 
 
+def test_run_replay_renders_persisted_assistant_text_before_failed_node(recording_console):
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "check fix"}))
+    history.get(user_id).ts = 1.0
+    assistant_id = history.append_message(
+        llm_from_dict({"role": "assistant", "content": "fix looks good"}),
+        metadata=node_metadata("run_1", "llm", "step_1"),
+    )
+    history.get(assistant_id).ts = 2.0
+    run = Run(id="run_1", history=history)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="step_failed",
+            node_id="llm",
+            kind=EventKind.NODE_FAILED,
+            payload={"error": "LLMRetryExhaustedError: connection error"},
+            ts=3.0,
+        )
+    )
+
+    print_run_replay(build_replay_view(run))
+
+    output = recording_console.export_text()
+    assert "› check fix" in output
+    assert "fix looks good" in output
+    assert "node" in output
+    assert "llm" in output
+    assert "failed" in output
+    assert "LLMRetryExhaustedError: connection error" in output
+
+
 def test_event_backed_run_replay_uses_streaming_markdown_table_spacing(recording_console):
     history = HistoryStore()
     user_id = history.append_message(llm_from_dict({"role": "user", "content": "inspect files"}))

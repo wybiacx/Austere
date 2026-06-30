@@ -412,13 +412,24 @@ def _build_run_replay_view(
 
     entries: list[tuple[float, int, ReplayEntry]] = []
     sequence = 0
+    text_delta_step_ids = {event.step_id for event in events if event.kind == EventKind.TEXT_DELTA and event.step_id}
     for event in events:
         entries.append((event.ts, sequence, ReplayEvent(event)))
         sequence += 1
     for item in run.history.items():
-        if item.kind == HistoryItemKind.MESSAGE and item.content.role == "user":
-            entries.append((item.ts, sequence, _replay_user_entry(item.content, item.metadata)))
+        if item.kind != HistoryItemKind.MESSAGE:
+            continue
+        message = item.content
+        if message.role == "user":
+            entries.append((item.ts, sequence, _replay_user_entry(message, item.metadata)))
             sequence += 1
+        elif message.role == "assistant":
+            text = llm_message_text(message)
+            step_id = item.metadata.step_id
+            if text and (not step_id or step_id not in text_delta_step_ids):
+                event = _synthetic_text_event(run, item.metadata, text, item.ts)
+                entries.append((item.ts, sequence, ReplayEvent(event)))
+                sequence += 1
     for record in tool_records or ():
         for event in _missing_tool_record_events(run, record, events):
             entries.append((event.ts, sequence, ReplayEvent(event)))
