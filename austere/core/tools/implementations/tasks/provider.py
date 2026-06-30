@@ -17,9 +17,18 @@ TASK_CREATE_SCHEMA: dict[str, Any] = {
     "properties": {
         "subject": {
             "type": "string",
-            "description": "Brief imperative task title, e.g. 'Fix login bug'.",
+            "description": (
+                "Brief imperative title for one user-visible work unit, "
+                "e.g. 'Fix login bug'."
+            ),
         },
-        "description": {"type": "string", "description": "What needs to be done."},
+        "description": {
+            "type": "string",
+            "description": (
+                "Specific outcome for this work unit; avoid using one umbrella task "
+                "for a complex effort."
+            ),
+        },
         "activeForm": {
             "type": "string",
             "description": (
@@ -65,12 +74,18 @@ TASK_UPDATE_SCHEMA: dict[str, Any] = {
         "addBlocks": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "Task ids that cannot start until this task completes.",
+            "description": (
+                "Task ids that cannot start until this task completes; use after "
+                "creating tasks to link the dependency graph."
+            ),
         },
         "addBlockedBy": {
             "type": "array",
             "items": {"type": "string"},
-            "description": "Task ids that must complete before this task can start.",
+            "description": (
+                "Task ids that must complete before this task can start; use after "
+                "creating tasks to link the dependency graph."
+            ),
         },
         "metadata": {
             "type": "object",
@@ -304,8 +319,9 @@ def build_tasks_provider(state_provider: Callable[[], dict[str, Any]]) -> LocalT
     provider.register(
         name="task_create",
         description=(
-            "Create a new task to track multi-step work. Returns the created task "
-            "with its generated id."
+            "Create one user-visible work-unit task. For complex tracked work, create "
+            "the known task list first, then link dependencies with task_update. "
+            "Returns the created task with its generated id."
         ),
         parameters=TASK_CREATE_SCHEMA,
         func=toolset.task_create,
@@ -316,7 +332,8 @@ def build_tasks_provider(state_provider: Callable[[], dict[str, Any]]) -> LocalT
         name="task_list",
         description=(
             "List all tasks with id, subject, status, owner, and blockedBy. Use to "
-            "review progress and pick the next unblocked task."
+            "reuse existing tracked work, review progress, and pick the next "
+            "unblocked task."
         ),
         parameters=TASK_LIST_SCHEMA,
         func=toolset.task_list,
@@ -339,8 +356,9 @@ def build_tasks_provider(state_provider: Callable[[], dict[str, Any]]) -> LocalT
         description=(
             "Update a task: change status (pending/in_progress/completed, or deleted "
             "to remove it), edit subject/description/activeForm/owner, add "
-            "blocks/blockedBy dependencies, or merge metadata (a null value deletes a "
-            "key). A task blocked by unfinished tasks cannot be set in_progress or claimed."
+            "blocks/blockedBy dependencies after tasks are created, or merge metadata "
+            "(a null value deletes a key). A task blocked by unfinished tasks cannot "
+            "be set in_progress or claimed."
         ),
         parameters=TASK_UPDATE_SCHEMA,
         func=toolset.task_update,

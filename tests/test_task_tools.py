@@ -48,11 +48,34 @@ def test_task_tools_instruction_carries_when_to_use_and_status_rules():
     content = source.content
     assert "substantial multi-step work" in content
     assert "user-visible goals" in content
+    assert "build the task graph before execution" in content
+    assert "create the known" in content
+    assert "user-visible work-unit tasks first" in content
+    assert "then add blockedBy/blocks dependencies" in content
+    assert "topological order" in content
     assert "completed only when it is truly done" in content
     assert "Keep blocked tasks truthful" in content
     assert "blockedBy" in content
     assert "lowest id first" in content
     assert "Before the final response" in content
+
+
+def test_task_tool_descriptions_guide_work_unit_graph_setup():
+    provider, _ = _provider()
+    by_name = {d.name: d for d in provider.list()}
+
+    create = by_name["task_create"]
+    assert "one user-visible work-unit task" in create.description
+    assert "known task list first" in create.description
+    assert "umbrella task" in create.schema["properties"]["description"]["description"]
+
+    update = by_name["task_update"]
+    assert "dependencies after tasks are created" in update.description
+    assert "link the dependency graph" in update.schema["properties"]["addBlockedBy"]["description"]
+
+    listed = by_name["task_list"]
+    assert "reuse existing tracked work" in listed.description
+    assert "pick the next unblocked task" in listed.description
 
 
 # --- create / list / get -------------------------------------------------

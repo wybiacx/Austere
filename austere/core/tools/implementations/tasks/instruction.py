@@ -17,15 +17,19 @@ Task tracking (task_create/task_list/task_get/task_update are available):
   relevant pending/in_progress tasks instead of creating duplicates.
 - Tasks should be user-visible goals, not internal operations like reading files,
   running commands, or reporting results.
-- Work one task at a time. Mark it in_progress before starting actual work and
-  completed only when it is truly done; never complete it while tests fail, errors
-  remain, implementation is partial, or required files/dependencies are missing.
+- For complex tracked work, build the task graph before execution: create the known
+  user-visible work-unit tasks first, then add blockedBy/blocks dependencies, then
+  start the first pending unblocked task in topological order.
+- During execution, work one task at a time; mark it in_progress before starting
+  actual work and completed only when it is truly done; never complete it
+  while tests fail, errors remain, implementation is partial, or required
+  files/dependencies are missing.
 - Keep blocked tasks truthful: leave not-yet-started work pending; keep already-started
   blocked work in_progress only if accurate. Create a blocker task only when the blocker
   is actionable work, not when waiting for user input, approval, credentials, permissions,
   or external services.
 - Respect dependencies: do not start a task whose blockedBy tasks are unfinished.
-  Prefer pending, unblocked tasks, lowest id first.
+  After graph setup, prefer pending, unblocked tasks, lowest id first.
 - Keep the list current. While an effort is ongoing, keep completed tasks so progress
   remains visible. Before the final response, use task_list and delete only obsolete
   tasks from the completed effort; do not delete unrelated or still-relevant tasks."""
