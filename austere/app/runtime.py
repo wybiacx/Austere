@@ -303,6 +303,8 @@ class AgentRuntimeV2:
         config = dict(self.llm_config)
         if config.get("provider") == "openrouter" and config.get("openrouter_session"):
             config["current_run_id"] = lambda: self.run.id
+        if config.get("provider") == "openai_responses":
+            config["current_run_id"] = lambda: self.run.id
         return config
 
     def _apply_llm_context_window(self) -> None:

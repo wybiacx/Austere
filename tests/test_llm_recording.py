@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -28,7 +27,12 @@ from austere.core.llm.messages import (
     serialize_llm_message_to_openai_chat,
 )
 from austere.core.llm.openrouter import OpenRouterLLM
-from austere.core.llm.recording import ChatCompletionsRecordingLLM, LLMRecordingConfig, _request_metadata
+from austere.core.llm.recording import (
+    ChatCompletionsRecordingLLM,
+    LLMRecordingConfig,
+    _request_metadata,
+    stream_chunk_fixture_dict,
+)
 from tests.llm_helpers import llm_user
 
 _LLM_FIXTURE_DIR = Path(__file__).parent / "fixtures" / "llm"
@@ -765,7 +769,7 @@ async def test_replay_stream_uses_raw_parser_without_real_client(tmp_path):
 
     chunks = [chunk async for chunk in llm.generate_stream([llm_user("hello")])]
 
-    assert [asdict(chunk) for chunk in chunks] == [
+    assert [stream_chunk_fixture_dict(chunk) for chunk in chunks] == [
         {
             "delta_type": "reasoning",
             "text": "think",
@@ -891,7 +895,7 @@ async def test_recorded_basic_fixture_replays_all_entries_through_wrapper():
     )
 
     for entry in data["entries"]:
-        chunks = [asdict(chunk) async for chunk in llm.generate_stream([llm_user("dummy")])]
+        chunks = [stream_chunk_fixture_dict(chunk) async for chunk in llm.generate_stream([llm_user("dummy")])]
         assert chunks == entry["expected_parsed_chunks"]
 
 
@@ -1137,6 +1141,6 @@ def _parse_recorded_stream_entry(entry: dict) -> list[dict]:
     state = StreamParseState(reasoning_details=[])
     chunks = []
     for raw in entry.get("raw_stream_chunks") or []:
-        chunks.extend(asdict(chunk) for chunk in parse_chat_completion_stream_chunk(raw, state))
-    chunks.append(asdict(finish_chat_completion_stream(state)))
+        chunks.extend(stream_chunk_fixture_dict(chunk) for chunk in parse_chat_completion_stream_chunk(raw, state))
+    chunks.append(stream_chunk_fixture_dict(finish_chat_completion_stream(state)))
     return chunks

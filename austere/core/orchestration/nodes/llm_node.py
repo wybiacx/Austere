@@ -14,6 +14,8 @@ from austere.core.llm.messages import (
     LLMToolCall,
     ReasoningContent,
     TextBlock,
+    llm_message_text,
+    tool_call_wire_arguments,
 )
 from austere.core.llm.retry import generate_stream_with_retries
 from austere.core.orchestration.node import NodeContext, NodeResult
@@ -48,6 +50,7 @@ class LLMNode:
         reasoning_details: list[dict[str, Any]] | None = None
         tool_calls: dict[int, dict[str, str]] = {}
         usage: dict[str, Any] | None = None
+        final_message: LLMMessage | None = None
         tools = ctx.window.llm_tools
         llm_messages = resolve_artifact_images_for_llm(ctx.window.llm_messages, ctx.artifacts)
 
@@ -76,6 +79,7 @@ class LLMNode:
                 elif chunk.delta_type == "done":
                     usage = chunk.usage
                     reasoning_details = chunk.reasoning_details
+                    final_message = chunk.message or final_message
                     if not reasoning_metadata and chunk.reasoning_metadata:
                         reasoning_metadata = dict(chunk.reasoning_metadata)
         except asyncio.CancelledError:
@@ -108,34 +112,29 @@ class LLMNode:
                 stop=True,
             )
 
-        pending_tool_calls: list[ToolCall] = []
-        llm_tool_calls: list[LLMToolCall] = []
-        for tc in tool_calls.values():
-            try:
-                args = json.loads(tc["arguments"] or "{}")
-            except json.JSONDecodeError:
-                args = {"_raw": tc["arguments"] or ""}
-            if not isinstance(args, dict):
-                args = {"value": args}
-            pending_tool_calls.append(ToolCall(id=tc["id"], name=tc["name"], arguments=tc["arguments"]))
-            llm_tool_calls.append(LLMToolCall(id=tc["id"], name=tc["name"], arguments=args))
-        message = _assistant_message(
-            content=content,
-            reasoning=reasoning,
-            reasoning_metadata=reasoning_metadata,
-            reasoning_details=reasoning_details,
-            tool_calls=llm_tool_calls,
-        )
+        if final_message is not None:
+            message = final_message
+            pending_tool_calls = _pending_tool_calls_from_message(message)
+        else:
+            pending_tool_calls, llm_tool_calls = _tool_calls_from_stream_deltas(tool_calls)
+            message = _assistant_message(
+                content=content,
+                reasoning=reasoning,
+                reasoning_metadata=reasoning_metadata,
+                reasoning_details=reasoning_details,
+                tool_calls=llm_tool_calls,
+            )
+        output_text = _output_text_from_message(message, content)
         if not pending_tool_calls:
-            if content:
-                ctx.emit(EventKind.CONTENT, {"text": content})
+            if output_text:
+                ctx.emit(EventKind.CONTENT, {"text": output_text})
 
-        outcome = self.outcome_extractor(content) if self.outcome_extractor else ""
+        outcome = self.outcome_extractor(output_text) if self.outcome_extractor else ""
 
         return NodeResult(
             llm_messages=[message] if _is_legal_llm_message(message) else [],
             usage=Usage.from_dict(usage or {}),
-            output_text=content,
+            output_text=output_text,
             reasoning=reasoning,
             reasoning_details=reasoning_details,
             tool_calls=pending_tool_calls,
@@ -223,6 +222,46 @@ def _assistant_message(
         reasoning=reasoning_content,
         tool_calls=tool_calls or [],
     )
+
+
+def _tool_calls_from_stream_deltas(
+    tool_calls: dict[int, dict[str, str]],
+) -> tuple[list[ToolCall], list[LLMToolCall]]:
+    pending_tool_calls: list[ToolCall] = []
+    llm_tool_calls: list[LLMToolCall] = []
+    for tc in tool_calls.values():
+        try:
+            args = json.loads(tc["arguments"] or "{}")
+        except json.JSONDecodeError:
+            args = {"_raw": tc["arguments"] or ""}
+        if not isinstance(args, dict):
+            args = {"value": args}
+        pending_tool_calls.append(ToolCall(id=tc["id"], name=tc["name"], arguments=tc["arguments"]))
+        llm_tool_calls.append(
+            LLMToolCall(id=tc["id"], name=tc["name"], arguments=args, wire_arguments=tc["arguments"])
+        )
+    return pending_tool_calls, llm_tool_calls
+
+
+def _pending_tool_calls_from_message(
+    message: LLMMessage,
+) -> list[ToolCall]:
+    pending_tool_calls: list[ToolCall] = []
+    for call in message.tool_calls:
+        if not call.id:
+            continue
+        pending_tool_calls.append(
+            ToolCall(
+                id=call.id,
+                name=call.name,
+                arguments=tool_call_wire_arguments(call),
+            )
+        )
+    return pending_tool_calls
+
+
+def _output_text_from_message(message: LLMMessage, stream_text: str) -> str:
+    return llm_message_text(message, include_non_text_refs=True) or stream_text
 
 
 def _is_legal_llm_message(message: LLMMessage) -> bool:

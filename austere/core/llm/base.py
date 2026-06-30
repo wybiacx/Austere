@@ -28,6 +28,7 @@ class StreamChunk:
     reasoning_details: list | None = None  # accumulated from delta, yielded on "done"
     usage: dict[str, Any] | None = None
     finish_reason: str = ""
+    message: LLMMessage | None = None
 
 
 @dataclass

@@ -21,7 +21,14 @@ from austere.core.instructions import InstructionBundle
 from austere.core.llm import ModelCapabilities, SingleModelRouter, StreamChunk
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
 from austere.core.llm.errors import LLMStreamInterrupted
-from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock, serialize_llm_message_to_openai_chat
+from austere.core.llm.messages import (
+    ImageBlock,
+    LLMMessage,
+    LLMToolCall,
+    LLMToolSchema,
+    TextBlock,
+    serialize_llm_message_to_openai_chat,
+)
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.llm_node import LLMNode
@@ -695,6 +702,28 @@ class PromptOnlyStructLLM(RecordingStructLLM):
     capabilities = ModelCapabilities(json_mode=False)
 
 
+class DoneMessageStructLLM:
+    def __init__(
+        self,
+        message: LLMMessage,
+        *,
+        emit_tool_delta: bool = True,
+        emit_tool_args: bool = True,
+    ):
+        self.message = message
+        self.emit_tool_delta = emit_tool_delta
+        self.emit_tool_args = emit_tool_args
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        yield StreamChunk(delta_type="text", text="delta plan")
+        if self.emit_tool_delta:
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="call_1")
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="read_file")
+            if self.emit_tool_args:
+                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"path":"AGENTS.md"}')
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 3}, message=self.message)
+
+
 class CancelingRouter:
     def __init__(self, state):
         self.state = state
@@ -945,6 +974,174 @@ async def test_llm_struct_node_buffers_text_without_json_response_format():
     assert result.output_text == '{"ok":true}'
     assert "response_format" not in llm.calls[0][2]
     assert [kind for kind, _payload in events if kind in {EventKind.TEXT_DELTA, EventKind.CONTENT}] == []
+
+
+@pytest.mark.asyncio
+async def test_llm_struct_node_prefers_stream_done_message_for_history_output_and_pending_tool_calls():
+    runtime = _make_runtime()
+    done_message = LLMMessage(
+        role="assistant",
+        content=[TextBlock("adapter final plan")],
+        tool_calls=[
+            LLMToolCall(
+                id="call_1",
+                name="read_file",
+                arguments={"path": "FINAL.md"},
+                wire_arguments='{"path":"FINAL.md"}',
+            )
+        ],
+        metadata={
+            "responses_output_items": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "adapter final plan"}],
+                },
+                {
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "read_file",
+                    "arguments": '{"path":"FINAL.md"}',
+                },
+            ]
+        },
+    )
+    node = LLMStructNode(
+        "plan_draft",
+        SingleModelRouter(DoneMessageStructLLM(done_message)),
+        outcome_extractor=lambda text: "final" if text == "adapter final plan" else "delta",
+    )
+    ctx = NodeContext(
+        window=ContextWindow(
+            llm_messages=[LLMMessage(role="user", content=[TextBlock("draft a plan")])],
+            llm_tools=[LLMToolSchema(name="read_file", description="Read file.", input_schema={"type": "object"})],
+        ),
+        history=runtime.history,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="plan_draft",
+        emit=lambda _kind, _payload: None,
+    )
+
+    result = await node.run(ctx)
+
+    assert result.output_text == "adapter final plan"
+    assert result.outcome == "final"
+    assert result.llm_messages == [done_message]
+    assert [(call.id, call.name, call.arguments) for call in result.tool_calls] == [
+        ("call_1", "read_file", '{"path":"FINAL.md"}')
+    ]
+
+
+@pytest.mark.asyncio
+async def test_llm_struct_node_uses_done_message_tool_calls_without_stream_delta():
+    runtime = _make_runtime()
+    done_message = LLMMessage(
+        role="assistant",
+        content=[TextBlock("adapter final plan")],
+        tool_calls=[
+            LLMToolCall(
+                id="call_1",
+                name="read_file",
+                arguments={"path": "AGENTS.md"},
+                wire_arguments='{"path":"AGENTS.md"}',
+            )
+        ],
+        metadata={
+            "responses_output_items": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "adapter final plan"}],
+                },
+                {
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "read_file",
+                    "arguments": '{"path":"AGENTS.md"}',
+                },
+            ]
+        },
+    )
+    node = LLMStructNode(
+        "plan_draft",
+        SingleModelRouter(DoneMessageStructLLM(done_message, emit_tool_delta=False)),
+    )
+    ctx = NodeContext(
+        window=ContextWindow(
+            llm_messages=[LLMMessage(role="user", content=[TextBlock("draft a plan")])],
+            llm_tools=[LLMToolSchema(name="read_file", description="Read file.", input_schema={"type": "object"})],
+        ),
+        history=runtime.history,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="plan_draft",
+        emit=lambda _kind, _payload: None,
+    )
+
+    result = await node.run(ctx)
+
+    assert result.llm_messages == [done_message]
+    assert [(call.id, call.name, call.arguments) for call in result.tool_calls] == [
+        ("call_1", "read_file", '{"path":"AGENTS.md"}')
+    ]
+
+
+@pytest.mark.asyncio
+async def test_llm_struct_node_uses_done_message_arguments_over_empty_stream_delta():
+    runtime = _make_runtime()
+    done_message = LLMMessage(
+        role="assistant",
+        content=[TextBlock("adapter final plan")],
+        tool_calls=[
+            LLMToolCall(
+                id="call_1",
+                name="read_file",
+                arguments={"path": "AGENTS.md"},
+                wire_arguments='{"path":"AGENTS.md"}',
+            )
+        ],
+        metadata={
+            "responses_output_items": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "adapter final plan"}],
+                },
+                {
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "read_file",
+                    "arguments": '{"path":"AGENTS.md"}',
+                },
+            ]
+        },
+    )
+    node = LLMStructNode(
+        "plan_draft",
+        SingleModelRouter(DoneMessageStructLLM(done_message, emit_tool_args=False)),
+    )
+    ctx = NodeContext(
+        window=ContextWindow(
+            llm_messages=[LLMMessage(role="user", content=[TextBlock("draft a plan")])],
+            llm_tools=[LLMToolSchema(name="read_file", description="Read file.", input_schema={"type": "object"})],
+        ),
+        history=runtime.history,
+        state=runtime.run.state,
+        run_id=runtime.run.id,
+        step_id="step-1",
+        node_id="plan_draft",
+        emit=lambda _kind, _payload: None,
+    )
+
+    result = await node.run(ctx)
+
+    assert result.llm_messages == [done_message]
+    assert [(call.id, call.name, call.arguments) for call in result.tool_calls] == [
+        ("call_1", "read_file", '{"path":"AGENTS.md"}')
+    ]
 
 
 @pytest.mark.asyncio

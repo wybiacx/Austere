@@ -164,5 +164,6 @@ def _llm_tool_call(raw: dict[str, Any]) -> LLMToolCall:
         id=str(raw.get("id") or ""),
         name=str(function.get("name") or raw.get("name") or ""),
         arguments=arguments,
+        wire_arguments=raw_arguments,
         raw=dict(raw),
     )

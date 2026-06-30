@@ -519,6 +519,50 @@ async def test_openrouter_runtime_session_can_be_disabled(monkeypatch, tmp_path)
         await runtime.close()
 
 
+@pytest.mark.asyncio
+async def test_openai_responses_runtime_prompt_cache_tracks_current_run(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    captured = {}
+
+    def fake_create_llm(**kwargs):
+        captured.update(kwargs)
+        return _FinalOnlyLLM()
+
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(fake_create_llm))
+    settings_path = _write_settings(
+        tmp_path,
+        {
+            "providers": {
+                "openai-main": {
+                    "type": "openai_responses",
+                    "api_key_env": "OPENAI_API_KEY",
+                    "models": {"default": {"model_name": "gpt-test"}},
+                }
+            }
+        },
+    )
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="openai-main",
+            workspace=tmp_path,
+            run_store="memory",
+            settings_file=settings_path,
+        )
+    )
+
+    await runtime.start(approval_callback=None)
+    try:
+        first_run_id = runtime.run.id
+        assert captured["provider"] == "openai_responses"
+        assert captured["current_run_id"]() == first_run_id
+
+        runtime.clear_history()
+        assert runtime.run.id != first_run_id
+        assert captured["current_run_id"]() == runtime.run.id
+    finally:
+        await runtime.close()
+
+
 def test_headless_runtime_rejects_control_keys_in_llm_options(tmp_path):
     with pytest.raises(ValueError, match="llm_options cannot override api_key"):
         build_headless_runtime(

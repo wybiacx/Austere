@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Callable
 from typing import Any
 
@@ -9,19 +8,20 @@ from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.llm import ModelRouter
 from austere.core.llm.attachment_resolution import resolve_artifact_images_for_llm
 from austere.core.llm.errors import LLMStreamInterrupted
-from austere.core.llm.messages import LLMMessage, LLMToolCall
+from austere.core.llm.messages import LLMMessage, llm_message_text
 from austere.core.llm.retry import generate_stream_with_retries
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.orchestration.nodes.llm_node import (
     _assistant_message,
     _is_legal_llm_message,
+    _pending_tool_calls_from_message,
     _reasoning_delta_payload,
     _stream_interrupted_event_payload,
+    _tool_calls_from_stream_deltas,
 )
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.interrupts import InterruptMessage, InterruptReason, InterruptStateKey
 from austere.core.runtime.step import Usage
-from austere.core.tools.contracts.call import ToolCall
 
 
 class LLMStructNode:
@@ -47,6 +47,7 @@ class LLMStructNode:
         reasoning_details: list[dict[str, Any]] | None = None
         tool_calls: dict[int, dict[str, str]] = {}
         usage: dict[str, Any] | None = None
+        final_message: LLMMessage | None = None
         tools = ctx.window.llm_tools
         llm_messages = resolve_artifact_images_for_llm(ctx.window.llm_messages, ctx.artifacts)
 
@@ -74,6 +75,7 @@ class LLMStructNode:
                 elif chunk.delta_type == "done":
                     usage = chunk.usage
                     reasoning_details = chunk.reasoning_details
+                    final_message = chunk.message or final_message
                     if not reasoning_metadata and chunk.reasoning_metadata:
                         reasoning_metadata = dict(chunk.reasoning_metadata)
         except asyncio.CancelledError:
@@ -106,30 +108,25 @@ class LLMStructNode:
                 stop=True,
             )
 
-        pending_tool_calls: list[ToolCall] = []
-        llm_tool_calls: list[LLMToolCall] = []
-        for tc in tool_calls.values():
-            try:
-                args = json.loads(tc["arguments"] or "{}")
-            except json.JSONDecodeError:
-                args = {"_raw": tc["arguments"] or ""}
-            if not isinstance(args, dict):
-                args = {"value": args}
-            pending_tool_calls.append(ToolCall(id=tc["id"], name=tc["name"], arguments=tc["arguments"]))
-            llm_tool_calls.append(LLMToolCall(id=tc["id"], name=tc["name"], arguments=args))
-        message = _assistant_message(
-            content=content,
-            reasoning=reasoning,
-            reasoning_metadata=reasoning_metadata,
-            reasoning_details=reasoning_details,
-            tool_calls=llm_tool_calls,
-        )
+        if final_message is not None:
+            message = final_message
+            pending_tool_calls = _pending_tool_calls_from_message(message)
+        else:
+            pending_tool_calls, llm_tool_calls = _tool_calls_from_stream_deltas(tool_calls)
+            message = _assistant_message(
+                content=content,
+                reasoning=reasoning,
+                reasoning_metadata=reasoning_metadata,
+                reasoning_details=reasoning_details,
+                tool_calls=llm_tool_calls,
+            )
 
-        outcome = self.outcome_extractor(content) if self.outcome_extractor else ""
+        output_text = _structured_output_text(message, content)
+        outcome = self.outcome_extractor(output_text) if self.outcome_extractor else ""
         return NodeResult(
             llm_messages=[message] if _is_legal_llm_message(message) else [],
             usage=Usage.from_dict(usage or {}),
-            output_text=content,
+            output_text=output_text,
             reasoning=reasoning,
             reasoning_details=reasoning_details,
             tool_calls=pending_tool_calls,
@@ -186,3 +183,7 @@ def _append_stream_interrupted_marker(content: str) -> str:
 
 def _stream_interrupted_metadata(content: str, reason: str) -> HistoryMetadata:
     return HistoryMetadata(interrupted=True, partial=bool(content), reason=reason, source="provider_stream")
+
+
+def _structured_output_text(message: LLMMessage, stream_text: str) -> str:
+    return llm_message_text(message, include_non_text_refs=True) or stream_text

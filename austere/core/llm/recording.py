@@ -150,7 +150,7 @@ class ChatCompletionsRecordingLLM(BaseLLM):
                 raw = sdk_chunk.model_dump()
                 raw_chunks.append(raw)
                 for chunk in parse_chat_completion_stream_chunk(raw, state):
-                    parsed_chunks.append(asdict(chunk))
+                    parsed_chunks.append(stream_chunk_fixture_dict(chunk))
                     yielded_model_delta = yielded_model_delta or is_model_stream_delta(chunk)
                     yield chunk
         except Exception as exc:
@@ -158,7 +158,7 @@ class ChatCompletionsRecordingLLM(BaseLLM):
                 raise stream_interrupted_error(exc) from exc
             raise
         done = finish_chat_completion_stream(state)
-        parsed_chunks.append(asdict(done))
+        parsed_chunks.append(stream_chunk_fixture_dict(done))
         self._append_record_entry(
             {
                 **prepared.request,
@@ -216,6 +216,13 @@ class ChatCompletionsRecordingLLM(BaseLLM):
                 "entries": self._entries,
             },
         )
+
+
+def stream_chunk_fixture_dict(chunk: StreamChunk) -> dict[str, Any]:
+    data = asdict(chunk)
+    if data.get("message") is None:
+        data.pop("message", None)
+    return data
 
 
 def default_llm_kwargs(llm_config: dict[str, Any]) -> dict[str, Any]:

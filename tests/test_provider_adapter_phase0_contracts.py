@@ -303,6 +303,7 @@ async def test_phase0_llm_node_aggregates_tool_call_contract_and_preserves_activ
             arguments='{"text":"hello"}',
         )
     ]
+    assert result.llm_messages[0].tool_calls[0].wire_arguments == '{"text":"hello"}'
     assert [serialize_llm_message_to_openai_chat(message) for message in result.llm_messages] == [
         {
             "role": "assistant",

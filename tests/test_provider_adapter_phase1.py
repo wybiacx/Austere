@@ -280,6 +280,16 @@ def test_phase1_anthropic_response_parser_returns_openai_shaped_message_for_comp
             }
         ],
     }
+    assert result.message is not None
+    assert result.message.tool_calls == [
+        LLMToolCall(
+            id="toolu_1",
+            name="echo",
+            arguments={"text": "hi"},
+            raw={"type": "tool_use", "id": "toolu_1", "name": "echo", "input": {"text": "hi"}},
+        )
+    ]
+    assert result.message.tool_calls[0].wire_arguments == ""
 
 
 def test_phase1_anthropic_usage_maps_cache_tokens():

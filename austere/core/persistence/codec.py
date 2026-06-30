@@ -557,6 +557,7 @@ def _encode_llm_tool_call(call: LLMToolCall) -> dict[str, Any]:
         "id": call.id,
         "name": call.name,
         "arguments": _encode_value(call.arguments),
+        "wire_arguments": call.wire_arguments,
         "raw": _encode_value(call.raw),
     }
 
@@ -566,6 +567,7 @@ def _decode_llm_tool_call(data: dict[str, Any]) -> LLMToolCall:
         id=str(data.get("id", "")),
         name=str(data.get("name", "")),
         arguments=_decode_value(data.get("arguments", {})) or {},
+        wire_arguments=str(data.get("wire_arguments") or ""),
         raw=_decode_value(data.get("raw", {})) or {},
     )
 

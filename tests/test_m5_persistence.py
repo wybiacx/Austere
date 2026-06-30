@@ -14,7 +14,9 @@ from austere.core.llm.attachment_resolution import resolve_artifact_images_for_l
 from austere.core.llm.messages import (
     ImageBlock,
     LLMMessage,
+    LLMToolCall,
     LLMToolSchema,
+    TextBlock,
     llm_message_text,
     tool_observation_to_llm_message,
 )
@@ -316,6 +318,35 @@ def test_m5_snapshot_round_trips_run_state_memory_steps_events_and_artifacts():
     assert restored.state.steps[0].inputs.truncation_report.strategy == "test"
     assert restored.state.steps[0].events[0].kind == EventKind.TOOL_CALL_COMPLETED
     assert restored.events[0].payload["arguments"] == {"format": "txt"}
+
+
+def test_m5_snapshot_round_trips_llm_tool_call_wire_arguments_and_legacy_default():
+    history = HistoryStore()
+    history.append_message(
+        LLMMessage(
+            role="assistant",
+            content=[TextBlock("calling")],
+            tool_calls=[
+                LLMToolCall(
+                    id="call_wire",
+                    name="echo",
+                    arguments={"text": "hi"},
+                    wire_arguments='{"text":"hi"}',
+                )
+            ],
+        )
+    )
+    encoded = snapshot_to_dict(snapshot_run(Run(id="run_wire", history=history), graph_name="react"))
+
+    restored = restore_run(encoded)
+    restored_message = next(restored.history.items(kind=HistoryItemKind.MESSAGE)).content
+    assert restored_message.tool_calls[0].wire_arguments == '{"text":"hi"}'
+
+    legacy = json.loads(json.dumps(encoded))
+    legacy["history"][0]["content"]["tool_calls"][0].pop("wire_arguments")
+    restored_legacy = restore_run(legacy)
+    restored_legacy_message = next(restored_legacy.history.items(kind=HistoryItemKind.MESSAGE)).content
+    assert restored_legacy_message.tool_calls[0].wire_arguments == ""
 
 
 def test_m5_snapshot_filters_live_only_events_from_steps_and_top_level():

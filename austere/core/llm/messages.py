@@ -42,6 +42,7 @@ class LLMToolCall:
     id: str
     name: str
     arguments: dict[str, Any]
+    wire_arguments: str = ""
     raw: dict[str, Any] = field(default_factory=dict)
 
 
@@ -261,21 +262,20 @@ def llm_message_text(message: LLMMessage, *, include_non_text_refs: bool = True)
 
 
 def _openai_tool_call_from_llm(call: LLMToolCall) -> dict[str, Any]:
-    if _looks_like_openai_tool_call(call.raw):
-        return dict(call.raw)
     return {
         "id": call.id,
         "type": "function",
         "function": {
             "name": call.name,
-            "arguments": json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":")),
+            "arguments": tool_call_wire_arguments(call),
         },
     }
 
 
-def _looks_like_openai_tool_call(raw: dict[str, Any]) -> bool:
-    function = raw.get("function") if isinstance(raw, dict) else None
-    return isinstance(function, dict) and "name" in function and "arguments" in function
+def tool_call_wire_arguments(call: LLMToolCall) -> str:
+    if call.wire_arguments:
+        return call.wire_arguments
+    return json.dumps(call.arguments, ensure_ascii=False, separators=(",", ":"))
 
 
 def _looks_like_openai_tool_schema(raw: dict[str, Any]) -> bool:
