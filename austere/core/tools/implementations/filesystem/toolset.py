@@ -15,7 +15,7 @@ from austere.core.resources import AustereResourceResolver
 from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.implementations.filesystem.reads import file_info, list_directory, read_file
-from austere.core.tools.implementations.filesystem.search import find_files, grep
+from austere.core.tools.implementations.filesystem.search import find_files, grep, ripgrep
 from austere.core.tools.implementations.filesystem.state import (
     _apply_config,
     _FilesystemState,
@@ -203,6 +203,35 @@ class FilesystemToolset:
             ignore_case=ignore_case,
             literal=literal,
             context_lines=context_lines,
+        )
+
+    def ripgrep(
+        self,
+        pattern: str,
+        path: str = ".",
+        glob: str = "",
+        file_type: str = "",
+        max_matches: int = 50,
+        max_depth: int = 5,
+        ignore_case: bool = False,
+        fixed_strings: bool = False,
+        context_lines: int = 0,
+        no_ignore: bool = False,
+        hidden: bool = True,
+    ) -> str:
+        return self._call(
+            ripgrep,
+            pattern=pattern,
+            path=path,
+            glob=glob,
+            file_type=file_type,
+            max_matches=max_matches,
+            max_depth=max_depth,
+            ignore_case=ignore_case,
+            fixed_strings=fixed_strings,
+            context_lines=context_lines,
+            no_ignore=no_ignore,
+            hidden=hidden,
         )
 
     def file_info(self, file_path: str) -> str:

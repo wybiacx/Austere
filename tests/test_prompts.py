@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 
+import pytest
+
 from austere.app.config import ROLE_PROMPT as APP_ROLE_PROMPT
 from austere.core.context.token_counter import TiktokenCounter
 from austere.core.instructions import resolve_instructions, runtime_instruction_sources
@@ -160,7 +162,15 @@ def test_react_profile_tool_use_keeps_generic_tool_policy():
     assert "For read-only git inspection" not in rendered
 
 
-def test_filesystem_read_instruction_includes_expected_guidance():
+@pytest.mark.parametrize(
+    ("rg_path", "search_tool"),
+    [("/usr/bin/rg", "rg"), (None, "grep")],
+    ids=["rg", "grep"],
+)
+def test_filesystem_read_instruction_includes_expected_guidance(monkeypatch, rg_path, search_tool):
+    import austere.core.tools.implementations.filesystem.common as fs_common
+
+    monkeypatch.setattr(fs_common, "_RG_PATH", rg_path)
     source = filesystem_read_instruction()
     content = source.content
 
@@ -168,13 +178,12 @@ def test_filesystem_read_instruction_includes_expected_guidance():
     assert "read_file" in content
     assert "list_directory" in content
     assert "find_files" in content
-    assert "grep" in content
     assert "file_info" in content
     assert "`austere://` values are Austere internal resource URIs, not shell paths" in content
     assert "Never pass `austere://...`" in content
     assert "shell redirection" in content
     assert "Only use URI namespaces" in content
-    assert "targeted search tools or `rg`" in content
+    assert f"prefer the `{search_tool}` tool over slower broad shell commands" in content
     assert "Narrow long-output commands" in content
     assert source.name == "filesystem_read"
     assert source.priority == 58

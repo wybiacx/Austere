@@ -30,6 +30,7 @@ _READ_ONLY_BATCH_TOOLS = frozenset(
         "read_file",
         "list_directory",
         "grep",
+        "rg",
         "find_files",
         "file_info",
         "preview_update_file",
@@ -493,7 +494,7 @@ def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
         include = str(arguments.get("include", "*") or "*")
         detail = include if include != "*" else ""
         return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=detail)
-    if entry.name == "grep":
+    if entry.name in ("grep", "rg"):
         pattern = str(arguments.get("pattern", "") or "")
         return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=pattern)
     if entry.name == "git_status":

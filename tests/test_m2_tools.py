@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+import austere.core.tools.implementations.filesystem.common as fs_common
 from austere.core.agents import build_react_graph
 from austere.core.artifacts import Artifact, ArtifactRef, InMemoryArtifactStore
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
@@ -893,8 +894,9 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
         assert "shell_output" not in background_description
         assert "shell_kill" not in background_description
 
-    grep_parameters = definitions["grep"].schema["properties"]
-    assert "max_file_size" not in grep_parameters
+    search_tool = "rg" if "rg" in definitions else "grep"
+    search_parameters = definitions[search_tool].schema["properties"]
+    assert "max_file_size" not in search_parameters
 
     list_directory_path = definitions["list_directory"].schema["properties"]["path"]["description"]
     assert "Absolute path" in list_directory_path
@@ -1673,7 +1675,8 @@ async def test_executor_keeps_short_background_output_status_first_without_persi
 
 
 @pytest.mark.asyncio
-async def test_filesystem_tools_support_tool_output_resource_uris(tmp_path):
+async def test_filesystem_tools_support_tool_output_resource_uris(tmp_path, monkeypatch):
+    monkeypatch.setattr(fs_common, "_RG_PATH", None)  # exercise the grep engine deterministically
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     store = ToolOutputStore(tmp_path / "runs")
@@ -1709,6 +1712,33 @@ async def test_filesystem_tools_support_tool_output_resource_uris(tmp_path):
     assert second.path.name in list_result.text
     assert "not a directory" in list_file_result.text
     assert json.loads(info_result.text)["path"] == str(first.path)
+
+
+@pytest.mark.skipif(not fs_common.ripgrep_available(), reason="ripgrep (rg) not on PATH")
+@pytest.mark.asyncio
+async def test_ripgrep_tool_maps_memory_resource_uris_back_to_display(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    memory_root = tmp_path / "memory"
+    facts_dir = memory_root / "projects" / "project123"
+    facts_dir.mkdir(parents=True)
+    (facts_dir / "facts.md").write_text("alpha\nneedle\n", encoding="utf-8")
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: "run_memory_rg",
+        memory_root=memory_root,
+        current_workspace_id=lambda: "project123",
+    )
+    provider = build_first_party_provider(
+        FirstPartyToolConfig(tool_mode="host", workspace=[str(workspace)], resource_resolver=resolver)
+    )
+
+    rg_result = await provider.invoke("rg", {"path": "austere://memory/projects/project123/", "pattern": "needle"})
+
+    rg_data = json.loads(rg_result.text)
+    assert rg_data["match_count_returned"] == 1
+    assert rg_data["matches"][0]["file"] == "austere://memory/projects/project123/facts.md"
+    assert str(memory_root) not in rg_result.text
 
 
 @pytest.mark.asyncio
@@ -1766,7 +1796,8 @@ class _RecordingMutationRecorder:
 
 
 @pytest.mark.asyncio
-async def test_filesystem_tools_support_memory_resource_uris_without_workspace_rollback(tmp_path):
+async def test_filesystem_tools_support_memory_resource_uris_without_workspace_rollback(tmp_path, monkeypatch):
+    monkeypatch.setattr(fs_common, "_RG_PATH", None)  # exercise the grep engine deterministically
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     memory_root = tmp_path / "memory"

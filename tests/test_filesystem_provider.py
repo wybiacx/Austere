@@ -2,12 +2,21 @@ from __future__ import annotations
 
 import pytest
 
+import austere.core.tools.implementations.filesystem.common as fs_common
 from austere.core.tools.contracts.provider import RiskLevel, ToolCategory
 from austere.core.tools.implementations.filesystem.provider import build_filesystem_provider
 
 
+@pytest.fixture(params=[("rg", "/usr/bin/rg"), ("grep", None)], ids=["rg", "grep"])
+def search_tool(request, monkeypatch):
+    """Force the text-search tool surface to either ripgrep-backed ``rg`` or ``grep``."""
+    name, rg_path = request.param
+    monkeypatch.setattr(fs_common, "_RG_PATH", rg_path)
+    return name
+
+
 @pytest.mark.asyncio
-async def test_filesystem_provider_registers_expected_tools_with_risk_and_category(tmp_path):
+async def test_filesystem_provider_registers_expected_tools_with_risk_and_category(tmp_path, search_tool):
     provider = build_filesystem_provider(mode="host", workspace=[str(tmp_path)])
 
     definitions = {tool.name: tool for tool in provider.list()}
@@ -16,7 +25,7 @@ async def test_filesystem_provider_registers_expected_tools_with_risk_and_catego
         "read_file",
         "find_files",
         "list_directory",
-        "grep",
+        search_tool,
         "file_info",
         "write_file",
         "preview_update_file",
@@ -25,7 +34,7 @@ async def test_filesystem_provider_registers_expected_tools_with_risk_and_catego
     assert definitions["read_file"].risk == RiskLevel.READS_FS
     assert definitions["find_files"].risk == RiskLevel.READS_FS
     assert definitions["list_directory"].risk == RiskLevel.READS_FS
-    assert definitions["grep"].risk == RiskLevel.READS_FS
+    assert definitions[search_tool].risk == RiskLevel.READS_FS
     assert definitions["file_info"].risk == RiskLevel.READS_FS
     assert definitions["preview_update_file"].risk == RiskLevel.READS_FS
     assert definitions["write_file"].risk == RiskLevel.WRITES_FS
@@ -62,16 +71,22 @@ async def test_filesystem_provider_registers_preview_and_preflight_hooks(tmp_pat
     assert await provider.preflight("read_file", {"file_path": str(target)}) is None
 
 
-def test_filesystem_provider_grep_schema_exposes_literal_option(tmp_path):
+def test_filesystem_provider_search_schema_exposes_literal_option(tmp_path, search_tool):
     provider = build_filesystem_provider(mode="host", workspace=[str(tmp_path)])
     definitions = {tool.name: tool for tool in provider.list()}
 
-    grep_properties = definitions["grep"].schema["properties"]
+    properties = definitions[search_tool].schema["properties"]
 
-    assert grep_properties["literal"] == {"type": "boolean"}
+    if search_tool == "grep":
+        assert properties["literal"] == {"type": "boolean"}
+    else:
+        assert properties["fixed_strings"] == {"type": "boolean"}
+        assert properties["glob"] == {"type": "string"}
+        assert properties["no_ignore"] == {"type": "boolean"}
+        assert properties["hidden"] == {"type": "boolean"}
 
 
-def test_filesystem_provider_path_schema_documents_supported_path_forms(tmp_path):
+def test_filesystem_provider_path_schema_documents_supported_path_forms(tmp_path, search_tool):
     provider = build_filesystem_provider(mode="host", workspace=[str(tmp_path)])
     definitions = {tool.name: tool for tool in provider.list()}
     supported_path_forms = "Absolute path, workspace-relative path, or supported austere:// resource URI."
@@ -80,7 +95,7 @@ def test_filesystem_provider_path_schema_documents_supported_path_forms(tmp_path
         ("read_file", "file_path"): "file",
         ("find_files", "path"): "file or directory",
         ("list_directory", "path"): "directory",
-        ("grep", "path"): "file or directory",
+        (search_tool, "path"): "file or directory",
         ("file_info", "file_path"): "file or directory",
         ("write_file", "file_path"): "file",
         ("preview_update_file", "file_path"): "file",

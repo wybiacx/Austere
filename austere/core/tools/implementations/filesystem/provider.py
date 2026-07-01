@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 from austere.core.resources import AustereResourceResolver
 from austere.core.tools.contracts.provider import RiskLevel, ToolCategory
+from austere.core.tools.implementations.filesystem.common import ripgrep_available
 from austere.core.tools.implementations.filesystem.toolset import FilesystemToolset
 from austere.core.tools.providers.local import LocalToolProvider
 
@@ -97,28 +98,54 @@ def build_filesystem_provider(
         risk=RiskLevel.READS_FS,
         category=ToolCategory.FILESYSTEM,
     )
-    provider.register(
-        "grep",
-        "Search text files for a regular expression.",
-        {
-            "type": "object",
-            "properties": {
-                "pattern": {"type": "string"},
-                "path": _path_schema("File or directory"),
-                "include": {"type": "string"},
-                "exclude": {"type": "string"},
-                "ignore_case": {"type": "boolean"},
-                "literal": {"type": "boolean"},
-                "max_matches": {"type": "integer"},
-                "context_lines": {"type": "integer"},
-                "max_depth": {"type": "integer"},
+    if ripgrep_available():
+        provider.register(
+            "rg",
+            "Search text files with ripgrep (respects .gitignore by default).",
+            {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string"},
+                    "path": _path_schema("File or directory"),
+                    "glob": {"type": "string"},
+                    "file_type": {"type": "string"},
+                    "ignore_case": {"type": "boolean"},
+                    "fixed_strings": {"type": "boolean"},
+                    "max_matches": {"type": "integer"},
+                    "context_lines": {"type": "integer"},
+                    "max_depth": {"type": "integer"},
+                    "no_ignore": {"type": "boolean"},
+                    "hidden": {"type": "boolean"},
+                },
+                "required": ["pattern"],
             },
-            "required": ["pattern"],
-        },
-        toolset.grep,
-        risk=RiskLevel.READS_FS,
-        category=ToolCategory.FILESYSTEM,
-    )
+            toolset.ripgrep,
+            risk=RiskLevel.READS_FS,
+            category=ToolCategory.FILESYSTEM,
+        )
+    else:
+        provider.register(
+            "grep",
+            "Search text files for a regular expression.",
+            {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string"},
+                    "path": _path_schema("File or directory"),
+                    "include": {"type": "string"},
+                    "exclude": {"type": "string"},
+                    "ignore_case": {"type": "boolean"},
+                    "literal": {"type": "boolean"},
+                    "max_matches": {"type": "integer"},
+                    "context_lines": {"type": "integer"},
+                    "max_depth": {"type": "integer"},
+                },
+                "required": ["pattern"],
+            },
+            toolset.grep,
+            risk=RiskLevel.READS_FS,
+            category=ToolCategory.FILESYSTEM,
+        )
     provider.register(
         "file_info",
         "Return metadata for a file or directory.",

@@ -153,7 +153,7 @@ namespace handler 负责：
 | --- | --- |
 | `read_text` | `read_file` 读取文本 |
 | `list` | `list_directory` / `find_files` 枚举 |
-| `search_text` | `grep` 搜索 |
+| `search_text` | `grep` / `rg` 搜索 |
 | `write_text` | 文本写入 |
 | `metadata` | `file_info` 查询 |
 
@@ -217,7 +217,7 @@ filesystem 工具在处理路径前先判断是否是 `austere://` URI。
 读类工具：
 
 - `read_file`
-- `grep`
+- `grep` / `rg`
 - `find_files`
 - `list_directory`
 - `file_info`
@@ -354,7 +354,7 @@ Resolver：
 Filesystem：
 
 - `read_file` 支持 tool-output URI。
-- `grep`、`file_info`、`list_directory`、`find_files` 支持 tool-output URI。
+- `grep` / `rg`、`file_info`、`list_directory`、`find_files` 支持 tool-output URI。
 - `write_file`、`update_file`、`preview_update_file` 拒绝 tool-output URI。
 - 普通绝对路径行为保持兼容；host mode workspace-relative path 相对第一个 workspace 解析。
 

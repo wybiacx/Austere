@@ -321,9 +321,15 @@ when-to-use guidance is injected only when the tools are registered.
 The `skill` tool (`RiskLevel.SAFE`) loads on-demand instruction manuals; see
 "Skills" for discovery, the `/skill` command, and read-failure recovery.
 
-Filesystem read tools are `read_file`, `find_files`, `list_directory`, `grep`,
-`file_info`, and `preview_update_file`; write tools are `write_file` and
-`update_file`. Filesystem path parameters accept absolute paths,
+Filesystem read tools are `read_file`, `find_files`, `list_directory`, the text
+search tool, `file_info`, and `preview_update_file`; write tools are `write_file`
+and `update_file`. The text search tool is chosen once at provider assembly by
+`build_filesystem_provider`: when ripgrep is on `PATH` it registers `rg`
+(ripgrep-backed, respecting `.gitignore` by default, with ripgrep-native
+parameters `glob`/`file_type`/`fixed_strings`/`no_ignore`/`hidden`); otherwise it
+registers the pure-Python `grep` (`include`/`exclude`/`literal`). Both are
+`READS_FS` and the matching read-search instruction guidance is injected to name
+whichever one is registered. Filesystem path parameters accept absolute paths,
 host-mode workspace-relative paths resolved against the first workspace, and
 supported `austere://` resource URIs. `austere://memory/...` resource URIs map
 to the on-disk memory store through the resource resolver (see "Memory"). The
@@ -341,7 +347,7 @@ The filesystem implementation is split into focused modules while
 `state.py` owns mode/workspace/resource configuration, `paths.py` owns path
 validation, resource URI resolution, read-only roots, and workspace containment,
 `reads.py` owns `read_file`/`list_directory`/`file_info`, `search.py` owns
-`find_files`/`grep`, `replace.py` prepares exact replacements and diffs,
+`find_files`/`grep`/`ripgrep`, `replace.py` prepares exact replacements and diffs,
 `mutations.py` owns snapshots, atomic writes, and rollback mutation recording,
 `writes.py` owns write/update/preview/preflight tools, and `common.py` holds
 shared JSON/glob/path formatting helpers. New filesystem path behavior should

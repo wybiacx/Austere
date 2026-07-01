@@ -176,6 +176,10 @@ class GrepRenderer(ToolRenderer):
         return key_value_lines(pairs)
 
 
+class RgRenderer(GrepRenderer):
+    name = "rg"
+
+
 class FileInfoRenderer(ToolRenderer):
     name = "file_info"
     quiet_result_on_ok = True
@@ -801,6 +805,7 @@ def _register_builtins() -> None:
         FindFilesRenderer(),
         ListDirectoryRenderer(),
         GrepRenderer(),
+        RgRenderer(),
         FileInfoRenderer(),
         WriteFileRenderer(),
         PreviewUpdateFileRenderer(),

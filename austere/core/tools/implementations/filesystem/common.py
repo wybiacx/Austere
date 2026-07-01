@@ -3,6 +3,18 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import shutil
+
+# Detected once at import, matching the convention in shell/posix.py
+# (``_UNSHARE_AVAILABLE``). Tests monkeypatch this module global to switch the
+# text-search tool surface between the ripgrep-backed ``rg`` tool and the
+# pure-Python ``grep`` fallback.
+_RG_PATH: str | None = shutil.which("rg")
+
+
+def ripgrep_available() -> bool:
+    """Whether ripgrep is on PATH, deciding which text-search tool is exposed."""
+    return _RG_PATH is not None
 
 
 def _json_result(data) -> str:
