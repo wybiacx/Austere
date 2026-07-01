@@ -96,17 +96,20 @@ def test_react_profile_includes_concrete_communication_guidance():
     messages = PromptAssembler(react_profile()).render_profile_messages()
     rendered = llm_text(messages[0])
 
-    assert "Put the useful result first" in rendered
+    assert "shortest answer that fully addresses" in rendered
     assert "progress updates" in rendered
-    assert "sentence should say" in rendered
+    assert "make the first sentence state" in rendered
     assert "returning to the thread" in rendered
     assert "Before the first tool call" in rendered
-    assert "Do not narrate private reasoning" in rendered
-    assert "final answer must contain the complete answer" in rendered
-    assert "not a substitute for the final answer" in rendered
-    assert "Do not make the user depend on hidden tool output" in rendered
+    assert "keep private reasoning out of user-visible text" in rendered
+    assert "Default to the shortest answer" in rendered
+    assert "only when it changes what the user decides" in rendered
+    assert "Make the final answer self-sufficient" in rendered
+    assert "without repeating incidental" in rendered
+    assert "do not replace it" in rendered
+    assert "Restate important command output" in rendered
     assert "test failures" in rendered
-    assert "user-visible sentence with a colon" in rendered
+    assert "colon to introduce a tool call" in rendered
 
 
 def test_react_profile_includes_intent_handling_boundaries():
@@ -117,13 +120,15 @@ def test_react_profile_includes_intent_handling_boundaries():
     assert "direct question" in rendered
     assert "exploratory" in rendered
     assert "analysis" in rendered
-    assert "For direct questions, answer directly and do not modify files" in rendered
+    assert "For direct questions, answer directly without modifying files" in rendered
     assert "trade-offs" in rendered
     assert "recommend a path" in rendered
-    assert "do not implement changes" in rendered
+    assert "ranked diagnosis" in rendered
+    assert "broad survey" in rendered
+    assert "implementing changes only when the user" in rendered
     assert "explicitly asks for implementation" in rendered
     assert "For review, audit, or inspection requests" in rendered
-    assert "Do not fix issues unless" in rendered
+    assert "fix them only when" in rendered
     assert "Resolve discoverable facts with read-only inspection" in rendered
 
 
@@ -147,7 +152,7 @@ def test_react_profile_tool_use_keeps_generic_tool_policy():
     assert "Prefer the narrowest, lowest-risk tool" in rendered
     assert "Prefer dedicated first-party tools over command execution" in rendered
     assert "relative or mutable facts" in rendered
-    assert "Do not call tools for simple questions" in rendered
+    assert "Answer simple questions directly" in rendered
     assert "parallel read-only calls" in rendered
     assert "approval, policy, or hook failures" in rendered
     assert "trying to bypass the decision" in rendered
@@ -221,8 +226,8 @@ def test_react_profile_includes_minimal_intervention_engineering_rules():
     assert "entry points" in rendered
     assert "data" in rendered
     assert "flow" in rendered
-    assert "Do not add features" in rendered
-    assert "outside the user's requested scope" in rendered
+    assert "Keep every change scoped" in rendered
+    assert "additions beyond what was asked" in rendered
     assert "unexpected or unrelated changes" in rendered
     assert "Prefer editing existing files" in rendered
     assert "Do not create README" in rendered
@@ -378,16 +383,16 @@ def test_compact_profile_renders_system_then_task_message():
     assert "Do NOT use XML" in rendered
     assert "dense but complete" in rendered
     assert "Preserve continuity over brevity" in rendered
-    assert "modified files" in rendered
+    assert "Modified files" in rendered
     assert "User feedback signals" in rendered
     assert "Distinguish verified facts from assistant assumptions" in rendered
     assert "current unfinished task" in rendered
     assert "last known blocker" in rendered
     assert "non-functional requests as real completed tasks" in rendered
-    assert "Summarize non-task or relationship context instead of discarding it" in rendered
-    assert "do not discard turns solely because they are not functional" in rendered
-    assert "asked the assistant not to do something" in rendered
-    assert "Do not compress away details" in rendered
+    assert "Reduce greetings, casual conversation" in rendered
+    assert "Do not discard a turn only because it is non-functional" in rendered
+    assert "asked the assistant not to do" in rendered
+    assert "compress away any detail" in rendered
     assert "Never preserve secrets" in rendered
     assert "lengths, prefixes, suffixes" in rendered
     assert "present, missing, configured, or not configured" in rendered
