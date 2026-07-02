@@ -20,6 +20,7 @@ from austere.app.factory import (
 from austere.app.interactions import DENY_USER_INTERACTION_PORT
 from austere.app.runners import run_react_v2
 from austere.app.runtime import AgentRuntimeV2
+from austere.core.tools.providers import ToolSelection
 
 
 async def ask(
@@ -38,6 +39,7 @@ async def ask(
     minimal_env: bool = False,
     env_allow: Sequence[str] | None = None,
     mcp_config: str | Path | None = None,
+    tool_selection: ToolSelection | None = None,
     run_store: RunStoreSetting = "sqlite",
     run_store_path: str | Path | None = None,
     memory_enabled: bool = True,
@@ -60,6 +62,7 @@ async def ask(
         minimal_env=minimal_env,
         env_allow=env_allow,
         mcp_config=mcp_config,
+        tool_selection=tool_selection,
         run_store=run_store,
         run_store_path=run_store_path,
         memory_enabled=memory_enabled,
@@ -88,6 +91,7 @@ class Client:
         minimal_env: bool = False,
         env_allow: Sequence[str] | None = None,
         mcp_config: str | Path | None = None,
+        tool_selection: ToolSelection | None = None,
         run_store: RunStoreSetting = "sqlite",
         run_store_path: str | Path | None = None,
         memory_enabled: bool = True,
@@ -110,6 +114,7 @@ class Client:
             minimal_env=minimal_env,
             env_allow=env_allow,
             mcp_config=mcp_config,
+            tool_selection=tool_selection,
             run_store=run_store,
             run_store_path=run_store_path,
             memory_enabled=memory_enabled,

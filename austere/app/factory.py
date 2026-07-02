@@ -28,7 +28,7 @@ from austere.core.persistence import (
 from austere.core.persistence.checkpoint import CheckpointKind
 from austere.core.runtime.run import Run
 from austere.core.tools.flow.policy import ApprovalMode, build_default_tool_policy
-from austere.core.tools.providers import load_mcp_server_configs
+from austere.core.tools.providers import ToolSelection, load_mcp_server_configs
 
 ToolMode = Literal["host", "sandbox"]
 ApprovalSetting = Literal["deny", "fs_auto", "auto"]
@@ -53,6 +53,7 @@ class HeadlessRuntimeConfig:
     minimal_env: bool = False
     env_allow: Sequence[str] | None = None
     mcp_config: str | Path | None = None
+    tool_selection: ToolSelection | None = None
     run_store: RunStoreSetting = "sqlite"
     run_store_path: str | Path | None = None
     memory_enabled: bool = True
@@ -252,6 +253,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         memory_enabled=config.memory_enabled,
         run_store=_build_run_store(config.run_store, run_store_path),
         mcp_server_configs=load_mcp_server_configs(str(config.mcp_config)) if config.mcp_config else None,
+        tool_selection=config.tool_selection,
     )
 
 

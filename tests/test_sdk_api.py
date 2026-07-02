@@ -224,6 +224,35 @@ async def test_default_approval_denies_risky_tools(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_tool_selection_filters_listed_tools(monkeypatch, tmp_path):
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _WriteToolLLM()))
+
+    async with austere.Client(
+        provider="deepseek",
+        workspace=tmp_path,
+        run_store="memory",
+        tool_selection=austere.ToolSelection(deny_names=frozenset({"ask_user_question"})),
+    ) as client:
+        names = {d.name for d in client._runtime.executor.provider.list()}
+
+    # the disabled interactive tool is not offered to the LLM ...
+    assert "ask_user_question" not in names
+    # ... while unrelated first-party tools remain available.
+    assert "read_file" in names
+
+
+@pytest.mark.asyncio
+async def test_no_tool_selection_keeps_full_surface(monkeypatch, tmp_path):
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _WriteToolLLM()))
+
+    async with austere.Client(provider="deepseek", workspace=tmp_path, run_store="memory") as client:
+        names = {d.name for d in client._runtime.executor.provider.list()}
+
+    # default (no selection) leaves the interactive tool in place.
+    assert "ask_user_question" in names
+
+
+@pytest.mark.asyncio
 async def test_client_turn_with_denied_tool_does_not_reuse_previous_answer(monkeypatch, tmp_path):
     llm = _AnswerThenWriteToolLLM()
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))

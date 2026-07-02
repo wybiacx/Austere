@@ -5,10 +5,13 @@ from austere.api import (
     AustereConfigurationError,
     AustereExecutionError,
     Client,
+    FilteredToolProvider,
+    RiskLevel,
     SDKArtifact,
     SDKMessage,
     SDKToolCall,
     SDKUsage,
+    ToolSelection,
     ask,
 )
 
@@ -19,9 +22,12 @@ __all__ = [
     "AustereConfigurationError",
     "AustereExecutionError",
     "Client",
+    "FilteredToolProvider",
+    "RiskLevel",
     "SDKArtifact",
     "SDKMessage",
     "SDKToolCall",
     "SDKUsage",
+    "ToolSelection",
     "ask",
 ]

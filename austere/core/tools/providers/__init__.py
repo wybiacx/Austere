@@ -15,6 +15,7 @@ from austere.core.tools.contracts.provider import (
     preflight_provider,
     previewable_provider,
 )
+from austere.core.tools.providers.filtered import FilteredToolProvider, ToolSelection
 from austere.core.tools.providers.local import LocalToolProvider
 from austere.core.tools.providers.mcp import MCPServerConfig, MCPToolProvider
 from austere.core.tools.providers.mcp_config import (
@@ -23,6 +24,8 @@ from austere.core.tools.providers.mcp_config import (
 )
 
 __all__ = [
+    "FilteredToolProvider",
+    "ToolSelection",
     "LocalToolProvider",
     "MCPServerConfig",
     "MCPToolProvider",

@@ -78,7 +78,13 @@ from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
 )
-from austere.core.tools.providers import MCPServerConfig, RiskLevel, build_mcp_provider
+from austere.core.tools.providers import (
+    FilteredToolProvider,
+    MCPServerConfig,
+    RiskLevel,
+    ToolSelection,
+    build_mcp_provider,
+)
 from austere.core.tools.providers.composite import CompositeToolProvider
 
 logger = logging.getLogger(__name__)
@@ -111,6 +117,9 @@ class AgentRuntimeV2:
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
     mcp_server_configs: list[MCPServerConfig] | None = None
+    # Optional subset of the assembled tool surface. When set, the LLM only sees
+    # the surviving tools (see FilteredToolProvider). None = full tool set.
+    tool_selection: ToolSelection | None = None
     instructions: InstructionBundle | None = None
     instruction_cwd: str | Path | None = None
     llm_recording: LLMRecordingConfig | None = None
@@ -215,7 +224,14 @@ class AgentRuntimeV2:
         if self.mcp_server_configs:
             self._active_configs = list(self.mcp_server_configs)
             providers.append(await build_mcp_provider(self.mcp_server_configs))
-        self.provider = CompositeToolProvider(providers)
+        composite = CompositeToolProvider(providers)
+        # Restrict the tool surface at the listing layer so filtered tools never
+        # reach the LLM. The wrapper owns lifecycle (delegates close), so MCP
+        # subprocesses are still torn down via getattr(self.provider, "close").
+        if self.tool_selection is not None and not self.tool_selection.is_empty():
+            self.provider = FilteredToolProvider(composite, self.tool_selection)
+        else:
+            self.provider = composite
         self.executor = ToolExecutor(
             self.provider,
             policy=self.policy,
