@@ -255,8 +255,25 @@ def _responses_output_items_from_metadata(message: LLMMessage) -> list[dict[str,
     items: list[dict[str, Any]] = []
     for item in raw_items:
         if _is_safe_responses_output_item(item):
-            items.append(dict(item))
+            items.append(_sanitize_responses_input_item(item))
     return items
+
+
+def _sanitize_responses_input_item(item: dict[str, Any]) -> dict[str, Any]:
+    # 响应侧专属字段不能回传进 input:status 是 response output 的状态标记,
+    # 部分严格校验的兼容网关会以 "Unknown parameter" 拒绝整个请求。
+    sanitized = dict(item)
+    sanitized.pop("status", None)
+    item_type = sanitized.get("type")
+    if item_type == "message":
+        sanitized.pop("id", None)
+    elif item_type == "function_call":
+        # input 侧 call_id 是必填字段;id-only item 的 id 值就是配对
+        # function_call_output.call_id 所用的值(解析侧 call_id or id 的 fallback)。
+        if not sanitized.get("call_id"):
+            sanitized["call_id"] = sanitized.get("id")
+        sanitized.pop("id", None)
+    return sanitized
 
 
 def _is_safe_responses_output_item(item: Any) -> bool:
