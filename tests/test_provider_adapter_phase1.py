@@ -316,10 +316,12 @@ def test_phase1_anthropic_usage_maps_cache_tokens():
         }
     )
 
+    # Anthropic input_tokens 是未缓存残量:prompt = 10 + 70(read) + 20(creation);
+    # hit + miss = prompt,与其他 adapter 的内部约定一致。
     assert result.usage == {
-        "prompt_tokens": 10,
+        "prompt_tokens": 100,
         "completion_tokens": 2,
-        "total_tokens": 12,
+        "total_tokens": 102,
         "cache_hit_tokens": 70,
         "cache_miss_tokens": 30,
         "cache_write_tokens": 20,

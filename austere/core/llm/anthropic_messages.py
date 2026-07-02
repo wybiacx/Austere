@@ -482,10 +482,13 @@ def normalize_anthropic_usage(raw: Any) -> dict[str, Any]:
     output_tokens = _int_token_count(raw.get("output_tokens"))
     cache_hit_tokens = _int_token_count(raw.get("cache_read_input_tokens"))
     cache_write_tokens = _int_token_count(raw.get("cache_creation_input_tokens"))
+    # Anthropic 的 input_tokens 是未缓存残量,总输入 = input + cache_read + cache_creation;
+    # 内部 prompt_tokens 约定跟随 OpenAI 语义(含缓存的输入总量)。
+    prompt_tokens = input_tokens + cache_hit_tokens + cache_write_tokens
     usage = {
-        "prompt_tokens": input_tokens,
+        "prompt_tokens": prompt_tokens,
         "completion_tokens": output_tokens,
-        "total_tokens": input_tokens + output_tokens,
+        "total_tokens": prompt_tokens + output_tokens,
     }
     if cache_hit_tokens or cache_write_tokens:
         usage["cache_hit_tokens"] = cache_hit_tokens
