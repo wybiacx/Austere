@@ -171,13 +171,15 @@ LLM stream chunks
 
 `PolicySet.approval_mode` 是 session-level override，由 `AgentSession`（响应 Terminal Shift+Tab、`/approval` 命令）在 `manual` / `fs_auto` / `auto` 间切换，adapter 只请求 session 切换。executor 和 session 共享同一 `PolicySet` 实例，因此切换即时生效，不需要 UI 全局变量。
 
-用户问题和 plan review 不等于普通工具 auto-approve。`RiskLevel.USER_INPUT` 工具不绑定 Shift+Tab auto approve，必须走 user question callback；`DenyUserInteractionPort` 会拒绝用户问题，并让 plan review 默认 cancel，避免无 UI 场景自动执行未审阅计划。
+用户问题和 plan review 不等于普通工具 auto-approve。`RiskLevel.USER_INPUT` 工具不绑定 Shift+Tab auto approve，必须走 user question callback；`DenyUserInteractionPort` 会拒绝用户问题，并让 plan review 默认 cancel，避免无 UI 场景自动执行未审阅计划。因此无人值守（headless）场景通常用 `tool_selection` 在 listing 层去掉 `ask_user_question`（见下），否则 agent 一旦提问就会因 `USER_INPUT` 永不被 auto approve 而卡住整个 run。
+
+工具面裁剪走 listing 层，不走 policy 层。传入 `tool_selection`（`ToolSelection`：按工具名 + 按 `RiskLevel` 的 allow/deny，`deny` 优先）时，`AgentRuntimeV2.start()` 把组装好的 `CompositeToolProvider` 包一层 `FilteredToolProvider`（`providers/filtered.py`）：被过滤的工具不进 `list()`、不进 LLM schema，模型看不见就不会调用。它是 owning 包装（替换 `self.provider`），委托 `preview`/`preflight`/`close` 以保住 approval preview 通道和 MCP 子进程回收；与 planner 只读视图叠加时取交集（planner 至多只读）。经 `ask` / `Client` / `HeadlessRuntimeConfig` 的可选 `tool_selection` 暴露。
 
 Tools 包按职责分层：`contracts/` 放 `ToolInvocation`、`ToolResult`、
 `ToolDefinition`、`ToolProvider`、`RiskLevel` 和 metadata key；`flow/` 放
 `ToolExecutor`、policy（`flow/policy/`）、approval、journal、audit、provider invocation、result
 preparation 和 `ToolExecutionContext`；`providers/` 放 Local/Composite/MCP
-adapter；`implementations/` 放 first-party concrete tools；`assembly/` 只负责把
+adapter 以及 `FilteredToolProvider` + `ToolSelection`（listing 层工具裁剪）；`implementations/` 放 first-party concrete tools；`assembly/` 只负责把
 first-party providers 组合成 runtime provider。flow 层不应按具体工具名识别
 filesystem/shell/web 行为；需要跨层协作时通过 `ToolDefinition.metadata` /
 `ToolInvocation.metadata` 的 capability key 表达。

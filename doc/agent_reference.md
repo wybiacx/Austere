@@ -124,6 +124,27 @@ async with austere.Client(workspace="./my-project", provider="deepseek") as clie
 The SDK layer uses `austere.app.factory.build_headless_runtime()` for assembly
 and must not leak CLI/TUI concepts.
 
+`ask` / `Client` accept an optional `tool_selection` to restrict the agent's
+tool surface (top-level exports `ToolSelection`, `RiskLevel`, `FilteredToolProvider`):
+
+```python
+from austere import ask, ToolSelection, RiskLevel
+
+# Drop interactive tools for an unattended run (name deny-list):
+await ask(task, tool_selection=ToolSelection(deny_names=frozenset({"ask_user_question"})))
+# Read-only surface (risk allow-list):
+await ask(task, tool_selection=ToolSelection(allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS})))
+```
+
+`ToolSelection` filters by tool name (`allow_names` / `deny_names`) and by static
+risk (`allow_risks` / `deny_risks`); `deny` wins over `allow`, and an unset `allow_*`
+means "no whitelist on that axis". Filtering happens at the **listing layer** via
+`FilteredToolProvider`, so removed tools never reach the LLM (they are not offered,
+not merely policy-denied). This is the correct way to run headless without
+`ask_user_question`: its `USER_INPUT` risk is never auto-approved even under
+`approval="auto"`, so leaving it listed lets the agent stall an unattended run.
+See "Tools And MCP" for how the wrapper composes with the planner read-only view.
+
 ## Build And Release
 
 Release artifacts are Cython platform wheels. The supported local build path is:
@@ -290,6 +311,18 @@ through the original `PolicySet`; writes, code execution, network, dangerous
 tools, and planner-disabled read tools must be denied in plan mode even if
 present in the base provider.
 
+`FilteredToolProvider` (`austere/core/tools/providers/filtered.py`) is the
+general listing-layer subset mechanism. When the SDK/runtime receives a
+`tool_selection` (`ToolSelection`: name allow/deny + risk-set allow/deny, `deny`
+wins), `AgentRuntimeV2.start()` wraps the assembled `CompositeToolProvider` in it
+so filtered tools never enter `list()` and never reach the LLM. Unlike the
+planner read-only view it is *owning* (it replaces `self.provider`), so it
+delegates `preview` / `preflight` / `close` to keep the approval-preview channel
+and MCP subprocess teardown intact. It composes with the planner view as an
+intersection (planner stays at most read-only). Primary use: headless callers
+drop `ask_user_question` — a `USER_INPUT` tool that `should_auto_approve` never
+auto-approves, so leaving it listed would stall an unattended run.
+
 Austere runtime defaults to built-in first-party `safe`, `filesystem`, `git`
 (read-only), task, and `skill` tools, plus `bash` tools on POSIX or `shell`
 tools on Windows. Direct callers of `build_first_party_provider()` only get task
@@ -302,7 +335,8 @@ The tools package is split by responsibility:
   and shared metadata keys.
 - `austere.core.tools.flow`: executor, policy/approval flow (`flow/policy/`), journal, audit,
   provider invocation, result preparation, and execution context.
-- `austere.core.tools.providers`: local/composite/MCP provider adapters.
+- `austere.core.tools.providers`: local/composite/MCP provider adapters, plus
+  `FilteredToolProvider` + `ToolSelection` for listing-layer tool subsetting.
 - `austere.core.tools.implementations`: first-party concrete toolsets
   (`filesystem`, `shell`, `git`, `web`, `user_question`, `tasks`, `builtins`,
   `shared`).
