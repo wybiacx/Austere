@@ -68,7 +68,12 @@ defaults; unset keys inherit), and optional runtime overrides
 `DEFAULT_COMPACT_THRESHOLD=0.9`). `active.provider`/`active.model` pick the default
 selection. Selection precedence is `--provider`/`--model` > `active` > built-in
 `deepseek`; parameter precedence is **CLI flag > file > built-in default**. Generation
-`params` merge provider `defaults` under model `params`. When the file is absent
+`params` merge provider `defaults` under model `params`. The `anthropic_messages`
+adapter injects block-level prompt-cache breakpoints (`cache_control:
+{"type": "ephemeral"}` on the system tail and last cacheable message block) by
+default; `params` key `cache_control` is an adapter-only switch (never sent
+top-level) — `false` disables, a dict overrides the marker (e.g. `ttl: "1h"`).
+See `doc/setting_json/README.md` § Anthropic prompt caching. When the file is absent
 `load_settings` returns `None` and behavior matches the built-in defaults. API keys
 resolve via `api_key_env` first, then inline `api_key`; a configured-but-unset
 `api_key_env` (with no inline key) errors instead of falling back to the built-in

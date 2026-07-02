@@ -101,7 +101,7 @@ OpenRouter preset 默认会在每次请求的 `extra_body.session_id` 写入当�
 ### 2. 生成参数(raw 透传给 LLM 请求)
 provider `defaults` 里的生成键 + model `params`,**model 覆盖 provider**。普通键按整值覆盖;`extra_body` 递归合并,便于保留 OpenRouter/DeepSeek preset 默认值。
 
-这些键会作为生成参数交给对应 adapter 处理:`temperature`、`reasoning_effort`、`extra_body`、`thinking`、`max_tokens`、`output_config` 等。adapter 会丢弃该 API 形状不支持或当前请求不兼容的键,例如 Anthropic Messages 会忽略 `reasoning_effort` 和 `extra_body`,并在 thinking 开启时不发送 `temperature`。
+这些键会作为生成参数交给对应 adapter 处理:`temperature`、`reasoning_effort`、`extra_body`、`thinking`、`max_tokens`、`output_config` 等。adapter 会丢弃该 API 形状不支持或当前请求不兼容的键,例如 Anthropic Messages 会忽略 `reasoning_effort` 和 `extra_body`,并在 thinking 开启时不发送 `temperature`。个别键是 adapter 自用开关而非透传参数,如 Anthropic 的 `cache_control`(见下文 prompt caching 小节)。
 
 > `params` 只能**覆盖**继承来的键,不能**删除**。如果某个模型不想要 provider 默认里的某个键(例如关闭 thinking 时不想带 `reasoning_effort`),就把该键从 `defaults` 移到需要它的各个 model `params` 里。
 
@@ -144,6 +144,36 @@ Anthropic Messages API 的思考参数和 OpenAI/DeepSeek/OpenRouter 不同:
   }
 }
 ```
+
+#### Anthropic prompt caching
+
+Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必须带 `cache_control` 断点才会缓存。`anthropic_messages` adapter **默认自动注入**两个 block 级 `{"type": "ephemeral"}` 断点(按 API 渲染序 tools → system → messages):
+
+- **system 末块断点**:把工具定义和系统指令一起缓存,是跨轮稳定的读取点;
+- **消息尾断点**:打在最后一条消息的最后一个可缓存 block 上,多轮工具循环里上一轮的尾断点就是下一轮的读取点,实现增量命中。thinking block 不接受断点,会自动回退到更早的 block。
+
+`cache_control` 是 adapter 自用开关,只从 `params` / provider `defaults` 读取,**不会**作为顶层参数发给 API:
+
+| `params` 里的写法 | 行为 |
+|---|---|
+| 不写 | 默认启用,断点为 `{"type": "ephemeral"}`(5 分钟 TTL) |
+| `"cache_control": false` | 完全禁用,请求形态与旧版一致(system 保持纯字符串,不打任何断点) |
+| `"cache_control": { "type": "ephemeral", "ttl": "1h" }` | 用给定 dict 覆盖断点参数(如延长 TTL 到 1 小时;写入价 2×,读取 0.1×) |
+
+禁用示例:
+
+```jsonc
+{
+  "models": {
+    "sonnet-no-cache": {
+      "model_name": "claude-sonnet-4-6",
+      "params": { "max_tokens": 64000, "cache_control": false }
+    }
+  }
+}
+```
+
+已知的正常 miss 场景:compact 触发后前缀重写(一次性);带图会话的新消息会剥离历史图片(一次性);会话前缀低于模型最低可缓存门槛(Opus 系 4096 tokens、Sonnet 4.6 为 2048)时静默不缓存。命中情况可在 usage 的 `cache_hit_tokens` / `cache_write_tokens` 观察。第三方兼容网关是否支持 block 级 `cache_control` 取决于网关实现;不支持时用 `"cache_control": false` 关闭。
 
 ### 3. runtime(框架自用,不进请求)
 `token_budget`、`compact_threshold`、`max_steps`。

@@ -153,7 +153,13 @@ def test_phase1_anthropic_serializer_moves_system_and_regroups_tool_results():
         "model": "claude-test",
         "max_tokens": 64_000,
         "temperature": 0.2,
-        "system": "System one.\n\nSystem two.",
+        "system": [
+            {
+                "type": "text",
+                "text": "System one.\n\nSystem two.",
+                "cache_control": {"type": "ephemeral"},
+            }
+        ],
         "messages": [
             {"role": "user", "content": [{"type": "text", "text": "use a tool"}]},
             {
@@ -177,7 +183,12 @@ def test_phase1_anthropic_serializer_moves_system_and_regroups_tool_results():
                     },
                 ],
             },
-            {"role": "user", "content": [{"type": "text", "text": "thanks"}]},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "thanks", "cache_control": {"type": "ephemeral"}}
+                ],
+            },
         ],
         "tools": [
             {
@@ -335,7 +346,10 @@ async def test_phase1_anthropic_generate_uses_sdk_messages_create_to_dict():
     assert result.message_raw == {"role": "assistant", "content": "hello"}
     assert fake_client.messages.requests[0]["model"] == "claude-test"
     assert fake_client.messages.requests[0]["messages"] == [
-        {"role": "user", "content": [{"type": "text", "text": "hello"}]}
+        {
+            "role": "user",
+            "content": [{"type": "text", "text": "hello", "cache_control": {"type": "ephemeral"}}],
+        }
     ]
     assert "stream" not in fake_client.messages.requests[0]
     assert fake_client.closed is True

@@ -30,6 +30,10 @@ from austere.core.llm.retry import LLM_REQUEST_TIMEOUT
 
 DEFAULT_ANTHROPIC_BASE_URL = "https://api.anthropic.com"
 DEFAULT_MAX_TOKENS = 64_000
+DEFAULT_CACHE_CONTROL = {"type": "ephemeral"}
+# Anthropic 允许打 cache_control 断点的 block 类型;thinking/redacted_thinking 不接受断点。
+_CACHEABLE_BLOCK_TYPES = frozenset({"text", "image", "tool_use", "tool_result", "document"})
+_UNSET = object()
 _OPENAI_ONLY_KWARGS = frozenset({"response_format", "extra_body", "reasoning_effort", "stream_options"})
 _ANTHROPIC_KWARGS = frozenset(
     {
@@ -116,8 +120,13 @@ def build_anthropic_messages_request(
     if stream:
         payload["stream"] = True
 
+    merged_kwargs = {**default_kwargs, **(call_kwargs or {})}
+    cache_setting = merged_kwargs.pop("cache_control", _UNSET)
+    if cache_setting is _UNSET:
+        cache_setting = DEFAULT_CACHE_CONTROL
+
     ignored: dict[str, Any] = {}
-    for key, value in {**default_kwargs, **(call_kwargs or {})}.items():
+    for key, value in merged_kwargs.items():
         if key in _OPENAI_ONLY_KWARGS:
             ignored[key] = value
         elif key == "thinking" and capabilities is not None and not should_pass_reasoning_option(capabilities):
@@ -134,11 +143,35 @@ def build_anthropic_messages_request(
         temperature = payload.pop("temperature", None)
         if temperature is not None:
             ignored["temperature"] = temperature
+    if cache_setting:
+        _apply_prompt_cache_breakpoints(
+            payload,
+            cache_setting if isinstance(cache_setting, dict) else DEFAULT_CACHE_CONTROL,
+        )
     return AnthropicRequest(payload=payload, ignored_kwargs=ignored)
 
 
 def _anthropic_thinking_enabled(value: Any) -> bool:
     return isinstance(value, dict) and value.get("type") in {"adaptive", "enabled"}
+
+
+def _apply_prompt_cache_breakpoints(payload: dict[str, Any], cache_control: dict[str, Any]) -> None:
+    # Anthropic 的 prompt caching 是显式 opt-in:不打 cache_control 断点则完全不缓存。
+    # 用手动 block 级断点而非顶层自动 cache_control——后者仅官方 API 支持,兼容网关/
+    # Bedrock/Vertex 不认。渲染序是 tools -> system -> messages:
+    # - system 末块断点把 tools + system 一起缓存(跨轮稳定的读取点);
+    # - 消息尾断点让多轮工具循环增量命中(上一轮的尾断点是下一轮的读取点)。
+    system = payload.get("system")
+    if isinstance(system, str) and system:
+        payload["system"] = [{"type": "text", "text": system, "cache_control": dict(cache_control)}]
+    for message in reversed(payload.get("messages") or []):
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in reversed(content):
+            if isinstance(block, dict) and block.get("type") in _CACHEABLE_BLOCK_TYPES:
+                block["cache_control"] = dict(cache_control)
+                return
 
 
 def serialize_llm_messages_to_anthropic(

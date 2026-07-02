@@ -17,7 +17,11 @@ LLM parameters are resolved in `austere.app.config.resolve_config` from
 reasoning/thinking/max_tokens via the model's `params` (raw passthrough). Built-in
 defaults when unset: DeepSeek thinking `enabled` with reasoning effort `high`
 (thinking `disabled` sends no reasoning effort); OpenRouter reasoning effort
-`medium` plus run-scoped `session_id`. Runtime knobs `token_budget` /
+`medium` plus run-scoped `session_id`; Anthropic Messages prompt caching enabled
+(block-level `cache_control` breakpoints on the system tail and last cacheable
+message block — `params` key `cache_control: false` disables, a dict overrides
+the marker; adapter-only switch, never sent as a top-level API param). Runtime
+knobs `token_budget` /
 `compact_threshold` (default `0.9`) / `max_steps` resolve via
 `resolve_runtime_settings` (CLI flag > setting.json per-model > provider
 `defaults` > built-in), and a model's `capabilities` merge over the per-LLM
