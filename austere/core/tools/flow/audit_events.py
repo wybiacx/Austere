@@ -5,6 +5,7 @@ from typing import Any
 
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.safety import SafetyReviewResult
 from austere.core.tools.flow.outcome import ToolAuditEvent, ToolAuditKind
 from austere.core.tools.flow.policy import PolicyResult
 
@@ -22,6 +23,7 @@ class ToolAuditEventFactory:
         *,
         auto_approved: bool,
         approval_mode: str,
+        pending_safety_review: bool = False,
     ) -> ToolAuditEvent:
         return ToolAuditEvent(
             ToolAuditKind.POLICY_DECIDED,
@@ -31,6 +33,31 @@ class ToolAuditEventFactory:
                 "reason": decision.reason,
                 "rule": decision.rule_name,
                 "auto_approved": auto_approved,
+                "approval_mode": approval_mode,
+                "pending_safety_review": pending_safety_review,
+            },
+        )
+
+    def safety_reviewed(
+        self,
+        invocation: ToolInvocation,
+        review: SafetyReviewResult,
+        *,
+        approval_mode: str,
+    ) -> ToolAuditEvent:
+        return ToolAuditEvent(
+            ToolAuditKind.SAFETY_REVIEWED,
+            {
+                "name": invocation.tool_name,
+                "command": str(invocation.arguments.get("command", "")),
+                "verdict": review.verdict.value if review.verdict is not None else "",
+                "reason": review.reason,
+                "categories": list(review.categories),
+                "evidence": review.evidence,
+                "model": review.model,
+                "unavailable": review.unavailable,
+                "unavailable_reason": review.unavailable_reason,
+                "truncated": review.truncated,
                 "approval_mode": approval_mode,
             },
         )

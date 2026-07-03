@@ -13,6 +13,7 @@ from austere.core.tools.flow.policy import PolicyResult
 
 class ToolAuditKind(StrEnum):
     POLICY_DECIDED = "policy_decided"
+    SAFETY_REVIEWED = "safety_reviewed"
     APPROVAL_REQUIRED = "approval_required"
     TOOL_DENIED = "tool_denied"
     TOOL_CALL_COMPLETED = "tool_call_completed"

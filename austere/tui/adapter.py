@@ -28,6 +28,7 @@ from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich import box
+from rich.console import Group
 from rich.panel import Panel
 from rich.text import Text
 
@@ -52,6 +53,7 @@ from austere.core.runtime.plan import (
 )
 from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdict
 from austere.core.tools.flow.policy import PolicySet, approval_mode_label
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BASH_APPROVAL_CANCEL_REASON,
@@ -339,6 +341,9 @@ class TerminalAdapter:
         )
         renderer = get_renderer(invocation.tool_name)
         detail = renderer.render_approval_detail(ctx)
+        safety_line = _safety_review_line(invocation.safety_review)
+        if safety_line is not None:
+            detail = Group(detail, Text(), safety_line)
 
         title = Text()
         title.append("approval required", style="approval.title")
@@ -349,12 +354,13 @@ class TerminalAdapter:
             title.append("  ·  ", style="muted")
             title.append(suffix, style="approval.title")
 
+        dangerous = _is_dangerous_safety_review(invocation.safety_review)
         panel = Panel(
             detail,
             title=title,
             title_align="left",
             box=_NO_VERTICAL_PANEL_BOX,
-            border_style="approval.border",
+            border_style="left_rule.danger" if dangerous else "approval.border",
             padding=(0, 1),
         )
         console = get_console()
@@ -371,6 +377,7 @@ class TerminalAdapter:
                     ("approve", "approve · execute the tool"),
                     ("cancel_to_human", "cancel · return to user"),
                 ],
+                default_index=1 if dangerous else 0,
                 approval_mode_callback=lambda: self._cycle_approval_mode_for_invocation(invocation),
             )
             choice = choice or "cancel_to_human"
@@ -547,11 +554,15 @@ class TerminalAdapter:
             except ValueError:
                 pass
         choices.append(("cancel_to_human", "cancel · return to user"))
+        # A dangerous safety-review verdict defaults the selection to cancel so
+        # a reflexive Enter never runs the flagged command.
+        default_index = len(choices) - 1 if _is_dangerous_safety_review(invocation.safety_review) else 0
 
         while True:
             choice = await self._select_prompt(
                 "select an action",
                 choices,
+                default_index=default_index,
                 approval_mode_callback=lambda: self._cycle_approval_mode_for_invocation(invocation),
             )
             if choice != "remember":
@@ -1135,6 +1146,40 @@ def _is_bash_approval_invocation(invocation: ToolInvocation) -> bool:
         return False
     command = invocation.arguments.get("command")
     return isinstance(command, str) and bool(command.strip())
+
+
+def _is_dangerous_safety_review(review: SafetyReviewResult | None) -> bool:
+    return review is not None and review.verdict == SafetyVerdict.DANGEROUS
+
+
+def _safety_review_line(review: SafetyReviewResult | None) -> Text | None:
+    if review is None:
+        return None
+    line = Text()
+    if review.unavailable:
+        line.append("safety review unavailable", style="muted")
+        if review.unavailable_reason:
+            line.append(f" — {review.unavailable_reason}", style="muted")
+        return line
+    truncated_suffix = " · truncated command" if review.truncated else ""
+    if review.verdict == SafetyVerdict.DANGEROUS:
+        style = "danger"
+        line.append(f"safety review · DANGEROUS{truncated_suffix}", style=style)
+    elif review.verdict == SafetyVerdict.UNCERTAIN:
+        style = "warning"
+        line.append(f"safety review · uncertain{truncated_suffix}", style=style)
+    else:
+        return None
+    if review.reason:
+        line.append(f" — {review.reason}", style=style)
+    if review.categories:
+        line.append("\n")
+        line.append(f"categories · {', '.join(review.categories)}", style=style)
+    if review.evidence:
+        line.append("\n")
+        line.append("evidence · ", style=style)
+        line.append(review.evidence, style="muted")
+    return line
 
 
 def _format_bash_approval_prefix_label(pattern: str) -> str:

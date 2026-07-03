@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from austere.core.runtime.event import Event, EventKind
 from austere.tui import display as v2_display
 from austere.tui import events as events_module
@@ -690,6 +692,82 @@ def test_policy_decided_auto_approved_renders_short_status(recording_console):
     assert "policy · write_file · auto approved · fs auto" in out
     assert "review required" not in out
     assert "state changes and code execution need approval" not in out
+
+
+def test_policy_decided_pending_safety_review_renders_reviewing_not_review_required(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.POLICY_DECIDED,
+            node_id="tools",
+            decision="require_approval",
+            name="bash",
+            auto_approved=False,
+            pending_safety_review=True,
+            approval_mode="fs_auto_safety",
+            reason="state changes and code execution need approval",
+        )
+    )
+    out = recording_console.export_text()
+    assert "reviewing command" in out
+    assert "review required" not in out
+
+
+def test_safe_by_review_event_sequence_never_prints_review_required(recording_console):
+    """safe-by-review 全序列:审查中 → 自动放行,任何时刻不出现 review required。"""
+    on_event_v2(
+        _event(
+            EventKind.POLICY_DECIDED,
+            node_id="tools",
+            decision="require_approval",
+            name="bash",
+            auto_approved=False,
+            pending_safety_review=True,
+            approval_mode="fs_auto_safety",
+        )
+    )
+    on_event_v2(
+        _event(
+            EventKind.SAFETY_REVIEWED,
+            node_id="tools",
+            name="bash",
+            verdict="safe",
+            reason="read-only",
+            model="mini-model",
+        )
+    )
+    out = recording_console.export_text()
+    assert "reviewing command" in out
+    assert "safety · bash · safe · auto approved (mini-model)" in out
+    assert "review required" not in out
+
+
+def test_safety_reviewed_safe_renders_auto_approved_line(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.SAFETY_REVIEWED,
+            node_id="tools",
+            name="bash",
+            verdict="safe",
+            reason="read-only",
+            model="mini-model",
+        )
+    )
+    out = recording_console.export_text()
+    assert "safety · bash · safe · auto approved (mini-model)" in out
+
+
+@pytest.mark.parametrize("verdict", ["uncertain", "dangerous", ""])
+def test_safety_reviewed_non_safe_is_silent(recording_console, verdict):
+    on_event_v2(
+        _event(
+            EventKind.SAFETY_REVIEWED,
+            node_id="tools",
+            name="bash",
+            verdict=verdict,
+            reason="whatever",
+        )
+    )
+    assert recording_console.export_text() == ""
 
 
 def test_node_started_silent_for_non_compact(recording_console):

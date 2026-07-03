@@ -25,6 +25,7 @@ from austere.core.tools.implementations.user_question import (
 
 _AUDIT_TO_EVENT: dict[ToolAuditKind, EventKind] = {
     ToolAuditKind.POLICY_DECIDED: EventKind.POLICY_DECIDED,
+    ToolAuditKind.SAFETY_REVIEWED: EventKind.SAFETY_REVIEWED,
     ToolAuditKind.APPROVAL_REQUIRED: EventKind.APPROVAL_REQUIRED,
     ToolAuditKind.TOOL_DENIED: EventKind.TOOL_DENIED,
     ToolAuditKind.TOOL_CALL_COMPLETED: EventKind.TOOL_CALL_COMPLETED,

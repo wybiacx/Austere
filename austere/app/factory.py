@@ -8,7 +8,12 @@ from typing import Any, Literal
 
 from dotenv import load_dotenv
 
-from austere.app.config import resolve_config, resolve_provider_model_selection, resolve_runtime_settings
+from austere.app.config import (
+    resolve_config,
+    resolve_provider_model_selection,
+    resolve_runtime_settings,
+    resolve_safety_review_llm_config,
+)
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.settings_file import load_settings
 from austere.core.instructions import InstructionBundle
@@ -31,7 +36,7 @@ from austere.core.tools.flow.policy import ApprovalMode, build_default_tool_poli
 from austere.core.tools.providers import ToolSelection, load_mcp_server_configs
 
 ToolMode = Literal["host", "sandbox"]
-ApprovalSetting = Literal["deny", "fs_auto", "auto"]
+ApprovalSetting = Literal["deny", "fs_auto", "fs_auto_safety", "auto"]
 RunStoreSetting = Literal["sqlite", "memory"]
 ProviderSetting = Literal["deepseek", "openrouter"]
 
@@ -236,9 +241,21 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         Path(config.run_store_path).expanduser() if config.run_store_path is not None else Path.home() / ".austere"
     )
 
+    # Deferred: resolved inside the reviewer's lazy factory so a missing
+    # reviewer API key never blocks headless builds — it degrades to "safety
+    # review unavailable" if fs_auto_safety is actually used.
+    def safety_review_llm_config() -> dict | None:
+        return resolve_safety_review_llm_config(settings)
+
+    safety_review_timeout = (
+        settings.safety_review.timeout_seconds if settings is not None and settings.safety_review is not None else None
+    )
+
     return AgentRuntimeV2(
         llm_config=llm_config,
         policy=policy,
+        safety_review_llm_config=safety_review_llm_config,
+        safety_review_timeout=safety_review_timeout,
         tool_mode=config.tool_mode,
         mcp_workspace=[str(path) for path in workspaces],
         instruction_cwd=workspaces[0],
@@ -275,6 +292,8 @@ def _approval_mode(approval: ApprovalSetting) -> ApprovalMode:
         return ApprovalMode.MANUAL
     if approval == "fs_auto":
         return ApprovalMode.FS_AUTO
+    if approval == "fs_auto_safety":
+        return ApprovalMode.FS_AUTO_SAFETY
     if approval == "auto":
         return ApprovalMode.AUTO
     raise ValueError(f"unknown approval setting: {approval}")

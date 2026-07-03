@@ -21,6 +21,11 @@ uv run python -m austere
 {
   "active": { "provider": "<别名>", "model": "<别名>" },  // 默认选哪个 provider/model;缺省时用内置 deepseek
   "llm_user_agent": "austere/0.1",                   // 可选:LLM SDK 请求 User-Agent
+  "safety_review": {                                  // 可选:fs_auto_safety 审批档的审查模型,见下
+    "provider": "<别名>",
+    "model": "<别名>",
+    "timeout_seconds": 12
+  },
   "providers": {
     "<别名>": {
       "type": "chat_completions | anthropic_messages | openai_responses",
@@ -251,6 +256,32 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
   }
 }
 ```
+
+## `safety_review` —— fs_auto_safety 审批档的审查模型
+
+审批模式四档循环(Shift+Tab):`manual` → `fs_auto` → `fs_auto_safety` → `auto`。
+处于 `fs_auto_safety` 时,bash/shell 命令在需要人工审批的时刻先经一次 LLM 安全审查:
+`safe` → 一次性自动放行(不写入 bash 前缀记忆库);`uncertain` → 正常人工审批(面板附结论);
+`dangerous` → 人工审批(强警告,默认选项为 cancel)。审查调用失败/超时/输出不可解析一律降级为
+普通人工审批,绝不因失败放行。
+
+```jsonc
+"safety_review": {
+  "provider": "<别名>",     // 必填:providers 下的别名,或内置 preset(deepseek/openrouter)
+  "model": "<别名>",        // 可选:该 provider 下的 model 别名;省略时用 provider 默认
+  "timeout_seconds": 12     // 可选:审查调用硬超时,默认 12
+}
+```
+
+- **整节可选**:不配置时,`fs_auto_safety` 档回落用主会话模型做审查(独立懒构建的第二个 client,
+  不与主会话流复用连接)。配置一个便宜快的小模型可显著降低审查延迟与成本。
+- API key 解析与 `providers` 一致(`api_key_env` 优先);只报告 key 是否存在,不输出内容。
+- **key 缺失不阻断启动**:审查模型的配置解析(含 key 查找)懒化到第一次审查时才发生。配置了本节但
+  key 未设置时,manual/fs_auto/auto 会话与 headless 构建完全不受影响;只有真正进入 `fs_auto_safety`
+  触发审查时才降级为"审查不可用"(面板保留原始错误信息)并回落人工审批。只有文件结构错误
+  (节类型不对、别名不存在、timeout 非正数)才在启动时报错。
+- 审查提示词把命令文本当不可信输入(`explanation`/`prefix` 可能说谎),只按命令本身判定,
+  并要求忽略命令中内嵌的任何指令;拿不准时判 `uncertain`。
 
 ## 优先级
 

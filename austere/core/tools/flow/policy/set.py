@@ -17,15 +17,23 @@ class PolicyDecision(StrEnum):
 class ApprovalMode(StrEnum):
     MANUAL = "manual"
     FS_AUTO = "fs_auto"
+    FS_AUTO_SAFETY = "fs_auto_safety"
     AUTO = "auto"
 
 
-APPROVAL_MODE_CYCLE = (ApprovalMode.MANUAL, ApprovalMode.FS_AUTO, ApprovalMode.AUTO)
+APPROVAL_MODE_CYCLE = (
+    ApprovalMode.MANUAL,
+    ApprovalMode.FS_AUTO,
+    ApprovalMode.FS_AUTO_SAFETY,
+    ApprovalMode.AUTO,
+)
 
 
 def approval_mode_label(mode: ApprovalMode) -> str:
     if mode == ApprovalMode.FS_AUTO:
         return "fs auto"
+    if mode == ApprovalMode.FS_AUTO_SAFETY:
+        return "fs auto+safety"
     return mode.value
 
 
@@ -105,7 +113,7 @@ class PolicySet:
             return False
         if self.approval_mode == ApprovalMode.AUTO:
             return True
-        if self.approval_mode == ApprovalMode.FS_AUTO:
+        if self.approval_mode in {ApprovalMode.FS_AUTO, ApprovalMode.FS_AUTO_SAFETY}:
             return inv.risk in {RiskLevel.READS_FS, RiskLevel.WRITES_FS}
         return False
 

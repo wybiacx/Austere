@@ -61,6 +61,8 @@ uv run austere --provider deepseek --llm-replay planner-basic
 
 record 模式会访问真实 provider，因此需要对应 API key。replay 模式不访问真实 API、不实例化真实 OpenAI client，也允许缺少 API key；`resolve_config(..., require_api_key=False)` 会使用占位 key。
 
+注意：`fs_auto_safety` 审批档的 LLM 安全审查器（`CommandSafetyReviewer`）不经过 record/replay 包装——它按 `safety_review` 配置（或主模型配置回落）懒构建独立 client。replay 场景不要切入 `fs_auto_safety` 档；若测试需要覆盖该档位，直接 stub 审查器。
+
 ## Fixture 格式
 
 默认路径：

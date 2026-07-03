@@ -390,6 +390,27 @@ def resolve_config(
     return llm_config
 
 
+def resolve_safety_review_llm_config(
+    settings: Settings | None,
+    *,
+    require_api_key: bool = True,
+) -> dict | None:
+    """Resolve the reviewer model for the ``fs_auto_safety`` approval mode.
+
+    Returns ``None`` when no ``safety_review`` section is configured — the
+    caller falls back to the main session model configuration.
+    """
+    if settings is None or settings.safety_review is None:
+        return None
+    entry = settings.safety_review
+    return resolve_config(
+        entry.provider,
+        entry.model,
+        settings=settings,
+        require_api_key=require_api_key,
+    )
+
+
 def resolve_reasoning_display(llm_config: dict) -> str:
     """Return a compact, user-facing reasoning/thinking setting summary."""
     extra_body = llm_config.get("extra_body")

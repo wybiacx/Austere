@@ -415,6 +415,50 @@ approval. Execution tools do not enforce a workspace path guard; they still run
 from the configured workspace cwd and keep the deletion-target guard against
 workspace-root or wildcard removals.
 
+Approval mode is a `PolicySet` field with four tiers cycled by Shift+Tab:
+`manual` → `fs_auto` → `fs_auto_safety` → `auto`. `fs_auto_safety` behaves like
+`fs_auto` (auto-approves `READS_FS`/`WRITES_FS`) and additionally runs an LLM
+safety review (`CommandSafetyReviewer`) over execution-tool invocations that
+carry a `command` argument and reach `REQUIRE_APPROVAL` without a policy
+auto-approval (bash prefix `ALLOW` rules win earlier and skip the review).
+
+The reviewer treats the command text as untrusted adversarial input (the agent
+authored it; `explanation`/`prefix` can lie) and returns a strict-JSON verdict
+with the analysis fields first and the `verdict` last (so the model reasons
+before concluding): `reason` (one sentence), optional `categories` (fixed
+vocabulary in `SAFETY_CATEGORIES`, e.g. `data_exfiltration`,
+`remote_code_execution`, `obfuscated_payload`) and `evidence` (the triggering
+command fragment), then `verdict`. Categories/evidence are explanatory
+metadata only: they never change the verdict-to-action mapping, and malformed
+values degrade to empty — only an invalid `verdict` makes the review
+unavailable. Commands over the review length cap are sent truncated, and a
+truncated review can never yield `safe`: the reviewer mechanically demotes it
+to `uncertain` (`truncated` is surfaced on the panel and in the audit
+payload), so the "truncated is never safe" prompt rule is a defense in depth,
+not the enforcement. The human-facing `reason` is written in the conversation
+language, inferred by local Unicode-script detection on the agent's
+`explanation` argument — only the fixed language label enters the prompt,
+never the untrusted explanation text itself. `safe` auto-approves one-shot — journaled via
+`record_approval_decided` with reason `llm_safety_review:safe`, surfaced as a
+`SAFETY_REVIEWED` audit/run event (payload includes categories/evidence), and
+never written to the bash prefix remember store; `uncertain` and `dangerous`
+fall through to manual approval with the verdict attached to the invocation
+transiently (like `ToolPreview`, never persisted) — the TUI renders the
+verdict, categories, and evidence in the approval panel and defaults the
+selection to cancel for `dangerous`. Reviewer failure, timeout (default 12s), or unparseable output
+degrades to plain manual approval annotated "safety review unavailable"; it
+never auto-approves on failure. The reviewer model is configured via the
+setting.json `safety_review` section and falls back to the main session model
+config (a separate lazily-built client, never the in-flight session LLM).
+Reviewer config resolution (including API-key lookup) is deferred into the
+same lazy factory: a configured-but-missing reviewer key never blocks startup
+or non-safety sessions — it surfaces as "safety review unavailable" (with the
+original error) only when fs_auto_safety actually reviews a command. Only
+setting.json shape errors (bad section type, unknown alias, invalid timeout)
+fail fast at load time.
+Headless: `approval="fs_auto_safety"` lets `safe` commands run unattended;
+`uncertain`/`dangerous` hit the deny port and are denied without blocking.
+
 Bash/shell subprocesses run with `stdin` closed, stdout/stderr captured via
 runtime temp files, and bounded timeout cleanup. Timeout handling must not block
 forever while waiting for process shutdown; shell-wrapper timeouts clean the

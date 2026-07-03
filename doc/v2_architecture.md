@@ -158,9 +158,9 @@ LLM stream chunks
 
 1. 根据 `PolicySet` 做 allow / deny / require approval。
 2. deny 时返回 synthetic denied result，不调用 provider。
-3. require approval 时，先看 `PolicySet.approval_mode`：`auto` 直接视为已批准；`fs_auto` 只对 `READS_FS` / `WRITES_FS` 短路批准；否则才调用 approval callback。
+3. require approval 时，先看 `PolicySet.approval_mode`：`auto` 直接视为已批准；`fs_auto` / `fs_auto_safety` 只对 `READS_FS` / `WRITES_FS` 短路批准；`fs_auto_safety` 额外对带 `command` 参数的 EXECUTION 工具做一次 LLM 安全审查（`CommandSafetyReviewer`）——`safe` 一次性放行（journal 理由 `llm_safety_review:safe`），`uncertain` / `dangerous` / 审查不可用则把 verdict 瞬态挂到 invocation 上走 approval callback；否则才调用 approval callback。
 4. approval allow 后调用 provider。
-5. 发出 invocation started/completed/failed audit event。
+5. 发出 invocation started/completed/failed audit event（安全审查另发 `SAFETY_REVIEWED`）。
 
 默认 app policy 对以下风险工具要求审批：
 
@@ -169,7 +169,7 @@ LLM stream chunks
 - `NETWORK`
 - `DANGEROUS`
 
-`PolicySet.approval_mode` 是 session-level override，由 `AgentSession`（响应 Terminal Shift+Tab、`/approval` 命令）在 `manual` / `fs_auto` / `auto` 间切换，adapter 只请求 session 切换。executor 和 session 共享同一 `PolicySet` 实例，因此切换即时生效，不需要 UI 全局变量。
+`PolicySet.approval_mode` 是 session-level override，由 `AgentSession`（响应 Terminal Shift+Tab、`/approval` 命令）在 `manual` / `fs_auto` / `fs_auto_safety` / `auto` 间循环切换，adapter 只请求 session 切换。executor 和 session 共享同一 `PolicySet` 实例，因此切换即时生效，不需要 UI 全局变量。
 
 用户问题和 plan review 不等于普通工具 auto-approve。`RiskLevel.USER_INPUT` 工具不绑定 Shift+Tab auto approve，必须走 user question callback；`DenyUserInteractionPort` 会拒绝用户问题，并让 plan review 默认 cancel，避免无 UI 场景自动执行未审阅计划。因此无人值守（headless）场景通常用 `tool_selection` 在 listing 层去掉 `ask_user_question`（见下），否则 agent 一旦提问就会因 `USER_INPUT` 永不被 auto approve 而卡住整个 run。
 
@@ -311,7 +311,8 @@ Rollback checkpoint 是面向用户撤销的独立时间线，不是 graph resum
 - `THINKING_DELTA`：显示 spinner；如果已经开始 streaming，不打断可见 markdown buffer。
 - `TOOL_CALL_STARTED` / `TOOL_CALL_COMPLETED` / `TOOL_DENIED`：走 tool renderer registry。
 - `POLICY_DECIDED(allow)`：静默。
-- `POLICY_DECIDED(require_approval|deny)`：渲染 policy 提示。
+- `POLICY_DECIDED(require_approval|deny)`：渲染 policy 提示；`require_approval` 且 payload 带 `pending_safety_review=true` 时改为渲染一行"审查中"（`safety · <tool> · reviewing command…`）而不是 "review required"——safe verdict 会自动放行、不会出现审批面板，事件不能承诺一个可能不发生的人工审批。
+- `SAFETY_REVIEWED(safe)`：渲染一行自动放行痕迹（`safety · <tool> · safe · auto approved (<model>)`）；其余 verdict 静默——审批面板本身会展示 verdict/categories/evidence，避免重复。
 - `APPROVAL_REQUIRED` / `TOOL_INVOCATION_*`：默认静默，避免和 policy/tool call 展示重复。
 - `CONTENT`：不渲染，避免重复打印。
 - `RUN_PAUSED` / `RUN_COMPLETED`：收尾 streaming display。

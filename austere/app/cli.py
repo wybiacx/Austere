@@ -30,6 +30,7 @@ from austere.app.config import (
     resolve_provider_model_selection,
     resolve_reasoning_display,
     resolve_runtime_settings,
+    resolve_safety_review_llm_config,
 )
 from austere.app.factory import InMemoryRunStore
 from austere.app.repl import repl_v2
@@ -255,11 +256,26 @@ async def _run(
     llm_config = resolve_config(
         provider, model, settings=settings, require_api_key=not _is_llm_replay(args)
     )
+    # Deferred: resolved inside the reviewer's lazy factory so a missing
+    # reviewer API key never blocks startup — it degrades to "safety review
+    # unavailable" if fs_auto_safety is actually used.
+    require_reviewer_api_key = not _is_llm_replay(args)
+
+    def safety_review_llm_config() -> dict | None:
+        return resolve_safety_review_llm_config(settings, require_api_key=require_reviewer_api_key)
+
+    safety_review_timeout = (
+        settings.safety_review.timeout_seconds
+        if settings is not None and settings.safety_review is not None
+        else None
+    )
     model_name = llm_config["model_name"]
     reasoning_display = resolve_reasoning_display(llm_config)
     runtime = AgentRuntimeV2(
         llm_config=llm_config,
         policy=policy,
+        safety_review_llm_config=safety_review_llm_config,
+        safety_review_timeout=safety_review_timeout,
         tool_mode=args.tool_mode,
         mcp_workspace=workspace,
         tool_trust=args.trust,

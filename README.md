@@ -103,10 +103,10 @@ uv run --project path/to/Austere austere
 | `/resume [ID\|latest]` | 无参数时先继续当前可执行 run，否则选择 workspace 内可恢复 saved run |
 | `/delete-run <ID>` | 删除指定 run 快照 |
 | `/prune-runs --done` | 删除所有已完成 run 快照 |
-| `/approval` | 循环切换 manual / fs auto / auto 审批模式 |
+| `/approval` | 循环切换 manual / fs auto / fs auto+safety / auto 审批模式 |
 | `/exit`, `/quit` | 退出 |
 
-`Shift+Tab` 也能切换审批模式（切换后若覆盖当前调用会自动批准）；`Ctrl+L` 清空输入框（不清空对话）。执行中可按 `Esc` 停止当前轮：已生成的可见回复会保留并标记 interrupted，停在工具调用中时已完成结果保留、剩余调用记为 denied。
+`Shift+Tab` 也能切换审批模式（切换后若覆盖当前调用会自动批准）。`fs auto+safety` 档在 fs auto 基础上对 bash/shell 命令做 LLM 安全审查：判定 safe 的命令一次性自动放行，uncertain/dangerous 或审查不可用仍走人工审批（dangerous 默认选中 cancel）；审查模型经 `setting.json` 的 `safety_review` 节配置，未配置回落主模型（见 [`doc/setting_json/README.md`](doc/setting_json/README.md)）。`Ctrl+L` 清空输入框（不清空对话）。执行中可按 `Esc` 停止当前轮：已生成的可见回复会保留并标记 interrupted，停在工具调用中时已完成结果保留、剩余调用记为 denied。
 
 `@planner` / `/plan` 的用户问题和审阅独立于普通工具审批：planner 只暴露 safe / read-only / user-input 工具，仍遵循原始 `PolicySet`；批准后只有“用户批准的计划”进入执行上下文，planner 草稿/问答/反馈作为 plan internal history 保留但不污染执行上下文。详见 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
 
@@ -172,7 +172,7 @@ async with austere.Client(workspace="./my-project", provider="deepseek") as clie
     second = await client.ask("继续看测试覆盖")
 ```
 
-SDK 默认不加载 `.env`（需要时传 `env_file=".env"`），但默认读取 `~/.austere/setting.json`（`read_settings=False` 关闭，`settings_file=...` 重定向）。`provider` 默认 `None`（跟随 `active`，否则 deepseek），`compact_threshold` 默认 `None`（跟随文件，否则 0.9），`approval` 默认 `"deny"`（高风险工具被拒绝，可用 `"fs_auto"` / `"auto"` 放宽）。可选 `tool_selection=ToolSelection(...)`（按工具名或风险级白/黑名单）在 listing 层裁剪工具面——被裁掉的工具不进 LLM 列表；无人值守场景常用它去掉 `ask_user_question`（`USER_INPUT` 风险即使 `approval="auto"` 也不跳过，留着会让 run 卡住）。result types（`AskResult` / `SDKMessage` / `SDKToolCall` / `SDKArtifact` / `SDKUsage`）与错误类型见 [`doc/agent_reference.md`](doc/agent_reference.md#sdk-api)。
+SDK 默认不加载 `.env`（需要时传 `env_file=".env"`），但默认读取 `~/.austere/setting.json`（`read_settings=False` 关闭，`settings_file=...` 重定向）。`provider` 默认 `None`（跟随 `active`，否则 deepseek），`compact_threshold` 默认 `None`（跟随文件，否则 0.9），`approval` 默认 `"deny"`（高风险工具被拒绝，可用 `"fs_auto"` / `"fs_auto_safety"` / `"auto"` 放宽；`fs_auto_safety` 下 LLM 审查判定 safe 的 bash/shell 命令可无人值守执行，uncertain/dangerous 落到 deny port 被拒）。可选 `tool_selection=ToolSelection(...)`（按工具名或风险级白/黑名单）在 listing 层裁剪工具面——被裁掉的工具不进 LLM 列表；无人值守场景常用它去掉 `ask_user_question`（`USER_INPUT` 风险即使 `approval="auto"` 也不跳过，留着会让 run 卡住）。result types（`AskResult` / `SDKMessage` / `SDKToolCall` / `SDKArtifact` / `SDKUsage`）与错误类型见 [`doc/agent_reference.md`](doc/agent_reference.md#sdk-api)。
 
 ## 构建平台 wheel
 

@@ -8,7 +8,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -74,6 +74,10 @@ from austere.core.tools.flow.journal import (
     ToolInvocationStatus,
 )
 from austere.core.tools.flow.policy import PolicyDecision, PolicySet, build_default_tool_policy
+from austere.core.tools.flow.safety_review import (
+    DEFAULT_SAFETY_REVIEW_TIMEOUT_SECONDS,
+    CommandSafetyReviewer,
+)
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
@@ -130,6 +134,14 @@ class AgentRuntimeV2:
     run_store: RunStore | None = None
     tool_journal: ToolInvocationJournal | None = None
     resume_command_base: tuple[str, ...] = ("austere",)
+    # Reviewer model for fs_auto_safety mode. Accepts a resolved config dict or
+    # a zero-arg callable resolved lazily on first review, so a missing
+    # reviewer API key degrades to `unavailable` at review time instead of
+    # failing sessions that never enter fs_auto_safety. None = fall back to the
+    # main llm_config (a separate lazily-built client instance, never
+    # self._llm).
+    safety_review_llm_config: dict | Callable[[], dict | None] | None = None
+    safety_review_timeout: float | None = None
     # PolicySet is built eagerly so the frontend can share it (e.g. Shift+Tab
     # cycling `policy.approval_mode` must update the same instance the
     # ToolExecutor consults).
@@ -142,6 +154,7 @@ class AgentRuntimeV2:
     provider: ToolProvider = field(init=False, default=None)
     executor: ToolExecutor = field(init=False, default=None)
     approval_callback: object = field(init=False, default=None)
+    _safety_reviewer: CommandSafetyReviewer | None = field(init=False, default=None)
     bash_approval_prefix_store: BashApprovalPrefixStore = field(init=False)
     tool_output_store: ToolOutputStore | None = field(init=False, default=None)
     resource_resolver: AustereResourceResolver = field(init=False)
@@ -232,6 +245,7 @@ class AgentRuntimeV2:
             self.provider = FilteredToolProvider(composite, self.tool_selection)
         else:
             self.provider = composite
+        self._safety_reviewer = self._build_safety_reviewer()
         self.executor = ToolExecutor(
             self.provider,
             policy=self.policy,
@@ -242,6 +256,25 @@ class AgentRuntimeV2:
             checkpoint_id_provider=self.active_checkpoint_id,
             output_store=self.tool_output_store,
             display_path_mapper=self.resource_resolver.display_uri_for_path,
+            safety_reviewer=self._safety_reviewer,
+        )
+
+    def _build_safety_reviewer(self) -> CommandSafetyReviewer:
+        # Lazy factory: config resolution AND client construction both happen
+        # on the first review in fs_auto_safety mode, so a missing reviewer API
+        # key (or any resolve error) surfaces there as `unavailable` — never as
+        # a startup failure for sessions that don't use the safety tier. The
+        # fallback builds a second client from the main llm_config instead of
+        # sharing self._llm, so a review can never interleave with an in-flight
+        # session stream.
+        def _create_reviewer_llm() -> object:
+            source = self.safety_review_llm_config
+            config = source() if callable(source) else source
+            return LLMFactory.create_llm(**dict(config or self._llm_config_for_create()))
+
+        return CommandSafetyReviewer(
+            llm_factory=_create_reviewer_llm,
+            timeout_seconds=self.safety_review_timeout or DEFAULT_SAFETY_REVIEW_TIMEOUT_SECONDS,
         )
 
     def remember_bash_approval_prefix(self, invocation: ToolInvocation) -> str:
@@ -251,6 +284,9 @@ class AgentRuntimeV2:
         return saved
 
     async def close(self) -> None:
+        safety_reviewer = getattr(self, "_safety_reviewer", None)
+        if safety_reviewer is not None:
+            await safety_reviewer.close()
         replay_error: Exception | None = None
         assert_replay_complete = getattr(getattr(self, "_llm", None), "assert_replay_complete", None)
         if assert_replay_complete is not None:

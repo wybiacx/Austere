@@ -306,6 +306,18 @@ def _on_policy_decided(event: Event) -> None:
             )
         )
         return
+    if decision == "require_approval" and event.payload.get("pending_safety_review"):
+        # A safety review runs next; a safe verdict auto-approves with no human
+        # prompt, so promising "review required" here would be misleading. The
+        # outcome arrives as SAFETY_REVIEWED (safe trace line) or the approval
+        # panel (uncertain/dangerous/unavailable).
+        get_console().print(
+            Text(
+                f"safety {GLYPHS['label_sep']} {name} {GLYPHS['label_sep']} reviewing command…",
+                style="muted",
+            )
+        )
+        return
 
     reason = event.payload.get("reason", "") or event.payload.get("rule", "")
     label_style, rule_style, title = {
@@ -320,6 +332,26 @@ def _on_policy_decided(event: Event) -> None:
             body,
             label_style=label_style,
             rule_style=rule_style,
+        )
+    )
+
+
+def _on_safety_reviewed(event: Event) -> None:
+    # Only the safe verdict prints here: it auto-approves without an approval
+    # panel, so this line is the user's visible trace of why the command ran.
+    # uncertain/dangerous/unavailable are rendered inside the approval panel.
+    if str(event.payload.get("verdict", "")) != "safe":
+        return
+    get_display().hide()
+    _flush_read_only_batch()
+    name = str(event.payload.get("name", "") or "tool")
+    model = str(event.payload.get("model", "") or "")
+    suffix = f" ({model})" if model else ""
+    sep = GLYPHS["label_sep"]
+    get_console().print(
+        Text(
+            f"safety {sep} {name} {sep} safe {sep} auto approved{suffix}",
+            style="warning",
         )
     )
 
@@ -763,6 +795,7 @@ _HANDLERS = {
     EventKind.TOOL_DENIED: _on_tool_denied,
     EventKind.TOOL_INVOCATION_UNKNOWN: _on_tool_invocation_unknown,
     EventKind.POLICY_DECIDED: _on_policy_decided,
+    EventKind.SAFETY_REVIEWED: _on_safety_reviewed,
     EventKind.NODE_STARTED: _on_node_started,
     EventKind.NODE_COMPLETED: _on_node_completed,
     EventKind.NODE_FAILED: _on_node_failed,
