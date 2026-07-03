@@ -19,7 +19,7 @@ from austere.core.context.history_metadata import HistoryMetadata, plan_internal
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
 from austere.core.llm import LLMFactory, LLMRecordingConfig, ModelRouter, SingleModelRouter
-from austere.core.llm.messages import llm_message_text
+from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
 from austere.core.llm.recording import ChatCompletionsRecordingLLM, default_llm_kwargs
 from austere.core.persistence import (
     GraphMetadata,
@@ -46,7 +46,13 @@ from austere.core.runtime.human import (
     mark_human_input_ready,
 )
 from austere.core.runtime.interrupts import InterruptStateKey
-from austere.core.runtime.plan import init_plan_state, mark_plan_canceled
+from austere.core.runtime.plan import (
+    PLAN_MODE_EXITED_MARKER,
+    clear_plan_entry_request,
+    clear_plan_entry_used,
+    init_plan_state,
+    mark_plan_canceled,
+)
 from austere.core.runtime.rollback import RollbackPreview, RollbackResult, apply_rollback, build_rollback_preview
 from austere.core.runtime.run import Run
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
@@ -78,6 +84,7 @@ from austere.core.tools.flow.safety_review import (
     DEFAULT_SAFETY_REVIEW_TIMEOUT_SECONDS,
     CommandSafetyReviewer,
 )
+from austere.core.tools.implementations.plan_mode import plan_mode_tool_instruction
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
@@ -93,6 +100,21 @@ from austere.core.tools.providers.composite import CompositeToolProvider
 
 logger = logging.getLogger(__name__)
 _DEFAULT_CANCEL_REASON = "interrupted before execution"
+
+
+def _plan_mode_exited_notice() -> LLMMessage:
+    return LLMMessage(
+        role="user",
+        content=[
+            TextBlock(
+                f"{PLAN_MODE_EXITED_MARKER} The pending plan was canceled because the user "
+                "redirected with new input. Respond to the new input in normal execution "
+                "mode; do not execute the canceled plan unless the user explicitly asks."
+            )
+        ],
+    )
+
+
 _EXECUTION_MCP_SERVERS = frozenset({"bash", "shell"})
 RESUME_GRAPH_KEY = "resume_graph"
 _LEGACY_ACTIVE_GRAPH_KEY = "active_graph"
@@ -105,6 +127,7 @@ _PRE_START_TOOL_STATUSES = frozenset(
         ToolInvocationStatus.APPROVED,
     }
 )
+
 
 @dataclass
 class AgentRuntimeV2:
@@ -124,6 +147,11 @@ class AgentRuntimeV2:
     # Optional subset of the assembled tool surface. When set, the LLM only sees
     # the surviving tools (see FilteredToolProvider). None = full tool set.
     tool_selection: ToolSelection | None = None
+    # Register the enter_plan_mode tool so the agent can request plan mode on
+    # its own. Headless assembly disables it by default: the deny interaction
+    # port cancels plan review, so an unattended run entering plan mode would
+    # terminate early instead of finishing its work.
+    plan_mode_tool: bool = True
     instructions: InstructionBundle | None = None
     instruction_cwd: str | Path | None = None
     llm_recording: LLMRecordingConfig | None = None
@@ -173,8 +201,10 @@ class AgentRuntimeV2:
 
     def __post_init__(self) -> None:
         self._instruction_cwd_path = (
-            Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
-        ).expanduser().resolve(strict=False)
+            (Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd())
+            .expanduser()
+            .resolve(strict=False)
+        )
         self._workspace_roots = self._resolve_instruction_workspaces(self._instruction_cwd_path)
         self._current_project_memory_id = self._derive_project_memory_id(self._workspace_roots[0])
         self.bash_approval_prefix_store = BashApprovalPrefixStore(self._instruction_cwd_path)
@@ -230,6 +260,7 @@ class AgentRuntimeV2:
                 resource_resolver=self.resource_resolver,
                 skill_registry=self.skill_registry,
                 task_state_provider=lambda: self.run.state.data,
+                plan_state_provider=(lambda: self.run.state.data) if self.plan_mode_tool else None,
             )
         )
         providers: list[ToolProvider] = [first_party]
@@ -376,6 +407,14 @@ class AgentRuntimeV2:
         awaiting_human = is_awaiting_human(self.run.state)
         if self.run.state.data.get("plan", {}).get("active"):
             mark_plan_canceled(self.run.state, "redirected by ordinary user input")
+            # Visible exit marker for the react agent: plan internals are
+            # filtered from react context, but an agent-initiated entry leaves
+            # its "Entering plan mode" tool result visible — without this
+            # notice the agent may believe it is still in plan mode.
+            self.history.append_message(
+                _plan_mode_exited_notice(),
+                metadata=HistoryMetadata(node_id="plan_exit", run_id=self.run.id, synthetic=True),
+            )
         self.clear_resume_graph()
         self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
         user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
@@ -436,6 +475,11 @@ class AgentRuntimeV2:
         # history stays legal and the model can see why its plan was cut off.
         pending = list(self.run.state.pending_tool_calls)
         self.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
+        # New user input resets the agent-initiated plan-entry state: the
+        # per-turn limit flag, and any stale entry request an interrupted turn
+        # left behind (it would misroute the next tools batch into plan mode).
+        clear_plan_entry_used(self.run.state)
+        clear_plan_entry_request(self.run.state)
         reason = self.run.state.data.pop(InterruptStateKey.CANCEL_REASON.value, None)
         if pending:
             self._record_canceled_tool_calls(pending, reason or default_reason, self._pending_tool_node_id())
@@ -1058,7 +1102,7 @@ class AgentRuntimeV2:
             record for record in terminal_records if self._append_journal_observation_if_missing(record)
         ]
         current_pending_records = self._current_pending_recovered_records(recovered_records)
-        skipped_call_ids, stop_graph = self._apply_recovered_denial_controls(current_pending_records)
+        skipped_call_ids, stop_graph = self._apply_recovered_batch_controls(current_pending_records)
         terminal_call_ids = {record.tool_call_id for record in current_pending_records} | skipped_call_ids
         if terminal_call_ids:
             self.run.state.pending_tool_calls = [
@@ -1122,7 +1166,17 @@ class AgentRuntimeV2:
         except json.JSONDecodeError:
             return {"_raw": call.arguments}
 
-    def _apply_recovered_denial_controls(self, terminal_records: list[ToolInvocationRecord]) -> tuple[set[str], bool]:
+    def _apply_recovered_batch_controls(self, terminal_records: list[ToolInvocationRecord]) -> tuple[set[str], bool]:
+        """Replay journal batch/graph controls for terminal records on resume.
+
+        Covers both terminal shapes that stop a batch on the live path: denied
+        results (policy/approval/user-question) and successful results that
+        recorded ``continue_batch=False`` (``ToolResult.stop_batch``, e.g.
+        ``enter_plan_mode``). Without the latter, a crash between the journal
+        write and the node-boundary autosave would resume the remaining
+        same-batch calls that the live path had promised to cancel.
+        """
+
         skipped_call_ids: set[str] = set()
         stop_graph = False
         pending = list(self.run.state.pending_tool_calls)
@@ -1131,6 +1185,21 @@ class AgentRuntimeV2:
         for record in sorted(terminal_records, key=lambda item: (item.node_id, item.batch_index, item.created_at)):
             if record.tool_call_id not in pending_call_ids:
                 continue
+            if (
+                record.status == ToolInvocationStatus.COMPLETED
+                and record.continue_batch is False
+                and record.result is not None
+                and record.result.status == "ok"
+            ):
+                remaining = self._pending_calls_after_record(pending, record)
+                for call in remaining:
+                    if call.id in terminal_call_ids or call.id in skipped_call_ids:
+                        continue
+                    self._record_batch_stopped_call(call, record.node_id, record.tool_name)
+                    skipped_call_ids.add(call.id)
+                if record.continue_graph is False:
+                    stop_graph = True
+                break
             if record.status != ToolInvocationStatus.DENIED:
                 continue
             if record.result is None or record.result.status != "denied":
@@ -1191,6 +1260,33 @@ class AgentRuntimeV2:
             metadata=self._pending_tool_metadata(node_id).merge(HistoryMetadata(recovered_from_journal=True)),
         )
 
+    def _record_batch_stopped_call(self, call: ToolCall, node_id: str, stopping_tool: str) -> None:
+        """Mirror of ToolNode's live-path cancellation for a recovered batch stop."""
+
+        try:
+            arguments = json.loads(call.arguments or "{}")
+        except json.JSONDecodeError:
+            arguments = {"_raw": call.arguments}
+        reason = f"'{stopping_tool}' stopped the tool batch"
+        observation = ToolObservation(
+            tool_call_id=call.id,
+            tool_name=call.name,
+            arguments=arguments,
+            result=ToolResult(
+                status="denied",
+                text=f"Tool execution was canceled: {reason}",
+                termination=ToolTermination(
+                    kind=ToolTerminationKind.CANCELED,
+                    reason=reason,
+                    canceled_by="runtime",
+                ),
+            ),
+        )
+        self.run.history.append_tool_observation(
+            observation,
+            metadata=self._pending_tool_metadata(node_id).merge(HistoryMetadata(recovered_from_journal=True)),
+        )
+
     def _mark_recovered_stop_after_batch(self, node_id: str) -> None:
         node_ids = self.run.state.data.get(RECOVERED_TOOL_STOP_AFTER_BATCH_KEY)
         if not isinstance(node_ids, list):
@@ -1231,12 +1327,17 @@ class AgentRuntimeV2:
         Filesystem writes, shell, and web tools are denied in plan mode, so
         their usage guidance must stay out of the shared ``instruction_layers``
         (which the planner receives) and be appended to the react context only.
+        The enter_plan_mode guidance follows the same rule: the planner never
+        sees that tool, and it is only injected when the tool is registered.
         Skipped for caller-owned instruction bundles, matching runtime-owned
         instruction handling.
         """
         if not self._runtime_owned_instructions:
             return ()
-        return tuple(source.to_prompt_layer() for source in react_execution_tool_instruction_sources())
+        sources = list(react_execution_tool_instruction_sources())
+        if self.plan_mode_tool:
+            sources.append(plan_mode_tool_instruction())
+        return tuple(source.to_prompt_layer() for source in sources)
 
     def build_context_builders(self) -> tuple[AdaptiveHistoryBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()

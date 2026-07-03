@@ -154,6 +154,12 @@ class ToolNode:
                 if not continue_batch:
                     observations.extend(self._cancel_remaining(tool_calls[index + 1 :]))
                     break
+            elif not continue_batch:
+                # A successful call requested a batch stop (ToolResult.stop_batch,
+                # e.g. enter_plan_mode). Cancel everything after it so no side
+                # effect runs between the request and its handoff.
+                observations.extend(self._cancel_remaining(tool_calls[index + 1 :], f"'{name}' stopped the tool batch"))
+                break
         return NodeResult(
             tool_observations=observations,
             stop=stop_after_batch,

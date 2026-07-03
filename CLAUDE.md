@@ -94,15 +94,21 @@ The repo is intentionally layered. Crossing these boundaries is the most common 
 - **`austere/tui/`** — Rich + prompt_toolkit terminal adapter (`TerminalAdapter`). Event-driven: implements run event rendering, user interactions, and REPL UI methods while rendering typed `EventKind` payloads and `austere.app.views` dataclasses; it never reaches into `runtime.*` / `history.items()` / `executor.provider` / `list_saved_runs` / `list_saved_run_records`.
 
 Ordinary CLI input follows ReAct. `@planner <task>` and `/plan <task>` enter
-the planner subgraph in the plannable ReAct graph. `austere.core.agents`
-exports both `build_react_graph` and `build_plannable_react_graph`.
+the planner subgraph in the plannable ReAct graph. The agent can also enter it
+on its own via the SAFE `enter_plan_mode(task)` tool: the tools route detects
+the recorded request and hands control to `plan_enter`, which appends the
+`plan_request` anchor message and initializes plan state (headless assembly
+does not register the tool by default — the deny interaction port would cancel
+plan review and end the run early). `austere.core.agents` exports both
+`build_react_graph` and `build_plannable_react_graph`.
 
 Plannable ReAct topology:
 ```text
 plan_draft -> [plan_tools | plan_review]
 plan_tools -> plan_draft
 plan_review -> [gate | plan_draft | stop]
-gate -> [llm | compact],  llm -> [tools | human],  tools/compact/human -> gate
+gate -> [llm | compact],  llm -> [tools | human],  compact/human -> gate
+tools -> [plan_enter | human | gate],  plan_enter -> plan_draft
 ```
 
 Current ReAct does not complete after a normal final LLM response. It routes
@@ -135,7 +141,7 @@ These are contracts, not preferences. Breaking them silently corrupts resume or 
 
 ## Tools / MCP Notes
 
-- First-party tools are always built in-process (no MCP subprocess) and composed via `CompositeToolProvider`: safe tools, filesystem tools, git read-only tools (`git_status`, `git_log`, `git_diff`, `git_show`, `git_refs`), user-question tools, the execution tool (`bash`/`shell`), the `skill` tool (SAFE, progressive disclosure of on-demand instruction manuals), and the task tools (`task_create`/`task_list`/`task_get`/`task_update`, SAFE; a per-run task list with dependencies stored in `RunState.data["tasks"]`, surfaced as a pinned live task panel in the TUI via `provider_metadata["tasks"]` on tool results plus `set_status` between turns). `--mcp-config` adds external MCP servers alongside them. See `doc/agent_reference.md` for detailed tool behavior and risk levels.
+- First-party tools are always built in-process (no MCP subprocess) and composed via `CompositeToolProvider`: safe tools, filesystem tools, git read-only tools (`git_status`, `git_log`, `git_diff`, `git_show`, `git_refs`), user-question tools, the execution tool (`bash`/`shell`), the `skill` tool (SAFE, progressive disclosure of on-demand instruction manuals), and the task tools (`task_create`/`task_list`/`task_get`/`task_update`, SAFE; a per-run task list with dependencies stored in `RunState.data["tasks"]`, surfaced as a pinned live task panel in the TUI via `provider_metadata["tasks"]` on tool results plus `set_status` between turns), and the `enter_plan_mode` tool (SAFE, `ToolPlanning(available=False)` so the planner never sees it; records a plan-entry request in `RunState.data` that the plannable tools route turns into a `plan_enter` transition; a successful call sets `ToolResult.stop_batch=True` so same-batch trailing tool calls are canceled before plan review; abuse control: at most one auto entry per user turn (`plan_enter_used_this_turn`, cleared at the next `begin_turn`) plus the `--no-auto-plan` CLI kill switch, with tool-description/instruction-layer guidance on top; registered only when `plan_state_provider` is set, which headless assembly omits by default). `--mcp-config` adds external MCP servers alongside them. See `doc/agent_reference.md` for detailed tool behavior and risk levels.
 - Planner mode wraps the runtime provider in a read-only view: only `SAFE`, `READS_FS`, and `USER_INPUT` tools are listed/invoked, and all allowed planner calls still pass through the same `PolicySet`. Never let planner mode write files, run code, perform network calls, or bypass policy.
 - Tool surface can be narrowed via `tool_selection` (a `ToolSelection`: name allow/deny + risk-set allow/deny, `deny` wins). When set, `AgentRuntimeV2.start()` wraps the assembled `CompositeToolProvider` in a `FilteredToolProvider` (`austere/core/tools/providers/filtered.py`) that filters at the **listing layer** — removed tools never reach the LLM, so it never calls what it cannot see. The wrapper delegates `preview`/`preflight`/`close` (preserving the approval-preview channel and MCP lifecycle) and is *owning* (unlike the planner view); it composes with the planner read-only view as an intersection (stricter). Exposed through `ask`/`Client`/`HeadlessRuntimeConfig` as optional `tool_selection`. This is how headless callers drop interactive tools like `ask_user_question` — whose `USER_INPUT` risk is never auto-approved (`should_auto_approve` returns `False` before the mode check) and would otherwise stall an unattended run.
 - `--tool-mode` (default `host`) selects host vs sandbox for first-party filesystem and execution tools. Bash sandbox mode requires Linux `unshare --net`; on macOS or environments without it, use `--tool-mode host`.

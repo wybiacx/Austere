@@ -13,15 +13,18 @@ from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.orchestration.nodes.llm_struct_node import LLMStructNode
 from austere.core.orchestration.nodes.tool_node import ToolNode
 from austere.core.runtime.plan import (
+    PLAN_MODE_EXITED_MARKER,
     PlanReviewAction,
     PlanReviewRequest,
     PlanReviewResult,
     get_plan_state,
+    init_plan_state,
     mark_plan_approved,
     mark_plan_canceled,
     mark_plan_deferred,
     mark_plan_drafting,
     mark_plan_inspecting,
+    pop_plan_entry_request,
     store_plan_draft,
     store_plan_feedback,
 )
@@ -156,11 +159,19 @@ def build_plan_review_handoff(
     request = str(plan.get("request") or "").strip()
     status = _handoff_status(action)
     discussion = _planning_discussion(ctx, review_feedback)
-    lines = [
-        f"Review result: {status}",
-        _handoff_instruction(status),
-        "",
-    ]
+    lines = []
+    if status in {PlanHandoffStatus.APPROVED, PlanHandoffStatus.CANCELED}:
+        # Explicit exit marker so the react agent never mistakes itself for
+        # still being in plan mode. Deferred keeps the plan pending, so it is
+        # not an exit.
+        lines.append(PLAN_MODE_EXITED_MARKER)
+    lines.extend(
+        [
+            f"Review result: {status}",
+            _handoff_instruction(status),
+            "",
+        ]
+    )
     if request:
         lines.extend(["Original request:", request, ""])
     plan_heading = "Approved plan:" if status == "approved" else "Current plan:"
@@ -295,6 +306,32 @@ class PlanToolNode:
 
     async def run(self, ctx: NodeContext) -> NodeResult:
         return await self._tool_node.run(ctx)
+
+
+class PlanEnterNode:
+    """Bridge from an agent-initiated ``enter_plan_mode`` call into the planner.
+
+    Performs mid-graph what ``begin_plan_turn`` does at the turn boundary:
+    appends the ``plan_request`` anchor message (the index
+    ``PlanDraftContextBuilder`` uses to assemble planner context) and
+    initializes plan state. Routing then follows the plain edge to
+    ``plan_draft``.
+    """
+
+    def __init__(self, id: str):
+        self.id = id
+
+    async def run(self, ctx: NodeContext) -> NodeResult:
+        task = pop_plan_entry_request(ctx.state)
+        init_plan_state(ctx.state, task)
+        return NodeResult(
+            llm_messages=[_user_message(task)],
+            message_metadata={
+                0: HistoryMetadata(node_id="plan_request", plan=True, plan_internal=True),
+            },
+            output_text="entering plan mode",
+            outcome="plan_requested",
+        )
 
 
 def _mark_messages_plan_internal(result: NodeResult) -> None:

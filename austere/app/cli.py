@@ -139,6 +139,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--no-auto-plan",
+        action="store_true",
+        help=(
+            "Do not register the enter_plan_mode tool, so the agent cannot enter "
+            "plan mode on its own; /plan and @planner keep working"
+        ),
+    )
+    parser.add_argument(
         "--resume",
         nargs="?",
         const="latest",
@@ -253,9 +261,7 @@ async def _run(
         model=model,
     )
     llm_recording = _llm_recording_config(args)
-    llm_config = resolve_config(
-        provider, model, settings=settings, require_api_key=not _is_llm_replay(args)
-    )
+    llm_config = resolve_config(provider, model, settings=settings, require_api_key=not _is_llm_replay(args))
     # Deferred: resolved inside the reviewer's lazy factory so a missing
     # reviewer API key never blocks startup — it degrades to "safety review
     # unavailable" if fs_auto_safety is actually used.
@@ -265,9 +271,7 @@ async def _run(
         return resolve_safety_review_llm_config(settings, require_api_key=require_reviewer_api_key)
 
     safety_review_timeout = (
-        settings.safety_review.timeout_seconds
-        if settings is not None and settings.safety_review is not None
-        else None
+        settings.safety_review.timeout_seconds if settings is not None and settings.safety_review is not None else None
     )
     model_name = llm_config["model_name"]
     reasoning_display = resolve_reasoning_display(llm_config)
@@ -279,6 +283,7 @@ async def _run(
         tool_mode=args.tool_mode,
         mcp_workspace=workspace,
         tool_trust=args.trust,
+        plan_mode_tool=not args.no_auto_plan,
         max_auto_steps=max_steps,
         token_budget=token_budget,
         compact_threshold=compact_threshold,
@@ -359,6 +364,8 @@ def _resume_command_base(args: argparse.Namespace) -> tuple[str, ...]:
         command.extend(["--run-store-path", args.run_store_path])
     if args.no_memory:
         command.append("--no-memory")
+    if args.no_auto_plan:
+        command.append("--no-auto-plan")
     return tuple(command)
 
 

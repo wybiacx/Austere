@@ -386,11 +386,15 @@ class ToolExecutor:
             audit=audit,
             invocation_id=invocation_id,
         )
+        # A successful result may request a batch stop (ToolResult.stop_batch,
+        # e.g. enter_plan_mode): the tool node cancels the remaining calls so
+        # nothing executes between the request and its handoff.
+        continue_batch = not result.stop_batch
         self._journal_finished(
             invocation_journal,
             invocation_id,
             journal_result,
-            continue_batch=True,
+            continue_batch=continue_batch,
             continue_graph=True,
         )
         events.extend(invoke_events)
@@ -400,7 +404,7 @@ class ToolExecutor:
             policy=decision,
             result=result,
             events=events,
-            continue_batch=True,
+            continue_batch=continue_batch,
             continue_graph=True,
         )
 

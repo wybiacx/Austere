@@ -66,7 +66,7 @@ user input
 
 ReAct 的普通最终回复会进入 `human` pause，而不是 graph completion。`HumanNode` 在没有新用户输入时写入 `awaiting_human` 并返回 `NodeResult(pause=True)`；GraphEngine 记录 `RUN_PAUSED`，snapshot 中保持 `done=false`、`current_node="human"`。下一条普通用户消息由 `AgentRuntimeV2.begin_turn()` 写入 history，并把 `human_input_ready` 标记为 true，使 graph 从 `human -> gate` 继续。
 
-plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；planner 可通过 `ask_user_question` 工具请求必要用户决策，回答作为 tool observation 回到 `plan_draft`，再生成计划并停在 `plan_review` 等待用户 review（经 `UserInteractionPort.request_plan_review`）。不存在独立的 plan clarify node 或 `request_plan_clarification` 回调。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。
+plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；agent 也可在 ReAct 回合内经 `enter_plan_mode` 工具走 `plan_enter` 节点进入同一 planner 循环（见 Plannable ReAct graph 一节）；planner 可通过 `ask_user_question` 工具请求必要用户决策，回答作为 tool observation 回到 `plan_draft`，再生成计划并停在 `plan_review` 等待用户 review（经 `UserInteractionPort.request_plan_review`）。不存在独立的 plan clarify node 或 `request_plan_clarification` 回调。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。所有从 plan 模式交还控制权给 ReAct 的消息都以 `PLAN_MODE_EXITED_MARKER`（`[plan mode exited]`）开头——approve/cancel 的 review handoff 如此，`begin_turn` 重定向取消时也会追加一条带标记的 synthetic user 消息（`node_id="plan_exit"`）；deferred 不是退出，不带标记。没有这个标记，react agent（尤其经 `enter_plan_mode` 进入后，其 "Entering plan mode" 工具结果仍留在 react 上下文里）可能误以为自己仍在 plan 模式中。
 
 用户主动停止当前轮的信号由具体 adapter 转成 `StopSignal`，REPL 调用 `AgentSession.request_stop()`。`AgentSession` 写入 `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` 并取消当前 active task。其中 `USER_STOP_REQUESTED` 是进程内 transient 信号，在 `RunState` 序列化边界（`_encode_run_state` 经 `TRANSIENT_STATE_KEYS`）被剥离、绝不持久化，避免 resume 触发一个从未发生的 stop；`CANCEL_REASON` 则持久化，供下次 `begin_turn()` 解释未匹配的 pending tool calls。`LLMNode` 在流式生成阶段被取消时保存 partial assistant message 和 interrupted metadata；`ToolNode` 在工具阶段被取消时保留已完成 observation，并把当前/剩余工具调用记录为 denied/canceled observation。core 只依赖 `austere.core.runtime.interrupts` 中的 `StrEnum`，不认识 Esc、prompt_toolkit 或任何 TUI 细节。
 
@@ -104,7 +104,7 @@ human -> gate
 
 ## Plannable ReAct graph
 
-`build_plannable_react_graph()` 在 ReAct 图外接一个 planner 子图。普通对话仍从 `gate` 进入；`@planner <task>` 和 `/plan <task>` 从 `plan_draft` 进入。
+`build_plannable_react_graph()` 在 ReAct 图外接一个 planner 子图。普通对话仍从 `gate` 进入；`@planner <task>` 和 `/plan <task>` 从 `plan_draft` 进入；agent 也可以在 ReAct 回合中调用 `enter_plan_mode(task)` 工具自主请求进入 planner(见下)。
 
 ```text
 plan_draft -> [plan_tools | plan_review]
@@ -112,12 +112,16 @@ plan_tools -> plan_draft
 plan_review -> [gate | plan_draft | stop]
 gate -> [llm | compact]
 llm -> [tools | human]
-tools/compact/human -> gate
+tools -> [plan_enter | human | gate]
+plan_enter -> plan_draft
+compact/human -> gate
 ```
 
 `PlanDraftNode` 使用 `LLMStructNode`、planner system prompt、runtime instruction layers 和专用 context builder；`LLMStructNode` 缓冲 planner 正文直到节点完成，不向 UI 流式输出 draft body，也不为该次调用附加 JSON `response_format`。planner 有 tool call 时进入 `plan_tools`；无 tool call 且输出非空时，输出文本就是直接 Markdown plan，并送到 review。需要用户决策或偏好时，planner 调用 `ask_user_question`，由 tool observation 回到 `plan_draft` 继续生成或修订计划。planner context 会先把最近一次 `plan_request` 之前的可见 history 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`，因此已有 summary 时使用 latest summary + 之后的消息/工具结果），去掉其中的 ReAct system message 后，再投影当前 plan loop 的 planner request、draft/review feedback 以及 `plan_tools` observation。带 `plan_internal=True` 且没有 `react_context=True` 的旧 planner 记录不会进入这个前置上下文。
 
 `PlanToolNode` 复用 `ToolNode`，executor 包装 runtime provider 为 planning provider：只允许 `RiskLevel.SAFE`、`RiskLevel.READS_FS` 和 `RiskLevel.USER_INPUT` 工具出现在 schema 中，也只允许这些工具被 invoke。允许的工具仍继续经过原始 `PolicySet`；`USER_INPUT` 工具必须走用户问题回调，不会被 auto approval 跳过。用户取消或缺少 UI 时，`ask_user_question` 返回 denied observation 并按工具执行控制停止当前 graph。
+
+`PlanEnterNode` 是 agent 自主进入 planner 的过渡节点。`enter_plan_mode(task)` 工具(SAFE,`ToolPlanning(available=False)`,planner 只读视图永远看不到它)只把 task 写入 `RunState.data` 的 `plan_enter_request` 键;plannable 图**替换**了继承自 ReAct 的 tools 路由——`approval_canceled` 优先回 `human` 并清除请求键,否则检测到请求键路由到 `plan_enter`。`plan_enter` 弹出请求、在图中途补齐 `begin_plan_turn` 在回合边界做的两笔:追加 `node_id="plan_request"`、`plan_internal=True` 的锚点消息(经 `NodeResult.message_metadata` 覆盖引擎基底 metadata),再 `init_plan_state`,然后沿普通边进入 `plan_draft`。已在 plan 中调用工具会 denied;成功调用带 `ToolResult.stop_batch=True`(瞬态控制流字段,codec 不持久化),executor 将其映射为 `continue_batch=False`,`ToolNode` 对成功结果同样响应并取消同批剩余 tool calls(CANCELED termination)——保证"进入计划审查前不再执行任何东西"是机械保证而非提示词约定。该保证覆盖崩溃恢复:journal 落库 `continue_batch=False` 后、节点边界 autosave 前崩溃时,`_apply_recovered_batch_controls` 会识别 COMPLETED 且 `continue_batch=False` 的成功记录,像正常路径一样为同批剩余 pending calls 写入 CANCELED 恢复观察并清空 pending。恢复只还原批次终止语义,不重建工具写入的状态(`plan_enter_request` 随未持久化的 RunState 丢失,plan 不会进入)——LLM 看到 ok 观察 + 取消观察后可自行重新调用 `enter_plan_mode`(used 标志同样丢失,限额不阻碍自愈)。工具注册由装配层的 `plan_state_provider` 决定:CLI runtime 默认传入,headless 装配默认不注册(`HeadlessRuntimeConfig.plan_mode_tool=False`)——deny interaction port 会把 review 直接 cancel,自动进 plan 等于让无人值守 run 提前终止。防滥用是双层机械闸 + 软引导:每用户回合最多自动进入一次(工具接受请求时置位 `plan_enter_used_this_turn`,重入 denied,`begin_turn`/`begin_plan_turn` 在下一次用户输入时清除,同时丢弃未被消费的陈旧请求键;该标志随快照持久化,回合中途 resume 仍受限),CLI `--no-auto-plan` 可整体关闭该工具(`/plan`、`@planner` 不受影响),其上是工具描述 + 仅注入 ReAct 上下文的指令层;出口的 plan review 闸门保留人的最终决定权。TUI 在 `plan_enter` 的 `NODE_STARTED` 上打一行进入痕迹。
 
 `PlanReviewNode` 通过 `UserInteractionPort.request_plan_review()` 请求用户审阅：
 

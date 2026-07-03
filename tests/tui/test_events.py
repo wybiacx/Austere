@@ -782,6 +782,13 @@ def test_node_started_renders_for_compact(recording_console):
     assert "summarizing" in out
 
 
+def test_node_started_renders_for_plan_enter(recording_console):
+    on_event_v2(_event(EventKind.NODE_STARTED, node_id="plan_enter"))
+    out = recording_console.export_text()
+    assert "plan" in out
+    assert "entering plan mode" in out
+
+
 def test_node_failed_renders_error(recording_console):
     on_event_v2(_event(EventKind.NODE_FAILED, node_id="tools", error="boom"))
     out = recording_console.export_text()

@@ -40,12 +40,17 @@ ReAct:             gate -> [llm|compact], llm -> [tools|human], tools/compact/hu
 Plannable ReAct:  plan_draft -> [plan_tools|plan_review],
                   plan_tools -> plan_draft,
                   plan_review -> [gate|plan_draft|stop], then normal ReAct
+                  tools -> [plan_enter|human|gate], plan_enter -> plan_draft
 ```
 
 Ordinary CLI input follows the ReAct path. `@planner <task>` and
 `/plan <task>` call `AgentRuntimeV2.begin_plan_turn()`, start at `plan_draft`,
 may ask user questions through the `ask_user_question` tool, and require
-user review before execution. `austere.core.agents` exposes both
+user review before execution. The agent can also enter the planner on its own
+by calling the `enter_plan_mode(task)` tool (see First-Party Tools below): the
+plannable tools route detects the recorded request and transitions to
+`plan_enter`, which appends the `plan_request` anchor message and initializes
+plan state before `plan_draft`. `austere.core.agents` exposes both
 `build_react_graph` and `build_plannable_react_graph`.
 
 ## Prompt And Instructions
@@ -358,6 +363,36 @@ when-to-use guidance is injected only when the tools are registered.
 
 The `skill` tool (`RiskLevel.SAFE`) loads on-demand instruction manuals; see
 "Skills" for discovery, the `/skill` command, and read-failure recovery.
+
+The `enter_plan_mode(task)` tool (`RiskLevel.SAFE`) lets the agent request plan
+mode on its own: it records the task in `RunState.data` and the plannable tools
+route hands control to `plan_enter` after the batch finishes. It carries
+`ToolPlanning(available=False)` so the planner's read-only view never lists it
+(no recursive entry), and it denies when a plan is already active. Human
+control lives at the exit: the drafted plan still goes through
+`request_plan_review` before execution. Abuse control is layered: at most one
+auto entry per user turn (the `plan_enter_used_this_turn` flag is set when the
+tool accepts a request and denies further calls until the next
+`begin_turn`/`begin_plan_turn` clears it), the `--no-auto-plan` CLI flag
+disables the tool entirely (`/plan` and `@planner` keep working), and the tool
+description plus a react-only instruction layer say when (not) to use it.
+Registration requires `plan_state_provider` in first-party assembly; the CLI
+runtime passes it by default while headless assembly omits it
+(`HeadlessRuntimeConfig.plan_mode_tool` defaults to `False`), because the deny
+interaction port cancels plan review and would end an unattended run early. An
+`approval_canceled` batch outcome wins over a pending entry request and clears
+it, and a new user turn drops any stale un-consumed entry request. A successful
+call returns `ToolResult.stop_batch=True`, so any tool calls batched after it
+are canceled (`CANCELED` termination) — nothing executes between the entry
+request and plan review; this is enforced mechanically, not by prompt text,
+and crash recovery replays it: a journaled `continue_batch=False` success
+cancels the remaining same-batch pending calls on resume (the plan entry
+itself is not reconstructed — the agent simply re-requests it).
+Every message that hands control back from plan mode to ReAct starts with the
+`[plan mode exited]` marker (approve/cancel review handoffs, and the synthetic
+notice `begin_turn` appends when ordinary input cancels an active plan), so the
+react agent never mistakes itself for still being in plan mode; deferred is not
+an exit and carries no marker.
 
 Filesystem read tools are `read_file`, `find_files`, `list_directory`, the text
 search tool, `file_info`, and `preview_update_file`; write tools are `write_file`

@@ -79,6 +79,15 @@ def test_austere_cli_accepts_no_memory_and_preserves_resume_command():
     assert _resume_command_base(args) == ("austere", "--no-memory")
 
 
+def test_austere_cli_accepts_no_auto_plan_and_preserves_resume_command():
+    defaults = build_parser().parse_args([])
+    disabled = build_parser().parse_args(["--no-auto-plan"])
+
+    assert defaults.no_auto_plan is False
+    assert disabled.no_auto_plan is True
+    assert _resume_command_base(disabled) == ("austere", "--no-auto-plan")
+
+
 def test_austere_cli_compact_threshold_defaults_to_unset():
     # Default is None so resolve_runtime_settings can tell "not set on CLI" apart
     # from an explicit value; the resolved default (0.9) is applied downstream.

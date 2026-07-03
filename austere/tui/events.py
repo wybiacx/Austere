@@ -362,6 +362,12 @@ def _on_safety_reviewed(event: Event) -> None:
 def _on_node_started(event: Event) -> None:
     if event.node_id != "tools":
         _flush_read_only_batch()
+    if event.node_id == "plan_enter":
+        get_display().hide()
+        console = get_console()
+        console.print()
+        console.print(section_rule("plan · entering plan mode"))
+        return
     if event.node_id != "compact":
         return
     get_display().hide()

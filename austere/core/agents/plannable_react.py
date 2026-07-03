@@ -13,12 +13,13 @@ from austere.core.llm.messages import LLMMessage, LLMToolSchema, tool_observatio
 from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
 from austere.core.orchestration.node import NodeResult
-from austere.core.orchestration.nodes import PlanDraftNode, PlanReviewNode, PlanToolNode
+from austere.core.orchestration.nodes import PlanDraftNode, PlanEnterNode, PlanReviewNode, PlanToolNode
 from austere.core.orchestration.nodes.plan_node import PlanReviewCallback
 from austere.core.orchestration.spec import CompiledGraph
 from austere.core.prompts.assembler import PromptAssembler
 from austere.core.prompts.model import PromptLayer
 from austere.core.prompts.profiles import planner_profile
+from austere.core.runtime.plan import clear_plan_entry_request, has_plan_entry_request
 from austere.core.runtime.run import Run
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.provider import RiskLevel, ToolDefinition, ToolProvider
@@ -31,11 +32,7 @@ _PLAN_ALLOWED_RISKS = frozenset({RiskLevel.SAFE, RiskLevel.USER_INPUT, RiskLevel
 
 
 def _is_planner_available(definition: ToolDefinition) -> bool:
-    return (
-        definition.risk in _PLAN_ALLOWED_RISKS
-        and definition.resolve_risk is None
-        and definition.planning.available
-    )
+    return definition.risk in _PLAN_ALLOWED_RISKS and definition.resolve_risk is None and definition.planning.available
 
 
 class ReadOnlyPlanningProvider(ToolProvider):
@@ -162,6 +159,17 @@ def _plan_review_route(_run: Run, _current: str, result: NodeResult) -> str | No
     return None
 
 
+def _plannable_tools_route(run: Run, _current: str, result: NodeResult) -> str | None:
+    if result.outcome == "approval_canceled":
+        # The user canceled mid-batch; drop any pending agent-initiated plan
+        # entry so a stale request cannot trigger plan mode on a later batch.
+        clear_plan_entry_request(run.state)
+        return "human"
+    if has_plan_entry_request(run.state):
+        return "plan"
+    return None
+
+
 def _matches_run(item_run_id: str | None, run_id: str | None) -> bool:
     return run_id is None or item_run_id == run_id
 
@@ -248,9 +256,7 @@ def _dedupe_plan_handoffs(items: list) -> list:
         if plan_id:
             latest_by_plan_id[plan_id] = item.id
     return [
-        item
-        for item in items
-        if not (plan_id := _handoff_plan_id(item)) or latest_by_plan_id.get(plan_id) == item.id
+        item for item in items if not (plan_id := _handoff_plan_id(item)) or latest_by_plan_id.get(plan_id) == item.id
     ]
 
 
@@ -294,15 +300,26 @@ def build_plannable_react_graph(
 
     nodes = {
         **react.graph.nodes,
+        "plan_enter": PlanEnterNode("plan_enter"),
         "plan_draft": PlanDraftNode("plan_draft", model_router),
         "plan_tools": PlanToolNode("plan_tools", plan_executor),
         "plan_review": PlanReviewNode("plan_review", plan_review_callback),
     }
+    # Replace the inherited react tools route: the plannable graph adds the
+    # agent-initiated plan entry path, and only this graph has a "plan" target
+    # (an unmapped route key would raise in the pure react graph).
+    inherited_routes = [route for route in react.graph.conditional_routes if route.name != "tools_route"]
     graph = Graph(
         nodes=nodes,
         entry=react.graph.entry,
         conditional_routes=[
-            *react.graph.conditional_routes,
+            *inherited_routes,
+            ConditionalRoute(
+                "tools",
+                _plannable_tools_route,
+                {"human": "human", "plan": "plan_enter"},
+                name="plannable_tools_route",
+            ),
             ConditionalRoute(
                 "plan_draft",
                 _plan_draft_route,
@@ -318,6 +335,7 @@ def build_plannable_react_graph(
         ],
         edges=[
             *react.graph.edges,
+            Edge("plan_enter", "plan_draft"),
             Edge("plan_tools", "plan_draft"),
         ],
         metadata=replace(react.graph.metadata, plan_mode=True),
@@ -335,6 +353,7 @@ def build_plannable_react_graph(
                 token_counter=TiktokenCounter(),
                 instruction_layers=instruction_layers,
             ),
+            "plan_enter": NullContextBuilder(),
             "plan_tools": NullContextBuilder(),
             "plan_review": NullContextBuilder(),
         }

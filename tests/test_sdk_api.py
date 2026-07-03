@@ -286,6 +286,16 @@ def test_headless_runtime_maps_approval_mode(tmp_path):
     assert auto.policy.approval_mode == ApprovalMode.AUTO
 
 
+def test_headless_runtime_disables_plan_mode_tool_by_default(tmp_path):
+    default = build_headless_runtime(HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory"))
+    enabled = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", plan_mode_tool=True)
+    )
+
+    assert default.plan_mode_tool is False
+    assert enabled.plan_mode_tool is True
+
+
 def test_headless_runtime_uses_provider_specific_token_budget(monkeypatch, tmp_path):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
 
@@ -437,9 +447,7 @@ def test_headless_runtime_read_settings_false_ignores_file(monkeypatch, tmp_path
     settings_path = _alias_settings(tmp_path)
 
     runtime = build_headless_runtime(
-        HeadlessRuntimeConfig(
-            workspace=tmp_path, run_store="memory", settings_file=settings_path, read_settings=False
-        )
+        HeadlessRuntimeConfig(workspace=tmp_path, run_store="memory", settings_file=settings_path, read_settings=False)
     )
 
     # File ignored: falls back to the built-in deepseek default and unified 0.9.

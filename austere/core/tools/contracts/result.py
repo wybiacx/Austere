@@ -76,3 +76,7 @@ class ToolResult:
     filesystem_effect: FilesystemEffect | None = None
     termination: ToolTermination | None = None
     provider_metadata: dict[str, Any] = field(default_factory=dict)
+    # Control-flow request: stop the current tool batch after this call; the
+    # tool node cancels the remaining calls in the batch. Transient — consumed
+    # within the batch and intentionally not persisted by the snapshot codec.
+    stop_batch: bool = False

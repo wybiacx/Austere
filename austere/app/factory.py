@@ -59,6 +59,11 @@ class HeadlessRuntimeConfig:
     env_allow: Sequence[str] | None = None
     mcp_config: str | Path | None = None
     tool_selection: ToolSelection | None = None
+    # enter_plan_mode is off by default in headless assembly: the deny
+    # interaction port cancels plan review, so agent-initiated plan mode would
+    # terminate an unattended run early. Enable only with a real interaction
+    # port that can review plans.
+    plan_mode_tool: bool = False
     run_store: RunStoreSetting = "sqlite"
     run_store_path: str | Path | None = None
     memory_enabled: bool = True
@@ -271,6 +276,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         run_store=_build_run_store(config.run_store, run_store_path),
         mcp_server_configs=load_mcp_server_configs(str(config.mcp_config)) if config.mcp_config else None,
         tool_selection=config.tool_selection,
+        plan_mode_tool=config.plan_mode_tool,
     )
 
 
