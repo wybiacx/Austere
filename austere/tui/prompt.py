@@ -12,7 +12,7 @@ from pathlib import Path
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.completion import Completer, WordCompleter
-from prompt_toolkit.formatted_text import AnyFormattedText
+from prompt_toolkit.formatted_text import AnyFormattedText, to_formatted_text
 from prompt_toolkit.history import FileHistory, History, InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import Layout
@@ -162,6 +162,7 @@ def _build_select_app(
     erase_when_done: bool = True,
     show_hint: bool = True,
     leading_blank: bool = False,
+    header: AnyFormattedText | None = None,
     input=None,
     output=None,
 ) -> Application[str | None]:
@@ -171,6 +172,11 @@ def _build_select_app(
     it returns True (i.e. the new approval mode covers the current tool), the
     menu exits with "approve" so the in-flight tool approval is granted in one
     keystroke. When None, Shift+Tab is not bound.
+
+    `header` is transient context rendered above the menu inside the same
+    dynamic region (e.g. an approval panel), erased together with the menu on
+    exit. Pass prompt_toolkit formatted text — Rich content goes through
+    `ANSI(...)` first.
     """
     selected = max(0, min(default_index, len(choices) - 1))
     digit_count = min(len(choices), 9)
@@ -180,12 +186,19 @@ def _build_select_app(
         fragments: list[tuple[str, str]] = []
         if leading_blank:
             fragments.append(("", "\n"))
-        fragments.extend(
-            [
-                ("class:menu.title", f"  {title}\n"),
-                ("", "\n"),
-            ]
-        )
+        if header is not None:
+            fragments.append(("", "\n"))
+            fragments.extend(to_formatted_text(header))
+            fragments.append(("", "\n\n"))
+        if title:
+            # An empty title packs the options right under the header — the
+            # header already tells the user a decision is being asked for.
+            fragments.extend(
+                [
+                    ("class:menu.title", f"  {title}\n"),
+                    ("", "\n"),
+                ]
+            )
         for i, (_value, label) in enumerate(choices):
             if i == selected:
                 fragments.append(("class:menu.marker", "  ▎ "))
@@ -196,13 +209,12 @@ def _build_select_app(
             fragments.append(("", "\n"))
         if show_hint:
             fragments.append(("", "\n"))
-            select_keys = f"↑↓/1-{digit_count}" if digit_count > 1 else "↑↓"
-            hint = f"  {select_keys} select  ·  Enter confirm  ·  Esc/Ctrl-C {cancel_hint}"
+            confirm_keys = f"1-{digit_count} / Enter" if digit_count > 1 else "Enter"
+            parts = [f"{confirm_keys} confirm"]
             if on_cycle_approval_mode is not None:
-                hint = (
-                    f"  {select_keys} select  ·  Enter confirm  ·  Shift+Tab approval mode  ·  Esc/Ctrl-C {cancel_hint}"
-                )
-            fragments.append(("class:menu.hint", hint))
+                parts.append("Shift+Tab mode")
+            parts.append(f"Esc {cancel_hint}")
+            fragments.append(("class:menu.hint", "  " + " · ".join(parts)))
         return fragments
 
     control = FormattedTextControl(get_fragments, focusable=True)
@@ -300,7 +312,7 @@ def _build_multi_select_app(
             fragments.append(
                 (
                     "class:menu.hint",
-                    f"  ↑↓ select  ·  Enter toggle/done  ·  {toggle_keys} toggle  ·  Esc/Ctrl-C cancel",
+                    f"  ↑↓ select · Enter toggle/done · {toggle_keys} toggle · Esc cancel",
                 )
             )
         return fragments

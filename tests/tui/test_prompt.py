@@ -300,8 +300,8 @@ def test_select_prompt_can_customize_cancel_hint():
     fragments = app.layout.container.content.text()
     text = "".join(fragment for _style, fragment in fragments)
 
-    assert "Esc/Ctrl-C defer" in text
-    assert "Esc/Ctrl-C cancel" not in text
+    assert "Esc defer" in text
+    assert "Esc cancel" not in text
 
 
 def test_select_prompt_without_auto_toggle_does_not_bind_shift_tab():
@@ -355,7 +355,7 @@ def test_select_prompt_binds_digit_shortcuts_for_each_choice():
 
     fragments = app.layout.container.content.text()
     text = "".join(fragment for _style, fragment in fragments)
-    assert "↑↓/1-2 select" in text
+    assert "1-2 / Enter confirm" in text
 
 
 def test_select_prompt_digit_confirms_choice_directly():
@@ -450,3 +450,19 @@ def test_create_input_history_falls_back_to_memory_when_dir_unusable(tmp_path):
     blocker.write_text("not a directory")
     history = create_input_history(blocker / "sub" / "history")
     assert isinstance(history, InMemoryHistory)
+
+
+def test_select_prompt_renders_header_above_title():
+    from prompt_toolkit.formatted_text import ANSI
+
+    app = _build_select_app(
+        "select an action",
+        [("approve", "1 approve")],
+        header=ANSI("  panel line 1\n  panel line 2"),
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+
+    fragments = app.layout.container.content.text()
+    text = "".join(fragment for _style, fragment in fragments)
+    assert text.startswith("\n  panel line 1\n  panel line 2\n\n  select an action\n")

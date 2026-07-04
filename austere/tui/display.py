@@ -282,6 +282,22 @@ class DisplayManager:
             get_console().line(1)
         self._transcript_tail = ""
 
+    def owes_transcript_gap(self) -> bool:
+        """True when scrollback ends blank-less (tool line / text).
+
+        The live region is "the next renderer": it supplies its own leading
+        blank exactly when the transcript still owes one.
+        """
+        return self._transcript_tail != ""
+
+    def note_transcript_text(self) -> None:
+        """Record a blank-less direct print (e.g. the user-message echo).
+
+        Direct console prints bypass the tool/stream protocols; without this
+        mark the tail state would still claim the transcript ends on a blank.
+        """
+        self._transcript_tail = "text"
+
     def flush_deferred_markdown(self, *, force: bool = False, now: float | None = None) -> bool:
         """Flush stable streaming markdown at a bounded cadence.
 

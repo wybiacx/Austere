@@ -84,12 +84,112 @@ def reset_event_stream_v2() -> None:
     _reset_read_only_batch()
     _reset_tool_output_windows()
     _reset_suppressed_write_result_details()
+    _reset_deferred_call_block()
+    _suppressed_denied_traces.clear()
     reset_display()
 
 
 def flush_event_stream_v2() -> None:
+    flush_deferred_tool_call()
     _flush_read_only_batch()
+    # Commit the blank owed after a trailing tool line before reset() drops
+    # the tail state — otherwise the turn-done marker glues onto it.
+    get_display().flush_transcript_gap()
     get_display().reset()
+
+
+def _defer_call_block(ctx: ToolRenderContext) -> None:
+    global _deferred_call_block, _deferred_call_note
+    _deferred_call_block = ctx
+    _deferred_call_note = None
+
+
+def _reset_deferred_call_block() -> None:
+    global _deferred_call_block, _deferred_call_note
+    _deferred_call_block = None
+    _deferred_call_note = None
+
+
+def hold_deferred_call_note(note: Text) -> bool:
+    """Attach a decision note to the held call block without printing it yet.
+
+    Used by fast write tools whose approved call and ok result would otherwise
+    be two near-identical lines: the block stays held (note attached) and the
+    completion handler prints one merged line. Returns False when nothing is
+    held.
+    """
+    global _deferred_call_note
+    if _deferred_call_block is None:
+        return False
+    _deferred_call_note = note
+    return True
+
+
+def _pop_deferred_call() -> tuple[ToolRenderContext | None, Text | None]:
+    global _deferred_call_block, _deferred_call_note
+    ctx, note = _deferred_call_block, _deferred_call_note
+    _deferred_call_block = None
+    _deferred_call_note = None
+    return ctx, note
+
+
+def flush_deferred_tool_call(note: Text | None = None) -> bool:
+    """Commit the call block held since TOOL_CALL_STARTED to the transcript.
+
+    STARTED fires before policy/safety/approval resolve, so the block is held
+    until the authorization outcome is known and printed once, with `note`
+    (accepted/canceled/auto approved/…) appended to its head line. A note
+    already attached via hold_deferred_call_note is used when no explicit note
+    is passed. Returns False when nothing was held — callers print a
+    standalone trace then. Tools execute sequentially, so a single slot is
+    enough.
+    """
+    ctx, held_note = _pop_deferred_call()
+    if ctx is None:
+        return False
+    if note is None:
+        note = held_note
+    renderable = get_renderer(ctx.name).render_call(ctx)
+    if note is not None and note.plain:
+        renderable = _with_head_note(renderable, note)
+    _print_tool_renderable(renderable)
+    return True
+
+
+def _with_head_note(renderable: RenderableType, note: Text) -> RenderableType:
+    """Append ` · <note>` to the head line of a call block."""
+    head: Text | None = None
+    if isinstance(renderable, Text):
+        head = renderable
+    elif isinstance(renderable, Group):
+        children = list(renderable.renderables)
+        if children and isinstance(children[0], Text):
+            head = children[0]
+    if head is not None:
+        head.append(f" {GLYPHS['label_sep']} ", style="muted")
+        head.append_text(note)
+    return renderable
+
+
+def suppress_next_denied_trace(tool_name: str, arguments: dict[str, Any]) -> None:
+    """Silence the TOOL_DENIED event that follows a canceled approval.
+
+    The decision already printed on the call head ("… · canceled"); the
+    denied observation's boilerplate reason would repeat it. Denials that
+    never went through the approval dialog (policy deny, headless port) are
+    not registered here and still print.
+    """
+    _suppressed_denied_traces.add(_tool_call_key(tool_name, arguments))
+
+
+def _consume_suppressed_denied_trace(name: str, arguments: Any) -> bool:
+    if not isinstance(arguments, dict):
+        return False
+    key = _tool_call_key(name, arguments)
+    if key not in _suppressed_denied_traces:
+        return False
+    _suppressed_denied_traces.remove(key)
+    return True
 
 
 def suppress_next_write_result_detail(tool_name: str, arguments: dict[str, Any]) -> None:
@@ -183,7 +283,11 @@ def _on_tool_call_started(event: Event) -> None:
         )
         return
     _flush_read_only_batch()
-    _print_tool_renderable(get_renderer(ctx.name).render_call(ctx))
+    # STARTED fires before policy/approval resolve. Hold the call block until
+    # the authorization outcome is known so it prints once, with the outcome
+    # on its head line — not before an approval panel that repeats it.
+    flush_deferred_tool_call()
+    _defer_call_block(ctx)
 
 
 def _on_tool_call_completed(event: Event) -> None:
@@ -206,9 +310,25 @@ def _on_tool_call_completed(event: Event) -> None:
 
     _flush_read_only_batch()
     if _consume_suppressed_write_result_detail(ctx):
+        # Approved write: the call block was held through execution so the
+        # approval and the ok result collapse into one line instead of two
+        # near-identical neighbors.
         path = str(ctx.arguments_for_display.get("file_path", "?"))
-        _print_tool_renderable(status_line("ok", ctx.name, extra=path))
+        held_ctx, held_note = _pop_deferred_call()
+        if held_ctx is not None:
+            renderable = get_renderer(held_ctx.name).render_call(held_ctx)
+            outcome = Text()
+            if held_note is not None and held_note.plain:
+                outcome.append_text(held_note)
+                outcome.append(f" {GLYPHS['label_sep']} ", style="muted")
+            outcome.append("ok", style="success")
+            _print_tool_renderable(_with_head_note(renderable, outcome))
+        else:
+            _print_tool_renderable(status_line("ok", ctx.name, extra=path))
         return
+    # Safety net for paths without policy events (replay, direct completions):
+    # the call block must reach the transcript before its result.
+    flush_deferred_tool_call()
     streamed_window = _consume_streamed_tool_output(event.payload)
     if streamed_window is not None:
         _print_tool_renderable(_render_tool_output_window(streamed_window))
@@ -263,16 +383,18 @@ def _on_tool_denied(event: Event) -> None:
     name = str(payload.get("name", "") or "tool")
     _remove_read_only_batch_call(name, payload.get("arguments", {}))
     _flush_read_only_batch()
-    text = str(payload.get("text", "") or "")
-    body = Text(text or "(no reason)", style="warning")
-    get_console().print(
-        labeled_block(
-            f"tool {GLYPHS['label_sep']} {name} {GLYPHS['label_sep']} denied",
-            body,
-            label_style="warning",
-            rule_style="left_rule.warning",
-        )
-    )
+    # Denials that never went through an approval decision (policy deny,
+    # headless deny port) still owe the transcript the call block.
+    flush_deferred_tool_call()
+    if _consume_suppressed_denied_trace(name, payload.get("arguments", {})):
+        # A canceled approval already printed "… · canceled" on the call head.
+        return
+    # One compact line; the boilerplate "User denied execution of tool …"
+    # framing collapses to its Reason tail — the call block above already
+    # carries what was denied.
+    text = " ".join(str(payload.get("text", "") or "").split())
+    _, _, reason = text.rpartition("Reason: ")
+    _print_tool_renderable(status_line("denied", name, extra=reason or text or "(no reason)"))
 
 
 def _on_tool_invocation_unknown(event: Event) -> None:
@@ -299,37 +421,50 @@ def _on_tool_invocation_unknown(event: Event) -> None:
 def _on_policy_decided(event: Event) -> None:
     decision = event.payload.get("decision", "")
     if decision == "allow":
+        # Authorization resolved without approval: commit the held call block.
+        flush_deferred_tool_call()
         return
     get_display().hide()
     _flush_read_only_batch()
 
     name = str(event.payload.get("name", "tool"))
+    sep = f" {GLYPHS['label_sep']} "
     if decision == "require_approval" and event.payload.get("auto_approved"):
         approval_mode = str(event.payload.get("approval_mode", "") or "").replace("_", " ")
-        sep = f" {GLYPHS['label_sep']} "
-        line = Text()
-        line.append("policy", style="label.tool")
-        line.append(sep, style="muted")
-        line.append(name, style="label.tool")
-        line.append(sep, style="muted")
-        line.append("auto approved", style="warning")
+        note = Text()
+        note.append("auto approved", style="warning")
         if approval_mode:
+            note.append(sep, style="muted")
+            note.append(approval_mode, style="muted")
+        if not flush_deferred_tool_call(note):
+            # No held call block (replay/degenerate paths): standalone trace.
+            line = Text()
+            line.append("policy", style="label.tool")
             line.append(sep, style="muted")
-            line.append(approval_mode, style="muted")
-        _print_tool_renderable(line)
+            line.append(name, style="label.tool")
+            line.append(sep, style="muted")
+            line.append_text(note)
+            _print_tool_renderable(line)
         return
     if decision == "require_approval" and event.payload.get("pending_safety_review"):
         # A safety review runs next; a safe verdict auto-approves with no human
         # prompt, so promising "review required" here would be misleading. The
-        # transient progress lives in the live spinner row; scrollback only
-        # gets the outcome — SAFETY_REVIEWED's safe trace line or the approval
-        # panel (uncertain/dangerous/unavailable).
+        # transient progress lives in the live spinner row; the call block
+        # stays held until the outcome (safe verdict or approval decision).
         get_display().show_safety_review(name)
         return
 
+    if decision == "require_approval":
+        # The approval panel carries the call detail; the held call block is
+        # committed by the adapter after the user's decision, with the
+        # decision on its head line.
+        return
+
+    # deny / unknown decisions: the call is over — commit the block, then the
+    # decision detail.
+    flush_deferred_tool_call()
     reason = event.payload.get("reason", "") or event.payload.get("rule", "")
     label_style, rule_style, title = {
-        "require_approval": ("warning", "left_rule.warning", "review required"),
         "deny": ("danger", "left_rule.danger", "policy denied"),
     }.get(decision, ("warning", "left_rule.warning", f"policy · {decision}"))
 
@@ -346,9 +481,10 @@ def _on_policy_decided(event: Event) -> None:
 
 def _on_safety_reviewed(event: Event) -> None:
     # Any verdict ends the transient spinner status; only the safe verdict
-    # prints here: it auto-approves without an approval panel, so this line is
-    # the user's visible trace of why the command ran. uncertain/dangerous/
-    # unavailable are rendered inside the approval panel.
+    # resolves authorization here (it auto-approves without an approval
+    # panel), so the held call block is committed with the verdict on its
+    # head line. uncertain/dangerous/unavailable keep the block held for the
+    # approval panel that follows.
     get_display().clear_safety_review()
     if str(event.payload.get("verdict", "")) != "safe":
         return
@@ -357,18 +493,22 @@ def _on_safety_reviewed(event: Event) -> None:
     name = str(event.payload.get("name", "") or "tool")
     model = str(event.payload.get("model", "") or "")
     sep = f" {GLYPHS['label_sep']} "
-    line = Text()
-    line.append("safety", style="label.tool")
-    line.append(sep, style="muted")
-    line.append(name, style="label.tool")
-    line.append(sep, style="muted")
-    line.append("safe", style="success")
-    line.append(sep, style="muted")
-    line.append("auto approved", style="muted")
+    note = Text()
+    note.append("safe", style="success")
+    note.append(sep, style="muted")
+    note.append("auto approved", style="muted")
     if model:
+        note.append(sep, style="muted")
+        note.append(model, style="muted")
+    if not flush_deferred_tool_call(note):
+        # No held call block (replay/degenerate paths): standalone trace.
+        line = Text()
+        line.append("safety", style="label.tool")
         line.append(sep, style="muted")
-        line.append(model, style="muted")
-    _print_tool_renderable(line)
+        line.append(name, style="label.tool")
+        line.append(sep, style="muted")
+        line.append_text(note)
+        _print_tool_renderable(line)
 
 
 # ── node lifecycle ───────────────────────────────────────────────────────────
@@ -434,6 +574,11 @@ def _on_run_completed(_event: Event) -> None:
 
 
 _read_only_batch: list[_ReadOnlyToolCall] = []
+# Call block held between TOOL_CALL_STARTED and the authorization outcome,
+# plus the decision note attached while a write tool runs to completion.
+_deferred_call_block: ToolRenderContext | None = None
+_deferred_call_note: Text | None = None
+_suppressed_denied_traces: set[str] = set()
 _tool_output_windows: dict[str, _ToolOutputWindow] = {}
 _WRITE_RESULT_SUPPRESS_TOOLS = frozenset({"write_file", "update_file"})
 _suppressed_write_result_details: set[str] = set()

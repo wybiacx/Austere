@@ -24,11 +24,13 @@ from typing import Any
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
+from prompt_toolkit.formatted_text import ANSI, AnyFormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich import box
-from rich.console import Group
+from rich.console import Group, RenderableType
 from rich.panel import Panel
+from rich.rule import Rule
 from rich.text import Text
 
 from austere.app.session import AgentSession, SessionStatus, StopSignal
@@ -69,13 +71,17 @@ from austere.tui import renderer as static_renderer
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, get_console, without_output_margin
 from austere.tui.display import ToolTail, get_display
 from austere.tui.events import (
+    _print_tool_renderable,
+    flush_deferred_tool_call,
     flush_event_stream_v2,
+    hold_deferred_call_note,
     on_event_v2,
     reset_event_stream_v2,
+    suppress_next_denied_trace,
     suppress_next_write_result_detail,
 )
 from austere.tui.input_app import ReplInputController
-from austere.tui.layout import section_rule
+from austere.tui.layout import left_ruled, section_rule
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.prompt import (
     PROMPT_STYLE,
@@ -141,6 +147,10 @@ def _print_user_message_echo(text: str, *, label: str = "", trailing_blank: bool
             console.print(line, style="user_message")
         if trailing_blank:
             console.print()
+        else:
+            # Direct print outside the display protocols: mark the blank-less
+            # end so the live region supplies its leading gap.
+            get_display().note_transcript_text()
 
 
 DisplayPathMapper = Callable[[str], str | None]
@@ -349,42 +359,75 @@ class TerminalAdapter:
         if safety_line is not None:
             detail = Group(detail, Text(), safety_line)
 
+        # Same separator density as the tool-line grammar; the decision record
+        # left in scrollback ("tool · bash · … · accepted") is its sibling.
+        # No "approval" prefix — the menu below already says a decision is
+        # being asked for.
+        sep = f" {GLYPHS['label_sep']} "
         title = Text()
-        title.append("approval required", style="approval.title")
-        title.append("  ·  ", style="muted")
-        title.append(invocation.tool_name, style="approval.title")
+        title.append(invocation.tool_name, style="approval.head")
         suffix = renderer.approval_title_suffix(ctx)
         if suffix:
-            title.append("  ·  ", style="muted")
-            title.append(suffix, style="approval.title")
+            title.append(sep, style="muted")
+            title.append(suffix, style="approval.head")
 
         dangerous = _is_dangerous_safety_review(invocation.safety_review)
-        panel = Panel(
-            detail,
-            title=title,
-            title_align="left",
-            box=_NO_VERTICAL_PANEL_BOX,
-            border_style="left_rule.danger" if dangerous else "approval.border",
-            padding=(0, 1),
-        )
-        console = get_console()
-        console.print()
-        console.print(panel)
-        console.print()
+        # Same head + left-rule grammar as tool blocks (tool blue, blank line
+        # after the head) — full-width horizontal rules and the accent orange
+        # broke the transcript's visual language. Shell commands drop the left
+        # rule entirely: the highlighted command reads better bare.
+        if renderer.approval_detail_ruled:
+            body: RenderableType = left_ruled(
+                detail,
+                rule_style="left_rule.danger" if dangerous else "left_rule.tool",
+            )
+            panel: RenderableType = Group(title, Text(), body)
+        else:
+            # Unruled details (shell commands) sit flush with the head: the
+            # tinted code strip provides the boundary, and a tool-blue top
+            # rule marks where the approval block begins.
+            top_rule = Rule(
+                style="left_rule.danger" if dangerous else "left_rule.tool",
+                characters=GLYPHS["section_rule"],
+            )
+            panel = Group(top_rule, title, Text(), detail)
+        # The panel is transient interaction context: it lives in the dynamic
+        # region with the menu and is erased with it. Scrollback gets only the
+        # decision record. Fallback to the scrollback print when there is no
+        # dynamic region (non-tty) or the content is taller than the viewport
+        # (review needs terminal scrollback then).
+        header = _approval_panel_header(panel)
+        panel_in_scrollback = header is None
+        if panel_in_scrollback:
+            console = get_console()
+            console.print()
+            console.print(panel)
+            console.print()
 
+        # With the panel in the dynamic header the menu needs no title of its
+        # own; only the scrollback-panel fallback keeps one to anchor the menu.
+        menu_title = "select an action" if header is None else ""
         if _is_bash_approval_invocation(invocation):
-            choice = await self._request_bash_approval_choice(invocation)
+            choice = await self._request_bash_approval_choice(invocation, header=header, menu_title=menu_title)
         else:
             choice = await self._select_prompt(
-                "select an action",
+                menu_title,
                 [
                     ("approve", "approve · execute the tool"),
                     ("cancel_to_human", "cancel · return to user"),
                 ],
                 default_index=1 if dangerous else 0,
                 approval_mode_callback=lambda: self._cycle_approval_mode_for_invocation(invocation),
+                header=header,
             )
             choice = choice or "cancel_to_human"
+
+        _print_approval_decision(
+            invocation,
+            panel,
+            approved=choice == "approve",
+            panel_in_scrollback=panel_in_scrollback,
+        )
 
         if choice == "approve":
             suppress_next_write_result_detail(invocation.tool_name, invocation.arguments)
@@ -548,13 +591,19 @@ class TerminalAdapter:
         get_console().print(text)
         get_console().print()
 
-    async def _request_bash_approval_choice(self, invocation: ToolInvocation) -> str:
-        choices = [("approve", "accept · execute once")]
+    async def _request_bash_approval_choice(
+        self,
+        invocation: ToolInvocation,
+        *,
+        header: AnyFormattedText | None = None,
+        menu_title: str = "select an action",
+    ) -> str:
+        choices = [("approve", "accept · run once")]
         if self.remember_bash_prefix_callback is not None:
             try:
                 pattern = derive_bash_approval_pattern(invocation.arguments)
                 label = _format_bash_approval_prefix_label(pattern)
-                choices.append(("remember", f"remember · allow future `{label}` commands"))
+                choices.append(("remember", f"remember · allow `{label} …` without asking"))
             except ValueError:
                 pass
         choices.append(("cancel_to_human", "cancel · return to user"))
@@ -564,10 +613,11 @@ class TerminalAdapter:
 
         while True:
             choice = await self._select_prompt(
-                "select an action",
+                menu_title,
                 choices,
                 default_index=default_index,
                 approval_mode_callback=lambda: self._cycle_approval_mode_for_invocation(invocation),
+                header=header,
             )
             if choice != "remember":
                 return choice or "cancel_to_human"
@@ -836,10 +886,12 @@ class TerminalAdapter:
             label = status.label if status is not None else "working"
             kind = status.kind if status is not None else None
             elapsed = time.monotonic() - self._turn_started
-            # thinking/streaming content above leaves no trailing blank in
-            # scrollback, so the spinner supplies its own leading blank for a
-            # consistent 1-line gap. tool-output/done follow a blank-ended line.
-            if rows or kind in ("thinking", "streaming"):
+            # The live region is "the next renderer" in the lazy-gap protocol:
+            # it supplies its own leading blank exactly when scrollback ends
+            # blank-less (tool line / text / user echo). thinking/streaming
+            # keep their unconditional blank — their transcript state can lag
+            # a beat behind the deferred markdown flush.
+            if rows or kind in ("thinking", "streaming") or get_display().owes_transcript_gap():
                 rows.append([])
             rows.append(_execution_row(label, elapsed))
             tail = get_display().tool_tail()
@@ -963,6 +1015,7 @@ class TerminalAdapter:
         show_hint: bool = True,
         cancel_hint: str = "cancel",
         leading_blank: bool = False,
+        header: AnyFormattedText | None = None,
     ) -> str | None:
         if not choices:
             raise ValueError("_select_prompt requires at least one choice")
@@ -983,6 +1036,7 @@ class TerminalAdapter:
             show_hint=show_hint,
             cancel_hint=cancel_hint,
             leading_blank=leading_blank,
+            header=header,
         )
         async with self._modal():
             return await app.run_async()
@@ -1155,6 +1209,88 @@ def _is_bash_approval_invocation(invocation: ToolInvocation) -> bool:
         return False
     command = invocation.arguments.get("command")
     return isinstance(command, str) and bool(command.strip())
+
+
+# Rows the select menu needs below the panel (title, choices, hint, blanks)
+# plus a cushion — a header taller than this leaves the viewport and must fall
+# back to a scrollback print so it can be reviewed by scrolling.
+_APPROVAL_MENU_OVERHEAD_ROWS = 12
+
+# Tools whose post-approval ok line suppresses the change detail because "the
+# approval panel already showed it". With a transient panel that trace would
+# vanish, so the reviewed panel is committed to scrollback on accept instead.
+_APPROVAL_RECORD_DETAIL_TOOLS = frozenset({"write_file", "update_file"})
+
+
+def _approval_panel_header(panel: RenderableType) -> AnyFormattedText | None:
+    """Render the approval panel for the dynamic select region.
+
+    Returns None when there is no dynamic region (non-tty) or the panel does
+    not fit the viewport together with the menu — callers print it to
+    scrollback then.
+    """
+    if not sys.stdin.isatty():
+        return None
+    console = get_console()
+    with console.capture() as capture:
+        console.print(panel)
+    ansi = capture.get()
+    if ansi.count("\n") > console.size.height - _APPROVAL_MENU_OVERHEAD_ROWS:
+        return None
+    return ANSI(ansi.rstrip("\n"))
+
+
+def _print_approval_decision(
+    invocation: ToolInvocation,
+    panel: RenderableType,
+    *,
+    approved: bool,
+    panel_in_scrollback: bool,
+) -> None:
+    """Commit the durable trace of the approval to scrollback.
+
+    The interaction itself (panel + menu) is transient; what the transcript
+    keeps is the call block — held since TOOL_CALL_STARTED — with the decision
+    on its head line, and for write tools accepted off a transient panel, the
+    reviewed change detail, since the post-approval result line only reports
+    ok.
+    """
+    sep = f" {GLYPHS['label_sep']} "
+    if not approved:
+        # The TOOL_DENIED event that follows would only repeat this record.
+        suppress_next_denied_trace(invocation.tool_name, invocation.arguments)
+    note = Text()
+    note.append("accepted" if approved else "canceled", style="success" if approved else "warning")
+    review = invocation.safety_review
+    if review is not None:
+        if review.unavailable:
+            note.append(sep, style="muted")
+            note.append("safety review unavailable", style="muted")
+        elif review.verdict == SafetyVerdict.DANGEROUS:
+            note.append(sep, style="muted")
+            note.append("dangerous", style="danger")
+        elif review.verdict == SafetyVerdict.UNCERTAIN:
+            note.append(sep, style="muted")
+            note.append("uncertain", style="warning")
+    if approved and invocation.tool_name in _APPROVAL_RECORD_DETAIL_TOOLS and hold_deferred_call_note(note):
+        # Fast write tools: keep the block held so the completion handler
+        # prints one merged "<call head> · accepted · ok" line instead of two
+        # near-identical neighbors. The reviewed detail commits now.
+        if not panel_in_scrollback:
+            _print_tool_renderable(panel)
+        return
+    if not flush_deferred_tool_call(note):
+        # No held call block (approval requested outside the event flow):
+        # keep a standalone decision record.
+        line = Text()
+        line.append("approval", style="label.tool")
+        line.append(sep, style="muted")
+        line.append(invocation.tool_name, style="label.tool")
+        line.append(sep, style="muted")
+        line.append_text(note)
+        _print_tool_renderable(line)
+    if approved and not panel_in_scrollback and invocation.tool_name in _APPROVAL_RECORD_DETAIL_TOOLS:
+        _print_tool_renderable(panel)
 
 
 def _is_dangerous_safety_review(review: SafetyReviewResult | None) -> bool:

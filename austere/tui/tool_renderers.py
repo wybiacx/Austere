@@ -25,7 +25,7 @@ from austere.tui.layout import (
     status_line,
 )
 from austere.tui.markdown import CompactMarkdown
-from austere.tui.theme import GLYPHS
+from austere.tui.theme import GLYPHS, PALETTE
 
 _RESULT_PREVIEW_LINES = 12
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
@@ -82,6 +82,9 @@ class ToolRenderer:
     # (rg vs grep) share one label so the transcript looks the same on every
     # machine; the LLM-facing tool name is untouched.
     display_name: str | None = None
+    # Whether the approval detail body gets the left-rule wrap. Shell commands
+    # opt out: a bare highlighted command reads better than a ruled block.
+    approval_detail_ruled: bool = True
 
     def label(self, ctx: ToolRenderContext) -> str:
         return self.display_name or ctx.name
@@ -309,6 +312,7 @@ class PreviewUpdateFileRenderer(ToolRenderer):
 
 class RunBashRenderer(ToolRenderer):
     name = "run_bash"
+    approval_detail_ruled = False
 
     def render_call(self, ctx):
         return self._render_execution_call(ctx, "bash")
@@ -345,13 +349,15 @@ class RunBashRenderer(ToolRenderer):
         if not isinstance(command, str) or command == "":
             return Text("missing argument: command", style="danger")
 
+        # 无左竖条的命令用与 markdown 围栏代码块同款的底色块提供边界感。
         return Syntax(
             command,
             lang,
             theme="ansi_dark",
-            background_color="default",
+            background_color=PALETTE["code_bg"],
             line_numbers=False,
             word_wrap=True,
+            padding=(1, 0, 1, 1),
         )
 
     def approval_title_suffix(self, ctx):

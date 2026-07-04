@@ -94,8 +94,8 @@ async def test_bash_approval_shows_accept_remember_and_cancel(recording_console,
     assert result.approved is True
     assert captured["title"] == "select an action"
     assert [value for value, _label in captured["choices"]] == ["approve", "remember", "cancel_to_human"]
-    assert captured["choices"][0][1] == "accept · execute once"
-    assert captured["choices"][1][1] == "remember · allow future `uv run` commands"
+    assert captured["choices"][0][1] == "accept · run once"
+    assert captured["choices"][1][1] == "remember · allow `uv run …` without asking"
     assert captured["choices"][2][1] == "cancel · return to user"
 
 
@@ -133,7 +133,7 @@ async def test_bash_approval_shows_remember_for_compound_command_with_matching_p
 
     assert result.approved is True
     assert [value for value, _label in captured["choices"]] == ["approve", "remember", "cancel_to_human"]
-    assert captured["choices"][1][1] == "remember · allow future `uv run` commands"
+    assert captured["choices"][1][1] == "remember · allow `uv run …` without asking"
 
 
 @pytest.mark.asyncio
@@ -681,8 +681,7 @@ async def test_update_file_approval_includes_diff(recording_console, monkeypatch
     )
     await _frontend().request_tool_approval(invocation)
     out = recording_console.export_text()
-    assert "update_file" in out
-    assert "approval required" in out
+    assert "update_file · x.py" in out
     assert "x.py" in out
     assert "foo" in out
     assert "bar" in out
@@ -703,16 +702,18 @@ async def test_write_file_approval_title_includes_path(recording_console, monkey
     )
     await _frontend().request_tool_approval(invocation)
     out = recording_console.export_text()
-    assert "approval required" in out
-    assert "write_file" in out
-    assert "dfs.c" in out
+    assert "write_file · dfs.c" in out
     assert "int main" in out
     assert "│" not in out
     assert "╭" not in out
     assert "╰" not in out
+    # Head + left-rule grammar, no full-width horizontal rules.
+    assert "──" not in out
     lines = out.splitlines()
-    title_index = next(index for index, line in enumerate(lines) if "approval required" in line)
-    assert lines[title_index + 1].strip() == "new file"
+    title_index = next(index for index, line in enumerate(lines) if line.strip().startswith("write_file · dfs.c"))
+    # A blank line separates the head from the left-ruled body.
+    assert lines[title_index + 1].strip() == ""
+    assert lines[title_index + 2].strip() == "▎ new file"
 
 
 @pytest.mark.asyncio
@@ -867,3 +868,258 @@ async def test_unavailable_safety_review_renders_annotation(recording_console, m
     out = recording_console.export_text()
     assert "safety review unavailable" in out
     assert "review timed out" in out
+
+
+@pytest.mark.asyncio
+async def test_approval_decision_record_prints_accepted(recording_console, monkeypatch):
+    async def fake_select(self, *a, **kw):
+        return "approve"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    await _frontend().request_tool_approval(_invocation())
+    assert "approval · run_bash · accepted" in recording_console.export_text()
+
+
+@pytest.mark.asyncio
+async def test_approval_decision_record_prints_canceled(recording_console, monkeypatch):
+    async def fake_select(self, *a, **kw):
+        return "cancel_to_human"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    await _frontend().request_tool_approval(_invocation())
+    assert "approval · run_bash · canceled" in recording_console.export_text()
+
+
+@pytest.mark.asyncio
+async def test_approval_decision_record_carries_safety_verdict(recording_console, monkeypatch):
+    async def fake_select(self, *a, **kw):
+        return "approve"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    review = SafetyReviewResult(verdict=SafetyVerdict.DANGEROUS, reason="pipes into shell", model="m")
+    await _frontend().request_tool_approval(_invocation_with_safety_review(review))
+    out = recording_console.export_text()
+    record_line = next(line for line in out.splitlines() if "approval · bash · accepted" in line)
+    assert "dangerous" in record_line
+
+
+@pytest.mark.asyncio
+async def test_tty_approval_panel_moves_to_menu_header_not_scrollback(recording_console, monkeypatch):
+    captured = {}
+
+    async def fake_select(self, title, choices, **kw):
+        captured["header"] = kw.get("header")
+        return "cancel_to_human"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    await _frontend().request_tool_approval(_invocation())
+    out = recording_console.export_text()
+    # The panel lives in the dynamic region (menu header), scrollback keeps
+    # only the decision record.
+    assert captured["header"] is not None
+    assert "echo hi" not in out
+    assert "approval · run_bash · canceled" in out
+
+
+@pytest.mark.asyncio
+async def test_tty_write_approve_commits_reviewed_panel_after_decision(recording_console, monkeypatch):
+    async def fake_select(self, *a, **kw):
+        return "approve"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    invocation = ToolInvocation(
+        tool_name="write_file",
+        arguments={"file_path": "dfs.c", "content": "int main(void) { return 0; }"},
+        run_id="run-1",
+        node_id="tools",
+    )
+    await _frontend().request_tool_approval(invocation)
+    out = recording_console.export_text()
+    # Accepting a write off a transient panel commits the reviewed detail to
+    # scrollback (the post-approval result line only reports ok).
+    assert "approval · write_file · accepted" in out
+    assert "write_file · dfs.c" in out
+    assert "int main" in out
+    assert out.index("approval · write_file · accepted") < out.index("write_file · dfs.c")
+
+
+@pytest.mark.asyncio
+async def test_tty_write_cancel_does_not_commit_panel(recording_console, monkeypatch):
+    async def fake_select(self, *a, **kw):
+        return "cancel_to_human"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    invocation = ToolInvocation(
+        tool_name="write_file",
+        arguments={"file_path": "dfs.c", "content": "int main(void) { return 0; }"},
+        run_id="run-1",
+        node_id="tools",
+    )
+    await _frontend().request_tool_approval(invocation)
+    out = recording_console.export_text()
+    assert "approval · write_file · canceled" in out
+    assert "int main" not in out
+
+
+@pytest.mark.asyncio
+async def test_tty_oversized_panel_falls_back_to_scrollback(recording_console, monkeypatch):
+    captured = {}
+
+    async def fake_select(self, title, choices, **kw):
+        captured["header"] = kw.get("header")
+        return "approve"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    content = "\n".join(f"line {index}" for index in range(120))
+    invocation = ToolInvocation(
+        tool_name="write_file",
+        arguments={"file_path": "big.txt", "content": content},
+        run_id="run-1",
+        node_id="tools",
+    )
+    await _frontend().request_tool_approval(invocation)
+    out = recording_console.export_text()
+    # Taller than the viewport: reviewed in scrollback (once), no dynamic header.
+    assert captured["header"] is None
+    assert out.count("line 119") == 1
+    assert out.index("write_file · big.txt") < out.index("approval · write_file · accepted")
+
+
+@pytest.mark.asyncio
+async def test_manual_accept_merges_decision_into_deferred_call_head(recording_console, monkeypatch):
+    from austere.core.runtime.event import Event, EventKind
+    from austere.tui.events import on_event_v2
+
+    async def fake_select(self, *a, **kw):
+        return "approve"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+
+    args = {"command": "pwd && ls", "explanation": "验证工作目录"}
+    for kind, payload in (
+        (EventKind.TOOL_CALL_STARTED, {"name": "bash", "arguments": args}),
+        (
+            EventKind.POLICY_DECIDED,
+            {"decision": "require_approval", "name": "bash", "auto_approved": False},
+        ),
+    ):
+        on_event_v2(Event(run_id="r", step_id="s", node_id="tools", kind=kind, payload=payload))
+    # Nothing reaches scrollback before the decision.
+    assert recording_console.export_text() == ""
+
+    invocation = ToolInvocation(tool_name="bash", arguments=args, run_id="r", node_id="tools")
+    await _frontend().request_tool_approval(invocation)
+
+    out = recording_console.export_text()
+    head_line = next(line for line in out.splitlines() if "tool · bash" in line)
+    assert "验证工作目录 · accepted" in head_line
+    assert "pwd && ls" in out
+    assert "approval ·" not in out
+
+
+@pytest.mark.asyncio
+async def test_bash_approval_detail_has_no_left_rule(recording_console, monkeypatch):
+    async def fake_select(self, *a, **kw):
+        return "approve"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    await _frontend().request_tool_approval(
+        _invocation("bash", {"command": "wc -l data.txt", "explanation": "验证文件行数"})
+    )
+    out = recording_console.export_text()
+    command_line = next(line for line in out.splitlines() if "wc -l data.txt" in line)
+    assert "▎" not in command_line
+    # Head and body are separated by a blank line here too.
+    lines = out.splitlines()
+    title_index = next(index for index, line in enumerate(lines) if line.strip() == "bash · 验证文件行数")
+    assert lines[title_index + 1].strip() == ""
+
+
+@pytest.mark.asyncio
+async def test_approved_write_merges_accept_and_ok_into_one_line(recording_console, monkeypatch):
+    from austere.core.runtime.event import Event, EventKind
+    from austere.tui.events import on_event_v2
+
+    async def fake_select(self, *a, **kw):
+        return "approve"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+
+    args = {"file_path": "x.py", "content": "print('hi')"}
+
+    def ev(kind, **payload):
+        on_event_v2(Event(run_id="r", step_id="s", node_id="tools", kind=kind, payload=payload))
+
+    ev(EventKind.TOOL_CALL_STARTED, name="write_file", arguments=args)
+    ev(EventKind.POLICY_DECIDED, decision="require_approval", name="write_file", auto_approved=False)
+    invocation = ToolInvocation(tool_name="write_file", arguments=args, run_id="r", node_id="tools")
+    await _frontend().request_tool_approval(invocation)
+    ev(EventKind.TOOL_CALL_COMPLETED, name="write_file", arguments=args, status="ok", text="ok")
+
+    out = recording_console.export_text()
+    merged = next(line for line in out.splitlines() if "tool · write_file · x.py" in line)
+    assert "accepted · ok" in merged
+    # One merged line — no separate "write_file · ok" status neighbor.
+    assert "write_file · ok ·" not in out
+    # The reviewed panel is still committed on accept (transient panel path).
+    assert "print('hi')" in out
+
+
+@pytest.mark.asyncio
+async def test_canceled_approval_silences_following_denied_event(recording_console, monkeypatch):
+    from austere.core.runtime.event import Event, EventKind
+    from austere.tui.events import on_event_v2
+
+    async def fake_select(self, *a, **kw):
+        return "cancel_to_human"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+
+    args = {"file_path": "big.py", "content": "x = 1"}
+
+    def ev(kind, **payload):
+        on_event_v2(Event(run_id="r", step_id="s", node_id="tools", kind=kind, payload=payload))
+
+    ev(EventKind.TOOL_CALL_STARTED, name="write_file", arguments=args)
+    ev(EventKind.POLICY_DECIDED, decision="require_approval", name="write_file", auto_approved=False)
+    invocation = ToolInvocation(tool_name="write_file", arguments=args, run_id="r", node_id="tools")
+    await _frontend().request_tool_approval(invocation)
+    ev(
+        EventKind.TOOL_DENIED,
+        name="write_file",
+        arguments=args,
+        text="User denied execution of tool 'write_file'. Reason: user canceled tool approval",
+    )
+
+    out = recording_console.export_text()
+    # One line total: the canceled call head. The denied event adds nothing.
+    assert "tool · write_file · big.py · canceled" in out
+    assert "denied" not in out
+
+
+def test_denied_without_approval_dialog_still_prints(recording_console):
+    from austere.core.runtime.event import Event, EventKind
+    from austere.tui.events import on_event_v2
+
+    on_event_v2(
+        Event(
+            run_id="r",
+            step_id="s",
+            node_id="tools",
+            kind=EventKind.TOOL_DENIED,
+            payload={
+                "name": "bash",
+                "arguments": {"command": "rm -rf /"},
+                "text": "User denied execution of tool 'bash'. Reason: blocked by policy",
+            },
+        )
+    )
+    out = recording_console.export_text()
+    assert "tool · bash · denied · blocked by policy" in out

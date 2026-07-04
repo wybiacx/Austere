@@ -420,3 +420,38 @@ async def test_idle_esc_is_discarded_at_turn_start(monkeypatch):
             await asyncio.wait_for(frontend.wait_for_stop_signal(), timeout=0.05)
     finally:
         frontend._end_turn()
+
+
+def test_exec_region_adds_gap_after_blankless_tool_line(recording_console):
+    """紧凑工具行(无尾随空行)之后,spinner 自带一行前导空行。"""
+    frontend = TerminalAdapter(PolicySet())
+    frontend._turn_active = True
+    frontend._turn_started = 0.0
+    display = v2_display.get_display()
+    display.transcript_gap_before_tool(compact=True)  # 模拟一条紧凑工具行落盘
+    try:
+        fragments = frontend._exec_region()
+        assert fragments[0] == ("", "\n")  # leading blank row
+        assert "Esc stop" in "".join(fragment for _style, fragment in fragments)
+    finally:
+        display.reset()
+
+
+def test_exec_region_no_double_gap_after_flushed_blank(recording_console):
+    """流收尾已真打过空行(tail 清零)时,spinner 不再叠加空行。"""
+    frontend = TerminalAdapter(PolicySet())
+    frontend._turn_active = True
+    frontend._turn_started = 0.0
+    display = v2_display.get_display()
+    display.reset()  # tail == "" : transcript ends on a real blank
+    fragments = frontend._exec_region()
+    assert fragments and fragments[0] != ("", "\n")
+
+
+def test_user_echo_marks_blankless_transcript_end(recording_console):
+    from austere.tui.adapter import _print_user_message_echo
+
+    display = v2_display.get_display()
+    display.reset()
+    _print_user_message_echo("检查一下")
+    assert display.owes_transcript_gap() is True

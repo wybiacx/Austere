@@ -62,7 +62,7 @@ def test_thinking_delta_does_not_print_reasoning_text(recording_console):
     assert "secret reasoning" not in recording_console.export_text()
 
 
-def test_tool_call_started_hides_display_and_prints(recording_console):
+def test_tool_call_started_hides_display_and_defers_until_policy(recording_console):
     on_event_v2(_event(EventKind.TEXT_DELTA, text="streaming…"))
     on_event_v2(
         _event(
@@ -72,6 +72,9 @@ def test_tool_call_started_hides_display_and_prints(recording_console):
         )
     )
     assert v2_display.get_display().mode == "idle"
+    # The call block waits for the authorization outcome.
+    assert "write_file" not in recording_console.export_text()
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="write_file"))
     out = recording_console.export_text()
     assert "write_file" in out
     assert "x.py" in out
@@ -126,6 +129,7 @@ def test_tool_call_started_prefers_display_arguments(recording_console):
             display_arguments={"file_path": "austere://tool-output/bash.txt"},
         )
     )
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="write_file"))
 
     out = recording_console.export_text()
     assert "austere://tool-output/bash.txt" in out
@@ -493,6 +497,7 @@ def test_non_read_only_tool_start_flushes_pending_read_only_batch(recording_cons
             arguments={"file_path": "x.py"},
         )
     )
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="write_file"))
 
     out = recording_console.export_text()
     batch_line = "tools · read_file ×2 · /repo/ · a.py, b.py"
@@ -770,6 +775,21 @@ def test_policy_decided_deny_renders(recording_console):
     out = recording_console.export_text()
     assert "policy denied" in out
     assert "blocked by policy" in out
+
+
+def test_policy_decided_require_approval_is_silent(recording_console):
+    """审批面板紧随其后并携带全部信息;scrollback 不再回显 review required 块。"""
+    on_event_v2(
+        _event(
+            EventKind.POLICY_DECIDED,
+            node_id="tools",
+            decision="require_approval",
+            name="write_file",
+            auto_approved=False,
+            reason="state changes and code execution need approval",
+        )
+    )
+    assert recording_console.export_text() == ""
 
 
 def test_policy_decided_auto_approved_renders_short_status(recording_console):
@@ -1124,9 +1144,112 @@ def test_compact_tool_line_then_block_gets_a_blank(recording_console):
             arguments={"command": "make test"},
         )
     )
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="bash"))
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
     tool_line = next(i for i, line in enumerate(lines) if "read_file" in line)
     bash_line = next(i for i, line in enumerate(lines) if "tool · bash" in line)
     assert lines[tool_line + 1] == ""  # breathing room before the block
     assert bash_line == tool_line + 2
+
+
+def test_auto_approved_note_merges_into_deferred_call_head(recording_console):
+    args = {"file_path": "x.py", "content": "body"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="write_file", arguments=args))
+    assert recording_console.export_text() == ""
+    on_event_v2(
+        _event(
+            EventKind.POLICY_DECIDED,
+            node_id="tools",
+            decision="require_approval",
+            name="write_file",
+            auto_approved=True,
+            approval_mode="fs_auto",
+        )
+    )
+    out = recording_console.export_text()
+    assert "tool · write_file · x.py · auto approved · fs auto" in out
+    assert "policy ·" not in out
+
+
+def test_safe_verdict_merges_into_deferred_call_head(recording_console):
+    args = {"command": "uv run pytest -q", "description": "run tests"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.POLICY_DECIDED,
+            node_id="tools",
+            decision="require_approval",
+            name="bash",
+            auto_approved=False,
+            pending_safety_review=True,
+            approval_mode="fs_auto_safety",
+        )
+    )
+    # Held through the review: nothing in scrollback yet.
+    assert recording_console.export_text() == ""
+    on_event_v2(
+        _event(
+            EventKind.SAFETY_REVIEWED,
+            node_id="tools",
+            name="bash",
+            verdict="safe",
+            reason="read-only",
+            model="mini-model",
+        )
+    )
+    out = recording_console.export_text()
+    head_line = next(line for line in out.splitlines() if "tool · bash" in line)
+    assert "safe · auto approved · mini-model" in head_line
+    assert "safety · bash" not in out
+    assert "uv run pytest -q" in out
+
+
+def test_deferred_call_block_flushes_before_result_without_policy_event(recording_console):
+    args = {"command": "make", "description": "build"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash",
+            arguments=args,
+            status="ok",
+            text="done\n[exit code: 0]",
+        )
+    )
+    out = recording_console.export_text()
+    assert out.index("make") < out.index("exit 0")
+
+
+def test_flush_event_stream_commits_owed_gap_before_turn_done(recording_console):
+    """turn 以工具行收尾时,flush 先补欠的空行再清状态——done 标记不粘连。"""
+    from austere.tui.events import flush_event_stream_v2
+
+    on_event_v2(
+        _event(
+            EventKind.TOOL_DENIED,
+            node_id="tools",
+            name="bash",
+            arguments={"command": "make"},
+            text="User denied execution of tool 'bash'. Reason: user canceled tool approval",
+        )
+    )
+    flush_event_stream_v2()
+
+    out = recording_console.export_text()
+    assert out.endswith("user canceled tool approval\n" + _MARGIN + "\n") or out.endswith(
+        "user canceled tool approval\n\n"
+    )
+
+
+def test_flush_event_stream_safe_on_fresh_import():
+    """模块级状态必须完整初始化——autouse 的 reset 夹具会掩盖缺失的全局名。"""
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [sys.executable, "-c", "from austere.tui.events import flush_event_stream_v2; flush_event_stream_v2()"],
+        check=True,
+        capture_output=True,
+    )
