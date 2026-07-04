@@ -124,6 +124,26 @@ def test_status_line_reports_streaming(recording_console):
     dm.hide()
 
 
+def test_status_line_reports_safety_review():
+    dm = DisplayManager()
+    dm.show_safety_review("bash")
+    status = dm.status_line()
+    assert status is not None
+    assert status.kind == "safety_review"
+    assert status.label == "safety · bash"
+    assert status.elapsed >= 0.0
+
+    dm.clear_safety_review()
+    assert dm.status_line() is None
+
+
+def test_clear_safety_review_leaves_other_modes_alone():
+    dm = DisplayManager()
+    dm.show_thinking()
+    dm.clear_safety_review()
+    assert dm.mode == "thinking"
+
+
 def test_tool_output_lines_status_and_tail():
     dm = DisplayManager()
     lines = [("stdout", f"line {i}") for i in range(_TOOL_TAIL_LINES + 5)]

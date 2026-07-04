@@ -767,7 +767,7 @@ def test_policy_decided_auto_approved_renders_short_status(recording_console):
     assert "state changes and code execution need approval" not in out
 
 
-def test_policy_decided_pending_safety_review_renders_reviewing_not_review_required(recording_console):
+def test_policy_decided_pending_safety_review_sets_spinner_status_not_scrollback(recording_console):
     on_event_v2(
         _event(
             EventKind.POLICY_DECIDED,
@@ -780,9 +780,12 @@ def test_policy_decided_pending_safety_review_renders_reviewing_not_review_requi
             reason="state changes and code execution need approval",
         )
     )
-    out = recording_console.export_text()
-    assert "reviewing command" in out
-    assert "review required" not in out
+    # 瞬态进度住 live spinner 行,scrollback 不留任何东西。
+    assert recording_console.export_text() == ""
+    status = v2_display.get_display().status_line()
+    assert status is not None
+    assert status.kind == "safety_review"
+    assert status.label == "safety · bash"
 
 
 def test_safe_by_review_event_sequence_never_prints_review_required(recording_console):
@@ -809,9 +812,10 @@ def test_safe_by_review_event_sequence_never_prints_review_required(recording_co
         )
     )
     out = recording_console.export_text()
-    assert "reviewing command" in out
-    assert "safety · bash · safe · auto approved (mini-model)" in out
+    assert "safety · bash · safe · auto approved · mini-model" in out
     assert "review required" not in out
+    # Verdict clears the transient spinner status.
+    assert v2_display.get_display().status_line() is None
 
 
 def test_safety_reviewed_safe_renders_auto_approved_line(recording_console):
@@ -826,11 +830,46 @@ def test_safety_reviewed_safe_renders_auto_approved_line(recording_console):
         )
     )
     out = recording_console.export_text()
-    assert "safety · bash · safe · auto approved (mini-model)" in out
+    assert "safety · bash · safe · auto approved · mini-model" in out
+
+
+def test_safety_verdict_line_packs_against_tool_head(recording_console):
+    """结论行是紧凑单行,与相邻的紧凑工具行遵循同一打包协议(无空行)。"""
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_STARTED,
+            node_id="tools",
+            name="skill",
+            arguments={"name": "demo"},
+        )
+    )
+    on_event_v2(
+        _event(
+            EventKind.SAFETY_REVIEWED,
+            node_id="tools",
+            name="bash",
+            verdict="safe",
+            reason="read-only",
+            model="mini-model",
+        )
+    )
+    out = recording_console.export_text()
+    assert "\n\n" not in out.strip("\n")
 
 
 @pytest.mark.parametrize("verdict", ["uncertain", "dangerous", ""])
 def test_safety_reviewed_non_safe_is_silent(recording_console, verdict):
+    on_event_v2(
+        _event(
+            EventKind.POLICY_DECIDED,
+            node_id="tools",
+            decision="require_approval",
+            name="bash",
+            auto_approved=False,
+            pending_safety_review=True,
+            approval_mode="fs_auto_safety",
+        )
+    )
     on_event_v2(
         _event(
             EventKind.SAFETY_REVIEWED,
@@ -841,6 +880,9 @@ def test_safety_reviewed_non_safe_is_silent(recording_console, verdict):
         )
     )
     assert recording_console.export_text() == ""
+    # Non-safe verdicts also clear the transient spinner status; the approval
+    # panel renders the verdict next.
+    assert v2_display.get_display().status_line() is None
 
 
 def test_node_started_silent_for_non_compact(recording_console):

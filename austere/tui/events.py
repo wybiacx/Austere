@@ -306,25 +306,25 @@ def _on_policy_decided(event: Event) -> None:
     name = str(event.payload.get("name", "tool"))
     if decision == "require_approval" and event.payload.get("auto_approved"):
         approval_mode = str(event.payload.get("approval_mode", "") or "").replace("_", " ")
-        suffix = f" {GLYPHS['label_sep']} {approval_mode}" if approval_mode else ""
-        get_console().print(
-            Text(
-                f"policy {GLYPHS['label_sep']} {name} {GLYPHS['label_sep']} auto approved{suffix}",
-                style="warning",
-            )
-        )
+        sep = f" {GLYPHS['label_sep']} "
+        line = Text()
+        line.append("policy", style="label.tool")
+        line.append(sep, style="muted")
+        line.append(name, style="label.tool")
+        line.append(sep, style="muted")
+        line.append("auto approved", style="warning")
+        if approval_mode:
+            line.append(sep, style="muted")
+            line.append(approval_mode, style="muted")
+        _print_tool_renderable(line)
         return
     if decision == "require_approval" and event.payload.get("pending_safety_review"):
         # A safety review runs next; a safe verdict auto-approves with no human
         # prompt, so promising "review required" here would be misleading. The
-        # outcome arrives as SAFETY_REVIEWED (safe trace line) or the approval
+        # transient progress lives in the live spinner row; scrollback only
+        # gets the outcome — SAFETY_REVIEWED's safe trace line or the approval
         # panel (uncertain/dangerous/unavailable).
-        get_console().print(
-            Text(
-                f"safety {GLYPHS['label_sep']} {name} {GLYPHS['label_sep']} reviewing command…",
-                style="muted",
-            )
-        )
+        get_display().show_safety_review(name)
         return
 
     reason = event.payload.get("reason", "") or event.payload.get("rule", "")
@@ -345,23 +345,30 @@ def _on_policy_decided(event: Event) -> None:
 
 
 def _on_safety_reviewed(event: Event) -> None:
-    # Only the safe verdict prints here: it auto-approves without an approval
-    # panel, so this line is the user's visible trace of why the command ran.
-    # uncertain/dangerous/unavailable are rendered inside the approval panel.
+    # Any verdict ends the transient spinner status; only the safe verdict
+    # prints here: it auto-approves without an approval panel, so this line is
+    # the user's visible trace of why the command ran. uncertain/dangerous/
+    # unavailable are rendered inside the approval panel.
+    get_display().clear_safety_review()
     if str(event.payload.get("verdict", "")) != "safe":
         return
     get_display().hide()
     _flush_read_only_batch()
     name = str(event.payload.get("name", "") or "tool")
     model = str(event.payload.get("model", "") or "")
-    suffix = f" ({model})" if model else ""
-    sep = GLYPHS["label_sep"]
-    get_console().print(
-        Text(
-            f"safety {sep} {name} {sep} safe {sep} auto approved{suffix}",
-            style="warning",
-        )
-    )
+    sep = f" {GLYPHS['label_sep']} "
+    line = Text()
+    line.append("safety", style="label.tool")
+    line.append(sep, style="muted")
+    line.append(name, style="label.tool")
+    line.append(sep, style="muted")
+    line.append("safe", style="success")
+    line.append(sep, style="muted")
+    line.append("auto approved", style="muted")
+    if model:
+        line.append(sep, style="muted")
+        line.append(model, style="muted")
+    _print_tool_renderable(line)
 
 
 # ── node lifecycle ───────────────────────────────────────────────────────────

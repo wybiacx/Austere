@@ -68,7 +68,7 @@ _STREAM_STATUS_WORDS = (
 class StreamStatus:
     """Snapshot the frontend renders into the bottom toolbar execution row."""
 
-    kind: str  # "thinking" | "streaming" | "tool_output"
+    kind: str  # "thinking" | "streaming" | "tool_output" | "safety_review"
     label: str
     elapsed: float
 
@@ -90,6 +90,8 @@ class DisplayManager:
         self._tool_output_started: float | None = None
         self._tool_output_name: str = "tool"
         self._tool_output_lines: list[tuple[str, str]] = []
+        self._safety_review_started: float | None = None
+        self._safety_review_name: str = "tool"
         self._stream_status_word: str = ""
         self._stream_status_next_rotate: float = 0.0
         # Committed-block spacing state: paragraphs pack tightly, structural
@@ -150,6 +152,22 @@ class DisplayManager:
             committed = commit.text
             if committed:
                 self._deferred_markdown_chunks.append(committed)
+
+    # ── safety review ──────────────────────────────────────────────────────
+
+    def show_safety_review(self, name: str) -> None:
+        """LLM 命令安全审查进行中——瞬态进度住 spinner 行，不进 scrollback。"""
+        if self._mode == "safety_review":
+            self._safety_review_name = name
+            return
+        self._safety_review_name = name
+        self._safety_review_started = time.time()
+        self._mode = "safety_review"
+
+    def clear_safety_review(self) -> None:
+        """Verdict arrived (any outcome): drop the transient review status."""
+        if self._mode == "safety_review":
+            self._mode = "idle"
 
     # ── tool output stream ─────────────────────────────────────────────────
 
@@ -236,6 +254,9 @@ class DisplayManager:
             return StreamStatus("streaming", self._stream_status_label(now), now - (self._streaming_started or now))
         if self._mode == "tool_output":
             return StreamStatus("tool_output", "running", now - (self._tool_output_started or now))
+        if self._mode == "safety_review":
+            label = f"safety {GLYPHS['label_sep']} {self._safety_review_name}"
+            return StreamStatus("safety_review", label, now - (self._safety_review_started or now))
         return None
 
     def tool_tail(self) -> ToolTail | None:
