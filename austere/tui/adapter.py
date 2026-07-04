@@ -81,7 +81,7 @@ from austere.tui.events import (
     suppress_next_write_result_detail,
 )
 from austere.tui.input_app import ReplInputController
-from austere.tui.layout import left_ruled, section_rule
+from austere.tui.layout import left_ruled
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.prompt import (
     PROMPT_STYLE,
@@ -241,17 +241,9 @@ class TerminalAdapter:
         async with self._modal():
             return await self._one_shot_prompt(label, allow_rollback_shortcut=allow_rollback_shortcut)
 
-    async def _one_shot_prompt(
-        self,
-        label: str,
-        *,
-        allow_rollback_shortcut: bool,
-        echo_as_user_message: bool = False,
-    ) -> str:
-        console = get_console()
-        if not echo_as_user_message:
-            with without_output_margin(console):
-                console.print(section_rule())
+    async def _one_shot_prompt(self, label: str, *, allow_rollback_shortcut: bool) -> str:
+        # 一次性子输入（feedback / your view）统一走历史消息观感：
+        # prompt_toolkit 回车后擦掉原始输入行，再以灰底回显落盘。
         session: PromptSession = PromptSession(
             completer=V2CommandCompleter(),
             history=create_input_history(),
@@ -259,24 +251,18 @@ class TerminalAdapter:
             complete_while_typing=True,
             style=PROMPT_STYLE,
             bottom_toolbar=self._bottom_toolbar,
-            erase_when_done=echo_as_user_message,
+            erase_when_done=True,
         )
         prompt_text: list[tuple[str, str]] = [("class:prompt", f"{GLYPHS['prompt_prefix']} ")]
         if label:
             prompt_text.append(("class:muted", f"{label} "))
-        try:
-            text = await session.prompt_async(
-                prompt_text,
-                key_bindings=self._read_prompt_keys(allow_rollback_shortcut=allow_rollback_shortcut),
-                prompt_continuation=_prompt_continuation,
-            )
-            if echo_as_user_message:
-                _print_user_message_echo(text, label=label, trailing_blank=True)
-            return text
-        finally:
-            if not echo_as_user_message:
-                with without_output_margin(console):
-                    console.print(section_rule())
+        text = await session.prompt_async(
+            prompt_text,
+            key_bindings=self._read_prompt_keys(allow_rollback_shortcut=allow_rollback_shortcut),
+            prompt_continuation=_prompt_continuation,
+        )
+        _print_user_message_echo(text, label=label, trailing_blank=True)
+        return text
 
     async def wait_for_stop_signal(self) -> StopSignal:
         if not sys.stdin.isatty() or self._controller is None:
@@ -537,13 +523,7 @@ class TerminalAdapter:
             try:
                 if sys.stdin.isatty():
                     async with self._modal():
-                        custom = (
-                            await self._one_shot_prompt(
-                                "your view ",
-                                allow_rollback_shortcut=False,
-                                echo_as_user_message=True,
-                            )
-                        ).strip()
+                        custom = (await self._one_shot_prompt("your view ", allow_rollback_shortcut=False)).strip()
                 else:
                     custom = (await self.read_prompt("your view ")).strip()
             except (EOFError, KeyboardInterrupt):

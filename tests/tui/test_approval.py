@@ -478,7 +478,6 @@ async def test_user_question_multiple_choice_and_custom_returns_structured_answe
     async def fake_one_shot(self, label, **kwargs):
         assert label == "your view "
         assert kwargs["allow_rollback_shortcut"] is False
-        assert kwargs["echo_as_user_message"] is True
         return " also run smoke tests "
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_multi_select_prompt", fake_multi)
@@ -611,7 +610,6 @@ async def test_user_question_custom_choice_prompts_for_text(monkeypatch):
     async def fake_one_shot(self, label, **kwargs):
         assert label == "your view "
         assert kwargs["allow_rollback_shortcut"] is False
-        assert kwargs["echo_as_user_message"] is True
         return "我更想先学后端"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)

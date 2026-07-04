@@ -169,7 +169,7 @@ def test_read_prompt_double_escape_returns_rollback_command():
 
 
 @pytest.mark.asyncio
-async def test_read_prompt_rules_print_without_transcript_margin(recording_console, monkeypatch):
+async def test_read_prompt_one_shot_echoes_without_rules(recording_console, monkeypatch):
     captured_keys = []
 
     class TtyStdin:
@@ -196,11 +196,12 @@ async def test_read_prompt_rules_print_without_transcript_margin(recording_conso
     assert ("escape", "escape") in captured_keys[-1]
     lines = [line for line in recording_console.export_text().splitlines() if line]
     assert lines
-    assert all(line.startswith("─") for line in lines)
+    assert not any(line.startswith("─") for line in lines)
+    assert all("› hello" in line for line in lines)
 
 
 @pytest.mark.asyncio
-async def test_one_shot_prompt_can_echo_as_user_message_without_rules(recording_console, monkeypatch):
+async def test_one_shot_prompt_echoes_as_user_message_without_rules(recording_console, monkeypatch):
     captured: dict[str, object] = {}
 
     class FakeSession:
@@ -214,11 +215,7 @@ async def test_one_shot_prompt_can_echo_as_user_message_without_rules(recording_
     frontend = TerminalAdapter(PolicySet())
     monkeypatch.setattr(v2_adapter, "PromptSession", FakeSession)
 
-    result = await frontend._one_shot_prompt(
-        "your view ",
-        allow_rollback_shortcut=False,
-        echo_as_user_message=True,
-    )
+    result = await frontend._one_shot_prompt("your view ", allow_rollback_shortcut=False)
 
     assert result == "hello"
     assert captured["erase_when_done"] is True
