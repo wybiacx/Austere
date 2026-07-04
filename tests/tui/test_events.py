@@ -501,7 +501,7 @@ def test_read_only_tool_batch_groups_mixed_roots_and_parameters(recording_consol
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
     out = recording_console.export_text()
-    assert "tools · grep · src/ · TODO" in out
+    assert "tools · search · src/ · TODO" in out
     assert "tools · file_info ×2 · src/ · app.py, config.py" in out
     assert "tools · find_files · tests/ · *.py" in out
     assert "tools · list_directory · doc/" in out

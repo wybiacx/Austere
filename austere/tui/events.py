@@ -565,8 +565,9 @@ def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
         detail = include if include != "*" else ""
         return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=detail)
     if entry.name in ("grep", "rg"):
+        # 环境二选一的搜索工具共用 "search" 标签(与 GrepRenderer.display_name 一致)。
         pattern = str(arguments.get("pattern", "") or "")
-        return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=pattern)
+        return _ReadOnlyTreeItem(root=_tree_root(path), name="search", detail=pattern)
     if entry.name == "git_status":
         return _ReadOnlyTreeItem(root="git", name="git_status")
     if entry.name == "git_log":
