@@ -51,7 +51,7 @@ def print_banner(
     hint = Text(
         f"/help for commands {GLYPHS['label_sep']} /exit to quit "
         f"{GLYPHS['label_sep']} shift+tab approval {GLYPHS['label_sep']} ctrl+l clears input "
-        f"{GLYPHS['label_sep']} ctrl+j newline {GLYPHS['label_sep']} esc stop/retract",
+        f"{GLYPHS['label_sep']} ctrl+j newline {GLYPHS['label_sep']} esc/ctrl+c stop {GLYPHS['label_sep']} esc retract",
         style="muted",
     )
 

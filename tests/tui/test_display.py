@@ -276,7 +276,10 @@ def test_hide_force_flushes_deferred_markdown_with_final_tail(recording_console)
     assert "Tail in progress" in out
 
 
-def test_feed_markdown_preserves_spacing_between_committed_paragraphs(recording_console):
+def test_feed_markdown_packs_committed_paragraphs_tightly(recording_console):
+    # Plain paragraphs pack without blank lines — Chinese model output often
+    # puts every sentence in its own paragraph, which used to read as a wall
+    # of alternating blank lines.
     dm = DisplayManager()
     dm.feed_markdown("First paragraph.\n\n")
     dm.feed_markdown("Second paragraph.\n\n")
@@ -284,9 +287,22 @@ def test_feed_markdown_preserves_spacing_between_committed_paragraphs(recording_
 
     out = recording_console.export_text()
     lines = [line.rstrip() for line in out.splitlines()]
-    first = next(i for i, line in enumerate(lines) if line == f"{_MARGIN}First paragraph.")
-    second = next(i for i, line in enumerate(lines) if line == f"{_MARGIN}Second paragraph.")
-    assert any(line.strip() == "" for line in lines[first + 1 : second])
+    first = lines.index(f"{_MARGIN}First paragraph.")
+    assert lines[first + 1] == f"{_MARGIN}Second paragraph."
+
+
+def test_streamed_spacing_is_independent_of_chunk_rhythm(recording_console):
+    source = "第一句。\n\n第二句。\n\n## 标题\n\n- 条目一\n- 条目二\n\n结尾段落。\n"
+
+    def render(step: int) -> str:
+        dm = DisplayManager()
+        for index in range(0, len(source), step):
+            dm.feed_markdown(source[index : index + step])
+            dm.flush_deferred_markdown(force=True)
+        dm.hide()
+        return recording_console.export_text(clear=True)
+
+    assert render(3) == render(len(source))
 
 
 def test_feed_markdown_preserves_single_pending_blank_before_streamed_table(recording_console):
@@ -361,8 +377,7 @@ def test_streaming_markdown_uses_compact_block_spacing(recording_console):
     out = recording_console.export_text()
     lines = [line.rstrip() for line in out.splitlines()]
     assert "\n\n\n" not in out
-    assert "" not in lines[:3]
-    assert f"{_MARGIN}Project analysis" in lines
+    assert lines[0] == f"{_MARGIN}Project analysis"  # no leading blank
     assert f"{_MARGIN}Files" in lines
     table_start = next(
         index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌") and line.endswith("┐")

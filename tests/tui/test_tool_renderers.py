@@ -500,6 +500,70 @@ def test_update_file_result_shows_diff(recording_console):
     assert "bar" in out
 
 
+def test_update_file_result_shows_full_diff_without_truncation(recording_console):
+    # The unreviewed (auto-approved) completion is the only place the change is
+    # ever shown — it must never be elided.
+    diff_body = "\n".join(f"+added line {i}" for i in range(60))
+    ctx = ToolRenderContext(
+        name="update_file",
+        status="ok",
+        result_text=f"Successfully updated x.py\n--- x.py\n+++ x.py\n@@ -1 +1,60 @@\n{diff_body}",
+        arguments={"file_path": "x.py", "old_string": "a", "new_string": "b"},
+    )
+    out = _render_to_text(recording_console, get_renderer("update_file").render_result(ctx))
+
+    assert "added line 0" in out
+    assert "added line 59" in out
+    assert "more diff line" not in out
+
+
+def test_update_file_approval_diff_is_not_truncated(recording_console):
+    diff_body = "\n".join(f"+added line {i}" for i in range(60))
+    preview = ToolPreview(
+        tool="update_file",
+        path="/ws/x.py",
+        kind="diff",
+        diff=f"--- x.py\n+++ x.py\n@@ -1 +1,60 @@\n{diff_body}",
+        match_count=1,
+    )
+    ctx = ToolRenderContext(
+        name="update_file",
+        arguments={"file_path": "x.py", "old_string": "a", "new_string": "b"},
+        preview=preview,
+    )
+    out = _render_to_text(recording_console, get_renderer("update_file").render_approval_detail(ctx))
+
+    assert "added line 0" in out
+    assert "added line 59" in out
+    assert "more diff line" not in out
+
+
+def test_write_file_result_without_approval_shows_full_content(recording_console):
+    content = "\n".join(f"row {i}" for i in range(60))
+    ctx = ToolRenderContext(
+        name="write_file",
+        status="ok",
+        result_text="wrote file",
+        arguments={"file_path": "x.py", "content": content},
+    )
+    out = _render_to_text(recording_console, get_renderer("write_file").render_result(ctx))
+
+    assert "tool · write_file · ok" in out
+    assert "row 0" in out
+    assert "row 59" in out
+    assert "more line(s)" not in out
+
+
+def test_write_file_approval_content_is_not_truncated(recording_console):
+    content = "\n".join(f"row {i}" for i in range(60))
+    ctx = ToolRenderContext(name="write_file", arguments={"file_path": "x.py", "content": content})
+    out = _render_to_text(recording_console, get_renderer("write_file").render_approval_detail(ctx))
+
+    assert "row 0" in out
+    assert "row 59" in out
+    assert "more line(s)" not in out
+
+
 def test_preview_update_file_result_is_quiet_on_ok():
     ctx = ToolRenderContext(
         name="preview_update_file",
@@ -632,6 +696,31 @@ def test_shell_call_shows_explanation_in_title(recording_console):
 
     assert "tool · shell · drop stale cache" in out
     assert "Remove-Item cache" in out
+
+
+def test_run_bash_result_truncates_from_the_head_keeping_the_tail(recording_console):
+    # Execution output puts the interesting part (test summary, traceback) at
+    # the END, so the preview keeps the last lines and omits the earlier ones.
+    body = "\n".join(f"output line {i}" for i in range(20))
+    ctx = ToolRenderContext(
+        name="run_bash",
+        status="ok",
+        result_text=f"{body}\n[exit code: 0]",
+        arguments={"command": "make test"},
+    )
+    out = _render_to_text(recording_console, get_renderer("run_bash").render_result(ctx))
+    assert "output line 19" in out
+    assert "output line 0" not in out
+    assert "earlier line(s) omitted" in out
+
+
+def test_generic_result_still_truncates_from_the_tail(recording_console):
+    body = "\n".join(f"row {i}" for i in range(20))
+    ctx = ToolRenderContext(name="mystery_tool", status="ok", result_text=body)
+    out = _render_to_text(recording_console, get_renderer("mystery_tool").render_result(ctx))
+    assert "row 0" in out
+    assert "row 19" not in out
+    assert "more line(s)" in out
 
 
 def test_run_bash_non_zero_marks_error(recording_console):
@@ -825,3 +914,111 @@ def test_generic_renderer_handles_unknown_tool(recording_console):
     assert "mystery_tool" in out_call
     assert "foo" in out_call
     assert "ok" in out_result
+
+
+# ── skill / enter_plan_mode / task tools ─────────────────────────────────────
+
+
+def test_skill_call_and_result_are_single_lines(recording_console):
+    call_ctx = ToolRenderContext(name="skill", arguments={"name": "code-review"})
+    out_call = _render_to_text(recording_console, get_renderer("skill").render_call(call_ctx))
+    assert "tool · skill · code-review" in out_call
+
+    result_ctx = ToolRenderContext(
+        name="skill",
+        arguments={"name": "code-review"},
+        status="ok",
+        result_text="# Code Review\n\nStep 1\nStep 2",
+    )
+    out = _render_to_text(recording_console, get_renderer("skill").render_result(result_ctx))
+    assert "tool · skill · ok · code-review · 4 lines loaded" in out
+    assert "Step 1" not in out  # manual body stays out of the transcript
+
+
+def test_skill_error_shows_hint(recording_console):
+    ctx = ToolRenderContext(
+        name="skill",
+        arguments={"name": "nope"},
+        status="error",
+        result_text="unknown skill 'nope'.\nHint: available skills: code-review",
+    )
+    out = _render_to_text(recording_console, get_renderer("skill").render_result(ctx))
+    assert "unknown skill" in out
+    assert "Hint" in out
+
+
+def test_enter_plan_mode_call_shows_task_and_ok_is_quiet(recording_console):
+    call_ctx = ToolRenderContext(name="enter_plan_mode", arguments={"task": "重构 TUI 渲染层\n并保持兼容"})
+    out_call = _render_to_text(recording_console, get_renderer("enter_plan_mode").render_call(call_ctx))
+    assert "tool · enter_plan_mode · 重构 TUI 渲染层 并保持兼容" in out_call
+
+    ok_ctx = ToolRenderContext(
+        name="enter_plan_mode",
+        arguments={"task": "重构"},
+        status="ok",
+        result_text="Plan mode entry recorded.",
+    )
+    # The plan_enter node prints its own section rule right after.
+    assert get_renderer("enter_plan_mode").render_result(ok_ctx) is None
+
+
+def test_enter_plan_mode_denied_renders_reason(recording_console):
+    ctx = ToolRenderContext(
+        name="enter_plan_mode",
+        arguments={"task": "重构"},
+        status="denied",
+        result_text="Plan entry is not available right now.",
+    )
+    out = _render_to_text(recording_console, get_renderer("enter_plan_mode").render_result(ctx))
+    assert "enter_plan_mode" in out
+    assert "denied" in out
+    assert "not available" in out
+
+
+def test_task_tools_are_silent_on_ok_and_loud_on_error(recording_console):
+    ok_ctx = ToolRenderContext(name="task_create", status="ok", result_text="Created task 1: A")
+    assert get_renderer("task_create").render_result(ok_ctx) is None
+    assert get_renderer("task_create").suppress_call is True
+
+    error_ctx = ToolRenderContext(name="task_update", status="error", result_text="Error: unknown task id 99")
+    out = _render_to_text(recording_console, get_renderer("task_update").render_result(error_ctx))
+    assert "task_update" in out
+    assert "unknown task id 99" in out
+
+
+def test_ask_user_question_suppresses_call_and_folds_answers_into_one_line(recording_console):
+    renderer = get_renderer("ask_user_question")
+    assert renderer.suppress_call is True
+
+    ctx = ToolRenderContext(
+        name="ask_user_question",
+        status="ok",
+        result_text=(
+            "User answered the questions:\n"
+            "- q1: 多目标算法（如 SPEA2、NSGA-III、IBEA）\n"
+            "- q2: SPEA2（强度帕累托进化算法，经典多目标算法）"
+        ),
+    )
+    out = _render_to_text(recording_console, renderer.render_result(ctx))
+    assert "tool · ask_user_question · ok · 多目标算法" in out
+    assert "；SPEA2（强度帕累托进化算法，经典多目标算法）" in out.replace("\n  ", "")
+    assert "User answered the questions" not in out
+    assert "- q1" not in out
+    assert "▎" not in out  # one line, no left-ruled body
+
+
+def test_ask_user_question_without_parseable_answers_says_answered(recording_console):
+    ctx = ToolRenderContext(name="ask_user_question", status="ok", result_text="User answered the questions.")
+    out = _render_to_text(recording_console, get_renderer("ask_user_question").render_result(ctx))
+    assert "tool · ask_user_question · ok · answered" in out
+
+
+def test_ask_user_question_error_still_renders(recording_console):
+    ctx = ToolRenderContext(
+        name="ask_user_question",
+        status="error",
+        result_text="ask_user_question requires answers supplied by the frontend.",
+    )
+    out = _render_to_text(recording_console, get_renderer("ask_user_question").render_result(ctx))
+    assert "ask_user_question" in out
+    assert "requires answers" in out

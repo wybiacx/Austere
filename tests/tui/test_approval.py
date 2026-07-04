@@ -65,7 +65,7 @@ async def test_update_file_approve_registers_result_diff_suppression(recording_c
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     monkeypatch.setattr(
         v2_adapter,
-        "suppress_next_update_file_result_diff",
+        "suppress_next_write_result_detail",
         lambda tool_name, arguments: calls.append((tool_name, arguments)),
     )
 
@@ -289,7 +289,7 @@ async def test_cancel_choice_returns_to_human(recording_console, monkeypatch):
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     monkeypatch.setattr(
         v2_adapter,
-        "suppress_next_update_file_result_diff",
+        "suppress_next_write_result_detail",
         lambda tool_name, arguments: calls.append((tool_name, arguments)),
     )
     result = await _frontend().request_tool_approval(
@@ -312,7 +312,7 @@ async def test_escape_cancel_choice_returns_to_human(recording_console, monkeypa
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     monkeypatch.setattr(
         v2_adapter,
-        "suppress_next_update_file_result_diff",
+        "suppress_next_write_result_detail",
         lambda tool_name, arguments: calls.append((tool_name, arguments)),
     )
     result = await _frontend().request_tool_approval(

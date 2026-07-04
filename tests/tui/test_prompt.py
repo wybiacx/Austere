@@ -11,7 +11,7 @@ from austere.app.session import SessionStatus
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet
 from austere.tui import adapter as v2_adapter
 from austere.tui.adapter import TerminalAdapter, _context_status_fragments
-from austere.tui.prompt import PROMPT_STYLE, _build_multi_select_app, _build_select_app
+from austere.tui.prompt import PROMPT_STYLE, _build_multi_select_app, _build_select_app, create_input_history
 from austere.tui.theme import PALETTE
 
 
@@ -96,12 +96,14 @@ def test_bottom_toolbar_shows_lowercase_non_trust():
 def test_bottom_toolbar_shows_context_usage_on_the_right(monkeypatch):
     monkeypatch.setattr("austere.tui.adapter.shutil.get_terminal_size", lambda fallback: terminal_size((100, 24)))
     frontend = TerminalAdapter(PolicySet())
-    frontend.apply_status(_status(
-        model="deepseek-v4-pro",
-        reasoning="max",
-        context_tokens=8177,
-        context_limit_tokens=800000,
-    ))
+    frontend.apply_status(
+        _status(
+            model="deepseek-v4-pro",
+            reasoning="max",
+            context_tokens=8177,
+            context_limit_tokens=800000,
+        )
+    )
 
     fragments = frontend._bottom_toolbar()
     text = "".join(fragment for _style, fragment in fragments)
@@ -338,6 +340,61 @@ def test_multi_select_prompt_binds_space_and_escape():
     assert ("escape",) in keys
 
 
+def test_select_prompt_binds_digit_shortcuts_for_each_choice():
+    app = _build_select_app(
+        "answer drink",
+        [("coffee", "1 Coffee"), ("tea", "2 Tea")],
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+
+    keys = [binding.keys for binding in app.key_bindings.bindings]
+    assert ("1",) in keys
+    assert ("2",) in keys
+    assert ("3",) not in keys
+
+    fragments = app.layout.container.content.text()
+    text = "".join(fragment for _style, fragment in fragments)
+    assert "↑↓/1-2 select" in text
+
+
+def test_select_prompt_digit_confirms_choice_directly():
+    app = _build_select_app(
+        "answer drink",
+        [("coffee", "1 Coffee"), ("tea", "2 Tea")],
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+    binding = next(b for b in app.key_bindings.bindings if b.keys == ("2",))
+    captured: dict[str, object] = {}
+
+    binding.handler(SimpleNamespace(app=SimpleNamespace(exit=lambda *, result: captured.update(result=result))))
+
+    assert captured["result"] == "tea"
+
+
+def test_multi_select_digit_toggles_and_done_digit_confirms():
+    app = _build_multi_select_app(
+        "answer verify",
+        [("unit", "1 Unit"), ("integration", "2 Integration"), ("__done__", "3 完成选择")],
+        done_value="__done__",
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+    bindings = {binding.keys: binding for binding in app.key_bindings.bindings}
+    toggle_event = SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None))
+    bindings[("1",)].handler(toggle_event)
+    bindings[("2",)].handler(toggle_event)
+    bindings[("2",)].handler(toggle_event)  # second press un-toggles
+
+    captured: dict[str, object] = {}
+    bindings[("3",)].handler(
+        SimpleNamespace(app=SimpleNamespace(exit=lambda *, result: captured.update(result=result)))
+    )
+
+    assert captured["result"] == ["unit"]
+
+
 def test_select_prompt_can_hide_hint_text():
     app = _build_select_app(
         "answer color",
@@ -350,3 +407,46 @@ def test_select_prompt_can_hide_hint_text():
     fragments = app.layout.container.content.text()
     text = "".join(fragment for _style, fragment in fragments)
     assert "Enter confirm" not in text
+
+
+# ── persistent input history hardening ───────────────────────────────────────
+# NOTE: `create_input_history` is imported at module load, so the autouse
+# conftest fixture that monkeypatches the module attribute does not affect it.
+
+
+def test_create_input_history_keeps_file_private_and_ignores_leading_space(tmp_path):
+    import os
+
+    target = tmp_path / "history"
+    history = create_input_history(target)
+    if os.name != "nt":
+        assert (target.stat().st_mode & 0o777) == 0o600
+
+    history.append_string("hello world")
+    history.append_string(" secret token")  # ignorespace convention: not recorded
+    text = target.read_text()
+    assert "hello world" in text
+    assert "secret token" not in text
+
+
+def test_create_input_history_trims_retention_to_newest_entries(tmp_path):
+    target = tmp_path / "history"
+    seed = create_input_history(target)
+    for index in range(30):
+        seed.append_string(f"entry {index}")
+
+    create_input_history(target, max_entries=10)
+
+    text = target.read_text()
+    assert "entry 29" in text
+    assert "entry 20" in text
+    assert "entry 19\n" not in text
+
+
+def test_create_input_history_falls_back_to_memory_when_dir_unusable(tmp_path):
+    from prompt_toolkit.history import InMemoryHistory
+
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory")
+    history = create_input_history(blocker / "sub" / "history")
+    assert isinstance(history, InMemoryHistory)

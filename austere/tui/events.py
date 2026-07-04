@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from os import path as os_path
 from typing import Any
@@ -21,7 +22,7 @@ from rich.text import Text
 from austere.core.runtime.event import Event, EventKind
 from austere.tui.console import get_console
 from austere.tui.display import get_display, reset_display
-from austere.tui.layout import labeled_block, section_rule, status_line
+from austere.tui.layout import labeled_block, left_ruled, section_rule, status_line
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
 
@@ -82,7 +83,7 @@ def on_event_v2(event: Event) -> None:
 def reset_event_stream_v2() -> None:
     _reset_read_only_batch()
     _reset_tool_output_windows()
-    _reset_suppressed_update_file_result_diffs()
+    _reset_suppressed_write_result_details()
     reset_display()
 
 
@@ -91,11 +92,16 @@ def flush_event_stream_v2() -> None:
     get_display().reset()
 
 
-def suppress_next_update_file_result_diff(tool_name: str, arguments: dict[str, Any]) -> None:
-    """Suppress the next live result diff after an update_file approval preview."""
-    if tool_name != "update_file":
+def suppress_next_write_result_detail(tool_name: str, arguments: dict[str, Any]) -> None:
+    """Suppress the next live result detail after a write-tool approval.
+
+    The approval panel already showed the full change (diff / new content), so
+    the completion only needs a status line — printing the change again would
+    double it in the transcript.
+    """
+    if tool_name not in _WRITE_RESULT_SUPPRESS_TOOLS:
         return
-    _suppressed_update_file_result_diffs.add(_tool_call_key(tool_name, arguments))
+    _suppressed_write_result_details.add(_tool_call_key(tool_name, arguments))
 
 
 # ── streaming ────────────────────────────────────────────────────────────────
@@ -118,6 +124,8 @@ def _on_text_delta(event: Event) -> None:
 
 
 def _on_thinking_delta(_event: Event) -> None:
+    # Reasoning text is deliberately not shown (too noisy, and some providers
+    # never emit it); the status row's "thinking · Ns" is the progress signal.
     _flush_read_only_batch()
     get_display().show_thinking()
 
@@ -197,9 +205,9 @@ def _on_tool_call_completed(event: Event) -> None:
         return
 
     _flush_read_only_batch()
-    if _consume_suppressed_update_file_result_diff(ctx):
+    if _consume_suppressed_write_result_detail(ctx):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
-        _print_tool_renderable(status_line("ok", "update_file", extra=path))
+        _print_tool_renderable(status_line("ok", ctx.name, extra=path))
         return
     streamed_window = _consume_streamed_tool_output(event.payload)
     if streamed_window is not None:
@@ -366,7 +374,15 @@ def _on_node_started(event: Event) -> None:
         get_display().hide()
         console = get_console()
         console.print()
-        console.print(section_rule("plan · entering plan mode"))
+        # Same left-ruled accent grammar as the banner — a quiet phase marker
+        # instead of a full-width dashed rule. The trailing blank keeps the
+        # (blank-less) plan tool lines from gluing onto the marker.
+        head = Text()
+        head.append("plan", style="accent")
+        head.append(f" {GLYPHS['label_sep']} ", style="muted")
+        head.append("entering plan mode", style="muted")
+        console.print(left_ruled(head, rule_style="left_rule.accent"))
+        console.print()
         return
     if event.node_id != "compact":
         return
@@ -412,7 +428,8 @@ def _on_run_completed(_event: Event) -> None:
 
 _read_only_batch: list[_ReadOnlyToolCall] = []
 _tool_output_windows: dict[str, _ToolOutputWindow] = {}
-_suppressed_update_file_result_diffs: set[str] = set()
+_WRITE_RESULT_SUPPRESS_TOOLS = frozenset({"write_file", "update_file"})
+_suppressed_write_result_details: set[str] = set()
 
 
 def _tool_call_key(name: str, arguments: dict[str, Any]) -> str:
@@ -424,17 +441,17 @@ def _tool_call_key(name: str, arguments: dict[str, Any]) -> str:
     )
 
 
-def _reset_suppressed_update_file_result_diffs() -> None:
-    _suppressed_update_file_result_diffs.clear()
+def _reset_suppressed_write_result_details() -> None:
+    _suppressed_write_result_details.clear()
 
 
-def _consume_suppressed_update_file_result_diff(ctx: ToolRenderContext) -> bool:
-    if ctx.name != "update_file":
+def _consume_suppressed_write_result_detail(ctx: ToolRenderContext) -> bool:
+    if ctx.name not in _WRITE_RESULT_SUPPRESS_TOOLS:
         return False
     key = _tool_call_key(ctx.name, ctx.arguments)
-    if key not in _suppressed_update_file_result_diffs:
+    if key not in _suppressed_write_result_details:
         return False
-    _suppressed_update_file_result_diffs.remove(key)
+    _suppressed_write_result_details.remove(key)
     return ctx.status == "ok"
 
 
@@ -480,39 +497,47 @@ def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
         )
         return get_renderer(entry.name).render_call(ctx)
 
-    head = Text()
-    head.append("tools", style="label.tool")
-    head.append(f" {GLYPHS['label_sep']} ", style="muted")
-    head.append("read-only", style="label.tool")
-    head.append(f" {GLYPHS['label_sep']} ", style="muted")
-    head.append(f"{len(entries)} calls", style="muted")
-
-    body = Text()
-    for group_index, (root, rows) in enumerate(_read_only_tree_groups(entries)):
-        if group_index:
-            body.append("\n")
-        body.append("  ")
-        body.append(root, style="muted")
-        for row_index, (name, detail) in enumerate(rows):
-            body.append("\n  ")
-            body.append("└─" if row_index == len(rows) - 1 else "├─", style="subtle")
-            body.append(" ")
-            body.append(name, style="label.tool")
+    # One line per (root, tool); git reads collapse into a single line. Lines
+    # never wrap — overflow is cropped with an ellipsis, the details matter
+    # less than keeping the transcript short.
+    sep = f" {GLYPHS['label_sep']} "
+    lines: list[Text] = []
+    for root, rows in _read_only_tree_groups(entries):
+        if root == "git":
+            line = _read_only_batch_line("git")
+            line.append(", ".join(f"{name} {detail}".strip() for name, detail, _count in rows), style="muted")
+            lines.append(line)
+            continue
+        for name, detail, count in rows:
+            line = _read_only_batch_line(name, count=count)
+            line.append(root, style="muted")
             if detail:
-                body.append(f" {GLYPHS['label_sep']} ", style="muted")
-                body.append(detail, style="muted")
-    return Group(head, body)
+                line.append(sep, style="muted")
+                line.append(detail, style="muted")
+            lines.append(line)
+    return Group(*lines)
 
 
-def _read_only_tree_groups(entries: list[_ReadOnlyToolCall]) -> list[tuple[str, list[tuple[str, str]]]]:
+def _read_only_batch_line(name: str, count: int = 1) -> Text:
+    line = Text(no_wrap=True, overflow="ellipsis")
+    line.append("tools", style="label.tool")
+    line.append(f" {GLYPHS['label_sep']} ", style="muted")
+    line.append(name, style="label.tool")
+    if count > 1:
+        line.append(f" ×{count}", style="muted")
+    line.append(f" {GLYPHS['label_sep']} ", style="muted")
+    return line
+
+
+def _read_only_tree_groups(entries: list[_ReadOnlyToolCall]) -> list[tuple[str, list[tuple[str, str, int]]]]:
     groups: dict[str, dict[str, list[str]]] = {}
     for entry in entries:
         item = _read_only_tree_item(entry)
         groups.setdefault(item.root, {}).setdefault(item.name, []).append(item.detail)
 
-    tree: list[tuple[str, list[tuple[str, str]]]] = []
+    tree: list[tuple[str, list[tuple[str, str, int]]]] = []
     for root, tool_details in groups.items():
-        rows = [(name, _join_items(details)) for name, details in tool_details.items()]
+        rows = [(name, _join_items(details), len(details)) for name, details in tool_details.items()]
         tree.append((root, rows))
     return tree
 
@@ -574,7 +599,36 @@ def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
 def _tree_root(path: str) -> str:
     if path in {"", "."}:
         return "."
-    return path if path.endswith("/") else f"{path}/"
+    display = _shorten_display_path(path)
+    if display in {"", "."}:
+        return "."
+    return display if display.endswith("/") else f"{display}/"
+
+
+def _shorten_display_path(path: str) -> str:
+    """Relativize absolute roots against cwd (workspace), then the home dir.
+
+    Long absolute prefixes are what keep the one-line batch summary from
+    fitting; paths outside both stay untouched.
+    """
+    if not path.startswith(("/", "~")):
+        return path
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        cwd = ""
+    if cwd:
+        if path == cwd:
+            return "."
+        if path.startswith(cwd + os.sep):
+            return path[len(cwd) + 1 :]
+    home = os_path.expanduser("~")
+    if home and home != "~":
+        if path == home:
+            return "~"
+        if path.startswith(home + os.sep):
+            return "~" + path[len(home) :]
+    return path
 
 
 def _join_items(items: Any) -> str:
@@ -783,8 +837,19 @@ def _exit_code_from_text(text: str) -> int | None:
 
 def _print_tool_renderable(renderable: RenderableType) -> None:
     console = get_console()
+    if get_display().transcript_gap_before_tool(_is_compact_tool_renderable(renderable)):
+        console.print()
     console.print(renderable)
-    console.print()
+
+
+def _is_compact_tool_renderable(renderable: RenderableType) -> bool:
+    """Single-line summaries (and groups of them, like the read-only batch)
+    pack against each other; anything with a body keeps its breathing room."""
+    if isinstance(renderable, Text):
+        return "\n" not in renderable.plain
+    if isinstance(renderable, Group):
+        return all(isinstance(child, Text) and "\n" not in child.plain for child in renderable.renderables)
+    return False
 
 
 # 注意：EventKind.CONTENT 不在此映射中。v2 LLMNode 在流式输出 TEXT_DELTA 之后

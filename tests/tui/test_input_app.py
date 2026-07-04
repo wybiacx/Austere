@@ -189,20 +189,6 @@ def test_exec_region_includes_tool_tail_during_turn(recording_console):
         display.hide()
 
 
-def test_exec_region_shows_done_after_a_turn():
-    frontend = TerminalAdapter(PolicySet())
-    # Before any turn: nothing.
-    assert frontend._exec_region() == []
-    # After a turn ends, a static done marker with the elapsed time persists.
-    frontend._last_turn_elapsed = 12.7
-    text = "".join(fragment for _style, fragment in frontend._exec_region())
-    assert "✓" in text
-    assert "done" in text
-    assert "12s" in text  # no decimals
-    assert "12.7s" not in text
-    assert "Esc stop" not in text  # turn is over
-
-
 def test_format_elapsed_uses_minutes_over_60s():
     from austere.tui.adapter import _format_elapsed
 
@@ -212,42 +198,45 @@ def test_format_elapsed_uses_minutes_over_60s():
     assert _format_elapsed(190.6) == "3m 10s"
 
 
-def test_exec_region_shows_canceled_outcome():
-    frontend = TerminalAdapter(PolicySet())
-    frontend._last_turn_elapsed = 5.0
-    frontend._turn_outcome = "canceled"
-    text = "".join(fragment for _style, fragment in frontend._exec_region())
-    assert "✕" in text
-    assert "canceled" in text
-    assert "done" not in text
-
-
-def test_exec_region_shows_stopped_outcome():
-    frontend = TerminalAdapter(PolicySet())
-    frontend._last_turn_elapsed = 5.0
-    frontend._turn_outcome = "stopped"
-    text = "".join(fragment for _style, fragment in frontend._exec_region())
-    assert "✕" in text
-    assert "stopped" in text
-
-
-def test_command_turn_records_no_done_indicator():
-    # A turn that begins but never runs a graph (a REPL command) shows no done.
-    frontend = TerminalAdapter(PolicySet())
-    frontend._begin_turn()  # ticker no-ops without a running loop
-    frontend._end_turn()
-    assert frontend._last_turn_elapsed is None
-    assert frontend._exec_region() == []
-
-
-def test_executed_turn_records_done_indicator():
+def test_executed_turn_prints_done_marker_to_scrollback(recording_console):
     frontend = TerminalAdapter(PolicySet())
     frontend._begin_turn()
     frontend.reset_run_events()  # marks a real graph execution
     frontend._end_turn()
-    assert frontend._last_turn_elapsed is not None
-    text = "".join(fragment for _style, fragment in frontend._exec_region())
-    assert "done" in text
+    out = recording_console.export_text()
+    assert "✓ done" in out
+    assert "0s" in out
+    # The live region is execution-only: nothing lingers after the turn.
+    assert frontend._exec_region() == []
+
+
+def test_stopped_turn_prints_stopped_marker_to_scrollback(recording_console):
+    frontend = TerminalAdapter(PolicySet())
+    frontend._begin_turn()
+    frontend.reset_run_events()
+    frontend._turn_outcome = "stopped"
+    frontend._end_turn()
+    out = recording_console.export_text()
+    assert "✕ stopped" in out
+    assert "done" not in out
+
+
+def test_canceled_turn_prints_canceled_marker_to_scrollback(recording_console):
+    frontend = TerminalAdapter(PolicySet())
+    frontend._begin_turn()
+    frontend.reset_run_events()
+    frontend._turn_outcome = "canceled"
+    frontend._end_turn()
+    assert "✕ canceled" in recording_console.export_text()
+
+
+def test_command_turn_prints_no_done_marker(recording_console):
+    # A turn that begins but never runs a graph (a REPL command) prints nothing.
+    frontend = TerminalAdapter(PolicySet())
+    frontend._begin_turn()  # ticker no-ops without a running loop
+    frontend._end_turn()
+    assert recording_console.export_text() == ""
+    assert frontend._exec_region() == []
 
 
 def test_signal_interrupt_keeps_active_set():
@@ -275,6 +264,66 @@ def test_ctrl_c_signals_interrupt_and_clears_line():
     assert isinstance(controller._interrupt, KeyboardInterrupt)
     assert controller._active.is_set()  # not frozen
     assert exited  # app.exit was called to cycle the loop
+
+
+def test_ctrl_c_during_turn_requests_stop_instead_of_interrupt():
+    turn_active = {"value": True}
+    controller = ReplInputController(
+        status_row=lambda: [],
+        exec_region=lambda: [],
+        cycle_approval_mode=lambda: None,
+        is_turn_active=lambda: turn_active["value"],
+    )
+    controller._buffer.text = "half typed"
+    binding = _bindings(controller)[("c-c",)]
+
+    def _fail_exit(**_kw):
+        raise AssertionError("Ctrl+C during a turn must not exit the prompt app")
+
+    binding.handler(
+        SimpleNamespace(
+            key_sequence=[SimpleNamespace(key="c-c")],
+            app=SimpleNamespace(exit=_fail_exit, invalidate=lambda: None),
+        )
+    )
+
+    assert controller.stop_event.is_set()
+    assert controller._interrupt_pending is False
+    assert controller._buffer.text == "half typed"  # typed-ahead input survives
+
+    # Idle again: Ctrl+C falls back to the interrupt path.
+    turn_active["value"] = False
+    exited: list[dict] = []
+    binding.handler(
+        SimpleNamespace(
+            key_sequence=[SimpleNamespace(key="c-c")],
+            app=SimpleNamespace(exit=lambda **kw: exited.append(kw), invalidate=lambda: None),
+        )
+    )
+    assert controller._interrupt_pending is True
+    assert isinstance(controller._interrupt, KeyboardInterrupt)
+    assert exited
+
+
+def test_ctrl_d_during_turn_keeps_eof_semantics():
+    controller = ReplInputController(
+        status_row=lambda: [],
+        exec_region=lambda: [],
+        cycle_approval_mode=lambda: None,
+        is_turn_active=lambda: True,
+    )
+    binding = _bindings(controller)[("c-d",)]
+    exited: list[dict] = []
+    binding.handler(
+        SimpleNamespace(
+            key_sequence=[SimpleNamespace(key="c-d")],
+            app=SimpleNamespace(exit=lambda **kw: exited.append(kw), invalidate=lambda: None),
+        )
+    )
+    assert not controller.stop_event.is_set()
+    assert controller._interrupt_pending is True
+    assert isinstance(controller._interrupt, EOFError)
+    assert exited
 
 
 def test_bottom_toolbar_has_no_execution_status_when_idle():

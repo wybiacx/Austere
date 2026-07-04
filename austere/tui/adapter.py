@@ -24,7 +24,6 @@ from typing import Any
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
-from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich import box
@@ -73,12 +72,18 @@ from austere.tui.events import (
     flush_event_stream_v2,
     on_event_v2,
     reset_event_stream_v2,
-    suppress_next_update_file_result_diff,
+    suppress_next_write_result_detail,
 )
 from austere.tui.input_app import ReplInputController
 from austere.tui.layout import section_rule
 from austere.tui.markdown import CompactMarkdown
-from austere.tui.prompt import PROMPT_STYLE, V2CommandCompleter, _build_multi_select_app, _build_select_app
+from austere.tui.prompt import (
+    PROMPT_STYLE,
+    V2CommandCompleter,
+    _build_multi_select_app,
+    _build_select_app,
+    create_input_history,
+)
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
 
@@ -161,7 +166,6 @@ class TerminalAdapter:
         self._turn_active = False
         self._turn_started = 0.0
         self._turn_ticker: asyncio.Task[None] | None = None
-        self._last_turn_elapsed: float | None = None
         # None = completed normally; otherwise "canceled" / "stopped".
         self._turn_outcome: str | None = None
         # Whether the current turn actually ran a graph (vs a REPL command).
@@ -240,7 +244,7 @@ class TerminalAdapter:
                 console.print(section_rule())
         session: PromptSession = PromptSession(
             completer=V2CommandCompleter(),
-            history=InMemoryHistory(),
+            history=create_input_history(),
             auto_suggest=AutoSuggestFromHistory(),
             complete_while_typing=True,
             style=PROMPT_STYLE,
@@ -383,7 +387,7 @@ class TerminalAdapter:
             choice = choice or "cancel_to_human"
 
         if choice == "approve":
-            suppress_next_update_file_result_diff(invocation.tool_name, invocation.arguments)
+            suppress_next_write_result_detail(invocation.tool_name, invocation.arguments)
             return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
         if choice == "cancel_to_human":
             self._turn_outcome = "canceled"
@@ -743,6 +747,7 @@ class TerminalAdapter:
             status_row=self._bottom_toolbar,
             exec_region=self._exec_region,
             cycle_approval_mode=self.cycle_approval_mode,
+            is_turn_active=lambda: self._turn_active,
         )
         get_display().set_redraw_hook(self._controller.invalidate)
         # raw=True: Rich already emits its own ANSI (force_terminal). With
@@ -795,10 +800,12 @@ class TerminalAdapter:
                 self._turn_ticker = loop.create_task(self._turn_tick())
 
     def _end_turn(self) -> None:
-        # Only a real graph execution gets a done indicator; REPL commands
+        # Only a real graph execution gets a done marker; REPL commands
         # (/help, /messages, …) begin a turn but never set _turn_executed.
+        # The marker is committed to scrollback — the live region above the
+        # input box exists only while a turn is executing.
         if self._turn_active and self._turn_executed:
-            self._last_turn_elapsed = time.monotonic() - self._turn_started
+            _print_turn_done(time.monotonic() - self._turn_started, self._turn_outcome)
         self._turn_active = False
         if self._turn_ticker is not None:
             self._turn_ticker.cancel()
@@ -820,16 +827,11 @@ class TerminalAdapter:
         """Live region rendered ABOVE the input box: task panel + spinner + tail.
 
         The task panel (when there are tasks) stays pinned at the top across the
-        whole session. Below it, during a turn: an animated spinner that times
-        the turn; after a turn: a static "done" marker until the next turn.
+        whole session. The spinner rows exist only while a turn is executing;
+        the done marker is printed to scrollback by _end_turn().
         """
         rows: list[list[tuple[str, str]]] = list(self._task_panel_rows())
-        if not self._turn_active:
-            if self._last_turn_elapsed is not None:
-                if rows:
-                    rows.append([])  # blank line between panel and done marker
-                rows.append(_done_row(self._last_turn_elapsed, self._turn_outcome))
-        else:
+        if self._turn_active:
             status = get_display().status_line()
             label = status.label if status is not None else "working"
             kind = status.kind if status is not None else None
@@ -1067,17 +1069,24 @@ def _execution_row(label: str, elapsed: float) -> list[tuple[str, str]]:
     ]
 
 
-def _done_row(elapsed: float, outcome: str | None) -> list[tuple[str, str]]:
-    sep = f"  {GLYPHS['label_sep']}  "
+def _print_turn_done(elapsed: float, outcome: str | None) -> None:
+    """Commit the turn's done/stopped marker to scrollback at turn end."""
+    # Tool blocks no longer trail a blank; supply the gap when a turn ends
+    # right after one (cancel/stop paths).
+    get_display().flush_transcript_gap()
+    line = Text()
     if outcome is None:
-        icon_style, icon, label = "class:toolbar.done", GLYPHS["done"], "done"
+        line.append(f"{GLYPHS['done']} ", style="success")
+        line.append("done", style="muted")
     else:
-        icon_style, icon, label = "class:toolbar.canceled", GLYPHS["canceled"], outcome
-    return [
-        (icon_style, f"{icon} "),
-        ("class:toolbar.status", label),
-        ("class:toolbar.status", f"{sep}{_format_elapsed(elapsed)}"),
-    ]
+        line.append(f"{GLYPHS['canceled']} ", style="warning")
+        line.append(outcome, style="muted")
+    line.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+    line.append(_format_elapsed(elapsed), style="muted")
+    console = get_console()
+    with without_output_margin(console):
+        console.print(line)
+        console.print()
 
 
 def _tool_tail_rows(tail: ToolTail) -> list[list[tuple[str, str]]]:

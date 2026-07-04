@@ -42,7 +42,11 @@ from rich.text import Text
 
 from austere.tui.console import get_console
 from austere.tui.markdown import CompactMarkdown
-from austere.tui.markdown_stream import split_committable_markdown
+from austere.tui.markdown_stream import (
+    is_structural_block,
+    split_committable_markdown,
+    split_markdown_blocks,
+)
 from austere.tui.theme import GLYPHS
 
 _STREAM_STATUS_ROTATE_SECONDS = 10.0
@@ -88,8 +92,15 @@ class DisplayManager:
         self._tool_output_lines: list[tuple[str, str]] = []
         self._stream_status_word: str = ""
         self._stream_status_next_rotate: float = 0.0
-        self._stream_has_blank_separator = False
-        self._pending_blank_separator = False
+        # Committed-block spacing state: paragraphs pack tightly, structural
+        # blocks (headings/lists/tables/fences/quotes) keep one blank line.
+        self._stream_printed_any = False
+        self._stream_last_structural = False
+        # What the transcript currently ends with: "" (a blank line),
+        # "tool_compact" (one-line tool summary), "tool_block" (multi-line
+        # tool block) or "text". Owns the tool-block separator decision:
+        # consecutive compact tool lines pack, everything else gets one blank.
+        self._transcript_tail = ""
         self._deferred_markdown_chunks: list[str] = []
         self._last_transcript_flush: float | None = None
         self._redraw_hook: Callable[[], None] | None = None
@@ -126,8 +137,8 @@ class DisplayManager:
             self._md_buffer = ""
             self._deferred_markdown_chunks = []
             self._last_transcript_flush = None
-            self._stream_has_blank_separator = False
-            self._pending_blank_separator = False
+            self._stream_printed_any = False
+            self._stream_last_structural = False
             now = time.time()
             self._streaming_started = now
             self._reset_stream_status(now)
@@ -147,8 +158,8 @@ class DisplayManager:
             self._md_buffer = ""
             self._deferred_markdown_chunks = []
             self._last_transcript_flush = None
-            self._stream_has_blank_separator = False
-            self._pending_blank_separator = False
+            self._stream_printed_any = False
+            self._stream_last_structural = False
             self._tool_output_started = time.time()
             self._mode = "tool_output"
         self._tool_output_name = name
@@ -195,14 +206,11 @@ class DisplayManager:
                 chunks.append(final_markdown)
             for chunk in chunks:
                 self._print_markdown_chunk(chunk)
-        if self._pending_blank_separator:
-            get_console().line(1)
-            self._pending_blank_separator = False
-            self._stream_has_blank_separator = True
-        if was_streaming and not self._stream_has_blank_separator:
-            get_console().line(1)
-        self._stream_has_blank_separator = False
-        self._pending_blank_separator = False
+            if self._stream_printed_any:
+                get_console().line(1)
+                self._transcript_tail = ""
+        self._stream_printed_any = False
+        self._stream_last_structural = False
 
     def reset(self) -> None:
         """彻底清状态，REPL 每轮开始时调用。"""
@@ -210,8 +218,9 @@ class DisplayManager:
         self._md_buffer = ""
         self._deferred_markdown_chunks = []
         self._last_transcript_flush = None
-        self._stream_has_blank_separator = False
-        self._pending_blank_separator = False
+        self._stream_printed_any = False
+        self._stream_last_structural = False
+        self._transcript_tail = ""
 
     def shutdown(self) -> None:
         self.reset()
@@ -233,6 +242,24 @@ class DisplayManager:
         if self._mode != "tool_output":
             return None
         return ToolTail(self._tool_output_name, tuple(self._tool_output_lines[-_TOOL_TAIL_LINES:]))
+
+    def transcript_gap_before_tool(self, compact: bool) -> bool:
+        """Decide the separating blank before a tool block; update the tail.
+
+        紧凑摘要行之间紧排；大块（命令/结果体/diff）前后各留一个空行；正文
+        与工具之间的空行由流收尾（hide）负责，这里不重复。
+        """
+        tail = self._transcript_tail
+        self._transcript_tail = "tool_compact" if compact else "tool_block"
+        if tail == "tool_block":
+            return True
+        return tail == "tool_compact" and not compact
+
+    def flush_transcript_gap(self) -> None:
+        """Print the blank owed after tool blocks before a static print."""
+        if self._transcript_tail.startswith("tool"):
+            get_console().line(1)
+        self._transcript_tail = ""
 
     def flush_deferred_markdown(self, *, force: bool = False, now: float | None = None) -> bool:
         """Flush stable streaming markdown at a bounded cadence.
@@ -259,18 +286,26 @@ class DisplayManager:
     # ── internals ──────────────────────────────────────────────────────────
 
     def _print_markdown_chunk(self, markdown: str) -> None:
-        self._flush_pending_blank_separator(markdown)
-        get_console().print(CompactMarkdown(markdown))
-        if markdown.endswith("\n\n"):
-            self._pending_blank_separator = True
-        self._stream_has_blank_separator = False
+        """Print a committed chunk block by block with deterministic spacing.
 
-    def _flush_pending_blank_separator(self, next_markdown: str) -> None:
-        if not self._pending_blank_separator:
-            return
-        get_console().line(1)
-        self._stream_has_blank_separator = True
-        self._pending_blank_separator = False
+        Splitting per block makes spacing independent of how deltas were
+        chunked: a blank line separates a boundary only when either side is a
+        structural block; consecutive paragraphs pack tightly.
+        """
+        console = get_console()
+        for block in split_markdown_blocks(markdown):
+            if not block.strip():
+                continue
+            structural = is_structural_block(block)
+            if not self._stream_printed_any and self._transcript_tail.startswith("tool"):
+                # Tool blocks no longer trail a blank; supply the tool→text gap.
+                console.line(1)
+            if self._stream_printed_any and (structural or self._stream_last_structural):
+                console.line(1)
+            console.print(CompactMarkdown(block))
+            self._transcript_tail = "text"
+            self._stream_printed_any = True
+            self._stream_last_structural = structural
 
     def _reset_stream_status(self, now: float) -> None:
         self._stream_status_word = _choose_stream_status_word()

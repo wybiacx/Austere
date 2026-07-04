@@ -8,10 +8,12 @@ per-session state instead of module globals.
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 from prompt_toolkit.application import Application
 from prompt_toolkit.completion import Completer, WordCompleter
 from prompt_toolkit.formatted_text import AnyFormattedText
+from prompt_toolkit.history import FileHistory, History, InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import Layout
 from prompt_toolkit.layout.containers import Window
@@ -19,6 +21,55 @@ from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.styles import Style
 
 from austere.tui.theme import PALETTE
+
+INPUT_HISTORY_PATH = Path.home() / ".austere" / "input_history"
+_INPUT_HISTORY_MAX_ENTRIES = 1000
+
+
+def create_input_history(path: Path | None = None, max_entries: int = _INPUT_HISTORY_MAX_ENTRIES) -> History:
+    """Cross-session prompt history persisted under ~/.austere.
+
+    Hardening for pasted secrets: the file is kept private (0600 regardless of
+    umask), retention is bounded to the newest ``max_entries`` at startup, and
+    the shell ``ignorespace`` convention applies — a line starting with a space
+    is never recorded. Falls back to in-memory history when the directory is
+    unusable (read-only home, sandboxed environments).
+    """
+    target = path or INPUT_HISTORY_PATH
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.touch(mode=0o600, exist_ok=True)
+        target.chmod(0o600)  # tighten files created before this hardening
+    except OSError:
+        return InMemoryHistory()
+    _trim_history_entries(target, max_entries)
+    return _PersistentInputHistory(str(target))
+
+
+class _PersistentInputHistory(FileHistory):
+    """FileHistory with the ``ignorespace`` escape hatch for sensitive input."""
+
+    def append_string(self, string: str) -> None:
+        if string.startswith(" "):
+            return
+        super().append_string(string)
+
+
+def _trim_history_entries(path: Path, max_entries: int) -> None:
+    """Bound retention: keep only the newest entries; degrade silently."""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    except OSError:
+        return
+    # FileHistory entries start with a "# timestamp" comment line.
+    starts = [index for index, line in enumerate(lines) if line.startswith("#")]
+    if len(starts) <= max_entries:
+        return
+    try:
+        path.write_text("".join(lines[starts[-max_entries] :]), encoding="utf-8")
+    except OSError:
+        return
+
 
 _V2_COMMANDS = [
     "/help",
@@ -122,6 +173,7 @@ def _build_select_app(
     keystroke. When None, Shift+Tab is not bound.
     """
     selected = max(0, min(default_index, len(choices) - 1))
+    digit_count = min(len(choices), 9)
     kb = KeyBindings()
 
     def get_fragments() -> AnyFormattedText:
@@ -144,9 +196,12 @@ def _build_select_app(
             fragments.append(("", "\n"))
         if show_hint:
             fragments.append(("", "\n"))
-            hint = f"  ↑↓ select  ·  Enter confirm  ·  Esc/Ctrl-C {cancel_hint}"
+            select_keys = f"↑↓/1-{digit_count}" if digit_count > 1 else "↑↓"
+            hint = f"  {select_keys} select  ·  Enter confirm  ·  Esc/Ctrl-C {cancel_hint}"
             if on_cycle_approval_mode is not None:
-                hint = f"  ↑↓ select  ·  Enter confirm  ·  Shift+Tab approval mode  ·  Esc/Ctrl-C {cancel_hint}"
+                hint = (
+                    f"  {select_keys} select  ·  Enter confirm  ·  Shift+Tab approval mode  ·  Esc/Ctrl-C {cancel_hint}"
+                )
             fragments.append(("class:menu.hint", hint))
         return fragments
 
@@ -174,6 +229,13 @@ def _build_select_app(
     @kb.add("escape")
     def _cancel(event):
         event.app.exit(result=None)
+
+    # Digit keys pick the numbered option directly (one keystroke to confirm).
+    for digit_index in range(digit_count):
+
+        @kb.add(str(digit_index + 1))
+        def _pick(event, index=digit_index):
+            event.app.exit(result=choices[index][0])
 
     if on_cycle_approval_mode is not None:
 
@@ -210,6 +272,7 @@ def _build_multi_select_app(
     selected_index = 0
     checked = set(default_selected or set())
     values = [value for value, _label in choices]
+    digit_count = min(len(choices), 9)
     kb = KeyBindings()
 
     def get_fragments() -> AnyFormattedText:
@@ -233,8 +296,12 @@ def _build_multi_select_app(
             fragments.append(("", "\n"))
         if show_hint:
             fragments.append(("", "\n"))
+            toggle_keys = f"Space/1-{digit_count}" if digit_count > 1 else "Space"
             fragments.append(
-                ("class:menu.hint", "  ↑↓ select  ·  Enter toggle/done  ·  Space toggle  ·  Esc/Ctrl-C cancel")
+                (
+                    "class:menu.hint",
+                    f"  ↑↓ select  ·  Enter toggle/done  ·  {toggle_keys} toggle  ·  Esc/Ctrl-C cancel",
+                )
             )
         return fragments
 
@@ -254,24 +321,40 @@ def _build_multi_select_app(
         selected_index = (selected_index + 1) % len(choices)
         event.app.invalidate()
 
+    def _toggle_index(event, index: int) -> None:
+        nonlocal selected_index
+        selected_index = index
+        value = values[index]
+        if value != done_value:
+            if value in checked:
+                checked.remove(value)
+            else:
+                checked.add(value)
+        event.app.invalidate()
+
+    def _confirm_result(event) -> None:
+        event.app.exit(result=[value for value in values if value in checked])
+
     @kb.add(" ")
     def _toggle(event):
-        if values[selected_index] == done_value:
-            event.app.invalidate()
-            return
-        value = values[selected_index]
-        if value in checked:
-            checked.remove(value)
-        else:
-            checked.add(value)
-        event.app.invalidate()
+        _toggle_index(event, selected_index)
 
     @kb.add("enter")
     def _confirm(event):
         if values[selected_index] == done_value:
-            event.app.exit(result=[value for value in values if value in checked])
+            _confirm_result(event)
             return
-        _toggle(event)
+        _toggle_index(event, selected_index)
+
+    # Digit keys toggle the numbered option; the done row's digit confirms.
+    for digit_index in range(digit_count):
+
+        @kb.add(str(digit_index + 1))
+        def _pick(event, index=digit_index):
+            if values[index] == done_value:
+                _confirm_result(event)
+                return
+            _toggle_index(event, index)
 
     @kb.add("c-c")
     @kb.add("escape")

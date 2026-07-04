@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from austere.tui.markdown_stream import split_committable_markdown
+from austere.tui.markdown_stream import split_committable_markdown, split_markdown_blocks
 
 
 def test_split_commits_complete_paragraph_before_tail():
@@ -91,3 +91,46 @@ def test_split_keeps_blockquote_lazy_continuation_together():
     assert result is not None
     assert result.text == "> quoted\nlazy continuation\n\n"
     assert result.rest == "Tail"
+
+
+# ── split_markdown_blocks / is_structural_block ───────────────────────────────
+
+
+def test_split_markdown_blocks_keeps_constructs_whole():
+    text = "Intro paragraph.\n\n- item one\n\n  continuation\n\n- item two\n\n```py\ncode\n\nmore\n```\n\nTail."
+    blocks = split_markdown_blocks(text)
+
+    assert [block.strip().splitlines()[0] for block in blocks] == [
+        "Intro paragraph.",
+        "- item one",
+        "```py",
+        "Tail.",
+    ]
+    assert "item two" in blocks[1]  # loose list stays one block
+    assert "more" in blocks[2]  # fence body (with blank line) stays one block
+
+
+def test_split_markdown_blocks_returns_unterminated_tail():
+    blocks = split_markdown_blocks("First paragraph.\n\nUnfinished tail")
+
+    assert blocks == ["First paragraph.\n\n", "Unfinished tail"]
+
+
+def test_split_markdown_blocks_skips_leading_blanks():
+    assert split_markdown_blocks("\n\nOnly paragraph.\n") == ["Only paragraph.\n"]
+    assert split_markdown_blocks("\n\n") == []
+
+
+def test_is_structural_block_classification():
+    from austere.tui.markdown_stream import is_structural_block
+
+    assert not is_structural_block("Plain paragraph text.\n\n")
+    assert not is_structural_block("")
+    assert is_structural_block("## Heading\n")
+    assert is_structural_block("- item\n")
+    assert is_structural_block("1. item\n")
+    assert is_structural_block("> quote\n")
+    assert is_structural_block("```py\ncode\n```\n")
+    assert is_structural_block("---\n")
+    assert is_structural_block("| A | B |\n|---|---|\n")
+    assert not is_structural_block("| not a table without separator |\n")

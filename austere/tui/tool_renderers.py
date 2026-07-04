@@ -28,7 +28,6 @@ from austere.tui.markdown import CompactMarkdown
 from austere.tui.theme import GLYPHS
 
 _RESULT_PREVIEW_LINES = 12
-_APPROVAL_PREVIEW_LINES = 40
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
 _DIFF_TOKEN_RE = re.compile(r"\w+|\s+|[^\w\s]+", re.UNICODE)
 
@@ -225,7 +224,18 @@ class WriteFileRenderer(ToolRenderer):
         if ctx.status != "ok":
             return _result_block("write_file", ctx.status, ctx.result_text, kind="error")
         path = str(ctx.arguments_for_display.get("file_path", "?"))
-        return status_line("ok", "write_file", extra=path)
+        head = status_line("ok", "write_file", extra=path)
+        content = ctx.arguments.get("content")
+        if not isinstance(content, str) or not content.strip():
+            return head
+        # This is the unreviewed path (auto-approved writes): show the full
+        # written content, since no approval panel ever displayed it. After a
+        # human approval, events suppression prints only the status line.
+        return Group(
+            head,
+            Text(""),
+            left_ruled(_capped_code(content, _guess_lang(path)), rule_style="left_rule.tool"),
+        )
 
 
 class UpdateFileRenderer(ToolRenderer):
@@ -347,7 +357,7 @@ class RunBashRenderer(ToolRenderer):
         kind = "ok" if ok else "error"
         extra = f"exit {exit_code}" if exit_code is not None else ""
         status = "ok" if ok else (ctx.status or "error")
-        return _result_block(ctx.name, status, body_text, extra=extra, kind=kind, lang="bash")
+        return _result_block(ctx.name, status, body_text, extra=extra, kind=kind, lang="bash", tail=True)
 
 
 class BashAliasRenderer(RunBashRenderer):
@@ -369,7 +379,7 @@ class ShellRenderer(RunBashRenderer):
         kind = "ok" if ok else "error"
         extra = f"exit {exit_code}" if exit_code is not None else ""
         status = "ok" if ok else (ctx.status or "error")
-        return _result_block(ctx.name, status, body_text, extra=extra, kind=kind, lang="powershell")
+        return _result_block(ctx.name, status, body_text, extra=extra, kind=kind, lang="powershell", tail=True)
 
 
 class RunPythonRenderer(ToolRenderer):
@@ -402,6 +412,7 @@ class RunPythonRenderer(ToolRenderer):
             extra=f"exit {exit_code}" if exit_code is not None else "",
             kind="ok" if ok else "error",
             lang="python",
+            tail=True,
         )
 
 
@@ -762,17 +773,70 @@ class GitRefsRenderer(ToolRenderer):
 # ── registry ────────────────────────────────────────────────────────────────
 
 
+class SkillRenderer(ToolRenderer):
+    """Loading a skill is a notable event, but its manual body belongs to the
+    model's context, not the transcript — one line in, one line out."""
+
+    name = "skill"
+
+    def render_call(self, ctx):
+        return _tool_head("skill", str(ctx.arguments.get("name", "") or "?"))
+
+    def render_result(self, ctx):
+        if _is_error_result(ctx):
+            return _safe_error_block("skill", ctx)
+        skill_name = str(ctx.arguments.get("name", "") or "?")
+        lines = len((ctx.result_text or "").splitlines())
+        return status_line("ok", "skill", extra=f"{skill_name} {GLYPHS['label_sep']} {lines} lines loaded")
+
+
+class EnterPlanModeRenderer(ToolRenderer):
+    """A successful call is followed immediately by the plan_enter marker
+    ("▎ plan · entering plan mode"), so only the request and failures print."""
+
+    name = "enter_plan_mode"
+
+    def render_call(self, ctx):
+        task = _compact_text(str(ctx.arguments.get("task", "") or ""), 80)
+        return _tool_head("enter_plan_mode", task)
+
+    def render_result(self, ctx):
+        if ctx.status == "ok":
+            return None
+        return _result_block("enter_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
+
+
+class AskUserQuestionRenderer(ToolRenderer):
+    """The interactive menus (and their static echoes) already display the
+    questions and the chosen options, so the timeline skips the call block and
+    folds the answers into one compact completion line — enough for scrollback
+    and replay without repeating the whole block."""
+
+    name = "ask_user_question"
+    suppress_call = True
+
+    def render_result(self, ctx):
+        if _is_error_result(ctx):
+            return _safe_error_block("ask_user_question", ctx)
+        answers = [
+            line.split(":", 1)[1].strip()
+            for line in (ctx.result_text or "").splitlines()
+            if line.startswith("- ") and ":" in line
+        ]
+        extra = _compact_text("；".join(answer for answer in answers if answer), 110) or "answered"
+        return status_line("ok", "ask_user_question", extra=extra)
+
+
 class _TaskToolRenderer(ToolRenderer):
-    """Task tools surface in the pinned task panel, so the timeline only needs a
-    single completion line (no call block, no detailed result body)."""
+    """Task tools surface in the pinned live task panel, so successful calls
+    render nothing at all; only failures reach the transcript."""
 
     suppress_call = True
 
     def render_result(self, ctx: ToolRenderContext) -> RenderableType | None:
-        status = ctx.status or "ok"
-        body = ctx.result_text.strip()
-        extra = body.splitlines()[0] if body else ""
-        return status_line(status, ctx.name, extra=extra)
+        if _is_error_result(ctx):
+            return _safe_error_block(ctx.name, ctx)
+        return None
 
 
 _REGISTRY: dict[str, ToolRenderer] = {}
@@ -829,6 +893,9 @@ def _register_builtins() -> None:
         GitDiffRenderer(),
         GitShowRenderer(),
         GitRefsRenderer(),
+        SkillRenderer(),
+        EnterPlanModeRenderer(),
+        AskUserQuestionRenderer(),
     ):
         register(renderer)
     for name in TASK_TOOL_NAMES:
@@ -953,10 +1020,13 @@ def _result_block(
     extra: str = "",
     kind: str = "ok",
     lang: str | None = None,
+    tail: bool = False,
 ) -> RenderableType:
+    """`tail=True` keeps the LAST preview lines — execution output (test
+    summaries, tracebacks) puts the interesting part at the end."""
     head = status_line(status, name, extra=extra)
     body_lines = (text or "").splitlines() or [""]
-    preview = body_lines[:_RESULT_PREVIEW_LINES]
+    preview = body_lines[-_RESULT_PREVIEW_LINES:] if tail else body_lines[:_RESULT_PREVIEW_LINES]
     omitted = len(body_lines) - len(preview)
 
     rule_style = {
@@ -983,7 +1053,10 @@ def _result_block(
 
     parts: list[RenderableType] = [body]
     if omitted > 0:
-        parts.append(Text(f"… {omitted} more line(s)", style="muted"))
+        if tail:
+            parts.insert(0, Text(f"… {omitted} earlier line(s) omitted", style="muted"))
+        else:
+            parts.append(Text(f"… {omitted} more line(s)", style="muted"))
 
     return Group(head, Text(""), left_ruled(Group(*parts), rule_style=rule_style))
 
@@ -1043,18 +1116,20 @@ def _line_no(old_no: str, new_no: str, sign: str) -> str:
     return old_no if sign == "-" else new_no
 
 
-def _render_review_diff(diff_text: str, cap: int = _APPROVAL_PREVIEW_LINES, lang: str = "text") -> RenderableType:
+def _render_review_diff(diff_text: str, cap: int | None = None, lang: str = "text") -> RenderableType:
     """Render a unified diff as a line-numbered, color-coded review (git-style).
 
     One gutter column holds the line number; removed lines are red and show the
-    old number, added lines are green and show the new number.
+    old number, added lines are green and show the new number. Shown in full by
+    default — both the approval panel and the unreviewed auto-approve result
+    are the user's only chance to see the change.
     """
     rows = _parse_unified_rows(diff_text)
     if not rows:
         return Text("(no textual diff)", style="muted")
     emphasis_spans = _diff_emphasis_spans(rows)
     width = max(1, *(len(_line_no(old, new, sign)) for old, new, sign, _ in rows))
-    shown = rows[:cap]
+    shown = rows if cap is None else rows[:cap]
     table = Table.grid(padding=(0, 1), expand=True)
     table.add_column(width=width, justify="right", no_wrap=True)
     table.add_column(width=1, no_wrap=True)
@@ -1182,18 +1257,18 @@ def _highlight_diff_text(text: str, lang: str) -> Text:
     return highlighted
 
 
-def _capped_code(text: str, lang: str, cap: int = _APPROVAL_PREVIEW_LINES) -> RenderableType:
+def _capped_code(text: str, lang: str, cap: int | None = None) -> RenderableType:
     lines = text.splitlines()
-    shown = "\n".join(lines[:cap])
+    shown_lines = lines if cap is None else lines[:cap]
     code = Syntax(
-        shown,
+        "\n".join(shown_lines),
         lang,
         theme="ansi_dark",
         background_color="default",
         line_numbers=True,
         word_wrap=False,
     )
-    omitted = len(lines) - min(len(lines), cap)
+    omitted = len(lines) - len(shown_lines)
     if omitted > 0:
         return Group(code, Text(f"… {omitted} more line(s)", style="muted"))
     return code

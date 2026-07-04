@@ -35,6 +35,8 @@ def pytest_collection_modifyitems(config, items):
             "test_pending_fragments_render_indented_marker",
             "test_signal_interrupt_keeps_active_set",
             "test_ctrl_c_signals_interrupt_and_clears_line",
+            "test_ctrl_c_during_turn_requests_stop_instead_of_interrupt",
+            "test_ctrl_d_during_turn_keeps_eof_semantics",
             "test_esc_after_begin_turn_is_honored",
             "test_idle_esc_is_discarded_at_turn_start",
         }
@@ -65,3 +67,13 @@ def reset_v2_display():
     reset_event_stream_v2()
     yield
     reset_event_stream_v2()
+
+
+@pytest.fixture(autouse=True)
+def in_memory_input_history(monkeypatch):
+    """Keep tests away from the real ~/.austere/input_history file."""
+    from prompt_toolkit.history import InMemoryHistory
+
+    monkeypatch.setattr("austere.tui.prompt.create_input_history", lambda path=None: InMemoryHistory())
+    monkeypatch.setattr("austere.tui.input_app.create_input_history", lambda path=None: InMemoryHistory())
+    monkeypatch.setattr("austere.tui.adapter.create_input_history", lambda path=None: InMemoryHistory())
