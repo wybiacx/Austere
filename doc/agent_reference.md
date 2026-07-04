@@ -381,18 +381,30 @@ runtime passes it by default while headless assembly omits it
 (`HeadlessRuntimeConfig.plan_mode_tool` defaults to `False`), because the deny
 interaction port cancels plan review and would end an unattended run early. An
 `approval_canceled` batch outcome wins over a pending entry request and clears
-it, and a new user turn drops any stale un-consumed entry request. A successful
-call returns `ToolResult.stop_batch=True`, so any tool calls batched after it
-are canceled (`CANCELED` termination) — nothing executes between the entry
-request and plan review; this is enforced mechanically, not by prompt text,
-and crash recovery replays it: a journaled `continue_batch=False` success
-cancels the remaining same-batch pending calls on resume (the plan entry
-itself is not reconstructed — the agent simply re-requests it).
+it, and a new user turn drops any stale un-consumed entry request. Every
+result the tool returns — success, denial, or the empty-task error —
+carries `ToolResult.stop_batch=True`, so any tool calls batched after it
+never run (`CANCELED` termination on success/error, `SKIPPED_AFTER_DENIAL`
+on denial); this is enforced mechanically, not by prompt text, so a model
+that batched side-effecting calls relying on plan review gating them stays
+safe even when entry is denied or the task is empty. The one path outside
+the promise is raw arguments that fail JSON parsing: `ToolNode` synthesizes
+that error before the provider is reached and — as for every tool — does not
+stop the batch, which is why the description and instruction tell the model
+to call `enter_plan_mode` alone. Crash recovery replays the same
+semantics: any journaled non-denied `continue_batch=False` terminal record
+cancels the remaining same-batch pending calls on resume, and a successful
+one also reconstructs the in-memory state the tool had written (the entry
+request and the used flag, rebuilt from the journal record's `task`
+argument), so a resumed run still routes into `plan_enter` instead of
+silently continuing in execution mode under a visible "Entering plan mode"
+result.
 Every message that hands control back from plan mode to ReAct starts with the
 `[plan mode exited]` marker (approve/cancel review handoffs, and the synthetic
-notice `begin_turn` appends when ordinary input cancels an active plan), so the
-react agent never mistakes itself for still being in plan mode; deferred is not
-an exit and carries no marker.
+notice `begin_turn` appends when ordinary input cancels an active plan or
+drops a pending un-consumed entry request), so the react agent never mistakes
+itself for still being in plan mode; deferred is not an exit and carries no
+marker.
 
 Filesystem read tools are `read_file`, `find_files`, `list_directory`, the text
 search tool, `file_info`, and `preview_update_file`; write tools are `write_file`

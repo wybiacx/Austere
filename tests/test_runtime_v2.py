@@ -48,6 +48,7 @@ from austere.core.runtime.interrupts import (
     InterruptReason,
     InterruptStateKey,
 )
+from austere.core.runtime.plan import PLAN_ENTER_REQUEST_KEY, PLAN_ENTER_USED_KEY
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
@@ -2852,6 +2853,66 @@ def test_runtime_load_replays_successful_batch_stop_for_remaining_pending_tools(
     # The stop is batch-scoped, not graph-scoped: the run stays resumable.
     assert runtime.run.state.done is False
     assert runtime.can_resume() is True
+    # The tool only mutated in-memory state before the crash; recovery must
+    # rebuild the plan entry request from the journal so resume still routes
+    # the tools node into plan_enter instead of silently dropping plan mode.
+    assert runtime.run.state.data[PLAN_ENTER_REQUEST_KEY] == "refactor"
+    assert runtime.run.state.data[PLAN_ENTER_USED_KEY] is True
+
+
+def test_runtime_load_replays_error_batch_stop_for_remaining_pending_tools(tmp_path):
+    # Same crash window as above, but the journaled record is a FAILED error
+    # result carrying continue_batch=False (enter_plan_mode with an empty
+    # task). The live path canceled the trailing call; recovery must replay
+    # that instead of executing it, and must not rebuild a plan entry request.
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="run_plan_error_stop", history=HistoryStore())
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [
+        ToolCall(id="call_1", name="enter_plan_mode", arguments='{"task": ""}'),
+        ToolCall(id="call_2", name="write_file", arguments='{"path": "out.txt"}'),
+    ]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_plan_error_stop:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_plan_error_stop",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="enter_plan_mode",
+            arguments={"task": ""},
+            risk=RiskLevel.SAFE,
+            provider="local",
+        )
+    )
+    journal.record_finished(
+        invocation_id,
+        ToolResult(status="error", text="enter_plan_mode requires a non-empty 'task'."),
+        continue_batch=False,
+        continue_graph=True,
+    )
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_plan_error_stop")
+
+    assert runtime.run.state.pending_tool_calls == []
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
+    assert [item.content.tool_call_id for item in tool_items] == ["call_1", "call_2"]
+    assert tool_items[0].content.result.status == "error"
+    canceled = tool_items[1].content
+    assert canceled.result.status == "denied"
+    assert canceled.result.termination is not None
+    assert canceled.result.termination.kind == ToolTerminationKind.CANCELED
+    assert "'enter_plan_mode' stopped the tool batch" in canceled.result.text
+    assert runtime.run.state.done is False
+    assert runtime.can_resume() is True
+    # An error result never recorded an entry request, so nothing is rebuilt.
+    assert PLAN_ENTER_REQUEST_KEY not in runtime.run.state.data
+    assert PLAN_ENTER_USED_KEY not in runtime.run.state.data
 
 
 def test_runtime_load_replays_denied_continue_graph_false_as_stopped_run(tmp_path):

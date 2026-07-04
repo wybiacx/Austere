@@ -21,8 +21,11 @@ Plan mode (enter_plan_mode is available):
   can complete correctly right away. When the user already gave a precise,
   detailed instruction, just execute it.
 - Never call it when already in plan mode.
-- Prefer calling it alone; any tool calls batched after it are canceled so
-  nothing executes before the plan review."""
+- Call it alone, never batched with other tool calls. Every result this tool
+  returns cancels the calls batched after it so nothing executes before the
+  plan review — but a call whose arguments fail to parse never reaches the
+  tool and cannot stop the batch, so do not batch side-effecting calls behind
+  it."""
 
 
 def plan_mode_tool_instruction(*, priority: int = PLAN_MODE_TOOL_PRIORITY) -> InstructionSource:

@@ -1153,6 +1153,9 @@ def test_enter_plan_mode_tool_denied_when_plan_already_active():
     denied = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "second entry"}))
     assert denied.status == "denied"
     assert "Already in plan mode" in denied.text
+    # The tool description promises unconditional cancellation of same-batch
+    # trailing calls; a denial must uphold it too.
+    assert denied.stop_batch is True
     assert data[PLAN_ENTER_REQUEST_KEY] == ""
 
 
@@ -1160,6 +1163,9 @@ def test_enter_plan_mode_tool_rejects_empty_task():
     provider = build_plan_mode_provider(dict)
     result = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "   "}))
     assert result.status == "error"
+    # The cancellation promise is unconditional: a malformed call must not
+    # let side-effecting calls batched after it run either.
+    assert result.stop_batch is True
 
 
 def test_enter_plan_mode_limited_to_once_per_turn_and_reset_by_begin_turn(tmp_path):
@@ -1174,6 +1180,7 @@ def test_enter_plan_mode_limited_to_once_per_turn_and_reset_by_begin_turn(tmp_pa
     second = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "second entry"}))
     assert second.status == "denied"
     assert "already entered this turn" in second.text
+    assert second.stop_batch is True
     assert PLAN_ENTER_REQUEST_KEY not in data
 
     runtime.begin_turn("next user input")
@@ -1232,6 +1239,57 @@ async def test_enter_plan_mode_cancels_same_batch_side_effect_tools():
     assert run.state.data["plan"]["status"] == "approved"
 
 
+class DeniedBatchPlanLLM:
+    """Batches enter_plan_mode (denied: entry already used this turn) with a trailing read."""
+
+    def __init__(self):
+        self.batches = 0
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        if self.batches == 0:
+            self.batches += 1
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="plan_1")
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=ENTER_PLAN_MODE_TOOL)
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"task": "plan again"}')
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_id="read_1")
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="read_file")
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_args='{"path": "config.txt"}')
+        else:
+            yield StreamChunk(delta_type="text", text="proceeding without plan mode")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+@pytest.mark.asyncio
+async def test_enter_plan_mode_denial_still_cancels_same_batch_trailing_tools():
+    calls: list[str] = []
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "plan it again"}))
+    run = Run(id="run_denied_batch_plan", history=history)
+    run.state.data[PLAN_ENTER_USED_KEY] = True  # auto entry already spent this turn
+    graph = build_plannable_react_graph(
+        SingleModelRouter(DeniedBatchPlanLLM()),
+        ToolExecutor(_composite_with_plan_mode(run, calls)),
+        plan_review_callback=lambda request: PlanReviewResult(action=PlanReviewAction.APPROVE),
+    )
+
+    await GraphEngine(max_auto_steps=20).run(graph, run)
+
+    # The tool description promises unconditionally that calls batched after
+    # enter_plan_mode never run; a denial must not let them execute either.
+    assert calls == []
+    observations = {
+        item.content.tool_name: item.content for item in run.history.items(kind=HistoryItemKind.TOOL_RESULT)
+    }
+    denied = observations[ENTER_PLAN_MODE_TOOL]
+    assert denied.result.status == "denied"
+    skipped = observations["read_file"]
+    assert skipped.result.status == "denied"
+    assert skipped.result.termination is not None
+    assert skipped.result.termination.kind == ToolTerminationKind.SKIPPED_AFTER_DENIAL
+    assert PLAN_ENTER_REQUEST_KEY not in run.state.data
+    assert "plan_enter" not in [step.node_id for step in run.state.steps]
+
+
 def test_begin_turn_drops_stale_plan_entry_request(tmp_path):
     runtime = _runtime(tmp_path)
     data = runtime.run.state.data
@@ -1243,6 +1301,15 @@ def test_begin_turn_drops_stale_plan_entry_request(tmp_path):
 
     assert PLAN_ENTER_REQUEST_KEY not in data
     assert PLAN_ENTER_USED_KEY not in data
+    # Plan state was never initialized (the run stopped before plan_enter),
+    # but the successful "Entering plan mode" tool result stays visible in
+    # react context — dropping the request must still leave an exit marker.
+    notices = [
+        item for item in runtime.history.items(kind=HistoryItemKind.MESSAGE) if item.metadata.node_id == "plan_exit"
+    ]
+    assert len(notices) == 1
+    assert llm_text(notices[0].content).startswith(PLAN_MODE_EXITED_MARKER)
+    assert notices[0].metadata.synthetic
 
 
 def test_plannable_tools_route_prefers_cancel_and_clears_stale_request():

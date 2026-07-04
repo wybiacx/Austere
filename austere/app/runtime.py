@@ -50,8 +50,12 @@ from austere.core.runtime.plan import (
     PLAN_MODE_EXITED_MARKER,
     clear_plan_entry_request,
     clear_plan_entry_used,
+    has_plan_entry_request,
     init_plan_state,
+    is_plan_active,
     mark_plan_canceled,
+    mark_plan_entry_used,
+    request_plan_entry,
 )
 from austere.core.runtime.rollback import RollbackPreview, RollbackResult, apply_rollback, build_rollback_preview
 from austere.core.runtime.run import Run
@@ -84,7 +88,7 @@ from austere.core.tools.flow.safety_review import (
     DEFAULT_SAFETY_REVIEW_TIMEOUT_SECONDS,
     CommandSafetyReviewer,
 )
-from austere.core.tools.implementations.plan_mode import plan_mode_tool_instruction
+from austere.core.tools.implementations.plan_mode import ENTER_PLAN_MODE_TOOL, plan_mode_tool_instruction
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
@@ -403,10 +407,17 @@ class AgentRuntimeV2:
             self.token_budget = min(self.token_budget, limit)
 
     def begin_turn(self, user_input: str, *, attachments: Sequence[AttachmentInput] | None = None) -> Run:
+        # A pending agent-initiated entry request (enter_plan_mode succeeded but
+        # the run stopped before plan_enter initialized plan state) needs the
+        # same exit notice as an active plan; capture it before the cancel
+        # helper clears it.
+        had_plan_entry_request = has_plan_entry_request(self.run.state)
         self._cancel_pending_tool_calls_before_new_input()
         awaiting_human = is_awaiting_human(self.run.state)
-        if self.run.state.data.get("plan", {}).get("active"):
+        plan_was_active = is_plan_active(self.run.state)
+        if plan_was_active:
             mark_plan_canceled(self.run.state, "redirected by ordinary user input")
+        if plan_was_active or had_plan_entry_request:
             # Visible exit marker for the react agent: plan internals are
             # filtered from react context, but an agent-initiated entry leaves
             # its "Entering plan mode" tool result visible — without this
@@ -1170,11 +1181,12 @@ class AgentRuntimeV2:
         """Replay journal batch/graph controls for terminal records on resume.
 
         Covers both terminal shapes that stop a batch on the live path: denied
-        results (policy/approval/user-question) and successful results that
-        recorded ``continue_batch=False`` (``ToolResult.stop_batch``, e.g.
-        ``enter_plan_mode``). Without the latter, a crash between the journal
-        write and the node-boundary autosave would resume the remaining
-        same-batch calls that the live path had promised to cancel.
+        results (policy/approval/user-question) and non-denied results that
+        recorded ``continue_batch=False`` (``ToolResult.stop_batch`` on an ok
+        or error result, e.g. ``enter_plan_mode``). Without the latter, a
+        crash between the journal write and the node-boundary autosave would
+        resume the remaining same-batch calls that the live path had promised
+        to cancel.
         """
 
         skipped_call_ids: set[str] = set()
@@ -1186,11 +1198,20 @@ class AgentRuntimeV2:
             if record.tool_call_id not in pending_call_ids:
                 continue
             if (
-                record.status == ToolInvocationStatus.COMPLETED
+                record.status in (ToolInvocationStatus.COMPLETED, ToolInvocationStatus.FAILED)
                 and record.continue_batch is False
                 and record.result is not None
-                and record.result.status == "ok"
+                and record.result.status != "denied"
             ):
+                if record.tool_name == ENTER_PLAN_MODE_TOOL and record.result.status == "ok":
+                    # enter_plan_mode only mutated in-memory state; a crash
+                    # before the next node-boundary autosave loses the entry
+                    # request while journal and history keep the successful
+                    # "Entering plan mode" result. Rebuild it from the journal
+                    # so resume still routes into plan_enter.
+                    task = record.arguments.get("task")
+                    if isinstance(task, str) and task.strip() and request_plan_entry(self.run.state, task.strip()):
+                        mark_plan_entry_used(self.run.state)
                 remaining = self._pending_calls_after_record(pending, record)
                 for call in remaining:
                     if call.id in terminal_call_ids or call.id in skipped_call_ids:
