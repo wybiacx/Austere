@@ -495,18 +495,11 @@ def _flush_read_only_batch() -> None:
 
 
 def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
-    if len(entries) == 1:
-        entry = entries[0]
-        ctx = ToolRenderContext(
-            name=entry.name,
-            arguments=entry.arguments,
-            display_arguments=entry.display_arguments,
-        )
-        return get_renderer(entry.name).render_call(ctx)
-
     # One line per (root, tool); git reads collapse into a single line. Lines
     # never wrap — overflow is cropped with an ellipsis, the details matter
-    # less than keeping the transcript short.
+    # less than keeping the transcript short. A single entry uses the same
+    # grammar: the compact look must not depend on whether the model batched
+    # its calls or issued them one per step.
     sep = f" {GLYPHS['label_sep']} "
     lines: list[Text] = []
     for root, rows in _read_only_tree_groups(entries):

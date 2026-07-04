@@ -154,8 +154,8 @@ def test_tool_call_after_content_uses_single_blank_separator(recording_console):
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
     out = recording_console.export_text()
-    assert "\n\n\ntool · list_directory" not in out
-    assert f"\n{_MARGIN}\n{_MARGIN}tool · list_directory" in out
+    assert "\n\n\ntools · list_directory" not in out
+    assert f"\n{_MARGIN}\n{_MARGIN}tools · list_directory" in out
 
 
 def test_tool_call_after_committed_paragraph_uses_single_blank_separator(recording_console):
@@ -180,8 +180,8 @@ def test_tool_call_after_committed_paragraph_uses_single_blank_separator(recordi
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
     out = recording_console.export_text()
-    assert "\n\n\ntool · list_directory" not in out
-    assert f"\n{_MARGIN}\n{_MARGIN}tool · list_directory" in out
+    assert "\n\n\ntools · list_directory" not in out
+    assert f"\n{_MARGIN}\n{_MARGIN}tools · list_directory" in out
 
 
 def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):
@@ -376,6 +376,28 @@ def test_read_only_tool_batch_is_summarized_on_node_completed(recording_console)
     assert out.count("tool · read_file") == 0
     assert "read-only" not in out  # no header line anymore
     assert "├─" not in out and "└─" not in out
+    assert "▎" not in out
+
+
+def test_single_read_only_call_uses_same_compact_line(recording_console):
+    """紧凑观感不依赖模型的调用节奏:逐个调用(thinking 触发 flush)也走一行摘要。"""
+    args = {"path": "austere/tui", "pattern": "safety_review"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="rg", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="rg",
+            arguments=args,
+            status="ok",
+            text="match",
+        )
+    )
+    on_event_v2(_event(EventKind.THINKING_DELTA, text="narrowing down"))
+
+    out = recording_console.export_text()
+    assert "tools · search · austere/tui/ · safety_review" in out
+    assert "pattern:" not in out
     assert "▎" not in out
 
 
