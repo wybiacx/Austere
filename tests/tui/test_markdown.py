@@ -78,7 +78,7 @@ def test_compact_markdown_adds_single_blank_line_after_list_before_table(recordi
 
     lines = [line.rstrip() for line in text.splitlines()]
     table_start = next(index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌"))
-    assert lines[table_start - 2] == f"{_MARGIN} • two"
+    assert lines[table_start - 2] == f"{_MARGIN} - two"
     assert lines[table_start - 1].strip() == ""
 
 

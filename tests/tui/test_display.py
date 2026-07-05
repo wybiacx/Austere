@@ -408,4 +408,4 @@ def test_streaming_markdown_uses_compact_block_spacing(recording_console):
     assert f"{_MARGIN}│ sha256.cpp │ implementation │" in lines
     assert any(line.startswith(f"{_MARGIN}└") and line.endswith("┘") for line in lines)
     assert f"{_MARGIN}API" in lines
-    assert f"{_MARGIN} • one-shot hash" in lines
+    assert f"{_MARGIN} - one-shot hash" in lines

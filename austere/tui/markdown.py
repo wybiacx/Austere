@@ -38,6 +38,19 @@ class CompactListElement(ListElement):
 class CompactListItem(ListItem):
     new_line = False
 
+    def render_bullet(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        render_options = options.update(width=options.max_width - 3)
+        lines = console.render_lines(self.elements, render_options, style=self.style)
+        bullet_style = console.get_style("markdown.item.bullet", default="none")
+
+        bullet = Segment(" - ", bullet_style)
+        padding = Segment(" " * 3, bullet_style)
+        new_line = Segment("\n")
+        for index, line in enumerate(lines):
+            yield bullet if index == 0 else padding
+            yield from line
+            yield new_line
+
 
 class CompactHorizontalRule(HorizontalRule):
     new_line = False
