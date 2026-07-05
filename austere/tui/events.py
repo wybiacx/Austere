@@ -691,9 +691,8 @@ def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
     arguments = entry.display_arguments or entry.arguments
     path = str(arguments.get("file_path") or arguments.get("path", ".") or ".")
     if entry.name in _PATH_GROUP_TOOLS:
-        parent = os_path.dirname(path)
-        leaf = os_path.basename(path) or path
-        return _ReadOnlyTreeItem(root=_tree_root(parent or "."), name=entry.name, detail=leaf)
+        parent, leaf = _split_display_path(path)
+        return _ReadOnlyTreeItem(root=_tree_root(parent or "."), name=entry.name, detail=leaf or path)
     if entry.name == "list_directory":
         depth = arguments.get("depth", 1)
         detail = f"depth {depth}" if depth != 1 else ""
@@ -788,6 +787,20 @@ def _relative_display_suffix(path: str, root: str) -> str | None:
         if path.startswith(prefix):
             return path[len(prefix) :]
     return None
+
+
+def _split_display_path(path: str) -> tuple[str, str]:
+    """Split *path* into (parent, leaf) using the platform display separators.
+
+    Shares the separator source with ``_shorten_display_path`` so Windows
+    separators are handled consistently instead of relying on ``os.path``.
+    """
+    idx = max((path.rfind(sep) for sep in _display_path_separators()), default=-1)
+    if idx < 0:
+        return "", path
+    # Keep the separator as parent for a root-anchored path (e.g. "/foo"),
+    # matching os.path.split so the root is not collapsed to ".".
+    return path[:idx] or path[idx], path[idx + 1 :]
 
 
 def _display_path_separators() -> tuple[str, ...]:

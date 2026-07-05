@@ -563,12 +563,16 @@ def test_shorten_display_path_does_not_match_sibling_prefix(monkeypatch):
 
 
 def test_shorten_display_path_relativizes_windows_drive_paths(monkeypatch):
+    monkeypatch.setattr("austere.tui.events.os.sep", "\\")
+    monkeypatch.setattr("austere.tui.events.os.altsep", "/")
     monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: r"C:\repo")
 
     assert events_module._shorten_display_path(r"C:\repo\src\a.py") == "src/a.py"
 
 
 def test_shorten_display_path_relativizes_mixed_windows_separators(monkeypatch):
+    monkeypatch.setattr("austere.tui.events.os.sep", "\\")
+    monkeypatch.setattr("austere.tui.events.os.altsep", "/")
     monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: r"C:\repo")
 
     assert events_module._shorten_display_path("C:/repo/src/a.py") == "src/a.py"
@@ -583,6 +587,8 @@ def test_shorten_display_path_relativizes_home(monkeypatch):
 
 
 def test_read_only_batch_normalizes_windows_display_separators(recording_console, monkeypatch):
+    monkeypatch.setattr("austere.tui.events.os.sep", "\\")
+    monkeypatch.setattr("austere.tui.events.os.altsep", "/")
     monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: r"C:\repo")
     args = {"file_path": r"C:\repo\austere\tui\events.py"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
@@ -614,6 +620,13 @@ def test_shorten_display_path_preserves_root_cwd(monkeypatch):
     monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: "/")
 
     assert events_module._shorten_display_path("/") == "."
+
+
+def test_split_display_path_keeps_root_parent():
+    assert events_module._split_display_path("/") == ("/", "")
+    assert events_module._split_display_path("/foo") == ("/", "foo")
+    assert events_module._split_display_path("/a/b") == ("/a", "b")
+    assert events_module._split_display_path("foo") == ("", "foo")
 
 
 def test_tool_call_completed_renders_run_bash_output(recording_console):
