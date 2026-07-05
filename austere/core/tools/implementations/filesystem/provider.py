@@ -84,6 +84,7 @@ def build_filesystem_provider(
                 "max_results": {"type": "integer"},
                 "max_depth": {"type": "integer"},
                 "include_dirs": {"type": "boolean"},
+                "no_default_exclude": {"type": "boolean"},
             },
         },
         toolset.find_files,
@@ -126,7 +127,9 @@ def build_filesystem_provider(
     else:
         provider.register(
             "grep",
-            "Search text files for a regular expression.",
+            "Search text files for a regular expression. Binary files and files over 10MB are"
+            " skipped: check skipped_binary, skipped_too_large, and skipped_too_large_files in"
+            " the result before treating no matches as conclusive.",
             {
                 "type": "object",
                 "properties": {
@@ -139,6 +142,7 @@ def build_filesystem_provider(
                     "max_matches": {"type": "integer"},
                     "context_lines": {"type": "integer"},
                     "max_depth": {"type": "integer"},
+                    "no_default_exclude": {"type": "boolean"},
                 },
                 "required": ["pattern"],
             },

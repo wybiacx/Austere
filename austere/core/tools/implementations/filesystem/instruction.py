@@ -16,6 +16,8 @@ Filesystem read/search guidance:
   over bash/shell commands such as cat, ls, find, grep, or sed.
 - For text search, prefer the `rg` tool over slower broad shell commands, and
   narrow long-output commands before running them when possible.
+- find_files skips common noisy directories (.git, node_modules, .venv,
+  caches) by default; pass no_default_exclude=true to include them.
 - `austere://` values are Austere internal resource URIs, not shell paths.
   Read, list, or search them only through resource-aware filesystem tools;
   never pass `austere://...` to bash/shell commands or shell redirection.
@@ -28,6 +30,8 @@ Filesystem read/search guidance:
   over bash/shell commands such as cat, ls, find, grep, or sed.
 - For text search, prefer the `grep` tool over slower broad shell commands, and
   narrow long-output commands before running them when possible.
+- find_files and grep skip common noisy directories (.git, node_modules,
+  .venv, caches) by default; pass no_default_exclude=true to search them.
 - `austere://` values are Austere internal resource URIs, not shell paths.
   Read, list, or search them only through resource-aware filesystem tools;
   never pass `austere://...` to bash/shell commands or shell redirection.

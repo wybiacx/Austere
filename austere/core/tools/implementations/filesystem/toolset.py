@@ -77,6 +77,7 @@ class FilesystemToolset:
         max_results: int = 100,
         max_depth: int = 5,
         include_dirs: bool = False,
+        no_default_exclude: bool = False,
     ) -> str:
         return self._call(
             find_files,
@@ -86,6 +87,7 @@ class FilesystemToolset:
             max_results=max_results,
             max_depth=max_depth,
             include_dirs=include_dirs,
+            no_default_exclude=no_default_exclude,
         )
 
     def read_file(self, file_path: str, offset: int = 0, limit: int = -1) -> str:
@@ -191,6 +193,7 @@ class FilesystemToolset:
         ignore_case: bool = False,
         literal: bool = False,
         context_lines: int = 0,
+        no_default_exclude: bool = False,
     ) -> str:
         return self._call(
             grep,
@@ -203,6 +206,7 @@ class FilesystemToolset:
             ignore_case=ignore_case,
             literal=literal,
             context_lines=context_lines,
+            no_default_exclude=no_default_exclude,
         )
 
     def ripgrep(

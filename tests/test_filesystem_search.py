@@ -28,38 +28,45 @@ def test_find_files_matches_include_and_honors_explicit_exclude(tmp_path):
     (tmp_path / "src" / "app.pyc").write_text("compiled", encoding="utf-8")
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_app.py").write_text("def test_app(): pass", encoding="utf-8")
-    (tmp_path / ".git").mkdir()
-    (tmp_path / ".git" / "config.py").write_text("hidden", encoding="utf-8")
+    (tmp_path / "vendor").mkdir()
+    (tmp_path / "vendor" / "config.py").write_text("vendored", encoding="utf-8")
 
     result = json.loads(find_files(".", include="*.py", exclude="tests/**"))
 
     assert result["truncated"] is False
-    assert [entry["relative_path"] for entry in result["results"]] == [".git/config.py", "src/app.py"]
+    assert [entry["relative_path"] for entry in result["results"]] == ["src/app.py", "vendor/config.py"]
 
 
-def test_find_files_does_not_skip_directories_without_explicit_exclude(tmp_path):
+def test_find_files_skips_default_noisy_directories_unless_opted_out(tmp_path):
     _use_host_workspace(tmp_path)
     (tmp_path / "node_modules" / "pkg").mkdir(parents=True)
     (tmp_path / "node_modules" / "pkg" / "index.js").write_text("module.exports = {}", encoding="utf-8")
     (tmp_path / ".venv" / "bin").mkdir(parents=True)
     (tmp_path / ".venv" / "bin" / "activate").write_text("activate", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("print('ok')", encoding="utf-8")
 
-    result = json.loads(find_files(".", include="*"))
+    default = json.loads(find_files(".", include="*"))
+    opted_out = json.loads(find_files(".", include="*", no_default_exclude=True))
 
-    assert [entry["relative_path"] for entry in result["results"]] == [
+    assert default["no_default_exclude"] is False
+    assert [entry["relative_path"] for entry in default["results"]] == ["src/app.py"]
+    assert opted_out["no_default_exclude"] is True
+    assert [entry["relative_path"] for entry in opted_out["results"]] == [
         ".venv/bin/activate",
         "node_modules/pkg/index.js",
+        "src/app.py",
     ]
 
 
 def test_find_files_exclude_globstar_skips_directory_prefix(tmp_path):
     _use_host_workspace(tmp_path)
-    (tmp_path / ".git" / "objects").mkdir(parents=True)
-    (tmp_path / ".git" / "objects" / "data").write_text("hidden", encoding="utf-8")
+    (tmp_path / "dist" / "objects").mkdir(parents=True)
+    (tmp_path / "dist" / "objects" / "data").write_text("hidden", encoding="utf-8")
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "app.py").write_text("visible", encoding="utf-8")
 
-    result = json.loads(find_files(".", include="*", exclude=".git/**"))
+    result = json.loads(find_files(".", include="*", exclude="dist/**"))
 
     assert [entry["relative_path"] for entry in result["results"]] == ["src/app.py"]
 
@@ -150,7 +157,7 @@ def test_grep_context_is_completed_when_max_matches_is_reached(tmp_path):
     ]
 
 
-def test_grep_without_context_stops_streaming_at_max_matches(tmp_path):
+def test_grep_stops_at_max_matches(tmp_path):
     _use_host_workspace(tmp_path)
     target = tmp_path / "data.txt"
     target.write_text("needle\nbad\udcff\n", encoding="utf-8", errors="surrogatepass")
@@ -166,6 +173,275 @@ def test_grep_invalid_regex_returns_error(tmp_path):
     (tmp_path / "data.txt").write_text("needle\n", encoding="utf-8")
 
     assert grep("[", path="data.txt").startswith("Error: invalid regex:")
+
+
+def test_grep_skips_default_excluded_dirs_unless_opted_out(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config.txt").write_text("needle\n", encoding="utf-8")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "index.js").write_text("needle\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("needle\n", encoding="utf-8")
+
+    default = json.loads(grep("needle", path="."))
+    opted_out = json.loads(grep("needle", path=".", no_default_exclude=True))
+
+    assert default["no_default_exclude"] is False
+    assert [match["relative_path"] for match in default["matches"]] == ["src/app.py"]
+    assert opted_out["no_default_exclude"] is True
+    assert sorted(match["relative_path"] for match in opted_out["matches"]) == [
+        ".git/config.txt",
+        "node_modules/index.js",
+        "src/app.py",
+    ]
+
+
+def test_grep_skips_binary_files(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "blob.bin").write_bytes(b"needle\0binary data")
+    (tmp_path / "text.txt").write_text("needle\n", encoding="utf-8")
+
+    result = json.loads(grep("needle", path="."))
+
+    assert [match["relative_path"] for match in result["matches"]] == ["text.txt"]
+    assert result["skipped_binary"] == 1
+    assert result["skipped_too_large"] == 0
+
+
+def test_grep_skips_files_over_size_cap(tmp_path, monkeypatch):
+    import austere.core.tools.implementations.filesystem.search as fs_search
+
+    _use_host_workspace(tmp_path)
+    monkeypatch.setattr(fs_search, "_GREP_MAX_FILE_SIZE", 16)
+    (tmp_path / "big.txt").write_text("filler " * 10 + "needle\n", encoding="utf-8")
+    (tmp_path / "small.txt").write_text("needle\n", encoding="utf-8")
+
+    result = json.loads(grep("needle", path="."))
+
+    assert [match["relative_path"] for match in result["matches"]] == ["small.txt"]
+    assert result["skipped_too_large"] == 1
+    assert result["skipped_too_large_files"] == ["big.txt"]
+    assert result["skipped_binary"] == 0
+
+
+def test_grep_single_oversized_file_is_listed_as_skipped(tmp_path, monkeypatch):
+    import austere.core.tools.implementations.filesystem.search as fs_search
+
+    _use_host_workspace(tmp_path)
+    monkeypatch.setattr(fs_search, "_GREP_MAX_FILE_SIZE", 16)
+    (tmp_path / "big.log").write_text("filler " * 10 + "needle\n", encoding="utf-8")
+
+    # The dangerous misread: the needle IS in the file but the file was skipped.
+    # matched=false alone would look like "no match"; the listed path disambiguates.
+    result = json.loads(grep("needle", path="big.log"))
+
+    assert result["matched"] is False
+    assert result["skipped_too_large"] == 1
+    assert result["skipped_too_large_files"] == ["big.log"]
+
+
+def test_grep_non_ascii_and_class_escape_patterns_use_text_path(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "data.txt").write_text("café né\nplain 123\n", encoding="utf-8")
+
+    non_ascii = json.loads(grep("né", path="data.txt"))
+    class_escape = json.loads(grep(r"\d+", path="data.txt"))
+
+    assert [(m["line"], m["text"]) for m in non_ascii["matches"]] == [(1, "café né")]
+    assert [(m["line"], m["text"]) for m in class_escape["matches"]] == [(2, "plain 123")]
+
+
+def test_grep_dot_metachar_matches_across_multibyte_char(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "data.txt").write_text("aéc\n", encoding="utf-8")
+
+    # "." must match the single character é, which a bytes-level search would miss —
+    # guards the bytes-eligibility gate.
+    result = json.loads(grep("a.c", path="data.txt"))
+
+    assert [(m["line"], m["text"]) for m in result["matches"]] == [(1, "aéc")]
+
+
+def test_grep_anchors_match_at_line_boundaries(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "data.py").write_text("import x\ndef foo():\n    pass\n", encoding="utf-8")
+
+    caret = json.loads(grep("^def", path="data.py"))
+    dollar = json.loads(grep(":$", path="data.py"))
+
+    assert [m["line"] for m in caret["matches"]] == [2]
+    assert [m["line"] for m in dollar["matches"]] == [2]
+
+
+def test_grep_crlf_file_matches_dollar_anchor_without_carriage_returns(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "data.txt").write_bytes(b"alpha\r\nneedle\r\nomega\r\n")
+
+    result = json.loads(grep("needle$", path="data.txt", context_lines=1))
+
+    assert [(m["line"], m["text"]) for m in result["matches"]] == [(2, "needle")]
+    assert result["matches"][0]["context"] == [
+        {"line": 1, "text": "alpha"},
+        {"line": 2, "text": "needle"},
+        {"line": 3, "text": "omega"},
+    ]
+
+
+def test_grep_matches_last_line_without_trailing_newline(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "data.txt").write_bytes(b"first\nneedle")
+
+    plain = json.loads(grep("needle", path="data.txt"))
+    anchored = json.loads(grep("needle$", path="data.txt"))
+
+    assert [(m["line"], m["text"]) for m in plain["matches"]] == [(2, "needle")]
+    assert [(m["line"], m["text"]) for m in anchored["matches"]] == [(2, "needle")]
+
+
+def test_grep_records_one_match_per_line(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "data.txt").write_text("foo bob\n", encoding="utf-8")
+
+    result = json.loads(grep("o", path="data.txt"))
+
+    assert [(m["line"], m["text"]) for m in result["matches"]] == [(1, "foo bob")]
+
+
+def test_grep_zero_width_pattern_matches_each_line_once(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "data.txt").write_text("a\nb\nc\n", encoding="utf-8")
+
+    result = json.loads(grep("x*", path="data.txt"))
+
+    assert [m["line"] for m in result["matches"]] == [1, 2, 3]
+
+
+def test_grep_pattern_does_not_match_across_lines(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "data.txt").write_text("foo\nbar\n", encoding="utf-8")
+
+    text_path = json.loads(grep(r"foo\s+bar", path="data.txt"))
+    bytes_path = json.loads(grep("foo\\nbar", path="data.txt"))
+
+    assert text_path["matched"] is False
+    assert bytes_path["matched"] is False
+
+
+def test_grep_context_at_buffer_edges(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "data.txt").write_text("first\nmiddle\nlast\n", encoding="utf-8")
+
+    top = json.loads(grep("first", path="data.txt", context_lines=2))
+    bottom = json.loads(grep("last", path="data.txt", context_lines=2))
+
+    assert top["matches"][0]["context"] == [
+        {"line": 1, "text": "first"},
+        {"line": 2, "text": "middle"},
+        {"line": 3, "text": "last"},
+    ]
+    assert bottom["matches"][0]["context"] == [
+        {"line": 1, "text": "first"},
+        {"line": 2, "text": "middle"},
+        {"line": 3, "text": "last"},
+    ]
+
+
+def test_grep_unicode_escape_pattern_falls_back_to_text_path(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "data.txt").write_text("Alpha\n", encoding="utf-8")
+
+    # The unicode escape compiles for str (matches "A") but raises re.error
+    # for bytes; the bytes fast path must degrade to the text path, not error.
+    pattern = "\\" + "u0041lpha"
+    result = json.loads(grep(pattern, path="data.txt"))
+
+    assert [(m["line"], m["text"]) for m in result["matches"]] == [(1, "Alpha")]
+
+
+def test_grep_lookaround_patterns_keep_per_line_semantics(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "data.txt").write_text("foo\nbar\n", encoding="utf-8")
+
+    lookahead = json.loads(grep(r"foo(?=\nbar)", path="data.txt"))
+    lookbehind = json.loads(grep(r"(?<=foo\n)bar", path="data.txt"))
+    negative = json.loads(grep(r"foo(?!\nbar)", path="data.txt"))
+
+    # The old line iterator never showed a lookaround the neighboring line: positive
+    # lookarounds peeking across the boundary must not match, negative ones must.
+    assert lookahead["matched"] is False
+    assert lookbehind["matched"] is False
+    assert [(m["line"], m["text"]) for m in negative["matches"]] == [(1, "foo")]
+
+
+def test_grep_same_line_lookaround_matches_with_context(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "data.txt").write_text("first\nfoobar\nlast\n", encoding="utf-8")
+
+    result = json.loads(grep(r"foo(?=bar)", path="data.txt", context_lines=1))
+
+    assert [(m["line"], m["text"]) for m in result["matches"]] == [(2, "foobar")]
+    assert result["matches"][0]["context"] == [
+        {"line": 1, "text": "first"},
+        {"line": 2, "text": "foobar"},
+        {"line": 3, "text": "last"},
+    ]
+
+
+def test_grep_numeric_escapes_keep_text_regex_semantics(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "data.txt").write_bytes("é\n©\n".encode())
+
+    # A hex escape names a code point in a str regex but a raw byte value in a bytes
+    # regex; 0xa9 is the second UTF-8 byte of é while © is U+00A9. Both directions
+    # must follow str semantics: no false match on é, no missed match on © or é.
+    copyright_sign = json.loads(grep(r"\xa9", path="data.txt"))
+    e_acute = json.loads(grep(r"\xe9", path="data.txt"))
+
+    assert [(m["line"], m["text"]) for m in copyright_sign["matches"]] == [(2, "©")]
+    assert [(m["line"], m["text"]) for m in e_acute["matches"]] == [(1, "é")]
+
+
+def test_grep_ignore_case_applies_unicode_case_folding(tmp_path):
+    _use_host_workspace(tmp_path)
+    # Line 1 holds KELVIN SIGN (U+212A, folds to k), line 2 LONG S (U+017F, folds to s):
+    # the only characters whose Unicode fold lands on an ASCII letter. A bytes-level
+    # ignore_case search would miss both, so they pin ignore_case to the text path.
+    (tmp_path / "data.txt").write_bytes("temp 300K here\nlong ſtring\n".encode())
+
+    kelvin = json.loads(grep("300k", path="data.txt", ignore_case=True))
+    long_s = json.loads(grep("string", path="data.txt", ignore_case=True))
+
+    assert [m["line"] for m in kelvin["matches"]] == [1]
+    assert [m["line"] for m in long_s["matches"]] == [2]
+
+
+def test_grep_inline_ignorecase_flag_applies_unicode_case_folding(tmp_path):
+    _use_host_workspace(tmp_path)
+    kelvin_sign = chr(0x212A)
+    (tmp_path / "data.txt").write_bytes(f"temp 300{kelvin_sign} here\n".encode())
+
+    # Inline flags bypass the ignore_case argument; both the global and the scoped
+    # form must still get text-regex Unicode folding, not bytes ASCII folding.
+    global_flag = json.loads(grep("(?i)300k", path="data.txt"))
+    scoped_flag = json.loads(grep("(?i:300k)", path="data.txt"))
+
+    assert [m["line"] for m in global_flag["matches"]] == [1]
+    assert [m["line"] for m in scoped_flag["matches"]] == [1]
+
+
+def test_grep_negated_class_keeps_character_semantics(tmp_path):
+    _use_host_workspace(tmp_path)
+    (tmp_path / "data.txt").write_bytes("aéc\nxéy\n".encode())
+
+    # A negated class matches non-ASCII characters, which a bytes search would split
+    # per byte: é must count as one [^x] unit (line 1) and one — not two — [^a]
+    # units (line 2).
+    single = json.loads(grep("a[^x]c", path="data.txt"))
+    quantified = json.loads(grep("x[^a]{2}y", path="data.txt"))
+
+    assert [(m["line"], m["text"]) for m in single["matches"]] == [(1, "aéc")]
+    assert quantified["matched"] is False
 
 
 @requires_ripgrep

@@ -79,11 +79,15 @@ def test_filesystem_provider_search_schema_exposes_literal_option(tmp_path, sear
 
     if search_tool == "grep":
         assert properties["literal"] == {"type": "boolean"}
+        assert properties["no_default_exclude"] == {"type": "boolean"}
     else:
         assert properties["fixed_strings"] == {"type": "boolean"}
         assert properties["glob"] == {"type": "string"}
         assert properties["no_ignore"] == {"type": "boolean"}
         assert properties["hidden"] == {"type": "boolean"}
+
+    find_files_properties = definitions["find_files"].schema["properties"]
+    assert find_files_properties["no_default_exclude"] == {"type": "boolean"}
 
 
 def test_filesystem_provider_path_schema_documents_supported_path_forms(tmp_path, search_tool):

@@ -410,9 +410,20 @@ and `update_file`. The text search tool is chosen once at provider assembly by
 `build_filesystem_provider`: when ripgrep is on `PATH` it registers `rg`
 (ripgrep-backed, respecting `.gitignore` by default, with ripgrep-native
 parameters `glob`/`file_type`/`fixed_strings`/`no_ignore`/`hidden`); otherwise it
-registers the pure-Python `grep` (`include`/`exclude`/`literal`). Both are
-`READS_FS` and the matching read-search instruction guidance is injected to name
-whichever one is registered. Filesystem path parameters accept absolute paths,
+registers the pure-Python `grep` (`include`/`exclude`/`literal`/
+`no_default_exclude`). Both are `READS_FS` and the matching read-search
+instruction guidance is injected to name whichever one is registered. `grep` and
+`find_files` prune common noisy directories (`.git`, `node_modules`, `.venv`,
+`__pycache__`, and similar VCS/dependency/cache names) from traversal by
+default; `no_default_exclude=true` opts out, and explicitly given paths are
+always searched. `grep` searches whole in-memory buffers — a bytes fast path for
+case-sensitive ASCII patterns without `.`, negated classes, inline-`i` flags, or
+class/numeric escapes, otherwise a decoded-text path with full text-regex
+semantics — skips
+binary files (NUL in the first 8KB) and files over 10MB (surfaced as
+`skipped_binary`/`skipped_too_large` counts, with oversized paths listed in
+`skipped_too_large_files`, capped at 10), never matches across lines, and
+anchors `^`/`$` at line boundaries. Filesystem path parameters accept absolute paths,
 host-mode workspace-relative paths resolved against the first workspace, and
 supported `austere://` resource URIs. `austere://memory/...` resource URIs map
 to the on-disk memory store through the resource resolver (see "Memory"). The
