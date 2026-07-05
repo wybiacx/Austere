@@ -40,12 +40,17 @@ ReAct:             gate -> [llm|compact], llm -> [tools|human], tools/compact/hu
 Plannable ReAct:  plan_draft -> [plan_tools|plan_review],
                   plan_tools -> plan_draft,
                   plan_review -> [gate|plan_draft|stop], then normal ReAct
+                  tools -> [plan_enter|human|gate], plan_enter -> plan_draft
 ```
 
 Ordinary CLI input follows the ReAct path. `@planner <task>` and
 `/plan <task>` call `AgentRuntimeV2.begin_plan_turn()`, start at `plan_draft`,
 may ask user questions through the `ask_user_question` tool, and require
-user review before execution. `austere.core.agents` exposes both
+user review before execution. The agent can also enter the planner on its own
+by calling the `enter_plan_mode(task)` tool (see First-Party Tools below): the
+plannable tools route detects the recorded request and transitions to
+`plan_enter`, which appends the `plan_request` anchor message and initializes
+plan state before `plan_draft`. `austere.core.agents` exposes both
 `build_react_graph` and `build_plannable_react_graph`.
 
 ## Prompt And Instructions
@@ -100,8 +105,6 @@ the per-LLM default). `ModelCapabilities.merge(other)` returns a copy where
 `other`'s non-`None` fields override `self`, so a model's `capabilities` block in
 setting.json overrides only the keys it sets. Nodes and graph builders should
 consult capabilities rather than hard-coding provider-specific assumptions.
-
-For raw record/replay details, see `doc/llm_record_replay.md`.
 
 ## SDK API
 
@@ -359,6 +362,48 @@ when-to-use guidance is injected only when the tools are registered.
 The `skill` tool (`RiskLevel.SAFE`) loads on-demand instruction manuals; see
 "Skills" for discovery, the `/skill` command, and read-failure recovery.
 
+The `enter_plan_mode(task)` tool (`RiskLevel.SAFE`) lets the agent request plan
+mode on its own: it records the task in `RunState.data` and the plannable tools
+route hands control to `plan_enter` after the batch finishes. It carries
+`ToolPlanning(available=False)` so the planner's read-only view never lists it
+(no recursive entry), and it denies when a plan is already active. Human
+control lives at the exit: the drafted plan still goes through
+`request_plan_review` before execution. Abuse control is layered: at most one
+auto entry per user turn (the `plan_enter_used_this_turn` flag is set when the
+tool accepts a request and denies further calls until the next
+`begin_turn`/`begin_plan_turn` clears it), the `--no-auto-plan` CLI flag
+disables the tool entirely (`/plan` and `@planner` keep working), and the tool
+description plus a react-only instruction layer say when (not) to use it.
+Registration requires `plan_state_provider` in first-party assembly; the CLI
+runtime passes it by default while headless assembly omits it
+(`HeadlessRuntimeConfig.plan_mode_tool` defaults to `False`), because the deny
+interaction port cancels plan review and would end an unattended run early. An
+`approval_canceled` batch outcome wins over a pending entry request and clears
+it, and a new user turn drops any stale un-consumed entry request. Every
+result the tool returns — success, denial, or the empty-task error —
+carries `ToolResult.stop_batch=True`, so any tool calls batched after it
+never run (`CANCELED` termination on success/error, `SKIPPED_AFTER_DENIAL`
+on denial); this is enforced mechanically, not by prompt text, so a model
+that batched side-effecting calls relying on plan review gating them stays
+safe even when entry is denied or the task is empty. The one path outside
+the promise is raw arguments that fail JSON parsing: `ToolNode` synthesizes
+that error before the provider is reached and — as for every tool — does not
+stop the batch, which is why the description and instruction tell the model
+to call `enter_plan_mode` alone. Crash recovery replays the same
+semantics: any journaled non-denied `continue_batch=False` terminal record
+cancels the remaining same-batch pending calls on resume, and a successful
+one also reconstructs the in-memory state the tool had written (the entry
+request and the used flag, rebuilt from the journal record's `task`
+argument), so a resumed run still routes into `plan_enter` instead of
+silently continuing in execution mode under a visible "Entering plan mode"
+result.
+Every message that hands control back from plan mode to ReAct starts with the
+`[plan mode exited]` marker (approve/cancel review handoffs, and the synthetic
+notice `begin_turn` appends when ordinary input cancels an active plan or
+drops a pending un-consumed entry request), so the react agent never mistakes
+itself for still being in plan mode; deferred is not an exit and carries no
+marker.
+
 Filesystem read tools are `read_file`, `find_files`, `list_directory`, the text
 search tool, `file_info`, and `preview_update_file`; write tools are `write_file`
 and `update_file`. The text search tool is chosen once at provider assembly by
@@ -409,11 +454,64 @@ isolation.
 
 The bash/shell command blocklist keeps only the hard red line: irreversible
 disk/boot destruction, privilege escalation, fork bombs, mount/chroot, and
-similar host-level hazards are always refused. `--trust` is not a security
+similar host-level hazards are always refused. The blocklist is not a security
 boundary: host mode has no OS isolation, so safety relies on per-command
 approval. Execution tools do not enforce a workspace path guard; they still run
 from the configured workspace cwd and keep the deletion-target guard against
 workspace-root or wildcard removals.
+
+Host mode inherits the full user environment into bash/shell subprocesses (only
+`TMPDIR`-class variables are redirected to the run directory). Env filtering is
+not a security boundary — an approved command can read `.env` anyway, and
+stripping `DATABASE_URL`/`*_TOKEN`-style dev config silently breaks real
+workflows; the cost is that commands like `env` can carry secrets into LLM
+context, which per-command approval remains the control for. Sandbox mode keeps
+the sensitive-value filter plus HOME/XDG redirection. `--minimal-env` restricts
+either mode to a whitelist extended by `--env-allow`.
+
+Approval mode is a `PolicySet` field with four tiers cycled by Shift+Tab:
+`manual` → `fs_auto` → `fs_auto_safety` → `auto`. `fs_auto_safety` behaves like
+`fs_auto` (auto-approves `READS_FS`/`WRITES_FS`) and additionally runs an LLM
+safety review (`CommandSafetyReviewer`) over execution-tool invocations that
+carry a `command` argument and reach `REQUIRE_APPROVAL` without a policy
+auto-approval (bash prefix `ALLOW` rules win earlier and skip the review).
+
+The reviewer treats the command text as untrusted adversarial input (the agent
+authored it; `explanation`/`prefix` can lie) and returns a strict-JSON verdict
+with the analysis fields first and the `verdict` last (so the model reasons
+before concluding): `reason` (one sentence), optional `categories` (fixed
+vocabulary in `SAFETY_CATEGORIES`, e.g. `data_exfiltration`,
+`remote_code_execution`, `obfuscated_payload`) and `evidence` (the triggering
+command fragment), then `verdict`. Categories/evidence are explanatory
+metadata only: they never change the verdict-to-action mapping, and malformed
+values degrade to empty — only an invalid `verdict` makes the review
+unavailable. Commands over the review length cap are sent truncated, and a
+truncated review can never yield `safe`: the reviewer mechanically demotes it
+to `uncertain` (`truncated` is surfaced on the panel and in the audit
+payload), so the "truncated is never safe" prompt rule is a defense in depth,
+not the enforcement. The human-facing `reason` is written in the conversation
+language, inferred by local Unicode-script detection on the agent's
+`explanation` argument — only the fixed language label enters the prompt,
+never the untrusted explanation text itself. `safe` auto-approves one-shot — journaled via
+`record_approval_decided` with reason `llm_safety_review:safe`, surfaced as a
+`SAFETY_REVIEWED` audit/run event (payload includes categories/evidence), and
+never written to the bash prefix remember store; `uncertain` and `dangerous`
+fall through to manual approval with the verdict attached to the invocation
+transiently (like `ToolPreview`, never persisted) — the TUI renders the
+verdict, categories, and evidence in the approval panel and defaults the
+selection to cancel for `dangerous`. Reviewer failure, timeout (default 12s), or unparseable output
+degrades to plain manual approval annotated "safety review unavailable"; it
+never auto-approves on failure. The reviewer model is configured via the
+setting.json `safety_review` section and falls back to the main session model
+config (a separate lazily-built client, never the in-flight session LLM).
+Reviewer config resolution (including API-key lookup) is deferred into the
+same lazy factory: a configured-but-missing reviewer key never blocks startup
+or non-safety sessions — it surfaces as "safety review unavailable" (with the
+original error) only when fs_auto_safety actually reviews a command. Only
+setting.json shape errors (bad section type, unknown alias, invalid timeout)
+fail fast at load time.
+Headless: `approval="fs_auto_safety"` lets `safe` commands run unattended;
+`uncertain`/`dangerous` hit the deny port and are denied without blocking.
 
 Bash/shell subprocesses run with `stdin` closed, stdout/stderr captured via
 runtime temp files, and bounded timeout cleanup. Timeout handling must not block
@@ -425,6 +523,14 @@ a blocking command never freezes the loop.
 Execution tools support `run_in_background`: the command starts and returns a
 task id immediately instead of blocking. `bash_output`/`shell_output` read
 incremental output and report status; `bash_kill`/`shell_kill` stop a task.
+`bash_output`/`shell_output` are `READS_FS`; `bash_kill`/`shell_kill` are
+`MANAGES_PROCESS` — zero-approval in default policy, but not read-only: the
+risk level is excluded from planner mode and counted by the rollback
+unknown-side-effect audit. Ownership is enforced in the implementation:
+background tasks record the creating run's id from the tool execution
+context, and output/kill refuse tasks owned by another run (tasks created
+without a context, e.g. direct embedding, stay unrestricted). Both
+companions are planner-unavailable (`ToolPlanning(available=False)`).
 Tasks live in a module-level registry with a stable log dir cleaned at process
 exit or on confirmed kill. Background processes drop the CPU-time rlimit and
 force `PYTHONUNBUFFERED=1`.
@@ -462,6 +568,15 @@ the default git root from the runtime workspace. The tools are composed into
 `CompositeToolProvider` via `build_first_party_provider()`. TUI rendering uses
 `json_from_dict` for structured JSON results and `_deduce_git_ref_label()` for
 branch/tag labels in tool call summary lines.
+
+Large outputs are bounded in two layers. `git_diff` and `git_show` degrade
+in-tool when raw output exceeds 50k chars: a multi-file diff is replaced by a
+`--numstat` file-level summary (full paths, insertion/deletion counts) plus a
+hint to re-query with the `path` parameter; a single-file diff (or a failed
+summary command) is returned raw. As the backstop, `git_diff`, `git_show`, and
+`git_log` are registered with `FOREGROUND` output handling, so anything still
+over the context limit is truncated by `ToolResultPreparer` with the full text
+persisted to a run output file and a `read_file` continue-read hint.
 
 Revision arguments are constrained before invoking git. `git_log.ref`,
 `git_diff.from_ref`, `git_diff.to_ref`, and `git_show.ref` reject option-like

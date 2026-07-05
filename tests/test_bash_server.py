@@ -20,7 +20,7 @@ from austere.core.tools.implementations.shell import posix as bash_server
 
 @pytest.fixture(autouse=True)
 def reset_bash_server_state(tmp_path):
-    bash_server.configure(mode="host", workspace=[str(tmp_path)], trust=False, minimal_env=False)
+    bash_server.configure(mode="host", workspace=[str(tmp_path)], minimal_env=False)
 
 
 def test_bash_server_marks_common_secret_env_names_sensitive():
@@ -38,7 +38,21 @@ def test_bash_server_marks_common_secret_env_names_sensitive():
     assert bash_server._is_sensitive("HOME") is False
 
 
-def test_bash_server_default_env_filters_sensitive_values(monkeypatch, tmp_path):
+def test_bash_server_host_env_inherits_full_user_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
+    monkeypatch.setenv("DATABASE_URL", "postgres://localhost/dev")
+    monkeypatch.setenv("FOO_TOKEN", "dev-token")
+    monkeypatch.setenv("SAFE_VALUE", "ok")
+
+    env = bash_server._build_env(str(tmp_path), sandbox=False)
+
+    assert env["OPENAI_API_KEY"] == "secret"
+    assert env["DATABASE_URL"] == "postgres://localhost/dev"
+    assert env["FOO_TOKEN"] == "dev-token"
+    assert env["SAFE_VALUE"] == "ok"
+
+
+def test_bash_server_sandbox_env_filters_sensitive_values(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
     monkeypatch.setenv("API_KEY", "secret")
     monkeypatch.setenv("TOKEN", "secret")
@@ -46,8 +60,9 @@ def test_bash_server_default_env_filters_sensitive_values(monkeypatch, tmp_path)
     monkeypatch.setenv("SECRET", "secret")
     monkeypatch.setenv("FOO_TOKEN", "secret")
     monkeypatch.setenv("SAFE_VALUE", "ok")
+    runtime_dir = tmp_path / "runtime"
 
-    env = bash_server._build_env(str(tmp_path), sandbox=False)
+    env = bash_server._build_env(str(runtime_dir), sandbox=True, runtime_dir=str(runtime_dir))
 
     assert "OPENAI_API_KEY" not in env
     assert "API_KEY" not in env
@@ -200,30 +215,6 @@ def test_bash_server_rejects_shell_variable_paths_in_host_mode():
             assert "shell expansion is not allowed" in str(exc)
         else:
             raise AssertionError(f"command was not rejected: {command}")
-
-
-def test_bash_server_trust_allows_shell_expansion_but_keeps_literal_guard(monkeypatch, tmp_path):
-    # host + --trust concedes the path guardrail is best-effort, so shell
-    # expansion / command substitution is allowed (consistent with allowing
-    # python -c). Literal ($-free) out-of-workspace paths are still rejected.
-    roots = [str(tmp_path)]
-    bash_server.configure(mode="host", workspace=roots, trust=True)
-
-    for command in (
-        "wc -l $(find austere -name '*.py' | sort)",
-        "echo $HOME",
-        'echo "total: $count"',
-        "cat $HOME/.ssh/id_rsa",
-    ):
-        bash_server._check_paths(command, roots)
-
-    # A literal path outside the workspace stays blocked even under trust.
-    with pytest.raises(ValueError, match="outside allowed workspace"):
-        bash_server._check_paths("cat /etc/passwd", roots)
-
-    # Sandbox mode (roots=None) stays strict regardless of trust.
-    with pytest.raises(ValueError, match="shell expansion is not allowed"):
-        bash_server._check_paths("echo $HOME", None)
 
 
 def test_bash_server_allows_http_urls_in_path_guard(tmp_path):
@@ -434,26 +425,6 @@ def test_bash_server_allows_shell_status_parameters_in_arguments(tmp_path):
         bash_server._check_paths(command, [str(workspace)])
 
 
-def test_bash_server_allows_for_loop_stub_generation_in_trust_mode(tmp_path):
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    roots = [str(workspace)]
-    bash_server.configure(mode="host", workspace=roots, trust=True)
-
-    command = (
-        "for f in src/operators/mutation.cpp src/operators/selection.cpp "
-        "src/problems/single_objective.cpp src/problems/multi_objective.cpp "
-        "src/problems/problem_registry.cpp src/algorithms/ga.cpp "
-        "src/algorithms/pso.cpp src/algorithms/de.cpp "
-        "src/algorithms/nsga2.cpp src/algorithms/moead.cpp "
-        "src/metrics/indicators.cpp src/runner/runner.cpp "
-        'src/runner/reporter.cpp; do echo "#include <${f/.cpp/.hpp}>" > "$f"; '
-        'echo "// Header-only implementation" >> "$f"; done && echo OK'
-    )
-
-    bash_server._check_paths(command, roots)
-
-
 def test_bash_server_allows_former_guarded_commands_by_default():
     formerly_guarded = [
         'printf "\\x2fetc\\x2fpasswd" | xargs cat',  # hex path + xargs
@@ -500,10 +471,10 @@ def test_bash_server_blocks_dangerous_commands_with_non_space_whitespace():
         bash_server._check_blocked(allowed)
 
 
-def test_bash_server_trust_mode_still_blocks_hard_red_line(monkeypatch):
-    # The hard red line holds even under --trust: irreversible disk/boot damage,
+def test_bash_server_blocks_hard_red_line(monkeypatch):
+    # The hard red line holds unconditionally: irreversible disk/boot damage,
     # privilege escalation, fork bombs, system-config overwrite, mounting.
-    bash_server.configure(mode="host", workspace=["/tmp/workspace"], trust=True)
+    bash_server.configure(mode="host", workspace=["/tmp/workspace"])
     for cmd in (
         "mkfs.ext4 /dev/sda1",
         "dd if=/dev/zero of=/dev/sda",
@@ -793,10 +764,9 @@ def test_set_limits_skips_cpu_cap_for_background(monkeypatch):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
 def test_bash_background_forces_unbuffered_python_output(tmp_path):
-    # trust lets the inline interpreter through; without PYTHONUNBUFFERED the
-    # single print would stay buffered in the child until exit and bash_output
-    # would see nothing during the sleep.
-    bash_server.configure(mode="host", workspace=[str(tmp_path)], trust=True)
+    # Without PYTHONUNBUFFERED the single print would stay buffered in the
+    # child until exit and bash_output would see nothing during the sleep.
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
     code = "import time; print('py-line'); time.sleep(30)"
     started = bash_server.bash(
         f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}",
@@ -840,6 +810,86 @@ def test_bash_kill_keeps_task_when_termination_unconfirmed(monkeypatch, tmp_path
     finally:
         monkeypatch.undo()
         bash_server.bash_kill(task_id)
+
+
+def _run_context_token(run_id: str):
+    return set_tool_execution_context(
+        ToolExecutionContext(
+            run_id=run_id,
+            step_id="step",
+            node_id="tools",
+            invocation_id="inv",
+            checkpoint_id="",
+        )
+    )
+
+
+def _start_background_task_as(run_id: str) -> str:
+    token = _run_context_token(run_id)
+    try:
+        started = bash_server.bash("sleep 30", "start an owned background process", run_in_background=True)
+    finally:
+        reset_tool_execution_context(token)
+    match = re.search(r"started background task '([0-9a-f]+)'", started)
+    assert match is not None
+    return match.group(1)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_background_task_owned_by_another_run_is_refused(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    task_id = _start_background_task_as("run-a")
+    expected_error = f"Error: background task '{task_id}' belongs to another run."
+
+    try:
+        token = _run_context_token("run-b")
+        try:
+            assert bash_server.bash_kill(task_id) == expected_error
+            assert bash_server.bash_output(task_id) == expected_error
+        finally:
+            reset_tool_execution_context(token)
+        # No context at all cannot prove ownership either.
+        assert bash_server.bash_kill(task_id) == expected_error
+        assert bash_server.bash_output(task_id) == expected_error
+        assert task_id in bash_server._background_tasks
+    finally:
+        token = _run_context_token("run-a")
+        try:
+            result = bash_server.bash_kill(task_id)
+        finally:
+            reset_tool_execution_context(token)
+    assert "killed background task" in result
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_background_task_owner_run_can_read_and_kill(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    task_id = _start_background_task_as("run-a")
+
+    token = _run_context_token("run-a")
+    try:
+        assert "running" in bash_server.bash_output(task_id)
+        assert "killed background task" in bash_server.bash_kill(task_id)
+    finally:
+        reset_tool_execution_context(token)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_background_task_without_context_stays_unrestricted(tmp_path):
+    # Tasks created outside a tool execution context (direct embedding/tests)
+    # record no owner and stay reachable from any caller.
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("sleep 30", "start an unowned background process", run_in_background=True)
+    match = re.search(r"started background task '([0-9a-f]+)'", started)
+    assert match is not None
+    task_id = match.group(1)
+
+    token = _run_context_token("run-b")
+    try:
+        assert "running" in bash_server.bash_output(task_id)
+        assert "killed background task" in bash_server.bash_kill(task_id)
+    finally:
+        reset_tool_execution_context(token)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")

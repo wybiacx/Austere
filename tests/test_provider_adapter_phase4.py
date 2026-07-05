@@ -335,7 +335,6 @@ def test_phase4_openai_responses_first_party_tool_schemas_are_not_strict_by_defa
         workspace=[str(tmp_path)],
         minimal_env=False,
         env_allow=[],
-        trust=False,
     )
     tools = [
         LLMToolSchema(

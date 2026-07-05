@@ -34,7 +34,6 @@ from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import AnyFormattedText
-from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import Layout
 from prompt_toolkit.layout.containers import ConditionalContainer, Float, FloatContainer, HSplit, Window
@@ -42,7 +41,7 @@ from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import CompletionsMenu
 
-from austere.tui.prompt import PROMPT_STYLE, V2CommandCompleter
+from austere.tui.prompt import PROMPT_STYLE, V2CommandCompleter, create_input_history
 from austere.tui.theme import GLYPHS
 
 
@@ -59,6 +58,7 @@ class ReplInputController:
         status_row: Callable[[], AnyFormattedText],
         exec_region: Callable[[], AnyFormattedText],
         cycle_approval_mode: Callable[[], object],
+        is_turn_active: Callable[[], bool] | None = None,
     ) -> None:
         # Pending type-ahead lines awaiting the next turn. A plain list (not a
         # Queue) so the box can display them and Esc can retract the last one.
@@ -69,11 +69,12 @@ class ReplInputController:
         self._status_row = status_row
         self._exec_region = exec_region
         self._cycle_approval_mode = cycle_approval_mode
+        self._is_turn_active = is_turn_active
         self._buffer = Buffer(
             multiline=False,
             completer=V2CommandCompleter(),
             complete_while_typing=True,
-            history=InMemoryHistory(),
+            history=create_input_history(),
             auto_suggest=AutoSuggestFromHistory(),
             accept_handler=self._accept,
         )
@@ -318,7 +319,15 @@ class ReplInputController:
         @kb.add("c-c")
         @kb.add("c-d")
         def _interrupt(event):
-            exc = EOFError() if event.key_sequence[-1].key == "c-d" else KeyboardInterrupt()
+            key = event.key_sequence[-1].key
+            if key == "c-c" and self._is_turn_active is not None and self._is_turn_active():
+                # While a turn is executing, Ctrl+C means "stop the turn" (same
+                # as Esc) — muscle memory from other CLIs. It never retracts
+                # queued type-ahead and keeps any half-typed input intact.
+                self.stop_event.set()
+                event.app.invalidate()
+                return
+            exc = EOFError() if key == "c-d" else KeyboardInterrupt()
             self._signal_interrupt(exc)
             self._buffer.reset()  # clear the half-typed line (bash-like Ctrl-C)
             # Exit this app run; the loop re-runs it (a fresh prompt) because

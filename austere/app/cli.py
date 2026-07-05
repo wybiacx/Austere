@@ -30,13 +30,13 @@ from austere.app.config import (
     resolve_provider_model_selection,
     resolve_reasoning_display,
     resolve_runtime_settings,
+    resolve_safety_review_llm_config,
 )
 from austere.app.factory import InMemoryRunStore
 from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
 from austere.app.settings_file import load_settings
-from austere.core.llm import LLMRecordingConfig
 from austere.core.persistence import RunStore, SQLiteRunStore
 from austere.core.tools.flow.policy import build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
@@ -127,14 +127,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Extra env vars to inherit (comma-separated), only meaningful with --minimal-env",
     )
     parser.add_argument(
-        "--trust",
+        "--no-auto-plan",
         action="store_true",
         help=(
-            "Mark execution as trusted for compatible execution servers. First-party bash/shell "
-            "already only blocks the hard red line (irreversible disk/boot destruction, privilege "
-            "escalation, fork bombs). NOT a security boundary: host mode has no OS isolation, so "
-            "safety relies on per-command approval — keep approval manual, or use sandbox mode "
-            "for untrusted work. Not a substitute for manual approval."
+            "Do not register the enter_plan_mode tool, so the agent cannot enter "
+            "plan mode on its own; /plan and @planner keep working"
         ),
     )
     parser.add_argument(
@@ -160,29 +157,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-memory",
         action="store_true",
         help="Disable austere://memory resources and memory instruction injection for this run",
-    )
-    llm_recording = parser.add_mutually_exclusive_group()
-    llm_recording.add_argument(
-        "--llm-record",
-        default=None,
-        metavar="FIXTURE",
-        help="Record raw Chat Completions LLM responses into a named fixture",
-    )
-    llm_recording.add_argument(
-        "--llm-replay",
-        default=None,
-        metavar="FIXTURE",
-        help="Replay raw Chat Completions LLM responses from a named fixture",
-    )
-    parser.add_argument(
-        "--llm-fixture-dir",
-        default="tests/fixtures/llm",
-        help="Directory for LLM record/replay fixtures (default: tests/fixtures/llm)",
-    )
-    parser.add_argument(
-        "--llm-record-overwrite",
-        action="store_true",
-        help="Overwrite an existing LLM recording fixture",
     )
     parser.add_argument(
         "--version",
@@ -251,24 +225,31 @@ async def _run(
         settings=settings,
         model=model,
     )
-    llm_recording = _llm_recording_config(args)
-    llm_config = resolve_config(
-        provider, model, settings=settings, require_api_key=not _is_llm_replay(args)
+    llm_config = resolve_config(provider, model, settings=settings)
+    # Deferred: resolved inside the reviewer's lazy factory so a missing
+    # reviewer API key never blocks startup — it degrades to "safety review
+    # unavailable" if fs_auto_safety is actually used.
+    def safety_review_llm_config() -> dict | None:
+        return resolve_safety_review_llm_config(settings)
+
+    safety_review_timeout = (
+        settings.safety_review.timeout_seconds if settings is not None and settings.safety_review is not None else None
     )
     model_name = llm_config["model_name"]
     reasoning_display = resolve_reasoning_display(llm_config)
     runtime = AgentRuntimeV2(
         llm_config=llm_config,
         policy=policy,
+        safety_review_llm_config=safety_review_llm_config,
+        safety_review_timeout=safety_review_timeout,
         tool_mode=args.tool_mode,
         mcp_workspace=workspace,
-        tool_trust=args.trust,
+        plan_mode_tool=not args.no_auto_plan,
         max_auto_steps=max_steps,
         token_budget=token_budget,
         compact_threshold=compact_threshold,
         minimal_env=args.minimal_env,
         env_allow=env_allow or [],
-        llm_recording=llm_recording,
         autosave=True,
         run_store_path=args.run_store_path,
         memory_enabled=not args.no_memory,
@@ -306,27 +287,6 @@ async def _run(
         await runtime.close()
 
 
-def _is_llm_replay(args: argparse.Namespace) -> bool:
-    return bool(getattr(args, "llm_replay", None))
-
-
-def _llm_recording_config(args: argparse.Namespace) -> LLMRecordingConfig | None:
-    if args.llm_record:
-        return LLMRecordingConfig(
-            mode="record",
-            fixture_name=args.llm_record,
-            fixture_dir=args.llm_fixture_dir,
-            overwrite=args.llm_record_overwrite,
-        )
-    if args.llm_replay:
-        return LLMRecordingConfig(
-            mode="replay",
-            fixture_name=args.llm_replay,
-            fixture_dir=args.llm_fixture_dir,
-        )
-    return None
-
-
 def _run_store(args: argparse.Namespace) -> RunStore | None:
     if args.run_store == "memory":
         return InMemoryRunStore()
@@ -343,6 +303,8 @@ def _resume_command_base(args: argparse.Namespace) -> tuple[str, ...]:
         command.extend(["--run-store-path", args.run_store_path])
     if args.no_memory:
         command.append("--no-memory")
+    if args.no_auto_plan:
+        command.append("--no-auto-plan")
     return tuple(command)
 
 

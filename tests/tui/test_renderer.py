@@ -159,8 +159,7 @@ def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(
     assert "› inspect" in output
     assert "I will inspect the file." in output
     assert "assistant\n  I will inspect the file." not in output
-    assert "tool · read_file" in output
-    assert "secret.txt" in output
+    assert "tools · read_file · . · secret.txt" in output
     assert "quiet content" not in output
 
 

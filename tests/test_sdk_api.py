@@ -21,6 +21,7 @@ from austere.core.persistence import snapshot_run, snapshot_to_dict
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.contracts.call import ToolCall
+from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.policy import ApprovalMode
@@ -273,12 +274,26 @@ def test_headless_runtime_maps_approval_mode(tmp_path):
     fs_auto = build_headless_runtime(
         HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", approval="fs_auto")
     )
+    fs_auto_safety = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", approval="fs_auto_safety")
+    )
     auto = build_headless_runtime(
         HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", approval="auto")
     )
 
     assert fs_auto.policy.approval_mode == ApprovalMode.FS_AUTO
+    assert fs_auto_safety.policy.approval_mode == ApprovalMode.FS_AUTO_SAFETY
     assert auto.policy.approval_mode == ApprovalMode.AUTO
+
+
+def test_headless_runtime_disables_plan_mode_tool_by_default(tmp_path):
+    default = build_headless_runtime(HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory"))
+    enabled = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", plan_mode_tool=True)
+    )
+
+    assert default.plan_mode_tool is False
+    assert enabled.plan_mode_tool is True
 
 
 def test_headless_runtime_uses_provider_specific_token_budget(monkeypatch, tmp_path):
@@ -345,15 +360,94 @@ def test_headless_runtime_reads_settings_file(monkeypatch, tmp_path):
     assert runtime.compact_threshold == 0.7
 
 
+def test_headless_runtime_builds_when_safety_review_key_missing(monkeypatch, tmp_path):
+    """配置了 safety_review 但审查模型的 key 缺失时,启动不受影响。
+
+    key 解析被懒化进审查器工厂:普通会话(manual/fs_auto/auto)照常构建,
+    只有真正进入 fs_auto_safety 触发审查时才降级为 unavailable。
+    """
+    monkeypatch.setenv("MY_KEY", "secret")
+    monkeypatch.delenv("MISSING_SAFETY_KEY", raising=False)
+    settings_path = _write_settings(
+        tmp_path,
+        {
+            "active": {"provider": "myds", "model": "pro"},
+            "providers": {
+                "myds": {
+                    "type": "chat_completions",
+                    "base_url": "https://my.test/v1",
+                    "api_key_env": "MY_KEY",
+                    "models": {"pro": {"model_name": "my-model"}},
+                },
+                "reviewer": {
+                    "type": "chat_completions",
+                    "base_url": "https://reviewer.test/v1",
+                    "api_key_env": "MISSING_SAFETY_KEY",
+                    "models": {"mini": {"model_name": "mini-model"}},
+                },
+            },
+            "safety_review": {"provider": "reviewer", "model": "mini"},
+        },
+    )
+
+    # 修复前:这里在启动阶段就抛 RuntimeError(env_missing),与审查是否被使用无关。
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(workspace=tmp_path, run_store="memory", settings_file=settings_path)
+    )
+    assert runtime.llm_config["api_key"] == "secret"
+
+
+@pytest.mark.asyncio
+async def test_safety_reviewer_degrades_unavailable_when_key_missing(monkeypatch, tmp_path):
+    monkeypatch.setenv("MY_KEY", "secret")
+    monkeypatch.delenv("MISSING_SAFETY_KEY", raising=False)
+    settings_path = _write_settings(
+        tmp_path,
+        {
+            "active": {"provider": "myds", "model": "pro"},
+            "providers": {
+                "myds": {
+                    "type": "chat_completions",
+                    "base_url": "https://my.test/v1",
+                    "api_key_env": "MY_KEY",
+                    "models": {"pro": {"model_name": "my-model"}},
+                },
+                "reviewer": {
+                    "type": "chat_completions",
+                    "base_url": "https://reviewer.test/v1",
+                    "api_key_env": "MISSING_SAFETY_KEY",
+                    "models": {"mini": {"model_name": "mini-model"}},
+                },
+            },
+            "safety_review": {"provider": "reviewer", "model": "mini"},
+        },
+    )
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(workspace=tmp_path, run_store="memory", settings_file=settings_path)
+    )
+
+    reviewer = runtime._build_safety_reviewer()
+    result = await reviewer.review(
+        ToolInvocation(
+            tool_name="bash",
+            arguments={"command": "git status", "explanation": "检查状态"},
+            run_id="run-1",
+            node_id="tools",
+        )
+    )
+
+    # 原始的 env_missing 错误信息在降级结果中保留,面板可直接展示。
+    assert result.unavailable is True
+    assert "MISSING_SAFETY_KEY" in result.unavailable_reason
+
+
 def test_headless_runtime_read_settings_false_ignores_file(monkeypatch, tmp_path):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "k")
     monkeypatch.setenv("MY_KEY", "secret")
     settings_path = _alias_settings(tmp_path)
 
     runtime = build_headless_runtime(
-        HeadlessRuntimeConfig(
-            workspace=tmp_path, run_store="memory", settings_file=settings_path, read_settings=False
-        )
+        HeadlessRuntimeConfig(workspace=tmp_path, run_store="memory", settings_file=settings_path, read_settings=False)
     )
 
     # File ignored: falls back to the built-in deepseek default and unified 0.9.

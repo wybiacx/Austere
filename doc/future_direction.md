@@ -171,7 +171,7 @@ master 拿到所有交付后,逐个判断 git node 是否达成要求:
 | 经验蒸馏 | `SummarizeNode` / compaction | 从「管 context 预算」**重指向**「跨分支蒸馏经验」 |
 | 经验回注 master | plan-handoff(`react_context=True` user message) | 与「批准计划注入回 ReAct」结构同构 |
 | 人之 gate | `plan_review` 的 pause / approve / revise / defer / cancel | 推广到两个 gate:路径集审查 + 验收审查 |
-| taste 旋钮 | `approval_mode`(manual / fs_auto / auto) | 同构上移到 taste 层:「我要管多细」 |
+| taste 旋钮 | `approval_mode`(manual / fs_auto / fs_auto_safety / auto) | 同构上移到 taste 层:「我要管多细」 |
 | taste 记忆 | memory 子系统 | 人的 taste 判断跨 run 沉淀 |
 
 **缺口(需要新建的部分)**:

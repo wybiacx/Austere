@@ -170,12 +170,9 @@ git capabilities are already available through the first-party provider.
 }
 ```
 
-The CLI `--trust` flag still applies to Austere's built-in first-party
-execution provider when `--mcp-config` is present. External MCP servers are
-configured as-is; any trust or sandbox behavior must be implemented by that
-external server and represented through its own args, headers, or auth.
-`--trust` is not a security boundary; see the bash/shell notes in the main
-README.
+External MCP servers are configured as-is; any trust or sandbox behavior must
+be implemented by that external server and represented through its own args,
+headers, or auth. See the bash/shell notes in the main README.
 
 MCP tool results are normalized into Austere `ToolResult` text. External MCP
 tools do not get first-party-only integration such as filesystem preview,

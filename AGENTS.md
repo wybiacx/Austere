@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Always-injected repository constraints for agents working in this standalone Austere repository. Keep detailed background in `doc/agent_reference.md`, `doc/v2_architecture.md`, `doc/llm_record_replay.md`, and `doc/prompt_governance.md`.
+Always-injected repository constraints for agents working in this standalone Austere repository. Keep detailed background in `doc/agent_reference.md`, `doc/v2_architecture.md`, and `doc/prompt_governance.md`.
 
 ## Common Commands
 
@@ -64,7 +64,7 @@ austere/tui/          # terminal adapter and renderers
 - Filesystem path parameters accept absolute paths, workspace-relative paths resolved against the first workspace in host mode, and supported `austere://` resource URIs. Do not add ad-hoc absolute-path prechecks outside `paths._resolve()`.
 - Successful first-party filesystem writes must record rollback mutation data through `ToolExecutor.execute()`'s active tool execution context.
 - Bash/shell sandbox mode requires Linux `unshare --net`; if unavailable, fail rather than silently running without network isolation.
-- `--trust` is not a security boundary.
+- The execution-tool blocklist is not a security boundary; per-command human approval is the real control.
 - Prefer background execution support (`run_in_background`, `bash_output`/`shell_output`, `bash_kill`/`shell_kill`) for dev servers and watchers instead of shell backgrounding.
 
 ## Verification Policy
@@ -77,5 +77,4 @@ austere/tui/          # terminal adapter and renderers
 
 - `doc/agent_reference.md`: environment, LLM, SDK, build/release, persistence, tools/MCP, skills, and memory details.
 - `doc/v2_architecture.md`: layering, graph/data flow, tool policy, TUI events, persistence, and sandbox behavior.
-- `doc/llm_record_replay.md`: LLM record/replay behavior.
 - `doc/prompt_governance.md`: prompt residency, token inventory, and prompt regression policy.

@@ -4,16 +4,14 @@ First-party Windows shell command execution implementation.
 Two modes:
   sandbox: unsupported on Windows because this server does not provide OS-level
         network/process isolation.
-  host: Works in --workspace directory, with restricted env, command blocklist,
-        and process-tree timeout cleanup.
+  host: Works in --workspace directory, with the full user environment (opt
+        into restriction with minimal_env), command blocklist, and
+        process-tree timeout cleanup.
 
 The command blocklist is a hard red line for disk/boot/backup destruction,
-mounting, and privilege escalation.
-
---trust is NOT a security boundary. Once it allows inline interpreters
-(powershell -Command, iex, …), this server remains host-only with no OS-level
-isolation, so under --trust the only real control is per-command human approval
-— keep approval manual.
+mounting, and privilege escalation. It is NOT a security boundary: this server
+is host-only with no OS-level isolation, so the only real control is
+per-command human approval — keep approval manual.
 
 """
 
@@ -35,7 +33,7 @@ from typing import TypeVar
 from urllib.parse import unquote, urlparse
 
 from austere.core.tools.contracts.result import ToolResult, ToolResultOutput
-from austere.core.tools.flow.execution_context import emit_tool_output_delta
+from austere.core.tools.flow.execution_context import emit_tool_output_delta, get_tool_execution_context
 
 T = TypeVar("T")
 
@@ -47,7 +45,6 @@ class _ExecutionState:
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
     backend: str = "auto"
-    trust: bool = False
     preserve_full_output: bool = False
 
 
@@ -66,7 +63,6 @@ class WindowsExecutionToolset:
         minimal_env: bool = False,
         env_allow: list[str] | None = None,
         backend: str = "auto",
-        trust: bool = False,
         preserve_full_output: bool = False,
     ) -> None:
         self._state = _ExecutionState()
@@ -77,7 +73,6 @@ class WindowsExecutionToolset:
             minimal_env=minimal_env,
             env_allow=env_allow,
             backend=backend,
-            trust=trust,
             preserve_full_output=preserve_full_output,
         )
 
@@ -112,7 +107,6 @@ def _apply_config(
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
     backend: str = "auto",
-    trust: bool = False,
     preserve_full_output: bool = False,
 ) -> None:
     if mode != "host":
@@ -124,7 +118,6 @@ def _apply_config(
     state.minimal_env = minimal_env
     state.env_allow = list(env_allow or [])
     state.backend = backend
-    state.trust = trust
     state.preserve_full_output = bool(preserve_full_output)
     state.workspace = _normalize_workspace_paths(workspace)
 
@@ -141,7 +134,6 @@ def configure(
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
     backend: str = "auto",
-    trust: bool = False,
     preserve_full_output: bool = False,
 ) -> None:
     _apply_config(
@@ -151,7 +143,6 @@ def configure(
         minimal_env=minimal_env,
         env_allow=env_allow,
         backend=backend,
-        trust=trust,
         preserve_full_output=preserve_full_output,
     )
 
@@ -187,49 +178,8 @@ _DEFAULT_WHITELIST = frozenset(
     }
 )
 
-_SENSITIVE_PATTERNS = re.compile(
-    r"(?:^|[_-])(?:API[_-]?KEY|API[_-]?SECRET|ACCESS[_-]?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|"
-    r"CREDENTIALS|SECRET[_-]?KEY|DSN|CONNECTION[_-]?STRING)(?:$|[_-])",
-    re.IGNORECASE,
-)
-
-_SENSITIVE_EXACT = frozenset(
-    {
-        "ANTHROPIC_API_KEY",
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-        "AZURE_CONNECTION_STRING",
-        "AZURE_STORAGE_CONNECTION_STRING",
-        "DATABASE_URL",
-        "DATABASE_URL_PRIMARY",
-        "DATABASE_URL_REPLICA",
-        "DB_URL",
-        "DEEPSEEK_API_KEY",
-        "ELASTICSEARCH_URL",
-        "GCP_CREDENTIALS",
-        "GOOGLE_APPLICATION_CREDENTIALS",
-        "MCP_BASH_TOKEN",
-        "MCP_FS_TOKEN",
-        "OPENAI_API_KEY",
-        "OPENROUTER_API_KEY",
-        "API_KEY",
-        "TOKEN",
-        "PASSWORD",
-        "SECRET",
-        "DSN",
-        "OPENSEARCH_URL",
-        "RABBITMQ_URL",
-        "REDIS_URL",
-        "REDISCLOUD_URL",
-        "SENTRY_DSN",
-        "TAVILY_API_KEY",
-    }
-)
-
-# Hard red line: refused even with --trust. Irreversible disk/boot/backup
-# destruction, mounting, and privilege escalation — no trust level lets these
-# through.
+# Hard red line: refused unconditionally. Irreversible disk/boot/backup
+# destruction, mounting, and privilege escalation.
 _HARD_RED_LINE = [
     "bcdedit",
     "bootcfg",
@@ -249,7 +199,7 @@ _HARD_RED_LINE_COMMAND_NAMES = frozenset(
         # pattern form ("cipher /w") is defeated by the cipher.exe / full-path
         # invocations. Ban the command name outright so every form is refused;
         # this also blocks non-wipe cipher modes, an acceptable cost for a red
-        # line that must hold even under --trust.
+        # line that must hold unconditionally.
         "cipher",
         "diskpart",
         "format",
@@ -282,18 +232,19 @@ _OUTPUT_POLL_SECONDS = 0.05
 _TERMINATION_GRACE_SECONDS = 5
 
 
-def _is_sensitive(name: str) -> bool:
-    if name in _SENSITIVE_EXACT:
-        return True
-    return bool(_SENSITIVE_PATTERNS.search(name))
-
-
 def _build_env(cwd: str, runtime_dir: str | None = None) -> dict[str, str]:
     state = _state_var.get()
     if state.minimal_env:
         env = {k: v for k, v in os.environ.items() if k.upper() in _DEFAULT_WHITELIST or k in state.env_allow}
     else:
-        env = {k: v for k, v in os.environ.items() if not _is_sensitive(k.upper())}
+        # This server is host-only, and host mode inherits the full user
+        # environment: env filtering is not a security boundary (any approved
+        # command can read .env anyway), and stripping DATABASE_URL/*_TOKEN
+        # style dev config silently breaks real workflows. Opt into
+        # restriction with minimal_env. The cost: secrets can reach LLM
+        # context via commands like `set` — per-command approval remains the
+        # real control.
+        env = dict(os.environ)
 
     env["PWD"] = cwd
     runtime_dir = runtime_dir or tempfile.gettempdir()
@@ -396,12 +347,10 @@ def _is_safe_device_token(token: str) -> bool:
 
 
 def _check_environment_expansion(token: str) -> None:
+    # Legacy path-checker behavior: static path analysis cannot resolve runtime
+    # expansion. The execution entrypoint no longer calls this workspace path
+    # guard.
     if not (re.search(r"%[^%]+%", token) or "$env:" in token.lower()):
-        return
-    # Legacy path-checker behavior: trust allows environment expansion because
-    # static path analysis cannot resolve runtime expansion. The execution
-    # entrypoint no longer calls this workspace path guard.
-    if _state_var.get().trust:
         return
     raise ValueError(f"environment-variable path expansion is not allowed: {token}")
 
@@ -803,6 +752,9 @@ class _BackgroundTask:
     log_path: str
     task_dir: str
     read_offset: int = 0
+    # Run that created the task. Empty when created outside a tool execution
+    # context (direct embedding/tests); such tasks stay unrestricted.
+    owner_run_id: str = ""
 
 
 # Background tasks outlive the single call that launched them, so they live in a
@@ -833,6 +785,20 @@ def _task_status(task: _BackgroundTask) -> str:
     return "running" if code is None else f"exited with code {code}"
 
 
+def _check_task_owner(task: _BackgroundTask) -> str | None:
+    """Return an error message when the caller cannot prove task ownership.
+
+    The registry is process-wide, so without this check any caller holding a
+    task id could reach tasks another run started.
+    """
+    if not task.owner_run_id:
+        return None
+    ctx = get_tool_execution_context()
+    if ctx is None or ctx.run_id != task.owner_run_id:
+        return f"Error: background task '{task.task_id}' belongs to another run."
+    return None
+
+
 def _run_background(command: str, state: _ExecutionState) -> str:
     task_id = uuid.uuid4().hex[:12]
     task_dir = os.path.join(_background_root(), task_id)
@@ -861,7 +827,15 @@ def _run_background(command: str, state: _ExecutionState) -> str:
     except Exception as exc:
         shutil.rmtree(task_dir, ignore_errors=True)
         return f"Error: {exc}"
-    _background_tasks[task_id] = _BackgroundTask(task_id, command, proc, log_path, task_dir)
+    ctx = get_tool_execution_context()
+    _background_tasks[task_id] = _BackgroundTask(
+        task_id,
+        command,
+        proc,
+        log_path,
+        task_dir,
+        owner_run_id=ctx.run_id if ctx is not None else "",
+    )
     return (
         f"[started background task '{task_id}']\n"
         f"command: {command}\n"
@@ -879,6 +853,9 @@ def shell_output(task_id: str) -> str | ToolResult:
     task = _background_tasks.get(task_id)
     if task is None:
         return f"Error: unknown background task '{task_id}'"
+    owner_error = _check_task_owner(task)
+    if owner_error is not None:
+        return owner_error
     try:
         with open(task.log_path, encoding="utf-8", errors="replace") as log_file:
             log_file.seek(task.read_offset)
@@ -903,6 +880,9 @@ def shell_kill(task_id: str) -> str:
     task = _background_tasks.get(task_id)
     if task is None:
         return f"Error: unknown background task '{task_id}'"
+    owner_error = _check_task_owner(task)
+    if owner_error is not None:
+        return owner_error
     _terminate_process_tree(task.proc)
     _wait_after_terminate(task.proc)
     code = task.proc.poll()

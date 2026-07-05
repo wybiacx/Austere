@@ -9,6 +9,11 @@ Structure::
     {
       "active": {"provider": "<alias>", "model": "<alias>"},
       "llm_user_agent": "austere/0.1",
+      "safety_review": {
+        "provider": "<alias>",
+        "model": "<alias>",
+        "timeout_seconds": 12
+      },
       "providers": {
         "<alias>": {
           "type": "chat_completions|anthropic_messages|openai_responses",
@@ -51,6 +56,7 @@ __all__ = [
     "DEFAULT_SETTINGS_PATH",
     "ModelEntry",
     "ProviderEntry",
+    "SafetyReviewEntry",
     "Settings",
     "SettingsError",
     "load_settings",
@@ -101,11 +107,26 @@ class ProviderEntry:
 
 
 @dataclass(frozen=True)
+class SafetyReviewEntry:
+    """Reviewer model for the ``fs_auto_safety`` approval mode.
+
+    ``provider``/``model`` reference aliases the same way ``active`` does.
+    When the section is absent the reviewer falls back to the main session
+    model configuration.
+    """
+
+    provider: str
+    model: str | None = None
+    timeout_seconds: float | None = None
+
+
+@dataclass(frozen=True)
 class Settings:
     providers: dict[str, ProviderEntry] = field(default_factory=dict)
     active_provider: str | None = None
     active_model: str | None = None
     llm_user_agent: str | None = None
+    safety_review: SafetyReviewEntry | None = None
 
     def provider(self, alias: str) -> ProviderEntry | None:
         return self.providers.get(alias)
@@ -138,6 +159,7 @@ def load_settings(path: Path | str | None = None) -> Settings | None:
         llm_user_agent=_opt_str(
             raw.get("llm_user_agent"), "llm_user_agent", settings_path
         ),
+        safety_review=_parse_safety_review(raw.get("safety_review"), providers, settings_path),
     )
 
 
@@ -273,6 +295,48 @@ def _parse_active(
                 f"active.model '{model}' is not defined under provider '{provider}' in {settings_path}"
             )
     return provider, model
+
+
+def _parse_safety_review(
+    raw: object, providers: dict[str, ProviderEntry], settings_path: Path
+) -> SafetyReviewEntry | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise SettingsError(f"'safety_review' in {settings_path} must be an object")
+
+    provider = _opt_str(raw.get("provider"), "safety_review.provider", settings_path)
+    if not provider:
+        raise SettingsError(
+            f"'safety_review' in {settings_path} requires a non-empty 'provider'"
+        )
+    if provider not in providers and provider.lower() not in BUILTIN_PROVIDER_PRESETS:
+        raise SettingsError(
+            f"safety_review.provider '{provider}' is not defined under 'providers' "
+            f"and is not a built-in preset in {settings_path}"
+        )
+
+    model = _opt_str(raw.get("model"), "safety_review.model", settings_path)
+    if model is not None and provider in providers and model not in providers[provider].models:
+        raise SettingsError(
+            f"safety_review.model '{model}' is not defined under provider '{provider}' "
+            f"in {settings_path}"
+        )
+
+    timeout_raw = raw.get("timeout_seconds")
+    timeout_seconds: float | None = None
+    if timeout_raw is not None:
+        if isinstance(timeout_raw, bool) or not isinstance(timeout_raw, (int, float)):
+            raise SettingsError(
+                f"'safety_review.timeout_seconds' in {settings_path} must be a positive number"
+            )
+        if float(timeout_raw) <= 0:
+            raise SettingsError(
+                f"'safety_review.timeout_seconds' in {settings_path} must be a positive number"
+            )
+        timeout_seconds = float(timeout_raw)
+
+    return SafetyReviewEntry(provider=provider, model=model, timeout_seconds=timeout_seconds)
 
 
 def resolve_api_key(entry: ProviderEntry) -> tuple[str | None, str]:

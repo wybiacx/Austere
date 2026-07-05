@@ -51,7 +51,7 @@ def print_banner(
     hint = Text(
         f"/help for commands {GLYPHS['label_sep']} /exit to quit "
         f"{GLYPHS['label_sep']} shift+tab approval {GLYPHS['label_sep']} ctrl+l clears input "
-        f"{GLYPHS['label_sep']} ctrl+j newline {GLYPHS['label_sep']} esc stop/retract",
+        f"{GLYPHS['label_sep']} ctrl+j newline {GLYPHS['label_sep']} esc/ctrl+c stop {GLYPHS['label_sep']} esc retract",
         style="muted",
     )
 
@@ -83,7 +83,7 @@ def print_help() -> None:
         ("/resume [id|latest]", "load a run; continue if executable"),
         ("/delete-run <id>", "delete a saved run snapshot"),
         ("/prune-runs --done", "delete completed run snapshots"),
-        ("/approval", "cycle approval mode: manual / fs auto / auto (shift+tab)"),
+        ("/approval", "cycle approval mode: manual / fs auto / fs auto+safety / auto (shift+tab)"),
     ]
     console.print()
     console.print(section_rule("commands"))

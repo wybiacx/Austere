@@ -8,7 +8,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -18,9 +18,8 @@ from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.history_metadata import HistoryMetadata, plan_internal_metadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
-from austere.core.llm import LLMFactory, LLMRecordingConfig, ModelRouter, SingleModelRouter
-from austere.core.llm.messages import llm_message_text
-from austere.core.llm.recording import ChatCompletionsRecordingLLM, default_llm_kwargs
+from austere.core.llm import LLMFactory, ModelRouter, SingleModelRouter
+from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
 from austere.core.persistence import (
     GraphMetadata,
     IncrementalRunStore,
@@ -46,7 +45,17 @@ from austere.core.runtime.human import (
     mark_human_input_ready,
 )
 from austere.core.runtime.interrupts import InterruptStateKey
-from austere.core.runtime.plan import init_plan_state, mark_plan_canceled
+from austere.core.runtime.plan import (
+    PLAN_MODE_EXITED_MARKER,
+    clear_plan_entry_request,
+    clear_plan_entry_used,
+    has_plan_entry_request,
+    init_plan_state,
+    is_plan_active,
+    mark_plan_canceled,
+    mark_plan_entry_used,
+    request_plan_entry,
+)
 from austere.core.runtime.rollback import RollbackPreview, RollbackResult, apply_rollback, build_rollback_preview
 from austere.core.runtime.run import Run
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
@@ -74,6 +83,11 @@ from austere.core.tools.flow.journal import (
     ToolInvocationStatus,
 )
 from austere.core.tools.flow.policy import PolicyDecision, PolicySet, build_default_tool_policy
+from austere.core.tools.flow.safety_review import (
+    DEFAULT_SAFETY_REVIEW_TIMEOUT_SECONDS,
+    CommandSafetyReviewer,
+)
+from austere.core.tools.implementations.plan_mode import ENTER_PLAN_MODE_TOOL, plan_mode_tool_instruction
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
@@ -89,7 +103,21 @@ from austere.core.tools.providers.composite import CompositeToolProvider
 
 logger = logging.getLogger(__name__)
 _DEFAULT_CANCEL_REASON = "interrupted before execution"
-_EXECUTION_MCP_SERVERS = frozenset({"bash", "shell"})
+
+
+def _plan_mode_exited_notice() -> LLMMessage:
+    return LLMMessage(
+        role="user",
+        content=[
+            TextBlock(
+                f"{PLAN_MODE_EXITED_MARKER} The pending plan was canceled because the user "
+                "redirected with new input. Respond to the new input in normal execution "
+                "mode; do not execute the canceled plan unless the user explicitly asks."
+            )
+        ],
+    )
+
+
 RESUME_GRAPH_KEY = "resume_graph"
 _LEGACY_ACTIVE_GRAPH_KEY = "active_graph"
 MANUAL_COMPACT_GRAPH = "manual_compact"
@@ -102,14 +130,13 @@ _PRE_START_TOOL_STATUSES = frozenset(
     }
 )
 
+
 @dataclass
 class AgentRuntimeV2:
     llm_config: dict
     tool_mode: str = "host"
     mcp_mode: str | None = None
     mcp_workspace: list[str] | None = None
-    tool_trust: bool = False
-    mcp_trust: bool | None = None
     max_auto_steps: int | None = None
     token_budget: int = 200000
     compact_threshold: float = 0.8
@@ -120,9 +147,13 @@ class AgentRuntimeV2:
     # Optional subset of the assembled tool surface. When set, the LLM only sees
     # the surviving tools (see FilteredToolProvider). None = full tool set.
     tool_selection: ToolSelection | None = None
+    # Register the enter_plan_mode tool so the agent can request plan mode on
+    # its own. Headless assembly disables it by default: the deny interaction
+    # port cancels plan review, so an unattended run entering plan mode would
+    # terminate early instead of finishing its work.
+    plan_mode_tool: bool = True
     instructions: InstructionBundle | None = None
     instruction_cwd: str | Path | None = None
-    llm_recording: LLMRecordingConfig | None = None
     autosave: bool = False
     run_store_path: str | Path = field(default_factory=lambda: Path.home() / ".austere")
     memory_enabled: bool = True
@@ -130,6 +161,14 @@ class AgentRuntimeV2:
     run_store: RunStore | None = None
     tool_journal: ToolInvocationJournal | None = None
     resume_command_base: tuple[str, ...] = ("austere",)
+    # Reviewer model for fs_auto_safety mode. Accepts a resolved config dict or
+    # a zero-arg callable resolved lazily on first review, so a missing
+    # reviewer API key degrades to `unavailable` at review time instead of
+    # failing sessions that never enter fs_auto_safety. None = fall back to the
+    # main llm_config (a separate lazily-built client instance, never
+    # self._llm).
+    safety_review_llm_config: dict | Callable[[], dict | None] | None = None
+    safety_review_timeout: float | None = None
     # PolicySet is built eagerly so the frontend can share it (e.g. Shift+Tab
     # cycling `policy.approval_mode` must update the same instance the
     # ToolExecutor consults).
@@ -142,6 +181,7 @@ class AgentRuntimeV2:
     provider: ToolProvider = field(init=False, default=None)
     executor: ToolExecutor = field(init=False, default=None)
     approval_callback: object = field(init=False, default=None)
+    _safety_reviewer: CommandSafetyReviewer | None = field(init=False, default=None)
     bash_approval_prefix_store: BashApprovalPrefixStore = field(init=False)
     tool_output_store: ToolOutputStore | None = field(init=False, default=None)
     resource_resolver: AustereResourceResolver = field(init=False)
@@ -160,8 +200,10 @@ class AgentRuntimeV2:
 
     def __post_init__(self) -> None:
         self._instruction_cwd_path = (
-            Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd()
-        ).expanduser().resolve(strict=False)
+            (Path(self.instruction_cwd) if self.instruction_cwd is not None else Path.cwd())
+            .expanduser()
+            .resolve(strict=False)
+        )
         self._workspace_roots = self._resolve_instruction_workspaces(self._instruction_cwd_path)
         self._current_project_memory_id = self._derive_project_memory_id(self._workspace_roots[0])
         self.bash_approval_prefix_store = BashApprovalPrefixStore(self._instruction_cwd_path)
@@ -212,11 +254,11 @@ class AgentRuntimeV2:
                 workspace=[str(path) for path in self._instruction_workspaces(cwd)],
                 minimal_env=self.minimal_env,
                 env_allow=self.env_allow,
-                trust=self._effective_tool_trust(),
                 readonly_roots_provider=self._filesystem_readonly_roots,
                 resource_resolver=self.resource_resolver,
                 skill_registry=self.skill_registry,
                 task_state_provider=lambda: self.run.state.data,
+                plan_state_provider=(lambda: self.run.state.data) if self.plan_mode_tool else None,
             )
         )
         providers: list[ToolProvider] = [first_party]
@@ -232,6 +274,7 @@ class AgentRuntimeV2:
             self.provider = FilteredToolProvider(composite, self.tool_selection)
         else:
             self.provider = composite
+        self._safety_reviewer = self._build_safety_reviewer()
         self.executor = ToolExecutor(
             self.provider,
             policy=self.policy,
@@ -242,6 +285,25 @@ class AgentRuntimeV2:
             checkpoint_id_provider=self.active_checkpoint_id,
             output_store=self.tool_output_store,
             display_path_mapper=self.resource_resolver.display_uri_for_path,
+            safety_reviewer=self._safety_reviewer,
+        )
+
+    def _build_safety_reviewer(self) -> CommandSafetyReviewer:
+        # Lazy factory: config resolution AND client construction both happen
+        # on the first review in fs_auto_safety mode, so a missing reviewer API
+        # key (or any resolve error) surfaces there as `unavailable` — never as
+        # a startup failure for sessions that don't use the safety tier. The
+        # fallback builds a second client from the main llm_config instead of
+        # sharing self._llm, so a review can never interleave with an in-flight
+        # session stream.
+        def _create_reviewer_llm() -> object:
+            source = self.safety_review_llm_config
+            config = source() if callable(source) else source
+            return LLMFactory.create_llm(**dict(config or self._llm_config_for_create()))
+
+        return CommandSafetyReviewer(
+            llm_factory=_create_reviewer_llm,
+            timeout_seconds=self.safety_review_timeout or DEFAULT_SAFETY_REVIEW_TIMEOUT_SECONDS,
         )
 
     def remember_bash_approval_prefix(self, invocation: ToolInvocation) -> str:
@@ -251,13 +313,9 @@ class AgentRuntimeV2:
         return saved
 
     async def close(self) -> None:
-        replay_error: Exception | None = None
-        assert_replay_complete = getattr(getattr(self, "_llm", None), "assert_replay_complete", None)
-        if assert_replay_complete is not None:
-            try:
-                assert_replay_complete()
-            except Exception as exc:
-                replay_error = exc
+        safety_reviewer = getattr(self, "_safety_reviewer", None)
+        if safety_reviewer is not None:
+            await safety_reviewer.close()
         llm_close = getattr(getattr(self, "_llm", None), "close", None)
         close = getattr(self.provider, "close", None)
         if close is None:
@@ -265,8 +323,6 @@ class AgentRuntimeV2:
                 result = llm_close()
                 if inspect.isawaitable(result):
                     await result
-            if replay_error is not None:
-                raise replay_error
             return
 
         try:
@@ -278,8 +334,6 @@ class AgentRuntimeV2:
                 result = llm_close()
                 if inspect.isawaitable(result):
                     await result
-            if replay_error is not None:
-                raise replay_error
 
     def clear_history(self) -> None:
         self.run = self._new_run()
@@ -290,30 +344,7 @@ class AgentRuntimeV2:
             self.instructions = self._resolve_runtime_instructions()
 
     def _create_llm(self) -> object:
-        recording = self.llm_recording
-        if recording is None or not recording.enabled:
-            return LLMFactory.create_llm(**self._llm_config_for_create())
-
-        provider = str(self.llm_config["provider"])
-        model_name = str(self.llm_config["model_name"])
-        kwargs = default_llm_kwargs(self.llm_config)
-        if provider not in {"deepseek", "openrouter", "chat_completions"}:
-            raise RuntimeError(f"LLM record/replay is not supported for {provider} yet")
-        if recording.mode == "replay":
-            return ChatCompletionsRecordingLLM(
-                provider=provider,
-                model_name=model_name,
-                config=recording,
-                default_kwargs=kwargs,
-            )
-
-        return ChatCompletionsRecordingLLM(
-            provider=provider,
-            model_name=model_name,
-            config=recording,
-            wrapped=LLMFactory.create_llm(**self._llm_config_for_create()),
-            default_kwargs=kwargs,
-        )
+        return LLMFactory.create_llm(**self._llm_config_for_create())
 
     def _llm_config_for_create(self) -> dict:
         config = dict(self.llm_config)
@@ -336,10 +367,25 @@ class AgentRuntimeV2:
             self.token_budget = min(self.token_budget, limit)
 
     def begin_turn(self, user_input: str, *, attachments: Sequence[AttachmentInput] | None = None) -> Run:
+        # A pending agent-initiated entry request (enter_plan_mode succeeded but
+        # the run stopped before plan_enter initialized plan state) needs the
+        # same exit notice as an active plan; capture it before the cancel
+        # helper clears it.
+        had_plan_entry_request = has_plan_entry_request(self.run.state)
         self._cancel_pending_tool_calls_before_new_input()
         awaiting_human = is_awaiting_human(self.run.state)
-        if self.run.state.data.get("plan", {}).get("active"):
+        plan_was_active = is_plan_active(self.run.state)
+        if plan_was_active:
             mark_plan_canceled(self.run.state, "redirected by ordinary user input")
+        if plan_was_active or had_plan_entry_request:
+            # Visible exit marker for the react agent: plan internals are
+            # filtered from react context, but an agent-initiated entry leaves
+            # its "Entering plan mode" tool result visible — without this
+            # notice the agent may believe it is still in plan mode.
+            self.history.append_message(
+                _plan_mode_exited_notice(),
+                metadata=HistoryMetadata(node_id="plan_exit", run_id=self.run.id, synthetic=True),
+            )
         self.clear_resume_graph()
         self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
         user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
@@ -400,6 +446,11 @@ class AgentRuntimeV2:
         # history stays legal and the model can see why its plan was cut off.
         pending = list(self.run.state.pending_tool_calls)
         self.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
+        # New user input resets the agent-initiated plan-entry state: the
+        # per-turn limit flag, and any stale entry request an interrupted turn
+        # left behind (it would misroute the next tools batch into plan mode).
+        clear_plan_entry_used(self.run.state)
+        clear_plan_entry_request(self.run.state)
         reason = self.run.state.data.pop(InterruptStateKey.CANCEL_REASON.value, None)
         if pending:
             self._record_canceled_tool_calls(pending, reason or default_reason, self._pending_tool_node_id())
@@ -712,7 +763,12 @@ class AgentRuntimeV2:
                     continue
                 unknown.append(record.tool_name)
                 continue
-            if record.risk in {RiskLevel.RUNS_CODE, RiskLevel.NETWORK, RiskLevel.DANGEROUS}:
+            if record.risk in {
+                RiskLevel.MANAGES_PROCESS,
+                RiskLevel.RUNS_CODE,
+                RiskLevel.NETWORK,
+                RiskLevel.DANGEROUS,
+            }:
                 unknown.append(record.tool_name)
                 continue
             if record.risk == RiskLevel.WRITES_FS and record.provider != "first_party":
@@ -979,23 +1035,8 @@ class AgentRuntimeV2:
     def _execution_tools_enabled(self) -> bool:
         return True
 
-    def execution_trust_active(self) -> bool:
-        """True if any effective bash/shell server runs with --trust.
-
-        Derived from the actual server args (after start() resolves default vs
-        custom configs), so it stays truthful whether trust came from the CLI
-        flag or from a hand-rolled --mcp-config. Only meaningful post-start.
-        """
-        return self._effective_tool_trust() or any(
-            config.name in _EXECUTION_MCP_SERVERS and "--trust" in (config.args or [])
-            for config in self._active_configs
-        )
-
     def _effective_tool_mode(self) -> str:
         return self.mcp_mode or self.tool_mode
-
-    def _effective_tool_trust(self) -> bool:
-        return self.tool_trust if self.mcp_trust is None else self.mcp_trust
 
     def _build_tool_journal(self) -> ToolInvocationJournal:
         if isinstance(self.run_store, SQLiteRunStore):
@@ -1022,7 +1063,7 @@ class AgentRuntimeV2:
             record for record in terminal_records if self._append_journal_observation_if_missing(record)
         ]
         current_pending_records = self._current_pending_recovered_records(recovered_records)
-        skipped_call_ids, stop_graph = self._apply_recovered_denial_controls(current_pending_records)
+        skipped_call_ids, stop_graph = self._apply_recovered_batch_controls(current_pending_records)
         terminal_call_ids = {record.tool_call_id for record in current_pending_records} | skipped_call_ids
         if terminal_call_ids:
             self.run.state.pending_tool_calls = [
@@ -1086,7 +1127,18 @@ class AgentRuntimeV2:
         except json.JSONDecodeError:
             return {"_raw": call.arguments}
 
-    def _apply_recovered_denial_controls(self, terminal_records: list[ToolInvocationRecord]) -> tuple[set[str], bool]:
+    def _apply_recovered_batch_controls(self, terminal_records: list[ToolInvocationRecord]) -> tuple[set[str], bool]:
+        """Replay journal batch/graph controls for terminal records on resume.
+
+        Covers both terminal shapes that stop a batch on the live path: denied
+        results (policy/approval/user-question) and non-denied results that
+        recorded ``continue_batch=False`` (``ToolResult.stop_batch`` on an ok
+        or error result, e.g. ``enter_plan_mode``). Without the latter, a
+        crash between the journal write and the node-boundary autosave would
+        resume the remaining same-batch calls that the live path had promised
+        to cancel.
+        """
+
         skipped_call_ids: set[str] = set()
         stop_graph = False
         pending = list(self.run.state.pending_tool_calls)
@@ -1095,6 +1147,30 @@ class AgentRuntimeV2:
         for record in sorted(terminal_records, key=lambda item: (item.node_id, item.batch_index, item.created_at)):
             if record.tool_call_id not in pending_call_ids:
                 continue
+            if (
+                record.status in (ToolInvocationStatus.COMPLETED, ToolInvocationStatus.FAILED)
+                and record.continue_batch is False
+                and record.result is not None
+                and record.result.status != "denied"
+            ):
+                if record.tool_name == ENTER_PLAN_MODE_TOOL and record.result.status == "ok":
+                    # enter_plan_mode only mutated in-memory state; a crash
+                    # before the next node-boundary autosave loses the entry
+                    # request while journal and history keep the successful
+                    # "Entering plan mode" result. Rebuild it from the journal
+                    # so resume still routes into plan_enter.
+                    task = record.arguments.get("task")
+                    if isinstance(task, str) and task.strip() and request_plan_entry(self.run.state, task.strip()):
+                        mark_plan_entry_used(self.run.state)
+                remaining = self._pending_calls_after_record(pending, record)
+                for call in remaining:
+                    if call.id in terminal_call_ids or call.id in skipped_call_ids:
+                        continue
+                    self._record_batch_stopped_call(call, record.node_id, record.tool_name)
+                    skipped_call_ids.add(call.id)
+                if record.continue_graph is False:
+                    stop_graph = True
+                break
             if record.status != ToolInvocationStatus.DENIED:
                 continue
             if record.result is None or record.result.status != "denied":
@@ -1155,6 +1231,33 @@ class AgentRuntimeV2:
             metadata=self._pending_tool_metadata(node_id).merge(HistoryMetadata(recovered_from_journal=True)),
         )
 
+    def _record_batch_stopped_call(self, call: ToolCall, node_id: str, stopping_tool: str) -> None:
+        """Mirror of ToolNode's live-path cancellation for a recovered batch stop."""
+
+        try:
+            arguments = json.loads(call.arguments or "{}")
+        except json.JSONDecodeError:
+            arguments = {"_raw": call.arguments}
+        reason = f"'{stopping_tool}' stopped the tool batch"
+        observation = ToolObservation(
+            tool_call_id=call.id,
+            tool_name=call.name,
+            arguments=arguments,
+            result=ToolResult(
+                status="denied",
+                text=f"Tool execution was canceled: {reason}",
+                termination=ToolTermination(
+                    kind=ToolTerminationKind.CANCELED,
+                    reason=reason,
+                    canceled_by="runtime",
+                ),
+            ),
+        )
+        self.run.history.append_tool_observation(
+            observation,
+            metadata=self._pending_tool_metadata(node_id).merge(HistoryMetadata(recovered_from_journal=True)),
+        )
+
     def _mark_recovered_stop_after_batch(self, node_id: str) -> None:
         node_ids = self.run.state.data.get(RECOVERED_TOOL_STOP_AFTER_BATCH_KEY)
         if not isinstance(node_ids, list):
@@ -1195,12 +1298,17 @@ class AgentRuntimeV2:
         Filesystem writes, shell, and web tools are denied in plan mode, so
         their usage guidance must stay out of the shared ``instruction_layers``
         (which the planner receives) and be appended to the react context only.
+        The enter_plan_mode guidance follows the same rule: the planner never
+        sees that tool, and it is only injected when the tool is registered.
         Skipped for caller-owned instruction bundles, matching runtime-owned
         instruction handling.
         """
         if not self._runtime_owned_instructions:
             return ()
-        return tuple(source.to_prompt_layer() for source in react_execution_tool_instruction_sources())
+        sources = list(react_execution_tool_instruction_sources())
+        if self.plan_mode_tool:
+            sources.append(plan_mode_tool_instruction())
+        return tuple(source.to_prompt_layer() for source in sources)
 
     def build_context_builders(self) -> tuple[AdaptiveHistoryBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()

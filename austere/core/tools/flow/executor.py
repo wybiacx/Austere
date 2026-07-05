@@ -10,6 +10,7 @@ from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.provider import (
     RiskLevel,
+    ToolCategory,
     ToolDefinition,
     ToolProvider,
 )
@@ -20,11 +21,13 @@ from austere.core.tools.contracts.result import (
     ToolTermination,
     ToolTerminationKind,
 )
+from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdict
 from austere.core.tools.flow.approval_flow import ToolApprovalFlow
 from austere.core.tools.flow.audit_events import ToolAuditEventFactory
 from austere.core.tools.flow.journal import NullToolInvocationJournal, ToolInvocationJournal
 from austere.core.tools.flow.outcome import ToolAuditEvent, ToolAuditSink, ToolExecutionOutcome
 from austere.core.tools.flow.policy.set import (
+    ApprovalMode,
     PolicyDecision,
     PolicyResult,
     PolicySet,
@@ -32,6 +35,10 @@ from austere.core.tools.flow.policy.set import (
 )
 from austere.core.tools.flow.provider_invoker import ToolProviderInvoker
 from austere.core.tools.flow.result_preparer import ToolResultPreparer
+from austere.core.tools.flow.safety_review import (
+    LLM_SAFETY_REVIEW_SAFE_REASON,
+    CommandSafetyReviewer,
+)
 from austere.core.tools.implementations.user_question import (
     ASK_USER_QUESTION_ANSWERS_ARG,
     ASK_USER_QUESTION_TOOL,
@@ -66,6 +73,7 @@ class ToolExecutor:
         checkpoint_id_provider: Callable[[], str] | None = None,
         output_store: ToolOutputStore | None = None,
         display_path_mapper: DisplayPathMapper | None = None,
+        safety_reviewer: CommandSafetyReviewer | None = None,
     ):
         self.provider = provider
         self.policy = policy or PolicySet()
@@ -76,6 +84,7 @@ class ToolExecutor:
         self.checkpoint_id_provider = checkpoint_id_provider
         self.output_store = output_store
         self.display_path_mapper = display_path_mapper
+        self.safety_reviewer = safety_reviewer
         self.result_preparer = ToolResultPreparer(output_store)
         self.audit_events = ToolAuditEventFactory(self.display_arguments)
         self.approval_flow = ToolApprovalFlow(provider, self.policy, approval_callback)
@@ -183,6 +192,16 @@ class ToolExecutor:
     def _requires_user_input(self, invocation: ToolInvocation) -> bool:
         return invocation.risk == RiskLevel.USER_INPUT
 
+    def _should_safety_review(self, invocation: ToolInvocation) -> bool:
+        if self.safety_reviewer is None:
+            return False
+        if self.policy.approval_mode != ApprovalMode.FS_AUTO_SAFETY:
+            return False
+        if invocation.category != ToolCategory.EXECUTION:
+            return False
+        command = invocation.arguments.get("command")
+        return isinstance(command, str) and bool(command.strip())
+
     def evaluate_policy(self, invocation: ToolInvocation) -> PolicyResult:
         return normalize_policy_result(self.policy.decide(self._enrich_invocation(invocation)))
 
@@ -226,6 +245,14 @@ class ToolExecutor:
         auto_approved = decision.decision == PolicyDecision.REQUIRE_APPROVAL and self.policy.should_auto_approve(
             enriched_invocation
         )
+        # Computed before the policy event so the TUI can render "reviewing"
+        # instead of "review required" — a safe verdict auto-approves without
+        # any human prompt, and the event must not promise one.
+        pending_safety_review = (
+            decision.decision == PolicyDecision.REQUIRE_APPROVAL
+            and not auto_approved
+            and self._should_safety_review(enriched_invocation)
+        )
         events: list[ToolAuditEvent] = []
         self._record(
             events,
@@ -235,6 +262,7 @@ class ToolExecutor:
                 decision,
                 auto_approved=auto_approved,
                 approval_mode=self.policy.approval_mode.value,
+                pending_safety_review=pending_safety_review,
             ),
         )
         if decision.decision == PolicyDecision.DENY:
@@ -293,10 +321,35 @@ class ToolExecutor:
             return replace(result, events=events)
 
         if decision.decision == PolicyDecision.REQUIRE_APPROVAL:
+            safety_review: SafetyReviewResult | None = None
+            safe_by_review = False
+            if pending_safety_review:
+                safety_review = await self.safety_reviewer.review(enriched_invocation)
+                self._record(
+                    events,
+                    audit,
+                    self.audit_events.safety_reviewed(
+                        enriched_invocation,
+                        safety_review,
+                        approval_mode=self.policy.approval_mode.value,
+                    ),
+                )
+                if not safety_review.unavailable and safety_review.verdict == SafetyVerdict.SAFE:
+                    # One-shot auto-approval: never touches the bash prefix
+                    # remember store or any persistent policy rule.
+                    auto_approved = True
+                    safe_by_review = True
             if auto_approved:
-                approved = ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
+                approved = ToolApprovalResult(
+                    approved=True,
+                    reason=LLM_SAFETY_REVIEW_SAFE_REASON if safe_by_review else "",
+                    continue_batch=True,
+                    continue_graph=True,
+                )
                 self._journal_approval_decided(invocation_journal, invocation_id, approved)
             else:
+                if safety_review is not None:
+                    approval_invocation = replace(approval_invocation, safety_review=safety_review)
                 self._journal_approval_required(invocation_journal, invocation_id)
                 self._record(
                     events,
@@ -333,11 +386,15 @@ class ToolExecutor:
             audit=audit,
             invocation_id=invocation_id,
         )
+        # A successful result may request a batch stop (ToolResult.stop_batch,
+        # e.g. enter_plan_mode): the tool node cancels the remaining calls so
+        # nothing executes between the request and its handoff.
+        continue_batch = not result.stop_batch
         self._journal_finished(
             invocation_journal,
             invocation_id,
             journal_result,
-            continue_batch=True,
+            continue_batch=continue_batch,
             continue_graph=True,
         )
         events.extend(invoke_events)
@@ -347,7 +404,7 @@ class ToolExecutor:
             policy=decision,
             result=result,
             events=events,
-            continue_batch=True,
+            continue_batch=continue_batch,
             continue_graph=True,
         )
 

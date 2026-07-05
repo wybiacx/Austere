@@ -147,10 +147,27 @@ def test_runtime_instruction_sources_describe_sandbox_shell_cwd(tmp_path):
 
     assert "tool mode: sandbox" in rendered
     assert "sandboxed filesystem and bash tools use isolated temporary directories" in rendered
+    assert "shell env: sensitive values filtered" in rendered
     # austere:// usage guidance is owned by filesystem tool instructions, not
     # the environment facts.
     assert "austere://" not in rendered
     assert "relative paths in filesystem tools and shell commands resolve from the current workspace" not in rendered
+
+
+def test_runtime_instruction_sources_describe_host_full_env(tmp_path):
+    sources = runtime_instruction_sources(
+        cwd=tmp_path,
+        external_mcp_enabled=False,
+        tool_mode="host",
+        workspaces=[tmp_path],
+        minimal_env=False,
+        execution_tools_enabled=True,
+    )
+
+    rendered = "\n".join(source.content for source in sources)
+
+    assert "shell env: inherited from the user environment" in rendered
+    assert "sensitive values filtered" not in rendered
 
 
 def test_runtime_instruction_sources_omit_shell_env_without_execution_tools(tmp_path):

@@ -66,7 +66,7 @@ user input
 
 ReAct 的普通最终回复会进入 `human` pause，而不是 graph completion。`HumanNode` 在没有新用户输入时写入 `awaiting_human` 并返回 `NodeResult(pause=True)`；GraphEngine 记录 `RUN_PAUSED`，snapshot 中保持 `done=false`、`current_node="human"`。下一条普通用户消息由 `AgentRuntimeV2.begin_turn()` 写入 history，并把 `human_input_ready` 标记为 true，使 graph 从 `human -> gate` 继续。
 
-plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；planner 可通过 `ask_user_question` 工具请求必要用户决策，回答作为 tool observation 回到 `plan_draft`，再生成计划并停在 `plan_review` 等待用户 review（经 `UserInteractionPort.request_plan_review`）。不存在独立的 plan clarify node 或 `request_plan_clarification` 回调。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。
+plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；agent 也可在 ReAct 回合内经 `enter_plan_mode` 工具走 `plan_enter` 节点进入同一 planner 循环（见 Plannable ReAct graph 一节）；planner 可通过 `ask_user_question` 工具请求必要用户决策，回答作为 tool observation 回到 `plan_draft`，再生成计划并停在 `plan_review` 等待用户 review（经 `UserInteractionPort.request_plan_review`）。不存在独立的 plan clarify node 或 `request_plan_clarification` 回调。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。所有从 plan 模式交还控制权给 ReAct 的消息都以 `PLAN_MODE_EXITED_MARKER`（`[plan mode exited]`）开头——approve/cancel 的 review handoff 如此，`begin_turn` 重定向取消 active plan、或丢弃一个未被消费的 `enter_plan_mode` 请求（成功进入请求后 run 在 `plan_enter` 之前停止）时，也会追加一条带标记的 synthetic user 消息（`node_id="plan_exit"`）；deferred 不是退出，不带标记。没有这个标记，react agent（尤其经 `enter_plan_mode` 进入后，其 "Entering plan mode" 工具结果仍留在 react 上下文里）可能误以为自己仍在 plan 模式中。
 
 用户主动停止当前轮的信号由具体 adapter 转成 `StopSignal`，REPL 调用 `AgentSession.request_stop()`。`AgentSession` 写入 `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` 并取消当前 active task。其中 `USER_STOP_REQUESTED` 是进程内 transient 信号，在 `RunState` 序列化边界（`_encode_run_state` 经 `TRANSIENT_STATE_KEYS`）被剥离、绝不持久化，避免 resume 触发一个从未发生的 stop；`CANCEL_REASON` 则持久化，供下次 `begin_turn()` 解释未匹配的 pending tool calls。`LLMNode` 在流式生成阶段被取消时保存 partial assistant message 和 interrupted metadata；`ToolNode` 在工具阶段被取消时保留已完成 observation，并把当前/剩余工具调用记录为 denied/canceled observation。core 只依赖 `austere.core.runtime.interrupts` 中的 `StrEnum`，不认识 Esc、prompt_toolkit 或任何 TUI 细节。
 
@@ -104,7 +104,7 @@ human -> gate
 
 ## Plannable ReAct graph
 
-`build_plannable_react_graph()` 在 ReAct 图外接一个 planner 子图。普通对话仍从 `gate` 进入；`@planner <task>` 和 `/plan <task>` 从 `plan_draft` 进入。
+`build_plannable_react_graph()` 在 ReAct 图外接一个 planner 子图。普通对话仍从 `gate` 进入；`@planner <task>` 和 `/plan <task>` 从 `plan_draft` 进入；agent 也可以在 ReAct 回合中调用 `enter_plan_mode(task)` 工具自主请求进入 planner(见下)。
 
 ```text
 plan_draft -> [plan_tools | plan_review]
@@ -112,12 +112,16 @@ plan_tools -> plan_draft
 plan_review -> [gate | plan_draft | stop]
 gate -> [llm | compact]
 llm -> [tools | human]
-tools/compact/human -> gate
+tools -> [plan_enter | human | gate]
+plan_enter -> plan_draft
+compact/human -> gate
 ```
 
 `PlanDraftNode` 使用 `LLMStructNode`、planner system prompt、runtime instruction layers 和专用 context builder；`LLMStructNode` 缓冲 planner 正文直到节点完成，不向 UI 流式输出 draft body，也不为该次调用附加 JSON `response_format`。planner 有 tool call 时进入 `plan_tools`；无 tool call 且输出非空时，输出文本就是直接 Markdown plan，并送到 review。需要用户决策或偏好时，planner 调用 `ask_user_question`，由 tool observation 回到 `plan_draft` 继续生成或修订计划。planner context 会先把最近一次 `plan_request` 之前的可见 history 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`，因此已有 summary 时使用 latest summary + 之后的消息/工具结果），去掉其中的 ReAct system message 后，再投影当前 plan loop 的 planner request、draft/review feedback 以及 `plan_tools` observation。带 `plan_internal=True` 且没有 `react_context=True` 的旧 planner 记录不会进入这个前置上下文。
 
 `PlanToolNode` 复用 `ToolNode`，executor 包装 runtime provider 为 planning provider：只允许 `RiskLevel.SAFE`、`RiskLevel.READS_FS` 和 `RiskLevel.USER_INPUT` 工具出现在 schema 中，也只允许这些工具被 invoke。允许的工具仍继续经过原始 `PolicySet`；`USER_INPUT` 工具必须走用户问题回调，不会被 auto approval 跳过。用户取消或缺少 UI 时，`ask_user_question` 返回 denied observation 并按工具执行控制停止当前 graph。
+
+`PlanEnterNode` 是 agent 自主进入 planner 的过渡节点。`enter_plan_mode(task)` 工具(SAFE,`ToolPlanning(available=False)`,planner 只读视图永远看不到它)只把 task 写入 `RunState.data` 的 `plan_enter_request` 键;plannable 图**替换**了继承自 ReAct 的 tools 路由——`approval_canceled` 优先回 `human` 并清除请求键,否则检测到请求键路由到 `plan_enter`。`plan_enter` 弹出请求、在图中途补齐 `begin_plan_turn` 在回合边界做的两笔:追加 `node_id="plan_request"`、`plan_internal=True` 的锚点消息(经 `NodeResult.message_metadata` 覆盖引擎基底 metadata),再 `init_plan_state`,然后沿普通边进入 `plan_draft`。已在 plan 中调用工具会 denied;工具返回的所有结果——成功、denied、空 task 的 error——都带 `ToolResult.stop_batch=True`(瞬态控制流字段,codec 不持久化),executor 将其映射为 `continue_batch=False`,`ToolNode` 取消同批剩余 tool calls(成功/error 路径 CANCELED termination,denied 路径 SKIPPED_AFTER_DENIAL)——工具描述承诺"该工具返回的每个结果都会取消其后批量调用":模型可能据此把副作用调用批在 enter_plan_mode 之后,denied 或空 task 都不能放行它们。"进入计划审查前不再执行任何东西"因此是机械保证而非提示词约定。承诺之外的唯一路径是 raw 参数 JSON 解析失败:`ToolNode` 在进入 provider 之前就合成 error 观察(不经 journal),与所有工具一致不停批——所以描述和指令层都要求单独调用该工具、不要批其他调用。该保证覆盖崩溃恢复:journal 落库 `continue_batch=False` 后、节点边界 autosave 前崩溃时,`_apply_recovered_batch_controls` 会识别任何非 denied 的 `continue_batch=False` 终态记录(COMPLETED/FAILED),像正常路径一样为同批剩余 pending calls 写入 CANCELED 恢复观察并清空 pending;成功记录还会从 journal 的 `task` 参数重建工具写入的内存状态(`plan_enter_request` 与 used 标志随未持久化的 RunState 丢失)——resume 后 tools 路由仍进入 `plan_enter`,不依赖 LLM 从可见的 ok 观察中自行察觉 plan 其实没有进入。denied 记录则按 journal 的 `continue_batch=False` 走既有 denial 回放,跳过同批剩余调用。工具注册由装配层的 `plan_state_provider` 决定:CLI runtime 默认传入,headless 装配默认不注册(`HeadlessRuntimeConfig.plan_mode_tool=False`)——deny interaction port 会把 review 直接 cancel,自动进 plan 等于让无人值守 run 提前终止。防滥用是双层机械闸 + 软引导:每用户回合最多自动进入一次(工具接受请求时置位 `plan_enter_used_this_turn`,重入 denied,`begin_turn`/`begin_plan_turn` 在下一次用户输入时清除,同时丢弃未被消费的陈旧请求键(`begin_turn` 丢弃时追加 `[plan mode exited]` 通知);该标志随快照持久化,回合中途 resume 仍受限),CLI `--no-auto-plan` 可整体关闭该工具(`/plan`、`@planner` 不受影响),其上是工具描述 + 仅注入 ReAct 上下文的指令层;出口的 plan review 闸门保留人的最终决定权。TUI 在 `plan_enter` 的 `NODE_STARTED` 上打一行进入痕迹。
 
 `PlanReviewNode` 通过 `UserInteractionPort.request_plan_review()` 请求用户审阅：
 
@@ -158,9 +162,9 @@ LLM stream chunks
 
 1. 根据 `PolicySet` 做 allow / deny / require approval。
 2. deny 时返回 synthetic denied result，不调用 provider。
-3. require approval 时，先看 `PolicySet.approval_mode`：`auto` 直接视为已批准；`fs_auto` 只对 `READS_FS` / `WRITES_FS` 短路批准；否则才调用 approval callback。
+3. require approval 时，先看 `PolicySet.approval_mode`：`auto` 直接视为已批准；`fs_auto` / `fs_auto_safety` 只对 `READS_FS` / `WRITES_FS` 短路批准；`fs_auto_safety` 额外对带 `command` 参数的 EXECUTION 工具做一次 LLM 安全审查（`CommandSafetyReviewer`）——`safe` 一次性放行（journal 理由 `llm_safety_review:safe`），`uncertain` / `dangerous` / 审查不可用则把 verdict 瞬态挂到 invocation 上走 approval callback；否则才调用 approval callback。
 4. approval allow 后调用 provider。
-5. 发出 invocation started/completed/failed audit event。
+5. 发出 invocation started/completed/failed audit event（安全审查另发 `SAFETY_REVIEWED`）。
 
 默认 app policy 对以下风险工具要求审批：
 
@@ -169,7 +173,7 @@ LLM stream chunks
 - `NETWORK`
 - `DANGEROUS`
 
-`PolicySet.approval_mode` 是 session-level override，由 `AgentSession`（响应 Terminal Shift+Tab、`/approval` 命令）在 `manual` / `fs_auto` / `auto` 间切换，adapter 只请求 session 切换。executor 和 session 共享同一 `PolicySet` 实例，因此切换即时生效，不需要 UI 全局变量。
+`PolicySet.approval_mode` 是 session-level override，由 `AgentSession`（响应 Terminal Shift+Tab、`/approval` 命令）在 `manual` / `fs_auto` / `fs_auto_safety` / `auto` 间循环切换，adapter 只请求 session 切换。executor 和 session 共享同一 `PolicySet` 实例，因此切换即时生效，不需要 UI 全局变量。
 
 用户问题和 plan review 不等于普通工具 auto-approve。`RiskLevel.USER_INPUT` 工具不绑定 Shift+Tab auto approve，必须走 user question callback；`DenyUserInteractionPort` 会拒绝用户问题，并让 plan review 默认 cancel，避免无 UI 场景自动执行未审阅计划。因此无人值守（headless）场景通常用 `tool_selection` 在 listing 层去掉 `ask_user_question`（见下），否则 agent 一旦提问就会因 `USER_INPUT` 永不被 auto approve 而卡住整个 run。
 
@@ -242,7 +246,7 @@ definition metadata 带入 `ToolInvocation.metadata`，`ToolResultPreparer` 再�
 capability 决定是否保存完整输出、截断 context 文本，并剥离
 `web_fetch_full_content` / `web_fetch_content_truncated` 这类内部 metadata。
 
-执行工具除前台同步执行外，还支持 `run_in_background`：立即返回 task id 而不阻塞，由 `bash_output` / `shell_output`（`READS_FS`，读增量日志和状态）和 `bash_kill` / `shell_kill`（`RUNS_CODE`，停止任务）管理。后台任务登记在模块级 registry，日志目录在进程退出（`atexit`）或确认 kill 后回收；确认 kill 指进程 `poll()` 已返回退出码，still-terminating 的任务会保留以便重试/查看/兜底回收。后台进程去掉 CPU 时间 rlimit（否则会误杀 CPU 密集的长任务）并强制 `PYTHONUNBUFFERED=1`。`LocalToolProvider.invoke` 通过 `asyncio.to_thread` 把同步工具放到事件循环外执行，长命令不会阻塞 loop（用户停止信号保持可响应），async 工具仍在 loop 上运行；前台命令超时会返回已捕获的部分输出。
+执行工具除前台同步执行外，还支持 `run_in_background`：立即返回 task id 而不阻塞，由 `bash_output` / `shell_output`（`READS_FS`，读增量日志和状态）和 `bash_kill` / `shell_kill`（`MANAGES_PROCESS` 免审批，非只读：不进 planner，回滚审计计为未知副作用）管理。后台任务创建时从工具执行上下文记录 owner run id，output/kill 对归属其它 run 的任务一律拒绝（无上下文创建的任务不受限，兼容直连嵌入）。后台任务登记在模块级 registry，日志目录在进程退出（`atexit`）或确认 kill 后回收；确认 kill 指进程 `poll()` 已返回退出码，still-terminating 的任务会保留以便重试/查看/兜底回收。后台进程去掉 CPU 时间 rlimit（否则会误杀 CPU 密集的长任务）并强制 `PYTHONUNBUFFERED=1`。`LocalToolProvider.invoke` 通过 `asyncio.to_thread` 把同步工具放到事件循环外执行，长命令不会阻塞 loop（用户停止信号保持可响应），async 工具仍在 loop 上运行；前台命令超时会返回已捕获的部分输出。
 
 ## Artifacts
 
@@ -311,7 +315,8 @@ Rollback checkpoint 是面向用户撤销的独立时间线，不是 graph resum
 - `THINKING_DELTA`：显示 spinner；如果已经开始 streaming，不打断可见 markdown buffer。
 - `TOOL_CALL_STARTED` / `TOOL_CALL_COMPLETED` / `TOOL_DENIED`：走 tool renderer registry。
 - `POLICY_DECIDED(allow)`：静默。
-- `POLICY_DECIDED(require_approval|deny)`：渲染 policy 提示。
+- `POLICY_DECIDED(require_approval|deny)`：渲染 policy 提示；`require_approval` 且 payload 带 `pending_safety_review=true` 时改为渲染一行"审查中"（`safety · <tool> · reviewing command…`）而不是 "review required"——safe verdict 会自动放行、不会出现审批面板，事件不能承诺一个可能不发生的人工审批。
+- `SAFETY_REVIEWED(safe)`：渲染一行自动放行痕迹（`safety · <tool> · safe · auto approved (<model>)`）；其余 verdict 静默——审批面板本身会展示 verdict/categories/evidence，避免重复。
 - `APPROVAL_REQUIRED` / `TOOL_INVOCATION_*`：默认静默，避免和 policy/tool call 展示重复。
 - `CONTENT`：不渲染，避免重复打印。
 - `RUN_PAUSED` / `RUN_COMPLETED`：收尾 streaming display。
@@ -323,7 +328,7 @@ Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果�
 first-party POSIX `bash` execution toolset 有两种模式：
 
 - `sandbox`：临时工作目录、受限 env、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程组清理、bounded timeout cleanup，并要求 `unshare --net` 做网络 namespace 隔离。
-- `host`：以第一个 workspace 为 cwd，过滤敏感 env，使用命令 blocklist、rm 目标检查、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、bounded timeout cleanup 和输出截断。
+- `host`：以第一个 workspace 为 cwd，完全继承用户环境变量（env 过滤不是安全边界——被批准的命令本就能读 `.env`，剥掉 `DATABASE_URL`/`*_TOKEN` 类开发配置只会静默弄坏真实工作流；代价是 `env` 之类命令可能把秘密带进 LLM 上下文，真正的防线仍是逐命令人工审批。需要收紧用 `--minimal-env` + `--env-allow`），使用命令 blocklist、rm 目标检查、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、bounded timeout cleanup 和输出截断。
 
 如果 sandbox 模式找不到 `unshare`，工具配置会失败。这是故意的：sandbox 模式不能静默降级成普通 shell。
 
@@ -331,17 +336,15 @@ first-party POSIX `bash` execution toolset 有两种模式：
 
 stdout/stderr 不直接挂在 subprocess PIPE 上等待 EOF，而是写入 runtime 临时文件，shell wrapper 退出后由 toolset 读取并截断。这样 `cmd &` / `command &` 启动的后台任务如果继承了输出句柄，也不会让工具一直等待 EOF；后台任务可在 wrapper 正常退出后继续运行。需要稳定查看输出时，应显式重定向到 workspace 内日志文件，例如 `> server.log 2>&1`。timeout 仍作用于 shell wrapper，超时路径继续负责清理 POSIX 进程组或 Windows 进程树。
 
-### 命令 blocklist 与 `--trust`
+### 命令 blocklist
 
-bash/shell 的命令 blocklist 只保留 `_HARD_RED_LINE`：无条件拒绝，`--trust` 也不放开。涵盖不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置。当 `.exe` / `.com` / 全路径 / 引号变形可能绕过纯模式匹配时，红线按**归一化命令名**匹配（`_normalize_command_name` 会剥 `.com/.exe/.cmd/.bat/.ps1` 并取 basename），所以 `format.com C:`、`C:\Windows\System32\cipher.exe /w` 等都会命中。
+bash/shell 的命令 blocklist 只保留 `_HARD_RED_LINE`：无条件拒绝。涵盖不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置。当 `.exe` / `.com` / 全路径 / 引号变形可能绕过纯模式匹配时，红线按**归一化命令名**匹配（`_normalize_command_name` 会剥 `.com/.exe/.cmd/.bat/.ps1` 并取 basename），所以 `format.com C:`、`C:\Windows\System32\cipher.exe /w` 等都会命中。
 
-`--trust` 的传递链是 CLI `--trust` → `AgentRuntimeV2.tool_trust` → first-party execution provider。它**不是安全边界**：host 模式没有 OS 级隔离，因此真正的防线是逐条人工审批——务必保持审批为 manual，不可信任务用 sandbox 模式（trust 下仍保留 `unshare --net` 和隔离临时目录，限制爆炸半径）。
-
-外部 MCP execution server 的 trust 仍由用户在 config args 中显式配置。TUI 底部的 `trust` / `non-trust` 标记由 `AgentRuntimeV2.execution_trust_active()` 从 first-party execution config 和外部 MCP execution server args 推导，而不是只读 CLI flag。
+blocklist **不是安全边界**：host 模式没有 OS 级隔离，因此真正的防线是逐条人工审批——务必保持审批为 manual，不可信任务用 sandbox 模式（保留 `unshare --net` 和隔离临时目录，限制爆炸半径）。历史上的 `--trust` flag 及其 `tool_trust` 传递链、TUI 底部的 `trust` / `non-trust` 标记均已删除。
 
 ## Windows shell toolset
 
-first-party Windows `shell` execution toolset 只支持 `host` 模式，以第一个 workspace 为 cwd，过滤敏感 env，使用命令 blocklist、删除目标检查、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程树超时清理、bounded timeout cleanup 和输出截断。后端自动选择 `pwsh` / `powershell.exe` / `cmd.exe`。
+first-party Windows `shell` execution toolset 只支持 `host` 模式，以第一个 workspace 为 cwd，完全继承用户环境变量（同 POSIX host 模式；需要收紧用 `--minimal-env` + `--env-allow`），使用命令 blocklist、删除目标检查、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程树超时清理、bounded timeout cleanup 和输出截断。后端自动选择 `pwsh` / `powershell.exe` / `cmd.exe`。
 
 Windows `shell` 不支持 sandbox 模式：Windows 当前实现没有提供等价于 Linux `unshare --net` 的 OS-level 隔离，因此会显式失败而不是静默降级。
 

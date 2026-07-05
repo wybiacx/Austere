@@ -5,6 +5,7 @@ from typing import Any
 
 from austere.core.tools.contracts.preview import ToolPreview
 from austere.core.tools.contracts.provider import RiskLevel, ToolCategory, ToolOutputHandling
+from austere.core.tools.contracts.safety import SafetyReviewResult
 
 
 @dataclass(frozen=True)
@@ -22,3 +23,7 @@ class ToolInvocation:
     # Transient, approval-only: the provider's read-only preview of a mutating
     # call. Attached by ToolExecutor before the approval prompt; never persisted.
     preview: ToolPreview | None = None
+    # Transient, approval-only: the LLM safety-review verdict for execution
+    # commands in fs_auto_safety mode. Attached by ToolExecutor before the
+    # approval prompt; never persisted.
+    safety_review: SafetyReviewResult | None = None

@@ -79,6 +79,15 @@ def test_austere_cli_accepts_no_memory_and_preserves_resume_command():
     assert _resume_command_base(args) == ("austere", "--no-memory")
 
 
+def test_austere_cli_accepts_no_auto_plan_and_preserves_resume_command():
+    defaults = build_parser().parse_args([])
+    disabled = build_parser().parse_args(["--no-auto-plan"])
+
+    assert defaults.no_auto_plan is False
+    assert disabled.no_auto_plan is True
+    assert _resume_command_base(disabled) == ("austere", "--no-auto-plan")
+
+
 def test_austere_cli_compact_threshold_defaults_to_unset():
     # Default is None so resolve_runtime_settings can tell "not set on CLI" apart
     # from an explicit value; the resolved default (0.9) is applied downstream.
@@ -122,11 +131,9 @@ def test_austere_cli_rejects_removed_no_mcp_flag():
         build_parser().parse_args(["--no-mcp"])
 
 
-def test_austere_cli_accepts_trust_with_mcp_config():
-    args = build_parser().parse_args(["--trust", "--mcp-config", "mcp.servers.json"])
-
-    assert args.trust is True
-    assert args.mcp_config == "mcp.servers.json"
+def test_austere_cli_rejects_removed_trust_flag():
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["--trust"])
 
 
 def test_austere_cli_model_default_is_provider_specific():

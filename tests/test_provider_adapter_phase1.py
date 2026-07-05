@@ -7,11 +7,9 @@ import httpx
 import pytest
 
 from austere.app.config import resolve_config, resolve_model_name, resolve_token_budget
-from austere.app.runtime import AgentRuntimeV2
 from austere.app.settings_file import load_settings
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow
-from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.anthropic_messages import (
     AnthropicMessagesLLM,
@@ -32,7 +30,6 @@ from austere.core.llm.messages import (
     normalize_tools,
     serialize_llm_messages_to_openai_chat,
 )
-from austere.core.llm.recording import LLMRecordingConfig
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.llm_node import LLMNode
 from austere.core.runtime.run import Run
@@ -385,29 +382,6 @@ def test_phase1_anthropic_config_alias_is_registered(monkeypatch, tmp_path):
     assert config["api_key"] == "test-key"
     assert config["base_url"] == "https://api.anthropic.com"
     assert config["max_tokens"] == 64_000
-
-
-@pytest.mark.asyncio
-async def test_phase1_anthropic_record_replay_is_explicitly_unsupported(monkeypatch, tmp_path):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    runtime = AgentRuntimeV2(
-        llm_config={
-            "provider": "anthropic_messages",
-            "model_name": "claude-test",
-            "api_key": "replay-not-needed",
-            "base_url": "https://api.anthropic.com",
-        },
-        instructions=InstructionBundle(),
-        llm_recording=LLMRecordingConfig(
-            mode="replay",
-            fixture_name="empty",
-            fixture_dir=tmp_path,
-            strict=False,
-        ),
-    )
-
-    with pytest.raises(RuntimeError, match="not supported for anthropic_messages"):
-        await runtime.start(approval_callback=None)
 
 
 def test_phase1_anthropic_serializer_helper_direct_shape():

@@ -322,14 +322,6 @@ def test_missing_alias_env_uses_inline_fallback(tmp_path, clean_env, monkeypatch
     assert config["api_key"] == "inline-key"
 
 
-def test_missing_alias_env_tolerated_when_api_key_not_required(tmp_path, clean_env, monkeypatch):
-    # Replay mode (require_api_key=False) must not hard-fail on a missing env key.
-    monkeypatch.delenv("MY_DS_KEY", raising=False)
-    settings = _alias_with_env(tmp_path)
-    config = resolve_config("my-ds", "pro", settings=settings, require_api_key=False)
-    assert config["api_key"] == "replay-not-needed"
-
-
 def test_unconfigured_alias_falls_back_to_adapter_vendor_key(tmp_path, clean_env, monkeypatch):
     # No api_key_env and no inline key: the adapter's vendor env var is the fallback
     # (anthropic_messages -> ANTHROPIC_API_KEY).
@@ -813,3 +805,62 @@ def test_resolve_default_headers_returns_none_without_llm_user_agent(monkeypatch
     monkeypatch.delenv("LLM_USER_AGENT", raising=False)
 
     assert resolve_default_headers() is None
+
+
+# ── safety_review section ─────────────────────────────────────────────────────
+
+_SAFETY_PROVIDERS = {
+    "my-ds": {
+        "type": "anthropic_messages",
+        "models": {"mini": {"model_name": "small-model"}},
+    }
+}
+
+
+def test_safety_review_absent_is_none(tmp_path):
+    settings = load_settings(_write(tmp_path, {"providers": _SAFETY_PROVIDERS}))
+    assert settings.safety_review is None
+
+
+def test_safety_review_parses_full_shape(tmp_path):
+    settings = load_settings(
+        _write(
+            tmp_path,
+            {
+                "providers": _SAFETY_PROVIDERS,
+                "safety_review": {"provider": "my-ds", "model": "mini", "timeout_seconds": 8},
+            },
+        )
+    )
+    assert settings.safety_review.provider == "my-ds"
+    assert settings.safety_review.model == "mini"
+    assert settings.safety_review.timeout_seconds == 8.0
+
+
+def test_safety_review_allows_builtin_preset_provider(tmp_path):
+    settings = load_settings(
+        _write(tmp_path, {"safety_review": {"provider": "deepseek"}})
+    )
+    assert settings.safety_review.provider == "deepseek"
+    assert settings.safety_review.model is None
+    assert settings.safety_review.timeout_seconds is None
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        "not-an-object",
+        {},
+        {"provider": "nope"},
+        {"provider": "my-ds", "model": "missing-model"},
+        {"provider": "my-ds", "timeout_seconds": 0},
+        {"provider": "my-ds", "timeout_seconds": -1},
+        {"provider": "my-ds", "timeout_seconds": True},
+        {"provider": "my-ds", "timeout_seconds": "fast"},
+    ],
+)
+def test_safety_review_rejects_malformed_sections(tmp_path, section):
+    with pytest.raises(SettingsError):
+        load_settings(
+            _write(tmp_path, {"providers": _SAFETY_PROVIDERS, "safety_review": section})
+        )

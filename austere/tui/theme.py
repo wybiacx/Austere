@@ -67,6 +67,9 @@ ATELIER_THEME = Theme(
         # approval 区跟输入箭头同色；不指定背景 = 用终端默认背景。
         "approval.title": f"{PALETTE['accent']} bold",
         "approval.border": PALETTE["accent"],
+        # 工具审批块用机器视角的冷色(tool blue),与工具调用块同族;
+        # accent 橙保留给人类视角的菜单/问题标题。
+        "approval.head": f"{PALETTE['tool']} bold",
         "approval.key": PALETTE["accent"],
         "approval.value": "bold",
         "approval.hint": "default",

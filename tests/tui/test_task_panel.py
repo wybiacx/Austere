@@ -13,7 +13,6 @@ def _status(*, task_panel=()) -> SessionStatus:
         model="",
         reasoning="default",
         mcp_enabled=False,
-        trust_enabled=False,
         approval_mode=ApprovalMode.MANUAL,
         context_tokens=0,
         context_limit_tokens=0,

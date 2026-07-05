@@ -21,6 +21,7 @@ class EventKind(StrEnum):
     TOOL_RESULT = "tool_result"
     TOOL_OUTPUT_DELTA = "tool_output_delta"
     POLICY_DECIDED = "policy_decided"
+    SAFETY_REVIEWED = "safety_reviewed"
     TOOL_INVOCATION_STARTED = "tool_invocation_started"
     TOOL_INVOCATION_COMPLETED = "tool_invocation_completed"
     TOOL_INVOCATION_FAILED = "tool_invocation_failed"

@@ -12,6 +12,9 @@ Git tool guidance:
   needed operation.
 - Mutating git actions such as staging, committing, pushing, branch deletion, or
   history rewriting still require the shell/approval path.
+- Large git_diff/git_show output degrades to a file-level summary; re-query
+  with the `path` parameter to view specific files instead of requesting the
+  full diff again.
 - Do not describe the read-only git tools as interfaces for staging, committing,
   pushing, or other mutating git operations."""
 

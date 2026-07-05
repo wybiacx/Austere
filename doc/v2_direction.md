@@ -56,7 +56,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - 公共 SDK 边界在 `austere/api/`；外部嵌入优先使用 `austere.ask` / `austere.Client`，避免直接依赖 `AgentRuntimeV2`、runner、session、policy 等内部装配细节。
 - 用户停止当前轮是 terminal `ReplUI.wait_for_stop_signal()` 返回的 UI-neutral `StopSignal`；`AgentSession.request_stop()` 负责取消 active run task 并写入 `RunState.data`，core 节点只读取 `austere.core.runtime.interrupts` 中的状态枚举。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 的 view-model dataclass；tui renderer 不直接读 runtime/history/provider/persistence 对象，第二种前端（Web/SDK）可以复用同一组 view model。
-- approval 模式是 `PolicySet.approval_mode` 字段，由 `ToolExecutor` 读取；前端只负责在 `manual` / `fs_auto` / `auto` 间切换，不再持有自己的审批模式全局状态。
+- approval 模式是 `PolicySet.approval_mode` 字段，由 `ToolExecutor` 读取；前端只负责在 `manual` / `fs_auto` / `fs_auto_safety` / `auto` 间切换，不再持有自己的审批模式全局状态。
 - user-input questions 和 plan review 是独立交互端口，不复用普通工具 approval；`RiskLevel.USER_INPUT` 不会被 auto approval 跳过，`DenyUserInteractionPort` 对用户问题默认 denied、对 review 默认 cancel，TUI 用户问题/review 菜单不绑定 Shift+Tab auto-approve。
 - plan-mode 内部消息用 `plan_internal=True` metadata 保留在 history 中；执行 ReAct context 接收 `react_context=True` 的 plan review handoff。approve handoff 表示执行，defer/cancel handoff 表示未批准或已取消且不可执行；同一 `plan_id` 只投影最新 handoff。
 

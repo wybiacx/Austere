@@ -304,7 +304,6 @@ def resolve_config(
     model: str | None,
     *,
     settings: Settings | None = None,
-    require_api_key: bool = True,
 ) -> dict:
     selection = _resolve_selection(provider, model, settings)
     provider_type = selection.type
@@ -312,7 +311,7 @@ def resolve_config(
 
     if selection.api_key is not None:
         api_key = selection.api_key
-    elif selection.api_key_source == "env_missing" and require_api_key:
+    elif selection.api_key_source == "env_missing":
         # The alias explicitly named an api_key_env that is unset; refuse to fall
         # back to the built-in default key, which would silently use a different
         # account. Name the env var only — never the value.
@@ -323,15 +322,13 @@ def resolve_config(
     else:
         api_key = _env_api_key(provider_type)
 
-    if not api_key and require_api_key:
+    if not api_key:
         if provider_type in _ADAPTER_KINDS:
             raise RuntimeError(
                 f"No API key configured for the '{provider_type}' provider; "
                 "set api_key_env or api_key in setting.json"
             )
         raise RuntimeError(f"{provider_type.upper()}_API_KEY not found in environment")
-    if not api_key:
-        api_key = "replay-not-needed"
 
     # Seed core fields + built-in generation defaults, then overlay file params
     # (precedence: file params > built-in default). Generation parameters are no
@@ -388,6 +385,22 @@ def resolve_config(
         llm_config["capabilities"] = selection.capabilities
 
     return llm_config
+
+
+def resolve_safety_review_llm_config(settings: Settings | None) -> dict | None:
+    """Resolve the reviewer model for the ``fs_auto_safety`` approval mode.
+
+    Returns ``None`` when no ``safety_review`` section is configured — the
+    caller falls back to the main session model configuration.
+    """
+    if settings is None or settings.safety_review is None:
+        return None
+    entry = settings.safety_review
+    return resolve_config(
+        entry.provider,
+        entry.model,
+        settings=settings,
+    )
 
 
 def resolve_reasoning_display(llm_config: dict) -> str:

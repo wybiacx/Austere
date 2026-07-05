@@ -4,6 +4,11 @@
     "model": "pro"
   },
   "llm_user_agent": "austere/0.1",
+  "safety_review": {
+    "provider": "deepseek",
+    "model": "flash",
+    "timeout_seconds": 12
+  },
   "providers": {
     "deepseek": {
       "preset": "deepseek",

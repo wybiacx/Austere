@@ -23,7 +23,6 @@ from austere.core.llm.messages import (
     tool_observation_to_llm_message,
 )
 from austere.core.llm.openrouter import OpenRouterLLM
-from austere.core.llm.recording import _request_metadata
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.orchestration.nodes.llm_node import LLMNode
@@ -431,67 +430,6 @@ def test_phase0_node_result_message_metadata_is_indexed_by_message_position():
     assert messages[0].metadata.interrupted is False
     assert llm_text(messages[1].content) == "second"
     assert messages[1].metadata.interrupted is True
-
-
-def test_phase0_record_replay_request_hash_includes_provider_model_messages_tools_and_kwargs():
-    messages = [{"role": "user", "content": "hello"}]
-    tools = [
-        {
-            "type": "function",
-            "function": {
-                "name": "echo",
-                "description": "Echo text.",
-                "parameters": {"type": "object", "properties": {}},
-            },
-        }
-    ]
-    base = _request_metadata(
-        provider="deepseek",
-        model="model",
-        method="generate_stream",
-        messages=messages,
-        tools=tools,
-        default_kwargs={"temperature": 0.3},
-        call_kwargs={"response_format": {"type": "json_object"}},
-    )
-    default_kwargs_changed = _request_metadata(
-        provider="deepseek",
-        model="model",
-        method="generate_stream",
-        messages=messages,
-        tools=tools,
-        default_kwargs={"temperature": 0.4},
-        call_kwargs={"response_format": {"type": "json_object"}},
-    )
-
-    variants = [
-        {"provider": "openrouter"},
-        {"model": "other-model"},
-        {"messages": [{"role": "user", "content": "different"}]},
-        {"tools": None},
-        {"call_kwargs": {"response_format": {"type": "text"}}},
-    ]
-    for variant in variants:
-        changed = _request_metadata(
-            provider=variant.get("provider", "deepseek"),
-            model=variant.get("model", "model"),
-            method="generate_stream",
-            messages=variant.get("messages", messages),
-            tools=variant.get("tools", tools),
-            default_kwargs={"temperature": 0.3},
-            call_kwargs=variant.get("call_kwargs", {"response_format": {"type": "json_object"}}),
-        )
-        assert changed["request_hash"] != base["request_hash"]
-
-    assert default_kwargs_changed["request_hash"] != base["request_hash"]
-    assert default_kwargs_changed["request_summary"] == base["request_summary"]
-    assert base["request_summary"] == {
-        "message_count": 1,
-        "message_roles": ["user"],
-        "tool_names": ["echo"],
-        "kwargs_keys": ["response_format", "temperature"],
-        "json_mode": True,
-    }
 
 
 class _ToolCallDeltaLLM:

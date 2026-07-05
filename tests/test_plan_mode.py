@@ -13,6 +13,7 @@ from austere.app.runners import resume_react_v2, run_plan_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession, StopSignal
 from austere.core.agents import build_plannable_react_graph
+from austere.core.agents.plannable_react import ReadOnlyPlanningProvider, _plannable_tools_route
 from austere.core.context.builders.adaptive import SUMMARY_HEADER, AdaptiveHistoryBuilder
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata, plan_internal_metadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
@@ -20,8 +21,12 @@ from austere.core.instructions import InstructionBundle, resolve_instructions, s
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.messages import ImageBlock
 from austere.core.orchestration.engine import GraphEngine
+from austere.core.orchestration.node import NodeResult
 from austere.core.orchestration.nodes.plan_node import _ask_user_question_entries
 from austere.core.runtime.plan import (
+    PLAN_ENTER_REQUEST_KEY,
+    PLAN_ENTER_USED_KEY,
+    PLAN_MODE_EXITED_MARKER,
     PlanReviewAction,
     PlanReviewResult,
     init_plan_state,
@@ -31,9 +36,10 @@ from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_
 from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.provider import ToolPlanning
-from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.contracts.result import ToolResult, ToolTerminationKind
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.policy import PolicyDecision, PolicyRule, PolicySet
+from austere.core.tools.implementations.plan_mode import ENTER_PLAN_MODE_TOOL, build_plan_mode_provider
 from austere.core.tools.implementations.user_question import (
     ASK_USER_QUESTION_SCHEMA,
     ASK_USER_QUESTION_TOOL,
@@ -42,6 +48,7 @@ from austere.core.tools.implementations.user_question import (
     preflight_ask_user_question,
 )
 from austere.core.tools.providers import RiskLevel
+from austere.core.tools.providers.composite import CompositeToolProvider
 from austere.core.tools.providers.local import LocalToolProvider
 from tests.llm_helpers import llm_from_dict, llm_text
 
@@ -260,7 +267,12 @@ def _provider(calls: list[str] | None = None) -> LocalToolProvider:
 
 def _runtime(tmp_path, llm=None, calls: list[str] | None = None) -> AgentRuntimeV2:
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
         run_store_path=tmp_path / "runs",
         instructions=InstructionBundle(),
     )
@@ -567,7 +579,12 @@ async def test_planner_context_excludes_react_only_shell_web_guidance(tmp_path):
     # shell/web guidance only into the react context, never the shared layers
     # the planner receives.
     runtime = AgentRuntimeV2(
-        llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
         run_store_path=tmp_path / "runs",
         instruction_cwd=tmp_path,
     )
@@ -939,9 +956,12 @@ async def test_plan_review_defer_pauses_at_review_with_current_plan(tmp_path):
         if item.metadata.plan_handoff_status == "deferred" and item.metadata.react_context
     ]
     assert handoffs
-    rendered = "\n".join(str(llm_text(message) or "") for message in (await graph.context_builder.build(
-        runtime.history, node_id="llm", run_id=runtime.run.id
-    )).llm_messages)
+    rendered = "\n".join(
+        str(llm_text(message) or "")
+        for message in (
+            await graph.context_builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
+        ).llm_messages
+    )
     assert "Review result: deferred" in rendered
     assert "This plan is not approved and must not be executed" in rendered
     assert "user pressed escape" in rendered
@@ -1002,10 +1022,14 @@ async def test_plan_review_cancel_marks_plan_canceled_and_stops(tmp_path):
         if item.metadata.plan_handoff_status == "canceled" and item.metadata.react_context
     ]
     assert handoffs
-    rendered = "\n".join(str(llm_text(message) or "") for message in (await graph.context_builder.build(
-        runtime.history, node_id="llm", run_id=runtime.run.id
-    )).llm_messages)
+    rendered = "\n".join(
+        str(llm_text(message) or "")
+        for message in (
+            await graph.context_builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
+        ).llm_messages
+    )
     assert "Review result: canceled" in rendered
+    assert PLAN_MODE_EXITED_MARKER in rendered
     assert "Do not execute this plan" in rendered
     assert "user pressed escape" in rendered
 
@@ -1041,3 +1065,321 @@ async def test_plan_review_handoff_dedupes_defer_before_approval(tmp_path):
     assert "then approve" in rendered
     assert "Review result: deferred" not in rendered
     assert "first defer" not in rendered
+
+
+class AutoPlanLLM:
+    """React turn requests plan mode via enter_plan_mode, planner drafts, react executes."""
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        system = llm_text(messages[0])
+        if "planner sub-agent" in system:
+            yield StreamChunk(delta_type="text", text=_draft_decision("Plan\n1. Inspect\n2. Execute"))
+        else:
+            text = "\n".join(str(llm_text(message) or "") for message in messages)
+            if "Review result: approved" in text:
+                yield StreamChunk(delta_type="text", text="executing approved plan")
+            else:
+                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="plan_1")
+                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=ENTER_PLAN_MODE_TOOL)
+                yield StreamChunk(
+                    delta_type="tool_call",
+                    tool_index=0,
+                    tool_args='{"task": "ship the feature safely"}',
+                )
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+def _composite_with_plan_mode(run: Run, calls: list[str] | None = None) -> CompositeToolProvider:
+    return CompositeToolProvider([_provider(calls), build_plan_mode_provider(lambda: run.state.data)])
+
+
+@pytest.mark.asyncio
+async def test_agent_enters_plan_mode_via_tool_and_executes_approved_plan():
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "ship the feature"}))
+    run = Run(id="run_auto_plan", history=history)
+    reviews = []
+
+    def review(request):
+        reviews.append(request)
+        return PlanReviewResult(action=PlanReviewAction.APPROVE)
+
+    graph = build_plannable_react_graph(
+        SingleModelRouter(AutoPlanLLM()),
+        ToolExecutor(_composite_with_plan_mode(run)),
+        plan_review_callback=review,
+    )
+
+    await GraphEngine(max_auto_steps=20).run(graph, run)
+
+    assert [step.node_id for step in run.state.steps] == [
+        "gate",
+        "llm",
+        "tools",
+        "plan_enter",
+        "plan_draft",
+        "plan_review",
+        "gate",
+        "llm",
+        "human",
+    ]
+    assert run.state.data["plan"]["status"] == "approved"
+    assert run.state.data["plan"]["request"] == "ship the feature safely"
+    assert PLAN_ENTER_REQUEST_KEY not in run.state.data
+    assert [review.request for review in reviews] == ["ship the feature safely"]
+
+    anchors = [
+        item for item in run.history.items(kind=HistoryItemKind.MESSAGE) if item.metadata.node_id == "plan_request"
+    ]
+    assert len(anchors) == 1
+    assert anchors[0].metadata.plan_internal
+    assert llm_text(anchors[0].content) == "ship the feature safely"
+
+    window = await graph.context_builder.build(run.history, node_id="llm", run_id=run.id)
+    rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
+    assert "Review result: approved" in rendered
+    assert PLAN_MODE_EXITED_MARKER in rendered
+
+
+def test_enter_plan_mode_tool_denied_when_plan_already_active():
+    data: dict = {}
+    provider = build_plan_mode_provider(lambda: data)
+    toolset_result = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "first entry"}))
+    assert toolset_result.status == "ok"
+    assert data[PLAN_ENTER_REQUEST_KEY] == "first entry"
+
+    data[PLAN_ENTER_REQUEST_KEY] = ""
+    data["plan"] = {"active": True, "status": "drafting"}
+    denied = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "second entry"}))
+    assert denied.status == "denied"
+    assert "Already in plan mode" in denied.text
+    # The tool description promises unconditional cancellation of same-batch
+    # trailing calls; a denial must uphold it too.
+    assert denied.stop_batch is True
+    assert data[PLAN_ENTER_REQUEST_KEY] == ""
+
+
+def test_enter_plan_mode_tool_rejects_empty_task():
+    provider = build_plan_mode_provider(dict)
+    result = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "   "}))
+    assert result.status == "error"
+    # The cancellation promise is unconditional: a malformed call must not
+    # let side-effecting calls batched after it run either.
+    assert result.stop_batch is True
+
+
+def test_enter_plan_mode_limited_to_once_per_turn_and_reset_by_begin_turn(tmp_path):
+    runtime = _runtime(tmp_path)
+    data = runtime.run.state.data
+    provider = build_plan_mode_provider(lambda: data)
+
+    first = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "first entry"}))
+    assert first.status == "ok"
+    data.pop(PLAN_ENTER_REQUEST_KEY, None)  # simulate plan_enter consuming the request
+
+    second = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "second entry"}))
+    assert second.status == "denied"
+    assert "already entered this turn" in second.text
+    assert second.stop_batch is True
+    assert PLAN_ENTER_REQUEST_KEY not in data
+
+    runtime.begin_turn("next user input")
+    third = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "third entry"}))
+    assert third.status == "ok"
+    assert data[PLAN_ENTER_REQUEST_KEY] == "third entry"
+
+
+class BatchedAutoPlanLLM:
+    """Emits enter_plan_mode and a side-effect tool call in the same batch."""
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        system = llm_text(messages[0])
+        if "planner sub-agent" in system:
+            yield StreamChunk(delta_type="text", text=_draft_decision("Plan\n1. Inspect\n2. Execute"))
+        else:
+            text = "\n".join(str(llm_text(message) or "") for message in messages)
+            if "Review result: approved" in text:
+                yield StreamChunk(delta_type="text", text="executing approved plan")
+            else:
+                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="plan_1")
+                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=ENTER_PLAN_MODE_TOOL)
+                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"task": "refactor the module"}')
+                yield StreamChunk(delta_type="tool_call", tool_index=1, tool_id="write_1")
+                yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="write_file")
+                yield StreamChunk(delta_type="tool_call", tool_index=1, tool_args='{"path": "out.txt"}')
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+@pytest.mark.asyncio
+async def test_enter_plan_mode_cancels_same_batch_side_effect_tools():
+    calls: list[str] = []
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "refactor the module"}))
+    run = Run(id="run_batch_plan", history=history)
+    graph = build_plannable_react_graph(
+        SingleModelRouter(BatchedAutoPlanLLM()),
+        ToolExecutor(_composite_with_plan_mode(run, calls)),
+        plan_review_callback=lambda request: PlanReviewResult(action=PlanReviewAction.APPROVE),
+    )
+
+    await GraphEngine(max_auto_steps=20).run(graph, run)
+
+    # The batched side-effect tool must never execute before plan review.
+    assert not [call for call in calls if call.startswith("write:")]
+    canceled = [
+        item.content
+        for item in run.history.items(kind=HistoryItemKind.TOOL_RESULT)
+        if item.content.tool_name == "write_file"
+    ]
+    assert len(canceled) == 1
+    assert canceled[0].result.status == "denied"
+    assert canceled[0].result.termination.kind == ToolTerminationKind.CANCELED
+    assert "stopped the tool batch" in canceled[0].result.text
+    assert "plan_enter" in [step.node_id for step in run.state.steps]
+    assert run.state.data["plan"]["status"] == "approved"
+
+
+class DeniedBatchPlanLLM:
+    """Batches enter_plan_mode (denied: entry already used this turn) with a trailing read."""
+
+    def __init__(self):
+        self.batches = 0
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        if self.batches == 0:
+            self.batches += 1
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="plan_1")
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=ENTER_PLAN_MODE_TOOL)
+            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"task": "plan again"}')
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_id="read_1")
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="read_file")
+            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_args='{"path": "config.txt"}')
+        else:
+            yield StreamChunk(delta_type="text", text="proceeding without plan mode")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+@pytest.mark.asyncio
+async def test_enter_plan_mode_denial_still_cancels_same_batch_trailing_tools():
+    calls: list[str] = []
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "plan it again"}))
+    run = Run(id="run_denied_batch_plan", history=history)
+    run.state.data[PLAN_ENTER_USED_KEY] = True  # auto entry already spent this turn
+    graph = build_plannable_react_graph(
+        SingleModelRouter(DeniedBatchPlanLLM()),
+        ToolExecutor(_composite_with_plan_mode(run, calls)),
+        plan_review_callback=lambda request: PlanReviewResult(action=PlanReviewAction.APPROVE),
+    )
+
+    await GraphEngine(max_auto_steps=20).run(graph, run)
+
+    # The tool description promises unconditionally that calls batched after
+    # enter_plan_mode never run; a denial must not let them execute either.
+    assert calls == []
+    observations = {
+        item.content.tool_name: item.content for item in run.history.items(kind=HistoryItemKind.TOOL_RESULT)
+    }
+    denied = observations[ENTER_PLAN_MODE_TOOL]
+    assert denied.result.status == "denied"
+    skipped = observations["read_file"]
+    assert skipped.result.status == "denied"
+    assert skipped.result.termination is not None
+    assert skipped.result.termination.kind == ToolTerminationKind.SKIPPED_AFTER_DENIAL
+    assert PLAN_ENTER_REQUEST_KEY not in run.state.data
+    assert "plan_enter" not in [step.node_id for step in run.state.steps]
+
+
+def test_begin_turn_drops_stale_plan_entry_request(tmp_path):
+    runtime = _runtime(tmp_path)
+    data = runtime.run.state.data
+    provider = build_plan_mode_provider(lambda: data)
+    assert asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "interrupted"})).status == "ok"
+    assert data[PLAN_ENTER_REQUEST_KEY] == "interrupted"
+
+    runtime.begin_turn("redirecting user input")
+
+    assert PLAN_ENTER_REQUEST_KEY not in data
+    assert PLAN_ENTER_USED_KEY not in data
+    # Plan state was never initialized (the run stopped before plan_enter),
+    # but the successful "Entering plan mode" tool result stays visible in
+    # react context — dropping the request must still leave an exit marker.
+    notices = [
+        item for item in runtime.history.items(kind=HistoryItemKind.MESSAGE) if item.metadata.node_id == "plan_exit"
+    ]
+    assert len(notices) == 1
+    assert llm_text(notices[0].content).startswith(PLAN_MODE_EXITED_MARKER)
+    assert notices[0].metadata.synthetic
+
+
+def test_plannable_tools_route_prefers_cancel_and_clears_stale_request():
+    run = Run(id="run_route", history=HistoryStore())
+    run.state.data[PLAN_ENTER_REQUEST_KEY] = "pending task"
+
+    canceled = _plannable_tools_route(run, "tools", NodeResult(outcome="approval_canceled"))
+    assert canceled == "human"
+    assert PLAN_ENTER_REQUEST_KEY not in run.state.data
+
+    run.state.data[PLAN_ENTER_REQUEST_KEY] = "pending task"
+    assert _plannable_tools_route(run, "tools", NodeResult()) == "plan"
+    assert _plannable_tools_route(Run(id="run_plain", history=HistoryStore()), "tools", NodeResult()) is None
+
+
+def test_planner_read_only_view_excludes_enter_plan_mode():
+    run = Run(id="run_view", history=HistoryStore())
+    provider = _composite_with_plan_mode(run)
+    assert ENTER_PLAN_MODE_TOOL in {definition.name for definition in provider.list()}
+
+    planner_view = ReadOnlyPlanningProvider(provider)
+    assert ENTER_PLAN_MODE_TOOL not in {definition.name for definition in planner_view.list()}
+
+
+def test_first_party_assembly_registers_plan_mode_tool_only_with_state_provider(tmp_path):
+    without = build_first_party_provider(FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)]))
+    assert ENTER_PLAN_MODE_TOOL not in {definition.name for definition in without.list()}
+
+    with_tool = build_first_party_provider(
+        FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)], plan_state_provider=dict)
+    )
+    assert ENTER_PLAN_MODE_TOOL in {definition.name for definition in with_tool.list()}
+
+
+@pytest.mark.asyncio
+async def test_deferred_handoff_has_no_plan_mode_exited_marker(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.begin_plan_turn("defer me")
+    graph = build_plannable_react_graph(
+        runtime.model_router,
+        runtime.executor,
+        plan_review_callback=lambda _request: PlanReviewResult(action=PlanReviewAction.DEFER, feedback="later"),
+    )
+
+    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
+
+    handoffs = [item for item in runtime.history.items() if item.metadata.plan_handoff_status == "deferred"]
+    assert handoffs
+    # Deferred keeps the plan pending — it is not an exit from plan mode.
+    assert PLAN_MODE_EXITED_MARKER not in llm_text(handoffs[0].content)
+
+
+def test_begin_turn_redirect_appends_plan_mode_exited_notice(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.begin_plan_turn("plan something")
+    assert runtime.run.state.data["plan"]["active"] is True
+
+    runtime.begin_turn("actually, just answer a quick question instead")
+
+    assert runtime.run.state.data["plan"]["status"] == "canceled"
+    notices = [
+        item for item in runtime.history.items(kind=HistoryItemKind.MESSAGE) if item.metadata.node_id == "plan_exit"
+    ]
+    assert len(notices) == 1
+    assert llm_text(notices[0].content).startswith(PLAN_MODE_EXITED_MARKER)
+    assert notices[0].metadata.synthetic
+
+    # A turn without an active plan appends no notice.
+    runtime.begin_turn("and another ordinary turn")
+    notices = [
+        item for item in runtime.history.items(kind=HistoryItemKind.MESSAGE) if item.metadata.node_id == "plan_exit"
+    ]
+    assert len(notices) == 1

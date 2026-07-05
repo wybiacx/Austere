@@ -5,17 +5,16 @@ Two modes:
   sandbox (default): Isolated temp directory, network namespace isolation
         (unshare --net), process group containment, resource limits,
         and restricted env.
-  host: Works in --workspace directory, with resource limits, restricted env,
-        command blocklist, and process group containment.
+  host: Works in --workspace directory, with resource limits, the full user
+        environment (opt into restriction with minimal_env), command
+        blocklist, and process group containment.
 
 The command blocklist is a hard red line for irreversible disk/boot damage,
 privilege escalation, fork bombs, mount/chroot, and system-config overwrite.
-
---trust is NOT a security boundary. Once it allows inline interpreters (python
--c, bash -c, …), host mode has no OS-level isolation, so under --trust the only
+It is NOT a security boundary: host mode has no OS-level isolation, so the only
 real control is per-command human approval — keep approval manual. For
 untrusted automation use sandbox mode, which retains `unshare --net` and an
-isolated temp dir even under --trust, bounding the blast radius.
+isolated temp dir, bounding the blast radius.
 
 """
 
@@ -36,7 +35,7 @@ from typing import TypeVar
 from urllib.parse import unquote, urlparse
 
 from austere.core.tools.contracts.result import ToolResult, ToolResultOutput
-from austere.core.tools.flow.execution_context import emit_tool_output_delta
+from austere.core.tools.flow.execution_context import emit_tool_output_delta, get_tool_execution_context
 
 try:
     import resource
@@ -52,7 +51,6 @@ class _ExecutionState:
     workspace: list[str] = field(default_factory=list)
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
-    trust: bool = False
     preserve_full_output: bool = False
 
 
@@ -70,7 +68,6 @@ class PosixExecutionToolset:
         workspace: list[str] | None = None,
         minimal_env: bool = False,
         env_allow: list[str] | None = None,
-        trust: bool = False,
         preserve_full_output: bool = False,
     ) -> None:
         self._state = _ExecutionState()
@@ -80,7 +77,6 @@ class PosixExecutionToolset:
             workspace=workspace,
             minimal_env=minimal_env,
             env_allow=env_allow,
-            trust=trust,
             preserve_full_output=preserve_full_output,
         )
 
@@ -114,13 +110,11 @@ def _apply_config(
     workspace: list[str] | None = None,
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
-    trust: bool = False,
     preserve_full_output: bool = False,
 ) -> None:
     state.mode = mode
     state.minimal_env = minimal_env
     state.env_allow = list(env_allow or [])
-    state.trust = trust
     state.preserve_full_output = bool(preserve_full_output)
     if mode == "host":
         if not workspace:
@@ -140,7 +134,6 @@ def configure(
     workspace: list[str] | None = None,
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
-    trust: bool = False,
     preserve_full_output: bool = False,
 ) -> None:
     _apply_config(
@@ -149,7 +142,6 @@ def configure(
         workspace=workspace,
         minimal_env=minimal_env,
         env_allow=env_allow,
-        trust=trust,
         preserve_full_output=preserve_full_output,
     )
 
@@ -243,8 +235,16 @@ def _build_env(cwd: str, *, sandbox: bool, runtime_dir: str | None = None) -> di
     state = _state_var.get()
     if state.minimal_env:
         env = {k: v for k, v in os.environ.items() if k in _DEFAULT_WHITELIST or k in state.env_allow}
-    else:
+    elif sandbox:
         env = {k: v for k, v in os.environ.items() if not _is_sensitive(k)}
+    else:
+        # Host mode inherits the full user environment: env filtering is not a
+        # security boundary here (any approved command can read .env or
+        # ~/.aws/credentials anyway), and stripping DATABASE_URL/*_TOKEN-style
+        # dev config silently breaks real workflows. Opt into restriction with
+        # minimal_env. The cost: secrets can reach LLM context via commands
+        # like `env` — per-command approval remains the real control.
+        env = dict(os.environ)
 
     env["PWD"] = cwd
     runtime_dir = runtime_dir or cwd
@@ -307,9 +307,8 @@ def _wrap_command(command: str, sandbox: bool) -> str:
     return command
 
 
-# Hard red line: patterns refused even with --trust. These cause host-level
-# irreversible damage or escape process/environment containment entirely, so no
-# trust level should let them through.
+# Hard red line: patterns refused unconditionally. These cause host-level
+# irreversible damage or escape process/environment containment entirely.
 _HARD_RED_LINE = [
     # Irreversible disk / partition destruction
     "mkfs",
@@ -418,13 +417,11 @@ def _is_within_http_url(command: str, start: int) -> bool:
     return False
 
 
-def _check_shell_expansion(token: str, roots: list[str] | None) -> None:
+def _check_shell_expansion(token: str) -> None:
+    # Legacy path-checker behavior: static path analysis cannot resolve runtime
+    # expansion. The execution entrypoint no longer calls this workspace path
+    # guard.
     if _SHELL_PATH_EXPANSION_RE.search(token):
-        # Legacy path-checker behavior: host trust allows shell expansion
-        # because static path analysis cannot resolve runtime expansion.
-        # The execution entrypoint no longer calls this workspace path guard.
-        if _state_var.get().trust and roots is not None:
-            return
         raise ValueError(f"shell expansion is not allowed in paths: {token}")
 
 
@@ -529,7 +526,7 @@ def _check_command_token(token: str, roots: list[str] | None) -> None:
     if _check_file_url(token, roots):
         return
 
-    _check_shell_expansion(token, roots)
+    _check_shell_expansion(token)
     _check_path_shape(token)
 
     if os.path.isabs(token):
@@ -552,7 +549,7 @@ def _check_strict_path_token(token: str, roots: list[str] | None) -> None:
     if _check_file_url(token, roots):
         return
 
-    _check_shell_expansion(token, roots)
+    _check_shell_expansion(token)
     _check_path_shape(token)
     if _is_option_token(token):
         _check_embedded_absolute_paths(token, roots)
@@ -862,6 +859,9 @@ class _BackgroundTask:
     log_path: str
     task_dir: str
     read_offset: int = 0
+    # Run that created the task. Empty when created outside a tool execution
+    # context (direct embedding/tests); such tasks stay unrestricted.
+    owner_run_id: str = ""
 
 
 # Background tasks outlive the single call that launched them, so they live in a
@@ -892,6 +892,20 @@ def _task_status(task: _BackgroundTask) -> str:
     return "running" if code is None else f"exited with code {code}"
 
 
+def _check_task_owner(task: _BackgroundTask) -> str | None:
+    """Return an error message when the caller cannot prove task ownership.
+
+    The registry is process-wide, so without this check any caller holding a
+    task id could reach tasks another run started.
+    """
+    if not task.owner_run_id:
+        return None
+    ctx = get_tool_execution_context()
+    if ctx is None or ctx.run_id != task.owner_run_id:
+        return f"Error: background task '{task.task_id}' belongs to another run."
+    return None
+
+
 def _run_background(command: str, wrapped: str, state: _ExecutionState, sandbox: bool) -> str:
     task_id = uuid.uuid4().hex[:12]
     task_dir = os.path.join(_background_root(), task_id)
@@ -918,7 +932,15 @@ def _run_background(command: str, wrapped: str, state: _ExecutionState, sandbox:
     except Exception as e:
         shutil.rmtree(task_dir, ignore_errors=True)
         return f"Error: {e}"
-    _background_tasks[task_id] = _BackgroundTask(task_id, command, proc, log_path, task_dir)
+    ctx = get_tool_execution_context()
+    _background_tasks[task_id] = _BackgroundTask(
+        task_id,
+        command,
+        proc,
+        log_path,
+        task_dir,
+        owner_run_id=ctx.run_id if ctx is not None else "",
+    )
     return (
         f"[started background task '{task_id}']\n"
         f"command: {command}\n"
@@ -936,6 +958,9 @@ def bash_output(task_id: str) -> str | ToolResult:
     task = _background_tasks.get(task_id)
     if task is None:
         return f"Error: unknown background task '{task_id}'"
+    owner_error = _check_task_owner(task)
+    if owner_error is not None:
+        return owner_error
     try:
         with open(task.log_path, encoding="utf-8", errors="replace") as log_file:
             log_file.seek(task.read_offset)
@@ -960,6 +985,9 @@ def bash_kill(task_id: str) -> str:
     task = _background_tasks.get(task_id)
     if task is None:
         return f"Error: unknown background task '{task_id}'"
+    owner_error = _check_task_owner(task)
+    if owner_error is not None:
+        return owner_error
     _terminate_process_group(task.proc)
     _wait_after_terminate(task.proc)
     code = task.proc.poll()
