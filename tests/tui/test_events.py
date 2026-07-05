@@ -556,6 +556,66 @@ def test_read_only_batch_relativizes_roots_under_cwd(recording_console, monkeypa
     assert "/repo" not in out
 
 
+def test_shorten_display_path_does_not_match_sibling_prefix(monkeypatch):
+    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: "/repo")
+
+    assert events_module._shorten_display_path("/repo2/src/a.py") == "/repo2/src/a.py"
+
+
+def test_shorten_display_path_relativizes_windows_drive_paths(monkeypatch):
+    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: r"C:\repo")
+
+    assert events_module._shorten_display_path(r"C:\repo\src\a.py") == "src/a.py"
+
+
+def test_shorten_display_path_relativizes_mixed_windows_separators(monkeypatch):
+    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: r"C:\repo")
+
+    assert events_module._shorten_display_path("C:/repo/src/a.py") == "src/a.py"
+
+
+def test_shorten_display_path_relativizes_home(monkeypatch):
+    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: "/work")
+    monkeypatch.setattr("austere.tui.events.os_path.expanduser", lambda value: "/home/me" if value == "~" else value)
+
+    assert events_module._shorten_display_path("/home/me/src/a.py") == "~/src/a.py"
+    assert events_module._shorten_display_path("/home/me") == "~"
+
+
+def test_read_only_batch_normalizes_windows_display_separators(recording_console, monkeypatch):
+    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: r"C:\repo")
+    args = {"file_path": r"C:\repo\austere\tui\events.py"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="read_file",
+            arguments=args,
+            status="ok",
+            text="ok",
+        )
+    )
+    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+
+    out = recording_console.export_text()
+    assert "tools · read_file · austere/tui/ · events.py" in out
+    assert "austere\\tui/" not in out
+
+
+def test_relative_display_suffix_uses_platform_separators(monkeypatch):
+    monkeypatch.setattr("austere.tui.events.os.sep", "/")
+    monkeypatch.setattr("austere.tui.events.os.altsep", None)
+
+    assert events_module._relative_display_suffix(r"/repo\secret", "/repo") is None
+
+
+def test_shorten_display_path_preserves_root_cwd(monkeypatch):
+    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: "/")
+
+    assert events_module._shorten_display_path("/") == "."
+
+
 def test_tool_call_completed_renders_run_bash_output(recording_console):
     on_event_v2(
         _event(

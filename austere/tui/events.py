@@ -757,24 +757,54 @@ def _shorten_display_path(path: str) -> str:
     Long absolute prefixes are what keep the one-line batch summary from
     fitting; paths outside both stay untouched.
     """
-    if not path.startswith(("/", "~")):
+    if not path:
         return path
     try:
         cwd = os.getcwd()
     except OSError:
         cwd = ""
     if cwd:
-        if path == cwd:
-            return "."
-        if path.startswith(cwd + os.sep):
-            return path[len(cwd) + 1 :]
+        suffix = _relative_display_suffix(path, cwd)
+        if suffix is not None:
+            return "." if not suffix else _normalize_display_path(suffix)
     home = os_path.expanduser("~")
     if home and home != "~":
-        if path == home:
-            return "~"
-        if path.startswith(home + os.sep):
-            return "~" + path[len(home) :]
-    return path
+        suffix = _relative_display_suffix(path, home)
+        if suffix is not None:
+            return "~" if not suffix else f"~/{_normalize_display_path(suffix)}"
+    return _normalize_display_path(path)
+
+
+def _relative_display_suffix(path: str, root: str) -> str | None:
+    seps = _display_path_separators()
+    path = _normalize_display_path(path)
+    root = _rstrip_display_seps(_normalize_display_path(root), seps)
+    if not root:
+        return None
+    if _rstrip_display_seps(path, seps) == root:
+        return ""
+    for sep in seps:
+        prefix = root + sep
+        if path.startswith(prefix):
+            return path[len(prefix) :]
+    return None
+
+
+def _display_path_separators() -> tuple[str, ...]:
+    seps: list[str] = []
+    for sep in (os.sep, os.altsep):
+        if sep and sep not in seps:
+            seps.append(sep)
+    return tuple(seps) or ("/",)
+
+
+def _rstrip_display_seps(path: str, seps: tuple[str, ...]) -> str:
+    stripped = path.rstrip("".join(seps))
+    return path if path and not stripped else stripped
+
+
+def _normalize_display_path(path: str) -> str:
+    return path.replace("\\", "/") if "\\" in _display_path_separators() else path
 
 
 def _join_items(items: Any) -> str:
