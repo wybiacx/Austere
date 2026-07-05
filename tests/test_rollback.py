@@ -713,6 +713,38 @@ async def test_runtime_rollback_warns_when_filesystem_write_tracking_fails(tmp_p
 
 
 @pytest.mark.asyncio
+async def test_runtime_rollback_warns_for_manages_process_tools(tmp_path):
+    # bash_kill/shell_kill are zero-approval but not side-effect free: the
+    # killed process and the removed task log are irreversible, so rollback
+    # must surface them as unknown side effects.
+    runtime = await _started_runtime(tmp_path)
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    invocation_id = f"{runtime.run.id}:step_kill:call_kill:1"
+    runtime.tool_journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id=runtime.run.id,
+            step_id="step_kill",
+            node_id="tools",
+            tool_call_id="call_kill",
+            batch_index=1,
+            tool_name="bash_kill",
+            arguments={"task_id": "abc123"},
+            risk=RiskLevel.MANAGES_PROCESS,
+            provider="first_party",
+        )
+    )
+    runtime.tool_journal.record_finished(
+        invocation_id, ToolResult(status="ok", text="[killed background task 'abc123'; exit code -15]")
+    )
+
+    preview = runtime.preview_rollback(checkpoint.checkpoint_id)
+
+    assert preview.unknown_side_effects == ("bash_kill",)
+
+
+@pytest.mark.asyncio
 async def test_runtime_rollback_does_not_warn_for_legacy_tracked_filesystem_write(tmp_path):
     runtime = await _started_runtime(tmp_path)
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")

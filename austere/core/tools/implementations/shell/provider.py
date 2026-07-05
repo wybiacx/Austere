@@ -64,8 +64,11 @@ def build_execution_provider(
             "Stop a background shell task started with run_in_background.",
             _task_id_schema(),
             toolset.shell_kill,
-            risk=RiskLevel.RUNS_CODE,
+            # Zero-approval: ownership is enforced in the implementation — it
+            # only stops tasks this run started via run_in_background.
+            risk=RiskLevel.MANAGES_PROCESS,
             category=ToolCategory.EXECUTION,
+            planning=_PLANNING_UNAVAILABLE,
         )
         return provider
 
@@ -105,8 +108,11 @@ def build_execution_provider(
         "Stop a background bash task started with run_in_background.",
         _task_id_schema(),
         toolset.bash_kill,
-        risk=RiskLevel.RUNS_CODE,
+        # Zero-approval: ownership is enforced in the implementation — it
+        # only stops tasks this run started via run_in_background.
+        risk=RiskLevel.MANAGES_PROCESS,
         category=ToolCategory.EXECUTION,
+        planning=_PLANNING_UNAVAILABLE,
     )
     return provider
 

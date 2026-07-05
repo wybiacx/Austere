@@ -514,6 +514,14 @@ a blocking command never freezes the loop.
 Execution tools support `run_in_background`: the command starts and returns a
 task id immediately instead of blocking. `bash_output`/`shell_output` read
 incremental output and report status; `bash_kill`/`shell_kill` stop a task.
+`bash_output`/`shell_output` are `READS_FS`; `bash_kill`/`shell_kill` are
+`MANAGES_PROCESS` — zero-approval in default policy, but not read-only: the
+risk level is excluded from planner mode and counted by the rollback
+unknown-side-effect audit. Ownership is enforced in the implementation:
+background tasks record the creating run's id from the tool execution
+context, and output/kill refuse tasks owned by another run (tasks created
+without a context, e.g. direct embedding, stay unrestricted). Both
+companions are planner-unavailable (`ToolPlanning(available=False)`).
 Tasks live in a module-level registry with a stable log dir cleaned at process
 exit or on confirmed kill. Background processes drop the CPU-time rlimit and
 force `PYTHONUNBUFFERED=1`.

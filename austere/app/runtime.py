@@ -763,7 +763,12 @@ class AgentRuntimeV2:
                     continue
                 unknown.append(record.tool_name)
                 continue
-            if record.risk in {RiskLevel.RUNS_CODE, RiskLevel.NETWORK, RiskLevel.DANGEROUS}:
+            if record.risk in {
+                RiskLevel.MANAGES_PROCESS,
+                RiskLevel.RUNS_CODE,
+                RiskLevel.NETWORK,
+                RiskLevel.DANGEROUS,
+            }:
                 unknown.append(record.tool_name)
                 continue
             if record.risk == RiskLevel.WRITES_FS and record.provider != "first_party":

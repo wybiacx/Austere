@@ -32,7 +32,7 @@ from typing import TypeVar
 from urllib.parse import unquote, urlparse
 
 from austere.core.tools.contracts.result import ToolResult, ToolResultOutput
-from austere.core.tools.flow.execution_context import emit_tool_output_delta
+from austere.core.tools.flow.execution_context import emit_tool_output_delta, get_tool_execution_context
 
 T = TypeVar("T")
 
@@ -790,6 +790,9 @@ class _BackgroundTask:
     log_path: str
     task_dir: str
     read_offset: int = 0
+    # Run that created the task. Empty when created outside a tool execution
+    # context (direct embedding/tests); such tasks stay unrestricted.
+    owner_run_id: str = ""
 
 
 # Background tasks outlive the single call that launched them, so they live in a
@@ -820,6 +823,20 @@ def _task_status(task: _BackgroundTask) -> str:
     return "running" if code is None else f"exited with code {code}"
 
 
+def _check_task_owner(task: _BackgroundTask) -> str | None:
+    """Return an error message when the caller cannot prove task ownership.
+
+    The registry is process-wide, so without this check any caller holding a
+    task id could reach tasks another run started.
+    """
+    if not task.owner_run_id:
+        return None
+    ctx = get_tool_execution_context()
+    if ctx is None or ctx.run_id != task.owner_run_id:
+        return f"Error: background task '{task.task_id}' belongs to another run."
+    return None
+
+
 def _run_background(command: str, state: _ExecutionState) -> str:
     task_id = uuid.uuid4().hex[:12]
     task_dir = os.path.join(_background_root(), task_id)
@@ -848,7 +865,15 @@ def _run_background(command: str, state: _ExecutionState) -> str:
     except Exception as exc:
         shutil.rmtree(task_dir, ignore_errors=True)
         return f"Error: {exc}"
-    _background_tasks[task_id] = _BackgroundTask(task_id, command, proc, log_path, task_dir)
+    ctx = get_tool_execution_context()
+    _background_tasks[task_id] = _BackgroundTask(
+        task_id,
+        command,
+        proc,
+        log_path,
+        task_dir,
+        owner_run_id=ctx.run_id if ctx is not None else "",
+    )
     return (
         f"[started background task '{task_id}']\n"
         f"command: {command}\n"
@@ -866,6 +891,9 @@ def shell_output(task_id: str) -> str | ToolResult:
     task = _background_tasks.get(task_id)
     if task is None:
         return f"Error: unknown background task '{task_id}'"
+    owner_error = _check_task_owner(task)
+    if owner_error is not None:
+        return owner_error
     try:
         with open(task.log_path, encoding="utf-8", errors="replace") as log_file:
             log_file.seek(task.read_offset)
@@ -890,6 +918,9 @@ def shell_kill(task_id: str) -> str:
     task = _background_tasks.get(task_id)
     if task is None:
         return f"Error: unknown background task '{task_id}'"
+    owner_error = _check_task_owner(task)
+    if owner_error is not None:
+        return owner_error
     _terminate_process_tree(task.proc)
     _wait_after_terminate(task.proc)
     code = task.proc.poll()

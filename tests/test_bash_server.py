@@ -797,6 +797,86 @@ def test_bash_kill_keeps_task_when_termination_unconfirmed(monkeypatch, tmp_path
         bash_server.bash_kill(task_id)
 
 
+def _run_context_token(run_id: str):
+    return set_tool_execution_context(
+        ToolExecutionContext(
+            run_id=run_id,
+            step_id="step",
+            node_id="tools",
+            invocation_id="inv",
+            checkpoint_id="",
+        )
+    )
+
+
+def _start_background_task_as(run_id: str) -> str:
+    token = _run_context_token(run_id)
+    try:
+        started = bash_server.bash("sleep 30", "start an owned background process", run_in_background=True)
+    finally:
+        reset_tool_execution_context(token)
+    match = re.search(r"started background task '([0-9a-f]+)'", started)
+    assert match is not None
+    return match.group(1)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_background_task_owned_by_another_run_is_refused(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    task_id = _start_background_task_as("run-a")
+    expected_error = f"Error: background task '{task_id}' belongs to another run."
+
+    try:
+        token = _run_context_token("run-b")
+        try:
+            assert bash_server.bash_kill(task_id) == expected_error
+            assert bash_server.bash_output(task_id) == expected_error
+        finally:
+            reset_tool_execution_context(token)
+        # No context at all cannot prove ownership either.
+        assert bash_server.bash_kill(task_id) == expected_error
+        assert bash_server.bash_output(task_id) == expected_error
+        assert task_id in bash_server._background_tasks
+    finally:
+        token = _run_context_token("run-a")
+        try:
+            result = bash_server.bash_kill(task_id)
+        finally:
+            reset_tool_execution_context(token)
+    assert "killed background task" in result
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_background_task_owner_run_can_read_and_kill(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    task_id = _start_background_task_as("run-a")
+
+    token = _run_context_token("run-a")
+    try:
+        assert "running" in bash_server.bash_output(task_id)
+        assert "killed background task" in bash_server.bash_kill(task_id)
+    finally:
+        reset_tool_execution_context(token)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_background_task_without_context_stays_unrestricted(tmp_path):
+    # Tasks created outside a tool execution context (direct embedding/tests)
+    # record no owner and stay reachable from any caller.
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("sleep 30", "start an unowned background process", run_in_background=True)
+    match = re.search(r"started background task '([0-9a-f]+)'", started)
+    assert match is not None
+    task_id = match.group(1)
+
+    token = _run_context_token("run-b")
+    try:
+        assert "running" in bash_server.bash_output(task_id)
+        assert "killed background task" in bash_server.bash_kill(task_id)
+    finally:
+        reset_tool_execution_context(token)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
 def test_bash_kill_removes_task_directory(tmp_path):
     bash_server.configure(mode="host", workspace=[str(tmp_path)])

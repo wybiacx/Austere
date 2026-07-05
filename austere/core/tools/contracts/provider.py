@@ -13,6 +13,11 @@ class RiskLevel(StrEnum):
     SAFE = "safe"
     USER_INPUT = "user_input"
     READS_FS = "reads_fs"
+    # Controls the lifecycle of tasks/processes the run itself started (e.g.
+    # stopping a run_in_background task). Zero-approval under the default
+    # policy, but NOT read-only: it has irreversible side effects, so it is
+    # excluded from planner mode and surfaced by rollback side-effect audits.
+    MANAGES_PROCESS = "manages_process"
     WRITES_FS = "writes_fs"
     RUNS_CODE = "runs_code"
     NETWORK = "network"
