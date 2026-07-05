@@ -115,6 +115,112 @@ async def test_m0_react_graph_runs_llm_tool_loop():
     assert EventKind.RUN_PAUSED in {event.kind for event in events}
 
 
+class EmptyThenAnswerLLM:
+    """Returns reasoning-only replies (no content, no tool call) for the first
+    `empties` calls, then a real text answer — reproducing the reasoning-model
+    degenerate turn where the whole answer lands in the thinking channel."""
+
+    def __init__(self, empties: int = 1):
+        self.calls = 0
+        self.empties = empties
+
+    async def generate_stream(self, messages, tools=None):
+        self.calls += 1
+        if self.calls <= self.empties:
+            yield StreamChunk(
+                delta_type="reasoning",
+                text="thinking with no answer",
+                reasoning_metadata={
+                    "wire_format": "chat_completions",
+                    "wire_reasoning_field": "reasoning",
+                },
+            )
+            yield StreamChunk(delta_type="done", usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2})
+            return
+        yield StreamChunk(delta_type="text", text="recovered answer")
+        yield StreamChunk(delta_type="done", usage={"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3})
+
+
+def test_llm_route_retries_empty_reply_then_pauses():
+    from austere.core.agents.react import (
+        _EMPTY_REPLY_RETRIES_KEY,
+        _MAX_EMPTY_REPLY_RETRIES,
+        _llm_route,
+    )
+    from austere.core.orchestration.node import NodeResult
+    from austere.core.tools.contracts.call import ToolCall
+
+    run = Run(id="run_empty_route", history=HistoryStore())
+
+    # Empty reply (no text, no tool call) loops back through gate, bounded.
+    for i in range(_MAX_EMPTY_REPLY_RETRIES):
+        assert _llm_route(run, "llm", NodeResult(output_text="")) == "gate"
+        assert run.state.data[_EMPTY_REPLY_RETRIES_KEY] == i + 1
+    # Cap reached: give up and pause; counter clears.
+    assert _llm_route(run, "llm", NodeResult(output_text="")) == "human"
+    assert _EMPTY_REPLY_RETRIES_KEY not in run.state.data
+
+    # A normal reply routes to human and clears any leftover counter.
+    run.state.data[_EMPTY_REPLY_RETRIES_KEY] = 1
+    assert _llm_route(run, "llm", NodeResult(output_text="answer")) == "human"
+    assert _EMPTY_REPLY_RETRIES_KEY not in run.state.data
+
+    # Whitespace-only text is still degenerate.
+    assert _llm_route(run, "llm", NodeResult(output_text="  \n ")) == "gate"
+    run.state.data.pop(_EMPTY_REPLY_RETRIES_KEY, None)
+
+    # Pending tool calls always route to tools and clear the counter.
+    run.state.data[_EMPTY_REPLY_RETRIES_KEY] = 1
+    run.state.pending_tool_calls = [ToolCall(id="c1", name="echo", arguments="{}")]
+    assert _llm_route(run, "llm", NodeResult(output_text="")) == "tools"
+    assert _EMPTY_REPLY_RETRIES_KEY not in run.state.data
+
+    # A stopped turn (user stop / stream interrupt) is not treated as degenerate.
+    run.state.pending_tool_calls = []
+    assert _llm_route(run, "llm", NodeResult(output_text="", stop=True)) == "human"
+    assert _EMPTY_REPLY_RETRIES_KEY not in run.state.data
+
+
+@pytest.mark.asyncio
+async def test_react_graph_retries_empty_reply_and_recovers():
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "analyze"}))
+    run = Run(id="run_empty_recover", history=history)
+    executor = ToolExecutor(_provider())
+    llm = EmptyThenAnswerLLM(empties=1)
+    graph = build_react_graph(SingleModelRouter(llm), executor)
+
+    result = await GraphEngine(max_auto_steps=20).run(graph, run)
+
+    assert llm.calls == 2  # one empty reply, one recovered answer
+    # Empty reply loops back through gate instead of pausing on a blank turn.
+    assert [step.node_id for step in result.state.steps] == ["gate", "llm", "gate", "llm", "human"]
+    assert result.state.current_node == "human"
+    # No blank assistant message was recorded; only the recovered answer lands.
+    messages = [item for item in history.items() if item.kind == HistoryItemKind.MESSAGE]
+    assert llm_text(messages[-1].content) == "recovered answer"
+    assert sum(1 for m in messages if m.content.role == "assistant") == 1
+
+
+@pytest.mark.asyncio
+async def test_react_graph_gives_up_after_persistent_empty_replies():
+    from austere.core.agents.react import _MAX_EMPTY_REPLY_RETRIES
+
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "analyze"}))
+    run = Run(id="run_empty_forever", history=history)
+    executor = ToolExecutor(_provider())
+    llm = EmptyThenAnswerLLM(empties=99)  # never produces content
+    graph = build_react_graph(SingleModelRouter(llm), executor)
+
+    result = await GraphEngine(max_auto_steps=20).run(graph, run)
+
+    # Initial call + capped retries, then pause — a bounded loop, not a spin.
+    assert llm.calls == _MAX_EMPTY_REPLY_RETRIES + 1
+    assert result.state.current_node == "human"
+    assert is_awaiting_human(result.state) is True
+
+
 def test_history_store_len_and_duplicate_ids():
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "hi"}))

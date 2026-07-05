@@ -5,6 +5,7 @@ from austere.core.context.token_counter import TiktokenCounter
 from austere.core.llm import ModelRouter
 from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder
 from austere.core.orchestration.graph import ConditionalRoute, Edge, Graph
+from austere.core.orchestration.node import NodeResult
 from austere.core.orchestration.nodes import ContextGateNode, HumanNode, LLMNode, SummarizeNode, ToolNode
 from austere.core.orchestration.spec import CompiledGraph
 from austere.core.prompts.profiles import compact_profile, react_profile
@@ -18,9 +19,25 @@ def _gate_route(_run: Run, _current: str, result) -> str:
     return "llm"
 
 
-def _llm_route(run: Run, _current: str, _result) -> str | None:
+# A final LLM reply with no tool call and no visible text (e.g. a reasoning
+# model that emits its whole answer into the thinking channel and returns empty
+# content) is a degenerate turn: routing it to `human` pauses the run on a blank
+# turn. Loop back through `gate` to let the model retry instead — bounded, so a
+# persistently-empty model cannot spin forever.
+_EMPTY_REPLY_RETRIES_KEY = "empty_reply_retries"
+_MAX_EMPTY_REPLY_RETRIES = 2
+
+
+def _llm_route(run: Run, _current: str, result: NodeResult) -> str | None:
     if run.state.pending_tool_calls:
+        run.state.data.pop(_EMPTY_REPLY_RETRIES_KEY, None)
         return "tools"
+    if not result.stop and not result.output_text.strip():
+        retries = int(run.state.data.get(_EMPTY_REPLY_RETRIES_KEY, 0))
+        if retries < _MAX_EMPTY_REPLY_RETRIES:
+            run.state.data[_EMPTY_REPLY_RETRIES_KEY] = retries + 1
+            return "gate"
+    run.state.data.pop(_EMPTY_REPLY_RETRIES_KEY, None)
     return "human"
 
 
@@ -63,7 +80,7 @@ def build_react_graph(
         entry="gate",
         conditional_routes=[
             ConditionalRoute("gate", _gate_route, {"llm": "llm", "compact": "compact"}, name="gate_route"),
-            ConditionalRoute("llm", _llm_route, {"tools": "tools", "human": "human"}, name="llm_route"),
+            ConditionalRoute("llm", _llm_route, {"tools": "tools", "human": "human", "gate": "gate"}, name="llm_route"),
             ConditionalRoute("tools", _tools_route, {"human": "human"}, name="tools_route"),
         ],
         edges=[
