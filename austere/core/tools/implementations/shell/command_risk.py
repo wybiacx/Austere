@@ -18,18 +18,22 @@ from austere.core.tools.contracts.provider import RiskLevel
 # ---------------------------------------------------------------------------
 
 _SHELL_METACHAR_RE = re.compile(r"[;&|`$(){}\n><]")
+_CMD_ENV_EXPANSION_RE = re.compile(
+    r"%(?:~|[A-Za-z_][A-Za-z0-9_]*(?::[^%]*)?%|[0-9*])|![A-Za-z_][A-Za-z0-9_]*(?::[^!]*)?!"
+)
 
 
 def _is_simple_command(command: str) -> bool:
     """Return True if the command contains no shell metacharacters.
 
-    Metacharacters: ; & | ` $ ( ) { } \\n > <
+    Metacharacters: ; & | ` $ ( ) { } \\n > <, plus shell runtime
+    variable expansion forms such as Windows cmd ``%VAR%`` and ``!VAR!``.
 
     Commands with metacharacters are structurally unsafe for risk downgrade
     because a simple prefix check cannot guarantee the entire command's
     behavior. Such commands retain their static default risk.
     """
-    return _SHELL_METACHAR_RE.search(command) is None
+    return _SHELL_METACHAR_RE.search(command) is None and _CMD_ENV_EXPANSION_RE.search(command) is None
 
 
 def _prefix_matches_tokens(command: str, prefix: str) -> bool:

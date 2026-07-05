@@ -25,6 +25,18 @@ class TestIsSimpleCommand:
     def test_dollar_returns_false(self):
         assert _is_simple_command("git status $(evil)") is False
 
+    def test_cmd_percent_env_expansion_returns_false(self):
+        assert _is_simple_command("echo %OPENAI_API_KEY%") is False
+
+    def test_cmd_bang_env_expansion_returns_false(self):
+        assert _is_simple_command("echo !OPENAI_API_KEY!") is False
+
+    def test_cmd_parameter_modifier_returns_false(self):
+        assert _is_simple_command("echo %~dp0") is False
+
+    def test_plain_percent_text_returns_true(self):
+        assert _is_simple_command("echo 100% done") is True
+
     def test_backtick_returns_false(self):
         assert _is_simple_command("git status `evil`") is False
 
@@ -112,6 +124,22 @@ class TestResolveCommandRisk:
 
     def test_echo_maps_to_safe(self):
         result = resolve_command_risk("echo hello world", "echo")
+        assert result == RiskLevel.SAFE
+
+    def test_echo_with_cmd_percent_env_expansion_returns_none(self):
+        result = resolve_command_risk("echo %OPENAI_API_KEY%", "echo")
+        assert result is None
+
+    def test_echo_with_cmd_bang_env_expansion_returns_none(self):
+        result = resolve_command_risk("echo !OPENAI_API_KEY!", "echo")
+        assert result is None
+
+    def test_echo_with_powershell_env_expansion_returns_none(self):
+        result = resolve_command_risk("echo $env:OPENAI_API_KEY", "echo")
+        assert result is None
+
+    def test_echo_with_plain_percent_text_maps_to_safe(self):
+        result = resolve_command_risk("echo 100% done", "echo")
         assert result == RiskLevel.SAFE
 
     def test_npm_test_still_runs_code(self):
