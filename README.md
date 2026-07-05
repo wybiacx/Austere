@@ -1,25 +1,29 @@
+<div align="center">
+
 # Austere
 
-一个跑在终端里的 LLM agent CLI，也是一个 runtime-first 的 agent 框架。CLI 模式开箱即用：DeepSeek/OpenRouter/本地模型 + plannable ReAct + 内建 safe / filesystem / git（只读）/ 平台执行工具；需要外部 MCP 时再显式追加 server。普通对话是 ReAct 体验，也可以用 `@planner` / `/plan` 先让 planner 子图产出计划、人工审阅后再执行。同一套核心也可以 headless 嵌入到任意 Python 程序。
+**审批 · 回滚 · 恢复 · 计划审阅**<br>
+**是运行时契约，不是 UI 功能**
 
-```bash
-$ cd path/to/your/project    # 当前目录会成为内建工具的 workspace
-$ austere
+跑在终端里的 LLM agent，也是一个 runtime-first 的 agent 框架。<br>
+同一套核心驱动 CLI REPL，也能 headless 嵌入任意 Python 程序。
 
-▎ austere
-▎ deepseek-v4-pro · high
+[Quickstart](#quickstart) · [REPL 命令](#repl-命令) · [配置](#配置) · [Python SDK](#python-sdk) · [架构](#项目结构和架构) · [已知限制](#已知限制)
 
-/help for commands · /exit to quit · shift+tab approval · ctrl+l clears input
-────────────────────────────────────────────────────────────────
+</div>
 
-› 帮我算一下 23 * 47
+<p align="center">
+  <img src="doc/assets/readme-demo.svg" width="760" alt="Austere REPL：只读工具压缩成单行免审批执行；update_file 停在审批面板，行号 diff 与 approve/cancel 菜单等待人工决定">
+</p>
 
-1081
+## 运行时契约
 
-› /exit
-Goodbye. Current run id: 5e8c…
-You can resume this run with: austere --resume 5e8c…
-```
+- **Plannable ReAct** — 普通对话即 ReAct；`/plan <task>` 或 agent 自主进入 planner 子图，产出 Markdown 计划，人工审阅通过后才执行。
+- **逐命令审批** — 写文件 / 执行命令 / 网络默认人工审批；四档审批模式随时切换，`fs auto+safety` 档对 shell 命令做 LLM 安全审查。
+- **可回滚** — first-party 文件写入记录可逆 mutation，`/rollback` 精确还原；其余副作用如实警告，不假装可逆。
+- **可恢复** — run 默认持久化到 SQLite，node-boundary 粒度 `--resume`；工具调用 journal 保证崩溃后不盲目重试。
+- **工具开箱即用** — 内建 filesystem / git（只读）/ bash·shell / web_search / skill / task 工具；外部 MCP 按需显式追加。
+- **Python SDK** — `austere.ask()` / `Client` headless 嵌入，与 CLI 走同一套 runtime 与策略。
 
 ## Quickstart
 
@@ -106,9 +110,12 @@ uv run --project path/to/Austere austere
 | `/approval` | 循环切换 manual / fs auto / fs auto+safety / auto 审批模式 |
 | `/exit`, `/quit` | 退出 |
 
-`Shift+Tab` 也能切换审批模式（切换后若覆盖当前调用会自动批准）。`fs auto+safety` 档在 fs auto 基础上对 bash/shell 命令做 LLM 安全审查：判定 safe 的命令一次性自动放行，uncertain/dangerous 或审查不可用仍走人工审批（dangerous 默认选中 cancel）；审查模型经 `setting.json` 的 `safety_review` 节配置，未配置回落主模型（见 [`doc/setting_json/README.md`](doc/setting_json/README.md)）。`Ctrl+L` 清空输入框（不清空对话）。执行中可按 `Esc` 停止当前轮：已生成的可见回复会保留并标记 interrupted，停在工具调用中时已完成结果保留、剩余调用记为 denied。
+交互细节：
 
-`@planner` / `/plan` 的用户问题和审阅独立于普通工具审批：planner 只暴露 safe / read-only / user-input 工具，仍遵循原始 `PolicySet`；批准后只有“用户批准的计划”进入执行上下文，planner 草稿/问答/反馈作为 plan internal history 保留但不污染执行上下文。详见 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
+- `Shift+Tab` 与 `/approval` 等价，循环切换审批模式；切换后若覆盖当前调用会自动批准。
+- `fs auto+safety` 在 fs auto 基础上对 bash/shell 命令做 LLM 安全审查：判定 safe 的命令一次性放行，uncertain/dangerous 或审查不可用仍走人工审批（dangerous 默认选中 cancel）。审查模型经 `setting.json` 的 `safety_review` 节配置，未配置回落主模型（见 [`doc/setting_json/README.md`](doc/setting_json/README.md)）。
+- 执行中按 `Esc` 停止当前轮：已生成的可见回复保留并标记 interrupted，停在工具调用中时已完成结果保留、剩余调用记为 denied。`Ctrl+L` 清空输入框（不清空对话）。
+- `@planner` / `/plan` 的用户问题和审阅独立于普通工具审批：planner 只暴露 safe / read-only / user-input 工具，仍遵循原始 `PolicySet`；批准后只有“用户批准的计划”进入执行上下文，planner 草稿/问答/反馈作为 plan internal history 保留但不污染执行上下文。详见 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
 
 ## 配置
 
@@ -139,7 +146,18 @@ uv run --project path/to/Austere austere
 
 ### 默认工具
 
-host 模式默认启用内建 `safe`（`web_search`）、`filesystem`（read/write/update/preview/find/list/grep/file_info）、`git`（5 个只读工具）、平台执行工具（POSIX `bash` / Windows `shell`，含 `run_in_background` + `*_output` / `*_kill`）、以及 `skill` 工具（SAFE，按需加载 skill 指令手册）。filesystem 工具的 path/file_path 参数支持绝对路径、相对第一个 workspace 解析的 workspace-relative path，以及受支持的 `austere://` resource URI；`write_file` / `update_file` 默认仍属于 `WRITES_FS`，需要审批并记录可 rollback 的 workspace mutation。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现，但不进入默认 first-party 工具集；需要时可在代码中显式调用 `build_local_provider(enabled_tools=...)`。`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认需要人工审批。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不静默降级）；Windows `shell` 只支持 host 模式。命令 blocklist **不是安全边界**，host 模式无 OS 隔离，真正的防线是逐条人工审批。工具/MCP/审批/预览的完整行为见 [`doc/agent_reference.md`](doc/agent_reference.md) 与 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
+host 模式默认启用：
+
+- **filesystem** — read / write / update / preview / find / list / grep / file_info。path 参数支持绝对路径、相对第一个 workspace 的路径和 `austere://` resource URI；`write_file` / `update_file` 属于 `WRITES_FS`，需审批并记录可 rollback 的 workspace mutation。
+- **git（只读）** — `git_status` / `git_log` / `git_diff` / `git_show` / `git_refs`。
+- **执行** — POSIX `bash` / Windows `shell`，支持 `run_in_background` 与配套 `*_output` / `*_kill`。
+- **safe / skill / task** — `web_search`；按需加载 skill 指令手册；每 run 任务列表。
+
+`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认人工审批。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不静默降级）；Windows `shell` 只支持 host 模式。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现但不进默认工具集，需要时在代码中显式 `build_local_provider(enabled_tools=...)`。
+
+> 命令 blocklist **不是安全边界**。host 模式没有 OS 隔离，真正的防线是逐条人工审批。
+
+工具/MCP/审批/预览的完整行为见 [`doc/agent_reference.md`](doc/agent_reference.md) 与 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
 
 ### Memory
 
@@ -199,7 +217,15 @@ uv run ruff check . && uv run ruff format .
 
 ## 项目结构和架构
 
-分层职责清晰：`core` 是可复用的运行时和图编排，`app` 装配运行时并通过 `AgentSession`、`RunEventSink` 和 `UserInteractionPort` 暴露平台无关的会话协议，`tui` 是终端适配器，`api` 是公共 Python SDK 边界。除 CLI 入口 `austere/app/cli.py` 构造 `TerminalAdapter` 外，app 层不 import `tui`，所以 headless / Web / SDK 嵌入都可复用同一份 `app`。
+```text
+austere/
+├─ core/   纯运行时：runtime · orchestration · context · llm · tools · persistence · agents · skills
+├─ api/    公共 Python SDK 边界：austere.ask / austere.Client
+├─ app/    装配与会话协议：CLI · REPL · runners · AgentSession / RunEventSink / UserInteractionPort
+└─ tui/    终端适配器：Rich + prompt_toolkit，只消费 view models 与事件
+```
+
+除 CLI 入口 `austere/app/cli.py` 构造 `TerminalAdapter` 外，app 层不 import `tui`，所以 headless / Web / SDK 嵌入都可复用同一份 `app`。
 
 详细文档：
 
