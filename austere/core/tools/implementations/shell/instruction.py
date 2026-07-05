@@ -10,31 +10,27 @@ _SHELL_EXECUTION_GUIDANCE_POSIX = """\
 Bash execution guidelines (bash is available; use its \
 `run_in_background` argument for background commands; bash_output \
 and bash_kill are available for background tasks):
-- Prefer the tool-managed working directory. Avoid `cd` when a relative path,
-  workspace-relative path, or dedicated filesystem tool is sufficient.
-- Do not prepend `cd <current-workspace>` before git commands or workspace-root
+- Prefer the tool-managed working directory. Use `cd` only when the command
+  genuinely needs a different working directory, keep it local to that single
+  command, and never prepend `cd <current-workspace>` to workspace-root or git
   commands.
-- Use `cd` only when the command genuinely needs a different working directory,
-  and keep it local to that single command.
 - Avoid newline-separated commands; use `&&` only for dependent steps and use
   separate tool calls for independent work.
-- Always provide the required `prefix` argument. Use the shortest canonical
-  command or subcommand prefix, excluding ordinary arguments such as paths,
-  package names, branches, filenames, and commit messages.
-- Treat `prefix` only as a risk-classification hint, not an approval bypass.
-  Unknown or mismatched command prefixes fall back to the default approval
-  rules.
+- Always provide the required `prefix` argument: the shortest canonical
+  command or subcommand prefix, excluding ordinary arguments such as paths or
+  filenames. It is only a risk-classification hint, not an approval bypass —
+  unknown or mismatched prefixes fall back to the default approval rules.
 - Remembered approval prefixes apply when the real command starts with the
   saved command words, including pipelines, redirections, and multi-command
   continuations after that prefix. They only skip manual approval; bash
-  hard guards still run before execution. Avoid wrapping remembered commands
-  with a leading `cd`, shell function, or launcher if you want the saved prefix
-  to match. If output may be long, run the command directly first and inspect
-  the capped tool output.
+  hard guards still run before execution. Avoid wrapping a remembered command
+  with a leading `cd`, shell function, or launcher if you want the saved
+  prefix to match.
+- If output may be long, run the command directly first and inspect the capped
+  tool output.
 - Quote paths that contain spaces.
-- Verify parent directories before creating files or directories.
-- Avoid sleep-based waiting when a direct check is available. If a short wait is
-  necessary, keep it brief and explain why.
+- Avoid sleep-based waiting when a direct check is available. If a short wait
+  is necessary, keep it brief and explain why.
 - For dev servers, watchers, and long-running commands, use
   `run_in_background` instead of appending `&`. Read output with
   bash_output and stop tasks with bash_kill when needed."""
@@ -52,30 +48,25 @@ and shell_kill are available for background tasks):
   (no `-p` needed) but errors if the directory already exists; use
   `New-Item -ItemType Directory -Force` for idempotent creation.
   {ampersand_syntax}
-- Prefer the tool-managed working directory. Avoid `cd` when a relative path,
-  workspace-relative path, or dedicated filesystem tool is sufficient.
-- Do not prepend `cd <current-workspace>` before git commands or workspace-root
+- Prefer the tool-managed working directory. Use `cd` only when the command
+  genuinely needs a different working directory, keep it local to that single
+  command, and never prepend `cd <current-workspace>` to workspace-root or git
   commands.
-- Use `cd` only when the command genuinely needs a different working directory,
-  and keep it local to that single command.
 - Avoid newline-separated commands; {ampersand_usage}
-- Always provide the required `prefix` argument. Use the shortest canonical
-  command or subcommand prefix, excluding ordinary arguments such as paths,
-  package names, branches, filenames, and commit messages.
-- Treat `prefix` only as a risk-classification hint, not an approval bypass.
-  Unknown or mismatched command prefixes fall back to the default approval
-  rules.
+- Always provide the required `prefix` argument: the shortest canonical
+  command or subcommand prefix, excluding ordinary arguments such as paths or
+  filenames. It is only a risk-classification hint, not an approval bypass —
+  unknown or mismatched prefixes fall back to the default approval rules.
 - Remembered approval prefixes apply when the real command starts with the
   saved command words, including pipelines, redirections, and multi-command
   continuations after that prefix. They only skip manual approval; shell
-  hard guards still run before execution. Avoid wrapping remembered commands
+  hard guards still run before execution. Avoid wrapping a remembered command
   with a leading `cd` or launcher if you want the saved prefix to match.
-  If output may be long, run the command directly first and inspect the capped
+- If output may be long, run the command directly first and inspect the capped
   tool output.
 - Quote paths that contain spaces.
-- Verify parent directories before creating files or directories.
-- Avoid sleep-based waiting when a direct check is available. If a short wait is
-  necessary, keep it brief and explain why.
+- Avoid sleep-based waiting when a direct check is available. If a short wait
+  is necessary, keep it brief and explain why.
 - For dev servers, watchers, and long-running commands, use
   `run_in_background` instead of appending `&`. Read output with
   shell_output and stop tasks with shell_kill when needed."""

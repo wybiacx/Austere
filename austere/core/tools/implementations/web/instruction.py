@@ -8,9 +8,8 @@ Web tools (web_search and web_fetch are available):
   Markdown.
 - If web_fetch returns a Notice that little readable content was extracted,
   prefer a raw/API endpoint for that same resource before using broad search.
-- For current or recently changed topics, use the current date and timezone
-  from the environment to frame search queries when helpful, and compare result
-  dates before answering."""
+- For current or recently changed topics, frame queries with the current date
+  and timezone from the environment and compare result dates before answering."""
 
 
 def web_tools_instruction(*, priority: int = WEB_TOOLS_PRIORITY):

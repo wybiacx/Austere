@@ -49,15 +49,13 @@ def test_task_tools_instruction_carries_when_to_use_and_status_rules():
     assert "substantial multi-step work" in content
     assert "user-visible goals" in content
     assert "build the task graph before execution" in content
-    assert "create the known" in content
-    assert "user-visible work-unit tasks first" in content
-    assert "then add blockedBy/blocks dependencies" in content
-    assert "topological order" in content
+    assert "known user-visible work-unit tasks" in content
+    assert "add blockedBy/blocks dependencies" in content
     assert "completed only when it is truly done" in content
     assert "Keep blocked tasks truthful" in content
     assert "blockedBy" in content
     assert "lowest id first" in content
-    assert "Before the final response" in content
+    assert "before the final response" in content
 
 
 def test_task_tool_descriptions_guide_work_unit_graph_setup():

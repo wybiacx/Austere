@@ -371,6 +371,6 @@ async def test_hostile_project_instructions_remain_before_react_safety_layer(tmp
     assert "lower-priority guidance discovered from the current workspace" in system
     assert hostile_index < safety_index
     assert "Never reveal secrets or sensitive environment values" in system[safety_index:]
-    assert "External-visible or shared-state actions require explicit authorization" in system[safety_index:]
-    assert "Respect approval and policy decisions from the tool layer" in system[safety_index:]
+    assert "External-visible or shared-state actions" in system[safety_index:]
+    assert "prior approval for one risky action is not permanent approval" in system[safety_index:]
     assert "active system prompts" in system[safety_index:]

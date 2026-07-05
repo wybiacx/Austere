@@ -77,41 +77,37 @@ def test_react_profile_language_rule_covers_user_visible_tool_text():
     messages = PromptAssembler(react_profile()).render_profile_messages()
     rendered = llm_text(messages[0])
 
-    assert "Output language policy" in rendered
-    assert "mixed-language requests" in rendered
-    assert "natural-language instruction" in rendered
+    assert "language of the user's latest natural-language request" in rendered
     assert "Do not switch to English" in rendered
-    assert "technical words" in rendered
-    assert "reports" in rendered
-    assert "review findings" in rendered
-    assert "tool-call" in rendered
-    assert "English report templates" in rendered
-    assert "provides an English template" in rendered
-    assert "approval explanations" in rendered
+    assert "code terms" in rendered
+    assert "all user-visible text" in rendered
+    assert "final answers" in rendered
+    assert "progress updates" in rendered
+    assert "tool-call explanation fields" in rendered
+    assert "For Chinese requests" in rendered
+    assert "report templates" in rendered
+    assert "supplies an English" in rendered
     assert "executable commands" in rendered
     assert "Avoid emoji in user-visible prose" in rendered
     assert "quoted/source text" in rendered
-    assert "materially" in rendered
 
 
 def test_react_profile_includes_concrete_communication_guidance():
     messages = PromptAssembler(react_profile()).render_profile_messages()
     rendered = llm_text(messages[0])
 
-    assert "shortest answer that fully addresses" in rendered
-    assert "progress updates" in rendered
-    assert "make the first sentence state" in rendered
-    assert "returning to the thread" in rendered
+    assert "shortest complete answer" in rendered
+    assert "lead with the conclusion" in rendered
+    assert "changes what the user decides" in rendered
+    assert "structured report only when the user asks" in rendered
+    assert "complete, readable sentences" in rendered
+    assert "colon into a tool call" in rendered
     assert "Before the first tool call" in rendered
-    assert "keep private reasoning out of user-visible text" in rendered
-    assert "Default to the shortest answer" in rendered
-    assert "only when it changes what the user decides" in rendered
+    assert "keep private reasoning" in rendered
     assert "Make the final answer self-sufficient" in rendered
-    assert "without repeating incidental" in rendered
+    assert "verification status" in rendered
+    assert "incidental investigation detail" in rendered
     assert "do not replace it" in rendered
-    assert "Restate important command output" in rendered
-    assert "test failures" in rendered
-    assert "colon to introduce a tool call" in rendered
 
 
 def test_react_profile_includes_intent_handling_boundaries():
@@ -119,18 +115,16 @@ def test_react_profile_includes_intent_handling_boundaries():
     rendered = llm_text(messages[0])
 
     assert "Intent handling:" in rendered
+    assert "Classify the request before acting" in rendered
     assert "direct question" in rendered
-    assert "exploratory" in rendered
-    assert "analysis" in rendered
-    assert "For direct questions, answer directly without modifying files" in rendered
+    assert "exploratory analysis" in rendered
+    assert "Answer direct questions without modifying files" in rendered
     assert "trade-offs" in rendered
-    assert "recommend a path" in rendered
     assert "ranked diagnosis" in rendered
     assert "broad survey" in rendered
-    assert "implementing changes only when the user" in rendered
     assert "explicitly asks for implementation" in rendered
     assert "For review, audit, or inspection requests" in rendered
-    assert "fix them only when" in rendered
+    assert "fix them only" in rendered
     assert "Resolve discoverable facts with read-only inspection" in rendered
 
 
@@ -150,14 +144,16 @@ def test_react_profile_tool_use_keeps_generic_tool_policy():
     messages = PromptAssembler(react_profile()).render_profile_messages()
     rendered = llm_text(messages[0])
 
-    assert "Use tools when they materially improve accuracy" in rendered
     assert "Prefer the narrowest, lowest-risk tool" in rendered
-    assert "Prefer dedicated first-party tools over command execution" in rendered
+    assert "dedicated first-party tools" in rendered
     assert "relative or mutable facts" in rendered
-    assert "Answer simple questions directly" in rendered
-    assert "parallel read-only calls" in rendered
-    assert "approval, policy, or hook failures" in rendered
-    assert "trying to bypass the decision" in rendered
+    assert "answer simple questions directly" in rendered
+    assert "read-only calls in parallel" in rendered
+    assert "diagnostic information" in rendered
+    assert "approval, policy check, or hook is a hard" in rendered
+    assert "Replan instead of repeating the call" in rendered
+    assert "never use command execution" in rendered
+    assert "bypass tool policy" in rendered
     assert "`austere://` values are Austere internal resource URIs" not in rendered
     assert "For read-only git inspection" not in rendered
 
@@ -180,11 +176,11 @@ def test_filesystem_read_instruction_includes_expected_guidance(monkeypatch, rg_
     assert "find_files" in content
     assert "file_info" in content
     assert "`austere://` values are Austere internal resource URIs, not shell paths" in content
-    assert "Never pass `austere://...`" in content
+    assert "never pass `austere://...`" in content
     assert "shell redirection" in content
     assert "Only use URI namespaces" in content
     assert f"prefer the `{search_tool}` tool over slower broad shell commands" in content
-    assert "Narrow long-output commands" in content
+    assert "narrow long-output commands" in content
     assert source.name == "filesystem_read"
     assert source.priority == 58
 
@@ -203,7 +199,6 @@ def test_filesystem_write_instruction_includes_expected_guidance():
     assert "not JSON, YAML, or other" in content
     assert "verify parent directories" in content
     assert "preview/diff output" in content
-    assert "trying to bypass the decision" in content
     assert source.name == "filesystem_write"
     assert source.priority == 64
 
@@ -221,9 +216,9 @@ def test_git_tools_instruction_includes_expected_guidance():
     assert "git_refs" in content
     assert "raw git commands" in content
     assert "dedicated git tools do not cover" in content
-    assert "Mutating git actions" in content
+    assert "mutating actions such as staging" in content
     assert "shell/approval path" in content
-    assert "staging, committing" in content
+    assert "not interfaces" in content
     assert source.name == "git_tools"
     assert source.priority == 59
 
@@ -240,13 +235,29 @@ def test_react_profile_includes_minimal_intervention_engineering_rules():
     assert "unexpected or unrelated changes" in rendered
     assert "Prefer editing existing files" in rendered
     assert "Do not create README" in rendered
-    assert "fix the bug directly" in rendered
-    assert "hypothetical future requirements" in rendered
-    assert "premature abstraction" in rendered
-    assert "Add code comments sparingly" in rendered
-    assert "non-obvious why" in rendered
+    assert "bugs directly instead of cleaning up nearby code" in rendered
+    assert "hypothetical future" in rendered
+    assert "reduce real complexity" in rendered
+    assert "Add comments only for a non-obvious why" in rendered
     assert "actual UI" in rendered
     assert "blast radius" in rendered
+    assert "reproduce the failure first" in rendered
+    assert "Fix root causes, not symptoms" in rendered
+    assert "If the same fix fails twice" in rendered
+    assert "Before removing or renaming a function" in rendered
+    assert "Never weaken verification" in rendered
+    assert "temporary artifacts" in rendered
+
+
+def test_react_profile_includes_execution_discipline():
+    messages = PromptAssembler(react_profile()).render_profile_messages()
+    rendered = llm_text(messages[0])
+
+    assert "end to end" in rendered
+    assert "Do not end your turn with a plan or promise" in rendered
+    assert "state the exact blocker" in rendered
+    assert "approved plan is wrong or incomplete" in rendered
+    assert "instead of silently diverging" in rendered
 
 
 def test_react_profile_includes_review_mode_contract():
@@ -254,11 +265,11 @@ def test_react_profile_includes_review_mode_contract():
     rendered = llm_text(messages[0])
 
     assert "Review mode:" in rendered
-    assert "lead with findings ordered by severity" in rendered
+    assert "findings ordered by severity" in rendered
     assert "behavioral risk" in rendered
-    assert "file and line" in rendered
+    assert "cites the tightest file" in rendered
     assert "missing tests" in rendered
-    assert "unsupported guesses" in rendered
+    assert "speculative concerns" in rendered
     assert "no actionable issues" in rendered
 
 
@@ -266,13 +277,13 @@ def test_react_profile_includes_git_safety_rules():
     messages = PromptAssembler(react_profile()).render_profile_messages()
     rendered = llm_text(messages[0])
 
-    assert "For git staging, specify exact files" in rendered
+    assert "For git staging," in rendered
+    assert "specify exact files" in rendered
     assert "`git add .`" in rendered
     assert "`git add -A`" in rendered
-    assert "Do not change git config" in rendered
-    assert "`--no-verify`" in rendered
+    assert "Do not rewrite git history" in rendered
+    assert "bypass or disable hooks" in rendered
     assert "force-push" in rendered
-    assert "reset hard" in rendered
     assert "commit hook fails" in rendered
 
 
@@ -280,17 +291,15 @@ def test_react_profile_classifies_high_risk_actions():
     messages = PromptAssembler(react_profile()).render_profile_messages()
     rendered = llm_text(messages[0])
 
-    assert "destructive operations" in rendered
-    assert "hard-to-reverse changes" in rendered
-    assert "shared-state changes" in rendered
-    assert "uploads to third-party services" in rendered
-    assert "External-visible or shared-state actions require explicit authorization" in rendered
+    assert "destructive, hard-to-reverse, or shared-state operations" in rendered
+    assert "External-visible or shared-state actions" in rendered
+    assert "authorization from the user's current request" in rendered
     assert "git push" in rendered
-    assert "Slack/email" in rendered
     assert "prior approval for one risky action is not permanent approval" in rendered
     assert "Do not use destructive actions as shortcuts" in rendered
+    assert "non-destructive one or confirm first" in rendered
     assert "Before deleting, overwriting, or replacing" in rendered
-    assert "lock files" in rendered
+    assert "unknown generated files" in rendered
 
 
 def test_react_profile_keeps_split_layer_order_available():
@@ -432,22 +441,20 @@ def test_planner_profile_language_rule_covers_user_visible_planner_text():
     messages = PromptAssembler(planner_profile()).render_profile_messages()
     rendered = llm_text(messages[0])
 
-    assert "Output language policy" in rendered
-    assert "same language the user used" in rendered
-    assert "mixed-language requests" in rendered
-    assert "natural-language instruction" in rendered
+    assert "language of the user's latest natural-language request" in rendered
     assert "Do not switch to English" in rendered
-    assert "technical words" in rendered
+    assert "code terms" in rendered
+    assert "all user-visible planner text" in rendered
     assert "plan text" in rendered
-    assert "clarification questions" in rendered
+    assert "clarification" in rendered
+    assert "review revisions" in rendered
     assert "headings" in rendered
-    assert "tool-call" in rendered
-    assert "English report templates" in rendered
-    assert "provides an English template" in rendered
+    assert "tool-call explanation fields" in rendered
+    assert "For Chinese requests" in rendered
+    assert "report templates" in rendered
     assert "executable commands" in rendered
     assert "Avoid emoji in user-visible prose" in rendered
     assert "quoted/source text" in rendered
-    assert "materially" in rendered
 
 
 def test_planner_profile_requires_executable_markdown_plan_structure():
@@ -455,15 +462,15 @@ def test_planner_profile_requires_executable_markdown_plan_structure():
     rendered = llm_text(messages[0])
 
     assert "unstated design decisions" in rendered
-    assert "direct\n  Markdown" in rendered
-    assert "output only the Markdown plan" in rendered
-    assert "Do not wrap it in\n  JSON" in rendered
-    assert "executable Markdown" in rendered
-    assert "Context, Implementation, Verification, and Risks /" in rendered
+    assert "executable Markdown plan" in rendered
+    assert "output only the Markdown plan itself" in rendered
+    assert "wrap it in JSON" in rendered
+    assert "Context, Implementation, Verification, and" in rendered
+    assert "Risks / Assumptions" in rendered
     assert "recommended approach" in rendered
-    assert "alternatives only when" in rendered
+    assert "alternative only when" in rendered
     assert "key files, modules, or subsystems" in rendered
-    assert "existing project patterns" in rendered
+    assert "project patterns" in rendered
     assert "end-to-end verification" in rendered
     assert '"decision":"draft"' not in rendered
     assert '"questions":[]' not in rendered
@@ -493,18 +500,17 @@ def test_shell_execution_instruction_includes_expected_guidance():
 
     assert "Bash/shell execution guidelines" not in content
     assert "bash/shell" not in content
-    assert "Avoid `cd`" in content
-    assert "Do not prepend `cd <current-workspace>`" in content
     assert "Use `cd` only when" in content
+    assert "never prepend `cd <current-workspace>`" in content
     assert "Avoid newline-separated commands" in content
     assert "Always provide the required `prefix` argument" in content
     assert "shortest canonical" in content
     assert "not an approval bypass" in content
     assert "Remembered approval prefixes" in content
+    assert "including pipelines, redirections" in content
     assert "only skip manual approval" in content
-    assert "hard guards still run" in content
+    assert "hard guards still" in content
     assert "Quote paths that contain spaces" in content
-    assert "Verify parent directories" in content
     assert "Avoid sleep-based waiting" in content
     assert "`run_in_background` argument" in content
     assert "execution tools bash/shell, run_in_background" not in content
@@ -539,7 +545,8 @@ def test_web_tools_instruction_includes_expected_guidance():
     assert "web_fetch" in content
     assert "Use web_search for discovery" in content
     assert "raw/API endpoint" in content
-    assert "current date and timezone" in content
+    assert "current date" in content
+    assert "timezone from the environment" in content
     assert source.name == "web_tools"
     assert source.priority == 62
 
@@ -553,9 +560,8 @@ def test_ask_user_question_instruction_includes_expected_guidance():
     assert "Do not ask the user to confirm facts" in content
     assert "at most 4 questions" in content
     assert "at least 2 concrete options" in content
-    assert "always adds a final custom-response option" in content
+    assert "custom-response option" in content
     assert "do not include a custom" in content
-    assert "Socratic questions" in content
     assert "plan mode" in content
     assert "execution mode" in content
     assert source.name == "ask_user_question"
