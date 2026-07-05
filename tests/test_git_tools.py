@@ -401,6 +401,39 @@ class TestGitDiff:
         finally:
             os.chdir(tmp_path)
 
+    def test_large_multi_file_diff_degrades_to_summary(self, repo: Path):
+        from austere.core.tools.implementations.git.commands import _MAX_OUTPUT_CHARS, git_diff
+
+        for name in ("big_a.txt", "big_b.txt"):
+            (repo / name).write_text("".join(f"original {name} line {i}\n" for i in range(1500)))
+        subprocess.run(["git", "add", "-A"], cwd=repo, capture_output=True, check=True)
+        _make_commit(repo, "add big files")
+        for name in ("big_a.txt", "big_b.txt"):
+            (repo / name).write_text("".join(f"changed {name} line {i}\n" for i in range(1500)))
+
+        result = git_diff()
+
+        assert "Diff too large for context" in result
+        assert "2 files changed" in result
+        assert "big_a.txt" in result
+        assert "big_b.txt" in result
+        assert "Re-run git_diff with the `path` parameter" in result
+        assert len(result) < _MAX_OUTPUT_CHARS
+
+    def test_large_single_file_diff_returned_raw_for_foreground_truncation(self, repo: Path):
+        from austere.core.tools.implementations.git.commands import _MAX_OUTPUT_CHARS, git_diff
+
+        (repo / "big.txt").write_text("".join(f"original line {i}\n" for i in range(3000)))
+        subprocess.run(["git", "add", "big.txt"], cwd=repo, capture_output=True, check=True)
+        _make_commit(repo, "add big file")
+        (repo / "big.txt").write_text("".join(f"changed line {i}\n" for i in range(3000)))
+
+        result = git_diff()
+
+        assert "Diff too large for context" not in result
+        assert "diff --git" in result
+        assert len(result) > _MAX_OUTPUT_CHARS
+
     def test_non_ascii_diff_content_does_not_crash(self, repo: Path):
         # Regression: _run_git used text=True without encoding on Windows,
         # so diff output containing non-ASCII bytes (UTF-8) raised
@@ -458,6 +491,25 @@ class TestGitShow:
             assert result.startswith("Error:")
         finally:
             os.chdir(tmp_path)
+
+    def test_large_multi_file_commit_degrades_to_summary(self, repo: Path):
+        from austere.core.tools.implementations.git.commands import _MAX_OUTPUT_CHARS, git_show
+
+        for name in ("big_a.txt", "big_b.txt"):
+            (repo / name).write_text("".join(f"content {name} line {i}\n" for i in range(1500)))
+        subprocess.run(["git", "add", "-A"], cwd=repo, capture_output=True, check=True)
+        _make_commit(repo, "add big files")
+
+        result = git_show(ref="HEAD")
+
+        assert "Commit diff too large for context" in result
+        assert "2 files changed" in result
+        # --numstat keeps the commit header, so metadata survives degradation.
+        assert "Author:" in result
+        assert "big_a.txt" in result
+        assert "big_b.txt" in result
+        assert "Re-run git_show with the `path` parameter" in result
+        assert len(result) < _MAX_OUTPUT_CHARS
 
 
 # ── git_refs ──────────────────────────────────────────────────────────────
@@ -564,6 +616,18 @@ class TestRegistration:
         provider = build_git_provider()
         for d in provider.list():
             assert d.risk == RiskLevel.READS_FS, f"{d.name} risk is {d.risk}"
+
+    def test_unbounded_output_tools_are_foreground(self):
+        from austere.core.tools.contracts.provider import OutputPersistenceKind
+        from austere.core.tools.implementations.git import build_git_provider
+
+        provider = build_git_provider()
+        persistence = {d.name: d.output_handling.persistence for d in provider.list()}
+        assert persistence["git_diff"] == OutputPersistenceKind.FOREGROUND
+        assert persistence["git_show"] == OutputPersistenceKind.FOREGROUND
+        assert persistence["git_log"] == OutputPersistenceKind.FOREGROUND
+        assert persistence["git_status"] == OutputPersistenceKind.INLINE
+        assert persistence["git_refs"] == OutputPersistenceKind.INLINE
 
 
 @pytest.mark.asyncio

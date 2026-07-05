@@ -21,6 +21,12 @@ class GitError(Exception):
     """Raised when a git-specific precondition is not met."""
 
 
+# Diff-shaped outputs larger than this degrade to a file-level summary so a
+# huge diff never lands in the LLM context whole. Mirrors the shell tools'
+# _MAX_OUTPUT_CHARS and the FOREGROUND context limit.
+_MAX_OUTPUT_CHARS = 50_000
+
+
 def _validate_git_revision_arg(value: str, *, field: str) -> str:
     cleaned = value.strip()
     if not cleaned:
@@ -167,6 +173,58 @@ def _parse_git_log_output(stdout: str) -> list[dict[str, str | None]]:
 
 def _json_result(data: object) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True)
+
+
+def _parse_numstat(stdout: str) -> tuple[int, int, int]:
+    """Count files, insertions, and deletions in ``--numstat`` output.
+
+    Binary files report ``-`` counts: they add to the file count only.
+    Non-numstat lines (e.g. the commit header from ``git show``) are ignored.
+    """
+    files = 0
+    insertions = 0
+    deletions = 0
+    for line in stdout.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) != 3:
+            continue
+        added, deleted, _path = parts
+        if not (added.isdigit() or added == "-") or not (deleted.isdigit() or deleted == "-"):
+            continue
+        files += 1
+        if added.isdigit():
+            insertions += int(added)
+        if deleted.isdigit():
+            deletions += int(deleted)
+    return files, insertions, deletions
+
+
+def _degrade_large_output(
+    output: str,
+    numstat_cmd: list[str],
+    root: str,
+    *,
+    label: str,
+    requery_hint: str,
+) -> str:
+    """Replace an over-limit diff with a file-level ``--numstat`` summary.
+
+    Falls back to the raw output when the summary command fails or the diff
+    touches at most one file (no way to narrow further via ``path``) — the
+    FOREGROUND persistence layer then truncates and saves the full text.
+    """
+    numstat_out = _run_git(numstat_cmd, cwd=root)
+    if numstat_out.startswith("Error:"):
+        return output
+    files, insertions, deletions = _parse_numstat(numstat_out)
+    if files <= 1:
+        return output
+    return (
+        f"{label} too large for context ({len(output)} chars > {_MAX_OUTPUT_CHARS} limit).\n"
+        f"File-level summary ({files} files changed, +{insertions} insertions, -{deletions} deletions):\n"
+        f"\n{numstat_out.strip()}\n"
+        f"\n{requery_hint}"
+    )
 
 
 # ── porcelain v2 status parser ───────────────────────────────────────────
@@ -467,7 +525,18 @@ def git_diff(
     if path:
         cmd.extend(["--", path])
 
-    return _run_git(cmd, cwd=root)
+    output = _run_git(cmd, cwd=root)
+    if output.startswith("Error:") or len(output) <= _MAX_OUTPUT_CHARS:
+        return output
+
+    numstat_cmd = cmd[:1] + ["--numstat"] + cmd[1:]
+    return _degrade_large_output(
+        output,
+        numstat_cmd,
+        root,
+        label="Diff",
+        requery_hint="Re-run git_diff with the `path` parameter to view the diff of a specific file.",
+    )
 
 
 def git_show(
@@ -499,7 +568,23 @@ def git_show(
     if path:
         cmd.extend(["--", path])
 
-    return _run_git(cmd, cwd=root)
+    output = _run_git(cmd, cwd=root)
+    if output.startswith("Error:") or len(output) <= _MAX_OUTPUT_CHARS:
+        return output
+
+    # --numstat output keeps the commit header, so metadata survives degradation.
+    numstat_cmd = ["show", "--numstat", "--no-ext-diff", "--no-textconv", "--end-of-options", ref]
+    if path:
+        numstat_cmd.extend(["--", path])
+    return _degrade_large_output(
+        output,
+        numstat_cmd,
+        root,
+        label="Commit diff",
+        requery_hint=(
+            "Re-run git_show with the `path` parameter, or git_diff with from_ref/to_ref, to view a specific file."
+        ),
+    )
 
 
 def git_refs(

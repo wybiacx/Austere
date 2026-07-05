@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from austere.core.tools.contracts.provider import RiskLevel, ToolCategory
+from austere.core.tools.contracts.provider import (
+    OutputPersistenceKind,
+    RiskLevel,
+    ToolCategory,
+    ToolOutputHandling,
+)
 from austere.core.tools.implementations.git.commands import (
     GitError,
     _find_git_root,
@@ -16,6 +21,8 @@ from austere.core.tools.implementations.git.commands import (
 )
 from austere.core.tools.providers.local import LocalToolProvider
 
+_FOREGROUND_OUTPUT_HANDLING = ToolOutputHandling(OutputPersistenceKind.FOREGROUND)
+
 _REPO_PATH_SCHEMA = {
     "type": "string",
     "description": (
@@ -23,6 +30,8 @@ _REPO_PATH_SCHEMA = {
         "Absolute paths may point to read-only repositories outside the workspace."
     ),
 }
+
+
 class GitToolset:
     def __init__(self, *, workspace: list[str] | None = None):
         self.workspace = [Path(path).expanduser().resolve(strict=False) for path in (workspace or [])]
@@ -183,6 +192,7 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         func=toolset.git_log,
         risk=RiskLevel.READS_FS,
         category=ToolCategory.GIT,
+        output_handling=_FOREGROUND_OUTPUT_HANDLING,
     )
 
     # ── git_diff ──
@@ -218,6 +228,7 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         func=toolset.git_diff,
         risk=RiskLevel.READS_FS,
         category=ToolCategory.GIT,
+        output_handling=_FOREGROUND_OUTPUT_HANDLING,
     )
 
     # ── git_show ──
@@ -245,6 +256,7 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
         func=toolset.git_show,
         risk=RiskLevel.READS_FS,
         category=ToolCategory.GIT,
+        output_handling=_FOREGROUND_OUTPUT_HANDLING,
     )
 
     # ── git_refs ──

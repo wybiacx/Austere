@@ -552,6 +552,15 @@ the default git root from the runtime workspace. The tools are composed into
 `json_from_dict` for structured JSON results and `_deduce_git_ref_label()` for
 branch/tag labels in tool call summary lines.
 
+Large outputs are bounded in two layers. `git_diff` and `git_show` degrade
+in-tool when raw output exceeds 50k chars: a multi-file diff is replaced by a
+`--numstat` file-level summary (full paths, insertion/deletion counts) plus a
+hint to re-query with the `path` parameter; a single-file diff (or a failed
+summary command) is returned raw. As the backstop, `git_diff`, `git_show`, and
+`git_log` are registered with `FOREGROUND` output handling, so anything still
+over the context limit is truncated by `ToolResultPreparer` with the full text
+persisted to a run output file and a `read_file` continue-read hint.
+
 Revision arguments are constrained before invoking git. `git_log.ref`,
 `git_diff.from_ref`, `git_diff.to_ref`, and `git_show.ref` reject option-like
 values that begin with `-`, and the implementation inserts `--end-of-options`
