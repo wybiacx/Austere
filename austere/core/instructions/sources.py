@@ -77,7 +77,13 @@ def environment_instruction(
                 "- tool paths: sandboxed filesystem and bash tools use isolated temporary directories; prefer relative "
                 "paths within each tool root."
             )
-        lines.append(f"- shell env: {'minimal' if minimal_env else 'sensitive values filtered'}")
+        if minimal_env:
+            env_strategy = "minimal"
+        elif tool_mode == "host":
+            env_strategy = "inherited from the user environment"
+        else:
+            env_strategy = "sensitive values filtered"
+        lines.append(f"- shell env: {env_strategy}")
         if env_allow:
             lines.append(f"- shell env allowlist additions: {', '.join(env_allow)}")
     return InstructionSource(

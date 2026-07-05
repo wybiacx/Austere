@@ -4,8 +4,9 @@ First-party Windows shell command execution implementation.
 Two modes:
   sandbox: unsupported on Windows because this server does not provide OS-level
         network/process isolation.
-  host: Works in --workspace directory, with restricted env, command blocklist,
-        and process-tree timeout cleanup.
+  host: Works in --workspace directory, with the full user environment (opt
+        into restriction with minimal_env), command blocklist, and
+        process-tree timeout cleanup.
 
 The command blocklist is a hard red line for disk/boot/backup destruction,
 mounting, and privilege escalation. It is NOT a security boundary: this server
@@ -177,46 +178,6 @@ _DEFAULT_WHITELIST = frozenset(
     }
 )
 
-_SENSITIVE_PATTERNS = re.compile(
-    r"(?:^|[_-])(?:API[_-]?KEY|API[_-]?SECRET|ACCESS[_-]?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|"
-    r"CREDENTIALS|SECRET[_-]?KEY|DSN|CONNECTION[_-]?STRING)(?:$|[_-])",
-    re.IGNORECASE,
-)
-
-_SENSITIVE_EXACT = frozenset(
-    {
-        "ANTHROPIC_API_KEY",
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-        "AZURE_CONNECTION_STRING",
-        "AZURE_STORAGE_CONNECTION_STRING",
-        "DATABASE_URL",
-        "DATABASE_URL_PRIMARY",
-        "DATABASE_URL_REPLICA",
-        "DB_URL",
-        "DEEPSEEK_API_KEY",
-        "ELASTICSEARCH_URL",
-        "GCP_CREDENTIALS",
-        "GOOGLE_APPLICATION_CREDENTIALS",
-        "MCP_BASH_TOKEN",
-        "MCP_FS_TOKEN",
-        "OPENAI_API_KEY",
-        "OPENROUTER_API_KEY",
-        "API_KEY",
-        "TOKEN",
-        "PASSWORD",
-        "SECRET",
-        "DSN",
-        "OPENSEARCH_URL",
-        "RABBITMQ_URL",
-        "REDIS_URL",
-        "REDISCLOUD_URL",
-        "SENTRY_DSN",
-        "TAVILY_API_KEY",
-    }
-)
-
 # Hard red line: refused unconditionally. Irreversible disk/boot/backup
 # destruction, mounting, and privilege escalation.
 _HARD_RED_LINE = [
@@ -271,18 +232,19 @@ _OUTPUT_POLL_SECONDS = 0.05
 _TERMINATION_GRACE_SECONDS = 5
 
 
-def _is_sensitive(name: str) -> bool:
-    if name in _SENSITIVE_EXACT:
-        return True
-    return bool(_SENSITIVE_PATTERNS.search(name))
-
-
 def _build_env(cwd: str, runtime_dir: str | None = None) -> dict[str, str]:
     state = _state_var.get()
     if state.minimal_env:
         env = {k: v for k, v in os.environ.items() if k.upper() in _DEFAULT_WHITELIST or k in state.env_allow}
     else:
-        env = {k: v for k, v in os.environ.items() if not _is_sensitive(k.upper())}
+        # This server is host-only, and host mode inherits the full user
+        # environment: env filtering is not a security boundary (any approved
+        # command can read .env anyway), and stripping DATABASE_URL/*_TOKEN
+        # style dev config silently breaks real workflows. Opt into
+        # restriction with minimal_env. The cost: secrets can reach LLM
+        # context via commands like `set` — per-command approval remains the
+        # real control.
+        env = dict(os.environ)
 
     env["PWD"] = cwd
     runtime_dir = runtime_dir or tempfile.gettempdir()

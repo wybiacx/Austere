@@ -460,6 +460,15 @@ approval. Execution tools do not enforce a workspace path guard; they still run
 from the configured workspace cwd and keep the deletion-target guard against
 workspace-root or wildcard removals.
 
+Host mode inherits the full user environment into bash/shell subprocesses (only
+`TMPDIR`-class variables are redirected to the run directory). Env filtering is
+not a security boundary — an approved command can read `.env` anyway, and
+stripping `DATABASE_URL`/`*_TOKEN`-style dev config silently breaks real
+workflows; the cost is that commands like `env` can carry secrets into LLM
+context, which per-command approval remains the control for. Sandbox mode keeps
+the sensitive-value filter plus HOME/XDG redirection. `--minimal-env` restricts
+either mode to a whitelist extended by `--env-allow`.
+
 Approval mode is a `PolicySet` field with four tiers cycled by Shift+Tab:
 `manual` → `fs_auto` → `fs_auto_safety` → `auto`. `fs_auto_safety` behaves like
 `fs_auto` (auto-approves `READS_FS`/`WRITES_FS`) and additionally runs an LLM

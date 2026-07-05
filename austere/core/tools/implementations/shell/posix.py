@@ -5,8 +5,9 @@ Two modes:
   sandbox (default): Isolated temp directory, network namespace isolation
         (unshare --net), process group containment, resource limits,
         and restricted env.
-  host: Works in --workspace directory, with resource limits, restricted env,
-        command blocklist, and process group containment.
+  host: Works in --workspace directory, with resource limits, the full user
+        environment (opt into restriction with minimal_env), command
+        blocklist, and process group containment.
 
 The command blocklist is a hard red line for irreversible disk/boot damage,
 privilege escalation, fork bombs, mount/chroot, and system-config overwrite.
@@ -234,8 +235,16 @@ def _build_env(cwd: str, *, sandbox: bool, runtime_dir: str | None = None) -> di
     state = _state_var.get()
     if state.minimal_env:
         env = {k: v for k, v in os.environ.items() if k in _DEFAULT_WHITELIST or k in state.env_allow}
-    else:
+    elif sandbox:
         env = {k: v for k, v in os.environ.items() if not _is_sensitive(k)}
+    else:
+        # Host mode inherits the full user environment: env filtering is not a
+        # security boundary here (any approved command can read .env or
+        # ~/.aws/credentials anyway), and stripping DATABASE_URL/*_TOKEN-style
+        # dev config silently breaks real workflows. Opt into restriction with
+        # minimal_env. The cost: secrets can reach LLM context via commands
+        # like `env` — per-command approval remains the real control.
+        env = dict(os.environ)
 
     env["PWD"] = cwd
     runtime_dir = runtime_dir or cwd

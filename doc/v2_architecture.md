@@ -328,7 +328,7 @@ Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果�
 first-party POSIX `bash` execution toolset 有两种模式：
 
 - `sandbox`：临时工作目录、受限 env、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程组清理、bounded timeout cleanup，并要求 `unshare --net` 做网络 namespace 隔离。
-- `host`：以第一个 workspace 为 cwd，过滤敏感 env，使用命令 blocklist、rm 目标检查、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、bounded timeout cleanup 和输出截断。
+- `host`：以第一个 workspace 为 cwd，完全继承用户环境变量（env 过滤不是安全边界——被批准的命令本就能读 `.env`，剥掉 `DATABASE_URL`/`*_TOKEN` 类开发配置只会静默弄坏真实工作流；代价是 `env` 之类命令可能把秘密带进 LLM 上下文，真正的防线仍是逐命令人工审批。需要收紧用 `--minimal-env` + `--env-allow`），使用命令 blocklist、rm 目标检查、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、bounded timeout cleanup 和输出截断。
 
 如果 sandbox 模式找不到 `unshare`，工具配置会失败。这是故意的：sandbox 模式不能静默降级成普通 shell。
 
@@ -344,7 +344,7 @@ blocklist **不是安全边界**：host 模式没有 OS 级隔离，因此真正
 
 ## Windows shell toolset
 
-first-party Windows `shell` execution toolset 只支持 `host` 模式，以第一个 workspace 为 cwd，过滤敏感 env，使用命令 blocklist、删除目标检查、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程树超时清理、bounded timeout cleanup 和输出截断。后端自动选择 `pwsh` / `powershell.exe` / `cmd.exe`。
+first-party Windows `shell` execution toolset 只支持 `host` 模式，以第一个 workspace 为 cwd，完全继承用户环境变量（同 POSIX host 模式；需要收紧用 `--minimal-env` + `--env-allow`），使用命令 blocklist、删除目标检查、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程树超时清理、bounded timeout cleanup 和输出截断。后端自动选择 `pwsh` / `powershell.exe` / `cmd.exe`。
 
 Windows `shell` 不支持 sandbox 模式：Windows 当前实现没有提供等价于 Linux `unshare --net` 的 OS-level 隔离，因此会显式失败而不是静默降级。
 

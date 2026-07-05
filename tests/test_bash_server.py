@@ -38,7 +38,21 @@ def test_bash_server_marks_common_secret_env_names_sensitive():
     assert bash_server._is_sensitive("HOME") is False
 
 
-def test_bash_server_default_env_filters_sensitive_values(monkeypatch, tmp_path):
+def test_bash_server_host_env_inherits_full_user_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENAI_API_KEY", "secret")
+    monkeypatch.setenv("DATABASE_URL", "postgres://localhost/dev")
+    monkeypatch.setenv("FOO_TOKEN", "dev-token")
+    monkeypatch.setenv("SAFE_VALUE", "ok")
+
+    env = bash_server._build_env(str(tmp_path), sandbox=False)
+
+    assert env["OPENAI_API_KEY"] == "secret"
+    assert env["DATABASE_URL"] == "postgres://localhost/dev"
+    assert env["FOO_TOKEN"] == "dev-token"
+    assert env["SAFE_VALUE"] == "ok"
+
+
+def test_bash_server_sandbox_env_filters_sensitive_values(monkeypatch, tmp_path):
     monkeypatch.setenv("OPENAI_API_KEY", "secret")
     monkeypatch.setenv("API_KEY", "secret")
     monkeypatch.setenv("TOKEN", "secret")
@@ -46,8 +60,9 @@ def test_bash_server_default_env_filters_sensitive_values(monkeypatch, tmp_path)
     monkeypatch.setenv("SECRET", "secret")
     monkeypatch.setenv("FOO_TOKEN", "secret")
     monkeypatch.setenv("SAFE_VALUE", "ok")
+    runtime_dir = tmp_path / "runtime"
 
-    env = bash_server._build_env(str(tmp_path), sandbox=False)
+    env = bash_server._build_env(str(runtime_dir), sandbox=True, runtime_dir=str(runtime_dir))
 
     assert "OPENAI_API_KEY" not in env
     assert "API_KEY" not in env
