@@ -185,7 +185,6 @@ _HARD_RED_LINE = [
     "bootcfg",
     "cipher /w",
     "diskpart",
-    "format ",
     "mountvol",
     "runas ",
     "wbadmin",
@@ -296,7 +295,22 @@ def _check_blocked(command: str) -> None:
     match = _HARD_RED_LINE_RE.search(command)
     if match:
         raise ValueError(f"command blocked (hard red line): '{match.group()}' matched in '{command[:120]}'")
-    for token in _tokenize(command):
+    # Command-name matches only count in command position (segment start or
+    # after a wrapper). Every red-line name (format, diskpart, ...) is a disk /
+    # boot / privilege tool that is only invoked as a command — never as a
+    # subcommand argument. Checking every token would false-positive on benign
+    # subcommands like `ruff format` or `dotnet format`.
+    #
+    # KNOWN GAP: a red-line command hidden inside a *quoted* payload passed to a
+    # wrapper — `cmd /c "format C:"`, `powershell -Command "format C:"` — is a
+    # single token whose normalized name is not the bare command, so it is NOT
+    # blocked here. The unquoted forms (`format C:`, `cmd /c format C:`) still
+    # are. This is deliberate: the blocklist is a best-effort tripwire, not a
+    # security boundary (per-command approval is the real control), so we accept
+    # the quoted-payload gap rather than parse nested shell strings.
+    for role, token in _iter_token_roles(_tokenize(command)):
+        if role != "command":
+            continue
         command_name = _normalize_command_name(token)
         if command_name in _HARD_RED_LINE_COMMAND_NAMES:
             raise ValueError(f"command blocked (hard red line): '{token}' matched in '{command[:120]}'")

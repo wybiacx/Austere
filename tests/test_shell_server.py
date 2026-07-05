@@ -105,9 +105,38 @@ def test_shell_server_allows_common_legitimate_commands():
         shell_server._check_blocked(command)
 
 
+def test_shell_server_allows_red_line_names_as_subcommands():
+    # Red-line names only block in command position; as subcommand arguments
+    # they are benign and must not be blocked (e.g. `ruff format`).
+    for command in (
+        "ruff format --check src.py",
+        "uv run ruff format --diff src.py tests.py",
+        "dotnet format",
+        "git format-patch -1",
+    ):
+        shell_server._check_blocked(command)
+
+
+def test_shell_server_red_line_does_not_see_into_quoted_wrapper_payloads():
+    # KNOWN, DELIBERATE GAP: a red-line command hidden inside a quoted payload
+    # passed to a wrapper is a single token and is NOT blocked. The blocklist is
+    # a best-effort tripwire, not a security boundary (per-command approval is
+    # the real control). If a maintainer later tightens this by parsing nested
+    # shell strings, update this test consciously rather than assuming the red
+    # line already covered these forms. The unquoted forms remain blocked (see
+    # test_shell_server_blocks_hard_red_line).
+    for command in (
+        'cmd /c "format C:"',
+        'powershell -Command "format C:"',
+    ):
+        shell_server._check_blocked(command)  # does not raise
+
+
 def test_shell_server_blocks_hard_red_line(monkeypatch):
-    # The hard red line holds unconditionally: disk/boot/backup destruction,
-    # mounting, and privilege escalation.
+    # The hard red line holds for command-position invocations, including
+    # unquoted wrapper forms (`cmd /c format C:`): disk/boot/backup destruction,
+    # mounting, and privilege escalation. Quoted wrapper payloads are a known
+    # gap, see test_shell_server_red_line_does_not_see_into_quoted_wrapper_payloads.
     shell_server.configure(mode="host", workspace=[r"C:\work"])
     for command in (
         "diskpart /s script.txt",
@@ -124,6 +153,9 @@ def test_shell_server_blocks_hard_red_line(monkeypatch):
         '"cipher.exe" /w:C',
         "format.com C: /q",
         r"C:\Windows\System32\format.com C: /q",
+        # Unquoted wrapper forms stay blocked: the wrapped command is command
+        # position (only the quoted-payload form is a known gap).
+        "cmd /c format C:",
     ):
         try:
             shell_server._check_blocked(command)
