@@ -18,7 +18,7 @@ austere/
 │   ├── context/                # HistoryStore、ContextWindow、ContextBuilder
 │   │   └── builders/           # ContextBuilder Protocol (base.py)、AdaptiveHistoryBuilder、FullHistoryBuilder
 │   ├── instructions/           # instruction source、bundle、resolver
-│   ├── llm/                    # BaseLLM、provider-neutral message model、Chat Completions / Responses / Anthropic adapters、raw record/replay
+│   ├── llm/                    # BaseLLM、provider-neutral message model、Chat Completions / Responses / Anthropic adapters
 │   │   ├── router.py           # ModelRouter / SingleModelRouter
 │   │   └── attachment_*.py     # attachment limits、resolution、materialization
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
@@ -81,7 +81,6 @@ tests/
 ├── test_*.py                   # core/app tests
 ├── test_filesystem_*.py        # filesystem split tests: paths/provider/reads/search/writes/facade
 ├── test_sdk_api.py             # SDK Client/ask tests
-├── test_llm_recording.py       # LLM record/replay tests
 ├── test_llm_router.py          # ModelRouter tests
 ├── test_sqlite_run_store.py    # SQLite persistence tests
 ├── test_git_tools.py           # Git read-only tools tests

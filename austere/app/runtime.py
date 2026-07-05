@@ -18,9 +18,8 @@ from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.history_metadata import HistoryMetadata, plan_internal_metadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
-from austere.core.llm import LLMFactory, LLMRecordingConfig, ModelRouter, SingleModelRouter
+from austere.core.llm import LLMFactory, ModelRouter, SingleModelRouter
 from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
-from austere.core.llm.recording import ChatCompletionsRecordingLLM, default_llm_kwargs
 from austere.core.persistence import (
     GraphMetadata,
     IncrementalRunStore,
@@ -155,7 +154,6 @@ class AgentRuntimeV2:
     plan_mode_tool: bool = True
     instructions: InstructionBundle | None = None
     instruction_cwd: str | Path | None = None
-    llm_recording: LLMRecordingConfig | None = None
     autosave: bool = False
     run_store_path: str | Path = field(default_factory=lambda: Path.home() / ".austere")
     memory_enabled: bool = True
@@ -318,13 +316,6 @@ class AgentRuntimeV2:
         safety_reviewer = getattr(self, "_safety_reviewer", None)
         if safety_reviewer is not None:
             await safety_reviewer.close()
-        replay_error: Exception | None = None
-        assert_replay_complete = getattr(getattr(self, "_llm", None), "assert_replay_complete", None)
-        if assert_replay_complete is not None:
-            try:
-                assert_replay_complete()
-            except Exception as exc:
-                replay_error = exc
         llm_close = getattr(getattr(self, "_llm", None), "close", None)
         close = getattr(self.provider, "close", None)
         if close is None:
@@ -332,8 +323,6 @@ class AgentRuntimeV2:
                 result = llm_close()
                 if inspect.isawaitable(result):
                     await result
-            if replay_error is not None:
-                raise replay_error
             return
 
         try:
@@ -345,8 +334,6 @@ class AgentRuntimeV2:
                 result = llm_close()
                 if inspect.isawaitable(result):
                     await result
-            if replay_error is not None:
-                raise replay_error
 
     def clear_history(self) -> None:
         self.run = self._new_run()
@@ -357,30 +344,7 @@ class AgentRuntimeV2:
             self.instructions = self._resolve_runtime_instructions()
 
     def _create_llm(self) -> object:
-        recording = self.llm_recording
-        if recording is None or not recording.enabled:
-            return LLMFactory.create_llm(**self._llm_config_for_create())
-
-        provider = str(self.llm_config["provider"])
-        model_name = str(self.llm_config["model_name"])
-        kwargs = default_llm_kwargs(self.llm_config)
-        if provider not in {"deepseek", "openrouter", "chat_completions"}:
-            raise RuntimeError(f"LLM record/replay is not supported for {provider} yet")
-        if recording.mode == "replay":
-            return ChatCompletionsRecordingLLM(
-                provider=provider,
-                model_name=model_name,
-                config=recording,
-                default_kwargs=kwargs,
-            )
-
-        return ChatCompletionsRecordingLLM(
-            provider=provider,
-            model_name=model_name,
-            config=recording,
-            wrapped=LLMFactory.create_llm(**self._llm_config_for_create()),
-            default_kwargs=kwargs,
-        )
+        return LLMFactory.create_llm(**self._llm_config_for_create())
 
     def _llm_config_for_create(self) -> dict:
         config = dict(self.llm_config)

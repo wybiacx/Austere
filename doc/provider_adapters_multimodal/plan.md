@@ -28,8 +28,8 @@ Anthropic Messages API 的关键差异：
 - stream 是 message/content-block 事件，不是 `choices[0].delta`。
 - thinking / reasoning 的字段形态与 DeepSeek/OpenAI-compatible 不同。
 
-如果继续把这些格式都塞进现有 OpenAI-shaped dict，core context、tool result、compact、
-record/replay 和多模态输入会越来越难维护。
+如果继续把这些格式都塞进现有 OpenAI-shaped dict，core context、tool result、compact
+和多模态输入会越来越难维护。
 
 ## 最终目标
 
@@ -44,16 +44,16 @@ runtime history / context projection
 
 最终状态：
 
-- core context、runtime output、compact、record/replay、SDK/REPL 输入都使用 provider-neutral
+- core context、runtime output、compact、SDK/REPL 输入都使用 provider-neutral
   的 LLM 语义模型。
 - OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 的差异只存在于 adapter
   中。
 - `reasoning_content`、`thinking`、OpenAI `tool_calls` shape、Anthropic `tool_use`
   block 等 provider-specific 字段不泄露到 core 主路径。
 - 多模态输入通过 content block 和 artifact/object store 引用进入上下文，普通 history、
-  compact、summary、replay 不保存大块 base64 文本。
-- 旧 run snapshot、旧 replay fixture、旧 OpenAI-shaped history 不做迁移支持；遇到旧格式时
-  显式失败并提示需要重新开始 run 或重录 fixture。
+  compact、summary 不保存大块 base64 文本。
+- 旧 run snapshot、旧 OpenAI-shaped history 不做迁移支持；遇到旧格式时显式失败并提示
+  需要重新开始 run。
 
 ## 过渡原则
 
@@ -72,8 +72,8 @@ runtime history / context projection
 
   Phase 1 必须让新 provider 适配现有 `StreamChunk` / `EventKind` 语义，而不是要求
   adapter 适配 provider-specific stream event。
-- 本迁移允许 breaking persistence/replay artifacts。项目当前没有真实历史包袱，不为旧
-  run snapshot、旧 replay fixture、旧 OpenAI-shaped history 维护 legacy 读取路径。
+- 本迁移允许 breaking persistence artifacts。项目当前没有真实历史包袱，不为旧
+  run snapshot、旧 OpenAI-shaped history 维护 legacy 读取路径。
 - 旧格式必须显式失败，不能静默错读或自动猜测迁移。
 - 任何检查 API key 的行为只能报告 set/unset，不能输出实际值、长度、前后缀或 hash。
 
@@ -169,20 +169,18 @@ class LLMToolSchema:
 
 ### Phase 0 - Characterization 与契约冻结
 
-目标：先冻结现有运行语义，避免后续迁移时破坏 tool chain、reasoning 和 record/replay。
+目标：先冻结现有运行语义，避免后续迁移时破坏 tool chain 和 reasoning。
 
 状态：已落地。Phase 0 的 characterization tests 集中在
-`tests/test_provider_adapter_phase0_contracts.py`，并复用现有 context、runtime、recording
-测试。此阶段只冻结当前行为，不引入新 provider，不迁移主数据结构。
+`tests/test_provider_adapter_phase0_contracts.py`，并复用现有 context、runtime 测试。此阶段只冻结当前行为，不引入新 provider，不迁移主数据结构。
 
 改动：
 
 - 补或整理 characterization tests，覆盖当前 OpenAI-shaped 请求、stream parsing、
-  tool call 聚合、tool result 投影、reasoning stripping、record/replay hash。
+  tool call 聚合、tool result 投影、reasoning stripping。
 - 明确 `RunState.pending_tool_calls`、`ToolCall.arguments: str`、
   `ToolObservation.to_message()`、`NodeResult.messages` 的当前契约。
-- 明确旧 run snapshot 和旧 replay fixture 不作为兼容目标；这些测试用于保护语义，不用于
-  保留旧数据格式。
+- 明确旧 run snapshot 不作为兼容目标；这些测试用于保护语义，不用于保留旧数据格式。
 
 当前冻结契约：
 
@@ -217,10 +215,8 @@ class LLMToolSchema:
   `content`，权威 tool result 仍存在 `ToolObservation.result`。
 - `NodeResult.messages` 仍是 provider-shaped dict list。`message_metadata` 按 message index
   合并进 history metadata；不要引入平行 message 抽象。
-- record/replay 的 request hash 覆盖 provider、model、messages、tools 与合并后的 kwargs；
-  fixture 只保存 summary 和 raw response/stream chunks，不保存完整 prompt 或 tool schema。
-- Phase 0 测试只保护“当前语义”。Phase 1+ 若 bump schema 或改 replay fixture，可重录或删除
-  旧 fixture；旧 run snapshot、旧 OpenAI-shaped history 不作为新 runtime 的兼容目标。
+- Phase 0 测试只保护“当前语义”。旧 run snapshot、旧 OpenAI-shaped history 不作为新
+  runtime 的兼容目标。
 
 不改：
 
@@ -273,7 +269,6 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
   - `ANTHROPIC_MAX_TOKENS` 默认 4096
   - CLI choices、SDK `ProviderSetting`、`LLMFactory`、默认模型和 token budget 同步增加
     `anthropic`。
-- record/replay 对 Anthropic 显式 unsupported，避免进入 OpenAI-compatible recording wrapper。
 - Phase 1 当时暂不支持 Anthropic extended thinking，后续已在 Phase 4 完整化：
   - `thinking` request kwarg 会被 adapter 过滤到 `ignored_kwargs`，不传给 Anthropic。
   - 原因是当前 core 主路径仍持久化 OpenAI-shaped assistant dict，无法在 tool loop 中原样保存并回传
@@ -327,16 +322,6 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
   只在已经产出模型 delta 后包装为 `LLMStreamInterrupted`；若尚未产出 delta，则保留 provider
   error。
 
-#### Phase 1c - Record/replay 防误用
-
-- record/replay 先改成 provider-aware guard：
-  - replay/record wrapper 不再硬编码 OpenAI parser 名义覆盖所有 provider。
-  - Anthropic + `--llm-record` / `--llm-replay` 在完整 fixture 支持前必须显式报
-    unsupported。
-  - 不能进入 `ChatCompletionsRecordingLLM`，也不能把 Anthropic raw event 喂给 OpenAI
-    stream parser。
-- 完整 Anthropic raw event fixture 和 replay parser 可放到 Phase 4。
-
 #### Phase 1d - Streaming frontend compatibility
 
 - Phase 1 不改变 `StreamChunk` dataclass 形状。
@@ -383,9 +368,6 @@ Anthropic Messages API。此阶段中立模型只在 adapter 内部作为兼容�
 - Anthropic adapter 不透传 Phase 1 尚不支持的 `thinking` kwarg。
 - Anthropic stream usage 映射到现有 runtime `Usage` 字段。
 - Anthropic stream error event 有明确异常语义，不能被当作正常完成。
-- record/replay 对 Anthropic 有明确行为：Phase 1c 至少显式 unsupported，不能误用 OpenAI
-  recording wrapper。
-- 旧 replay fixture 若与新 provider-aware schema 不兼容，测试 fixture 已重录或删除。
 
 ### Phase 2 - ContextWindow 与 context projection 迁移到中立消息
 
@@ -506,8 +488,6 @@ Markdown，不依赖 JSON mode。测试集中在
   - API key env：`OPENAI_API_KEY`
   - optional base URL env：`OPENAI_BASE_URL`
   - 默认模型、默认 token budget、CLI choices、SDK `ProviderSetting`、`LLMFactory` 均已同步。
-  - record/replay 对 OpenAI Responses 先显式 unsupported，避免误走 OpenAI-compatible recording
-    wrapper。
 - OpenAI Responses adapter 已覆盖：
   - system -> 顶层 `instructions`。
   - text/image content block -> `input_text` / `input_image`，其中 `input_image` 显式写入
@@ -563,8 +543,6 @@ Markdown，不依赖 JSON mode。测试集中在
     `{"type":"json_schema","json_schema":...}` 翻译为 Responses `text.format` 形状。
   - Chat Completions 在 reasoning disabled 时只删除 `extra_body` 内 reasoning/thinking 相关
     字段，保留其它 provider 扩展。
-  - Chat Completions record/replay wrapper 复用 capability-aware request 构造；fixture hash /
-    summary 基于过滤后的实际请求，避免 `--llm-record` / replay 绕过 adapter policy。
 
 改动：
 
@@ -656,13 +634,10 @@ plan/structured path 的附件透传。
   react context 会携带同一附件引用，ReAct 执行阶段也能看图。
 - compact / summary 默认只看到附件摘要，不泄露原始 payload。
 - `vision=False` provider 在 adapter 边界明确拒绝图片输入。
-- LLM record/replay 遇到图片附件时显式 unsupported，避免 base64 进入 fixture hash 或产生
-  不稳定/不完整的 replay 语义。
 
 未落地内容：
 
 - 非图片文件、多页文档、音频、视频等其它多模态附件。
-- 图片附件下的 LLM record/replay fixture contract；当前策略是显式失败，不保存 payload。
 
 改动：
 
@@ -676,8 +651,7 @@ plan/structured path 的附件透传。
   - `LLMMessage` 只保存 `artifact_id`、URI、MIME、摘要，不直接保存大块 base64。
 - context projection：
   - 当前 turn 可带真实附件引用。
-  - summary/compact/run replay 默认只展示附件摘要；LLM record/replay 的图片附件 fixture
-    contract 留到后续阶段，当前显式失败且不保存 payload。
+  - summary/compact/run replay 默认只展示附件摘要。
 - adapter：
   - OpenAI Responses：`input_image`。
   - OpenAI Chat：`image_url` content part。
@@ -691,7 +665,6 @@ plan/structured path 的附件透传。
 
 - SDK 和 REPL 都能传入图片附件。
 - `LLMMessage` / context snapshot 不保存 materialized base64 image block。
-- LLM record/replay 遇到图片附件时显式失败，且不把 base64 写入 fixture hash / summary。
 - compact/summary 不泄露附件原始 payload。
 - 不支持 vision 的 provider 能给出明确错误或降级说明。
 
@@ -708,8 +681,6 @@ plan/structured path 的附件透传。
   - `openai_compatible.py` re-export shim 删除。
   - `OpenAICompatibleLLM` 改名为 `ChatCompletionsCompatibleLLM`，DeepSeek/OpenRouter/local
     继承关系同步更新。
-  - `OpenAICompatibleRecordingLLM` 改名为 `ChatCompletionsRecordingLLM`；CLI/help/docs 描述为
-    Chat Completions raw record/replay。
 - 删除 dict-like `LLMMessage` 兼容 API：
   - 移除 `LLMMessage.get()` / `__getitem__()` / `__eq__(dict)`。
   - 移除依赖这些 API 的测试和调用点。
@@ -747,15 +718,7 @@ plan/structured path 的附件透传。
 - core/app/context/persistence 不接受、不产出 OpenAI-shaped message dict。
 - `ContextWindow.messages`、`NodeResult.messages`、dict-like `LLMMessage` API、`ToolObservation.to_message()`
   均已删除或降级到 adapter-private legacy 工具。
-- record/replay 命名和文档不再暗示只能处理 OpenAI-compatible provider；不支持的 provider 仍明确
-  unsupported。
-- 旧 run /旧 fixture 不兼容时有明确错误；内部测试 fixture 已重录或重写。
-
-边界说明：
-
-- Phase 6 已完成的是“旧兼容层清理”和 Chat Completions record/replay 命名收口；Anthropic
-  Messages / OpenAI Responses 的 raw record/replay 不是 Phase 6 的遗留缺口，而是独立的
-  provider raw fixture 能力，放入 Phase 8。
+- 旧 run 不兼容时有明确错误。
 
 ### Phase 7 - Tool provider API 中立化
 
@@ -798,7 +761,7 @@ ToolDefinition
 - 测试迁移：
   - core/tool provider 测试断言 `ToolDefinition` / `LLMToolSchema`。
   - OpenAI function wrapper 形状只在 Chat Completions serializer/projection 测试中断言。
-  - 覆盖 React、plan mode、MCP allowlist/exclude、token counter、record/replay request hash。
+  - 覆盖 React、plan mode、MCP allowlist/exclude、token counter。
 
 已落地内容：
 
@@ -831,19 +794,13 @@ ToolDefinition
   只出现在 adapter serializer 或 Chat Completions projection helper。
 - 全量 `uv run pytest` 和 `uv run ruff check .` 通过。
 
-### Phase 8 - Raw record/replay 与 reasoning stream 契约收口
+### Phase 8 - Reasoning stream 契约收口
 
-目标：把 Phase 6/7 之后仍有意保留的两个后续项独立收口：
+目标：清理 streaming reasoning 路径上的 provider 字段命名泄露，把实时 event 和 runtime
+reasoning metadata 收敛到 provider-neutral 契约。
 
-1. 清理 streaming reasoning 路径上的 provider 字段命名泄露，把实时 event 和 runtime reasoning
-   metadata 收敛到 provider-neutral 契约。
-2. 为 Anthropic Messages / OpenAI Responses 定义 provider-specific raw record/replay adapter，避免
-   新 provider 继续只能显式 unsupported。
-
-状态：Phase 8a 已落地；Phase 8b 未落地，且高度 deferred。当前 runtime 普通调用已经支持
-`anthropic` 和 `openai`；只有 `--llm-record` / `--llm-replay` 对 Anthropic Messages 和
-OpenAI Responses 显式 unsupported。8b 属于 provider raw fixture 测试基础设施增强，不是当前
-主运行链路或 Phase 8a reasoning 契约收口的前置条件。
+状态：Phase 8a 已落地。原规划中的 Phase 8b（Anthropic / OpenAI Responses 的
+provider-specific raw record/replay adapter）随 record/replay 机制整体移除而取消。
 
 8a 落地前，`StreamChunk.reasoning_field` / `metadata.provider_field` 曾作为迁移期桥接字段存在，
 用于：
@@ -872,7 +829,7 @@ OpenAI Responses 显式 unsupported。8b 属于 provider raw fixture 测试基�
 1. 先清理实时 event payload：
    - `EventKind.THINKING_DELTA` payload 保留 provider-neutral `{"text": ...}`，必要时只保留通用
      `metadata`，不得暴露 `reasoning_content` / `thinking` 作为一等字段。
-   - 更新 TUI / runtime / replay tests，证明显示语义不变。
+   - 更新 TUI / runtime tests，证明显示语义不变。
 2. 再重命名内部 adapter metadata：
    - 将 `provider_field` 收口为 adapter-private metadata，例如
      `wire_format="chat_completions"` / `wire_reasoning_field="reasoning_content"`。
@@ -881,7 +838,6 @@ OpenAI Responses 显式 unsupported。8b 属于 provider raw fixture 测试基�
    - 引入 provider-neutral `reasoning_metadata` / `reasoning_details`，或把 provider raw 信息只放入
      adapter-local raw/details。
    - Chat Completions / Anthropic / OpenAI Responses stream parser 全部迁移到新字段。
-   - 重写或重录保存 `expected_parsed_chunks` 的 fixture。
 
 不改：
 
@@ -898,67 +854,6 @@ OpenAI Responses 显式 unsupported。8b 属于 provider raw fixture 测试基�
   adapter-private metadata/details。
 - Chat Completions、Anthropic、OpenAI Responses 的 streaming reasoning、tool loop reasoning 回传、
   stream interruption、TUI thinking display 均有 regression 覆盖。
-- record/replay fixture 若保存 parsed chunks，已随新 `StreamChunk` schema 重录或重写。
-
-#### Phase 8b - Provider-specific raw record/replay
-
-状态：未落地，高度 deferred。当前策略是保留显式 unsupported，不让 Anthropic/OpenAI Responses
-误走 Chat Completions recording wrapper。只有在需要为 Anthropic/OpenAI Responses 建立 provider-native
-raw fixture 回归时，才应重新评估是否启动本阶段。
-
-当前情况：
-
-- `ChatCompletionsRecordingLLM` 只支持 DeepSeek / OpenRouter / local 这类 Chat Completions provider。
-- fixture hash 基于 Chat Completions wire `messages` / `tools` / filtered kwargs。
-- replay 把 `raw_response` / `raw_stream_chunks` 交回 Chat Completions parser；不能安全解析
-  Anthropic SSE event 或 OpenAI Responses event。
-- record/replay 遇到图片附件仍显式 unsupported，避免 base64 payload 进入 fixture 或 request hash。
-
-改动：
-
-- 引入 provider raw fixture adapter 边界，例如：
-
-  ```text
-  LLMRecordingLLM
-    -> ChatCompletionsRawRecordingAdapter
-    -> AnthropicMessagesRawRecordingAdapter
-    -> OpenAIResponsesRawRecordingAdapter
-  ```
-
-- 每个 raw adapter 必须独立定义：
-  - request serializer：使用该 provider 实际 adapter 的 payload，而不是 OpenAI projection。
-  - raw record：保存 provider-native response / stream event。
-  - raw replay：把 provider-native raw event 交给对应 provider parser。
-  - request hash / summary：基于实际过滤后的 provider payload，但不保存完整 prompt、tool result、
-    system prompt、tool schema、API key、base URL 或用户附件 payload。
-- fixture schema bump，记录 `wire_format` / `provider` / `schema_version`，明确旧 fixture 不自动迁移。
-- Anthropic record/replay 保存 Messages API response JSON 或 SSE `data:` event。
-- OpenAI Responses record/replay 保存 Responses response JSON 或 `response.*` stream event。
-- replay mismatch error 必须包含 provider/model/method/hash，不泄露 prompt 或 secret。
-- CLI/help/docs 继续说明 raw record/replay 是测试基础设施，不是用户侧能力增强。
-
-不改：
-
-- 不通过录制 `StreamChunk` 来绕过 provider parser；fixture 必须保存 provider raw shape。
-- 不在 Phase 8b 支持图片附件 record/replay；图片 fixture contract 需另行定义 content hash、MIME、
-  block 位置等摘要规则，且不得保存 base64 payload。
-- 不让 Anthropic/OpenAI Responses 误走 Chat Completions recording wrapper。
-
-退出条件：
-
-- Chat Completions 旧 fixture 语义继续通过，或明确按新 schema 重录。
-- `--provider anthropic --llm-record/--llm-replay` 能覆盖 text、tool call、tool result、
-  streaming text/reasoning、usage、stream error / interruption。
-- `--provider openai --llm-record/--llm-replay` 能覆盖 Responses text、tool loop、reasoning item、
-  refusal、usage、stream error / interruption。
-- fixture summary 不包含 prompt、system prompt、tool result、tool schema 正文、API key、base URL、
-  环境变量值或附件 payload。
-- 记录/回放路径复用 adapter policy 和 capability filtering，request hash 基于实际 provider payload。
-
-顺序说明：
-
-- 先做 Phase 8a，再做 Phase 8b。原因是 raw record/replay 会固化 provider stream parser 的输出；
-  若先扩展 Anthropic/OpenAI Responses fixture，再清理 `StreamChunk.reasoning_field`，fixture 迁移成本更高。
 
 ## 测试矩阵
 
@@ -967,7 +862,7 @@ raw fixture 回归时，才应重新评估是否启动本阶段。
 
 ### Chat Completions regression
 
-- DeepSeek/OpenRouter/local 的等价语义测试继续通过；旧 fixture 可按新 schema 重录或重写。
+- DeepSeek/OpenRouter/local 的等价语义测试继续通过。
 - OpenAI-shaped stream tool call 仍能拼出 `ToolCall`。
 - text-only content 输出字符串，避免改变现有 provider 请求形状。
 - reasoning stripping 行为不回退。
@@ -1030,15 +925,8 @@ raw fixture 回归时，才应重新评估是否启动本阶段。
 - `thinking` kwarg 在 Phase 1 被过滤；Phase 4 后仅在 reasoning capability 支持时进入
   Anthropic payload。
 
-### Record / replay / persistence
+### Persistence
 
-- OpenAI-compatible fixture 按新 schema 重录或重写后继续覆盖同等语义。
-- Phase 8b 落地前，Anthropic 和 OpenAI Responses raw fixture 仍明确 unsupported，不能误走
-  Chat Completions parser。
-- Phase 8b 落地后，Anthropic 和 OpenAI Responses fixture 使用对应 provider raw response / stream event，
-  并由对应 provider parser 回放。
-- Chat Completions record/replay wrapper 使用 capability-aware request 构造；request hash 基于
-  过滤后的实际 messages、tools 和 provider kwargs。
 - 旧 snapshot /旧 OpenAI-shaped history 遇到新 runtime 时显式失败。
 - 新 snapshot 不保存 provider-specific message shape 作为主模型。
 
@@ -1067,8 +955,6 @@ raw fixture 回归时，才应重新评估是否启动本阶段。
   SQLite autosave 通过 content-addressed object store 持久化用户附件 bytes。
 - context projection 会把历史附件降级为摘要文本，只对最新用户消息保留真实 image block。
 - compact/summary 只展示附件摘要。
-- LLM record/replay 对图片附件显式 unsupported；后续若要支持，需要先定义 fixture hash / summary
-  如何使用 content hash、MIME、block 位置等引用信息而不保存 payload。
 
 建议验证命令：
 
@@ -1083,8 +969,7 @@ uv run ruff check .
 | --- | --- | --- |
 | 第一阶段 adapter normalization 永久化 | core 长期仍被 OpenAI dict 绑住 | Phase 2/3/6 写入退出条件，禁止把 Phase 1 当最终架构 |
 | Anthropic tool_result regroup 错误 | 工具循环断裂或消息顺序非法 | 覆盖连续工具、用户 redirect、denied observation、multi-step tool chain |
-| reasoning/provider 字段泄露 | context/replay 混入 `thinking` / `reasoning_content` | Phase 8a 收口 `StreamChunk` / `THINKING_DELTA` contract，core 主模型只用 `ReasoningContent`，provider raw 放 adapter-private metadata |
-| record/replay 仍硬套 OpenAI parser | Anthropic replay 产生错误 chunk 或静默错配 | Phase 8b 前保持 unsupported；Phase 8b 后每个 provider 使用自己的 raw fixture adapter |
+| reasoning/provider 字段泄露 | context 混入 `thinking` / `reasoning_content` | Phase 8a 收口 `StreamChunk` / `THINKING_DELTA` contract，core 主模型只用 `ReasoningContent`，provider raw 放 adapter-private metadata |
 | provider kwargs 全局透传 | Anthropic/OpenAI Responses SDK 报错 | 每个 adapter 维护 allowlist/translator |
 | streaming event contract drift | 前端实时显示错乱，thinking/text 混淆，tool args 被显示成正文，partial interruption 丢失 | 固定 `StreamChunk -> EventKind` 契约；Phase 8a 修改 payload 时必须同步 TUI/runtime/fixture regression tests |
 | snapshot schema breaking change | 内部测试人员旧 run 无法 resume | 明确 schema error，提前通知并接受重新开始 run |
@@ -1101,7 +986,6 @@ uv run ruff check .
 - Phase 8a 后，core 主路径和实时 event 不泄露 provider-specific thinking/tool 字段命名；Phase 8a
   前允许 adapter-private metadata 为 Chat Completions tool loop 保留 wire reasoning 字段。
 - `ContextWindow`、context builder、LLMNode、persistence 主路径最终迁移到 `LLMMessage`。
-- Phase 8b 后 record/replay provider-aware；Phase 8b 前新 provider 必须显式 unsupported，不能静默误用旧 parser。
 - `generate_stream()` 到 frontend 的实时 text/reasoning/tool/done 事件顺序稳定。
 - Anthropic streaming 接入后，TUI 显示行为与 Chat Completions 等价语义一致。
 - 多模态可以通过 content block 和 artifact reference 扩展，不需要重写 graph/runtime。

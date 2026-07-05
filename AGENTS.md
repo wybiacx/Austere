@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Always-injected repository constraints for agents working in this standalone Austere repository. Keep detailed background in `doc/agent_reference.md`, `doc/v2_architecture.md`, `doc/llm_record_replay.md`, and `doc/prompt_governance.md`.
+Always-injected repository constraints for agents working in this standalone Austere repository. Keep detailed background in `doc/agent_reference.md`, `doc/v2_architecture.md`, and `doc/prompt_governance.md`.
 
 ## Common Commands
 
@@ -77,5 +77,4 @@ austere/tui/          # terminal adapter and renderers
 
 - `doc/agent_reference.md`: environment, LLM, SDK, build/release, persistence, tools/MCP, skills, and memory details.
 - `doc/v2_architecture.md`: layering, graph/data flow, tool policy, TUI events, persistence, and sandbox behavior.
-- `doc/llm_record_replay.md`: LLM record/replay behavior.
 - `doc/prompt_governance.md`: prompt residency, token inventory, and prompt regression policy.

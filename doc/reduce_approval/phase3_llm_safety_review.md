@@ -40,7 +40,6 @@ Phase 3 新增第四个审批档 `fs_auto_safety`,循环变为 **manual → fs_a
 - **审查模型独立配置 + 全懒化**:setting.json `safety_review` 节(provider/model 别名 + timeout,默认 12s),未配置回落主模型配置但构建独立 client(不共享会话流)。配置解析含 API key 查找整体懒化进审查器工厂:key 缺失不阻断任何启动路径,首次审查时降级 unavailable 并保留原始错误;只有文件结构错误在启动时 fail-fast。
 - **审计完整**:`SAFETY_REVIEWED` 事件带 verdict/reason/categories/evidence/model/truncated;safe 放行必须以 `record_approval_decided`(理由 `llm_safety_review:safe`)落 journal,避免"没人批准却执行了"的审计空洞。`policy_decided` 的 `auto_approved` 标志维持审查前的值,不回补;事件顺序契约(policy_decided 先行)不动,改为在 payload 加 `pending_safety_review` 标记——TUI 据此把 "review required" 换成"审查中"行,避免对 safe-by-review 命令承诺一个不会出现的审批面板(该行同时充当审查等待期的进行中反馈)。
 - **取消传播**:reviewer 捕获 `Exception` 不捕 `CancelledError`,用户 stop 不被吞。
-- **record/replay 不覆盖 reviewer**:replay 测试不得进入 `fs_auto_safety`,需要覆盖时 stub reviewer(见 `doc/llm_record_replay.md`)。
 
 ## 明确不做 / 后续方向
 

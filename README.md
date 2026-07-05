@@ -135,7 +135,6 @@ uv run --project path/to/Austere austere
 --run-store sqlite|memory         # 默认 sqlite（磁盘持久化）；memory 不写磁盘
 --run-store-path ~/.austere       # run store 目录；sqlite 根索引写 runs.sqlite3
 --resume [RUN_ID]                 # 加载 run；可执行时继续，waiting 时等待输入
---llm-record / --llm-replay <FIXTURE>   # 录制 / 回放 raw Chat Completions（测试基础设施）
 ```
 
 ### 默认工具
@@ -210,7 +209,6 @@ uv run ruff check . && uv run ruff format .
 - [`doc/v2_direction.md`](doc/v2_direction.md) — 设计方向与里程碑
 - [`doc/agent_reference.md`](doc/agent_reference.md) — 环境/LLM/SDK/构建/持久化/工具/memory 细节
 - [`doc/setting_json/`](doc/setting_json/README.md) — `setting.json` LLM 配置写法与示例
-- [`doc/llm_record_replay.md`](doc/llm_record_replay.md) — LLM 录制回放机制
 
 ## 已知限制
 

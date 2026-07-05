@@ -106,8 +106,6 @@ the per-LLM default). `ModelCapabilities.merge(other)` returns a copy where
 setting.json overrides only the keys it sets. Nodes and graph builders should
 consult capabilities rather than hard-coding provider-specific assumptions.
 
-For raw record/replay details, see `doc/llm_record_replay.md`.
-
 ## SDK API
 
 External embedding should prefer `austere.ask` / `austere.Client` over direct
