@@ -23,7 +23,6 @@ def build_execution_provider(
     workspace: list[str],
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
-    trust: bool = False,
 ) -> LocalToolProvider:
     if os.name == "nt":
         from austere.core.tools.implementations.shell.windows import WindowsExecutionToolset
@@ -33,7 +32,6 @@ def build_execution_provider(
             workspace=workspace,
             minimal_env=minimal_env,
             env_allow=env_allow,
-            trust=trust,
             preserve_full_output=True,
         )
         provider = LocalToolProvider(provider_name="first_party")
@@ -78,7 +76,6 @@ def build_execution_provider(
         workspace=workspace,
         minimal_env=minimal_env,
         env_allow=env_allow,
-        trust=trust,
         preserve_full_output=True,
     )
     provider = LocalToolProvider(provider_name="first_party")

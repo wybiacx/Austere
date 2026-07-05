@@ -101,7 +101,6 @@ _DEFAULT_STATUS: dict[str, object] = {
     "model": "",
     "reasoning": "default",
     "mcp": False,
-    "trust": False,
     "context_tokens": 0,
     "context_limit_tokens": 0,
     "context_overflow_tokens": 0,
@@ -704,7 +703,6 @@ class TerminalAdapter:
                 "model": status.model,
                 "reasoning": status.reasoning,
                 "mcp": status.mcp_enabled,
-                "trust": status.trust_enabled,
                 "context_tokens": status.context_tokens,
                 "context_limit_tokens": status.context_limit_tokens,
                 "context_overflow_tokens": status.context_overflow_tokens,
@@ -937,10 +935,6 @@ class TerminalAdapter:
             ("class:toolbar.key", "approval "),
             ("class:toolbar.value", approval),
         ]
-        # Trust mode relaxes the bash/shell blocklist to the hard red line only;
-        # show the resolved state persistently so approvals have the right context.
-        trust_label = "trust" if self._status.get("trust") else "non-trust"
-        toolbar += [sep, ("class:toolbar.trust", trust_label)]
         context = _context_status_fragments(
             self._status.get("context_tokens"),
             self._status.get("context_limit_tokens"),

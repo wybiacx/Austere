@@ -51,7 +51,6 @@ class HeadlessRuntimeConfig:
     workspace: str | Path | Sequence[str | Path] | None = None
     tool_mode: ToolMode = "host"
     approval: ApprovalSetting = "deny"
-    trust: bool = False
     max_steps: int | None = None
     token_budget: int | None = None
     compact_threshold: float | None = None
@@ -264,7 +263,6 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         tool_mode=config.tool_mode,
         mcp_workspace=[str(path) for path in workspaces],
         instruction_cwd=workspaces[0],
-        tool_trust=config.trust,
         max_auto_steps=max_steps,
         token_budget=token_budget,
         compact_threshold=compact_threshold,

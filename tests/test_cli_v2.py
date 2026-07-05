@@ -131,11 +131,9 @@ def test_austere_cli_rejects_removed_no_mcp_flag():
         build_parser().parse_args(["--no-mcp"])
 
 
-def test_austere_cli_accepts_trust_with_mcp_config():
-    args = build_parser().parse_args(["--trust", "--mcp-config", "mcp.servers.json"])
-
-    assert args.trust is True
-    assert args.mcp_config == "mcp.servers.json"
+def test_austere_cli_rejects_removed_trust_flag():
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["--trust"])
 
 
 def test_austere_cli_model_default_is_provider_specific():

@@ -21,7 +21,6 @@ def _status(**kwargs) -> SessionStatus:
         "model": "",
         "reasoning": "default",
         "mcp_enabled": False,
-        "trust_enabled": False,
         "approval_mode": ApprovalMode.MANUAL,
         "context_tokens": 0,
         "context_limit_tokens": 0,
@@ -55,16 +54,16 @@ def test_select_prompt_menu_uses_prompt_accent():
 def test_bottom_toolbar_uses_prompt_accent():
     rules = _style_rules()
 
-    for name in ("toolbar.key", "toolbar.sep", "toolbar.trust"):
+    for name in ("toolbar.key", "toolbar.sep"):
         assert PALETTE["accent"] in rules[name]
     assert PALETTE["accent"] not in rules["toolbar.value"]
     assert "ansiwhite" in rules["toolbar.value"]
     assert "ansiwhite" in rules["toolbar.hint"]
 
 
-def test_bottom_toolbar_shows_model_reasoning_and_lowercase_trust():
+def test_bottom_toolbar_shows_model_and_reasoning_without_trust_label():
     frontend = TerminalAdapter(PolicySet())
-    frontend.apply_status(_status(model="deepseek-v4-pro", reasoning="high", trust_enabled=True))
+    frontend.apply_status(_status(model="deepseek-v4-pro", reasoning="high"))
 
     fragments = frontend._bottom_toolbar()
     text = "".join(fragment for _style, fragment in fragments)
@@ -76,21 +75,11 @@ def test_bottom_toolbar_shows_model_reasoning_and_lowercase_trust():
     assert "deepseek-v4-pro high" in text
     assert "deepseek-v4-pro  ·  high" not in text
     assert "thinking" not in text
-    assert "trust" in text
-    assert "TRUST" not in text
+    assert "trust" not in text
     assert "shift+tab approval" not in text
     assert "ctrl+l clear input" not in text
     assert "Shift+Tab" not in text
     assert "Ctrl+L" not in text
-
-
-def test_bottom_toolbar_shows_lowercase_non_trust():
-    frontend = TerminalAdapter(PolicySet())
-
-    fragments = frontend._bottom_toolbar()
-    text = "".join(fragment for _style, fragment in fragments)
-
-    assert "non-trust" in text
 
 
 def test_bottom_toolbar_shows_context_usage_on_the_right(monkeypatch):

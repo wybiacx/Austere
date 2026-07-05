@@ -112,7 +112,6 @@ PROMPT_STYLE = Style.from_dict(
         "toolbar.key": f"{PALETTE['accent']} bold",
         "toolbar.value": "ansiwhite bold",
         "toolbar.sep": f"{PALETTE['accent']}",
-        "toolbar.trust": f"{PALETTE['accent']} bold",
         "toolbar.hint": "ansiwhite",
         # Execution status row + streaming tool-output tail (the live region).
         "toolbar.spinner": f"{PALETTE['accent']} bold",

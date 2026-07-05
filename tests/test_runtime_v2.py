@@ -605,41 +605,6 @@ def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
     assert "shell env allowlist additions: PATH" in rendered
 
 
-def test_runtime_v2_execution_trust_active_reflects_server_args(tmp_path):
-    runtime = AgentRuntimeV2(
-        llm_config={
-            "provider": "chat_completions",
-            "model_name": "test",
-            "api_key": "not-needed",
-            "base_url": "http://127.0.0.1/v1",
-        },
-        mcp_mode="host",
-        instruction_cwd=tmp_path,
-    )
-
-    # No configs resolved yet (pre-start) → not trusted.
-    assert runtime.execution_trust_active() is False
-
-    base = {"command": "python", "default_risk": RiskLevel.RUNS_CODE}
-    # Derived from the actual --trust arg on the execution server, not any flag.
-    runtime._active_configs = [
-        MCPServerConfig(name="safe", args=["-m", "safe"], **base),
-        MCPServerConfig(name="bash", args=["-m", "bash", "--mode", "host"], **base),
-    ]
-    assert runtime.execution_trust_active() is False
-
-    runtime._active_configs = [
-        MCPServerConfig(name="bash", args=["-m", "bash", "--mode", "host", "--trust"], **base),
-    ]
-    assert runtime.execution_trust_active() is True
-
-    # --trust on a non-execution server must not flip the indicator.
-    runtime._active_configs = [
-        MCPServerConfig(name="safe", args=["-m", "safe", "--trust"], **base),
-    ]
-    assert runtime.execution_trust_active() is False
-
-
 @pytest.mark.asyncio
 async def test_runtime_v2_caps_token_budget_to_model_context_window(monkeypatch, tmp_path):
     monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **_kwargs: CapabilityOnlyLLM())

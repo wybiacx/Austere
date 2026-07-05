@@ -71,7 +71,6 @@ class SessionStatus:
     model: str
     reasoning: str
     mcp_enabled: bool
-    trust_enabled: bool
     approval_mode: ApprovalMode
     context_tokens: int
     context_limit_tokens: int
@@ -290,7 +289,6 @@ class AgentSession:
             model=self.model,
             reasoning=self.reasoning,
             mcp_enabled=self.mcp_enabled,
-            trust_enabled=self.runtime.execution_trust_active(),
             approval_mode=self.runtime.policy.approval_mode,
             context_tokens=stats.context_tokens,
             context_limit_tokens=stats.compact_at_tokens,

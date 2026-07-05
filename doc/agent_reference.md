@@ -456,7 +456,7 @@ isolation.
 
 The bash/shell command blocklist keeps only the hard red line: irreversible
 disk/boot destruction, privilege escalation, fork bombs, mount/chroot, and
-similar host-level hazards are always refused. `--trust` is not a security
+similar host-level hazards are always refused. The blocklist is not a security
 boundary: host mode has no OS isolation, so safety relies on per-command
 approval. Execution tools do not enforce a workspace path guard; they still run
 from the configured workspace cwd and keep the deletion-target guard against

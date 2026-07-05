@@ -10,12 +10,10 @@ Two modes:
 
 The command blocklist is a hard red line for irreversible disk/boot damage,
 privilege escalation, fork bombs, mount/chroot, and system-config overwrite.
-
---trust is NOT a security boundary. Once it allows inline interpreters (python
--c, bash -c, …), host mode has no OS-level isolation, so under --trust the only
+It is NOT a security boundary: host mode has no OS-level isolation, so the only
 real control is per-command human approval — keep approval manual. For
 untrusted automation use sandbox mode, which retains `unshare --net` and an
-isolated temp dir even under --trust, bounding the blast radius.
+isolated temp dir, bounding the blast radius.
 
 """
 
@@ -52,7 +50,6 @@ class _ExecutionState:
     workspace: list[str] = field(default_factory=list)
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
-    trust: bool = False
     preserve_full_output: bool = False
 
 
@@ -70,7 +67,6 @@ class PosixExecutionToolset:
         workspace: list[str] | None = None,
         minimal_env: bool = False,
         env_allow: list[str] | None = None,
-        trust: bool = False,
         preserve_full_output: bool = False,
     ) -> None:
         self._state = _ExecutionState()
@@ -80,7 +76,6 @@ class PosixExecutionToolset:
             workspace=workspace,
             minimal_env=minimal_env,
             env_allow=env_allow,
-            trust=trust,
             preserve_full_output=preserve_full_output,
         )
 
@@ -114,13 +109,11 @@ def _apply_config(
     workspace: list[str] | None = None,
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
-    trust: bool = False,
     preserve_full_output: bool = False,
 ) -> None:
     state.mode = mode
     state.minimal_env = minimal_env
     state.env_allow = list(env_allow or [])
-    state.trust = trust
     state.preserve_full_output = bool(preserve_full_output)
     if mode == "host":
         if not workspace:
@@ -140,7 +133,6 @@ def configure(
     workspace: list[str] | None = None,
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
-    trust: bool = False,
     preserve_full_output: bool = False,
 ) -> None:
     _apply_config(
@@ -149,7 +141,6 @@ def configure(
         workspace=workspace,
         minimal_env=minimal_env,
         env_allow=env_allow,
-        trust=trust,
         preserve_full_output=preserve_full_output,
     )
 
@@ -307,9 +298,8 @@ def _wrap_command(command: str, sandbox: bool) -> str:
     return command
 
 
-# Hard red line: patterns refused even with --trust. These cause host-level
-# irreversible damage or escape process/environment containment entirely, so no
-# trust level should let them through.
+# Hard red line: patterns refused unconditionally. These cause host-level
+# irreversible damage or escape process/environment containment entirely.
 _HARD_RED_LINE = [
     # Irreversible disk / partition destruction
     "mkfs",
@@ -418,13 +408,11 @@ def _is_within_http_url(command: str, start: int) -> bool:
     return False
 
 
-def _check_shell_expansion(token: str, roots: list[str] | None) -> None:
+def _check_shell_expansion(token: str) -> None:
+    # Legacy path-checker behavior: static path analysis cannot resolve runtime
+    # expansion. The execution entrypoint no longer calls this workspace path
+    # guard.
     if _SHELL_PATH_EXPANSION_RE.search(token):
-        # Legacy path-checker behavior: host trust allows shell expansion
-        # because static path analysis cannot resolve runtime expansion.
-        # The execution entrypoint no longer calls this workspace path guard.
-        if _state_var.get().trust and roots is not None:
-            return
         raise ValueError(f"shell expansion is not allowed in paths: {token}")
 
 
@@ -529,7 +517,7 @@ def _check_command_token(token: str, roots: list[str] | None) -> None:
     if _check_file_url(token, roots):
         return
 
-    _check_shell_expansion(token, roots)
+    _check_shell_expansion(token)
     _check_path_shape(token)
 
     if os.path.isabs(token):
@@ -552,7 +540,7 @@ def _check_strict_path_token(token: str, roots: list[str] | None) -> None:
     if _check_file_url(token, roots):
         return
 
-    _check_shell_expansion(token, roots)
+    _check_shell_expansion(token)
     _check_path_shape(token)
     if _is_option_token(token):
         _check_embedded_absolute_paths(token, roots)

@@ -20,7 +20,7 @@ from austere.core.tools.implementations.shell import posix as bash_server
 
 @pytest.fixture(autouse=True)
 def reset_bash_server_state(tmp_path):
-    bash_server.configure(mode="host", workspace=[str(tmp_path)], trust=False, minimal_env=False)
+    bash_server.configure(mode="host", workspace=[str(tmp_path)], minimal_env=False)
 
 
 def test_bash_server_marks_common_secret_env_names_sensitive():
@@ -200,30 +200,6 @@ def test_bash_server_rejects_shell_variable_paths_in_host_mode():
             assert "shell expansion is not allowed" in str(exc)
         else:
             raise AssertionError(f"command was not rejected: {command}")
-
-
-def test_bash_server_trust_allows_shell_expansion_but_keeps_literal_guard(monkeypatch, tmp_path):
-    # host + --trust concedes the path guardrail is best-effort, so shell
-    # expansion / command substitution is allowed (consistent with allowing
-    # python -c). Literal ($-free) out-of-workspace paths are still rejected.
-    roots = [str(tmp_path)]
-    bash_server.configure(mode="host", workspace=roots, trust=True)
-
-    for command in (
-        "wc -l $(find austere -name '*.py' | sort)",
-        "echo $HOME",
-        'echo "total: $count"',
-        "cat $HOME/.ssh/id_rsa",
-    ):
-        bash_server._check_paths(command, roots)
-
-    # A literal path outside the workspace stays blocked even under trust.
-    with pytest.raises(ValueError, match="outside allowed workspace"):
-        bash_server._check_paths("cat /etc/passwd", roots)
-
-    # Sandbox mode (roots=None) stays strict regardless of trust.
-    with pytest.raises(ValueError, match="shell expansion is not allowed"):
-        bash_server._check_paths("echo $HOME", None)
 
 
 def test_bash_server_allows_http_urls_in_path_guard(tmp_path):
@@ -434,26 +410,6 @@ def test_bash_server_allows_shell_status_parameters_in_arguments(tmp_path):
         bash_server._check_paths(command, [str(workspace)])
 
 
-def test_bash_server_allows_for_loop_stub_generation_in_trust_mode(tmp_path):
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    roots = [str(workspace)]
-    bash_server.configure(mode="host", workspace=roots, trust=True)
-
-    command = (
-        "for f in src/operators/mutation.cpp src/operators/selection.cpp "
-        "src/problems/single_objective.cpp src/problems/multi_objective.cpp "
-        "src/problems/problem_registry.cpp src/algorithms/ga.cpp "
-        "src/algorithms/pso.cpp src/algorithms/de.cpp "
-        "src/algorithms/nsga2.cpp src/algorithms/moead.cpp "
-        "src/metrics/indicators.cpp src/runner/runner.cpp "
-        'src/runner/reporter.cpp; do echo "#include <${f/.cpp/.hpp}>" > "$f"; '
-        'echo "// Header-only implementation" >> "$f"; done && echo OK'
-    )
-
-    bash_server._check_paths(command, roots)
-
-
 def test_bash_server_allows_former_guarded_commands_by_default():
     formerly_guarded = [
         'printf "\\x2fetc\\x2fpasswd" | xargs cat',  # hex path + xargs
@@ -500,10 +456,10 @@ def test_bash_server_blocks_dangerous_commands_with_non_space_whitespace():
         bash_server._check_blocked(allowed)
 
 
-def test_bash_server_trust_mode_still_blocks_hard_red_line(monkeypatch):
-    # The hard red line holds even under --trust: irreversible disk/boot damage,
+def test_bash_server_blocks_hard_red_line(monkeypatch):
+    # The hard red line holds unconditionally: irreversible disk/boot damage,
     # privilege escalation, fork bombs, system-config overwrite, mounting.
-    bash_server.configure(mode="host", workspace=["/tmp/workspace"], trust=True)
+    bash_server.configure(mode="host", workspace=["/tmp/workspace"])
     for cmd in (
         "mkfs.ext4 /dev/sda1",
         "dd if=/dev/zero of=/dev/sda",
@@ -793,10 +749,9 @@ def test_set_limits_skips_cpu_cap_for_background(monkeypatch):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
 def test_bash_background_forces_unbuffered_python_output(tmp_path):
-    # trust lets the inline interpreter through; without PYTHONUNBUFFERED the
-    # single print would stay buffered in the child until exit and bash_output
-    # would see nothing during the sleep.
-    bash_server.configure(mode="host", workspace=[str(tmp_path)], trust=True)
+    # Without PYTHONUNBUFFERED the single print would stay buffered in the
+    # child until exit and bash_output would see nothing during the sleep.
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
     code = "import time; print('py-line'); time.sleep(30)"
     started = bash_server.bash(
         f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}",

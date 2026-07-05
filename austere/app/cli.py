@@ -128,17 +128,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Extra env vars to inherit (comma-separated), only meaningful with --minimal-env",
     )
     parser.add_argument(
-        "--trust",
-        action="store_true",
-        help=(
-            "Mark execution as trusted for compatible execution servers. First-party bash/shell "
-            "already only blocks the hard red line (irreversible disk/boot destruction, privilege "
-            "escalation, fork bombs). NOT a security boundary: host mode has no OS isolation, so "
-            "safety relies on per-command approval — keep approval manual, or use sandbox mode "
-            "for untrusted work. Not a substitute for manual approval."
-        ),
-    )
-    parser.add_argument(
         "--no-auto-plan",
         action="store_true",
         help=(
@@ -282,7 +271,6 @@ async def _run(
         safety_review_timeout=safety_review_timeout,
         tool_mode=args.tool_mode,
         mcp_workspace=workspace,
-        tool_trust=args.trust,
         plan_mode_tool=not args.no_auto_plan,
         max_auto_steps=max_steps,
         token_budget=token_budget,

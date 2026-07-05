@@ -8,12 +8,9 @@ Two modes:
         and process-tree timeout cleanup.
 
 The command blocklist is a hard red line for disk/boot/backup destruction,
-mounting, and privilege escalation.
-
---trust is NOT a security boundary. Once it allows inline interpreters
-(powershell -Command, iex, …), this server remains host-only with no OS-level
-isolation, so under --trust the only real control is per-command human approval
-— keep approval manual.
+mounting, and privilege escalation. It is NOT a security boundary: this server
+is host-only with no OS-level isolation, so the only real control is
+per-command human approval — keep approval manual.
 
 """
 
@@ -47,7 +44,6 @@ class _ExecutionState:
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
     backend: str = "auto"
-    trust: bool = False
     preserve_full_output: bool = False
 
 
@@ -66,7 +62,6 @@ class WindowsExecutionToolset:
         minimal_env: bool = False,
         env_allow: list[str] | None = None,
         backend: str = "auto",
-        trust: bool = False,
         preserve_full_output: bool = False,
     ) -> None:
         self._state = _ExecutionState()
@@ -77,7 +72,6 @@ class WindowsExecutionToolset:
             minimal_env=minimal_env,
             env_allow=env_allow,
             backend=backend,
-            trust=trust,
             preserve_full_output=preserve_full_output,
         )
 
@@ -112,7 +106,6 @@ def _apply_config(
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
     backend: str = "auto",
-    trust: bool = False,
     preserve_full_output: bool = False,
 ) -> None:
     if mode != "host":
@@ -124,7 +117,6 @@ def _apply_config(
     state.minimal_env = minimal_env
     state.env_allow = list(env_allow or [])
     state.backend = backend
-    state.trust = trust
     state.preserve_full_output = bool(preserve_full_output)
     state.workspace = _normalize_workspace_paths(workspace)
 
@@ -141,7 +133,6 @@ def configure(
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
     backend: str = "auto",
-    trust: bool = False,
     preserve_full_output: bool = False,
 ) -> None:
     _apply_config(
@@ -151,7 +142,6 @@ def configure(
         minimal_env=minimal_env,
         env_allow=env_allow,
         backend=backend,
-        trust=trust,
         preserve_full_output=preserve_full_output,
     )
 
@@ -227,9 +217,8 @@ _SENSITIVE_EXACT = frozenset(
     }
 )
 
-# Hard red line: refused even with --trust. Irreversible disk/boot/backup
-# destruction, mounting, and privilege escalation — no trust level lets these
-# through.
+# Hard red line: refused unconditionally. Irreversible disk/boot/backup
+# destruction, mounting, and privilege escalation.
 _HARD_RED_LINE = [
     "bcdedit",
     "bootcfg",
@@ -249,7 +238,7 @@ _HARD_RED_LINE_COMMAND_NAMES = frozenset(
         # pattern form ("cipher /w") is defeated by the cipher.exe / full-path
         # invocations. Ban the command name outright so every form is refused;
         # this also blocks non-wipe cipher modes, an acceptable cost for a red
-        # line that must hold even under --trust.
+        # line that must hold unconditionally.
         "cipher",
         "diskpart",
         "format",
@@ -396,12 +385,10 @@ def _is_safe_device_token(token: str) -> bool:
 
 
 def _check_environment_expansion(token: str) -> None:
+    # Legacy path-checker behavior: static path analysis cannot resolve runtime
+    # expansion. The execution entrypoint no longer calls this workspace path
+    # guard.
     if not (re.search(r"%[^%]+%", token) or "$env:" in token.lower()):
-        return
-    # Legacy path-checker behavior: trust allows environment expansion because
-    # static path analysis cannot resolve runtime expansion. The execution
-    # entrypoint no longer calls this workspace path guard.
-    if _state_var.get().trust:
         return
     raise ValueError(f"environment-variable path expansion is not allowed: {token}")
 

@@ -331,7 +331,7 @@ def test_bottom_toolbar_has_no_execution_status_when_idle():
     v2_display.reset_display()
     text = "".join(fragment for _style, fragment in frontend._bottom_toolbar())
     assert "Esc stop" not in text
-    assert "non-trust" in text
+    assert "trust" not in text
 
 
 @pytest.mark.asyncio

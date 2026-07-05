@@ -119,7 +119,6 @@ def _plan_mode_exited_notice() -> LLMMessage:
     )
 
 
-_EXECUTION_MCP_SERVERS = frozenset({"bash", "shell"})
 RESUME_GRAPH_KEY = "resume_graph"
 _LEGACY_ACTIVE_GRAPH_KEY = "active_graph"
 MANUAL_COMPACT_GRAPH = "manual_compact"
@@ -139,8 +138,6 @@ class AgentRuntimeV2:
     tool_mode: str = "host"
     mcp_mode: str | None = None
     mcp_workspace: list[str] | None = None
-    tool_trust: bool = False
-    mcp_trust: bool | None = None
     max_auto_steps: int | None = None
     token_budget: int = 200000
     compact_threshold: float = 0.8
@@ -259,7 +256,6 @@ class AgentRuntimeV2:
                 workspace=[str(path) for path in self._instruction_workspaces(cwd)],
                 minimal_env=self.minimal_env,
                 env_allow=self.env_allow,
-                trust=self._effective_tool_trust(),
                 readonly_roots_provider=self._filesystem_readonly_roots,
                 resource_resolver=self.resource_resolver,
                 skill_registry=self.skill_registry,
@@ -1070,23 +1066,8 @@ class AgentRuntimeV2:
     def _execution_tools_enabled(self) -> bool:
         return True
 
-    def execution_trust_active(self) -> bool:
-        """True if any effective bash/shell server runs with --trust.
-
-        Derived from the actual server args (after start() resolves default vs
-        custom configs), so it stays truthful whether trust came from the CLI
-        flag or from a hand-rolled --mcp-config. Only meaningful post-start.
-        """
-        return self._effective_tool_trust() or any(
-            config.name in _EXECUTION_MCP_SERVERS and "--trust" in (config.args or [])
-            for config in self._active_configs
-        )
-
     def _effective_tool_mode(self) -> str:
         return self.mcp_mode or self.tool_mode
-
-    def _effective_tool_trust(self) -> bool:
-        return self.tool_trust if self.mcp_trust is None else self.mcp_trust
 
     def _build_tool_journal(self) -> ToolInvocationJournal:
         if isinstance(self.run_store, SQLiteRunStore):

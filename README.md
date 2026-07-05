@@ -127,7 +127,6 @@ uv run --project path/to/Austere austere
 --tool-mode host|sandbox          # 内建工具模式，默认 host（workspace = 当前目录）
 --workspace /foo,/bar             # 自定义 host 模式 workspace
 --mcp-config config/mcp.local.json # 追加外部 MCP（stdio + streamable-http + SSE）
---trust                           # 标记执行工具为 trusted；不是安全边界
 --no-memory                       # 关闭 austere://memory 资源与 memory 指令注入
 --token-budget <TOKENS>           # 触发 compact 的 token 预算；DeepSeek 默认 1M，其它默认 200K
 --compact-threshold 0.9           # 达到 budget 的多少比例触发
@@ -141,7 +140,7 @@ uv run --project path/to/Austere austere
 
 ### 默认工具
 
-host 模式默认启用内建 `safe`（`web_search`）、`filesystem`（read/write/update/preview/find/list/grep/file_info）、`git`（5 个只读工具）、平台执行工具（POSIX `bash` / Windows `shell`，含 `run_in_background` + `*_output` / `*_kill`）、以及 `skill` 工具（SAFE，按需加载 skill 指令手册）。filesystem 工具的 path/file_path 参数支持绝对路径、相对第一个 workspace 解析的 workspace-relative path，以及受支持的 `austere://` resource URI；`write_file` / `update_file` 默认仍属于 `WRITES_FS`，需要审批并记录可 rollback 的 workspace mutation。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现，但不进入默认 first-party 工具集；需要时可在代码中显式调用 `build_local_provider(enabled_tools=...)`。`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认需要人工审批。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不静默降级）；Windows `shell` 只支持 host 模式。`--trust` **不是安全边界**，host 模式无 OS 隔离，真正的防线是逐条人工审批。工具/MCP/审批/预览的完整行为见 [`doc/agent_reference.md`](doc/agent_reference.md) 与 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
+host 模式默认启用内建 `safe`（`web_search`）、`filesystem`（read/write/update/preview/find/list/grep/file_info）、`git`（5 个只读工具）、平台执行工具（POSIX `bash` / Windows `shell`，含 `run_in_background` + `*_output` / `*_kill`）、以及 `skill` 工具（SAFE，按需加载 skill 指令手册）。filesystem 工具的 path/file_path 参数支持绝对路径、相对第一个 workspace 解析的 workspace-relative path，以及受支持的 `austere://` resource URI；`write_file` / `update_file` 默认仍属于 `WRITES_FS`，需要审批并记录可 rollback 的 workspace mutation。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现，但不进入默认 first-party 工具集；需要时可在代码中显式调用 `build_local_provider(enabled_tools=...)`。`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认需要人工审批。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不静默降级）；Windows `shell` 只支持 host 模式。命令 blocklist **不是安全边界**，host 模式无 OS 隔离，真正的防线是逐条人工审批。工具/MCP/审批/预览的完整行为见 [`doc/agent_reference.md`](doc/agent_reference.md) 与 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
 
 ### Memory
 
@@ -219,4 +218,4 @@ uv run ruff check . && uv run ruff format .
 - rollback 只能精确撤销 first-party filesystem `write_file` / `update_file` 的 workspace mutation；执行命令、网络、危险工具或第三方写入只提示为 unknown side effects。
 - 工具调用 journal 能区分未开始 / 已完成未写入 memory / 已开始结果未知的调用，避免自动重试 unknown 调用，但不保证外部副作用 exactly-once。
 - bash sandbox 依赖 Linux `unshare --net`，不是完整文件系统沙箱，也不做 execution workspace 路径守卫；host 模式无 OS 隔离，安全依赖人工审批。Windows `shell` 只支持 host 模式。
-- `--trust` 不是安全边界：不可信任务请使用 sandbox 模式并保持人工审批。
+- 执行工具没有安全边界：不可信任务请使用 sandbox 模式并保持人工审批。
