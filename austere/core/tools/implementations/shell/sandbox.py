@@ -1,32 +1,49 @@
 """OS sandbox backends for POSIX shell execution.
 
-A backend either wraps the command string (unshare, bwrap, sandbox-exec) or
-applies restrictions in the forked child via preexec (Landlock). Both hooks
-always exist; wrapper backends leave `preexec` a no-op and vice versa.
+Sandbox mode isolates filesystem writes only: the wrapped process may read the
+whole filesystem but write only to `SandboxSpec.writable_roots` (workspace roots
+plus the per-call runtime dir) and `/tmp` (shared scratch space many programs
+hardcode instead of honoring TMPDIR). Network is NOT isolated — the process
+shares the host network stack, so loopback (including host-side 127.0.0.1
+services a coding agent needs to debug) and external hosts are both reachable.
+Controlled network (a domain allowlist) is a separate, later piece; see
+`doc/sandbox_default_mode_plan.md`. A backend either wraps the command string
+(sandbox-exec, bwrap) or applies restrictions in the forked child via preexec
+(a future Landlock backend). Both hooks always exist; wrapper backends leave
+`preexec` a no-op and vice versa.
 
-Adding a backend: implement the `SandboxBackend` protocol and insert it into
-`_BACKEND_ORDER` (platform-conditional when needed) — the facades stay
-untouched. `SandboxSpec` carries what the sandboxed process may reach; the
-unshare backend only honors `allow_network`, while future bwrap/Landlock/
-Seatbelt backends bind or allow exactly `writable_roots`.
+Selection is fail-closed: `select_backend()` returns None when no backend
+passes its functional probe, and the POSIX facade refuses sandbox mode instead
+of degrading to weaker isolation. Adding a backend: implement the
+`SandboxBackend` protocol and insert it into `_BACKEND_ORDER` — the facades
+stay untouched.
 
 Only the POSIX facade imports this module; Windows has no sandbox mode.
 """
 
 from __future__ import annotations
 
+import os
 import shlex
 import shutil
+import subprocess
+import sys
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
+
+_PROBE_TIMEOUT_SECONDS = 5
 
 
 @dataclass(frozen=True)
 class SandboxSpec:
-    """Declarative description of what the sandboxed process may touch."""
+    """Declarative description of what the sandboxed process may touch.
 
-    allow_network: bool = False
-    # Roots the sandboxed process may write to (e.g. cwd + runtime dir).
+    Only filesystem writes are described today; network is not isolated in this
+    layer (see module docstring). A network-policy field (domain allowlist) will
+    be added when the controlled-network piece lands.
+    """
+
+    # Roots the sandboxed process may write to (workspace roots + runtime dir).
     writable_roots: tuple[str, ...] = ()
 
 
@@ -47,28 +64,145 @@ class SandboxBackend(Protocol):
         ...
 
 
-class UnshareNetBackend:
-    """Network-namespace isolation only (`unshare --net`); Linux-only in practice."""
+def _probe_wrapped_ok(backend: SandboxBackend) -> bool:
+    """Execute the backend's real wrapper for a trivial command.
 
-    name = "unshare-net"
+    `which` alone is not enough: sandbox-exec cannot apply a profile when the
+    caller is already inside a Seatbelt sandbox (`sandbox_apply` returns
+    Operation not permitted), and bwrap is routinely blocked by container
+    seccomp or AppArmor userns policies even when installed. Probing the exact
+    `wrap_command` output (empty spec) also covers capabilities a minimal probe
+    would miss — mounting a fresh /proc is denied in many unprivileged
+    containers. Fail-closed means those hosts must be rejected at configure
+    time, not at the first real command.
+    """
+    try:
+        completed = subprocess.run(
+            ["bash", "-c", backend.wrap_command("true", SandboxSpec())],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=_PROBE_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired, subprocess.SubprocessError):
+        return False
+    return completed.returncode == 0
+
+
+def _sbpl_quote(path: str) -> str:
+    return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+class SeatbeltBackend:
+    """macOS Seatbelt via `sandbox-exec` with a generated SBPL profile.
+
+    Allow-default policy with targeted denies (the deny-default direction needs
+    dozens of allowances for exec/dyld/mach and is impractical to maintain):
+    all reads allowed, writes denied outside `spec.writable_roots` and `/tmp`.
+    Network is intentionally not restricted (see module docstring).
+    """
+
+    name = "seatbelt"
+
+    def __init__(self) -> None:
+        self._probe: bool | None = None
 
     def available(self) -> bool:
-        return shutil.which("unshare") is not None
+        if sys.platform != "darwin" or shutil.which("sandbox-exec") is None:
+            return False
+        if self._probe is None:
+            self._probe = _probe_wrapped_ok(self)
+        return self._probe
 
     def wrap_command(self, command: str, spec: SandboxSpec) -> str:
-        if spec.allow_network:
-            return command
-        return f"unshare --net bash -c {shlex.quote(command)}"
+        # realpath is load-bearing: /tmp and /var/folders are symlinks into
+        # /private on macOS and Seatbelt matches the resolved path.
+        roots = [os.path.realpath(root) for root in spec.writable_roots]
+        # /tmp is shared scratch space many programs hardcode instead of
+        # honoring TMPDIR. Allow it (resolves to /private/tmp on macOS) so the
+        # sandbox is usable as a daily driver. This trades /tmp isolation — the
+        # same level as the whole-filesystem read access already granted — for
+        # compatibility. dict.fromkeys dedupes if a writable root already
+        # covers it.
+        roots = list(dict.fromkeys([*roots, os.path.realpath("/tmp")]))
+        subpaths = " ".join(f"(subpath {_sbpl_quote(root)})" for root in roots)
+        # Network is left at (allow default): a coding agent must reach host
+        # 127.0.0.1 services (dev servers, DBs, proxies) to debug, and Seatbelt
+        # cannot express "loopback only" without also blocking those. Controlled
+        # network is a later, dedicated piece.
+        profile = (
+            "(version 1)"
+            "(allow default)"
+            "(deny file-write*)"
+            f"(allow file-write* {subpaths})"
+            '(allow file-write-data (literal "/dev/null") (literal "/dev/zero")'
+            ' (literal "/dev/dtracehelper") (regex #"^/dev/tty"))'
+        )
+        return f"sandbox-exec -p {shlex.quote(profile)} bash -c {shlex.quote(command)}"
 
     def preexec(self, spec: SandboxSpec) -> None:
         return None
 
 
-UNSHARE_NET = UnshareNetBackend()
+class BwrapBackend:
+    """Linux bubblewrap: read-only rootfs with writable binds over the roots."""
 
-# Probe order for backend selection, strongest first. Future backends (bwrap,
-# Landlock, Seatbelt) slot in here without touching the facades.
-_BACKEND_ORDER: tuple[SandboxBackend, ...] = (UNSHARE_NET,)
+    name = "bwrap"
+
+    def __init__(self) -> None:
+        self._probe: bool | None = None
+
+    def available(self) -> bool:
+        if not sys.platform.startswith("linux") or shutil.which("bwrap") is None:
+            return False
+        if self._probe is None:
+            self._probe = _probe_wrapped_ok(self)
+        return self._probe
+
+    def wrap_command(self, command: str, spec: SandboxSpec) -> str:
+        # No --unshare-net: the sandbox shares the host network namespace so a
+        # coding agent can reach host 127.0.0.1 services (dev servers, DBs,
+        # proxies). A new netns would isolate loopback into the command's own
+        # namespace, breaking that. External traffic is therefore also open;
+        # controlled network is a later, dedicated piece.
+        argv = [
+            "bwrap",
+            "--ro-bind",
+            "/",
+            "/",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--die-with-parent",
+            "--new-session",
+        ]
+        for root in spec.writable_roots:
+            resolved = os.path.realpath(root)
+            argv += ["--bind", resolved, resolved]
+        # /tmp: shared scratch space many programs hardcode instead of honoring
+        # TMPDIR; bind the real /tmp writable so the sandbox works as a daily
+        # driver (same isolation trade-off as the Seatbelt backend).
+        argv += ["--bind", "/tmp", "/tmp"]
+        argv += ["--", "bash", "-c", command]
+        return shlex.join(argv)
+
+    def preexec(self, spec: SandboxSpec) -> None:
+        return None
+
+
+SEATBELT = SeatbeltBackend()
+BWRAP = BwrapBackend()
+
+# Probe order for backend selection. Platform-conditional so a probe is never
+# attempted on a foreign platform; future backends (e.g. Landlock) slot in
+# here without touching the facades.
+if sys.platform == "darwin":
+    _BACKEND_ORDER: tuple[SandboxBackend, ...] = (SEATBELT,)
+elif sys.platform.startswith("linux"):
+    _BACKEND_ORDER = (BWRAP,)
+else:
+    _BACKEND_ORDER = ()
 
 
 def select_backend() -> SandboxBackend | None:

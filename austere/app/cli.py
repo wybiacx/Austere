@@ -75,7 +75,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--tool-mode",
         default="host",
         choices=["sandbox", "host"],
-        help="Built-in tool mode (default: host)",
+        help=(
+            "Built-in tool mode (default: host). sandbox wraps shell commands in an OS sandbox "
+            "(Seatbelt on macOS, bwrap on Linux): writes confined to the workspace and /tmp; network is not "
+            "isolated (host 127.0.0.1 services and external hosts reachable)."
+        ),
     )
     parser.add_argument(
         "--mcp-mode",
@@ -86,7 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--workspace",
         default=None,
-        help="Comma-separated workspace paths for host mode (default: current directory)",
+        help="Comma-separated workspace paths (default: current directory)",
     )
     parser.add_argument(
         "--mcp-workspace",
@@ -175,12 +179,10 @@ def main():
     _load_env_file()
     args = build_parser().parse_args()
 
-    workspace = None
-    if args.tool_mode == "host":
-        if args.workspace:
-            workspace = [p.strip() for p in args.workspace.split(",") if p.strip()]
-        else:
-            workspace = [os.getcwd()]
+    if args.workspace:
+        workspace = [p.strip() for p in args.workspace.split(",") if p.strip()]
+    else:
+        workspace = [os.getcwd()]
 
     env_allow = None
     if args.env_allow:

@@ -61,9 +61,9 @@ austere/tui/          # terminal adapter and renderers
 - Planning tools may only expose safe / read-only / user-input capabilities; writes, code execution, network, and dangerous tools must be denied in plan mode.
 - An optional `tool_selection` (`ToolSelection`) narrows the tool surface at the listing layer via `FilteredToolProvider`; it composes with (never loosens) the planner read-only view and policy. Filter by removing from `list()`, not by denying in policy — a `USER_INPUT` tool like `ask_user_question` is never auto-approved and stalls headless runs if still listed.
 - Filesystem writes are `write_file` and `update_file`; `preview_update_file` must remain read-only.
-- Filesystem path parameters accept absolute paths, workspace-relative paths resolved against the first workspace in host mode, and supported `austere://` resource URIs. Do not add ad-hoc absolute-path prechecks outside `paths._resolve()`.
+- Filesystem path parameters accept absolute paths, workspace-relative paths resolved against the first workspace (both tool modes scope to the workspace), and supported `austere://` resource URIs. Do not add ad-hoc absolute-path prechecks outside `paths._resolve()`.
 - Successful first-party filesystem writes must record rollback mutation data through `ToolExecutor.execute()`'s active tool execution context.
-- Bash/shell sandbox mode requires Linux `unshare --net`; if unavailable, fail rather than silently running without network isolation.
+- Bash sandbox mode wraps commands in an OS sandbox (Seatbelt on macOS, bubblewrap on Linux) that isolates filesystem writes to the workspace roots + per-call runtime dir + `/tmp`; network is not isolated (host 127.0.0.1 services and external hosts reachable — controlled network is a later piece). Selection is fail-closed: with no backend, sandbox mode errors rather than degrading. Windows `shell` has no sandbox mode.
 - The execution-tool blocklist is not a security boundary; per-command human approval is the real control.
 - Prefer background execution support (`run_in_background`, `bash_output`/`shell_output`, `bash_kill`/`shell_kill`) for dev servers and watchers instead of shell backgrounding.
 

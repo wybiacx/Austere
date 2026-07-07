@@ -394,7 +394,7 @@ def shell(command: str, explanation: str, timeout: int = 30, run_in_background: 
         return "Error: explanation is required and must be non-empty"
     state = _state_var.get()
     if state.mode != "host":
-        return "Error: shell sandbox mode is not supported on Windows; run with --mode host"
+        return "Error: shell sandbox mode is not supported on Windows; run with --tool-mode host"
 
     try:
         _check_blocked(command)

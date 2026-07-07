@@ -424,8 +424,8 @@ binary files (NUL in the first 8KB) and files over 10MB (surfaced as
 `skipped_binary`/`skipped_too_large` counts, with oversized paths listed in
 `skipped_too_large_files`, capped at 10), never matches across lines, and
 anchors `^`/`$` at line boundaries. Filesystem path parameters accept absolute paths,
-host-mode workspace-relative paths resolved against the first workspace, and
-supported `austere://` resource URIs. `austere://memory/...` resource URIs map
+workspace-relative paths resolved against the first workspace (both tool modes scope
+to the workspace), and supported `austere://` resource URIs. `austere://memory/...` resource URIs map
 to the on-disk memory store through the resource resolver (see "Memory"). The
 provider schema describes path parameters as "Absolute path, workspace-relative
 path, or supported austere:// resource URI" and adds the expected target type
@@ -459,9 +459,18 @@ tool names share the first-party namespace and duplicate names fail startup.
 TUI also has a `run_bash` renderer for compatibility with older/local tool
 names.
 
-Bash sandbox mode requires Linux `unshare --net`. If `unshare` is missing, the
-bash tool configuration fails instead of silently running without network
-isolation.
+Bash sandbox mode wraps commands in an OS sandbox backend (Seatbelt via
+`sandbox-exec` on macOS, bubblewrap on Linux): the whole filesystem stays
+readable, writes are confined to the workspace roots plus the per-call runtime
+dir and `/tmp` (shared scratch space many programs hardcode instead of honoring
+TMPDIR). Network is NOT isolated in this layer — the sandbox shares the host
+network namespace so a coding agent can reach host 127.0.0.1 services (dev
+servers, DBs, proxies); external hosts are reachable too. Controlled network (a
+domain allowlist) is a separate, later piece; see
+`doc/sandbox_default_mode_plan.md`. Backend selection is fail-closed — with no
+available backend the bash tool configuration fails instead of silently
+degrading. Resuming a sandbox-mode run on a host without a backend fails the
+same way by design.
 
 The bash/shell command blocklist keeps only the hard red line: irreversible
 disk/boot destruction, privilege escalation, fork bombs, mount/chroot, and

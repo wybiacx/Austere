@@ -1,9 +1,9 @@
 """
 First-party filesystem tool implementation.
 
-Two modes:
-  sandbox (default): Relative paths only, rooted in a private temp directory.
-  host: Paths restricted to --workspace directories.
+Both tool modes scope paths to the --workspace directories; relative paths
+resolve against the first workspace root. The OS-level sandbox in sandbox
+mode applies to shell command execution, not to these in-process tools.
 """
 
 from __future__ import annotations
@@ -20,9 +20,6 @@ from austere.core.tools.implementations.filesystem.state import (
     _apply_config,
     _FilesystemState,
     _state_var,
-)
-from austere.core.tools.implementations.filesystem.state import (
-    cleanup as cleanup,
 )
 from austere.core.tools.implementations.filesystem.state import (
     configure as configure,

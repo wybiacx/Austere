@@ -6,7 +6,7 @@ import re
 from austere.core.resources import ResourceCapability, ResourceError
 from austere.core.resources.memory import DEFAULT_PROJECT_MEMORY_INDEX, project_index_path_for_memory_uri_path
 from austere.core.tools.implementations.filesystem.common import _normalize_workspace_paths
-from austere.core.tools.implementations.filesystem.state import _FilesystemState, _get_sandbox_root, _state_var
+from austere.core.tools.implementations.filesystem.state import _FilesystemState, _state_var
 
 _PATH = os.path
 _IS_WINDOWS = os.name == "nt"
@@ -129,9 +129,10 @@ def _resolve(
 ) -> str:
     """Resolve path with full symlink resolution, checking workspace bounds.
 
-    In host mode, relative paths are resolved against the first workspace
-    directory (not the process CWD), so the workspace behaves as the agent's
-    effective working directory for file operations.
+    Relative paths are resolved against the first workspace directory (not
+    the process CWD), so the workspace behaves as the agent's effective
+    working directory for file operations. Both tool modes scope to the
+    workspace; the OS-level sandbox applies to shell commands only.
     """
     if _is_resource_uri(path):
         capability = resource_capability or (
@@ -143,24 +144,10 @@ def _resolve(
     expanded = _PATH.expanduser(path)
     state = _state_var.get()
     readonly_roots = _readonly_roots(state)
-    if state.mode == "sandbox":
-        root = _get_sandbox_root()
-        if _PATH.isabs(expanded):
-            real = _PATH.realpath(expanded)
-            if _is_inside(real, root):
-                return real
-            if allow_readonly:
-                for readonly_root in readonly_roots:
-                    if _is_inside(real, readonly_root):
-                        return real
-            raise PermissionError(f"Path '{path}' escapes filesystem sandbox")
-        # relative path: resolve against sandbox root
-        real = _PATH.realpath(_PATH.join(root, expanded))
-        if _is_inside(real, root):
-            return real
-        raise PermissionError(f"Path '{path}' escapes filesystem sandbox")
+    if not state.workspace:
+        raise PermissionError("filesystem tools are not configured with a workspace")
 
-    # host mode: resolve relative paths against workspace root
+    # resolve relative paths against workspace root
     if not _PATH.isabs(expanded):
         expanded = _PATH.join(state.workspace[0], expanded)
 

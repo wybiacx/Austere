@@ -1,0 +1,465 @@
+"""Tests for OS sandbox backends and the sandbox-mode facade wiring.
+
+Unit tests cover the generated Seatbelt profile / bwrap argv without needing
+the tools installed; facade tests use a recording fake backend; integration
+tests run real sandboxed commands and are skipped when the host has no
+available backend.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+import pytest
+
+from austere.core.tools.implementations.shell import posix as bash_server
+from austere.core.tools.implementations.shell import sandbox as sandbox_module
+from austere.core.tools.implementations.shell.sandbox import (
+    BwrapBackend,
+    SandboxSpec,
+    SeatbeltBackend,
+    select_backend,
+)
+
+
+@pytest.fixture(autouse=True)
+def reset_bash_server_state(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)], minimal_env=False)
+    yield
+    bash_server.configure(mode="host", workspace=[str(tmp_path)], minimal_env=False)
+
+
+# --- Seatbelt profile generation -------------------------------------------
+
+
+def test_seatbelt_profile_confines_writes(tmp_path):
+    spec = SandboxSpec(writable_roots=(str(tmp_path),))
+    wrapped = SeatbeltBackend().wrap_command("echo hi", spec)
+
+    argv = shlex.split(wrapped)
+    assert argv[0] == "sandbox-exec"
+    assert argv[1] == "-p"
+    assert argv[3:] == ["bash", "-c", "echo hi"]
+
+    profile = argv[2]
+    real = os.path.realpath(str(tmp_path))
+    assert "(version 1)" in profile
+    assert "(allow default)" in profile
+    assert "(deny file-write*)" in profile
+    assert f'(subpath "{real}")' in profile
+    # /tmp is always writable (resolves to /private/tmp on macOS).
+    assert f'(subpath "{os.path.realpath("/tmp")}")' in profile
+    assert '(literal "/dev/null")' in profile
+
+
+def test_seatbelt_profile_does_not_restrict_network(tmp_path):
+    # Step 1 sandbox isolates filesystem writes only; network is left at
+    # (allow default) so a coding agent can reach host 127.0.0.1 services.
+    spec = SandboxSpec(writable_roots=(str(tmp_path),))
+    profile = shlex.split(SeatbeltBackend().wrap_command("echo hi", spec))[2]
+
+    assert "network" not in profile
+
+
+def test_seatbelt_profile_resolves_symlinked_roots(tmp_path):
+    target = tmp_path / "real-root"
+    target.mkdir()
+    link = tmp_path / "link-root"
+    link.symlink_to(target)
+
+    spec = SandboxSpec(writable_roots=(str(link),))
+    profile = shlex.split(SeatbeltBackend().wrap_command("echo hi", spec))[2]
+
+    assert f'(subpath "{os.path.realpath(str(target))}")' in profile
+    assert '"' + str(link) + '"' not in profile
+
+
+def test_seatbelt_profile_escapes_quotes_and_backslashes_in_roots(tmp_path):
+    weird = tmp_path / 'we"ird\\root'
+    weird.mkdir()
+
+    spec = SandboxSpec(writable_roots=(str(weird),))
+    profile = shlex.split(SeatbeltBackend().wrap_command("echo hi", spec))[2]
+
+    assert 'we\\"ird\\\\root' in profile
+
+
+# --- bwrap argv generation ---------------------------------------------------
+
+
+def test_bwrap_command_binds_roots(tmp_path):
+    spec = SandboxSpec(writable_roots=(str(tmp_path),))
+    argv = shlex.split(BwrapBackend().wrap_command("echo hi", spec))
+
+    real = os.path.realpath(str(tmp_path))
+    assert argv[:4] == ["bwrap", "--ro-bind", "/", "/"]
+    assert "--die-with-parent" in argv
+    assert "--new-session" in argv
+    bind_index = argv.index("--bind")
+    assert argv[bind_index + 1 : bind_index + 3] == [real, real]
+    separator = argv.index("--")
+    assert argv[separator + 1 :] == ["bash", "-c", "echo hi"]
+
+
+def test_bwrap_command_binds_tmp_writable(tmp_path):
+    spec = SandboxSpec(writable_roots=(str(tmp_path),))
+    argv = shlex.split(BwrapBackend().wrap_command("echo hi", spec))
+
+    # /tmp is bound writable so programs that hardcode it (instead of TMPDIR)
+    # work inside the sandbox.
+    joined = " ".join(argv)
+    assert "--bind /tmp /tmp" in joined
+
+
+def test_bwrap_command_does_not_isolate_network(tmp_path):
+    # Step 1 shares the host network namespace so host 127.0.0.1 services are
+    # reachable; no --unshare-net and no socket-dir shadowing.
+    spec = SandboxSpec(writable_roots=(str(tmp_path),))
+    argv = shlex.split(BwrapBackend().wrap_command("echo hi", spec))
+
+    assert "--unshare-net" not in argv
+    assert "--tmpfs" not in argv
+
+
+# --- backend selection -------------------------------------------------------
+
+
+class _FakeBackend:
+    def __init__(self, name: str, available: bool) -> None:
+        self.name = name
+        self._available = available
+
+    def available(self) -> bool:
+        return self._available
+
+    def wrap_command(self, command: str, spec: SandboxSpec) -> str:
+        return command
+
+    def preexec(self, spec: SandboxSpec) -> None:
+        return None
+
+
+def test_select_backend_returns_first_available(monkeypatch):
+    first = _FakeBackend("first", available=False)
+    second = _FakeBackend("second", available=True)
+    monkeypatch.setattr(sandbox_module, "_BACKEND_ORDER", (first, second))
+
+    assert sandbox_module.select_backend() is second
+
+
+def test_select_backend_returns_none_when_all_unavailable(monkeypatch):
+    monkeypatch.setattr(sandbox_module, "_BACKEND_ORDER", (_FakeBackend("first", available=False),))
+
+    assert sandbox_module.select_backend() is None
+
+
+def test_probe_executes_real_wrapped_command(monkeypatch):
+    recorded = {}
+
+    class FakeCompleted:
+        returncode = 0
+
+    def fake_run(argv, **kwargs):
+        recorded["argv"] = argv
+        return FakeCompleted()
+
+    monkeypatch.setattr(sandbox_module.subprocess, "run", fake_run)
+
+    backend = _RecordingBackend()
+    assert sandbox_module._probe_wrapped_ok(backend) is True
+    # The probe must execute the backend's own wrap_command output with the
+    # strictest spec, so probe and execution paths can never diverge.
+    assert recorded["argv"] == ["bash", "-c", "true"]
+    call = backend.calls[0]
+    assert call["command"] == "true"
+    assert call["spec"] == SandboxSpec()
+
+
+# --- facade wiring with a recording fake backend -----------------------------
+
+
+class _RecordingBackend:
+    name = "recording"
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+        self.preexec_specs: list[SandboxSpec] = []
+
+    def available(self) -> bool:
+        return True
+
+    def wrap_command(self, command: str, spec: SandboxSpec) -> str:
+        self.calls.append(
+            {
+                "command": command,
+                "spec": spec,
+                # Captured at wrap time: every writable root must already exist.
+                "roots_exist": tuple(os.path.isdir(root) for root in spec.writable_roots),
+            }
+        )
+        return command
+
+    def preexec(self, spec: SandboxSpec) -> None:
+        self.preexec_specs.append(spec)
+
+
+def test_sandbox_spec_none_without_backend(monkeypatch, tmp_path):
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", None)
+    assert bash_server._sandbox_spec(True, (str(tmp_path),)) is None
+
+
+def test_sandbox_spec_none_in_host_mode(monkeypatch, tmp_path):
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", _RecordingBackend())
+    assert bash_server._sandbox_spec(False, (str(tmp_path),)) is None
+
+
+def test_sandbox_spec_realpaths_roots_when_sandboxed(monkeypatch, tmp_path):
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", _RecordingBackend())
+    spec = bash_server._sandbox_spec(True, (str(tmp_path),))
+    assert spec is not None
+    assert spec.writable_roots == (os.path.realpath(str(tmp_path)),)
+
+
+def test_sandbox_preexec_invokes_backend_with_spec(monkeypatch, tmp_path):
+    # The preexec seam must actually reach the backend, or a preexec-type
+    # backend (e.g. Landlock) would be selected but apply no isolation.
+    backend = _RecordingBackend()
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", backend)
+    spec = bash_server._sandbox_spec(True, (str(tmp_path),))
+
+    bash_server._sandbox_preexec(spec)
+
+    assert backend.preexec_specs == [spec]
+
+
+def test_sandbox_preexec_noop_without_spec(monkeypatch):
+    backend = _RecordingBackend()
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", backend)
+
+    bash_server._sandbox_preexec(None)  # host mode / no backend — must not raise
+
+    assert backend.preexec_specs == []
+
+
+def test_bash_sandbox_mode_wraps_with_workspace_and_runtime_roots(monkeypatch, tmp_path):
+    captured = {}
+
+    class FakeProc:
+        pid = 123
+        returncode = 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    backend = _RecordingBackend()
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", backend)
+    bash_server.configure(mode="sandbox", workspace=[str(tmp_path)])
+
+    def fake_popen(*args, **kwargs):
+        captured.update(kwargs)
+        return FakeProc()
+
+    monkeypatch.setattr(bash_server.subprocess, "Popen", fake_popen)
+
+    result = bash_server.bash("echo ok", "sandbox wrap smoke test")
+
+    assert "[exit code: 0]" in result
+    assert captured["cwd"] == str(tmp_path)
+    assert len(backend.calls) == 1
+    call = backend.calls[0]
+    assert call["command"] == "echo ok"
+    roots = call["spec"].writable_roots
+    assert roots[0] == os.path.realpath(str(tmp_path))
+    assert len(roots) == 2  # workspace + per-call runtime dir
+    assert call["roots_exist"] == (True, True)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_bash_sandbox_background_wraps_after_task_dir_exists(monkeypatch, tmp_path):
+    backend = _RecordingBackend()
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", backend)
+    bash_server.configure(mode="sandbox", workspace=[str(tmp_path)])
+
+    started = bash_server.bash("echo bg-ok", "sandbox background wrap test", run_in_background=True)
+
+    assert "started background task" in started
+    match = re.search(r"started background task '([0-9a-f]+)'", started)
+    assert match is not None
+    task_id = match.group(1)
+    try:
+        assert len(backend.calls) == 1
+        call = backend.calls[0]
+        roots = call["spec"].writable_roots
+        assert roots[0] == os.path.realpath(str(tmp_path))
+        assert len(roots) == 2  # workspace + task dir
+        assert call["roots_exist"] == (True, True)
+        task = bash_server._background_tasks[task_id]
+        assert os.path.realpath(task.task_dir) == roots[1]
+    finally:
+        for _ in range(50):
+            if "killed" in bash_server.bash_kill(task_id) or task_id not in bash_server._background_tasks:
+                break
+            time.sleep(0.1)
+
+
+def test_apply_config_does_not_leave_half_configured_sandbox_state(monkeypatch, tmp_path):
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", None)
+    state = bash_server._ExecutionState(mode="host", workspace=[str(tmp_path)])
+
+    with pytest.raises(RuntimeError):
+        bash_server._apply_config(state, mode="sandbox", workspace=[str(tmp_path)])
+
+    # Failed validation must not mutate state into an unusable sandbox mode.
+    assert state.mode == "host"
+
+
+def test_bash_refuses_sandbox_without_backend_even_if_state_inconsistent(monkeypatch, tmp_path):
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", None)
+    # Force an inconsistent state directly, bypassing _apply_config's guard.
+    state = bash_server._ExecutionState(mode="sandbox", workspace=[str(tmp_path)])
+
+    def guarded_bash():
+        return bash_server.bash("echo should-not-run", "fail-closed backstop check")
+
+    token = bash_server._state_var.set(state)
+    try:
+        result = guarded_bash()
+    finally:
+        bash_server._state_var.reset(token)
+
+    assert "requires an OS sandbox backend" in result
+
+
+def test_bash_reports_missing_workspace_configuration():
+    state = bash_server._ExecutionState()
+
+    def unconfigured_bash():
+        return bash_server.bash("echo ok", "unconfigured state check")
+
+    token = bash_server._state_var.set(state)
+    try:
+        result = unconfigured_bash()
+    finally:
+        bash_server._state_var.reset(token)
+
+    assert result == "Error: execution tools are not configured with a workspace"
+
+
+# --- real sandboxed execution (platform-gated) -------------------------------
+
+_BACKEND = select_backend()
+requires_sandbox = pytest.mark.skipif(_BACKEND is None, reason="no OS sandbox backend available on this host")
+
+
+@requires_sandbox
+def test_sandbox_execution_allows_writes_inside_workspace(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    bash_server.configure(mode="sandbox", workspace=[str(workspace)])
+
+    result = bash_server.bash("echo data > f.txt && cat f.txt", "sandbox workspace write test")
+
+    assert "data" in result
+    assert (workspace / "f.txt").read_text().strip() == "data"
+
+
+@requires_sandbox
+def test_sandbox_execution_allows_writes_to_tmp(tmp_path):
+    # Programs that hardcode /tmp (rather than honoring TMPDIR) must work.
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    bash_server.configure(mode="sandbox", workspace=[str(workspace)])
+
+    marker = f"/tmp/austere_sbx_tmp_{os.getpid()}.txt"
+    result = bash_server.bash(
+        f"echo tmp-ok > {shlex.quote(marker)} && cat {shlex.quote(marker)} && rm -f {shlex.quote(marker)}",
+        "sandbox /tmp write test",
+    )
+
+    assert "tmp-ok" in result
+    assert "[exit code: 0]" in result
+
+
+@requires_sandbox
+def test_sandbox_execution_blocks_writes_outside_workspace(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    # Target the real home dir: it is outside the workspace, the runtime dir,
+    # and /tmp. (pytest tmp_path lives under /tmp on Linux, so it is no longer
+    # a valid "outside" target now that /tmp is writable.)
+    outside_target = os.path.join(os.path.expanduser("~"), f".austere_sbx_should_not_write_{os.getpid()}.txt")
+    bash_server.configure(mode="sandbox", workspace=[str(workspace)])
+
+    try:
+        result = bash_server.bash(
+            f"echo x > {shlex.quote(outside_target)}",
+            "sandbox outside write test",
+        )
+
+        assert not os.path.exists(outside_target)
+        assert "[exit code: 0]" not in result
+    finally:
+        if os.path.exists(outside_target):
+            os.remove(outside_target)
+
+
+@requires_sandbox
+def test_sandbox_execution_reaches_host_loopback_service(tmp_path):
+    # A coding agent must reach host 127.0.0.1 services (dev servers, DBs,
+    # proxies) to debug. The sandbox shares the host network namespace, so a
+    # server started here on the host is reachable from inside the sandbox.
+    # This is the capability the Step 1 "no network isolation" decision buys —
+    # notably it also holds on Linux, where an isolated netns would break it.
+    import socket
+    import threading
+
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+
+    def serve():
+        try:
+            conn, _ = srv.accept()
+            conn.sendall(b"HELLO")
+            conn.close()
+        except OSError:
+            pass
+
+    threading.Thread(target=serve, daemon=True).start()
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    bash_server.configure(mode="sandbox", workspace=[str(workspace)])
+    try:
+        script = (
+            "python3 - <<'PY'\n"
+            "import socket\n"
+            f"c = socket.socket(); c.settimeout(3); c.connect(('127.0.0.1', {port}))\n"
+            "print('GOT', c.recv(5).decode())\n"
+            "PY"
+        )
+        result = bash_server.bash(script, "sandbox reaches host loopback", timeout=60)
+        assert "GOT HELLO" in result
+        assert "[exit code: 0]" in result
+    finally:
+        srv.close()
+
+
+@requires_sandbox
+def test_sandbox_execution_probe_command_runs():
+    completed = subprocess.run(
+        ["true"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=5,
+    )
+    assert completed.returncode == 0
+    assert _BACKEND is not None
+    assert _BACKEND.available() is True

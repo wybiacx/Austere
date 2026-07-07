@@ -66,6 +66,25 @@ def test_austere_resource_uri_without_resolver_is_unsupported(tmp_path):
     assert "Austere resource URIs are not supported" in result
 
 
+def test_sandbox_mode_scopes_to_workspace_like_host(tmp_path):
+    (tmp_path / "note.txt").write_text("hello\n", encoding="utf-8")
+    configure(mode="sandbox", workspace=[str(tmp_path)])
+
+    assert "hello" in read_file("note.txt")
+    assert "outside allowed workspace" in read_file("/etc/hosts")
+
+    configure(mode="host", workspace=[str(tmp_path)])
+
+
+def test_sandbox_mode_requires_workspace():
+    try:
+        configure(mode="sandbox")
+    except ValueError as exc:
+        assert "workspace" in str(exc)
+    else:
+        raise AssertionError("expected sandbox mode without workspace to be rejected")
+
+
 def test_readonly_roots_provider_failure_is_fail_closed(tmp_path):
     target = tmp_path / "note.txt"
     target.write_text("hello\n", encoding="utf-8")

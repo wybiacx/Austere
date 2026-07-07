@@ -132,7 +132,7 @@ uv run --project path/to/Austere austere
 
 ```bash
 --tool-mode host|sandbox          # 内建工具模式，默认 host（workspace = 当前目录）
---workspace /foo,/bar             # 自定义 host 模式 workspace
+--workspace /foo,/bar             # 自定义 workspace（host/sandbox 通用）
 --mcp-config config/mcp.local.json # 追加外部 MCP（stdio + streamable-http + SSE）
 --no-memory                       # 关闭 austere://memory 资源与 memory 指令注入
 --token-budget <TOKENS>           # 触发 compact 的 token 预算；DeepSeek 默认 1M，其它默认 200K
@@ -153,7 +153,7 @@ host 模式默认启用：
 - **执行** — POSIX `bash` / Windows `shell`，支持 `run_in_background` 与配套 `*_output` / `*_kill`。
 - **safe / skill / task** — `web_search`；按需加载 skill 指令手册；每 run 任务列表。
 
-`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认人工审批。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不静默降级）；Windows `shell` 只支持 host 模式。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现但不进默认工具集，需要时在代码中显式 `build_local_provider(enabled_tools=...)`。
+`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认人工审批。bash sandbox 使用 OS 沙箱（macOS Seatbelt / Linux bubblewrap）：workspace + `/tmp` 可写、其余只读；网络不隔离（本地 127.0.0.1 服务与外部主机都可达，受控网络留待后续）；主机无可用后端时直接退出（fail-closed，不静默降级）。Windows `shell` 只支持 host 模式。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现但不进默认工具集，需要时在代码中显式 `build_local_provider(enabled_tools=...)`。
 
 > 命令 blocklist **不是安全边界**。host 模式没有 OS 隔离，真正的防线是逐条人工审批。
 
@@ -241,5 +241,5 @@ austere/
 - resume 是 node-boundary 粒度，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续。headless 场景用户问题默认 denied、plan review 默认 cancel。
 - rollback 只能精确撤销 first-party filesystem `write_file` / `update_file` 的 workspace mutation；执行命令、网络、危险工具或第三方写入只提示为 unknown side effects。
 - 工具调用 journal 能区分未开始 / 已完成未写入 memory / 已开始结果未知的调用，避免自动重试 unknown 调用，但不保证外部副作用 exactly-once。
-- bash sandbox 依赖 Linux `unshare --net`，不是完整文件系统沙箱，也不做 execution workspace 路径守卫；host 模式无 OS 隔离，安全依赖人工审批。Windows `shell` 只支持 host 模式。
+- bash sandbox 通过 OS 沙箱（macOS Seatbelt / Linux bubblewrap）限制写入范围（workspace + runtime 目录 + `/tmp`），全盘仍可读，网络不隔离（本地 127.0.0.1 与外部均可达），也不做 execution workspace 路径守卫；host 模式无 OS 隔离，安全依赖人工审批。Windows `shell` 只支持 host 模式。
 - 执行工具没有安全边界：不可信任务请使用 sandbox 模式并保持人工审批。

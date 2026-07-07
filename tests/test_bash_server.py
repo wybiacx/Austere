@@ -566,14 +566,21 @@ def test_bash_server_ignores_redirect_targets_when_checking_rm_targets(tmp_path)
         bash_server._check_rm_targets(command, [str(workspace)])
 
 
-def test_bash_toolset_sandbox_mode_requires_unshare(monkeypatch):
-    monkeypatch.setattr(bash_server, "_UNSHARE_AVAILABLE", False)
+def test_bash_toolset_sandbox_mode_requires_backend(monkeypatch, tmp_path):
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", None)
 
     with pytest.raises(RuntimeError) as excinfo:
+        bash_server.configure(mode="sandbox", workspace=[str(tmp_path)])
+
+    assert "sandbox" in str(excinfo.value)
+    assert "backend" in str(excinfo.value)
+
+
+def test_bash_toolset_sandbox_mode_requires_workspace():
+    with pytest.raises(ValueError) as excinfo:
         bash_server.configure(mode="sandbox")
 
-    assert "unshare" in str(excinfo.value)
-    assert "sandbox" in str(excinfo.value)
+    assert "workspace" in str(excinfo.value)
 
 
 def test_bash_server_closes_child_stdin(monkeypatch, tmp_path):

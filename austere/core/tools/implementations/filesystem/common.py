@@ -6,7 +6,7 @@ import os
 import shutil
 
 # Detected once at import, matching the convention in shell/posix.py
-# (``_UNSHARE_AVAILABLE``). Tests monkeypatch this module global to switch the
+# (``_SANDBOX_BACKEND``). Tests monkeypatch this module global to switch the
 # text-search tool surface between the ripgrep-backed ``rg`` tool and the
 # pure-Python ``grep`` fallback.
 _RG_PATH: str | None = shutil.which("rg")

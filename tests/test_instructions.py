@@ -121,7 +121,7 @@ def test_runtime_instruction_sources_include_environment_without_secret_values(t
     assert "API key" not in rendered
     assert "cwd:" not in rendered
     assert "workspace roots:" in rendered
-    assert "filesystem tools require absolute paths" in rendered
+    assert "use absolute paths with filesystem tools" in rendered
     assert "relative paths in shell commands resolve from the current workspace" in rendered
     assert "Commands start at the workspace root in host mode" in rendered
     # austere:// usage guidance is owned by filesystem tool instructions, not
@@ -146,12 +146,17 @@ def test_runtime_instruction_sources_describe_sandbox_shell_cwd(tmp_path):
     rendered = "\n".join(source.content for source in sources)
 
     assert "tool mode: sandbox" in rendered
-    assert "sandboxed filesystem and bash tools use isolated temporary directories" in rendered
+    assert "use absolute paths with filesystem tools" in rendered
+    assert "Shell commands run inside an OS sandbox" in rendered
+    assert "writes are limited to the workspace roots and /tmp" in rendered
+    assert "Network is not restricted" in rendered
+    assert "127.0.0.1 services and external hosts are both reachable" in rendered
     assert "shell env: sensitive values filtered" in rendered
     # austere:// usage guidance is owned by filesystem tool instructions, not
     # the environment facts.
     assert "austere://" not in rendered
-    assert "relative paths in filesystem tools and shell commands resolve from the current workspace" not in rendered
+    # Host-specific phrasing stays out of the sandbox rendering.
+    assert "Commands start at the workspace root in host mode" not in rendered
 
 
 def test_runtime_instruction_sources_describe_host_full_env(tmp_path):

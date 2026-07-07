@@ -67,15 +67,20 @@ def environment_instruction(
         f"- workspace roots: {', '.join(str(path) for path in workspace_paths)}",
     ]
     if execution_tools_enabled:
+        # Path guidance is mode-independent: nudge filesystem tools toward
+        # unambiguous absolute paths (resolution is lenient, this is guidance,
+        # not enforcement); shell relative paths anchor at the workspace.
+        lines.append(
+            "- workspace paths: use absolute paths with filesystem tools; relative paths in shell commands resolve "
+            "from the current workspace."
+        )
         if tool_mode == "host":
-            lines.append(
-                "- workspace paths: filesystem tools require absolute paths; relative paths in shell commands resolve "
-                "from the current workspace. Commands start at the workspace root in host mode."
-            )
+            lines.append("- Commands start at the workspace root in host mode.")
         else:
             lines.append(
-                "- tool paths: sandboxed filesystem and bash tools use isolated temporary directories; prefer relative "
-                "paths within each tool root."
+                "- Shell commands run inside an OS sandbox: the filesystem is readable, writes are limited to "
+                "the workspace roots and /tmp (writes elsewhere fail). Network is not restricted — local "
+                "127.0.0.1 services and external hosts are both reachable."
             )
         if minimal_env:
             env_strategy = "minimal"

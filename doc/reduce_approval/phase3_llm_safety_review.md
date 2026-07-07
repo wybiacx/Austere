@@ -44,5 +44,5 @@ Phase 3 新增第四个审批档 `fs_auto_safety`,循环变为 **manual → fs_a
 ## 明确不做 / 后续方向
 
 - **ask 前缀层(匹配命令永远人工、跳过审查)曾实现后回退**:它是对"无害但有工作流意义"命令(如 `git commit`)的偏好级 gate,对应 Claude Code 的 `ask` 规则。决定等 bash/shell 工具接入 OS 沙箱后一并设计;届时规则序采用 **DENY > ask > allow > 其他** 的契约。
-- **长期方向**:Claude Code 与 Codex 均以 OS 沙箱(macOS Seatbelt / Linux Landlock+bubblewrap)为免打断的主边界、LLM 仅做窄判定。Austere 的 `--tool-mode sandbox` 目前仅支持 Linux `unshare`;接入 Seatbelt 后,`fs_auto_safety` 可演进为"沙箱内自动 + LLM 审查仅裁决出界请求",让 LLM 从唯一防线退居第二层。
+- **长期方向**:Claude Code 与 Codex 均以 OS 沙箱(macOS Seatbelt / Linux Landlock+bubblewrap)为免打断的主边界、LLM 仅做窄判定。Austere 的 `--tool-mode sandbox` 已接入 macOS Seatbelt / Linux bubblewrap(workspace 可写、文件写入隔离;网络当前不隔离,受控网络留待后续);`fs_auto_safety` 可演进为"沙箱内自动 + LLM 审查仅裁决出界请求",让 LLM 从唯一防线退居第二层。
 - LLM 审查是**软边界**:host 模式无 OS 隔离,审查是在补沙箱的缺,不能视为可证明的安全边界。

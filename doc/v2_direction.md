@@ -37,7 +37,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - SDK 第一版：新增 `austere/api/` 公共边界，提供 `austere.ask`、`austere.Client`、结构化 result types 和 SDK 错误类型；`austere.app.factory` 负责复用 app 层配置装配 headless runtime。
 - Memory 第一版：跨 run 的 Markdown memory 存储（默认 `~/.austere/memory/`，分 `global/` 与 `projects/<workspace_id>/`），通过 `austere://memory/` 资源（`MemoryResourceHandler`）和 filesystem 工具读写，并由 `memory_instruction_source` 注入根/索引/使用规则；默认开启，`--no-memory` / SDK `memory_enabled=False` 可关。
 - Skills 第一版：按需加载的 skill 指令手册子系统。三层 registry（built-in < global < project）发现 skill，name + description 注入 prompt manifest（progressive disclosure），完整 `SKILL.md` 正文由 `skill` 工具（SAFE）或 `/skill` 命令按需加载；`/skill reload` 刷新发现缓存和 instruction bundle。随包发布 `skill-creator` 和 `skill-installer` 两个 built-in skill。
-- Filesystem toolset 重构：`toolset.py` 从巨型实现收敛为 facade / per-provider state binder，具体逻辑拆到 `state.py`、`paths.py`、`reads.py`、`search.py`、`replace.py`、`mutations.py`、`writes.py` 和 `common.py`；host mode 下 filesystem path 统一支持 absolute path、workspace-relative path 和受支持的 `austere://` resource URI，provider schema 同步保留路径能力与 file/directory 目标语义。
+- Filesystem toolset 重构：`toolset.py` 从巨型实现收敛为 facade / per-provider state binder，具体逻辑拆到 `state.py`、`paths.py`、`reads.py`、`search.py`、`replace.py`、`mutations.py`、`writes.py` 和 `common.py`；filesystem path 统一支持 absolute path、workspace-relative path（两种工具模式都以 workspace 为作用域）和受支持的 `austere://` resource URI，provider schema 同步保留路径能力与 file/directory 目标语义。
 
 ## 当前核心原则
 
@@ -89,7 +89,7 @@ uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 
 REPL 中普通输入走 ReAct；`@planner <task>` 和 `/plan <task>` 会进入 planner 子图，必要时通过 `ask_user_question` 请求用户决策，再生成 Markdown 计划并请求审阅，批准后再执行。
 
-默认工具组合：host mode 在 POSIX 上启用内建 `safe`、`filesystem`、`git`（只读）、`bash`、`skill`，在 Windows 上启用内建 `safe`、`filesystem`、`git`（只读）、`shell`、`skill`；sandbox mode 仍走内建第一方 provider。外部 MCP 只在显式传入 `--mcp-config` 且配置中包含 server 时追加。bash sandbox 依赖 Linux `unshare --net`，不可用时会失败而不是降级；Windows `shell` 当前只支持 host 模式。
+默认工具组合：host mode 在 POSIX 上启用内建 `safe`、`filesystem`、`git`（只读）、`bash`、`skill`，在 Windows 上启用内建 `safe`、`filesystem`、`git`（只读）、`shell`、`skill`；sandbox mode 仍走内建第一方 provider。外部 MCP 只在显式传入 `--mcp-config` 且配置中包含 server 时追加。bash sandbox 依赖 OS 沙箱后端（macOS Seatbelt / Linux bubblewrap），不可用时会失败而不是降级；Windows `shell` 当前只支持 host 模式。
 
 ## 后续问题
 

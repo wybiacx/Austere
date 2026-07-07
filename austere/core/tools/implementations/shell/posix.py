@@ -2,19 +2,25 @@
 First-party POSIX shell command execution implementation.
 
 Two modes:
-  sandbox (default): Isolated temp directory, network namespace isolation
-        (unshare --net), process group containment, resource limits,
-        and restricted env.
   host: Works in --workspace directory, with resource limits, the full user
         environment (opt into restriction with minimal_env), command
-        blocklist, and process group containment.
+        blocklist, and process group containment. No OS-level isolation; the
+        real control is per-command human approval.
+  sandbox: Same workspace working directory, wrapped in an OS sandbox
+        (Seatbelt on macOS, bubblewrap on Linux): the whole filesystem stays
+        readable, writes are confined to the workspace roots plus the per-call
+        runtime dir and /tmp. Network is NOT isolated (the sandbox shares the
+        host network stack so a coding agent can reach host 127.0.0.1 services);
+        controlled network is a separate, later piece. Fail-closed — without an
+        available backend, configure() refuses sandbox mode instead of
+        degrading to weaker isolation.
 
 The command blocklist is a hard red line for irreversible disk/boot damage,
 privilege escalation, fork bombs, mount/chroot, and system-config overwrite.
 It is NOT a security boundary: host mode has no OS-level isolation, so the only
 real control is per-command human approval — keep approval manual. For
-untrusted automation use sandbox mode, which retains `unshare --net` and an
-isolated temp dir, bounding the blast radius.
+untrusted automation use sandbox mode, where the OS sandbox bounds the blast
+radius.
 
 """
 
@@ -55,7 +61,7 @@ from austere.core.tools.implementations.shell.runner import (
     _wait_after_terminate,
     run_foreground,
 )
-from austere.core.tools.implementations.shell.sandbox import UNSHARE_NET, SandboxSpec
+from austere.core.tools.implementations.shell.sandbox import SandboxSpec, select_backend
 from austere.core.tools.implementations.shell.state import (
     _ExecutionState,
 )
@@ -128,20 +134,20 @@ def _apply_config(
     env_allow: list[str] | None = None,
     preserve_full_output: bool = False,
 ) -> None:
+    # Validate before mutating state: a failed configure must not leave a
+    # half-applied sandbox mode behind (fail-closed — see the bash() guard).
+    if not workspace:
+        raise ValueError(f"workspace is required for bash {mode} mode")
+    if mode == "sandbox" and _SANDBOX_BACKEND is None:
+        raise RuntimeError(
+            "--tool-mode sandbox requires an OS sandbox backend (sandbox-exec on macOS, bwrap on Linux), "
+            "but none is available on this host."
+        )
     state.mode = mode
     state.minimal_env = minimal_env
     state.env_allow = list(env_allow or [])
     state.preserve_full_output = bool(preserve_full_output)
-    if mode == "host":
-        if not workspace:
-            raise ValueError("workspace is required for bash host mode")
-        state.workspace = list(workspace)
-    else:
-        state.workspace = []
-    if mode == "sandbox" and not _UNSHARE_AVAILABLE:
-        raise RuntimeError(
-            "--tool-mode sandbox requires the `unshare` binary for network isolation, but it was not found on PATH."
-        )
+    state.workspace = list(workspace)
 
 
 def configure(
@@ -292,35 +298,48 @@ def _build_env(cwd: str, *, sandbox: bool, runtime_dir: str | None = None) -> di
     return env
 
 
-_MAX_TIMEOUT_SANDBOX = 120
+_MAX_TIMEOUT_SANDBOX = 600
 _MAX_TIMEOUT_HOST = 600
 
 if resource is None:
     _SANDBOX_RLIMITS = {}
     _HOST_RLIMITS = {}
 else:
-    _SANDBOX_RLIMITS = {
-        resource.RLIMIT_CPU: (60, 60),
-        resource.RLIMIT_AS: (536870912, 536870912),
-        resource.RLIMIT_NOFILE: (256, 256),
-    }
-
     _HOST_RLIMITS = {
         resource.RLIMIT_CPU: (300, 300),
         resource.RLIMIT_AS: (4294967296, 4294967296),  # 4 GB
         resource.RLIMIT_NOFILE: (1024, 1024),
     }
 
-_UNSHARE_AVAILABLE = UNSHARE_NET.available()
-_SANDBOX_SPEC = SandboxSpec(allow_network=False)
+    # Isolation now comes from the OS sandbox; starvation caps sized for the
+    # old throwaway-dir mode would fail real builds/tests for no gain.
+    _SANDBOX_RLIMITS = _HOST_RLIMITS
+
+_SANDBOX_BACKEND = select_backend()
 
 
-def _wrap_command(command: str, sandbox: bool) -> str:
-    # Gating stays on the facade global so tests can monkeypatch
-    # _UNSHARE_AVAILABLE with effect; only the wrapping is delegated.
-    if sandbox and _UNSHARE_AVAILABLE:
-        return UNSHARE_NET.wrap_command(command, _SANDBOX_SPEC)
+def _sandbox_spec(sandbox: bool, writable_roots: tuple[str, ...]) -> SandboxSpec | None:
+    # None when not sandboxed or no backend — gating stays on the facade global
+    # so tests can monkeypatch _SANDBOX_BACKEND with effect. Built once per
+    # command and shared by wrap_command and preexec so they never diverge.
+    if sandbox and _SANDBOX_BACKEND is not None:
+        return SandboxSpec(writable_roots=tuple(os.path.realpath(root) for root in writable_roots))
+    return None
+
+
+def _wrap_command(command: str, spec: SandboxSpec | None) -> str:
+    if spec is not None and _SANDBOX_BACKEND is not None:
+        return _SANDBOX_BACKEND.wrap_command(command, spec)
     return command
+
+
+def _sandbox_preexec(spec: SandboxSpec | None) -> None:
+    # In-process isolation for preexec-type backends (e.g. a future Landlock
+    # backend); a no-op for wrapper backends (sandbox-exec, bwrap). Runs
+    # post-fork / pre-exec, so it must stay limited to direct syscalls, and it
+    # goes last (after setpgrp/rlimits) so a self-restrict does not block them.
+    if spec is not None and _SANDBOX_BACKEND is not None:
+        _SANDBOX_BACKEND.preexec(spec)
 
 
 def _set_limits(sandbox: bool, *, background: bool = False) -> None:
@@ -358,11 +377,15 @@ _background_registry = BackgroundRegistry(terminate=lambda proc: _terminate_proc
 _background_tasks = _background_registry.tasks
 
 
-def _run_background(command: str, wrapped: str, state: _ExecutionState, sandbox: bool) -> str:
+def _run_background(command: str, state: _ExecutionState, sandbox: bool) -> str:
     task_id = uuid.uuid4().hex[:12]
     task_dir = os.path.join(_background_registry.root(), task_id)
     os.makedirs(task_dir, exist_ok=True)
-    cwd = task_dir if sandbox else state.workspace[0]
+    cwd = state.workspace[0]
+    # Build the spec only after task_dir exists: writable roots must be real
+    # paths at wrap/preexec time.
+    spec = _sandbox_spec(sandbox, (*state.workspace, task_dir))
+    wrapped = _wrap_command(command, spec)
     log_path = os.path.join(task_dir, "output.log")
     try:
         env = _build_env(cwd, sandbox=sandbox, runtime_dir=task_dir)
@@ -379,7 +402,7 @@ def _run_background(command: str, wrapped: str, state: _ExecutionState, sandbox:
                 text=True,
                 cwd=cwd,
                 env=env,
-                preexec_fn=lambda: (os.setpgrp(), _set_limits(sandbox, background=True)),
+                preexec_fn=lambda: (os.setpgrp(), _set_limits(sandbox, background=True), _sandbox_preexec(spec)),
             )
     except Exception as e:
         shutil.rmtree(task_dir, ignore_errors=True)
@@ -425,15 +448,16 @@ def bash_kill(task_id: str) -> str:
 def bash(command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
     """Execute a shell command and capture stdout, stderr, and exit code.
 
-    Sandbox mode: runs in an isolated temp directory with tight resource limits.
-    Host mode: runs in the workspace directory with generous limits and a
-    safety blocklist.
+    Both modes run in the workspace directory with resource limits and a
+    safety blocklist. Sandbox mode additionally wraps the command in an OS
+    sandbox that confines writes to the workspace and /tmp (network is not
+    isolated).
 
     Args:
         command: Shell command to execute.
         explanation: One short sentence stating why this command is being run.
             Shown to the user during approval. Required.
-        timeout: Maximum execution time in seconds (default 30, max 120 sandbox / 600 host).
+        timeout: Maximum execution time in seconds (default 30, max 600).
         run_in_background: If true, start the command and return a task id
             immediately instead of waiting. Read its output with bash_output and
             stop it with bash_kill. Use this for long-running processes such as
@@ -445,27 +469,31 @@ def bash(command: str, explanation: str, timeout: int = 30, run_in_background: b
         return "Error: explanation is required and must be non-empty"
 
     state = _state_var.get()
+    if not state.workspace:
+        return "Error: execution tools are not configured with a workspace"
+
+    sandbox = state.mode == "sandbox"
+    # Fail-closed backstop: never run a command that believes it is sandboxed
+    # without an actual backend to wrap it, even if state was left inconsistent.
+    if sandbox and _SANDBOX_BACKEND is None:
+        return "Error: sandbox mode requires an OS sandbox backend, but none is available on this host"
+
     try:
         _check_blocked(command)
-        _check_rm_targets(command, None if state.mode == "sandbox" else state.workspace)
+        _check_rm_targets(command, state.workspace)
     except ValueError as e:
         return f"Error: {e}"
 
-    sandbox = state.mode == "sandbox"
-    wrapped = _wrap_command(command, sandbox)
-
     if run_in_background:
-        return _run_background(command, wrapped, state, sandbox)
+        return _run_background(command, state, sandbox)
 
     max_timeout = _MAX_TIMEOUT_SANDBOX if sandbox else _MAX_TIMEOUT_HOST
     timeout = min(timeout, max_timeout)
 
-    if sandbox:
-        cwd = tempfile.mkdtemp(prefix="austere_bash_")
-        runtime_dir = cwd
-    else:
-        cwd = state.workspace[0]
-        runtime_dir = tempfile.mkdtemp(prefix="austere_bash_host_")
+    cwd = state.workspace[0]
+    runtime_dir = tempfile.mkdtemp(prefix="austere_bash_" if sandbox else "austere_bash_host_")
+    spec = _sandbox_spec(sandbox, (*state.workspace, runtime_dir))
+    wrapped = _wrap_command(command, spec)
 
     try:
         env = _build_env(cwd, sandbox=sandbox, runtime_dir=runtime_dir)
@@ -476,7 +504,10 @@ def bash(command: str, explanation: str, timeout: int = 30, run_in_background: b
             runtime_dir=runtime_dir,
             timeout=timeout,
             preserve_full_output=state.preserve_full_output,
-            popen_extra={"shell": True, "preexec_fn": lambda: (os.setpgrp(), _set_limits(sandbox))},
+            popen_extra={
+                "shell": True,
+                "preexec_fn": lambda: (os.setpgrp(), _set_limits(sandbox), _sandbox_preexec(spec)),
+            },
             terminate=_terminate_process_group,
             wait_after_terminate=_wait_after_terminate,
         )

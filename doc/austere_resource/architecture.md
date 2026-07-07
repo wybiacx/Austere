@@ -233,7 +233,7 @@ filesystem 工具在处理路径前先判断是否是 `austere://` URI。
 
 对 `austere://tool-output/...` 返回只读错误。
 
-普通路径仍经过 workspace/sandbox containment 校验：绝对路径行为保持兼容，host mode 下 workspace-relative path 会相对第一个 workspace 解析。
+普通路径仍经过 workspace containment 校验：绝对路径行为保持兼容，workspace-relative path 会相对第一个 workspace 解析（两种工具模式都以 workspace 为作用域）。
 
 工具 schema 保留 `file_path` / `path` 参数，但描述应说明支持 absolute path、workspace-relative path 和受支持的 Austere 内部资源 URI，并保留 file/directory 的目标类型语义。
 
@@ -356,7 +356,7 @@ Filesystem：
 - `read_file` 支持 tool-output URI。
 - `grep` / `rg`、`file_info`、`list_directory`、`find_files` 支持 tool-output URI。
 - `write_file`、`update_file`、`preview_update_file` 拒绝 tool-output URI。
-- 普通绝对路径行为保持兼容；host mode workspace-relative path 相对第一个 workspace 解析。
+- 普通绝对路径行为保持兼容；workspace-relative path 相对第一个 workspace 解析（两种工具模式都以 workspace 为作用域）。
 
 Runtime：
 

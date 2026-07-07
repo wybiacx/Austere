@@ -29,10 +29,10 @@ from austere.core.tools.providers.local import LocalToolProvider
 from tests.llm_helpers import llm_from_dict
 
 
-def _runtime(tmp_path: Path | None = None) -> AgentRuntimeV2:
+def _runtime(tmp_path: Path) -> AgentRuntimeV2:
     runtime = AgentRuntimeV2(
         llm_config={"provider": "chat_completions", "model_name": "test", "api_key": "not-needed", "base_url": "http://127.0.0.1/v1"},
-        run_store_path=(tmp_path / "runs") if tmp_path else Path("/tmp/austere-test-runs"),
+        run_store_path=tmp_path / "runs",
         instructions=InstructionBundle(),
     )
     provider = LocalToolProvider()
@@ -47,8 +47,8 @@ def _runtime(tmp_path: Path | None = None) -> AgentRuntimeV2:
     return runtime
 
 
-def test_views_project_messages_and_summary():
-    runtime = _runtime()
+def test_views_project_messages_and_summary(tmp_path):
+    runtime = _runtime(tmp_path)
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
     runtime.history.append_message(
         llm_from_dict(
@@ -163,8 +163,8 @@ def test_usage_projects_provider_cache_fields():
     assert zero_hit_usage.cache_hit_rate == 0.0
 
 
-def test_build_task_panel_view_projects_run_state_tasks():
-    runtime = _runtime()
+def test_build_task_panel_view_projects_run_state_tasks(tmp_path):
+    runtime = _runtime(tmp_path)
     assert build_task_panel_view(runtime).rows == ()
 
     runtime.run.state.data["tasks"] = {
@@ -245,8 +245,8 @@ def test_runs_view_shows_only_recent_runs_with_summary(tmp_path):
     assert all(run.summary for run in runs.runs)
 
 
-def test_replay_view_prefers_run_events_over_step_events():
-    runtime = _runtime()
+def test_replay_view_prefers_run_events_over_step_events(tmp_path):
+    runtime = _runtime(tmp_path)
     user_id = runtime.history.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
     runtime.history.get(user_id).ts = 1.0
     step_event = Event(

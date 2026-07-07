@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import atexit
-import shutil
-import tempfile
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -18,7 +15,6 @@ class _FilesystemState:
     readonly_roots: list[str] = field(default_factory=list)
     readonly_roots_provider: Callable[[], list[str]] | None = None
     resource_resolver: AustereResourceResolver | None = None
-    sandbox_root: str | None = None
 
 
 _default_state = _FilesystemState()
@@ -34,17 +30,15 @@ def _apply_config(
     readonly_roots_provider: Callable[[], list[str]] | None = None,
     resource_resolver: AustereResourceResolver | None = None,
 ) -> None:
-    _cleanup_state(state)
     state.mode = mode
     state.readonly_roots = _normalize_workspace_paths(readonly_roots or [])
     state.readonly_roots_provider = readonly_roots_provider
     state.resource_resolver = resource_resolver
-    if mode == "host":
-        if not workspace:
-            raise ValueError("workspace is required for filesystem host mode")
-        state.workspace = _normalize_workspace_paths(workspace)
-    else:
-        state.workspace = []
+    # Both modes scope to the workspace; the OS-level sandbox for shell
+    # commands lives in the shell toolset, not here.
+    if not workspace:
+        raise ValueError(f"workspace is required for filesystem {mode} mode")
+    state.workspace = _normalize_workspace_paths(workspace)
 
 
 def configure(
@@ -63,21 +57,3 @@ def configure(
         readonly_roots_provider=readonly_roots_provider,
         resource_resolver=resource_resolver,
     )
-
-
-def _cleanup_state(state: _FilesystemState) -> None:
-    if state.sandbox_root is not None:
-        shutil.rmtree(state.sandbox_root, ignore_errors=True)
-        state.sandbox_root = None
-
-
-def cleanup() -> None:
-    _cleanup_state(_state_var.get())
-
-
-def _get_sandbox_root() -> str:
-    state = _state_var.get()
-    if state.sandbox_root is None:
-        state.sandbox_root = tempfile.mkdtemp(prefix="austere_fs_")
-        atexit.register(lambda root=state.sandbox_root: shutil.rmtree(root, ignore_errors=True))
-    return state.sandbox_root

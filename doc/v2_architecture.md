@@ -222,7 +222,7 @@ write_file
 update_file
 ```
 
-默认风险分级中，`read_file` / `find_files` / `list_directory` / 文本搜索工具 / `file_info` / `preview_update_file` 是 `READS_FS`，`write_file` / `update_file` 是 `WRITES_FS`。文本搜索工具在 provider 组装时二选一：ripgrep 在 `PATH` 上时注册 `rg`（ripgrep 引擎，默认尊重 `.gitignore`，rg 原生参数 `glob`/`file_type`/`fixed_strings`/`no_ignore`/`hidden`），否则注册纯 Python 的 `grep`（`include`/`exclude`/`literal`），对应的 read-search instruction 也随之切换。filesystem path 参数接受绝对路径、host mode 下相对第一个 workspace 解析的 workspace-relative path，以及受支持的 `austere://` resource URI。所有普通路径都会经过 realpath 和 workspace/read-only root containment 校验；sandbox 模式下相对路径解析到私有临时目录，绝对路径必须留在 sandbox 或允许的只读根内。工具 schema 使用统一基础描述 `Absolute path, workspace-relative path, or supported austere:// resource URI.`，并追加 file/directory/file-or-directory 的目标类型语义，避免 LLM 丢失参数用途。
+默认风险分级中，`read_file` / `find_files` / `list_directory` / 文本搜索工具 / `file_info` / `preview_update_file` 是 `READS_FS`，`write_file` / `update_file` 是 `WRITES_FS`。文本搜索工具在 provider 组装时二选一：ripgrep 在 `PATH` 上时注册 `rg`（ripgrep 引擎，默认尊重 `.gitignore`，rg 原生参数 `glob`/`file_type`/`fixed_strings`/`no_ignore`/`hidden`），否则注册纯 Python 的 `grep`（`include`/`exclude`/`literal`），对应的 read-search instruction 也随之切换。filesystem path 参数接受绝对路径、相对第一个 workspace 解析的 workspace-relative path，以及受支持的 `austere://` resource URI。两种工具模式的 filesystem 语义已统一为 workspace 作用域（sandbox 不再用私有临时目录）：所有普通路径都会经过 realpath 和 workspace/read-only root containment 校验。工具 schema 使用统一基础描述 `Absolute path, workspace-relative path, or supported austere:// resource URI.`，并追加 file/directory/file-or-directory 的目标类型语义，避免 LLM 丢失参数用途。
 
 filesystem implementation 保持 `toolset.py` 作为 public facade 和 per-provider state binder，具体职责拆分到 `state.py`（mode/workspace/resource state）、`paths.py`（路径校验、resource URI、read-only roots、workspace containment）、`reads.py`（`read_file` / `list_directory` / `file_info`）、`search.py`（`find_files` / `grep` / `ripgrep`）、`replace.py`（exact replace 准备和 diff）、`mutations.py`（snapshot、atomic write、rollback mutation recording）、`writes.py`（write/update/preview/preflight）和 `common.py`（JSON/glob/path formatting helper）。新增路径行为应集中修改 `paths._resolve()`，不要在单个工具入口再加绝对路径预检。
 
@@ -327,10 +327,10 @@ Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果�
 
 first-party POSIX `bash` execution toolset 有两种模式：
 
-- `sandbox`：临时工作目录、受限 env、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程组清理、bounded timeout cleanup，并要求 `unshare --net` 做网络 namespace 隔离。
+- `sandbox`：与 host 相同以第一个 workspace 为 cwd，但命令被包进 OS 沙箱（macOS Seatbelt `sandbox-exec` / Linux bubblewrap）：全盘可读、只允许写 workspace 根 + 每次调用的 runtime 临时目录 + `/tmp`（大量程序硬编码 `/tmp` 而不走 TMPDIR，故放开写以保证日常可用；与全盘可读同级的隔离让步）；env 保留敏感值过滤，HOME/XDG/TMPDIR 重定向进 runtime 目录。**网络不隔离**：沙箱共享宿主网络栈，coding agent 需要访问宿主上的 127.0.0.1 服务（dev server、DB、代理）来调试，Linux 若用 `--unshare-net` 会把 loopback 隔进独立 netns 破坏这一点，故不启用；外部网络也因此开放。受控网络（域名 allowlist）是独立的后续件，见 `doc/sandbox_default_mode_plan.md`。
 - `host`：以第一个 workspace 为 cwd，完全继承用户环境变量（env 过滤不是安全边界——被批准的命令本就能读 `.env`，剥掉 `DATABASE_URL`/`*_TOKEN` 类开发配置只会静默弄坏真实工作流；代价是 `env` 之类命令可能把秘密带进 LLM 上下文，真正的防线仍是逐命令人工审批。需要收紧用 `--minimal-env` + `--env-allow`），使用命令 blocklist、rm 目标检查、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、bounded timeout cleanup 和输出截断。
 
-如果 sandbox 模式找不到 `unshare`，工具配置会失败。这是故意的：sandbox 模式不能静默降级成普通 shell。
+如果主机没有可用的沙箱后端（`select_backend()` 返回 None；探测是功能性的，真实执行一次 `sandbox-exec`/`bwrap`），工具配置会失败。这是故意的（fail-closed）：sandbox 模式不能静默降级成普通 shell。
 
 执行工具不再做 workspace 路径 guardrail：普通文件参数、重定向目标、`file://` URL、shell 展开和字面绝对路径不会被执行工具按 workspace 边界静态拒绝。它仍保留命令 blocklist 和删除目标检查；删除目标检查拒绝 workspace root 删除和通配删除，降低误删风险。host 模式没有 OS 级隔离，因此不可信任务应使用 sandbox 模式，并保持人工审批。
 
@@ -340,13 +340,13 @@ stdout/stderr 不直接挂在 subprocess PIPE 上等待 EOF，而是写入 runti
 
 bash/shell 的命令 blocklist 只保留 `_HARD_RED_LINE`：无条件拒绝。涵盖不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置。当 `.exe` / `.com` / 全路径 / 引号变形可能绕过纯模式匹配时，红线按**归一化命令名**匹配（`_normalize_command_name` 会剥 `.com/.exe/.cmd/.bat/.ps1` 并取 basename），所以 `format.com C:`、`C:\Windows\System32\cipher.exe /w` 等都会命中。
 
-blocklist **不是安全边界**：host 模式没有 OS 级隔离，因此真正的防线是逐条人工审批——务必保持审批为 manual，不可信任务用 sandbox 模式（保留 `unshare --net` 和隔离临时目录，限制爆炸半径）。历史上的 `--trust` flag 及其 `tool_trust` 传递链、TUI 底部的 `trust` / `non-trust` 标记均已删除。
+blocklist **不是安全边界**：host 模式没有 OS 级隔离，因此真正的防线是逐条人工审批——务必保持审批为 manual，不可信任务用 sandbox 模式（OS 沙箱限制文件写入范围，限制爆炸半径；网络当前不隔离）。历史上的 `--trust` flag 及其 `tool_trust` 传递链、TUI 底部的 `trust` / `non-trust` 标记均已删除。
 
 ## Windows shell toolset
 
 first-party Windows `shell` execution toolset 只支持 `host` 模式，以第一个 workspace 为 cwd，完全继承用户环境变量（同 POSIX host 模式；需要收紧用 `--minimal-env` + `--env-allow`），使用命令 blocklist、删除目标检查、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程树超时清理、bounded timeout cleanup 和输出截断。后端自动选择 `pwsh` / `powershell.exe` / `cmd.exe`。
 
-Windows `shell` 不支持 sandbox 模式：Windows 当前实现没有提供等价于 Linux `unshare --net` 的 OS-level 隔离，因此会显式失败而不是静默降级。
+Windows `shell` 不支持 sandbox 模式：Windows 当前实现没有提供等价的 OS-level 沙箱后端，因此会显式失败而不是静默降级。
 
 Windows 测试中，符号链接覆盖可能因为未开启 Developer Mode 或缺少管理员权限而跳过；这属于平台能力限制，不代表 filesystem guardrail 行为失败。
 
@@ -355,6 +355,6 @@ Windows 测试中，符号链接覆盖可能因为未开启 Developer Mode 或�
 - CLI 目前产品化了普通 ReAct 输入和 planner 子图（`@planner` / `/plan`）；其他 graph 范式还没有产品化入口。
 - resume 是 node-boundary；tool invocation journal 能恢复或标记 mid-tool crash 状态，但外部副作用仍不保证 exactly-once。
 - rollback 只精确回滚 first-party filesystem `write_file` / `update_file` 的 workspace mutation；命令、网络、危险工具和第三方写入只能作为 unknown side effects 提醒用户。
-- bash sandbox 依赖 `unshare --net`，并且不是完整文件系统隔离。
+- bash sandbox 依赖主机可用的 OS 沙箱后端（macOS Seatbelt / Linux bubblewrap），fail-closed；filesystem 等进程内工具不经过 OS 沙箱，靠 Python 路径校验限定 workspace。
 - bash/shell 执行工具不做 workspace 路径守卫；host 模式无 OS 隔离，安全依赖人工审批、命令 blocklist、删除目标检查，以及不可信任务使用 sandbox 模式。
 - Windows `shell` 只支持 host 模式；真实 Windows 环境需要额外 smoke test 覆盖 PowerShell/cmd 启动和超时清理。
