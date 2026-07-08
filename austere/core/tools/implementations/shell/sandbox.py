@@ -2,8 +2,10 @@
 
 Sandbox mode isolates filesystem writes only: the wrapped process may read the
 whole filesystem but write only to `SandboxSpec.writable_roots` (workspace roots
-plus the per-call runtime dir) and `/tmp` (shared scratch space many programs
-hardcode instead of honoring TMPDIR). Network is NOT isolated — the process
+plus the per-call runtime dir), `/tmp` (shared scratch space many programs
+hardcode instead of honoring TMPDIR), and — on macOS — the per-user Darwin
+temp/cache dirs (`/var/folders/.../{T,C}`), which the Xcode toolchain hardcodes
+via confstr and no env var can redirect. Network is NOT isolated — the process
 shares the host network stack, so loopback (including host-side 127.0.0.1
 services a coding agent needs to debug) and external hosts are both reachable.
 Controlled network (a domain allowlist) is a separate, later piece; see
@@ -23,6 +25,8 @@ Only the POSIX facade imports this module; Windows has no sandbox mode.
 
 from __future__ import annotations
 
+import ctypes
+import functools
 import os
 import shlex
 import shutil
@@ -32,6 +36,46 @@ from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 _PROBE_TIMEOUT_SECONDS = 5
+
+# Darwin confstr keys for the per-user temp/cache dirs (<unistd.h>). The Xcode
+# toolchain — xcrun, and the Apple git/cc/clang shims that invoke it — writes an
+# `xcrun_db` cache under DARWIN_USER_TEMP_DIR via confstr, ignoring TMPDIR/XDG.
+# So env redirection cannot reach it: the dirs must be writable or every
+# toolchain invocation (git, cc, make calling cc, …) errors on the cache write.
+_CS_DARWIN_USER_TEMP_DIR = 65537
+_CS_DARWIN_USER_CACHE_DIR = 65538
+
+
+@functools.lru_cache(maxsize=1)
+def _darwin_user_scratch_dirs() -> tuple[str, ...]:
+    """Resolved per-user temp+cache dirs (confstr), or () when unavailable.
+
+    Process-stable, so computed once. Best-effort: any failure yields an empty
+    tuple and the sandbox simply omits them (a toolchain command may then fail
+    its cache write — the pre-fix behavior — but never crashes the wrapper).
+    realpath is load-bearing: /var is a symlink into /private on macOS and
+    Seatbelt matches the resolved path (same as the /tmp handling below).
+    """
+    try:
+        libc = ctypes.CDLL("libc.dylib")
+    except OSError:
+        return ()
+    libc.confstr.restype = ctypes.c_size_t
+    libc.confstr.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_size_t]
+    dirs: list[str] = []
+    for key in (_CS_DARWIN_USER_TEMP_DIR, _CS_DARWIN_USER_CACHE_DIR):
+        try:
+            size = libc.confstr(key, None, 0)
+            if size <= 0:
+                continue
+            buf = ctypes.create_string_buffer(size)
+            libc.confstr(key, buf, size)
+            path = buf.value.decode()
+        except Exception:
+            continue
+        if path:
+            dirs.append(os.path.realpath(path))
+    return tuple(dict.fromkeys(dirs))
 
 
 @dataclass(frozen=True)
@@ -98,8 +142,9 @@ class SeatbeltBackend:
 
     Allow-default policy with targeted denies (the deny-default direction needs
     dozens of allowances for exec/dyld/mach and is impractical to maintain):
-    all reads allowed, writes denied outside `spec.writable_roots` and `/tmp`.
-    Network is intentionally not restricted (see module docstring).
+    all reads allowed, writes denied outside `spec.writable_roots`, `/tmp`, and
+    the per-user Darwin temp/cache dirs. Network is intentionally not restricted
+    (see module docstring).
     """
 
     name = "seatbelt"
@@ -124,7 +169,10 @@ class SeatbeltBackend:
         # same level as the whole-filesystem read access already granted — for
         # compatibility. dict.fromkeys dedupes if a writable root already
         # covers it.
-        roots = list(dict.fromkeys([*roots, os.path.realpath("/tmp")]))
+        # The per-user Darwin temp/cache dirs (/var/folders/.../{T,C}) join /tmp:
+        # the Xcode toolchain hardcodes them via confstr, bypassing our env
+        # redirection, so they must be writable for git/cc/etc. to work at all.
+        roots = list(dict.fromkeys([*roots, os.path.realpath("/tmp"), *_darwin_user_scratch_dirs()]))
         subpaths = " ".join(f"(subpath {_sbpl_quote(root)})" for root in roots)
         # Network is left at (allow default): a coding agent must reach host
         # 127.0.0.1 services (dev servers, DBs, proxies) to debug, and Seatbelt

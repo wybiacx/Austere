@@ -488,7 +488,10 @@ Bash sandbox mode wraps commands in an OS sandbox backend (Seatbelt via
 `sandbox-exec` on macOS, bubblewrap on Linux): the whole filesystem stays
 readable, writes are confined to the workspace roots plus the per-call runtime
 dir and `/tmp` (shared scratch space many programs hardcode instead of honoring
-TMPDIR). Network is NOT isolated in this layer — the sandbox shares the host
+TMPDIR); on macOS the per-user Darwin temp/cache dirs (`/var/folders/.../{T,C}`)
+are also writable because the Xcode toolchain (xcrun, and the git/cc shims that
+call it) hardcodes them via confstr, bypassing TMPDIR/XDG. Network is NOT
+isolated in this layer — the sandbox shares the host
 network namespace so a coding agent can reach host 127.0.0.1 services (dev
 servers, DBs, proxies); external hosts are reachable too. Controlled network (a
 domain allowlist) is a separate, later piece; see

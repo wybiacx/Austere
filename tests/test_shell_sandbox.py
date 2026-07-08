@@ -23,6 +23,7 @@ from austere.core.tools.implementations.shell.sandbox import (
     BwrapBackend,
     SandboxSpec,
     SeatbeltBackend,
+    _darwin_user_scratch_dirs,
     select_backend,
 )
 
@@ -87,6 +88,19 @@ def test_seatbelt_profile_escapes_quotes_and_backslashes_in_roots(tmp_path):
     profile = shlex.split(SeatbeltBackend().wrap_command("echo hi", spec))[2]
 
     assert 'we\\"ird\\\\root' in profile
+
+
+def test_seatbelt_profile_allows_darwin_user_scratch_dirs(tmp_path):
+    # The Xcode toolchain (xcrun, and the git/cc shims) hardcodes the per-user
+    # DARWIN_USER_{TEMP,CACHE}_DIR via confstr, bypassing TMPDIR/XDG; the profile
+    # must grant them or every toolchain command fails its cache write.
+    scratch = _darwin_user_scratch_dirs()
+    if not scratch:  # non-macOS host: nothing to grant
+        pytest.skip("no Darwin per-user scratch dirs on this host")
+    profile = shlex.split(SeatbeltBackend().wrap_command("echo hi", SandboxSpec(writable_roots=(str(tmp_path),))))[2]
+    for path in scratch:
+        assert path == os.path.realpath(path)  # resolved (Seatbelt matches real paths)
+        assert f'(subpath "{path}")' in profile
 
 
 # --- bwrap argv generation ---------------------------------------------------
@@ -386,13 +400,39 @@ def test_sandbox_execution_allows_writes_to_tmp(tmp_path):
 
 
 @requires_sandbox
+def test_sandbox_execution_allows_writes_to_darwin_user_temp_dir(tmp_path):
+    # macOS toolchain shims (git, cc via xcrun) write their cache under
+    # DARWIN_USER_TEMP_DIR, which no env var can redirect; it must be writable.
+    if not _darwin_user_scratch_dirs():
+        pytest.skip("no Darwin per-user scratch dirs on this host")
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    bash_server.configure(mode="sandbox", workspace=[str(workspace)])
+
+    # scratch[0] is the per-user temp dir (already realpath'd). Use a literal
+    # path so cleanup is a plain os.remove — a `rm "$(getconf …)"` would trip the
+    # runtime-expanded-deletion-target guard, not the sandbox.
+    marker = os.path.join(_darwin_user_scratch_dirs()[0], f"austere_sbx_darwin_{os.getpid()}.txt")
+    try:
+        result = bash_server.bash(
+            f"echo darwin-ok > {shlex.quote(marker)} && cat {shlex.quote(marker)}",
+            "sandbox Darwin temp dir write test",
+        )
+        assert "darwin-ok" in result
+        assert "[exit code: 0]" in result
+    finally:
+        if os.path.exists(marker):
+            os.remove(marker)
+
+
+@requires_sandbox
 def test_sandbox_execution_blocks_writes_outside_workspace(tmp_path):
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    # Target the real home dir: it is outside the workspace, the runtime dir,
-    # and /tmp. (pytest tmp_path lives under /tmp on Linux, so it is no longer
-    # a valid "outside" target now that /tmp is writable.)
-    outside_target = os.path.join(os.path.expanduser("~"), f".austere_sbx_should_not_write_{os.getpid()}.txt")
+    # Target the filesystem root: it is outside the workspace, the runtime dir,
+    # /tmp, and the Darwin per-user scratch dirs. (tmp_path and the test HOME both
+    # live under those writable roots now, so neither is a valid "outside" target.)
+    outside_target = f"/austere_sbx_should_not_write_{os.getpid()}.txt"
     bash_server.configure(mode="sandbox", workspace=[str(workspace)])
 
     try:
