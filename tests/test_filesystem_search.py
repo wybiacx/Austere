@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 
 import pytest
 
@@ -10,7 +11,32 @@ from austere.core.tools.implementations.filesystem.common import ripgrep_availab
 from austere.core.tools.implementations.filesystem.search import find_files, grep, ripgrep
 from austere.core.tools.implementations.filesystem.state import configure
 
+
+def _ripgrep_pcre2_available() -> bool:
+    # rg supports lookaround only when built with PCRE2; some distro packages
+    # (e.g. Ubuntu's) are not. Probe the real binary with the same `--engine
+    # auto` the tool uses so the skip matches the tool's actual capability.
+    rg_path = fs_common._RG_PATH
+    if rg_path is None:
+        return False
+    try:
+        completed = subprocess.run(
+            [rg_path, "--engine", "auto", "--no-config", "-e", r"foo(?=bar)"],
+            input="foobar\n",
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError, subprocess.TimeoutExpired):
+        return False
+    return completed.returncode == 0
+
+
 requires_ripgrep = pytest.mark.skipif(not ripgrep_available(), reason="ripgrep (rg) not on PATH")
+requires_ripgrep_pcre2 = pytest.mark.skipif(
+    not _ripgrep_pcre2_available(), reason="ripgrep (rg) was built without PCRE2"
+)
 _is_root = os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0
 requires_unprivileged_posix = pytest.mark.skipif(
     os.name == "nt" or _is_root, reason="needs POSIX file permissions that root bypasses"
@@ -547,6 +573,7 @@ def test_ripgrep_respects_gitignore_by_default(tmp_path):
 
 
 @requires_ripgrep
+@requires_ripgrep_pcre2
 def test_ripgrep_supports_lookahead_via_pcre2(tmp_path):
     _use_host_workspace(tmp_path)
     (tmp_path / "data.txt").write_text("foobar\nfoobaz\n", encoding="utf-8")
