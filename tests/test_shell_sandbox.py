@@ -53,8 +53,10 @@ def test_seatbelt_profile_confines_writes(tmp_path):
     assert "(allow default)" in profile
     assert "(deny file-write*)" in profile
     assert f'(subpath "{real}")' in profile
-    # /tmp is always writable (resolves to /private/tmp on macOS).
+    # /tmp and /var/tmp are always writable shared scratch (resolve under
+    # /private on macOS).
     assert f'(subpath "{os.path.realpath("/tmp")}")' in profile
+    assert f'(subpath "{os.path.realpath("/var/tmp")}")' in profile
     assert '(literal "/dev/null")' in profile
 
 
@@ -128,6 +130,17 @@ def test_bwrap_command_binds_tmp_writable(tmp_path):
     # work inside the sandbox.
     joined = " ".join(argv)
     assert "--bind /tmp /tmp" in joined
+
+
+def test_bwrap_command_binds_var_tmp_when_present(tmp_path):
+    if not os.path.isdir("/var/tmp"):
+        pytest.skip("no /var/tmp on this host")
+    spec = SandboxSpec(writable_roots=(str(tmp_path),))
+    argv = shlex.split(BwrapBackend().wrap_command("echo hi", spec))
+
+    # /var/tmp is persistent shared scratch (same class as /tmp), bound writable
+    # only when it exists so a container without it does not fail every command.
+    assert "--bind /var/tmp /var/tmp" in " ".join(argv)
 
 
 def test_bwrap_command_does_not_isolate_network(tmp_path):
@@ -397,6 +410,28 @@ def test_sandbox_execution_allows_writes_to_tmp(tmp_path):
 
     assert "tmp-ok" in result
     assert "[exit code: 0]" in result
+
+
+@requires_sandbox
+def test_sandbox_execution_allows_writes_to_var_tmp(tmp_path):
+    # /var/tmp is persistent shared scratch some tools hardcode; it must work.
+    if not os.path.isdir("/var/tmp"):
+        pytest.skip("no /var/tmp on this host")
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    bash_server.configure(mode="sandbox", workspace=[str(workspace)])
+
+    marker = f"/var/tmp/austere_sbx_vartmp_{os.getpid()}.txt"
+    try:
+        result = bash_server.bash(
+            f"echo vartmp-ok > {shlex.quote(marker)} && cat {shlex.quote(marker)}",
+            "sandbox /var/tmp write test",
+        )
+        assert "vartmp-ok" in result
+        assert "[exit code: 0]" in result
+    finally:
+        if os.path.exists(marker):
+            os.remove(marker)
 
 
 @requires_sandbox

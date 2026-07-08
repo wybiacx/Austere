@@ -2,10 +2,10 @@
 
 Sandbox mode isolates filesystem writes only: the wrapped process may read the
 whole filesystem but write only to `SandboxSpec.writable_roots` (workspace roots
-plus the per-call runtime dir), `/tmp` (shared scratch space many programs
-hardcode instead of honoring TMPDIR), and — on macOS — the per-user Darwin
-temp/cache dirs (`/var/folders/.../{T,C}`), which the Xcode toolchain hardcodes
-via confstr and no env var can redirect. Network is NOT isolated — the process
+plus the per-call runtime dir), `/tmp` and `/var/tmp` (shared scratch space many
+programs hardcode instead of honoring TMPDIR), and — on macOS — the per-user
+Darwin temp/cache dirs (`/var/folders/.../{T,C}`), which the Xcode toolchain
+hardcodes via confstr and no env var can redirect. Network is NOT isolated — the process
 shares the host network stack, so loopback (including host-side 127.0.0.1
 services a coding agent needs to debug) and external hosts are both reachable.
 Controlled network (a domain allowlist) is a separate, later piece; see
@@ -142,9 +142,9 @@ class SeatbeltBackend:
 
     Allow-default policy with targeted denies (the deny-default direction needs
     dozens of allowances for exec/dyld/mach and is impractical to maintain):
-    all reads allowed, writes denied outside `spec.writable_roots`, `/tmp`, and
-    the per-user Darwin temp/cache dirs. Network is intentionally not restricted
-    (see module docstring).
+    all reads allowed, writes denied outside `spec.writable_roots`, `/tmp`,
+    `/var/tmp`, and the per-user Darwin temp/cache dirs. Network is intentionally
+    not restricted (see module docstring).
     """
 
     name = "seatbelt"
@@ -169,10 +169,13 @@ class SeatbeltBackend:
         # same level as the whole-filesystem read access already granted — for
         # compatibility. dict.fromkeys dedupes if a writable root already
         # covers it.
-        # The per-user Darwin temp/cache dirs (/var/folders/.../{T,C}) join /tmp:
-        # the Xcode toolchain hardcodes them via confstr, bypassing our env
-        # redirection, so they must be writable for git/cc/etc. to work at all.
-        roots = list(dict.fromkeys([*roots, os.path.realpath("/tmp"), *_darwin_user_scratch_dirs()]))
+        # /var/tmp joins /tmp as shared scratch (persistent variant, same
+        # isolation trade-off). The per-user Darwin temp/cache dirs
+        # (/var/folders/.../{T,C}) also join: the Xcode toolchain hardcodes them
+        # via confstr, bypassing our env redirection, so they must be writable
+        # for git/cc/etc. to work at all.
+        extra = [os.path.realpath("/tmp"), os.path.realpath("/var/tmp"), *_darwin_user_scratch_dirs()]
+        roots = list(dict.fromkeys([*roots, *extra]))
         subpaths = " ".join(f"(subpath {_sbpl_quote(root)})" for root in roots)
         # Network is left at (allow default): a coding agent must reach host
         # 127.0.0.1 services (dev servers, DBs, proxies) to debug, and Seatbelt
@@ -232,6 +235,11 @@ class BwrapBackend:
         # TMPDIR; bind the real /tmp writable so the sandbox works as a daily
         # driver (same isolation trade-off as the Seatbelt backend).
         argv += ["--bind", "/tmp", "/tmp"]
+        # /var/tmp: persistent shared scratch (same class as /tmp); some tools
+        # hardcode it. Bind only when present so a container without it does not
+        # fail every command on a missing bind source.
+        if os.path.isdir("/var/tmp"):
+            argv += ["--bind", "/var/tmp", "/var/tmp"]
         argv += ["--", "bash", "-c", command]
         return shlex.join(argv)
 

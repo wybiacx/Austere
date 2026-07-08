@@ -78,7 +78,14 @@ def _platform_probes() -> list[tuple[str, str]]:
             ("macOS DARWIN_USER_CACHE_DIR", _write_probe(f'"$(getconf DARWIN_USER_CACHE_DIR){_MARKER}"')),
         ]
     if sys.platform.startswith("linux"):
-        # Candidates flagged by analysis; confirm empirically before widening.
+        # Ubuntu/bwrap audit findings (kept as regression/known-residual probes):
+        #   /dev/shm + shared_memory -> OK (bwrap's --dev /dev provides a writable
+        #     /dev/shm; no widening needed).
+        #   /var/tmp -> now in the writable set (persistent scratch, like /tmp).
+        #   XDG_RUNTIME_DIR -> intentionally still DENY: /run/user/<uid> is the
+        #     host's live-session runtime dir (dbus/systemd/gpg sockets); binding
+        #     it is a security regression and redirecting it risks dbus/keyring
+        #     breakage. Left as a known residual — expect DENY here.
         xdg_write = _write_probe(f'"$XDG_RUNTIME_DIR/{_MARKER}"')
         xdg_probe = 'test -n "$XDG_RUNTIME_DIR" && ' + xdg_write + ' || echo "XDG_RUNTIME_DIR unset (nothing to probe)"'
         return [
