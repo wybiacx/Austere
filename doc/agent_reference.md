@@ -523,8 +523,20 @@ not a security boundary — an approved command can read `.env` anyway, and
 stripping `DATABASE_URL`/`*_TOKEN`-style dev config silently breaks real
 workflows; the cost is that commands like `env` can carry secrets into LLM
 context, which per-command approval remains the control for. Sandbox mode keeps
-the sensitive-value filter plus HOME/XDG redirection. `--minimal-env` restricts
-either mode to a whitelist extended by `--env-allow`.
+the sensitive-value filter and a **read-real, write-sandbox** HOME policy: `HOME`
+stays at the real home so tools read the user's real config/identity
+(`~/.gitconfig`, `~/.config`, `~/.cargo`, `~/.rustup`, `~/.npmrc`) — the sandbox
+already allows reads everywhere, it just used to point `HOME` at an empty
+throwaway dir, which broke `git` identity, `rustup` default-toolchain lookup,
+etc. The OS sandbox still denies writes under the real home, so a tool that must
+write there (`cargo` fetching crates, `rustup` installing a toolchain, a
+first-run tool writing `~/.config`) fails and needs `sandbox=false`/host — a
+deliberate trade-off. Only the write-hot cache (`XDG_CACHE_HOME`) and
+`TMPDIR`-class variables are redirected into the writable runtime dir;
+`XDG_CONFIG_HOME`/`XDG_DATA_HOME` keep their real-home values so config reads hit
+the real files. This opens no new read exposure (`cat ~/.ssh/id_rsa` was already
+readable) and changes no write boundary. `--minimal-env` restricts either mode
+to a whitelist extended by `--env-allow`.
 
 Approval mode is a `PolicySet` field with four tiers cycled by Shift+Tab:
 `manual` → `fs_auto` → `fs_auto_safety` → `auto`. `fs_auto_safety` behaves like

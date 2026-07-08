@@ -116,10 +116,19 @@ shell 的主防线**（phase3 已承认这是软边界，是在补沙箱的缺�
 在"能力第一 + 少审批"下，真正的杠杆不是审批逻辑多聪明，而是**让绝大多数命令根本
 碰不到边界**——审批逻辑（C）只处理残余的少数出界。
 
-现状沙箱其实已经在这么做：`shell/posix.py:_build_env` 把 `HOME`/`XDG_*`/`TMPDIR`
-全重定向进每次调用的 runtime dir。含义：`pip install` / `npm install` /
-`cargo build` 写的是沙箱内的 HOME，**根本不碰边界，天然免审批**。这是"少审批"最狠
-的一招，且已落地。
+现状沙箱把**写热点** env（`XDG_CACHE_HOME`/`TMPDIR`）重定向进每次调用的 runtime
+dir，让缓存/临时写落在沙箱内、不碰边界、天然免审批。
+
+> **修正（读真实/写沙箱）**：初版把 `HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME` 也一并
+> 重定向进 runtime dir 的空临时目录，副作用是工具**读不到真实配置**——`git` 读不到
+> `user.name/email`（无 local config 时 `git commit` 直接失败）、`rustup` 找不到默认
+> toolchain（`cargo --version` 都报错）、`npm`/`pip` 读不到真实 registry/凭据。因沙箱
+> **本就全盘可读**，真实配置本可读，只是 HOME 被指向了空目录。故改为 `HOME` 保持真实
+> （`XDG_CONFIG_HOME`/`XDG_DATA_HOME` 同）——工具读真实配置/身份，OS 沙箱仍**拒绝**对
+> 真实 HOME 的写（需写 `~` 的重操作如 `cargo` 拉 crate、`rustup` 装 toolchain 会失败，
+> 走 `sandbox=false`/host）；只有写热点 cache/tmp 落 runtime dir。此改动不新增读泄露面
+> （读本就不隔离）、不动任何写边界。实测：`git` 身份、`cargo --version`、`rustup
+> default` 均读通，写 `~/.cache` 仍 `Operation not permitted`。
 
 因此 P0 的第一优先动作是**审计真实 coding session，把常被合法写到的路径尽量纳入
 writable 集**（编译缓存、语言工具 state 目录等），把出界率压到最低。出界率越低 →
@@ -386,7 +395,7 @@ gVisor/VM —— 摩擦大增，与"低摩擦默认模式"冲突。**倾向不�
 | 路线步 | 状态 | 落地要点 |
 |---|---|---|
 | 1（P0 第一步） | **已落地**（1a 审计滚动进行） | `ToolExecutor.execution_sandboxed`（取真实 toolset 态：sandbox 且 backend 可用，非 MCP 染色的 effective mode）；`bash`/`shell` 沙箱内命令走**收窄剖面**——本地编辑/测试/构建/锁定依赖重装为 `safe`，装新包 / git 状态变更 / workspace 外及 `/tmp` 删除 / 界内大规模破坏 / 离机外泄为 `uncertain`/`dangerous`；复用 `safe_by_review`，`should_auto_approve` 不动。 |
-| 1a（审计修宽 writable 集） | **首轮已修**（滚动进行） | 审计脚本:`scripts/audit_sandbox_writable_set.py`(在真实 wrap+env 下跑代表性命令,列出被拒的写 + 负向不过度放宽 sanity;各平台各跑一次)。**macOS 首轮**:`git`/`cc`/任何 Xcode 工具链 shim 经 `xcrun` 把 `xcrun_db` 缓存硬编码到 `confstr(_CS_DARWIN_USER_TEMP_DIR)`(=`/var/folders/.../T`),**无视 TMPDIR/XDG**,沙箱内一律 `Operation not permitted`。因无 env 可重定向,把 Darwin 用户级 temp/cache(`.../{T,C}`)加进 Seatbelt 可写集(与 `/tmp` 同级容纳,Linux 不受影响);负向实测真实 HOME、`/usr/local`、文件系统根仍拒。**Linux(bwrap)首轮已实测(Ubuntu)**:① `/dev/shm` + `multiprocessing.shared_memory` → **实测可写**(bwrap `--dev /dev` 已提供可写 `/dev/shm`),原"不含它"的分析假设被推翻,**无需修**;② `/var/tmp` → 实测 DENY,与 `/tmp` 同性质(全局共享 scratch、跨重启持久),已加进两 backend 可写集(bwrap 带存在性 guard,无 `/var/tmp` 的容器不因 bind 失败全盘挂;Seatbelt 对称加);③ `XDG_RUNTIME_DIR`(`/run/user/<uid>`)→ 实测 DENY,但**有意保持拒绝**(记为已知残留):它是宿主活跃 session 运行时目录(dbus/systemd/gpg socket),bind 进可写集是安全倒退,env 重定向又有 dbus/keyring/secret-service 副作用,且 coding 命令罕写——留待确有工具实撞再评估 env 重定向。macOS 的 confstr 问题 Linux 无对应物(Linux 走 XDG/TMPDIR/HOME,均已重定向)。可写集现为:workspace + 每调用 runtime dir + `/tmp` + `/var/tmp`(+ macOS Darwin `{T,C}`)。 |
+| 1a（审计修宽 writable 集） | **首轮已修**（滚动进行） | 审计脚本:`scripts/audit_sandbox_writable_set.py`(在真实 wrap+env 下跑代表性命令,列出被拒的写 + 负向不过度放宽 sanity;各平台各跑一次)。**macOS 首轮**:`git`/`cc`/任何 Xcode 工具链 shim 经 `xcrun` 把 `xcrun_db` 缓存硬编码到 `confstr(_CS_DARWIN_USER_TEMP_DIR)`(=`/var/folders/.../T`),**无视 TMPDIR/XDG**,沙箱内一律 `Operation not permitted`。因无 env 可重定向,把 Darwin 用户级 temp/cache(`.../{T,C}`)加进 Seatbelt 可写集(与 `/tmp` 同级容纳,Linux 不受影响);负向实测真实 HOME、`/usr/local`、文件系统根仍拒。**Linux(bwrap)首轮已实测(Ubuntu)**:① `/dev/shm` + `multiprocessing.shared_memory` → **实测可写**(bwrap `--dev /dev` 已提供可写 `/dev/shm`),原"不含它"的分析假设被推翻,**无需修**;② `/var/tmp` → 实测 DENY,与 `/tmp` 同性质(全局共享 scratch、跨重启持久),已加进两 backend 可写集(bwrap 带存在性 guard,无 `/var/tmp` 的容器不因 bind 失败全盘挂;Seatbelt 对称加);③ `XDG_RUNTIME_DIR`(`/run/user/<uid>`)→ 实测 DENY,但**有意保持拒绝**(记为已知残留):它是宿主活跃 session 运行时目录(dbus/systemd/gpg socket),bind 进可写集是安全倒退,env 重定向又有 dbus/keyring/secret-service 副作用,且 coding 命令罕写——留待确有工具实撞再评估 env 重定向。macOS 的 confstr 问题 Linux 无对应物(Linux 走 XDG/TMPDIR/HOME:缓存类 `XDG_CACHE_HOME`/`TMPDIR` 重定向进 runtime dir,配置类 `HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME` 保持真实以供读——见 §3.2 读真实/写沙箱)。可写集现为:workspace + 每调用 runtime dir + `/tmp` + `/var/tmp`(+ macOS Darwin `{T,C}`)。 |
 | 2（P0.5） | **已落地** | `_resolve(require_in_scope=False)` + `is_path_in_scope`（失败关闭）；读放行、读写越界经 `resolve_out_of_scope_risk` → `DANGEROUS`（人工；`auto` 仍自动）；越界写 `UNTRACKED`（不记 rollback、不留旧字节、diff-less 结果）；`preflight_write`/`preflight_update` 只校验纯参数，审批前不向模型泄露文件派生内容（相等性 oracle / 失配片段 / 匹配计数），人类仍经 `ToolPreview` 看完整 diff。 |
 | 3（P0 第二步） | **部分落地** | per-call `sandbox=false` 逃逸入口已落地（`DANGEROUS`、永不 LLM-safe-auto、真实工具参数非 resolver-only），host 剖面「发布/离机永不 safe」已收窄到真外泄；**反应式逃逸循环（撞沙箱失败 → 裁决 → 放宽重跑）暂缓**——OS 沙箱 deny 的可靠自动识别不成立，故不做启发式，仅保留主动逃逸。 |
 | 4（翻默认） | **推迟** | `--tool-mode` 默认维持 `host`；4b 无后端 fail-closed 错误已可执行并指向 `--tool-mode host`。按决策待手感验证后再翻。 |

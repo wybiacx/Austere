@@ -101,20 +101,29 @@ def test_bash_server_host_env_preserves_user_config_paths(monkeypatch, tmp_path)
     assert (runtime_dir / "tmp").is_dir()
 
 
-def test_bash_server_sandbox_env_uses_isolated_user_config_paths(monkeypatch, tmp_path):
+def test_bash_server_sandbox_env_reads_real_config_writes_cache_to_runtime(monkeypatch, tmp_path):
+    # Read-real, write-sandbox: HOME and the config/data XDG dirs stay at the
+    # real home so tools read the user's real config/identity, while only the
+    # write-hot cache + tmp are redirected into the writable runtime dir. The
+    # sandbox still denies writes under the real home (enforced by the OS layer).
     monkeypatch.setenv("HOME", "/Users/real-user")
+    monkeypatch.setenv("XDG_CONFIG_HOME", "/Users/real-user/.config")
+    monkeypatch.setenv("XDG_DATA_HOME", "/Users/real-user/.local/share")
     runtime_dir = tmp_path / "runtime"
 
     env = bash_server._build_env(str(runtime_dir), sandbox=True, runtime_dir=str(runtime_dir))
 
-    assert env["HOME"] == str(runtime_dir / "home")
+    # Real home + config/data reads.
+    assert env["HOME"] == "/Users/real-user"
+    assert env["XDG_CONFIG_HOME"] == "/Users/real-user/.config"
+    assert env["XDG_DATA_HOME"] == "/Users/real-user/.local/share"
+    # Write-hot caches redirected into the writable runtime dir.
     assert env["XDG_CACHE_HOME"] == str(runtime_dir / "cache")
-    assert env["XDG_CONFIG_HOME"] == str(runtime_dir / "config")
-    assert env["XDG_DATA_HOME"] == str(runtime_dir / "data")
     assert env["TMPDIR"] == str(runtime_dir / "tmp")
-    assert (runtime_dir / "home").is_dir()
-    assert (runtime_dir / "config").is_dir()
-    assert (runtime_dir / "data").is_dir()
+    # No throwaway home/config/data dirs are created any more.
+    assert not (runtime_dir / "home").exists()
+    assert not (runtime_dir / "config").exists()
+    assert not (runtime_dir / "data").exists()
 
 
 def test_bash_server_format_output_caps_long_output():

@@ -9,11 +9,15 @@ Two modes:
   sandbox: Same workspace working directory, wrapped in an OS sandbox
         (Seatbelt on macOS, bubblewrap on Linux): the whole filesystem stays
         readable, writes are confined to the workspace roots plus the per-call
-        runtime dir and /tmp. Network is NOT isolated (the sandbox shares the
-        host network stack so a coding agent can reach host 127.0.0.1 services);
-        controlled network is a separate, later piece. Fail-closed — without an
-        available backend, configure() refuses sandbox mode instead of
-        degrading to weaker isolation.
+        runtime dir and /tmp. HOME stays at the real home (read-real,
+        write-sandbox): tools read the user's real config/identity while the
+        sandbox still denies writes under it; only the write-hot cache
+        (XDG_CACHE_HOME) and TMPDIR are redirected into the writable runtime dir.
+        Network is NOT isolated (the sandbox shares the host network stack so a
+        coding agent can reach host 127.0.0.1 services); controlled network is a
+        separate, later piece. Fail-closed — without an available backend,
+        configure() refuses sandbox mode instead of degrading to weaker
+        isolation.
 
 The command blocklist is a hard red line for irreversible disk/boot damage,
 privilege escalation, fork bombs, mount/chroot, and system-config overwrite.
@@ -286,15 +290,23 @@ def _build_env(cwd: str, *, sandbox: bool, runtime_dir: str | None = None) -> di
         os.makedirs(path, exist_ok=True)
 
     if sandbox:
-        home_dir = os.path.join(runtime_dir, "home")
-        config_dir = os.path.join(runtime_dir, "config")
-        data_dir = os.path.join(runtime_dir, "data")
-        for path in (home_dir, config_dir, data_dir):
-            os.makedirs(path, exist_ok=True)
-        env["HOME"] = home_dir
+        # Read-real, write-sandbox HOME policy. HOME (and thus ~/.gitconfig,
+        # ~/.config, ~/.cargo, ~/.rustup, ~/.npmrc) stays at the REAL home so
+        # tools read the user's real configuration and identity — the sandbox
+        # already allows reads everywhere, it just was pointing HOME at an empty
+        # throwaway dir. The OS sandbox still DENIES writes under the real home,
+        # so a tool that must write there (cargo fetching crates, rustup
+        # installing a toolchain, a first-run tool writing ~/.config) fails and
+        # needs `sandbox=false` or --tool-mode host — a deliberate trade-off (see
+        # doc/sandbox_default_mode_plan.md). Only the write-hot cache is
+        # redirected into the writable runtime dir so honoring tools do not fail
+        # on cache writes; XDG_CONFIG_HOME / XDG_DATA_HOME keep their real-home
+        # values (config reads must hit the real files). This opens no new read
+        # exposure: `cat ~/.ssh/id_rsa` was already readable (reads are not
+        # isolated); it changes no write boundary.
+        if not env.get("HOME"):
+            env["HOME"] = os.path.expanduser("~")
         env["XDG_CACHE_HOME"] = tool_cache_dir
-        env["XDG_CONFIG_HOME"] = config_dir
-        env["XDG_DATA_HOME"] = data_dir
     elif "HOME" not in env:
         env["HOME"] = os.path.expanduser("~")
 

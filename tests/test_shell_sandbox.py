@@ -461,6 +461,23 @@ def test_sandbox_execution_allows_writes_to_darwin_user_temp_dir(tmp_path):
 
 
 @requires_sandbox
+def test_sandbox_execution_uses_real_home_and_redirects_cache(tmp_path):
+    # Read-real, write-sandbox: HOME stays at the real home so tools read the
+    # user's real config/identity (git, cargo, rustup, ...), while the write-hot
+    # cache is redirected into the writable runtime dir. Writes under the real
+    # home remain denied by the OS sandbox (covered by the outside-write test).
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    bash_server.configure(mode="sandbox", workspace=[str(workspace)])
+
+    result = bash_server.bash("printenv HOME; printenv XDG_CACHE_HOME", "sandbox env check")
+
+    assert os.path.expanduser("~") in result  # real home, not a throwaway dir
+    assert "austere_bash_" in result  # XDG_CACHE_HOME under the per-call runtime dir
+    assert "[exit code: 0]" in result
+
+
+@requires_sandbox
 def test_sandbox_execution_blocks_writes_outside_workspace(tmp_path):
     workspace = tmp_path / "ws"
     workspace.mkdir()
