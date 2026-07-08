@@ -109,13 +109,21 @@ class PosixExecutionToolset:
         finally:
             _state_var.reset(token)
 
-    def bash(self, command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
+    def bash(
+        self,
+        command: str,
+        explanation: str,
+        timeout: int = 30,
+        run_in_background: bool = False,
+        sandbox: bool = True,
+    ) -> str:
         return self._call(
             bash,
             command=command,
             explanation=explanation,
             timeout=timeout,
             run_in_background=run_in_background,
+            sandbox=sandbox,
         )
 
     def bash_output(self, task_id: str) -> str | ToolResult:
@@ -141,7 +149,9 @@ def _apply_config(
     if mode == "sandbox" and _SANDBOX_BACKEND is None:
         raise RuntimeError(
             "--tool-mode sandbox requires an OS sandbox backend (sandbox-exec on macOS, bwrap on Linux), "
-            "but none is available on this host."
+            "but none is available on this host. Re-run with --tool-mode host to use host mode "
+            "(no OS isolation; per-command approval is the control). This also applies when resuming a "
+            "sandbox run on a host without a backend."
         )
     state.mode = mode
     state.minimal_env = minimal_env
@@ -318,6 +328,16 @@ else:
 _SANDBOX_BACKEND = select_backend()
 
 
+def sandbox_backend_available() -> bool:
+    """Whether an OS sandbox backend is available in this process.
+
+    Reads the same module global the toolset uses to wrap commands, so callers
+    (e.g. the runtime computing `execution_sandboxed`) never diverge from what
+    actually confines the command. None on Windows / hosts without a backend.
+    """
+    return _SANDBOX_BACKEND is not None
+
+
 def _sandbox_spec(sandbox: bool, writable_roots: tuple[str, ...]) -> SandboxSpec | None:
     # None when not sandboxed or no backend — gating stays on the facade global
     # so tests can monkeypatch _SANDBOX_BACKEND with effect. Built once per
@@ -445,7 +465,13 @@ def bash_kill(task_id: str) -> str:
     )
 
 
-def bash(command: str, explanation: str, timeout: int = 30, run_in_background: bool = False) -> str:
+def bash(
+    command: str,
+    explanation: str,
+    timeout: int = 30,
+    run_in_background: bool = False,
+    sandbox: bool = True,
+) -> str:
     """Execute a shell command and capture stdout, stderr, and exit code.
 
     Both modes run in the workspace directory with resource limits and a
@@ -462,6 +488,11 @@ def bash(command: str, explanation: str, timeout: int = 30, run_in_background: b
             immediately instead of waiting. Read its output with bash_output and
             stop it with bash_kill. Use this for long-running processes such as
             dev servers and watchers.
+        sandbox: Keep the default (true) unless the user explicitly asked to run
+            outside the sandbox. Set false ONLY to run a command with host
+            privileges outside the OS sandbox — e.g. to write outside the
+            workspace or change global/system state. This is treated as
+            DANGEROUS and always requires explicit human approval.
     """
     if not command or not command.strip():
         return "Error: empty command"
@@ -472,10 +503,13 @@ def bash(command: str, explanation: str, timeout: int = 30, run_in_background: b
     if not state.workspace:
         return "Error: execution tools are not configured with a workspace"
 
-    sandbox = state.mode == "sandbox"
+    # sandbox=false is a per-call escape: run un-sandboxed even in sandbox mode
+    # (gated by DANGEROUS approval upstream). The internal flag reflects whether
+    # this specific run is actually confined.
+    sandbox_mode = state.mode == "sandbox" and sandbox
     # Fail-closed backstop: never run a command that believes it is sandboxed
     # without an actual backend to wrap it, even if state was left inconsistent.
-    if sandbox and _SANDBOX_BACKEND is None:
+    if sandbox_mode and _SANDBOX_BACKEND is None:
         return "Error: sandbox mode requires an OS sandbox backend, but none is available on this host"
 
     try:
@@ -485,18 +519,18 @@ def bash(command: str, explanation: str, timeout: int = 30, run_in_background: b
         return f"Error: {e}"
 
     if run_in_background:
-        return _run_background(command, state, sandbox)
+        return _run_background(command, state, sandbox_mode)
 
-    max_timeout = _MAX_TIMEOUT_SANDBOX if sandbox else _MAX_TIMEOUT_HOST
+    max_timeout = _MAX_TIMEOUT_SANDBOX if sandbox_mode else _MAX_TIMEOUT_HOST
     timeout = min(timeout, max_timeout)
 
     cwd = state.workspace[0]
-    runtime_dir = tempfile.mkdtemp(prefix="austere_bash_" if sandbox else "austere_bash_host_")
-    spec = _sandbox_spec(sandbox, (*state.workspace, runtime_dir))
+    runtime_dir = tempfile.mkdtemp(prefix="austere_bash_" if sandbox_mode else "austere_bash_host_")
+    spec = _sandbox_spec(sandbox_mode, (*state.workspace, runtime_dir))
     wrapped = _wrap_command(command, spec)
 
     try:
-        env = _build_env(cwd, sandbox=sandbox, runtime_dir=runtime_dir)
+        env = _build_env(cwd, sandbox=sandbox_mode, runtime_dir=runtime_dir)
         return run_foreground(
             wrapped,
             cwd=cwd,
@@ -506,7 +540,7 @@ def bash(command: str, explanation: str, timeout: int = 30, run_in_background: b
             preserve_full_output=state.preserve_full_output,
             popen_extra={
                 "shell": True,
-                "preexec_fn": lambda: (os.setpgrp(), _set_limits(sandbox), _sandbox_preexec(spec)),
+                "preexec_fn": lambda: (os.setpgrp(), _set_limits(sandbox_mode), _sandbox_preexec(spec)),
             },
             terminate=_terminate_process_group,
             wait_after_terminate=_wait_after_terminate,

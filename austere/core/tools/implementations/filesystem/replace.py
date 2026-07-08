@@ -55,29 +55,42 @@ def _describe_mismatch(content: str, old_string: str) -> str:
     return "; ".join(hints)
 
 
+def _validate_replace_args(old_string: str, new_string: str) -> str | None:
+    """Content-free argument validation — safe to surface before approval.
+
+    Depends only on the caller-supplied arguments, never on the target file, so
+    its message leaks nothing about an out-of-scope file's contents.
+    """
+    if not old_string:
+        return "Error: old_string must be non-empty"
+    if old_string == new_string:
+        return "Error: old_string and new_string are identical"
+    return None
+
+
 def _prepare_replace(
     file_path: str,
     old_string: str,
     new_string: str,
     replace_all: bool,
+    *,
+    redact_content: bool = False,
 ) -> _PreparedReplace:
-    if not old_string:
-        preview = ToolPreview(tool="update_file", path=file_path, kind="error", error="old_string must be non-empty")
-        return _PreparedReplace(preview=preview, message="Error: old_string must be non-empty")
-    if old_string == new_string:
+    """Resolve, read, and compute the replacement for update_file.
+
+    `redact_content=True` (out-of-scope targets) strips file-derived detail from
+    the 0-match / multi-match error messages (mismatch snippet, match count) so
+    those results never leak the target's contents to the model / journal.
+    """
+    arg_error = _validate_replace_args(old_string, new_string)
+    if arg_error is not None:
         preview = ToolPreview(
-            tool="update_file",
-            path=file_path,
-            kind="error",
-            error="old_string and new_string are identical",
+            tool="update_file", path=file_path, kind="error", error=arg_error.removeprefix("Error: ")
         )
-        return _PreparedReplace(
-            preview=preview,
-            message="Error: old_string and new_string are identical",
-        )
+        return _PreparedReplace(preview=preview, message=arg_error)
 
     try:
-        safe_path = _resolve(file_path)
+        safe_path = _resolve(file_path, require_in_scope=False)
     except PermissionError as e:
         preview = ToolPreview(tool="update_file", path=file_path, kind="error", error=str(e))
         return _PreparedReplace(preview=preview, message=f"Error: {e}")
@@ -106,12 +119,18 @@ def _prepare_replace(
 
     count = content.count(old_string)
     if count == 0:
-        hint = _describe_mismatch(content, old_string)
-        error = "old_string not found in file (0 matches)"
-        if hint:
-            error += f". Hint: {hint}"
+        if redact_content:
+            error = (
+                "old_string not found in file (0 matches). Use read_file to inspect the current "
+                "content, then retry with an exact old_string."
+            )
         else:
-            error += ". Use read_file on the file to inspect current content, then retry with exact old_string."
+            hint = _describe_mismatch(content, old_string)
+            error = "old_string not found in file (0 matches)"
+            if hint:
+                error += f". Hint: {hint}"
+            else:
+                error += ". Use read_file on the file to inspect current content, then retry with exact old_string."
         preview = ToolPreview(
             tool="update_file",
             path=display_path,
@@ -126,15 +145,21 @@ def _prepare_replace(
         )
 
     if count > 1 and not replace_all:
-        error = (
-            f"old_string matches {count} occurrences. "
-            f"Set replace_all=true to replace all, or use a more specific old_string that matches exactly once."
-        )
+        if redact_content:
+            error = (
+                "old_string matches multiple times. Set replace_all=true to replace all, or use a "
+                "more specific old_string that matches exactly once."
+            )
+        else:
+            error = (
+                f"old_string matches {count} occurrences. "
+                f"Set replace_all=true to replace all, or use a more specific old_string that matches exactly once."
+            )
         preview = ToolPreview(
             tool="update_file",
             path=display_path,
             kind="error",
-            match_count=count,
+            match_count=0 if redact_content else count,
             expected=1,
             error=error,
         )
@@ -163,8 +188,17 @@ def _prepare_replace(
     )
 
 
-def _format_replace_result(prefix: str, prepared: _PreparedReplace) -> str:
+def _format_replace_summary(prefix: str, prepared: _PreparedReplace) -> str:
+    """Diff-less summary: path + char-count delta + occurrence count only.
+
+    Carries no old-content context, so it is safe to return as the tool RESULT
+    (which enters LLM context / journal) for an out-of-scope edit.
+    """
     count_note = f" (replaced {prepared.replaced_count} occurrence(s))" if prepared.replaced_count > 1 else ""
     path = prepared.display_path or prepared.safe_path
-    summary = f"{prefix} {path}: {len(prepared.content)} -> {len(prepared.updated)} chars{count_note}"
+    return f"{prefix} {path}: {len(prepared.content)} -> {len(prepared.updated)} chars{count_note}"
+
+
+def _format_replace_result(prefix: str, prepared: _PreparedReplace) -> str:
+    summary = _format_replace_summary(prefix, prepared)
     return summary + (f"\n{prepared.preview.diff}" if prepared.preview.diff else "\n(no textual diff)")

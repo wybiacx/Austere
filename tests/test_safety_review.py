@@ -10,7 +10,12 @@ from austere.core.llm.base import LLMCallResult
 from austere.core.llm.messages import LLMMessage, TextBlock
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.safety import SafetyVerdict
-from austere.core.tools.flow.safety_review import CommandSafetyReviewer, _reason_language
+from austere.core.tools.flow.safety_review import (
+    _SANDBOX_SYSTEM_PROMPT,
+    _SYSTEM_PROMPT,
+    CommandSafetyReviewer,
+    _reason_language,
+)
 
 
 class _FakeLLM:
@@ -256,15 +261,45 @@ async def test_short_command_is_not_marked_truncated():
 
 
 def test_prompt_forbids_classifying_off_machine_effects_as_safe():
-    """回归锚点:发布/离机副作用永不 safe 的规则必须保留在提示词里。
+    """回归锚点:真·外泄永不 safe 的规则必须保留在提示词里。
 
     这是软边界上对 Claude Code / Codex 网络硬边界的复刻——Austere host
-    模式没有沙箱兜底,这条线只能靠提示词画。
+    模式没有沙箱兜底,这条线只能靠提示词画。3g 收窄后:真外泄=dangerous,
+    常规 git push / install=uncertain(仍非 safe),不再一刀切把 push 判危险。
     """
     from austere.core.tools.flow.safety_review import _SYSTEM_PROMPT
 
-    assert 'off this machine is NEVER "safe"' in _SYSTEM_PROMPT
-    assert "git push" in _SYSTEM_PROMPT
+    low = _SYSTEM_PROMPT.lower()
+    assert "genuine exfiltration" in low
+    assert '"dangerous"' in low
+    # Ordinary git push / installs are explicitly demoted to uncertain, not safe.
+    assert "git push" in low
+    assert "uncertain" in low
+
+
+def test_sandbox_prompt_gates_new_package_installs_but_not_locked_installs():
+    low = _SANDBOX_SYSTEM_PROMPT.lower()
+    # Installing a named/new package executes untrusted code → uncertain, safe.
+    assert "new/named package" in low
+    assert "npm install <pkg>" in low
+    # Reinstalling the project's locked deps stays safe.
+    assert "npm ci" in low
+    # The old self-contradiction ("don't mark routine installs/pushes uncertain")
+    # must be gone, or it would re-weaken the install/push gate.
+    assert "routine writes/installs/pushes" not in low
+    assert "only pull data in" not in low
+
+
+def test_both_prompts_require_review_for_git_state_changes():
+    # git add/commit/push are gated via the classification prompt (both profiles),
+    # not a deterministic ask-tier list, so compound commands are covered by the
+    # reviewer reading the whole command.
+    for prompt in (_SYSTEM_PROMPT, _SANDBOX_SYSTEM_PROMPT):
+        low = prompt.lower()
+        assert "git add" in low
+        assert "git commit" in low
+        assert "git push" in low
+        assert "vcs state changes always need human review" in low
 
 
 @pytest.mark.parametrize(
@@ -324,6 +359,42 @@ async def test_review_prompt_defaults_to_english_without_explanation():
         block.text for message in llm.seen_messages for block in message.content if isinstance(block, TextBlock)
     )
     assert 'Write the "reason" field in English.' in prompt_text
+
+
+def _system_text(llm: _FakeLLM) -> str:
+    system = next(m for m in llm.seen_messages if m.role == "system")
+    return "".join(block.text for block in system.content if isinstance(block, TextBlock))
+
+
+@pytest.mark.asyncio
+async def test_default_review_uses_host_profile():
+    llm = _FakeLLM('{"verdict": "safe"}')
+    reviewer = CommandSafetyReviewer(lambda: llm)
+
+    await reviewer.review(_invocation())
+
+    assert _system_text(llm) == _SYSTEM_PROMPT
+
+
+@pytest.mark.asyncio
+async def test_sandboxed_review_uses_sandbox_profile():
+    llm = _FakeLLM('{"verdict": "safe"}')
+    reviewer = CommandSafetyReviewer(lambda: llm)
+
+    await reviewer.review(_invocation("pip install requests"), sandboxed=True)
+
+    assert _system_text(llm) == _SANDBOX_SYSTEM_PROMPT
+    assert _SANDBOX_SYSTEM_PROMPT != _SYSTEM_PROMPT
+    # The sandbox profile judges only the two residual axes and tells the model
+    # the sandbox physically confines file writes, so ordinary installs/pushes
+    # are not permanently blocked.
+    low = _SANDBOX_SYSTEM_PROMPT.lower()
+    assert "off-machine exfiltration" in low
+    # Writable set is stated accurately (workspace + runtime dir + shared /tmp),
+    # and out-of-workspace deletes (e.g. shared /tmp) are not "safe".
+    assert "runtime dir" in low
+    assert "/tmp" in low
+    assert "outside the workspace is not" in low
 
 
 @pytest.mark.asyncio

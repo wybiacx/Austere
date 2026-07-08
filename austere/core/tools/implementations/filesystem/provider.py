@@ -70,6 +70,7 @@ def build_filesystem_provider(
         },
         toolset.read_file,
         risk=RiskLevel.READS_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         category=ToolCategory.FILESYSTEM,
     )
     provider.register(
@@ -89,6 +90,7 @@ def build_filesystem_provider(
         },
         toolset.find_files,
         risk=RiskLevel.READS_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         category=ToolCategory.FILESYSTEM,
     )
     provider.register(
@@ -97,6 +99,7 @@ def build_filesystem_provider(
         {"type": "object", "properties": {"path": _path_schema("Directory"), "depth": {"type": "integer"}}},
         toolset.list_directory,
         risk=RiskLevel.READS_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         category=ToolCategory.FILESYSTEM,
     )
     if ripgrep_available():
@@ -122,6 +125,7 @@ def build_filesystem_provider(
             },
             toolset.ripgrep,
             risk=RiskLevel.READS_FS,
+            resolve_risk=toolset.resolve_out_of_scope_risk,
             category=ToolCategory.FILESYSTEM,
         )
     else:
@@ -148,6 +152,7 @@ def build_filesystem_provider(
             },
             toolset.grep,
             risk=RiskLevel.READS_FS,
+            resolve_risk=toolset.resolve_out_of_scope_risk,
             category=ToolCategory.FILESYSTEM,
         )
     provider.register(
@@ -160,6 +165,7 @@ def build_filesystem_provider(
         },
         toolset.file_info,
         risk=RiskLevel.READS_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         category=ToolCategory.FILESYSTEM,
     )
     provider.register(
@@ -176,6 +182,7 @@ def build_filesystem_provider(
         },
         toolset.write_file,
         risk=RiskLevel.WRITES_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         preview=toolset.preview_write,
         preflight=toolset.preflight_write,
         category=ToolCategory.FILESYSTEM,
@@ -186,6 +193,7 @@ def build_filesystem_provider(
         _string_replace_schema(),
         toolset.preview_update_file,
         risk=RiskLevel.READS_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         category=ToolCategory.FILESYSTEM,
     )
     provider.register(
@@ -194,6 +202,7 @@ def build_filesystem_provider(
         _string_replace_schema(),
         toolset.update_file,
         risk=RiskLevel.WRITES_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         preview=toolset.preview_update,
         preflight=toolset.preflight_update,
         category=ToolCategory.FILESYSTEM,

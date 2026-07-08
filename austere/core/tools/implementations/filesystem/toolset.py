@@ -9,11 +9,13 @@ mode applies to shell command execution, not to these in-process tools.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from austere.core.resources import AustereResourceResolver
 from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
+from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.implementations.filesystem.paths import is_path_in_scope
 from austere.core.tools.implementations.filesystem.reads import file_info, list_directory, read_file
 from austere.core.tools.implementations.filesystem.search import find_files, grep, ripgrep
 from austere.core.tools.implementations.filesystem.state import (
@@ -65,6 +67,29 @@ class FilesystemToolset:
             return func(*args, **kwargs)
         finally:
             _state_var.reset(token)
+
+    def resolve_out_of_scope_risk(self, arguments: dict[str, Any]) -> RiskLevel | None:
+        """Escalate an out-of-scope (outside every workspace root) read or write
+        to DANGEROUS so it needs manual approval; in-scope access falls back to
+        the tool's static risk (None). Both reads and writes are gated: an
+        out-of-scope read (READS_FS) would otherwise auto-approve in fs_auto and
+        exfiltrate arbitrary files. Runs in the executor's risk-resolution step,
+        outside the `_call` contextvar binding, so it checks this toolset's own
+        state directly and never raises.
+
+        NOTE: DANGEROUS is still auto-approved in the `auto` approval mode (like
+        every non-USER_INPUT risk), so `auto` executes out-of-scope fs access
+        without a prompt — consistent with `auto` meaning "trust everything"
+        (bash can already write anywhere there). manual/fs_auto/fs_auto_safety
+        all require an explicit human approval for out-of-scope access."""
+        target = arguments.get("file_path")
+        if not isinstance(target, str) or not target:
+            target = arguments.get("path")
+        if not isinstance(target, str) or not target:
+            return None
+        if is_path_in_scope(target, self._state):
+            return None
+        return RiskLevel.DANGEROUS
 
     def find_files(
         self,

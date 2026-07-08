@@ -125,6 +125,7 @@ def _resolve(
     path: str,
     *,
     allow_readonly: bool = False,
+    require_in_scope: bool = True,
     resource_capability: ResourceCapability | None = None,
 ) -> str:
     """Resolve path with full symlink resolution, checking workspace bounds.
@@ -133,6 +134,12 @@ def _resolve(
     the process CWD), so the workspace behaves as the agent's effective
     working directory for file operations. Both tool modes scope to the
     workspace; the OS-level sandbox applies to shell commands only.
+
+    `require_in_scope=False` lets a path outside every workspace root resolve
+    instead of raising, so out-of-scope access can be gated by tool approval
+    (out-of-scope writes escalate to a manual-approval risk; reads are allowed).
+    It does NOT relax the read-only tool-output-store guard — that store is
+    never writable regardless of scope.
     """
     if _is_resource_uri(path):
         capability = resource_capability or (
@@ -163,4 +170,35 @@ def _resolve(
         if _is_inside(real, ws):
             return real
 
+    if not require_in_scope:
+        return real
+
     raise PermissionError(f"Path '{path}' is outside allowed workspace")
+
+
+def is_path_in_scope(path: str, state: _FilesystemState) -> bool:
+    """Pure scope check for tool risk resolution — never raises.
+
+    Runs in `ToolExecutor._enrich_invocation` (outside the toolset's contextvar
+    binding), so it takes the toolset state explicitly instead of reading
+    `_state_var`. It MUST mirror `_resolve`'s resolution: relative paths are
+    joined to the first workspace root and fully realpath-resolved BEFORE the
+    inside check, so `../outside.txt` and out-of-tree symlinks are correctly
+    classified out-of-scope (otherwise an escaping write would be auto-approved).
+    Managed resource URIs (e.g. austere://memory) are in-scope. Any unexpected
+    error degrades to out-of-scope so the caller escalates to approval rather
+    than silently auto-approving something it could not classify.
+    """
+    try:
+        if _is_resource_uri(path):
+            return True
+        _validate_user_path(path)
+        if not state.workspace:
+            return True
+        expanded = _PATH.expanduser(path)
+        if not _PATH.isabs(expanded):
+            expanded = _PATH.join(state.workspace[0], expanded)
+        real = _PATH.realpath(expanded)
+        return any(_is_inside(real, ws) for ws in state.workspace)
+    except Exception:
+        return False

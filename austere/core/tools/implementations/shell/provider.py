@@ -85,7 +85,7 @@ def build_execution_provider(
     provider.register(
         "bash",
         "Execute a shell command from the tool-managed working directory and capture stdout, stderr, and exit code.",
-        _execution_schema(),
+        _execution_schema(include_sandbox=True),
         toolset.bash,
         risk=RiskLevel.RUNS_CODE,
         resolve_risk=resolve_bash_risk,
@@ -117,7 +117,7 @@ def build_execution_provider(
     return provider
 
 
-def _execution_schema() -> dict:
+def _execution_schema(*, include_sandbox: bool = False) -> dict:
     if os.name == "nt":
         hard_guard_term = "shell"
         output_tool = "shell_output"
@@ -126,7 +126,7 @@ def _execution_schema() -> dict:
         hard_guard_term = "bash"
         output_tool = "bash_output"
         kill_tool = "bash_kill"
-    return {
+    schema = {
         "type": "object",
         "properties": {
             "command": {
@@ -187,6 +187,18 @@ def _execution_schema() -> dict:
         },
         "required": ["command", "explanation", "prefix"],
     }
+    if include_sandbox:
+        schema["properties"]["sandbox"] = {
+            "type": "boolean",
+            "default": True,
+            "description": (
+                "Keep true (default). Set false ONLY when the user explicitly asked to run a command "
+                "outside the OS sandbox with host privileges — e.g. to write outside the workspace or "
+                "change global/system state. Treated as DANGEROUS and always requires explicit human "
+                "approval; never set it on your own initiative."
+            ),
+        }
+    return schema
 
 
 def _task_id_schema() -> dict:

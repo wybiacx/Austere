@@ -402,10 +402,35 @@ def test_sandbox_execution_blocks_writes_outside_workspace(tmp_path):
         )
 
         assert not os.path.exists(outside_target)
+        # The write is denied by the sandbox; the command's own (non-zero) error
+        # is returned verbatim — no heuristic "sandbox=false" rewrite.
         assert "[exit code: 0]" not in result
     finally:
         if os.path.exists(outside_target):
             os.remove(outside_target)
+
+
+@requires_sandbox
+def test_sandbox_false_escape_runs_unsandboxed(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    outside_target = os.path.join(os.path.expanduser("~"), f".austere_escape_{os.getpid()}.txt")
+    bash_server.configure(mode="sandbox", workspace=[str(workspace)])
+    try:
+        # sandbox=false removes confinement, so the out-of-bounds write succeeds
+        # and the run returns a plain string (no deny result).
+        result = bash_server.bash(
+            f"echo x > {shlex.quote(outside_target)}",
+            "escape test",
+            sandbox=False,
+        )
+        assert os.path.exists(outside_target)
+        assert isinstance(result, str)
+        assert "[exit code: 0]" in result
+    finally:
+        if os.path.exists(outside_target):
+            os.remove(outside_target)
+        bash_server.configure(mode="host", workspace=[str(workspace)])
 
 
 @requires_sandbox

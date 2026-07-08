@@ -74,9 +74,15 @@ class ToolExecutor:
         output_store: ToolOutputStore | None = None,
         display_path_mapper: DisplayPathMapper | None = None,
         safety_reviewer: CommandSafetyReviewer | None = None,
+        execution_sandboxed: bool = False,
     ):
         self.provider = provider
         self.policy = policy or PolicySet()
+        # True when first-party shell commands actually run inside the OS
+        # sandbox (tool-mode sandbox AND a backend is available). Consulted only
+        # to widen the safety-review "safe" bar for physically-confined
+        # commands; never relaxes anything for un-sandboxed executions.
+        self.execution_sandboxed = execution_sandboxed
         self.approval_callback = approval_callback
         self.user_question_callback = user_question_callback
         self.journal = journal or NullToolInvocationJournal()
@@ -192,12 +198,29 @@ class ToolExecutor:
     def _requires_user_input(self, invocation: ToolInvocation) -> bool:
         return invocation.risk == RiskLevel.USER_INPUT
 
+    def _is_sandboxed_exec(self, invocation: ToolInvocation) -> bool:
+        """True only for first-party shell commands physically confined by the
+        sandbox. MCP EXECUTION tools (category MCP), any un-sandboxed run, and a
+        deliberate escape (`sandbox=false`) are excluded, so they never get the
+        permissive sandbox review profile."""
+        if invocation.arguments.get("sandbox") is False:
+            return False
+        return (
+            self.execution_sandboxed
+            and invocation.provider == "first_party"
+            and invocation.tool_name in {"bash", "shell"}
+        )
+
     def _should_safety_review(self, invocation: ToolInvocation) -> bool:
         if self.safety_reviewer is None:
             return False
         if self.policy.approval_mode != ApprovalMode.FS_AUTO_SAFETY:
             return False
         if invocation.category != ToolCategory.EXECUTION:
+            return False
+        # A deliberate sandbox escape must never be LLM-safe-auto'd: it always
+        # falls through to manual approval (DANGEROUS), except in `auto` mode.
+        if invocation.arguments.get("sandbox") is False:
             return False
         command = invocation.arguments.get("command")
         return isinstance(command, str) and bool(command.strip())
@@ -324,7 +347,10 @@ class ToolExecutor:
             safety_review: SafetyReviewResult | None = None
             safe_by_review = False
             if pending_safety_review:
-                safety_review = await self.safety_reviewer.review(enriched_invocation)
+                safety_review = await self.safety_reviewer.review(
+                    enriched_invocation,
+                    sandboxed=self._is_sandboxed_exec(enriched_invocation),
+                )
                 self._record(
                     events,
                     audit,

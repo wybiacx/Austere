@@ -39,6 +39,11 @@ class FilesystemEffectKind(StrEnum):
     NO_CHANGE = "no_change"
     MEMORY_MUTATION = "memory_mutation"
     TRACKING_FAILED = "tracking_failed"
+    # An out-of-scope (outside-workspace) write that deliberately records NO
+    # content-based rollback: approving the write does not imply consent to
+    # persist the target's prior bytes into the run store. /rollback surfaces it
+    # as a non-auto-reversible unknown side effect.
+    UNTRACKED = "untracked"
 
 
 @dataclass(frozen=True)

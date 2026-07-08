@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from austere.core.tools.contracts.result import FilesystemEffectKind
 from austere.core.tools.implementations.filesystem.state import configure
 from austere.core.tools.implementations.filesystem.writes import (
     preflight_update,
@@ -251,3 +252,122 @@ def test_preview_write_resolves_relative_plain_paths_like_write_file(tmp_path):
     assert preview.path == str(tmp_path / "new.txt")
     assert preview.content == "fresh\n"
     assert preflight.status == "ok"
+
+
+def test_out_of_scope_write_preview_shows_diff_for_informed_approval(tmp_path):
+    # The preview reads the out-of-scope target so the approval panel shows the
+    # human exactly what will change before consenting. The content is transient
+    # and human-facing only (never audited or sent to the LLM), so it is not a
+    # covert read channel — the write itself is gated by DANGEROUS approval.
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    configure(mode="host", workspace=[str(ws)])
+    outside = tmp_path / "cfg.txt"
+    outside.write_text("EXISTING_LINE\n", encoding="utf-8")
+
+    preview = preview_write(str(outside), "NEW_LINE\n")
+    assert preview.kind == "overwrite"
+    assert "EXISTING_LINE" in preview.diff  # the human sees current content pre-approval
+
+
+def test_out_of_scope_update_preview_shows_diff(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    configure(mode="host", workspace=[str(ws)])
+    outside = tmp_path / "cfg.txt"
+    outside.write_text("hello world\n", encoding="utf-8")
+
+    preview = preview_update(str(outside), "world", "there")
+    assert preview.kind != "error"
+    assert preview.match_count == 1
+
+
+def test_out_of_scope_update_execution_reads_and_replaces(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    configure(mode="host", workspace=[str(ws)])
+    outside = tmp_path / "o.txt"
+    outside.write_text("hello world\n", encoding="utf-8")
+
+    update_file(str(outside), "world", "there")
+
+    assert outside.read_text(encoding="utf-8") == "hello there\n"
+
+
+def test_out_of_scope_write_preflight_has_no_equality_oracle(tmp_path):
+    # Out-of-scope write preflight must not read the target: an "identical
+    # content" result would be a pre-approval equality oracle. It stays
+    # indistinguishable to the model (status ok, no message/preview) whether or
+    # not the guess matches; the human still sees the diff via preview_write.
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    configure(mode="host", workspace=[str(ws)])
+    secret = tmp_path / "secret.txt"
+    secret.write_text("EXACT_SECRET", encoding="utf-8")
+
+    identical = preflight_write(str(secret), "EXACT_SECRET")
+    different = preflight_write(str(secret), "WRONG_GUESS")
+    for preflight in (identical, different):
+        assert preflight.status == "ok"
+        assert preflight.message == ""
+        assert preflight.preview is None
+
+    # The human-facing preview channel still reads the file to show the diff.
+    assert preview_write(str(secret), "WRONG_GUESS").kind == "overwrite"
+
+
+def test_out_of_scope_update_preflight_does_not_leak_content_before_approval(tmp_path):
+    # The pre-approval preflight of an out-of-scope update must NOT open the file:
+    # a mismatch snippet / match count would reach the model as a tool result
+    # (via preflight.status=="invalid") before the human approves.
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    configure(mode="host", workspace=[str(ws)])
+    secret = tmp_path / "cfg.txt"
+    secret.write_text("SECRET_LINE_alpha\nSECRET_LINE_beta\n", encoding="utf-8")
+
+    # A near-match (0 exact matches, but close to line 1) would, in-scope, surface
+    # a "closest existing text is line N: '...'" hint — out-of-scope it must not.
+    preflight = preflight_update(str(secret), "SECRET_LINE_alfa", "x")
+    assert preflight.status == "ok"
+    assert preflight.message == ""
+    assert preflight.preview is None
+
+    # Pure-argument errors are content-free, so they may still surface early.
+    bad = preflight_update(str(secret), "", "x")
+    assert bad.status == "invalid"
+    assert "old_string must be non-empty" in bad.message
+
+
+def test_out_of_scope_update_execution_mismatch_error_excludes_content(tmp_path):
+    # Even post-approval, an out-of-scope 0-match error must be content-free.
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    configure(mode="host", workspace=[str(ws)])
+    secret = tmp_path / "cfg.txt"
+    secret.write_text("SECRET_LINE_alpha\nSECRET_LINE_beta\n", encoding="utf-8")
+
+    result = update_file(str(secret), "SECRET_LINE_alfa", "x")
+    text = getattr(result, "text", result)
+    assert "SECRET_LINE" not in text
+    assert "0 matches" in text  # generic error still returned
+    assert secret.read_text(encoding="utf-8") == "SECRET_LINE_alpha\nSECRET_LINE_beta\n"  # unchanged
+
+
+def test_out_of_scope_update_result_excludes_diff_and_old_content(tmp_path):
+    # The execution result enters LLM context / journal, so an out-of-scope edit
+    # must return a diff-less summary — the surrounding old-content context must
+    # not leak there (the pre-approval preview still shows the human the diff).
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    configure(mode="host", workspace=[str(ws)])
+    outside = tmp_path / "cfg.txt"
+    outside.write_text("SECRET_CONTEXT_LINE\nfoo bar\nANOTHER_SECRET\n", encoding="utf-8")
+
+    result = update_file(str(outside), "foo", "baz")
+
+    assert outside.read_text(encoding="utf-8") == "SECRET_CONTEXT_LINE\nbaz bar\nANOTHER_SECRET\n"
+    assert result.filesystem_effect.kind == FilesystemEffectKind.UNTRACKED
+    assert "SECRET_CONTEXT_LINE" not in result.text
+    assert "ANOTHER_SECRET" not in result.text
+    assert "outside the workspace; not auto-reversible" in result.text

@@ -31,8 +31,27 @@ from austere.core.tools.flow.policy import PolicyDecision, PolicyResult, PolicyS
 _PLAN_ALLOWED_RISKS = frozenset({RiskLevel.SAFE, RiskLevel.USER_INPUT, RiskLevel.READS_FS})
 
 
-def _is_planner_available(definition: ToolDefinition) -> bool:
-    return definition.risk in _PLAN_ALLOWED_RISKS and definition.resolve_risk is None and definition.planning.available
+def _is_planner_listable(definition: ToolDefinition) -> bool:
+    # Listing keys on the STATIC risk so read tools whose resolver only escalates
+    # out-of-scope access (e.g. read_file → DANGEROUS outside the workspace) stay
+    # visible for ordinary in-scope reads. The escalated risk is enforced at
+    # invocation by _planner_resolved_risk, so a resolver alone no longer hides
+    # an otherwise read-only tool.
+    return definition.risk in _PLAN_ALLOWED_RISKS and definition.planning.available
+
+
+def _planner_resolved_risk(definition: ToolDefinition, arguments: dict[str, Any]) -> RiskLevel:
+    if definition.resolve_risk is not None:
+        try:
+            resolved = definition.resolve_risk(arguments)
+        except Exception:
+            # Fail closed (aligned with is_path_in_scope): a throwing resolver
+            # must not fall back to the permissive static risk and slip an
+            # unverified call past the planner's read-only guarantee.
+            return RiskLevel.DANGEROUS
+        if resolved is not None:
+            return resolved
+    return definition.risk
 
 
 class ReadOnlyPlanningProvider(ToolProvider):
@@ -46,7 +65,7 @@ class ReadOnlyPlanningProvider(ToolProvider):
         self.provider = provider
 
     def list(self) -> list[ToolDefinition]:
-        return [definition for definition in self.provider.list() if _is_planner_available(definition)]
+        return [definition for definition in self.provider.list() if _is_planner_listable(definition)]
 
     async def invoke(self, name: str, arguments: dict[str, Any]) -> ToolResult:
         allowed = {definition.name for definition in self.list()}
@@ -79,10 +98,19 @@ class PlanningToolExecutor(ToolExecutor):
 
     def evaluate_policy(self, invocation: ToolInvocation) -> PolicyResult:
         definition = self._base_definition(invocation.tool_name)
-        if definition is None or not _is_planner_available(definition):
+        if definition is None or not _is_planner_listable(definition):
             return PolicyResult(
                 decision=PolicyDecision.DENY,
                 reason="Planner may only use safe or read-only tools.",
+                rule_name="planner_read_only_tools",
+            )
+        # A read tool's resolver may escalate an out-of-scope target beyond the
+        # read-only set — deny that during planning (e.g. reading outside the
+        # workspace), while ordinary in-scope reads pass.
+        if _planner_resolved_risk(definition, invocation.arguments) not in _PLAN_ALLOWED_RISKS:
+            return PolicyResult(
+                decision=PolicyDecision.DENY,
+                reason="Planner may only read within the workspace; out-of-scope access is blocked during planning.",
                 rule_name="planner_read_only_tools",
             )
         return super().evaluate_policy(invocation)

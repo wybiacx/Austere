@@ -27,9 +27,11 @@ class _StubReviewer:
     def __init__(self, result: SafetyReviewResult):
         self.result = result
         self.reviewed: list[ToolInvocation] = []
+        self.sandboxed_flags: list[bool] = []
 
-    async def review(self, invocation: ToolInvocation) -> SafetyReviewResult:
+    async def review(self, invocation: ToolInvocation, *, sandboxed: bool = False) -> SafetyReviewResult:
         self.reviewed.append(invocation)
+        self.sandboxed_flags.append(sandboxed)
         return self.result
 
 
@@ -149,6 +151,90 @@ async def test_safe_verdict_auto_approves_without_approval_callback():
     # 事件先于审查发出,但必须如实声明"接下来是安全审查"而不是承诺人工审批。
     assert policy_event.payload["pending_safety_review"] is True
     assert policy_event.payload["auto_approved"] is False
+
+
+def _first_party_bash_provider() -> LocalToolProvider:
+    provider = LocalToolProvider(provider_name="first_party")
+    provider.register(
+        "bash",
+        "Run a command.",
+        {"type": "object", "properties": {"command": {"type": "string"}}},
+        lambda command="", **kwargs: f"ran: {command}",
+        risk=RiskLevel.RUNS_CODE,
+        category=ToolCategory.EXECUTION,
+    )
+    return provider
+
+
+@pytest.mark.asyncio
+async def test_sandboxed_first_party_bash_passes_sandbox_flag():
+    reviewer = _StubReviewer(_safe_result())
+    policy = build_default_tool_policy()
+    policy.approval_mode = ApprovalMode.FS_AUTO_SAFETY
+    executor = ToolExecutor(
+        _first_party_bash_provider(),
+        policy=policy,
+        safety_reviewer=reviewer,
+        execution_sandboxed=True,
+    )
+
+    await executor.execute(_bash_invocation(), invocation_id="inv-1")
+
+    assert reviewer.sandboxed_flags == [True]
+
+
+@pytest.mark.asyncio
+async def test_non_first_party_execution_never_gets_sandbox_profile():
+    # Mode-confusion guard: even with execution_sandboxed=True, a non-first-party
+    # EXECUTION tool (e.g. an MCP-shaped command) is not physically confined and
+    # must be reviewed with the strict host profile.
+    reviewer = _StubReviewer(_safe_result())
+    policy = build_default_tool_policy()
+    policy.approval_mode = ApprovalMode.FS_AUTO_SAFETY
+    executor = ToolExecutor(
+        _provider(),  # provider_name="local"
+        policy=policy,
+        safety_reviewer=reviewer,
+        execution_sandboxed=True,
+    )
+
+    await executor.execute(_bash_invocation(), invocation_id="inv-1")
+
+    assert reviewer.sandboxed_flags == [False]
+
+
+@pytest.mark.asyncio
+async def test_sandbox_escape_command_skips_review_and_goes_manual():
+    # A deliberate escape (sandbox=false) must never be LLM-safe-auto'd: no
+    # review runs and it falls through to manual approval, even when the session
+    # is otherwise sandboxed.
+    reviewer = _StubReviewer(_safe_result())
+    policy = build_default_tool_policy()
+    policy.approval_mode = ApprovalMode.FS_AUTO_SAFETY
+    approvals: list[ToolInvocation] = []
+
+    async def _approval(invocation):
+        approvals.append(invocation)
+        return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
+
+    executor = ToolExecutor(
+        _first_party_bash_provider(),
+        policy=policy,
+        approval_callback=_approval,
+        safety_reviewer=reviewer,
+        execution_sandboxed=True,
+    )
+    invocation = ToolInvocation(
+        tool_name="bash",
+        arguments={"command": "echo hi", "explanation": "x", "sandbox": False},
+        run_id="run-1",
+        node_id="tools",
+    )
+
+    await executor.execute(invocation, invocation_id="inv-1")
+
+    assert reviewer.reviewed == []
+    assert len(approvals) == 1
 
 
 @pytest.mark.asyncio
@@ -337,3 +423,56 @@ def test_should_auto_approve_matrix_in_safety_mode():
     assert policy.should_auto_approve(_inv(RiskLevel.NETWORK)) is False
     assert policy.should_auto_approve(_inv(RiskLevel.DANGEROUS)) is False
     assert policy.should_auto_approve(_inv(RiskLevel.USER_INPUT)) is False
+
+
+@pytest.mark.asyncio
+async def test_sandbox_false_resolves_dangerous_and_reaches_tool():
+    # Contract: `sandbox` must NOT be resolver-only. resolve_bash_risk marks
+    # sandbox=false DANGEROUS, but the flag must ALSO survive
+    # _strip_resolver_only_args and reach the tool — otherwise an approved
+    # host-mode escape would silently run sandboxed. (`prefix` IS resolver-only.)
+    from austere.core.tools.implementations.shell.command_risk import resolve_bash_risk
+
+    assert resolve_bash_risk({"command": "echo hi", "prefix": "echo", "sandbox": False}) == RiskLevel.DANGEROUS
+
+    received: dict = {}
+
+    def _spy(**kwargs):
+        received.update(kwargs)
+        return "ran"
+
+    provider = LocalToolProvider(provider_name="first_party")
+    provider.register(
+        "bash",
+        "run",
+        {"type": "object", "properties": {}},
+        _spy,
+        risk=RiskLevel.RUNS_CODE,
+        resolve_risk=resolve_bash_risk,
+        resolver_only_args=frozenset({"prefix"}),
+        category=ToolCategory.EXECUTION,
+    )
+    executor = ToolExecutor(provider)
+    invocation = ToolInvocation(
+        tool_name="bash",
+        arguments={"command": "echo hi", "prefix": "echo", "sandbox": False},
+        run_id="r",
+        node_id="tools",
+    )
+
+    await executor.execute(invocation, policy_result=PolicyDecision.ALLOW, invocation_id="i1")
+
+    assert received.get("sandbox") is False  # escape flag reached the tool
+    assert "prefix" not in received  # resolver-only arg was stripped
+    assert received.get("command") == "echo hi"
+
+
+def test_bash_registration_keeps_sandbox_out_of_resolver_only_args(tmp_path):
+    from austere.core.tools.implementations.shell.provider import build_execution_provider
+
+    provider = build_execution_provider(mode="host", workspace=[str(tmp_path)])
+    bash_def = next(d for d in provider.list() if d.name in {"bash", "shell"})
+    # `prefix` is resolver-only; `sandbox` must NOT be, or the escape flag would
+    # be stripped by _strip_resolver_only_args before reaching the tool.
+    assert bash_def.resolver_only_args == frozenset({"prefix"})
+    assert "sandbox" not in bash_def.resolver_only_args

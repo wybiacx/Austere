@@ -90,7 +90,9 @@ def find_files(
         return "Error: max_depth must be >= 1"
 
     try:
-        safe_path = _resolve(path, allow_readonly=True, resource_capability=ResourceCapability.LIST)
+        safe_path = _resolve(
+            path, allow_readonly=True, require_in_scope=False, resource_capability=ResourceCapability.LIST
+        )
     except PermissionError as e:
         return f"Error: {e}"
     display_resource_paths = _is_memory_resource_uri(path)
@@ -200,7 +202,9 @@ def grep(
         return "Error: context_lines must be >= 0"
 
     try:
-        safe_path = _resolve(path, allow_readonly=True, resource_capability=ResourceCapability.SEARCH_TEXT)
+        safe_path = _resolve(
+            path, allow_readonly=True, require_in_scope=False, resource_capability=ResourceCapability.SEARCH_TEXT
+        )
     except PermissionError as e:
         return f"Error: {e}"
     display_resource_paths = _is_memory_resource_uri(path)
@@ -669,7 +673,9 @@ def ripgrep(
         return "Error: ripgrep (rg) is not available"
 
     try:
-        safe_path = _resolve(path, allow_readonly=True, resource_capability=ResourceCapability.SEARCH_TEXT)
+        safe_path = _resolve(
+            path, allow_readonly=True, require_in_scope=False, resource_capability=ResourceCapability.SEARCH_TEXT
+        )
     except PermissionError as e:
         return f"Error: {e}"
     display_resource_paths = _is_memory_resource_uri(path)

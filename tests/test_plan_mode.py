@@ -445,6 +445,69 @@ async def test_planner_does_not_see_first_party_background_output_tool(tmp_path)
     assert "read_file" in tool_names
 
 
+def test_planner_lists_read_file_but_blocks_out_of_scope_read(tmp_path):
+    from austere.core.agents.plannable_react import PlanningToolExecutor
+    from austere.core.tools.contracts.invocation import ToolInvocation
+    from austere.core.tools.flow.policy import PolicyDecision, PolicySet
+    from austere.core.tools.implementations.filesystem import build_filesystem_provider
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    view = ReadOnlyPlanningProvider(build_filesystem_provider(mode="host", workspace=[str(ws)]))
+    names = {definition.name for definition in view.list()}
+    # A read tool with an out-of-scope resolver is still listable (in-scope reads);
+    # write tools stay hidden.
+    assert "read_file" in names
+    assert "write_file" not in names
+
+    executor = PlanningToolExecutor(view, policy=PolicySet(), approval_callback=None)
+
+    def _read(path: str) -> ToolInvocation:
+        return ToolInvocation(
+            tool_name="read_file",
+            arguments={"file_path": path},
+            run_id="run-plan",
+            node_id="plan_draft",
+        )
+
+    assert executor.evaluate_policy(_read(str(ws / "a.txt"))).decision != PolicyDecision.DENY
+    # Out-of-scope read escalates to DANGEROUS → denied during planning.
+    assert executor.evaluate_policy(_read(str(tmp_path / "outside.txt"))).decision == PolicyDecision.DENY
+
+
+def test_planner_denies_when_read_resolver_raises():
+    from austere.core.agents.plannable_react import PlanningToolExecutor
+    from austere.core.tools.contracts.invocation import ToolInvocation
+    from austere.core.tools.contracts.provider import RiskLevel, ToolCategory
+    from austere.core.tools.flow.policy import PolicyDecision, PolicySet
+    from austere.core.tools.providers.local import LocalToolProvider
+
+    def _boom(_args):
+        raise RuntimeError("resolver boom")
+
+    provider = LocalToolProvider(provider_name="first_party")
+    provider.register(
+        "read_file",
+        "Read.",
+        {"type": "object", "properties": {"file_path": {"type": "string"}}},
+        lambda file_path="": "ok",
+        risk=RiskLevel.READS_FS,
+        resolve_risk=_boom,
+        category=ToolCategory.FILESYSTEM,
+    )
+    view = ReadOnlyPlanningProvider(provider)
+    assert "read_file" in {definition.name for definition in view.list()}
+
+    executor = PlanningToolExecutor(view, policy=PolicySet(), approval_callback=None)
+    invocation = ToolInvocation(
+        tool_name="read_file", arguments={"file_path": "x"}, run_id="r", node_id="plan_draft"
+    )
+
+    # Fail closed: a throwing resolver must not fall back to the permissive
+    # static risk and slip past the planner's read-only guarantee.
+    assert executor.evaluate_policy(invocation).decision == PolicyDecision.DENY
+
+
 @pytest.mark.asyncio
 async def test_planner_denies_metadata_disabled_readonly_tools(tmp_path):
     calls: list[str] = []

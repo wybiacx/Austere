@@ -286,7 +286,24 @@ class AgentRuntimeV2:
             output_store=self.tool_output_store,
             display_path_mapper=self.resource_resolver.display_uri_for_path,
             safety_reviewer=self._safety_reviewer,
+            execution_sandboxed=self._execution_sandboxed(tool_mode),
         )
+
+    @staticmethod
+    def _execution_sandboxed(tool_mode: str) -> bool:
+        """Whether first-party shell commands actually run inside the OS sandbox.
+
+        Requires BOTH sandbox tool-mode and an available backend — never trust
+        the mode alone, so a "mode says sandbox but no backend" host can never
+        get the permissive sandbox review profile without real confinement.
+        Reaching here means the execution provider already constructed (POSIX,
+        fail-closed), so the lazy posix import is safe.
+        """
+        if tool_mode != "sandbox":
+            return False
+        from austere.core.tools.implementations.shell.posix import sandbox_backend_available
+
+        return sandbox_backend_available()
 
     def _build_safety_reviewer(self) -> CommandSafetyReviewer:
         # Lazy factory: config resolution AND client construction both happen

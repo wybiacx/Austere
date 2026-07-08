@@ -23,7 +23,9 @@ def read_file(file_path: str, offset: int = 0, limit: int = -1) -> str:
         offset = 1
 
     try:
-        safe_path = _resolve(file_path, allow_readonly=True, resource_capability=ResourceCapability.READ_TEXT)
+        safe_path = _resolve(
+            file_path, allow_readonly=True, require_in_scope=False, resource_capability=ResourceCapability.READ_TEXT
+        )
     except PermissionError as e:
         return f"Error: {e}"
     display_path = _display_path_for_resource(safe_path, file_path)
@@ -66,7 +68,9 @@ def list_directory(path: str = ".", depth: int = 1) -> str:
         return "Error: depth must be between 1 and 3"
 
     try:
-        safe_path = _resolve(path, allow_readonly=True, resource_capability=ResourceCapability.LIST)
+        safe_path = _resolve(
+            path, allow_readonly=True, require_in_scope=False, resource_capability=ResourceCapability.LIST
+        )
     except PermissionError as e:
         return f"Error: {e}"
     display_path = _display_path_for_resource(safe_path, path)
@@ -120,7 +124,9 @@ def file_info(file_path: str) -> str:
         file_path: Absolute path, workspace-relative path, or supported austere:// resource URI.
     """
     try:
-        safe_path = _resolve(file_path, allow_readonly=True, resource_capability=ResourceCapability.METADATA)
+        safe_path = _resolve(
+            file_path, allow_readonly=True, require_in_scope=False, resource_capability=ResourceCapability.METADATA
+        )
     except PermissionError as e:
         return f"Error: {e}"
     display_path = _display_path_for_resource(safe_path, file_path)
