@@ -381,6 +381,15 @@ gVisor/VM —— 摩擦大增，与"低摩擦默认模式"冲突。**倾向不�
 > 与初稿的差异：初稿把网络 allowlist 列"第一刚需"并建议先行；本次 review 按"能力第一"把它
 > 移出活跃计划（威胁模型门控、见 §7），P0 分两步先行。
 
+### 5.1 实施进度（2026-07-08，commit `2e9b8c55`）
+
+| 路线步 | 状态 | 落地要点 |
+|---|---|---|
+| 1（P0 第一步） | **已落地**（1a 审计滚动进行） | `ToolExecutor.execution_sandboxed`（取真实 toolset 态：sandbox 且 backend 可用，非 MCP 染色的 effective mode）；`bash`/`shell` 沙箱内命令走**收窄剖面**——本地编辑/测试/构建/锁定依赖重装为 `safe`，装新包 / git 状态变更 / workspace 外及 `/tmp` 删除 / 界内大规模破坏 / 离机外泄为 `uncertain`/`dangerous`；复用 `safe_by_review`，`should_auto_approve` 不动。 |
+| 2（P0.5） | **已落地** | `_resolve(require_in_scope=False)` + `is_path_in_scope`（失败关闭）；读放行、读写越界经 `resolve_out_of_scope_risk` → `DANGEROUS`（人工；`auto` 仍自动）；越界写 `UNTRACKED`（不记 rollback、不留旧字节、diff-less 结果）；`preflight_write`/`preflight_update` 只校验纯参数，审批前不向模型泄露文件派生内容（相等性 oracle / 失配片段 / 匹配计数），人类仍经 `ToolPreview` 看完整 diff。 |
+| 3（P0 第二步） | **部分落地** | per-call `sandbox=false` 逃逸入口已落地（`DANGEROUS`、永不 LLM-safe-auto、真实工具参数非 resolver-only），host 剖面「发布/离机永不 safe」已收窄到真外泄；**反应式逃逸循环（撞沙箱失败 → 裁决 → 放宽重跑）暂缓**——OS 沙箱 deny 的可靠自动识别不成立，故不做启发式，仅保留主动逃逸。 |
+| 4（翻默认） | **推迟** | `--tool-mode` 默认维持 `host`；4b 无后端 fail-closed 错误已可执行并指向 `--tool-mode host`。按决策待手感验证后再翻。 |
+
 ## 6. 决策状态
 
 ### 已由 §1.1 优先级定的（本次 review）

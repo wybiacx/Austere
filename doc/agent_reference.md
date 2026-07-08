@@ -447,6 +447,31 @@ validation, resource URI resolution, read-only roots, and workspace containment,
 shared JSON/glob/path formatting helpers. New filesystem path behavior should
 flow through `paths._resolve()` rather than tool-specific absolute-path checks.
 
+Filesystem tools are in-process Python I/O and never pass through the OS
+sandbox, so out-of-workspace access is gated at the tool layer instead (both
+tool modes, consistently). `paths._resolve(require_in_scope=False)` returns the
+real out-of-workspace path rather than raising (the read-only tool-output-store
+guard is unchanged — it still refuses writes). The pure predicate
+`is_path_in_scope(path, state)` mirrors `_resolve`'s resolution (relative paths
+join the first workspace, then realpath, then inside-check; `..` escapes are
+classified correctly; resource URIs are in-scope) and fails closed on any
+exception, so it is safe to call from a risk resolver. Read tools
+(`read_file`/`list_directory`/`file_info`/`find_files`/search) resolve
+out-of-scope targets and return their contents (READS_FS, auto-approved in
+fs_auto). Read *and* write tools bind `resolve_out_of_scope_risk`, which
+escalates an out-of-workspace `file_path`/`path` to `DANGEROUS` so it needs
+manual approval — except `auto` mode, which still auto-approves DANGEROUS by
+design. Out-of-scope writes are deliberately **not** content-tracked: they
+record no rollback mutation (the target's prior bytes are never persisted into
+the run store just because a write was approved) and return a diff-less
+`UNTRACKED` summary, which `/rollback` reports as a non-auto-reversible unknown
+side effect. Their pre-approval preview/preflight never leaks file-derived
+content to the model: `preflight_write`/`preflight_update` validate pure
+arguments only (no file read, so no equality oracle / mismatch snippet / match
+count reaches the LLM via a `status=="invalid"` tool result), while the human
+still sees the full line-numbered diff in the approval-only `ToolPreview`
+channel.
+
 Mutating tools may expose a read-only `preview(name, args)` hook returning a
 `ToolPreview`. `ToolExecutor` attaches it before the approval prompt on a
 best-effort basis. The filesystem provider implements previews for
@@ -469,8 +494,17 @@ servers, DBs, proxies); external hosts are reachable too. Controlled network (a
 domain allowlist) is a separate, later piece; see
 `doc/sandbox_default_mode_plan.md`. Backend selection is fail-closed — with no
 available backend the bash tool configuration fails instead of silently
-degrading. Resuming a sandbox-mode run on a host without a backend fails the
-same way by design.
+degrading (the error points the user at `--tool-mode host`). Resuming a
+sandbox-mode run on a host without a backend fails the same way by design.
+
+`bash` exposes a per-call escape: `sandbox=false` runs that one command outside
+the sandbox with host permissions (to write outside the workspace, install
+global tools, or touch system state). It resolves to `DANGEROUS` (manual
+approval, danger-styled; `auto` mode still auto-approves) and can never be
+LLM-safe-auto — `_should_safety_review` skips the reviewer for `sandbox=false`,
+so an escape can never be waved through as `safe`. The `sandbox` argument is a
+real tool parameter (not resolver-only), so it reaches the toolset rather than
+being stripped before invocation.
 
 The bash/shell command blocklist keeps only the hard red line: irreversible
 disk/boot destruction, privilege escalation, fork bombs, mount/chroot, and
@@ -495,6 +529,25 @@ Approval mode is a `PolicySet` field with four tiers cycled by Shift+Tab:
 safety review (`CommandSafetyReviewer`) over execution-tool invocations that
 carry a `command` argument and reach `REQUIRE_APPROVAL` without a policy
 auto-approval (bash prefix `ALLOW` rules win earlier and skip the review).
+
+The reviewer runs one of two profiles. A first-party `bash`/`shell` command
+that is actually confined by the sandbox is reviewed with a **narrowed**
+profile; everything else uses the host profile. Confinement is decided by
+`ToolExecutor.execution_sandboxed`, derived from the real toolset state
+(configured sandbox mode *and* an available backend — never the MCP-tinted
+effective mode) and never applied to a non-first-party tool or an escaped
+(`sandbox=false`) command. Because the OS sandbox physically confines writes to
+the workspace, runtime dir, and `/tmp`, the narrowed profile treats local
+edits, project tests/builds, and reinstalling the project's own locked deps
+(`npm ci`, `pip install -r`, `pip install -e .`, poetry/cargo/go build) as
+`safe`, while installing a *new* package, VCS state changes (`git
+add`/`commit`/`push`, including compound `... && git commit` forms),
+out-of-workspace or shared-`/tmp` deletes, in-bounds mass destruction, and
+off-machine exfiltration stay `uncertain`/`dangerous`. The host profile is
+stricter (ordinary `push`/install are `uncertain`, only genuine exfiltration is
+`dangerous`). The narrowing changes only the `safe` threshold; the
+verdict-to-action mapping below is identical. This reuses the existing
+`safe_by_review` auto-approval path, so `should_auto_approve` is untouched.
 
 The reviewer treats the command text as untrusted adversarial input (the agent
 authored it; `explanation`/`prefix` can lie) and returns a strict-JSON verdict
