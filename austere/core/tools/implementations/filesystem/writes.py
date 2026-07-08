@@ -63,10 +63,11 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
         # Out-of-scope write: execute it (already gated by DANGEROUS approval)
         # but record NO content-based rollback — approving the write is not
         # consent to persist the target's prior bytes into the run store.
+        # Use _atomic_write (temp file + os.replace) so a mid-write failure
+        # (encoding error, ENOSPC) never truncates the target: there is no
+        # rollback for an UNTRACKED write, so it must not clobber on failure.
         try:
-            os.makedirs(os.path.dirname(safe_path) or ".", exist_ok=True)
-            with open(safe_path, "w", encoding=encoding) as f:
-                f.write(content)
+            _atomic_write(safe_path, content, encoding=encoding)
         except Exception as e:
             return f"Error writing file: {e}"
         return _untracked_write_result(f"Successfully wrote {len(content)} chars to {display_path}", display_path)

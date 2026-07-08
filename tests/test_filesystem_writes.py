@@ -371,3 +371,22 @@ def test_out_of_scope_update_result_excludes_diff_and_old_content(tmp_path):
     assert "SECRET_CONTEXT_LINE" not in result.text
     assert "ANOTHER_SECRET" not in result.text
     assert "outside the workspace; not auto-reversible" in result.text
+
+
+def test_out_of_scope_write_failure_does_not_truncate_target(tmp_path):
+    # An out-of-scope write is UNTRACKED (no rollback), so a mid-write failure
+    # must not clobber the target: it writes atomically (temp + rename), leaving
+    # the original intact. A non-encodable char under a strict encoding fails
+    # during the write; with raw open("w") the file would already be truncated.
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    configure(mode="host", workspace=[str(ws)])
+    outside = tmp_path / "cfg.txt"
+    outside.write_text("ORIGINAL_CONTENT\n", encoding="utf-8")
+
+    result = write_file(str(outside), "héllo\n", encoding="ascii")
+
+    assert isinstance(result, str) and result.startswith("Error writing file")
+    # Original bytes survive; no leftover temp file next to the target.
+    assert outside.read_text(encoding="utf-8") == "ORIGINAL_CONTENT\n"
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".austere_tmp_")] == []
