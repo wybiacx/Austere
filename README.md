@@ -148,7 +148,7 @@ uv run --project path/to/Austere austere
 
 host 模式默认启用：
 
-- **filesystem** — read / write / update / preview / find / list / grep / file_info。path 参数支持绝对路径、相对第一个 workspace 的路径和 `austere://` resource URI；`write_file` / `update_file` 属于 `WRITES_FS`，需审批并记录可 rollback 的 workspace mutation。
+- **filesystem** — read / write / update / find / list / grep / file_info。path 参数支持绝对路径、相对第一个 workspace 的路径和 `austere://` resource URI；`write_file` / `update_file` 属于 `WRITES_FS`，需审批并记录可 rollback 的 workspace mutation。
 - **git（只读）** — `git_status` / `git_log` / `git_diff` / `git_show` / `git_refs`。
 - **执行** — POSIX `bash` / Windows `shell`，支持 `run_in_background` 与配套 `*_output` / `*_kill`。
 - **safe / skill / task** — `web_search`；按需加载 skill 指令手册；每 run 任务列表。
