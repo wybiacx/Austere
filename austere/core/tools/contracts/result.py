@@ -81,6 +81,14 @@ class ToolResult:
     filesystem_effect: FilesystemEffect | None = None
     termination: ToolTermination | None = None
     provider_metadata: dict[str, Any] = field(default_factory=dict)
+    # Human-facing diff of a mutating tool's change (unified diff), for TUI
+    # rendering only. Deliberately kept OUT of the LLM projection (never read by
+    # tool_observation_to_llm_message) — the diff is redundant noise for the
+    # model, which authored the edit and does not need it echoed back — but IS
+    # persisted (history observation + journal record + completed event) so live
+    # and resume/replay both show the change. Empty when there is no diff (new
+    # file, out-of-scope write).
+    display_diff: str = ""
     # Control-flow request: stop the current tool batch after this call; the
     # tool node cancels the remaining calls in the batch. Transient — consumed
     # within the batch and intentionally not persisted by the snapshot codec.

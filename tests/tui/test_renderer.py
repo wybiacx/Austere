@@ -90,6 +90,30 @@ def test_replay_uses_tool_renderer_quiet_results(recording_console):
     assert "tool · read_file" not in output
 
 
+def test_history_replay_renders_update_file_display_diff(recording_console):
+    # History-backed replay pulls the diff from the persisted result.display_diff
+    # (the result text is diff-less), so a resumed run still shows the change.
+    history = HistoryStore()
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="update_file",
+            arguments={"file_path": "x.py", "old_string": "old", "new_string": "new"},
+            result=ToolResult(
+                status="ok",
+                text="Successfully updated x.py: 3 -> 3 chars",
+                display_diff="--- x.py (before)\n+++ x.py (after)\n@@ -1 +1 @@\n-old\n+new",
+            ),
+        )
+    )
+
+    print_run_replay(build_replay_view(history))
+
+    output = recording_console.export_text()
+    assert "- old" in output
+    assert "+ new" in output
+
+
 def test_replay_uses_tool_renderer_for_bash_output(recording_console):
     history = HistoryStore()
     history.append_tool_observation(

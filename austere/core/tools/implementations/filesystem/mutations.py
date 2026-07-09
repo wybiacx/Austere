@@ -88,12 +88,13 @@ def _created_parent_dirs(safe_path: str) -> tuple[str, ...]:
     return tuple(created)
 
 
-def _tracked_tool_result(text: str) -> ToolResult:
+def _tracked_tool_result(text: str, display_diff: str = "") -> ToolResult:
     return ToolResult(
         status="ok",
         text=text,
         data=text,
         filesystem_effect=FilesystemEffect(FilesystemEffectKind.TRACKED),
+        display_diff=display_diff,
     )
 
 

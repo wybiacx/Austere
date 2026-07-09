@@ -6,7 +6,6 @@ from austere.core.tools.implementations.filesystem.writes import (
     preflight_update,
     preflight_write,
     preview_update,
-    preview_update_file,
     preview_write,
     update_file,
     write_file,
@@ -24,7 +23,7 @@ def test_write_file_writes_absolute_path_and_reports_chars(tmp_path):
     result = write_file(str(target), "hé\n")
 
     assert target.read_text(encoding="utf-8") == "hé\n"
-    assert "Successfully wrote 3 chars" in result
+    assert "Successfully wrote 3 chars" in result.text
 
 
 def test_write_file_resolves_relative_plain_paths_against_workspace(tmp_path):
@@ -33,10 +32,10 @@ def test_write_file_resolves_relative_plain_paths_against_workspace(tmp_path):
     result = write_file("note.txt", "hello\n")
 
     assert (tmp_path / "note.txt").read_text(encoding="utf-8") == "hello\n"
-    assert "Successfully wrote 6 chars" in result
+    assert "Successfully wrote 6 chars" in result.text
 
 
-def test_update_file_replaces_exact_text_and_returns_diff(tmp_path):
+def test_update_file_replaces_exact_text_and_returns_diffless_summary(tmp_path):
     _use_host_workspace(tmp_path)
     target = tmp_path / "note.txt"
     target.write_text("hello\nworld\n", encoding="utf-8")
@@ -44,11 +43,15 @@ def test_update_file_replaces_exact_text_and_returns_diff(tmp_path):
     result = update_file(str(tmp_path / "note.txt"), "hello", "hi")
 
     assert target.read_text(encoding="utf-8") == "hi\nworld\n"
-    assert "Successfully updated" in result
-    assert "---" in result
-    assert "+++" in result
-    assert "-hello" in result
-    assert "+hi" in result
+    # LLM-visible text is a diff-less summary (char-count delta, no unified diff).
+    assert "Successfully updated" in result.text
+    assert "chars" in result.text
+    assert "---" not in result.text
+    assert "+++" not in result.text
+    assert "-hello" not in result.text
+    # The diff lives on the separate, persisted, LLM-hidden display_diff channel.
+    assert "-hello" in result.display_diff
+    assert "+hi" in result.display_diff
 
 
 def test_update_file_resolves_relative_plain_paths_against_workspace(tmp_path):
@@ -59,8 +62,8 @@ def test_update_file_resolves_relative_plain_paths_against_workspace(tmp_path):
     result = update_file("note.txt", "hello", "hi")
 
     assert target.read_text(encoding="utf-8") == "hi\n"
-    assert "Successfully updated" in result
-    assert str(target) in result
+    assert "Successfully updated" in result.text
+    assert str(target) in result.text
 
 
 def test_update_file_multiple_matches_without_replace_all_is_error(tmp_path):
@@ -84,7 +87,7 @@ def test_update_file_replace_all_replaces_all_occurrences(tmp_path):
     result = update_file(str(tmp_path / "note.txt"), "same", "changed", replace_all=True)
 
     assert target.read_text(encoding="utf-8") == "changed\nchanged\n"
-    assert "replaced 2 occurrence(s)" in result
+    assert "replaced 2 occurrence(s)" in result.text
 
 
 def test_update_file_rejects_empty_old_string(tmp_path):
@@ -123,46 +126,6 @@ def test_update_file_writes_atomically_preserving_mode(tmp_path):
     assert target.read_text(encoding="utf-8") == "hi\n"
     assert target.stat().st_mode == mode_before
     assert [p.name for p in tmp_path.iterdir()] == ["note.txt"]
-
-
-def test_preview_update_file_returns_diff_without_writing(tmp_path):
-    _use_host_workspace(tmp_path)
-    target = tmp_path / "note.txt"
-    target.write_text("alpha\nbeta\n", encoding="utf-8")
-
-    result = preview_update_file(str(tmp_path / "note.txt"), "alpha", "ALPHA")
-
-    assert target.read_text(encoding="utf-8") == "alpha\nbeta\n"
-    assert "Preview update" in result
-    assert "-alpha" in result
-    assert "+ALPHA" in result
-
-
-def test_preview_update_file_resolves_relative_plain_paths_without_writing(tmp_path):
-    _use_host_workspace(tmp_path)
-    target = tmp_path / "note.txt"
-    target.write_text("alpha\n", encoding="utf-8")
-
-    result = preview_update_file("note.txt", "alpha", "ALPHA")
-
-    assert target.read_text(encoding="utf-8") == "alpha\n"
-    assert "Preview update" in result
-    assert str(target) in result
-    assert "-alpha" in result
-    assert "+ALPHA" in result
-
-
-def test_preview_update_file_mismatch_returns_hint_without_writing(tmp_path):
-    _use_host_workspace(tmp_path)
-    target = tmp_path / "note.txt"
-    target.write_text("def hello():\n    return 1\n", encoding="utf-8")
-
-    result = preview_update_file(str(tmp_path / "note.txt"), "def  hello():", "def hi():")
-
-    assert target.read_text(encoding="utf-8") == "def hello():\n    return 1\n"
-    assert "old_string not found" in result
-    assert "Hint:" in result
-    assert "closest existing text is line 1" in result
 
 
 def test_preview_update_reports_match_count_and_diff(tmp_path):

@@ -17,6 +17,13 @@ def _event(kind: EventKind, *, node_id: str = "llm", **payload) -> Event:
     return Event(run_id="run-1", step_id="step-1", node_id=node_id, kind=kind, payload=payload)
 
 
+# update_file result text is diff-less now; the diff rides the completed event
+# as result.display_diff, which is what the renderer shows on the unsuppressed
+# (auto-approved / replay) path.
+_UPDATE_SUMMARY = "Successfully updated x.py: 3 -> 3 chars"
+_UPDATE_DIFF = "--- x.py (before)\n+++ x.py (after)\n@@ -1 +1 @@\n-old\n+new"
+
+
 def test_text_delta_feeds_display(recording_console):
     on_event_v2(_event(EventKind.TEXT_DELTA, text="hello"))
     dm = v2_display.get_display()
@@ -709,7 +716,8 @@ def test_update_file_completed_suppresses_diff_after_approval_preview(recording_
             name="update_file",
             arguments=arguments,
             status="ok",
-            text="Successfully updated x.py: 3 -> 3 chars\n--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new",
+            text=_UPDATE_SUMMARY,
+            display_diff=_UPDATE_DIFF,
         )
     )
 
@@ -722,7 +730,6 @@ def test_update_file_completed_suppresses_diff_after_approval_preview(recording_
 
 def test_update_file_completed_suppression_is_consumed_once(recording_console):
     arguments = {"file_path": "x.py", "old_string": "old", "new_string": "new"}
-    result_text = "Successfully updated x.py: 3 -> 3 chars\n--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new"
     suppress_next_write_result_detail("update_file", arguments)
 
     on_event_v2(
@@ -731,7 +738,8 @@ def test_update_file_completed_suppression_is_consumed_once(recording_console):
             name="update_file",
             arguments=arguments,
             status="ok",
-            text=result_text,
+            text=_UPDATE_SUMMARY,
+            display_diff=_UPDATE_DIFF,
         )
     )
     recording_console.export_text(clear=True)
@@ -741,7 +749,8 @@ def test_update_file_completed_suppression_is_consumed_once(recording_console):
             name="update_file",
             arguments=arguments,
             status="ok",
-            text=result_text,
+            text=_UPDATE_SUMMARY,
+            display_diff=_UPDATE_DIFF,
         )
     )
 
@@ -761,7 +770,8 @@ def test_update_file_completed_suppression_resets_for_replay(recording_console):
             name="update_file",
             arguments=arguments,
             status="ok",
-            text="Successfully updated x.py: 3 -> 3 chars\n--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new",
+            text=_UPDATE_SUMMARY,
+            display_diff=_UPDATE_DIFF,
         )
     )
 
@@ -790,7 +800,6 @@ def test_update_file_completed_error_ignores_suppression(recording_console):
 
 def test_update_file_completed_error_consumes_suppression(recording_console):
     arguments = {"file_path": "x.py", "old_string": "old", "new_string": "new"}
-    result_text = "Successfully updated x.py: 3 -> 3 chars\n--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new"
     suppress_next_write_result_detail("update_file", arguments)
 
     on_event_v2(
@@ -809,7 +818,8 @@ def test_update_file_completed_error_consumes_suppression(recording_console):
             name="update_file",
             arguments=arguments,
             status="ok",
-            text=result_text,
+            text=_UPDATE_SUMMARY,
+            display_diff=_UPDATE_DIFF,
         )
     )
 

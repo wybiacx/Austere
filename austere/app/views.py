@@ -176,6 +176,7 @@ class ReplayToolResult:
     provider: str = ""
     risk: str = ""
     status_detail: str = ""
+    display_diff: str = ""
 
 
 @dataclass(frozen=True)
@@ -550,6 +551,7 @@ def _build_history_replay_view(
                         provider=record.provider if record is not None else "",
                         risk=record.risk.value if record is not None and record.risk is not None else "",
                         status_detail=record.status.value if record is not None else "",
+                        display_diff=observation.result.display_diff,
                     ),
                 )
             )
@@ -830,6 +832,11 @@ def _tool_result_payload(result) -> dict[str, Any]:
     provider_metadata = getattr(result, "provider_metadata", None)
     if provider_metadata:
         payload["provider_metadata"] = provider_metadata
+    display_diff = getattr(result, "display_diff", "")
+    if display_diff:
+        # Mirror the live completed event so synthetic replay events (events
+        # missing) render the same diff as event-backed replay.
+        payload["display_diff"] = display_diff
     return payload
 
 
@@ -866,6 +873,7 @@ def _replay_tool_entry_from_record(record: ToolInvocationRecord) -> ReplayToolRe
         provider=record.provider,
         risk=record.risk.value if record.risk is not None else "",
         status_detail=record.status.value,
+        display_diff=result.display_diff if result is not None else "",
     )
 
 

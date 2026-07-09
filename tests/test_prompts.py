@@ -192,7 +192,6 @@ def test_filesystem_write_instruction_includes_expected_guidance():
     assert "Filesystem write guidance" in content
     assert "write_file" in content
     assert "update_file" in content
-    assert "preview_update_file" in content
     assert "echo >" in content
     assert "heredocs" in content
     assert "`austere://memory/...`, use Markdown `.md` files" in content

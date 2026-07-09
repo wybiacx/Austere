@@ -674,6 +674,7 @@ def _encode_tool_result(result: ToolResult) -> dict[str, Any]:
         "filesystem_effect": _encode_filesystem_effect(result.filesystem_effect),
         "termination": _encode_tool_termination(result.termination),
         "provider_metadata": _encode_value(result.provider_metadata),
+        "display_diff": result.display_diff,
     }
 
 
@@ -694,6 +695,7 @@ def _decode_tool_result(data: dict[str, Any]) -> ToolResult:
             data.get("termination") if isinstance(data.get("termination"), dict) else None
         ),
         provider_metadata=_decode_value(data.get("provider_metadata", {})) or {},
+        display_diff=str(data.get("display_diff", "")),
     )
 
 

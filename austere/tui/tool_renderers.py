@@ -41,9 +41,12 @@ class ToolRenderContext:
     display_arguments: dict[str, Any] = field(default_factory=dict)
     status: str = ""
     result_text: str = ""
-    # 审批阶段由 ToolInvocation.preview 透传的只读预览（带真实行号 diff）。
-    # 仅审批路径有值；timeline 渲染（from_payload）始终为 None。
+    # 审批阶段的只读预览（带真实行号 diff），由 ToolInvocation.preview 透传；
+    # 仅审批渲染用（render_approval_detail），结果/replay 渲染不用它。可能为 None。
     preview: Any = None
+    # 结果阶段展示 diff：来自 completed 事件 payload 的 display_diff（源自
+    # result.display_diff，已持久化），供 live 与 replay 渲染写后 diff。
+    display_diff: str = ""
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> ToolRenderContext:
@@ -59,6 +62,7 @@ class ToolRenderContext:
             display_arguments=display_args,
             status=str(payload.get("status", "") or ""),
             result_text=str(payload.get("text", "") or ""),
+            display_diff=str(payload.get("display_diff", "") or ""),
         )
 
     @property
@@ -238,6 +242,16 @@ class WriteFileRenderer(ToolRenderer):
             return _result_block("write_file", ctx.status, ctx.result_text, kind="error")
         path = str(ctx.arguments_for_display.get("file_path", "?"))
         head = status_line("ok", "write_file", extra=path)
+        # Overwriting an existing file: the completed event carries the execution
+        # -time diff (result.display_diff), so show the compact diff instead of
+        # the whole new file. A new file has no "before" (empty display_diff), so
+        # it falls through to the full-content view below.
+        if ctx.display_diff:
+            return Group(
+                head,
+                Text(""),
+                left_ruled(_render_review_diff(ctx.display_diff, lang=_guess_lang(path)), rule_style="left_rule.tool"),
+            )
         content = ctx.arguments.get("content")
         if not isinstance(content, str) or not content.strip():
             return head
@@ -291,20 +305,18 @@ class UpdateFileRenderer(ToolRenderer):
         if ctx.status != "ok":
             return _result_block("update_file", ctx.status, ctx.result_text, kind="error")
         path = str(ctx.arguments_for_display.get("file_path", "?"))
-        return _render_update_diff_result("update_file", path, ctx.result_text)
-
-
-class PreviewUpdateFileRenderer(ToolRenderer):
-    name = "preview_update_file"
-
-    def render_call(self, ctx):
-        path = str(ctx.arguments_for_display.get("file_path", "?"))
-        return _tool_head(self.name, path)
-
-    def render_result(self, ctx):
-        if ctx.status != "ok":
-            return _result_block("preview_update_file", ctx.status, ctx.result_text, kind="error")
-        return None
+        # The result text is diff-less now; the execution-time diff rides the
+        # completed event as result.display_diff, so live and replay both show it.
+        # After a human approval the result detail is suppressed to a status line
+        # (the approval panel already showed the diff).
+        head = status_line("ok", "update_file", extra=path)
+        if not ctx.display_diff:
+            return head
+        return Group(
+            head,
+            Text(""),
+            left_ruled(_render_review_diff(ctx.display_diff, lang=_guess_lang(path)), rule_style="left_rule.tool"),
+        )
 
 
 # ── execution ────────────────────────────────────────────────────────────────
@@ -888,7 +900,6 @@ def _register_builtins() -> None:
         RgRenderer(),
         FileInfoRenderer(),
         WriteFileRenderer(),
-        PreviewUpdateFileRenderer(),
         UpdateFileRenderer(),
         RunBashRenderer(),
         BashAliasRenderer(),
@@ -1075,19 +1086,6 @@ def _result_block(
             parts.append(Text(f"… {omitted} more line(s)", style="muted"))
 
     return Group(head, Text(""), left_ruled(Group(*parts), rule_style=rule_style))
-
-
-def _render_update_diff_result(name: str, path: str, result_text: str):
-    head = status_line("ok", name, extra=path)
-    parts = result_text.split("\n", 1)
-    diff_text = parts[1] if len(parts) > 1 else ""
-    if not diff_text.strip() or diff_text.strip() == "(no textual diff)":
-        return head
-    return Group(
-        head,
-        Text(""),
-        left_ruled(_render_review_diff(diff_text, lang=_guess_lang(path)), rule_style="left_rule.tool"),
-    )
 
 
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")

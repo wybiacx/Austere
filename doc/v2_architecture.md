@@ -217,16 +217,15 @@ find_files
 list_directory
 rg (ripgrep 在场) 或 grep
 file_info
-preview_update_file
 write_file
 update_file
 ```
 
-默认风险分级中，`read_file` / `find_files` / `list_directory` / 文本搜索工具 / `file_info` / `preview_update_file` 是 `READS_FS`，`write_file` / `update_file` 是 `WRITES_FS`。文本搜索工具在 provider 组装时二选一：ripgrep 在 `PATH` 上时注册 `rg`（ripgrep 引擎，默认尊重 `.gitignore`，rg 原生参数 `glob`/`file_type`/`fixed_strings`/`no_ignore`/`hidden`），否则注册纯 Python 的 `grep`（`include`/`exclude`/`literal`），对应的 read-search instruction 也随之切换。filesystem path 参数接受绝对路径、相对第一个 workspace 解析的 workspace-relative path，以及受支持的 `austere://` resource URI。两种工具模式的 filesystem 语义已统一为 workspace 作用域（sandbox 不再用私有临时目录）：所有普通路径都会经过 realpath 和 workspace/read-only root containment 校验。工具 schema 使用统一基础描述 `Absolute path, workspace-relative path, or supported austere:// resource URI.`，并追加 file/directory/file-or-directory 的目标类型语义，避免 LLM 丢失参数用途。
+默认风险分级中，`read_file` / `find_files` / `list_directory` / 文本搜索工具 / `file_info` 是 `READS_FS`，`write_file` / `update_file` 是 `WRITES_FS`。文本搜索工具在 provider 组装时二选一：ripgrep 在 `PATH` 上时注册 `rg`（ripgrep 引擎，默认尊重 `.gitignore`，rg 原生参数 `glob`/`file_type`/`fixed_strings`/`no_ignore`/`hidden`），否则注册纯 Python 的 `grep`（`include`/`exclude`/`literal`），对应的 read-search instruction 也随之切换。filesystem path 参数接受绝对路径、相对第一个 workspace 解析的 workspace-relative path，以及受支持的 `austere://` resource URI。两种工具模式的 filesystem 语义已统一为 workspace 作用域（sandbox 不再用私有临时目录）：所有普通路径都会经过 realpath 和 workspace/read-only root containment 校验。工具 schema 使用统一基础描述 `Absolute path, workspace-relative path, or supported austere:// resource URI.`，并追加 file/directory/file-or-directory 的目标类型语义，避免 LLM 丢失参数用途。
 
 filesystem implementation 保持 `toolset.py` 作为 public facade 和 per-provider state binder，具体职责拆分到 `state.py`（mode/workspace/resource state）、`paths.py`（路径校验、resource URI、read-only roots、workspace containment）、`reads.py`（`read_file` / `list_directory` / `file_info`）、`search.py`（`find_files` / `grep` / `ripgrep`）、`replace.py`（exact replace 准备和 diff）、`mutations.py`（snapshot、atomic write、rollback mutation recording）、`writes.py`（write/update/preview/preflight）和 `common.py`（JSON/glob/path formatting helper）。新增路径行为应集中修改 `paths._resolve()`，不要在单个工具入口再加绝对路径预检。
 
-`preview_update_file` 和 `update_file` 的契约都是 `file_path`、`old_string`、`new_string` 加可选 `replace_all`，在文件中查找 `old_string` 并替换为 `new_string`。`replace_all` 为 true 时替换所有出现；为 false 时，0 匹配会拒绝并用 `Hint:` 指导纠正，多次匹配也会拒绝并提示开启 `replace_all`。`preview_update_file` 只返回 diff；`update_file` 校验通过后执行替换并原子写入，保留文件权限。
+`update_file` 的契约是 `file_path`、`old_string`、`new_string` 加可选 `replace_all`，在文件中查找 `old_string` 并替换为 `new_string`。`replace_all` 为 true 时替换所有出现；为 false 时，0 匹配会拒绝并用 `Hint:` 指导纠正，多次匹配也会拒绝并提示开启 `replace_all`。校验通过后执行替换并原子写入，保留文件权限。返回给 LLM 的是 diff-less 摘要（diff 对模型是冗余内容——模型自己写的 `old_string`/`new_string`，无需回显）；执行时的 unified diff 走 `ToolResult.display_diff`（不进 LLM 投影，但随 result / completed 事件持久化，供 live 与 replay 渲染）。
 
 ## First-party Providers
 
@@ -321,7 +320,7 @@ Rollback checkpoint 是面向用户撤销的独立时间线，不是 graph resum
 - `CONTENT`：不渲染，避免重复打印。
 - `RUN_PAUSED` / `RUN_COMPLETED`：收尾 streaming display。
 
-Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果默认静默；`preview_update_file`、`write_file`、`update_file`、`bash`、兼容名 `run_bash`、以及 Windows `shell` 在 approval/result 阶段有专门渲染。`write_file` / `update_file` 的审批渲染优先消费 `ToolInvocation.preview`（`ToolExecutor` 审批前经 provider `preview()` 钩子附加的只读 `ToolPreview`，仅审批期存在、不进快照），把基于真实文件的 diff 渲染成带行号的 GitHub 风格 review（删除暗红底、新增暗绿底、字体原色）；没有 preview 时回退到参数级 diff（标注 “no file context”，直接对比 `old_string` 和 `new_string`）。`preview_update_file` 是普通 READS_FS 工具，result 阶段展示它返回的 diff。预览与执行复用同一套校验/diff 逻辑，保证审批所见即执行所做。
+Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果默认静默；`write_file`、`update_file`、`bash`、兼容名 `run_bash`、以及 Windows `shell` 在 approval/result 阶段有专门渲染。`write_file` / `update_file` 的**审批**渲染优先消费 `ToolInvocation.preview`（`ToolExecutor` 审批前经 provider `preview()` 钩子附加的只读 `ToolPreview`，仅审批期存在、不进快照），把基于真实文件的 diff 渲染成带行号的 GitHub 风格 review（删除暗红底、新增暗绿底、字体原色）；没有 preview 时回退到参数级 diff（标注 “no file context”，直接对比 `old_string` 和 `new_string`）。**结果**阶段的 diff 改由 `ToolResult.display_diff` 驱动（执行时计算、随 result / completed 事件持久化、不进 LLM 投影），live 与 replay 复用同一 renderer，因此自动审批下与 `--resume` 后都能看到写后 diff。`update_file` 返回给 LLM 的是 diff-less 摘要（避免把对模型冗余的 diff 塞进工具返回）。
 
 ## Bash sandbox
 

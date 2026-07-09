@@ -228,7 +228,6 @@ filesystem 工具在处理路径前先判断是否是 `austere://` URI。
 
 - `write_file`
 - `update_file`
-- `preview_update_file`
 - `preview_write`
 
 对 `austere://tool-output/...` 返回只读错误。
@@ -355,7 +354,7 @@ Filesystem：
 
 - `read_file` 支持 tool-output URI。
 - `grep` / `rg`、`file_info`、`list_directory`、`find_files` 支持 tool-output URI。
-- `write_file`、`update_file`、`preview_update_file` 拒绝 tool-output URI。
+- `write_file`、`update_file` 拒绝 tool-output URI。
 - 普通绝对路径行为保持兼容；workspace-relative path 相对第一个 workspace 解析（两种工具模式都以 workspace 为作用域）。
 
 Runtime：

@@ -34,7 +34,6 @@ _READ_ONLY_BATCH_TOOLS = frozenset(
         "rg",
         "find_files",
         "file_info",
-        "preview_update_file",
         "git_status",
         "git_log",
         "git_diff",
@@ -42,7 +41,7 @@ _READ_ONLY_BATCH_TOOLS = frozenset(
         "git_refs",
     }
 )
-_PATH_GROUP_TOOLS = frozenset({"read_file", "file_info", "preview_update_file"})
+_PATH_GROUP_TOOLS = frozenset({"read_file", "file_info"})
 _SUMMARY_ITEM_LIMIT = 5
 _TOOL_OUTPUT_BOX_LINES = 10
 _TOOL_OUTPUT_HEADER_LINES = 2

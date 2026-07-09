@@ -21,7 +21,6 @@ from austere.core.tools.implementations.filesystem.paths import (
     is_path_in_scope,
 )
 from austere.core.tools.implementations.filesystem.replace import (
-    _format_replace_result,
     _format_replace_summary,
     _prepare_replace,
     _unified_file_diff,
@@ -43,6 +42,30 @@ def _untracked_write_result(text: str, display_path: str) -> ToolResult:
         data=note,
         filesystem_effect=FilesystemEffect(FilesystemEffectKind.UNTRACKED, path=display_path),
     )
+
+
+def _write_display_diff(before, content: str, display_path: str, encoding: str) -> str:
+    """Execution-time unified diff for a write_file overwrite (human-facing only).
+
+    Empty for a new file (no "before"), an unchanged overwrite, or a binary/
+    undecodable target. Computed from the bytes actually read at execution, so
+    the diff reflects what was really written (no preflight/execute skew).
+    """
+    if not before.exists or before.content is None:
+        return ""
+    try:
+        existing = before.content.decode(encoding)
+    except (UnicodeDecodeError, LookupError):
+        return ""
+    if existing == content:
+        return ""
+    # Not truncated (-1), matching update_file's display_diff (replace.py). The
+    # diff is bounded in practice: the new content comes from the LLM's bounded
+    # output. The one unbounded case is overwriting a large existing file (the
+    # deletion side is the old file, not LLM output) — rare, and it only costs
+    # snapshot disk, never LLM tokens.
+    diff, _ = _unified_file_diff(existing, content, display_path, -1)
+    return diff
 
 
 def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | ToolResult:
@@ -92,6 +115,7 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
             text=text,
             data=text,
             filesystem_effect=FilesystemEffect(FilesystemEffectKind.MEMORY_MUTATION, path=display_path),
+            display_diff=_write_display_diff(before, content, display_path, encoding),
         )
 
     try:
@@ -108,20 +132,12 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
         return _rollback_tracking_failed_result("write_file", safe_path, e)
 
     text = f"Successfully wrote {len(content)} chars to {display_path}"
-    return _tracked_tool_result(text) if tracked else text
-
-
-def preview_update_file(
-    file_path: str,
-    old_string: str,
-    new_string: str,
-    replace_all: bool = False,
-) -> str:
-    """Preview an exact string replacement in an existing file without writing."""
-    prepared = _prepare_replace(file_path, old_string, new_string, replace_all)
-    if prepared.message:
-        return prepared.message
-    return _format_replace_result("Preview update", prepared)
+    display_diff = _write_display_diff(before, content, display_path, encoding)
+    # Always return a ToolResult so display_diff survives even on the untracked
+    # (no checkpoint) path — a plain str would be wrapped without it (local.py).
+    if tracked:
+        return _tracked_tool_result(text, display_diff)
+    return ToolResult(status="ok", text=text, data=text, display_diff=display_diff)
 
 
 def update_file(
@@ -130,7 +146,10 @@ def update_file(
     new_string: str,
     replace_all: bool = False,
 ) -> str | ToolResult:
-    """Replace an exact string in an existing file and return a unified diff.
+    """Replace an exact string in an existing file and return a short summary of the change.
+
+    The LLM-visible result is a diff-less summary (path + character-count delta);
+    the full unified diff travels on result.display_diff for TUI rendering only.
 
     Args:
         file_path: Absolute path, workspace-relative path, or supported austere:// resource URI.
@@ -170,7 +189,7 @@ def update_file(
 
     if _is_memory_resource_uri(file_path):
         _ensure_project_memory_index(prepared.safe_path, file_path)
-        text = _format_replace_result("Successfully updated", prepared)
+        text = _format_replace_summary("Successfully updated", prepared)
         return ToolResult(
             status="ok",
             text=text,
@@ -179,6 +198,7 @@ def update_file(
                 FilesystemEffectKind.MEMORY_MUTATION,
                 path=prepared.display_path or file_path,
             ),
+            display_diff=prepared.preview.diff,
         )
 
     try:
@@ -193,8 +213,16 @@ def update_file(
     except Exception as e:
         return _rollback_tracking_failed_result("update_file", prepared.safe_path, e)
 
-    text = _format_replace_result("Successfully updated", prepared)
-    return _tracked_tool_result(text) if tracked else text
+    # LLM-visible text is a diff-less summary: the model authored the change, so
+    # echoing the diff back to it is redundant noise in the tool result. The diff
+    # travels on result.display_diff — persisted but out of the LLM projection —
+    # so live and replay both render it. `prepared.preview.diff` is the execution
+    # -time diff (prepared re-read the file here), so it matches what was written.
+    text = _format_replace_summary("Successfully updated", prepared)
+    display_diff = prepared.preview.diff
+    if tracked:
+        return _tracked_tool_result(text, display_diff)
+    return ToolResult(status="ok", text=text, data=text, display_diff=display_diff)
 
 
 def preview_update(

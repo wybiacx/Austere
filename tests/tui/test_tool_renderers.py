@@ -51,7 +51,6 @@ def test_registry_returns_generic_for_unknown():
 def test_registry_finds_registered():
     assert get_renderer("read_file").name == "read_file"
     assert get_renderer("find_files").name == "find_files"
-    assert get_renderer("preview_update_file").name == "preview_update_file"
     assert get_renderer("update_file").name == "update_file"
     assert get_renderer("run_bash").name == "run_bash"
     assert get_renderer("bash").name == "bash"
@@ -132,20 +131,6 @@ def test_update_file_call_renders_path_without_args(recording_console):
     assert "path:" not in out
     assert "expected:" not in out
     assert "3" not in out
-
-
-def test_preview_update_file_call_renders_path_without_args(recording_console):
-    ctx = ToolRenderContext(
-        name="preview_update_file",
-        arguments={
-            "file_path": "src/main.rs",
-            "edits": [{"old_text": "a", "new_text": "b"}],
-        },
-    )
-    out = _render_to_text(recording_console, get_renderer("preview_update_file").render_call(ctx))
-    assert "tool · preview_update_file · src/main.rs" in out
-    assert "old_text" not in out
-    assert "new_text" not in out
 
 
 def test_list_directory_call_renders_depth_path(recording_console):
@@ -485,13 +470,13 @@ def test_update_file_approval_shows_preview_error(recording_console):
 
 
 def test_update_file_result_shows_diff(recording_console):
+    # Result text is diff-less; the diff rides the completed event as display_diff.
     ctx = ToolRenderContext(
         name="update_file",
         status="ok",
-        result_text=(
-            "Successfully updated /ws/x.py: 1 replacement(s), 10 -> 10 chars\n--- a\n+++ b\n@@ -1 +1 @@\n-foo\n+bar"
-        ),
+        result_text="Successfully updated /ws/x.py: 10 -> 10 chars",
         arguments={"file_path": "x.py", "old_string": "foo", "new_string": "bar"},
+        display_diff="--- a\n+++ b\n@@ -1 +1 @@\n-foo\n+bar",
     )
     out = _render_to_text(recording_console, get_renderer("update_file").render_result(ctx))
 
@@ -507,8 +492,9 @@ def test_update_file_result_shows_full_diff_without_truncation(recording_console
     ctx = ToolRenderContext(
         name="update_file",
         status="ok",
-        result_text=f"Successfully updated x.py\n--- x.py\n+++ x.py\n@@ -1 +1,60 @@\n{diff_body}",
+        result_text="Successfully updated x.py: 1 -> 60 chars",
         arguments={"file_path": "x.py", "old_string": "a", "new_string": "b"},
+        display_diff=f"--- x.py\n+++ x.py\n@@ -1 +1,60 @@\n{diff_body}",
     )
     out = _render_to_text(recording_console, get_renderer("update_file").render_result(ctx))
 
@@ -539,6 +525,7 @@ def test_update_file_approval_diff_is_not_truncated(recording_console):
 
 
 def test_write_file_result_without_approval_shows_full_content(recording_console):
+    # New file (no diff preview): still shows the full written content.
     content = "\n".join(f"row {i}" for i in range(60))
     ctx = ToolRenderContext(
         name="write_file",
@@ -554,6 +541,27 @@ def test_write_file_result_without_approval_shows_full_content(recording_console
     assert "more line(s)" not in out
 
 
+def test_write_file_result_shows_overwrite_diff_instead_of_full_content(recording_console):
+    # Overwriting an existing file on the auto-approved path: the completed event
+    # carries the execution-time diff (result.display_diff), so show the compact
+    # diff, not the whole new file.
+    content = "\n".join(f"row {i}" for i in range(60))
+    ctx = ToolRenderContext(
+        name="write_file",
+        status="ok",
+        result_text="Successfully wrote 300 chars to x.py",
+        arguments={"file_path": "x.py", "content": content},
+        display_diff="--- x.py (before)\n+++ x.py (after)\n@@ -1 +1 @@\n-old line\n+new line",
+    )
+    out = _render_to_text(recording_console, get_renderer("write_file").render_result(ctx))
+
+    assert "tool · write_file · ok" in out
+    assert "- old line" in out
+    assert "+ new line" in out
+    # The whole new file body is not dumped when a diff is available.
+    assert "row 59" not in out
+
+
 def test_write_file_approval_content_is_not_truncated(recording_console):
     content = "\n".join(f"row {i}" for i in range(60))
     ctx = ToolRenderContext(name="write_file", arguments={"file_path": "x.py", "content": content})
@@ -562,30 +570,6 @@ def test_write_file_approval_content_is_not_truncated(recording_console):
     assert "row 0" in out
     assert "row 59" in out
     assert "more line(s)" not in out
-
-
-def test_preview_update_file_result_is_quiet_on_ok():
-    ctx = ToolRenderContext(
-        name="preview_update_file",
-        status="ok",
-        result_text=("Preview update /ws/x.py: 1 edit(s), 1 replacement(s), 10 -> 10 chars\n@@ -1 +1 @@\n-foo\n+bar"),
-        arguments={"file_path": "x.py"},
-    )
-
-    assert get_renderer("preview_update_file").render_result(ctx) is None
-
-
-def test_preview_update_file_result_shows_error(recording_console):
-    ctx = ToolRenderContext(
-        name="preview_update_file",
-        status="error",
-        result_text="File was not changed: old_text matched 0 time(s)",
-        arguments={"file_path": "x.py"},
-    )
-    out = _render_to_text(recording_console, get_renderer("preview_update_file").render_result(ctx))
-
-    assert "preview_update_file" in out
-    assert "File was not changed" in out
 
 
 def test_write_file_approval_shows_overwrite_diff(recording_console):

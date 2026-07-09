@@ -39,8 +39,8 @@ Filesystem read/search guidance:
 
 _FILESYSTEM_WRITE_GUIDANCE = """\
 Filesystem write guidance:
-- For file writes and exact edits, prefer write_file, update_file, or
-  preview_update_file over bash/shell redirection, echo >, or heredocs.
+- For file writes and exact edits, prefer write_file or update_file over
+  bash/shell redirection, echo >, or heredocs.
 - Before writing, inspect the target when relevant, verify parent directories,
   and review preview/diff output when available.
 - For `austere://memory/...`, use Markdown `.md` files, not JSON, YAML, or other

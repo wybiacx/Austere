@@ -30,7 +30,6 @@ from austere.core.tools.implementations.filesystem.writes import (
     preflight_update,
     preflight_write,
     preview_update,
-    preview_update_file,
     preview_write,
     update_file,
     write_file,
@@ -127,21 +126,6 @@ class FilesystemToolset:
     ) -> str | ToolResult:
         return self._call(
             update_file,
-            file_path=file_path,
-            old_string=old_string,
-            new_string=new_string,
-            replace_all=replace_all,
-        )
-
-    def preview_update_file(
-        self,
-        file_path: str,
-        old_string: str,
-        new_string: str,
-        replace_all: bool = False,
-    ) -> str:
-        return self._call(
-            preview_update_file,
             file_path=file_path,
             old_string=old_string,
             new_string=new_string,

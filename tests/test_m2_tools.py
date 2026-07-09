@@ -850,7 +850,6 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert definitions["read_file"].category == ToolCategory.FILESYSTEM
     assert definitions["write_file"].risk == RiskLevel.WRITES_FS
     assert definitions["write_file"].category == ToolCategory.FILESYSTEM
-    assert definitions["preview_update_file"].risk == RiskLevel.READS_FS
     assert definitions["update_file"].risk == RiskLevel.WRITES_FS
     assert definitions[execution_tool].risk == RiskLevel.RUNS_CODE
     assert definitions[execution_tool].category == ToolCategory.EXECUTION
@@ -1763,10 +1762,6 @@ async def test_filesystem_tools_reject_tool_output_resource_writes(tmp_path):
         "update_file",
         {"file_path": stored.uri, "old_string": "alpha", "new_string": "changed"},
     )
-    preview_update_result = await provider.invoke(
-        "preview_update_file",
-        {"file_path": stored.uri, "old_string": "alpha", "new_string": "changed"},
-    )
     preview_write = await provider.preview("write_file", {"file_path": stored.uri, "content": "changed"})
     preflight_write = await provider.preflight("write_file", {"file_path": stored.uri, "content": "changed"})
     preflight = await provider.preflight(
@@ -1776,7 +1771,6 @@ async def test_filesystem_tools_reject_tool_output_resource_writes(tmp_path):
 
     assert "does not support write_text" in write_result.text
     assert "does not support write_text" in update_result.text
-    assert "does not support write_text" in preview_update_result.text
     assert preview_write is not None
     assert "does not support write_text" in preview_write.error
     assert preflight_write is not None
@@ -3668,3 +3662,35 @@ def test_m2_artifact_ref_keeps_large_content_out_of_memory_items():
     assert isinstance(ref, ArtifactRef)
     assert ref.id == artifact.id
     assert not hasattr(ref, "content")
+
+
+@pytest.mark.asyncio
+async def test_executor_carries_display_diff_on_completed_event():
+    # The diff-less update_file result carries its diff on result.display_diff;
+    # the executor mirrors it onto the completed event so live/replay render it.
+    diff = "--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new"
+    provider = LocalToolProvider()
+    provider.register(
+        "update_file",
+        "Update.",
+        {"type": "object", "properties": {}},
+        lambda: ToolResult(status="ok", text="Successfully updated x.py: 3 -> 3 chars", display_diff=diff),
+    )
+    executor = ToolExecutor(provider)
+    invocation = ToolInvocation(
+        tool_name="update_file",
+        arguments={},
+        run_id="run_update",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+    events: list = []
+
+    outcome = await executor.execute(invocation, invocation_id="invocation_1", audit=events.append)
+
+    assert outcome.result.text == "Successfully updated x.py: 3 -> 3 chars"
+    completed = [event for event in events if event.kind == ToolAuditKind.TOOL_CALL_COMPLETED]
+    assert len(completed) == 1
+    assert completed[0].payload["display_diff"] == diff
+    assert "---" not in completed[0].payload["text"]

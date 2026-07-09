@@ -405,8 +405,7 @@ itself for still being in plan mode; deferred is not an exit and carries no
 marker.
 
 Filesystem read tools are `read_file`, `find_files`, `list_directory`, the text
-search tool, `file_info`, and `preview_update_file`; write tools are `write_file`
-and `update_file`. The text search tool is chosen once at provider assembly by
+search tool, and `file_info`; write tools are `write_file` and `update_file`. The text search tool is chosen once at provider assembly by
 `build_filesystem_provider`: when ripgrep is on `PATH` it registers `rg`
 (ripgrep-backed, respecting `.gitignore` by default, with ripgrep-native
 parameters `glob`/`file_type`/`fixed_strings`/`no_ignore`/`hidden`); otherwise it
@@ -429,12 +428,13 @@ to the workspace), and supported `austere://` resource URIs. `austere://memory/.
 to the on-disk memory store through the resource resolver (see "Memory"). The
 provider schema describes path parameters as "Absolute path, workspace-relative
 path, or supported austere:// resource URI" and adds the expected target type
-(file, directory, or file/directory) for tool-call guidance. `preview_update_file`
-and `update_file` accept `file_path`, `old_string`, `new_string`, and optional
-`replace_all` for exact string replacement. Multiple matches without
-`replace_all` are an error; 0-match misses return recovery hints.
-`preview_update_file` returns the diff without writing; `update_file` writes
-atomically while preserving mode.
+(file, directory, or file/directory) for tool-call guidance. `update_file`
+accepts `file_path`, `old_string`, `new_string`, and optional `replace_all` for
+exact string replacement. Multiple matches without `replace_all` are an error;
+0-match misses return recovery hints. `update_file` writes atomically while
+preserving mode; the LLM-visible result is a diff-less summary and the unified
+diff travels on `ToolResult.display_diff` (out of the LLM projection, but
+persisted so live and resume/replay both render it).
 
 The filesystem implementation is split into focused modules while
 `toolset.py` remains the public facade and per-provider state binder:

@@ -10,7 +10,7 @@ def test_toolset_module_keeps_public_facade_functions(tmp_path):
 
     assert filesystem_server.read_file(str(target)) == "1\thello"
     assert "note.txt" in filesystem_server.list_directory(".")
-    assert "Successfully updated" in filesystem_server.update_file(str(target), "hello", "hi")
+    assert "Successfully updated" in filesystem_server.update_file(str(target), "hello", "hi").text
     assert filesystem_server.read_file(str(target)) == "1\thi"
 
 

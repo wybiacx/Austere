@@ -197,8 +197,3 @@ def _format_replace_summary(prefix: str, prepared: _PreparedReplace) -> str:
     count_note = f" (replaced {prepared.replaced_count} occurrence(s))" if prepared.replaced_count > 1 else ""
     path = prepared.display_path or prepared.safe_path
     return f"{prefix} {path}: {len(prepared.content)} -> {len(prepared.updated)} chars{count_note}"
-
-
-def _format_replace_result(prefix: str, prepared: _PreparedReplace) -> str:
-    summary = _format_replace_summary(prefix, prepared)
-    return summary + (f"\n{prepared.preview.diff}" if prepared.preview.diff else "\n(no textual diff)")
