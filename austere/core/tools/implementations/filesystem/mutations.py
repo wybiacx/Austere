@@ -27,6 +27,18 @@ def _file_digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _stream_file_digest(path: str) -> tuple[bool, str]:
+    """Return existence and digest without retaining the file contents."""
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except FileNotFoundError:
+        return False, ""
+    return True, digest.hexdigest()
+
+
 def _snapshot_file(path: str) -> _FileSnapshot:
     try:
         with open(path, "rb") as handle:

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import difflib
+import io
 from dataclasses import dataclass
 
 from austere.core.tools.contracts.preview import ToolPreview
+from austere.core.tools.implementations.filesystem.mutations import _file_digest
 from austere.core.tools.implementations.filesystem.paths import _display_path_for_resource, _resolve
 
 
@@ -15,28 +17,44 @@ class _PreparedReplace:
     display_path: str = ""
     content: str = ""
     updated: str = ""
+    source_digest: str = ""
     replaced_count: int = 0
 
 
 _DIFF_CONTEXT_LINES = 3
+_MAX_PERSISTED_DIFF_CHARS = 65_536
 
 
 def _unified_file_diff(before: str, after: str, path: str, max_diff_chars: int) -> tuple[str, bool]:
     """Whole-file unified diff so hunk headers carry real (1-based) line numbers."""
-    diff = "\n".join(
-        difflib.unified_diff(
-            before.splitlines(),
-            after.splitlines(),
-            fromfile=f"{path} (before)",
-            tofile=f"{path} (after)",
-            lineterm="",
-            n=_DIFF_CONTEXT_LINES,
-        )
+    lines = difflib.unified_diff(
+        before.splitlines(),
+        after.splitlines(),
+        fromfile=f"{path} (before)",
+        tofile=f"{path} (after)",
+        lineterm="",
+        n=_DIFF_CONTEXT_LINES,
     )
-    truncated = max_diff_chars >= 0 and len(diff) > max_diff_chars
-    if truncated:
-        diff = diff[:max_diff_chars] + f"\n... [diff truncated to {max_diff_chars} chars]"
-    return diff, truncated
+    if max_diff_chars < 0:
+        return "\n".join(lines), False
+
+    parts: list[str] = []
+    length = 0
+    for line in lines:
+        part = line if not parts else f"\n{line}"
+        if length + len(part) <= max_diff_chars:
+            parts.append(part)
+            length += len(part)
+            continue
+
+        marker = f"\n... [diff truncated to {max_diff_chars} chars]"
+        prefix_limit = max(0, max_diff_chars - len(marker))
+        prefix = "".join(parts)
+        if len(prefix) < prefix_limit:
+            prefix += part[: prefix_limit - len(prefix)]
+        return (prefix[:prefix_limit] + marker)[:max_diff_chars], True
+
+    return "".join(parts), False
 
 
 def _describe_mismatch(content: str, old_string: str) -> str:
@@ -75,6 +93,7 @@ def _prepare_replace(
     replace_all: bool,
     *,
     redact_content: bool = False,
+    max_diff_chars: int = -1,
 ) -> _PreparedReplace:
     """Resolve, read, and compute the replacement for update_file.
 
@@ -97,8 +116,11 @@ def _prepare_replace(
     display_path = _display_path_for_resource(safe_path, file_path)
 
     try:
-        with open(safe_path, encoding="utf-8") as f:
-            content = f.read()
+        with open(safe_path, "rb") as f:
+            source_bytes = f.read()
+        # Match open(..., encoding="utf-8") newline handling while deriving the
+        # digest from the exact bytes used to prepare this replacement.
+        content = io.TextIOWrapper(io.BytesIO(source_bytes), encoding="utf-8").read()
     except FileNotFoundError:
         preview = ToolPreview(tool="update_file", path=display_path, kind="error", error="file not found")
         return _PreparedReplace(preview=preview, message=f"Error: file not found: {display_path}")
@@ -169,7 +191,7 @@ def _prepare_replace(
         )
 
     updated = content.replace(old_string, new_string)
-    diff, _ = _unified_file_diff(content, updated, display_path, -1)
+    diff, truncated = _unified_file_diff(content, updated, display_path, max_diff_chars)
     preview = ToolPreview(
         tool="update_file",
         path=display_path,
@@ -177,6 +199,7 @@ def _prepare_replace(
         diff=diff,
         match_count=count,
         expected=count,
+        truncated=truncated,
     )
     return _PreparedReplace(
         preview=preview,
@@ -184,6 +207,7 @@ def _prepare_replace(
         display_path=display_path,
         content=content,
         updated=updated,
+        source_digest=_file_digest(source_bytes),
         replaced_count=count,
     )
 

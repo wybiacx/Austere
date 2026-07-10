@@ -11,6 +11,7 @@ from austere.core.tools.implementations.filesystem.mutations import (
     _rollback_no_change_result,
     _rollback_tracking_failed_result,
     _snapshot_file,
+    _stream_file_digest,
     _tracked_tool_result,
 )
 from austere.core.tools.implementations.filesystem.paths import (
@@ -21,6 +22,7 @@ from austere.core.tools.implementations.filesystem.paths import (
     is_path_in_scope,
 )
 from austere.core.tools.implementations.filesystem.replace import (
+    _MAX_PERSISTED_DIFF_CHARS,
     _format_replace_summary,
     _prepare_replace,
     _unified_file_diff,
@@ -59,12 +61,9 @@ def _write_display_diff(before, content: str, display_path: str, encoding: str) 
         return ""
     if existing == content:
         return ""
-    # Not truncated (-1), matching update_file's display_diff (replace.py). The
-    # diff is bounded in practice: the new content comes from the LLM's bounded
-    # output. The one unbounded case is overwriting a large existing file (the
-    # deletion side is the old file, not LLM output) — rare, and it only costs
-    # snapshot disk, never LLM tokens.
-    diff, _ = _unified_file_diff(existing, content, display_path, -1)
+    # The old side is not bounded by the model's output limit, so cap the diff
+    # before it enters result, journal, event, and replay persistence.
+    diff, _ = _unified_file_diff(existing, content, display_path, _MAX_PERSISTED_DIFF_CHARS)
     return diff
 
 
@@ -161,13 +160,29 @@ def update_file(
     # Out-of-scope: redact file-derived detail (mismatch snippet, match count)
     # from any 0-match / multi-match error, so the post-approval result never
     # leaks the target's contents.
-    prepared = _prepare_replace(file_path, old_string, new_string, replace_all, redact_content=out_of_scope)
+    prepared = _prepare_replace(
+        file_path,
+        old_string,
+        new_string,
+        replace_all,
+        redact_content=out_of_scope,
+        max_diff_chars=_MAX_PERSISTED_DIFF_CHARS,
+    )
     if prepared.message:
         return _rollback_no_change_result(prepared.message)
 
     if out_of_scope:
-        # Apply the edit but record no content-based rollback (the prior bytes
-        # must not be persisted just because the write was approved).
+        # Verify the source without retaining its bytes: out-of-scope writes are
+        # untracked, so they need concurrency detection but no rollback snapshot.
+        try:
+            exists, digest = _stream_file_digest(prepared.safe_path)
+        except Exception as e:
+            return f"Error reading file before update: {e}"
+        if not exists or digest != prepared.source_digest:
+            return _rollback_no_change_result(
+                "Error: file changed while update_file was preparing the edit. "
+                "File was not changed; read the current content and retry."
+            )
         try:
             _atomic_write(prepared.safe_path, prepared.updated)
         except Exception as e:
@@ -182,6 +197,15 @@ def update_file(
 
     try:
         before = _snapshot_file(prepared.safe_path)
+    except Exception as e:
+        return f"Error reading file before update: {e}"
+    if not before.exists or before.digest != prepared.source_digest:
+        return _rollback_no_change_result(
+            "Error: file changed while update_file was preparing the edit. "
+            "File was not changed; read the current content and retry."
+        )
+
+    try:
         _atomic_write(prepared.safe_path, prepared.updated)
         after = _snapshot_file(prepared.safe_path)
     except Exception as e:

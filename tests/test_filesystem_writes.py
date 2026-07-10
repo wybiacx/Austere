@@ -1,6 +1,13 @@
 from __future__ import annotations
 
 from austere.core.tools.contracts.result import FilesystemEffectKind
+from austere.core.tools.flow.execution_context import (
+    ToolExecutionContext,
+    reset_tool_execution_context,
+    set_tool_execution_context,
+)
+from austere.core.tools.implementations.filesystem import writes as filesystem_writes
+from austere.core.tools.implementations.filesystem.replace import _MAX_PERSISTED_DIFF_CHARS
 from austere.core.tools.implementations.filesystem.state import configure
 from austere.core.tools.implementations.filesystem.writes import (
     preflight_update,
@@ -35,6 +42,20 @@ def test_write_file_resolves_relative_plain_paths_against_workspace(tmp_path):
     assert "Successfully wrote 6 chars" in result.text
 
 
+def test_write_file_caps_persisted_overwrite_diff(tmp_path):
+    _use_host_workspace(tmp_path)
+    target = tmp_path / "large.txt"
+    target.write_text("x" * (_MAX_PERSISTED_DIFF_CHARS * 2), encoding="utf-8")
+
+    result = write_file(str(target), "small\n")
+
+    assert target.read_text(encoding="utf-8") == "small\n"
+    assert len(result.display_diff) == _MAX_PERSISTED_DIFF_CHARS
+    assert result.display_diff.endswith(
+        f"... [diff truncated to {_MAX_PERSISTED_DIFF_CHARS} chars]"
+    )
+
+
 def test_update_file_replaces_exact_text_and_returns_diffless_summary(tmp_path):
     _use_host_workspace(tmp_path)
     target = tmp_path / "note.txt"
@@ -64,6 +85,67 @@ def test_update_file_resolves_relative_plain_paths_against_workspace(tmp_path):
     assert target.read_text(encoding="utf-8") == "hi\n"
     assert "Successfully updated" in result.text
     assert str(target) in result.text
+
+
+def test_update_file_caps_persisted_diff(tmp_path):
+    _use_host_workspace(tmp_path)
+    target = tmp_path / "large.txt"
+    old = "x" * (_MAX_PERSISTED_DIFF_CHARS * 2)
+    target.write_text(old, encoding="utf-8")
+
+    result = update_file(str(target), old, "small")
+
+    assert target.read_text(encoding="utf-8") == "small"
+    assert len(result.display_diff) == _MAX_PERSISTED_DIFF_CHARS
+    assert result.display_diff.endswith(
+        f"... [diff truncated to {_MAX_PERSISTED_DIFF_CHARS} chars]"
+    )
+
+
+def test_update_file_stops_if_target_changes_after_preparation(tmp_path, monkeypatch):
+    _use_host_workspace(tmp_path)
+    target = tmp_path / "note.txt"
+    target.write_text("hello\n", encoding="utf-8")
+    real_snapshot = filesystem_writes._snapshot_file
+    changed = False
+
+    def snapshot_after_external_change(path):
+        nonlocal changed
+        if not changed:
+            target.write_text("external change\n", encoding="utf-8")
+            changed = True
+        return real_snapshot(path)
+
+    monkeypatch.setattr(filesystem_writes, "_snapshot_file", snapshot_after_external_change)
+    token = set_tool_execution_context(
+        ToolExecutionContext(
+            run_id="run",
+            step_id="step",
+            node_id="tools",
+            invocation_id="invocation",
+            checkpoint_id="checkpoint",
+        )
+    )
+    try:
+        result = update_file(str(target), "hello", "hi")
+    finally:
+        reset_tool_execution_context(token)
+
+    assert target.read_text(encoding="utf-8") == "external change\n"
+    assert result.status == "error"
+    assert result.filesystem_effect.kind == FilesystemEffectKind.NO_CHANGE
+    assert "file changed while update_file was preparing the edit" in result.text
+
+
+def test_update_file_preserves_existing_crlf_read_behavior(tmp_path):
+    _use_host_workspace(tmp_path)
+    target = tmp_path / "note.txt"
+    target.write_bytes(b"hello\r\nworld\r\n")
+
+    result = update_file(str(target), "hello\nworld", "hi\nworld")
+
+    assert target.read_bytes() == b"hi\nworld\n"
+    assert result.status == "ok"
 
 
 def test_update_file_multiple_matches_without_replace_all_is_error(tmp_path):
@@ -255,6 +337,42 @@ def test_out_of_scope_update_execution_reads_and_replaces(tmp_path):
     update_file(str(outside), "world", "there")
 
     assert outside.read_text(encoding="utf-8") == "hello there\n"
+
+
+def test_out_of_scope_update_does_not_take_rollback_snapshot(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    configure(mode="host", workspace=[str(ws)])
+    outside = tmp_path / "o.txt"
+    outside.write_text("hello world\n", encoding="utf-8")
+
+    def unexpected_snapshot(_path):
+        raise AssertionError("out-of-scope update must not retain a rollback snapshot")
+
+    monkeypatch.setattr(filesystem_writes, "_snapshot_file", unexpected_snapshot)
+    result = update_file(str(outside), "world", "there")
+
+    assert result.status == "ok"
+    assert outside.read_text(encoding="utf-8") == "hello there\n"
+
+
+def test_out_of_scope_update_streaming_digest_detects_concurrent_change(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    configure(mode="host", workspace=[str(ws)])
+    outside = tmp_path / "o.txt"
+    outside.write_text("hello world\n", encoding="utf-8")
+    real_digest = filesystem_writes._stream_file_digest
+
+    def digest_after_external_change(path):
+        outside.write_text("external change\n", encoding="utf-8")
+        return real_digest(path)
+
+    monkeypatch.setattr(filesystem_writes, "_stream_file_digest", digest_after_external_change)
+    result = update_file(str(outside), "world", "there")
+
+    assert "file changed while update_file was preparing the edit" in result
+    assert outside.read_text(encoding="utf-8") == "external change\n"
 
 
 def test_out_of_scope_write_preflight_has_no_equality_oracle(tmp_path):
