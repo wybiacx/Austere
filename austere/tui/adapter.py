@@ -29,7 +29,6 @@ from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich import box
 from rich.console import Group, RenderableType
-from rich.panel import Panel
 from rich.rule import Rule
 from rich.text import Text
 
@@ -47,15 +46,11 @@ from austere.app.views import (
     ToolsView,
 )
 from austere.core.runtime.event import Event, EventKind
-from austere.core.runtime.plan import (
-    PlanReviewAction,
-    PlanReviewRequest,
-    PlanReviewResult,
-)
 from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdict
-from austere.core.tools.flow.policy import PolicySet, approval_mode_label
+from austere.core.tools.flow.policy import ApprovalMode, PolicySet, approval_mode_label
+from austere.core.tools.implementations.plan_mode import EXIT_PLAN_MODE_TOOL
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BASH_APPROVAL_CANCEL_REASON,
     derive_bash_approval_pattern,
@@ -82,7 +77,6 @@ from austere.tui.events import (
 )
 from austere.tui.input_app import ReplInputController
 from austere.tui.layout import left_ruled
-from austere.tui.markdown import CompactMarkdown
 from austere.tui.prompt import (
     PROMPT_STYLE,
     V2CommandCompleter,
@@ -395,6 +389,11 @@ class TerminalAdapter:
         menu_title = "select an action" if header is None else ""
         if _is_bash_approval_invocation(invocation):
             choice = await self._request_bash_approval_choice(invocation, header=header, menu_title=menu_title)
+        elif invocation.tool_name == EXIT_PLAN_MODE_TOOL:
+            choice = await self._request_exit_plan_approval_choice(invocation, header=header, menu_title=menu_title)
+            if choice == "approve_fs_auto":
+                self._switch_approval_mode_to_fs_auto()
+                choice = "approve"
         else:
             choice = await self._select_prompt(
                 menu_title,
@@ -612,49 +611,37 @@ class TerminalAdapter:
             self.print_blank()
             return "approve"
 
-    async def request_plan_review(self, request: PlanReviewRequest) -> PlanReviewResult:
-        get_display().hide()
-
-        title = Text()
-        title.append("plan review", style="approval.title")
-        title.append("  ·  ", style="muted")
-        title.append(f"v{request.version}", style="approval.title")
-
-        panel = Panel(
-            CompactMarkdown(request.plan_text or "(empty plan)"),
-            title=title,
-            title_align="left",
-            box=_NO_VERTICAL_PANEL_BOX,
-            border_style="approval.border",
-            padding=(0, 1),
-        )
-        console = get_console()
-        console.print()
-        console.print(panel)
-        console.print()
-
-        choice = await self._select_prompt(
-            "review plan",
-            [
-                ("approve", "approve · execute the approved plan"),
-                ("reject", "revise · give feedback or ask a question"),
-                ("cancel", "cancel · discard this plan"),
-            ],
-            allow_approval_mode_cycle=False,
-            cancel_hint="cancel",
+    async def _request_exit_plan_approval_choice(
+        self,
+        invocation: ToolInvocation,
+        *,
+        header: AnyFormattedText | None = None,
+        menu_title: str = "select an action",
+    ) -> str:
+        # Plan review is this tool's approval. "approve + auto-edits" closes
+        # the plan-approval/tool-approval gap: the user just reviewed the whole
+        # plan, so per-edit approvals during execution are usually noise.
+        return (
+            await self._select_prompt(
+                menu_title,
+                [
+                    ("approve", "approve · execute the plan"),
+                    ("approve_fs_auto", "approve + auto-edits · switch approvals to fs auto"),
+                    ("feedback", "revise · give feedback"),
+                    ("cancel_to_human", "return to user"),
+                ],
+                default_index=0,
+                header=header,
+            )
+            or "cancel_to_human"
         )
 
-        if choice == "approve":
-            return PlanReviewResult(action=PlanReviewAction.APPROVE)
-        if choice == "reject":
-            try:
-                feedback = (await self.read_prompt("feedback ")).strip()
-            except (EOFError, KeyboardInterrupt):
-                feedback = ""
-            return PlanReviewResult(action=PlanReviewAction.REJECT, feedback=feedback)
-        if choice == "cancel":
-            return PlanReviewResult(action=PlanReviewAction.CANCEL, feedback="plan review canceled")
-        return PlanReviewResult(action=PlanReviewAction.CANCEL, feedback="plan review canceled")
+    def _switch_approval_mode_to_fs_auto(self) -> None:
+        if self.session is not None:
+            self.session.set_approval_mode(ApprovalMode.FS_AUTO)
+        elif self.policy is not None:
+            self.policy.approval_mode = ApprovalMode.FS_AUTO
+        self.print_info(f"approval mode: {self.approval_mode_label()}")
 
     # ── Screens ────────────────────────────────────────────────────────────
 
@@ -708,6 +695,7 @@ class TerminalAdapter:
                 "context_limit_tokens": status.context_limit_tokens,
                 "context_overflow_tokens": status.context_overflow_tokens,
                 "task_panel": status.tasks,
+                "plan_active": status.plan_active,
             }
         )
 
@@ -739,6 +727,14 @@ class TerminalAdapter:
         if self.session is not None:
             return self.session.runtime.policy.auto_approve
         return bool(self.policy and self.policy.auto_approve)
+
+    def _plan_mode_active(self) -> bool:
+        if self.session is not None:
+            try:
+                return self.session.plan_mode_active()
+            except Exception:
+                return False
+        return bool(self._status.get("plan_active"))
 
     # ── internals ──────────────────────────────────────────────────────────
 
@@ -936,6 +932,10 @@ class TerminalAdapter:
             ("class:toolbar.key", "approval "),
             ("class:toolbar.value", approval),
         ]
+        # Live query (like approval_mode_label): plan mode persists across
+        # turns, so the chip must track the session, not the last apply_status.
+        if self._plan_mode_active():
+            toolbar += [sep, ("class:toolbar.key", "plan")]
         context = _context_status_fragments(
             self._status.get("context_tokens"),
             self._status.get("context_limit_tokens"),
@@ -1148,10 +1148,7 @@ def _option_label(option: dict[str, object]) -> str:
 
 
 def _numbered_question_choices(options: list[dict[str, object]]) -> list[tuple[str, str]]:
-    return [
-        (_option_id(option), f"{index} {_option_label(option)}")
-        for index, option in enumerate(options, start=1)
-    ]
+    return [(_option_id(option), f"{index} {_option_label(option)}") for index, option in enumerate(options, start=1)]
 
 
 def _question_menu_title(
@@ -1194,7 +1191,7 @@ _APPROVAL_MENU_OVERHEAD_ROWS = 12
 # Tools whose post-approval ok line suppresses the change detail because "the
 # approval panel already showed it". With a transient panel that trace would
 # vanish, so the reviewed panel is committed to scrollback on accept instead.
-_APPROVAL_RECORD_DETAIL_TOOLS = frozenset({"write_file", "update_file"})
+_APPROVAL_RECORD_DETAIL_TOOLS = frozenset({"write_file", "update_file", EXIT_PLAN_MODE_TOOL})
 
 
 def _approval_panel_header(panel: RenderableType) -> AnyFormattedText | None:

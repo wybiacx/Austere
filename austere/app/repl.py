@@ -151,7 +151,11 @@ async def _handle_command(
     if cmd in ("@planner", "/plan"):
         task = user_input[len(parts[0]) :].strip()
         if not task:
-            repl_ui.print_info("usage: @planner <task>")
+            # Bare /plan is the explicit exit for persistent plan mode.
+            if session.plan_mode_active():
+                _print_command_result(session.exit_plan_mode(), repl_ui)
+            else:
+                repl_ui.print_info("usage: /plan <task> (plan mode is off)")
             repl_ui.print_blank()
             return None
         repl_ui.print_blank()
@@ -219,9 +223,7 @@ async def _handle_command(
             return None
         runs = session.resumable_runs_view()
         if not runs.runs:
-            repl_ui.print_info(
-                "no saved incomplete or waiting runs to resume. Use /resume <run_id> or /resume latest."
-            )
+            repl_ui.print_info("no saved incomplete or waiting runs to resume. Use /resume <run_id> or /resume latest.")
             repl_ui.print_blank()
             return None
         selected_run_id = await repl_ui.select_run(runs)
@@ -380,8 +382,7 @@ def _print_skills(session: AgentSession, repl_ui: ReplUI) -> None:
     descriptors = session.skill_descriptors()
     if not descriptors:
         repl_ui.print_info(
-            "no skills found. Add a SKILL.md under ~/.austere/skills/<name>/ "
-            "or <workspace>/.austere/skills/<name>/."
+            "no skills found. Add a SKILL.md under ~/.austere/skills/<name>/ or <workspace>/.austere/skills/<name>/."
         )
         repl_ui.print_blank()
         return

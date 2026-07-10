@@ -36,22 +36,19 @@ current working directory, and its `.env` is the one loaded.
 ## Current Graphs
 
 ```text
-ReAct:             gate -> [llm|compact], llm -> [tools|human], tools/compact/human -> gate
-Plannable ReAct:  plan_draft -> [plan_tools|plan_review],
-                  plan_tools -> plan_draft,
-                  plan_review -> [gate|plan_draft|stop], then normal ReAct
-                  tools -> [plan_enter|human|gate], plan_enter -> plan_draft
+ReAct:  gate -> [llm|compact], llm -> [tools|human], tools -> [human|gate], compact/human -> gate
 ```
 
-Ordinary CLI input follows the ReAct path. `@planner <task>` and
-`/plan <task>` call `AgentRuntimeV2.begin_plan_turn()`, start at `plan_draft`,
-may ask user questions through the `ask_user_question` tool, and require
-user review before execution. The agent can also enter the planner on its own
-by calling the `enter_plan_mode(task)` tool (see First-Party Tools below): the
-plannable tools route detects the recorded request and transitions to
-`plan_enter`, which appends the `plan_request` anchor message and initializes
-plan state before `plan_draft`. `austere.core.agents` exposes both
-`build_react_graph` and `build_plannable_react_graph`.
+Ordinary CLI input follows the ReAct path. Plan mode is a persistent
+run-state flag, not a subgraph: `@planner <task>` / `/plan <task>` call
+`AgentRuntimeV2.begin_plan_turn()` (flag + ordinary turn), and the agent can
+set the flag itself via the `enter_plan_mode(task)` tool. While active, the
+gate/llm context switches to the planner profile with a restricted read-only
+tool surface; the model delivers the plan through `exit_plan_mode(plan)`,
+whose tool approval is the plan review. Ordinary input does not cancel plan
+mode; bare `/plan` is the explicit exit. `austere.core.agents` exposes
+`build_react_graph` (snapshot `graph_name` remains `"plannable_react"` for
+resume compatibility of older runs paused at normal nodes).
 
 ## Prompt And Instructions
 
@@ -76,10 +73,11 @@ When memory is enabled (`memory_enabled=True`, the default; disable with the CLI
 See "Memory" below.
 
 `AgentRuntimeV2` resolves the `InstructionBundle` before building context
-builders. ReAct `gate` / `llm` receive instructions via
-`AdaptiveHistoryBuilder(instruction_layers=...)`; planner's
-`PlanDraftContextBuilder` receives the same layers separately because it strips
-prior ReAct system messages. Compact context does not inject project
+builders. `gate` / `llm` share one `PlanModeSwitchBuilder` that delegates to a
+react `AdaptiveHistoryBuilder` (shared layers + react-only write/shell/web
+guidance) or a plan-mode `AdaptiveHistoryBuilder` (planner profile, shared
+layers + the `exit_plan_mode` instruction layer, restricted tool schemas)
+depending on the live plan flag. Compact context does not inject project
 instructions; after summarization the next turn re-injects the current static
 instructions.
 
@@ -150,7 +148,7 @@ means "no whitelist on that axis". Filtering happens at the **listing layer** vi
 not merely policy-denied). This is the correct way to run headless without
 `ask_user_question`: its `USER_INPUT` risk is never auto-approved even under
 `approval="auto"`, so leaving it listed lets the agent stall an unattended run.
-See "Tools And MCP" for how the wrapper composes with the planner read-only view.
+See "Tools And MCP" for how the wrapper composes with the plan-mode restriction.
 
 ## Build And Release
 
@@ -227,7 +225,7 @@ or `corrupted`), current node, summary, primary workspace, all workspaces,
 snapshot path, and decode/version errors.
 
 Rollback uses a separate checkpoint stream from node-boundary resume. Runtime
-creates `turn_start` checkpoints before ordinary and planner user input,
+creates `turn_start` checkpoints before ordinary and plan-mode user input,
 `manual_save` checkpoints on explicit save, and `rollback_result` checkpoints
 after a successful rollback. SQLite node-boundary autosave is a resume
 projection update only and does not enter the rollback timeline.
@@ -270,18 +268,22 @@ and resumes through `human -> gate`. Bare `/resume` first continues the current
 loaded run when `runtime.can_resume()` is true; otherwise it shows a
 selection of resumable saved runs for the current workspace.
 
-For plan mode, planner tool calls either inspect read-only context or ask user
-questions through `ask_user_question`; the resulting tool observations route
-back to `plan_draft`. When the planner does not call tools, its direct Markdown
-output is stored as the draft and enters `current_node="plan_review"`. Reject
-feedback and chat feedback are stored as plan-internal history and route back to
-`plan_draft`. Approve stores `state.data["plan"]["approved_plan"]`, writes a
-ReAct-visible approved handoff with the approved plan plus user planning
-decisions, and resumes through `gate`. Interaction defer writes a ReAct-visible
-deferred handoff and pauses at review; interaction cancel writes a canceled handoff,
-marks the plan canceled, and stops the graph. A normal new user prompt cancels
-an active plan as "redirected by ordinary user input". Headless
-`DenyUserInteractionPort` denies user questions and cancels review.
+In plan mode, tool calls either inspect read-only context or ask user
+questions through `ask_user_question`; observations are ordinary history. The
+model submits the plan as the `plan` argument of `exit_plan_mode`, which
+requires approval (`plan_exit_requires_review` policy rule). Approval clears
+the flag and execution continues in the same run with the full tool surface;
+denial carries the reviewer's feedback in the denied tool result and the model
+revises (still in plan mode); cancel-to-human routes back to the prompt with
+the flag still set. Ordinary user input never cancels plan mode; bare `/plan`
+or `AgentSession.exit_plan_mode()` is the explicit exit. A headless run
+without an approval callback never approves `exit_plan_mode` under
+`manual`/`fs_auto`/`fs_auto_safety`; an explicit `approval="auto"`
+auto-approves it before the callback is consulted, so full-auto runs execute
+the plan without review by design. Legacy snapshots paused inside the removed
+`plan_enter`/`plan_draft`/`plan_tools`/`plan_review` subgraph load but are not
+resumable (`can_resume()` returns False with a resume warning), and
+`normalize_plan_state` clears legacy active review-loop state on load.
 
 Step-scoped events are stored on `Step.events`. Top-level snapshot events should
 stay graph-level only, with restore logic remaining backwards-compatible with
@@ -311,22 +313,27 @@ compact uses context-only token counting so a current-turn image is not
 summarized away before the main React LLM sees it. Oversized images are rejected
 at attachment ingestion or before provider materialization.
 
-Planning tools are a read-only view of the runtime provider. The planner may
-see/invoke only `SAFE`, `READS_FS`, and `USER_INPUT` tools that have not opted
-out with `metadata["planner_available"] = False`, and those calls still pass
-through the original `PolicySet`; writes, code execution, network, dangerous
-tools, and planner-disabled read tools must be denied in plan mode even if
-present in the base provider.
+Plan mode restricts the tool surface via
+`austere/core/tools/flow/planning_scope.py`: only `SAFE`, `READS_FS`, and
+`USER_INPUT` tools with `planning.available` are listed to the LLM
+(`planner_llm_tools`) and invocable (`ToolExecutor.evaluate_policy` denies the
+rest while the flag is active, escalated out-of-scope reads included,
+fail-closed on a throwing risk resolver). Allowed calls still pass through the
+original `PolicySet`; writes, code execution, network, dangerous tools, and
+planning-disabled read tools must be denied in plan mode even if present in
+the base provider.
 
 `FilteredToolProvider` (`austere/core/tools/providers/filtered.py`) is the
 general listing-layer subset mechanism. When the SDK/runtime receives a
 `tool_selection` (`ToolSelection`: name allow/deny + risk-set allow/deny, `deny`
 wins), `AgentRuntimeV2.start()` wraps the assembled `CompositeToolProvider` in it
-so filtered tools never enter `list()` and never reach the LLM. Unlike the
-planner read-only view it is *owning* (it replaces `self.provider`), so it
+so filtered tools never enter `list()` and never reach the LLM. It is *owning* (it replaces `self.provider`), so it
 delegates `preview` / `preflight` / `close` to keep the approval-preview channel
-and MCP subprocess teardown intact. It composes with the planner view as an
-intersection (planner stays at most read-only). Primary use: headless callers
+and MCP subprocess teardown intact. It composes with the plan-mode restriction
+as an intersection (plan mode stays at most read-only). `exit_plan_mode` is
+exempt from filtering (`FilteredToolProvider(exempt_names=...)`): a selection
+that omitted or denied it would strand an entered plan mode without a
+model-usable exit, and the react surface never lists it anyway. Primary use: headless callers
 drop `ask_user_question` — a `USER_INPUT` tool that `should_auto_approve` never
 auto-approves, so leaving it listed would stall an unattended run.
 
@@ -350,8 +357,8 @@ The tools package is split by responsibility:
 - `austere.core.tools.assembly`: first-party provider composition.
 
 The `ask_user_question` tool is also always available as a first-party user-input
-channel, used by the planner node to request structured single/multiple-choice
-decisions from the user.
+channel, used in plan mode (and ordinary turns) to request structured
+single/multiple-choice decisions from the user.
 
 Task tools (`task_create`, `task_list`, `task_get`, `task_update`) are
 `RiskLevel.SAFE` and available in plan mode when registered. Runtime assembly
@@ -362,47 +369,45 @@ when-to-use guidance is injected only when the tools are registered.
 The `skill` tool (`RiskLevel.SAFE`) loads on-demand instruction manuals; see
 "Skills" for discovery, the `/skill` command, and read-failure recovery.
 
-The `enter_plan_mode(task)` tool (`RiskLevel.SAFE`) lets the agent request plan
-mode on its own: it records the task in `RunState.data` and the plannable tools
-route hands control to `plan_enter` after the batch finishes. It carries
-`ToolPlanning(available=False)` so the planner's read-only view never lists it
-(no recursive entry), and it denies when a plan is already active. Human
-control lives at the exit: the drafted plan still goes through
-`request_plan_review` before execution. Abuse control is layered: at most one
-auto entry per user turn (the `plan_enter_used_this_turn` flag is set when the
-tool accepts a request and denies further calls until the next
-`begin_turn`/`begin_plan_turn` clears it), the `--no-auto-plan` CLI flag
-disables the tool entirely (`/plan` and `@planner` keep working), and the tool
-description plus a react-only instruction layer say when (not) to use it.
-Registration requires `plan_state_provider` in first-party assembly; the CLI
-runtime passes it by default while headless assembly omits it
-(`HeadlessRuntimeConfig.plan_mode_tool` defaults to `False`), because the deny
-interaction port cancels plan review and would end an unattended run early. An
-`approval_canceled` batch outcome wins over a pending entry request and clears
-it, and a new user turn drops any stale un-consumed entry request. Every
-result the tool returns — success, denial, or the empty-task error —
-carries `ToolResult.stop_batch=True`, so any tool calls batched after it
-never run (`CANCELED` termination on success/error, `SKIPPED_AFTER_DENIAL`
-on denial); this is enforced mechanically, not by prompt text, so a model
-that batched side-effecting calls relying on plan review gating them stays
-safe even when entry is denied or the task is empty. The one path outside
-the promise is raw arguments that fail JSON parsing: `ToolNode` synthesizes
-that error before the provider is reached and — as for every tool — does not
-stop the batch, which is why the description and instruction tell the model
-to call `enter_plan_mode` alone. Crash recovery replays the same
-semantics: any journaled non-denied `continue_batch=False` terminal record
-cancels the remaining same-batch pending calls on resume, and a successful
-one also reconstructs the in-memory state the tool had written (the entry
-request and the used flag, rebuilt from the journal record's `task`
-argument), so a resumed run still routes into `plan_enter` instead of
-silently continuing in execution mode under a visible "Entering plan mode"
-result.
-Every message that hands control back from plan mode to ReAct starts with the
-`[plan mode exited]` marker (approve/cancel review handoffs, and the synthetic
-notice `begin_turn` appends when ordinary input cancels an active plan or
-drops a pending un-consumed entry request), so the react agent never mistakes
-itself for still being in plan mode; deferred is not an exit and carries no
-marker.
+The plan-mode tools flip the persistent plan flag directly. `enter_plan_mode(task)`
+(`RiskLevel.SAFE`, `ToolPlanning(available=False)` so plan-mode context never
+lists it — no recursive entry) activates the flag; it denies when plan mode is
+already active and is limited to one auto entry per user turn
+(`plan_enter_used_this_turn`, cleared at the next `begin_turn`), with the
+`--no-auto-plan` CLI flag / `FirstPartyToolConfig.enter_plan_mode_enabled`
+disabling it entirely (`/plan` and `@planner` keep working). `exit_plan_mode(plan)`
+(`RiskLevel.SAFE`, `ToolPlanning(available=True)`) is **always registered** when
+`plan_state_provider` is set — a mode the user can enter must always have an
+exit — and is the review gate: the `plan_exit_requires_review` policy rule in
+`build_default_tool_policy` makes it REQUIRE_APPROVAL by name, so
+`manual`/`fs_auto`/`fs_auto_safety` prompt the human with the rendered plan
+(and a headless run without an approval callback never approves it under
+those modes), while `auto` auto-approves before the callback is consulted —
+including headless `approval="auto"`, where unreviewed execution is the
+configured full-auto semantics. The
+executor also denies `exit_plan_mode` while plan mode is inactive, so a stray
+call never raises a pointless approval prompt. Human control lives at this
+exit; the TUI menu offers approve / approve + auto-edits (switches the shared
+`PolicySet` to `fs_auto`) / revise (deny with feedback, which lands in the
+denied tool result text) / return to user (cancel-to-human).
+
+Every result either tool returns — success, denial, or a validation error —
+carries `ToolResult.stop_batch=True`, so tool calls batched after them never
+run (`CANCELED` termination on success/error, `SKIPPED_AFTER_DENIAL` on
+denial); the mode flip and the review gate are enforced mechanically, not by
+prompt text. The one path outside the promise is raw arguments that fail JSON
+parsing: `ToolNode` synthesizes that error before the provider is reached and
+does not stop the batch, which is why the descriptions and instructions tell
+the model to call these tools alone. Crash recovery replays the same
+semantics: a journaled ok `enter_plan_mode` re-activates the flag (task
+rebuilt from the journal arguments) and a journaled ok `exit_plan_mode`
+deactivates it, and any non-denied `continue_batch=False` terminal record
+cancels the remaining same-batch pending calls on resume. Registration of the
+enter tool is gated by `plan_mode_tool` (headless
+`HeadlessRuntimeConfig.plan_mode_tool` defaults to `False`; under
+`manual`/`fs_auto`/`fs_auto_safety` an unattended run without an approval
+callback would stall at the unapprovable exit instead of finishing its work,
+while `approval="auto"` auto-approves it by design).
 
 Filesystem read tools are `read_file`, `find_files`, `list_directory`, the text
 search tool, and `file_info`; write tools are `write_file` and `update_file`. The text search tool is chosen once at provider assembly by

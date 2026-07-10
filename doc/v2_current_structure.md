@@ -13,7 +13,7 @@ austere/
 │   ├── results.py              # Run -> AskResult extraction
 │   └── types.py                # AskResult / SDKMessage / SDKToolCall / SDKArtifact / SDKUsage
 ├── core/
-│   ├── agents/                 # ReAct / plannable ReAct / manual-compact graph builder
+│   ├── agents/                 # ReAct / manual-compact graph builder（plan mode 是状态标志，不是子图）
 │   ├── artifacts/              # Artifact、ArtifactRef、ArtifactStore
 │   ├── context/                # HistoryStore、ContextWindow、ContextBuilder
 │   │   └── builders/           # ContextBuilder Protocol (base.py)、AdaptiveHistoryBuilder、FullHistoryBuilder
@@ -22,7 +22,7 @@ austere/
 │   │   ├── router.py           # ModelRouter / SingleModelRouter
 │   │   └── attachment_*.py     # attachment limits、resolution、materialization
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
-│   │   └── nodes/              # LLMNode、ToolNode、HumanNode、SummarizeNode、PlanDraft/Tool/Review、LLMStruct
+│   │   └── nodes/              # LLMNode、ToolNode、HumanNode、SummarizeNode、LLMStruct
 │   ├── persistence/            # RunSnapshot、rollback checkpoint/mutation、RunStore、SQLite index/per-run stores、codec
 │   ├── prompts/                # prompt catalog、profile、assembler
 │   ├── resources/              # AustereResourceResolver、austere:// URI resolver、ToolOutputResourceHandler、MemoryResourceHandler
@@ -92,7 +92,7 @@ tests/
 
 `austere/app/session.py` 定义 `AgentSession`，作为平台无关的 command/query 边界；`austere/app/events.py` 定义 `RunEventSink`，负责 runtime event lifecycle；`austere/app/interactions.py` 定义 `UserInteractionPort`，负责 tool approval、ask_user_question 和 plan review。
 
-`NullRunEventSink` 是无输出默认实现；`DenyUserInteractionPort` 是 headless fail-safe 默认实现，会拒绝工具审批、拒绝用户问题并取消 plan review。
+`NullRunEventSink` 是无输出默认实现；`DenyUserInteractionPort` 是 headless fail-safe 默认实现，会拒绝走到回调的工具审批（含 `exit_plan_mode`）并拒绝用户问题；注意 `approval="auto"` 在回调之前就自动放行，全自动运行不经审阅执行计划。
 
 TUI 侧的 `TerminalAdapter` 实现事件渲染、用户交互菜单和 REPL 输入/静态屏渲染。`austere/app` 下只允许 `cli.py` 实例化 TUI adapter；其他 app 模块只依赖 session/events/interactions 协议。
 

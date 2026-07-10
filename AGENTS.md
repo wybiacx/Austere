@@ -49,7 +49,7 @@ austere/tui/          # terminal adapter and renderers
 - `RunState.current_node` is the persistence/resume contract.
 - `RunState.pending_tool_calls` is the LLM-to-tool-node contract.
 - `NodeResult.message_metadata` attaches metadata to history messages; do not create a parallel message abstraction.
-- Plan internals must use history metadata `plan_internal=True` and stay out of ReAct context.
+- Plan mode is the persistent `run.state.data["plan"]` flag: the shared gate/llm context builder switches profile/tools on it, and `ToolExecutor` enforces the read-only planner surface at invocation time. Plan review is the `exit_plan_mode` tool approval — never reintroduce a separate review callback. (`plan_internal`/`plan_handoff` metadata fields are legacy-read-only.)
 - Streaming `text_delta` / `thinking_delta` events are live UI events and must not be persisted.
 - Tool invocation journal is the crash-recovery contract; never blindly retry a started call after a crash.
 - Snapshots must not serialize graph callables, LLM instances, providers, executors, or approval callbacks.
@@ -59,7 +59,7 @@ austere/tui/          # terminal adapter and renderers
 
 - MCP is enabled only when an explicit config is supplied.
 - Planning tools may only expose safe / read-only / user-input capabilities; writes, code execution, network, and dangerous tools must be denied in plan mode.
-- An optional `tool_selection` (`ToolSelection`) narrows the tool surface at the listing layer via `FilteredToolProvider`; it composes with (never loosens) the planner read-only view and policy. Filter by removing from `list()`, not by denying in policy — a `USER_INPUT` tool like `ask_user_question` is never auto-approved and stalls headless runs if still listed.
+- An optional `tool_selection` (`ToolSelection`) narrows the tool surface at the listing layer via `FilteredToolProvider`; it composes with (never loosens) the plan-mode restriction and policy. Filter by removing from `list()`, not by denying in policy — a `USER_INPUT` tool like `ask_user_question` is never auto-approved and stalls headless runs if still listed.
 - Filesystem writes are `write_file` and `update_file`. `update_file` returns a diff-less summary to the LLM; the unified diff travels on `ToolResult.display_diff` (TUI-only, out of the LLM projection, but persisted for live/replay rendering).
 - Filesystem path parameters accept absolute paths, workspace-relative paths resolved against the first workspace (both tool modes scope to the workspace), and supported `austere://` resource URIs. Do not add ad-hoc absolute-path prechecks outside `paths._resolve()`.
 - Successful *in-workspace* first-party filesystem writes must record rollback mutation data through `ToolExecutor.execute()`'s active tool execution context. Out-of-workspace writes are `UNTRACKED` (no rollback mutation, no prior bytes persisted) and their pre-approval preview/preflight must not leak file-derived content to the model.

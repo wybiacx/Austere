@@ -78,9 +78,8 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 
 `UserInteractionPort` 是 runtime 请求用户决策的唯一平台无关入口。
 
-- `request_tool_approval(invocation)` 询问某个 tool invocation 是否可以执行。
+- `request_tool_approval(invocation)` 询问某个 tool invocation 是否可以执行。plan review 也走这里：`exit_plan_mode` 调用的 `arguments["plan"]` 就是待审阅的 Markdown 计划，approve 放行、deny 携 `feedback` 打回修订。
 - `request_user_questions(invocation)` 处理 `ask_user_question` 工具 payload。
-- `request_plan_review(request)` 要求用户 approve、reject 或 cancel 生成的 plan。
 
 Web/GUI 交互桥应当：
 
@@ -90,7 +89,7 @@ Web/GUI 交互桥应当：
 - 等待前端提交有效 answer 或 cancellation；
 - 向 graph 返回对应的 domain result object。
 
-Tool approval、用户问题和 plan review 是不同协议。不要把 plan review 合并成 generic tool approval，也不要让 approval auto-mode 绕过 `RiskLevel.USER_INPUT` question。
+Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 的 tool approval（前端应为该工具渲染专用审阅面板与 revise/feedback 选项），不要让 approval auto-mode 绕过 `RiskLevel.USER_INPUT` question。
 
 无法询问用户的 headless 调用方应使用 `DenyUserInteractionPort` 或等价的 fail-safe 实现。
 

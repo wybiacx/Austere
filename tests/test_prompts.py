@@ -462,8 +462,8 @@ def test_planner_profile_requires_executable_markdown_plan_structure():
 
     assert "unstated design decisions" in rendered
     assert "executable Markdown plan" in rendered
-    assert "output only the Markdown plan itself" in rendered
-    assert "wrap it in JSON" in rendered
+    assert "call `exit_plan_mode` alone" in rendered
+    assert "denied with reviewer feedback" in rendered
     assert "Context, Implementation, Verification, and" in rendered
     assert "Risks / Assumptions" in rendered
     assert "recommended approach" in rendered

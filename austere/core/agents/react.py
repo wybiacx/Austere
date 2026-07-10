@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
+from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.token_counter import TiktokenCounter
 from austere.core.llm import ModelRouter
 from austere.core.orchestration.context import DispatchContextBuilder, NullContextBuilder
@@ -51,8 +52,8 @@ def build_react_graph(
     model_router: ModelRouter,
     tool_executor: ToolExecutor,
     *,
-    llm_context: AdaptiveHistoryBuilder | None = None,
-    compact_context: AdaptiveHistoryBuilder | None = None,
+    llm_context: ContextBuilder | None = None,
+    compact_context: ContextBuilder | None = None,
 ) -> CompiledGraph:
     if llm_context is None:
         llm_context = AdaptiveHistoryBuilder(
@@ -104,7 +105,7 @@ def build_react_graph(
 def build_manual_compact_graph(
     model_router: ModelRouter,
     *,
-    compact_context: AdaptiveHistoryBuilder | None = None,
+    compact_context: ContextBuilder | None = None,
 ) -> CompiledGraph:
     if compact_context is None:
         compact_context = AdaptiveHistoryBuilder(

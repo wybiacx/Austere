@@ -824,9 +824,6 @@ class SkillRenderer(ToolRenderer):
 
 
 class EnterPlanModeRenderer(ToolRenderer):
-    """A successful call is followed immediately by the plan_enter marker
-    ("▎ plan · entering plan mode"), so only the request and failures print."""
-
     name = "enter_plan_mode"
 
     def render_call(self, ctx):
@@ -835,8 +832,38 @@ class EnterPlanModeRenderer(ToolRenderer):
 
     def render_result(self, ctx):
         if ctx.status == "ok":
-            return None
+            marker = Text()
+            marker.append("▎ ", style="accent")
+            marker.append("plan", style="accent")
+            marker.append(f" {GLYPHS['label_sep']} ", style="muted")
+            marker.append("entering plan mode", style="muted")
+            return marker
         return _result_block("enter_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
+
+
+class ExitPlanModeRenderer(ToolRenderer):
+    """The plan travels as the tool's `plan` argument. The approval panel is
+    the review surface (full Markdown plan); the timeline call block stays a
+    one-line head so the plan body is never dumped twice."""
+
+    name = "exit_plan_mode"
+
+    def render_call(self, ctx):
+        return _tool_head("exit_plan_mode", "plan ready for review")
+
+    def render_approval_detail(self, ctx):
+        plan = str(ctx.arguments.get("plan", "") or "")
+        return CompactMarkdown(plan or "(empty plan)")
+
+    def approval_title_suffix(self, ctx):
+        return "plan review"
+
+    def render_result(self, ctx):
+        if ctx.status == "ok":
+            return status_line("ok", "exit_plan_mode", extra="plan approved · executing")
+        if ctx.status == "denied":
+            return status_line("denied", "exit_plan_mode", extra="plan not approved")
+        return _result_block("exit_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
 
 
 class AskUserQuestionRenderer(ToolRenderer):
@@ -927,6 +954,7 @@ def _register_builtins() -> None:
         GitRefsRenderer(),
         SkillRenderer(),
         EnterPlanModeRenderer(),
+        ExitPlanModeRenderer(),
         AskUserQuestionRenderer(),
     ):
         register(renderer)

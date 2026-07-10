@@ -28,6 +28,9 @@ class FirstPartyToolConfig:
     skill_registry: SkillRegistry | None = None
     task_state_provider: Callable[[], dict[str, Any]] | None = None
     plan_state_provider: Callable[[], dict[str, Any]] | None = None
+    # Gates only agent-initiated entry (enter_plan_mode); exit_plan_mode is
+    # always registered with the provider so an entered plan mode has an exit.
+    enter_plan_mode_enabled: bool = True
 
 
 def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolProvider:
@@ -53,5 +56,10 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
     if config.task_state_provider is not None:
         providers.append(build_tasks_provider(config.task_state_provider))
     if config.plan_state_provider is not None:
-        providers.append(build_plan_mode_provider(config.plan_state_provider))
+        providers.append(
+            build_plan_mode_provider(
+                config.plan_state_provider,
+                enter_enabled=config.enter_plan_mode_enabled,
+            )
+        )
     return CompositeToolProvider(providers)

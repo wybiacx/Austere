@@ -39,14 +39,6 @@ def test_compact_text_delta_is_hidden(recording_console):
     assert "abc" not in recording_console.export_text()
 
 
-def test_plan_draft_text_delta_does_not_stream_plan_body(recording_console):
-    on_event_v2(_event(EventKind.TEXT_DELTA, node_id="plan_draft", text="Plan\n1. Do work"))
-    dm = v2_display.get_display()
-    assert dm.mode == "thinking"
-    assert dm._md_buffer == ""
-    assert "Do work" not in recording_console.export_text()
-
-
 def test_compact_completed_does_not_glue_to_stream_text(recording_console):
     on_event_v2(_event(EventKind.NODE_STARTED, node_id="compact"))
     on_event_v2(_event(EventKind.TEXT_DELTA, node_id="compact", text="summary text"))
@@ -1020,16 +1012,6 @@ def test_node_started_renders_for_compact(recording_console):
     out = recording_console.export_text()
     assert "compact" in out
     assert "summarizing" in out
-
-
-def test_node_started_renders_for_plan_enter(recording_console):
-    on_event_v2(_event(EventKind.NODE_STARTED, node_id="plan_enter"))
-    out = recording_console.export_text()
-    assert "▎ plan · entering plan mode" in out
-    assert "─" not in out  # quiet marker, not a full-width rule
-    lines = out.splitlines()
-    marker = next(i for i, line in enumerate(lines) if "entering plan mode" in line)
-    assert lines[marker + 1].strip() == ""  # blank before the plan tool lines
 
 
 def test_node_failed_renders_error(recording_console):

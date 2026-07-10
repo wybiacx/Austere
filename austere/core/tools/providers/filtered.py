@@ -71,12 +71,26 @@ class FilteredToolProvider(ToolProvider):
     approval preview channel and leak MCP subprocesses.
     """
 
-    def __init__(self, inner: ToolProvider, selection: ToolSelection):
+    def __init__(
+        self,
+        inner: ToolProvider,
+        selection: ToolSelection,
+        *,
+        exempt_names: frozenset[str] = frozenset(),
+    ):
         self.inner = inner
         self.selection = selection
+        # Names that bypass the selection entirely (list AND invoke). Used for
+        # tools whose absence would deadlock a mode the runtime can enter —
+        # e.g. exit_plan_mode: a selection that filtered it out would leave
+        # plan mode with no model-usable exit.
+        self.exempt_names = exempt_names
+
+    def _allows(self, definition: ToolDefinition) -> bool:
+        return definition.name in self.exempt_names or self.selection.allows(definition)
 
     def list(self) -> list[ToolDefinition]:
-        return [d for d in self.inner.list() if self.selection.allows(d)]
+        return [d for d in self.inner.list() if self._allows(d)]
 
     async def invoke(self, name: str, arguments: dict) -> ToolResult:
         # Backstop: the LLM should never see a filtered tool, but deny defensively

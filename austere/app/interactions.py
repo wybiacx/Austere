@@ -2,14 +2,14 @@
 
 These protocols cover only runtime/tool decisions that require a user response.
 They deliberately exclude prompt input, slash-command rendering, and terminal
-status concerns.
+status concerns. Plan review is not a separate port: the plan is reviewed as
+the ``exit_plan_mode`` tool approval, which flows through ToolApprovalPort.
 """
 
 from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-from austere.core.runtime.plan import PlanReviewRequest, PlanReviewResult
 from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.implementations.user_question import AskUserQuestionResult
@@ -25,12 +25,7 @@ class UserQuestionPort(Protocol):
     async def request_user_questions(self, invocation: ToolInvocation) -> AskUserQuestionResult: ...
 
 
-@runtime_checkable
-class PlanReviewPort(Protocol):
-    async def request_plan_review(self, request: PlanReviewRequest) -> PlanReviewResult: ...
-
-
-class UserInteractionPort(ToolApprovalPort, UserQuestionPort, PlanReviewPort, Protocol):
+class UserInteractionPort(ToolApprovalPort, UserQuestionPort, Protocol):
     """Full user-decision boundary used by graph runners."""
 
 
@@ -46,9 +41,6 @@ class DenyUserInteractionPort:
             feedback="user question UI unavailable",
             continue_graph=False,
         )
-
-    async def request_plan_review(self, request: PlanReviewRequest) -> PlanReviewResult:
-        return PlanReviewResult(action="cancel", feedback="plan review unavailable")
 
 
 DENY_USER_INTERACTION_PORT = DenyUserInteractionPort()

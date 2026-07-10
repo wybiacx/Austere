@@ -9,7 +9,7 @@ from austere.app.attachments import AttachmentInput
 from austere.app.events import NULL_RUN_EVENT_SINK, RunEventSink
 from austere.app.interactions import DENY_USER_INTERACTION_PORT, UserInteractionPort
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, AgentRuntimeV2
-from austere.core.agents import build_manual_compact_graph, build_plannable_react_graph
+from austere.core.agents import build_manual_compact_graph, build_react_graph
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptStateKey
@@ -191,13 +191,11 @@ async def _run_current_react(
 ) -> None:
     llm_context, compact_context = runtime.build_context_builders()
     runtime.executor.user_question_callback = interactions.request_user_questions
-    graph = build_plannable_react_graph(
+    graph = build_react_graph(
         runtime.model_router,
         runtime.executor,
-        plan_review_callback=interactions.request_plan_review,
         llm_context=llm_context,
         compact_context=compact_context,
-        instruction_layers=runtime.instruction_layers,
     )
 
     engine = GraphEngine(max_auto_steps=runtime.max_auto_steps)

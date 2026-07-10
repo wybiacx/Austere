@@ -7,7 +7,7 @@ from dataclasses import replace
 
 from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.builders import ContextBuilder, FullHistoryBuilder
-from austere.core.context.history_metadata import HistoryMetadata, node_metadata, plan_internal_metadata
+from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.window import ContextWindow
 from austere.core.llm.messages import LLMMessage
 from austere.core.orchestration.graph import Graph
@@ -165,11 +165,7 @@ class GraphEngine:
         node_id: str,
         step_id: str,
     ) -> None:
-        meta = (
-            plan_internal_metadata(run.id, node_id, step_id)
-            if node_id == "plan_tools"
-            else node_metadata(run.id, node_id, step_id)
-        )
+        meta = node_metadata(run.id, node_id, step_id)
         if result.summary:
             run.history.append_summary(result.summary, metadata=meta)
         else:

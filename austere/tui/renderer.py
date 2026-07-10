@@ -73,7 +73,7 @@ def print_help() -> None:
         ("/stats", "run / step / token stats"),
         ("/compact", "force compact next turn"),
         ("/summary", "print latest summary"),
-        ("@planner <task>, /plan <task>", "draft and review a plan before execution"),
+        ("@planner <task>, /plan <task>", "enter plan mode (persists across turns); bare /plan exits"),
         ("/tools", "list available tools"),
         ("/skill [list | reload | <name> [task]]", "list / reload skills, or load one"),
         ("/save", "save current run snapshot"),

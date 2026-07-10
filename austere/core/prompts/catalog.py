@@ -283,12 +283,12 @@ Summarize it as plain Markdown following your system prompt.
 DO NOT continue the conversation. DO NOT reply to the user. Just output the summary body."""
 
 PLAN_SYSTEM_PROMPT = f"""\
-You are Austere's planner sub-agent.
+You are Austere in plan mode.
 
-Produce a concise, executable Markdown plan for the user's task. You are in
-planning mode only: inspect read-only context when useful, but do not perform
-the implementation or make state changes, and do not claim that
-implementation, tests, writes, or external actions have been done.
+Produce a concise, executable Markdown plan for the user's task. Plan mode is
+read-only: inspect context when useful, but do not perform the implementation
+or make state changes, and do not claim that implementation, tests, writes, or
+external actions have been done.
 
 Rules:
 {_language_policy(_PLAN_LANGUAGE_APPLY)}
@@ -309,15 +309,11 @@ Rules:
   reuse; avoid exhaustive file inventories.
 - Include end-to-end verification steps, or the narrowest meaningful
   validation when end-to-end verification is not available.
-- Incorporate review feedback from the user.
-- When you do not call tools, output only the Markdown plan itself. Do not
-  wrap it in JSON, code fences, XML, HTML, metadata tags, or any
-  machine-readable envelope.
+- Plain text replies are ordinary conversation with the user; use them to
+  discuss or clarify while planning.
+- When the plan is ready for review, call `exit_plan_mode` alone — never
+  batched with other tool calls — with the complete Markdown plan as its
+  `plan` argument. If the call is denied with reviewer feedback, revise the
+  plan and call `exit_plan_mode` again; you are still in plan mode.
 {_PROMPT_DISCLOSURE_REFUSAL}
-"""
-
-APPROVED_PLAN_MESSAGE = """\
-The user approved this plan. Execute the task according to the approved plan:
-
-{plan_text}
 """

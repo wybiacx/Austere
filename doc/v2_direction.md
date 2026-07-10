@@ -33,7 +33,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - M5 持久化演进：`SQLiteRunStore` 成为默认后端，根 `~/.austere/runs.sqlite3` 只保存索引，真实数据写入 `~/.austere/runs/<run_id>/run.sqlite3` 和 per-run object store；autosave checkpoint 走增量写入，`/runs` 与无参数 `/resume` 的 saved-run 选择从 SQLite 索引记录读取。`FileRunStore` 曾作为 `--run-store file` 的显式 JSON snapshot 后端，后续已移除；`InMemoryRunStore` 可通过 `--run-store memory` 用于纯内存场景。
 - Tool invocation journal 第一版：`ToolNode` / `ToolExecutor` 记录 planned、policy/approval、started 和 terminal 状态；SQLite 后端把 journal 写入 per-run 数据库，根索引只保留 invocation 到 run 的路由；恢复可补 missing terminal observations、标记 `unknown_after_crash`，并保留拒绝路径的 batch/graph 控制语义。
 - Rollback 第一版：新增 `/checkpoints` 和 `/rollback [checkpoint_id|--last-turn] [--force]`，checkpoint snapshot 可恢复 conversation/runtime state；内建 filesystem `write_file` / `update_file` 记录 workspace mutation，支持预览冲突、反向恢复文件内容，并对非可逆外部副作用给出 warning。
-- M6：产品化 planner 子图（`@planner <task>` / `/plan <task>`）；planner 只使用 safe/read-only/user-input tools，必要用户决策通过 `ask_user_question` 完成，前端提供独立 plan review，approve 后把批准计划交给 ReAct 执行，用户问题回答/reject/chat 回到 planner 修订。
+- M6：产品化 planner 子图（`@planner <task>` / `/plan <task>`）；planner 只使用 safe/read-only/user-input tools，必要用户决策通过 `ask_user_question` 完成，前端提供独立 plan review，approve 后把批准计划交给 ReAct 执行，用户问题回答/reject/chat 回到 planner 修订。（后续已迁移：planner 子图折叠为持久 plan mode 状态标志，plan review 改走 `exit_plan_mode` 工具审批，独立 review 端口与 handoff 协议移除。）
 - SDK 第一版：新增 `austere/api/` 公共边界，提供 `austere.ask`、`austere.Client`、结构化 result types 和 SDK 错误类型；`austere.app.factory` 负责复用 app 层配置装配 headless runtime。
 - Memory 第一版：跨 run 的 Markdown memory 存储（默认 `~/.austere/memory/`，分 `global/` 与 `projects/<workspace_id>/`），通过 `austere://memory/` 资源（`MemoryResourceHandler`）和 filesystem 工具读写，并由 `memory_instruction_source` 注入根/索引/使用规则；默认开启，`--no-memory` / SDK `memory_enabled=False` 可关。
 - Skills 第一版：按需加载的 skill 指令手册子系统。三层 registry（built-in < global < project）发现 skill，name + description 注入 prompt manifest（progressive disclosure），完整 `SKILL.md` 正文由 `skill` 工具（SAFE）或 `/skill` 命令按需加载；`/skill reload` 刷新发现缓存和 instruction bundle。随包发布 `skill-creator` 和 `skill-installer` 两个 built-in skill。
@@ -57,8 +57,8 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - 用户停止当前轮是 terminal `ReplUI.wait_for_stop_signal()` 返回的 UI-neutral `StopSignal`；`AgentSession.request_stop()` 负责取消 active run task 并写入 `RunState.data`，core 节点只读取 `austere.core.runtime.interrupts` 中的状态枚举。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 的 view-model dataclass；tui renderer 不直接读 runtime/history/provider/persistence 对象，第二种前端（Web/SDK）可以复用同一组 view model。
 - approval 模式是 `PolicySet.approval_mode` 字段，由 `ToolExecutor` 读取；前端只负责在 `manual` / `fs_auto` / `fs_auto_safety` / `auto` 间切换，不再持有自己的审批模式全局状态。
-- user-input questions 和 plan review 是独立交互端口，不复用普通工具 approval；`RiskLevel.USER_INPUT` 不会被 auto approval 跳过，`DenyUserInteractionPort` 对用户问题默认 denied、对 review 默认 cancel，TUI 用户问题/review 菜单不绑定 Shift+Tab auto-approve。
-- plan-mode 内部消息用 `plan_internal=True` metadata 保留在 history 中；执行 ReAct context 接收 `react_context=True` 的 plan review handoff。approve handoff 表示执行，defer/cancel handoff 表示未批准或已取消且不可执行；同一 `plan_id` 只投影最新 handoff。
+- user-input questions 是独立交互端口，不复用普通工具 approval；`RiskLevel.USER_INPUT` 不会被 auto approval 跳过，`DenyUserInteractionPort` 对用户问题默认 denied，TUI 用户问题菜单不绑定 Shift+Tab auto-approve。plan review 不是独立端口：计划审阅就是 `exit_plan_mode` 的普通工具审批（deny 携 feedback 打回修订）；`auto` 审批模式在回调之前自动放行。
+- plan mode 是持久 run-state 标志：规划消息是普通历史，不再使用 `plan_internal` 过滤或 `react_context=True` 的 handoff 投影（这两个 metadata 字段仅为读取旧持久化运行而保留）。
 
 ## 当前默认体验
 
@@ -87,13 +87,13 @@ uv run python -m austere --provider openrouter
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 ```
 
-REPL 中普通输入走 ReAct；`@planner <task>` 和 `/plan <task>` 会进入 planner 子图，必要时通过 `ask_user_question` 请求用户决策，再生成 Markdown 计划并请求审阅，批准后再执行。
+REPL 中普通输入走 ReAct；`@planner <task>` 和 `/plan <task>` 会进入持久 plan mode，必要时通过 `ask_user_question` 请求用户决策，再通过 `exit_plan_mode(plan)` 提交 Markdown 计划审批；批准后在同一 ReAct 图中执行，裸 `/plan` 显式退出。
 
 默认工具组合：host mode 在 POSIX 上启用内建 `safe`、`filesystem`、`git`（只读）、`bash`、`skill`，在 Windows 上启用内建 `safe`、`filesystem`、`git`（只读）、`shell`、`skill`；sandbox mode 仍走内建第一方 provider。外部 MCP 只在显式传入 `--mcp-config` 且配置中包含 server 时追加。bash sandbox 依赖 OS 沙箱后端（macOS Seatbelt / Linux bubblewrap），不可用时会失败而不是降级；Windows `shell` 当前只支持 host 模式。
 
 ## 后续问题
 
-- 是否继续为更多特定多阶段 graph 增加产品化 CLI mode，或把当前 planner 入口抽象成通用 subgraph entrypoint。
+- 是否继续为更多特定多阶段 graph 增加产品化 CLI mode，或为其他多阶段 graph 增加通用 subgraph entrypoint（plan mode 已折叠为状态标志，不再基于子图）。
 - 是否引入 `HumanApprovalNode`，以及是否把当前 ReAct `human` pause 扩展成更通用的多类人工输入节点。
 - 是否继续扩展 tool invocation journal 的人工 resolve、审计视图和外部副作用 exactly-once / at-least-once 用户确认语义。
 - artifact store 是否增加文件系统或对象存储后端。

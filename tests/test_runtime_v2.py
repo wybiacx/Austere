@@ -48,7 +48,7 @@ from austere.core.runtime.interrupts import (
     InterruptReason,
     InterruptStateKey,
 )
-from austere.core.runtime.plan import PLAN_ENTER_REQUEST_KEY, PLAN_ENTER_USED_KEY
+from austere.core.runtime.plan import PLAN_ENTER_USED_KEY, get_plan_task, is_plan_active
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
@@ -503,7 +503,8 @@ def test_refresh_runtime_instructions_preserves_caller_owned_bundle(tmp_path):
 
     runtime.executor = ToolExecutor(LocalToolProvider())
     llm_context, _compact_context = runtime.build_context_builders()
-    assert llm_context.instruction_layers == ()
+    assert llm_context.react.instruction_layers == ()
+    assert llm_context.plan.instruction_layers == ()
 
 
 def test_runtime_v2_marks_first_party_tool_environment(tmp_path):
@@ -577,10 +578,16 @@ def test_runtime_v2_write_shell_web_guidance_is_react_only_not_in_shared_layers(
     # React context appends write/shell/web guidance alongside the shared layers.
     runtime.executor = ToolExecutor(LocalToolProvider())
     llm_context, _compact_context = runtime.build_context_builders()
-    react_names = {layer.name for layer in llm_context.instruction_layers}
+    react_names = {layer.name for layer in llm_context.react.instruction_layers}
     assert "instructions.filesystem_write" in react_names
     assert "instructions.shell_execution" in react_names
     assert "instructions.web_tools" in react_names
+    # Plan-mode context keeps only shared layers plus the exit guidance.
+    plan_names = {layer.name for layer in llm_context.plan.instruction_layers}
+    assert "instructions.filesystem_write" not in plan_names
+    assert "instructions.shell_execution" not in plan_names
+    assert "instructions.web_tools" not in plan_names
+    assert "instructions.exit_plan_mode" in plan_names
 
 
 def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
@@ -2819,9 +2826,10 @@ def test_runtime_load_replays_successful_batch_stop_for_remaining_pending_tools(
     assert runtime.run.state.done is False
     assert runtime.can_resume() is True
     # The tool only mutated in-memory state before the crash; recovery must
-    # rebuild the plan entry request from the journal so resume still routes
-    # the tools node into plan_enter instead of silently dropping plan mode.
-    assert runtime.run.state.data[PLAN_ENTER_REQUEST_KEY] == "refactor"
+    # replay the flag flip from the journal so a resumed run agrees with the
+    # successful "Entered plan mode" result the model saw.
+    assert is_plan_active(runtime.run.state) is True
+    assert get_plan_task(runtime.run.state) == "refactor"
     assert runtime.run.state.data[PLAN_ENTER_USED_KEY] is True
 
 
@@ -2875,9 +2883,57 @@ def test_runtime_load_replays_error_batch_stop_for_remaining_pending_tools(tmp_p
     assert "'enter_plan_mode' stopped the tool batch" in canceled.result.text
     assert runtime.run.state.done is False
     assert runtime.can_resume() is True
-    # An error result never recorded an entry request, so nothing is rebuilt.
-    assert PLAN_ENTER_REQUEST_KEY not in runtime.run.state.data
+    # An error result never activated plan mode, so nothing is replayed.
+    assert is_plan_active(runtime.run.state) is False
     assert PLAN_ENTER_USED_KEY not in runtime.run.state.data
+
+
+def test_runtime_load_replays_exit_plan_mode_flag_clear(tmp_path):
+    # Mirror crash window for the exit direction: exit_plan_mode finished ok
+    # in the journal but the node-boundary autosave never ran, so the
+    # persisted snapshot still says plan mode is active. Recovery must clear
+    # the flag so a resumed run does not re-enter plan context after the plan
+    # was approved.
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="run_plan_exit_stop", history=HistoryStore())
+    run.state.current_node = "tools"
+    run.state.data["plan"] = {"active": True, "task": "refactor", "entered_by": "user"}
+    run.state.pending_tool_calls = [
+        ToolCall(id="call_1", name="exit_plan_mode", arguments='{"plan": "Plan v1"}'),
+    ]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_plan_exit_stop:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_plan_exit_stop",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="exit_plan_mode",
+            arguments={"plan": "Plan v1"},
+            risk=RiskLevel.SAFE,
+            provider="local",
+        )
+    )
+    journal.record_finished(
+        invocation_id,
+        ToolResult(status="ok", text="Your plan was approved under the current approval policy."),
+        continue_batch=False,
+        continue_graph=True,
+    )
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_plan_exit_stop")
+
+    assert runtime.run.state.pending_tool_calls == []
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
+    assert [item.content.tool_call_id for item in tool_items] == ["call_1"]
+    assert tool_items[0].content.result.status == "ok"
+    assert is_plan_active(runtime.run.state) is False
+    assert runtime.can_resume() is True
 
 
 def test_runtime_load_replays_denied_continue_graph_false_as_stopped_run(tmp_path):

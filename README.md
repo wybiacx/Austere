@@ -18,7 +18,7 @@
 
 ## 运行时契约
 
-- **Plannable ReAct** — 普通对话即 ReAct；`/plan <task>` 或 agent 自主进入 planner 子图，产出 Markdown 计划，人工审阅通过后才执行。
+- **Plan mode** — 普通对话即 ReAct；`/plan <task>` 或 agent 自主进入持久的只读规划模式，模型通过 `exit_plan_mode(plan)` 提交 Markdown 计划，**计划审阅就是该工具调用的审批**（批准即执行、附反馈否决即修订），裸 `/plan` 退出。
 - **逐命令审批** — 写文件 / 执行命令 / 网络默认人工审批；四档审批模式随时切换，`fs auto+safety` 档对 shell 命令做 LLM 安全审查。
 - **可回滚** — first-party 文件写入记录可逆 mutation，`/rollback` 精确还原；其余副作用如实警告，不假装可逆。
 - **可恢复** — run 默认持久化到 SQLite，node-boundary 粒度 `--resume`；工具调用 journal 保证崩溃后不盲目重试。
@@ -97,7 +97,7 @@ uv run --project path/to/Austere austere
 | `/stats` | 当前 run / step / token 统计 |
 | `/compact` | 下一轮强制 compact（`SummarizeNode` 压缩历史） |
 | `/summary` | 打印最近一次 summary |
-| `@planner <task>`, `/plan <task>` | 进入 planner 子图，必要时通过 `ask_user_question` 请求决策，生成 Markdown 计划进入审阅；批准后执行 |
+| `@planner <task>`, `/plan <task>` | 进入持久 plan mode（跨轮生效），必要时通过 `ask_user_question` 请求决策，经 `exit_plan_mode` 审批后执行；裸 `/plan` 退出 |
 | `/tools` | 列出可用工具 |
 | `/skill [list\|reload\|<name> [task]]` | 列出 / 重新扫描 / 加载 skill 指令手册 |
 | `/save` | 把当前 run 写到磁盘快照 |
@@ -115,7 +115,7 @@ uv run --project path/to/Austere austere
 - `Shift+Tab` 与 `/approval` 等价，循环切换审批模式；切换后若覆盖当前调用会自动批准。
 - `fs auto+safety` 在 fs auto 基础上对 bash/shell 命令做 LLM 安全审查：判定 safe 的命令一次性放行，uncertain/dangerous 或审查不可用仍走人工审批（dangerous 默认选中 cancel）。审查模型经 `setting.json` 的 `safety_review` 节配置，未配置回落主模型（见 [`doc/setting_json/README.md`](doc/setting_json/README.md)）。
 - 执行中按 `Esc` 停止当前轮：已生成的可见回复保留并标记 interrupted，停在工具调用中时已完成结果保留、剩余调用记为 denied。`Ctrl+L` 清空输入框（不清空对话）。
-- `@planner` / `/plan` 的用户问题和审阅独立于普通工具审批：planner 只暴露 safe / read-only / user-input 工具，仍遵循原始 `PolicySet`；批准后只有“用户批准的计划”进入执行上下文，planner 草稿/问答/反馈作为 plan internal history 保留但不污染执行上下文。详见 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
+- `@planner` / `/plan` 进入的 plan mode 只暴露 safe / read-only / user-input 工具，仍遵循原始 `PolicySet`；计划审阅走 `exit_plan_mode` 的工具审批面板（approve / approve + auto-edits / revise / return to user），规划轮次是普通历史，模式跨轮持续直至批准或裸 `/plan` 退出。详见 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
 
 ## 配置
 

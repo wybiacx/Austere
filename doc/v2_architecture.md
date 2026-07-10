@@ -37,7 +37,7 @@ austere/core/skills          SkillRegistry / SKILL.md 解析 / skill tool / mani
 - headless runtime 装配集中在 `austere.app.factory`，供 SDK 和其他无 UI 嵌入复用。
 - 除 `austere/app/cli.py` 负责构造 `TerminalAdapter` 外，app 层不 import `tui`：运行输出通过 `RunEventSink`，用户决策通过 `UserInteractionPort`，会话 command/query 通过 `AgentSession`。`NullRunEventSink` 和 `DenyUserInteractionPort` 是 headless/SDK 默认实现。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 中的 view-model dataclass；`tui/renderer.py` 不允许读 `runtime.*` / `history.items()` / `executor.provider` / `list_saved_runs`（meta-test 守契约）。
-- 用户问题和 plan review 跨 app↔tui 的数据形状分别通过 `ask_user_question` 的工具回调结果和 `PlanReviewRequest` / `PlanReviewResult` 承载；它们和普通工具 approval 是不同协议。计划澄清没有单独的 callback；planner 需要用户决策时统一调用 `ask_user_question`。
+- 用户问题跨 app↔tui 的数据形状通过 `ask_user_question` 的工具回调结果承载，和普通工具 approval 是不同协议。plan review 没有独立协议：计划审阅就是 `exit_plan_mode` 工具调用的 approval（`ToolApprovalResult`，deny 可携 `feedback`）；planner 需要用户决策时统一调用 `ask_user_question`。
 - `tui` 只渲染 typed runtime event 和 view model，不实现 provider 策略。
 - `persistence/` 不序列化 graph/LLM/provider/executor。
 
@@ -66,7 +66,7 @@ user input
 
 ReAct 的普通最终回复会进入 `human` pause，而不是 graph completion。`HumanNode` 在没有新用户输入时写入 `awaiting_human` 并返回 `NodeResult(pause=True)`；GraphEngine 记录 `RUN_PAUSED`，snapshot 中保持 `done=false`、`current_node="human"`。下一条普通用户消息由 `AgentRuntimeV2.begin_turn()` 写入 history，并把 `human_input_ready` 标记为 true，使 graph 从 `human -> gate` 继续。
 
-plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；agent 也可在 ReAct 回合内经 `enter_plan_mode` 工具走 `plan_enter` 节点进入同一 planner 循环（见 Plannable ReAct graph 一节）；planner 可通过 `ask_user_question` 工具请求必要用户决策，回答作为 tool observation 回到 `plan_draft`，再生成计划并停在 `plan_review` 等待用户 review（经 `UserInteractionPort.request_plan_review`）。不存在独立的 plan clarify node 或 `request_plan_clarification` 回调。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。所有从 plan 模式交还控制权给 ReAct 的消息都以 `PLAN_MODE_EXITED_MARKER`（`[plan mode exited]`）开头——approve/cancel 的 review handoff 如此，`begin_turn` 重定向取消 active plan、或丢弃一个未被消费的 `enter_plan_mode` 请求（成功进入请求后 run 在 `plan_enter` 之前停止）时，也会追加一条带标记的 synthetic user 消息（`node_id="plan_exit"`）；deferred 不是退出，不带标记。没有这个标记，react agent（尤其经 `enter_plan_mode` 进入后，其 "Entering plan mode" 工具结果仍留在 react 上下文里）可能误以为自己仍在 plan 模式中。
+plan mode 是持久 run-state 标志（`run.state.data["plan"]`），不是子图。`@planner <task>` / `/plan <task>` 由 `begin_plan_turn` 置位标志后走普通回合；agent 也可经 SAFE 的 `enter_plan_mode(task)` 工具自主置位（受每回合一次 + `--no-auto-plan` 限制）。标志激活期间，gate/llm 的共享 context builder（`PlanModeSwitchBuilder`）切换到 planner profile + 受限只读工具 schema，`ToolExecutor.evaluate_policy` 在调用层拒绝非 planner 工具。普通用户输入**不**取消 plan mode（规划期澄清对话保持在模式内）；退出路径只有三条：`exit_plan_mode(plan)` 获批（同一 run 内继续执行，工具面恢复）、裸 `/plan`、`AgentSession.exit_plan_mode()`。计划审阅就是 `exit_plan_mode` 的工具审批：approve 放行并清标志；deny 携用户反馈写进 denied ToolResult 文本，模型修订后再次提交；cancel-to-human（哨兵 reason）令 ToolNode 产出 `approval_canceled` outcome 路由回 `human`。规划轮次是普通历史，不再有 `plan_internal` 过滤、合成 handoff 消息或 `[plan mode exited]` 标记。
 
 用户主动停止当前轮的信号由具体 adapter 转成 `StopSignal`，REPL 调用 `AgentSession.request_stop()`。`AgentSession` 写入 `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` 并取消当前 active task。其中 `USER_STOP_REQUESTED` 是进程内 transient 信号，在 `RunState` 序列化边界（`_encode_run_state` 经 `TRANSIENT_STATE_KEYS`）被剥离、绝不持久化，避免 resume 触发一个从未发生的 stop；`CANCEL_REASON` 则持久化，供下次 `begin_turn()` 解释未匹配的 pending tool calls。`LLMNode` 在流式生成阶段被取消时保存 partial assistant message 和 interrupted metadata；`ToolNode` 在工具阶段被取消时保留已完成 observation，并把当前/剩余工具调用记录为 denied/canceled observation。core 只依赖 `austere.core.runtime.interrupts` 中的 `StrEnum`，不认识 Esc、prompt_toolkit 或任何 TUI 细节。
 
@@ -74,7 +74,7 @@ plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 
 
 `austere.core.prompts` 将 prompt 文本和分层渲染从 app config、context builder、agent graph 和 node 中收敛出来：
 
-- `catalog.py` 保存 ROLE、compact、planner、approved-plan、repair 等 prompt 文本。
+- `catalog.py` 保存 ROLE、compact、planner、repair 等 prompt 文本。
 - `profiles.py` 定义 `react`、`compact`、`planner` 三类 profile，每个 profile 由有序 `PromptLayer` 组成。
 - `PromptAssembler` 按 `priority` 和定义顺序把 profile 渲染成 `list[LLMMessage]`（`render_profile_messages` / `render_messages` 都返回 list）。`PromptAssembly`（`prompts/model.py`）定义了 profile + messages + tools 的聚合结构，当前已定义和导出但 PromptAssembler 尚未消费，为预留数据结构。
 
@@ -86,7 +86,7 @@ memory 启用时（默认；`--no-memory` 关闭），`runtime_instruction_sourc
 
 skill 子系统（默认开启）通过 `skill_manifest_instruction` 把已发现 skill 的 name + description 列表注入 prompt（priority 57，位于 memory 56 和 safety 70 之间）。这是 progressive disclosure 的发现层：只有轻量的 name/description 进入 prompt，skill 的完整 `SKILL.md` 正文由 LLM 按需通过 `skill` 工具加载。无 skill 时返回 `None`，不注入任何内容。详见 `## Skills`。
 
-ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers；planner 的 `PlanDraftContextBuilder` 也单独接收同一批 layers，因为它会从 prior ReAct context 中剔除 system messages；compact context 不注入项目指令。
+ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers；plan-mode context builder 接收同一批共享 layers 外加 `exit_plan_mode` 指令层（write/shell/web 等 react-only 指导层不进入）；compact context 不注入项目指令。
 
 ## ReAct graph
 
@@ -102,36 +102,19 @@ human -> gate
 
 `llm` 没有产生 tool call 时路由到 `human`。这会让交互式 ReAct 在每次最终回复后停下来等待下一条用户消息；此状态在 `/runs` 中显示为 `waiting`，加载后不自动继续执行。
 
-## Plannable ReAct graph
+## Plan mode
 
-`build_plannable_react_graph()` 在 ReAct 图外接一个 planner 子图。普通对话仍从 `gate` 进入；`@planner <task>` 和 `/plan <task>` 从 `plan_draft` 进入；agent 也可以在 ReAct 回合中调用 `enter_plan_mode(task)` 工具自主请求进入 planner(见下)。
+plan mode 复用同一张 ReAct 图，没有额外节点。三层机制协同：
 
-```text
-plan_draft -> [plan_tools | plan_review]
-plan_tools -> plan_draft
-plan_review -> [gate | plan_draft | stop]
-gate -> [llm | compact]
-llm -> [tools | human]
-tools -> [plan_enter | human | gate]
-plan_enter -> plan_draft
-compact/human -> gate
-```
+- **状态**：`run.state.data["plan"]` = `{"active", "task", "entered_by"}`（`austere/core/runtime/plan.py`），随快照持久化、跨用户轮存活。`normalize_plan_state` 在 `load_run` 时把旧版 review-loop 形态（带 `status`/`version`/`current` 键）归一为 inactive；`can_resume()` 对停在已移除的 `plan_enter`/`plan_draft`/`plan_tools`/`plan_review` 节点的旧快照返回 False，`_resume_warnings` 给出明确降级提示。
+- **上下文**：`PlanModeSwitchBuilder`（`austere/core/context/builders/switch.py`）持有 react / plan 两个 `AdaptiveHistoryBuilder` 和一个状态谓词闭包，`build()` 时按标志委派。`gate` 和 `llm` 注册**同一实例**，token 记账与实际请求一致；tools→gate 回边保证模式翻转后必经 gate 重建。react 面的 tools 列表剔除 `exit_plan_mode`；plan 面用 `planner_llm_tools()`（planner profile + 共享指令层 + exit 指令层 + 受限 schema）。compact 不需要感知：规划轮次就是普通历史。
+- **强制**：`austere/core/tools/flow/planning_scope.py` 定义 planner 面判定（`SAFE`/`READS_FS`/`USER_INPUT` 且 `planning.available`；resolver 越界读在调用层升险拒绝，resolver 抛异常 fail-closed 为 DANGEROUS）。`ToolExecutor` 经可选 `plan_state_provider` 在 `evaluate_policy` 前置执行：标志激活时拒绝非 planner 工具，未激活时拒绝 `exit_plan_mode`（防幻觉调用弹出无意义审批面板）。允许的调用仍走原始 `PolicySet`。
 
-`PlanDraftNode` 使用 `LLMStructNode`、planner system prompt、runtime instruction layers 和专用 context builder；`LLMStructNode` 缓冲 planner 正文直到节点完成，不向 UI 流式输出 draft body，也不为该次调用附加 JSON `response_format`。planner 有 tool call 时进入 `plan_tools`；无 tool call 且输出非空时，输出文本就是直接 Markdown plan，并送到 review。需要用户决策或偏好时，planner 调用 `ask_user_question`，由 tool observation 回到 `plan_draft` 继续生成或修订计划。planner context 会先把最近一次 `plan_request` 之前的可见 history 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`，因此已有 summary 时使用 latest summary + 之后的消息/工具结果），去掉其中的 ReAct system message 后，再投影当前 plan loop 的 planner request、draft/review feedback 以及 `plan_tools` observation。带 `plan_internal=True` 且没有 `react_context=True` 的旧 planner 记录不会进入这个前置上下文。
+`enter_plan_mode(task)`（SAFE，`ToolPlanning(available=False)`——plan 面永不列出它）直接置位标志；`exit_plan_mode(plan)`（SAFE，`ToolPlanning(available=True)`）校验非空计划与激活状态后清标志。两者所有返回路径都带 `ToolResult.stop_batch=True`：executor 映射为 `continue_batch=False`，`ToolNode` 取消同批剩余调用——模式翻转（或审阅否决）之后批着的调用绝不执行，这是机械保证而非提示词约定（唯一例外是 raw 参数 JSON 解析失败：`ToolNode` 在 provider 之前合成 error 观察且不停批，所以描述和指令层要求单独调用）。`exit_plan_mode` **恒注册**（`plan_state_provider` 存在即注册——能进的模式必须能出），`enter_plan_mode` 才由 `plan_mode_tool` / `FirstPartyToolConfig.enter_plan_mode_enabled`（CLI `--no-auto-plan`）门控；headless 默认不注册 enter（`HeadlessRuntimeConfig.plan_mode_tool=False`）。
 
-`PlanToolNode` 复用 `ToolNode`，executor 包装 runtime provider 为 planning provider：只允许 `RiskLevel.SAFE`、`RiskLevel.READS_FS` 和 `RiskLevel.USER_INPUT` 工具出现在 schema 中，也只允许这些工具被 invoke。允许的工具仍继续经过原始 `PolicySet`；`USER_INPUT` 工具必须走用户问题回调，不会被 auto approval 跳过。用户取消或缺少 UI 时，`ask_user_question` 返回 denied observation 并按工具执行控制停止当前 graph。
+计划审阅 = `exit_plan_mode` 的审批。`build_default_tool_policy` 里按工具名的 `plan_exit_requires_review` 规则给它 REQUIRE_APPROVAL；SAFE 风险使 `manual`/`fs_auto`/`fs_auto_safety` 都提示人工（fs_auto 只自动放行 READS_FS/WRITES_FS），`auto` 在回调之前就被 `should_auto_approve` 放行（包括 headless 显式配置 `approval="auto"` 的场景——全自动语义就是不审阅）；headless 无审批回调时其余三种模式下 `approval_flow` 返回 not-approved，未审阅的计划不会执行。TUI 的专用审批菜单（`_request_exit_plan_approval_choice`）：approve / approve + auto-edits（顺手 `session.set_approval_mode(FS_AUTO)`，消除"批准了计划还要逐条批准编辑"的断层）/ revise（deny + feedback，经 `_denied_by_approval` 进入 denied ToolResult 文本投影给模型）/ return to user（cancel-to-human 哨兵 → `approval_canceled` → `human`）。计划正文以 `plan` 参数渲染为审批面板的 Markdown（`ExitPlanModeRenderer.render_approval_detail`），批准后落 scrollback（`_APPROVAL_RECORD_DETAIL_TOOLS`）。
 
-`PlanEnterNode` 是 agent 自主进入 planner 的过渡节点。`enter_plan_mode(task)` 工具(SAFE,`ToolPlanning(available=False)`,planner 只读视图永远看不到它)只把 task 写入 `RunState.data` 的 `plan_enter_request` 键;plannable 图**替换**了继承自 ReAct 的 tools 路由——`approval_canceled` 优先回 `human` 并清除请求键,否则检测到请求键路由到 `plan_enter`。`plan_enter` 弹出请求、在图中途补齐 `begin_plan_turn` 在回合边界做的两笔:追加 `node_id="plan_request"`、`plan_internal=True` 的锚点消息(经 `NodeResult.message_metadata` 覆盖引擎基底 metadata),再 `init_plan_state`,然后沿普通边进入 `plan_draft`。已在 plan 中调用工具会 denied;工具返回的所有结果——成功、denied、空 task 的 error——都带 `ToolResult.stop_batch=True`(瞬态控制流字段,codec 不持久化),executor 将其映射为 `continue_batch=False`,`ToolNode` 取消同批剩余 tool calls(成功/error 路径 CANCELED termination,denied 路径 SKIPPED_AFTER_DENIAL)——工具描述承诺"该工具返回的每个结果都会取消其后批量调用":模型可能据此把副作用调用批在 enter_plan_mode 之后,denied 或空 task 都不能放行它们。"进入计划审查前不再执行任何东西"因此是机械保证而非提示词约定。承诺之外的唯一路径是 raw 参数 JSON 解析失败:`ToolNode` 在进入 provider 之前就合成 error 观察(不经 journal),与所有工具一致不停批——所以描述和指令层都要求单独调用该工具、不要批其他调用。该保证覆盖崩溃恢复:journal 落库 `continue_batch=False` 后、节点边界 autosave 前崩溃时,`_apply_recovered_batch_controls` 会识别任何非 denied 的 `continue_batch=False` 终态记录(COMPLETED/FAILED),像正常路径一样为同批剩余 pending calls 写入 CANCELED 恢复观察并清空 pending;成功记录还会从 journal 的 `task` 参数重建工具写入的内存状态(`plan_enter_request` 与 used 标志随未持久化的 RunState 丢失)——resume 后 tools 路由仍进入 `plan_enter`,不依赖 LLM 从可见的 ok 观察中自行察觉 plan 其实没有进入。denied 记录则按 journal 的 `continue_batch=False` 走既有 denial 回放,跳过同批剩余调用。工具注册由装配层的 `plan_state_provider` 决定:CLI runtime 默认传入,headless 装配默认不注册(`HeadlessRuntimeConfig.plan_mode_tool=False`)——deny interaction port 会把 review 直接 cancel,自动进 plan 等于让无人值守 run 提前终止。防滥用是双层机械闸 + 软引导:每用户回合最多自动进入一次(工具接受请求时置位 `plan_enter_used_this_turn`,重入 denied,`begin_turn`/`begin_plan_turn` 在下一次用户输入时清除,同时丢弃未被消费的陈旧请求键(`begin_turn` 丢弃时追加 `[plan mode exited]` 通知);该标志随快照持久化,回合中途 resume 仍受限),CLI `--no-auto-plan` 可整体关闭该工具(`/plan`、`@planner` 不受影响),其上是工具描述 + 仅注入 ReAct 上下文的指令层;出口的 plan review 闸门保留人的最终决定权。TUI 在 `plan_enter` 的 `NODE_STARTED` 上打一行进入痕迹。
-
-`PlanReviewNode` 通过 `UserInteractionPort.request_plan_review()` 请求用户审阅：
-
-- approve：`state.data["plan"]` 标为 approved，并追加一条 `react_context=True` / `plan_handoff=True` / `plan_approved=True` 的 user message，包含原始请求、批准计划、`ask_user_question` 用户答案和 review feedback，随后路由到 `gate` 执行。
-- reject/chat：把反馈写成 `plan_internal=True` 的 user message，路由回 `plan_draft` 修订。
-- defer：追加一条 `react_context=True` / `plan_handoff=True` 的 deferred handoff，标记该计划未批准不可执行，然后 pause 在 `plan_review`（`_plan_review_route` 返回 `None` → stop），保留当前计划供 `/resume` 继续审阅。
-- cancel：追加一条 canceled handoff，标记该计划已取消不可执行，然后标记计划 canceled 并结束当前图（返回 `None` → stop）。
-- 未知 action：fail-closed 为 cancel，避免继续执行未确认计划。
-
-ReAct 的 `gate` / `llm` / `compact` context builder 被 `ReactPlanFilterContextBuilder` 包装，会过滤 `plan_internal=True` 的 history item。显式 `react_context=True` 的 plan review handoff 会进入执行上下文；同一 `plan_id` 只保留最新 handoff，避免 deferred 后又 approved 时产生冲突上下文。
+崩溃恢复对称覆盖两个方向：journal 落库 ok 的 `enter_plan_mode`/`exit_plan_mode` 后、节点边界 autosave 前崩溃时，`_apply_recovered_batch_controls` 从 journal 重放标志翻转（enter → activate + used 标志；exit → deactivate），并像正常路径一样为同批剩余 pending calls 写入 CANCELED 恢复观察。
 
 ## LLM 和 tool call 数据流
 
@@ -175,9 +158,9 @@ LLM stream chunks
 
 `PolicySet.approval_mode` 是 session-level override，由 `AgentSession`（响应 Terminal Shift+Tab、`/approval` 命令）在 `manual` / `fs_auto` / `fs_auto_safety` / `auto` 间循环切换，adapter 只请求 session 切换。executor 和 session 共享同一 `PolicySet` 实例，因此切换即时生效，不需要 UI 全局变量。
 
-用户问题和 plan review 不等于普通工具 auto-approve。`RiskLevel.USER_INPUT` 工具不绑定 Shift+Tab auto approve，必须走 user question callback；`DenyUserInteractionPort` 会拒绝用户问题，并让 plan review 默认 cancel，避免无 UI 场景自动执行未审阅计划。因此无人值守（headless）场景通常用 `tool_selection` 在 listing 层去掉 `ask_user_question`（见下），否则 agent 一旦提问就会因 `USER_INPUT` 永不被 auto approve 而卡住整个 run。
+用户问题不等于普通工具 auto-approve。`RiskLevel.USER_INPUT` 工具不绑定 Shift+Tab auto approve，必须走 user question callback；`DenyUserInteractionPort` 拒绝用户问题，也不批准任何走到回调的工具审批（包括 `exit_plan_mode`）；但 `auto` 审批模式在回调之前就自动放行，所以显式 `approval="auto"` 的无 UI 运行仍会按全自动语义执行计划。因此无人值守（headless）场景通常用 `tool_selection` 在 listing 层去掉 `ask_user_question`（见下），否则 agent 一旦提问就会因 `USER_INPUT` 永不被 auto approve 而卡住整个 run。
 
-工具面裁剪走 listing 层，不走 policy 层。传入 `tool_selection`（`ToolSelection`：按工具名 + 按 `RiskLevel` 的 allow/deny，`deny` 优先）时，`AgentRuntimeV2.start()` 把组装好的 `CompositeToolProvider` 包一层 `FilteredToolProvider`（`providers/filtered.py`）：被过滤的工具不进 `list()`、不进 LLM schema，模型看不见就不会调用。它是 owning 包装（替换 `self.provider`），委托 `preview`/`preflight`/`close` 以保住 approval preview 通道和 MCP 子进程回收；与 planner 只读视图叠加时取交集（planner 至多只读）。经 `ask` / `Client` / `HeadlessRuntimeConfig` 的可选 `tool_selection` 暴露。
+工具面裁剪走 listing 层，不走 policy 层。传入 `tool_selection`（`ToolSelection`：按工具名 + 按 `RiskLevel` 的 allow/deny，`deny` 优先）时，`AgentRuntimeV2.start()` 把组装好的 `CompositeToolProvider` 包一层 `FilteredToolProvider`（`providers/filtered.py`）：被过滤的工具不进 `list()`、不进 LLM schema，模型看不见就不会调用。它是 owning 包装（替换 `self.provider`），委托 `preview`/`preflight`/`close` 以保住 approval preview 通道和 MCP 子进程回收；与 plan-mode 限制叠加时取交集（plan mode 至多只读）。经 `ask` / `Client` / `HeadlessRuntimeConfig` 的可选 `tool_selection` 暴露。
 
 Tools 包按职责分层：`contracts/` 放 `ToolInvocation`、`ToolResult`、
 `ToolDefinition`、`ToolProvider`、`RiskLevel` 和 metadata key；`flow/` 放
@@ -310,7 +293,6 @@ Rollback checkpoint 是面向用户撤销的独立时间线，不是 graph resum
 ## TUI event 策略
 
 - `TEXT_DELTA`：进入 streaming markdown display；compact 节点输出绕过 markdown stream，直接打印。
-- `plan_draft` 的 `TEXT_DELTA`：只显示 thinking spinner，不流式打印草稿；完整计划由 review 面板展示。
 - `THINKING_DELTA`：显示 spinner；如果已经开始 streaming，不打断可见 markdown buffer。
 - `TOOL_CALL_STARTED` / `TOOL_CALL_COMPLETED` / `TOOL_DENIED`：走 tool renderer registry。
 - `POLICY_DECIDED(allow)`：静默。
@@ -351,7 +333,7 @@ Windows 测试中，符号链接覆盖可能因为未开启 Developer Mode 或�
 
 ## 已知限制
 
-- CLI 目前产品化了普通 ReAct 输入和 planner 子图（`@planner` / `/plan`）；其他 graph 范式还没有产品化入口。
+- CLI 目前产品化了普通 ReAct 输入和 plan mode（`@planner` / `/plan`）；其他 graph 范式还没有产品化入口。
 - resume 是 node-boundary；tool invocation journal 能恢复或标记 mid-tool crash 状态，但外部副作用仍不保证 exactly-once。
 - rollback 只精确回滚 first-party filesystem `write_file` / `update_file` 的 workspace mutation；命令、网络、危险工具和第三方写入只能作为 unknown side effects 提醒用户。
 - bash sandbox 依赖主机可用的 OS 沙箱后端（macOS Seatbelt / Linux bubblewrap），fail-closed；filesystem 等进程内工具不经过 OS 沙箱，靠 Python 路径校验限定 workspace。

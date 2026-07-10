@@ -19,7 +19,7 @@ from austere.app.runners import (
     run_plan_v2,
     run_react_v2,
 )
-from austere.app.runtime import MANUAL_COMPACT_GRAPH, AgentRuntimeV2
+from austere.app.runtime import MANUAL_COMPACT_GRAPH, REMOVED_PLAN_NODES, AgentRuntimeV2
 from austere.app.views import (
     CheckpointsView,
     MessagesView,
@@ -76,6 +76,7 @@ class SessionStatus:
     context_limit_tokens: int
     context_overflow_tokens: int
     tasks: tuple[TaskPanelRow, ...]
+    plan_active: bool = False
 
 
 class AgentSession:
@@ -238,6 +239,21 @@ class AgentSession:
         self.runtime.policy.approval_mode = mode
         return SessionCommandResult("ok", f"approval mode: {self.approval_mode_label()}", self.runtime.run)
 
+    def exit_plan_mode(self) -> SessionCommandResult:
+        """Explicit user exit for persistent plan mode (bare ``/plan``)."""
+        if self.runtime.exit_plan_mode():
+            # The flag flip happens outside any graph run, so no node-boundary
+            # autosave will follow; persist the projection now or a reload
+            # would resurrect plan mode the user just saw turn off.
+            self.runtime.checkpoint_run(self.runtime.run)
+            return SessionCommandResult("ok", "plan mode off.", self.runtime.run)
+        return SessionCommandResult("noop", "not in plan mode.", self.runtime.run)
+
+    def plan_mode_active(self) -> bool:
+        from austere.core.runtime.plan import is_plan_active
+
+        return is_plan_active(self.runtime.run.state)
+
     def cycle_approval_mode(self) -> ApprovalMode:
         return self.runtime.policy.cycle_approval_mode()
 
@@ -290,6 +306,7 @@ class AgentSession:
             reasoning=self.reasoning,
             mcp_enabled=self.mcp_enabled,
             approval_mode=self.runtime.policy.approval_mode,
+            plan_active=self.plan_mode_active(),
             context_tokens=stats.context_tokens,
             context_limit_tokens=stats.compact_at_tokens,
             context_overflow_tokens=stats.context_overflow_tokens,
@@ -380,6 +397,12 @@ class AgentSession:
             warnings.append(
                 f"snapshot graph is {snapshot.graph.name!r}; current supported graphs are "
                 f"{', '.join(sorted(supported_graphs))}"
+            )
+        current_node = snapshot.state.get("current_node")
+        if current_node in REMOVED_PLAN_NODES:
+            warnings.append(
+                f"snapshot paused inside the removed plan-mode subgraph (node={current_node}); "
+                "it cannot be resumed — send a new message to continue from its history"
             )
         if snapshot.graph.version != 1:
             warnings.append(f"snapshot graph version is {snapshot.graph.version}; current graph version is 1")

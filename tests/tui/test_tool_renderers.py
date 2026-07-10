@@ -976,7 +976,7 @@ def test_skill_error_shows_hint(recording_console):
     assert "Hint" in out
 
 
-def test_enter_plan_mode_call_shows_task_and_ok_is_quiet(recording_console):
+def test_enter_plan_mode_call_shows_task_and_ok_prints_marker(recording_console):
     call_ctx = ToolRenderContext(name="enter_plan_mode", arguments={"task": "重构 TUI 渲染层\n并保持兼容"})
     out_call = _render_to_text(recording_console, get_renderer("enter_plan_mode").render_call(call_ctx))
     assert "tool · enter_plan_mode · 重构 TUI 渲染层 并保持兼容" in out_call
@@ -985,10 +985,40 @@ def test_enter_plan_mode_call_shows_task_and_ok_is_quiet(recording_console):
         name="enter_plan_mode",
         arguments={"task": "重构"},
         status="ok",
-        result_text="Plan mode entry recorded.",
+        result_text="Entered plan mode.",
     )
-    # The plan_enter node prints its own section rule right after.
-    assert get_renderer("enter_plan_mode").render_result(ok_ctx) is None
+    out_ok = _render_to_text(recording_console, get_renderer("enter_plan_mode").render_result(ok_ctx))
+    assert "entering plan mode" in out_ok
+
+
+def test_exit_plan_mode_renders_head_approval_detail_and_results(recording_console):
+    renderer = get_renderer("exit_plan_mode")
+    plan = "# Plan\n\n1. Read config\n2. Call API"
+    call_ctx = ToolRenderContext(name="exit_plan_mode", arguments={"plan": plan})
+
+    out_call = _render_to_text(recording_console, renderer.render_call(call_ctx))
+    assert "exit_plan_mode" in out_call
+    assert "plan ready for review" in out_call
+    assert "Call API" not in out_call  # never dump the plan body in the call block
+
+    out_detail = _render_to_text(recording_console, renderer.render_approval_detail(call_ctx))
+    assert "Read config" in out_detail
+    assert "Call API" in out_detail
+    assert renderer.approval_title_suffix(call_ctx) == "plan review"
+
+    ok = _render_to_text(
+        recording_console,
+        renderer.render_result(ToolRenderContext(name="exit_plan_mode", status="ok", result_text="approved")),
+    )
+    assert "plan approved" in ok
+
+    denied = _render_to_text(
+        recording_console,
+        renderer.render_result(
+            ToolRenderContext(name="exit_plan_mode", status="denied", result_text="Feedback from user: revise")
+        ),
+    )
+    assert "denied" in denied
 
 
 def test_enter_plan_mode_denied_renders_reason(recording_console):

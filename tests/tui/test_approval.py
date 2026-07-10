@@ -9,10 +9,10 @@ from __future__ import annotations
 import pytest
 
 from austere.app.views import CheckpointRow, CheckpointsView, RunRow, RunsView
-from austere.core.runtime.plan import PlanReviewRequest
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdict
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet
+from austere.core.tools.implementations.plan_mode import EXIT_PLAN_MODE_TOOL
 from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.core.tools.providers import RiskLevel
 from austere.tui import adapter as v2_adapter
@@ -326,72 +326,74 @@ async def test_escape_cancel_choice_returns_to_human(recording_console, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_plan_review_reject_collects_feedback(recording_console, monkeypatch):
-    async def fake_select(self, *a, **kw):
-        assert kw["allow_approval_mode_cycle"] is False
-        return "reject"
+async def test_exit_plan_mode_approve_returns_approved(recording_console, monkeypatch):
+    captured = {}
+
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        captured["choices"] = choices
+        return "approve"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    frontend = _frontend()
+    result = await frontend.request_tool_approval(_invocation(EXIT_PLAN_MODE_TOOL, {"plan": "Plan\n1. Call API"}))
+
+    assert result.approved is True
+    assert result.continue_batch is True
+    assert result.continue_graph is True
+    assert [value for value, _label in captured["choices"]] == [
+        "approve",
+        "approve_fs_auto",
+        "feedback",
+        "cancel_to_human",
+    ]
+    assert frontend.policy.approval_mode is ApprovalMode.MANUAL
+
+
+@pytest.mark.asyncio
+async def test_exit_plan_mode_approve_fs_auto_switches_approval_mode(recording_console, monkeypatch):
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        return "approve_fs_auto"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    frontend = _frontend()
+    result = await frontend.request_tool_approval(_invocation(EXIT_PLAN_MODE_TOOL, {"plan": "Plan"}))
+
+    assert result.approved is True
+    assert result.continue_batch is True
+    assert result.continue_graph is True
+    assert frontend.policy.approval_mode is ApprovalMode.FS_AUTO
+
+
+@pytest.mark.asyncio
+async def test_exit_plan_mode_revise_collects_feedback(recording_console, monkeypatch):
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        return "feedback"
 
     async def fake_read(self, label="you"):
         return "  add retry logic  "
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "read_prompt", fake_read)
+    result = await _frontend().request_tool_approval(_invocation(EXIT_PLAN_MODE_TOOL, {"plan": "Plan"}))
 
-    result = await _frontend().request_plan_review(
-        PlanReviewRequest(plan_text="Plan\n1. Call API", version=1, request="ship")
-    )
-
-    out = recording_console.export_text()
-    assert result.action == "reject"
+    assert result.approved is False
     assert result.feedback == "add retry logic"
-    assert "plan review" in out
-    assert "Call API" in out
+    assert result.continue_batch is False
+    assert result.continue_graph is True
 
 
 @pytest.mark.asyncio
-async def test_plan_review_approve_does_not_cycle_tool_approval_mode(recording_console, monkeypatch):
-    async def fake_select(self, *a, **kw):
-        assert kw["allow_approval_mode_cycle"] is False
-        assert kw["cancel_hint"] == "cancel"
-        assert [value for value, _label in a[1]] == ["approve", "reject", "cancel"]
-        return "approve"
-
-    frontend = _frontend()
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-
-    result = await frontend.request_plan_review(PlanReviewRequest(plan_text="Plan", version=2, request="ship"))
-
-    assert result.action == "approve"
-    assert frontend.policy.auto_approve is False
-
-
-@pytest.mark.asyncio
-async def test_plan_review_explicit_cancel_returns_cancel(recording_console, monkeypatch):
-    async def fake_select(self, *a, **kw):
-        assert kw["cancel_hint"] == "cancel"
-        return "cancel"
+async def test_exit_plan_mode_return_to_user_uses_cancel_sentinel(recording_console, monkeypatch):
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        return "cancel_to_human"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    result = await _frontend().request_tool_approval(_invocation(EXIT_PLAN_MODE_TOOL, {"plan": "Plan"}))
 
-    result = await _frontend().request_plan_review(PlanReviewRequest(plan_text="Plan", version=2, request="ship"))
-
-    assert result.action == "cancel"
-    assert result.feedback == "plan review canceled"
-
-
-@pytest.mark.asyncio
-async def test_plan_review_escape_returns_cancel(recording_console, monkeypatch):
-    async def fake_select(self, *a, **kw):
-        assert kw["allow_approval_mode_cycle"] is False
-        assert kw["cancel_hint"] == "cancel"
-        return None
-
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-
-    result = await _frontend().request_plan_review(PlanReviewRequest(plan_text="Plan", version=2, request="ship"))
-
-    assert result.action == "cancel"
-    assert result.feedback == "plan review canceled"
+    assert result.approved is False
+    assert result.continue_batch is False
+    assert result.continue_graph is True
+    assert result.reason == BASH_APPROVAL_CANCEL_REASON
 
 
 @pytest.mark.asyncio

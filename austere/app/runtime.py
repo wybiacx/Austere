@@ -15,11 +15,13 @@ from pathlib import Path
 from austere.app.attachments import AttachmentInput, ingest_user_attachments
 from austere.core.context import TiktokenCounter
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
+from austere.core.context.builders.base import ContextBuilder
+from austere.core.context.builders.switch import PlanModeSwitchBuilder
 from austere.core.context.history_metadata import HistoryMetadata, plan_internal_metadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
 from austere.core.llm import LLMFactory, ModelRouter, SingleModelRouter
-from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
+from austere.core.llm.messages import llm_message_text
 from austere.core.persistence import (
     GraphMetadata,
     IncrementalRunStore,
@@ -35,7 +37,7 @@ from austere.core.persistence import (
     snapshot_run,
 )
 from austere.core.prompts.model import PromptLayer
-from austere.core.prompts.profiles import compact_profile, react_profile
+from austere.core.prompts.profiles import compact_profile, planner_profile, react_profile
 from austere.core.resources import AustereResourceResolver
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.human import (
@@ -46,15 +48,12 @@ from austere.core.runtime.human import (
 )
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.plan import (
-    PLAN_MODE_EXITED_MARKER,
-    clear_plan_entry_request,
+    activate_plan_mode,
     clear_plan_entry_used,
-    has_plan_entry_request,
-    init_plan_state,
+    deactivate_plan_mode,
     is_plan_active,
-    mark_plan_canceled,
     mark_plan_entry_used,
-    request_plan_entry,
+    normalize_plan_state,
 )
 from austere.core.runtime.rollback import RollbackPreview, RollbackResult, apply_rollback, build_rollback_preview
 from austere.core.runtime.run import Run
@@ -82,12 +81,18 @@ from austere.core.tools.flow.journal import (
     ToolInvocationRecord,
     ToolInvocationStatus,
 )
+from austere.core.tools.flow.planning_scope import planner_llm_tools
 from austere.core.tools.flow.policy import PolicyDecision, PolicySet, build_default_tool_policy
 from austere.core.tools.flow.safety_review import (
     DEFAULT_SAFETY_REVIEW_TIMEOUT_SECONDS,
     CommandSafetyReviewer,
 )
-from austere.core.tools.implementations.plan_mode import ENTER_PLAN_MODE_TOOL, plan_mode_tool_instruction
+from austere.core.tools.implementations.plan_mode import (
+    ENTER_PLAN_MODE_TOOL,
+    EXIT_PLAN_MODE_TOOL,
+    exit_plan_mode_instruction,
+    plan_mode_tool_instruction,
+)
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
@@ -104,19 +109,10 @@ from austere.core.tools.providers.composite import CompositeToolProvider
 logger = logging.getLogger(__name__)
 _DEFAULT_CANCEL_REASON = "interrupted before execution"
 
-
-def _plan_mode_exited_notice() -> LLMMessage:
-    return LLMMessage(
-        role="user",
-        content=[
-            TextBlock(
-                f"{PLAN_MODE_EXITED_MARKER} The pending plan was canceled because the user "
-                "redirected with new input. Respond to the new input in normal execution "
-                "mode; do not execute the canceled plan unless the user explicitly asks."
-            )
-        ],
-    )
-
+# Node ids of the removed plan-review subgraph. Legacy snapshots paused inside
+# it have no node to resume in the collapsed graph; loading them degrades to
+# not-resumable instead of crashing the engine on an unknown node.
+REMOVED_PLAN_NODES = frozenset({"plan_enter", "plan_draft", "plan_tools", "plan_review"})
 
 RESUME_GRAPH_KEY = "resume_graph"
 _LEGACY_ACTIVE_GRAPH_KEY = "active_graph"
@@ -147,10 +143,14 @@ class AgentRuntimeV2:
     # Optional subset of the assembled tool surface. When set, the LLM only sees
     # the surviving tools (see FilteredToolProvider). None = full tool set.
     tool_selection: ToolSelection | None = None
-    # Register the enter_plan_mode tool so the agent can request plan mode on
-    # its own. Headless assembly disables it by default: the deny interaction
-    # port cancels plan review, so an unattended run entering plan mode would
-    # terminate early instead of finishing its work.
+    # Register the enter_plan_mode tool so the agent can enter plan mode on
+    # its own. Gates only agent-initiated entry: exit_plan_mode is always
+    # registered so an entered plan mode always has an exit. Headless assembly
+    # disables entry by default — with no approval callback exit_plan_mode is
+    # never approved under manual/fs_auto/fs_auto_safety, so an unattended run
+    # entering plan mode would stall instead of finishing its work. (An
+    # explicit approval="auto" auto-approves before the callback, executing
+    # the plan unreviewed — the configured full-auto semantics.)
     plan_mode_tool: bool = True
     instructions: InstructionBundle | None = None
     instruction_cwd: str | Path | None = None
@@ -258,7 +258,8 @@ class AgentRuntimeV2:
                 resource_resolver=self.resource_resolver,
                 skill_registry=self.skill_registry,
                 task_state_provider=lambda: self.run.state.data,
-                plan_state_provider=(lambda: self.run.state.data) if self.plan_mode_tool else None,
+                plan_state_provider=lambda: self.run.state.data,
+                enter_plan_mode_enabled=self.plan_mode_tool,
             )
         )
         providers: list[ToolProvider] = [first_party]
@@ -271,7 +272,16 @@ class AgentRuntimeV2:
         # reach the LLM. The wrapper owns lifecycle (delegates close), so MCP
         # subprocesses are still torn down via getattr(self.provider, "close").
         if self.tool_selection is not None and not self.tool_selection.is_empty():
-            self.provider = FilteredToolProvider(composite, self.tool_selection)
+            self.provider = FilteredToolProvider(
+                composite,
+                self.tool_selection,
+                # Plan mode must always keep its model-usable exit: a selection
+                # that filtered exit_plan_mode out would strand an entered plan
+                # mode (denied at both listing and invoke). The react surface
+                # never lists it anyway (build_context_builders strips it), so
+                # the exemption widens nothing outside plan mode.
+                exempt_names=frozenset({EXIT_PLAN_MODE_TOOL}),
+            )
         else:
             self.provider = composite
         self._safety_reviewer = self._build_safety_reviewer()
@@ -287,6 +297,7 @@ class AgentRuntimeV2:
             display_path_mapper=self.resource_resolver.display_uri_for_path,
             safety_reviewer=self._safety_reviewer,
             execution_sandboxed=self._execution_sandboxed(tool_mode),
+            plan_state_provider=lambda: self.run.state,
         )
 
     @staticmethod
@@ -384,25 +395,11 @@ class AgentRuntimeV2:
             self.token_budget = min(self.token_budget, limit)
 
     def begin_turn(self, user_input: str, *, attachments: Sequence[AttachmentInput] | None = None) -> Run:
-        # A pending agent-initiated entry request (enter_plan_mode succeeded but
-        # the run stopped before plan_enter initialized plan state) needs the
-        # same exit notice as an active plan; capture it before the cancel
-        # helper clears it.
-        had_plan_entry_request = has_plan_entry_request(self.run.state)
+        # Plan mode is persistent: ordinary user input does NOT cancel it, so
+        # a clarification exchange during planning stays in plan mode. Exit is
+        # an approved exit_plan_mode call or an explicit user command.
         self._cancel_pending_tool_calls_before_new_input()
         awaiting_human = is_awaiting_human(self.run.state)
-        plan_was_active = is_plan_active(self.run.state)
-        if plan_was_active:
-            mark_plan_canceled(self.run.state, "redirected by ordinary user input")
-        if plan_was_active or had_plan_entry_request:
-            # Visible exit marker for the react agent: plan internals are
-            # filtered from react context, but an agent-initiated entry leaves
-            # its "Entering plan mode" tool result visible — without this
-            # notice the agent may believe it is still in plan mode.
-            self.history.append_message(
-                _plan_mode_exited_notice(),
-                metadata=HistoryMetadata(node_id="plan_exit", run_id=self.run.id, synthetic=True),
-            )
         self.clear_resume_graph()
         self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
         user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
@@ -431,27 +428,21 @@ class AgentRuntimeV2:
         return self.run
 
     def begin_plan_turn(self, user_input: str, *, attachments: Sequence[AttachmentInput] | None = None) -> Run:
-        self._cancel_pending_tool_calls_before_new_input()
-        self.clear_resume_graph()
-        self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
-        user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
-        self.history.append_message(
-            user_message,
-            metadata=HistoryMetadata(
-                node_id="plan_request",
-                run_id=self.run.id,
-                plan=True,
-                plan_internal=True,
-            ),
-        )
-        init_plan_state(self.run.state, user_input)
-        self.run.state.done = False
-        clear_human_state(self.run.state)
-        self.run.state.current_node = "plan_draft"
-        if self.force_compact:
-            self.run.state.data["force_compact"] = True
-            self.force_compact = False
-        return self.run
+        """User-initiated plan-mode entry: flip the flag, then an ordinary turn.
+
+        The user message is plain history — the context layer switches gate/llm
+        to the planner profile via the plan-mode flag, not via message
+        metadata.
+        """
+        activate_plan_mode(self.run.state, user_input, entered_by="user")
+        return self.begin_turn(user_input, attachments=attachments)
+
+    def exit_plan_mode(self) -> bool:
+        """Explicit user exit (bare ``/plan``). Returns False when not active."""
+        if not is_plan_active(self.run.state):
+            return False
+        deactivate_plan_mode(self.run.state)
+        return True
 
     def _cancel_pending_tool_calls_before_new_input(self, default_reason: str = _DEFAULT_CANCEL_REASON) -> str | None:
         # If a previous turn left unmatched tool_calls in pending state (e.g.
@@ -463,11 +454,8 @@ class AgentRuntimeV2:
         # history stays legal and the model can see why its plan was cut off.
         pending = list(self.run.state.pending_tool_calls)
         self.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
-        # New user input resets the agent-initiated plan-entry state: the
-        # per-turn limit flag, and any stale entry request an interrupted turn
-        # left behind (it would misroute the next tools batch into plan mode).
+        # New user input resets the per-turn agent plan-entry limit.
         clear_plan_entry_used(self.run.state)
-        clear_plan_entry_request(self.run.state)
         reason = self.run.state.data.pop(InterruptStateKey.CANCEL_REASON.value, None)
         if pending:
             self._record_canceled_tool_calls(pending, reason or default_reason, self._pending_tool_node_id())
@@ -515,8 +503,8 @@ class AgentRuntimeV2:
         return (
             not self.run.state.done
             and self.run.state.current_node is not None
+            and self.run.state.current_node not in REMOVED_PLAN_NODES
             and not is_waiting_for_human(self.run.state)
-            and self.run.state.data.get("plan", {}).get("status") != "canceled"
         )
 
     def is_resume_graph(self, graph_name: str) -> bool:
@@ -827,6 +815,9 @@ class AgentRuntimeV2:
         snapshot = self._sync_loaded_snapshot_to_latest_rollback(snapshot, checkpoints)
         self._restore_runtime_instructions(snapshot)
         self.run = restore_run(snapshot)
+        # Legacy snapshots may carry an active plan-review-loop state the
+        # collapsed runtime cannot resume; clear it instead of trusting it.
+        normalize_plan_state(self.run.state)
         self.history = self.run.history
         self.force_compact = False
         self.latest_run_used_workspace_fallback = False
@@ -1170,15 +1161,19 @@ class AgentRuntimeV2:
                 and record.result is not None
                 and record.result.status != "denied"
             ):
-                if record.tool_name == ENTER_PLAN_MODE_TOOL and record.result.status == "ok":
-                    # enter_plan_mode only mutated in-memory state; a crash
-                    # before the next node-boundary autosave loses the entry
-                    # request while journal and history keep the successful
-                    # "Entering plan mode" result. Rebuild it from the journal
-                    # so resume still routes into plan_enter.
-                    task = record.arguments.get("task")
-                    if isinstance(task, str) and task.strip() and request_plan_entry(self.run.state, task.strip()):
-                        mark_plan_entry_used(self.run.state)
+                if record.result.status == "ok":
+                    # The plan-mode tools only mutate in-memory state; a crash
+                    # between the journal write and the next node-boundary
+                    # autosave loses the flag flip while journal and history
+                    # keep the successful result. Replay it symmetrically so a
+                    # resumed run agrees with what the model was told.
+                    if record.tool_name == ENTER_PLAN_MODE_TOOL:
+                        task = record.arguments.get("task")
+                        if isinstance(task, str) and task.strip():
+                            activate_plan_mode(self.run.state, task.strip(), entered_by="agent")
+                            mark_plan_entry_used(self.run.state)
+                    elif record.tool_name == EXIT_PLAN_MODE_TOOL:
+                        deactivate_plan_mode(self.run.state)
                 remaining = self._pending_calls_after_record(pending, record)
                 for call in remaining:
                     if call.id in terminal_call_ids or call.id in skipped_call_ids:
@@ -1327,15 +1322,40 @@ class AgentRuntimeV2:
             sources.append(plan_mode_tool_instruction())
         return tuple(source.to_prompt_layer() for source in sources)
 
-    def build_context_builders(self) -> tuple[AdaptiveHistoryBuilder, AdaptiveHistoryBuilder]:
+    def _plan_mode_instruction_layers(self) -> tuple[PromptLayer, ...]:
+        """Plan-mode-only guidance (the exit_plan_mode contract).
+
+        Follows the react-execution-layer ownership rule: skipped for
+        caller-owned instruction bundles."""
+        if not self._runtime_owned_instructions:
+            return ()
+        return (exit_plan_mode_instruction().to_prompt_layer(),)
+
+    def build_context_builders(self) -> tuple[ContextBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()
-        llm_context = AdaptiveHistoryBuilder(
+        # exit_plan_mode is registered with the provider (plan mode must always
+        # have an exit) but only the plan-mode surface may list it.
+        react_tools = [tool for tool in self.executor.llm_tools() if tool.name != EXIT_PLAN_MODE_TOOL]
+        react_context = AdaptiveHistoryBuilder(
             token_budget=self.token_budget,
             token_counter=counter,
             compact_threshold=self.compact_threshold,
             prompt_profile=react_profile(),
             instruction_layers=(*self.instruction_layers, *self._react_execution_instruction_layers()),
-            tools=self.executor.llm_tools(),
+            tools=react_tools,
+        )
+        plan_context = AdaptiveHistoryBuilder(
+            token_budget=self.token_budget,
+            token_counter=counter,
+            compact_threshold=self.compact_threshold,
+            prompt_profile=planner_profile(),
+            instruction_layers=(*self.instruction_layers, *self._plan_mode_instruction_layers()),
+            tools=planner_llm_tools(self.executor.provider),
+        )
+        llm_context = PlanModeSwitchBuilder(
+            lambda: is_plan_active(self.run.state),
+            plan=plan_context,
+            react=react_context,
         )
         compact_context = AdaptiveHistoryBuilder(
             token_budget=self.token_budget,

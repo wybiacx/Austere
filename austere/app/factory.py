@@ -58,10 +58,12 @@ class HeadlessRuntimeConfig:
     env_allow: Sequence[str] | None = None
     mcp_config: str | Path | None = None
     tool_selection: ToolSelection | None = None
-    # enter_plan_mode is off by default in headless assembly: the deny
-    # interaction port cancels plan review, so agent-initiated plan mode would
-    # terminate an unattended run early. Enable only with a real interaction
-    # port that can review plans.
+    # enter_plan_mode is off by default in headless assembly: without an
+    # approval callback the exit_plan_mode review is denied under
+    # manual/fs_auto/fs_auto_safety, so agent-initiated plan mode would stop
+    # an unattended run early. Enable only with an interaction port that can
+    # review plans — or with approval="auto", which auto-approves the plan
+    # before the callback (unreviewed execution is the full-auto semantics).
     plan_mode_tool: bool = False
     run_store: RunStoreSetting = "sqlite"
     run_store_path: str | Path | None = None

@@ -22,7 +22,7 @@ from rich.text import Text
 from austere.core.runtime.event import Event, EventKind
 from austere.tui.console import get_console
 from austere.tui.display import get_display, reset_display
-from austere.tui.layout import labeled_block, left_ruled, section_rule, status_line
+from austere.tui.layout import labeled_block, section_rule, status_line
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
 
@@ -212,9 +212,6 @@ def _on_text_delta(event: Event) -> None:
         return
     _flush_read_only_batch()
     display = get_display()
-    if event.node_id == "plan_draft":
-        display.show_thinking()
-        return
     if event.node_id == "compact":
         # Compact output is internal context state. Keep the status rules visible,
         # but do not leak the generated summary into the user's transcript.
@@ -516,20 +513,6 @@ def _on_safety_reviewed(event: Event) -> None:
 def _on_node_started(event: Event) -> None:
     if event.node_id != "tools":
         _flush_read_only_batch()
-    if event.node_id == "plan_enter":
-        get_display().hide()
-        console = get_console()
-        console.print()
-        # Same left-ruled accent grammar as the banner — a quiet phase marker
-        # instead of a full-width dashed rule. The trailing blank keeps the
-        # (blank-less) plan tool lines from gluing onto the marker.
-        head = Text()
-        head.append("plan", style="accent")
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
-        head.append("entering plan mode", style="muted")
-        console.print(left_ruled(head, rule_style="left_rule.accent"))
-        console.print()
-        return
     if event.node_id != "compact":
         return
     get_display().hide()
