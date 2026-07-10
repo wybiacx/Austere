@@ -361,10 +361,15 @@ channel, used in plan mode (and ordinary turns) to request structured
 single/multiple-choice decisions from the user.
 
 Task tools (`task_create`, `task_list`, `task_get`, `task_update`) are
-`RiskLevel.SAFE` and available in plan mode when registered. Runtime assembly
-stores their per-run state in `RunState.data["tasks"]`; direct first-party
-provider assembly must pass `task_state_provider` to register them. Their
-when-to-use guidance is injected only when the tools are registered.
+`RiskLevel.SAFE` but not side-effect free: they mutate (and `task_update` can
+delete) tracked tasks in run state. Task tracking is an execution concern, so
+all four carry `ToolPlanning(available=False)` and none is available in plan
+mode — the plan text describes the task breakdown, and the tracker is
+populated during execution, after approval. Runtime assembly stores their
+per-run state in `RunState.data["tasks"]`; direct first-party provider
+assembly must pass `task_state_provider` to register them. Their when-to-use
+guidance is injected only when the tools are registered, and only into ReAct
+context (never plan-mode context).
 
 The `skill` tool (`RiskLevel.SAFE`) loads on-demand instruction manuals; see
 "Skills" for discovery, the `/skill` command, and read-failure recovery.

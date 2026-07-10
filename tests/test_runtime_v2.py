@@ -542,13 +542,14 @@ def test_runtime_v2_injects_shared_tool_guidance(tmp_path):
     layer_names = {layer.name for layer in runtime.instruction_layers}
     assert "instructions.filesystem_read" in layer_names
     assert "instructions.git_tools" in layer_names
-    assert "instructions.task_tools" in layer_names
     assert "instructions.ask_user_question" in layer_names
     rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
     assert "read_file" in rendered
     assert "git_status" in rendered
-    assert "task_create" in rendered
-    assert "in_progress before starting" in rendered
+    # Task-tool guidance is react-only, never in the shared (planner-visible)
+    # layers.
+    assert "instructions.task_tools" not in layer_names
+    assert "task_create" not in rendered
 
 
 def test_runtime_v2_write_shell_web_guidance_is_react_only_not_in_shared_layers(tmp_path):
@@ -563,30 +564,34 @@ def test_runtime_v2_write_shell_web_guidance_is_react_only_not_in_shared_layers(
         instruction_cwd=tmp_path,
     )
 
-    # Shared instruction_layers go to the planner; filesystem write, shell, and
-    # web must be absent because those tools/actions are denied in plan mode.
+    # Shared instruction_layers go to the planner; filesystem write, shell,
+    # web, and task tools must be absent because those tools/actions are
+    # denied in plan mode.
     shared_names = {layer.name for layer in runtime.instruction_layers}
     assert "instructions.filesystem_write" not in shared_names
     assert "instructions.shell_execution" not in shared_names
     assert "instructions.web_tools" not in shared_names
-    # Filesystem read, git, task_tools, and ask_user_question remain shared.
+    assert "instructions.task_tools" not in shared_names
+    # Filesystem read, git, and ask_user_question remain shared.
     assert "instructions.filesystem_read" in shared_names
     assert "instructions.git_tools" in shared_names
-    assert "instructions.task_tools" in shared_names
     assert "instructions.ask_user_question" in shared_names
 
-    # React context appends write/shell/web guidance alongside the shared layers.
+    # React context appends write/shell/web/task guidance alongside the shared
+    # layers.
     runtime.executor = ToolExecutor(LocalToolProvider())
     llm_context, _compact_context = runtime.build_context_builders()
     react_names = {layer.name for layer in llm_context.react.instruction_layers}
     assert "instructions.filesystem_write" in react_names
     assert "instructions.shell_execution" in react_names
     assert "instructions.web_tools" in react_names
+    assert "instructions.task_tools" in react_names
     # Plan-mode context keeps only shared layers plus the exit guidance.
     plan_names = {layer.name for layer in llm_context.plan.instruction_layers}
     assert "instructions.filesystem_write" not in plan_names
     assert "instructions.shell_execution" not in plan_names
     assert "instructions.web_tools" not in plan_names
+    assert "instructions.task_tools" not in plan_names
     assert "instructions.exit_plan_mode" in plan_names
 
 

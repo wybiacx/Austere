@@ -940,9 +940,9 @@ class AgentRuntimeV2:
         manifest = skill_manifest_instruction(self.skill_registry.descriptors())
         if manifest is not None:
             sources = (*sources, manifest)
-        # Filesystem read, git, task tools, and ask_user_question are available
-        # to the planner, so their guidance is injected alongside the skill
-        # manifest. Filesystem write, shell, and web guidance is react-only —
+        # Filesystem read, git, and ask_user_question are available to the
+        # planner, so their guidance is injected alongside the skill manifest.
+        # Filesystem write, shell, web, and task-tool guidance is react-only —
         # those tools/actions are denied in plan mode — and is appended to the
         # react context in build_context_builders.
         sources = (*sources, *shared_first_party_tool_instruction_sources())
@@ -1307,9 +1307,10 @@ class AgentRuntimeV2:
     def _react_execution_instruction_layers(self) -> tuple[PromptLayer, ...]:
         """Instruction layers for tools only available in the react execution path.
 
-        Filesystem writes, shell, and web tools are denied in plan mode, so
-        their usage guidance must stay out of the shared ``instruction_layers``
-        (which the planner receives) and be appended to the react context only.
+        Filesystem writes, shell, web, and task tools are denied in plan mode,
+        so their usage guidance must stay out of the shared
+        ``instruction_layers`` (which the planner receives) and be appended to
+        the react context only.
         The enter_plan_mode guidance follows the same rule: the planner never
         sees that tool, and it is only injected when the tool is registered.
         Skipped for caller-owned instruction bundles, matching runtime-owned

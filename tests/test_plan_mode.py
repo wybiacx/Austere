@@ -43,6 +43,7 @@ from austere.core.tools.implementations.plan_mode import (
     build_plan_mode_provider,
 )
 from austere.core.tools.implementations.shell.bash_prefix_approval import BashApprovalPrefixStore
+from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES, build_tasks_provider
 from austere.core.tools.implementations.user_question import (
     ASK_USER_QUESTION_SCHEMA,
     ASK_USER_QUESTION_TOOL,
@@ -434,7 +435,12 @@ def test_executor_plan_mode_fails_closed_on_throwing_resolver():
 
 def test_planner_llm_tools_projection(tmp_path):
     provider = build_first_party_provider(
-        FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)], plan_state_provider=dict)
+        FirstPartyToolConfig(
+            tool_mode="host",
+            workspace=[str(tmp_path)],
+            task_state_provider=dict,
+            plan_state_provider=dict,
+        )
     )
     names = {schema.name for schema in planner_llm_tools(provider)}
     assert EXIT_PLAN_MODE_TOOL in names
@@ -443,6 +449,36 @@ def test_planner_llm_tools_projection(tmp_path):
     assert "write_file" not in names
     assert "bash" not in names and "shell" not in names
     assert "bash_output" not in names and "shell_output" not in names
+    # Task tracking is an execution concern: none of the task tools (SAFE but
+    # not side-effect free) belong to the plan-mode surface.
+    assert names.isdisjoint(TASK_TOOL_NAMES)
+
+
+def test_executor_plan_mode_denies_all_task_tools():
+    run = Run(id="run_tasks", history=HistoryStore())
+    provider = CompositeToolProvider(
+        [
+            build_tasks_provider(lambda: run.state.data),
+            build_plan_mode_provider(lambda: run.state.data),
+        ]
+    )
+    executor = ToolExecutor(
+        provider,
+        policy=build_default_tool_policy(),
+        plan_state_provider=lambda: run.state,
+    )
+    activate_plan_mode(run.state, "task")
+
+    arguments = {
+        "task_create": {"subject": "s", "description": "d"},
+        "task_list": {},
+        "task_get": {"taskId": "1"},
+        "task_update": {"taskId": "1", "status": "deleted"},
+    }
+    for name in TASK_TOOL_NAMES:
+        result = executor.evaluate_policy(_invocation(name, arguments[name]))
+        assert result.decision == PolicyDecision.DENY
+        assert result.rule_name == "planner_read_only_tools"
 
 
 # ── context switcher ─────────────────────────────────────────────────────────

@@ -18,7 +18,6 @@ def shared_first_party_tool_instruction_sources() -> tuple[InstructionSource, ..
     return (
         filesystem_read_instruction(),
         git_tools_instruction(),
-        task_tools_instruction(),
         ask_user_question_instruction(),
     )
 
@@ -30,4 +29,5 @@ def react_execution_tool_instruction_sources() -> tuple[InstructionSource, ...]:
         filesystem_write_instruction(),
         shell_execution_instruction(),
         web_tools_instruction(),
+        task_tools_instruction(),
     )

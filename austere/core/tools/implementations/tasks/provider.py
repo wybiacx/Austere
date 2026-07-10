@@ -4,7 +4,7 @@ import copy
 from collections.abc import Callable
 from typing import Any
 
-from austere.core.tools.contracts.provider import RiskLevel, ToolCategory
+from austere.core.tools.contracts.provider import RiskLevel, ToolCategory, ToolPlanning
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.providers.local import LocalToolProvider
 
@@ -313,6 +313,15 @@ class TaskToolset:
         return "\n".join(lines)
 
 
+# Task tracking is an execution concern: SAFE means approval-free, not
+# side-effect free (task_create/task_update mutate RunState.data["tasks"], and
+# task_update can delete tracked tasks), and even the read pair has no role
+# while planning — the plan text carries the task breakdown, the tracker is
+# populated after approval. Keeping all four out of plan mode keeps its
+# read-only surface honest.
+_EXECUTION_ONLY = ToolPlanning(available=False)
+
+
 def build_tasks_provider(state_provider: Callable[[], dict[str, Any]]) -> LocalToolProvider:
     toolset = TaskToolset(state_provider)
     provider = LocalToolProvider(provider_name="first_party")
@@ -327,6 +336,7 @@ def build_tasks_provider(state_provider: Callable[[], dict[str, Any]]) -> LocalT
         func=toolset.task_create,
         risk=RiskLevel.SAFE,
         category=ToolCategory.BUILTIN,
+        planning=_EXECUTION_ONLY,
     )
     provider.register(
         name="task_list",
@@ -339,6 +349,7 @@ def build_tasks_provider(state_provider: Callable[[], dict[str, Any]]) -> LocalT
         func=toolset.task_list,
         risk=RiskLevel.SAFE,
         category=ToolCategory.BUILTIN,
+        planning=_EXECUTION_ONLY,
     )
     provider.register(
         name="task_get",
@@ -350,6 +361,7 @@ def build_tasks_provider(state_provider: Callable[[], dict[str, Any]]) -> LocalT
         func=toolset.task_get,
         risk=RiskLevel.SAFE,
         category=ToolCategory.BUILTIN,
+        planning=_EXECUTION_ONLY,
     )
     provider.register(
         name="task_update",
@@ -364,5 +376,6 @@ def build_tasks_provider(state_provider: Callable[[], dict[str, Any]]) -> LocalT
         func=toolset.task_update,
         risk=RiskLevel.SAFE,
         category=ToolCategory.BUILTIN,
+        planning=_EXECUTION_ONLY,
     )
     return provider
