@@ -2077,6 +2077,71 @@ def _writes_and_runs_policy(*, approval_mode: ApprovalMode = ApprovalMode.MANUAL
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("execution_sandboxed", "arguments", "expected"),
+    [
+        (True, {"command": "echo hi"}, True),
+        (True, {"command": "echo hi", "sandbox": False}, False),
+        (False, {"command": "echo hi"}, False),
+    ],
+)
+async def test_executor_attaches_actual_sandbox_state_to_shell_approval(
+    execution_sandboxed, arguments, expected
+):
+    provider = LocalToolProvider(provider_name="first_party")
+    provider.register(
+        "bash",
+        "Run a command.",
+        {"type": "object", "properties": {"command": {"type": "string"}}},
+        lambda command, sandbox=True: f"ran {command}",
+        risk=RiskLevel.RUNS_CODE,
+        category=ToolCategory.EXECUTION,
+    )
+    approvals = []
+
+    async def approve(invocation):
+        approvals.append(invocation)
+        return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
+
+    executor = ToolExecutor(
+        provider,
+        policy=_approval_policy(),
+        approval_callback=approve,
+        execution_sandboxed=execution_sandboxed,
+    )
+
+    await executor.execute(
+        ToolInvocation(tool_name="bash", arguments=arguments, run_id="run", node_id="tools")
+    )
+
+    assert len(approvals) == 1
+    assert approvals[0].execution_sandboxed is expected
+
+
+@pytest.mark.asyncio
+async def test_executor_leaves_non_first_party_sandbox_state_unknown():
+    approvals = []
+
+    async def approve(invocation):
+        approvals.append(invocation)
+        return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
+
+    executor = ToolExecutor(
+        _provider(),
+        policy=_approval_policy(),
+        approval_callback=approve,
+        execution_sandboxed=True,
+    )
+
+    await executor.execute(
+        ToolInvocation(tool_name="bash", arguments={"command": "echo hi"}, run_id="run", node_id="tools")
+    )
+
+    assert len(approvals) == 1
+    assert approvals[0].execution_sandboxed is None
+
+
+@pytest.mark.asyncio
 async def test_m2_tool_completed_event_preserves_arguments_for_tui_rendering():
     executor = ToolExecutor(_provider())
     events = []

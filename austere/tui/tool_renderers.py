@@ -44,6 +44,8 @@ class ToolRenderContext:
     # 审批阶段的只读预览（带真实行号 diff），由 ToolInvocation.preview 透传；
     # 仅审批渲染用（render_approval_detail），结果/replay 渲染不用它。可能为 None。
     preview: Any = None
+    # 审批阶段 first-party bash/shell 的实际 OS sandbox 状态；其他工具为 None。
+    execution_sandboxed: bool | None = None
     # 结果阶段展示 diff：来自 completed 事件 payload 的 display_diff（源自
     # result.display_diff，已持久化），供 live 与 replay 渲染写后 diff。
     display_diff: str = ""
@@ -373,11 +375,14 @@ class RunBashRenderer(ToolRenderer):
         )
 
     def approval_title_suffix(self, ctx):
+        parts: list[str] = []
         explanation = ctx.arguments.get("explanation")
         if isinstance(explanation, str) and explanation.strip():
             # Collapse newlines/whitespace so the single-line panel title stays clean.
-            return " ".join(explanation.split())
-        return ""
+            parts.append(" ".join(explanation.split()))
+        if ctx.execution_sandboxed is not None:
+            parts.append("in sandbox" if ctx.execution_sandboxed else "out of sandbox")
+        return f" {GLYPHS['label_sep']} ".join(parts)
 
     def render_result(self, ctx):
         exit_code, body_text = _strip_exit_code(ctx.result_text)

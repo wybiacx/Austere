@@ -23,6 +23,13 @@ def reset_bash_server_state(tmp_path):
     bash_server.configure(mode="host", workspace=[str(tmp_path)], minimal_env=False)
 
 
+@pytest.mark.parametrize("sandbox", [None, 0, 1, "", [], {}])
+def test_bash_server_rejects_non_boolean_sandbox(sandbox):
+    result = bash_server.bash("echo hi", "test invalid sandbox argument", sandbox=sandbox)
+
+    assert result == "Error: sandbox must be a boolean"
+
+
 def test_bash_server_marks_common_secret_env_names_sensitive():
     assert bash_server._is_sensitive("OPENAI_API_KEY") is True
     assert bash_server._is_sensitive("DEEPSEEK_API_KEY") is True

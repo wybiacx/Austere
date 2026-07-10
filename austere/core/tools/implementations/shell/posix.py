@@ -510,6 +510,8 @@ def bash(
         return "Error: empty command"
     if not explanation or not explanation.strip():
         return "Error: explanation is required and must be non-empty"
+    if type(sandbox) is not bool:
+        return "Error: sandbox must be a boolean"
 
     state = _state_var.get()
     if not state.workspace:

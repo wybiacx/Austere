@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from austere.core.tools.contracts.approval import ToolApprovalResult
@@ -235,6 +237,45 @@ async def test_sandbox_escape_command_skips_review_and_goes_manual():
 
     assert reviewer.reviewed == []
     assert len(approvals) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name == "nt", reason="sandbox argument is POSIX-only")
+@pytest.mark.parametrize("sandbox", [None, 0, 1, "", [], {}])
+async def test_malformed_sandbox_value_is_rejected_before_review_or_approval(tmp_path, sandbox):
+    from austere.core.tools.implementations.shell.provider import build_execution_provider
+
+    reviewer = _StubReviewer(_safe_result())
+    policy = build_default_tool_policy()
+    policy.approval_mode = ApprovalMode.FS_AUTO_SAFETY
+    approvals = []
+    provider = build_execution_provider(mode="host", workspace=[str(tmp_path)])
+    executor = ToolExecutor(
+        provider,
+        policy=policy,
+        approval_callback=lambda invocation: approvals.append(invocation),
+        safety_reviewer=reviewer,
+        execution_sandboxed=True,
+    )
+    invocation = ToolInvocation(
+        tool_name="bash",
+        arguments={
+            "command": "echo hi",
+            "explanation": "test malformed sandbox value",
+            "prefix": "echo",
+            "sandbox": sandbox,
+        },
+        run_id="run-1",
+        node_id="tools",
+    )
+
+    outcome = await executor.execute(invocation, invocation_id="inv-1")
+
+    assert outcome.result.status == "error"
+    assert outcome.result.text == "Error: sandbox must be a boolean"
+    assert outcome.invocation.arguments["sandbox"] is sandbox
+    assert reviewer.reviewed == []
+    assert approvals == []
 
 
 @pytest.mark.asyncio

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 
+from austere.core.tools.contracts.preview import ToolPreflight
 from austere.core.tools.contracts.provider import (
     OutputPersistenceKind,
     RiskLevel,
@@ -15,6 +16,17 @@ from austere.core.tools.providers.local import LocalToolProvider
 _FOREGROUND_OUTPUT_HANDLING = ToolOutputHandling(OutputPersistenceKind.FOREGROUND)
 _BACKGROUND_OUTPUT_HANDLING = ToolOutputHandling(OutputPersistenceKind.BACKGROUND)
 _PLANNING_UNAVAILABLE = ToolPlanning(available=False)
+
+
+def _preflight_bash(**arguments) -> ToolPreflight:
+    sandbox = arguments.get("sandbox", True)
+    if type(sandbox) is not bool:
+        return ToolPreflight(
+            tool="bash",
+            status="invalid",
+            message="Error: sandbox must be a boolean",
+        )
+    return ToolPreflight(tool="bash", status="ok")
 
 
 def build_execution_provider(
@@ -88,6 +100,7 @@ def build_execution_provider(
         _execution_schema(include_sandbox=True),
         toolset.bash,
         risk=RiskLevel.RUNS_CODE,
+        preflight=_preflight_bash,
         resolve_risk=resolve_bash_risk,
         resolver_only_args=frozenset({"prefix"}),
         category=ToolCategory.EXECUTION,

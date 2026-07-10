@@ -337,6 +337,7 @@ class TerminalAdapter:
             arguments=invocation.arguments,
             display_arguments=self._display_arguments(invocation.arguments),
             preview=invocation.preview,
+            execution_sandboxed=invocation.execution_sandboxed,
         )
         renderer = get_renderer(invocation.tool_name)
         detail = renderer.render_approval_detail(ctx)

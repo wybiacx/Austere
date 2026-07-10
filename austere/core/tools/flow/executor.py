@@ -198,18 +198,20 @@ class ToolExecutor:
     def _requires_user_input(self, invocation: ToolInvocation) -> bool:
         return invocation.risk == RiskLevel.USER_INPUT
 
-    def _is_sandboxed_exec(self, invocation: ToolInvocation) -> bool:
-        """True only for first-party shell commands physically confined by the
-        sandbox. MCP EXECUTION tools (category MCP), any un-sandboxed run, and a
-        deliberate escape (`sandbox=false`) are excluded, so they never get the
-        permissive sandbox review profile."""
-        if invocation.arguments.get("sandbox") is False:
+    def _execution_sandbox_state(self, invocation: ToolInvocation) -> bool | None:
+        """Actual confinement for first-party shell calls; unknown otherwise."""
+        if invocation.provider != "first_party" or invocation.tool_name not in {"bash", "shell"}:
+            return None
+        sandbox = invocation.arguments.get("sandbox", True)
+        if type(sandbox) is not bool:
+            return None
+        if sandbox is False:
             return False
-        return (
-            self.execution_sandboxed
-            and invocation.provider == "first_party"
-            and invocation.tool_name in {"bash", "shell"}
-        )
+        return self.execution_sandboxed
+
+    def _is_sandboxed_exec(self, invocation: ToolInvocation) -> bool:
+        """Whether the command gets the physically-confined review profile."""
+        return self._execution_sandbox_state(invocation) is True
 
     def _should_safety_review(self, invocation: ToolInvocation) -> bool:
         if self.safety_reviewer is None:
@@ -218,9 +220,10 @@ class ToolExecutor:
             return False
         if invocation.category != ToolCategory.EXECUTION:
             return False
-        # A deliberate sandbox escape must never be LLM-safe-auto'd: it always
-        # falls through to manual approval (DANGEROUS), except in `auto` mode.
-        if invocation.arguments.get("sandbox") is False:
+        # A deliberate escape or malformed sandbox value must never be
+        # LLM-safe-auto'd with the physically-confined review profile.
+        sandbox = invocation.arguments.get("sandbox", True)
+        if type(sandbox) is not bool or sandbox is False:
             return False
         command = invocation.arguments.get("command")
         return isinstance(command, str) and bool(command.strip())
@@ -308,7 +311,10 @@ class ToolExecutor:
             )
 
         preflight = await self._preflight(enriched_invocation)
-        approval_invocation = enriched_invocation
+        approval_invocation = replace(
+            enriched_invocation,
+            execution_sandboxed=self._execution_sandbox_state(enriched_invocation),
+        )
         if preflight is not None:
             if preflight.status == "invalid":
                 result = self._preflight_invalid_result(enriched_invocation, decision, preflight.message)
@@ -330,7 +336,7 @@ class ToolExecutor:
                     continue_graph=True,
                 )
             if preflight.preview is not None:
-                approval_invocation = replace(enriched_invocation, preview=preflight.preview)
+                approval_invocation = replace(approval_invocation, preview=preflight.preview)
 
         if self._requires_user_input(enriched_invocation):
             result = await self._execute_user_question_tool(

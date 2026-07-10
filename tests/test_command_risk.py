@@ -22,6 +22,10 @@ class TestResolveBashRisk:
     def test_absent_sandbox_defers_to_command_risk(self):
         assert resolve_bash_risk({"command": "pip install x", "prefix": "pip install"}) == RiskLevel.NETWORK
 
+    def test_non_boolean_sandbox_is_dangerous(self):
+        for value in (None, 0, 1, "", [], {}):
+            assert resolve_bash_risk({"command": "echo hi", "prefix": "echo", "sandbox": value}) == RiskLevel.DANGEROUS
+
 
 class TestIsSimpleCommand:
     def test_simple_command_returns_true(self):
