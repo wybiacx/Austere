@@ -7,6 +7,7 @@ from austere.core.resources import ResourceCapability, ResourceError
 from austere.core.resources.memory import DEFAULT_PROJECT_MEMORY_INDEX, project_index_path_for_memory_uri_path
 from austere.core.tools.implementations.filesystem.common import _normalize_workspace_paths
 from austere.core.tools.implementations.filesystem.state import _FilesystemState, _state_var
+from austere.core.tools.implementations.git.metadata import discover_git_metadata_paths
 
 _PATH = os.path
 _IS_WINDOWS = os.name == "nt"
@@ -202,3 +203,55 @@ def is_path_in_scope(path: str, state: _FilesystemState) -> bool:
         return any(_is_inside(real, ws) for ws in state.workspace)
     except Exception:
         return False
+
+
+def _has_git_segment(path: str) -> bool:
+    # Whole `.git` path segment only (file or dir), so `.gitignore`/
+    # `.gitattributes`/`.github` stay ordinary working-tree content;
+    # case-insensitive because the common dev filesystems are (a spurious
+    # escalation of a literal `.GIT` dir on Linux is harmless — it only
+    # prompts a human).
+    return any(part.lower() == ".git" for part in path.split(os.sep))
+
+
+def is_git_metadata_path(path: str, state: _FilesystemState) -> bool:
+    """Whether a write target is (or lands inside) git metadata — never raises.
+
+    Companion to `is_path_in_scope` for tool risk resolution: same explicit
+    state, same resolution base (expanduser → join to the first workspace
+    root). Three checks, any hit escalates:
+
+    - lexical `.git` segment on the UNRESOLVED (normpath'd) spelling — a path
+      written as `.git/hooks/...` is metadata by intent even when `.git` is a
+      symlink whose resolution has no `.git` segment;
+    - `.git` segment on the realpath — an innocently-spelled symlink INTO
+      `.git` is classified by where it actually lands;
+    - containment in a discovered metadata dir for any workspace root
+      (`discover_git_metadata_paths` — the same source of truth the OS sandbox
+      denies) — catches metadata living at non-`.git`-named resolved locations:
+      a symlinked `.git`'s target dir written directly, or a
+      `--separate-git-dir` gitdir.
+
+    Name matching alone cannot see the third class; resolution alone cannot see
+    the first. Managed resource URIs are never git metadata. Any unexpected
+    error degrades to True so the caller escalates to approval rather than
+    auto-approving something it could not classify.
+    """
+    try:
+        if _is_resource_uri(path):
+            return False
+        _validate_user_path(path)
+        expanded = _PATH.expanduser(path)
+        if not _PATH.isabs(expanded) and state.workspace:
+            expanded = _PATH.join(state.workspace[0], expanded)
+        if _has_git_segment(_PATH.normpath(expanded)):
+            return True
+        real = _PATH.realpath(expanded)
+        if _has_git_segment(real):
+            return True
+        for meta in discover_git_metadata_paths(state.workspace):
+            if _is_inside(real, meta):
+                return True
+        return False
+    except Exception:
+        return True

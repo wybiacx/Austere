@@ -15,7 +15,7 @@ from austere.core.resources import AustereResourceResolver
 from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
 from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.contracts.result import ToolResult
-from austere.core.tools.implementations.filesystem.paths import is_path_in_scope
+from austere.core.tools.implementations.filesystem.paths import is_git_metadata_path, is_path_in_scope
 from austere.core.tools.implementations.filesystem.reads import file_info, list_directory, read_file
 from austere.core.tools.implementations.filesystem.search import find_files, grep, ripgrep
 from austere.core.tools.implementations.filesystem.state import (
@@ -80,15 +80,45 @@ class FilesystemToolset:
         every non-USER_INPUT risk), so `auto` executes out-of-scope fs access
         without a prompt — consistent with `auto` meaning "trust everything"
         (bash can already write anywhere there). manual/fs_auto/fs_auto_safety
-        all require an explicit human approval for out-of-scope access."""
+        all require an explicit human approval for out-of-scope access.
+
+        Write tools use `resolve_write_risk` instead, which adds a git-metadata
+        check on top of this one."""
+        target = self._risk_target(arguments)
+        if target is None:
+            return None
+        if is_path_in_scope(target, self._state):
+            return None
+        return RiskLevel.DANGEROUS
+
+    def resolve_write_risk(self, arguments: dict[str, Any]) -> RiskLevel | None:
+        """Risk resolver for write_file/update_file: out-of-scope escalation
+        plus DANGEROUS for targets inside git metadata (`.git` path segment).
+
+        A first-party write into `.git` (hooks, config, refs) would otherwise
+        auto-approve under fs_auto/fs_auto_safety and plant code the HOST
+        executes on the user's next git invocation — the same vector the shell
+        sandbox closes at the OS layer. Sibling of (not a change to)
+        `resolve_out_of_scope_risk` so reads of `.git/config` keep their static
+        READS_FS risk. Mode-independent: filesystem tools never run inside the
+        OS sandbox, and a `.git` write merits a human look in host mode too.
+        `auto` still auto-approves, consistent with out-of-scope semantics."""
+        risk = self.resolve_out_of_scope_risk(arguments)
+        if risk is not None:
+            return risk
+        target = self._risk_target(arguments)
+        if target is not None and is_git_metadata_path(target, self._state):
+            return RiskLevel.DANGEROUS
+        return None
+
+    @staticmethod
+    def _risk_target(arguments: dict[str, Any]) -> str | None:
         target = arguments.get("file_path")
         if not isinstance(target, str) or not target:
             target = arguments.get("path")
         if not isinstance(target, str) or not target:
             return None
-        if is_path_in_scope(target, self._state):
-            return None
-        return RiskLevel.DANGEROUS
+        return target
 
     def find_files(
         self,

@@ -14,6 +14,23 @@ Controlled network (a domain allowlist) is a separate, later piece; see
 (a future Landlock backend). Both hooks always exist; wrapper backends leave
 `preexec` a no-op and vice versa.
 
+Git metadata is read-only inside the writable roots: `SandboxSpec.readonly_subpaths`
+(discovered `.git` dirs, worktree pointer files, gitdirs, common dirs) is denied
+by both backends, so the working tree stays writable while `.git/hooks`,
+`.git/config`, refs, and history cannot be mutated in-sandbox — a sandboxed
+write there would otherwise plant code the HOST executes on the user's next git
+invocation. Git reads (status/log/diff) keep working; git state changes go
+through the `sandbox=false` escape (DANGEROUS, human-approved) or host mode.
+Coverage diverges by platform: Seatbelt additionally denies any-depth `.git`
+path segments under `SandboxSpec.git_protected_roots` via regex (nested and
+newly created repos included — `git init`/`git clone` into the workspace fails
+in-sandbox on macOS), while bwrap can only ro-bind the paths discovered at
+spec-build time (nested vendored repos and repos created inside the sandbox
+are a documented Linux residual). A workspace root whose `.git` is a SYMLINK
+is protectable only by a path-pattern backend (`protects_git_symlink`); the
+POSIX facade refuses sandboxed execution on that layout otherwise instead of
+silently leaving the link deletable-and-replaceable.
+
 Selection is fail-closed: `select_backend()` returns None when no backend
 passes its functional probe, and the POSIX facade refuses sandbox mode instead
 of degrading to weaker isolation. Adding a backend: implement the
@@ -89,11 +106,27 @@ class SandboxSpec:
 
     # Roots the sandboxed process may write to (workspace roots + runtime dir).
     writable_roots: tuple[str, ...] = ()
+    # Paths (dirs or files) denied for writing even inside writable roots —
+    # discovered git metadata: `.git` dirs, worktree pointer files, resolved
+    # gitdirs and common dirs. Both backends consume this.
+    readonly_subpaths: tuple[str, ...] = ()
+    # Workspace roots ONLY (never the per-call runtime dir: its redirected
+    # XDG_CACHE_HOME legitimately holds git clones from build tools). Seatbelt
+    # emits a structural any-depth `.git`-segment deny regex per root; bwrap
+    # cannot express patterns and ignores this field (documented divergence).
+    git_protected_roots: tuple[str, ...] = ()
 
 
 @runtime_checkable
 class SandboxBackend(Protocol):
     name: str
+    # Whether the backend keeps its git-metadata guarantees when a workspace
+    # root's `.git` is a SYMLINK. Bind-mount backends cannot (mounts follow the
+    # link: the target gets protected but the link inode stays deletable and
+    # replaceable, defeating the protection for that repo), so the facade fails
+    # closed on that layout when this is False. Seatbelt's path regex denies
+    # unlinking/recreating the link itself (verified on-host), so it opts in.
+    protects_git_symlink: bool
 
     def available(self) -> bool:
         """Probe whether this backend can run on this host."""
@@ -137,6 +170,27 @@ def _sbpl_quote(path: str) -> str:
     return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+_SBPL_REGEX_METACHARS = "\\.^$*+?()[]{}|"
+
+
+def _sbpl_regex_quote(path: str) -> str | None:
+    """Escape a literal path for embedding in an SBPL `(regex #"...")` filter.
+
+    Returns None when the path cannot be embedded safely (a `"` would terminate
+    the #"..." literal and SBPL offers no escape for it inside regex literals);
+    callers skip the regex for that root — the discovered `(subpath)` denies
+    still protect its existing metadata.
+    """
+    if '"' in path:
+        return None
+    out: list[str] = []
+    for ch in path:
+        if ch in _SBPL_REGEX_METACHARS:
+            out.append("\\")
+        out.append(ch)
+    return "".join(out)
+
+
 class SeatbeltBackend:
     """macOS Seatbelt via `sandbox-exec` with a generated SBPL profile.
 
@@ -148,6 +202,10 @@ class SeatbeltBackend:
     """
 
     name = "seatbelt"
+    # Verified on-host: the structural regex denies unlinking the `.git`
+    # symlink itself and creating a replacement, and the discovered-target
+    # subpath deny blocks content writes through and around the link.
+    protects_git_symlink = True
 
     def __init__(self) -> None:
         self._probe: bool | None = None
@@ -177,6 +235,20 @@ class SeatbeltBackend:
         extra = [os.path.realpath("/tmp"), os.path.realpath("/var/tmp"), *_darwin_user_scratch_dirs()]
         roots = list(dict.fromkeys([*roots, *extra]))
         subpaths = " ".join(f"(subpath {_sbpl_quote(root)})" for root in roots)
+        # Git metadata stays read-only inside the writable roots. SBPL is
+        # last-match-wins, so these denies go AFTER the workspace allow:
+        # discovered metadata paths as (subpath) filters, plus a structural
+        # any-depth `.git`-segment regex per protected workspace root that also
+        # covers nested and newly created repos (matches `.git` only as a whole
+        # segment — `.gitignore`/`.github` stay writable working-tree content).
+        git_denies: list[str] = []
+        for path in dict.fromkeys(os.path.realpath(p) for p in spec.readonly_subpaths):
+            git_denies.append(f"(subpath {_sbpl_quote(path)})")
+        for root in dict.fromkeys(os.path.realpath(p) for p in spec.git_protected_roots):
+            escaped = _sbpl_regex_quote(root)
+            if escaped is not None:
+                git_denies.append(f'(regex #"^{escaped}(/.*)?/\\.git(/|$)")')
+        git_deny_rule = f"(deny file-write* {' '.join(git_denies)})" if git_denies else ""
         # Network is left at (allow default): a coding agent must reach host
         # 127.0.0.1 services (dev servers, DBs, proxies) to debug, and Seatbelt
         # cannot express "loopback only" without also blocking those. Controlled
@@ -186,6 +258,7 @@ class SeatbeltBackend:
             "(allow default)"
             "(deny file-write*)"
             f"(allow file-write* {subpaths})"
+            f"{git_deny_rule}"
             '(allow file-write-data (literal "/dev/null") (literal "/dev/zero")'
             ' (literal "/dev/dtracehelper") (regex #"^/dev/tty"))'
         )
@@ -199,6 +272,11 @@ class BwrapBackend:
     """Linux bubblewrap: read-only rootfs with writable binds over the roots."""
 
     name = "bwrap"
+    # Bind mounts follow symlinks: the ro-bind lands on the link's target, the
+    # link inode itself stays in the writable workspace and can be removed and
+    # replaced with a fresh writable `.git`. No bwrap primitive can protect a
+    # symlink inode, so the facade fails closed on that layout.
+    protects_git_symlink = False
 
     def __init__(self) -> None:
         self._probe: bool | None = None
@@ -240,6 +318,16 @@ class BwrapBackend:
         # fail every command on a missing bind source.
         if os.path.isdir("/var/tmp"):
             argv += ["--bind", "/var/tmp", "/var/tmp"]
+        # Git metadata read-only overlay. Later mounts win, so these must come
+        # after ALL writable binds (a gitdir under /tmp would otherwise be
+        # re-opened writable by the /tmp bind above). Only existing paths: bwrap
+        # fails the whole command on a missing bind source. Dirs and worktree
+        # pointer files both bind. spec.git_protected_roots is not expressible
+        # as bind mounts — nested/newly created repos are a documented Linux
+        # residual (see module docstring).
+        for path in dict.fromkeys(os.path.realpath(p) for p in spec.readonly_subpaths):
+            if os.path.exists(path):
+                argv += ["--ro-bind", path, path]
         argv += ["--", "bash", "-c", command]
         return shlex.join(argv)
 

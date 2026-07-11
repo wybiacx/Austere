@@ -930,3 +930,17 @@ def test_bash_kill_removes_task_directory(tmp_path):
     assert "killed background task" in result
     # A confirmed kill reclaims the task dir immediately, not at process exit.
     assert not os.path.exists(task_dir)
+
+
+def test_bash_server_sandbox_env_disables_optional_git_locks(monkeypatch, tmp_path):
+    # Git metadata is read-only in-sandbox; without this, read commands
+    # (status/diff) attempt an opportunistic .git/index.lock refresh and warn.
+    monkeypatch.delenv("GIT_OPTIONAL_LOCKS", raising=False)
+    runtime_dir = tmp_path / "runtime"
+
+    sandbox_env = bash_server._build_env(str(runtime_dir), sandbox=True, runtime_dir=str(runtime_dir))
+    host_env = bash_server._build_env(str(runtime_dir), sandbox=False, runtime_dir=str(runtime_dir))
+
+    assert sandbox_env["GIT_OPTIONAL_LOCKS"] == "0"
+    # Host mode has a writable .git; git's default locking behavior stays.
+    assert "GIT_OPTIONAL_LOCKS" not in host_env

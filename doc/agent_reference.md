@@ -550,10 +550,34 @@ classified correctly; resource URIs are in-scope) and fails closed on any
 exception, so it is safe to call from a risk resolver. Read tools
 (`read_file`/`list_directory`/`file_info`/`find_files`/search) resolve
 out-of-scope targets and return their contents (READS_FS, auto-approved in
-fs_auto). Read *and* write tools bind `resolve_out_of_scope_risk`, which
+fs_auto). Read tools bind `resolve_out_of_scope_risk`, which
 escalates an out-of-workspace `file_path`/`path` to `DANGEROUS` so it needs
 manual approval — except `auto` mode, which still auto-approves DANGEROUS by
-design. Out-of-scope writes are deliberately **not** content-tracked: they
+design. `write_file`/`update_file` bind `resolve_write_risk` instead: it
+delegates the out-of-scope check, then additionally escalates git-metadata
+targets to `DANGEROUS` in both tool modes via `is_git_metadata_path` — three
+checks, any hit escalates, errors degrade to escalation:
+
+- a `.git` segment in the **unresolved** (normpath'd) spelling — a path written
+  as `.git/hooks/...` is metadata by intent even when `.git` is a symlink
+  whose resolution has no `.git` segment;
+- a `.git` segment in the **realpath** — an innocently-spelled symlink INTO
+  `.git` is classified by where it lands;
+- **containment** in a path from `discover_git_metadata_paths` over the
+  workspace roots (the same discovery the OS sandbox denies) — catches
+  metadata at non-`.git`-named resolved locations: a symlinked `.git`'s target
+  dir written directly, or a `--separate-git-dir` gitdir.
+
+Name matching alone cannot see the third class; resolution alone cannot see
+the first (that single-view gap was a real bypass: with `.git -> metadata`, a
+realpath-only check classified `.git/hooks/pre-commit` as an ordinary
+workspace write). `.gitignore`/`.gitattributes`/`.github` never match. This
+closes the in-process bypass around the shell sandbox's read-only git
+metadata — without it, a `write_file` into `.git/hooks/pre-commit` would
+auto-approve under fs_auto. Reads of `.git` content stay un-escalated (routine
+inspection). Residual: a nested repo deep in the tree using
+`--separate-git-dir` keeps its external gitdir invisible to resolve-only
+discovery (same class as the Linux nested-repo residual). Out-of-scope writes are deliberately **not** content-tracked: they
 record no rollback mutation (the target's prior bytes are never persisted into
 the run store just because a write was approved) and return a diff-less
 `UNTRACKED` summary, which `/rollback` reports as a non-auto-reversible unknown
@@ -591,6 +615,49 @@ domain allowlist) is a separate, later piece; see
 available backend the bash tool configuration fails instead of silently
 degrading (the error points the user at `--tool-mode host`). Resuming a
 sandbox-mode run on a host without a backend fails the same way by design.
+
+Git metadata is read-only inside the writable workspace roots: a sandboxed
+write into `.git/hooks` or `.git/config` would plant code the HOST executes on
+the user's next git invocation, and a writable `.git` also lets in-sandbox
+commands destroy the very history the "git + checkpoint" backstop relies on.
+`_sandbox_spec` discovers the metadata per call (`implementations/git/metadata.py`,
+resolve-only, pure Python, never raises — shared with the filesystem risk
+resolver as the single source of truth for where git keeps its metadata): each
+workspace root's `.git` dir, or — for a linked worktree/submodule — the `.git`
+pointer file itself (protected before parsing, so re-pointing stays denied),
+its `gitdir:` target, and that gitdir's `commondir`. Both backends deny writes to the discovered paths
+(`SandboxSpec.readonly_subpaths`: Seatbelt `(subpath)` denies after the
+workspace allow — SBPL is last-match-wins — and bwrap `--ro-bind`s after all
+writable binds). Seatbelt additionally emits a structural any-depth
+`.git`-segment regex deny per workspace root (`SandboxSpec.git_protected_roots`;
+never the runtime dir, whose redirected `XDG_CACHE_HOME` legitimately holds git
+clones from build tools), so macOS also covers nested vendored repos, TOCTOU,
+and newly created repos — `git init`/`git clone` into the workspace fails
+in-sandbox there. bwrap cannot express patterns, so those cases are documented
+Linux residuals. Git reads keep working: status/log/diff are untouched, and the
+sandbox env sets `GIT_OPTIONAL_LOCKS=0` so read commands skip the opportunistic
+`.git/index.lock` refresh instead of warning on every call. Git state changes
+(staging, commit, checkout, rebase, tag, stash, fetch) fail with permission
+errors and go through the `sandbox=false` escape or host mode — both
+human-approved paths. `git push` mutates the remote, which the filesystem layer
+cannot gate (network is not isolated); the safety reviewer's VCS-never-safe
+rule remains the control there.
+
+A workspace root whose `.git` is a **symlink** is a special layout: bind
+mounts follow the link, so bwrap can protect the link's target but not the
+link inode — a sandboxed command could delete the link and recreate `.git` as
+a fresh writable dir, defeating the protection for that repo. Backends declare
+`protects_git_symlink`: Seatbelt opts in (verified on-host — the structural
+regex denies unlinking and recreating the link itself, and the discovered-
+target subpath deny blocks content writes through and around it); bwrap
+cannot, and the POSIX facade **fails closed** — `bash()` refuses sandboxed
+execution on that layout with an actionable error (re-run with
+`sandbox=false`, use `--tool-mode host`, or normalize the layout), the same
+philosophy as the no-backend refusal. Unknown backends default to unprotected
+(fail-closed). Known non-goals: hardlink aliasing of `.git`
+files and bare `*.git` directory names are outside this boundary's threat
+model (it hardens against accidental/low-effort mutation, not an adversarial
+in-sandbox agent).
 
 `bash` exposes a per-call escape: `sandbox=false` runs that one command outside
 the sandbox with host permissions (to write outside the workspace, install

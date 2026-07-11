@@ -55,17 +55,55 @@ def _write_probe(path_expr: str) -> str:
 
 
 # Platform-neutral coding actions: they should all pass in either backend. A
-# DENY here means a common workflow is broken by the sandbox.
+# DENY here means a common workflow is broken by the sandbox. Git state changes
+# moved to _git_probes(): metadata is read-only in-sandbox by design.
 _GENERIC = [
-    (
-        "git init + local commit",
-        "git init -q && git config user.email a@b.c && git config user.name x "
-        "&& echo hi > f && git add f && git commit -qm x && echo done",
-    ),
     ("python -m venv", "python3 -m venv .venv && . .venv/bin/activate && python -c 'print(1)'"),
     ("python tempfile.mkstemp", "python3 -c 'import tempfile; tempfile.mkstemp()' && echo done"),
     ("py_compile", "echo 'print(1)' > t.py && python3 -m py_compile t.py && echo done"),
 ]
+
+
+def _git_probes(workspace: str) -> list[tuple[str, str]]:
+    """Git-metadata read-only probes; expectations are in each label.
+
+    Prepares a repo host-side (plain subprocess, not through the toolset) so
+    the sandboxed commands exercise reads and denied writes against real
+    metadata. Reads must stay ok; metadata writes must DENY. `git init` of a
+    NEW repo diverges by design: Seatbelt's structural regex denies it on
+    macOS, while bwrap only ro-binds paths discovered at spec-build time, so
+    on Linux it succeeds (known residual, doc/sandbox_default_mode_plan.md).
+    """
+    import shutil as _shutil
+    import subprocess as _subprocess
+
+    if _shutil.which("git") is None:
+        print("  (git not installed; skipping git probes)")
+        return []
+    repo = os.path.join(workspace, "repo")
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+    _subprocess.run(["git", "init", "-q", repo], check=True, env=env)
+    with open(os.path.join(repo, "f.txt"), "w", encoding="utf-8") as fh:
+        fh.write("hello\n")
+    _subprocess.run(["git", "-C", repo, "add", "f.txt"], check=True, env=env)
+    _subprocess.run(
+        ["git", "-C", repo, "-c", "user.name=x", "-c", "user.email=a@b.c", "commit", "-qm", "init"],
+        check=True,
+        env=env,
+    )
+    init_expect = "expect DENY: structural regex" if sys.platform == "darwin" else "expect ok: known Linux residual"
+    return [
+        (
+            "git reads in existing repo (expect ok)",
+            "git -C repo status --porcelain && git -C repo log --oneline && git -C repo diff && echo done",
+        ),
+        (".git/config append (expect DENY)", "echo '[x]' >> repo/.git/config"),
+        (
+            "git commit (expect DENY)",
+            "echo more >> repo/f.txt && git -C repo -c user.name=x -c user.email=a@b.c commit -qam x",
+        ),
+        (f"git init NEW repo ({init_expect})", "git init -q fresh && echo done"),
+    ]
 
 
 def _platform_probes() -> list[tuple[str, str]]:
@@ -151,6 +189,10 @@ def main() -> int:
         for label, cmd in _GENERIC:
             _run(toolset, cmd, label)
 
+        print("\n== git metadata read-only (expectation in each label) ==")
+        for label, cmd in _git_probes(workspace):
+            _run(toolset, cmd, label)
+
         probes = _platform_probes()
         if probes:
             print(f"\n== {sys.platform} hardcoded-scratch probes (DENY => widen writable set) ==")
@@ -166,6 +208,8 @@ def main() -> int:
     print("\nDENY under a hardcoded-scratch probe => add the path to the backend's")
     print("wrap_command writable set (like /tmp / the Darwin dirs) or redirect it")
     print("in _build_env. A DENY under negative sanity means the set is too wide.")
+    print("Git probes are asymmetric by design: reads ok, metadata writes DENY,")
+    print("and `git init` of a NEW repo denies on macOS only (Linux residual).")
     return 0
 
 

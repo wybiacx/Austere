@@ -82,6 +82,22 @@ def environment_instruction(
                 "the workspace roots and /tmp (writes elsewhere fail). Network is not restricted — local "
                 "127.0.0.1 services and external hosts are both reachable."
             )
+            # Platform-accurate on purpose: Seatbelt's structural regex also
+            # denies creating NEW repos in the workspace; bwrap protects only
+            # discovered metadata, so `git init`/`git clone` succeed on Linux —
+            # claiming otherwise would push the model into needless
+            # sandbox=false approval requests.
+            if sys.platform == "darwin":
+                new_repo_clause = "creating a new repo in the workspace (git init/clone) also fails; "
+            else:
+                new_repo_clause = "creating a new repo (git init/clone) works in-sandbox; "
+            lines.append(
+                "- Git metadata (.git) is read-only in the sandbox: git status/log/diff work, but git state "
+                "changes on an existing repo (staging, commit, checkout, branch, rebase) fail there; "
+                + new_repo_clause
+                + "run the failing git operations with the bash sandbox=false escape, which requires "
+                "human approval."
+            )
         if minimal_env:
             env_strategy = "minimal"
         elif tool_mode == "host":

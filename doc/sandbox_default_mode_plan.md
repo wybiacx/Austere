@@ -400,6 +400,53 @@ gVisor/VM —— 摩擦大增，与"低摩擦默认模式"冲突。**倾向不�
 | 3（P0 第二步） | **部分落地** | per-call `sandbox=false` 逃逸入口已落地（`DANGEROUS`、永不 LLM-safe-auto、真实工具参数非 resolver-only），host 剖面「发布/离机永不 safe」已收窄到真外泄；**反应式逃逸循环（撞沙箱失败 → 裁决 → 放宽重跑）暂缓**——OS 沙箱 deny 的可靠自动识别不成立，故不做启发式，仅保留主动逃逸。 |
 | 4（翻默认） | **推迟** | `--tool-mode` 默认维持 `host`；4b 无后端 fail-closed 错误已可执行并指向 `--tool-mode host`。按决策待手感验证后再翻。 |
 
+### 5.2 Git 元数据只读（2026-07-12）
+
+沙箱内 **工作树可写、Git 管理元数据只读**：可写的 workspace 里 `.git` 若可写，等于给沙箱
+留了一条宿主执行逃逸通道（写 `.git/hooks`/`.git/config`，用户下次在宿主跑 git 即执行），
+且"界内破坏主兜底是 git + checkpoint"（§3.3）的兜底资产本身可被沙箱内命令摧毁
+（`git reset --hard`、改 reflog）。落地：
+
+- **发现（resolve-only，不扫描）**：`implementations/git/metadata.py`（与 fs 风险层共用的
+  单一事实源）每次调用解析各 workspace 根的
+  `.git`（目录，或 worktree/submodule 指针文件 → `gitdir:` → `commondir`；指针文件先于解析
+  被保护，防重指向绕过）；纯 Python、永不 raise。`_sandbox_spec` 填进
+  `SandboxSpec.readonly_subpaths`，两 backend 都 deny（Seatbelt subpath-deny 置于 workspace
+  allow 之后——SBPL last-match-wins；bwrap `--ro-bind` 置于全部可写 bind 之后）。
+- **macOS 结构性兜底**：Seatbelt 对每个 workspace 根（`SandboxSpec.git_protected_roots`，
+  **不含 runtime dir**——其重定向 cache 合法承载构建工具的 git clone）额外发任意深度
+  `.git` 段 regex deny，覆盖嵌套仓库/新建仓库/TOCTOU；macOS 上沙箱内 `git init`/`clone`
+  到 workspace 会失败。**平台差异（已拍板接受）**：bwrap 无模式匹配，Linux 只保护发现出的
+  路径——嵌套 vendored repo、同命令内 `git init && …` TOCTOU、沙箱内新建仓库为已知残留。
+- **git 读命令不受影响**：status/log/diff 照常；沙箱 env 设 `GIT_OPTIONAL_LOCKS=0`，读命令
+  不再尝试机会性 index.lock。`git reset --hard` 先锁 index、锁失败整条命令失败——git 介导的
+  工作树破坏被顺带挡住（`git clean` 不写元数据、仍可删未跟踪文件，靠预筛兜）。
+- **状态变更路径**：沙箱内 git 写全部 Permission denied → 走 `sandbox=false`（DANGEROUS、
+  永不 LLM-safe-auto）或 host 模式，均人工审批（`auto` 档随全局自动，文档化语义）。收窄剖面
+  的 "VCS 状态变更永不 safe" 保留为纵深，不加"反正会失败"措辞以免 reviewer 软化。
+- **进程内旁路同步封堵**：`write_file`/`update_file` 改绑 `resolve_write_risk`（先委托
+  out-of-scope 检查，再对 git 元数据目标升 `DANGEROUS`，两 tool-mode 一致；读工具不升）。
+  否则 fs_auto 下 `write_file .git/hooks/pre-commit` 自动批准，OS 层封堵形同虚设。
+  **复审修正（同日）**：初版只查 realpath 的 `.git` 段是单视角，`.git` 为符号链接
+  （解析后无 `.git` 段）或 `--separate-git-dir`（gitdir 是非 `.git` 命名路径）时静默放行
+  ——实测复现。`is_git_metadata_path` 改为三查任一命中即升：未解析拼写的 `.git` 段
+  （按意图判）、realpath 的 `.git` 段（symlink 指进 `.git`）、resolved 目标落入
+  `discover_git_metadata_paths` 发现的元数据目录（语义包含，与 OS 沙箱同一事实源）。
+- **符号链接 `.git` = fail-closed（复审新增）**：bind mount 跟随链接，bwrap 只能保护链接
+  目标、保不住链接 inode 本身（沙箱内可删链接后重建可写 `.git`，既有保护被整体击穿）。
+  backend 声明 `protects_git_symlink`（Seatbelt true——实测 regex 拒删/拒重建链接本体、
+  subpath deny 拒经由/绕过链接的内容写；bwrap false），facade 对不支持的 backend 在
+  `bash()` 前置拒绝（错误指向 `sandbox=false`/host；未知 backend 缺省视为不支持，fail-closed
+  ——与无 backend 拒绝同一哲学）。运行时指引按平台分叉（Linux 明示新仓库 init/clone 沙箱内
+  可行），避免诱导模型无谓请求 `sandbox=false`。
+- **已知残留（有意不做）**：硬链接别名共享 inode 可绕（两 backend，路径/挂载视角判定）——
+  威胁模型是防意外与低成本逃逸，非对抗完备；bare `*.git` 目录名不匹配；树深处嵌套仓库若用
+  `--separate-git-dir`，其外部 gitdir 对 resolve-only 发现不可见（与 Linux 嵌套残留同类）；
+  `git push` 的破坏在远端，文件系统层管不住（网络不隔离），继续由预筛 "VCS 永不 safe" 轴
+  兜底；用户环境 `GIT_DIR` 指向的目录几乎必然在 workspace 外，默认 deny 已覆盖。审计脚本
+  新增 git 段（读 ok / 元数据写 DENY / 新仓库 init 按平台分叉），"git init + local commit"
+  已从 generic 期望-ok 组移除。
+
 ## 6. 决策状态
 
 ### 已由 §1.1 优先级定的（本次 review）

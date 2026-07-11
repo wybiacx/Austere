@@ -379,3 +379,33 @@ async def test_hostile_project_instructions_remain_before_react_safety_layer(tmp
     assert "External-visible or shared-state actions" in system[safety_index:]
     assert "prior approval for one risky action is not permanent approval" in system[safety_index:]
     assert "active system prompts" in system[safety_index:]
+
+
+def test_sandbox_git_instruction_line_is_platform_accurate(tmp_path, monkeypatch):
+    # The model-facing claim must match real backend behavior: Seatbelt's
+    # structural regex denies creating NEW repos in the workspace, bwrap does
+    # not — an unqualified "git init fails" would push the model on Linux into
+    # needless sandbox=false approval requests.
+    import sys
+
+    def rendered() -> str:
+        sources = runtime_instruction_sources(
+            cwd=tmp_path,
+            external_mcp_enabled=False,
+            tool_mode="sandbox",
+            workspaces=[tmp_path],
+            minimal_env=False,
+            execution_tools_enabled=True,
+        )
+        return "\n".join(source.content for source in sources)
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    darwin = rendered()
+    assert "Git metadata (.git) is read-only in the sandbox" in darwin
+    assert "creating a new repo in the workspace (git init/clone) also fails" in darwin
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    linux = rendered()
+    assert "Git metadata (.git) is read-only in the sandbox" in linux
+    assert "creating a new repo (git init/clone) works in-sandbox" in linux
+    assert "also fails" not in linux

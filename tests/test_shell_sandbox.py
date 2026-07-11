@@ -304,6 +304,10 @@ def test_bash_sandbox_mode_wraps_with_workspace_and_runtime_roots(monkeypatch, t
     assert roots[0] == os.path.realpath(str(tmp_path))
     assert len(roots) == 2  # workspace + per-call runtime dir
     assert call["roots_exist"] == (True, True)
+    # Git protection targets the workspace roots only — never the runtime dir,
+    # whose redirected cache legitimately holds git clones from build tools.
+    assert call["spec"].git_protected_roots == (os.path.realpath(str(tmp_path)),)
+    assert call["spec"].readonly_subpaths == ()  # no repo in this workspace
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
@@ -325,6 +329,7 @@ def test_bash_sandbox_background_wraps_after_task_dir_exists(monkeypatch, tmp_pa
         assert roots[0] == os.path.realpath(str(tmp_path))
         assert len(roots) == 2  # workspace + task dir
         assert call["roots_exist"] == (True, True)
+        assert call["spec"].git_protected_roots == (os.path.realpath(str(tmp_path)),)
         task = bash_server._background_tasks[task_id]
         assert os.path.realpath(task.task_dir) == roots[1]
     finally:
@@ -580,3 +585,348 @@ def test_sandbox_execution_probe_command_runs():
     assert completed.returncode == 0
     assert _BACKEND is not None
     assert _BACKEND.available() is True
+
+
+# --- git metadata read-only overlay ------------------------------------------
+
+requires_git = pytest.mark.skipif(__import__("shutil").which("git") is None, reason="git not installed")
+
+from austere.core.tools.implementations.shell.sandbox import _sbpl_regex_quote  # noqa: E402
+
+
+def test_sbpl_regex_quote_escapes_metacharacters():
+    assert _sbpl_regex_quote("a+b (c).x") == "a\\+b \\(c\\)\\.x"
+    assert _sbpl_regex_quote("plain/path") == "plain/path"
+    # A double quote would terminate the SBPL #"..." literal — unquotable.
+    assert _sbpl_regex_quote('we"ird') is None
+
+
+def test_seatbelt_profile_denies_git_metadata_after_workspace_allow(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / ".git").mkdir(parents=True)
+    real_ws = os.path.realpath(str(ws))
+    real_git = os.path.realpath(str(ws / ".git"))
+    spec = SandboxSpec(
+        writable_roots=(str(ws),),
+        readonly_subpaths=(str(ws / ".git"),),
+        git_protected_roots=(str(ws),),
+    )
+    profile = shlex.split(SeatbeltBackend().wrap_command("echo hi", spec))[2]
+
+    # SBPL is last-match-wins: the git deny must come after the workspace allow
+    # (or the allow would win), and the /dev tail stays last.
+    allow_pos = profile.index(f'(allow file-write* (subpath "{real_ws}")')
+    deny_pos = profile.index(f'(subpath "{real_git}")')
+    regex_pos = profile.index(f'(regex #"^{_sbpl_regex_quote(real_ws)}(/.*)?/\\.git(/|$)")')
+    dev_pos = profile.index('(allow file-write-data (literal "/dev/null")')
+    assert allow_pos < deny_pos < dev_pos
+    assert allow_pos < regex_pos < dev_pos
+
+
+def test_seatbelt_profile_without_git_fields_has_no_extra_deny(tmp_path):
+    # Empty new fields must keep the probe profile shape: exactly the one
+    # baseline (deny file-write*) and only the /dev/tty regex.
+    spec = SandboxSpec(writable_roots=(str(tmp_path),))
+    profile = shlex.split(SeatbeltBackend().wrap_command("echo hi", spec))[2]
+
+    assert profile.count("(deny file-write*") == 1
+    assert profile.count("(regex #") == 1  # the /dev/tty allowance
+
+
+def test_seatbelt_profile_skips_regex_for_unquotable_root_keeps_subpath_deny(tmp_path):
+    weird = tmp_path / 'we"ird'
+    (weird / ".git").mkdir(parents=True)
+    spec = SandboxSpec(
+        writable_roots=(str(weird),),
+        readonly_subpaths=(str(weird / ".git"),),
+        git_protected_roots=(str(weird),),
+    )
+    profile = shlex.split(SeatbeltBackend().wrap_command("echo hi", spec))[2]
+
+    assert profile.count("(regex #") == 1  # only /dev/tty — no git regex for this root
+    real_git = os.path.realpath(str(weird / ".git"))
+    assert f'(subpath "{real_git.replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}")' in profile
+
+
+def test_bwrap_ro_binds_git_metadata_after_writable_binds(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / ".git").mkdir(parents=True)
+    real_git = os.path.realpath(str(ws / ".git"))
+    spec = SandboxSpec(
+        writable_roots=(str(ws),),
+        readonly_subpaths=(str(ws / ".git"),),
+        git_protected_roots=(str(ws),),
+    )
+    argv = shlex.split(BwrapBackend().wrap_command("echo hi", spec))
+
+    joined = " ".join(argv)
+    assert f"--ro-bind {real_git} {real_git}" in joined
+    # Later mounts win: the git ro-bind must come after every writable bind
+    # (including /tmp), or the writable bind would re-expose it.
+    last_bind = max(i for i, a in enumerate(argv) if a == "--bind")
+    git_bind = argv.index("--ro-bind", 4)  # skip the rootfs --ro-bind / /
+    assert argv[git_bind + 1 : git_bind + 3] == [real_git, real_git]
+    assert git_bind > last_bind
+
+
+def test_bwrap_skips_missing_readonly_paths_and_binds_pointer_files(tmp_path):
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    pointer = wt / ".git"
+    pointer.write_text("gitdir: /nonexistent\n", encoding="utf-8")
+    spec = SandboxSpec(
+        writable_roots=(str(wt),),
+        readonly_subpaths=(str(pointer), str(tmp_path / "vanished")),
+    )
+    argv = shlex.split(BwrapBackend().wrap_command("echo hi", spec))
+
+    joined = " ".join(argv)
+    real_pointer = os.path.realpath(str(pointer))
+    assert f"--ro-bind {real_pointer} {real_pointer}" in joined  # files bind too
+    assert str(tmp_path / "vanished") not in joined  # missing source would fail the whole command
+
+
+def test_sandbox_spec_discovers_git_metadata_for_protected_roots(monkeypatch, tmp_path):
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", _RecordingBackend())
+    ws = tmp_path / "ws"
+    (ws / ".git").mkdir(parents=True)
+    runtime = tmp_path / "rt"
+    runtime.mkdir()
+
+    spec = bash_server._sandbox_spec(True, (str(ws), str(runtime)), (str(ws),))
+
+    assert spec is not None
+    assert spec.readonly_subpaths == (os.path.realpath(str(ws / ".git")),)
+    # Protected roots are the workspace only — the runtime dir stays out so its
+    # redirected cache can hold git clones from build tools.
+    assert spec.git_protected_roots == (os.path.realpath(str(ws)),)
+
+
+# --- real sandboxed git execution (platform- and git-gated) -------------------
+
+
+def _make_repo(path):
+    env = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_SYSTEM": "/dev/null",
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    subprocess.run(["git", "init", "-q", str(path)], check=True, env=env)
+    (path / "f.txt").write_text("hello\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(path), "add", "f.txt"], check=True, env=env)
+    subprocess.run(
+        ["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"],
+        check=True,
+        env=env,
+    )
+    return env
+
+
+def _commit_count(path, env):
+    out = subprocess.run(
+        ["git", "-C", str(path), "rev-list", "--count", "HEAD"],
+        check=True,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    return int(out.stdout.strip())
+
+
+@requires_sandbox
+@requires_git
+def test_sandbox_git_reads_work_with_readonly_metadata(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    _make_repo(workspace)
+    bash_server.configure(mode="sandbox", workspace=[str(workspace)])
+
+    result = bash_server.bash("git status --porcelain && git log --oneline && git diff", "sandbox git read test")
+
+    assert "[exit code: 0]" in result
+    assert "index.lock" not in result  # GIT_OPTIONAL_LOCKS=0 keeps reads quiet
+
+
+@requires_sandbox
+@requires_git
+def test_sandbox_denies_git_config_write(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    _make_repo(workspace)
+    before = (workspace / ".git" / "config").read_text(encoding="utf-8")
+    bash_server.configure(mode="sandbox", workspace=[str(workspace)])
+
+    result = bash_server.bash("echo '[x]' >> .git/config", "sandbox .git write test")
+
+    assert "[exit code: 0]" not in result
+    assert (workspace / ".git" / "config").read_text(encoding="utf-8") == before
+
+
+@requires_sandbox
+@requires_git
+def test_sandbox_denies_git_commit_but_working_tree_stays_writable(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    env = _make_repo(workspace)
+    bash_server.configure(mode="sandbox", workspace=[str(workspace)])
+
+    # Working tree write succeeds; the commit (which locks .git/index) fails.
+    result = bash_server.bash(
+        "echo change >> f.txt && git -c user.name=t -c user.email=t@t commit -am x",
+        "sandbox git commit test",
+    )
+
+    assert "[exit code: 0]" not in result
+    assert (workspace / "f.txt").read_text(encoding="utf-8").endswith("change\n")
+    assert _commit_count(workspace, env) == 1
+
+
+@requires_sandbox
+@requires_git
+def test_sandbox_false_escape_allows_git_state_change(tmp_path):
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    env = _make_repo(workspace)
+    bash_server.configure(mode="sandbox", workspace=[str(workspace)])
+    try:
+        result = bash_server.bash(
+            "echo change >> f.txt && git -c user.name=t -c user.email=t@t commit -am x",
+            "sandbox=false git commit test",
+            sandbox=False,
+        )
+        assert "[exit code: 0]" in result
+        assert _commit_count(workspace, env) == 2
+    finally:
+        bash_server.configure(mode="host", workspace=[str(workspace)])
+
+
+@requires_sandbox
+@requires_git
+def test_sandbox_git_init_platform_divergence(tmp_path):
+    # macOS: the structural Seatbelt regex denies creating .git anywhere under
+    # the workspace, so git init fails in-sandbox. Linux (bwrap) can only
+    # ro-bind discovered paths, so a NEW repo succeeds — the documented
+    # residual. Pinning both keeps the divergence a deliberate test-visible
+    # contract instead of a silent behavior drift.
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    bash_server.configure(mode="sandbox", workspace=[str(workspace)])
+
+    result = bash_server.bash("git init -q fresh", "sandbox git init divergence test")
+
+    if sys.platform == "darwin":
+        assert "[exit code: 0]" not in result
+        assert not (workspace / "fresh" / ".git").exists()
+    else:
+        assert "[exit code: 0]" in result
+        assert (workspace / "fresh" / ".git").is_dir()
+
+
+# --- symlinked .git fail-closed guard ----------------------------------------
+
+
+class _SymlinkProtectingBackend(_RecordingBackend):
+    protects_git_symlink = True
+
+
+class _SymlinkBlindBackend(_RecordingBackend):
+    protects_git_symlink = False
+
+
+def _symlinked_git_workspace(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / "metadata" / "hooks").mkdir(parents=True)
+    (ws / ".git").symlink_to("metadata")
+    return ws
+
+
+def test_backend_symlink_protection_contract():
+    # Seatbelt verified on-host (regex denies unlink/recreate of the link,
+    # subpath deny covers content); bwrap structurally cannot protect a
+    # symlink inode. Pinning both keeps the facade guard honest.
+    assert SeatbeltBackend.protects_git_symlink is True
+    assert BwrapBackend.protects_git_symlink is False
+
+
+def test_bash_refuses_sandbox_on_symlinked_git_without_backend_protection(monkeypatch, tmp_path):
+    backend = _SymlinkBlindBackend()
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", backend)
+    ws = _symlinked_git_workspace(tmp_path)
+    bash_server.configure(mode="sandbox", workspace=[str(ws)])
+
+    result = bash_server.bash("echo should-not-run", "symlink guard test")
+
+    assert "is a symlink" in result
+    assert "sandbox=false" in result
+    assert backend.calls == []  # refused before any wrap/execution
+
+
+def test_bash_symlink_guard_also_covers_background(monkeypatch, tmp_path):
+    backend = _SymlinkBlindBackend()
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", backend)
+    ws = _symlinked_git_workspace(tmp_path)
+    bash_server.configure(mode="sandbox", workspace=[str(ws)])
+
+    result = bash_server.bash("echo bg", "symlink guard background test", run_in_background=True)
+
+    assert "is a symlink" in result
+    assert "started background task" not in result
+    assert backend.calls == []
+
+
+def test_bash_symlink_guard_fails_closed_for_backend_without_capability(monkeypatch, tmp_path):
+    # A backend that never declared the attribute must be treated as unable to
+    # protect the link (fail-closed default for future backends).
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", _FakeBackend("mystery", available=True))
+    ws = _symlinked_git_workspace(tmp_path)
+    bash_server.configure(mode="sandbox", workspace=[str(ws)])
+
+    result = bash_server.bash("echo should-not-run", "symlink guard capability default test")
+
+    assert "is a symlink" in result
+
+
+def test_bash_runs_on_symlinked_git_with_protecting_backend(monkeypatch, tmp_path):
+    backend = _SymlinkProtectingBackend()
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", backend)
+    ws = _symlinked_git_workspace(tmp_path)
+    bash_server.configure(mode="sandbox", workspace=[str(ws)])
+
+    result = bash_server.bash("echo ok", "symlink protected backend test")
+
+    assert "[exit code: 0]" in result
+    assert len(backend.calls) == 1
+
+
+def test_bash_symlink_guard_ignores_regular_git_dir(monkeypatch, tmp_path):
+    backend = _SymlinkBlindBackend()
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", backend)
+    ws = tmp_path / "ws"
+    (ws / ".git").mkdir(parents=True)
+    bash_server.configure(mode="sandbox", workspace=[str(ws)])
+
+    result = bash_server.bash("echo ok", "regular .git no-guard test")
+
+    assert "[exit code: 0]" in result
+
+
+@requires_sandbox
+@pytest.mark.skipif(sys.platform != "darwin", reason="Seatbelt symlink protection is macOS-specific")
+def test_sandbox_seatbelt_protects_symlinked_git(tmp_path):
+    # The capability Seatbelt opts into: content writes through and around the
+    # link are denied, and the link inode itself can be neither removed nor
+    # replaced (structural regex).
+    ws = _symlinked_git_workspace(tmp_path)
+    bash_server.configure(mode="sandbox", workspace=[str(ws)])
+
+    result = bash_server.bash("echo x > .git/hooks/pre-commit", "symlink content write test")
+    assert "[exit code: 0]" not in result
+    assert not (ws / "metadata" / "hooks" / "pre-commit").exists()
+
+    result = bash_server.bash("echo x > metadata/hooks/pre-commit", "symlink target write test")
+    assert "[exit code: 0]" not in result
+
+    result = bash_server.bash("rm .git", "symlink unlink test")
+    assert "[exit code: 0]" not in result
+    assert (ws / ".git").is_symlink()

@@ -9,7 +9,9 @@ Two modes:
   sandbox: Same workspace working directory, wrapped in an OS sandbox
         (Seatbelt on macOS, bubblewrap on Linux): the whole filesystem stays
         readable, writes are confined to the workspace roots plus the per-call
-        runtime dir and /tmp. HOME stays at the real home (read-real,
+        runtime dir and /tmp. Discovered git metadata inside the workspace is
+        read-only (see the sandbox module docstring): git reads work, git
+        state changes need the per-call sandbox=false escape or host mode. HOME stays at the real home (read-real,
         write-sandbox): tools read the user's real config/identity while the
         sandbox still denies writes under it; only the write-hot cache
         (XDG_CACHE_HOME) and TMPDIR are redirected into the writable runtime dir.
@@ -40,6 +42,7 @@ from typing import TypeVar
 
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.execution_context import get_tool_execution_context
+from austere.core.tools.implementations.git.metadata import discover_git_metadata_paths, symlinked_git_paths
 from austere.core.tools.implementations.shell.background import (
     BackgroundRegistry,
     _BackgroundTask,
@@ -307,6 +310,11 @@ def _build_env(cwd: str, *, sandbox: bool, runtime_dir: str | None = None) -> di
         if not env.get("HOME"):
             env["HOME"] = os.path.expanduser("~")
         env["XDG_CACHE_HOME"] = tool_cache_dir
+        # Git metadata is read-only in-sandbox; without this, read commands
+        # (status/diff) attempt an opportunistic `.git/index.lock` refresh on
+        # every call and emit lock warnings. Precedent: the first-party git
+        # read tools set the same in _safe_git_env().
+        env["GIT_OPTIONAL_LOCKS"] = "0"
     elif "HOME" not in env:
         env["HOME"] = os.path.expanduser("~")
 
@@ -350,12 +358,25 @@ def sandbox_backend_available() -> bool:
     return _SANDBOX_BACKEND is not None
 
 
-def _sandbox_spec(sandbox: bool, writable_roots: tuple[str, ...]) -> SandboxSpec | None:
+def _sandbox_spec(
+    sandbox: bool,
+    writable_roots: tuple[str, ...],
+    git_protected_roots: tuple[str, ...] = (),
+) -> SandboxSpec | None:
     # None when not sandboxed or no backend — gating stays on the facade global
     # so tests can monkeypatch _SANDBOX_BACKEND with effect. Built once per
     # command and shared by wrap_command and preexec so they never diverge.
+    # Git-metadata discovery happens here (not in the backends) for the same
+    # reason: one spec, and a future preexec backend gets the paths for free.
+    # git_protected_roots is the workspace roots only — never the per-call
+    # runtime dir, whose redirected cache legitimately holds git clones.
     if sandbox and _SANDBOX_BACKEND is not None:
-        return SandboxSpec(writable_roots=tuple(os.path.realpath(root) for root in writable_roots))
+        protected = tuple(dict.fromkeys(os.path.realpath(root) for root in git_protected_roots))
+        return SandboxSpec(
+            writable_roots=tuple(os.path.realpath(root) for root in writable_roots),
+            readonly_subpaths=discover_git_metadata_paths(protected),
+            git_protected_roots=protected,
+        )
     return None
 
 
@@ -416,7 +437,7 @@ def _run_background(command: str, state: _ExecutionState, sandbox: bool) -> str:
     cwd = state.workspace[0]
     # Build the spec only after task_dir exists: writable roots must be real
     # paths at wrap/preexec time.
-    spec = _sandbox_spec(sandbox, (*state.workspace, task_dir))
+    spec = _sandbox_spec(sandbox, (*state.workspace, task_dir), tuple(state.workspace))
     wrapped = _wrap_command(command, spec)
     log_path = os.path.join(task_dir, "output.log")
     try:
@@ -505,6 +526,11 @@ def bash(
             privileges outside the OS sandbox — e.g. to write outside the
             workspace or change global/system state. This is treated as
             DANGEROUS and always requires explicit human approval.
+            Git metadata (.git) is read-only inside the sandbox: git reads
+            (status/log/diff/show) work, but git state changes (add, commit,
+            checkout, branch, tag, stash, rebase, fetch — and on macOS also
+            init/clone into the workspace) fail with permission errors; run
+            those with sandbox=false.
     """
     if not command or not command.strip():
         return "Error: empty command"
@@ -526,6 +552,21 @@ def bash(
     if sandbox_mode and _SANDBOX_BACKEND is None:
         return "Error: sandbox mode requires an OS sandbox backend, but none is available on this host"
 
+    # Fail-closed on layouts the backend cannot protect: bind mounts follow
+    # symlinks, so a symlinked `.git`'s link inode would stay deletable and
+    # replaceable inside the sandbox — silently weaker isolation, which this
+    # module refuses on principle (same as the no-backend case above). getattr
+    # defaults to False so an unknown backend fails closed too.
+    if sandbox_mode and not getattr(_SANDBOX_BACKEND, "protects_git_symlink", False):
+        symlinked = symlinked_git_paths(state.workspace)
+        if symlinked:
+            return (
+                f"Error: workspace git metadata {symlinked[0]!r} is a symlink, which the "
+                f"'{_SANDBOX_BACKEND.name}' sandbox backend cannot protect (bind mounts follow the link). "
+                "Refusing to run sandboxed. Re-run this command with sandbox=false (human-approved), "
+                "use --tool-mode host, or replace the symlinked .git with a regular layout."
+            )
+
     try:
         _check_blocked(command)
         _check_rm_targets(command, state.workspace)
@@ -540,7 +581,7 @@ def bash(
 
     cwd = state.workspace[0]
     runtime_dir = tempfile.mkdtemp(prefix="austere_bash_" if sandbox_mode else "austere_bash_host_")
-    spec = _sandbox_spec(sandbox_mode, (*state.workspace, runtime_dir))
+    spec = _sandbox_spec(sandbox_mode, (*state.workspace, runtime_dir), tuple(state.workspace))
     wrapped = _wrap_command(command, spec)
 
     try:

@@ -4,7 +4,7 @@ import ntpath
 
 from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.implementations.filesystem import paths
-from austere.core.tools.implementations.filesystem.paths import is_path_in_scope
+from austere.core.tools.implementations.filesystem.paths import is_git_metadata_path, is_path_in_scope
 from austere.core.tools.implementations.filesystem.reads import read_file
 from austere.core.tools.implementations.filesystem.state import configure
 from austere.core.tools.implementations.filesystem.toolset import FilesystemToolset
@@ -166,3 +166,100 @@ def test_readonly_roots_provider_failure_is_fail_closed(tmp_path):
     assert "could not resolve read-only filesystem roots" in read_file(str(target))
     assert "could not resolve read-only filesystem roots" in write_file(str(target), "changed\n")
     assert target.read_text(encoding="utf-8") == "hello\n"
+
+
+def test_is_git_metadata_path(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / ".git").mkdir(parents=True)
+    (ws / ".git" / "hooks").mkdir()
+    (ws / ".github").mkdir()
+    state = FilesystemToolset(mode="host", workspace=[str(ws)])._state
+
+    assert is_git_metadata_path(str(ws / ".git"), state) is True  # the entry itself
+    assert is_git_metadata_path(str(ws / ".git" / "config"), state) is True
+    assert is_git_metadata_path(str(ws / ".git" / "hooks" / "pre-commit"), state) is True
+    assert is_git_metadata_path(".git/config", state) is True  # relative → joined to workspace
+    assert is_git_metadata_path(str(ws / "sub" / ".git" / "HEAD"), state) is True  # nested repo
+    # Working-tree siblings that merely start with ".git" stay ordinary content.
+    assert is_git_metadata_path(str(ws / ".gitignore"), state) is False
+    assert is_git_metadata_path(str(ws / ".gitattributes"), state) is False
+    assert is_git_metadata_path(str(ws / ".github" / "wf.yml"), state) is False
+    assert is_git_metadata_path("austere://memory/notes", state) is False  # resource URI
+    assert is_git_metadata_path("bad\x00path", state) is True  # invalid → conservative escalation
+
+
+def test_is_git_metadata_path_resolves_symlink_into_git(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / ".git").mkdir(parents=True)
+    (ws / ".git" / "config").write_text("[core]\n", encoding="utf-8")
+    link = ws / "innocent.txt"
+    link.symlink_to(ws / ".git" / "config")
+    state = FilesystemToolset(mode="host", workspace=[str(ws)])._state
+
+    # Classified by where the path actually lands, not by its spelling.
+    assert is_git_metadata_path(str(link), state) is True
+
+
+def test_resolve_write_risk_escalates_git_metadata_targets(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / ".git").mkdir(parents=True)
+    toolset = FilesystemToolset(mode="host", workspace=[str(ws)])
+
+    assert toolset.resolve_write_risk({"file_path": str(ws / ".git" / "config")}) == RiskLevel.DANGEROUS
+    assert toolset.resolve_write_risk({"file_path": str(ws / ".git")}) == RiskLevel.DANGEROUS
+    assert toolset.resolve_write_risk({"file_path": ".git/hooks/pre-commit"}) == RiskLevel.DANGEROUS
+    # Ordinary working-tree writes keep the static WRITES_FS risk.
+    assert toolset.resolve_write_risk({"file_path": str(ws / "a.txt")}) is None
+    assert toolset.resolve_write_risk({"file_path": str(ws / ".gitignore")}) is None
+    # Out-of-scope escalation is preserved (delegated, not replaced).
+    assert toolset.resolve_write_risk({"file_path": str(tmp_path / "out.txt")}) == RiskLevel.DANGEROUS
+    assert toolset.resolve_write_risk({}) is None
+    # The read resolver stays git-agnostic: reads of .git content are routine.
+    assert toolset.resolve_out_of_scope_risk({"file_path": str(ws / ".git" / "config")}) is None
+
+
+def test_write_tools_use_write_risk_resolver(tmp_path):
+    from austere.core.tools.implementations.filesystem.provider import build_filesystem_provider
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    provider = build_filesystem_provider(mode="host", workspace=[str(ws)])
+    definitions = {d.name: d for d in provider.list()}
+
+    assert definitions["write_file"].resolve_risk.__func__ is FilesystemToolset.resolve_write_risk
+    assert definitions["update_file"].resolve_risk.__func__ is FilesystemToolset.resolve_write_risk
+    # Read tools keep the scope-only resolver: .git reads must not escalate.
+    assert definitions["read_file"].resolve_risk.__func__ is FilesystemToolset.resolve_out_of_scope_risk
+
+
+def test_is_git_metadata_path_symlinked_git(tmp_path):
+    # `.git` itself is a symlink: realpath loses the .git segment, so the
+    # lexical axis must catch the spelled path and the semantic axis (shared
+    # discovery) must catch direct writes into the link's target dir.
+    ws = tmp_path / "ws"
+    (ws / "metadata" / "hooks").mkdir(parents=True)
+    (ws / ".git").symlink_to("metadata")
+    state = FilesystemToolset(mode="host", workspace=[str(ws)])._state
+
+    assert is_git_metadata_path(str(ws / ".git" / "hooks" / "pre-commit"), state) is True  # lexical
+    assert is_git_metadata_path(".git/config", state) is True  # lexical, relative
+    assert is_git_metadata_path(str(ws / "metadata" / "hooks" / "pre-commit"), state) is True  # semantic
+    assert is_git_metadata_path(str(ws / "ordinary.txt"), state) is False
+
+
+def test_is_git_metadata_path_separate_git_dir(tmp_path):
+    # `git init --separate-git-dir` layout: gitdir lives at a non-.git-named
+    # workspace path reachable only via the pointer file. Only the semantic
+    # axis can classify writes into it.
+    ws = tmp_path / "ws"
+    (ws / "gitrepo" / "hooks").mkdir(parents=True)
+    (ws / ".git").write_text(f"gitdir: {ws / 'gitrepo'}\n", encoding="utf-8")
+    toolset = FilesystemToolset(mode="host", workspace=[str(ws)])
+
+    assert is_git_metadata_path(str(ws / "gitrepo" / "hooks" / "pre-commit"), toolset._state) is True
+    assert is_git_metadata_path(str(ws / ".git"), toolset._state) is True  # the pointer file
+    assert is_git_metadata_path(str(ws / "other.txt"), toolset._state) is False
+    # End-to-end through the write resolver: this is the exact P1 bypass.
+    assert (
+        toolset.resolve_write_risk({"file_path": str(ws / "gitrepo" / "hooks" / "pre-commit")}) == RiskLevel.DANGEROUS
+    )
