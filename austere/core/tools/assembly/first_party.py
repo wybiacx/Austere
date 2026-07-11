@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from austere.core.persistence.plan_file import PlanFileStore
 from austere.core.resources import AustereResourceResolver
 from austere.core.skills import SkillRegistry, build_skill_provider
 from austere.core.tools.contracts.provider import ToolProvider
@@ -28,6 +29,11 @@ class FirstPartyToolConfig:
     skill_registry: SkillRegistry | None = None
     task_state_provider: Callable[[], dict[str, Any]] | None = None
     plan_state_provider: Callable[[], dict[str, Any]] | None = None
+    # Required alongside plan_state_provider: plan documents live in per-run
+    # named plan files (austere://plans/<name>.md), so a plan mode without
+    # its file store could be entered but never drafted or exited.
+    plan_file_store: PlanFileStore | None = None
+    current_run_id: Callable[[], str] | None = None
     # Gates only agent-initiated entry (enter_plan_mode); exit_plan_mode is
     # always registered with the provider so an entered plan mode has an exit.
     enter_plan_mode_enabled: bool = True
@@ -56,9 +62,16 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
     if config.task_state_provider is not None:
         providers.append(build_tasks_provider(config.task_state_provider))
     if config.plan_state_provider is not None:
+        if config.plan_file_store is None or config.current_run_id is None:
+            raise ValueError(
+                "plan_state_provider requires plan_file_store and current_run_id: "
+                "plan mode drafts into the per-run plan file"
+            )
         providers.append(
             build_plan_mode_provider(
                 config.plan_state_provider,
+                plan_files=config.plan_file_store,
+                current_run_id=config.current_run_id,
                 enter_enabled=config.enter_plan_mode_enabled,
             )
         )

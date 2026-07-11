@@ -25,6 +25,7 @@ from austere.core.llm.messages import llm_message_text
 from austere.core.persistence import (
     GraphMetadata,
     IncrementalRunStore,
+    PlanFileStore,
     RunCheckpoint,
     RunCheckpointRecord,
     RunSnapshot,
@@ -90,6 +91,7 @@ from austere.core.tools.flow.safety_review import (
 from austere.core.tools.implementations.plan_mode import (
     ENTER_PLAN_MODE_TOOL,
     EXIT_PLAN_MODE_TOOL,
+    PLAN_MODE_ONLY_TOOLS,
     exit_plan_mode_instruction,
     plan_mode_tool_instruction,
 )
@@ -184,6 +186,7 @@ class AgentRuntimeV2:
     _safety_reviewer: CommandSafetyReviewer | None = field(init=False, default=None)
     bash_approval_prefix_store: BashApprovalPrefixStore = field(init=False)
     tool_output_store: ToolOutputStore | None = field(init=False, default=None)
+    plan_file_store: PlanFileStore = field(init=False)
     resource_resolver: AustereResourceResolver = field(init=False)
     skill_registry: SkillRegistry = field(init=False)
     _active_configs: list[MCPServerConfig] = field(init=False, default_factory=list)
@@ -222,6 +225,12 @@ class AgentRuntimeV2:
             self.run_store = SQLiteRunStore(self.run_store_path)
         if isinstance(self.run_store, SQLiteRunStore):
             self.tool_output_store = ToolOutputStore(self.run_store.runs_root)
+        # Plan drafts live beside the run's persisted data when the store has a
+        # disk root; a memory run store gets a lazily created temp root instead
+        # (the plan file is a live-session working file, not run persistence).
+        self.plan_file_store = PlanFileStore(
+            self.run_store.runs_root if isinstance(self.run_store, SQLiteRunStore) else None
+        )
         if self.tool_journal is None:
             self.tool_journal = self._build_tool_journal()
         self.run = self._new_run()
@@ -231,6 +240,7 @@ class AgentRuntimeV2:
             current_run_id=lambda: self.run.id,
             memory_root=self._memory_root_path() if self.memory_enabled else None,
             current_workspace_id=self._current_workspace_id if self.memory_enabled else None,
+            plan_file_store=self.plan_file_store,
         )
 
     @staticmethod
@@ -259,6 +269,8 @@ class AgentRuntimeV2:
                 skill_registry=self.skill_registry,
                 task_state_provider=lambda: self.run.state.data,
                 plan_state_provider=lambda: self.run.state.data,
+                plan_file_store=self.plan_file_store,
+                current_run_id=lambda: self.run.id,
                 enter_plan_mode_enabled=self.plan_mode_tool,
             )
         )
@@ -275,12 +287,13 @@ class AgentRuntimeV2:
             self.provider = FilteredToolProvider(
                 composite,
                 self.tool_selection,
-                # Plan mode must always keep its model-usable exit: a selection
-                # that filtered exit_plan_mode out would strand an entered plan
-                # mode (denied at both listing and invoke). The react surface
-                # never lists it anyway (build_context_builders strips it), so
+                # Plan mode must always keep its drafting surface and its
+                # model-usable exit: a selection that filtered write_plan or
+                # exit_plan_mode out would strand an entered plan mode (denied
+                # at both listing and invoke). The react surface never lists
+                # these tools anyway (build_context_builders strips them), so
                 # the exemption widens nothing outside plan mode.
-                exempt_names=frozenset({EXIT_PLAN_MODE_TOOL}),
+                exempt_names=PLAN_MODE_ONLY_TOOLS,
             )
         else:
             self.provider = composite
@@ -1020,6 +1033,10 @@ class AgentRuntimeV2:
         roots = [str(builtin_skills_root()), str(self._skills_root_path())]
         if self.tool_output_store is not None:
             roots.append(str(self.tool_output_store.output_dir(self.run.id)))
+        # The plan file is readable by real path but writable only through the
+        # plan-mode tools — write_file/update_file at the bare path is refused
+        # here, matching the read-only austere://plans/ resource handler.
+        roots.append(str(self.plan_file_store.plan_dir(self.run.id)))
         return roots
 
     def _snapshot_metadata(self) -> GraphMetadata:
@@ -1162,11 +1179,13 @@ class AgentRuntimeV2:
                 and record.result.status != "denied"
             ):
                 if record.result.status == "ok":
-                    # The plan-mode tools only mutate in-memory state; a crash
+                    # The enter/exit tools only mutate in-memory state; a crash
                     # between the journal write and the next node-boundary
                     # autosave loses the flag flip while journal and history
                     # keep the successful result. Replay it symmetrically so a
                     # resumed run agrees with what the model was told.
+                    # write_plan/update_plan need no replay: their effect is
+                    # the on-disk plan file, which survives the crash itself.
                     if record.tool_name == ENTER_PLAN_MODE_TOOL:
                         task = record.arguments.get("task")
                         if isinstance(task, str) and task.strip():
@@ -1334,9 +1353,10 @@ class AgentRuntimeV2:
 
     def build_context_builders(self) -> tuple[ContextBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()
-        # exit_plan_mode is registered with the provider (plan mode must always
-        # have an exit) but only the plan-mode surface may list it.
-        react_tools = [tool for tool in self.executor.llm_tools() if tool.name != EXIT_PLAN_MODE_TOOL]
+        # The plan-mode-only tools (write_plan/update_plan/exit_plan_mode) are
+        # registered with the provider (plan mode must always have its drafting
+        # surface and its exit) but only the plan-mode surface may list them.
+        react_tools = [tool for tool in self.executor.llm_tools() if tool.name not in PLAN_MODE_ONLY_TOOLS]
         react_context = AdaptiveHistoryBuilder(
             token_budget=self.token_budget,
             token_counter=counter,

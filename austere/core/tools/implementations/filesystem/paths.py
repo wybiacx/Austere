@@ -164,7 +164,7 @@ def _resolve(
         if _is_inside(real, readonly_root):
             if allow_readonly:
                 return real
-            raise PermissionError(f"Path '{path}' is inside a read-only tool output store")
+            raise PermissionError(f"Path '{path}' is inside a read-only managed store")
 
     for ws in state.workspace:
         if _is_inside(real, ws):

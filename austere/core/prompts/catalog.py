@@ -311,9 +311,16 @@ Rules:
   validation when end-to-end verification is not available.
 - Plain text replies are ordinary conversation with the user; use them to
   discuss or clarify while planning.
-- When the plan is ready for review, call `exit_plan_mode` alone — never
-  batched with other tool calls — with the complete Markdown plan as its
-  `plan` argument. If the call is denied with reviewer feedback, revise the
-  plan and call `exit_plan_mode` again; you are still in plan mode.
+- Draft and maintain the plan in a named plan file under `austere://plans/`:
+  write the first draft with `write_plan` (name the file descriptively, e.g.
+  plan-fix-auth.md; omit the name to auto-create plan-<n>.md), then revise
+  incrementally with `update_plan` instead of rewriting the whole document.
+  Existing named plan files are readable with `read_file`; passing an
+  existing name to `write_plan` rewrites that file. Only a file written
+  this session can be submitted.
+- When the plan file is ready for review, call `exit_plan_mode` alone — never
+  batched with other tool calls; it takes no arguments and submits this
+  session's plan file. If the call is denied with reviewer feedback, revise
+  the plan file and call `exit_plan_mode` again; you are still in plan mode.
 {_PROMPT_DISCLOSURE_REFUSAL}
 """

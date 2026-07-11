@@ -87,7 +87,7 @@ uv run python -m austere --provider openrouter
 uv run python -m austere --minimal-env --env-allow PATH,VIRTUAL_ENV
 ```
 
-REPL 中普通输入走 ReAct；`@planner <task>` 和 `/plan <task>` 会进入持久 plan mode，必要时通过 `ask_user_question` 请求用户决策，再通过 `exit_plan_mode(plan)` 提交 Markdown 计划审批；批准后在同一 ReAct 图中执行，裸 `/plan` 显式退出。
+REPL 中普通输入走 ReAct；`@planner <task>` 和 `/plan <task>` 会进入持久 plan mode，必要时通过 `ask_user_question` 请求用户决策，计划在本次规划会话的命名计划文件（`austere://plans/<name>.md`）中用 `write_plan`/`update_plan` 起草修订，再以无参 `exit_plan_mode` 提交审批；批准后在同一 ReAct 图中执行，裸 `/plan` 显式退出。
 
 默认工具组合：host mode 在 POSIX 上启用内建 `safe`、`filesystem`、`git`（只读）、`bash`、`skill`，在 Windows 上启用内建 `safe`、`filesystem`、`git`（只读）、`shell`、`skill`；sandbox mode 仍走内建第一方 provider。外部 MCP 只在显式传入 `--mcp-config` 且配置中包含 server 时追加。bash sandbox 依赖 OS 沙箱后端（macOS Seatbelt / Linux bubblewrap），不可用时会失败而不是降级；Windows `shell` 当前只支持 host 模式。
 

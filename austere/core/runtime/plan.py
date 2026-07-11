@@ -25,7 +25,12 @@ def activate_plan_mode(state: Any, task: str = "", *, entered_by: str = "user") 
     explicit user command turns it off.
     """
 
-    plan = {"active": True, "task": task, "entered_by": entered_by}
+    # "file" is the per-activation plan-file pointer: empty until a successful
+    # write_plan this session binds it to its target (a new file, or an
+    # existing one the model explicitly rewrites). exit_plan_mode submits only
+    # the pointed file, so stale content can never be submitted before the
+    # current session writes — the guarantee is this reset, not file naming.
+    plan = {"active": True, "task": task, "entered_by": entered_by, "file": ""}
     state.data[PlanStateKey.PLAN.value] = plan
     return plan
 
@@ -53,6 +58,27 @@ def plan_entered_by(state: Any) -> str:
         return ""
     entered_by = plan.get("entered_by")
     return entered_by if isinstance(entered_by, str) else ""
+
+
+def set_plan_file(state: Any, name: str) -> None:
+    """Point the active planning session at its plan file.
+
+    Set only by a successful write_plan. The pointer persists with the run
+    state at node-boundary autosaves like the flag itself; a crash window that
+    loses it degrades safely — exit_plan_mode errors and the model redrafts.
+    """
+
+    plan = state.data.get(PlanStateKey.PLAN.value)
+    if isinstance(plan, dict):
+        plan["file"] = name
+
+
+def get_plan_file(state: Any) -> str:
+    plan = state.data.get(PlanStateKey.PLAN.value)
+    if not isinstance(plan, dict):
+        return ""
+    name = plan.get("file")
+    return name if isinstance(name, str) else ""
 
 
 def normalize_plan_state(state: Any) -> None:

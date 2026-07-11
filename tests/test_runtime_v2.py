@@ -2904,7 +2904,7 @@ def test_runtime_load_replays_exit_plan_mode_flag_clear(tmp_path):
     run.state.current_node = "tools"
     run.state.data["plan"] = {"active": True, "task": "refactor", "entered_by": "user"}
     run.state.pending_tool_calls = [
-        ToolCall(id="call_1", name="exit_plan_mode", arguments='{"plan": "Plan v1"}'),
+        ToolCall(id="call_1", name="exit_plan_mode", arguments="{}"),
     ]
     store.save(snapshot_run(run, graph_name="plannable_react"))
     journal = SQLiteToolInvocationJournal(store.db_path)
@@ -2918,7 +2918,7 @@ def test_runtime_load_replays_exit_plan_mode_flag_clear(tmp_path):
             tool_call_id="call_1",
             batch_index=0,
             tool_name="exit_plan_mode",
-            arguments={"plan": "Plan v1"},
+            arguments={},
             risk=RiskLevel.SAFE,
             provider="local",
         )

@@ -5,6 +5,10 @@ from austere.core.tools.implementations.plan_mode.instruction import (
 from austere.core.tools.implementations.plan_mode.provider import (
     ENTER_PLAN_MODE_TOOL,
     EXIT_PLAN_MODE_TOOL,
+    PLAN_MODE_ONLY_TOOLS,
+    PLAN_URI_PREFIX,
+    UPDATE_PLAN_TOOL,
+    WRITE_PLAN_TOOL,
     PlanModeToolset,
     build_plan_mode_provider,
 )
@@ -12,6 +16,10 @@ from austere.core.tools.implementations.plan_mode.provider import (
 __all__ = [
     "ENTER_PLAN_MODE_TOOL",
     "EXIT_PLAN_MODE_TOOL",
+    "PLAN_MODE_ONLY_TOOLS",
+    "PLAN_URI_PREFIX",
+    "UPDATE_PLAN_TOOL",
+    "WRITE_PLAN_TOOL",
     "PlanModeToolset",
     "build_plan_mode_provider",
     "exit_plan_mode_instruction",

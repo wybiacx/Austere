@@ -19,6 +19,7 @@ from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.tool_node import ToolNode
+from austere.core.persistence.plan_file import PlanFileStore
 from austere.core.persistence.tool_outputs import ToolOutputStore
 from austere.core.resources import AustereResourceResolver, ResourceCapability, ResourceError
 from austere.core.resources.memory import project_index_path_for_memory_uri_path
@@ -1439,6 +1440,56 @@ def test_tool_output_resource_resolver_rejects_invalid_file_reads(tmp_path, uri)
         resolver.resolve(uri, ResourceCapability.READ_TEXT)
 
 
+def test_plan_resource_resolver_resolves_readonly_named_plans(tmp_path):
+    plan_store = PlanFileStore(tmp_path / "runs")
+    current_run = {"id": "run_resources"}
+    first = plan_store.write_text(current_run["id"], "plan-refactor.md", "# Plan A\n")
+    second = plan_store.write_text(current_run["id"], "plan-bug-fix.md", "# Plan B\n")
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: current_run["id"],
+        plan_file_store=plan_store,
+    )
+
+    resolved_first = resolver.resolve("austere://plans/plan-refactor.md", ResourceCapability.READ_TEXT)
+    resolved_second = resolver.resolve("austere://plans/plan-bug-fix.md", ResourceCapability.READ_TEXT)
+    root = resolver.resolve("austere://plans/", ResourceCapability.LIST)
+
+    assert resolved_first.path == first
+    assert resolved_second.path == second
+    assert resolved_first.readonly is True
+    assert root.path == plan_store.plan_dir(current_run["id"])
+    assert root.readonly is True
+    assert resolver.display_uri_for_path(first) == "austere://plans/plan-refactor.md"
+
+
+@pytest.mark.parametrize(
+    "uri, capability",
+    [
+        ("austere://plans/", ResourceCapability.READ_TEXT),
+        ("austere://plans/plan.md?x=1", ResourceCapability.READ_TEXT),
+        ("austere://plans/plan.md#part", ResourceCapability.READ_TEXT),
+        ("austere://plans/../plan.md", ResourceCapability.READ_TEXT),
+        ("austere://plans/a/b.md", ResourceCapability.READ_TEXT),
+        ("austere://plans/计划.md", ResourceCapability.READ_TEXT),
+        # The plans namespace is read-only: write_plan/update_plan are the
+        # single write path, never write_file via the resource layer.
+        ("austere://plans/plan.md", ResourceCapability.WRITE_TEXT),
+        ("austere://plans/plan.md", ResourceCapability.LIST),
+        ("austere://plans/", ResourceCapability.WRITE_TEXT),
+    ],
+)
+def test_plan_resource_resolver_rejects_invalid_names_and_writes(tmp_path, uri, capability):
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: "run_resources",
+        plan_file_store=PlanFileStore(tmp_path / "runs"),
+    )
+
+    with pytest.raises(ResourceError):
+        resolver.resolve(uri, capability)
+
+
 def test_memory_resource_resolver_validates_and_resolves_markdown_resources(tmp_path):
     memory_root = tmp_path / "memory"
     resolver = AustereResourceResolver.for_runtime(
@@ -1948,9 +1999,49 @@ async def test_filesystem_readonly_roots_are_readable_but_not_writable(tmp_path)
 
     assert "2\tbeta" in read_result.text
     assert '"exists": true' in info_result.text
-    assert "read-only tool output store" in write_result.text
-    assert "read-only tool output store" in update_result.text
+    assert "read-only managed store" in write_result.text
+    assert "read-only managed store" in update_result.text
     assert output_file.read_text(encoding="utf-8") == "alpha\nbeta\ngamma\n"
+
+
+@pytest.mark.asyncio
+async def test_plan_file_is_readable_everywhere_but_writable_only_via_plan_tools(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(parents=True)
+    plan_store = PlanFileStore(tmp_path / "runs")
+    plan_path = plan_store.write_text("run_1", "plan-fix.md", "# The plan\n")
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: "run_1",
+        plan_file_store=plan_store,
+    )
+    provider = build_first_party_provider(
+        FirstPartyToolConfig(
+            tool_mode="host",
+            workspace=[str(workspace)],
+            resource_resolver=resolver,
+            readonly_roots_provider=lambda: [str(plan_store.plan_dir("run_1"))],
+        )
+    )
+
+    uri_read = await provider.invoke("read_file", {"file_path": "austere://plans/plan-fix.md"})
+    path_read = await provider.invoke("read_file", {"file_path": str(plan_path)})
+    uri_write = await provider.invoke("write_file", {"file_path": "austere://plans/plan-fix.md", "content": "x"})
+    path_write = await provider.invoke("write_file", {"file_path": str(plan_path), "content": "x"})
+    path_update = await provider.invoke(
+        "update_file",
+        {"file_path": str(plan_path), "old_string": "The plan", "new_string": "changed"},
+    )
+
+    assert "# The plan" in uri_read.text
+    assert "# The plan" in path_read.text
+    # The plans namespace has no WRITE_TEXT capability...
+    assert "does not support write_text" in uri_write.text
+    # ...and the real path sits under a read-only managed root, so write_file/
+    # update_file can never bypass the plan-mode tools.
+    assert "read-only managed store" in path_write.text
+    assert "read-only managed store" in path_update.text
+    assert plan_path.read_text(encoding="utf-8") == "# The plan\n"
 
 
 @pytest.mark.asyncio

@@ -10,6 +10,7 @@ import difflib
 import json
 import re
 from dataclasses import dataclass, field
+from pathlib import PurePath
 from typing import Any
 from urllib.parse import urlparse
 
@@ -18,6 +19,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
+from austere.core.tools.implementations.plan_mode import PLAN_URI_PREFIX
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui.layout import (
     key_value_lines,
@@ -841,9 +843,49 @@ class EnterPlanModeRenderer(ToolRenderer):
         return _result_block("enter_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
 
 
+def _plan_uri_from_result(result_text: str | None) -> str:
+    # The plan tools' ok text carries the target URI ("wrote austere://plans/
+    # plan-x.md (12 chars)"); fall back to the namespace prefix if absent.
+    for token in (result_text or "").split():
+        if token.startswith(PLAN_URI_PREFIX):
+            return token
+    return PLAN_URI_PREFIX
+
+
+class WritePlanRenderer(ToolRenderer):
+    """Plan drafting: the result diff (display_diff) is the live view of the
+    plan evolving, so the user watches revisions land without waiting for the
+    review panel."""
+
+    name = "write_plan"
+
+    def render_call(self, ctx):
+        # The specific file lands in the result line (the ok text carries the
+        # full URI); the call head shows the agent-chosen name when present.
+        name = str(ctx.arguments.get("name", "") or "")
+        return _tool_head(self.name, name or PLAN_URI_PREFIX)
+
+    def render_result(self, ctx):
+        if ctx.status != "ok":
+            return _result_block(self.name, ctx.status or "error", ctx.result_text, kind="error")
+        head = status_line("ok", self.name, extra=_plan_uri_from_result(ctx.result_text))
+        if not ctx.display_diff:
+            return head
+        return Group(
+            head,
+            Text(""),
+            left_ruled(_render_review_diff(ctx.display_diff, lang="markdown"), rule_style="left_rule.tool"),
+        )
+
+
+class UpdatePlanRenderer(WritePlanRenderer):
+    name = "update_plan"
+
+
 class ExitPlanModeRenderer(ToolRenderer):
-    """The plan travels as the tool's `plan` argument. The approval panel is
-    the review surface (full Markdown plan); the timeline call block stays a
+    """The plan lives in the plan file; the exit call carries no text. The
+    approval panel is the review surface — it renders the file's current
+    content from the preview channel — and the timeline call block stays a
     one-line head so the plan body is never dumped twice."""
 
     name = "exit_plan_mode"
@@ -852,10 +894,18 @@ class ExitPlanModeRenderer(ToolRenderer):
         return _tool_head("exit_plan_mode", "plan ready for review")
 
     def render_approval_detail(self, ctx):
-        plan = str(ctx.arguments.get("plan", "") or "")
-        return CompactMarkdown(plan or "(empty plan)")
+        preview = ctx.preview
+        if preview is None or getattr(preview, "tool", "") != "exit_plan_mode" or preview.kind == "error":
+            error = getattr(preview, "error", "") or "plan file preview unavailable"
+            return Text(f"{error} — deny and ask for write_plan", style="danger")
+        header = Text(f"plan file {GLYPHS['label_sep']} {preview.path}", style="muted")
+        return Group(header, Text(""), CompactMarkdown(preview.content or "(empty plan)"))
 
     def approval_title_suffix(self, ctx):
+        preview = ctx.preview
+        path = str(getattr(preview, "path", "") or "")
+        if path:
+            return f"plan review {GLYPHS['label_sep']} {PLAN_URI_PREFIX}{PurePath(path).name}"
         return "plan review"
 
     def render_result(self, ctx):
@@ -954,6 +1004,8 @@ def _register_builtins() -> None:
         GitRefsRenderer(),
         SkillRenderer(),
         EnterPlanModeRenderer(),
+        WritePlanRenderer(),
+        UpdatePlanRenderer(),
         ExitPlanModeRenderer(),
         AskUserQuestionRenderer(),
     ):

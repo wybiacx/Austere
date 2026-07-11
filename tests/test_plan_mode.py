@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
@@ -14,6 +15,7 @@ from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
+from austere.core.persistence.plan_file import PLAN_URI_PREFIX, PlanFileStore
 from austere.core.runtime.plan import (
     PLAN_ENTER_USED_KEY,
     activate_plan_mode,
@@ -40,6 +42,10 @@ from austere.core.tools.flow.policy import (
 from austere.core.tools.implementations.plan_mode import (
     ENTER_PLAN_MODE_TOOL,
     EXIT_PLAN_MODE_TOOL,
+    PLAN_MODE_ONLY_TOOLS,
+    UPDATE_PLAN_TOOL,
+    WRITE_PLAN_TOOL,
+    PlanModeToolset,
     build_plan_mode_provider,
 )
 from austere.core.tools.implementations.shell.bash_prefix_approval import BashApprovalPrefixStore
@@ -115,15 +121,33 @@ def _provider(calls: list[str] | None = None) -> LocalToolProvider:
     return provider
 
 
+def _plan_provider(data_provider, *, plan_files: PlanFileStore | None = None, run_id: str = "run_plan"):
+    return build_plan_mode_provider(
+        data_provider,
+        plan_files=plan_files or PlanFileStore(None),
+        current_run_id=lambda: run_id,
+    )
+
+
 def _plan_executor(
     run: Run,
     calls: list[str] | None = None,
     *,
+    plan_files: PlanFileStore | None = None,
     policy: PolicySet | None = None,
     approval_callback=None,
     user_question_callback=None,
 ) -> ToolExecutor:
-    provider = CompositeToolProvider([_provider(calls), build_plan_mode_provider(lambda: run.state.data)])
+    provider = CompositeToolProvider(
+        [
+            _provider(calls),
+            build_plan_mode_provider(
+                lambda: run.state.data,
+                plan_files=plan_files or PlanFileStore(None),
+                current_run_id=lambda: run.id,
+            ),
+        ]
+    )
     return ToolExecutor(
         provider,
         policy=policy or build_default_tool_policy(),
@@ -145,7 +169,7 @@ def _runtime(tmp_path, llm=None, calls: list[str] | None = None) -> AgentRuntime
         instructions=InstructionBundle(),
     )
     runtime.model_router = SingleModelRouter(llm or PlanFlowLLM())
-    runtime.executor = _plan_executor(runtime.run, calls)
+    runtime.executor = _plan_executor(runtime.run, calls, plan_files=runtime.plan_file_store)
     return runtime
 
 
@@ -155,8 +179,20 @@ def _plan_text(version: int) -> str:
     return "Plan v2\n1. Read config\n2. Call API with retry"
 
 
+def _tool_call_chunks(tool_id: str, name: str, arguments: dict, *, index: int = 0):
+    return [
+        StreamChunk(delta_type="tool_call", tool_index=index, tool_id=tool_id),
+        StreamChunk(delta_type="tool_call", tool_index=index, tool_name=name),
+        StreamChunk(delta_type="tool_call", tool_index=index, tool_args=json.dumps(arguments)),
+    ]
+
+
 class PlanFlowLLM:
-    """Plan-mode aware fake: read → exit_plan_mode(plan) → execute after approval."""
+    """Plan-mode aware fake: read → write_plan → exit_plan_mode() → execute.
+
+    The plan document travels through the plan file, so a denied exit (with
+    reviewer feedback in the transcript) triggers a rewrite before the next
+    argumentless exit_plan_mode call."""
 
     def __init__(self):
         self.calls = []
@@ -166,16 +202,17 @@ class PlanFlowLLM:
         self.calls.append((system, messages, tools, kwargs))
         transcript = "\n".join(str(llm_text(message) or "") for message in messages)
         if PLAN_SYSTEM_MARKER in system:
+            chunks = []
             if not any(message.role == "tool" for message in messages):
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="read_1")
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="read_file")
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"path": "config.toml"}')
+                chunks = _tool_call_chunks("read_1", "read_file", {"path": "config.toml"})
+            elif f"wrote {PLAN_URI_PREFIX}" not in transcript:
+                chunks = _tool_call_chunks("write_1", WRITE_PLAN_TOOL, {"content": _plan_text(1)})
+            elif "add retry logic" in transcript and f"rewrote {PLAN_URI_PREFIX}" not in transcript:
+                chunks = _tool_call_chunks("write_2", WRITE_PLAN_TOOL, {"content": _plan_text(2)})
             else:
-                plan = _plan_text(2 if "add retry logic" in transcript else 1)
-                args = plan.replace("\n", "\\n")
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="exit_1")
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=EXIT_PLAN_MODE_TOOL)
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args=f'{{"plan": "{args}"}}')
+                chunks = _tool_call_chunks("exit_1", EXIT_PLAN_MODE_TOOL, {})
+            for chunk in chunks:
+                yield chunk
         else:
             yield StreamChunk(delta_type="text", text="executing approved plan")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
@@ -203,29 +240,195 @@ def _deny_with_feedback(feedback: str) -> ToolApprovalResult:
     return ToolApprovalResult(approved=False, feedback=feedback, continue_batch=False, continue_graph=True)
 
 
-# ── exit_plan_mode tool ──────────────────────────────────────────────────────
+# ── plan-mode tools ──────────────────────────────────────────────────────────
 
 
-def test_exit_plan_mode_requires_active_plan_mode_and_plan_text():
+def test_exit_plan_mode_requires_active_plan_mode_and_plan_file():
     data: dict = {}
-    provider = build_plan_mode_provider(lambda: data)
+    plan_files = PlanFileStore(None)
+    provider = _plan_provider(lambda: data, plan_files=plan_files, run_id="run_exit")
 
-    empty = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {"plan": "   "}))
-    assert empty.status == "error"
-    assert empty.stop_batch is True
-
-    inactive = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {"plan": "Plan"}))
+    inactive = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
     assert inactive.status == "error"
     assert "Not in plan mode" in inactive.text
     assert inactive.stop_batch is True
 
     state = _StateData(data)
     activate_plan_mode(state, "task")
-    ok = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {"plan": "Plan\n1. Do it"}))
+    missing = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert missing.status == "error"
+    assert "write_plan" in missing.text
+    assert missing.stop_batch is True
+    assert is_plan_active(state) is True
+
+    wrote = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Plan\n1. Do it"}))
+    assert wrote.status == "ok"
+    # A legacy-shaped call still passing `plan` is tolerated (ignored), never a
+    # TypeError: an invoker-synthesized error would not carry stop_batch.
+    ok = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {"plan": "ignored"}))
     assert ok.status == "ok"
     assert "approved" in ok.text
+    assert f"{PLAN_URI_PREFIX}plan-1.md" in ok.text
     assert ok.stop_batch is True
     assert is_plan_active(state) is False
+    assert plan_files.read_text("run_exit", "plan-1.md") == "Plan\n1. Do it"
+
+
+def test_reentered_plan_mode_cannot_submit_previous_plan():
+    # The session pointer, not file existence, gates submission: a second
+    # planning session must not be able to submit (or even preview) the first
+    # session's approved plan without drafting its own file.
+    data: dict = {}
+    plan_files = PlanFileStore(None)
+    provider = _plan_provider(lambda: data, plan_files=plan_files, run_id="run_reenter")
+    toolset = PlanModeToolset(
+        lambda: data, plan_files=plan_files, current_run_id=lambda: "run_reenter"
+    )
+    state = _StateData(data)
+
+    activate_plan_mode(state, "first task")
+    asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "old plan", "name": "plan-first.md"}))
+    approved = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert approved.status == "ok"
+
+    activate_plan_mode(state, "second task")
+    stale = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert stale.status == "error"
+    assert "this planning session" in stale.text
+    assert stale.stop_batch is True
+    assert is_plan_active(state) is True
+    # Approval happens before the tool runs, so the panel preview must warn
+    # instead of rendering the previous session's plan as if up for review.
+    preview = toolset.preview_exit_plan_mode()
+    assert preview.kind == "error"
+    # update_plan is equally session-bound.
+    blocked = asyncio.run(provider.invoke(UPDATE_PLAN_TOOL, {"old_string": "old", "new_string": "new"}))
+    assert blocked.status == "error"
+
+    asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "new plan", "name": "plan-second.md"}))
+    ok = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert ok.status == "ok"
+    assert f"{PLAN_URI_PREFIX}plan-second.md" in ok.text
+    # Using a different name leaves the first session's plan untouched.
+    assert plan_files.read_text("run_reenter", "plan-first.md") == "old plan"
+    assert plan_files.read_text("run_reenter", "plan-second.md") == "new plan"
+
+
+def test_new_session_may_explicitly_rewrite_existing_named_plan():
+    # Rewriting an existing name is a supported flow, not a bypass: the
+    # pointer only blocks submitting content the current session never wrote.
+    # This pins the overwrite semantics so a future maintainer doesn't
+    # mistake them for a stale-plan hole.
+    data: dict = {}
+    plan_files = PlanFileStore(None)
+    provider = _plan_provider(lambda: data, plan_files=plan_files, run_id="run_rewrite")
+    state = _StateData(data)
+
+    activate_plan_mode(state, "first task")
+    asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "old", "name": "plan-auth.md"}))
+    assert asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {})).status == "ok"
+
+    activate_plan_mode(state, "second task")
+    # Before this session writes, the existing file is not submittable.
+    assert asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {})).status == "error"
+
+    rewrote = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "new", "name": "plan-auth.md"}))
+    assert rewrote.status == "ok"
+    assert f"rewrote {PLAN_URI_PREFIX}plan-auth.md" in rewrote.text
+    assert plan_files.read_text("run_rewrite", "plan-auth.md") == "new"
+
+    ok = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert ok.status == "ok"
+    assert f"{PLAN_URI_PREFIX}plan-auth.md" in ok.text
+    assert is_plan_active(state) is False
+
+
+def test_write_plan_creates_and_rewrites_with_display_diff():
+    data: dict = {}
+    plan_files = PlanFileStore(None)
+    provider = _plan_provider(lambda: data, plan_files=plan_files, run_id="run_write")
+    state = _StateData(data)
+
+    inactive = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Plan"}))
+    assert inactive.status == "error"
+    assert "only available while in plan mode" in inactive.text
+
+    activate_plan_mode(state, "task")
+    empty = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "   "}))
+    assert empty.status == "error"
+
+    invalid = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Plan", "name": "a/b.md"}))
+    assert invalid.status == "error"
+
+    # First unnamed write auto-names the session file (plan-<n>.md).
+    first = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Plan v1\n1. Read config\n"}))
+    assert first.status == "ok"
+    assert f"wrote {PLAN_URI_PREFIX}plan-1.md" in first.text
+    # Not a review gate: drafting never stops the batch.
+    assert first.stop_batch is False
+    assert "+Plan v1" in first.display_diff
+    assert plan_files.read_text("run_write", "plan-1.md") == "Plan v1\n1. Read config\n"
+
+    # A later unnamed write keeps revising this session's pointer file.
+    second = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Plan v2\n1. Retry\n"}))
+    assert second.status == "ok"
+    assert f"rewrote {PLAN_URI_PREFIX}plan-1.md" in second.text
+    assert "-Plan v1" in second.display_diff
+    assert "+Plan v2" in second.display_diff
+    assert plan_files.read_text("run_write", "plan-1.md") == "Plan v2\n1. Retry\n"
+
+    # An explicit name (".md" appended) redirects the session pointer.
+    named = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Named plan\n", "name": "plan-fix-auth"}))
+    assert named.status == "ok"
+    assert f"wrote {PLAN_URI_PREFIX}plan-fix-auth.md" in named.text
+    assert plan_files.read_text("run_write", "plan-fix-auth.md") == "Named plan\n"
+    assert plan_files.list_names("run_write") == ["plan-1.md", "plan-fix-auth.md"]
+
+
+def test_update_plan_mirrors_update_file_semantics():
+    data: dict = {}
+    plan_files = PlanFileStore(None)
+    provider = _plan_provider(lambda: data, plan_files=plan_files, run_id="run_update")
+    state = _StateData(data)
+
+    inactive = asyncio.run(provider.invoke(UPDATE_PLAN_TOOL, {"old_string": "a", "new_string": "b"}))
+    assert inactive.status == "error"
+    assert "only available while in plan mode" in inactive.text
+
+    activate_plan_mode(state, "task")
+    no_file = asyncio.run(provider.invoke(UPDATE_PLAN_TOOL, {"old_string": "a", "new_string": "b"}))
+    assert no_file.status == "error"
+    assert "write_plan" in no_file.text
+
+    asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Step A\nStep B\nStep A\n"}))
+
+    identical = asyncio.run(provider.invoke(UPDATE_PLAN_TOOL, {"old_string": "x", "new_string": "x"}))
+    assert identical.status == "error"
+
+    miss = asyncio.run(provider.invoke(UPDATE_PLAN_TOOL, {"old_string": "Step C", "new_string": "X"}))
+    assert miss.status == "error"
+    assert "not found" in miss.text
+
+    multi = asyncio.run(provider.invoke(UPDATE_PLAN_TOOL, {"old_string": "Step A", "new_string": "Step Z"}))
+    assert multi.status == "error"
+    assert "matches 2 locations" in multi.text
+
+    replaced_all = asyncio.run(
+        provider.invoke(
+            UPDATE_PLAN_TOOL,
+            {"old_string": "Step A", "new_string": "Step Z", "replace_all": True},
+        )
+    )
+    assert replaced_all.status == "ok"
+    assert "2 replacements" in replaced_all.text
+    assert replaced_all.stop_batch is False
+    assert plan_files.read_text("run_update", "plan-1.md") == "Step Z\nStep B\nStep Z\n"
+
+    single = asyncio.run(provider.invoke(UPDATE_PLAN_TOOL, {"old_string": "Step B", "new_string": "Step Y"}))
+    assert single.status == "ok"
+    assert "1 replacement" in single.text
+    assert "-Step B" in single.display_diff
+    assert "+Step Y" in single.display_diff
 
 
 class _StateData:
@@ -237,7 +440,7 @@ class _StateData:
 
 def test_enter_plan_mode_activates_flag_and_denies_reentry():
     data: dict = {}
-    provider = build_plan_mode_provider(lambda: data)
+    provider = _plan_provider(lambda: data)
     state = _StateData(data)
 
     ok = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "first entry"}))
@@ -254,7 +457,7 @@ def test_enter_plan_mode_activates_flag_and_denies_reentry():
 
 
 def test_enter_plan_mode_rejects_empty_task():
-    provider = build_plan_mode_provider(dict)
+    provider = _plan_provider(dict)
     result = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "   "}))
     assert result.status == "error"
     assert result.stop_batch is True
@@ -263,7 +466,7 @@ def test_enter_plan_mode_rejects_empty_task():
 def test_enter_plan_mode_limited_to_once_per_turn_and_reset_by_begin_turn(tmp_path):
     runtime = _runtime(tmp_path)
     data = runtime.run.state.data
-    provider = build_plan_mode_provider(lambda: data)
+    provider = _plan_provider(lambda: data)
 
     first = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "first entry"}))
     assert first.status == "ok"
@@ -280,30 +483,46 @@ def test_enter_plan_mode_limited_to_once_per_turn_and_reset_by_begin_turn(tmp_pa
     assert third.status == "ok"
 
 
+def _first_party_plan_config(tmp_path, **overrides) -> FirstPartyToolConfig:
+    settings = {
+        "tool_mode": "host",
+        "workspace": [str(tmp_path)],
+        "plan_state_provider": dict,
+        "plan_file_store": PlanFileStore(None),
+        "current_run_id": lambda: "run_assembly",
+    }
+    settings.update(overrides)
+    return FirstPartyToolConfig(**settings)
+
+
 def test_first_party_assembly_registers_exit_always_and_enter_by_flag(tmp_path):
     without_state = build_first_party_provider(FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)]))
     names = {definition.name for definition in without_state.list()}
     assert ENTER_PLAN_MODE_TOOL not in names
-    assert EXIT_PLAN_MODE_TOOL not in names
+    assert names.isdisjoint(PLAN_MODE_ONLY_TOOLS)
 
-    with_enter = build_first_party_provider(
-        FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)], plan_state_provider=dict)
-    )
+    with_enter = build_first_party_provider(_first_party_plan_config(tmp_path))
     names = {definition.name for definition in with_enter.list()}
     assert ENTER_PLAN_MODE_TOOL in names
-    assert EXIT_PLAN_MODE_TOOL in names
+    assert names >= PLAN_MODE_ONLY_TOOLS
 
-    no_enter = build_first_party_provider(
-        FirstPartyToolConfig(
-            tool_mode="host",
-            workspace=[str(tmp_path)],
-            plan_state_provider=dict,
-            enter_plan_mode_enabled=False,
-        )
-    )
+    no_enter = build_first_party_provider(_first_party_plan_config(tmp_path, enter_plan_mode_enabled=False))
     names = {definition.name for definition in no_enter.list()}
     assert ENTER_PLAN_MODE_TOOL not in names
-    assert EXIT_PLAN_MODE_TOOL in names
+    # The drafting surface and the exit are always registered with plan mode:
+    # a mode the user can enter must be draftable and exitable.
+    assert names >= PLAN_MODE_ONLY_TOOLS
+
+
+def test_first_party_assembly_requires_plan_file_store_with_plan_state(tmp_path):
+    with pytest.raises(ValueError, match="plan_file_store"):
+        build_first_party_provider(
+            FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)], plan_state_provider=dict)
+        )
+    with pytest.raises(ValueError, match="current_run_id"):
+        build_first_party_provider(
+            _first_party_plan_config(tmp_path, current_run_id=None)
+        )
 
 
 # ── policy ───────────────────────────────────────────────────────────────────
@@ -315,12 +534,12 @@ def _invocation(name: str, arguments: dict | None = None) -> ToolInvocation:
 
 def test_default_policy_requires_review_for_exit_plan_mode():
     policy = build_default_tool_policy()
-    result = policy.decide(_invocation(EXIT_PLAN_MODE_TOOL, {"plan": "Plan"}))
+    result = policy.decide(_invocation(EXIT_PLAN_MODE_TOOL))
     assert result.decision == PolicyDecision.REQUIRE_APPROVAL
     assert result.rule_name == "plan_exit_requires_review"
 
     # SAFE risk: manual and fs_auto prompt the human; auto auto-approves.
-    invocation = _invocation(EXIT_PLAN_MODE_TOOL, {"plan": "Plan"})
+    invocation = _invocation(EXIT_PLAN_MODE_TOOL)
     assert policy.should_auto_approve(invocation) is False
     policy.approval_mode = ApprovalMode.FS_AUTO
     assert policy.should_auto_approve(invocation) is False
@@ -334,7 +553,7 @@ def test_exit_plan_mode_rule_survives_bash_prefix_policy_rebuild(tmp_path):
     store.add("git status *")
     store.install_into_policy(policy)
 
-    result = policy.decide(_invocation(EXIT_PLAN_MODE_TOOL, {"plan": "Plan"}))
+    result = policy.decide(_invocation(EXIT_PLAN_MODE_TOOL))
     assert result.decision == PolicyDecision.REQUIRE_APPROVAL
     assert result.rule_name == "plan_exit_requires_review"
 
@@ -363,17 +582,24 @@ def test_executor_denies_non_planner_tools_while_plan_active():
     question = executor.evaluate_policy(_invocation(ASK_USER_QUESTION_TOOL, {"questions": []}))
     assert question.decision == PolicyDecision.ALLOW
 
-    exit_result = executor.evaluate_policy(_invocation(EXIT_PLAN_MODE_TOOL, {"plan": "Plan"}))
+    # The drafting tools are SAFE and planner-listable: no approval friction.
+    draft = executor.evaluate_policy(_invocation(WRITE_PLAN_TOOL, {"content": "p"}))
+    assert draft.decision == PolicyDecision.ALLOW
+    revise = executor.evaluate_policy(_invocation(UPDATE_PLAN_TOOL, {"old_string": "a", "new_string": "b"}))
+    assert revise.decision == PolicyDecision.ALLOW
+
+    exit_result = executor.evaluate_policy(_invocation(EXIT_PLAN_MODE_TOOL))
     assert exit_result.decision == PolicyDecision.REQUIRE_APPROVAL
 
 
-def test_executor_denies_exit_plan_mode_when_inactive():
+def test_executor_denies_plan_only_tools_when_inactive():
     run = Run(id="run_inactive", history=HistoryStore())
     executor = _plan_executor(run)
 
-    result = executor.evaluate_policy(_invocation(EXIT_PLAN_MODE_TOOL, {"plan": "Plan"}))
-    assert result.decision == PolicyDecision.DENY
-    assert result.rule_name == "plan_exit_requires_plan_mode"
+    for name in sorted(PLAN_MODE_ONLY_TOOLS):
+        result = executor.evaluate_policy(_invocation(name))
+        assert result.decision == PolicyDecision.DENY
+        assert result.rule_name == "plan_tools_require_plan_mode"
 
     # Ordinary tools follow the normal policy when the flag is off.
     write = executor.evaluate_policy(_invocation("write_file", {"path": "x"}))
@@ -391,7 +617,10 @@ def test_executor_plan_mode_blocks_out_of_scope_and_failing_resolver_reads(tmp_p
 
     run = Run(id="run_scope", history=HistoryStore())
     provider = CompositeToolProvider(
-        [build_filesystem_provider(mode="host", workspace=[str(ws)]), build_plan_mode_provider(lambda: run.state.data)]
+        [
+            build_filesystem_provider(mode="host", workspace=[str(ws)]),
+            _plan_provider(lambda: run.state.data, run_id=run.id),
+        ]
     )
     executor = ToolExecutor(
         provider,
@@ -423,7 +652,7 @@ def test_executor_plan_mode_fails_closed_on_throwing_resolver():
     )
     run = Run(id="run_flaky", history=HistoryStore())
     executor = ToolExecutor(
-        CompositeToolProvider([provider, build_plan_mode_provider(lambda: run.state.data)]),
+        CompositeToolProvider([provider, _plan_provider(lambda: run.state.data, run_id=run.id)]),
         policy=build_default_tool_policy(),
         plan_state_provider=lambda: run.state,
     )
@@ -434,16 +663,9 @@ def test_executor_plan_mode_fails_closed_on_throwing_resolver():
 
 
 def test_planner_llm_tools_projection(tmp_path):
-    provider = build_first_party_provider(
-        FirstPartyToolConfig(
-            tool_mode="host",
-            workspace=[str(tmp_path)],
-            task_state_provider=dict,
-            plan_state_provider=dict,
-        )
-    )
+    provider = build_first_party_provider(_first_party_plan_config(tmp_path, task_state_provider=dict))
     names = {schema.name for schema in planner_llm_tools(provider)}
-    assert EXIT_PLAN_MODE_TOOL in names
+    assert names >= PLAN_MODE_ONLY_TOOLS
     assert ENTER_PLAN_MODE_TOOL not in names
     assert "read_file" in names
     assert "write_file" not in names
@@ -459,7 +681,7 @@ def test_executor_plan_mode_denies_all_task_tools():
     provider = CompositeToolProvider(
         [
             build_tasks_provider(lambda: run.state.data),
-            build_plan_mode_provider(lambda: run.state.data),
+            _plan_provider(lambda: run.state.data, run_id=run.id),
         ]
     )
     executor = ToolExecutor(
@@ -494,7 +716,7 @@ async def test_context_switcher_swaps_profile_and_tools(tmp_path):
     react_system = llm_text(react_window.llm_messages[0])
     react_tools = {schema.name for schema in react_window.llm_tools or []}
     assert PLAN_SYSTEM_MARKER not in react_system
-    assert EXIT_PLAN_MODE_TOOL not in react_tools
+    assert react_tools.isdisjoint(PLAN_MODE_ONLY_TOOLS)
     assert "write_file" in react_tools
 
     activate_plan_mode(runtime.run.state, "plan it")
@@ -502,7 +724,7 @@ async def test_context_switcher_swaps_profile_and_tools(tmp_path):
     plan_system = llm_text(plan_window.llm_messages[0])
     plan_tools = {schema.name for schema in plan_window.llm_tools or []}
     assert PLAN_SYSTEM_MARKER in plan_system
-    assert EXIT_PLAN_MODE_TOOL in plan_tools
+    assert plan_tools >= PLAN_MODE_ONLY_TOOLS
     assert ENTER_PLAN_MODE_TOOL not in plan_tools
     assert "write_file" not in plan_tools
 
@@ -512,7 +734,7 @@ async def test_context_switcher_swaps_profile_and_tools(tmp_path):
 
     deactivate_plan_mode(runtime.run.state)
     back = await llm_context.build(runtime.history, node_id="llm", run_id=runtime.run.id)
-    assert EXIT_PLAN_MODE_TOOL not in {schema.name for schema in back.llm_tools or []}
+    assert {schema.name for schema in back.llm_tools or []}.isdisjoint(PLAN_MODE_ONLY_TOOLS)
 
 
 # ── end-to-end graph flows ───────────────────────────────────────────────────
@@ -547,8 +769,12 @@ async def test_plan_flow_revise_then_approve_executes_in_same_run(tmp_path):
         EXIT_PLAN_MODE_TOOL,
         EXIT_PLAN_MODE_TOOL,
     ]
-    assert approval.invocations[0].arguments["plan"] == _plan_text(1)
-    assert approval.invocations[1].arguments["plan"] == _plan_text(2)
+    # The exit call carries no plan text; the reviewer sees the plan file via
+    # the preview channel, and the file itself holds the latest revision.
+    assert approval.invocations[0].arguments == {}
+    assert approval.invocations[0].preview.content == _plan_text(1)
+    assert approval.invocations[1].preview.content == _plan_text(2)
+    assert runtime.plan_file_store.read_text(runtime.run.id, "plan-1.md") == _plan_text(2)
 
     # The denied observation carries the user's feedback to the model.
     observations = [
@@ -602,18 +828,19 @@ class BatchedEnterLLM:
     async def generate_stream(self, messages, tools=None, **kwargs):
         system = llm_text(messages[0])
         tool_names = {schema.name for schema in tools or []}
+        transcript = "\n".join(str(llm_text(message) or "") for message in messages)
         if PLAN_SYSTEM_MARKER in system:
-            plan = _plan_text(1).replace("\n", "\\n")
-            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="exit_1")
-            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=EXIT_PLAN_MODE_TOOL)
-            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args=f'{{"plan": "{plan}"}}')
+            if f"wrote {PLAN_URI_PREFIX}" not in transcript:
+                chunks = _tool_call_chunks("write_plan_1", WRITE_PLAN_TOOL, {"content": _plan_text(1)})
+            else:
+                chunks = _tool_call_chunks("exit_1", EXIT_PLAN_MODE_TOOL, {})
+            for chunk in chunks:
+                yield chunk
         elif ENTER_PLAN_MODE_TOOL in tool_names and not any(message.role == "tool" for message in messages):
-            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="plan_1")
-            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=ENTER_PLAN_MODE_TOOL)
-            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"task": "refactor the module"}')
-            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_id="write_1")
-            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="write_file")
-            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_args='{"path": "out.txt"}')
+            for chunk in _tool_call_chunks("plan_1", ENTER_PLAN_MODE_TOOL, {"task": "refactor the module"}):
+                yield chunk
+            for chunk in _tool_call_chunks("write_1", "write_file", {"path": "out.txt"}, index=1):
+                yield chunk
         else:
             yield StreamChunk(delta_type="text", text="executing approved plan")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
@@ -649,14 +876,16 @@ class BatchedExitLLM:
 
     async def generate_stream(self, messages, tools=None, **kwargs):
         system = llm_text(messages[0])
+        transcript = "\n".join(str(llm_text(message) or "") for message in messages)
         if PLAN_SYSTEM_MARKER in system:
-            plan = _plan_text(1).replace("\n", "\\n")
-            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="exit_1")
-            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=EXIT_PLAN_MODE_TOOL)
-            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args=f'{{"plan": "{plan}"}}')
-            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_id="read_1")
-            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="read_file")
-            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_args='{"path": "late.toml"}')
+            if f"wrote {PLAN_URI_PREFIX}" not in transcript:
+                for chunk in _tool_call_chunks("write_plan_1", WRITE_PLAN_TOOL, {"content": _plan_text(1)}):
+                    yield chunk
+            else:
+                for chunk in _tool_call_chunks("exit_1", EXIT_PLAN_MODE_TOOL, {}):
+                    yield chunk
+                for chunk in _tool_call_chunks("read_1", "read_file", {"path": "late.toml"}, index=1):
+                    yield chunk
         else:
             yield StreamChunk(delta_type="text", text="executing approved plan")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
@@ -718,21 +947,30 @@ class ClarifyingPlanLLM:
 
     async def generate_stream(self, messages, tools=None, **kwargs):
         system = llm_text(messages[0])
+        transcript = "\n".join(str(llm_text(message) or "") for message in messages)
         if PLAN_SYSTEM_MARKER in system:
             if not any(message.role == "tool" for message in messages):
-                args = (
-                    '{"questions": [{"id": "risk", "question": "What risk level?", "mode": "single",'
-                    ' "options": [{"id": "low", "label": "Low risk"}, {"id": "fast", "label": "Fast rollout"}],'
-                    ' "why": "Risk tolerance changes the rollout plan."}]}'
-                )
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="question_1")
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=ASK_USER_QUESTION_TOOL)
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args=args)
+                questions = {
+                    "questions": [
+                        {
+                            "id": "risk",
+                            "question": "What risk level?",
+                            "mode": "single",
+                            "options": [
+                                {"id": "low", "label": "Low risk"},
+                                {"id": "fast", "label": "Fast rollout"},
+                            ],
+                            "why": "Risk tolerance changes the rollout plan.",
+                        }
+                    ]
+                }
+                chunks = _tool_call_chunks("question_1", ASK_USER_QUESTION_TOOL, questions)
+            elif f"wrote {PLAN_URI_PREFIX}" not in transcript:
+                chunks = _tool_call_chunks("write_plan_1", WRITE_PLAN_TOOL, {"content": _plan_text(1)})
             else:
-                plan = _plan_text(1).replace("\n", "\\n")
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="exit_1")
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=EXIT_PLAN_MODE_TOOL)
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args=f'{{"plan": "{plan}"}}')
+                chunks = _tool_call_chunks("exit_1", EXIT_PLAN_MODE_TOOL, {})
+            for chunk in chunks:
+                yield chunk
         else:
             yield StreamChunk(delta_type="text", text="executing approved plan")
         yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
@@ -820,22 +1058,26 @@ def test_resume_warnings_flag_removed_plan_nodes(tmp_path):
     assert any("removed plan-mode subgraph" in warning for warning in warnings)
 
 
-def test_tool_selection_cannot_filter_out_exit_plan_mode(tmp_path):
-    # A ToolSelection that omits (or denies) exit_plan_mode must not strand an
-    # entered plan mode without a model-usable exit: runtime assembly exempts
-    # the tool from filtering at both listing and invoke.
+def test_tool_selection_cannot_filter_out_plan_mode_only_tools(tmp_path):
+    # A ToolSelection that omits (or denies) the plan-mode-only tools must not
+    # strand an entered plan mode without a drafting surface or a model-usable
+    # exit: runtime assembly exempts them from filtering at listing and invoke.
     run = Run(id="run_selection", history=HistoryStore())
     base = build_first_party_provider(
-        FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)], plan_state_provider=lambda: run.state.data)
+        _first_party_plan_config(
+            tmp_path,
+            plan_state_provider=lambda: run.state.data,
+            current_run_id=lambda: run.id,
+        )
     )
     for selection in (
         ToolSelection(allow_names=frozenset({"read_file", "find_files"})),
-        ToolSelection(deny_names=frozenset({EXIT_PLAN_MODE_TOOL})),
+        ToolSelection(deny_names=frozenset(PLAN_MODE_ONLY_TOOLS)),
     ):
-        filtered = FilteredToolProvider(base, selection, exempt_names=frozenset({EXIT_PLAN_MODE_TOOL}))
+        filtered = FilteredToolProvider(base, selection, exempt_names=PLAN_MODE_ONLY_TOOLS)
         names = {definition.name for definition in filtered.list()}
-        assert EXIT_PLAN_MODE_TOOL in names
-        assert {schema.name for schema in planner_llm_tools(filtered)} >= {EXIT_PLAN_MODE_TOOL, "read_file"}
+        assert names >= PLAN_MODE_ONLY_TOOLS
+        assert {schema.name for schema in planner_llm_tools(filtered)} >= PLAN_MODE_ONLY_TOOLS | {"read_file"}
 
         executor = ToolExecutor(
             filtered,
@@ -843,12 +1085,44 @@ def test_tool_selection_cannot_filter_out_exit_plan_mode(tmp_path):
             plan_state_provider=lambda: run.state,
         )
         activate_plan_mode(run.state, "task")
-        decision = executor.evaluate_policy(_invocation(EXIT_PLAN_MODE_TOOL, {"plan": "Plan"}))
+        decision = executor.evaluate_policy(_invocation(EXIT_PLAN_MODE_TOOL))
         assert decision.decision == PolicyDecision.REQUIRE_APPROVAL
 
-        result = asyncio.run(filtered.invoke(EXIT_PLAN_MODE_TOOL, {"plan": "Plan v1"}))
+        wrote = asyncio.run(filtered.invoke(WRITE_PLAN_TOOL, {"content": "Plan v1"}))
+        assert wrote.status == "ok"
+        result = asyncio.run(filtered.invoke(EXIT_PLAN_MODE_TOOL, {}))
         assert result.status == "ok"
         assert is_plan_active(run.state) is False
+
+
+def test_plan_flow_works_with_memory_run_store(tmp_path):
+    # An in-memory run store keeps run data off disk; the plan draft lands in
+    # a lazily created temp root instead, so the flow is identical.
+    from austere.app.factory import InMemoryRunStore
+
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        run_store=InMemoryRunStore(),
+        instructions=InstructionBundle(),
+    )
+    provider = _plan_provider(
+        lambda: runtime.run.state.data,
+        plan_files=runtime.plan_file_store,
+        run_id=runtime.run.id,
+    )
+    activate_plan_mode(runtime.run.state, "task")
+
+    wrote = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Plan v1"}))
+    assert wrote.status == "ok"
+    assert runtime.plan_file_store.read_text(runtime.run.id, "plan-1.md") == "Plan v1"
+    ok = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert ok.status == "ok"
+    assert is_plan_active(runtime.run.state) is False
 
 
 def test_bare_plan_exit_persists_across_reload(tmp_path):
@@ -865,7 +1139,7 @@ def test_bare_plan_exit_persists_across_reload(tmp_path):
             autosave=True,
         )
         runtime.model_router = SingleModelRouter(PlanFlowLLM())
-        runtime.executor = _plan_executor(runtime.run)
+        runtime.executor = _plan_executor(runtime.run, plan_files=runtime.plan_file_store)
         return runtime
 
     runtime = make_runtime()

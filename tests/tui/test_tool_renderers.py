@@ -994,17 +994,22 @@ def test_enter_plan_mode_call_shows_task_and_ok_prints_marker(recording_console)
 def test_exit_plan_mode_renders_head_approval_detail_and_results(recording_console):
     renderer = get_renderer("exit_plan_mode")
     plan = "# Plan\n\n1. Read config\n2. Call API"
-    call_ctx = ToolRenderContext(name="exit_plan_mode", arguments={"plan": plan})
+    preview = ToolPreview(tool="exit_plan_mode", path="/runs/run_1/plan/plan.md", kind="create", content=plan)
+    call_ctx = ToolRenderContext(name="exit_plan_mode", arguments={}, preview=preview)
 
     out_call = _render_to_text(recording_console, renderer.render_call(call_ctx))
     assert "exit_plan_mode" in out_call
     assert "plan ready for review" in out_call
     assert "Call API" not in out_call  # never dump the plan body in the call block
 
+    # The plan travels through the plan file: the approval detail renders the
+    # preview content and names the real path for out-of-band review/editing.
     out_detail = _render_to_text(recording_console, renderer.render_approval_detail(call_ctx))
     assert "Read config" in out_detail
     assert "Call API" in out_detail
-    assert renderer.approval_title_suffix(call_ctx) == "plan review"
+    assert "/runs/run_1/plan/plan.md" in out_detail
+    assert "austere://plans/plan.md" in renderer.approval_title_suffix(call_ctx)
+    assert "plan review" in renderer.approval_title_suffix(call_ctx)
 
     ok = _render_to_text(
         recording_console,
@@ -1019,6 +1024,75 @@ def test_exit_plan_mode_renders_head_approval_detail_and_results(recording_conso
         ),
     )
     assert "denied" in denied
+
+
+def test_exit_plan_mode_approval_detail_without_preview_warns(recording_console):
+    renderer = get_renderer("exit_plan_mode")
+
+    missing = _render_to_text(
+        recording_console,
+        renderer.render_approval_detail(ToolRenderContext(name="exit_plan_mode", arguments={})),
+    )
+    assert "preview unavailable" in missing
+
+    error_preview = ToolPreview(
+        tool="exit_plan_mode",
+        path="/runs/run_1/plan/plan.md",
+        kind="error",
+        error="no plan file has been written",
+    )
+    empty = _render_to_text(
+        recording_console,
+        renderer.render_approval_detail(ToolRenderContext(name="exit_plan_mode", arguments={}, preview=error_preview)),
+    )
+    assert "no plan file has been written" in empty
+
+
+def test_write_plan_and_update_plan_render_display_diff(recording_console):
+    diff = (
+        "--- austere://plans/plan-fix.md (before)\n"
+        "+++ austere://plans/plan-fix.md (after)\n"
+        "@@ -1,1 +1,1 @@\n"
+        "-Plan v1\n"
+        "+Plan v2"
+    )
+    for name in ("write_plan", "update_plan"):
+        renderer = get_renderer(name)
+        out_call = _render_to_text(recording_console, renderer.render_call(ToolRenderContext(name=name)))
+        assert name in out_call
+        assert "austere://plans/" in out_call
+
+        out_ok = _render_to_text(
+            recording_console,
+            renderer.render_result(
+                ToolRenderContext(
+                    name=name,
+                    status="ok",
+                    result_text="updated austere://plans/plan-fix.md (1 replacement)",
+                    display_diff=diff,
+                )
+            ),
+        )
+        # The result head names the specific plan file from the result text.
+        assert "austere://plans/plan-fix.md" in out_ok
+        assert "Plan v1" in out_ok
+        assert "Plan v2" in out_ok
+
+        out_err = _render_to_text(
+            recording_console,
+            renderer.render_result(
+                ToolRenderContext(name=name, status="error", result_text="old_string not found")
+            ),
+        )
+        assert "not found" in out_err
+
+    named_call = _render_to_text(
+        recording_console,
+        get_renderer("write_plan").render_call(
+            ToolRenderContext(name="write_plan", arguments={"name": "plan-fix.md"})
+        ),
+    )
+    assert "plan-fix.md" in named_call
 
 
 def test_enter_plan_mode_denied_renders_reason(recording_console):

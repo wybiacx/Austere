@@ -215,7 +215,9 @@ class TerminalAdapter:
 
     # ── PromptIO ───────────────────────────────────────────────────────────
 
-    async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False) -> str:
+    async def read_prompt(
+        self, label: str = "", *, allow_rollback_shortcut: bool = False, hint: str = ""
+    ) -> str:
         if not sys.stdin.isatty():
             prefix = f"{GLYPHS['prompt_prefix']} {label} " if label else f"{GLYPHS['prompt_prefix']} "
             return await asyncio.to_thread(input, prefix)
@@ -232,9 +234,9 @@ class TerminalAdapter:
             return text
 
         async with self._modal():
-            return await self._one_shot_prompt(label, allow_rollback_shortcut=allow_rollback_shortcut)
+            return await self._one_shot_prompt(label, allow_rollback_shortcut=allow_rollback_shortcut, hint=hint)
 
-    async def _one_shot_prompt(self, label: str, *, allow_rollback_shortcut: bool) -> str:
+    async def _one_shot_prompt(self, label: str, *, allow_rollback_shortcut: bool, hint: str = "") -> str:
         # 一次性子输入（feedback / your view）统一走历史消息观感：
         # prompt_toolkit 回车后擦掉原始输入行，再以灰底回显落盘。
         session: PromptSession = PromptSession(
@@ -245,6 +247,9 @@ class TerminalAdapter:
             style=PROMPT_STYLE,
             bottom_toolbar=self._bottom_toolbar,
             erase_when_done=True,
+            # Shown only while the buffer is empty: discoverability for the
+            # multi-line binding without costing any input real estate.
+            placeholder=[("class:muted", hint)] if hint else None,
         )
         prompt_text: list[tuple[str, str]] = [("class:prompt", f"{GLYPHS['prompt_prefix']} ")]
         if label:
@@ -387,10 +392,13 @@ class TerminalAdapter:
         # With the panel in the dynamic header the menu needs no title of its
         # own; only the scrollback-panel fallback keeps one to anchor the menu.
         menu_title = "select an action" if header is None else ""
+        feedback = ""
         if _is_bash_approval_invocation(invocation):
             choice = await self._request_bash_approval_choice(invocation, header=header, menu_title=menu_title)
         elif invocation.tool_name == EXIT_PLAN_MODE_TOOL:
-            choice = await self._request_exit_plan_approval_choice(invocation, header=header, menu_title=menu_title)
+            choice, feedback = await self._request_exit_plan_approval_choice(
+                invocation, header=header, menu_title=menu_title
+            )
             if choice == "approve_fs_auto":
                 self._switch_approval_mode_to_fs_auto()
                 choice = "approve"
@@ -426,10 +434,8 @@ class TerminalAdapter:
                 continue_graph=True,
             )
         if choice == "feedback":
-            try:
-                feedback = (await self.read_prompt("feedback ")).strip()
-            except (EOFError, KeyboardInterrupt):
-                feedback = ""
+            # Collected inside the exit-plan menu loop (never empty here): an
+            # empty prompt returns to the menu instead of denying blind.
             return ToolApprovalResult(
                 approved=False,
                 feedback=feedback,
@@ -617,24 +623,38 @@ class TerminalAdapter:
         *,
         header: AnyFormattedText | None = None,
         menu_title: str = "select an action",
-    ) -> str:
+    ) -> tuple[str, str]:
         # Plan review is this tool's approval. "approve + auto-edits" closes
         # the plan-approval/tool-approval gap: the user just reviewed the whole
         # plan, so per-edit approvals during execution are usually noise.
-        return (
-            await self._select_prompt(
-                menu_title,
-                [
-                    ("approve", "approve · execute the plan"),
-                    ("approve_fs_auto", "approve + auto-edits · switch approvals to fs auto"),
-                    ("feedback", "revise · give feedback"),
-                    ("cancel_to_human", "return to user"),
-                ],
-                default_index=0,
-                header=header,
+        # Feedback is collected inside the loop so an empty/canceled prompt
+        # returns to the menu instead of denying with nothing actionable.
+        while True:
+            choice = (
+                await self._select_prompt(
+                    menu_title,
+                    [
+                        ("approve", "approve · execute the plan"),
+                        ("approve_fs_auto", "approve + auto-edits · switch approvals to fs auto"),
+                        ("feedback", "revise · give feedback (multi-line: Ctrl+J)"),
+                        ("cancel_to_human", "return to user · stay in plan mode"),
+                    ],
+                    default_index=0,
+                    header=header,
+                )
+                or "cancel_to_human"
             )
-            or "cancel_to_human"
-        )
+            if choice != "feedback":
+                return choice, ""
+            try:
+                feedback = (
+                    await self.read_prompt("feedback ", hint="Ctrl+J newline · Enter submit · empty to go back")
+                ).strip()
+            except (EOFError, KeyboardInterrupt):
+                feedback = ""
+            if feedback:
+                return "feedback", feedback
+            self.print_info("empty feedback — returning to the menu")
 
     def _switch_approval_mode_to_fs_auto(self) -> None:
         if self.session is not None:

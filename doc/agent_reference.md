@@ -44,9 +44,13 @@ run-state flag, not a subgraph: `@planner <task>` / `/plan <task>` call
 `AgentRuntimeV2.begin_plan_turn()` (flag + ordinary turn), and the agent can
 set the flag itself via the `enter_plan_mode(task)` tool. While active, the
 gate/llm context switches to the planner profile with a restricted read-only
-tool surface; the model delivers the plan through `exit_plan_mode(plan)`,
-whose tool approval is the plan review. Ordinary input does not cancel plan
-mode; bare `/plan` is the explicit exit. `austere.core.agents` exposes
+tool surface; each planning session selects a named plan file
+(`austere://plans/<name>.md`) through `write_plan`/`update_plan` and submits it
+through the argumentless `exit_plan_mode`, whose tool approval is the plan
+review (the approval panel shows the session file's content; the per-session
+file pointer prevents submitting stale content before the new session's
+first successful `write_plan`). Ordinary input
+does not cancel plan mode; bare `/plan` is the explicit exit. `austere.core.agents` exposes
 `build_react_graph` (snapshot `graph_name` remains `"plannable_react"` for
 resume compatibility of older runs paused at normal nodes).
 
@@ -268,14 +272,20 @@ and resumes through `human -> gate`. Bare `/resume` first continues the current
 loaded run when `runtime.can_resume()` is true; otherwise it shows a
 selection of resumable saved runs for the current workspace.
 
-In plan mode, tool calls either inspect read-only context or ask user
-questions through `ask_user_question`; observations are ordinary history. The
-model submits the plan as the `plan` argument of `exit_plan_mode`, which
-requires approval (`plan_exit_requires_review` policy rule). Approval clears
-the flag and execution continues in the same run with the full tool surface;
-denial carries the reviewer's feedback in the denied tool result and the model
-revises (still in plan mode); cancel-to-human routes back to the prompt with
-the flag still set. Ordinary user input never cancels plan mode; bare `/plan`
+In plan mode, tool calls either inspect read-only context, draft the plan
+file, or ask user questions through `ask_user_question`; observations are
+ordinary history. The model drafts this session's named plan file under
+`austere://plans/` with `write_plan`/`update_plan` and submits it via the
+argumentless `exit_plan_mode`, which requires approval
+(`plan_exit_requires_review` policy rule) — the approval panel renders the
+session file's current content from the tool's preview hook, and the
+per-session file pointer (reset on activation, set only by a successful
+`write_plan`) means exit errors instead of submitting stale content the
+current session never wrote. Approval clears the flag and execution continues in the
+same run with the full tool surface (the approved plan stays readable at its
+URI, surviving compaction); denial carries the reviewer's feedback in the
+denied tool result and the model revises the plan file (still in plan mode);
+cancel-to-human routes back to the prompt with the flag still set. Ordinary user input never cancels plan mode; bare `/plan`
 or `AgentSession.exit_plan_mode()` is the explicit exit. A headless run
 without an approval callback never approves `exit_plan_mode` under
 `manual`/`fs_auto`/`fs_auto_safety`; an explicit `approval="auto"`
@@ -330,10 +340,12 @@ wins), `AgentRuntimeV2.start()` wraps the assembled `CompositeToolProvider` in i
 so filtered tools never enter `list()` and never reach the LLM. It is *owning* (it replaces `self.provider`), so it
 delegates `preview` / `preflight` / `close` to keep the approval-preview channel
 and MCP subprocess teardown intact. It composes with the plan-mode restriction
-as an intersection (plan mode stays at most read-only). `exit_plan_mode` is
-exempt from filtering (`FilteredToolProvider(exempt_names=...)`): a selection
-that omitted or denied it would strand an entered plan mode without a
-model-usable exit, and the react surface never lists it anyway. Primary use: headless callers
+as an intersection (plan mode stays at most read-only). The plan-mode-only
+tools (`PLAN_MODE_ONLY_TOOLS` = `write_plan`/`update_plan`/`exit_plan_mode`)
+are exempt from filtering (`FilteredToolProvider(exempt_names=...)`): a
+selection that omitted or denied them would strand an entered plan mode
+without a drafting surface or a model-usable exit, and the react surface
+never lists them anyway. Primary use: headless callers
 drop `ask_user_question` — a `USER_INPUT` tool that `should_auto_approve` never
 auto-approves, so leaving it listed would stall an unattended run.
 
@@ -374,41 +386,86 @@ context (never plan-mode context).
 The `skill` tool (`RiskLevel.SAFE`) loads on-demand instruction manuals; see
 "Skills" for discovery, the `/skill` command, and read-failure recovery.
 
-The plan-mode tools flip the persistent plan flag directly. `enter_plan_mode(task)`
+The plan-mode tools flip the persistent plan flag directly, and each planning
+session points to a named plan file selected by its first successful
+`write_plan` (`austere://plans/<name>.md`, backed by `PlanFileStore`: beside
+run persistence under `runs/<run_id>/plan/` for `SQLiteRunStore`, in a lazily
+created temp root for `InMemoryRunStore`; agent-chosen names are untrusted
+input, validated by `normalize_plan_file_name` — basename-only,
+`[A-Za-z0-9._-]`, `.md` appended, length-capped). The session's plan-file
+pointer (`plan["file"]`, reset by every activation, set only by a successful
+`write_plan`) is the mechanical stale-plan guard: `exit_plan_mode`,
+`update_plan`, and the approval preview read only the pointed file, so a
+re-entered plan mode cannot submit or preview any existing plan file until
+`write_plan` succeeds in the new session — explicitly rewriting an existing
+name and submitting that rewrite is a supported flow. `enter_plan_mode(task)`
 (`RiskLevel.SAFE`, `ToolPlanning(available=False)` so plan-mode context never
 lists it — no recursive entry) activates the flag; it denies when plan mode is
 already active and is limited to one auto entry per user turn
 (`plan_enter_used_this_turn`, cleared at the next `begin_turn`), with the
 `--no-auto-plan` CLI flag / `FirstPartyToolConfig.enter_plan_mode_enabled`
-disabling it entirely (`/plan` and `@planner` keep working). `exit_plan_mode(plan)`
-(`RiskLevel.SAFE`, `ToolPlanning(available=True)`) is **always registered** when
-`plan_state_provider` is set — a mode the user can enter must always have an
-exit — and is the review gate: the `plan_exit_requires_review` policy rule in
-`build_default_tool_policy` makes it REQUIRE_APPROVAL by name, so
-`manual`/`fs_auto`/`fs_auto_safety` prompt the human with the rendered plan
-(and a headless run without an approval callback never approves it under
-those modes), while `auto` auto-approves before the callback is consulted —
-including headless `approval="auto"`, where unreviewed execution is the
-configured full-auto semantics. The
-executor also denies `exit_plan_mode` while plan mode is inactive, so a stray
-call never raises a pointless approval prompt. Human control lives at this
-exit; the TUI menu offers approve / approve + auto-edits (switches the shared
-`PolicySet` to `fs_auto`) / revise (deny with feedback, which lands in the
-denied tool result text) / return to user (cancel-to-human).
+disabling it entirely (`/plan` and `@planner` keep working).
 
-Every result either tool returns — success, denial, or a validation error —
-carries `ToolResult.stop_batch=True`, so tool calls batched after them never
-run (`CANCELED` termination on success/error, `SKIPPED_AFTER_DENIAL` on
-denial); the mode flip and the review gate are enforced mechanically, not by
-prompt text. The one path outside the promise is raw arguments that fail JSON
-parsing: `ToolNode` synthesizes that error before the provider is reached and
-does not stop the batch, which is why the descriptions and instructions tell
-the model to call these tools alone. Crash recovery replays the same
-semantics: a journaled ok `enter_plan_mode` re-activates the flag (task
-rebuilt from the journal arguments) and a journaled ok `exit_plan_mode`
-deactivates it, and any non-denied `continue_batch=False` terminal record
-cancels the remaining same-batch pending calls on resume. Registration of the
-enter tool is gated by `plan_mode_tool` (headless
+`write_plan(content, name?)` and `update_plan(old_string, new_string,
+replace_all)` (both `RiskLevel.SAFE`, `ToolPlanning(available=True)`, no
+approval, not stop-batch) are the plan files' only write path: `write_plan`
+creates or rewrites the whole document (target resolution: explicit validated
+`name` > the session pointer > auto `plan-<n>.md`; a successful write sets
+the pointer), `update_plan` edits the pointed file with `update_file`
+semantics (exact match; multiple matches require `replace_all`; a 0-match
+miss returns a recovery `Hint:`). Both error outside plan mode and attach the
+revision diff to `ToolResult.display_diff`, so the TUI shows the plan
+evolving live. The `austere://plans/` resource handler is read-only and
+multi-name (files: READ_TEXT/METADATA; root: LIST/METADATA, so
+`list_directory("austere://plans/")` browses the run's current named plan
+files): `read_file` on any plan URI works during planning and during
+execution — the approved plan survives context compaction at its URI, and
+existing plan files remain readable, unless a later `write_plan` explicitly
+rewrites the same name — while `write_file`/`update_file` are refused both
+through the URI (no WRITE_TEXT capability) and at the bare real paths (the
+plan directory is registered as a read-only filesystem root).
+
+The argumentless `exit_plan_mode`
+(`RiskLevel.SAFE`, `ToolPlanning(available=True)`; a legacy `plan` kwarg is
+tolerated and ignored) is the review gate: it errors when the session pointer
+is unset (nothing written this session — the stale-plan guard) or the pointed
+file is blank, and the `plan_exit_requires_review` policy rule in
+`build_default_tool_policy` makes it REQUIRE_APPROVAL by name, so
+`manual`/`fs_auto`/`fs_auto_safety` prompt the human with the session plan
+file's content — delivered through the tool's registered `preview` hook as a
+`ToolPreview`; an unset pointer yields an error preview so the panel warns
+instead of displaying a previous session's plan (approval runs before the
+tool function does). A headless run without an approval callback never
+approves it under those modes, while `auto` auto-approves before the callback
+is consulted — including headless `approval="auto"`, where unreviewed
+execution is the configured full-auto semantics. All three plan-mode-only tools
+(`PLAN_MODE_ONLY_TOOLS`) are **always registered** when `plan_state_provider`
+is set — a mode the user can enter must always have its drafting surface and
+its exit (assembly then also requires `plan_file_store` + `current_run_id`,
+raising `ValueError` otherwise) — and the executor denies all three while
+plan mode is inactive (`plan_tools_require_plan_mode`), so a stray call never
+raises a pointless approval prompt. Human control lives at this exit; the TUI
+menu offers approve / approve + auto-edits (switches the shared `PolicySet`
+to `fs_auto`) / revise (feedback collected in a loop — empty input or EOF
+returns to the menu instead of denying with nothing actionable; the feedback
+lands in the denied tool result text) / return to user (cancel-to-human,
+plan mode stays active).
+
+Every result `enter_plan_mode`/`exit_plan_mode` returns — success, denial, or
+a validation error — carries `ToolResult.stop_batch=True`, so tool calls
+batched after them never run (`CANCELED` termination on success/error,
+`SKIPPED_AFTER_DENIAL` on denial); the mode flip and the review gate are
+enforced mechanically, not by prompt text. The one path outside the promise
+is raw arguments that fail JSON parsing: `ToolNode` synthesizes that error
+before the provider is reached and does not stop the batch, which is why the
+descriptions and instructions tell the model to call these tools alone. Crash
+recovery replays the same semantics: a journaled ok `enter_plan_mode`
+re-activates the flag (task rebuilt from the journal arguments) and a
+journaled ok `exit_plan_mode` deactivates it, and any non-denied
+`continue_batch=False` terminal record cancels the remaining same-batch
+pending calls on resume; `write_plan`/`update_plan` need no replay because
+their effect is the on-disk plan file, which survives the crash itself.
+Registration of the enter tool is gated by `plan_mode_tool` (headless
 `HeadlessRuntimeConfig.plan_mode_tool` defaults to `False`; under
 `manual`/`fs_auto`/`fs_auto_safety` an unattended run without an approval
 callback would stall at the unapprovable exit instead of finishing its work,
@@ -435,7 +492,9 @@ binary files (NUL in the first 8KB) and files over 10MB (surfaced as
 anchors `^`/`$` at line boundaries. Filesystem path parameters accept absolute paths,
 workspace-relative paths resolved against the first workspace (both tool modes scope
 to the workspace), and supported `austere://` resource URIs. `austere://memory/...` resource URIs map
-to the on-disk memory store through the resource resolver (see "Memory"). The
+to the on-disk memory store through the resource resolver (see "Memory");
+`austere://plans/<name>.md` maps read-only to the current run's named plan
+files (see the plan-mode tools). The
 provider schema describes path parameters as "Absolute path, workspace-relative
 path, or supported austere:// resource URI" and adds the expected target type
 (file, directory, or file/directory) for tool-call guidance. `update_file`

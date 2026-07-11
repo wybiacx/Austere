@@ -18,11 +18,11 @@
 
 ## 运行时契约
 
-- **Plan mode** — 普通对话即 ReAct；`/plan <task>` 或 agent 自主进入持久的只读规划模式，模型通过 `exit_plan_mode(plan)` 提交 Markdown 计划，**计划审阅就是该工具调用的审批**（批准即执行、附反馈否决即修订），裸 `/plan` 退出。
+- **Plan mode** — 普通对话即 ReAct；`/plan <task>` 或 agent 自主进入持久的只读规划模式，模型用 `write_plan`/`update_plan` 在本次规划会话的命名计划文件（`austere://plans/<name>.md`）中起草与增量修订，再以无参 `exit_plan_mode` 提交，**计划审阅就是该工具调用的审批**（审批面板展示计划文件内容；批准即执行、附反馈否决即修订文件；会话文件指针保证新会话在成功 write_plan 之前无法提交任何既存内容），裸 `/plan` 退出。
 - **逐命令审批** — 写文件 / 执行命令 / 网络默认人工审批；四档审批模式随时切换，`fs auto+safety` 档对 shell 命令做 LLM 安全审查。
 - **可回滚** — first-party 文件写入记录可逆 mutation，`/rollback` 精确还原；其余副作用如实警告，不假装可逆。
 - **可恢复** — run 默认持久化到 SQLite，node-boundary 粒度 `--resume`；工具调用 journal 保证崩溃后不盲目重试。
-- **工具开箱即用** — 内建 filesystem / git（只读）/ bash·shell / web_search / skill / task 工具；外部 MCP 按需显式追加。
+- **工具开箱即用** — 内建 filesystem / git（只读）/ bash·shell / web_search / skill / task / plan 工具；外部 MCP 按需显式追加。
 - **Python SDK** — `austere.ask()` / `Client` headless 嵌入，与 CLI 走同一套 runtime 与策略。
 
 ## Quickstart
@@ -97,7 +97,7 @@ uv run --project path/to/Austere austere
 | `/stats` | 当前 run / step / token 统计 |
 | `/compact` | 下一轮强制 compact（`SummarizeNode` 压缩历史） |
 | `/summary` | 打印最近一次 summary |
-| `@planner <task>`, `/plan <task>` | 进入持久 plan mode（跨轮生效），必要时通过 `ask_user_question` 请求决策，经 `exit_plan_mode` 审批后执行；裸 `/plan` 退出 |
+| `@planner <task>`, `/plan <task>` | 进入持久 plan mode（跨轮生效），计划起草在本会话的 `austere://plans/<name>.md`，必要时通过 `ask_user_question` 请求决策，经 `exit_plan_mode` 审批后执行；裸 `/plan` 退出 |
 | `/tools` | 列出可用工具 |
 | `/skill [list\|reload\|<name> [task]]` | 列出 / 重新扫描 / 加载 skill 指令手册 |
 | `/save` | 把当前 run 写到磁盘快照 |
@@ -115,7 +115,7 @@ uv run --project path/to/Austere austere
 - `Shift+Tab` 与 `/approval` 等价，循环切换审批模式；切换后若覆盖当前调用会自动批准。
 - `fs auto+safety` 在 fs auto 基础上对 bash/shell 命令做 LLM 安全审查：判定 safe 的命令一次性放行，uncertain/dangerous 或审查不可用仍走人工审批（dangerous 默认选中 cancel）。审查模型经 `setting.json` 的 `safety_review` 节配置，未配置回落主模型（见 [`doc/setting_json/README.md`](doc/setting_json/README.md)）。
 - 执行中按 `Esc` 停止当前轮：已生成的可见回复保留并标记 interrupted，停在工具调用中时已完成结果保留、剩余调用记为 denied。`Ctrl+L` 清空输入框（不清空对话）。
-- `@planner` / `/plan` 进入的 plan mode 只暴露 safe / read-only / user-input 工具，仍遵循原始 `PolicySet`；计划审阅走 `exit_plan_mode` 的工具审批面板（approve / approve + auto-edits / revise / return to user），规划轮次是普通历史，模式跨轮持续直至批准或裸 `/plan` 退出。详见 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
+- `@planner` / `/plan` 进入的 plan mode 只暴露 safe / read-only / user-input 工具，仍遵循原始 `PolicySet`；计划正文落在每个规划会话自己的命名计划文件（`austere://plans/<name>.md`，只读资源，仅 `write_plan`/`update_plan` 可写，一个 run 可保留多份命名计划文件，显式复用名字会重写该文件），计划审阅走 `exit_plan_mode` 的工具审批面板（approve / approve + auto-edits / revise / return to user，面板内容即计划文件），规划轮次是普通历史，模式跨轮持续直至批准或裸 `/plan` 退出。详见 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
 
 ## 配置
 
@@ -135,6 +135,7 @@ uv run --project path/to/Austere austere
 --workspace /foo,/bar             # 自定义 workspace（host/sandbox 通用）
 --mcp-config config/mcp.local.json # 追加外部 MCP（stdio + streamable-http + SSE）
 --no-memory                       # 关闭 austere://memory 资源与 memory 指令注入
+--no-auto-plan                    # 关闭 agent 经 enter_plan_mode 自主进入 plan 模式（/plan、@planner 不受影响）
 --token-budget <TOKENS>           # 触发 compact 的 token 预算；DeepSeek 默认 1M，其它默认 200K
 --compact-threshold 0.9           # 达到 budget 的多少比例触发
 --max-steps <N>                   # 可选调试保护：单轮自动执行节点预算
@@ -152,6 +153,7 @@ host 模式默认启用：
 - **git（只读）** — `git_status` / `git_log` / `git_diff` / `git_show` / `git_refs`。
 - **执行** — POSIX `bash` / Windows `shell`，支持 `run_in_background` 与配套 `*_output` / `*_kill`。
 - **safe / skill / task** — `web_search`；按需加载 skill 指令手册；每 run 任务列表。
+- **plan** — `enter_plan_mode`（agent 自主进入，`--no-auto-plan` 可关）与 plan 模式专属的 `write_plan` / `update_plan` / `exit_plan_mode`：在 `austere://plans/<name>.md` 起草修订计划并经审批出口提交，普通 ReAct 上下文不会列出后三者。
 
 `WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认人工审批。bash sandbox 使用 OS 沙箱（macOS Seatbelt / Linux bubblewrap）：workspace + `/tmp` + `/var/tmp`（macOS 另含每用户 Darwin 临时/缓存目录）可写、其余只读；HOME 采用「读真实、写沙箱」策略——可读到宿主真实的 git/cargo/rustup 等配置，写入仍被拦在沙箱内；网络不隔离（本地 127.0.0.1 服务与外部主机都可达，受控网络留待后续）；主机无可用后端时直接退出（fail-closed，不静默降级）。Windows `shell` 只支持 host 模式。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现但不进默认工具集，需要时在代码中显式 `build_local_provider(enabled_tools=...)`。
 
@@ -238,7 +240,7 @@ austere/
 
 ## 已知限制
 
-- resume 是 node-boundary 粒度，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续。headless 场景用户问题默认 denied、plan review 默认 cancel。
+- resume 是 node-boundary 粒度，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续。headless 场景用户问题默认 denied、plan review 默认 denied（未审阅的计划不执行，plan 模式保持激活）。
 - rollback 只能精确撤销 first-party filesystem `write_file` / `update_file` 的 workspace mutation；执行命令、网络、危险工具或第三方写入只提示为 unknown side effects。
 - 工具调用 journal 能区分未开始 / 已完成未写入 memory / 已开始结果未知的调用，避免自动重试 unknown 调用，但不保证外部副作用 exactly-once。
 - bash sandbox 通过 OS 沙箱（macOS Seatbelt / Linux bubblewrap）限制写入范围（workspace + runtime 目录 + `/tmp` + `/var/tmp`，macOS 另含每用户 Darwin 临时/缓存目录），全盘仍可读，HOME 采用「读真实、写沙箱」策略（可读宿主真实 git/cargo/rustup 等配置，写入被拦在沙箱内），网络不隔离（本地 127.0.0.1 与外部均可达），也不做 execution workspace 路径守卫；host 模式无 OS 隔离，安全依赖人工审批。Windows `shell` 只支持 host 模式。

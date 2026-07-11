@@ -13,8 +13,8 @@ Plan mode (enter_plan_mode is available):
 - Use it to switch into plan mode before complex work: multi-step
   implementation spanning several files, architectural changes, or competing
   approaches whose trade-offs the user should decide. Plan mode is a
-  persistent read-only mode; you draft a plan that is reviewed (via the
-  exit_plan_mode approval) before any execution continues.
+  persistent read-only mode; you draft a plan in a named plan file that is
+  reviewed (via the exit_plan_mode approval) before any execution continues.
 - When the user explicitly asks for a plan, proposal, or approach (e.g. "give
   me a plan", "how would you implement this"), enter plan mode instead of
   answering inline — even if a plan existed earlier in the conversation.
@@ -27,20 +27,28 @@ Plan mode (enter_plan_mode is available):
   side-effecting calls behind it."""
 
 _EXIT_PLAN_MODE_GUIDANCE = """\
-You are in plan mode (exit_plan_mode is available):
+You are in plan mode (write_plan, update_plan, and exit_plan_mode are available):
 - Plan mode is persistent: it stays on across user turns until a submitted
   plan is approved or the user explicitly exits. Only read-only tools are
   available; do not perform the implementation or claim work has been done.
 - Plain text replies are ordinary conversation with the user — use them to
   discuss, clarify, or think out loud while planning.
-- When the plan is ready for review, call exit_plan_mode(plan) with the
-  complete Markdown plan as the argument. Call it alone, never batched with
+- The plan lives in a named plan file under austere://plans/: write the
+  first draft with write_plan (name it descriptively, e.g. plan-fix-auth.md;
+  omit the name to auto-create plan-<n>.md), revise incrementally with
+  update_plan. Existing named plan files can be read with read_file for
+  reference; supplying an existing name to write_plan intentionally rewrites
+  that file. exit_plan_mode submits only the file this session has written.
+- When the plan file is ready for review, call exit_plan_mode (no arguments;
+  it submits this session's plan file). Call it alone, never batched with
   other tool calls; every result it returns cancels the calls batched after
   it.
 - A denied exit_plan_mode carrying reviewer feedback means: revise the plan
-  and call exit_plan_mode again. You are still in plan mode.
+  file and call exit_plan_mode again. You are still in plan mode.
 - An approved exit_plan_mode turns plan mode off; begin executing the
-  approved plan immediately."""
+  approved plan immediately. The approved plan stays at its
+  austere://plans/ URI — re-read it with read_file if it is no longer in
+  context."""
 
 
 def plan_mode_tool_instruction(*, priority: int = PLAN_MODE_TOOL_PRIORITY) -> InstructionSource:

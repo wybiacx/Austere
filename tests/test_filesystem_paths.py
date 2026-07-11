@@ -141,7 +141,7 @@ def test_readonly_store_still_blocks_write_when_out_of_scope_allowed(tmp_path):
 
     result = toolset.write_file(str(ro / "x.txt"), "no\n")
 
-    assert "read-only tool output store" in str(result)
+    assert "read-only managed store" in str(result)
     assert not (ro / "x.txt").exists()
 
 

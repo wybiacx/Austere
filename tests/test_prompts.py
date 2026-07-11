@@ -462,7 +462,18 @@ def test_planner_profile_requires_executable_markdown_plan_structure():
 
     assert "unstated design decisions" in rendered
     assert "executable Markdown plan" in rendered
+    # The plan travels through this session's named plan file, not an
+    # exit_plan_mode argument.
+    assert "austere://plans/" in rendered
+    assert "`write_plan`" in rendered
+    assert "`update_plan`" in rendered
+    assert "Only a file written\n  this session can be submitted" in rendered
+    # Overwrite semantics are stated explicitly so the model never assumes
+    # old plan content is preserved elsewhere when reusing a name.
+    assert "rewrites that file" in rendered
     assert "call `exit_plan_mode` alone" in rendered
+    assert "it takes no arguments" in rendered
+    assert "`plan` argument" not in rendered
     assert "denied with reviewer feedback" in rendered
     assert "Context, Implementation, Verification, and" in rendered
     assert "Risks / Assumptions" in rendered

@@ -258,15 +258,15 @@ class ToolExecutor:
         # reach back through packages that are mid-initialization when
         # tools/__init__ imports this module.
         from austere.core.runtime.plan import is_plan_active
-        from austere.core.tools.implementations.plan_mode import EXIT_PLAN_MODE_TOOL
+        from austere.core.tools.implementations.plan_mode import PLAN_MODE_ONLY_TOOLS
 
         state = self.plan_state_provider()
         if not is_plan_active(state):
-            if invocation.tool_name == EXIT_PLAN_MODE_TOOL:
+            if invocation.tool_name in PLAN_MODE_ONLY_TOOLS:
                 return PolicyResult(
                     decision=PolicyDecision.DENY,
-                    reason="exit_plan_mode is only available while in plan mode.",
-                    rule_name="plan_exit_requires_plan_mode",
+                    reason=f"{invocation.tool_name} is only available while in plan mode.",
+                    rule_name="plan_tools_require_plan_mode",
                 )
             return None
         definition = self.definition(invocation.tool_name)
