@@ -304,7 +304,7 @@ Rollback checkpoint 是面向用户撤销的独立时间线，不是 graph resum
 - `CONTENT`：不渲染，避免重复打印。
 - `RUN_PAUSED` / `RUN_COMPLETED`：收尾 streaming display。
 
-Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果默认静默；`write_file`、`update_file`、`bash`、兼容名 `run_bash`、以及 Windows `shell` 在 approval/result 阶段有专门渲染。`write_file` / `update_file` 的**审批**渲染优先消费 `ToolInvocation.preview`（`ToolExecutor` 审批前经 provider `preview()` 钩子附加的只读 `ToolPreview`，仅审批期存在、不进快照），把基于真实文件的 diff 渲染成带行号的 GitHub 风格 review（删除暗红底、新增暗绿底、字体原色）；没有 preview 时回退到参数级 diff（标注 “no file context”，直接对比 `old_string` 和 `new_string`）。**结果**阶段的 diff 改由 `ToolResult.display_diff` 驱动（执行时计算、随 result / completed 事件持久化、不进 LLM 投影），live 与 replay 复用同一 renderer，因此自动审批下与 `--resume` 后都能看到写后 diff。`update_file` 返回给 LLM 的是 diff-less 摘要（避免把对模型冗余的 diff 塞进工具返回）。
+Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果默认静默；`write_file`、`update_file`、`bash`、兼容名 `run_bash`、以及 Windows `shell` 在 approval/result 阶段有专门渲染。`write_file` / `update_file` 的**审批**渲染优先消费 `ToolInvocation.preview`（`ToolExecutor` 审批前经 provider `preview()` 钩子附加的只读 `ToolPreview`，仅审批期存在、不进快照），把基于真实文件的 diff 渲染成带行号的 GitHub 风格 review（删除暗红底、新增暗绿底、字体原色）；没有 preview 时回退到参数级 diff（标注 “no file context”，直接对比 `old_string` 和 `new_string`）。**结果**阶段的 diff 改由 `ToolResult.display_diff` 驱动（执行时计算、随 result / completed 事件持久化、不进 LLM 投影），live 与 replay 复用同一 renderer，因此自动审批下与 `--resume` 后都能看到写后 diff。工具特定的非 diff UI 载荷走并列的 `ToolResult.display_metadata`：它同样随 result 持久化并透传 completed event 与 replay、同样不进入 LLM 投影；不要复用 `provider_metadata`，后者保留给 provider 协议数据并会复制到投影消息 metadata。`update_file` 返回给 LLM 的是 diff-less 摘要（避免把对模型冗余的 diff 塞进工具返回）。
 
 ## Bash sandbox
 

@@ -78,8 +78,10 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 
 `UserInteractionPort` 是 runtime 请求用户决策的唯一平台无关入口。
 
-- `request_tool_approval(invocation)` 询问某个 tool invocation 是否可以执行。plan review 也走这里：`exit_plan_mode` 调用的 `arguments["plan"]` 就是待审阅的 Markdown 计划，approve 放行、deny 携 `feedback` 打回修订。
+- `request_tool_approval(invocation)` 询问某个 tool invocation 是否可以执行。plan review 也走这里：无参 `exit_plan_mode` 的待审阅 Markdown 计划来自 `invocation.preview.content`（provider 的 preview hook 读取当前会话 `plan["file"]` 指针指向的计划文件），approve 放行、deny 携 `feedback` 打回修订；不要从 `arguments` 读取计划正文。
 - `request_user_questions(invocation)` 处理 `ask_user_question` 工具 payload。
+
+批准后的 `exit_plan_mode` 结果还会在 completed event 和 replay payload 的 `display_metadata["plan_document"]` 中携带计划正文。该字段是持久化但不进入 LLM 投影的 UI-only 展示通道：人工审批路径已经在审阅面板展示过正文，前端应避免在结果阶段重复展开；`auto` 审批路径不会出现面板，前端必须从该字段渲染获批计划，确保用户和恢复后的 replay 都能看到实际批准的内容。
 
 Web/GUI 交互桥应当：
 
