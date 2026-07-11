@@ -1017,6 +1017,26 @@ def test_exit_plan_mode_renders_head_approval_detail_and_results(recording_conso
     )
     assert "plan approved" in ok
 
+    # With display_metadata["plan_document"] (the approved plan itself) the
+    # result renders the plan — on the auto-approval path no panel ever showed
+    # it, so this is the user's only view of what was approved. After a human
+    # approval, events suppression collapses this to one line instead.
+    ok_with_plan = _render_to_text(
+        recording_console,
+        renderer.render_result(
+            ToolRenderContext(
+                name="exit_plan_mode",
+                status="ok",
+                result_text="The approved plan is saved at austere://plans/plan-fix.md — begin",
+                display_metadata={"plan_document": plan},
+            )
+        ),
+    )
+    assert "plan approved" in ok_with_plan
+    assert "austere://plans/plan-fix.md" in ok_with_plan
+    assert "Read config" in ok_with_plan
+    assert "Call API" in ok_with_plan
+
     denied = _render_to_text(
         recording_console,
         renderer.render_result(
@@ -1048,7 +1068,7 @@ def test_exit_plan_mode_approval_detail_without_preview_warns(recording_console)
     assert "no plan file has been written" in empty
 
 
-def test_write_plan_and_update_plan_render_display_diff(recording_console):
+def test_write_plan_and_update_plan_render_one_status_line(recording_console):
     diff = (
         "--- austere://plans/plan-fix.md (before)\n"
         "+++ austere://plans/plan-fix.md (after)\n"
@@ -1073,10 +1093,12 @@ def test_write_plan_and_update_plan_render_display_diff(recording_console):
                 )
             ),
         )
-        # The result head names the specific plan file from the result text.
+        # Drafting stays quiet: one status line naming the specific plan file;
+        # the revision diff (still persisted on display_diff) is not rendered —
+        # the review surface is the exit approval panel.
         assert "austere://plans/plan-fix.md" in out_ok
-        assert "Plan v1" in out_ok
-        assert "Plan v2" in out_ok
+        assert "Plan v1" not in out_ok
+        assert "Plan v2" not in out_ok
 
         out_err = _render_to_text(
             recording_console,

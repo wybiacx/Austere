@@ -46,9 +46,10 @@ You are in plan mode (write_plan, update_plan, and exit_plan_mode are available)
 - A denied exit_plan_mode carrying reviewer feedback means: revise the plan
   file and call exit_plan_mode again. You are still in plan mode.
 - An approved exit_plan_mode turns plan mode off; begin executing the
-  approved plan immediately. The approved plan stays at its
-  austere://plans/ URI — re-read it with read_file if it is no longer in
-  context."""
+  approved plan immediately — if the task tools are available, first convert
+  its steps into tasks with task_create and work through them in order. The
+  approved plan stays at its austere://plans/ URI — re-read it with read_file
+  if it is no longer in context."""
 
 
 def plan_mode_tool_instruction(*, priority: int = PLAN_MODE_TOOL_PRIORITY) -> InstructionSource:

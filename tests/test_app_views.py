@@ -649,6 +649,33 @@ def test_replay_view_enriches_memory_tool_results_from_journal():
     assert tool_entry.status_detail == "completed"
 
 
+def test_replay_view_carries_tool_display_payloads():
+    # display_diff (unified diff) and display_metadata (tool-specific display
+    # payload, e.g. exit_plan_mode's approved plan) round-trip into the replay
+    # view so history-backed replay renders the same detail as live events.
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "plan it"}))
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="exit_plan_mode",
+            arguments={},
+            result=ToolResult(
+                status="ok",
+                text="The approved plan is saved at austere://plans/plan-fix.md",
+                display_metadata={"plan_document": "# Plan\n1. Do it\n"},
+            ),
+        )
+    )
+
+    view = build_replay_view(history, tool_records=[])
+
+    tool_entry = view.entries[1]
+    assert type(tool_entry).__name__ == "ReplayToolResult"
+    assert tool_entry.display_metadata == {"plan_document": "# Plan\n1. Do it\n"}
+    assert tool_entry.display_diff == ""
+
+
 def test_run_replay_view_synthesizes_tool_lifecycle_events_from_memory_and_journal():
     history = HistoryStore()
     ok_id = history.append_tool_observation(

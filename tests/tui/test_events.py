@@ -698,6 +698,50 @@ def test_write_file_completed_without_approval_shows_full_content(recording_cons
     assert "more line(s)" not in out
 
 
+def test_exit_plan_mode_completed_suppresses_plan_after_approval(recording_console):
+    # The plan review panel already displayed the plan; the approved
+    # completion collapses to a line, without a "?" placeholder for the
+    # file_path argument this tool does not have.
+    suppress_next_write_result_detail("exit_plan_mode", {})
+
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="exit_plan_mode",
+            arguments={},
+            status="ok",
+            text="The approved plan is saved at austere://plans/plan-fix.md",
+            display_metadata={"plan_document": "# Plan\n1. Read config\n2. Call API\n"},
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "exit_plan_mode" in out
+    assert "Read config" not in out
+    assert "?" not in out
+
+
+def test_exit_plan_mode_completed_without_approval_renders_plan(recording_console):
+    # Auto approval never opens a review panel, so the completion is the
+    # user's only view of the approved plan.
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="exit_plan_mode",
+            arguments={},
+            status="ok",
+            text="The approved plan is saved at austere://plans/plan-fix.md",
+            display_metadata={"plan_document": "# Plan\n1. Read config\n2. Call API\n"},
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "plan approved" in out
+    assert "austere://plans/plan-fix.md" in out
+    assert "Read config" in out
+    assert "Call API" in out
+
+
 def test_update_file_completed_suppresses_diff_after_approval_preview(recording_console):
     arguments = {"file_path": "x.py", "old_string": "old", "new_string": "new"}
     suppress_next_write_result_detail("update_file", arguments)

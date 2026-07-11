@@ -343,6 +343,31 @@ def test_new_session_may_explicitly_rewrite_existing_named_plan():
     assert is_plan_active(state) is False
 
 
+def test_exit_plan_mode_result_carries_plan_and_task_bridge():
+    data: dict = {}
+    plan_files = PlanFileStore(None)
+    provider = _plan_provider(lambda: data, plan_files=plan_files, run_id="run_approved")
+    state = _StateData(data)
+
+    activate_plan_mode(state, "task")
+    content = "# Plan\n1. Read config\n2. Call API\n"
+    asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": content, "name": "plan-fix.md"}))
+    ok = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert ok.status == "ok"
+    assert is_plan_active(state) is False
+    # The ok result carries the approved plan document on display_metadata
+    # (the UI-only display channel, never projected to the LLM; display_diff
+    # stays diff-only and provider_metadata stays provider protocol data) so
+    # the TUI can show what was approved on the unreviewed auto path, and
+    # nudges the model to bridge into the task tools — conditionally, since
+    # tool_selection may have filtered them out (not filtering-exempt).
+    assert ok.display_diff == ""
+    assert ok.provider_metadata == {}
+    assert ok.display_metadata["plan_document"] == content
+    assert "If the task tools are available" in ok.text
+    assert "task_create" in ok.text
+
+
 def test_write_plan_creates_and_rewrites_with_display_diff():
     data: dict = {}
     plan_files = PlanFileStore(None)

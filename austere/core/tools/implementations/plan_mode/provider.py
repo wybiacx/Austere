@@ -315,8 +315,19 @@ class PlanModeToolset:
                 "is now off and the full tool surface is available. The approved plan "
                 f"is saved at {plan_uri(target)} — re-read it with read_file if it is "
                 "no longer in context. Begin executing the approved plan now; do not "
-                "re-plan unless the user asks."
+                "re-plan unless the user asks. If the task tools are available, start "
+                "by converting the plan's steps into tasks with task_create and work "
+                "through them in order; otherwise follow the plan directly."
             ),
+            # The approved plan document rides display_metadata (the UI-only
+            # display channel): persisted with the observation, carried on the
+            # completed event, and excluded from the LLM projection, so the
+            # TUI can show what was approved on the unreviewed (auto approval)
+            # path, where no review panel ever displayed it. display_diff is
+            # not used (its contract is a unified diff, which this is not) and
+            # neither is provider_metadata (reserved for provider protocol
+            # data, which IS projected).
+            display_metadata={"plan_document": plan},
             stop_batch=True,
         )
 

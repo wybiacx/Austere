@@ -192,11 +192,11 @@ def _consume_suppressed_denied_trace(name: str, arguments: Any) -> bool:
 
 
 def suppress_next_write_result_detail(tool_name: str, arguments: dict[str, Any]) -> None:
-    """Suppress the next live result detail after a write-tool approval.
+    """Suppress the next live result detail after a human approval.
 
-    The approval panel already showed the full change (diff / new content), so
-    the completion only needs a status line — printing the change again would
-    double it in the transcript.
+    The approval panel already showed the full change (diff / new content /
+    reviewed plan), so the completion only needs a status line — printing the
+    content again would double it in the transcript.
     """
     if tool_name not in _WRITE_RESULT_SUPPRESS_TOOLS:
         return
@@ -308,8 +308,9 @@ def _on_tool_call_completed(event: Event) -> None:
     if _consume_suppressed_write_result_detail(ctx):
         # Approved write: the call block was held through execution so the
         # approval and the ok result collapse into one line instead of two
-        # near-identical neighbors.
-        path = str(ctx.arguments_for_display.get("file_path", "?"))
+        # near-identical neighbors. exit_plan_mode has no file_path argument;
+        # its fallback line stays bare rather than showing a "?" placeholder.
+        path = str(ctx.arguments_for_display.get("file_path", "") or "")
         held_ctx, held_note = _pop_deferred_call()
         if held_ctx is not None:
             renderable = get_renderer(held_ctx.name).render_call(held_ctx)
@@ -562,7 +563,12 @@ _deferred_call_block: ToolRenderContext | None = None
 _deferred_call_note: Text | None = None
 _suppressed_denied_traces: set[str] = set()
 _tool_output_windows: dict[str, _ToolOutputWindow] = {}
-_WRITE_RESULT_SUPPRESS_TOOLS = frozenset({"write_file", "update_file"})
+# Tools whose approval panel already displayed the full change/document, so a
+# human-approved completion collapses to one line instead of repeating it:
+# the write tools' diff panels, and the plan review panel (exit_plan_mode's
+# ok result carries the approved plan on display_metadata["plan_document"]
+# for the unreviewed path).
+_WRITE_RESULT_SUPPRESS_TOOLS = frozenset({"write_file", "update_file", "exit_plan_mode"})
 _suppressed_write_result_details: set[str] = set()
 
 

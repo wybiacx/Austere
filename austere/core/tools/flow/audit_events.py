@@ -144,12 +144,14 @@ class ToolAuditEventFactory:
             "text": result.text,
             **_result_payload(result),
         }
-        # The human-facing diff rides the completed event so the UI renders it
-        # where result.text is now diff-less. Unlike the transient approval
-        # preview, this is persisted (it mirrors result.display_diff), so live
-        # and event-backed replay both show the change.
+        # The human-facing display channels ride the completed event so the UI
+        # renders them where result.text stays lean. Unlike the transient
+        # approval preview, both are persisted (mirroring result.display_diff /
+        # result.display_metadata), so live and event-backed replay match.
         if result.display_diff:
             payload["display_diff"] = result.display_diff
+        if result.display_metadata:
+            payload["display_metadata"] = result.display_metadata
         return ToolAuditEvent(event_kind, payload)
 
 

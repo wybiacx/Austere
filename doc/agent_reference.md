@@ -414,8 +414,10 @@ creates or rewrites the whole document (target resolution: explicit validated
 the pointer), `update_plan` edits the pointed file with `update_file`
 semantics (exact match; multiple matches require `replace_all`; a 0-match
 miss returns a recovery `Hint:`). Both error outside plan mode and attach the
-revision diff to `ToolResult.display_diff`, so the TUI shows the plan
-evolving live. The `austere://plans/` resource handler is read-only and
+revision diff to `ToolResult.display_diff` — persisted for audit and replay,
+while the TUI keeps drafting quiet at one status line per revision (the
+review surface is the exit approval panel, not the drafting timeline). The
+`austere://plans/` resource handler is read-only and
 multi-name (files: READ_TEXT/METADATA; root: LIST/METADATA, so
 `list_directory("austere://plans/")` browses the run's current named plan
 files): `read_file` on any plan URI works during planning and during
@@ -450,6 +452,27 @@ to `fs_auto`) / revise (feedback collected in a loop — empty input or EOF
 returns to the menu instead of denying with nothing actionable; the feedback
 lands in the denied tool result text) / return to user (cancel-to-human,
 plan mode stays active).
+
+An approved `exit_plan_mode`'s ok result carries the approved plan document
+on `ToolResult.display_metadata["plan_document"]` — the UI-only display
+channel (persisted with the observation, carried on the completed event and
+`ReplayToolResult`, and, like `display_diff`, deliberately dropped by the
+LLM projection). `display_diff` is not used, since its contract is a
+unified diff and the plan is not one; `provider_metadata` is not used
+either — it stays reserved for provider protocol data and IS copied into
+the projected message metadata. After a human approval the TUI collapses
+the result to one line (the panel already showed the plan), while on the
+unreviewed `auto` path — where no panel ever appears — rendering it is the
+user's only view of what was approved. The execute-now handoff rides the
+result text itself — "begin executing now; if the task tools are available,
+start by converting the plan's steps into tasks with `task_create`" (the
+conditional phrasing matters: `tool_selection` may have filtered the task
+tools out, and an unconditional directive would send the model at a tool it
+cannot see) — which is a real history event at the
+exact tail position the next LLM call reads last, persists and drifts back
+with the conversation like any observation, and stays append-only for prefix
+caching (a floating per-window reminder would break the incremental prompt
+cache on every call during execution).
 
 Every result `enter_plan_mode`/`exit_plan_mode` returns — success, denial, or
 a validation error — carries `ToolResult.stop_batch=True`, so tool calls

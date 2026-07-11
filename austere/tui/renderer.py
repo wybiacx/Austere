@@ -222,6 +222,7 @@ def _print_memory_replay(view: ReplayView) -> None:
                     status=entry.status,
                     result_text=entry.text,
                     display_diff=entry.display_diff,
+                    display_metadata=entry.display_metadata,
                 )
             )
             if result is not None:

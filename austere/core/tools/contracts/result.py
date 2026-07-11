@@ -80,7 +80,17 @@ class ToolResult:
     output: ToolResultOutput = field(default_factory=ToolResultOutput)
     filesystem_effect: FilesystemEffect | None = None
     termination: ToolTermination | None = None
+    # Provider-level protocol metadata (reserved for third-party providers,
+    # e.g. MCP result metadata): persisted with the observation and copied
+    # into the LLM projection's message metadata. Not for UI payloads — those
+    # belong on display_metadata below.
     provider_metadata: dict[str, Any] = field(default_factory=dict)
+    # Tool-specific UI display payload (e.g. exit_plan_mode's approved plan
+    # under "plan_document"): persisted with the observation and carried on
+    # completed events and replay payloads for rendering. Display-only — like
+    # display_diff, the LLM projection (tool_observation_to_llm_message)
+    # deliberately drops it.
+    display_metadata: dict[str, Any] = field(default_factory=dict)
     # Human-facing diff of a mutating tool's change (unified diff), for TUI
     # rendering only. Deliberately kept OUT of the LLM projection (never read by
     # tool_observation_to_llm_message) — the diff is redundant noise for the

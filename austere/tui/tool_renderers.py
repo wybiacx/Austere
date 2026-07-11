@@ -51,6 +51,9 @@ class ToolRenderContext:
     # 结果阶段展示 diff：来自 completed 事件 payload 的 display_diff（源自
     # result.display_diff，已持久化），供 live 与 replay 渲染写后 diff。
     display_diff: str = ""
+    # 工具特定的 UI 展示载荷（源自 result.display_metadata，已持久化、不进 LLM
+    # 投影）：exit_plan_mode 的获批计划正文（"plan_document"）走这里。
+    display_metadata: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> ToolRenderContext:
@@ -60,6 +63,9 @@ class ToolRenderContext:
         display_args = payload.get("display_arguments", {})
         if not isinstance(display_args, dict):
             display_args = args
+        display_metadata = payload.get("display_metadata", {})
+        if not isinstance(display_metadata, dict):
+            display_metadata = {}
         return cls(
             name=str(payload.get("name", "") or "tool"),
             arguments=args,
@@ -67,6 +73,7 @@ class ToolRenderContext:
             status=str(payload.get("status", "") or ""),
             result_text=str(payload.get("text", "") or ""),
             display_diff=str(payload.get("display_diff", "") or ""),
+            display_metadata=display_metadata,
         )
 
     @property
@@ -853,9 +860,10 @@ def _plan_uri_from_result(result_text: str | None) -> str:
 
 
 class WritePlanRenderer(ToolRenderer):
-    """Plan drafting: the result diff (display_diff) is the live view of the
-    plan evolving, so the user watches revisions land without waiting for the
-    review panel."""
+    """Plan drafting stays quiet: one status line per revision. The revision
+    diff still rides display_diff into persistence (audit, other frontends),
+    but the review surface is the exit_plan_mode panel — re-rendering every
+    intermediate diff would just repeat the document the panel shows."""
 
     name = "write_plan"
 
@@ -868,14 +876,7 @@ class WritePlanRenderer(ToolRenderer):
     def render_result(self, ctx):
         if ctx.status != "ok":
             return _result_block(self.name, ctx.status or "error", ctx.result_text, kind="error")
-        head = status_line("ok", self.name, extra=_plan_uri_from_result(ctx.result_text))
-        if not ctx.display_diff:
-            return head
-        return Group(
-            head,
-            Text(""),
-            left_ruled(_render_review_diff(ctx.display_diff, lang="markdown"), rule_style="left_rule.tool"),
-        )
+        return status_line("ok", self.name, extra=_plan_uri_from_result(ctx.result_text))
 
 
 class UpdatePlanRenderer(WritePlanRenderer):
@@ -886,7 +887,12 @@ class ExitPlanModeRenderer(ToolRenderer):
     """The plan lives in the plan file; the exit call carries no text. The
     approval panel is the review surface — it renders the file's current
     content from the preview channel — and the timeline call block stays a
-    one-line head so the plan body is never dumped twice."""
+    one-line head so the plan body is never dumped twice. The ok result
+    carries the approved plan on display_metadata["plan_document"]: after a
+    human approval, events suppression collapses the result to one line (the
+    panel already showed it); on the unreviewed path (auto approval never
+    opens a panel) rendering it here is the user's only view of what was
+    approved."""
 
     name = "exit_plan_mode"
 
@@ -910,7 +916,20 @@ class ExitPlanModeRenderer(ToolRenderer):
 
     def render_result(self, ctx):
         if ctx.status == "ok":
-            return status_line("ok", "exit_plan_mode", extra="plan approved · executing")
+            head = status_line("ok", "exit_plan_mode", extra="plan approved · executing")
+            plan_document = ctx.display_metadata.get("plan_document")
+            if not isinstance(plan_document, str) or not plan_document.strip():
+                return head
+            uri = _plan_uri_from_result(ctx.result_text)
+            header = Text(f"plan file {GLYPHS['label_sep']} {uri}", style="muted")
+            return Group(
+                head,
+                Text(""),
+                left_ruled(
+                    Group(header, Text(""), CompactMarkdown(plan_document)),
+                    rule_style="left_rule.tool",
+                ),
+            )
         if ctx.status == "denied":
             return status_line("denied", "exit_plan_mode", extra="plan not approved")
         return _result_block("exit_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
