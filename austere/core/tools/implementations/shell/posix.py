@@ -521,11 +521,13 @@ def bash(
             immediately instead of waiting. Read its output with bash_output and
             stop it with bash_kill. Use this for long-running processes such as
             dev servers and watchers.
-        sandbox: Keep the default (true) unless the user explicitly asked to run
-            outside the sandbox. Set false ONLY to run a command with host
-            privileges outside the OS sandbox — e.g. to write outside the
-            workspace or change global/system state. This is treated as
-            DANGEROUS and always requires explicit human approval.
+        sandbox: Keep the default (true). Set false only when the requested
+            operation genuinely requires host access and cannot be completed
+            inside the OS sandbox — e.g. to write outside the workspace, modify
+            Git metadata, or change user/global/system state. This requests a
+            one-command sandbox escape, is treated as DANGEROUS, and requires
+            human approval. Do not use it merely for convenience, to bypass an
+            unexplained failure, or when a sandbox-compatible alternative exists.
             Git metadata (.git) is read-only inside the sandbox: git reads
             (status/log/diff/show) work, but git state changes (add, commit,
             checkout, branch, tag, stash, rebase, fetch — and on macOS also

@@ -659,10 +659,13 @@ files and bare `*.git` directory names are outside this boundary's threat
 model (it hardens against accidental/low-effort mutation, not an adversarial
 in-sandbox agent).
 
-`bash` exposes a per-call escape: `sandbox=false` runs that one command outside
-the sandbox with host permissions (to write outside the workspace, install
-global tools, or touch system state). It resolves to `DANGEROUS` (manual
-approval, danger-styled; `auto` mode still auto-approves) and can never be
+`bash` exposes a per-call escape: when the requested operation genuinely needs
+host access and has no sandbox-compatible alternative, `sandbox=false` requests
+to run that one command outside the sandbox (for example, to write outside the
+workspace, modify Git metadata, install global tools, or touch user/system
+state). It must not be used merely for convenience or to bypass an unexplained
+failure. It resolves to `DANGEROUS` (manual approval, danger-styled; `auto` mode
+still auto-approves) and can never be
 LLM-safe-auto — `_should_safety_review` skips the reviewer for `sandbox=false`,
 so an escape can never be waved through as `safe`. The `sandbox` argument is a
 real tool parameter (not resolver-only), so it reaches the toolset rather than

@@ -205,10 +205,11 @@ def _execution_schema(*, include_sandbox: bool = False) -> dict:
             "type": "boolean",
             "default": True,
             "description": (
-                "Keep true (default). Set false ONLY when the user explicitly asked to run a command "
-                "outside the OS sandbox with host privileges — e.g. to write outside the workspace or "
-                "change global/system state. Treated as DANGEROUS and always requires explicit human "
-                "approval; never set it on your own initiative."
+                "Keep true (default). Set false only when the requested operation genuinely requires host "
+                "access and cannot be completed inside the OS sandbox — e.g. to write outside the workspace, "
+                "modify Git metadata, or change user/global/system state. This requests a one-command sandbox "
+                "escape, is treated as DANGEROUS, and requires human approval. Do not use it merely for "
+                "convenience, to bypass an unexplained failure, or when a sandbox-compatible alternative exists."
             ),
         }
     return schema

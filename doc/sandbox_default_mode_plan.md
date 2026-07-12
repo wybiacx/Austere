@@ -214,15 +214,16 @@ sandbox 改成"文件不预审 + 命令预筛（破坏/外泄）"。
 
 ### 3.5 沙箱逃逸（主动 host 请求，per-call）
 
-有些命令用户**明确要求在沙箱外跑**（要写 workspace 外、装全局工具、动系统状态，且用户
-知情并授权）。这是**混合 session**的刚需——默认沙箱、但个别命令要 host。§3.3 的 path C
-是**反应式**逃逸（撞沙箱失败后 escalate）；这里补的是**主动式**逃逸（用户预先要求，不必
-先撞墙）。两者**共用同一条"放宽 / host 重跑 + 审批"通道**，只是触发不同。
+有些命令确实需要写 workspace 外、装全局工具或改动用户/系统状态，无法在沙箱边界内完成。
+这是**混合 session**的刚需——默认沙箱、但个别命令要 host。§3.3 的 path C 是**反应式**
+逃逸（撞沙箱失败后 escalate）；这里补的是**主动式**逃逸（需求本身已能证明必须使用 host，
+不必先撞墙）。两者**共用同一条"放宽 / host 重跑 + 审批"通道**，只是触发不同。
 
 **形态（本次 review 定为 per-call，不做持久化 allowlist）**：
 
-- `bash` 加一个可选逃逸信号（如 `sandbox=false` / `escalate_reason`），**agent 仅在用户
-  明确要求时才设**。命中即：
+- `bash` 加一个可选逃逸信号（如 `sandbox=false` / `escalate_reason`）。仅当完成用户请求确实
+  需要 host 访问且不存在沙箱内替代方案时，agent 才可用它发起审批；不得为图方便、绕过未解释
+  的失败或替代可行的沙箱内方案而设置。命中即：
   - 按 **DANGEROUS 风险**处理，danger 框、明示"⚠ 这条将在沙箱**外**以 host 权限运行"；
   - 批准后以 host / 放宽 spec 跑，journal 记 `sandbox_escaped`。
 - **不做持久化 host-escape allowlist**——只 per-call，一条一授权。

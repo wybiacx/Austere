@@ -870,6 +870,7 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     command_description = execution_parameters["command"]["description"]
     explanation_description = execution_parameters["explanation"]["description"]
     background_description = execution_parameters["run_in_background"]["description"]
+    sandbox_description = execution_parameters.get("sandbox", {}).get("description", "")
     assert "tool-managed working directory" in command_description
     assert "Use paths relative" in command_description
     assert "Avoid newline-separated commands" in command_description
@@ -884,6 +885,14 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert "user's latest request" in explanation_description
     assert "important context or risk" in explanation_description
     assert "do not use shell-level backgrounding inside the command" in background_description
+    if os.name == "nt":
+        assert sandbox_description == ""
+    else:
+        assert "genuinely requires host access" in sandbox_description
+        assert "requires human approval" in sandbox_description
+        assert "sandbox-compatible alternative" in sandbox_description
+        assert "user explicitly asked" not in sandbox_description
+        assert "never set it on your own initiative" not in sandbox_description
     if os.name == "nt":
         assert "shell_output" in background_description
         assert "shell_kill" in background_description
