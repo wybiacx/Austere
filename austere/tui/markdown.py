@@ -19,8 +19,6 @@ from rich.segment import Segment
 from rich.syntax import Syntax
 from rich.table import Table
 
-from austere.tui.theme import PALETTE
-
 
 class CompactParagraph(Paragraph):
     new_line = False
@@ -78,10 +76,10 @@ class CompactCodeBlock(CodeBlock):
             code,
             self.lexer_name,
             theme=self.theme,
-            background_color=PALETTE["code_bg"],
+            background_color=None,
             line_numbers=False,
             word_wrap=True,
-            padding=(1, 0, 1, 1),
+            padding=(0, 0, 0, 1),
         )
 
 

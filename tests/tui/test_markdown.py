@@ -83,10 +83,9 @@ def test_compact_markdown_adds_single_blank_line_after_list_before_table(recordi
 
 
 def test_compact_markdown_renders_fenced_code_with_syntax_highlighting(recording_console):
-    styles = _rendered_styles(
-        recording_console,
-        "```python\ndef greet(name):\n    return f'hello {name}'\n```\n",
-    )
+    markdown = "```python\ndef greet(name):\n    return f'hello {name}'\n```\n"
+    styles = _rendered_styles(recording_console, markdown)
+    text = _rendered_text(recording_console, markdown)
 
     assert styles
     assert all(not style.italic for style in styles)
@@ -95,10 +94,12 @@ def test_compact_markdown_renders_fenced_code_with_syntax_highlighting(recording
     assert any(style.color is not None and style.color.name != "default" for style in styles), (
         "expected some syntax-highlighted tokens with non-default colors"
     )
-    # Code blocks carry a dark background (PALETTE["code_bg"] = "#1c1a18").
-    bg_styles = [s for s in styles if s.bgcolor is not None]
-    assert bg_styles, "expected code block tokens to have background color"
-    assert all(s.bgcolor.name == "#1c1a18" for s in bg_styles)
+    assert all(style.bgcolor is None for style in styles)
+
+    lines = text.splitlines()
+    assert lines[0].startswith(f"{_MARGIN} def greet(name):")
+    assert lines[1].startswith(f"{_MARGIN}     return f'hello {{name}}'")
+    assert len(lines) == 2
 
 
 def test_compact_markdown_renders_tables_without_colored_header_or_rule(recording_console):
