@@ -100,6 +100,11 @@ def test_react_profile_includes_concrete_communication_guidance():
     assert "lead with the conclusion" in rendered
     assert "changes what the user decides" in rendered
     assert "structured report only when the user asks" in rendered
+    assert "Prefer plain language and simple formatting" in rendered
+    assert "technical terms only when" in rendered
+    assert "they improve precision" in rendered
+    assert "headings, lists, or tables only when they" in rendered
+    assert "materially improve readability" in rendered
     assert "complete, readable sentences" in rendered
     assert "colon into a tool call" in rendered
     assert "Before the first tool call" in rendered
