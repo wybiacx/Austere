@@ -39,6 +39,9 @@ You are in plan mode (write_plan, update_plan, and exit_plan_mode are available)
   update_plan. Existing named plan files can be read with read_file for
   reference; supplying an existing name to write_plan intentionally rewrites
   that file. exit_plan_mode submits only the file this session has written.
+- If you are unsure of the plan file's current content — for example after a
+  context summary — re-read it with read_file before calling update_plan;
+  old_string must match the file exactly.
 - When the plan file is ready for review, call exit_plan_mode (no arguments;
   it submits this session's plan file). Call it alone, never batched with
   other tool calls; every result it returns cancels the calls batched after

@@ -31,6 +31,7 @@ from austere.core.tools.implementations.filesystem import (
     filesystem_write_instruction,
 )
 from austere.core.tools.implementations.git import git_tools_instruction
+from austere.core.tools.implementations.plan_mode import exit_plan_mode_instruction
 from austere.core.tools.implementations.shell import shell_execution_instruction
 from austere.core.tools.implementations.user_question import ask_user_question_instruction
 from austere.core.tools.implementations.web import web_tools_instruction
@@ -468,28 +469,45 @@ def test_planner_profile_requires_executable_markdown_plan_structure():
     assert "unstated design decisions" in rendered
     assert "executable Markdown plan" in rendered
     # The plan travels through this session's named plan file, not an
-    # exit_plan_mode argument.
+    # exit_plan_mode argument; the detailed file/review workflow lives in the
+    # plan-mode instruction layer, the prompt keeps only the pointer.
     assert "austere://plans/" in rendered
     assert "`write_plan`" in rendered
     assert "`update_plan`" in rendered
-    assert "Only a file written\n  this session can be submitted" in rendered
-    # Overwrite semantics are stated explicitly so the model never assumes
-    # old plan content is preserved elsewhere when reusing a name.
-    assert "rewrites that file" in rendered
-    assert "call `exit_plan_mode` alone" in rendered
-    assert "it takes no arguments" in rendered
+    assert "calling `exit_plan_mode`" in rendered
+    assert "plan-mode tool guidance" in rendered
     assert "`plan` argument" not in rendered
-    assert "denied with reviewer feedback" in rendered
+    # The generic denied-call rule must not swallow the exit denial loop.
+    assert "reviewer feedback" in rendered
+    assert "revise the\n  plan file and submit again" in rendered
     assert "Context, Implementation, Verification, and" in rendered
     assert "Risks / Assumptions" in rendered
+    # Section names must not force English headings on non-English requests.
+    assert "equivalents in the conversation language" in rendered
     assert "recommended approach" in rendered
     assert "alternative only when" in rendered
     assert "key files, modules, or subsystems" in rendered
     assert "project patterns" in rendered
     assert "end-to-end verification" in rendered
+    assert "submitting a filler plan" in rendered
     assert '"decision":"draft"' not in rendered
     assert '"questions":[]' not in rendered
     assert "Planner output was not a valid structured decision" not in rendered
+
+
+def test_planner_profile_includes_truth_secrets_and_tool_discipline():
+    messages = PromptAssembler(planner_profile()).render_profile_messages()
+    rendered = llm_text(messages[0])
+
+    # Shared with the react profile so plan mode keeps the same red lines
+    # while it inspects files and drafts a persisted plan document.
+    assert "Truth and context:" in rendered
+    assert "Never fabricate tool results" in rendered
+    assert "tool output contradicts prior assumptions" in rendered
+    assert "Never reveal secrets" in rendered
+    assert "encoded forms, or partially redacted values" in rendered
+    assert "read-only calls in parallel" in rendered
+    assert "change approach instead of repeating the same call" in rendered
 
 
 def test_shell_execution_instruction_includes_expected_guidance():
@@ -564,6 +582,29 @@ def test_web_tools_instruction_includes_expected_guidance():
     assert "timezone from the environment" in content
     assert source.name == "web_tools"
     assert source.priority == 62
+
+
+def test_exit_plan_mode_instruction_includes_workflow_contract():
+    source = exit_plan_mode_instruction()
+    content = source.content
+
+    # The instruction layer is the single home of the plan-file/review
+    # workflow; the planner system prompt keeps only a pointer to it.
+    assert "You are in plan mode" in content
+    assert "write_plan" in content
+    assert "update_plan" in content
+    assert "austere://plans/" in content
+    assert "rewrites" in content
+    assert "submits only the file this session has written" in content
+    assert "re-read it with read_file before calling update_plan" in content
+    assert "old_string must match the file exactly" in content
+    assert "no arguments" in content
+    assert "Call it alone" in content
+    assert "reviewer feedback" in content
+    assert "still in plan mode" in content
+    assert "begin executing" in content
+    assert source.name == "exit_plan_mode"
+    assert source.priority == 61
 
 
 def test_ask_user_question_instruction_includes_expected_guidance():
