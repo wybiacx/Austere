@@ -325,6 +325,24 @@ def test_streamed_spacing_is_independent_of_chunk_rhythm(recording_console):
     assert render(3) == render(len(source))
 
 
+def test_streamed_cjk_wrapping_is_independent_of_chunk_rhythm(recording_console):
+    source = (
+        "**austere/core/prompts/catalog.py:** 在 Communication "
+        "部分新增了一条指引，确保中英文混排能够自然填满终端宽度。\n"
+    )
+    recording_console.width = 40
+
+    def render(step: int) -> str:
+        dm = DisplayManager()
+        for index in range(0, len(source), step):
+            dm.feed_markdown(source[index : index + step])
+            dm.flush_deferred_markdown(force=True)
+        dm.hide()
+        return recording_console.export_text(clear=True)
+
+    assert render(3) == render(len(source))
+
+
 def test_feed_markdown_preserves_single_pending_blank_before_streamed_table(recording_console):
     dm = DisplayManager()
     dm.feed_markdown("Intro paragraph.\n\n")
