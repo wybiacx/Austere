@@ -128,7 +128,7 @@ def test_replay_uses_tool_renderer_for_bash_output(recording_console):
     print_run_replay(build_replay_view(history))
 
     output = recording_console.export_text()
-    assert "tool · bash · ok · exit 0" in output
+    assert "tool · bash · exit 0" in output
     assert "hi" in output
 
 
@@ -203,7 +203,7 @@ def test_semantic_run_replay_uses_tool_renderer_for_bash_output(recording_consol
     print_run_replay(build_replay_view(run))
 
     output = recording_console.export_text()
-    assert "tool · bash · ok · exit 0" in output
+    assert "tool · bash · exit 0" in output
     assert "hi" in output
 
 
@@ -233,6 +233,37 @@ def test_memory_replay_renders_journal_tool_status_metadata(recording_console):
     assert "› run command" in output
     assert "tool · bash · unknown_after_crash · provider=first_party · risk=runs_code" in output
     assert "crashed before the result was persisted" in output
+
+
+def test_memory_replay_success_hides_completed_status_word(recording_console):
+    # A successful call is "completed" in the journal and "ok" in the result;
+    # neither status word reaches the replay line. provider/risk still show.
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "run command"}))
+    record = ToolInvocationRecord(
+        invocation_id="run_1:step_1:call_1:1",
+        run_id="run_1",
+        step_id="step_1",
+        node_id="tools",
+        tool_call_id="call_1",
+        batch_index=0,
+        tool_name="bash",
+        arguments={"command": "echo hi"},
+        risk=RiskLevel.RUNS_CODE,
+        provider="first_party",
+        status=ToolInvocationStatus.COMPLETED,
+        result=ToolResult(status="ok", text="hi\n[exit code: 0]"),
+        created_at=1.0,
+        updated_at=2.0,
+        finished_at=2.0,
+    )
+
+    print_run_replay(build_replay_view(history, tool_records=[record]))
+
+    output = recording_console.export_text()
+    assert "tool · bash · provider=first_party · risk=runs_code" in output
+    assert "completed" not in output
+    assert "· ok" not in output
 
 
 def test_run_replay_replays_user_prompts_and_step_events(recording_console):

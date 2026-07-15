@@ -238,7 +238,11 @@ def _replay_tool_status_line(entry: ReplayToolResult) -> Text | None:
         return None
     parts = [f"tool {GLYPHS['label_sep']} {entry.tool_name}"]
     status = entry.status_detail or entry.status
-    if status:
+    # Success stays silent of the status word (Unix philosophy): the journal
+    # marks a successful call "completed" and the result "ok" — hide both, and
+    # surface only a genuine problem (error/failed/denied/canceled/
+    # unknown_after_crash). provider/risk meta still print when present.
+    if status and status not in ("ok", "completed"):
         parts.append(status)
     if entry.provider:
         parts.append(f"provider={entry.provider}")

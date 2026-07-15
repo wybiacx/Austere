@@ -1340,6 +1340,12 @@ class AgentRuntimeV2:
             payload={
                 "name": record.tool_name,
                 "tool_call_id": record.tool_call_id,
+                # Only the minimal identifier (target file / command) — enough for
+                # recovery to name which file may be partially written, the single
+                # most important audit fact. This event is durable, and the full
+                # arguments (write content, replacement strings) already live in
+                # the invocation journal; copying them here would bloat the store.
+                "arguments": _unknown_event_arguments(record.arguments),
                 "risk": record.risk.value if record.risk is not None else "",
                 "reason": "tool may have executed, but the result was not persisted before the crash",
             },
@@ -1408,6 +1414,22 @@ class AgentRuntimeV2:
             prompt_profile=compact_profile(),
         )
         return llm_context, compact_context
+
+
+def _unknown_event_arguments(arguments: dict) -> dict:
+    """Minimal identifying args for the durable unknown-after-crash event.
+
+    Returns only the target file or a normalized/truncated command — never the
+    large payloads (write ``content``, ``old_string``/``new_string``) that
+    already live in the invocation journal. Keeps the persisted event small.
+    """
+    file_path = arguments.get("file_path")
+    if isinstance(file_path, str) and file_path:
+        return {"file_path": file_path}
+    command = arguments.get("command")
+    if isinstance(command, str) and command.strip():
+        return {"command": " ".join(command.split())[:80]}
+    return {}
 
 
 def _snapshot_message_text(content: dict) -> str:

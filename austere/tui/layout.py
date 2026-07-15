@@ -141,3 +141,19 @@ def status_line(status: str, name: str, *, extra: str = "") -> Text:
         text.append(f" {GLYPHS['label_sep']} ", style="muted")
         text.append(extra, style="muted")
     return text
+
+
+def info_line(name: str, *, extra: str = "") -> Text:
+    """成功回显：`tool · name [· extra]`，不打状态词。
+
+    Unix 命令行哲学：正常运行不喊「ok」，call block 已表明 agent 做了什么，
+    成功结果只呈现内容本身。错误/denied 仍走 `status_line` 保留响亮状态词。
+    """
+    text = Text()
+    text.append("tool", style="label.tool")
+    text.append(f" {GLYPHS['label_sep']} ", style="muted")
+    text.append(name, style="label.tool")
+    if extra:
+        text.append(f" {GLYPHS['label_sep']} ", style="muted")
+        text.append(extra, style="muted")
+    return text

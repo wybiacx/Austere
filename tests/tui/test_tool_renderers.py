@@ -503,6 +503,32 @@ def test_update_file_result_shows_full_diff_without_truncation(recording_console
     assert "more diff line" not in out
 
 
+def test_write_file_failure_carries_target_path(recording_console):
+    # An auto-approved write drops its call block, so the error head is the only
+    # place the target file appears — it must carry the path.
+    ctx = ToolRenderContext(
+        name="write_file",
+        status="error",
+        result_text="permission denied",
+        arguments={"file_path": "important.py", "content": "x"},
+    )
+    out = _render_to_text(recording_console, get_renderer("write_file").render_result(ctx))
+    assert "tool · write_file · error · important.py" in out
+    assert "permission denied" in out
+
+
+def test_update_file_failure_carries_target_path(recording_console):
+    ctx = ToolRenderContext(
+        name="update_file",
+        status="error",
+        result_text="old_string not found",
+        arguments={"file_path": "important.py", "old_string": "a", "new_string": "b"},
+    )
+    out = _render_to_text(recording_console, get_renderer("update_file").render_result(ctx))
+    assert "tool · update_file · error · important.py" in out
+    assert "not found" in out
+
+
 def test_update_file_approval_diff_is_not_truncated(recording_console):
     diff_body = "\n".join(f"+added line {i}" for i in range(60))
     preview = ToolPreview(
@@ -535,7 +561,7 @@ def test_write_file_result_without_approval_shows_full_content(recording_console
     )
     out = _render_to_text(recording_console, get_renderer("write_file").render_result(ctx))
 
-    assert "tool · write_file · ok" in out
+    assert "tool · write_file · x.py" in out
     assert "row 0" in out
     assert "row 59" in out
     assert "more line(s)" not in out
@@ -555,7 +581,7 @@ def test_write_file_result_shows_overwrite_diff_instead_of_full_content(recordin
     )
     out = _render_to_text(recording_console, get_renderer("write_file").render_result(ctx))
 
-    assert "tool · write_file · ok" in out
+    assert "tool · write_file · x.py" in out
     assert "- old line" in out
     assert "+ new line" in out
     # The whole new file body is not dumped when a diff is available.
@@ -762,6 +788,24 @@ def test_run_bash_non_zero_marks_error(recording_console):
     rendered = get_renderer("run_bash").render_result(ctx)
     out = _render_to_text(recording_console, rendered)
     assert "exit 1" in out
+    # A non-zero exit is loud: it reads as "error", never "ok" (the tool-level
+    # status is "ok" but the command failed).
+    assert "tool · run_bash · error" in out
+    assert "run_bash · ok" not in out
+
+
+def test_run_bash_success_with_no_output_is_silent(recording_console):
+    # A command that succeeds without printing anything is silent (like a shell):
+    # the call block already recorded what ran.
+    ctx = ToolRenderContext(name="run_bash", status="ok", result_text="[exit code: 0]", arguments={"command": "rm x"})
+    assert get_renderer("run_bash").render_result(ctx) is None
+
+
+def test_run_bash_failure_with_no_output_still_shows_head(recording_console):
+    # A failure is never swallowed, even with no output body.
+    ctx = ToolRenderContext(name="run_bash", status="ok", result_text="[exit code: 1]", arguments={"command": "false"})
+    out = _render_to_text(recording_console, get_renderer("run_bash").render_result(ctx))
+    assert "tool · run_bash · error · exit 1" in out
 
 
 def test_calculator_result_shows_value(recording_console):
@@ -790,7 +834,7 @@ def test_text_count_result_is_summary_line(recording_console):
     result = json.dumps({"characters": 12, "words": 3, "lines": 2, "substring_occurrences": 1})
     ctx = ToolRenderContext(name="text_count", status="ok", result_text=result)
     out = _render_to_text(recording_console, get_renderer("text_count").render_result(ctx))
-    assert "tool · text_count · ok · 12 chars · 3 words · 2 lines · substring 1" in out
+    assert "tool · text_count · 12 chars · 3 words · 2 lines · substring 1" in out
     assert "{" not in out
 
 
@@ -822,7 +866,7 @@ def test_hash_text_hides_input_and_shows_digest(recording_console):
     result = json.dumps({"algorithm": "sha256", "bytes": 14, "hex": "abc123"})
     result_ctx = ToolRenderContext(name="hash_text", status="ok", result_text=result)
     out_result = _render_to_text(recording_console, get_renderer("hash_text").render_result(result_ctx))
-    assert "tool · hash_text · ok · sha256 · 14 bytes" in out_result
+    assert "tool · hash_text · sha256 · 14 bytes" in out_result
     assert "abc123" in out_result
 
 
@@ -844,7 +888,7 @@ def test_json_parse_result_omits_pretty_wrapper(recording_console):
 
     result_ctx = ToolRenderContext(name="json_parse", status="ok", result_text=result)
     out_result = _render_to_text(recording_console, get_renderer("json_parse").render_result(result_ctx))
-    assert "tool · json_parse · ok · dict · items.0.name" in out_result
+    assert "tool · json_parse · dict · items.0.name" in out_result
     assert "value · alpha" in out_result
     assert "pretty" not in out_result
 
@@ -870,7 +914,7 @@ def test_regex_match_hides_input_text_and_summarizes_matches(recording_console):
     )
     result_ctx = ToolRenderContext(name="regex_match", status="ok", result_text=result)
     out_result = _render_to_text(recording_console, get_renderer("regex_match").render_result(result_ctx))
-    assert "tool · regex_match · ok · 1 match" in out_result
+    assert "tool · regex_match · 1 match" in out_result
     assert "7..11 foo1" in out_result
 
 
@@ -887,7 +931,7 @@ def test_web_search_result_is_compact_summary(recording_console):
     )
     ctx = ToolRenderContext(name="web_search", status="ok", result_text=text)
     out = _render_to_text(recording_console, get_renderer("web_search").render_result(ctx))
-    assert "tool · web_search · ok · 2 results" in out
+    assert "tool · web_search · 2 results" in out
     assert "answer · Austere is a project." in out
     assert "Austere docs · example.com" in out
     assert "Repo · github.com" in out
@@ -910,7 +954,7 @@ def test_web_fetch_result_is_compact_summary(recording_console):
     )
     ctx = ToolRenderContext(name="web_fetch", status="ok", result_text=text)
     out = _render_to_text(recording_console, get_renderer("web_fetch").render_result(ctx))
-    assert "tool · web_fetch · ok · 200 · extracted 120 chars · content truncated" in out
+    assert "tool · web_fetch · 200 · extracted 120 chars · content truncated" in out
     assert "source · www.example.com" in out
     assert "type · text/html; charset=utf-8" in out
     assert "notice · Only a small amount of Markdown was extracted." in out
@@ -942,7 +986,8 @@ def test_generic_renderer_handles_unknown_tool(recording_console):
     out_result = _render_to_text(recording_console, renderer.render_result(ctx))
     assert "mystery_tool" in out_call
     assert "foo" in out_call
-    assert "ok" in out_result
+    assert "mystery_tool" in out_result
+    assert "done" in out_result
 
 
 # ── skill / enter_plan_mode / task tools ─────────────────────────────────────
@@ -959,9 +1004,8 @@ def test_skill_call_and_result_are_single_lines(recording_console):
         status="ok",
         result_text="# Code Review\n\nStep 1\nStep 2",
     )
-    out = _render_to_text(recording_console, get_renderer("skill").render_result(result_ctx))
-    assert "tool · skill · ok · code-review · 4 lines loaded" in out
-    assert "Step 1" not in out  # manual body stays out of the transcript
+    # Loading a skill succeeds silently — the call block already recorded it.
+    assert get_renderer("skill").render_result(result_ctx) is None
 
 
 def test_skill_error_shows_hint(recording_console):
@@ -1082,8 +1126,10 @@ def test_write_plan_and_update_plan_render_one_status_line(recording_console):
         assert name in out_call
         assert "austere://plans/" in out_call
 
-        out_ok = _render_to_text(
-            recording_console,
+        # Drafting succeeds silently: the call block named the file and the
+        # review surface is the exit approval panel. The revision diff still
+        # rides display_diff into persistence, but is not rendered here.
+        assert (
             renderer.render_result(
                 ToolRenderContext(
                     name=name,
@@ -1091,14 +1137,9 @@ def test_write_plan_and_update_plan_render_one_status_line(recording_console):
                     result_text="updated austere://plans/plan-fix.md (1 replacement)",
                     display_diff=diff,
                 )
-            ),
+            )
+            is None
         )
-        # Drafting stays quiet: one status line naming the specific plan file;
-        # the revision diff (still persisted on display_diff) is not rendered —
-        # the review surface is the exit approval panel.
-        assert "austere://plans/plan-fix.md" in out_ok
-        assert "Plan v1" not in out_ok
-        assert "Plan v2" not in out_ok
 
         out_err = _render_to_text(
             recording_console,
@@ -1155,7 +1196,7 @@ def test_ask_user_question_suppresses_call_and_folds_answers_into_one_line(recor
         ),
     )
     out = _render_to_text(recording_console, renderer.render_result(ctx))
-    assert "tool · ask_user_question · ok · 多目标算法" in out
+    assert "tool · ask_user_question · 多目标算法" in out
     assert "；SPEA2（强度帕累托进化算法，经典多目标算法）" in out.replace("\n  ", "")
     assert "User answered the questions" not in out
     assert "- q1" not in out
@@ -1165,7 +1206,7 @@ def test_ask_user_question_suppresses_call_and_folds_answers_into_one_line(recor
 def test_ask_user_question_without_parseable_answers_says_answered(recording_console):
     ctx = ToolRenderContext(name="ask_user_question", status="ok", result_text="User answered the questions.")
     out = _render_to_text(recording_console, get_renderer("ask_user_question").render_result(ctx))
-    assert "tool · ask_user_question · ok · answered" in out
+    assert "tool · ask_user_question · answered" in out
 
 
 def test_ask_user_question_error_still_renders(recording_console):

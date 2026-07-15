@@ -905,13 +905,16 @@ async def test_unavailable_safety_review_renders_annotation(recording_console, m
 
 
 @pytest.mark.asyncio
-async def test_approval_decision_record_prints_accepted(recording_console, monkeypatch):
+async def test_approval_decision_record_is_silent_of_accepted(recording_console, monkeypatch):
     async def fake_select(self, *a, **kw):
         return "approve"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     await _frontend().request_tool_approval(_invocation())
-    assert "approval · run_bash · accepted" in recording_console.export_text()
+    out = recording_console.export_text()
+    # A plain approval is silent of ceremony: the record names the tool, not "accepted".
+    assert "approval · run_bash" in out
+    assert "accepted" not in out
 
 
 @pytest.mark.asyncio
@@ -933,7 +936,9 @@ async def test_approval_decision_record_carries_safety_verdict(recording_console
     review = SafetyReviewResult(verdict=SafetyVerdict.DANGEROUS, reason="pipes into shell", model="m")
     await _frontend().request_tool_approval(_invocation_with_safety_review(review))
     out = recording_console.export_text()
-    record_line = next(line for line in out.splitlines() if "approval · bash · accepted" in line)
+    # Approval is silent of "accepted", but an overridden safety verdict is loud.
+    record_line = next(line for line in out.splitlines() if "approval · bash" in line)
+    assert "accepted" not in record_line
     assert "dangerous" in record_line
 
 
@@ -972,11 +977,12 @@ async def test_tty_write_approve_commits_reviewed_panel_after_decision(recording
     await _frontend().request_tool_approval(invocation)
     out = recording_console.export_text()
     # Accepting a write off a transient panel commits the reviewed detail to
-    # scrollback (the post-approval result line only reports ok).
-    assert "approval · write_file · accepted" in out
+    # scrollback; the decision record is silent of "accepted".
+    assert "approval · write_file" in out
+    assert "accepted" not in out
     assert "write_file · dfs.c" in out
     assert "int main" in out
-    assert out.index("approval · write_file · accepted") < out.index("write_file · dfs.c")
+    assert out.index("approval · write_file") < out.index("write_file · dfs.c")
 
 
 @pytest.mark.asyncio
@@ -1020,7 +1026,7 @@ async def test_tty_oversized_panel_falls_back_to_scrollback(recording_console, m
     # Taller than the viewport: reviewed in scrollback (once), no dynamic header.
     assert captured["header"] is None
     assert out.count("line 119") == 1
-    assert out.index("write_file · big.txt") < out.index("approval · write_file · accepted")
+    assert out.index("write_file · big.txt") < out.index("approval · write_file")
 
 
 @pytest.mark.asyncio
@@ -1051,7 +1057,9 @@ async def test_manual_accept_merges_decision_into_deferred_call_head(recording_c
 
     out = recording_console.export_text()
     head_line = next(line for line in out.splitlines() if "tool · bash" in line)
-    assert "验证工作目录 · accepted" in head_line
+    # Approval is silent: the merged head keeps the explanation, drops "accepted".
+    assert "验证工作目录" in head_line
+    assert "accepted" not in head_line
     assert "pwd && ls" in out
     assert "approval ·" not in out
 
@@ -1075,7 +1083,7 @@ async def test_bash_approval_detail_has_no_left_rule(recording_console, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_approved_write_merges_accept_and_ok_into_one_line(recording_console, monkeypatch):
+async def test_approved_write_shows_reviewed_panel_without_duplicate_path(recording_console, monkeypatch):
     from austere.core.runtime.event import Event, EventKind
     from austere.tui.events import on_event_v2
 
@@ -1097,10 +1105,13 @@ async def test_approved_write_merges_accept_and_ok_into_one_line(recording_conso
     ev(EventKind.TOOL_CALL_COMPLETED, name="write_file", arguments=args, status="ok", text="ok")
 
     out = recording_console.export_text()
-    merged = next(line for line in out.splitlines() if "tool · write_file · x.py" in line)
-    assert "accepted · ok" in merged
-    # One merged line — no separate "write_file · ok" status neighbor.
-    assert "write_file · ok ·" not in out
+    # The reviewed panel is the record: the path appears once (panel title), not
+    # repeated by a redundant call head, and there is no "accepted"/"ok" ceremony.
+    assert out.count("write_file · x.py") == 1
+    assert "tool · write_file · x.py" not in out
+    assert "accepted" not in out
+    assert "· ok" not in out
+    assert "print('hi')" in out
     # The reviewed panel is still committed on accept (transient panel path).
     assert "print('hi')" in out
 

@@ -22,7 +22,7 @@ from rich.text import Text
 from austere.core.runtime.event import Event, EventKind
 from austere.tui.console import get_console
 from austere.tui.display import get_display, reset_display
-from austere.tui.layout import labeled_block, section_rule, status_line
+from austere.tui.layout import info_line, labeled_block, section_rule, status_line
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
 
@@ -306,30 +306,37 @@ def _on_tool_call_completed(event: Event) -> None:
 
     _flush_read_only_batch()
     if _consume_suppressed_write_result_detail(ctx):
-        # Approved write: the call block was held through execution so the
-        # approval and the ok result collapse into one line instead of two
-        # near-identical neighbors. exit_plan_mode has no file_path argument;
-        # its fallback line stays bare rather than showing a "?" placeholder.
-        path = str(ctx.arguments_for_display.get("file_path", "") or "")
-        held_ctx, held_note = _pop_deferred_call()
-        if held_ctx is not None:
-            renderable = get_renderer(held_ctx.name).render_call(held_ctx)
-            outcome = Text()
-            if held_note is not None and held_note.plain:
-                outcome.append_text(held_note)
-                outcome.append(f" {GLYPHS['label_sep']} ", style="muted")
-            outcome.append("ok", style="success")
-            _print_tool_renderable(_with_head_note(renderable, outcome))
-        else:
-            _print_tool_renderable(status_line("ok", ctx.name, extra=path))
+        # Approved write: the reviewed panel (committed at approval time) already
+        # carries the tool, path, and diff, so the held call block would only
+        # repeat the path. Drop it — the panel is the record. A failure never
+        # reaches here (it falls through to the loud error block). Only the
+        # degenerate path with no held block (approval outside the event flow)
+        # keeps a one-line record so the operation is not lost entirely.
+        held_ctx, _ = _pop_deferred_call()
+        if held_ctx is None:
+            path = str(ctx.arguments_for_display.get("file_path", "") or "")
+            _print_tool_renderable(info_line(ctx.name, extra=path))
         return
     # Safety net for paths without policy events (replay, direct completions):
     # the call block must reach the transcript before its result.
     flush_deferred_tool_call()
     streamed_window = _consume_streamed_tool_output(event.payload)
     if streamed_window is not None:
-        _print_tool_renderable(_render_tool_output_window(streamed_window))
-        _print_tool_renderable(_render_streamed_tool_completion(event.payload, ctx))
+        # Merge the completion into the output window head: the exit code and
+        # duration ride the same `tool · bash · output …` line, not a second
+        # near-identical `tool · bash` neighbor. A failure stays loud (error
+        # word + red rule).
+        exit_code = _exit_code_from_text(ctx.result_text)
+        ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
+        status = "ok" if ok else (ctx.status if ctx.status not in ("", "ok") else "error")
+        extra_parts: list[str] = []
+        if exit_code is not None:
+            extra_parts.append(f"exit {exit_code}")
+        duration_ms = event.payload.get("duration_ms")
+        if isinstance(duration_ms, int) and duration_ms > 0:
+            extra_parts.append(f"{duration_ms}ms")
+        extra = f" {GLYPHS['label_sep']} ".join(extra_parts)
+        _print_tool_renderable(_render_tool_output_window(streamed_window, ok=ok, status=status, extra=extra))
         return
     _print_tool_result(ctx)
 
@@ -401,18 +408,40 @@ def _on_tool_invocation_unknown(event: Event) -> None:
     name = str(payload.get("name", "") or "tool")
     risk = str(payload.get("risk", "") or "unknown risk")
     reason = str(payload.get("reason", "") or "tool result is unknown")
+    sep = f" {GLYPHS['label_sep']} "
+    # Name the target: for a crashed write, which file may be partially written
+    # is the audit fact that matters most. The header carries it when present.
+    identifier = _unknown_call_identifier(payload.get("arguments"))
+    label = f"tool{sep}{name}"
+    if identifier:
+        label += f"{sep}{identifier}"
+    label += f"{sep}unknown after crash{sep}{risk}"
     body = Text(
         f"{reason}. This call will not be retried automatically.",
         style="warning",
     )
     get_console().print(
         labeled_block(
-            f"tool {GLYPHS['label_sep']} {name} {GLYPHS['label_sep']} unknown after crash {GLYPHS['label_sep']} {risk}",
+            label,
             body,
             label_style="warning",
             rule_style="left_rule.warning",
         )
     )
+
+
+def _unknown_call_identifier(arguments: Any) -> str:
+    """A short human-facing identifier for a crashed call: the target file for
+    writes, the command for shells. Empty when nothing identifying is present."""
+    if not isinstance(arguments, dict):
+        return ""
+    file_path = arguments.get("file_path")
+    if isinstance(file_path, str) and file_path:
+        return file_path
+    command = arguments.get("command")
+    if isinstance(command, str) and command.strip():
+        return " ".join(command.split())[:80]
+    return ""
 
 
 def _on_policy_decided(event: Event) -> None:
@@ -425,23 +454,15 @@ def _on_policy_decided(event: Event) -> None:
     _flush_read_only_batch()
 
     name = str(event.payload.get("name", "tool"))
-    sep = f" {GLYPHS['label_sep']} "
     if decision == "require_approval" and event.payload.get("auto_approved"):
-        approval_mode = str(event.payload.get("approval_mode", "") or "").replace("_", " ")
-        note = Text()
-        note.append("auto approved", style="warning")
-        if approval_mode:
-            note.append(sep, style="muted")
-            note.append(approval_mode, style="muted")
-        if not flush_deferred_tool_call(note):
-            # No held call block (replay/degenerate paths): standalone trace.
-            line = Text()
-            line.append("policy", style="label.tool")
-            line.append(sep, style="muted")
-            line.append(name, style="label.tool")
-            line.append(sep, style="muted")
-            line.append_text(note)
-            _print_tool_renderable(line)
+        # Auto-approval is success under a mode the user set globally — no
+        # per-call ceremony. Write tools drop the duplicate call head entirely;
+        # everything else commits its call block silently, its result carries
+        # the outcome.
+        if name in _AUTO_APPROVE_DISCARD_CALL:
+            _reset_deferred_call_block()
+        else:
+            flush_deferred_tool_call()
         return
     if decision == "require_approval" and event.payload.get("pending_safety_review"):
         # A safety review runs next; a safe verdict auto-approves with no human
@@ -490,10 +511,11 @@ def _on_safety_reviewed(event: Event) -> None:
     name = str(event.payload.get("name", "") or "tool")
     model = str(event.payload.get("model", "") or "")
     sep = f" {GLYPHS['label_sep']} "
+    # The reviewer actually judged this command, so surface `safe · <model>` —
+    # that verdict is information, not ceremony. The "auto approved" word is
+    # dropped (auto-approval under the user's mode needs no per-call label).
     note = Text()
     note.append("safe", style="success")
-    note.append(sep, style="muted")
-    note.append("auto approved", style="muted")
     if model:
         note.append(sep, style="muted")
         note.append(model, style="muted")
@@ -569,6 +591,11 @@ _tool_output_windows: dict[str, _ToolOutputWindow] = {}
 # ok result carries the approved plan on display_metadata["plan_document"]
 # for the unreviewed path).
 _WRITE_RESULT_SUPPRESS_TOOLS = frozenset({"write_file", "update_file", "exit_plan_mode"})
+# Tools whose pre-execution call head duplicates their result head (both are
+# `tool · <name> · path`). When auto-approved, the held call block is discarded
+# so the completed result renders a single head + diff, not two near-identical
+# lines. Manual approval already collapses via the suppress path.
+_AUTO_APPROVE_DISCARD_CALL = frozenset({"write_file", "update_file"})
 _suppressed_write_result_details: set[str] = set()
 
 
@@ -869,13 +896,29 @@ def _append_tool_output_line(window: _ToolOutputWindow, stream: str, line: str) 
         window.omitted += 1
 
 
-def _render_tool_output_window(window: _ToolOutputWindow) -> RenderableType:
-    return _ToolOutputRenderable(window)
+def _render_tool_output_window(
+    window: _ToolOutputWindow,
+    *,
+    ok: bool = True,
+    status: str = "ok",
+    extra: str = "",
+) -> RenderableType:
+    return _ToolOutputRenderable(window, ok=ok, status=status, extra=extra)
 
 
 class _ToolOutputRenderable:
-    def __init__(self, window: _ToolOutputWindow) -> None:
+    def __init__(
+        self,
+        window: _ToolOutputWindow,
+        *,
+        ok: bool = True,
+        status: str = "ok",
+        extra: str = "",
+    ) -> None:
         self.window = window
+        self.ok = ok
+        self.status = status
+        self.extra = extra
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         body_budget = max(1, _TOOL_OUTPUT_BOX_LINES - _TOOL_OUTPUT_HEADER_LINES)
@@ -890,30 +933,46 @@ class _ToolOutputRenderable:
         output_budget = max(1, body_budget - (1 if omitted else 0))
         shown = rendered.lines[-output_budget:]
 
-        for line in console.render_lines(_tool_output_head(self.window.name, latest=omitted), options, pad=False):
+        rule_style = "left_rule.tool" if self.ok else "left_rule.danger"
+        head = _tool_output_head(
+            self.window.name, latest=omitted, ok=self.ok, status=self.status, extra=self.extra
+        )
+        for line in console.render_lines(head, options, pad=False):
             yield from line
             yield Segment.line()
         yield Segment.line()
         if omitted:
             omitted_line = Text("... earlier output omitted", style="muted")
-            yield from _render_left_rule_segments(console, console.render_lines(omitted_line, body_options, pad=False))
+            yield from _render_left_rule_segments(
+                console, console.render_lines(omitted_line, body_options, pad=False), rule_style
+            )
         if not shown:
             empty_line = Text("(no output yet)", style="muted")
-            yield from _render_left_rule_segments(console, console.render_lines(empty_line, body_options, pad=False))
+            yield from _render_left_rule_segments(
+                console, console.render_lines(empty_line, body_options, pad=False), rule_style
+            )
             return
-        yield from _render_left_rule_segments(console, shown)
+        yield from _render_left_rule_segments(console, shown, rule_style)
 
 
-def _tool_output_head(name: str, *, latest: bool) -> Text:
+def _tool_output_head(name: str, *, latest: bool, ok: bool = True, status: str = "ok", extra: str = "") -> Text:
+    sep = f" {GLYPHS['label_sep']} "
     head = Text()
     head.append("tool", style="label.tool")
-    head.append(f" {GLYPHS['label_sep']} ", style="muted")
+    head.append(sep, style="muted")
     head.append(name, style="label.tool")
-    head.append(f" {GLYPHS['label_sep']} ", style="muted")
+    head.append(sep, style="muted")
     head.append("output", style="label.tool")
     if latest:
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
+        head.append(sep, style="muted")
         head.append("latest 10 lines", style="muted")
+    if not ok:
+        # Failure stays loud even folded into the output head.
+        head.append(sep, style="muted")
+        head.append(status, style="danger")
+    if extra:
+        head.append(sep, style="muted")
+        head.append(extra, style="muted")
     return head
 
 
@@ -972,11 +1031,13 @@ def _tool_output_line_text(stream: str, line: str) -> Text:
     return text
 
 
-def _render_left_rule_segments(console: Console, lines: list[list[Segment]]) -> RenderResult:
-    rule_style = console.get_style("left_rule.tool")
+def _render_left_rule_segments(
+    console: Console, lines: list[list[Segment]], rule_style: str = "left_rule.tool"
+) -> RenderResult:
+    style = console.get_style(rule_style)
     spacer = Segment(" ")
     for line in lines:
-        yield Segment(GLYPHS["left_rule"], rule_style)
+        yield Segment(GLYPHS["left_rule"], style)
         yield spacer
         yield from line
         yield Segment.line()
@@ -985,19 +1046,6 @@ def _render_left_rule_segments(console: Console, lines: list[list[Segment]]) -> 
 def _consume_streamed_tool_output(payload: dict[str, Any]) -> _ToolOutputWindow | None:
     key = _tool_output_key(payload)
     return _tool_output_windows.pop(key, None)
-
-
-def _render_streamed_tool_completion(payload: dict[str, Any], ctx: ToolRenderContext) -> RenderableType:
-    exit_code = _exit_code_from_text(ctx.result_text)
-    ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
-    status = "ok" if ok else (ctx.status or "error")
-    extra_parts: list[str] = []
-    if exit_code is not None:
-        extra_parts.append(f"exit {exit_code}")
-    duration_ms = payload.get("duration_ms")
-    if isinstance(duration_ms, int) and duration_ms > 0:
-        extra_parts.append(f"{duration_ms}ms")
-    return status_line(status, ctx.name, extra=f" {GLYPHS['label_sep']} ".join(extra_parts))
 
 
 def _exit_code_from_text(text: str) -> int | None:

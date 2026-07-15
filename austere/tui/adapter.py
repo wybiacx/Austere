@@ -1251,35 +1251,42 @@ def _print_approval_decision(
     if not approved:
         # The TOOL_DENIED event that follows would only repeat this record.
         suppress_next_denied_trace(invocation.tool_name, invocation.arguments)
+    # A plain approval is silent (the call block is the record; a write's diff
+    # commits below). Only a denial ("canceled") or a safety verdict the human
+    # overrode is loud enough to note.
     note = Text()
-    note.append("accepted" if approved else "canceled", style="success" if approved else "warning")
+    if not approved:
+        note.append("canceled", style="warning")
     review = invocation.safety_review
+    verdict: tuple[str, str] | None = None
     if review is not None:
         if review.unavailable:
-            note.append(sep, style="muted")
-            note.append("safety review unavailable", style="muted")
+            verdict = ("safety review unavailable", "muted")
         elif review.verdict == SafetyVerdict.DANGEROUS:
-            note.append(sep, style="muted")
-            note.append("dangerous", style="danger")
+            verdict = ("dangerous", "danger")
         elif review.verdict == SafetyVerdict.UNCERTAIN:
+            verdict = ("uncertain", "warning")
+    if verdict is not None:
+        if note.plain:
             note.append(sep, style="muted")
-            note.append("uncertain", style="warning")
+        note.append(verdict[0], style=verdict[1])
     if approved and invocation.tool_name in _APPROVAL_RECORD_DETAIL_TOOLS and hold_deferred_call_note(note):
-        # Fast write tools: keep the block held so the completion handler
-        # prints one merged "<call head> · accepted · ok" line instead of two
-        # near-identical neighbors. The reviewed detail commits now.
+        # Fast write tools: keep the block held so the completion handler prints
+        # one merged line (bare call head, no "accepted" ceremony) instead of
+        # two near-identical neighbors. The reviewed detail commits now.
         if not panel_in_scrollback:
             _print_tool_renderable(panel)
         return
     if not flush_deferred_tool_call(note):
         # No held call block (approval requested outside the event flow):
-        # keep a standalone decision record.
+        # keep a standalone decision record when there is anything to say.
         line = Text()
         line.append("approval", style="label.tool")
         line.append(sep, style="muted")
         line.append(invocation.tool_name, style="label.tool")
-        line.append(sep, style="muted")
-        line.append_text(note)
+        if note.plain:
+            line.append(sep, style="muted")
+            line.append_text(note)
         _print_tool_renderable(line)
     if approved and not panel_in_scrollback and invocation.tool_name in _APPROVAL_RECORD_DETAIL_TOOLS:
         _print_tool_renderable(panel)

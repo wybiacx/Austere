@@ -2617,7 +2617,27 @@ def test_runtime_load_marks_started_tool_invocation_unknown_and_clears_pending(t
     assert observation.tool_call_id == "call_1"
     assert observation.result.status == "error"
     assert "may have executed" in observation.result.text
-    assert any(event.kind == EventKind.TOOL_INVOCATION_UNKNOWN for event in runtime.run.events)
+    unknown_event = next(
+        event for event in runtime.run.events if event.kind == EventKind.TOOL_INVOCATION_UNKNOWN
+    )
+    # The durable event carries only the minimal identifier (the command), so
+    # recovery can name the affected target without persisting full arguments.
+    assert unknown_event.payload.get("arguments") == {"command": "touch x"}
+
+
+def test_unknown_event_arguments_keeps_only_minimal_identifier():
+    from austere.app.runtime import _unknown_event_arguments
+
+    # Write payloads are stripped to the target path — content never persisted.
+    assert _unknown_event_arguments({"file_path": "a.py", "content": "x" * 10_000}) == {"file_path": "a.py"}
+    assert _unknown_event_arguments(
+        {"file_path": "a.py", "old_string": "y" * 10_000, "new_string": "z" * 10_000}
+    ) == {"file_path": "a.py"}
+    # Commands are normalized and truncated for display.
+    assert _unknown_event_arguments({"command": "  make    test  "}) == {"command": "make test"}
+    assert _unknown_event_arguments({"command": "a" * 200}) == {"command": "a" * 80}
+    # Nothing identifying → empty payload, not an error.
+    assert _unknown_event_arguments({"expression": "2+2"}) == {}
 
 
 def test_runtime_load_uses_file_tool_invocation_journal_for_file_run_store(tmp_path):

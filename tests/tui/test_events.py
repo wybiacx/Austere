@@ -279,12 +279,96 @@ def test_streamed_tool_completion_does_not_repeat_full_output(recording_console)
     )
 
     out = recording_console.export_text()
-    assert "tool · bash · ok · exit 0 · 12ms" in out
-    assert "tool · bash · output\n  \n  ▎ hello" in out
+    # The completion folds into the output head: one line, not a second neighbor.
+    assert "tool · bash · output · exit 0 · 12ms" in out
+    assert "▎ hello" in out
+    assert out.count("tool · bash") == 1
     assert "latest 10 lines" not in out
     assert "hello" in out
     assert out.count("hello") == 1
     assert "invocation:invocation_1" not in events_module._tool_output_windows
+
+
+def test_streamed_tool_completion_failure_stays_loud_in_merged_head(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_2",
+            tool_call_id="call_2",
+            stream="stdout",
+            text="boom\n",
+            sequence=1,
+        )
+    )
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_2",
+            tool_call_id="call_2",
+            arguments={"command": "false"},
+            status="ok",
+            text="boom\n[exit code: 1]",
+            duration_ms=5,
+        )
+    )
+    out = recording_console.export_text()
+    # A non-zero exit folded into the output head reads as "error", never "ok".
+    assert "tool · bash · output · error · exit 1 · 5ms" in out
+    assert out.count("tool · bash") == 1
+
+
+def test_tool_invocation_unknown_names_target_file(recording_console):
+    # A crashed auto-approved write drops its call block; the unknown-after-crash
+    # line must still name which file may be partially written.
+    on_event_v2(
+        _event(
+            EventKind.TOOL_INVOCATION_UNKNOWN,
+            node_id="tools",
+            name="write_file",
+            arguments={"file_path": "/ws/important.py", "content": "x" * 999},
+            risk="writes_fs",
+            reason="tool may have executed, but the result was not persisted before the crash",
+        )
+    )
+    out = recording_console.export_text()
+    assert "tool · write_file · /ws/important.py · unknown after crash · writes_fs" in out
+    assert "retried" in out
+    # The full content is not dumped into the audit line.
+    assert "xxxx" not in out
+
+
+def test_tool_invocation_unknown_names_command_for_shell(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_INVOCATION_UNKNOWN,
+            node_id="tools",
+            name="bash",
+            arguments={"command": "rm -rf build && make"},
+            risk="runs_code",
+            reason="tool may have executed, but the result was not persisted before the crash",
+        )
+    )
+    out = recording_console.export_text()
+    assert "tool · bash · rm -rf build && make · unknown after crash · runs_code" in out
+
+
+def test_tool_invocation_unknown_without_arguments_stays_bare(recording_console):
+    # Legacy events with no arguments still render (no identifier segment).
+    on_event_v2(
+        _event(
+            EventKind.TOOL_INVOCATION_UNKNOWN,
+            node_id="tools",
+            name="write_file",
+            risk="writes_fs",
+            reason="tool result is unknown",
+        )
+    )
+    out = recording_console.export_text()
+    assert "tool · write_file · unknown after crash · writes_fs" in out
 
 
 def test_tool_output_rendered_box_caps_wrapped_visual_lines(recording_console):
@@ -911,19 +995,26 @@ def test_policy_decided_require_approval_is_silent(recording_console):
     assert recording_console.export_text() == ""
 
 
-def test_policy_decided_auto_approved_renders_short_status(recording_console):
+def test_policy_decided_auto_approved_flushes_call_block_silently(recording_console):
+    # Non-write auto-approval commits the call block with no "auto approved"
+    # ceremony — the mode is a global the user set, not a per-call event.
+    args = {"command": "ls", "description": "list"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments=args))
     on_event_v2(
         _event(
             EventKind.POLICY_DECIDED,
+            node_id="tools",
             decision="require_approval",
-            name="write_file",
+            name="bash",
             auto_approved=True,
             approval_mode="fs_auto",
             reason="state changes and code execution need approval",
         )
     )
     out = recording_console.export_text()
-    assert "policy · write_file · auto approved · fs auto" in out
+    assert "tool · bash" in out
+    assert "ls" in out
+    assert "auto approved" not in out
     assert "review required" not in out
     assert "state changes and code execution need approval" not in out
 
@@ -973,13 +1064,13 @@ def test_safe_by_review_event_sequence_never_prints_review_required(recording_co
         )
     )
     out = recording_console.export_text()
-    assert "safety · bash · safe · auto approved · mini-model" in out
+    assert "safety · bash · safe · mini-model" in out
     assert "review required" not in out
     # Verdict clears the transient spinner status.
     assert v2_display.get_display().status_line() is None
 
 
-def test_safety_reviewed_safe_renders_auto_approved_line(recording_console):
+def test_safety_reviewed_safe_renders_safe_line(recording_console):
     on_event_v2(
         _event(
             EventKind.SAFETY_REVIEWED,
@@ -991,7 +1082,7 @@ def test_safety_reviewed_safe_renders_auto_approved_line(recording_console):
         )
     )
     out = recording_console.export_text()
-    assert "safety · bash · safe · auto approved · mini-model" in out
+    assert "safety · bash · safe · mini-model" in out
 
 
 def test_safety_verdict_line_packs_against_tool_head(recording_console):
@@ -1262,7 +1353,7 @@ def test_compact_tool_line_then_block_gets_a_blank(recording_console):
     assert bash_line == tool_line + 2
 
 
-def test_auto_approved_note_merges_into_deferred_call_head(recording_console):
+def test_auto_approved_write_renders_single_head_not_duplicate(recording_console):
     args = {"file_path": "x.py", "content": "body"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="write_file", arguments=args))
     assert recording_console.export_text() == ""
@@ -1276,8 +1367,22 @@ def test_auto_approved_note_merges_into_deferred_call_head(recording_console):
             approval_mode="fs_auto",
         )
     )
+    # Auto-approval is silent: the duplicate pre-execution call head is discarded.
+    assert recording_console.export_text() == ""
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="write_file",
+            arguments=args,
+            status="ok",
+            text="wrote",
+        )
+    )
     out = recording_console.export_text()
-    assert "tool · write_file · x.py · auto approved · fs auto" in out
+    # Exactly one head + content, no duplicate line and no "auto approved" ceremony.
+    assert out.count("tool · write_file · x.py") == 1
+    assert "auto approved" not in out
     assert "policy ·" not in out
 
 
@@ -1309,7 +1414,8 @@ def test_safe_verdict_merges_into_deferred_call_head(recording_console):
     )
     out = recording_console.export_text()
     head_line = next(line for line in out.splitlines() if "tool · bash" in line)
-    assert "safe · auto approved · mini-model" in head_line
+    assert "safe · mini-model" in head_line
+    assert "auto approved" not in head_line
     assert "safety · bash" not in out
     assert "uv run pytest -q" in out
 

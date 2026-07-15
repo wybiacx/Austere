@@ -22,6 +22,7 @@ from rich.text import Text
 from austere.core.tools.implementations.plan_mode import PLAN_URI_PREFIX
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui.layout import (
+    info_line,
     key_value_lines,
     left_ruled,
     status_line,
@@ -249,10 +250,12 @@ class WriteFileRenderer(ToolRenderer):
         return str(ctx.arguments_for_display.get("file_path", "") or "")
 
     def render_result(self, ctx):
-        if ctx.status != "ok":
-            return _result_block("write_file", ctx.status, ctx.result_text, kind="error")
         path = str(ctx.arguments_for_display.get("file_path", "?"))
-        head = status_line("ok", "write_file", extra=path)
+        if ctx.status != "ok":
+            # Carry the path on failure too: an auto-approved write drops its call
+            # block, so this error head is the only place the target file appears.
+            return _result_block("write_file", ctx.status, ctx.result_text, extra=path, kind="error")
+        head = info_line("write_file", extra=path)
         # Overwriting an existing file: the completed event carries the execution
         # -time diff (result.display_diff), so show the compact diff instead of
         # the whole new file. A new file has no "before" (empty display_diff), so
@@ -313,14 +316,16 @@ class UpdateFileRenderer(ToolRenderer):
         return str(ctx.arguments_for_display.get("file_path", "") or "")
 
     def render_result(self, ctx):
-        if ctx.status != "ok":
-            return _result_block("update_file", ctx.status, ctx.result_text, kind="error")
         path = str(ctx.arguments_for_display.get("file_path", "?"))
+        if ctx.status != "ok":
+            # Carry the path on failure too: an auto-approved update drops its call
+            # block, so this error head is the only place the target file appears.
+            return _result_block("update_file", ctx.status, ctx.result_text, extra=path, kind="error")
         # The result text is diff-less now; the execution-time diff rides the
         # completed event as result.display_diff, so live and replay both show it.
         # After a human approval the result detail is suppressed to a status line
         # (the approval panel already showed the diff).
-        head = status_line("ok", "update_file", extra=path)
+        head = info_line("update_file", extra=path)
         if not ctx.display_diff:
             return head
         return Group(
@@ -398,7 +403,7 @@ class RunBashRenderer(ToolRenderer):
         ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
         kind = "ok" if ok else "error"
         extra = f"exit {exit_code}" if exit_code is not None else ""
-        status = "ok" if ok else (ctx.status or "error")
+        status = "ok" if ok else (ctx.status if ctx.status not in ("", "ok") else "error")
         return _result_block(ctx.name, status, body_text, extra=extra, kind=kind, lang="bash", tail=True)
 
 
@@ -420,7 +425,7 @@ class ShellRenderer(RunBashRenderer):
         ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
         kind = "ok" if ok else "error"
         extra = f"exit {exit_code}" if exit_code is not None else ""
-        status = "ok" if ok else (ctx.status or "error")
+        status = "ok" if ok else (ctx.status if ctx.status not in ("", "ok") else "error")
         return _result_block(ctx.name, status, body_text, extra=extra, kind=kind, lang="powershell", tail=True)
 
 
@@ -471,7 +476,7 @@ class CalculatorRenderer(ToolRenderer):
     def render_result(self, ctx):
         if _is_error_result(ctx):
             return _safe_error_block(ctx.name or self.name, ctx)
-        return status_line("ok", ctx.name or self.name, extra=_compact_text(ctx.result_text.strip() or "(empty)"))
+        return info_line(ctx.name or self.name, extra=_compact_text(ctx.result_text.strip() or "(empty)"))
 
 
 class CalculateAliasRenderer(CalculatorRenderer):
@@ -491,7 +496,7 @@ class GetCurrentTimeRenderer(ToolRenderer):
     def render_result(self, ctx):
         if _is_error_result(ctx):
             return _safe_error_block("get_current_time", ctx)
-        return status_line("ok", "get_current_time", extra=ctx.result_text.strip())
+        return info_line("get_current_time", extra=ctx.result_text.strip())
 
 
 class TextCountRenderer(ToolRenderer):
@@ -518,7 +523,7 @@ class TextCountRenderer(ToolRenderer):
         ]
         if "substring_occurrences" in data:
             parts.append(f"substring {data.get('substring_occurrences', 0)}")
-        return status_line("ok", "text_count", extra=f" {GLYPHS['label_sep']} ".join(parts))
+        return info_line("text_count", extra=f" {GLYPHS['label_sep']} ".join(parts))
 
 
 class DateMathRenderer(ToolRenderer):
@@ -547,7 +552,7 @@ class DateMathRenderer(ToolRenderer):
             extra = f"{data.get('date', '')} {GLYPHS['label_sep']} {data.get('weekday', '')}"
         else:
             extra = _compact_text(ctx.result_text)
-        return status_line("ok", "date_math", extra=extra.strip())
+        return info_line("date_math", extra=extra.strip())
 
 
 class HashTextRenderer(ToolRenderer):
@@ -567,7 +572,7 @@ class HashTextRenderer(ToolRenderer):
         algorithm = str(data.get("algorithm", "") or "")
         byte_count = data.get("bytes", 0)
         digest = str(data.get("hex", "") or "")
-        head = status_line("ok", "hash_text", extra=f"{algorithm} {GLYPHS['label_sep']} {byte_count} bytes")
+        head = info_line("hash_text", extra=f"{algorithm} {GLYPHS['label_sep']} {byte_count} bytes")
         body = Text(f"  {digest}", style="accent") if digest else Text("")
         return Group(head, body) if digest else head
 
@@ -595,7 +600,7 @@ class JsonParseRenderer(ToolRenderer):
         extra = json_type
         if path:
             extra = f"{extra} {GLYPHS['label_sep']} {path}"
-        head = status_line("ok", "json_parse", extra=extra)
+        head = info_line("json_parse", extra=extra)
         value_text = _json_value_summary(value)
         return Group(head, Text(f"  value {GLYPHS['label_sep']} {value_text}", style="muted"))
 
@@ -623,7 +628,7 @@ class RegexMatchRenderer(ToolRenderer):
         extra = "no matches" if not matched else f"{count} match{'es' if count != 1 else ''}"
         if truncated:
             extra = f"{extra} {GLYPHS['label_sep']} truncated"
-        head = status_line("ok", "regex_match", extra=extra)
+        head = info_line("regex_match", extra=extra)
         matches = data.get("matches")
         if not isinstance(matches, list) or not matches:
             return head
@@ -663,7 +668,7 @@ class WebSearchRenderer(ToolRenderer):
         answer, results = summary
         result_count = len(results)
         extra = f"{result_count} result{'s' if result_count != 1 else ''}"
-        head = status_line("ok", "web_search", extra=extra)
+        head = info_line("web_search", extra=extra)
         body = Text()
         if answer:
             body.append(f"  answer {GLYPHS['label_sep']} ", style="label.tool")
@@ -708,7 +713,7 @@ class WebFetchRenderer(ToolRenderer):
         extra_parts = [part for part in (status, f"extracted {characters} chars" if characters else "") if part]
         if content_truncated:
             extra_parts.append("content truncated")
-        head = status_line("ok", "web_fetch", extra=f" {GLYPHS['label_sep']} ".join(extra_parts))
+        head = info_line("web_fetch", extra=f" {GLYPHS['label_sep']} ".join(extra_parts))
 
         body = Text()
         final_url = summary.get("Final URL", "")
@@ -825,11 +830,11 @@ class SkillRenderer(ToolRenderer):
         return _tool_head("skill", str(ctx.arguments.get("name", "") or "?"))
 
     def render_result(self, ctx):
+        # Loading a skill succeeds silently — the call block already named it,
+        # and its manual body belongs to the model's context, not the transcript.
         if _is_error_result(ctx):
             return _safe_error_block("skill", ctx)
-        skill_name = str(ctx.arguments.get("name", "") or "?")
-        lines = len((ctx.result_text or "").splitlines())
-        return status_line("ok", "skill", extra=f"{skill_name} {GLYPHS['label_sep']} {lines} lines loaded")
+        return None
 
 
 class EnterPlanModeRenderer(ToolRenderer):
@@ -860,23 +865,23 @@ def _plan_uri_from_result(result_text: str | None) -> str:
 
 
 class WritePlanRenderer(ToolRenderer):
-    """Plan drafting stays quiet: one status line per revision. The revision
-    diff still rides display_diff into persistence (audit, other frontends),
-    but the review surface is the exit_plan_mode panel — re-rendering every
-    intermediate diff would just repeat the document the panel shows."""
+    """Plan drafting succeeds silently: the call block names the target file and
+    the review surface is the exit_plan_mode approval panel. The revision diff
+    still rides display_diff into persistence (audit, other frontends), but
+    re-rendering it here would just repeat what the panel shows."""
 
     name = "write_plan"
 
     def render_call(self, ctx):
-        # The specific file lands in the result line (the ok text carries the
-        # full URI); the call head shows the agent-chosen name when present.
+        # The call head shows the agent-chosen name when present, else the
+        # namespace prefix — the specific URI is not echoed on success.
         name = str(ctx.arguments.get("name", "") or "")
         return _tool_head(self.name, name or PLAN_URI_PREFIX)
 
     def render_result(self, ctx):
         if ctx.status != "ok":
             return _result_block(self.name, ctx.status or "error", ctx.result_text, kind="error")
-        return status_line("ok", self.name, extra=_plan_uri_from_result(ctx.result_text))
+        return None
 
 
 class UpdatePlanRenderer(WritePlanRenderer):
@@ -916,7 +921,7 @@ class ExitPlanModeRenderer(ToolRenderer):
 
     def render_result(self, ctx):
         if ctx.status == "ok":
-            head = status_line("ok", "exit_plan_mode", extra="plan approved · executing")
+            head = info_line("exit_plan_mode", extra="plan approved · executing")
             plan_document = ctx.display_metadata.get("plan_document")
             if not isinstance(plan_document, str) or not plan_document.strip():
                 return head
@@ -953,7 +958,7 @@ class AskUserQuestionRenderer(ToolRenderer):
             if line.startswith("- ") and ":" in line
         ]
         extra = _compact_text("；".join(answer for answer in answers if answer), 110) or "answered"
-        return status_line("ok", "ask_user_question", extra=extra)
+        return info_line("ask_user_question", extra=extra)
 
 
 class _TaskToolRenderer(ToolRenderer):
@@ -1152,10 +1157,10 @@ def _result_block(
     kind: str = "ok",
     lang: str | None = None,
     tail: bool = False,
-) -> RenderableType:
+) -> RenderableType | None:
     """`tail=True` keeps the LAST preview lines — execution output (test
     summaries, tracebacks) puts the interesting part at the end."""
-    head = status_line(status, name, extra=extra)
+    head = info_line(name, extra=extra) if kind == "ok" else status_line(status, name, extra=extra)
     body_lines = (text or "").splitlines() or [""]
     preview = body_lines[-_RESULT_PREVIEW_LINES:] if tail else body_lines[:_RESULT_PREVIEW_LINES]
     omitted = len(body_lines) - len(preview)
@@ -1166,7 +1171,9 @@ def _result_block(
     }.get(kind, "left_rule.tool")
 
     if not preview or all(not line.strip() for line in preview):
-        return head
+        # Success with no output is silent (like a shell); an error head still
+        # shows so a failure is never swallowed.
+        return None if kind == "ok" else head
 
     body_text = "\n".join(preview)
     if lang and kind == "ok":
