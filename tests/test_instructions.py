@@ -409,3 +409,39 @@ def test_sandbox_git_instruction_line_is_platform_accurate(tmp_path, monkeypatch
     assert "Git metadata (.git) is read-only in the sandbox" in linux
     assert "creating a new repo (git init/clone) works in-sandbox" in linux
     assert "also fails" not in linux
+
+
+def test_runtime_instruction_sources_list_extra_sandbox_writable_roots(tmp_path):
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    sources = runtime_instruction_sources(
+        cwd=tmp_path,
+        external_mcp_enabled=False,
+        tool_mode="sandbox",
+        workspaces=[tmp_path],
+        minimal_env=False,
+        sandbox_writable=[str(extra)],
+        execution_tools_enabled=True,
+    )
+
+    rendered = "\n".join(source.content for source in sources)
+
+    assert f"the extra writable roots ({extra})" in rendered
+    assert "writes are limited to the workspace roots, the extra writable roots" in rendered
+
+
+def test_runtime_instruction_sources_omit_extra_writable_clause_when_empty(tmp_path):
+    sources = runtime_instruction_sources(
+        cwd=tmp_path,
+        external_mcp_enabled=False,
+        tool_mode="sandbox",
+        workspaces=[tmp_path],
+        minimal_env=False,
+        sandbox_writable=[],
+        execution_tools_enabled=True,
+    )
+
+    rendered = "\n".join(source.content for source in sources)
+
+    assert "extra writable roots" not in rendered
+    assert "writes are limited to the workspace roots and /tmp" in rendered

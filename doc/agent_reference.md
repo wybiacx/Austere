@@ -606,7 +606,32 @@ readable, writes are confined to the workspace roots plus the per-call runtime
 dir, `/tmp`, and `/var/tmp` (shared scratch space many programs hardcode instead
 of honoring TMPDIR); on macOS the per-user Darwin temp/cache dirs (`/var/folders/.../{T,C}`)
 are also writable because the Xcode toolchain (xcrun, and the git/cc shims that
-call it) hardcodes them via confstr, bypassing TMPDIR/XDG. Network is NOT
+call it) hardcodes them via confstr, bypassing TMPDIR/XDG. Users can widen the
+write boundary with extra writable roots — setting.json `sandbox.writable` or
+`--sandbox-writable` (comma-separated; the CLI value overrides the file list as
+a whole, an explicit empty value clears it; host mode ignores them with a
+warning). Entries are validated fail-closed at startup
+(`shell/writable_paths.py`, invoked from `_apply_config`): they must be existing
+directories, are expanduser+realpath normalized and deduplicated, and all
+comparisons are filesystem-identity aware (`(st_dev, st_ino)`, not string
+prefixes) so a case-insensitive alias (`~/.SSH` on macOS) or a symlink cannot
+slip a denied target past. A hard deny-list refuses `/`, the home directory and
+any of its ancestors, and `/etc` / the credential dirs `~/.ssh`, `~/.aws`,
+`~/.gnupg` in EITHER ancestor/descendant direction — so opening macOS
+`/private` (which contains `/private/etc`) is refused, not just `/etc` and its
+descendants. A TOCTOU guard additionally refuses any root whose PARENT is
+itself sandbox-writable (a workspace root, or a scratch area from
+`_sandbox_scratch_areas`: `/tmp`, `/var/tmp`, the Darwin temp/cache dirs): a
+writable parent would let a sandboxed command `rm root && ln -s / root`, and the
+next command's per-call realpath would follow the link and widen the sandbox to
+`/` with no `sandbox=false`. A root whose parent is read-only (the meaningful
+case — `~/.gradle`, `/opt/cache`) cannot be replaced in place and passes.
+Accepted roots are treated
+like workspace roots: git-metadata discovery, the Seatbelt structural `.git`
+regex, the symlinked-`.git` fail-closed guard, and the rm root-deletion guard
+all cover them. They widen only the shell sandbox — the filesystem tools'
+workspace scope (and its out-of-scope DANGEROUS escalation) is unchanged.
+Network is NOT
 isolated in this layer — the sandbox shares the host
 network namespace so a coding agent can reach host 127.0.0.1 services (dev
 servers, DBs, proxies); external hosts are reachable too. Controlled network (a
@@ -663,13 +688,48 @@ in-sandbox agent).
 host access and has no sandbox-compatible alternative, `sandbox=false` requests
 to run that one command outside the sandbox (for example, to write outside the
 workspace, modify Git metadata, install global tools, or touch user/system
-state). It must not be used merely for convenience or to bypass an unexplained
-failure. It resolves to `DANGEROUS` (manual approval, danger-styled; `auto` mode
+state). A sandboxed command failing with permission/read-only errors on paths
+outside the workspace IS a sandbox write denial — that qualifies as genuinely
+requiring host access; the schema tells the model to ignore permission-repair
+suggestions in the failing tool's own output (sudo/chown/chmod). It must not be
+used merely for convenience or to bypass a failure not caused by the sandbox.
+It resolves to `DANGEROUS` (manual approval, danger-styled; `auto` mode
 still auto-approves) and can never be
 LLM-safe-auto — `_should_safety_review` skips the reviewer for `sandbox=false`,
 so an escape can never be waved through as `safe`. The `sandbox` argument is a
 real tool parameter (not resolver-only), so it reaches the toolset rather than
 being stripped before invocation.
+
+When a sandboxed foreground bash command exits non-zero and its raw
+(pre-truncation) output matches a write-denial signature (permission denied /
+operation not permitted / read-only file system / EACCES / EPERM / EROFS,
+case-insensitive; `shell/runner.py::detect_sandbox_denial`), the result comes
+back as a `ToolResult` with `data["sandbox_denial_suspected"] = true` and a
+`[sandbox hint]` appended after the truncation cap. The marker is persisted
+with the observation and journal (audit-visible) but never projected into LLM
+messages — the model sees only the hint, which sits directly next to the error
+where it can outweigh the failing tool's own misdiagnosis (npm's `sudo chown`
+advice, etc.). When the output exceeds the 50k context cap, `ToolResultPreparer`
+re-appends the hint after the truncation notice (so it survives head-truncation
+as visible text) and keeps the marker on the JOURNAL projection even though the
+rest of `data` is dropped, so the persisted audit record stays truthful; the
+context projection drops `data` as usual (the LLM projection never reads it).
+Detection runs only for runs actually wrapped by the sandbox (never host mode,
+`sandbox=false` escapes, background tasks, or timeouts).
+
+The hint is the whole escalation mechanism: the MODEL, having read the
+failure and the hint side by side, re-issues the command itself with
+`sandbox=false` as an ordinary new tool call — new tool_call_id, new
+invocation, the unchanged DANGEROUS approval panel (which carries the
+agent's own `explanation` for why host access is needed). The harness never
+rewrites tool arguments or initiates an escape on the agent's behalf, so
+the observation an agent receives always corresponds to the arguments it
+gave. Under `auto` the model's escape auto-approves — the documented
+full-auto semantics. Recovery needs no special handling: one tool_call is
+one invocation is one observation. CANCELED journal records (a user stop
+mid-batch) replay on load as a batch stop — remaining same-batch pending
+calls are skipped with cancel observations, mirroring the live path's
+`_cancel_remaining` — and never mark the run done.
 
 The bash/shell command blocklist keeps only the hard red line: irreversible
 disk/boot destruction, privilege escalation, fork bombs, mount/chroot, and
@@ -693,7 +753,9 @@ throwaway dir, which broke `git` identity, `rustup` default-toolchain lookup,
 etc. The OS sandbox still denies writes under the real home, so a tool that must
 write there (`cargo` fetching crates, `rustup` installing a toolchain, a
 first-run tool writing `~/.config`) fails and needs `sandbox=false`/host — a
-deliberate trade-off. Only the write-hot cache (`XDG_CACHE_HOME`) and
+deliberate trade-off. Only the write-hot caches (`XDG_CACHE_HOME`, plus the
+non-XDG npm/yarn caches via `npm_config_cache`/`YARN_CACHE_FOLDER` — pure
+regenerable data, config stays in `~/.npmrc`) and
 `TMPDIR`-class variables are redirected into the writable runtime dir;
 `XDG_CONFIG_HOME`/`XDG_DATA_HOME` keep their real-home values so config reads hit
 the real files. This opens no new read exposure (`cat ~/.ssh/id_rsa` was already

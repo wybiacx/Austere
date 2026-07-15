@@ -133,6 +133,7 @@ uv run --project path/to/Austere austere
 ```bash
 --tool-mode host|sandbox          # 内建工具模式，默认 host（workspace = 当前目录）
 --workspace /foo,/bar             # 自定义 workspace（host/sandbox 通用）
+--sandbox-writable ~/.gradle,/opt/cache # sandbox 模式额外可写目录（逗号分隔，仅 sandbox 生效）
 --mcp-config config/mcp.local.json # 追加外部 MCP（stdio + streamable-http + SSE）
 --no-memory                       # 关闭 austere://memory 资源与 memory 指令注入
 --no-auto-plan                    # 关闭 agent 经 enter_plan_mode 自主进入 plan 模式（/plan、@planner 不受影响）
@@ -155,7 +156,7 @@ host 模式默认启用：
 - **safe / skill / task** — `web_search`；按需加载 skill 指令手册；每 run 任务列表。
 - **plan** — `enter_plan_mode`（agent 自主进入，`--no-auto-plan` 可关）与 plan 模式专属的 `write_plan` / `update_plan` / `exit_plan_mode`：在 `austere://plans/<name>.md` 起草修订计划并经审批出口提交，普通 ReAct 上下文不会列出后三者。
 
-`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认人工审批。bash sandbox 使用 OS 沙箱（macOS Seatbelt / Linux bubblewrap）：workspace + `/tmp` + `/var/tmp`（macOS 另含每用户 Darwin 临时/缓存目录）可写、其余只读；HOME 采用「读真实、写沙箱」策略——可读到宿主真实的 git/cargo/rustup 等配置，写入仍被拦在沙箱内；网络不隔离（本地 127.0.0.1 服务与外部主机都可达，受控网络留待后续）；主机无可用后端时直接退出（fail-closed，不静默降级）。Windows `shell` 只支持 host 模式。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现但不进默认工具集，需要时在代码中显式 `build_local_provider(enabled_tools=...)`。
+`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认人工审批。bash sandbox 使用 OS 沙箱（macOS Seatbelt / Linux bubblewrap）：workspace + `/tmp` + `/var/tmp`（macOS 另含每用户 Darwin 临时/缓存目录）可写、其余只读；额外可写目录经 setting.json `sandbox.writable` 或 `--sandbox-writable` 配置（按 workspace root 对待，启动时 fail-closed 校验）。HOME 采用「读真实、写沙箱」策略——可读到宿主真实的 git/cargo/rustup 等配置，写入仍被拦在沙箱内（npm/yarn 缓存经 `npm_config_cache`/`YARN_CACHE_FOLDER` 重定向到 runtime 目录，故装包可在沙箱内跑）；网络不隔离（本地 127.0.0.1 服务与外部主机都可达，受控网络留待后续）；主机无可用后端时直接退出（fail-closed，不静默降级）。Windows `shell` 只支持 host 模式。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现但不进默认工具集，需要时在代码中显式 `build_local_provider(enabled_tools=...)`。
 
 > 命令 blocklist **不是安全边界**。host 模式没有 OS 隔离，真正的防线是逐条人工审批。
 
@@ -190,7 +191,7 @@ async with austere.Client(workspace="./my-project", provider="deepseek") as clie
     second = await client.ask("继续看测试覆盖")
 ```
 
-SDK 默认不加载 `.env`（需要时传 `env_file=".env"`），但默认读取 `~/.austere/setting.json`（`read_settings=False` 关闭，`settings_file=...` 重定向）。`provider` 默认 `None`（跟随 `active`，否则 deepseek），`compact_threshold` 默认 `None`（跟随文件，否则 0.9），`approval` 默认 `"deny"`（高风险工具被拒绝，可用 `"fs_auto"` / `"fs_auto_safety"` / `"auto"` 放宽；`fs_auto_safety` 下 LLM 审查判定 safe 的 bash/shell 命令可无人值守执行，uncertain/dangerous 落到 deny port 被拒）。可选 `tool_selection=ToolSelection(...)`（按工具名或风险级白/黑名单）在 listing 层裁剪工具面——被裁掉的工具不进 LLM 列表；无人值守场景常用它去掉 `ask_user_question`（`USER_INPUT` 风险即使 `approval="auto"` 也不跳过，留着会让 run 卡住）。result types（`AskResult` / `SDKMessage` / `SDKToolCall` / `SDKArtifact` / `SDKUsage`）与错误类型见 [`doc/agent_reference.md`](doc/agent_reference.md#sdk-api)。
+SDK 默认不加载 `.env`（需要时传 `env_file=".env"`），但默认读取 `~/.austere/setting.json`（`read_settings=False` 关闭，`settings_file=...` 重定向）。`provider` 默认 `None`（跟随 `active`，否则 deepseek），`compact_threshold` 默认 `None`（跟随文件，否则 0.9），`approval` 默认 `"deny"`（高风险工具被拒绝，可用 `"fs_auto"` / `"fs_auto_safety"` / `"auto"` 放宽；`fs_auto_safety` 下 LLM 审查判定 safe 的 bash/shell 命令可无人值守执行，uncertain/dangerous 落到 deny port 被拒）。可选 `sandbox_writable=[...]`（sandbox 模式额外可写目录，`None` 跟随文件）与 `tool_selection=ToolSelection(...)`（按工具名或风险级白/黑名单）在 listing 层裁剪工具面——被裁掉的工具不进 LLM 列表；无人值守场景常用它去掉 `ask_user_question`（`USER_INPUT` 风险即使 `approval="auto"` 也不跳过，留着会让 run 卡住）。result types（`AskResult` / `SDKMessage` / `SDKToolCall` / `SDKArtifact` / `SDKUsage`）与错误类型见 [`doc/agent_reference.md`](doc/agent_reference.md#sdk-api)。
 
 ## 构建平台 wheel
 
@@ -243,5 +244,5 @@ austere/
 - resume 是 node-boundary 粒度，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续。headless 场景用户问题默认 denied、plan review 默认 denied（未审阅的计划不执行，plan 模式保持激活）。
 - rollback 只能精确撤销 first-party filesystem `write_file` / `update_file` 的 workspace mutation；执行命令、网络、危险工具或第三方写入只提示为 unknown side effects。
 - 工具调用 journal 能区分未开始 / 已完成未写入 memory / 已开始结果未知的调用，避免自动重试 unknown 调用，但不保证外部副作用 exactly-once。
-- bash sandbox 通过 OS 沙箱（macOS Seatbelt / Linux bubblewrap）限制写入范围（workspace + runtime 目录 + `/tmp` + `/var/tmp`，macOS 另含每用户 Darwin 临时/缓存目录），全盘仍可读，HOME 采用「读真实、写沙箱」策略（可读宿主真实 git/cargo/rustup 等配置，写入被拦在沙箱内），网络不隔离（本地 127.0.0.1 与外部均可达），也不做 execution workspace 路径守卫；host 模式无 OS 隔离，安全依赖人工审批。Windows `shell` 只支持 host 模式。
+- bash sandbox 通过 OS 沙箱（macOS Seatbelt / Linux bubblewrap）限制写入范围（workspace + runtime 目录 + `/tmp` + `/var/tmp`，macOS 另含每用户 Darwin 临时/缓存目录，以及配置的额外可写根），全盘仍可读，HOME 采用「读真实、写沙箱」策略（可读宿主真实 git/cargo/rustup 等配置，写入被拦在沙箱内），网络不隔离（本地 127.0.0.1 与外部均可达），也不做 execution workspace 路径守卫；host 模式无 OS 隔离，安全依赖人工审批。Windows `shell` 只支持 host 模式。
 - 执行工具没有安全边界：不可信任务请使用 sandbox 模式并保持人工审批。

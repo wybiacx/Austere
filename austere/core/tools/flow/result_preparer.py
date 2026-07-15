@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.provider import OutputPersistenceKind
 from austere.core.tools.contracts.result import OutputTruncation, PersistedToolOutput, ToolResult
+from austere.core.tools.implementations.shell.runner import SANDBOX_DENIAL_DATA_KEY, SANDBOX_DENIAL_HINT
 
 if TYPE_CHECKING:
     from austere.core.persistence.tool_outputs import ToolOutputStore
@@ -112,8 +113,20 @@ class ToolResultPreparer:
             line=line,
             column=column,
         )
+        # A sandbox write-denial hint is appended at the END of the raw output,
+        # so head-truncation would drop it exactly when the model most needs the
+        # "this is the sandbox denying the write, use sandbox=false" guidance.
+        # Re-append it after the truncation notice so it survives as visible
+        # text for the model, and keep the machine-readable marker on the
+        # JOURNAL projection so the persisted audit record stays truthful (the
+        # context projection drops data as usual — the LLM projection never
+        # reads it). Only the marker is preserved, not any other (large) data.
+        journal_data = None
+        if isinstance(result.data, dict) and result.data.get(SANDBOX_DENIAL_DATA_KEY) is True:
+            visible_text = f"{visible_text}\n{SANDBOX_DENIAL_HINT}"
+            journal_data = {SANDBOX_DENIAL_DATA_KEY: True}
         context_result = replace(result, text=visible_text, data=None, output=output)
-        journal_result = replace(result, text=visible_text, data=None, output=output)
+        journal_result = replace(result, text=visible_text, data=journal_data, output=output)
         return context_result, journal_result
 
     def _prepare_web_fetch_result(

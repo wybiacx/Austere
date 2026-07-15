@@ -16,6 +16,11 @@ from dataclasses import dataclass, field
 class _ExecutionState:
     mode: str = "sandbox"
     workspace: list[str] = field(default_factory=list)
+    # User-configured extra sandbox-writable roots, realpath-normalized at
+    # configure time and treated like workspace roots by the sandbox spec
+    # (git-metadata protection, symlink guard, rm-target guard). Always empty
+    # in host mode; ignored on Windows (no sandbox mode).
+    sandbox_writable: list[str] = field(default_factory=list)
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
     # Windows shell backend selection (auto/powershell/cmd); ignored on POSIX.

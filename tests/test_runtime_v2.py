@@ -3396,3 +3396,54 @@ def test_runtime_load_does_not_replay_historical_missing_denial_for_current_pend
     assert runtime.can_resume() is True
     tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert [(item.content.tool_call_id, item.metadata.step_id) for item in tool_items] == [("call_1", "old_step")]
+
+
+def test_runtime_load_replays_batch_stop_for_canceled_invocation(tmp_path):
+    # A user stop mid-batch journals the in-flight call as CANCELED; the live
+    # path cancels the remaining calls without journaling them. On
+    # crash-before-autosave recovery must replay that promise — restore the
+    # cancel observation, skip the remaining same-batch calls, and keep the
+    # run resumable (never marked done).
+    store = SQLiteRunStore(tmp_path / "runs")
+    run_id = "run_canceled_batch"
+    run = Run(id=run_id, history=HistoryStore())
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [
+        ToolCall(id="call_1", name="bash", arguments='{"command": "touch x"}'),
+        ToolCall(id="call_2", name="bash", arguments='{"command": "echo next"}'),
+    ]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = f"{run_id}:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id=run_id,
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "touch x"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="first_party",
+        )
+    )
+    journal.record_canceled(invocation_id, "user requested stop")
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run(run_id)
+
+    assert runtime.run.state.pending_tool_calls == []
+    assert runtime.run.state.done is False
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
+    by_call = {item.content.tool_call_id: item.content for item in tool_items}
+    assert set(by_call) == {"call_1", "call_2"}
+    assert by_call["call_1"].result.status == "denied"
+    assert by_call["call_1"].result.termination is not None
+    assert by_call["call_1"].result.termination.kind == ToolTerminationKind.CANCELED
+    assert "user requested stop" in by_call["call_1"].result.text
+    assert by_call["call_2"].result.status == "denied"
+    assert by_call["call_2"].result.termination is not None
+    assert by_call["call_2"].result.termination.kind == ToolTerminationKind.CANCELED
+    assert "user requested stop" in by_call["call_2"].result.text

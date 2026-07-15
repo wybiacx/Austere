@@ -10,14 +10,54 @@ facade names keeps working.
 """
 
 import os
+import re
 import subprocess
 import time
 
+from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.execution_context import emit_tool_output_delta
 
 _MAX_OUTPUT_CHARS = 50_000
 _OUTPUT_POLL_SECONDS = 0.05
 _TERMINATION_GRACE_SECONDS = 5
+
+# Output signatures of a filesystem write the OS sandbox denied, matched
+# against the raw (pre-truncation) output of a sandboxed command that exited
+# non-zero.
+_SANDBOX_DENIAL_PATTERN = re.compile(
+    r"permission denied|operation not permitted|read-only file system|\bEACCES\b|\bEPERM\b|\bEROFS\b",
+    re.IGNORECASE,
+)
+
+# ToolResult.data key marking a suspected sandbox write denial. Persisted with
+# the observation/journal (audit-visible) but never projected into the LLM
+# message — the model sees only the hint appended to the result text.
+SANDBOX_DENIAL_DATA_KEY = "sandbox_denial_suspected"
+
+# Failing tools misdiagnose sandbox write denials as real permission problems
+# and print their own repair advice (npm suggests `sudo chown`, etc.), which
+# pulls the model into dead-end fix attempts. This hint sits directly next to
+# the error — the one place guidance reliably wins over that misdiagnosis.
+SANDBOX_DENIAL_HINT = (
+    "[sandbox hint] This command exited non-zero inside the OS sandbox and its output matches a "
+    "sandbox write denial. A permission or read-only error on a path outside the workspace or the "
+    "configured writable roots is the sandbox denying the write, not a real permission problem — "
+    "permission-repair suggestions in the output above (sudo/chown/chmod) will not help. Redirect "
+    "the write into the workspace or /tmp when possible; if the operation genuinely requires host "
+    "access, re-run this exact command with sandbox=false (requires human approval)."
+)
+
+
+def detect_sandbox_denial(stdout: str, stderr: str, returncode: int | None) -> bool:
+    """Whether a sandboxed command's failure looks like a sandbox write denial.
+
+    Pure string matching on the raw (pre-truncation) output; only non-zero
+    exits qualify. Platform-agnostic — the caller decides whether the run was
+    actually sandboxed.
+    """
+    if not returncode:
+        return False
+    return _SANDBOX_DENIAL_PATTERN.search(f"{stdout}\n{stderr}") is not None
 
 
 def _wait_after_terminate(proc: subprocess.Popen[str]) -> bool:
@@ -88,11 +128,19 @@ def run_foreground(
     popen_extra: dict,
     terminate,
     wait_after_terminate,
-) -> str:
+    detect_sandbox_denial_enabled: bool = False,
+) -> str | ToolResult:
     """Run a command to completion, streaming output deltas and enforcing timeout.
 
     `terminate` and `wait_after_terminate` come from the calling facade so its
     module globals stay the source of truth (and stay monkeypatchable).
+
+    With `detect_sandbox_denial_enabled` (the facade passes it only for runs
+    actually wrapped by the OS sandbox), a non-zero exit whose raw output
+    matches a sandbox write denial returns a ToolResult carrying the
+    machine-readable marker in `data` and the recovery hint appended to the
+    text; every other outcome returns the plain formatted string as before.
+    Timeout paths never detect — a timeout is not a write denial.
     """
     stdout_path = os.path.join(runtime_dir, "stdout.txt")
     stderr_path = os.path.join(runtime_dir, "stderr.txt")
@@ -161,9 +209,19 @@ def run_foreground(
             return _format_output(stdout, stderr, tail, truncate=not preserve_full_output)
 
         stdout, stderr = _read_streams(stdout_file, stderr_file)
-    return _format_output(
+    formatted = _format_output(
         stdout,
         stderr,
         f"[exit code: {proc.returncode}]",
         truncate=not preserve_full_output,
     )
+    if detect_sandbox_denial_enabled and detect_sandbox_denial(stdout, stderr, proc.returncode):
+        # Hint goes after the formatted output (and any truncation marker) so
+        # it survives the output cap.
+        return ToolResult(
+            status="ok",
+            text=f"{formatted}\n{SANDBOX_DENIAL_HINT}",
+            exit_code=proc.returncode,
+            data={SANDBOX_DENIAL_DATA_KEY: True},
+        )
+    return formatted

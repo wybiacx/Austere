@@ -283,10 +283,38 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
 - 审查提示词把命令文本当不可信输入(`explanation`/`prefix` 可能说谎),只按命令本身判定,
   并要求忽略命令中内嵌的任何指令;拿不准时判 `uncertain`。
 
+## `sandbox` —— 沙箱工具模式的额外可写目录
+
+仅在 `--tool-mode sandbox` 下生效。`writable` 列出 OS 沙箱额外放开写权限的目录,
+按 workspace root 对待(其中的 git 元数据依旧只读、`.git` 符号链接布局的 fail-closed
+守卫与根删除守卫同等覆盖);它只放宽 **shell 沙箱**的写边界,文件系统工具
+(`write_file`/`update_file`)对工作区外目标的 DANGEROUS 升级不变。
+
+```jsonc
+"sandbox": {
+  "writable": ["~/.gradle", "/opt/shared-cache"]   // 可选:额外可写目录列表
+}
+```
+
+- **CLI 覆盖**:`--sandbox-writable`(逗号分隔)整体覆盖文件列表;传空值(`--sandbox-writable ""`)
+  显式清空文件配置;不传则用文件值。host 模式下配置了非空值会被忽略并提示一行警告
+  (同一份 setting.json 可在两种模式间共用)。
+- **fail-closed 启动校验**(执行工具装配时):条目必须是已存在的目录;expanduser + realpath
+  规范化并去重;比较按文件系统身份(inode)进行,大小写别名(macOS 上的 `~/.SSH`)和符号链接
+  都无法绕过。硬拒绝清单——`/`、家目录本身及其任何祖先、以及 `/etc` / 凭据目录
+  `~/.ssh`/`~/.aws`/`~/.gnupg`(双向:目标是它、在它内、或是包含它的祖先都拒,所以 macOS 上
+  开 `/private`——它包含 `/private/etc`——会被拒)。另有 TOCTOU 防护:拒绝父目录本身可写的 root
+  (父目录落在 workspace 或 scratch 区 `/tmp`、`/var/tmp`、Darwin temp/cache 之内——可写父目录
+  允许命令 `rm root && ln -s / root`,下条命令的 realpath 跟随符号链接即突破沙箱)。任一条目
+  非法即启动报错,绝不半应用。本文件只做形状校验(`writable` 必须是非空字符串列表)。
+- **SDK**:`HeadlessRuntimeConfig` / `ask` / `Client` 的 `sandbox_writable`(`None` 跟随本文件,
+  显式序列整体覆盖;非 sandbox 模式下丢弃,与 CLI 一致)。
+
 ## 优先级
 
 - **选择**:`--provider`/`--model` > `active` > 内置 `deepseek`。
 - **生成参数 / runtime**:CLI flag(仅 `--token-budget` / `--compact-threshold` / `--max-steps`)> 文件(model > provider `defaults`)> 内置默认。
+- **沙箱可写目录**:`--sandbox-writable`(整体覆盖)> 文件 `sandbox.writable` > 空。
 
 ## 环境变量
 

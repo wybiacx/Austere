@@ -14,6 +14,9 @@ Structure::
         "model": "<alias>",
         "timeout_seconds": 12
       },
+      "sandbox": {
+        "writable": ["~/.gradle", "/opt/shared-cache"]
+      },
       "providers": {
         "<alias>": {
           "type": "chat_completions|anthropic_messages|openai_responses",
@@ -57,6 +60,7 @@ __all__ = [
     "ModelEntry",
     "ProviderEntry",
     "SafetyReviewEntry",
+    "SandboxSettings",
     "Settings",
     "SettingsError",
     "load_settings",
@@ -121,12 +125,26 @@ class SafetyReviewEntry:
 
 
 @dataclass(frozen=True)
+class SandboxSettings:
+    """Sandbox tool-mode options (``--tool-mode sandbox`` only).
+
+    ``writable`` lists extra directories the shell sandbox may write to,
+    treated like workspace roots (git-metadata protection included). Only the
+    shape is validated here; path existence and the hard deny-list are
+    enforced fail-closed at execution-tool configure time.
+    """
+
+    writable: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Settings:
     providers: dict[str, ProviderEntry] = field(default_factory=dict)
     active_provider: str | None = None
     active_model: str | None = None
     llm_user_agent: str | None = None
     safety_review: SafetyReviewEntry | None = None
+    sandbox: SandboxSettings | None = None
 
     def provider(self, alias: str) -> ProviderEntry | None:
         return self.providers.get(alias)
@@ -160,6 +178,7 @@ def load_settings(path: Path | str | None = None) -> Settings | None:
             raw.get("llm_user_agent"), "llm_user_agent", settings_path
         ),
         safety_review=_parse_safety_review(raw.get("safety_review"), providers, settings_path),
+        sandbox=_parse_sandbox(raw.get("sandbox"), settings_path),
     )
 
 
@@ -337,6 +356,25 @@ def _parse_safety_review(
         timeout_seconds = float(timeout_raw)
 
     return SafetyReviewEntry(provider=provider, model=model, timeout_seconds=timeout_seconds)
+
+
+def _parse_sandbox(raw: object, settings_path: Path) -> SandboxSettings | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise SettingsError(f"'sandbox' in {settings_path} must be an object")
+
+    writable_raw = raw.get("writable", [])
+    if not isinstance(writable_raw, list):
+        raise SettingsError(f"'sandbox.writable' in {settings_path} must be a list of strings")
+    writable: list[str] = []
+    for index, item in enumerate(writable_raw):
+        if not isinstance(item, str) or not item.strip():
+            raise SettingsError(
+                f"'sandbox.writable[{index}]' in {settings_path} must be a non-empty string"
+            )
+        writable.append(item)
+    return SandboxSettings(writable=tuple(writable))
 
 
 def resolve_api_key(entry: ProviderEntry) -> tuple[str | None, str]:

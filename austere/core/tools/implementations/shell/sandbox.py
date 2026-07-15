@@ -104,13 +104,15 @@ class SandboxSpec:
     be added when the controlled-network piece lands.
     """
 
-    # Roots the sandboxed process may write to (workspace roots + runtime dir).
+    # Roots the sandboxed process may write to (workspace roots +
+    # user-configured extra writable roots + runtime dir).
     writable_roots: tuple[str, ...] = ()
     # Paths (dirs or files) denied for writing even inside writable roots —
     # discovered git metadata: `.git` dirs, worktree pointer files, resolved
     # gitdirs and common dirs. Both backends consume this.
     readonly_subpaths: tuple[str, ...] = ()
-    # Workspace roots ONLY (never the per-call runtime dir: its redirected
+    # Workspace-like roots ONLY: workspace roots plus user-configured extra
+    # writable roots, never the per-call runtime dir (its redirected
     # XDG_CACHE_HOME legitimately holds git clones from build tools). Seatbelt
     # emits a structural any-depth `.git`-segment deny regex per root; bwrap
     # cannot express patterns and ignores this field (documented divergence).

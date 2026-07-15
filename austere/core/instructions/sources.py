@@ -45,6 +45,7 @@ def environment_instruction(
     workspaces: list[str | Path] | None = None,
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
+    sandbox_writable: list[str] | None = None,
     execution_tools_enabled: bool = False,
     priority: int = 52,
 ) -> InstructionSource:
@@ -77,10 +78,12 @@ def environment_instruction(
         if tool_mode == "host":
             lines.append("- Commands start at the workspace root in host mode.")
         else:
+            extra_writable = ", ".join(str(_normalize_path(path)) for path in (sandbox_writable or []))
+            extra_clause = f", the extra writable roots ({extra_writable})" if extra_writable else ""
             lines.append(
                 "- Shell commands run inside an OS sandbox: the filesystem is readable, writes are limited to "
-                "the workspace roots and /tmp (writes elsewhere fail). Network is not restricted — local "
-                "127.0.0.1 services and external hosts are both reachable."
+                f"the workspace roots{extra_clause} and /tmp (writes elsewhere fail). Network is not restricted "
+                "— local 127.0.0.1 services and external hosts are both reachable."
             )
             # Platform-accurate on purpose: Seatbelt's structural regex also
             # denies creating NEW repos in the workspace; bwrap protects only
@@ -209,6 +212,7 @@ def runtime_instruction_sources(
     workspaces: list[str | Path] | None = None,
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
+    sandbox_writable: list[str] | None = None,
     execution_tools_enabled: bool = False,
     memory_root: str | Path | None = None,
     current_project_memory_uri: str | None = None,
@@ -225,6 +229,7 @@ def runtime_instruction_sources(
             workspaces=workspaces,
             minimal_env=minimal_env,
             env_allow=env_allow,
+            sandbox_writable=sandbox_writable,
             execution_tools_enabled=execution_tools_enabled,
         ),
         *project_instruction_sources(cwd=cwd, workspaces=workspaces),

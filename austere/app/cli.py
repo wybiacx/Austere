@@ -31,6 +31,7 @@ from austere.app.config import (
     resolve_reasoning_display,
     resolve_runtime_settings,
     resolve_safety_review_llm_config,
+    resolve_sandbox_writable,
 )
 from austere.app.factory import InMemoryRunStore
 from austere.app.repl import repl_v2
@@ -131,6 +132,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Extra env vars to inherit (comma-separated), only meaningful with --minimal-env",
     )
     parser.add_argument(
+        "--sandbox-writable",
+        default=None,
+        help=(
+            "Comma-separated extra writable directories for --tool-mode sandbox, treated like workspace "
+            "roots (git metadata stays read-only). Overrides setting.json sandbox.writable entirely "
+            "(pass an empty value to clear it); ignored with a warning in host mode."
+        ),
+    )
+    parser.add_argument(
         "--no-auto-plan",
         action="store_true",
         help=(
@@ -188,12 +198,19 @@ def main():
     if args.env_allow:
         env_allow = [v.strip() for v in args.env_allow.split(",") if v.strip()]
 
+    # None = not passed (fall through to setting.json); an explicit empty value
+    # parses to [] and clears the file configuration (whole-list override).
+    sandbox_writable = None
+    if args.sandbox_writable is not None:
+        sandbox_writable = [p.strip() for p in args.sandbox_writable.split(",") if p.strip()]
+
     try:
         asyncio.run(
             _run(
                 args,
                 workspace=workspace,
                 env_allow=env_allow,
+                sandbox_writable=sandbox_writable,
             )
         )
     except (RuntimeError, ValueError) as exc:
@@ -206,6 +223,7 @@ async def _run(
     *,
     workspace: list[str] | None,
     env_allow: list[str] | None,
+    sandbox_writable: list[str] | None = None,
 ) -> None:
     # The policy is constructed exactly once and threaded through both the
     # frontend (so Shift+Tab / /approval can flip auto_approve) and the
@@ -239,6 +257,13 @@ async def _run(
     )
     model_name = llm_config["model_name"]
     reasoning_display = resolve_reasoning_display(llm_config)
+    # Extra writable roots only mean something in sandbox mode: host mode is
+    # writable everywhere, so warn (not error) and drop them — the same
+    # setting.json stays usable across both modes.
+    resolved_sandbox_writable = resolve_sandbox_writable(sandbox_writable, settings)
+    if resolved_sandbox_writable and args.tool_mode != "sandbox":
+        adapter.print_info("sandbox.writable is ignored in host mode (writes are unrestricted there)")
+        resolved_sandbox_writable = []
     runtime = AgentRuntimeV2(
         llm_config=llm_config,
         policy=policy,
@@ -252,6 +277,7 @@ async def _run(
         compact_threshold=compact_threshold,
         minimal_env=args.minimal_env,
         env_allow=env_allow or [],
+        sandbox_writable=resolved_sandbox_writable,
         autosave=True,
         run_store_path=args.run_store_path,
         memory_enabled=not args.no_memory,

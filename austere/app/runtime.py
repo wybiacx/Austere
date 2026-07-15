@@ -141,6 +141,9 @@ class AgentRuntimeV2:
     force_compact: bool = False
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
+    # Extra sandbox-writable roots for the shell sandbox (sandbox tool-mode
+    # only; validated fail-closed at execution-tool configure time).
+    sandbox_writable: list[str] = field(default_factory=list)
     mcp_server_configs: list[MCPServerConfig] | None = None
     # Optional subset of the assembled tool surface. When set, the LLM only sees
     # the surviving tools (see FilteredToolProvider). None = full tool set.
@@ -264,6 +267,7 @@ class AgentRuntimeV2:
                 workspace=[str(path) for path in self._instruction_workspaces(cwd)],
                 minimal_env=self.minimal_env,
                 env_allow=self.env_allow,
+                sandbox_writable=self.sandbox_writable,
                 readonly_roots_provider=self._filesystem_readonly_roots,
                 resource_resolver=self.resource_resolver,
                 skill_registry=self.skill_registry,
@@ -943,6 +947,7 @@ class AgentRuntimeV2:
             workspaces=workspaces,
             minimal_env=self.minimal_env,
             env_allow=self.env_allow,
+            sandbox_writable=self.sandbox_writable,
             execution_tools_enabled=self._execution_tools_enabled(),
             memory_root=self._memory_root_path() if self.memory_enabled else None,
             current_project_memory_uri=(
@@ -1155,13 +1160,14 @@ class AgentRuntimeV2:
     def _apply_recovered_batch_controls(self, terminal_records: list[ToolInvocationRecord]) -> tuple[set[str], bool]:
         """Replay journal batch/graph controls for terminal records on resume.
 
-        Covers both terminal shapes that stop a batch on the live path: denied
-        results (policy/approval/user-question) and non-denied results that
+        Covers the terminal shapes that stop a batch on the live path: denied
+        results (policy/approval/user-question), non-denied results that
         recorded ``continue_batch=False`` (``ToolResult.stop_batch`` on an ok
-        or error result, e.g. ``enter_plan_mode``). Without the latter, a
-        crash between the journal write and the node-boundary autosave would
-        resume the remaining same-batch calls that the live path had promised
-        to cancel.
+        or error result, e.g. ``enter_plan_mode``), and canceled records
+        (a user/runtime stop mid-batch, whose live path cancels the remaining
+        calls without journaling them). Without these, a crash between the
+        journal write and the node-boundary autosave would resume the
+        remaining same-batch calls that the live path had promised to cancel.
         """
 
         skipped_call_ids: set[str] = set()
@@ -1197,10 +1203,28 @@ class AgentRuntimeV2:
                 for call in remaining:
                     if call.id in terminal_call_ids or call.id in skipped_call_ids:
                         continue
-                    self._record_batch_stopped_call(call, record.node_id, record.tool_name)
+                    self._record_batch_stopped_call(
+                        call, record.node_id, f"'{record.tool_name}' stopped the tool batch"
+                    )
                     skipped_call_ids.add(call.id)
                 if record.continue_graph is False:
                     stop_graph = True
+                break
+            if record.status is ToolInvocationStatus.CANCELED:
+                # A canceled record is a user/runtime stop mid-batch: the live
+                # path cancels the remaining calls (_cancel_remaining) without
+                # journaling them, so replay that as a batch stop. Never
+                # stop_graph — a user stop leaves the run resumable, not done.
+                reason = ""
+                if record.result is not None and record.result.termination is not None:
+                    reason = record.result.termination.reason
+                reason = reason or "the tool batch was stopped by a user stop"
+                remaining = self._pending_calls_after_record(pending, record)
+                for call in remaining:
+                    if call.id in terminal_call_ids or call.id in skipped_call_ids:
+                        continue
+                    self._record_batch_stopped_call(call, record.node_id, reason)
+                    skipped_call_ids.add(call.id)
                 break
             if record.status != ToolInvocationStatus.DENIED:
                 continue
@@ -1262,14 +1286,13 @@ class AgentRuntimeV2:
             metadata=self._pending_tool_metadata(node_id).merge(HistoryMetadata(recovered_from_journal=True)),
         )
 
-    def _record_batch_stopped_call(self, call: ToolCall, node_id: str, stopping_tool: str) -> None:
+    def _record_batch_stopped_call(self, call: ToolCall, node_id: str, reason: str) -> None:
         """Mirror of ToolNode's live-path cancellation for a recovered batch stop."""
 
         try:
             arguments = json.loads(call.arguments or "{}")
         except json.JSONDecodeError:
             arguments = {"_raw": call.arguments}
-        reason = f"'{stopping_tool}' stopped the tool batch"
         observation = ToolObservation(
             tool_call_id=call.id,
             tool_name=call.name,

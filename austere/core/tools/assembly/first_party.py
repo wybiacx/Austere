@@ -24,6 +24,9 @@ class FirstPartyToolConfig:
     workspace: list[str] = field(default_factory=list)
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
+    # Extra sandbox-writable roots (sandbox tool-mode only; the execution
+    # provider validates them fail-closed and ignores them in host mode).
+    sandbox_writable: list[str] = field(default_factory=list)
     readonly_roots_provider: Callable[[], list[str]] | None = None
     resource_resolver: AustereResourceResolver | None = None
     skill_registry: SkillRegistry | None = None
@@ -54,6 +57,7 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
             workspace=config.workspace,
             minimal_env=config.minimal_env,
             env_allow=config.env_allow,
+            sandbox_writable=config.sandbox_writable,
         ),
         build_git_provider(workspace=config.workspace),
     ]

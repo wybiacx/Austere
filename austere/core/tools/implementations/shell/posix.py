@@ -68,7 +68,11 @@ from austere.core.tools.implementations.shell.runner import (
     _wait_after_terminate,
     run_foreground,
 )
-from austere.core.tools.implementations.shell.sandbox import SandboxSpec, select_backend
+from austere.core.tools.implementations.shell.sandbox import (
+    SandboxSpec,
+    _darwin_user_scratch_dirs,
+    select_backend,
+)
 from austere.core.tools.implementations.shell.state import (
     _ExecutionState,
 )
@@ -78,6 +82,7 @@ from austere.core.tools.implementations.shell.state import (
 from austere.core.tools.implementations.shell.state import (
     _posix_state_var as _state_var,
 )
+from austere.core.tools.implementations.shell.writable_paths import normalize_extra_writable_roots
 
 try:
     import resource
@@ -98,6 +103,7 @@ class PosixExecutionToolset:
         minimal_env: bool = False,
         env_allow: list[str] | None = None,
         preserve_full_output: bool = False,
+        sandbox_writable: list[str] | None = None,
     ) -> None:
         self._state = _ExecutionState()
         _apply_config(
@@ -107,6 +113,7 @@ class PosixExecutionToolset:
             minimal_env=minimal_env,
             env_allow=env_allow,
             preserve_full_output=preserve_full_output,
+            sandbox_writable=sandbox_writable,
         )
 
     def _call(self, func: Callable[..., T], *args, **kwargs) -> T:
@@ -123,7 +130,7 @@ class PosixExecutionToolset:
         timeout: int = 30,
         run_in_background: bool = False,
         sandbox: bool = True,
-    ) -> str:
+    ) -> str | ToolResult:
         return self._call(
             bash,
             command=command,
@@ -148,6 +155,7 @@ def _apply_config(
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
     preserve_full_output: bool = False,
+    sandbox_writable: list[str] | None = None,
 ) -> None:
     # Validate before mutating state: a failed configure must not leave a
     # half-applied sandbox mode behind (fail-closed — see the bash() guard).
@@ -160,11 +168,26 @@ def _apply_config(
             "(no OS isolation; per-command approval is the control). This also applies when resuming a "
             "sandbox run on a host without a backend."
         )
+    # Extra writable roots only exist in sandbox mode (host mode is writable
+    # everywhere already); validation is fail-closed and runs before any state
+    # mutation so a rejected root aborts startup instead of half-applying. The
+    # scratch areas feed the parent-writability (TOCTOU) check.
+    if mode == "sandbox":
+        extra_writable = list(
+            normalize_extra_writable_roots(
+                sandbox_writable or [],
+                workspace=workspace,
+                writable_areas=_sandbox_scratch_areas(),
+            )
+        )
+    else:
+        extra_writable = []
     state.mode = mode
     state.minimal_env = minimal_env
     state.env_allow = list(env_allow or [])
     state.preserve_full_output = bool(preserve_full_output)
     state.workspace = list(workspace)
+    state.sandbox_writable = extra_writable
 
 
 def configure(
@@ -174,6 +197,7 @@ def configure(
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
     preserve_full_output: bool = False,
+    sandbox_writable: list[str] | None = None,
 ) -> None:
     _apply_config(
         _default_state,
@@ -182,6 +206,7 @@ def configure(
         minimal_env=minimal_env,
         env_allow=env_allow,
         preserve_full_output=preserve_full_output,
+        sandbox_writable=sandbox_writable,
     )
 
 
@@ -310,6 +335,13 @@ def _build_env(cwd: str, *, sandbox: bool, runtime_dir: str | None = None) -> di
         if not env.get("HOME"):
             env["HOME"] = os.path.expanduser("~")
         env["XDG_CACHE_HOME"] = tool_cache_dir
+        # npm/yarn ignore XDG and hardcode their cache under HOME (~/.npm),
+        # which the sandbox denies. Their caches are pure regenerable data
+        # (config stays in ~/.npmrc, unaffected), so redirecting is safe and
+        # lets npm install / npx run in-sandbox instead of failing with
+        # misleading permission errors.
+        env["npm_config_cache"] = os.path.join(tool_cache_dir, "npm")
+        env["YARN_CACHE_FOLDER"] = os.path.join(tool_cache_dir, "yarn")
         # Git metadata is read-only in-sandbox; without this, read commands
         # (status/diff) attempt an opportunistic `.git/index.lock` refresh on
         # every call and emit lock warnings. Precedent: the first-party git
@@ -356,6 +388,21 @@ def sandbox_backend_available() -> bool:
     actually confines the command. None on Windows / hosts without a backend.
     """
     return _SANDBOX_BACKEND is not None
+
+
+def _sandbox_scratch_areas() -> tuple[str, ...]:
+    """Always-writable scratch dirs the sandbox opens besides the roots.
+
+    Must mirror what the backends actually make writable (`/tmp`, `/var/tmp`,
+    the Darwin per-user temp/cache dirs; see SeatbeltBackend.wrap_command). Used
+    only to reject an extra writable root whose parent is itself writable — a
+    root there could be unlinked and replaced with a symlink at runtime (TOCTOU).
+    """
+    areas = [os.path.realpath("/tmp")]
+    if os.path.isdir("/var/tmp"):
+        areas.append(os.path.realpath("/var/tmp"))
+    areas.extend(_darwin_user_scratch_dirs())
+    return tuple(dict.fromkeys(areas))
 
 
 def _sandbox_spec(
@@ -437,7 +484,11 @@ def _run_background(command: str, state: _ExecutionState, sandbox: bool) -> str:
     cwd = state.workspace[0]
     # Build the spec only after task_dir exists: writable roots must be real
     # paths at wrap/preexec time.
-    spec = _sandbox_spec(sandbox, (*state.workspace, task_dir), tuple(state.workspace))
+    spec = _sandbox_spec(
+        sandbox,
+        (*state.workspace, *state.sandbox_writable, task_dir),
+        (*state.workspace, *state.sandbox_writable),
+    )
     wrapped = _wrap_command(command, spec)
     log_path = os.path.join(task_dir, "output.log")
     try:
@@ -504,7 +555,7 @@ def bash(
     timeout: int = 30,
     run_in_background: bool = False,
     sandbox: bool = True,
-) -> str:
+) -> str | ToolResult:
     """Execute a shell command and capture stdout, stderr, and exit code.
 
     Both modes run in the workspace directory with resource limits and a
@@ -524,10 +575,15 @@ def bash(
         sandbox: Keep the default (true). Set false only when the requested
             operation genuinely requires host access and cannot be completed
             inside the OS sandbox — e.g. to write outside the workspace, modify
-            Git metadata, or change user/global/system state. This requests a
+            Git metadata, or change user/global/system state. A command that
+            fails inside the sandbox with permission-denied / read-only errors
+            on paths outside the workspace is a sandbox write denial — that IS
+            a case of genuinely requiring host access (ignore permission-repair
+            suggestions in its output such as sudo/chown/chmod). This requests a
             one-command sandbox escape, is treated as DANGEROUS, and requires
-            human approval. Do not use it merely for convenience, to bypass an
-            unexplained failure, or when a sandbox-compatible alternative exists.
+            human approval. Do not use it merely for convenience, to bypass a
+            failure not caused by the sandbox, or when a sandbox-compatible
+            alternative exists.
             Git metadata (.git) is read-only inside the sandbox: git reads
             (status/log/diff/show) work, but git state changes (add, commit,
             checkout, branch, tag, stash, rebase, fetch — and on macOS also
@@ -560,7 +616,7 @@ def bash(
     # module refuses on principle (same as the no-backend case above). getattr
     # defaults to False so an unknown backend fails closed too.
     if sandbox_mode and not getattr(_SANDBOX_BACKEND, "protects_git_symlink", False):
-        symlinked = symlinked_git_paths(state.workspace)
+        symlinked = symlinked_git_paths([*state.workspace, *state.sandbox_writable])
         if symlinked:
             return (
                 f"Error: workspace git metadata {symlinked[0]!r} is a symlink, which the "
@@ -571,7 +627,7 @@ def bash(
 
     try:
         _check_blocked(command)
-        _check_rm_targets(command, state.workspace)
+        _check_rm_targets(command, [*state.workspace, *state.sandbox_writable])
     except ValueError as e:
         return f"Error: {e}"
 
@@ -583,7 +639,11 @@ def bash(
 
     cwd = state.workspace[0]
     runtime_dir = tempfile.mkdtemp(prefix="austere_bash_" if sandbox_mode else "austere_bash_host_")
-    spec = _sandbox_spec(sandbox_mode, (*state.workspace, runtime_dir), tuple(state.workspace))
+    spec = _sandbox_spec(
+        sandbox_mode,
+        (*state.workspace, *state.sandbox_writable, runtime_dir),
+        (*state.workspace, *state.sandbox_writable),
+    )
     wrapped = _wrap_command(command, spec)
 
     try:
@@ -601,6 +661,10 @@ def bash(
             },
             terminate=_terminate_process_group,
             wait_after_terminate=_wait_after_terminate,
+            # spec is non-None only when this run is actually wrapped by the OS
+            # sandbox — host mode, sandbox=false escapes, and no-backend runs
+            # never carry the denial marker.
+            detect_sandbox_denial_enabled=spec is not None,
         )
     except FileNotFoundError as e:
         return f"Error: {e}"

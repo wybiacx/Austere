@@ -249,3 +249,25 @@ class TestVersionFlag:
         ver = _get_version()
         assert isinstance(ver, str)
         assert len(ver) > 0
+
+
+def test_austere_cli_sandbox_writable_defaults_to_unset():
+    args = build_parser().parse_args([])
+    assert args.sandbox_writable is None
+
+
+def test_austere_cli_sandbox_writable_parses_comma_separated():
+    args = build_parser().parse_args(["--sandbox-writable", "~/.gradle, /opt/cache"])
+    assert args.sandbox_writable == "~/.gradle, /opt/cache"
+    parsed = [p.strip() for p in args.sandbox_writable.split(",") if p.strip()]
+    assert parsed == ["~/.gradle", "/opt/cache"]
+
+
+def test_austere_cli_sandbox_writable_empty_value_clears_file_config():
+    # An explicit empty value stays distinguishable from "not passed": it
+    # parses to [] and clears setting.json's sandbox.writable (whole-list
+    # override).
+    args = build_parser().parse_args(["--sandbox-writable", ""])
+    assert args.sandbox_writable == ""
+    parsed = [p.strip() for p in args.sandbox_writable.split(",") if p.strip()]
+    assert parsed == []

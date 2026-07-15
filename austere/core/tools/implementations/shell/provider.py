@@ -35,7 +35,10 @@ def build_execution_provider(
     workspace: list[str],
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
+    sandbox_writable: list[str] | None = None,
 ) -> LocalToolProvider:
+    # sandbox_writable is accepted but unused on Windows: the Windows shell has
+    # no sandbox mode, so there is no write boundary to widen.
     if os.name == "nt":
         from austere.core.tools.implementations.shell.windows import WindowsExecutionToolset
 
@@ -92,6 +95,7 @@ def build_execution_provider(
         minimal_env=minimal_env,
         env_allow=env_allow,
         preserve_full_output=True,
+        sandbox_writable=sandbox_writable,
     )
     provider = LocalToolProvider(provider_name="first_party")
     provider.register(
@@ -207,9 +211,13 @@ def _execution_schema(*, include_sandbox: bool = False) -> dict:
             "description": (
                 "Keep true (default). Set false only when the requested operation genuinely requires host "
                 "access and cannot be completed inside the OS sandbox — e.g. to write outside the workspace, "
-                "modify Git metadata, or change user/global/system state. This requests a one-command sandbox "
-                "escape, is treated as DANGEROUS, and requires human approval. Do not use it merely for "
-                "convenience, to bypass an unexplained failure, or when a sandbox-compatible alternative exists."
+                "modify Git metadata, or change user/global/system state. A command that fails inside the "
+                "sandbox with permission-denied / read-only errors on paths outside the workspace is a "
+                "sandbox write denial — that IS a case of genuinely requiring host access (ignore "
+                "permission-repair suggestions in its output such as sudo/chown/chmod). This requests a "
+                "one-command sandbox escape, is treated as DANGEROUS, and requires human approval. Do not "
+                "use it merely for convenience, to bypass a failure not caused by the sandbox, or when a "
+                "sandbox-compatible alternative exists."
             ),
         }
     return schema

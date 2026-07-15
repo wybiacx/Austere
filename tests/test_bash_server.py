@@ -133,6 +133,31 @@ def test_bash_server_sandbox_env_reads_real_config_writes_cache_to_runtime(monke
     assert not (runtime_dir / "data").exists()
 
 
+def test_bash_server_sandbox_env_redirects_npm_and_yarn_cache(monkeypatch, tmp_path):
+    # npm/yarn ignore XDG and hardcode caches under HOME, which the sandbox
+    # denies; their pure-cache dirs are redirected into the runtime cache dir.
+    monkeypatch.setenv("HOME", "/Users/real-user")
+    monkeypatch.delenv("npm_config_cache", raising=False)
+    monkeypatch.delenv("YARN_CACHE_FOLDER", raising=False)
+    runtime_dir = tmp_path / "runtime"
+
+    env = bash_server._build_env(str(runtime_dir), sandbox=True, runtime_dir=str(runtime_dir))
+
+    assert env["npm_config_cache"] == str(runtime_dir / "cache" / "npm")
+    assert env["YARN_CACHE_FOLDER"] == str(runtime_dir / "cache" / "yarn")
+
+
+def test_bash_server_host_env_does_not_redirect_npm_and_yarn_cache(monkeypatch, tmp_path):
+    monkeypatch.delenv("npm_config_cache", raising=False)
+    monkeypatch.delenv("YARN_CACHE_FOLDER", raising=False)
+    runtime_dir = tmp_path / "runtime"
+
+    env = bash_server._build_env(str(runtime_dir), sandbox=False, runtime_dir=str(runtime_dir))
+
+    assert "npm_config_cache" not in env
+    assert "YARN_CACHE_FOLDER" not in env
+
+
 def test_bash_server_format_output_caps_long_output():
     stdout = "x" * 60_000
 
@@ -944,3 +969,110 @@ def test_bash_server_sandbox_env_disables_optional_git_locks(monkeypatch, tmp_pa
     assert sandbox_env["GIT_OPTIONAL_LOCKS"] == "0"
     # Host mode has a writable .git; git's default locking behavior stays.
     assert "GIT_OPTIONAL_LOCKS" not in host_env
+
+
+# --- sandbox write-denial detection ------------------------------------------
+
+
+from austere.core.tools.contracts.result import ToolResult as _ToolResult  # noqa: E402
+from austere.core.tools.implementations.shell.runner import (  # noqa: E402
+    SANDBOX_DENIAL_DATA_KEY,
+    SANDBOX_DENIAL_HINT,
+    detect_sandbox_denial,
+)
+
+
+class _PassthroughBackend:
+    """Fake backend whose wrap is the identity: commands run unwrapped but the
+    facade believes they are sandboxed (spec is non-None)."""
+
+    name = "passthrough"
+    protects_git_symlink = True
+
+    def available(self) -> bool:
+        return True
+
+    def wrap_command(self, command, spec):
+        return command
+
+    def preexec(self, spec):
+        return None
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "bash: /Users/u/.npm/x: Permission denied",
+        "npm error code EACCES",
+        "touch: cannot touch 'f': Read-only file system",
+        "mkdir: /opt/x: Operation not permitted",
+        "rename failed: EPERM",
+        "write error: EROFS",
+    ],
+)
+def test_detect_sandbox_denial_matches_denial_signatures(stderr):
+    assert detect_sandbox_denial("", stderr, 1) is True
+
+
+def test_detect_sandbox_denial_requires_nonzero_exit():
+    assert detect_sandbox_denial("", "Permission denied", 0) is False
+    assert detect_sandbox_denial("", "Permission denied", None) is False
+
+
+def test_detect_sandbox_denial_ignores_unrelated_failures():
+    assert detect_sandbox_denial("", "SyntaxError: invalid syntax", 1) is False
+    # Word-boundary errno codes: substrings inside longer identifiers no match.
+    assert detect_sandbox_denial("", "MY_EACCESS_FLAG unset", 2) is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash test")
+def test_bash_sandboxed_denial_returns_marked_tool_result(monkeypatch, tmp_path):
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", _PassthroughBackend())
+    bash_server.configure(mode="sandbox", workspace=[str(tmp_path)])
+
+    result = bash_server.bash("echo 'Permission denied' >&2; exit 1", "sandbox denial detection test")
+
+    assert isinstance(result, _ToolResult)
+    assert result.data == {SANDBOX_DENIAL_DATA_KEY: True}
+    assert result.exit_code == 1
+    assert result.text.endswith(SANDBOX_DENIAL_HINT)
+    assert "[exit code: 1]" in result.text
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash test")
+def test_bash_sandboxed_denial_hint_survives_truncation(monkeypatch, tmp_path):
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", _PassthroughBackend())
+    bash_server.configure(mode="sandbox", workspace=[str(tmp_path)])
+
+    result = bash_server.bash(
+        "python3 -c \"print('x' * 60000)\"; echo 'Permission denied' >&2; exit 1",
+        "sandbox denial truncation test",
+        timeout=30,
+    )
+
+    assert isinstance(result, _ToolResult)
+    marker_index = result.text.find("[truncated to")
+    assert marker_index != -1
+    assert result.text.index(SANDBOX_DENIAL_HINT) > marker_index
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash test")
+def test_bash_sandboxed_success_and_clean_failures_return_plain_string(monkeypatch, tmp_path):
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", _PassthroughBackend())
+    bash_server.configure(mode="sandbox", workspace=[str(tmp_path)])
+
+    assert isinstance(bash_server.bash("echo ok", "sandbox success test"), str)
+    assert isinstance(bash_server.bash("echo boom >&2; exit 1", "sandbox plain failure test"), str)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash test")
+def test_bash_host_and_escape_runs_never_carry_denial_marker(monkeypatch, tmp_path):
+    # Host mode: no sandbox, no marker even on matching output.
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    assert isinstance(bash_server.bash("echo 'Permission denied' >&2; exit 1", "host failure test"), str)
+
+    # sandbox=false escape inside sandbox mode: this specific run is unconfined.
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", _PassthroughBackend())
+    bash_server.configure(mode="sandbox", workspace=[str(tmp_path)])
+    result = bash_server.bash("echo 'Permission denied' >&2; exit 1", "escape failure test", sandbox=False)
+    assert isinstance(result, str)
