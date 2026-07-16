@@ -46,6 +46,7 @@ from austere.tui.console import (
     get_console,
     without_output_margin,
 )
+from austere.tui.layout import display_tool_name
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.markdown_stream import (
     is_structural_block,
@@ -260,7 +261,7 @@ class DisplayManager:
         if self._mode == "tool_output":
             return StreamStatus("tool_output", "running", now - (self._tool_output_started or now))
         if self._mode == "safety_review":
-            label = f"safety {GLYPHS['label_sep']} {self._safety_review_name}"
+            label = f"safety {GLYPHS['label_sep']} {display_tool_name(self._safety_review_name)}"
             return StreamStatus("safety_review", label, now - (self._safety_review_started or now))
         return None
 

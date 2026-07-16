@@ -72,10 +72,10 @@ def test_tool_call_started_hides_display_and_defers_until_policy(recording_conso
     )
     assert v2_display.get_display().mode == "idle"
     # The call block waits for the authorization outcome.
-    assert "write_file" not in recording_console.export_text()
+    assert "Write" not in recording_console.export_text()
     on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="write_file"))
     out = recording_console.export_text()
-    assert "write_file" in out
+    assert "Write" in out
     assert "x.py" in out
 
 
@@ -115,7 +115,7 @@ def test_task_tool_errors_still_reach_the_transcript(recording_console):
         )
     )
     out = recording_console.export_text()
-    assert "task_update" in out
+    assert "TaskUpdate" in out
     assert "unknown task id 99" in out
 
 
@@ -157,8 +157,8 @@ def test_tool_call_after_content_uses_single_blank_separator(recording_console):
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
     out = recording_console.export_text()
-    assert "\n\n\nlist_directory" not in out
-    assert f"\n{_MARGIN}\n{_MARGIN}list_directory" in out
+    assert "\n\n\nList" not in out
+    assert f"\n{_MARGIN}\n{_MARGIN}List" in out
 
 
 def test_tool_call_after_committed_paragraph_uses_single_blank_separator(recording_console):
@@ -183,8 +183,8 @@ def test_tool_call_after_committed_paragraph_uses_single_blank_separator(recordi
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
     out = recording_console.export_text()
-    assert "\n\n\nlist_directory" not in out
-    assert f"\n{_MARGIN}\n{_MARGIN}list_directory" in out
+    assert "\n\n\nList" not in out
+    assert f"\n{_MARGIN}\n{_MARGIN}List" in out
 
 
 def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):
@@ -225,7 +225,7 @@ def test_tool_output_delta_renders_latest_ten_lines(recording_console):
     lines = recording_console.render_lines(events_module._render_tool_output_window(window))
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
     assert len(lines) == 10
-    assert "bash · output · latest 10 lines" in rendered
+    assert "Bash · output · latest 10 lines" in rendered
     assert "... earlier output omitted" in rendered
     assert "line 5" not in rendered
     assert "line 6" in rendered
@@ -280,9 +280,9 @@ def test_streamed_tool_completion_does_not_repeat_full_output(recording_console)
 
     out = recording_console.export_text()
     # The completion folds into the output head: one line, not a second neighbor.
-    assert "bash · output · exit 0 · 12ms" in out
+    assert "Bash · output · exit 0 · 12ms" in out
     assert "▎ hello" in out
-    assert out.count("bash · output") == 1
+    assert out.count("Bash · output") == 1
     assert "latest 10 lines" not in out
     assert "hello" in out
     assert out.count("hello") == 1
@@ -317,8 +317,8 @@ def test_streamed_tool_completion_failure_stays_loud_in_merged_head(recording_co
     )
     out = recording_console.export_text()
     # A non-zero exit folded into the output head reads as "error", never "ok".
-    assert "bash · output · error · exit 1 · 5ms" in out
-    assert out.count("bash · output") == 1
+    assert "Bash · output · error · exit 1 · 5ms" in out
+    assert out.count("Bash · output") == 1
 
 
 def test_tool_invocation_unknown_names_target_file(recording_console):
@@ -335,7 +335,7 @@ def test_tool_invocation_unknown_names_target_file(recording_console):
         )
     )
     out = recording_console.export_text()
-    assert "write_file · /ws/important.py · unknown after crash · writes_fs" in out
+    assert "Write · /ws/important.py · unknown after crash · writes_fs" in out
     assert "retried" in out
     # The full content is not dumped into the audit line.
     assert "xxxx" not in out
@@ -353,7 +353,7 @@ def test_tool_invocation_unknown_names_command_for_shell(recording_console):
         )
     )
     out = recording_console.export_text()
-    assert "bash · rm -rf build && make · unknown after crash · runs_code" in out
+    assert "Bash · rm -rf build && make · unknown after crash · runs_code" in out
 
 
 def test_tool_invocation_unknown_without_arguments_stays_bare(recording_console):
@@ -368,7 +368,7 @@ def test_tool_invocation_unknown_without_arguments_stays_bare(recording_console)
         )
     )
     out = recording_console.export_text()
-    assert "write_file · unknown after crash · writes_fs" in out
+    assert "Write · unknown after crash · writes_fs" in out
 
 
 def test_tool_output_rendered_box_caps_wrapped_visual_lines(recording_console):
@@ -378,7 +378,7 @@ def test_tool_output_rendered_box_caps_wrapped_visual_lines(recording_console):
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
 
     assert len(lines) == 10
-    assert "bash · output · latest 10 lines" in rendered
+    assert "Bash · output · latest 10 lines" in rendered
     assert "... earlier output omitted" in rendered
 
 
@@ -455,12 +455,12 @@ def test_read_only_tool_batch_is_summarized_on_node_completed(recording_console)
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
     out = recording_console.export_text()
-    assert "list_directory · /Users/me/project/ · depth 3" in out
-    assert "read_file ×4 · /Users/me/project/ · benchmark.cpp, mergesort.cpp" in out
+    assert "List · /Users/me/project/ · depth 3" in out
+    assert "Read ×4 · /Users/me/project/ · benchmark.cpp, mergesort.cpp" in out
     # An over-wide summary line is cropped with an ellipsis instead of wrapping.
-    read_file_line = next(line for line in out.splitlines() if "read_file ×4" in line)
+    read_file_line = next(line for line in out.splitlines() if "Read ×4" in line)
     assert read_file_line.endswith("…")
-    assert out.count("read_file · ") == 0
+    assert out.count("Read · ") == 0
     assert "read-only" not in out  # no header line anymore
     assert "├─" not in out and "└─" not in out
     assert "▎" not in out
@@ -483,7 +483,7 @@ def test_single_read_only_call_uses_same_compact_line(recording_console):
     on_event_v2(_event(EventKind.THINKING_DELTA, text="narrowing down"))
 
     out = recording_console.export_text()
-    assert "search · austere/tui/ · safety_review" in out
+    assert "Search · austere/tui/ · safety_review" in out
     assert "pattern:" not in out
     assert "▎" not in out
 
@@ -553,8 +553,8 @@ def test_read_only_tool_error_flushes_prior_batch_and_renders_error(recording_co
     )
 
     out = recording_console.export_text()
-    assert "read_file ×2 · /repo/ · a.py, b.py" in out
-    assert "read_file · /repo/missing.py" in out
+    assert "Read ×2 · /repo/ · a.py, b.py" in out
+    assert "Read · /repo/missing.py" in out
     assert "no such file" in out
 
 
@@ -583,9 +583,9 @@ def test_non_read_only_tool_start_flushes_pending_read_only_batch(recording_cons
     on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="write_file"))
 
     out = recording_console.export_text()
-    batch_line = "read_file ×2 · /repo/ · a.py, b.py"
+    batch_line = "Read ×2 · /repo/ · a.py, b.py"
     assert batch_line in out
-    assert out.index(batch_line) < out.index("write_file · x.py")
+    assert out.index(batch_line) < out.index("Write · x.py")
 
 
 def test_read_only_tool_batch_groups_mixed_roots_and_parameters(recording_console):
@@ -611,10 +611,37 @@ def test_read_only_tool_batch_groups_mixed_roots_and_parameters(recording_consol
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
     out = recording_console.export_text()
-    assert "search · src/ · TODO" in out
-    assert "file_info ×2 · src/ · app.py, config.py" in out
-    assert "find_files · tests/ · *.py" in out
-    assert "list_directory · doc/" in out
+    assert "Search · src/ · TODO" in out
+    assert "FileInfo ×2 · src/ · app.py, config.py" in out
+    assert "Find · tests/ · *.py" in out
+    assert "List · doc/" in out
+
+
+def test_read_only_git_batch_uses_capitalized_family_label(recording_console):
+    calls = [
+        ("git_status", {}, "clean"),
+        ("git_log", {"max_count": 5}, "log"),
+        ("git_diff", {"staged": True}, "diff"),
+    ]
+    for name, arguments, text in calls:
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name=name,
+                arguments=arguments,
+                status="ok",
+                text=text,
+            )
+        )
+    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+
+    out = recording_console.export_text()
+    # Family label "Git" + sub-names stripped of the shared "Git" prefix; no raw
+    # lowercase token leaks now that the fallback is an allow-list.
+    assert "Git · Status, Log n=5, Diff --staged" in out
+    assert "git · status" not in out
 
 
 def test_read_only_batch_relativizes_roots_under_cwd(recording_console, monkeypatch):
@@ -635,7 +662,7 @@ def test_read_only_batch_relativizes_roots_under_cwd(recording_console, monkeypa
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
     out = recording_console.export_text()
-    assert "read_file ×2 · src/ · a.py, b.py" in out
+    assert "Read ×2 · src/ · a.py, b.py" in out
     assert "/repo" not in out
 
 
@@ -688,7 +715,7 @@ def test_read_only_batch_normalizes_windows_display_separators(recording_console
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
     out = recording_console.export_text()
-    assert "read_file · austere/tui/ · events.py" in out
+    assert "Read · austere/tui/ · events.py" in out
     assert "austere\\tui/" not in out
 
 
@@ -738,7 +765,7 @@ def test_tool_call_completed_renders_write_file_path(recording_console):
         )
     )
     out = recording_console.export_text()
-    assert "write_file" in out
+    assert "Write" in out
     assert "x.py" in out
     assert "?" not in out
 
@@ -758,7 +785,7 @@ def test_write_file_completed_suppresses_content_after_approval(recording_consol
     )
 
     out = recording_console.export_text()
-    assert "write_file" in out
+    assert "Write" in out
     assert "x.py" in out
     assert "secret line" not in out
 
@@ -800,7 +827,7 @@ def test_exit_plan_mode_completed_suppresses_plan_after_approval(recording_conso
     )
 
     out = recording_console.export_text()
-    assert "exit_plan_mode" in out
+    assert "ExitPlanMode" in out
     assert "Read config" not in out
     assert "?" not in out
 
@@ -842,7 +869,7 @@ def test_update_file_completed_suppresses_diff_after_approval_preview(recording_
     )
 
     out = recording_console.export_text()
-    assert "update_file" in out
+    assert "Update" in out
     assert "x.py" in out
     assert "- old" not in out
     assert "+ new" not in out
@@ -1012,7 +1039,7 @@ def test_policy_decided_auto_approved_flushes_call_block_silently(recording_cons
         )
     )
     out = recording_console.export_text()
-    assert "bash" in out
+    assert "Bash" in out
     assert "ls" in out
     assert "auto approved" not in out
     assert "review required" not in out
@@ -1037,7 +1064,7 @@ def test_policy_decided_pending_safety_review_sets_spinner_status_not_scrollback
     status = v2_display.get_display().status_line()
     assert status is not None
     assert status.kind == "safety_review"
-    assert status.label == "safety · bash"
+    assert status.label == "safety · Bash"
 
 
 def test_safe_by_review_event_sequence_never_prints_review_required(recording_console):
@@ -1064,7 +1091,7 @@ def test_safe_by_review_event_sequence_never_prints_review_required(recording_co
         )
     )
     out = recording_console.export_text()
-    assert "safety · bash · safe · mini-model" in out
+    assert "safety · Bash · safe · mini-model" in out
     assert "review required" not in out
     # Verdict clears the transient spinner status.
     assert v2_display.get_display().status_line() is None
@@ -1082,7 +1109,7 @@ def test_safety_reviewed_safe_renders_safe_line(recording_console):
         )
     )
     out = recording_console.export_text()
-    assert "safety · bash · safe · mini-model" in out
+    assert "safety · Bash · safe · mini-model" in out
 
 
 def test_safety_verdict_line_packs_against_tool_head(recording_console):
@@ -1257,8 +1284,8 @@ def test_plan_phase_tool_lines_pack_without_blank_lines(recording_console):
     on_event_v2(_event(EventKind.NODE_STARTED, node_id="plan_review"))
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
-    first = next(i for i, line in enumerate(lines) if "list_directory" in line)
-    second = next(i for i, line in enumerate(lines) if "read_file ×2" in line)
+    first = next(i for i, line in enumerate(lines) if "List" in line)
+    second = next(i for i, line in enumerate(lines) if "Read ×2" in line)
     assert second == first + 1  # no blank line between plan-phase tool lines
 
 
@@ -1316,7 +1343,7 @@ def test_tool_line_then_text_keeps_single_blank_separator(recording_console):
     v2_display.get_display().hide()
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
-    tool_line = next(i for i, line in enumerate(lines) if "read_file" in line)
+    tool_line = next(i for i, line in enumerate(lines) if "Read" in line)
     text_line = next(i for i, line in enumerate(lines) if "看完了" in line)
     assert lines[tool_line + 1] == ""  # exactly one blank between tool and text
     assert text_line == tool_line + 2
@@ -1347,8 +1374,8 @@ def test_compact_tool_line_then_block_gets_a_blank(recording_console):
     on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="bash"))
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
-    tool_line = next(i for i, line in enumerate(lines) if "read_file" in line)
-    bash_line = next(i for i, line in enumerate(lines) if "bash" in line)
+    tool_line = next(i for i, line in enumerate(lines) if "Read" in line)
+    bash_line = next(i for i, line in enumerate(lines) if "Bash" in line)
     assert lines[tool_line + 1] == ""  # breathing room before the block
     assert bash_line == tool_line + 2
 
@@ -1381,7 +1408,7 @@ def test_auto_approved_write_renders_single_head_not_duplicate(recording_console
     )
     out = recording_console.export_text()
     # Exactly one head + content, no duplicate line and no "auto approved" ceremony.
-    assert out.count("write_file · x.py") == 1
+    assert out.count("Write · x.py") == 1
     assert "auto approved" not in out
     assert "policy ·" not in out
 
@@ -1413,10 +1440,10 @@ def test_safe_verdict_merges_into_deferred_call_head(recording_console):
         )
     )
     out = recording_console.export_text()
-    head_line = next(line for line in out.splitlines() if "bash" in line)
+    head_line = next(line for line in out.splitlines() if "Bash" in line)
     assert "safe · mini-model" in head_line
     assert "auto approved" not in head_line
-    assert "safety · bash" not in out
+    assert "safety · Bash" not in out
     assert "uv run pytest -q" in out
 
 

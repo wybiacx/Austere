@@ -10,7 +10,9 @@ from rich.syntax import Syntax
 
 from austere.core.tools.contracts.preview import ToolPreview
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
+from austere.tui.layout import _TOOL_DISPLAY_NAMES, display_tool_name
 from austere.tui.tool_renderers import (
+    _REGISTRY,
     ToolRenderContext,
     ToolRenderer,
     _guess_lang,
@@ -109,7 +111,7 @@ def test_read_file_call_renders_path(recording_console):
         arguments={"file_path": "austere.core/runtime/event.py", "offset": 10, "limit": 20},
     )
     out = _render_to_text(recording_console, get_renderer("read_file").render_call(ctx))
-    assert "read_file · austere.core/runtime/event.py" in out
+    assert "Read · austere.core/runtime/event.py" in out
     assert "austere.core/runtime/event.py" in out
     assert "path:" not in out
     assert "offset" not in out
@@ -127,7 +129,7 @@ def test_update_file_call_renders_path_without_args(recording_console):
         },
     )
     out = _render_to_text(recording_console, get_renderer("update_file").render_call(ctx))
-    assert "update_file · src/main.rs" in out
+    assert "Update · src/main.rs" in out
     assert "path:" not in out
     assert "expected:" not in out
     assert "3" not in out
@@ -139,7 +141,7 @@ def test_list_directory_call_renders_depth_path(recording_console):
         arguments={"path": ".", "depth": 3},
     )
     out = _render_to_text(recording_console, get_renderer("list_directory").render_call(ctx))
-    assert "list_directory · ." in out
+    assert "List · ." in out
     assert "depth 3" in out
 
 
@@ -166,7 +168,7 @@ def test_write_file_call_shows_path_without_content_preview(recording_console):
         arguments={"file_path": "foo.txt", "content": "hello\nworld\n"},
     )
     out = _render_to_text(recording_console, get_renderer("write_file").render_call(ctx))
-    assert "write_file · foo.txt" in out
+    assert "Write · foo.txt" in out
     assert "path:" not in out
     assert "chars" not in out
     assert "lines" not in out
@@ -480,7 +482,7 @@ def test_update_file_result_shows_diff(recording_console):
     )
     out = _render_to_text(recording_console, get_renderer("update_file").render_result(ctx))
 
-    assert "update_file" in out
+    assert "Update" in out
     assert "foo" in out
     assert "bar" in out
 
@@ -513,7 +515,7 @@ def test_write_file_failure_carries_target_path(recording_console):
         arguments={"file_path": "important.py", "content": "x"},
     )
     out = _render_to_text(recording_console, get_renderer("write_file").render_result(ctx))
-    assert "write_file · error · important.py" in out
+    assert "Write · error · important.py" in out
     assert "permission denied" in out
 
 
@@ -525,7 +527,7 @@ def test_update_file_failure_carries_target_path(recording_console):
         arguments={"file_path": "important.py", "old_string": "a", "new_string": "b"},
     )
     out = _render_to_text(recording_console, get_renderer("update_file").render_result(ctx))
-    assert "update_file · error · important.py" in out
+    assert "Update · error · important.py" in out
     assert "not found" in out
 
 
@@ -561,7 +563,7 @@ def test_write_file_result_without_approval_shows_full_content(recording_console
     )
     out = _render_to_text(recording_console, get_renderer("write_file").render_result(ctx))
 
-    assert "write_file · x.py" in out
+    assert "Write · x.py" in out
     assert "row 0" in out
     assert "row 59" in out
     assert "more line(s)" not in out
@@ -581,7 +583,7 @@ def test_write_file_result_shows_overwrite_diff_instead_of_full_content(recordin
     )
     out = _render_to_text(recording_console, get_renderer("write_file").render_result(ctx))
 
-    assert "write_file · x.py" in out
+    assert "Write · x.py" in out
     assert "- old line" in out
     assert "+ new line" in out
     # The whole new file body is not dumped when a diff is available.
@@ -720,7 +722,7 @@ def test_bash_call_shows_explanation_in_title(recording_console):
 
     out = _render_to_text(recording_console, get_renderer("bash").render_call(ctx))
 
-    assert "bash · clear the stale build cache" in out
+    assert "Bash · clear the stale build cache" in out
     assert "tool ·" not in out
     assert "rm build/cache" in out
 
@@ -750,7 +752,7 @@ def test_shell_call_shows_explanation_in_title(recording_console):
 
     out = _render_to_text(recording_console, get_renderer("shell").render_call(ctx))
 
-    assert "shell · drop stale cache" in out
+    assert "Shell · drop stale cache" in out
     assert "tool ·" not in out
     assert "Remove-Item cache" in out
 
@@ -760,7 +762,7 @@ def test_run_python_call_head_is_prefix_less(recording_console):
 
     out = _render_to_text(recording_console, get_renderer("run_python").render_call(ctx))
 
-    assert "run_python" in out
+    assert "RunPython" in out
     assert "tool ·" not in out
     assert "print(2 + 2)" in out
 
@@ -802,8 +804,8 @@ def test_run_bash_non_zero_marks_error(recording_console):
     assert "exit 1" in out
     # A non-zero exit is loud: it reads as "error", never "ok" (the tool-level
     # status is "ok" but the command failed).
-    assert "run_bash · error" in out
-    assert "run_bash · ok" not in out
+    assert "RunBash · error" in out
+    assert "RunBash · ok" not in out
 
 
 def test_run_bash_success_with_no_output_is_silent(recording_console):
@@ -817,7 +819,7 @@ def test_run_bash_failure_with_no_output_still_shows_head(recording_console):
     # A failure is never swallowed, even with no output body.
     ctx = ToolRenderContext(name="run_bash", status="ok", result_text="[exit code: 1]", arguments={"command": "false"})
     out = _render_to_text(recording_console, get_renderer("run_bash").render_result(ctx))
-    assert "run_bash · error · exit 1" in out
+    assert "RunBash · error · exit 1" in out
 
 
 def test_calculator_result_shows_value(recording_console):
@@ -831,14 +833,14 @@ def test_calculator_result_shows_value(recording_console):
 def test_calculator_call_is_single_line(recording_console):
     ctx = ToolRenderContext(name="calculator", arguments={"expression": "2 + 2"})
     out = _render_to_text(recording_console, get_renderer("calculator").render_call(ctx))
-    assert "calculator · 2 + 2" in out
+    assert "Calculator · 2 + 2" in out
     assert "▎" not in out
 
 
 def test_get_current_time_call_with_format_is_single_line(recording_console):
     ctx = ToolRenderContext(name="get_current_time", arguments={"format": "%Y-%m-%d"})
     out = _render_to_text(recording_console, get_renderer("get_current_time").render_call(ctx))
-    assert "get_current_time · format %Y-%m-%d" in out
+    assert "GetCurrentTime · format %Y-%m-%d" in out
     assert "▎" not in out
 
 
@@ -846,7 +848,7 @@ def test_text_count_result_is_summary_line(recording_console):
     result = json.dumps({"characters": 12, "words": 3, "lines": 2, "substring_occurrences": 1})
     ctx = ToolRenderContext(name="text_count", status="ok", result_text=result)
     out = _render_to_text(recording_console, get_renderer("text_count").render_result(ctx))
-    assert "text_count · 12 chars · 3 words · 2 lines · substring 1" in out
+    assert "TextCount · 12 chars · 3 words · 2 lines · substring 1" in out
     assert "{" not in out
 
 
@@ -878,7 +880,7 @@ def test_hash_text_hides_input_and_shows_digest(recording_console):
     result = json.dumps({"algorithm": "sha256", "bytes": 14, "hex": "abc123"})
     result_ctx = ToolRenderContext(name="hash_text", status="ok", result_text=result)
     out_result = _render_to_text(recording_console, get_renderer("hash_text").render_result(result_ctx))
-    assert "hash_text · sha256 · 14 bytes" in out_result
+    assert "HashText · sha256 · 14 bytes" in out_result
     assert "abc123" in out_result
 
 
@@ -894,13 +896,13 @@ def test_json_parse_result_omits_pretty_wrapper(recording_console):
     )
     call_ctx = ToolRenderContext(name="json_parse", arguments={"text": '{"secret": true}', "path": "items.0.name"})
     out_call = _render_to_text(recording_console, get_renderer("json_parse").render_call(call_ctx))
-    assert "json_parse" in out_call
+    assert "JsonParse" in out_call
     assert "path items.0.name" in out_call
     assert "secret" not in out_call
 
     result_ctx = ToolRenderContext(name="json_parse", status="ok", result_text=result)
     out_result = _render_to_text(recording_console, get_renderer("json_parse").render_result(result_ctx))
-    assert "json_parse · dict · items.0.name" in out_result
+    assert "JsonParse · dict · items.0.name" in out_result
     assert "value · alpha" in out_result
     assert "pretty" not in out_result
 
@@ -926,7 +928,7 @@ def test_regex_match_hides_input_text_and_summarizes_matches(recording_console):
     )
     result_ctx = ToolRenderContext(name="regex_match", status="ok", result_text=result)
     out_result = _render_to_text(recording_console, get_renderer("regex_match").render_result(result_ctx))
-    assert "regex_match · 1 match" in out_result
+    assert "RegexMatch · 1 match" in out_result
     assert "7..11 foo1" in out_result
 
 
@@ -943,7 +945,7 @@ def test_web_search_result_is_compact_summary(recording_console):
     )
     ctx = ToolRenderContext(name="web_search", status="ok", result_text=text)
     out = _render_to_text(recording_console, get_renderer("web_search").render_result(ctx))
-    assert "web_search · 2 results" in out
+    assert "WebSearch · 2 results" in out
     assert "answer · Austere is a project." in out
     assert "Austere docs · example.com" in out
     assert "Repo · github.com" in out
@@ -966,7 +968,7 @@ def test_web_fetch_result_is_compact_summary(recording_console):
     )
     ctx = ToolRenderContext(name="web_fetch", status="ok", result_text=text)
     out = _render_to_text(recording_console, get_renderer("web_fetch").render_result(ctx))
-    assert "web_fetch · 200 · extracted 120 chars · content truncated" in out
+    assert "WebFetch · 200 · extracted 120 chars · content truncated" in out
     assert "source · www.example.com" in out
     assert "type · text/html; charset=utf-8" in out
     assert "notice · Only a small amount of Markdown was extracted." in out
@@ -986,7 +988,7 @@ def test_safe_renderer_error_paths_use_error_blocks(recording_console):
     for name, result_text in cases:
         rendered = get_renderer(name).render_result(ToolRenderContext(name=name, status="ok", result_text=result_text))
         out = _render_to_text(recording_console, rendered)
-        assert f"{name} · error" in out
+        assert f"{display_tool_name(name)} · error" in out
         assert "Error:" in out
         assert "▎" in out
 
@@ -996,10 +998,52 @@ def test_generic_renderer_handles_unknown_tool(recording_console):
     renderer = get_renderer("mystery_tool")
     out_call = _render_to_text(recording_console, renderer.render_call(ctx))
     out_result = _render_to_text(recording_console, renderer.render_result(ctx))
+    # An unknown/MCP tool keeps its raw registered name — never PascalCased —
+    # so it can never be conflated with a first-party tool in audit records.
     assert "mystery_tool" in out_call
+    assert "MysteryTool" not in out_call
     assert "foo" in out_call
     assert "mystery_tool" in out_result
     assert "done" in out_result
+
+
+def test_display_tool_name_maps_first_party_and_preserves_unknown():
+    # Known first-party tools get their curated label.
+    assert display_tool_name("write_file") == "Write"
+    assert display_tool_name("bash") == "Bash"
+    assert display_tool_name("git_status") == "GitStatus"
+    # Unknown / external (MCP) tools keep their raw registered name verbatim —
+    # never a lossy PascalCase rule that could collide with a first-party tool.
+    assert display_tool_name("write") == "write"
+    assert display_tool_name("getURL") == "getURL"
+    assert display_tool_name("geturl") == "geturl"
+    assert display_tool_name("some_mcp_tool") == "some_mcp_tool"
+
+
+def test_display_tool_name_never_conflates_distinct_tools():
+    # The two collision families the generic PascalCase rule would have merged.
+    assert display_tool_name("write") != display_tool_name("write_file")
+    assert display_tool_name("getURL") != display_tool_name("geturl")
+
+
+def test_display_tool_name_marks_external_tool_named_like_a_first_party_label():
+    # An MCP tool whose raw name lands exactly on a first-party label is marked
+    # so approval/audit never read it as the first-party tool that owns "Write".
+    assert display_tool_name("Write") == "Write (external)"
+    assert display_tool_name("Bash") == "Bash (external)"
+    assert display_tool_name("Write") != display_tool_name("write_file")
+    assert display_tool_name("Bash") != display_tool_name("bash")
+
+
+def test_every_registered_renderer_has_a_display_name():
+    # A new first-party renderer without a mapping would silently render its raw
+    # snake_case name; this keeps the allow-list complete as tools are added.
+    # Only real builtin renderers count — other tests register ad-hoc renderers
+    # into the shared registry from the test module.
+    for name, renderer in _REGISTRY.items():
+        if type(renderer).__module__ != "austere.tui.tool_renderers":
+            continue
+        assert name in _TOOL_DISPLAY_NAMES, f"{name} missing from _TOOL_DISPLAY_NAMES"
 
 
 # ── skill / enter_plan_mode / task tools ─────────────────────────────────────
@@ -1008,7 +1052,7 @@ def test_generic_renderer_handles_unknown_tool(recording_console):
 def test_skill_call_and_result_are_single_lines(recording_console):
     call_ctx = ToolRenderContext(name="skill", arguments={"name": "code-review"})
     out_call = _render_to_text(recording_console, get_renderer("skill").render_call(call_ctx))
-    assert "skill · code-review" in out_call
+    assert "Skill · code-review" in out_call
 
     result_ctx = ToolRenderContext(
         name="skill",
@@ -1035,7 +1079,7 @@ def test_skill_error_shows_hint(recording_console):
 def test_enter_plan_mode_call_shows_task_and_ok_prints_marker(recording_console):
     call_ctx = ToolRenderContext(name="enter_plan_mode", arguments={"task": "重构 TUI 渲染层\n并保持兼容"})
     out_call = _render_to_text(recording_console, get_renderer("enter_plan_mode").render_call(call_ctx))
-    assert "enter_plan_mode · 重构 TUI 渲染层 并保持兼容" in out_call
+    assert "EnterPlanMode · 重构 TUI 渲染层 并保持兼容" in out_call
 
     ok_ctx = ToolRenderContext(
         name="enter_plan_mode",
@@ -1054,7 +1098,7 @@ def test_exit_plan_mode_renders_head_approval_detail_and_results(recording_conso
     call_ctx = ToolRenderContext(name="exit_plan_mode", arguments={}, preview=preview)
 
     out_call = _render_to_text(recording_console, renderer.render_call(call_ctx))
-    assert "exit_plan_mode" in out_call
+    assert "ExitPlanMode" in out_call
     assert "plan ready for review" in out_call
     assert "Call API" not in out_call  # never dump the plan body in the call block
 
@@ -1135,7 +1179,7 @@ def test_write_plan_and_update_plan_render_one_status_line(recording_console):
     for name in ("write_plan", "update_plan"):
         renderer = get_renderer(name)
         out_call = _render_to_text(recording_console, renderer.render_call(ToolRenderContext(name=name)))
-        assert name in out_call
+        assert display_tool_name(name) in out_call
         assert "austere://plans/" in out_call
 
         # Drafting succeeds silently: the call block named the file and the
@@ -1178,7 +1222,7 @@ def test_enter_plan_mode_denied_renders_reason(recording_console):
         result_text="Plan entry is not available right now.",
     )
     out = _render_to_text(recording_console, get_renderer("enter_plan_mode").render_result(ctx))
-    assert "enter_plan_mode" in out
+    assert "EnterPlanMode" in out
     assert "denied" in out
     assert "not available" in out
 
@@ -1190,7 +1234,7 @@ def test_task_tools_are_silent_on_ok_and_loud_on_error(recording_console):
 
     error_ctx = ToolRenderContext(name="task_update", status="error", result_text="Error: unknown task id 99")
     out = _render_to_text(recording_console, get_renderer("task_update").render_result(error_ctx))
-    assert "task_update" in out
+    assert "TaskUpdate" in out
     assert "unknown task id 99" in out
 
 
@@ -1208,7 +1252,7 @@ def test_ask_user_question_suppresses_call_and_folds_answers_into_one_line(recor
         ),
     )
     out = _render_to_text(recording_console, renderer.render_result(ctx))
-    assert "ask_user_question · 多目标算法" in out
+    assert "AskUserQuestion · 多目标算法" in out
     assert "；SPEA2（强度帕累托进化算法，经典多目标算法）" in out.replace("\n  ", "")
     assert "User answered the questions" not in out
     assert "- q1" not in out
@@ -1218,7 +1262,7 @@ def test_ask_user_question_suppresses_call_and_folds_answers_into_one_line(recor
 def test_ask_user_question_without_parseable_answers_says_answered(recording_console):
     ctx = ToolRenderContext(name="ask_user_question", status="ok", result_text="User answered the questions.")
     out = _render_to_text(recording_console, get_renderer("ask_user_question").render_result(ctx))
-    assert "ask_user_question · answered" in out
+    assert "AskUserQuestion · answered" in out
 
 
 def test_ask_user_question_error_still_renders(recording_console):

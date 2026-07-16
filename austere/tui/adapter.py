@@ -76,7 +76,7 @@ from austere.tui.events import (
     suppress_next_write_result_detail,
 )
 from austere.tui.input_app import ReplInputController
-from austere.tui.layout import left_ruled
+from austere.tui.layout import display_tool_name, left_ruled
 from austere.tui.prompt import (
     PROMPT_STYLE,
     V2CommandCompleter,
@@ -350,7 +350,7 @@ class TerminalAdapter:
         # being asked for.
         sep = f" {GLYPHS['label_sep']} "
         title = Text()
-        title.append(invocation.tool_name, style="approval.head")
+        title.append(display_tool_name(invocation.tool_name), style="approval.head")
         suffix = renderer.approval_title_suffix(ctx)
         if suffix:
             title.append(sep, style="muted")
@@ -1145,7 +1145,7 @@ def _tool_tail_rows(tail: ToolTail) -> list[list[tuple[str, str]]]:
     sep = f" {GLYPHS['label_sep']} "
     rule = GLYPHS["left_rule"]
     rows: list[list[tuple[str, str]]] = [
-        [("", margin), ("class:toolbar.tool.line", f"tool{sep}{tail.name}{sep}output")]
+        [("", margin), ("class:toolbar.tool.line", f"{display_tool_name(tail.name)}{sep}output")]
     ]
     for stream, line in tail.lines:
         if stream == "stderr":
@@ -1283,7 +1283,7 @@ def _print_approval_decision(
         line = Text()
         line.append("approval", style="label.tool")
         line.append(sep, style="muted")
-        line.append(invocation.tool_name, style="label.tool")
+        line.append(display_tool_name(invocation.tool_name), style="label.tool")
         if note.plain:
             line.append(sep, style="muted")
             line.append_text(note)

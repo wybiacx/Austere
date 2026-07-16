@@ -133,7 +133,7 @@ def test_replay_uses_tool_renderer_for_bash_output(recording_console):
     print_run_replay(build_replay_view(history))
 
     output = recording_console.export_text()
-    assert "bash · exit 0" in output
+    assert "Bash · exit 0" in output
     assert "hi" in output
 
 
@@ -160,7 +160,7 @@ def test_replay_labels_assistant_tool_call_only_messages(recording_console):
 
     output = recording_console.export_text()
     assert "› explore" in output
-    assert f"{_MARGIN}assistant\n{_MARGIN}  tool calls: list_directory" in output
+    assert f"{_MARGIN}assistant\n{_MARGIN}  tool calls: List" in output
 
 
 def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(recording_console):
@@ -188,7 +188,7 @@ def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(
     assert "› inspect" in output
     assert "I will inspect the file." in output
     assert "assistant\n  I will inspect the file." not in output
-    assert "read_file · . · secret.txt" in output
+    assert "Read · . · secret.txt" in output
     assert "quiet content" not in output
 
 
@@ -208,7 +208,7 @@ def test_semantic_run_replay_uses_tool_renderer_for_bash_output(recording_consol
     print_run_replay(build_replay_view(run))
 
     output = recording_console.export_text()
-    assert "bash · exit 0" in output
+    assert "Bash · exit 0" in output
     assert "hi" in output
 
 
@@ -236,7 +236,7 @@ def test_memory_replay_renders_journal_tool_status_metadata(recording_console):
 
     output = recording_console.export_text()
     assert "› run command" in output
-    assert "bash · unknown_after_crash · provider=first_party · risk=runs_code" in output
+    assert "Bash · unknown_after_crash · provider=first_party · risk=runs_code" in output
     assert "tool · bash" not in output  # replay matches the live prefix-less format
     assert "crashed before the result was persisted" in output
 
@@ -267,10 +267,37 @@ def test_memory_replay_success_hides_completed_status_word(recording_console):
     print_run_replay(build_replay_view(history, tool_records=[record]))
 
     output = recording_console.export_text()
-    assert "bash · provider=first_party · risk=runs_code" in output
+    assert "Bash · provider=first_party · risk=runs_code" in output
     assert "tool · bash" not in output  # replay matches the live prefix-less format
     assert "completed" not in output
     assert "· ok" not in output
+
+
+def test_replay_tool_status_line_styles_tool_name_with_label_tool():
+    # The replay audit line must match the live tool-line grammar: the tool name
+    # carries the slate-blue `label.tool` hue, separators/metadata stay muted —
+    # not a uniformly grey line. Assert the style spans, not just plain text.
+    from austere.app.views import ReplayToolResult
+    from austere.tui.renderer import _replay_tool_status_line
+
+    line = _replay_tool_status_line(
+        ReplayToolResult(
+            tool_name="bash",
+            arguments={},
+            display_arguments={},
+            status="",
+            text="",
+            provider="first_party",
+            risk="runs_code",
+            status_detail="unknown_after_crash",
+        )
+    )
+    assert line is not None
+    assert line.plain == "Bash · unknown_after_crash · provider=first_party · risk=runs_code"
+    spans = {(line.plain[s.start : s.end], str(s.style)) for s in line.spans}
+    assert ("Bash", "label.tool") in spans
+    # Everything except the tool name is muted; the tool hue is never on metadata.
+    assert all(str(s.style) == "muted" for s in line.spans if line.plain[s.start : s.end] != "Bash")
 
 
 def test_run_replay_replays_user_prompts_and_step_events(recording_console):

@@ -22,7 +22,7 @@ from rich.text import Text
 from austere.core.runtime.event import Event, EventKind
 from austere.tui.console import get_console
 from austere.tui.display import get_display, reset_display
-from austere.tui.layout import info_line, labeled_block, section_rule, status_line
+from austere.tui.layout import display_tool_name, info_line, labeled_block, section_rule, status_line
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
 
@@ -412,7 +412,7 @@ def _on_tool_invocation_unknown(event: Event) -> None:
     # Name the target: for a crashed write, which file may be partially written
     # is the audit fact that matters most. The header carries it when present.
     identifier = _unknown_call_identifier(payload.get("arguments"))
-    label = f"tool{sep}{name}"
+    label = display_tool_name(name)
     if identifier:
         label += f"{sep}{identifier}"
     label += f"{sep}unknown after crash{sep}{risk}"
@@ -524,7 +524,7 @@ def _on_safety_reviewed(event: Event) -> None:
         line = Text()
         line.append("safety", style="label.tool")
         line.append(sep, style="muted")
-        line.append(name, style="label.tool")
+        line.append(display_tool_name(name), style="label.tool")
         line.append(sep, style="muted")
         line.append_text(note)
         _print_tool_renderable(line)
@@ -664,8 +664,20 @@ def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
     lines: list[Text] = []
     for root, rows in _read_only_tree_groups(entries):
         if root == "git":
-            line = _read_only_batch_line("git")
-            line.append(", ".join(f"{name} {detail}".strip() for name, detail, _count in rows), style="muted")
+            # Synthetic family label for the git_* read-only tools. Sub-names
+            # come from the full display label (git_status → GitStatus) minus
+            # the shared "Git" prefix, so they route through the allow-list and
+            # never leak a raw lowercase token.
+            line = Text(no_wrap=True, overflow="ellipsis")
+            line.append("Git", style="label.tool")
+            line.append(sep, style="muted")
+            line.append(
+                ", ".join(
+                    f"{display_tool_name(name).removeprefix('Git')} {detail}".strip()
+                    for name, detail, _count in rows
+                ),
+                style="muted",
+            )
             lines.append(line)
             continue
         for name, detail, count in rows:
@@ -680,7 +692,7 @@ def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
 
 def _read_only_batch_line(name: str, count: int = 1) -> Text:
     line = Text(no_wrap=True, overflow="ellipsis")
-    line.append(name, style="label.tool")
+    line.append(display_tool_name(name), style="label.tool")
     if count > 1:
         line.append(f" ×{count}", style="muted")
     line.append(f" {GLYPHS['label_sep']} ", style="muted")
@@ -715,9 +727,9 @@ def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
         detail = include if include != "*" else ""
         return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=detail)
     if entry.name in ("grep", "rg"):
-        # 环境二选一的搜索工具共用 "search" 标签(与 GrepRenderer.display_name 一致)。
+        # 保留原始名,由 display_tool_name 统一映射成 "Search"(grep/rg 同用途)。
         pattern = str(arguments.get("pattern", "") or "")
-        return _ReadOnlyTreeItem(root=_tree_root(path), name="search", detail=pattern)
+        return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=pattern)
     if entry.name == "git_status":
         return _ReadOnlyTreeItem(root="git", name="git_status")
     if entry.name == "git_log":
@@ -956,7 +968,7 @@ class _ToolOutputRenderable:
 def _tool_output_head(name: str, *, latest: bool, ok: bool = True, status: str = "ok", extra: str = "") -> Text:
     sep = f" {GLYPHS['label_sep']} "
     head = Text()
-    head.append(name, style="label.tool")
+    head.append(display_tool_name(name), style="label.tool")
     head.append(sep, style="muted")
     head.append("output", style="label.tool")
     if latest:

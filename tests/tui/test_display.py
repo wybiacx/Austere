@@ -135,7 +135,7 @@ def test_status_line_reports_safety_review():
     status = dm.status_line()
     assert status is not None
     assert status.kind == "safety_review"
-    assert status.label == "safety · bash"
+    assert status.label == "safety · Bash"
     assert status.elapsed >= 0.0
 
     dm.clear_safety_review()

@@ -715,7 +715,7 @@ async def test_update_file_approval_includes_diff(recording_console, monkeypatch
     )
     await _frontend().request_tool_approval(invocation)
     out = recording_console.export_text()
-    assert "update_file · x.py" in out
+    assert "Update · x.py" in out
     assert "x.py" in out
     assert "foo" in out
     assert "bar" in out
@@ -736,7 +736,7 @@ async def test_write_file_approval_title_includes_path(recording_console, monkey
     )
     await _frontend().request_tool_approval(invocation)
     out = recording_console.export_text()
-    assert "write_file · dfs.c" in out
+    assert "Write · dfs.c" in out
     assert "int main" in out
     assert "│" not in out
     assert "╭" not in out
@@ -744,7 +744,7 @@ async def test_write_file_approval_title_includes_path(recording_console, monkey
     # Head + left-rule grammar, no full-width horizontal rules.
     assert "──" not in out
     lines = out.splitlines()
-    title_index = next(index for index, line in enumerate(lines) if line.strip().startswith("write_file · dfs.c"))
+    title_index = next(index for index, line in enumerate(lines) if line.strip().startswith("Write · dfs.c"))
     # A blank line separates the head from the left-ruled body.
     assert lines[title_index + 1].strip() == ""
     assert lines[title_index + 2].strip() == "▎ new file"
@@ -913,7 +913,7 @@ async def test_approval_decision_record_is_silent_of_accepted(recording_console,
     await _frontend().request_tool_approval(_invocation())
     out = recording_console.export_text()
     # A plain approval is silent of ceremony: the record names the tool, not "accepted".
-    assert "approval · run_bash" in out
+    assert "approval · RunBash" in out
     assert "accepted" not in out
 
 
@@ -924,7 +924,7 @@ async def test_approval_decision_record_prints_canceled(recording_console, monke
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     await _frontend().request_tool_approval(_invocation())
-    assert "approval · run_bash · canceled" in recording_console.export_text()
+    assert "approval · RunBash · canceled" in recording_console.export_text()
 
 
 @pytest.mark.asyncio
@@ -937,7 +937,7 @@ async def test_approval_decision_record_carries_safety_verdict(recording_console
     await _frontend().request_tool_approval(_invocation_with_safety_review(review))
     out = recording_console.export_text()
     # Approval is silent of "accepted", but an overridden safety verdict is loud.
-    record_line = next(line for line in out.splitlines() if "approval · bash" in line)
+    record_line = next(line for line in out.splitlines() if "approval · Bash" in line)
     assert "accepted" not in record_line
     assert "dangerous" in record_line
 
@@ -958,7 +958,7 @@ async def test_tty_approval_panel_moves_to_menu_header_not_scrollback(recording_
     # only the decision record.
     assert captured["header"] is not None
     assert "echo hi" not in out
-    assert "approval · run_bash · canceled" in out
+    assert "approval · RunBash · canceled" in out
 
 
 @pytest.mark.asyncio
@@ -978,11 +978,11 @@ async def test_tty_write_approve_commits_reviewed_panel_after_decision(recording
     out = recording_console.export_text()
     # Accepting a write off a transient panel commits the reviewed detail to
     # scrollback; the decision record is silent of "accepted".
-    assert "approval · write_file" in out
+    assert "approval · Write" in out
     assert "accepted" not in out
-    assert "write_file · dfs.c" in out
+    assert "Write · dfs.c" in out
     assert "int main" in out
-    assert out.index("approval · write_file") < out.index("write_file · dfs.c")
+    assert out.index("approval · Write") < out.index("Write · dfs.c")
 
 
 @pytest.mark.asyncio
@@ -1000,7 +1000,7 @@ async def test_tty_write_cancel_does_not_commit_panel(recording_console, monkeyp
     )
     await _frontend().request_tool_approval(invocation)
     out = recording_console.export_text()
-    assert "approval · write_file · canceled" in out
+    assert "approval · Write · canceled" in out
     assert "int main" not in out
 
 
@@ -1026,7 +1026,7 @@ async def test_tty_oversized_panel_falls_back_to_scrollback(recording_console, m
     # Taller than the viewport: reviewed in scrollback (once), no dynamic header.
     assert captured["header"] is None
     assert out.count("line 119") == 1
-    assert out.index("write_file · big.txt") < out.index("approval · write_file")
+    assert out.index("Write · big.txt") < out.index("approval · Write")
 
 
 @pytest.mark.asyncio
@@ -1056,7 +1056,7 @@ async def test_manual_accept_merges_decision_into_deferred_call_head(recording_c
     await _frontend().request_tool_approval(invocation)
 
     out = recording_console.export_text()
-    head_line = next(line for line in out.splitlines() if "bash · " in line)
+    head_line = next(line for line in out.splitlines() if "Bash · " in line)
     # Approval is silent: the merged head keeps the explanation, drops "accepted".
     assert "验证工作目录" in head_line
     assert "accepted" not in head_line
@@ -1078,7 +1078,7 @@ async def test_bash_approval_detail_has_no_left_rule(recording_console, monkeypa
     assert "▎" not in command_line
     # Head and body are separated by a blank line here too.
     lines = out.splitlines()
-    title_index = next(index for index, line in enumerate(lines) if line.strip() == "bash · 验证文件行数")
+    title_index = next(index for index, line in enumerate(lines) if line.strip() == "Bash · 验证文件行数")
     assert lines[title_index + 1].strip() == ""
 
 
@@ -1107,7 +1107,7 @@ async def test_approved_write_shows_reviewed_panel_without_duplicate_path(record
     out = recording_console.export_text()
     # The reviewed panel is the record: the path appears once (panel title), not
     # repeated by a redundant call head, and there is no "accepted"/"ok" ceremony.
-    assert out.count("write_file · x.py") == 1
+    assert out.count("Write · x.py") == 1
     assert "accepted" not in out
     assert "· ok" not in out
     assert "print('hi')" in out
@@ -1144,7 +1144,7 @@ async def test_canceled_approval_silences_following_denied_event(recording_conso
 
     out = recording_console.export_text()
     # One line total: the canceled call head. The denied event adds nothing.
-    assert "write_file · big.py · canceled" in out
+    assert "Write · big.py · canceled" in out
     assert "denied" not in out
 
 
@@ -1166,4 +1166,4 @@ def test_denied_without_approval_dialog_still_prints(recording_console):
         )
     )
     out = recording_console.export_text()
-    assert "bash · denied · blocked by policy" in out
+    assert "Bash · denied · blocked by policy" in out

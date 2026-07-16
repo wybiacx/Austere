@@ -22,6 +22,7 @@ from rich.text import Text
 from austere.core.tools.implementations.plan_mode import PLAN_URI_PREFIX
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui.layout import (
+    display_tool_name,
     info_line,
     key_value_lines,
     left_ruled,
@@ -94,16 +95,12 @@ class ToolRenderer:
     # detail is surfaced elsewhere — e.g. task tools render to the pinned task
     # panel — but still want a one-line completion marker.
     suppress_call: bool = False
-    # Human-facing label override. Interchangeable tools picked by environment
-    # (rg vs grep) share one label so the transcript looks the same on every
-    # machine; the LLM-facing tool name is untouched.
-    display_name: str | None = None
     # Whether the approval detail body gets the left-rule wrap. Shell commands
     # opt out: a bare highlighted command reads better than a ruled block.
     approval_detail_ruled: bool = True
 
     def label(self, ctx: ToolRenderContext) -> str:
-        return self.display_name or ctx.name
+        return display_tool_name(ctx.name)
 
     def render_call(self, ctx: ToolRenderContext) -> RenderableType:
         head = Text()
@@ -119,11 +116,11 @@ class ToolRenderer:
 
         exit_code, body_text = _strip_exit_code(ctx.result_text)
         if not ok:
-            return _result_block(self.label(ctx), ctx.status, body_text, kind="error")
+            return _result_block(ctx.name, ctx.status, body_text, kind="error")
 
         extra = f"exit {exit_code}" if exit_code is not None else ""
         return _result_block(
-            self.label(ctx),
+            ctx.name,
             "ok",
             body_text,
             extra=extra,
@@ -190,9 +187,8 @@ class ListDirectoryRenderer(ToolRenderer):
 class GrepRenderer(ToolRenderer):
     name = "grep"
     quiet_result_on_ok = True
-    # rg/grep 是装配期二选一的同用途工具,给人看的标签统一成 "search",
+    # rg/grep 是装配期二选一的同用途工具,统一显示成 "Search"(见 _TOOL_DISPLAY_NAMES),
     # transcript 不再随机器上有没有 ripgrep 而变。
-    display_name = "search"
 
     def _format_args(self, arguments):
         pairs = [
@@ -347,7 +343,7 @@ class RunBashRenderer(ToolRenderer):
         command = str(ctx.arguments.get("command", ""))
         timeout = ctx.arguments.get("timeout")
         head = Text()
-        head.append(ctx.name, style="label.tool")
+        head.append(self.label(ctx), style="label.tool")
         suffix = self.approval_title_suffix(ctx)
         if suffix:
             head.append(f" {GLYPHS['label_sep']} ", style="muted")
@@ -431,7 +427,7 @@ class RunPythonRenderer(ToolRenderer):
     def render_call(self, ctx):
         code = str(ctx.arguments.get("code", ""))
         head = Text()
-        head.append("run_python", style="label.tool")
+        head.append(self.label(ctx), style="label.tool")
 
         body = Syntax(
             code,
@@ -982,7 +978,7 @@ def get_renderer(name: str) -> ToolRenderer:
 
 def _tool_head(name: str, extra: str = "") -> Text:
     head = Text()
-    head.append(name, style="label.tool")
+    head.append(display_tool_name(name), style="label.tool")
     if extra:
         head.append(f" {GLYPHS['label_sep']} ", style="muted")
         head.append(extra, style="muted")

@@ -23,7 +23,7 @@ from austere.app.views import (
     ToolsView,
 )
 from austere.tui.console import get_console, without_output_margin
-from austere.tui.layout import key_value_lines, left_ruled, section_rule
+from austere.tui.layout import display_tool_name, key_value_lines, left_ruled, section_rule
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
@@ -203,7 +203,10 @@ def _print_memory_replay(view: ReplayView) -> None:
                 if entry.tool_names:
                     console.print(
                         Padding(
-                            Text(f"tool calls: {', '.join(entry.tool_names)}", style="muted"),
+                            Text(
+                                f"tool calls: {', '.join(display_tool_name(n) for n in entry.tool_names)}",
+                                style="muted",
+                            ),
                             (0, 0, 1, 2),
                         )
                     )
@@ -236,19 +239,29 @@ def _print_memory_replay(view: ReplayView) -> None:
 def _replay_tool_status_line(entry: ReplayToolResult) -> Text | None:
     if not (entry.status_detail or entry.provider or entry.risk):
         return None
-    parts = [entry.tool_name]
+    meta: list[str] = []
     status = entry.status_detail or entry.status
     # Success stays silent of the status word (Unix philosophy): the journal
     # marks a successful call "completed" and the result "ok" — hide both, and
     # surface only a genuine problem (error/failed/denied/canceled/
     # unknown_after_crash). provider/risk meta still print when present.
     if status and status not in ("ok", "completed"):
-        parts.append(status)
+        meta.append(status)
     if entry.provider:
-        parts.append(f"provider={entry.provider}")
+        meta.append(f"provider={entry.provider}")
     if entry.risk:
-        parts.append(f"risk={entry.risk}")
-    return Text(f" {GLYPHS['label_sep']} ".join(parts), style="muted") if len(parts) > 1 else None
+        meta.append(f"risk={entry.risk}")
+    if not meta:
+        return None
+    # Mirror the live tool-line grammar so replay matches: the tool name carries
+    # the slate-blue `label.tool` hue, separators and metadata stay muted.
+    sep = f" {GLYPHS['label_sep']} "
+    line = Text()
+    line.append(display_tool_name(entry.tool_name), style="label.tool")
+    for item in meta:
+        line.append(sep, style="muted")
+        line.append(item, style="muted")
+    return line
 
 
 def print_summary(view: SummaryView) -> None:
