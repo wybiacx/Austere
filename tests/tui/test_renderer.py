@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from rich.cells import cell_len
+
 from austere.app.views import StatsView, build_replay_view
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.history_store import HistoryStore
@@ -13,9 +15,12 @@ from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocation
 from austere.core.tools.providers import RiskLevel
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.renderer import print_banner, print_info, print_run_replay, print_stats
+from austere.tui.theme import GLYPHS
 from tests.llm_helpers import llm_from_dict
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
+# The first block of a replayed assistant text segment carries the ⏺ bullet.
+_FIRST_MARGIN = GLYPHS["response_prefix"] + " " * (OUTPUT_MARGIN_COLUMNS - cell_len(GLYPHS["response_prefix"]))
 
 
 def test_banner_shows_model_and_reasoning_without_provider(recording_console):
@@ -374,7 +379,7 @@ def test_event_backed_run_replay_uses_streaming_markdown_table_spacing(recording
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
     table_start = next(index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌"))
-    assert lines[table_start - 2] == f"{_MARGIN}Intro paragraph."
+    assert lines[table_start - 2] == f"{_FIRST_MARGIN}Intro paragraph."
     assert lines[table_start - 1].strip() == ""
 
 

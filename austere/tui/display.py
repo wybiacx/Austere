@@ -40,7 +40,12 @@ from dataclasses import dataclass
 
 from rich.text import Text
 
-from austere.tui.console import get_console
+from austere.tui.console import (
+    OUTPUT_MARGIN_COLUMNS,
+    OutputMargin,
+    get_console,
+    without_output_margin,
+)
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.markdown_stream import (
     is_structural_block,
@@ -334,12 +339,26 @@ class DisplayManager:
             if not block.strip():
                 continue
             structural = is_structural_block(block)
-            if not self._stream_printed_any and self._transcript_tail.startswith("tool"):
+            is_first = not self._stream_printed_any
+            if is_first and self._transcript_tail.startswith("tool"):
                 # Tool blocks no longer trail a blank; supply the tool→text gap.
                 console.line(1)
             if self._stream_printed_any and (structural or self._stream_last_structural):
                 console.line(1)
-            console.print(CompactMarkdown(block))
+            if is_first:
+                # First block of an assistant text segment carries the ⏺ bullet
+                # in the left gutter (machine-view "tool" hue), like Claude Code.
+                with without_output_margin(console):
+                    console.print(
+                        OutputMargin(
+                            CompactMarkdown(block),
+                            OUTPUT_MARGIN_COLUMNS,
+                            marker=GLYPHS["response_prefix"],
+                            marker_style="tool",
+                        )
+                    )
+            else:
+                console.print(CompactMarkdown(block))
             self._transcript_tail = "text"
             self._stream_printed_any = True
             self._stream_last_structural = structural

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from rich.cells import cell_len
+
 from austere.tui import display as display_module
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.display import (
@@ -14,8 +16,11 @@ from austere.tui.display import (
     _stream_status_text,
     get_display,
 )
+from austere.tui.theme import GLYPHS
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
+# The first block of an assistant text segment carries the ⏺ bullet in the gutter.
+_FIRST_MARGIN = GLYPHS["response_prefix"] + " " * (OUTPUT_MARGIN_COLUMNS - cell_len(GLYPHS["response_prefix"]))
 
 
 def test_initial_mode_is_idle():
@@ -307,7 +312,7 @@ def test_feed_markdown_packs_committed_paragraphs_tightly(recording_console):
 
     out = recording_console.export_text()
     lines = [line.rstrip() for line in out.splitlines()]
-    first = lines.index(f"{_MARGIN}First paragraph.")
+    first = lines.index(f"{_FIRST_MARGIN}First paragraph.")
     assert lines[first + 1] == f"{_MARGIN}Second paragraph."
 
 
@@ -351,7 +356,7 @@ def test_feed_markdown_preserves_single_pending_blank_before_streamed_table(reco
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
     table_start = next(index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌"))
-    assert lines[table_start - 2] == f"{_MARGIN}Intro paragraph."
+    assert lines[table_start - 2] == f"{_FIRST_MARGIN}Intro paragraph."
     assert lines[table_start - 1].strip() == ""
 
 
@@ -415,7 +420,7 @@ def test_streaming_markdown_uses_compact_block_spacing(recording_console):
     out = recording_console.export_text()
     lines = [line.rstrip() for line in out.splitlines()]
     assert "\n\n\n" not in out
-    assert lines[0] == f"{_MARGIN}Project analysis"  # no leading blank
+    assert lines[0] == f"{_FIRST_MARGIN}Project analysis"  # no leading blank
     assert f"{_MARGIN}Files" in lines
     table_start = next(
         index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌") and line.endswith("┐")

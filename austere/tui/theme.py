@@ -101,6 +101,7 @@ GLYPHS = {
     "left_rule": "▎",
     "section_rule": "─",
     "prompt_prefix": "›",
+    "response_prefix": "⏺",
     "label_sep": "·",
     "spinner": "dots",
     "done": "✓",
