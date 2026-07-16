@@ -212,6 +212,52 @@ def test_semantic_run_replay_uses_tool_renderer_for_bash_output(recording_consol
     assert "hi" in output
 
 
+def test_semantic_run_replay_does_not_duplicate_write_head(recording_console):
+    # Replay never replays POLICY_DECIDED, so the auto-approval call-block
+    # discard that runs live must be mirrored at completion — otherwise the
+    # held call head ("Write · path") prints alongside the result head.
+    history = HistoryStore()
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="write_file",
+            arguments={"file_path": "app.py", "content": "print('hi')\n"},
+            result=ToolResult(status="ok", text="wrote app.py"),
+        ),
+        metadata=node_metadata("run_1", "tools", "step_tools"),
+    )
+    run = Run(id="run_1", history=history)
+
+    print_run_replay(build_replay_view(run))
+
+    output = recording_console.export_text()
+    assert output.count("Write · app.py") == 1
+
+
+def test_semantic_run_replay_does_not_duplicate_update_head(recording_console):
+    history = HistoryStore()
+    result = ToolResult(
+        status="ok",
+        text="updated app.py",
+        display_diff="--- app.py\n+++ app.py\n@@ -1 +1 @@\n-old\n+new",
+    )
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="update_file",
+            arguments={"file_path": "app.py", "old_string": "old", "new_string": "new"},
+            result=result,
+        ),
+        metadata=node_metadata("run_1", "tools", "step_tools"),
+    )
+    run = Run(id="run_1", history=history)
+
+    print_run_replay(build_replay_view(run))
+
+    output = recording_console.export_text()
+    assert output.count("Update · app.py") == 1
+
+
 def test_memory_replay_renders_journal_tool_status_metadata(recording_console):
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "run command"}))

@@ -318,8 +318,15 @@ def _on_tool_call_completed(event: Event) -> None:
             _print_tool_renderable(info_line(ctx.name, extra=path))
         return
     # Safety net for paths without policy events (replay, direct completions):
-    # the call block must reach the transcript before its result.
-    flush_deferred_tool_call()
+    # the call block must reach the transcript before its result — unless the
+    # result block already supersedes it. A write tool's result carries the same
+    # head (Write · path) plus the diff, and live auto-approval discards its call
+    # block in _on_policy_decided; replay never replays POLICY_DECIDED, so drop
+    # any still-held block here too instead of printing a duplicate head.
+    if ctx.name in _AUTO_APPROVE_DISCARD_CALL:
+        _reset_deferred_call_block()
+    else:
+        flush_deferred_tool_call()
     streamed_window = _consume_streamed_tool_output(event.payload)
     if streamed_window is not None:
         # Merge the completion into the output window head: the exit code and
