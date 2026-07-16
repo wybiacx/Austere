@@ -70,6 +70,9 @@ class _ToolOutputWindow:
     omitted: int = 0
     pending_stream: str = "stdout"
     pending_text: str = ""
+    # The running command, sourced from the held call block at first delta so
+    # the live toolbar tail can show what is executing.
+    command: str = ""
 
 
 def on_event_v2(event: Event) -> None:
@@ -152,6 +155,26 @@ def flush_deferred_tool_call(note: Text | None = None) -> bool:
     if note is not None and note.plain:
         renderable = _with_head_note(renderable, note)
     _print_tool_renderable(renderable)
+    return True
+
+
+def hold_execution_call(note: Text | None = None) -> bool:
+    """Authorization resolved for a merged-execution tool: keep its call block
+    held through the whole run instead of committing it to scrollback.
+
+    The command surfaces in the live toolbar while running (an early entry
+    into tool_output mode, so even a silent long command stays visible) and
+    the completion handler prints ONE merged block — head with the decision
+    `note` and exit code folded in, command, output tail. Returns False when
+    the held call is not a merged-execution tool — callers flush as before.
+    """
+    ctx = _deferred_call_block
+    if ctx is None or not get_renderer(ctx.name).merged_execution:
+        return False
+    if note is not None and note.plain:
+        hold_deferred_call_note(note)
+    command = str(ctx.arguments.get("command", "") or "")
+    get_display().show_tool_output_lines(ctx.name, [], command=command)
     return True
 
 
@@ -317,31 +340,54 @@ def _on_tool_call_completed(event: Event) -> None:
             path = str(ctx.arguments_for_display.get("file_path", "") or "")
             _print_tool_renderable(info_line(ctx.name, extra=path))
         return
+    renderer = get_renderer(ctx.name)
+    duration_ms = event.payload.get("duration_ms")
+    duration = duration_ms if isinstance(duration_ms, int) and duration_ms > 0 else None
+    if renderer.merged_execution:
+        # The whole call renders as ONE block here: head (decision note + exit
+        # code + duration folded in), command, output tail. The call block was
+        # held through the run (or, on replay/degenerate paths, never resolved
+        # its authorization) — pop it for its note and drop it; the merged
+        # block supersedes it.
+        _, held_note = _pop_deferred_call()
+        streamed_window = _consume_streamed_tool_output(event.payload)
+        head, ok = renderer.execution_result_head(ctx, note=held_note, duration_ms=duration)
+        if streamed_window is not None:
+            _print_tool_renderable(
+                _ToolOutputRenderable(
+                    streamed_window,
+                    ok=ok,
+                    head=head,
+                    command_body=renderer.execution_command_body(ctx),
+                )
+            )
+        else:
+            _print_tool_renderable(renderer.render_merged_result(ctx, note=held_note, duration_ms=duration))
+        return
     # Safety net for paths without policy events (replay, direct completions):
     # the call block must reach the transcript before its result — unless the
     # result block already supersedes it. A write tool's result carries the same
     # head (Write · path) plus the diff, and live auto-approval discards its call
     # block in _on_policy_decided; replay never replays POLICY_DECIDED, so drop
     # any still-held block here too instead of printing a duplicate head.
-    if ctx.name in _AUTO_APPROVE_DISCARD_CALL:
+    if renderer.result_supersedes_call:
         _reset_deferred_call_block()
     else:
         flush_deferred_tool_call()
     streamed_window = _consume_streamed_tool_output(event.payload)
     if streamed_window is not None:
         # Merge the completion into the output window head: the exit code and
-        # duration ride the same `bash · output …` line, not a second
-        # near-identical `bash` neighbor. A failure stays loud (error
-        # word + red rule).
+        # duration ride the same `<tool> · output …` line, not a second
+        # near-identical neighbor. A failure stays loud (error word + red
+        # rule).
         exit_code = _exit_code_from_text(ctx.result_text)
         ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
         status = "ok" if ok else (ctx.status if ctx.status not in ("", "ok") else "error")
         extra_parts: list[str] = []
         if exit_code is not None:
             extra_parts.append(f"exit {exit_code}")
-        duration_ms = event.payload.get("duration_ms")
-        if isinstance(duration_ms, int) and duration_ms > 0:
-            extra_parts.append(f"{duration_ms}ms")
+        if duration is not None:
+            extra_parts.append(f"{duration}ms")
         extra = f" {GLYPHS['label_sep']} ".join(extra_parts)
         _print_tool_renderable(_render_tool_output_window(streamed_window, ok=ok, status=status, extra=extra))
         return
@@ -365,10 +411,13 @@ def _on_tool_output_delta(event: Event) -> None:
     window = _tool_output_windows.get(key)
     if window is None:
         window = _ToolOutputWindow(name=name, lines=[])
+        held = _deferred_call_block
+        if held is not None and held.name == name:
+            window.command = str(held.arguments.get("command", "") or "")
         _tool_output_windows[key] = window
     window.name = name
     _append_tool_output(window, stream, text)
-    display.show_tool_output_lines(window.name, _tool_output_tail_lines(window))
+    display.show_tool_output_lines(window.name, _tool_output_tail_lines(window), command=window.command)
 
 
 def _tool_output_tail_lines(window: _ToolOutputWindow) -> list[tuple[str, str]]:
@@ -454,8 +503,12 @@ def _unknown_call_identifier(arguments: Any) -> str:
 def _on_policy_decided(event: Event) -> None:
     decision = event.payload.get("decision", "")
     if decision == "allow":
-        # Authorization resolved without approval: commit the held call block.
-        flush_deferred_tool_call()
+        # Authorization resolved without approval: commit the held call block —
+        # unless it belongs to a merged-execution tool, whose block stays held
+        # for the single merged completion block (command lives in the toolbar
+        # meanwhile).
+        if not hold_execution_call():
+            flush_deferred_tool_call()
         return
     get_display().hide()
     _flush_read_only_batch()
@@ -463,10 +516,13 @@ def _on_policy_decided(event: Event) -> None:
     name = str(event.payload.get("name", "tool"))
     if decision == "require_approval" and event.payload.get("auto_approved"):
         # Auto-approval is success under a mode the user set globally — no
-        # per-call ceremony. Write tools drop the duplicate call head entirely;
-        # everything else commits its call block silently, its result carries
-        # the outcome.
-        if name in _AUTO_APPROVE_DISCARD_CALL:
+        # per-call ceremony. Merged-execution tools keep their block held for
+        # the merged completion; write tools drop the duplicate call head
+        # entirely; everything else commits its call block silently, its
+        # result carries the outcome.
+        if hold_execution_call():
+            return
+        if get_renderer(name).result_supersedes_call:
             _reset_deferred_call_block()
         else:
             flush_deferred_tool_call()
@@ -526,6 +582,9 @@ def _on_safety_reviewed(event: Event) -> None:
     if model:
         note.append(sep, style="muted")
         note.append(model, style="muted")
+    if hold_execution_call(note):
+        # Merged-execution tool: the verdict rides the merged completion head.
+        return
     if not flush_deferred_tool_call(note):
         # No held call block (replay/degenerate paths): standalone trace.
         line = Text()
@@ -598,11 +657,6 @@ _tool_output_windows: dict[str, _ToolOutputWindow] = {}
 # ok result carries the approved plan on display_metadata["plan_document"]
 # for the unreviewed path).
 _WRITE_RESULT_SUPPRESS_TOOLS = frozenset({"write_file", "update_file", "exit_plan_mode"})
-# Tools whose pre-execution call head duplicates their result head (both are
-# `<name> · path`). When auto-approved, the held call block is discarded
-# so the completed result renders a single head + diff, not two near-identical
-# lines. Manual approval already collapses via the suppress path.
-_AUTO_APPROVE_DISCARD_CALL = frozenset({"write_file", "update_file"})
 _suppressed_write_result_details: set[str] = set()
 
 
@@ -931,11 +985,19 @@ class _ToolOutputRenderable:
         ok: bool = True,
         status: str = "ok",
         extra: str = "",
+        head: Text | None = None,
+        command_body: RenderableType | None = None,
     ) -> None:
         self.window = window
         self.ok = ok
         self.status = status
         self.extra = extra
+        # Merged-execution completion: a prebuilt head (exit code folded in)
+        # plus the command rendered above the output tail, so the whole call
+        # is one block. Without them this renders the legacy `<tool> · output`
+        # head over the bare tail.
+        self.head = head
+        self.command_body = command_body
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         body_budget = max(1, _TOOL_OUTPUT_BOX_LINES - _TOOL_OUTPUT_HEADER_LINES)
@@ -951,13 +1013,24 @@ class _ToolOutputRenderable:
         shown = rendered.lines[-output_budget:]
 
         rule_style = "left_rule.tool" if self.ok else "left_rule.danger"
-        head = _tool_output_head(
-            self.window.name, latest=omitted, ok=self.ok, status=self.status, extra=self.extra
-        )
+        head = self.head
+        if head is None:
+            head = _tool_output_head(
+                self.window.name, latest=omitted, ok=self.ok, status=self.status, extra=self.extra
+            )
         for line in console.render_lines(head, options, pad=False):
             yield from line
             yield Segment.line()
         yield Segment.line()
+        if self.command_body is not None:
+            # Command above the output, inside the same rule; one ruled blank
+            # separates it from the tail so the boundary stays readable.
+            yield from _render_left_rule_segments(
+                console, console.render_lines(self.command_body, body_options, pad=False), rule_style
+            )
+            yield from _render_left_rule_segments(
+                console, console.render_lines(Text(""), body_options, pad=False), rule_style
+            )
         if omitted:
             omitted_line = Text("... earlier output omitted", style="muted")
             yield from _render_left_rule_segments(

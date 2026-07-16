@@ -70,6 +70,7 @@ from austere.tui.events import (
     flush_deferred_tool_call,
     flush_event_stream_v2,
     hold_deferred_call_note,
+    hold_execution_call,
     on_event_v2,
     reset_event_stream_v2,
     suppress_next_denied_trace,
@@ -102,6 +103,8 @@ _DEFAULT_STATUS: dict[str, object] = {
 }
 _TASK_PANEL_MAX_ROWS = 4
 _TASK_PANEL_INDENT = "  "
+# Crop for the running command shown in the live tool-output tail head.
+_TOOL_TAIL_COMMAND_MAX_CHARS = 80
 _TASK_PANEL_GLYPHS = {
     "completed": ("class:toolbar.done", "✓"),
     "in_progress": ("class:toolbar.spinner", "▶"),
@@ -1144,8 +1147,17 @@ def _tool_tail_rows(tail: ToolTail) -> list[list[tuple[str, str]]]:
     margin = " " * OUTPUT_MARGIN_COLUMNS
     sep = f" {GLYPHS['label_sep']} "
     rule = GLYPHS["left_rule"]
+    # Merged-execution tools carry the running command in the tail head — it is
+    # the only live surface for "what is executing" (the transcript-side call
+    # block waits for the merged completion). Whitespace-collapsed and cropped
+    # to keep the row single-line.
+    detail = "output"
+    if tail.command:
+        detail = " ".join(tail.command.split())
+        if len(detail) > _TOOL_TAIL_COMMAND_MAX_CHARS:
+            detail = detail[: _TOOL_TAIL_COMMAND_MAX_CHARS - 1] + "…"
     rows: list[list[tuple[str, str]]] = [
-        [("", margin), ("class:toolbar.tool.line", f"{display_tool_name(tail.name)}{sep}output")]
+        [("", margin), ("class:toolbar.tool.line", f"{display_tool_name(tail.name)}{sep}{detail}")]
     ]
     for stream, line in tail.lines:
         if stream == "stderr":
@@ -1276,6 +1288,12 @@ def _print_approval_decision(
         # two near-identical neighbors. The reviewed detail commits now.
         if not panel_in_scrollback:
             _print_tool_renderable(panel)
+        return
+    if approved and hold_execution_call(note):
+        # Merged-execution tools (bash/shell): the approval panel is already
+        # the reviewed record; the command stays in the live toolbar while it
+        # runs and the completion prints one merged block with the decision
+        # note folded into its head.
         return
     if not flush_deferred_tool_call(note):
         # No held call block (approval requested outside the event flow):

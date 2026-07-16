@@ -172,6 +172,28 @@ def test_tool_output_lines_status_and_tail():
     assert dm.status_line() is None
 
 
+def test_tool_output_command_survives_line_updates_and_clears_on_hide():
+    dm = DisplayManager()
+    # The hold path enters tool_output mode with the command and no lines yet.
+    dm.show_tool_output_lines("bash", [], command="uv run pytest")
+    tail = dm.tool_tail()
+    assert tail is not None
+    assert tail.command == "uv run pytest"
+    # Later delta updates without a command must not clobber it.
+    dm.show_tool_output_lines("bash", [("stdout", "collecting...")])
+    tail = dm.tool_tail()
+    assert tail is not None
+    assert tail.command == "uv run pytest"
+    assert tail.lines == (("stdout", "collecting..."),)
+
+    dm.hide()
+    # A fresh tool_output session starts with a clean command.
+    dm.show_tool_output_lines("bash", [("stdout", "x")])
+    tail = dm.tool_tail()
+    assert tail is not None
+    assert tail.command == ""
+
+
 def test_tool_output_redraw_hook_is_throttled(monkeypatch):
     dm = DisplayManager()
     calls: list[int] = []

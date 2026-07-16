@@ -95,6 +95,16 @@ class ToolRenderer:
     # detail is surfaced elsewhere — e.g. task tools render to the pinned task
     # panel — but still want a one-line completion marker.
     suppress_call: bool = False
+    # The completion result re-renders everything the call block carried
+    # (head, target, detail), so a call block still held at completion is
+    # dropped instead of flushed — one merged block, not two near-identical
+    # neighbors. Write tools and merged execution tools set this.
+    result_supersedes_call: bool = False
+    # Execution tool whose call block is held through the whole run: the
+    # command lives in the live toolbar while running and the completion
+    # prints one merged block (head · exit + command + output tail). Implies
+    # result_supersedes_call.
+    merged_execution: bool = False
     # Whether the approval detail body gets the left-rule wrap. Shell commands
     # opt out: a bare highlighted command reads better than a ruled block.
     approval_detail_ruled: bool = True
@@ -212,6 +222,7 @@ class FileInfoRenderer(ToolRenderer):
 
 class WriteFileRenderer(ToolRenderer):
     name = "write_file"
+    result_supersedes_call = True
 
     def render_call(self, ctx):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
@@ -275,6 +286,7 @@ class WriteFileRenderer(ToolRenderer):
 
 class UpdateFileRenderer(ToolRenderer):
     name = "update_file"
+    result_supersedes_call = True
 
     def render_call(self, ctx):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
@@ -335,36 +347,71 @@ class UpdateFileRenderer(ToolRenderer):
 class RunBashRenderer(ToolRenderer):
     name = "run_bash"
     approval_detail_ruled = False
+    result_supersedes_call = True
+    merged_execution = True
+    syntax_lang = "bash"
 
     def render_call(self, ctx):
-        return self._render_execution_call(ctx, "bash")
+        return Group(
+            self.execution_call_head(ctx),
+            Text(""),
+            left_ruled(self.execution_command_body(ctx), rule_style="left_rule.tool"),
+        )
 
-    def _render_execution_call(self, ctx: ToolRenderContext, lang: str) -> RenderableType:
-        command = str(ctx.arguments.get("command", ""))
-        timeout = ctx.arguments.get("timeout")
+    def execution_call_head(self, ctx: ToolRenderContext) -> Text:
         head = Text()
         head.append(self.label(ctx), style="label.tool")
         suffix = self.approval_title_suffix(ctx)
         if suffix:
             head.append(f" {GLYPHS['label_sep']} ", style="muted")
             head.append(suffix, style="label.tool")
+        timeout = ctx.arguments.get("timeout")
         if timeout is not None:
             head.append(f"  timeout={timeout}s", style="muted")
+        return head
 
-        code = Syntax(
-            command,
-            lang,
+    def execution_command_body(self, ctx: ToolRenderContext) -> RenderableType:
+        return Syntax(
+            str(ctx.arguments.get("command", "")),
+            self.syntax_lang,
             theme="ansi_dark",
             background_color="default",
             line_numbers=False,
             word_wrap=True,
         )
-        return Group(head, Text(""), left_ruled(code, rule_style="left_rule.tool"))
+
+    def execution_result_head(
+        self,
+        ctx: ToolRenderContext,
+        *,
+        note: Text | None = None,
+        duration_ms: int | None = None,
+    ) -> tuple[Text, bool]:
+        """Merged-block head: `Bash · <suffix>  timeout=Ns [· note] [· status] · exit N [· Nms]`.
+
+        The status word only shows on failure (danger, never swallowed); a
+        clean run stays silent of it like the rest of the transcript.
+        """
+        exit_code, _ = _strip_exit_code(ctx.result_text)
+        ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
+        head = self.execution_call_head(ctx)
+        sep = f" {GLYPHS['label_sep']} "
+        if note is not None and note.plain:
+            head.append(sep, style="muted")
+            head.append_text(note)
+        if not ok:
+            status = ctx.status if ctx.status not in ("", "ok") else "error"
+            head.append(sep, style="muted")
+            head.append(status, style="danger")
+        if exit_code is not None:
+            head.append(sep, style="muted")
+            head.append(f"exit {exit_code}", style="muted")
+        if duration_ms is not None:
+            head.append(sep, style="muted")
+            head.append(f"{duration_ms}ms", style="muted")
+        return head, ok
 
     def render_approval_detail(self, ctx):
-        return self._approval_detail(ctx, "bash")
-
-    def _approval_detail(self, ctx: ToolRenderContext, lang: str) -> RenderableType:
         command = ctx.arguments.get("command")
         if not isinstance(command, str) or command == "":
             return Text("missing argument: command", style="danger")
@@ -372,7 +419,7 @@ class RunBashRenderer(ToolRenderer):
         # 无左竖条的命令用与 markdown 围栏代码块同款的底色块提供边界感。
         return Syntax(
             command,
-            lang,
+            self.syntax_lang,
             theme="ansi_dark",
             background_color=PALETTE["code_bg"],
             line_numbers=False,
@@ -391,12 +438,36 @@ class RunBashRenderer(ToolRenderer):
         return f" {GLYPHS['label_sep']} ".join(parts)
 
     def render_result(self, ctx):
-        exit_code, body_text = _strip_exit_code(ctx.result_text)
-        ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
-        kind = "ok" if ok else "error"
-        extra = f"exit {exit_code}" if exit_code is not None else ""
-        status = "ok" if ok else (ctx.status if ctx.status not in ("", "ok") else "error")
-        return _result_block(ctx.name, status, body_text, extra=extra, kind=kind, lang="bash", tail=True)
+        return self.render_merged_result(ctx)
+
+    def render_merged_result(
+        self,
+        ctx: ToolRenderContext,
+        *,
+        note: Text | None = None,
+        duration_ms: int | None = None,
+    ) -> RenderableType:
+        """One block for the whole call: head (with exit code) + command + output tail.
+
+        Used at completion (live, no streamed window) and by replay — the call
+        block never printed separately, so the command always renders here.
+        Output keeps the last preview lines (test summaries, tracebacks put
+        the interesting part at the end), plain-styled to match the streamed
+        window; a clean run with no output shows just head + command.
+        """
+        head, ok = self.execution_result_head(ctx, note=note, duration_ms=duration_ms)
+        _, body_text = _strip_exit_code(ctx.result_text)
+        rule_style = "left_rule.tool" if ok else "left_rule.danger"
+        parts: list[RenderableType] = [self.execution_command_body(ctx)]
+        body_lines = (body_text or "").splitlines()
+        preview = body_lines[-_RESULT_PREVIEW_LINES:]
+        omitted = len(body_lines) - len(preview)
+        if preview and any(line.strip() for line in preview):
+            parts.append(Text(""))
+            if omitted > 0:
+                parts.append(Text(f"… {omitted} earlier line(s) omitted", style="muted"))
+            parts.append(Text("\n".join(preview), style="body" if ok else "danger"))
+        return Group(head, Text(""), left_ruled(Group(*parts), rule_style=rule_style))
 
 
 class BashAliasRenderer(RunBashRenderer):
@@ -405,20 +476,7 @@ class BashAliasRenderer(RunBashRenderer):
 
 class ShellRenderer(RunBashRenderer):
     name = "shell"
-
-    def render_call(self, ctx):
-        return self._render_execution_call(ctx, "powershell")
-
-    def render_approval_detail(self, ctx):
-        return self._approval_detail(ctx, "powershell")
-
-    def render_result(self, ctx):
-        exit_code, body_text = _strip_exit_code(ctx.result_text)
-        ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
-        kind = "ok" if ok else "error"
-        extra = f"exit {exit_code}" if exit_code is not None else ""
-        status = "ok" if ok else (ctx.status if ctx.status not in ("", "ok") else "error")
-        return _result_block(ctx.name, status, body_text, extra=extra, kind=kind, lang="powershell", tail=True)
+    syntax_lang = "powershell"
 
 
 class RunPythonRenderer(ToolRenderer):

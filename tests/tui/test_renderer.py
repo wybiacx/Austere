@@ -209,6 +209,8 @@ def test_semantic_run_replay_uses_tool_renderer_for_bash_output(recording_consol
 
     output = recording_console.export_text()
     assert "Bash · exit 0" in output
+    # The merged result carries the command too, so replay shows what ran.
+    assert "echo hi" in output
     assert "hi" in output
 
 

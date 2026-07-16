@@ -279,13 +279,16 @@ def test_streamed_tool_completion_does_not_repeat_full_output(recording_console)
     )
 
     out = recording_console.export_text()
-    # The completion folds into the output head: one line, not a second neighbor.
-    assert "Bash · output · exit 0 · 12ms" in out
+    # The completion is ONE merged block: exit + duration on the command head,
+    # command above the streamed tail, no separate `Bash · output` neighbor.
+    assert "Bash · exit 0 · 12ms" in out
+    assert "▎ echo hello" in out
     assert "▎ hello" in out
-    assert out.count("Bash · output") == 1
+    assert "Bash · output" not in out
     assert "latest 10 lines" not in out
-    assert "hello" in out
-    assert out.count("hello") == 1
+    assert out.count("Bash") == 1
+    # Command and streamed tail each show once (the command contains "hello" too).
+    assert out.count("hello") == 2
     assert "invocation:invocation_1" not in events_module._tool_output_windows
 
 
@@ -316,9 +319,10 @@ def test_streamed_tool_completion_failure_stays_loud_in_merged_head(recording_co
         )
     )
     out = recording_console.export_text()
-    # A non-zero exit folded into the output head reads as "error", never "ok".
-    assert "Bash · output · error · exit 1 · 5ms" in out
-    assert out.count("Bash · output") == 1
+    # A non-zero exit folded into the merged head reads as "error", never "ok".
+    assert "Bash · error · exit 1 · 5ms" in out
+    assert "▎ false" in out
+    assert out.count("Bash") == 1
 
 
 def test_tool_invocation_unknown_names_target_file(recording_console):
@@ -1022,9 +1026,10 @@ def test_policy_decided_require_approval_is_silent(recording_console):
     assert recording_console.export_text() == ""
 
 
-def test_policy_decided_auto_approved_flushes_call_block_silently(recording_console):
-    # Non-write auto-approval commits the call block with no "auto approved"
-    # ceremony — the mode is a global the user set, not a per-call event.
+def test_policy_decided_auto_approved_holds_execution_call_for_merged_block(recording_console):
+    # Auto-approved bash: the call block stays held through the run (the
+    # command lives in the live toolbar) and the completion prints one merged
+    # block — no "auto approved" ceremony anywhere.
     args = {"command": "ls", "description": "list"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments=args))
     on_event_v2(
@@ -1038,9 +1043,28 @@ def test_policy_decided_auto_approved_flushes_call_block_silently(recording_cons
             reason="state changes and code execution need approval",
         )
     )
+    # Nothing reaches scrollback while the command runs; the toolbar carries it.
+    assert recording_console.export_text() == ""
+    display = v2_display.get_display()
+    assert display.mode == "tool_output"
+    tail = display.tool_tail()
+    assert tail is not None
+    assert tail.command == "ls"
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash",
+            arguments=args,
+            status="ok",
+            text="a.txt\n[exit code: 0]",
+        )
+    )
     out = recording_console.export_text()
-    assert "Bash" in out
-    assert "ls" in out
+    assert "Bash · exit 0" in out
+    assert "▎ ls" in out
+    assert "▎ a.txt" in out
+    assert out.count("Bash") == 1
     assert "auto approved" not in out
     assert "review required" not in out
     assert "state changes and code execution need approval" not in out
@@ -1362,7 +1386,7 @@ def test_compact_tool_line_then_block_gets_a_blank(recording_console):
             text="ok",
         )
     )
-    # A bash call block (multi-line: head + command body) follows.
+    # A bash merged block (multi-line: head + command body) follows at completion.
     on_event_v2(
         _event(
             EventKind.TOOL_CALL_STARTED,
@@ -1372,6 +1396,16 @@ def test_compact_tool_line_then_block_gets_a_blank(recording_console):
         )
     )
     on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="bash"))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash",
+            arguments={"command": "make test"},
+            status="ok",
+            text="ok\n[exit code: 0]",
+        )
+    )
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
     tool_line = next(i for i, line in enumerate(lines) if "Read" in line)
@@ -1439,15 +1473,37 @@ def test_safe_verdict_merges_into_deferred_call_head(recording_console):
             model="mini-model",
         )
     )
+    # Still held through the run: the verdict rides the merged completion head.
+    assert recording_console.export_text() == ""
+    display = v2_display.get_display()
+    assert display.mode == "tool_output"
+    tail = display.tool_tail()
+    assert tail is not None
+    assert tail.command == "uv run pytest -q"
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash",
+            arguments=args,
+            status="ok",
+            text="all passed\n[exit code: 0]",
+        )
+    )
     out = recording_console.export_text()
     head_line = next(line for line in out.splitlines() if "Bash" in line)
     assert "safe · mini-model" in head_line
+    assert "exit 0" in head_line
+    assert head_line.index("safe · mini-model") < head_line.index("exit 0")
     assert "auto approved" not in head_line
     assert "safety · Bash" not in out
     assert "uv run pytest -q" in out
 
 
-def test_deferred_call_block_flushes_before_result_without_policy_event(recording_console):
+def test_completion_without_policy_event_renders_one_merged_block(recording_console):
+    # Replay/degenerate paths (no POLICY_DECIDED): the held call block is
+    # superseded by the merged completion — command + output in one block,
+    # exit on the head, never a duplicate call head.
     args = {"command": "make", "description": "build"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments=args))
     on_event_v2(
@@ -1461,7 +1517,37 @@ def test_deferred_call_block_flushes_before_result_without_policy_event(recordin
         )
     )
     out = recording_console.export_text()
-    assert out.index("make") < out.index("exit 0")
+    assert out.count("Bash") == 1
+    assert "exit 0" in out
+    assert "▎ make" in out
+    assert "▎ done" in out
+    assert out.index("make") < out.index("done")
+
+
+def test_held_execution_call_flushes_standalone_when_completion_never_arrives(recording_console):
+    # Safety net: a crash/stop between authorization and completion must not
+    # lose the command — the turn-end flush prints the held call block as the
+    # classic standalone head + command.
+    args = {"command": "uv run pytest", "description": "run tests"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.POLICY_DECIDED,
+            node_id="tools",
+            decision="require_approval",
+            name="bash",
+            auto_approved=True,
+            approval_mode="auto",
+        )
+    )
+    assert recording_console.export_text() == ""
+
+    from austere.tui.events import flush_event_stream_v2
+
+    flush_event_stream_v2()
+    out = recording_console.export_text()
+    assert "Bash" in out
+    assert "uv run pytest" in out
 
 
 def test_flush_event_stream_commits_owed_gap_before_turn_done(recording_console):

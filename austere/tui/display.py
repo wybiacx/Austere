@@ -85,6 +85,9 @@ class ToolTail:
 
     name: str
     lines: tuple[tuple[str, str], ...]  # (stream, line)
+    # The running command (merged-execution tools): shown in the tail head so
+    # the transcript-side call block can wait for the merged completion.
+    command: str = ""
 
 
 class DisplayManager:
@@ -96,6 +99,7 @@ class DisplayManager:
         self._tool_output_started: float | None = None
         self._tool_output_name: str = "tool"
         self._tool_output_lines: list[tuple[str, str]] = []
+        self._tool_output_command: str = ""
         self._safety_review_started: float | None = None
         self._safety_review_name: str = "tool"
         self._stream_status_word: str = ""
@@ -177,7 +181,7 @@ class DisplayManager:
 
     # ── tool output stream ─────────────────────────────────────────────────
 
-    def show_tool_output_lines(self, name: str, lines: list[tuple[str, str]]) -> None:
+    def show_tool_output_lines(self, name: str, lines: list[tuple[str, str]], command: str = "") -> None:
         if self._mode != "tool_output":
             self._md_buffer = ""
             self._deferred_markdown_chunks = []
@@ -185,9 +189,12 @@ class DisplayManager:
             self._stream_printed_any = False
             self._stream_last_structural = False
             self._tool_output_started = time.time()
+            self._tool_output_command = ""
             self._mode = "tool_output"
         self._tool_output_name = name
         self._tool_output_lines = list(lines)
+        if command:
+            self._tool_output_command = command
         self._request_tool_redraw()
 
     def _request_tool_redraw(self) -> None:
@@ -221,6 +228,7 @@ class DisplayManager:
             final_markdown = self._md_buffer.rstrip("\n")
         self._md_buffer = ""
         self._tool_output_lines = []
+        self._tool_output_command = ""
         self._mode = "idle"
         if was_streaming:
             chunks = list(self._deferred_markdown_chunks)
@@ -268,7 +276,11 @@ class DisplayManager:
     def tool_tail(self) -> ToolTail | None:
         if self._mode != "tool_output":
             return None
-        return ToolTail(self._tool_output_name, tuple(self._tool_output_lines[-_TOOL_TAIL_LINES:]))
+        return ToolTail(
+            self._tool_output_name,
+            tuple(self._tool_output_lines[-_TOOL_TAIL_LINES:]),
+            command=self._tool_output_command,
+        )
 
     def transcript_gap_before_tool(self, compact: bool) -> bool:
         """Decide the separating blank before a tool block; update the tail.

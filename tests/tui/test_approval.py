@@ -1055,10 +1055,29 @@ async def test_manual_accept_merges_decision_into_deferred_call_head(recording_c
     invocation = ToolInvocation(tool_name="bash", arguments=args, run_id="r", node_id="tools")
     await _frontend().request_tool_approval(invocation)
 
+    # Approved execution call stays held through the run — the command lives in
+    # the live toolbar, nothing new reaches scrollback before completion.
+    assert "Bash · " not in recording_console.export_text()
+    from austere.tui.display import get_display
+
+    tail = get_display().tool_tail()
+    assert tail is not None
+    assert tail.command == "pwd && ls"
+
+    on_event_v2(
+        Event(
+            run_id="r",
+            step_id="s",
+            node_id="tools",
+            kind=EventKind.TOOL_CALL_COMPLETED,
+            payload={"name": "bash", "arguments": args, "status": "ok", "text": "src\n[exit code: 0]"},
+        )
+    )
     out = recording_console.export_text()
     head_line = next(line for line in out.splitlines() if "Bash · " in line)
     # Approval is silent: the merged head keeps the explanation, drops "accepted".
     assert "验证工作目录" in head_line
+    assert "exit 0" in head_line
     assert "accepted" not in head_line
     assert "pwd && ls" in out
     assert "approval ·" not in out

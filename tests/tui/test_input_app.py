@@ -189,6 +189,35 @@ def test_exec_region_includes_tool_tail_during_turn(recording_console):
         display.hide()
 
 
+def test_exec_region_tail_head_shows_running_command(recording_console):
+    frontend = TerminalAdapter(PolicySet())
+    frontend._turn_active = True
+    frontend._turn_started = 0.0
+    display = v2_display.get_display()
+    display.show_tool_output_lines("bash", [("stdout", "collecting tests")], command="uv run pytest -q")
+    try:
+        text = "".join(fragment for _style, fragment in frontend._exec_region())
+        assert "Bash · uv run pytest -q" in text
+        assert "Bash · output" not in text
+        assert "collecting tests" in text
+    finally:
+        display.hide()
+
+
+def test_tool_tail_rows_collapse_and_crop_long_commands():
+    from austere.tui.adapter import _TOOL_TAIL_COMMAND_MAX_CHARS, _tool_tail_rows
+    from austere.tui.display import ToolTail
+
+    command = "for f in *.txt; do\n  wc -l \"$f\"\ndone" + " # " + "x" * 100
+    rows = _tool_tail_rows(ToolTail("bash", (), command=command))
+    head = "".join(fragment for _style, fragment in rows[0])
+    # Newlines collapse to spaces and the row is cropped with an ellipsis.
+    assert "\n" not in head
+    assert head.rstrip().endswith("…")
+    assert 'do wc -l "$f" done' in head
+    assert len(head) < len(command) + _TOOL_TAIL_COMMAND_MAX_CHARS
+
+
 def test_format_elapsed_uses_minutes_over_60s():
     from austere.tui.adapter import _format_elapsed
 

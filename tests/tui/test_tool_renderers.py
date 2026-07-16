@@ -808,11 +808,37 @@ def test_run_bash_non_zero_marks_error(recording_console):
     assert "RunBash · ok" not in out
 
 
-def test_run_bash_success_with_no_output_is_silent(recording_console):
-    # A command that succeeds without printing anything is silent (like a shell):
-    # the call block already recorded what ran.
+def test_run_bash_success_with_no_output_renders_head_and_command(recording_console):
+    # The merged result block is the ONLY place the command reaches the
+    # transcript (the call block is held and dropped), so a quiet success
+    # still renders head + command — just no output section.
     ctx = ToolRenderContext(name="run_bash", status="ok", result_text="[exit code: 0]", arguments={"command": "rm x"})
-    assert get_renderer("run_bash").render_result(ctx) is None
+    out = _render_to_text(recording_console, get_renderer("run_bash").render_result(ctx))
+    assert "RunBash" in out
+    assert "exit 0" in out
+    assert "rm x" in out
+
+
+def test_run_bash_result_places_exit_code_on_the_command_head(recording_console):
+    # Merged block grammar: `RunBash · <desc>  timeout=Ns · exit N`, command
+    # and output tail below under one rule.
+    ctx = ToolRenderContext(
+        name="run_bash",
+        status="ok",
+        result_text="done\n[exit code: 0]",
+        arguments={"command": "make", "timeout": 600, "explanation": "build"},
+    )
+    out = _render_to_text(recording_console, get_renderer("run_bash").render_result(ctx))
+    head_line = next(line for line in out.splitlines() if "RunBash" in line)
+    assert "RunBash · build  timeout=600s · exit 0" in head_line
+    lines = out.splitlines()
+    head_index = lines.index(head_line)
+    body = "\n".join(lines[head_index + 1 :])
+    assert "make" in body
+    assert "done" in body
+    # Output follows the command inside the same block, exit only on the head.
+    assert body.index("make") < body.index("done")
+    assert "exit 0" not in body
 
 
 def test_run_bash_failure_with_no_output_still_shows_head(recording_console):
