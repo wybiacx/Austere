@@ -479,6 +479,44 @@ class ShellRenderer(RunBashRenderer):
     syntax_lang = "powershell"
 
 
+class _BackgroundTaskCompanionRenderer(ToolRenderer):
+    """bash_output/bash_kill 及 shell 变体:一次调用一个块。
+
+    call 块与结果块都以 task_id 开头,分开渲染纯属重复——call 块被 hold,
+    完成时只落 `<Name> · <task_id>` 头 + 结果体的单块(result_supersedes_call);
+    call 渲染只在降级 flush(denied/crash)时出现,保持一行紧凑。
+    """
+
+    result_supersedes_call = True
+
+    def _task_id(self, ctx: ToolRenderContext) -> str:
+        return str(ctx.arguments_for_display.get("task_id", "") or "")
+
+    def render_call(self, ctx):
+        return _tool_head(self.name, self._task_id(ctx))
+
+    def render_result(self, ctx):
+        status = ctx.status if ctx.status not in ("", "ok") else "ok"
+        kind = "ok" if status == "ok" else "error"
+        return _result_block(ctx.name, status, ctx.result_text, extra=self._task_id(ctx), kind=kind)
+
+
+class BashOutputRenderer(_BackgroundTaskCompanionRenderer):
+    name = "bash_output"
+
+
+class ShellOutputRenderer(_BackgroundTaskCompanionRenderer):
+    name = "shell_output"
+
+
+class BashKillRenderer(_BackgroundTaskCompanionRenderer):
+    name = "bash_kill"
+
+
+class ShellKillRenderer(_BackgroundTaskCompanionRenderer):
+    name = "shell_kill"
+
+
 class RunPythonRenderer(ToolRenderer):
     name = "run_python"
 
@@ -1056,6 +1094,10 @@ def _register_builtins() -> None:
         RunBashRenderer(),
         BashAliasRenderer(),
         ShellRenderer(),
+        BashOutputRenderer(),
+        ShellOutputRenderer(),
+        BashKillRenderer(),
+        ShellKillRenderer(),
         RunPythonRenderer(),
         CalculatorRenderer(),
         CalculateAliasRenderer(),

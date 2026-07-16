@@ -506,9 +506,15 @@ def _on_policy_decided(event: Event) -> None:
         # Authorization resolved without approval: commit the held call block —
         # unless it belongs to a merged-execution tool, whose block stays held
         # for the single merged completion block (command lives in the toolbar
-        # meanwhile).
-        if not hold_execution_call():
-            flush_deferred_tool_call()
+        # meanwhile), or to a tool whose result re-renders the call head
+        # (bash_output/bash_kill): those stay held too, superseded at
+        # completion, still flushed by the safety net if completion never comes.
+        if hold_execution_call():
+            return
+        held = _deferred_call_block
+        if held is not None and get_renderer(held.name).result_supersedes_call:
+            return
+        flush_deferred_tool_call()
         return
     get_display().hide()
     _flush_read_only_batch()

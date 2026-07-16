@@ -62,21 +62,23 @@ def test_thinking_delta_does_not_print_reasoning_text(recording_console):
 
 
 def test_tool_call_started_hides_display_and_defers_until_policy(recording_console):
+    # A SAFE tool resolves to "allow" and flushes its held call block there;
+    # write/execution tools stay held for their merged completion instead.
     on_event_v2(_event(EventKind.TEXT_DELTA, text="streaming…"))
     on_event_v2(
         _event(
             EventKind.TOOL_CALL_STARTED,
-            name="write_file",
-            arguments={"file_path": "x.py"},
+            name="calculator",
+            arguments={"expression": "1+1"},
         )
     )
     assert v2_display.get_display().mode == "idle"
     # The call block waits for the authorization outcome.
-    assert "Write" not in recording_console.export_text()
-    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="write_file"))
+    assert "Calculator" not in recording_console.export_text()
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="calculator"))
     out = recording_console.export_text()
-    assert "Write" in out
-    assert "x.py" in out
+    assert "Calculator" in out
+    assert "1+1" in out
 
 
 def test_task_tools_render_nothing_on_ok(recording_console):
@@ -123,12 +125,12 @@ def test_tool_call_started_prefers_display_arguments(recording_console):
     on_event_v2(
         _event(
             EventKind.TOOL_CALL_STARTED,
-            name="write_file",
+            name="mystery_tool",
             arguments={"file_path": "/tmp/runs/run_1/tool_outputs/bash.txt"},
             display_arguments={"file_path": "austere://tool-output/bash.txt"},
         )
     )
-    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="write_file"))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="mystery_tool"))
 
     out = recording_console.export_text()
     assert "austere://tool-output/bash.txt" in out
@@ -580,16 +582,16 @@ def test_non_read_only_tool_start_flushes_pending_read_only_batch(recording_cons
         _event(
             EventKind.TOOL_CALL_STARTED,
             node_id="tools",
-            name="write_file",
-            arguments={"file_path": "x.py"},
+            name="calculator",
+            arguments={"expression": "6*7"},
         )
     )
-    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="write_file"))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="calculator"))
 
     out = recording_console.export_text()
     batch_line = "Read ×2 · /repo/ · a.py, b.py"
     assert batch_line in out
-    assert out.index(batch_line) < out.index("Write · x.py")
+    assert out.index(batch_line) < out.index("Calculator · 6*7")
 
 
 def test_read_only_tool_batch_groups_mixed_roots_and_parameters(recording_console):
@@ -1522,6 +1524,49 @@ def test_completion_without_policy_event_renders_one_merged_block(recording_cons
     assert "▎ make" in out
     assert "▎ done" in out
     assert out.index("make") < out.index("done")
+
+
+def test_background_companion_tools_render_one_block_per_call(recording_console):
+    # bash_output/bash_kill call and result blocks both lead with the task id;
+    # the held call block is superseded by the completion so each call is ONE
+    # compact block: `BashOutput · <task_id>` head + result body.
+    args = {"task_id": "463e2a44f0b6"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash_output", arguments=args))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="bash_output"))
+    # Held through the (fast) read: nothing printed at authorization.
+    assert recording_console.export_text() == ""
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash_output",
+            arguments=args,
+            status="ok",
+            text="status: running\noutput:\nINFO: 127.0.0.1 GET /api 200 OK",
+        )
+    )
+    out = recording_console.export_text()
+    assert "BashOutput · 463e2a44f0b6" in out
+    assert "▎ status: running" in out
+    assert out.count("BashOutput") == 1
+    assert "task_id:" not in out
+
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash_kill", arguments=args))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="bash_kill"))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash_kill",
+            arguments=args,
+            status="ok",
+            text="[killed background task '463e2a44f0b6'; exit code -9]",
+        )
+    )
+    out = recording_console.export_text()
+    assert "BashKill · 463e2a44f0b6" in out
+    assert out.count("BashKill") == 1
+    assert "task_id:" not in out
 
 
 def test_held_execution_call_flushes_standalone_when_completion_never_arrives(recording_console):
