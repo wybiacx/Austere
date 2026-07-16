@@ -1056,7 +1056,7 @@ async def test_manual_accept_merges_decision_into_deferred_call_head(recording_c
     await _frontend().request_tool_approval(invocation)
 
     out = recording_console.export_text()
-    head_line = next(line for line in out.splitlines() if "tool · bash" in line)
+    head_line = next(line for line in out.splitlines() if "bash · " in line)
     # Approval is silent: the merged head keeps the explanation, drops "accepted".
     assert "验证工作目录" in head_line
     assert "accepted" not in head_line
@@ -1108,7 +1108,6 @@ async def test_approved_write_shows_reviewed_panel_without_duplicate_path(record
     # The reviewed panel is the record: the path appears once (panel title), not
     # repeated by a redundant call head, and there is no "accepted"/"ok" ceremony.
     assert out.count("write_file · x.py") == 1
-    assert "tool · write_file · x.py" not in out
     assert "accepted" not in out
     assert "· ok" not in out
     assert "print('hi')" in out
@@ -1145,7 +1144,7 @@ async def test_canceled_approval_silences_following_denied_event(recording_conso
 
     out = recording_console.export_text()
     # One line total: the canceled call head. The denied event adds nothing.
-    assert "tool · write_file · big.py · canceled" in out
+    assert "write_file · big.py · canceled" in out
     assert "denied" not in out
 
 
@@ -1167,4 +1166,4 @@ def test_denied_without_approval_dialog_still_prints(recording_console):
         )
     )
     out = recording_console.export_text()
-    assert "tool · bash · denied · blocked by policy" in out
+    assert "bash · denied · blocked by policy" in out

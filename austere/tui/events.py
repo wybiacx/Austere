@@ -323,8 +323,8 @@ def _on_tool_call_completed(event: Event) -> None:
     streamed_window = _consume_streamed_tool_output(event.payload)
     if streamed_window is not None:
         # Merge the completion into the output window head: the exit code and
-        # duration ride the same `tool · bash · output …` line, not a second
-        # near-identical `tool · bash` neighbor. A failure stays loud (error
+        # duration ride the same `bash · output …` line, not a second
+        # near-identical `bash` neighbor. A failure stays loud (error
         # word + red rule).
         exit_code = _exit_code_from_text(ctx.result_text)
         ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
@@ -592,7 +592,7 @@ _tool_output_windows: dict[str, _ToolOutputWindow] = {}
 # for the unreviewed path).
 _WRITE_RESULT_SUPPRESS_TOOLS = frozenset({"write_file", "update_file", "exit_plan_mode"})
 # Tools whose pre-execution call head duplicates their result head (both are
-# `tool · <name> · path`). When auto-approved, the held call block is discarded
+# `<name> · path`). When auto-approved, the held call block is discarded
 # so the completed result renders a single head + diff, not two near-identical
 # lines. Manual approval already collapses via the suppress path.
 _AUTO_APPROVE_DISCARD_CALL = frozenset({"write_file", "update_file"})
@@ -680,8 +680,6 @@ def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
 
 def _read_only_batch_line(name: str, count: int = 1) -> Text:
     line = Text(no_wrap=True, overflow="ellipsis")
-    line.append("tools", style="label.tool")
-    line.append(f" {GLYPHS['label_sep']} ", style="muted")
     line.append(name, style="label.tool")
     if count > 1:
         line.append(f" ×{count}", style="muted")
@@ -958,8 +956,6 @@ class _ToolOutputRenderable:
 def _tool_output_head(name: str, *, latest: bool, ok: bool = True, status: str = "ok", extra: str = "") -> Text:
     sep = f" {GLYPHS['label_sep']} "
     head = Text()
-    head.append("tool", style="label.tool")
-    head.append(sep, style="muted")
     head.append(name, style="label.tool")
     head.append(sep, style="muted")
     head.append("output", style="label.tool")

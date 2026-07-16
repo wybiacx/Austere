@@ -345,7 +345,7 @@ class TerminalAdapter:
             detail = Group(detail, Text(), safety_line)
 
         # Same separator density as the tool-line grammar; the decision record
-        # left in scrollback ("tool · bash · … · accepted") is its sibling.
+        # left in scrollback ("bash · … · accepted") is its sibling.
         # No "approval" prefix — the menu below already says a decision is
         # being asked for.
         sep = f" {GLYPHS['label_sep']} "

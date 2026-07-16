@@ -92,7 +92,7 @@ def test_replay_uses_tool_renderer_quiet_results(recording_console):
 
     output = recording_console.export_text()
     assert "quiet content" not in output
-    assert "tool · read_file" not in output
+    assert "read_file" not in output
 
 
 def test_history_replay_renders_update_file_display_diff(recording_console):
@@ -133,7 +133,7 @@ def test_replay_uses_tool_renderer_for_bash_output(recording_console):
     print_run_replay(build_replay_view(history))
 
     output = recording_console.export_text()
-    assert "tool · bash · exit 0" in output
+    assert "bash · exit 0" in output
     assert "hi" in output
 
 
@@ -188,7 +188,7 @@ def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(
     assert "› inspect" in output
     assert "I will inspect the file." in output
     assert "assistant\n  I will inspect the file." not in output
-    assert "tools · read_file · . · secret.txt" in output
+    assert "read_file · . · secret.txt" in output
     assert "quiet content" not in output
 
 
@@ -208,7 +208,7 @@ def test_semantic_run_replay_uses_tool_renderer_for_bash_output(recording_consol
     print_run_replay(build_replay_view(run))
 
     output = recording_console.export_text()
-    assert "tool · bash · exit 0" in output
+    assert "bash · exit 0" in output
     assert "hi" in output
 
 
@@ -236,7 +236,8 @@ def test_memory_replay_renders_journal_tool_status_metadata(recording_console):
 
     output = recording_console.export_text()
     assert "› run command" in output
-    assert "tool · bash · unknown_after_crash · provider=first_party · risk=runs_code" in output
+    assert "bash · unknown_after_crash · provider=first_party · risk=runs_code" in output
+    assert "tool · bash" not in output  # replay matches the live prefix-less format
     assert "crashed before the result was persisted" in output
 
 
@@ -266,7 +267,8 @@ def test_memory_replay_success_hides_completed_status_word(recording_console):
     print_run_replay(build_replay_view(history, tool_records=[record]))
 
     output = recording_console.export_text()
-    assert "tool · bash · provider=first_party · risk=runs_code" in output
+    assert "bash · provider=first_party · risk=runs_code" in output
+    assert "tool · bash" not in output  # replay matches the live prefix-less format
     assert "completed" not in output
     assert "· ok" not in output
 

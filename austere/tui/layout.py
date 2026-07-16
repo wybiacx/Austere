@@ -70,7 +70,7 @@ def microlabel(
     style: str = "label",
     suffix: str = "",
 ) -> Text:
-    """小写微标签，例：`tool · read_file` / `compact · summarizing`。
+    """小写微标签，例：`read_file` / `compact · summarizing`。
 
     主题 design rule：禁止 UPPERCASE 大喊。
     """
@@ -103,7 +103,7 @@ def labeled_block(
     """微标签 + 左竖条 body，工具调用主用此原语。
 
     渲染样：
-      tool · read_file
+      read_file
       ▎  path: austere.core/runtime/event.py
     """
     head = Text(label, style=label_style)
@@ -126,10 +126,8 @@ def key_value_lines(
 
 
 def status_line(status: str, name: str, *, extra: str = "") -> Text:
-    """工具完成后的单行汇总，例：`tool · read_file · ok`。"""
+    """工具完成后的单行汇总，例：`read_file · ok`。"""
     text = Text()
-    text.append("tool", style="label.tool")
-    text.append(f" {GLYPHS['label_sep']} ", style="muted")
     text.append(name, style="label.tool")
     text.append(f" {GLYPHS['label_sep']} ", style="muted")
     style_map = {
@@ -144,14 +142,12 @@ def status_line(status: str, name: str, *, extra: str = "") -> Text:
 
 
 def info_line(name: str, *, extra: str = "") -> Text:
-    """成功回显：`tool · name [· extra]`，不打状态词。
+    """成功回显：`name [· extra]`，不打状态词。
 
     Unix 命令行哲学：正常运行不喊「ok」，call block 已表明 agent 做了什么，
     成功结果只呈现内容本身。错误/denied 仍走 `status_line` 保留响亮状态词。
     """
     text = Text()
-    text.append("tool", style="label.tool")
-    text.append(f" {GLYPHS['label_sep']} ", style="muted")
     text.append(name, style="label.tool")
     if extra:
         text.append(f" {GLYPHS['label_sep']} ", style="muted")

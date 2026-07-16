@@ -107,8 +107,6 @@ class ToolRenderer:
 
     def render_call(self, ctx: ToolRenderContext) -> RenderableType:
         head = Text()
-        head.append("tool", style="label.tool")
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
         head.append(self.label(ctx), style="label.tool")
 
         body = self._format_args(ctx.arguments_for_display)
@@ -349,8 +347,6 @@ class RunBashRenderer(ToolRenderer):
         command = str(ctx.arguments.get("command", ""))
         timeout = ctx.arguments.get("timeout")
         head = Text()
-        head.append("tool", style="label.tool")
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
         head.append(ctx.name, style="label.tool")
         suffix = self.approval_title_suffix(ctx)
         if suffix:
@@ -435,8 +431,6 @@ class RunPythonRenderer(ToolRenderer):
     def render_call(self, ctx):
         code = str(ctx.arguments.get("code", ""))
         head = Text()
-        head.append("tool", style="label.tool")
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
         head.append("run_python", style="label.tool")
 
         body = Syntax(
@@ -988,8 +982,6 @@ def get_renderer(name: str) -> ToolRenderer:
 
 def _tool_head(name: str, extra: str = "") -> Text:
     head = Text()
-    head.append("tool", style="label.tool")
-    head.append(f" {GLYPHS['label_sep']} ", style="muted")
     head.append(name, style="label.tool")
     if extra:
         head.append(f" {GLYPHS['label_sep']} ", style="muted")

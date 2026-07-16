@@ -236,7 +236,7 @@ def _print_memory_replay(view: ReplayView) -> None:
 def _replay_tool_status_line(entry: ReplayToolResult) -> Text | None:
     if not (entry.status_detail or entry.provider or entry.risk):
         return None
-    parts = [f"tool {GLYPHS['label_sep']} {entry.tool_name}"]
+    parts = [entry.tool_name]
     status = entry.status_detail or entry.status
     # Success stays silent of the status word (Unix philosophy): the journal
     # marks a successful call "completed" and the result "ok" — hide both, and
