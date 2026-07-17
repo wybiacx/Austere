@@ -9,7 +9,9 @@ from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.builders import ContextBuilder, FullHistoryBuilder
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.reminders import (
+    COMPACTION_NOTICE,
     SystemReminder,
+    append_split_reminders,
     carried_reminder_messages,
     system_reminder_message,
 )
@@ -17,6 +19,7 @@ from austere.core.context.window import ContextWindow
 from austere.core.llm.messages import LLMMessage
 from austere.core.orchestration.graph import Graph
 from austere.core.orchestration.node import NodeContext, NodeResult
+from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
 from austere.core.orchestration.spec import CompiledGraph
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run, RunState
@@ -30,6 +33,7 @@ class GraphEngine:
         context_builder: ContextBuilder | None = None,
         max_auto_steps: int | None = None,
         tool_reminder_provider: Callable[[ToolObservation], Sequence[SystemReminder]] | None = None,
+        summary_reminder_provider: Callable[[], Sequence[SystemReminder]] | None = None,
     ):
         self.context_builder = context_builder or FullHistoryBuilder()
         self.max_auto_steps = max_auto_steps
@@ -38,6 +42,14 @@ class GraphEngine:
         # of observations so a user-role reminder never sits between two tool
         # results of the same assistant tool_calls message.
         self.tool_reminder_provider = tool_reminder_provider
+        # Regenerable reminders (must not raise), re-run after every summary
+        # the engine writes. CHANNEL CONTRACT: everything returned here is
+        # definitionally regenerable — it lands behind the summary and is
+        # re-created at every compaction, so a carried copy plus a
+        # regenerated one would duplicate. The carry attribute is therefore
+        # deliberately overridden to no-carry on append; do not register
+        # providers whose reminders are meant to be carried.
+        self.summary_reminder_provider = summary_reminder_provider
 
     async def run(
         self,
@@ -183,8 +195,30 @@ class GraphEngine:
             # re-appended verbatim behind the summary to survive compaction.
             carried = carried_reminder_messages(run.history.items())
             run.history.append_summary(result.summary, metadata=meta)
+            # Completion marker for the gate's no-progress guard: set only
+            # when a summary actually lands, so an abandoned or failed
+            # compaction never masquerades as one that ran.
+            run.state.data[COMPACT_COMPLETED_KEY] = True
+            # The notice warns the model that the summary is a paraphrase, not
+            # a transcript. It goes first (right behind the summary it
+            # qualifies); the still-open turn's carried reminders follow, and
+            # regenerated state projections come last (freshest wins under
+            # the reminder contract). no_carry keeps the notice and the
+            # regenerated reminders out of the next carry, so repeated
+            # same-turn compactions never accumulate stale copies.
+            no_carry_meta = replace(meta, system_reminder=True, system_reminder_no_carry=True)
+            run.history.append_message(system_reminder_message([COMPACTION_NOTICE]), metadata=no_carry_meta)
             for message in carried:
                 run.history.append_message(message, metadata=replace(meta, system_reminder=True))
+            if self.summary_reminder_provider is not None:
+                regenerated = self.summary_reminder_provider()
+                if regenerated:
+                    # Deliberate coercion, not a missed carry split: anything
+                    # regenerated behind a summary must be no-carry or the
+                    # next same-turn compaction would carry the old copy AND
+                    # regenerate a fresh one (see the channel contract in
+                    # __init__).
+                    run.history.append_message(system_reminder_message(regenerated), metadata=no_carry_meta)
         else:
             messages = _result_llm_messages(result)
             for index, message in enumerate(messages):
@@ -197,11 +231,7 @@ class GraphEngine:
             run.history.append_tool_observation(observation, metadata=meta)
         if processed and self.tool_reminder_provider is not None:
             reminders = [reminder for observation in processed for reminder in self.tool_reminder_provider(observation)]
-            if reminders:
-                run.history.append_message(
-                    system_reminder_message(reminders),
-                    metadata=replace(meta, system_reminder=True),
-                )
+            append_split_reminders(run.history, reminders, meta)
 
     def _process_artifacts(
         self,

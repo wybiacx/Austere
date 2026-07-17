@@ -728,7 +728,10 @@ async def test_compact_command_runs_immediately_and_waits_for_human(tmp_path):
 
     await _handle_command("/compact", runtime, frontend)
 
-    assert _message_texts(runtime.history) == ["existing request"]
+    texts = _message_texts(runtime.history)
+    # The engine appends its compaction notice behind the summary.
+    assert texts[0] == "existing request"
+    assert len(texts) == 2 and "not a transcript" in texts[1]
     assert [item.content for item in runtime.history.items(kind=HistoryItemKind.SUMMARY)] == ["manual compacted"]
     assert [step.node_id for step in runtime.run.state.steps] == ["compact", "human"]
     assert runtime.run.state.current_node == "human"
@@ -736,6 +739,25 @@ async def test_compact_command_runs_immediately_and_waits_for_human(tmp_path):
     assert llm.modes == ["compact"]
     assert runtime.is_resume_graph(MANUAL_COMPACT_GRAPH) is False
     assert "conversation compacted." in frontend.info_messages
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_completion_flag_cleared_by_next_user_turn(tmp_path):
+    from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
+
+    runtime = _runtime(tmp_path)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "existing request"}))
+    _install_compact_llm(runtime, CompactOnlyLLM("manual compacted"))
+
+    await _handle_command("/compact", runtime, RecordingReplUI())
+
+    # The manual compact graph has no gate to consume the completion flag.
+    assert runtime.run.state.data.get(COMPACT_COMPLETED_KEY) is True
+
+    # New user input brings new compactable material; a lingering flag would
+    # make the gate skip a needed compaction and ship the oversized context.
+    runtime.begin_turn("huge new message")
+    assert COMPACT_COMPLETED_KEY not in runtime.run.state.data
 
 
 @pytest.mark.asyncio

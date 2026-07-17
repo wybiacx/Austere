@@ -4,7 +4,7 @@ import pytest
 
 from austere.core.agents import build_react_graph
 from austere.core.artifacts import Artifact
-from austere.core.context import HistoryStore, TiktokenCounter
+from austere.core.context import COMPACTION_NOTICE, HistoryStore, TiktokenCounter, system_reminder_message
 from austere.core.context.builders.adaptive import COMPACT_TASK_MESSAGE, SUMMARY_HEADER, AdaptiveHistoryBuilder
 from austere.core.context.builders.full_history import FullHistoryBuilder
 from austere.core.context.history_store import HistoryItemKind
@@ -852,7 +852,12 @@ async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
             SingleModelRouter(llm),
             executor,
             llm_context=AdaptiveHistoryBuilder(
-                token_budget=100,
+                # Post-compact context = summary + the engine's compaction
+                # notice; the budget leaves the pair under the threshold so
+                # this exercises the normal compact-once-then-proceed path.
+                # The gate's no-progress guard (a budget too small for even
+                # that pair) has its own regression test below.
+                token_budget=300,
                 compact_threshold=0.5,
                 token_counter=counter,
                 tools=executor.llm_tools(),
@@ -870,6 +875,117 @@ async def test_m3_gate_compacts_before_oversized_context_reaches_llm():
     assert [step.node_id for step in run.state.steps] == ["gate", "compact", "gate", "llm", "human"]
     assert llm.modes == ["compact", "llm"]
     assert run.state.steps[0].inputs.truncation_report.overflow_tokens > 0
+
+
+@pytest.mark.asyncio
+async def test_m3_gate_stops_compacting_when_summary_cannot_shrink_below_threshold():
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "x" * 2000}))
+
+    class CountingLLM:
+        def __init__(self):
+            self.modes = []
+
+        async def generate_stream(self, messages, tools=None):
+            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+                self.modes.append("compact")
+                yield StreamChunk(delta_type="text", text="<summary>short</summary>")
+            else:
+                self.modes.append("llm")
+                yield StreamChunk(delta_type="text", text="done")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    executor = ToolExecutor(LocalToolProvider())
+    llm = CountingLLM()
+    run = Run(id="run_gate_no_progress", history=history)
+
+    # The budget is so small that even "summary + compaction notice" stays
+    # over the threshold. Without the gate's no-progress guard this would
+    # loop gate -> compact (a real LLM call each time) until max_auto_steps.
+    await GraphEngine(max_auto_steps=10).run(
+        build_react_graph(
+            SingleModelRouter(llm),
+            executor,
+            llm_context=AdaptiveHistoryBuilder(
+                token_budget=40,
+                compact_threshold=0.5,
+                token_counter=TiktokenCounter(),
+                tools=executor.llm_tools(),
+            ),
+            compact_context=AdaptiveHistoryBuilder(
+                token_budget=10000,
+                system_prompt=COMPACT_SYSTEM_PROMPT,
+                task_message=COMPACT_TASK_MESSAGE,
+                token_counter=TiktokenCounter(),
+            ),
+        ),
+        run,
+    )
+
+    # Exactly one compact attempt, then the gate hands the still-over context
+    # to the LLM instead of retrying.
+    assert llm.modes == ["compact", "llm"]
+    assert [step.node_id for step in run.state.steps] == ["gate", "compact", "gate", "llm", "human"]
+
+
+@pytest.mark.asyncio
+async def test_m3_gate_compacts_after_abandoned_compact_route():
+    # The gate routed to compact but the compaction never ran (max_auto_steps
+    # hit right after the gate) and a new user turn abandoned the position.
+    # The no-progress flag records completion (a summary landing), not the
+    # gate's routing intent, so the next pass must compact instead of
+    # misreading the abandoned route as "just compacted" and shipping the
+    # oversized context to the provider.
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "x" * 5000}))
+
+    class SummaryThenTextLLM:
+        def __init__(self):
+            self.modes = []
+
+        async def generate_stream(self, messages, tools=None):
+            if messages and llm_text(messages[0]) == COMPACT_SYSTEM_PROMPT:
+                self.modes.append("compact")
+                yield StreamChunk(delta_type="text", text="<summary>short</summary>")
+            else:
+                self.modes.append("llm")
+                yield StreamChunk(delta_type="text", text="done")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    executor = ToolExecutor(LocalToolProvider())
+    llm = SummaryThenTextLLM()
+    run = Run(id="run_gate_abandoned", history=history)
+
+    def build_graph():
+        return build_react_graph(
+            SingleModelRouter(llm),
+            executor,
+            llm_context=AdaptiveHistoryBuilder(
+                token_budget=300,
+                compact_threshold=0.5,
+                token_counter=TiktokenCounter(),
+                tools=executor.llm_tools(),
+            ),
+            compact_context=AdaptiveHistoryBuilder(
+                token_budget=10000,
+                system_prompt=COMPACT_SYSTEM_PROMPT,
+                task_message=COMPACT_TASK_MESSAGE,
+                token_counter=TiktokenCounter(),
+            ),
+        )
+
+    with pytest.raises(RuntimeError, match="max_auto_steps"):
+        await GraphEngine(max_auto_steps=1).run(build_graph(), run)
+    assert run.state.current_node == "compact"
+    assert llm.modes == []
+
+    # A new user message abandons the paused position (begin_turn resets the
+    # entry node); the fresh pass must still run the compaction.
+    run.state.current_node = None
+    run.state.done = False
+    await GraphEngine(max_auto_steps=10).run(build_graph(), run)
+
+    assert llm.modes == ["compact", "llm"]
 
 
 @pytest.mark.asyncio
@@ -994,7 +1110,8 @@ async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
     tools = executor.llm_tools()
     messages = list(history.items(kind=HistoryItemKind.MESSAGE))
     message_dicts = [item.content for item in messages]
-    summary_messages = [llm_user(SUMMARY_HEADER + "short")]
+    # The compacted context carries the summary plus the engine's notice.
+    summary_messages = [llm_user(SUMMARY_HEADER + "short"), system_reminder_message([COMPACTION_NOTICE])]
     message_only_tokens = counter.count(message_dicts)
     summary_with_tools_tokens = counter.count(summary_messages, tools)
     with_tools_tokens = counter.count(message_dicts, tools)

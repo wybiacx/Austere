@@ -13,6 +13,7 @@ class HistoryMetadataKey(StrEnum):
     REACT_CONTEXT = "react_context"
     SYNTHETIC = "synthetic"
     SYSTEM_REMINDER = "system_reminder"
+    SYSTEM_REMINDER_NO_CARRY = "system_reminder_no_carry"
     TOOL_CALL_ID = "tool_call_id"
     TOOL_NAME = "tool_name"
     ARGUMENTS = "arguments"
@@ -51,6 +52,10 @@ class HistoryMetadata:
     react_context: bool = False
     synthetic: bool = False
     system_reminder: bool = False
+    # Marks a reminder message whose content is a regenerable state
+    # projection (task snapshot, compaction notice): compaction must not
+    # carry it past a summary — the engine regenerates a fresh one instead.
+    system_reminder_no_carry: bool = False
     tool_call_id: str = ""
     tool_name: str = ""
     arguments: dict[str, Any] | None = None
@@ -85,6 +90,7 @@ class HistoryMetadata:
             react_context=_bool(source.get(HistoryMetadataKey.REACT_CONTEXT.value)),
             synthetic=_bool(source.get(HistoryMetadataKey.SYNTHETIC.value)),
             system_reminder=_bool(source.get(HistoryMetadataKey.SYSTEM_REMINDER.value)),
+            system_reminder_no_carry=_bool(source.get(HistoryMetadataKey.SYSTEM_REMINDER_NO_CARRY.value)),
             tool_call_id=_string(source.get(HistoryMetadataKey.TOOL_CALL_ID.value)),
             tool_name=_string(source.get(HistoryMetadataKey.TOOL_NAME.value)),
             arguments=_dict_or_none(source.get(HistoryMetadataKey.ARGUMENTS.value)),
@@ -137,6 +143,7 @@ class HistoryMetadata:
         self._put_bool(metadata, HistoryMetadataKey.REACT_CONTEXT, self.react_context)
         self._put_bool(metadata, HistoryMetadataKey.SYNTHETIC, self.synthetic)
         self._put_bool(metadata, HistoryMetadataKey.SYSTEM_REMINDER, self.system_reminder)
+        self._put_bool(metadata, HistoryMetadataKey.SYSTEM_REMINDER_NO_CARRY, self.system_reminder_no_carry)
         self._put_string(metadata, HistoryMetadataKey.TOOL_CALL_ID, self.tool_call_id)
         self._put_string(metadata, HistoryMetadataKey.TOOL_NAME, self.tool_name)
         if self.arguments is not None:

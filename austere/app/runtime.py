@@ -18,8 +18,10 @@ from austere.core.context import (
     SystemReminderProvider,
     TiktokenCounter,
     ToolReminderProvider,
+    append_split_reminders,
     collect_system_reminders,
     collect_tool_reminders,
+    sanitize_reminder_value,
     system_reminder_message,
 )
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
@@ -30,6 +32,7 @@ from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
 from austere.core.llm import LLMFactory, ModelRouter, SingleModelRouter
 from austere.core.llm.messages import llm_message_text
+from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
 from austere.core.persistence import (
     GraphMetadata,
     IncrementalRunStore,
@@ -108,6 +111,7 @@ from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
 )
+from austere.core.tools.implementations.tasks.provider import TASK_STATE_KEY
 from austere.core.tools.providers import (
     FilteredToolProvider,
     MCPServerConfig,
@@ -119,6 +123,9 @@ from austere.core.tools.providers.composite import CompositeToolProvider
 
 logger = logging.getLogger(__name__)
 _DEFAULT_CANCEL_REASON = "interrupted before execution"
+# Only ever produced by _task_reminders; the dedup scan uses it to identify
+# which reminder message carries the most recent task snapshot.
+_TASK_SNAPSHOT_HEADER = "Current task list (background state, not a user request):"
 
 # Node ids of the removed plan-review subgraph. Legacy snapshots paused inside
 # it have no node to resume in the collapsed graph; loading them degrades to
@@ -218,6 +225,15 @@ class AgentRuntimeV2:
     # in history (wired into GraphEngine by the runners).
     system_reminder_providers: list[SystemReminderProvider] = field(init=False, default_factory=list)
     tool_reminder_providers: list[ToolReminderProvider] = field(init=False, default_factory=list)
+    # summary_reminder_providers regenerate no-carry state projections right
+    # after every summary the engine writes (wired via GraphEngine's
+    # summary_reminder_provider by the runners).
+    summary_reminder_providers: list[SystemReminderProvider] = field(init=False, default_factory=list)
+    # One-shot notices consumed by the built-in begin_turn reminder providers.
+    # In-process only, never persisted: losing one to a crash costs only the
+    # advisory text (the synthesized observations stay in history).
+    _interrupt_notice: tuple[str, int] | None = field(init=False, default=None)
+    _recovery_notice: str | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
         self._instruction_cwd_path = (
@@ -263,6 +279,21 @@ class AgentRuntimeV2:
         # Built-in plan-approval reminder: fires right after an approved
         # exit_plan_mode lands in history, then nothing further is tracked.
         self.register_tool_reminder_provider(self._plan_approval_reminders)
+        # Recovery-notice drain for direct resumes (open-batch case).
+        self.register_tool_reminder_provider(self._recovery_tool_reminders)
+        # Task snapshot refresh behind an approved plan exit (no-op via dedup
+        # unless a plan-mode compaction dropped the previous snapshot).
+        self.register_tool_reminder_provider(self._plan_exit_task_reminders)
+        # Built-in begin_turn reminders, in injection order: world-state
+        # uncertainty first (crash recovery), then why the previous turn was
+        # cut short, then the standing task snapshot.
+        self.register_system_reminder_provider(self._recovery_reminders)
+        self.register_system_reminder_provider(self._interrupt_reminders)
+        self.register_system_reminder_provider(self._task_reminders)
+        # The task snapshot is a regenerable projection (carry=False):
+        # compaction drops the stale copy and this regenerates a fresh one
+        # behind the summary — or nothing, when every task completed mid-turn.
+        self.register_summary_reminder_provider(self._task_reminders)
 
     @staticmethod
     def _new_history() -> HistoryStore:
@@ -398,9 +429,17 @@ class AgentRuntimeV2:
                 if inspect.isawaitable(result):
                     await result
 
+    def _reset_turn_notices(self) -> None:
+        # The one-shot notices describe the run they were stashed for; every
+        # entry point that replaces self.run must drop them or the next
+        # begin_turn would inject another run's warning.
+        self._interrupt_notice = None
+        self._recovery_notice = None
+
     def clear_history(self) -> None:
         self.run = self._new_run()
         self.history = self.run.history
+        self._reset_turn_notices()
         self.force_compact = False
         self._active_checkpoint_id = ""
         if self._runtime_owned_instructions:
@@ -434,6 +473,10 @@ class AgentRuntimeV2:
         # a clarification exchange during planning stays in plan mode. Exit is
         # an approved exit_plan_mode call or an explicit user command.
         self._cancel_pending_tool_calls_before_new_input()
+        # The gate's no-progress flag is scoped to one uninterrupted pass:
+        # new user input adds fresh compactable material, so "the last
+        # compaction could not shrink the context" no longer follows.
+        self.run.state.data.pop(COMPACT_COMPLETED_KEY, None)
         awaiting_human = is_awaiting_human(self.run.state)
         self.clear_resume_graph()
         self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
@@ -458,9 +501,16 @@ class AgentRuntimeV2:
     def register_tool_reminder_provider(self, provider: ToolReminderProvider) -> None:
         self.tool_reminder_providers.append(provider)
 
+    def register_summary_reminder_provider(self, provider: SystemReminderProvider) -> None:
+        self.summary_reminder_providers.append(provider)
+
     def collect_tool_reminders(self, observation: ToolObservation) -> tuple[SystemReminder, ...]:
         """Fail-safe collector the runners wire into GraphEngine."""
         return collect_tool_reminders(self.tool_reminder_providers, observation)
+
+    def collect_summary_reminders(self) -> tuple[SystemReminder, ...]:
+        """Fail-safe collector the runners wire into GraphEngine."""
+        return collect_system_reminders(self.summary_reminder_providers)
 
     def _plan_approval_reminders(self, observation: ToolObservation) -> tuple[SystemReminder, ...]:
         """Same-turn execution nudge after an approved exit_plan_mode.
@@ -495,22 +545,179 @@ class AgentRuntimeV2:
             ),
         )
 
+    def _plan_exit_task_reminders(self, observation: ToolObservation) -> tuple[SystemReminder, ...]:
+        """Restore task visibility right after an approved plan exit.
+
+        A compaction during planning drops the previous task snapshot
+        (no-carry) and regenerates nothing (the provider is plan-mode
+        silent), while the exit directive tells the model to convert plan
+        steps into tasks — without the snapshot it duplicates existing ones.
+        The exit tool flipped the flag off before its observation landed, so
+        _task_reminders runs normally here; when the old snapshot is still
+        visible its dedup makes this a no-op.
+        """
+        if observation.tool_name != EXIT_PLAN_MODE_TOOL or observation.result.status != "ok":
+            return ()
+        return self._task_reminders()
+
+    def _recovery_reminders(self) -> tuple[SystemReminder, ...]:
+        """One-shot drain of the crash-recovery notice.
+
+        The synthesized unknown-outcome observations only say the tool "may
+        have executed"; the notice adds the actionable half — verify real
+        state before retrying. A load with a closed batch appends it to
+        history directly; the stash only holds the open-batch case, drained
+        by whichever comes first: the first post-resume tool batch
+        (_recovery_tool_reminders) or the next begin_turn.
+        """
+        notice = self._recovery_notice
+        self._recovery_notice = None
+        if not notice:
+            return ()
+        return (SystemReminder(name="crash_recovery", content=notice),)
+
+    def _recovery_tool_reminders(self, observation: ToolObservation) -> tuple[SystemReminder, ...]:
+        """Tool-channel drain for a direct resume that never hits begin_turn.
+
+        Called per observation; the first call of the resumed batch drains
+        the stash and the engine appends the reminder once, after the whole
+        batch — the legal position the load-time append could not take.
+        """
+        return self._recovery_reminders()
+
+    def _interrupt_reminders(self) -> tuple[SystemReminder, ...]:
+        """One-shot explanation of a user stop before the new turn's work.
+
+        Without it the model reads the synthesized denied observations as
+        tool failures and tends to re-run them; a mid-text stop leaves no
+        trace at all.
+        """
+        notice = self._interrupt_notice
+        self._interrupt_notice = None
+        if notice is None:
+            return ()
+        reason, canceled_count = notice
+        parts = [
+            f"The previous turn was stopped before it finished: {reason}. "
+            "Treat this as a deliberate interruption, not an error."
+        ]
+        if canceled_count:
+            calls = "call was" if canceled_count == 1 else "calls were"
+            parts.append(
+                f"{canceled_count} pending tool {calls} canceled before execution — "
+                "the calls did not fail. Do not automatically re-run them; "
+                "respond to the user's latest message first and re-issue a "
+                "canceled call only if the new request needs it."
+            )
+        else:
+            parts.append("Respond to the user's latest message first.")
+        return (SystemReminder(name="turn_interrupted", content=" ".join(parts)),)
+
+    def _task_reminders(self) -> tuple[SystemReminder, ...]:
+        """Task-list snapshot while unfinished tasks exist.
+
+        The task state feeds only the TUI panel; after a compaction the model
+        loses every task-tool result and forgets the list. Skipped in plan
+        mode, where the task tools are not on the surface at all.
+
+        Snapshots are persistent history messages, so growth control matters:
+        only unfinished tasks are listed (completed ones fold into a count,
+        blockedBy keeps only still-unfinished dependencies), and an unchanged
+        snapshot is not re-injected while an identical one is still visible
+        after the latest summary — compaction drops old snapshots from the
+        window, which makes the visibility check false and re-injects.
+        """
+        if is_plan_active(self.run.state):
+            return ()
+        container = self.run.state.data.get(TASK_STATE_KEY)
+        items = container.get("items") if isinstance(container, dict) else None
+        tasks = [task for task in items.values() if isinstance(task, dict)] if isinstance(items, dict) else []
+        unfinished = [task for task in tasks if task.get("status") in ("pending", "in_progress")]
+        latest_snapshot = self._latest_visible_task_snapshot_text()
+        if not unfinished:
+            # Nothing left to work on. If an older snapshot still claims
+            # unfinished work, supersede it with a tombstone (the contract
+            # makes the model trust the latest reminder); with no snapshot in
+            # the window there is nothing to correct.
+            if latest_snapshot is None:
+                return ()
+            content = (
+                _TASK_SNAPSHOT_HEADER + "\nNo unfinished tasks remain — every previously listed "
+                "task is completed or removed. Disregard older task "
+                "snapshots."
+            )
+            if content in latest_snapshot:
+                return ()
+            return (SystemReminder(name="task_list", content=content, carry=False),)
+        status_by_id = {str(task.get("id")): task.get("status") for task in tasks}
+        lines = []
+        for task in unfinished:
+            # subject/owner/blockedBy are model tool arguments, often derived
+            # from user or external content — defuse reminder tags so the
+            # data cannot break out of the reminder envelope.
+            subject = sanitize_reminder_value(str(task.get("subject")))
+            owner = str(task.get("owner") or "")
+            owner_part = f" owner={sanitize_reminder_value(owner)}" if owner else ""
+            open_deps = [
+                sanitize_reminder_value(str(dep))
+                for dep in (task.get("blockedBy") or [])
+                if status_by_id.get(str(dep)) in ("pending", "in_progress")
+            ]
+            blocked = f" blockedBy={open_deps}" if open_deps else ""
+            lines.append(f"[{task.get('id')}] ({task.get('status')}) {subject}{owner_part}{blocked}")
+        completed_count = sum(1 for task in tasks if task.get("status") == "completed")
+        completed_line = f"\n({completed_count} completed task(s) not shown)" if completed_count else ""
+        content = (
+            _TASK_SNAPSHOT_HEADER
+            + "\n"
+            + "\n".join(lines)
+            + completed_line
+            + "\nAddress the user's latest message first, then keep working "
+            "through the unfinished tasks, updating each with task_update as "
+            "you go. Clean up tasks that are no longer relevant."
+        )
+        if latest_snapshot is not None and content in latest_snapshot:
+            return ()
+        return (SystemReminder(name="task_list", content=content, carry=False),)
+
+    def _latest_visible_task_snapshot_text(self) -> str | None:
+        """Message text of the most recent task snapshot after the latest summary.
+
+        Dedup compares against the MOST RECENT snapshot only, never any older
+        one: after a state revert (pending -> in_progress -> pending) an
+        any-match test would find the older twin, suppress the injection,
+        and leave the stale snapshot as the model's latest — which the
+        reminder contract tells the model to trust. Window-based, not
+        bookkeeping-based, on purpose: a remembered fingerprint would keep
+        skipping after a compaction dropped the old snapshot from the
+        window — the exact forgetting this provider fixes.
+        """
+        summary = self.history.latest_summary()
+        window = self.history.items_after(summary.id) if summary is not None else self.history.items()
+        latest_text: str | None = None
+        for item in window:
+            if item.kind != HistoryItemKind.MESSAGE or not item.metadata.system_reminder:
+                continue
+            text = llm_message_text(item.content)
+            if _TASK_SNAPSHOT_HEADER in text:
+                latest_text = text
+        return latest_text
+
     def _append_system_reminders(self) -> None:
         # Reminders are ordinary history messages appended right after the
         # user message, so their position never moves across LLM calls
         # (prompt-cache friendly). The metadata flag keeps them out of
-        # replay views and compaction transcripts.
+        # replay views and compaction transcripts; append_split_reminders
+        # separates turn-scoped directives from regenerable projections.
         reminders = collect_system_reminders(self.system_reminder_providers)
         if reminders:
-            self.history.append_message(
-                system_reminder_message(reminders),
-                metadata=HistoryMetadata(run_id=self.run.id, system_reminder=True),
-            )
+            append_split_reminders(self.history, reminders, HistoryMetadata(run_id=self.run.id))
 
     def begin_manual_compact(self) -> Run:
         self._cancel_pending_tool_calls_before_new_input(
             "manual /compact requested before pending tool execution completed"
         )
+        self.run.state.data.pop(COMPACT_COMPLETED_KEY, None)
         self.force_compact = False
         self.run.state.done = False
         clear_human_state(self.run.state)
@@ -548,6 +755,11 @@ class AgentRuntimeV2:
         # New user input resets the per-turn agent plan-entry limit.
         clear_plan_entry_used(self.run.state)
         reason = self.run.state.data.pop(InterruptStateKey.CANCEL_REASON.value, None)
+        if reason or pending:
+            # Consumed by _interrupt_reminders at the next begin_turn. A
+            # recorded reason without pending calls is a stop mid-text; it
+            # still deserves the explanation.
+            self._interrupt_notice = (reason or default_reason, len(pending))
         if pending:
             self._record_canceled_tool_calls(pending, reason or default_reason, self._pending_tool_node_id())
             self.run.state.pending_tool_calls = []
@@ -796,6 +1008,7 @@ class AgentRuntimeV2:
         self._restore_runtime_instructions(rollback_snapshot)
         self.run = restore_run(rollback_snapshot)
         self.history = self.run.history
+        self._reset_turn_notices()
         self.force_compact = False
         self.run_store.prune_rollback_history(checkpoint.run_id, from_sequence=checkpoint.sequence)
         self._prune_tool_outputs_after(checkpoint.run_id, created_after=checkpoint.created_at)
@@ -906,6 +1119,7 @@ class AgentRuntimeV2:
         snapshot = self._sync_loaded_snapshot_to_latest_rollback(snapshot, checkpoints)
         self._restore_runtime_instructions(snapshot)
         self.run = restore_run(snapshot)
+        self._reset_turn_notices()
         # Legacy snapshots may carry an active plan-review-loop state the
         # collapsed runtime cannot resume; clear it instead of trusting it.
         normalize_plan_state(self.run.state)
@@ -1179,6 +1393,40 @@ class AgentRuntimeV2:
             self.run.state.done = True
         for record in unknown_records:
             self._record_unknown_tool_event(record)
+        # A repeat load of the same stale snapshot (a crash before the first
+        # post-load save, or simply load-quit-load without a turn) finds the
+        # records already marked UNKNOWN_AFTER_CRASH: mark_ returns nothing
+        # and they arrive through the restored path instead. They still carry
+        # an unknown outcome and need the verify-before-retry notice, so fold
+        # them back into the unknown set (deduped against the fresh marks).
+        unknown_ids = {record.invocation_id for record in unknown_records}
+        notice_unknown = list(unknown_records) + [
+            record
+            for record in recovered_records
+            if record.status is ToolInvocationStatus.UNKNOWN_AFTER_CRASH and record.invocation_id not in unknown_ids
+        ]
+        restored_records = [
+            record for record in recovered_records if record.status is not ToolInvocationStatus.UNKNOWN_AFTER_CRASH
+        ]
+        if notice_unknown or restored_records:
+            notice = _recovery_notice_content(notice_unknown, restored_records)
+            if self.run.state.pending_tool_calls:
+                # Remaining same-batch calls execute on a direct resume and
+                # their observations must chain to the assistant tool_calls
+                # message — a user-role reminder cannot legally sit in
+                # between. Stash it instead: the engine's tool-reminder
+                # channel appends it after that batch lands
+                # (_recovery_tool_reminders), or begin_turn drains it if the
+                # user redirects with a new message first.
+                self._recovery_notice = notice
+            else:
+                # Batch closed: append now so a direct resume (which never
+                # passes through begin_turn) still puts the warning in front
+                # of the next LLM call.
+                self.run.history.append_message(
+                    system_reminder_message([SystemReminder(name="crash_recovery", content=notice)]),
+                    metadata=HistoryMetadata(run_id=self.run.id, system_reminder=True),
+                )
 
     def _append_journal_observation_if_missing(self, record: ToolInvocationRecord) -> bool:
         if record.result is None or self._has_tool_observation_for_record(record):
@@ -1290,11 +1538,19 @@ class AgentRuntimeV2:
                     # approved file name travels on the exit result's data —
                     # the in-memory session pointer may not have survived a
                     # same-batch write_plan + exit crash window.
-                    self.run.history.append_message(
-                        system_reminder_message(
-                            self._plan_approval_reminder_content(_approved_file_from_result(record.result))
-                        ),
-                        metadata=HistoryMetadata(run_id=self.run.id, node_id=record.node_id, system_reminder=True),
+                    # Same reminders the live path produces through the
+                    # engine's tool-reminder hook (_plan_approval_reminders +
+                    # _plan_exit_task_reminders), packaged by the same carry
+                    # split — plan mode was deactivated just above, so the
+                    # task provider generates normally and its dedup makes
+                    # the snapshot a no-op when one is still visible.
+                    append_split_reminders(
+                        self.run.history,
+                        [
+                            *self._plan_approval_reminder_content(_approved_file_from_result(record.result)),
+                            *self._task_reminders(),
+                        ],
+                        HistoryMetadata(run_id=self.run.id, node_id=record.node_id),
                     )
                 if record.continue_graph is False:
                     stop_graph = True
@@ -1509,6 +1765,27 @@ def _approved_file_from_result(result: ToolResult | None) -> str:
     data = result.data if result is not None else None
     name = data.get("approved_file") if isinstance(data, dict) else ""
     return name if isinstance(name, str) else ""
+
+
+def _recovery_notice_content(
+    unknown_records: list[ToolInvocationRecord],
+    restored_records: list[ToolInvocationRecord],
+) -> str:
+    parts = ["This run was restored after an unexpected shutdown."]
+    if unknown_records:
+        names = ", ".join(sorted({record.tool_name for record in unknown_records}))
+        count = len(unknown_records)
+        calls = "call has an unknown outcome" if count == 1 else "calls have unknown outcomes"
+        parts.append(
+            f"{count} tool {calls} ({names}): each may or may not have "
+            "executed, so verify the actual state (e.g. git_status, "
+            "read_file) before retrying them or building on their results."
+        )
+    if restored_records:
+        count = len(restored_records)
+        results = "result was" if count == 1 else "results were"
+        parts.append(f"{count} tool {results} restored from the invocation journal and can be trusted.")
+    return " ".join(parts)
 
 
 def _unknown_event_arguments(arguments: dict) -> dict:
