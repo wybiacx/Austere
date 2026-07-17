@@ -32,6 +32,10 @@ from austere.tui.markdown import CompactMarkdown
 from austere.tui.theme import GLYPHS, PALETTE
 
 _RESULT_PREVIEW_LINES = 12
+# Execution (bash/shell) merged-block output tail. Kept short so a long run's
+# transcript stays scannable; the shared _RESULT_PREVIEW_LINES governs other
+# tools' previews and is deliberately left untouched.
+_EXEC_RESULT_PREVIEW_LINES = 4
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
 _DIFF_TOKEN_RE = re.compile(r"\w+|\s+|[^\w\s]+", re.UNICODE)
 
@@ -460,7 +464,7 @@ class RunBashRenderer(ToolRenderer):
         rule_style = "left_rule.tool" if ok else "left_rule.danger"
         parts: list[RenderableType] = [self.execution_command_body(ctx)]
         body_lines = (body_text or "").splitlines()
-        preview = body_lines[-_RESULT_PREVIEW_LINES:]
+        preview = body_lines[-_EXEC_RESULT_PREVIEW_LINES:]
         omitted = len(body_lines) - len(preview)
         if preview and any(line.strip() for line in preview):
             parts.append(Text(""))

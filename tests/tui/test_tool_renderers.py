@@ -853,21 +853,21 @@ def test_calculator_result_shows_value(recording_console):
     rendered = get_renderer("calculator").render_result(ctx)
     out = _render_to_text(recording_console, rendered)
     assert "42" in out
-    assert "▎" not in out
+    assert "│" not in out
 
 
 def test_calculator_call_is_single_line(recording_console):
     ctx = ToolRenderContext(name="calculator", arguments={"expression": "2 + 2"})
     out = _render_to_text(recording_console, get_renderer("calculator").render_call(ctx))
     assert "Calculator · 2 + 2" in out
-    assert "▎" not in out
+    assert "│" not in out
 
 
 def test_get_current_time_call_with_format_is_single_line(recording_console):
     ctx = ToolRenderContext(name="get_current_time", arguments={"format": "%Y-%m-%d"})
     out = _render_to_text(recording_console, get_renderer("get_current_time").render_call(ctx))
     assert "GetCurrentTime · format %Y-%m-%d" in out
-    assert "▎" not in out
+    assert "│" not in out
 
 
 def test_text_count_result_is_summary_line(recording_console):
@@ -1016,7 +1016,7 @@ def test_safe_renderer_error_paths_use_error_blocks(recording_console):
         out = _render_to_text(recording_console, rendered)
         assert f"{display_tool_name(name)} · error" in out
         assert "Error:" in out
-        assert "▎" in out
+        assert "│" in out
 
 
 def test_generic_renderer_handles_unknown_tool(recording_console):
@@ -1282,7 +1282,7 @@ def test_ask_user_question_suppresses_call_and_folds_answers_into_one_line(recor
     assert "；SPEA2（强度帕累托进化算法，经典多目标算法）" in out.replace("\n  ", "")
     assert "User answered the questions" not in out
     assert "- q1" not in out
-    assert "▎" not in out  # one line, no left-ruled body
+    assert "│" not in out  # one line, no left-ruled body
 
 
 def test_ask_user_question_without_parseable_answers_says_answered(recording_console):

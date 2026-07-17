@@ -43,7 +43,7 @@ _READ_ONLY_BATCH_TOOLS = frozenset(
 )
 _PATH_GROUP_TOOLS = frozenset({"read_file", "file_info"})
 _SUMMARY_ITEM_LIMIT = 5
-_TOOL_OUTPUT_BOX_LINES = 10
+_TOOL_OUTPUT_BOX_LINES = 6
 _TOOL_OUTPUT_HEADER_LINES = 2
 _TOOL_OUTPUT_RAW_LINE_LIMIT = 500
 
@@ -1015,8 +1015,11 @@ class _ToolOutputRenderable:
             limit=body_budget,
         )
         omitted = rendered.omitted
-        output_budget = max(1, body_budget - (1 if omitted else 0))
-        shown = rendered.lines[-output_budget:]
+        # Show the full output budget; the "... earlier output omitted" notice is
+        # extra chrome above the tail, not one of the promised body_budget lines.
+        # Keeping the notice out of the budget is what makes the head's
+        # "latest N lines" match the count actually rendered.
+        shown = rendered.lines
 
         rule_style = "left_rule.tool" if self.ok else "left_rule.danger"
         head = self.head
@@ -1059,7 +1062,7 @@ def _tool_output_head(name: str, *, latest: bool, ok: bool = True, status: str =
     head.append("output", style="label.tool")
     if latest:
         head.append(sep, style="muted")
-        head.append("latest 10 lines", style="muted")
+        head.append(f"latest {_TOOL_OUTPUT_BOX_LINES - _TOOL_OUTPUT_HEADER_LINES} lines", style="muted")
     if not ok:
         # Failure stays loud even folded into the output head.
         head.append(sep, style="muted")

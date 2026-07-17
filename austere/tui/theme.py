@@ -98,7 +98,7 @@ ATELIER_THEME = Theme(
 
 
 GLYPHS = {
-    "left_rule": "▎",
+    "left_rule": "│",
     "section_rule": "─",
     "prompt_prefix": "›",
     "response_prefix": "⏺",

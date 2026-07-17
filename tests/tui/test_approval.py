@@ -738,7 +738,8 @@ async def test_write_file_approval_title_includes_path(recording_console, monkey
     out = recording_console.export_text()
     assert "Write · dfs.c" in out
     assert "int main" in out
-    assert "│" not in out
+    # Left-rule grammar uses "│" as the rail; a panel would add corners. Guard
+    # the corners + horizontal rules, not the bare vertical (now the rail glyph).
     assert "╭" not in out
     assert "╰" not in out
     # Head + left-rule grammar, no full-width horizontal rules.
@@ -747,7 +748,7 @@ async def test_write_file_approval_title_includes_path(recording_console, monkey
     title_index = next(index for index, line in enumerate(lines) if line.strip().startswith("Write · dfs.c"))
     # A blank line separates the head from the left-ruled body.
     assert lines[title_index + 1].strip() == ""
-    assert lines[title_index + 2].strip() == "▎ new file"
+    assert lines[title_index + 2].strip() == "│ new file"
 
 
 @pytest.mark.asyncio
@@ -1094,7 +1095,7 @@ async def test_bash_approval_detail_has_no_left_rule(recording_console, monkeypa
     )
     out = recording_console.export_text()
     command_line = next(line for line in out.splitlines() if "wc -l data.txt" in line)
-    assert "▎" not in command_line
+    assert "│" not in command_line
     # Head and body are separated by a blank line here too.
     lines = out.splitlines()
     title_index = next(index for index, line in enumerate(lines) if line.strip() == "Bash · 验证文件行数")

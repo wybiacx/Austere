@@ -109,8 +109,8 @@ def left_ruled(
     """左侧 1 字符竖条 + 缩进，作为分组语法。
 
     渲染规则：
-      ▎  body row 1
-      ▎  body row 2
+      │  body row 1
+      │  body row 2
     """
     if isinstance(body, str):
         body = Text.from_markup(body) if "[" in body else Text(body)
@@ -188,7 +188,7 @@ def labeled_block(
 
     渲染样：
       read_file
-      ▎  path: austere.core/runtime/event.py
+      │  path: austere.core/runtime/event.py
     """
     head = Text(label, style=label_style)
     return Group(head, left_ruled(body, rule_style=rule_style))

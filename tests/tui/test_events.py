@@ -203,7 +203,7 @@ def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):
     assert "file contents" not in out
 
 
-def test_tool_output_delta_renders_latest_ten_lines(recording_console):
+def test_tool_output_delta_renders_latest_lines(recording_console):
     on_event_v2(
         _event(
             EventKind.TOOL_OUTPUT_DELTA,
@@ -226,11 +226,13 @@ def test_tool_output_delta_renders_latest_ten_lines(recording_console):
 
     lines = recording_console.render_lines(events_module._render_tool_output_window(window))
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
-    assert len(lines) == 10
-    assert "Bash · output · latest 10 lines" in rendered
+    # The omitted notice is extra chrome, not one of the 4 body lines: the head
+    # promises "latest 4 lines" and exactly 4 output lines are shown.
+    assert len(lines) == 7
+    assert "Bash · output · latest 4 lines" in rendered
     assert "... earlier output omitted" in rendered
-    assert "line 5" not in rendered
-    assert "line 6" in rendered
+    assert "line 8" not in rendered
+    assert "line 9" in rendered
     assert "line 12" in rendered
 
 
@@ -284,8 +286,8 @@ def test_streamed_tool_completion_does_not_repeat_full_output(recording_console)
     # The completion is ONE merged block: exit + duration on the command head,
     # command above the streamed tail, no separate `Bash · output` neighbor.
     assert "Bash · exit 0 · 12ms" in out
-    assert "▎ echo hello" in out
-    assert "▎ hello" in out
+    assert "│ echo hello" in out
+    assert "│ hello" in out
     assert "Bash · output" not in out
     assert "latest 10 lines" not in out
     assert out.count("Bash") == 1
@@ -323,7 +325,7 @@ def test_streamed_tool_completion_failure_stays_loud_in_merged_head(recording_co
     out = recording_console.export_text()
     # A non-zero exit folded into the merged head reads as "error", never "ok".
     assert "Bash · error · exit 1 · 5ms" in out
-    assert "▎ false" in out
+    assert "│ false" in out
     assert out.count("Bash") == 1
 
 
@@ -383,8 +385,9 @@ def test_tool_output_rendered_box_caps_wrapped_visual_lines(recording_console):
     lines = recording_console.render_lines(events_module._render_tool_output_window(window))
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
 
-    assert len(lines) == 10
-    assert "Bash · output · latest 10 lines" in rendered
+    # 4 wrapped body lines + head + blank + omitted notice = 7 total.
+    assert len(lines) == 7
+    assert "Bash · output · latest 4 lines" in rendered
     assert "... earlier output omitted" in rendered
 
 
@@ -469,7 +472,7 @@ def test_read_only_tool_batch_is_summarized_on_node_completed(recording_console)
     assert out.count("Read · ") == 0
     assert "read-only" not in out  # no header line anymore
     assert "├─" not in out and "└─" not in out
-    assert "▎" not in out
+    assert "│" not in out
 
 
 def test_single_read_only_call_uses_same_compact_line(recording_console):
@@ -491,7 +494,7 @@ def test_single_read_only_call_uses_same_compact_line(recording_console):
     out = recording_console.export_text()
     assert "Search · austere/tui/ · safety_review" in out
     assert "pattern:" not in out
-    assert "▎" not in out
+    assert "│" not in out
 
 
 def test_read_only_tool_batch_prefers_display_arguments(recording_console):
@@ -1072,8 +1075,8 @@ def test_policy_decided_auto_approved_holds_execution_call_for_merged_block(reco
     )
     out = recording_console.export_text()
     assert "Bash · exit 0" in out
-    assert "▎ ls" in out
-    assert "▎ a.txt" in out
+    assert "│ ls" in out
+    assert "│ a.txt" in out
     assert out.count("Bash") == 1
     assert "auto approved" not in out
     assert "review required" not in out
@@ -1529,8 +1532,8 @@ def test_completion_without_policy_event_renders_one_merged_block(recording_cons
     out = recording_console.export_text()
     assert out.count("Bash") == 1
     assert "exit 0" in out
-    assert "▎ make" in out
-    assert "▎ done" in out
+    assert "│ make" in out
+    assert "│ done" in out
     assert out.index("make") < out.index("done")
 
 
@@ -1555,7 +1558,7 @@ def test_background_companion_tools_render_one_block_per_call(recording_console)
     )
     out = recording_console.export_text()
     assert "BashOutput · 463e2a44f0b6" in out
-    assert "▎ status: running" in out
+    assert "│ status: running" in out
     assert out.count("BashOutput") == 1
     assert "task_id:" not in out
 

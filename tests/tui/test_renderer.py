@@ -32,7 +32,7 @@ def test_banner_shows_model_and_reasoning_without_provider(recording_console):
     assert "high" in output
     assert "openrouter" not in output
     lines = [line for line in output.splitlines() if line]
-    assert lines[0].startswith("▎")
+    assert lines[0].startswith("│")
     assert not lines[0].startswith("  ")
     assert any(line.startswith("/help") for line in lines)
 
