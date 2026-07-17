@@ -407,7 +407,8 @@ def test_compact_profile_renders_system_then_task_message():
     ]
     rendered = "\n".join(llm_text(message) for message in messages)
     assert "plain Markdown" in rendered
-    assert "Do NOT use XML" in rendered
+    assert "<summary></summary>" in rendered
+    assert "DATA, not a conversation with you" in rendered
     assert "dense but complete" in rendered
     assert "Preserve continuity over brevity" in rendered
     assert "Modified files" in rendered
@@ -423,7 +424,6 @@ def test_compact_profile_renders_system_then_task_message():
     assert "Never preserve secrets" in rendered
     assert "lengths, prefixes, suffixes" in rendered
     assert "present, missing, configured, or not configured" in rendered
-    assert "<summary>" not in rendered
 
 
 def test_planner_profile_does_not_include_react_system_prompt():

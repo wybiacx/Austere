@@ -23,7 +23,7 @@ from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED
 from austere.core.orchestration.spec import CompiledGraph
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run, RunState
-from austere.core.runtime.step import Step, StepOutput
+from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.contracts.observation import ToolObservation
 
 
@@ -169,13 +169,19 @@ class GraphEngine:
         error_text = f"{type(exc).__name__}: {exc}"
         emit(EventKind.NODE_FAILED, {"error": error_text})
         run.state.done = False
+        # A node exception may carry the token usage its failed LLM calls
+        # consumed (e.g. SummaryComplianceError); record it so /stats and
+        # SDK accounting still cover failed attempts.
+        usage = getattr(exc, "usage", None)
+        if not isinstance(usage, Usage):
+            usage = NodeResult().usage
         run.state.steps.append(
             Step(
                 id=step_id,
                 node_id=node_id,
                 inputs=window,
                 output=StepOutput(error=error_text),
-                usage=NodeResult().usage,
+                usage=usage,
                 duration_ms=duration_ms,
                 events=events,
             )

@@ -96,6 +96,25 @@ def _is_legal_llm_message(message: LLMMessage) -> bool:
     return bool(message.content) or bool(message.tool_calls)
 
 
+TRANSCRIPT_OPEN = "<transcript>"
+TRANSCRIPT_CLOSE = "</transcript>"
+
+
+def _fence_transcript(text: str) -> str:
+    """Wrap the flat transcript in explicit data delimiters.
+
+    A bare transcript reads like a live conversation, and its tail can derail
+    the compactor: an unanswered question or imperative text near the end
+    pulls the model into continuing the dialog instead of compressing it (a
+    transcript-embedded instruction wins the role contest). The fence marks
+    the whole block as data; the compact prompts tell the model that nothing
+    inside it is addressed to it. A literal closing tag inside the
+    conversation content is defused so it cannot end the fence early.
+    """
+    body = text.replace(TRANSCRIPT_CLOSE, "[/transcript]")
+    return f"{TRANSCRIPT_OPEN}\n{body}\n{TRANSCRIPT_CLOSE}"
+
+
 def _flatten_items(items) -> str:
     """Convert history items into a flat text transcript for compaction."""
     lines: list[str] = []
@@ -184,7 +203,7 @@ class AdaptiveHistoryBuilder(ContextBuilder):
             # Compact mode: dump history as flat text so the LLM reads it as data, not dialog
             text = _flatten_items(relevant_items)
             if text:
-                messages.append(LLMMessage(role="user", content=[TextBlock(text)]))
+                messages.append(LLMMessage(role="user", content=[TextBlock(_fence_transcript(text))]))
         else:
             messages.extend(_project_items(relevant_items, prefix_messages=turn_prefix_messages))
 
