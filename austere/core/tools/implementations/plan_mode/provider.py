@@ -249,11 +249,7 @@ class PlanModeToolset:
                 ),
             )
         replaced = count if replace_all else 1
-        updated = (
-            content.replace(old_string, new_string)
-            if replace_all
-            else content.replace(old_string, new_string, 1)
-        )
+        updated = content.replace(old_string, new_string) if replace_all else content.replace(old_string, new_string, 1)
         self._plan_files.write_text(run_id, target, updated)
         diff, _ = _unified_file_diff(content, updated, uri, _MAX_PERSISTED_DIFF_CHARS)
         noun = "replacement" if replaced == 1 else "replacements"
@@ -285,20 +281,14 @@ class PlanModeToolset:
         if not target:
             return ToolResult(
                 status="error",
-                text=(
-                    "No plan has been written for this planning session; draft it "
-                    "with write_plan first."
-                ),
+                text=("No plan has been written for this planning session; draft it with write_plan first."),
                 stop_batch=True,
             )
         plan = self._plan_files.read_text(self._current_run_id(), target)
         if plan is None or not plan.strip():
             return ToolResult(
                 status="error",
-                text=(
-                    "No plan has been written for this planning session; draft it "
-                    "with write_plan first."
-                ),
+                text=("No plan has been written for this planning session; draft it with write_plan first."),
                 stop_batch=True,
             )
         deactivate_plan_mode(state)
@@ -328,6 +318,12 @@ class PlanModeToolset:
             # neither is provider_metadata (reserved for provider protocol
             # data, which IS projected).
             display_metadata={"plan_document": plan},
+            # data is journal-persisted and never LLM-projected: it carries
+            # the approved file name so the execution reminder (live via the
+            # engine's tool-reminder hook, and crash-replay re-injection) can
+            # point at the plan without depending on the in-memory session
+            # pointer surviving the crash window.
+            data={"approved_file": target},
             stop_batch=True,
         )
 

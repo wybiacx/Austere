@@ -14,9 +14,12 @@ from pathlib import Path
 
 from austere.app.attachments import AttachmentInput, ingest_user_attachments
 from austere.core.context import (
+    SystemReminder,
     SystemReminderProvider,
     TiktokenCounter,
+    ToolReminderProvider,
     collect_system_reminders,
+    collect_tool_reminders,
     system_reminder_message,
 )
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
@@ -39,6 +42,7 @@ from austere.core.persistence import (
     SQLiteRunStore,
     SQLiteToolInvocationJournal,
     ToolOutputStore,
+    plan_uri,
     restore_run,
     snapshot_run,
 )
@@ -208,10 +212,12 @@ class AgentRuntimeV2:
     _instruction_cwd_path: Path = field(init=False)
     _workspace_roots: tuple[Path, ...] = field(init=False, default_factory=tuple)
     _current_project_memory_id: str = field(init=False, default="")
-    # Internal registry: providers run once per user turn in begin_turn().
-    # Not part of the constructor/SDK surface; internal code registers via
-    # register_system_reminder_provider().
+    # Internal registries, not part of the constructor/SDK surface.
+    # system_reminder_providers run once per user turn in begin_turn();
+    # tool_reminder_providers run per tool observation after the batch lands
+    # in history (wired into GraphEngine by the runners).
     system_reminder_providers: list[SystemReminderProvider] = field(init=False, default_factory=list)
+    tool_reminder_providers: list[ToolReminderProvider] = field(init=False, default_factory=list)
 
     def __post_init__(self) -> None:
         self._instruction_cwd_path = (
@@ -254,6 +260,9 @@ class AgentRuntimeV2:
             current_workspace_id=self._current_workspace_id if self.memory_enabled else None,
             plan_file_store=self.plan_file_store,
         )
+        # Built-in plan-approval reminder: fires right after an approved
+        # exit_plan_mode lands in history, then nothing further is tracked.
+        self.register_tool_reminder_provider(self._plan_approval_reminders)
 
     @staticmethod
     def _new_history() -> HistoryStore:
@@ -445,6 +454,46 @@ class AgentRuntimeV2:
 
     def register_system_reminder_provider(self, provider: SystemReminderProvider) -> None:
         self.system_reminder_providers.append(provider)
+
+    def register_tool_reminder_provider(self, provider: ToolReminderProvider) -> None:
+        self.tool_reminder_providers.append(provider)
+
+    def collect_tool_reminders(self, observation: ToolObservation) -> tuple[SystemReminder, ...]:
+        """Fail-safe collector the runners wire into GraphEngine."""
+        return collect_tool_reminders(self.tool_reminder_providers, observation)
+
+    def _plan_approval_reminders(self, observation: ToolObservation) -> tuple[SystemReminder, ...]:
+        """Same-turn execution nudge after an approved exit_plan_mode.
+
+        The exit result's execute-now directive is a tool-role message and the
+        react profile (switched back at the same moment) carries no
+        plan-execution rule, so a soft miss parks the run at HumanNode. A
+        user-role reminder right behind the observation is the strongest
+        signal the next LLM call reads. Actor-neutral wording on purpose: in
+        `auto` approval mode no human reviewed the plan.
+        """
+        if observation.tool_name != EXIT_PLAN_MODE_TOOL or observation.result.status != "ok":
+            return ()
+        return self._plan_approval_reminder_content(_approved_file_from_result(observation.result))
+
+    @staticmethod
+    def _plan_approval_reminder_content(name: str) -> tuple[SystemReminder, ...]:
+        uri = plan_uri(name) if name else "austere://plans/"
+        return (
+            SystemReminder(
+                name="plan_approved",
+                content=(
+                    f"The plan at {uri} was just approved under the current approval "
+                    "policy; plan mode is off and the full tool surface is available. "
+                    "Begin executing that plan now with tool calls: do not stop at an "
+                    "acknowledgement, do not ask for another confirmation, and do not "
+                    "re-plan unless the user asks. If the task tools are available, "
+                    "first convert the plan's steps into tasks with task_create and "
+                    "work through them in order. Re-read the plan with read_file if "
+                    "it is no longer in context."
+                ),
+            ),
+        )
 
     def _append_system_reminders(self) -> None:
         # Reminders are ordinary history messages appended right after the
@@ -1232,6 +1281,21 @@ class AgentRuntimeV2:
                         call, record.node_id, f"'{record.tool_name}' stopped the tool batch"
                     )
                     skipped_call_ids.add(call.id)
+                if record.result.status == "ok" and record.tool_name == EXIT_PLAN_MODE_TOOL:
+                    # The live path injects the execution reminder through the
+                    # engine's tool-reminder hook; a crash that lost the batch
+                    # loses the reminder with it. This branch only runs when
+                    # the observation had to be restored from the journal, so
+                    # re-injecting here never duplicates a live reminder. The
+                    # approved file name travels on the exit result's data —
+                    # the in-memory session pointer may not have survived a
+                    # same-batch write_plan + exit crash window.
+                    self.run.history.append_message(
+                        system_reminder_message(
+                            self._plan_approval_reminder_content(_approved_file_from_result(record.result))
+                        ),
+                        metadata=HistoryMetadata(run_id=self.run.id, node_id=record.node_id, system_reminder=True),
+                    )
                 if record.continue_graph is False:
                     stop_graph = True
                 break
@@ -1439,6 +1503,12 @@ class AgentRuntimeV2:
             prompt_profile=compact_profile(),
         )
         return llm_context, compact_context
+
+
+def _approved_file_from_result(result: ToolResult | None) -> str:
+    data = result.data if result is not None else None
+    name = data.get("approved_file") if isinstance(data, dict) else ""
+    return name if isinstance(name, str) else ""
 
 
 def _unknown_event_arguments(arguments: dict) -> dict:

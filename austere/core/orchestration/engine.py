@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 
 from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.builders import ContextBuilder, FullHistoryBuilder
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
-from austere.core.context.reminders import carried_reminder_messages
+from austere.core.context.reminders import (
+    SystemReminder,
+    carried_reminder_messages,
+    system_reminder_message,
+)
 from austere.core.context.window import ContextWindow
 from austere.core.llm.messages import LLMMessage
 from austere.core.orchestration.graph import Graph
@@ -25,9 +29,15 @@ class GraphEngine:
         self,
         context_builder: ContextBuilder | None = None,
         max_auto_steps: int | None = None,
+        tool_reminder_provider: Callable[[ToolObservation], Sequence[SystemReminder]] | None = None,
     ):
         self.context_builder = context_builder or FullHistoryBuilder()
         self.max_auto_steps = max_auto_steps
+        # Observation-triggered system reminders (must not raise; the app
+        # layer passes a fail-safe collector). Appended after the WHOLE batch
+        # of observations so a user-role reminder never sits between two tool
+        # results of the same assistant tool_calls message.
+        self.tool_reminder_provider = tool_reminder_provider
 
     async def run(
         self,
@@ -185,6 +195,13 @@ class GraphEngine:
         result.tool_observations = processed
         for observation in processed:
             run.history.append_tool_observation(observation, metadata=meta)
+        if processed and self.tool_reminder_provider is not None:
+            reminders = [reminder for observation in processed for reminder in self.tool_reminder_provider(observation)]
+            if reminders:
+                run.history.append_message(
+                    system_reminder_message(reminders),
+                    metadata=replace(meta, system_reminder=True),
+                )
 
     def _process_artifacts(
         self,

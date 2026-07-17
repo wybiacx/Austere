@@ -198,7 +198,10 @@ async def _run_current_react(
         compact_context=compact_context,
     )
 
-    engine = GraphEngine(max_auto_steps=runtime.max_auto_steps)
+    engine = GraphEngine(
+        max_auto_steps=runtime.max_auto_steps,
+        tool_reminder_provider=runtime.collect_tool_reminders,
+    )
     await engine.run(
         graph,
         run,

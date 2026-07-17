@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from austere.core.context.history_store import HistoryItem, HistoryItemKind
 from austere.core.llm.messages import LLMMessage, TextBlock
+from austere.core.tools.contracts.observation import ToolObservation
 
 logger = logging.getLogger(__name__)
 
@@ -26,10 +27,17 @@ class SystemReminder:
 
 
 # Providers run once per user turn (in ``begin_turn``, after the user message
-# is appended to history). They must be cheap, synchronous, and side-effect
-# free; returned reminders become ordinary history messages, so their position
+# is appended to history). They must be cheap and synchronous; idempotent
+# clearing of a provider's own one-shot state is fine, anything beyond that is
+# not. Returned reminders become ordinary history messages, so their position
 # in the conversation never moves (prompt-cache friendly).
 SystemReminderProvider = Callable[[], Sequence[SystemReminder]]
+
+# Providers run once per tool observation, after the whole batch of
+# observations lands in history (the reminder message must never sit between
+# two tool results of the same batch — OpenAI-shaped APIs reject that). Same
+# cheap/synchronous contract as SystemReminderProvider.
+ToolReminderProvider = Callable[[ToolObservation], Sequence[SystemReminder]]
 
 
 def collect_system_reminders(providers: Sequence[SystemReminderProvider]) -> tuple[SystemReminder, ...]:
@@ -47,6 +55,14 @@ def collect_system_reminders(providers: Sequence[SystemReminderProvider]) -> tup
             continue
         collected.extend(reminder for reminder in reminders if reminder.content.strip())
     return tuple(collected)
+
+
+def collect_tool_reminders(
+    providers: Sequence[ToolReminderProvider],
+    observation: ToolObservation,
+) -> tuple[SystemReminder, ...]:
+    """Run observation-triggered providers with the same fail-safe contract."""
+    return collect_system_reminders([lambda provider=provider: provider(observation) for provider in providers])
 
 
 def render_system_reminders(reminders: Sequence[SystemReminder]) -> str:
