@@ -23,6 +23,7 @@ from austere.core.prompts.catalog import (
     REACT_TOOL_USE_PROMPT,
     REACT_TRUTH_AND_CONTEXT_PROMPT,
     ROLE_PROMPT,
+    SYSTEM_REMINDER_CONTRACT_PROMPT,
 )
 from austere.core.prompts.model import PromptLayer, PromptProfile
 from austere.core.prompts.profiles import compact_profile, planner_profile, react_profile
@@ -315,6 +316,7 @@ def test_react_profile_keeps_split_layer_order_available():
         "react.communication",
         "react.intent_handling",
         "react.truth_and_context",
+        "react.system_reminders",
         "react.tool_use",
         "react.execution",
         "react.engineering_workflow",
@@ -329,6 +331,7 @@ def test_react_profile_keeps_split_layer_order_available():
         ("system", REACT_COMMUNICATION_PROMPT),
         ("system", REACT_INTENT_HANDLING_PROMPT),
         ("system", REACT_TRUTH_AND_CONTEXT_PROMPT),
+        ("system", SYSTEM_REMINDER_CONTRACT_PROMPT),
         ("system", REACT_TOOL_USE_PROMPT),
         ("system", REACT_EXECUTION_PROMPT),
         ("system", REACT_ENGINEERING_WORKFLOW_PROMPT),
@@ -356,6 +359,7 @@ def test_prompt_assembler_orders_extra_layers_with_profile_layers():
         "react.communication",
         "react.intent_handling",
         "react.truth_and_context",
+        "react.system_reminders",
         "react.tool_use",
         "react.execution",
         "react.engineering_workflow",

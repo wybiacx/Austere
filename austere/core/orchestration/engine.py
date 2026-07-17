@@ -8,6 +8,7 @@ from dataclasses import replace
 from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.builders import ContextBuilder, FullHistoryBuilder
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
+from austere.core.context.reminders import carried_reminder_messages
 from austere.core.context.window import ContextWindow
 from austere.core.llm.messages import LLMMessage
 from austere.core.orchestration.graph import Graph
@@ -167,7 +168,13 @@ class GraphEngine:
     ) -> None:
         meta = node_metadata(run.id, node_id, step_id)
         if result.summary:
+            # The summary paraphrase excludes reminders and projection reads
+            # only items after it, so the still-open turn's reminders are
+            # re-appended verbatim behind the summary to survive compaction.
+            carried = carried_reminder_messages(run.history.items())
             run.history.append_summary(result.summary, metadata=meta)
+            for message in carried:
+                run.history.append_message(message, metadata=replace(meta, system_reminder=True))
         else:
             messages = _result_llm_messages(result)
             for index, message in enumerate(messages):

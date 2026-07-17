@@ -13,7 +13,12 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from austere.app.attachments import AttachmentInput, ingest_user_attachments
-from austere.core.context import TiktokenCounter
+from austere.core.context import (
+    SystemReminderProvider,
+    TiktokenCounter,
+    collect_system_reminders,
+    system_reminder_message,
+)
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.builders.switch import PlanModeSwitchBuilder
@@ -203,6 +208,10 @@ class AgentRuntimeV2:
     _instruction_cwd_path: Path = field(init=False)
     _workspace_roots: tuple[Path, ...] = field(init=False, default_factory=tuple)
     _current_project_memory_id: str = field(init=False, default="")
+    # Internal registry: providers run once per user turn in begin_turn().
+    # Not part of the constructor/SDK surface; internal code registers via
+    # register_system_reminder_provider().
+    system_reminder_providers: list[SystemReminderProvider] = field(init=False, default_factory=list)
 
     def __post_init__(self) -> None:
         self._instruction_cwd_path = (
@@ -421,6 +430,7 @@ class AgentRuntimeV2:
         self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
         user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
         self.history.append_message(user_message)
+        self._append_system_reminders()
         self.run.state.done = False
         if awaiting_human:
             mark_human_input_ready(self.run.state)
@@ -432,6 +442,21 @@ class AgentRuntimeV2:
             self.run.state.data["force_compact"] = True
             self.force_compact = False
         return self.run
+
+    def register_system_reminder_provider(self, provider: SystemReminderProvider) -> None:
+        self.system_reminder_providers.append(provider)
+
+    def _append_system_reminders(self) -> None:
+        # Reminders are ordinary history messages appended right after the
+        # user message, so their position never moves across LLM calls
+        # (prompt-cache friendly). The metadata flag keeps them out of
+        # replay views and compaction transcripts.
+        reminders = collect_system_reminders(self.system_reminder_providers)
+        if reminders:
+            self.history.append_message(
+                system_reminder_message(reminders),
+                metadata=HistoryMetadata(run_id=self.run.id, system_reminder=True),
+            )
 
     def begin_manual_compact(self) -> Run:
         self._cancel_pending_tool_calls_before_new_input(

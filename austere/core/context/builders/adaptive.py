@@ -33,16 +33,25 @@ def _project_items(
     prefix_messages: list[LLMMessage] | None = None,
 ) -> list[LLMMessage]:
     messages: list[LLMMessage] = []
+    reminder_flags: list[bool] = []
     for item in items:
         if item.kind == HistoryItemKind.MESSAGE:
             messages.append(item.content)
+            reminder_flags.append(item.metadata.system_reminder)
         elif item.kind == HistoryItemKind.TOOL_RESULT:
             messages.append(tool_observation_to_llm_message(item.content))
+            reminder_flags.append(False)
 
     prefix = prefix_messages or []
     indexed_messages = [*prefix, *messages]
-    current_user_index = _latest_user_index(indexed_messages)
     message_offset = len(prefix)
+    # System reminders are user-role but never count as the "current" user
+    # message, otherwise a reminder appended after the real user message
+    # would demote it to historical and strip its image attachments.
+    reminder_indexes = frozenset(
+        index + message_offset for index, is_reminder in enumerate(reminder_flags) if is_reminder
+    )
+    current_user_index = _latest_user_index(indexed_messages, skip_indexes=reminder_indexes)
 
     projected: list[LLMMessage] = []
     for index, message in enumerate(messages):
@@ -68,8 +77,14 @@ def _strip_image_blocks(message: LLMMessage) -> LLMMessage:
     return replace(message, content=content)
 
 
-def _latest_user_index(messages: list[LLMMessage]) -> int | None:
+def _latest_user_index(
+    messages: list[LLMMessage],
+    *,
+    skip_indexes: frozenset[int] = frozenset(),
+) -> int | None:
     for index in range(len(messages) - 1, -1, -1):
+        if index in skip_indexes:
+            continue
         if messages[index].role == "user":
             return index
     return None
@@ -86,6 +101,10 @@ def _flatten_items(items) -> str:
     lines: list[str] = []
     for item in items:
         if item.kind == HistoryItemKind.MESSAGE:
+            if item.metadata.system_reminder:
+                # Reminders reflect runtime state at injection time; keep the
+                # stale operational noise out of compaction summaries.
+                continue
             msg = item.content
             role = msg.role
             content = llm_message_text(msg, include_non_text_refs=True)

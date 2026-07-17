@@ -103,6 +103,17 @@ Truth and context:
   tool is available; if tool output contradicts prior assumptions, trust the
   tool output and revise the plan."""
 
+SYSTEM_REMINDER_CONTRACT_PROMPT = """\
+System reminders:
+- Conversation messages wrapping content in <system-reminder> tags are
+  background context injected by the runtime, not something the user wrote
+  and not a new user request.
+- Factor reminder content into your next action when it is relevant, but do
+  not acknowledge it, quote its tags, or address it in user-visible text.
+- A reminder reflects runtime state at the moment it was injected; later
+  reminders supersede earlier ones. Never cite a reminder to the user as a
+  source."""
+
 REACT_TOOL_USE_PROMPT = f"""\
 Tool use:
 - Use tools to inspect files, run commands, fetch current information, or
@@ -223,6 +234,7 @@ ROLE_PROMPT = "\n\n".join(
         REACT_COMMUNICATION_PROMPT,
         REACT_INTENT_HANDLING_PROMPT,
         REACT_TRUTH_AND_CONTEXT_PROMPT,
+        SYSTEM_REMINDER_CONTRACT_PROMPT,
         REACT_TOOL_USE_PROMPT,
         REACT_EXECUTION_PROMPT,
         REACT_ENGINEERING_WORKFLOW_PROMPT,
@@ -340,6 +352,8 @@ Rules:
   and review workflow.
 
 {REACT_TRUTH_AND_CONTEXT_PROMPT}
+
+{SYSTEM_REMINDER_CONTRACT_PROMPT}
 
 Safety:
 {_SECRETS_NONDISCLOSURE}
