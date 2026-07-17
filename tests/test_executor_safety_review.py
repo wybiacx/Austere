@@ -471,7 +471,7 @@ async def test_sandbox_false_resolves_dangerous_and_reaches_tool():
     # Contract: `sandbox` must NOT be resolver-only. resolve_bash_risk marks
     # sandbox=false DANGEROUS, but the flag must ALSO survive
     # _strip_resolver_only_args and reach the tool — otherwise an approved
-    # host-mode escape would silently run sandboxed. (`prefix` IS resolver-only.)
+    # per-call sandbox escape would silently run sandboxed. (`prefix` IS resolver-only.)
     from austere.core.tools.implementations.shell.command_risk import resolve_bash_risk
 
     assert resolve_bash_risk({"command": "echo hi", "prefix": "echo", "sandbox": False}) == RiskLevel.DANGEROUS

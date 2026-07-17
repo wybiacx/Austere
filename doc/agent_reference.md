@@ -684,7 +684,7 @@ files and bare `*.git` directory names are outside this boundary's threat
 model (it hardens against accidental/low-effort mutation, not an adversarial
 in-sandbox agent).
 
-`bash` exposes a per-call escape: when the requested operation genuinely needs
+In sandbox tool mode, `bash` exposes a per-call escape: when the requested operation genuinely needs
 host access and has no sandbox-compatible alternative, `sandbox=false` requests
 to run that one command outside the sandbox (for example, to write outside the
 workspace, modify Git metadata, install global tools, or touch user/system
@@ -696,9 +696,11 @@ used merely for convenience or to bypass a failure not caused by the sandbox.
 It resolves to `DANGEROUS` (manual approval, danger-styled; `auto` mode
 still auto-approves) and can never be
 LLM-safe-auto — `_should_safety_review` skips the reviewer for `sandbox=false`,
-so an escape can never be waved through as `safe`. The `sandbox` argument is a
-real tool parameter (not resolver-only), so it reaches the toolset rather than
-being stripped before invocation.
+so an escape can never be waved through as `safe`. Host mode omits `sandbox` from
+the model-facing schema because it already runs unconfined; setting it to `true`
+cannot turn a host-mode call into a sandboxed call. The `sandbox` argument remains
+a real tool parameter (not resolver-only), so legacy or resumed calls still reach
+the toolset rather than being stripped before invocation.
 
 When a sandboxed foreground bash command exits non-zero and its raw
 (pre-truncation) output matches a write-denial signature (permission denied /

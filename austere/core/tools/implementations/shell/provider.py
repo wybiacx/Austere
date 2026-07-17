@@ -101,7 +101,7 @@ def build_execution_provider(
     provider.register(
         "bash",
         "Execute a shell command from the tool-managed working directory and capture stdout, stderr, and exit code.",
-        _execution_schema(include_sandbox=True),
+        _execution_schema(include_sandbox=mode == "sandbox"),
         toolset.bash,
         risk=RiskLevel.RUNS_CODE,
         preflight=_preflight_bash,
