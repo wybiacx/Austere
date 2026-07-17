@@ -91,16 +91,18 @@ def test_exec_region_renders_pinned_task_panel_when_idle():
     frontend.apply_status(
         _status(
             task_panel=(
-            TaskPanelRow(id="1", status="completed", subject="Alpha"),
-            TaskPanelRow(id="2", status="in_progress", subject="Beta"),
+                TaskPanelRow(id="1", status="completed", subject="Alpha"),
+                TaskPanelRow(id="2", status="in_progress", subject="Beta"),
             )
         )
     )
     text = "".join(fragment for _style, fragment in frontend._exec_region())
-    assert "tasks" in text
-    assert "1/2" in text
     assert "Alpha" in text
     assert "Beta" in text
+    # Box glyphs, no "tasks N/M" header line.
+    assert "☑" in text  # Alpha completed
+    assert "▣" in text  # Beta in_progress
+    assert "tasks" not in text
 
 
 def test_exec_region_empty_without_tasks():
@@ -112,20 +114,20 @@ def _row_texts(rows):
     return ["".join(text for _style, text in row) for row in rows]
 
 
-def test_task_panel_pushes_completed_to_end_in_order():
+def test_task_panel_keeps_natural_order_when_it_fits():
     frontend = TerminalAdapter(PolicySet())
     frontend.apply_status(
         _status(
             task_panel=(
-            TaskPanelRow(id="1", status="in_progress", subject="A"),
-            TaskPanelRow(id="2", status="completed", subject="B"),
-            TaskPanelRow(id="3", status="pending", subject="C"),
+                TaskPanelRow(id="1", status="in_progress", subject="A"),
+                TaskPanelRow(id="2", status="completed", subject="B"),
+                TaskPanelRow(id="3", status="pending", subject="C"),
             )
         )
     )
-    items = _row_texts(frontend._task_panel_rows())[1:]  # drop header
-    # Non-completed keep order at the front; completed pushed to the end.
-    assert [t.strip()[-1] for t in items] == ["A", "C", "B"]
+    items = _row_texts(frontend._task_panel_rows())
+    # Fits within the cap: natural order preserved, completed stays in place.
+    assert [t.strip()[-1] for t in items] == ["A", "B", "C"]
 
 
 def test_task_panel_caps_at_four_and_drops_completed_overflow():
@@ -133,19 +135,39 @@ def test_task_panel_caps_at_four_and_drops_completed_overflow():
     frontend.apply_status(
         _status(
             task_panel=(
-            TaskPanelRow(id="1", status="completed", subject="done1"),
-            TaskPanelRow(id="2", status="pending", subject="p2"),
-            TaskPanelRow(id="3", status="in_progress", subject="ip3"),
-            TaskPanelRow(id="4", status="pending", subject="p4"),
-            TaskPanelRow(id="5", status="pending", subject="p5"),
+                TaskPanelRow(id="1", status="completed", subject="done1"),
+                TaskPanelRow(id="2", status="pending", subject="p2"),
+                TaskPanelRow(id="3", status="in_progress", subject="ip3"),
+                TaskPanelRow(id="4", status="pending", subject="p4"),
+                TaskPanelRow(id="5", status="pending", subject="p5"),
             )
         )
     )
-    rows = _row_texts(frontend._task_panel_rows())
-    assert "1/5" in rows[0]  # header: 1 of 5 completed
-    body = "\n".join(rows[1:])
+    body = "\n".join(_row_texts(frontend._task_panel_rows()))
     # The four non-completed tasks show; the completed one is pushed past the cap.
     for subject in ("p2", "ip3", "p4", "p5"):
         assert subject in body
     assert "done1" not in body
     assert "+1 more" in body
+
+
+def test_task_panel_overflow_folds_earliest_completed_keeping_order():
+    frontend = TerminalAdapter(PolicySet())
+    frontend.apply_status(
+        _status(
+            task_panel=(
+                TaskPanelRow(id="1", status="completed", subject="done1"),
+                TaskPanelRow(id="2", status="completed", subject="done2"),
+                TaskPanelRow(id="3", status="pending", subject="P3"),
+                TaskPanelRow(id="4", status="in_progress", subject="P4"),
+                TaskPanelRow(id="5", status="pending", subject="P5"),
+            )
+        )
+    )
+    rows = _row_texts(frontend._task_panel_rows())
+    body = "\n".join(rows)
+    # 5 tasks, cap 4: only the earliest completed (done1) is folded; the rest
+    # keep their natural relative order (done2 stays in place, not pushed down).
+    assert "done1" not in body
+    assert "+1 more" in body
+    assert [t.strip()[-1] for t in rows[:-1]] == ["2", "3", "4", "5"]

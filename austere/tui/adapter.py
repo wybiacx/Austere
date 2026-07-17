@@ -106,9 +106,9 @@ _TASK_PANEL_INDENT = "  "
 # Crop for the running command shown in the live tool-output tail head.
 _TOOL_TAIL_COMMAND_MAX_CHARS = 80
 _TASK_PANEL_GLYPHS = {
-    "completed": ("class:toolbar.done", "✓"),
-    "in_progress": ("class:toolbar.spinner", "▶"),
-    "pending": ("class:toolbar.status", "○"),
+    "completed": ("class:toolbar.done", "☑"),
+    "in_progress": ("class:toolbar.spinner", "▣"),
+    "pending": ("class:toolbar.status", "☐"),
 }
 _NO_VERTICAL_PANEL_BOX = box.Box("────\n    \n────\n    \n────\n────\n    \n────\n")
 _CONTEXT_STATUS_RIGHT_PADDING = 4
@@ -218,9 +218,7 @@ class TerminalAdapter:
 
     # ── PromptIO ───────────────────────────────────────────────────────────
 
-    async def read_prompt(
-        self, label: str = "", *, allow_rollback_shortcut: bool = False, hint: str = ""
-    ) -> str:
+    async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False, hint: str = "") -> str:
         if not sys.stdin.isatty():
             prefix = f"{GLYPHS['prompt_prefix']} {label} " if label else f"{GLYPHS['prompt_prefix']} "
             return await asyncio.to_thread(input, prefix)
@@ -853,7 +851,11 @@ class TerminalAdapter:
         # The marker is committed to scrollback — the live region above the
         # input box exists only while a turn is executing.
         if self._turn_active and self._turn_executed:
-            _print_turn_done(time.monotonic() - self._turn_started, self._turn_outcome)
+            _print_turn_done(
+                time.monotonic() - self._turn_started,
+                self._turn_outcome,
+                pinned_tasks=bool(self._status.get("task_panel")),
+            )
         self._turn_active = False
         if self._turn_ticker is not None:
             self._turn_ticker.cancel()
@@ -872,30 +874,35 @@ class TerminalAdapter:
             pass
 
     def _exec_region(self):
-        """Live region rendered ABOVE the input box: task panel + spinner + tail.
+        """Live region rendered ABOVE the input box: tool tail + spinner + task panel.
 
-        The task panel (when there are tasks) stays pinned at the top across the
-        whole session. The spinner rows exist only while a turn is executing;
-        the done marker is printed to scrollback by _end_turn().
+        The volatile execution block (tool-output tail then spinner) floats at
+        the top; the pinned task panel (when there are tasks) sits at the bottom
+        hugging the input box across the whole session. The spinner/tail rows
+        exist only while a turn is executing; the done marker is printed to
+        scrollback by _end_turn().
         """
-        rows: list[list[tuple[str, str]]] = list(self._task_panel_rows())
+        rows: list[list[tuple[str, str]]] = []
         if self._turn_active:
             status = get_display().status_line()
             label = status.label if status is not None else "working"
             kind = status.kind if status is not None else None
             elapsed = time.monotonic() - self._turn_started
+            tail = get_display().tool_tail()
+            if tail is not None:
+                rows.extend(_tool_tail_rows(tail))
+                rows.append([])  # blank line between the tool output and the spinner row
+            rows.append(_execution_row(label, elapsed))
             # The live region is "the next renderer" in the lazy-gap protocol:
             # it supplies its own leading blank exactly when scrollback ends
             # blank-less (tool line / text / user echo). thinking/streaming
             # keep their unconditional blank — their transcript state can lag
             # a beat behind the deferred markdown flush.
-            if rows or kind in ("thinking", "streaming") or get_display().owes_transcript_gap():
-                rows.append([])
-            rows.append(_execution_row(label, elapsed))
-            tail = get_display().tool_tail()
-            if tail is not None:
-                rows.append([])  # blank line between the spinner row and tool output
-                rows.extend(_tool_tail_rows(tail))
+            if kind in ("thinking", "streaming") or get_display().owes_transcript_gap():
+                rows.insert(0, [])
+        task_rows = self._task_panel_rows()
+        if task_rows:
+            rows.extend(task_rows)
         if not rows:
             return []
         fragments: list[tuple[str, str]] = []
@@ -915,22 +922,31 @@ class TerminalAdapter:
         if not panel:
             return []
         margin = " " * OUTPUT_MARGIN_COLUMNS
-        done = sum(1 for row in panel if row.status == "completed")
-        # Keep order, but push completed tasks to the end so the in-progress and
-        # pending work stays at the front (and survives the row cap).
-        ordered = [row for row in panel if row.status != "completed"] + [
-            row for row in panel if row.status == "completed"
-        ]
-        rows: list[list[tuple[str, str]]] = [
-            [
-                ("", margin),
-                ("class:toolbar.key", "tasks "),
-                ("class:toolbar.status", f"{done}/{len(panel)}"),
-            ]
-        ]
-        for row in ordered[:_TASK_PANEL_MAX_ROWS]:
-            style, glyph = _TASK_PANEL_GLYPHS.get(row.status, ("class:toolbar.status", "○"))
-            subject_style = "class:toolbar.value" if row.status == "in_progress" else "class:toolbar.status"
+        # Preserve the task list's natural order. Only when the roster overflows
+        # the row cap do completed tasks get folded away — dropping the
+        # earliest-completed ones first so the remaining tasks keep their
+        # relative order and unfinished work stays visible.
+        max_rows = _TASK_PANEL_MAX_ROWS
+        if len(panel) <= max_rows:
+            visible = list(panel)
+        else:
+            drop = len(panel) - max_rows
+            visible = []
+            for row in panel:
+                if drop > 0 and row.status == "completed":
+                    drop -= 1
+                    continue
+                visible.append(row)
+            visible = visible[:max_rows]
+        rows: list[list[tuple[str, str]]] = []
+        for row in visible:
+            style, glyph = _TASK_PANEL_GLYPHS.get(row.status, ("class:toolbar.status", "☐"))
+            if row.status == "in_progress":
+                subject_style = "class:toolbar.value"
+            elif row.status == "completed":
+                subject_style = "class:toolbar.status strike"
+            else:
+                subject_style = "class:toolbar.status"
             rows.append(
                 [
                     ("", margin + _TASK_PANEL_INDENT),
@@ -938,7 +954,7 @@ class TerminalAdapter:
                     (subject_style, row.subject),
                 ]
             )
-        remaining = len(ordered) - _TASK_PANEL_MAX_ROWS
+        remaining = len(panel) - len(visible)
         if remaining > 0:
             rows.append([("", margin + _TASK_PANEL_INDENT), ("class:toolbar.status", f"+{remaining} more")])
         return rows
@@ -1121,7 +1137,7 @@ def _execution_row(label: str, elapsed: float) -> list[tuple[str, str]]:
     ]
 
 
-def _print_turn_done(elapsed: float, outcome: str | None) -> None:
+def _print_turn_done(elapsed: float, outcome: str | None, *, pinned_tasks: bool = False) -> None:
     """Commit the turn's done/stopped marker to scrollback at turn end."""
     # Tool blocks no longer trail a blank; supply the gap when a turn ends
     # right after one (cancel/stop paths).
@@ -1138,7 +1154,13 @@ def _print_turn_done(elapsed: float, outcome: str | None) -> None:
     console = get_console()
     with without_output_margin(console):
         console.print(line)
-        console.print()
+        if pinned_tasks:
+            # The pinned task panel renders directly below in the live region;
+            # keep the done marker hugging it instead of pushing a blank between.
+            # Mark the blank-less end so the next turn still gets its leading gap.
+            get_display().note_transcript_text()
+        else:
+            console.print()
 
 
 def _tool_tail_rows(tail: ToolTail) -> list[list[tuple[str, str]]]:
