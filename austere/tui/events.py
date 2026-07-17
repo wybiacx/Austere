@@ -558,7 +558,7 @@ def _on_policy_decided(event: Event) -> None:
     body = Text(str(reason) if reason else "(no reason)", style="muted")
     get_console().print(
         labeled_block(
-            f"policy {GLYPHS['label_sep']} {name} {GLYPHS['label_sep']} {title}",
+            f"policy {GLYPHS['label_sep']} {display_tool_name(name)} {GLYPHS['label_sep']} {title}",
             body,
             label_style=label_style,
             rule_style=rule_style,

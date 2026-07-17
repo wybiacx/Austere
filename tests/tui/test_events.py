@@ -999,17 +999,25 @@ def test_policy_decided_allow_is_silent(recording_console):
     assert recording_console.export_text() == ""
 
 
-def test_policy_decided_deny_renders(recording_console):
+@pytest.mark.parametrize(
+    ("name", "display_name"),
+    [
+        ("dangerous_tool", "dangerous_tool"),
+        ("write_file", "Write"),
+        ("Write", "Write (external)"),
+    ],
+)
+def test_policy_decided_deny_renders_unambiguous_display_name(recording_console, name, display_name):
     on_event_v2(
         _event(
             EventKind.POLICY_DECIDED,
             decision="deny",
-            name="dangerous_tool",
+            name=name,
             reason="blocked by policy",
         )
     )
     out = recording_console.export_text()
-    assert "policy denied" in out
+    assert f"policy · {display_name} · policy denied" in out
     assert "blocked by policy" in out
 
 
