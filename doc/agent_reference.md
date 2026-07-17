@@ -832,7 +832,15 @@ runtime temp files, and bounded timeout cleanup. Timeout handling must not block
 forever while waiting for process shutdown; shell-wrapper timeouts clean the
 process group/process tree and return partial captured output. Synchronous tools
 run off the event loop via `asyncio.to_thread` in `LocalToolProvider.invoke`, so
-a blocking command never freezes the loop.
+a blocking command never freezes the loop. No per-process rlimits are set in
+either mode — memory/fd/CPU limits inherit the user environment's ulimits.
+Address-space caps like `RLIMIT_AS` break modern runtimes (V8's wasm trap
+handler reserves ~10 GiB of virtual address space per instance, which broke
+Node 24 `fetch`/pnpm/Vitest under the old 4 GiB cap) while measuring the wrong
+thing for containment (per-process virtual address space, not physical use).
+Process resource isolation, like network isolation, is a separate later piece;
+foreground commands stay bounded by the wall-clock timeout and process-group
+kill, background tasks are managed via `bash_kill`.
 
 Execution tools support `run_in_background`: the command starts and returns a
 task id immediately instead of blocking. `bash_output`/`shell_output` read
@@ -846,8 +854,7 @@ context, and output/kill refuse tasks owned by another run (tasks created
 without a context, e.g. direct embedding, stay unrestricted). Both
 companions are planner-unavailable (`ToolPlanning(available=False)`).
 Tasks live in a module-level registry with a stable log dir cleaned at process
-exit or on confirmed kill. Background processes drop the CPU-time rlimit and
-force `PYTHONUNBUFFERED=1`.
+exit or on confirmed kill. Background processes force `PYTHONUNBUFFERED=1`.
 
 Long-output persistence is capability-driven rather than name-driven. Providers
 set `metadata[OUTPUT_PERSISTENCE_KIND]` on the relevant `ToolDefinition`:

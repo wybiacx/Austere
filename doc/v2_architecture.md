@@ -232,7 +232,7 @@ definition metadata 带入 `ToolInvocation.metadata`，`ToolResultPreparer` 再�
 capability 决定是否保存完整输出、截断 context 文本，并剥离
 `web_fetch_full_content` / `web_fetch_content_truncated` 这类内部 metadata。
 
-执行工具除前台同步执行外，还支持 `run_in_background`：立即返回 task id 而不阻塞，由 `bash_output` / `shell_output`（`READS_FS`，读增量日志和状态）和 `bash_kill` / `shell_kill`（`MANAGES_PROCESS` 免审批，非只读：不进 planner，回滚审计计为未知副作用）管理。后台任务创建时从工具执行上下文记录 owner run id，output/kill 对归属其它 run 的任务一律拒绝（无上下文创建的任务不受限，兼容直连嵌入）。后台任务登记在模块级 registry，日志目录在进程退出（`atexit`）或确认 kill 后回收；确认 kill 指进程 `poll()` 已返回退出码，still-terminating 的任务会保留以便重试/查看/兜底回收。后台进程去掉 CPU 时间 rlimit（否则会误杀 CPU 密集的长任务）并强制 `PYTHONUNBUFFERED=1`。`LocalToolProvider.invoke` 通过 `asyncio.to_thread` 把同步工具放到事件循环外执行，长命令不会阻塞 loop（用户停止信号保持可响应），async 工具仍在 loop 上运行；前台命令超时会返回已捕获的部分输出。
+执行工具除前台同步执行外，还支持 `run_in_background`：立即返回 task id 而不阻塞，由 `bash_output` / `shell_output`（`READS_FS`，读增量日志和状态）和 `bash_kill` / `shell_kill`（`MANAGES_PROCESS` 免审批，非只读：不进 planner，回滚审计计为未知副作用）管理。后台任务创建时从工具执行上下文记录 owner run id，output/kill 对归属其它 run 的任务一律拒绝（无上下文创建的任务不受限，兼容直连嵌入）。后台任务登记在模块级 registry，日志目录在进程退出（`atexit`）或确认 kill 后回收；确认 kill 指进程 `poll()` 已返回退出码，still-terminating 的任务会保留以便重试/查看/兜底回收。后台进程强制 `PYTHONUNBUFFERED=1`。`LocalToolProvider.invoke` 通过 `asyncio.to_thread` 把同步工具放到事件循环外执行，长命令不会阻塞 loop（用户停止信号保持可响应），async 工具仍在 loop 上运行；前台命令超时会返回已捕获的部分输出。
 
 ## Artifacts
 
@@ -313,7 +313,9 @@ Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果�
 first-party POSIX `bash` execution toolset 有两种模式：
 
 - `sandbox`：与 host 相同以第一个 workspace 为 cwd，但命令被包进 OS 沙箱（macOS Seatbelt `sandbox-exec` / Linux bubblewrap）：全盘可读，写入只允许 workspace roots、每次调用的 runtime 临时目录、`/tmp` 和 `/var/tmp`（大量程序硬编码共享临时目录而不走 `TMPDIR`，故放开写以保证日常可用；与全盘可读同级的隔离让步）；macOS 还允许经 `confstr` 解析的每用户 Darwin 临时/缓存目录（通常为 `/var/folders/.../{T,C}`），因为 Xcode 工具链会绕过 `TMPDIR`/XDG 并直接写入这些目录。env 保留敏感值过滤，并采用“读真实、写沙箱”的 HOME 策略：`HOME` 保持宿主真实值，使 git/cargo/rustup 等工具能读取用户配置，但 OS 沙箱仍拒绝写入真实 home；只有写热点缓存（`XDG_CACHE_HOME`，以及不遵循 XDG 的 npm/yarn 缓存 `npm_config_cache`/`YARN_CACHE_FOLDER`）和 `TMPDIR`/`TMP`/`TEMP` 等临时变量重定向到可写的 runtime 目录，`XDG_CONFIG_HOME`/`XDG_DATA_HOME` 保持真实 home 对应值。**网络不隔离**：沙箱共享宿主网络栈，coding agent 需要访问宿主上的 127.0.0.1 服务（dev server、DB、代理）来调试，Linux 若用 `--unshare-net` 会把 loopback 隔进独立 netns 破坏这一点，故不启用；外部网络也因此开放。受控网络（域名 allowlist）是独立的后续件，见 `doc/sandbox_default_mode_plan.md`。
-- `host`：以第一个 workspace 为 cwd，完全继承用户环境变量（env 过滤不是安全边界——被批准的命令本就能读 `.env`，剥掉 `DATABASE_URL`/`*_TOKEN` 类开发配置只会静默弄坏真实工作流；代价是 `env` 之类命令可能把秘密带进 LLM 上下文，真正的防线仍是逐命令人工审批。需要收紧用 `--minimal-env` + `--env-allow`），使用命令 blocklist、rm 目标检查、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、bounded timeout cleanup 和输出截断。
+- `host`：以第一个 workspace 为 cwd，完全继承用户环境变量（env 过滤不是安全边界——被批准的命令本就能读 `.env`，剥掉 `DATABASE_URL`/`*_TOKEN` 类开发配置只会静默弄坏真实工作流；代价是 `env` 之类命令可能把秘密带进 LLM 上下文，真正的防线仍是逐命令人工审批。需要收紧用 `--minimal-env` + `--env-allow`），使用命令 blocklist、rm 目标检查、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、bounded timeout cleanup 和输出截断。
+
+两种模式都不给子进程设置 rlimit——内存/fd/CPU 上限继承用户环境的 ulimit。`RLIMIT_AS` 这类地址空间上限会打破现代运行时的大地址空间预留（V8 wasm trap handler 每实例预留约 10 GiB 虚拟地址、不占物理内存，Node 24 的 `fetch`/pnpm/Vitest 都因此在 4 GiB cap 下失败），而且它按进程计、度量的不是物理占用，本就防不住多进程负载耗尽内存。进程资源隔离与网络隔离一样是独立的后续件；前台命令仍受墙钟超时 + 进程组终止兜底，后台任务由 `bash_kill` 管理。
 
 **额外可写根**：setting.json `sandbox.writable` / `--sandbox-writable`（CLI 整体覆盖文件，空值清空；host 模式忽略并警告）在 sandbox 模式放开额外目录写权限，按 workspace root 对待（git 元数据只读、symlink `.git` fail-closed 守卫、rm 根删除守卫同等覆盖），只影响 shell 沙箱、不改文件系统工具的 out-of-scope 升级。启动时 fail-closed 校验（`shell/writable_paths.py`）：必须是存在的目录；比较按文件系统身份（inode）进行，大小写别名与 symlink 无法绕过；硬拒绝 `/`、HOME 及其祖先、`/etc` 与凭据目录（`~/.ssh`/`~/.aws`/`~/.gnupg`，双向祖先/后代关系）；TOCTOU 守卫拒绝父目录可写（workspace / scratch 区 / 另一个额外根）或包含 workspace root 的配置——可写父目录允许命令 `rm root && ln -s / root` 在下条命令突破沙箱。
 

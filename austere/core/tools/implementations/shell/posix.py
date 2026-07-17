@@ -2,10 +2,10 @@
 First-party POSIX shell command execution implementation.
 
 Two modes:
-  host: Works in --workspace directory, with resource limits, the full user
-        environment (opt into restriction with minimal_env), command
-        blocklist, and process group containment. No OS-level isolation; the
-        real control is per-command human approval.
+  host: Works in --workspace directory, with the full user environment (opt
+        into restriction with minimal_env), command blocklist, and process
+        group containment. No OS-level isolation; the real control is
+        per-command human approval.
   sandbox: Same workspace working directory, wrapped in an OS sandbox
         (Seatbelt on macOS, bubblewrap on Linux): the whole filesystem stays
         readable, writes are confined to the workspace roots plus the per-call
@@ -83,11 +83,6 @@ from austere.core.tools.implementations.shell.state import (
     _posix_state_var as _state_var,
 )
 from austere.core.tools.implementations.shell.writable_paths import normalize_extra_writable_roots
-
-try:
-    import resource
-except ModuleNotFoundError:  # pragma: no cover - Windows import compatibility
-    resource = None
 
 T = TypeVar("T")
 
@@ -363,20 +358,6 @@ def _build_env(cwd: str, *, sandbox: bool, runtime_dir: str | None = None) -> di
 _MAX_TIMEOUT_SANDBOX = 600
 _MAX_TIMEOUT_HOST = 600
 
-if resource is None:
-    _SANDBOX_RLIMITS = {}
-    _HOST_RLIMITS = {}
-else:
-    _HOST_RLIMITS = {
-        resource.RLIMIT_CPU: (300, 300),
-        resource.RLIMIT_AS: (4294967296, 4294967296),  # 4 GB
-        resource.RLIMIT_NOFILE: (1024, 1024),
-    }
-
-    # Isolation now comes from the OS sandbox; starvation caps sized for the
-    # old throwaway-dir mode would fail real builds/tests for no gain.
-    _SANDBOX_RLIMITS = _HOST_RLIMITS
-
 _SANDBOX_BACKEND = select_backend()
 
 
@@ -437,26 +418,9 @@ def _sandbox_preexec(spec: SandboxSpec | None) -> None:
     # In-process isolation for preexec-type backends (e.g. a future Landlock
     # backend); a no-op for wrapper backends (sandbox-exec, bwrap). Runs
     # post-fork / pre-exec, so it must stay limited to direct syscalls, and it
-    # goes last (after setpgrp/rlimits) so a self-restrict does not block them.
+    # goes last (after setpgrp/umask) so a self-restrict does not block them.
     if spec is not None and _SANDBOX_BACKEND is not None:
         _SANDBOX_BACKEND.preexec(spec)
-
-
-def _set_limits(sandbox: bool, *, background: bool = False) -> None:
-    if resource is None:
-        return
-    os.umask(0o077)
-    limits = _SANDBOX_RLIMITS if sandbox else _HOST_RLIMITS
-    for rlimit, soft_hard in limits.items():
-        # Background tasks (dev servers, watchers) are meant to run
-        # indefinitely, so the wall-clock-proxy CPU-time cap would wrongly kill
-        # CPU-heavy ones. Keep the memory/fd caps; drop the CPU-time cap.
-        if background and rlimit == resource.RLIMIT_CPU:
-            continue
-        try:
-            resource.setrlimit(rlimit, soft_hard)
-        except (ValueError, OSError):
-            pass
 
 
 def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
@@ -506,7 +470,7 @@ def _run_background(command: str, state: _ExecutionState, sandbox: bool) -> str:
                 text=True,
                 cwd=cwd,
                 env=env,
-                preexec_fn=lambda: (os.setpgrp(), _set_limits(sandbox, background=True), _sandbox_preexec(spec)),
+                preexec_fn=lambda: (os.setpgrp(), os.umask(0o077), _sandbox_preexec(spec)),
             )
     except Exception as e:
         shutil.rmtree(task_dir, ignore_errors=True)
@@ -558,8 +522,8 @@ def bash(
 ) -> str | ToolResult:
     """Execute a shell command and capture stdout, stderr, and exit code.
 
-    Both modes run in the workspace directory with resource limits and a
-    safety blocklist. Sandbox mode additionally wraps the command in an OS
+    Both modes run in the workspace directory with a safety blocklist.
+    Sandbox mode additionally wraps the command in an OS
     sandbox that confines writes to the workspace and /tmp (network is not
     isolated).
 
@@ -657,7 +621,7 @@ def bash(
             preserve_full_output=state.preserve_full_output,
             popen_extra={
                 "shell": True,
-                "preexec_fn": lambda: (os.setpgrp(), _set_limits(sandbox_mode), _sandbox_preexec(spec)),
+                "preexec_fn": lambda: (os.setpgrp(), os.umask(0o077), _sandbox_preexec(spec)),
             },
             terminate=_terminate_process_group,
             wait_after_terminate=_wait_after_terminate,

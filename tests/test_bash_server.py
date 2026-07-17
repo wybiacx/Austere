@@ -791,25 +791,6 @@ def test_bash_output_unknown_task_id():
     assert bash_server.bash_kill("does-not-exist") == "Error: unknown background task 'does-not-exist'"
 
 
-def test_set_limits_skips_cpu_cap_for_background(monkeypatch):
-    if bash_server.resource is None:
-        pytest.skip("resource module unavailable")
-
-    calls: list = []
-    monkeypatch.setattr(bash_server.resource, "setrlimit", lambda rlimit, vals: calls.append(rlimit))
-    monkeypatch.setattr(bash_server.os, "umask", lambda mask: 0)
-
-    bash_server._set_limits(sandbox=False, background=False)
-    assert bash_server.resource.RLIMIT_CPU in calls
-
-    calls.clear()
-    bash_server._set_limits(sandbox=False, background=True)
-    # Background tasks run indefinitely, so the CPU-time cap is dropped while
-    # the memory cap is kept.
-    assert bash_server.resource.RLIMIT_CPU not in calls
-    assert bash_server.resource.RLIMIT_AS in calls
-
-
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
 def test_bash_background_forces_unbuffered_python_output(tmp_path):
     # Without PYTHONUNBUFFERED the single print would stay buffered in the
