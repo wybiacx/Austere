@@ -103,9 +103,10 @@ _V2_COMMANDS = [
 PROMPT_STYLE = Style.from_dict(
     {
         "": "bg:default",
-        "prompt": f"{PALETTE['accent']} bold",
+        # Live input arrow: white (the transcript echoes it in dim gray instead).
+        "prompt": "ansiwhite bold",
         "muted": PALETTE["muted"],
-        # 菜单使用输入箭头同色，不指定背景 = 用终端默认背景。
+        # 菜单用 accent 强调，不指定背景 = 用终端默认背景。
         "menu": "bg:default noreverse noinherit",
         "menu.title": f"{PALETTE['accent']} bold bg:default noreverse noinherit",
         "menu.selected": f"{PALETTE['accent']} bold bg:default noreverse noinherit",
@@ -119,9 +120,21 @@ PROMPT_STYLE = Style.from_dict(
         "wizard.item": f"{PALETTE['muted']} bg:default noreverse noinherit",
         "wizard.hint": f"{PALETTE['muted']} bg:default noreverse noinherit",
         "selected": f"{PALETTE['accent']} bold bg:default noreverse noinherit",
-        "toolbar.key": f"{PALETTE['accent']} bold",
+        # Persistent status row: the approval mode leads, color-coded per mode;
+        # the model is always a dim gray so the mode carries the eye. Separators
+        # + the ctx label recede to `subtle` (the rule color) as quiet structure.
+        # Colors: green (manual, human-gated) and red (auto, full autonomy)
+        # anchor the ends; the fs-auto pair takes two distinct cool hues — teal
+        # for the safety-reviewed variant (a cousin of the safe green), violet
+        # for the unreviewed one. No yellow/orange on this row.
+        "toolbar.mode.manual": f"{PALETTE['success']} bold",
+        "toolbar.mode.fs_auto": f"{PALETTE['mode_fs_auto']} bold",
+        "toolbar.mode.fs_auto_safety": f"{PALETTE['mode_fs_auto_safety']} bold",
+        "toolbar.mode.full_auto": f"{PALETTE['danger']} bold",
+        "toolbar.model": PALETTE["muted"],
+        "toolbar.key": PALETTE["subtle"],
         "toolbar.value": "ansiwhite bold",
-        "toolbar.sep": f"{PALETTE['accent']}",
+        "toolbar.sep": PALETTE["subtle"],
         "toolbar.hint": "ansiwhite",
         # Execution status row + streaming tool-output tail (the live region).
         "toolbar.spinner": f"{PALETTE['accent']} bold",

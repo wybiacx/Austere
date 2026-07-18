@@ -18,6 +18,10 @@ PALETTE = {
     "success": "#8ab57a",
     "warning": "#dcb870",
     "danger": "#d07060",
+    # Approval-mode chips (see prompt.py toolbar.mode.*): the fs-auto pair takes
+    # two distinct cool hues so they never read as the warm safe/danger anchors.
+    "mode_fs_auto": "#a884c4",  # violet — auto writes, unreviewed
+    "mode_fs_auto_safety": "#6fa89e",  # teal — auto writes, safety-reviewed
     "code_fg": "#dcd8cc",
     "code_bg": "#1c1a18",
     "inline_code": "#a6cce0",
@@ -35,7 +39,9 @@ ATELIER_THEME = Theme(
         "success": PALETTE["success"],
         "warning": PALETTE["warning"],
         "danger": PALETTE["danger"],
-        "prompt": f"{PALETTE['accent']} bold",
+        # Arrow on an echoed/replayed user message in the transcript: dim gray
+        # (the live input arrow is white; history recedes).
+        "prompt": PALETTE["subtle"],
         "user_input": PALETTE["body"],
         # Echoed user message in the transcript — subtle full-width highlight.
         "user_message": "on #2a2622",

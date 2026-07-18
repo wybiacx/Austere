@@ -116,6 +116,15 @@ _TASK_PANEL_GLYPHS = {
 }
 _NO_VERTICAL_PANEL_BOX = box.Box("────\n    \n────\n    \n────\n────\n    \n────\n")
 _CONTEXT_STATUS_RIGHT_PADDING = 4
+# Approval mode color, keyed by `approval_mode_label` output. Each mode is a
+# distinct hue: green (manual) → teal (fs auto+safety) / violet (fs auto) → red
+# (full auto). See PROMPT_STYLE `toolbar.mode.*`.
+_APPROVAL_MODE_STYLE = {
+    "manual": "class:toolbar.mode.manual",
+    "fs auto": "class:toolbar.mode.fs_auto",
+    "fs auto+safety": "class:toolbar.mode.fs_auto_safety",
+    "auto": "class:toolbar.mode.full_auto",
+}
 
 
 def _prompt_continuation(width: int, line_number: int, is_soft_wrap: int) -> str:
@@ -953,20 +962,24 @@ class TerminalAdapter:
 
     def _bottom_toolbar(self):
         approval = self.approval_mode_label()
-        sep = ("class:toolbar.sep", "  ·  ")
+        mode_style = _APPROVAL_MODE_STYLE.get(approval, "class:toolbar.mode.manual")
+        sep = ("class:toolbar.sep", " · ")
         toolbar: list[tuple[str, str]] = [
-            ("class:toolbar.key", "model "),
-            ("class:toolbar.value", str(self._status.get("model", ""))),
-            ("class:toolbar.sep", " "),
-            ("class:toolbar.value", str(self._status.get("reasoning", "default"))),
+            # 2-col left inset so the row aligns under the banner and never
+            # touches the terminal edge (the right keeps its own gap below).
+            ("", "  "),
+            # Mode leads, color-coded by autonomy; the model trails in a dim
+            # gray so the mode — the thing the user toggles — carries the eye.
+            (mode_style, approval),
+            ("", "   "),
+            ("class:toolbar.model", str(self._status.get("model", ""))),
             sep,
-            ("class:toolbar.key", "approval "),
-            ("class:toolbar.value", approval),
+            ("class:toolbar.model", str(self._status.get("reasoning", "default"))),
         ]
         # Live query (like approval_mode_label): plan mode persists across
         # turns, so the chip must track the session, not the last apply_status.
         if self._plan_mode_active():
-            toolbar += [sep, ("class:toolbar.key", "plan")]
+            toolbar += [sep, ("class:toolbar.value", "plan")]
         context = _context_status_fragments(
             self._status.get("context_tokens"),
             self._status.get("context_limit_tokens"),
@@ -1478,12 +1491,17 @@ def _context_status_fragments(
     segments = 8
     filled = max(1, min(segments, int(ratio * segments + 0.999))) if used else 0
     level = _context_status_level(ratio, overflow)
-    fragments = [
-        ("class:toolbar.key", "ctx "),
-        (f"class:toolbar.ctx.{level}", "▰" * filled),
-        ("class:toolbar.ctx.empty", "▱" * (segments - filled)),
-        ("class:toolbar.value", f" {min(999, round(ratio * 100))}%"),
-    ]
+    pct = min(999, round(ratio * 100))
+    fragments = [("class:toolbar.key", "ctx ")]
+    # At 0% draw no bar — the row of empty ▱ reads as an unfinished placeholder.
+    if filled > 0:
+        fragments += [
+            (f"class:toolbar.ctx.{level}", "▰" * filled),
+            ("class:toolbar.ctx.empty", "▱" * (segments - filled)),
+            ("class:toolbar.value", f" {pct}%"),
+        ]
+    else:
+        fragments.append(("class:toolbar.value", f"{pct}%"))
     if overflow > 0 or ratio >= 1:
         fragments.append(("class:toolbar.ctx.danger", "!"))
     return fragments
