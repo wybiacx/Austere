@@ -1044,6 +1044,50 @@ def test_web_search_result_is_compact_summary(recording_console):
     assert "Repo · github.com" in out
 
 
+def test_web_search_merges_query_into_head_and_uses_branch(recording_console):
+    # The call block is suppressed, so the merged result head carries the query;
+    # the body hangs under a ⎿ branch (no │), like the bash execution block.
+    text = "[Answer]\nX.\n\n[Results]\n1. First\n   URL: https://example.com/1"
+    ctx = ToolRenderContext(
+        name="web_search", status="ok", result_text=text, arguments={"query": "latest news", "max_results": 10}
+    )
+    renderer = get_renderer("web_search")
+    assert renderer.suppress_call is True
+    assert renderer.result_bullet_style(ctx) == "success"
+    assert renderer.result_bullet_style(ToolRenderContext(name="web_search", status="error")) == "danger"
+    out = _render_to_text(recording_console, renderer.render_result(ctx))
+    assert 'WebSearch · "latest news" · 1 result' in out
+    assert "⎿" in out
+    assert "│" not in out
+
+
+def test_web_approval_uses_bash_form_with_full_args(recording_console):
+    # Borrow bash's approval form: no │ rail (approval_detail_ruled False), a
+    # concise title, but the body keeps the FULL query and every param — even a
+    # long query that _preview_value would truncate to "<N chars>".
+    r = get_renderer("web_search")
+    assert r.approval_detail_ruled is False
+    long_query = "最新发布的大语言模型 2026年7月 完整对比与评测 " * 4  # > 120 chars
+    ctx = ToolRenderContext(
+        name="web_search", arguments={"query": long_query, "max_results": 10, "search_depth": "advanced"}
+    )
+    # Title stays a concise (truncated) preview.
+    assert r.approval_title_suffix(ctx).startswith('"')
+    out = _render_to_text(recording_console, r.render_approval_detail(ctx))
+    assert "chars>" not in out  # NOT truncated
+    assert "最新发布的大语言模型" in out
+    assert "max_results" in out
+    assert "search_depth" in out
+
+    rf = get_renderer("web_fetch")
+    assert rf.approval_detail_ruled is False
+    cf = ToolRenderContext(name="web_fetch", arguments={"url": "https://www.example.com/docs/x?q=" + "a" * 200})
+    assert rf.approval_title_suffix(cf) == "www.example.com"
+    out = _render_to_text(recording_console, rf.render_approval_detail(cf))
+    assert "chars>" not in out
+    assert "aaaaaaaa" in out  # full URL query string present
+
+
 def test_web_fetch_result_is_compact_summary(recording_console):
     text = (
         "[Fetch]\n"
@@ -1061,8 +1105,12 @@ def test_web_fetch_result_is_compact_summary(recording_console):
     )
     ctx = ToolRenderContext(name="web_fetch", status="ok", result_text=text)
     out = _render_to_text(recording_console, get_renderer("web_fetch").render_result(ctx))
-    assert "WebFetch · 200 · extracted 120 chars · content truncated" in out
-    assert "source · www.example.com" in out
+    # The domain lives in the merged head now (no duplicate "source" body line);
+    # the body hangs under a ⎿ branch, no │ rail.
+    assert "WebFetch · www.example.com · 200 · extracted 120 chars · content truncated" in out
+    assert "source" not in out
+    assert "⎿" in out
+    assert "│" not in out
     assert "type · text/html; charset=utf-8" in out
     assert "notice · Only a small amount of Markdown was extracted." in out
     assert "Austere documentation" in out
@@ -1083,7 +1131,13 @@ def test_safe_renderer_error_paths_use_error_blocks(recording_console):
         out = _render_to_text(recording_console, rendered)
         assert f"{display_tool_name(name)} · error" in out
         assert "Error:" in out
-        assert "│" in out
+        # web tools hang the error under a ⎿ branch (like bash); the other safe
+        # tools keep the │ rail.
+        if name in ("web_search", "web_fetch"):
+            assert "⎿" in out
+            assert "│" not in out
+        else:
+            assert "│" in out
 
 
 def test_generic_renderer_handles_unknown_tool(recording_console):

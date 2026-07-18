@@ -144,6 +144,13 @@ class ToolRenderer:
             kind="ok",
         )
 
+    def result_bullet_style(self, ctx: ToolRenderContext) -> str | None:
+        """Style name for a far-left ⏺ bullet on the result head, or None for no
+        bullet. Tools whose result reads as produced output (web_search/fetch)
+        opt in with "success"/"danger" so the transcript matches the bash block.
+        """
+        return None
+
     def render_approval_detail(self, ctx: ToolRenderContext) -> RenderableType:
         if not ctx.arguments:
             return Text("(no arguments)", style="muted")
@@ -783,8 +790,36 @@ class RegexMatchRenderer(ToolRenderer):
         return Group(head, body)
 
 
+def _full_args_approval_detail(ctx: ToolRenderContext) -> RenderableType:
+    """Approval body listing every argument with its FULL (untruncated) value —
+    web tools use this so the complete query / URL and all params stay visible
+    before approval, even while the title keeps a concise preview."""
+    args = ctx.arguments_for_display
+    if not args:
+        return Text("(no arguments)", style="muted")
+    pairs = [(key, str(value)) for key, value in args.items()]
+    return key_value_lines(pairs, key_style="approval.key", val_style="approval.value")
+
+
 class WebSearchRenderer(ToolRenderer):
     name = "web_search"
+    # The call block is suppressed: the merged result carries the query in its
+    # head, so the transcript reads as one bash-like block (⏺ head + ⎿ output).
+    suppress_call = True
+    # Borrow bash's approval form: no │ rail, a tool-blue top rule, and the full
+    # argument body below a concise title.
+    approval_detail_ruled = False
+
+    def result_bullet_style(self, ctx):
+        return "success" if (ctx.status == "ok" or ctx.status == "") else "danger"
+
+    def approval_title_suffix(self, ctx):
+        query = str(ctx.arguments.get("query", "") or "")
+        return f'"{_compact_text(query, 80)}"' if query else ""
+
+    def render_approval_detail(self, ctx):
+        # Concise title, but the body keeps the FULL query and every param.
+        return _full_args_approval_detail(ctx)
 
     def render_call(self, ctx):
         query = str(ctx.arguments.get("query", "") or "")
@@ -796,34 +831,57 @@ class WebSearchRenderer(ToolRenderer):
 
     def render_result(self, ctx):
         if _is_error_result(ctx):
-            return _safe_error_block("web_search", ctx)
+            return _safe_error_block("web_search", ctx, branch=True)
         summary = _parse_web_search_result(ctx.result_text)
         if summary is None:
-            return _result_block("web_search", "ok", ctx.result_text, kind="ok")
+            return _result_block("web_search", "ok", ctx.result_text, kind="ok", branch=True)
         answer, results = summary
         result_count = len(results)
-        extra = f"{result_count} result{'s' if result_count != 1 else ''}"
-        head = info_line("web_search", extra=extra)
+        sep = f" {GLYPHS['label_sep']} "
+        query = str(ctx.arguments.get("query", "") or "")
+        extra_parts = [f'"{_compact_text(query, 80)}"'] if query else []
+        extra_parts.append(f"{result_count} result{'s' if result_count != 1 else ''}")
+        head = info_line("web_search", extra=sep.join(extra_parts))
         body = Text()
         if answer:
-            body.append(f"  answer {GLYPHS['label_sep']} ", style="label.tool")
+            body.append("answer", style="label.tool")
+            body.append(sep, style="muted")
             body.append(_compact_text(answer, 120), style="muted")
         for index, (title, url) in enumerate(results[:5], start=1):
             if body.plain:
                 body.append("\n")
             domain = urlparse(url).netloc or url
-            body.append(f"  {index}. ", style="subtle")
+            body.append(f"{index}. ", style="subtle")
             body.append(_compact_text(title, 80), style="body")
             if domain:
-                body.append(f" {GLYPHS['label_sep']} {domain}", style="muted")
+                body.append(f"{sep}{domain}", style="muted")
         omitted = result_count - 5
         if omitted > 0:
-            body.append(f"\n  ... {omitted} more result(s)", style="muted")
-        return Group(head, body) if body.plain else head
+            body.append(f"\n… {omitted} more result(s)", style="muted")
+        if body.plain:
+            return Group(head, branch_ruled(body, glyph_style="left_rule.tool"))
+        return head
 
 
 class WebFetchRenderer(ToolRenderer):
     name = "web_fetch"
+    # Call block suppressed: the merged result head carries the domain, so the
+    # transcript reads as one bash-like block (⏺ head + ⎿ output).
+    suppress_call = True
+    # Borrow bash's approval form: no │ rail, top rule, full argument body.
+    approval_detail_ruled = False
+
+    def result_bullet_style(self, ctx):
+        return "success" if (ctx.status == "ok" or ctx.status == "") else "danger"
+
+    def approval_title_suffix(self, ctx):
+        url = str(ctx.arguments.get("url", "") or "")
+        domain = urlparse(url).netloc or url
+        return _compact_text(domain, 80) if domain else ""
+
+    def render_approval_detail(self, ctx):
+        # Concise (domain) title, but the body keeps the FULL URL and every param.
+        return _full_args_approval_detail(ctx)
 
     def render_call(self, ctx):
         url = str(ctx.arguments.get("url", "") or "")
@@ -836,47 +894,47 @@ class WebFetchRenderer(ToolRenderer):
 
     def render_result(self, ctx):
         if _is_error_result(ctx):
-            return _safe_error_block("web_fetch", ctx)
+            return _safe_error_block("web_fetch", ctx, branch=True)
         summary = _parse_web_fetch_result(ctx.result_text)
         if summary is None:
-            return _result_block("web_fetch", "ok", ctx.result_text, kind="ok")
+            return _result_block("web_fetch", "ok", ctx.result_text, kind="ok", branch=True)
 
+        sep = f" {GLYPHS['label_sep']} "
         status = summary.get("Status", "")
         content_type = summary.get("Content-Type", "")
         characters = summary.get("Extracted-Characters", "")
         content_truncated = summary.get("Content-Truncated", "").lower() == "true"
-        extra_parts = [part for part in (status, f"extracted {characters} chars" if characters else "") if part]
+        final_url = summary.get("Final URL", "")
+        requested = str(ctx.arguments.get("url", "") or "")
+        domain = urlparse(final_url or requested).netloc or (final_url or requested)
+        # Domain lives in the head now (no duplicate "source" body line).
+        extra_parts = [part for part in (_compact_text(domain, 80) if domain else "", status) if part]
+        if characters:
+            extra_parts.append(f"extracted {characters} chars")
         if content_truncated:
             extra_parts.append("content truncated")
-        head = info_line("web_fetch", extra=f" {GLYPHS['label_sep']} ".join(extra_parts))
+        head = info_line("web_fetch", extra=sep.join(extra_parts))
 
         body = Text()
-        final_url = summary.get("Final URL", "")
-        domain = urlparse(final_url).netloc or final_url
-        if domain:
-            body.append("  source ", style="label.tool")
-            body.append(f"{GLYPHS['label_sep']} ", style="muted")
-            body.append(_compact_text(domain, 100), style="muted")
         if content_type:
-            if body.plain:
-                body.append("\n")
-            body.append("  type ", style="label.tool")
-            body.append(f"{GLYPHS['label_sep']} ", style="muted")
+            body.append("type", style="label.tool")
+            body.append(sep, style="muted")
             body.append(_compact_text(content_type, 100), style="muted")
         notice = summary.get("Notice", "")
         if notice:
             if body.plain:
                 body.append("\n")
-            body.append("  notice ", style="label.tool")
-            body.append(f"{GLYPHS['label_sep']} ", style="muted")
+            body.append("notice", style="label.tool")
+            body.append(sep, style="muted")
             body.append(_compact_text(notice, 140), style="muted")
         content = summary.get("_content", "")
         if content:
             if body.plain:
                 body.append("\n")
-            body.append("  ")
             body.append(_compact_text(content, 180), style="body")
-        return Group(head, body) if body.plain else head
+        if body.plain:
+            return Group(head, branch_ruled(body, glyph_style="left_rule.tool"))
+        return head
 
 
 class GitStatusRenderer(ToolRenderer):
@@ -1218,9 +1276,9 @@ def _is_error_result(ctx: ToolRenderContext) -> bool:
     return ctx.status != "ok" or (ctx.result_text or "").lstrip().startswith("Error:")
 
 
-def _safe_error_block(name: str, ctx: ToolRenderContext) -> RenderableType:
+def _safe_error_block(name: str, ctx: ToolRenderContext, *, branch: bool = False) -> RenderableType:
     status = ctx.status if ctx.status != "ok" else "error"
-    return _result_block(name, status, ctx.result_text, kind="error")
+    return _result_block(name, status, ctx.result_text, kind="error", branch=branch)
 
 
 def _json_value_summary(value: Any) -> str:

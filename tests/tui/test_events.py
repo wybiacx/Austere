@@ -407,6 +407,51 @@ def test_streamed_and_nonstreamed_command_wrap_identically(recording_console):
     assert len(_command_lines(streamed)) == 2
 
 
+def test_web_search_commits_one_block_with_green_bullet(recording_console):
+    from austere.tui.theme import PALETTE
+
+    args = {"query": "latest news", "max_results": 10}
+    text = "[Answer]\nX.\n\n[Results]\n1. First\n   URL: https://example.com/1"
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="web_search", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED, node_id="tools", name="web_search", arguments=args, status="ok", text=text
+        )
+    )
+    out = recording_console.export_text(clear=False)
+    # Single merged block: query in the head, green ⏺ bullet, ⎿ output, no │.
+    assert out.count("WebSearch") == 1
+    assert 'WebSearch · "latest news"' in out
+    assert "⎿" in out
+    assert "│" not in out
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
+
+
+def test_web_search_shows_and_clears_live_shimmer(recording_console):
+    import austere.tui.display as v2_display
+
+    args = {"query": "latest news"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="web_search", arguments=args))
+    view = v2_display.get_display().web_activity_view()
+    assert view is not None
+    assert view.label == 'Searching · "latest news"'
+
+    on_event_v2(
+        _event(EventKind.TOOL_CALL_COMPLETED, node_id="tools", name="web_search", arguments=args, status="ok", text="")
+    )
+    assert v2_display.get_display().web_activity_view() is None
+
+
+def test_web_fetch_live_shimmer_shows_domain(recording_console):
+    import austere.tui.display as v2_display
+
+    args = {"url": "https://www.example.com/docs/page"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="web_fetch", arguments=args))
+    assert v2_display.get_display().web_activity_view().label == "Fetching · www.example.com"
+    on_event_v2(_event(EventKind.TOOL_DENIED, node_id="tools", name="web_fetch", arguments=args, reason="denied"))
+    assert v2_display.get_display().web_activity_view() is None
+
+
 def test_tool_invocation_unknown_names_target_file(recording_console):
     # A crashed auto-approved write drops its call block; the unknown-after-crash
     # line must still name which file may be partially written.

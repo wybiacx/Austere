@@ -229,6 +229,32 @@ def test_pulse_bullet_breathes_between_dim_and_bright():
     assert _luminance(crest_style) > _luminance(trough_style)
 
 
+def test_web_activity_rows_render_a_shimmering_line():
+    from austere.tui.adapter import _web_activity_rows
+    from austere.tui.display import WebActivityView
+
+    def _luminance(style):
+        hexcode = style.split("#", 1)[1][:6]
+        return sum(int(hexcode[i : i + 2], 16) for i in (0, 2, 4))
+
+    view = WebActivityView(label='Searching · "latest news"')
+    rows = _web_activity_rows(view, elapsed=0.0)
+    assert len(rows) == 1
+    # The row leads with the pulsing ⏺ bullet (like the bash live tail).
+    assert rows[0][0][1] == "⏺"
+    assert rows[0][0][0].startswith("fg:")
+    text = "".join(fragment for _style, fragment in rows[0])
+    assert text.startswith("⏺ ")
+    assert 'Searching · "latest news"' in text
+    # The label characters carry an fg:#rrggbb shimmer whose bright band moves in
+    # time (skip the leading pulse bullet + its spacer fragment).
+    def brightest(elapsed):
+        frags = [f for f in _web_activity_rows(view, elapsed)[0][2:] if f[0].startswith("fg:")]
+        return max(range(len(frags)), key=lambda i: _luminance(frags[i][0]))
+
+    assert brightest(1.0) > brightest(0.0)
+
+
 def test_pulse_bullet_crest_follows_theme_tool_color():
     from austere.tui.adapter import _PULSE_PERIOD, _pulse_bullet_fragment
     from austere.tui.theme import PALETTE

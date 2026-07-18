@@ -66,7 +66,7 @@ from austere.core.tools.implementations.user_question import (
 )
 from austere.tui import renderer as static_renderer
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, get_console, without_output_margin
-from austere.tui.display import ReadBatchView, ToolTail, get_display
+from austere.tui.display import ReadBatchView, ToolTail, WebActivityView, get_display
 from austere.tui.events import (
     _print_tool_renderable,
     flush_deferred_tool_call,
@@ -569,7 +569,7 @@ class TerminalAdapter:
         )
         for index, (value, label) in enumerate(choices):
             is_active = value == active_value
-            marker = "  ▎ " if is_active else "    "
+            marker = f"  {GLYPHS['menu_cursor']} " if is_active else "    "
             style = "approval.title" if is_active else "body"
             text.append(marker, style="approval.title" if is_active else "muted")
             if multiple:
@@ -901,6 +901,10 @@ class TerminalAdapter:
             if read_batch is not None:
                 rows.extend(_read_batch_rows(read_batch, elapsed))
                 rows.append([])  # blank line between the read overlay and the spinner row
+            web_activity = get_display().web_activity_view()
+            if web_activity is not None:
+                rows.extend(_web_activity_rows(web_activity, elapsed))
+                rows.append([])  # blank line between the web overlay and the spinner row
             rows.append(_execution_row(label, elapsed))
             # The live region is "the next renderer" in the lazy-gap protocol:
             # it supplies its own leading blank exactly when scrollback ends
@@ -1245,6 +1249,15 @@ def _read_batch_rows(view: ReadBatchView, elapsed: float) -> list[list[tuple[str
     return rows
 
 
+def _web_activity_rows(view: WebActivityView, elapsed: float) -> list[list[tuple[str, str]]]:
+    # Live overlay for an in-flight web_search/web_fetch: a pulsing ⏺ (like the
+    # bash live tail) plus the activity line drawn with the same left→right
+    # shimmer as the read-only tally, signaling the network call is running. The
+    # transcript later commits a solid green/red ⏺ in the same gutter. Ephemeral.
+    head_gutter = [_pulse_bullet_fragment(elapsed), ("", " ")]
+    return [[*head_gutter, *_shimmer_fragments(view.label, elapsed)]]
+
+
 def _clamped_command_lines(command: str) -> list[str]:
     # Render the running command through the SAME _ClampedCommand primitive the
     # committed transcript uses, at the SAME available width and via the SAME
@@ -1420,17 +1433,48 @@ def _print_approval_decision(
         # runs and the completion prints one merged block with the decision
         # note folded into its head.
         return
-    if not flush_deferred_tool_call(note):
-        # No held call block (approval requested outside the event flow):
-        # keep a standalone decision record when there is anything to say.
+    renderer = get_renderer(invocation.tool_name)
+    # suppress_call tools (web_search/web_fetch) never print a generic
+    # "approval · <tool>" line: a plain approval is SILENT (the result block
+    # below is the whole record), and a cancel commits the tool's OWN head
+    # (WebSearch · "query") led by a red ⏺ — the same block shape as a result,
+    # not an approval-flavored line. Only a surfaced safety verdict falls back
+    # to the standalone line. Other tools keep their degenerate-fallback record.
+    if renderer.suppress_call and verdict is None:
+        if not approved:
+            # The tool's own head (WebSearch · "query"), led by a red ⏺ and
+            # tagged "canceled" — the query rides the approval title suffix, so
+            # no misleading result count (nothing ran).
+            ctx = ToolRenderContext(name=invocation.tool_name, arguments=invocation.arguments)
+            head = Text()
+            head.append(display_tool_name(invocation.tool_name), style="label.tool")
+            suffix = renderer.approval_title_suffix(ctx)
+            if suffix:
+                head.append(sep, style="muted")
+                head.append(suffix, style="label.tool")
+            head.append(sep, style="muted")
+            head.append("canceled", style="warning")
+            _print_tool_renderable(head, bullet_style="danger")
+        return
+    silent_approve = approved and not note.plain and renderer.suppress_call
+    if not flush_deferred_tool_call(note) and not silent_approve:
+        # Standalone decision record (approval requested outside the event flow):
+        # a cancel is a compact record led by a red ⏺ (the bullet says
+        # "canceled", so the word is dropped); a safety verdict rides the line.
         line = Text()
         line.append("approval", style="label.tool")
         line.append(sep, style="muted")
         line.append(display_tool_name(invocation.tool_name), style="label.tool")
-        if note.plain:
+        bullet_style: str | None = None
+        if not approved:
+            bullet_style = "danger"
+            if verdict is not None:
+                line.append(sep, style="muted")
+                line.append(verdict[0], style=verdict[1])
+        elif note.plain:
             line.append(sep, style="muted")
             line.append_text(note)
-        _print_tool_renderable(line)
+        _print_tool_renderable(line, bullet_style=bullet_style)
     if approved and not panel_in_scrollback and invocation.tool_name in _APPROVAL_RECORD_DETAIL_TOOLS:
         _print_tool_renderable(panel)
 

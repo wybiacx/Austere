@@ -20,7 +20,7 @@ from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.styles import Style
 
-from austere.tui.theme import PALETTE
+from austere.tui.theme import GLYPHS, PALETTE
 
 INPUT_HISTORY_PATH = Path.home() / ".austere" / "input_history"
 _INPUT_HISTORY_MAX_ENTRIES = 1000
@@ -200,7 +200,7 @@ def _build_select_app(
             )
         for i, (_value, label) in enumerate(choices):
             if i == selected:
-                fragments.append(("class:menu.marker", "  ▎ "))
+                fragments.append(("class:menu.marker", f"  {GLYPHS['menu_cursor']} "))
                 fragments.append(("class:menu.selected", f" {label} "))
             else:
                 fragments.append(("class:muted", "    "))
@@ -299,7 +299,7 @@ def _build_multi_select_app(
         for i, (value, label) in enumerate(choices):
             mark = "✓" if value == done_value else "☑" if value in checked else "☐"
             if i == selected_index:
-                fragments.append(("class:menu.marker", "  ▎ "))
+                fragments.append(("class:menu.marker", f"  {GLYPHS['menu_cursor']} "))
                 fragments.append(("class:menu.selected", f" {mark} {label} "))
             else:
                 fragments.append(("class:muted", "    "))

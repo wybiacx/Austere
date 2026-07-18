@@ -107,6 +107,17 @@ class ReadBatchView:
     overflow: int = 0  # older ops folded into the tally, shown as "+N more"
 
 
+@dataclass(frozen=True)
+class WebActivityView:
+    """Live overlay for an in-flight web_search / web_fetch, shown above the
+    spinner while the network call runs. A single line (``label``) drawn with a
+    left→right shimmer, like the read-only batch tally. Orthogonal to the
+    display ``_mode`` and ephemeral: never persisted, cleared on completion.
+    """
+
+    label: str  # fully formatted, e.g. 'Searching · "query"' / "Fetching · apnews.com"
+
+
 class DisplayManager:
     def __init__(self) -> None:
         self._mode: str = "idle"
@@ -122,6 +133,9 @@ class DisplayManager:
         # Read-only batch overlay: orthogonal to _mode, lives above the spinner
         # while a read burst accumulates; None when no batch is open.
         self._read_batch: ReadBatchView | None = None
+        # Web activity overlay: orthogonal to _mode, shown while a web_search /
+        # web_fetch network call is in flight; None when nothing is running.
+        self._web_activity: WebActivityView | None = None
         self._stream_status_word: str = ""
         self._stream_status_next_rotate: float = 0.0
         # Committed-block spacing state: paragraphs pack tightly, structural
@@ -217,6 +231,23 @@ class DisplayManager:
     def read_batch_view(self) -> ReadBatchView | None:
         return self._read_batch
 
+    # ── web activity overlay ─────────────────────────────────────────────────
+
+    def show_web_activity(self, view: WebActivityView) -> None:
+        """Set the in-flight web_search/web_fetch overlay (above the spinner).
+
+        Orthogonal to _mode and deliberately NOT cleared by hide(): the network
+        call runs across event boundaries, so only clear_web_activity() (on
+        completion/denial) and reset() (turn boundary) drop it.
+        """
+        self._web_activity = view
+
+    def clear_web_activity(self) -> None:
+        self._web_activity = None
+
+    def web_activity_view(self) -> WebActivityView | None:
+        return self._web_activity
+
     # ── tool output stream ─────────────────────────────────────────────────
 
     def show_tool_output_lines(self, name: str, lines: list[tuple[str, str]], command: str = "") -> None:
@@ -292,6 +323,7 @@ class DisplayManager:
         self._stream_last_structural = False
         self._transcript_tail = ""
         self._read_batch = None
+        self._web_activity = None
 
     def shutdown(self) -> None:
         self.reset()

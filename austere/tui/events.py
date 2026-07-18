@@ -14,6 +14,7 @@ import os
 from dataclasses import dataclass
 from os import path as os_path
 from typing import Any
+from urllib.parse import urlparse
 
 from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
 from rich.padding import Padding
@@ -27,7 +28,7 @@ from austere.tui.console import (
     get_console,
     without_output_margin,
 )
-from austere.tui.display import ReadBatchView, get_display, reset_display
+from austere.tui.display import ReadBatchView, WebActivityView, get_display, reset_display
 from austere.tui.layout import (
     display_tool_name,
     info_line,
@@ -303,6 +304,9 @@ def _on_llm_stream_interrupted(event: Event) -> None:
 def _on_tool_call_started(event: Event) -> None:
     get_display().hide()
     ctx = ToolRenderContext.from_payload(event.payload)
+    if _is_web_activity_tool(ctx.name):
+        # Live shimmer while the network call runs; cleared on completion/denial.
+        get_display().show_web_activity(WebActivityView(label=_web_activity_label(ctx)))
     if get_renderer(ctx.name).suppress_call:
         _flush_read_only_batch()
         return
@@ -326,6 +330,9 @@ def _on_tool_call_started(event: Event) -> None:
 def _on_tool_call_completed(event: Event) -> None:
     get_display().hide()
     ctx = ToolRenderContext.from_payload(event.payload)
+
+    if _is_web_activity_tool(ctx.name):
+        get_display().clear_web_activity()
 
     if _is_read_only_batch_tool(ctx.name):
         ok = ctx.status == "ok" or ctx.status == ""
@@ -448,18 +455,21 @@ def _tool_output_tail_lines(window: _ToolOutputWindow) -> list[tuple[str, str]]:
 
 
 def _print_tool_result(ctx: ToolRenderContext) -> None:
-    renderable = get_renderer(ctx.name).render_result(ctx)
+    renderer = get_renderer(ctx.name)
+    renderable = renderer.render_result(ctx)
     if renderable is None:
         # quiet success paths are represented by the call line or the read-only
         # batch summary, so they do not need another result block.
         return
-    _print_tool_renderable(renderable)
+    _print_tool_renderable(renderable, bullet_style=renderer.result_bullet_style(ctx))
 
 
 def _on_tool_denied(event: Event) -> None:
     get_display().hide()
     payload = event.payload
     name = str(payload.get("name", "") or "tool")
+    if _is_web_activity_tool(name):
+        get_display().clear_web_activity()
     _remove_read_only_batch_call(name, payload.get("arguments", {}))
     _flush_read_only_batch()
     # Denials that never went through an approval decision (policy deny,
@@ -716,6 +726,29 @@ def _consume_suppressed_write_result_detail(ctx: ToolRenderContext) -> bool:
 
 def _is_read_only_batch_tool(name: str) -> bool:
     return name in _READ_ONLY_BATCH_TOOLS
+
+
+_WEB_ACTIVITY_TOOLS = frozenset({"web_search", "web_fetch"})
+
+
+def _is_web_activity_tool(name: str) -> bool:
+    return name in _WEB_ACTIVITY_TOOLS
+
+
+def _web_activity_label(ctx: ToolRenderContext) -> str:
+    """The live shimmer line for an in-flight web tool: `Searching · "query"` /
+    `Fetching · domain`."""
+    sep = f" {GLYPHS['label_sep']} "
+
+    def clip(text: str, limit: int = 70) -> str:
+        text = " ".join(text.split())
+        return text if len(text) <= limit else text[: limit - 1] + "…"
+
+    if ctx.name == "web_fetch":
+        url = str(ctx.arguments.get("url", "") or "")
+        return f"Fetching{sep}{clip(urlparse(url).netloc or url)}"
+    query = str(ctx.arguments.get("query", "") or "")
+    return f'Searching{sep}"{clip(query)}"'
 
 
 def _reset_read_only_batch() -> None:
