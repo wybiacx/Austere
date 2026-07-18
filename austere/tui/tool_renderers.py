@@ -962,8 +962,14 @@ class GitLogRenderer(ToolRenderer):
     quiet_result_on_ok = True
 
     def render_call(self, ctx):
-        ref = str(ctx.arguments.get("ref", "HEAD"))
-        extra = ref if ref != "HEAD" else ""
+        from_ref = str(ctx.arguments.get("from_ref", ""))
+        if from_ref:
+            # Mirror the command layer: an omitted to_ref runs from_ref..HEAD.
+            to_ref = str(ctx.arguments.get("to_ref", "")) or "HEAD"
+            extra = f"{from_ref}..{to_ref}"
+        else:
+            ref = str(ctx.arguments.get("ref", "HEAD"))
+            extra = ref if ref != "HEAD" else ""
         max_count = ctx.arguments.get("max_count", 20)
         if max_count != 20:
             extra = f"{extra} n={max_count}" if extra else f"n={max_count}"

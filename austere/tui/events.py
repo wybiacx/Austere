@@ -810,12 +810,12 @@ def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
 def _read_only_tally(entries: list[_ReadOnlyToolCall]) -> list[tuple[str, int]]:
     """`(type label, count)` for the 2b summary, in first-appearance order.
 
-    All git_* read tools collapse to a single "Git" label; every other tool
-    uses its display label (grep/rg both → "Search").
+    Each tool uses its display label — git subcommands stay distinct
+    (git_log → GitLog, git_diff → GitDiff); grep/rg both → "Search".
     """
     counts: dict[str, int] = {}
     for entry in entries:
-        label = "Git" if entry.name.startswith("git_") else display_tool_name(entry.name)
+        label = display_tool_name(entry.name)
         counts[label] = counts.get(label, 0) + 1
     return list(counts.items())
 

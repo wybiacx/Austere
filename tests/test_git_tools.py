@@ -262,6 +262,29 @@ class TestGitLog:
         assert len(result) == 1
         assert "feat" in result[0]["subject"]
 
+    def test_from_ref_range(self, repo: Path):
+        from austere.core.tools.implementations.git.commands import git_log
+
+        _make_commit(repo, "second")
+        _make_commit(repo, "third")
+        result = json.loads(git_log(from_ref="HEAD~2"))
+        subjects = [entry["subject"] for entry in result]
+        assert subjects == ["third", "second"]  # HEAD~2..HEAD, "init" excluded
+
+    def test_from_ref_range_ignores_all_branches(self, repo: Path):
+        # --all would widen the positive set to every ref, pulling in commits
+        # unreachable from HEAD and breaking the from_ref..HEAD contract.
+        from austere.core.tools.implementations.git.commands import git_log
+
+        subprocess.run(["git", "tag", "base"], cwd=repo, capture_output=True, check=True)
+        _make_commit(repo, "main1")
+        subprocess.run(["git", "checkout", "-b", "side", "base"], cwd=repo, capture_output=True, check=True)
+        _make_commit(repo, "side1")
+        subprocess.run(["git", "checkout", "-"], cwd=repo, capture_output=True, check=True)
+
+        subjects = [e["subject"] for e in json.loads(git_log(from_ref="base", all_branches=True))]
+        assert subjects == ["main1"]  # side1 is off-range and must not leak in
+
     def test_invalid_since_rejected(self, populated_repo: Path):
         from austere.core.tools.implementations.git.commands import git_log
 

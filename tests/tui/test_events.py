@@ -646,9 +646,9 @@ def test_thinking_delta_does_not_seal_read_only_batch(recording_console):
 
 
 def test_node_boundaries_do_not_seal_read_only_batch(recording_console):
-    """The reported `Git 1` / `Git 1` (now `Git 1 command`) bug: two read-only tools in SEPARATE
-    ReAct rounds (llm→tools boundaries between) must fold into one 2b line, not
-    commit once per round."""
+    """Two read-only tools in SEPARATE ReAct rounds (llm→tools boundaries
+    between) must fold into one 2b line, not commit once per round. With
+    per-subcommand git labels this is one line carrying both chips, not two."""
     for name in ("git_diff", "git_status"):
         on_event_v2(_event(EventKind.NODE_STARTED, node_id="llm"))
         on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="llm"))
@@ -661,8 +661,10 @@ def test_node_boundaries_do_not_seal_read_only_batch(recording_console):
     on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
-    assert "Git 2 commands" in out
-    assert "Git 1 command" not in out
+    git_lines = [line for line in out.splitlines() if "Git" in line]
+    assert len(git_lines) == 1
+    assert "GitDiff 1 command" in git_lines[0]
+    assert "GitStatus 1 command" in git_lines[0]
 
 
 def test_read_only_current_line_prefers_display_arguments():
@@ -863,7 +865,7 @@ def test_read_only_tool_batch_tallies_mixed_tool_types(recording_console):
     assert "app.py" not in out
 
 
-def test_read_only_git_batch_uses_capitalized_family_label(recording_console):
+def test_read_only_git_batch_keeps_subcommand_labels(recording_console):
     calls = [
         ("git_status", {}, "clean"),
         ("git_log", {"max_count": 5}, "log"),
@@ -884,9 +886,9 @@ def test_read_only_git_batch_uses_capitalized_family_label(recording_console):
     on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
-    # All git_* read tools collapse into a single "Git" chip counted as commands;
-    # no raw lowercase token leaks.
-    assert "Git 3 commands" in out
+    # Each git subcommand keeps its own chip (first-appearance order), counted as
+    # commands; no raw lowercase token leaks.
+    assert "GitStatus 1 command · GitLog 1 command · GitDiff 1 command" in out
     assert "git · status" not in out
 
 
