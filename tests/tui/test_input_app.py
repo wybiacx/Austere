@@ -174,6 +174,21 @@ def test_exec_region_shows_spinner_during_turn(recording_console):
         display.hide()
 
 
+def test_execution_row_capitalizes_label_dims_glyph_and_shimmers():
+    from austere.tui.adapter import _execution_row
+
+    frags = _execution_row("working", 3.0)
+    # The turning glyph is a dim anchor — not the bright accent spinner class.
+    assert frags[0][0] == "class:toolbar.spinner.dim"
+    assert frags[0][1].endswith(" ")
+    text = "".join(fragment for _style, fragment in frags)
+    # Leading word capitalized; the rest of the line intact.
+    assert "Working" in text and "working" not in text
+    assert "Esc stop" in text
+    # The text beside the glyph carries a per-char fg:#rrggbb shimmer.
+    assert frags[1:] and all(style.startswith("fg:#") for style, _t in frags[1:])
+
+
 def test_exec_region_includes_tool_tail_during_turn(recording_console):
     frontend = TerminalAdapter(PolicySet())
     frontend._turn_active = True
@@ -186,7 +201,7 @@ def test_exec_region_includes_tool_tail_during_turn(recording_console):
         # stderr renders like stdout — no "[stderr]" marker.
         assert "warn" in text
         assert "[stderr]" not in text
-        assert "running" in text
+        assert "Running" in text
     finally:
         display.hide()
 
@@ -287,12 +302,15 @@ def test_format_elapsed_uses_minutes_over_60s():
 
 
 def test_executed_turn_prints_done_marker_to_scrollback(recording_console):
+    from austere.tui.adapter import _DONE_WORDS
+
     frontend = TerminalAdapter(PolicySet())
     frontend._begin_turn()
     frontend.reset_run_events()  # marks a real graph execution
     frontend._end_turn()
     out = recording_console.export_text()
-    assert "✓ done" in out
+    # The success word is capitalized and rotates through a small set.
+    assert any(f"✓ {word.capitalize()}" in out for word in _DONE_WORDS)
     assert "0s" in out
     # The live region is execution-only: nothing lingers after the turn.
     assert frontend._exec_region() == []

@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import math
+import random
 import shutil
 import sys
 import time
@@ -1065,12 +1066,28 @@ def _spinner_frame(elapsed: float) -> str:
 def _execution_row(label: str, elapsed: float) -> list[tuple[str, str]]:
     frame = _spinner_frame(elapsed)
     sep = f"  {GLYPHS['label_sep']}  "
+    # Capitalize the leading word (working → Working) without touching the rest.
+    label = label[:1].upper() + label[1:]
+    text = f"{label}{sep}{_format_elapsed(elapsed)}{sep}Esc stop"
+    # The turning glyph stays a dim anchor; a soft light sweeps the text beside
+    # it, the same shimmer the read-only batch tally uses.
     return [
-        ("class:toolbar.spinner", f"{frame} "),
-        ("class:toolbar.status", label),
-        ("class:toolbar.status", f"{sep}{_format_elapsed(elapsed)}"),
-        ("class:toolbar.status", f"{sep}Esc stop"),
+        ("class:toolbar.spinner.dim", f"{frame} "),
+        *_shimmer_fragments(text, elapsed),
     ]
+
+
+# Success marker word: rotated so the completion line isn't always "done".
+_DONE_WORDS = ("done", "complete", "finished", "wrapped up", "all set")
+_last_done_word: str | None = None
+
+
+def _choose_done_word() -> str:
+    """Pick a completion word, capitalized, avoiding an immediate repeat."""
+    global _last_done_word
+    choices = [word for word in _DONE_WORDS if word != _last_done_word]
+    _last_done_word = random.choice(choices)
+    return _last_done_word.capitalize()
 
 
 def _print_turn_done(elapsed: float, outcome: str | None, *, pinned_tasks: bool = False) -> None:
@@ -1081,7 +1098,7 @@ def _print_turn_done(elapsed: float, outcome: str | None, *, pinned_tasks: bool 
     line = Text()
     if outcome is None:
         line.append(f"{GLYPHS['done']} ", style="success")
-        line.append("done", style="muted")
+        line.append(_choose_done_word(), style="muted")
     else:
         line.append(f"{GLYPHS['canceled']} ", style="warning")
         line.append(outcome, style="muted")

@@ -138,6 +138,9 @@ PROMPT_STYLE = Style.from_dict(
         "toolbar.hint": "ansiwhite",
         # Execution status row + streaming tool-output tail (the live region).
         "toolbar.spinner": f"{PALETTE['accent']} bold",
+        # The turning spinner glyph on the exec row: a quiet dark anchor while
+        # the light sweeps the text beside it (see adapter._execution_row).
+        "toolbar.spinner.dim": PALETTE["subtle"],
         "toolbar.done": f"{PALETTE['success']} bold",
         "toolbar.canceled": f"{PALETTE['warning']} bold",
         "toolbar.status": PALETTE["muted"],
