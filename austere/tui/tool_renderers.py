@@ -168,6 +168,11 @@ class ToolRenderer:
     def approval_title_suffix(self, ctx: ToolRenderContext) -> str:
         return ""
 
+    def render_approval_title(self, ctx: ToolRenderContext) -> RenderableType | None:
+        """Custom approval-panel title renderable (may span lines), or None to
+        use the generic `<ToolName> · <approval_title_suffix>` head."""
+        return None
+
     # helpers
 
     def _format_args(self, arguments: dict[str, Any]) -> RenderableType:
@@ -1051,20 +1056,26 @@ class SkillRenderer(ToolRenderer):
 
 class EnterPlanModeRenderer(ToolRenderer):
     name = "enter_plan_mode"
+    # One merged block (bash/web style): a ⏺ head + the task under a ⎿ branch.
+    # The call block is suppressed so entering plan mode reads as a single
+    # `⏺ EnterPlanMode / ⎿ <task>` block instead of a head plus a marker line.
+    suppress_call = True
+
+    def result_bullet_style(self, ctx):
+        return "success" if ctx.status == "ok" else "danger"
 
     def render_call(self, ctx):
         task = _compact_text(str(ctx.arguments.get("task", "") or ""), 80)
         return _tool_head("enter_plan_mode", task)
 
     def render_result(self, ctx):
-        if ctx.status == "ok":
-            marker = Text()
-            marker.append("▎ ", style="accent")
-            marker.append("plan", style="accent")
-            marker.append(f" {GLYPHS['label_sep']} ", style="muted")
-            marker.append("entering plan mode", style="muted")
-            return marker
-        return _result_block("enter_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
+        if ctx.status != "ok":
+            return _result_block("enter_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
+        task = _compact_text(str(ctx.arguments.get("task", "") or ""))
+        head = info_line("enter_plan_mode")
+        if not task:
+            return head
+        return Group(head, branch_ruled(Text(task, style="muted"), glyph_style="left_rule.tool"))
 
 
 def _plan_uri_from_result(result_text: str | None) -> str:
@@ -1124,12 +1135,17 @@ class ExitPlanModeRenderer(ToolRenderer):
         header = Text(f"plan file {GLYPHS['label_sep']} {preview.path}", style="muted")
         return Group(header, Text(""), CompactMarkdown(preview.content or "(empty plan)"))
 
-    def approval_title_suffix(self, ctx):
-        preview = ctx.preview
-        path = str(getattr(preview, "path", "") or "")
+    def render_approval_title(self, ctx):
+        # Single-line title led by a ⏺: `⏺ ExitPlanMode · plan review · <uri>`.
+        head = Text()
+        head.append(f"{GLYPHS['response_prefix']} ", style="approval.head")
+        head.append(display_tool_name("exit_plan_mode"), style="approval.head")
+        head.append(f" {GLYPHS['label_sep']} plan review", style="approval.head")
+        path = str(getattr(ctx.preview, "path", "") or "")
         if path:
-            return f"plan review {GLYPHS['label_sep']} {PLAN_URI_PREFIX}{PurePath(path).name}"
-        return "plan review"
+            uri = f"{PLAN_URI_PREFIX}{PurePath(path).name}"
+            head.append(f" {GLYPHS['label_sep']} {uri}", style="approval.head")
+        return head
 
     def render_result(self, ctx):
         if ctx.status == "ok":

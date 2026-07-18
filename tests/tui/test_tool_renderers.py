@@ -1223,19 +1223,25 @@ def test_skill_error_shows_hint(recording_console):
     assert "Hint" in out
 
 
-def test_enter_plan_mode_call_shows_task_and_ok_prints_marker(recording_console):
+def test_enter_plan_mode_call_shows_task_and_ok_prints_head_and_task_branch(recording_console):
     call_ctx = ToolRenderContext(name="enter_plan_mode", arguments={"task": "重构 TUI 渲染层\n并保持兼容"})
     out_call = _render_to_text(recording_console, get_renderer("enter_plan_mode").render_call(call_ctx))
     assert "EnterPlanMode · 重构 TUI 渲染层 并保持兼容" in out_call
 
     ok_ctx = ToolRenderContext(
         name="enter_plan_mode",
-        arguments={"task": "重构"},
+        arguments={"task": "重构 TUI 渲染层"},
         status="ok",
         result_text="Entered plan mode.",
     )
-    out_ok = _render_to_text(recording_console, get_renderer("enter_plan_mode").render_result(ok_ctx))
-    assert "entering plan mode" in out_ok
+    renderer = get_renderer("enter_plan_mode")
+    out_ok = _render_to_text(recording_console, renderer.render_result(ok_ctx))
+    # The ok block is a head + the task hung under a ⎿ branch — no marker line,
+    # and a green ⏺ (added by the events layer) via result_bullet_style.
+    assert "EnterPlanMode" in out_ok
+    assert "⎿ 重构 TUI 渲染层" in out_ok
+    assert "entering plan mode" not in out_ok
+    assert renderer.result_bullet_style(ok_ctx) == "success"
 
 
 def test_exit_plan_mode_renders_head_approval_detail_and_results(recording_console):
@@ -1255,8 +1261,17 @@ def test_exit_plan_mode_renders_head_approval_detail_and_results(recording_conso
     assert "Read config" in out_detail
     assert "Call API" in out_detail
     assert "/runs/run_1/plan/plan.md" in out_detail
-    assert "austere://plans/plan.md" in renderer.approval_title_suffix(call_ctx)
-    assert "plan review" in renderer.approval_title_suffix(call_ctx)
+    # The approval-panel title is a single ⏺ line: the plan URI rides the head
+    # tail, not a second ⎿ branch.
+    out_title = _render_to_text(recording_console, renderer.render_approval_title(call_ctx))
+    assert "⏺ ExitPlanMode · plan review · austere://plans/plan.md" in out_title
+    assert "⎿" not in out_title
+    # No preview → head without the URI tail (the approval flow still shows it).
+    no_preview = _render_to_text(
+        recording_console, renderer.render_approval_title(ToolRenderContext(name="exit_plan_mode", arguments={}))
+    )
+    assert "⏺ ExitPlanMode · plan review" in no_preview
+    assert "austere://" not in no_preview
 
     ok = _render_to_text(
         recording_console,

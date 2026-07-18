@@ -430,6 +430,55 @@ async def test_exit_plan_mode_return_to_user_uses_cancel_sentinel(recording_cons
     assert result.reason == BASH_APPROVAL_CANCEL_REASON
 
 
+def _decision_bullet_triplet(console):
+    for seg in console._record_buffer:
+        if seg.text.strip() == "⏺" and seg.style is not None and seg.style.color is not None:
+            return seg.style.color.triplet
+    return None
+
+
+def test_exit_plan_mode_feedback_drops_held_call_block_without_trace(recording_console):
+    # Revising the plan (feedback) is not a cancel: the held call block is
+    # dropped so no `ExitPlanMode · … · canceled` line lands before the retry.
+    from rich.text import Text
+
+    import austere.tui.events as v2_events
+    from austere.tui.tool_renderers import ToolRenderContext
+
+    v2_events._defer_call_block(ToolRenderContext(name=EXIT_PLAN_MODE_TOOL, arguments={}))
+    v2_adapter._print_approval_decision(
+        _invocation(EXIT_PLAN_MODE_TOOL, {}),
+        Text(),
+        approved=False,
+        revising=True,
+        panel_in_scrollback=True,
+    )
+    assert recording_console.export_text().strip() == ""
+    # The held block was consumed, so a later flush finds nothing.
+    assert v2_events.flush_deferred_tool_call() is False
+
+
+def test_exit_plan_mode_cancel_flushes_call_head_with_red_bullet(recording_console):
+    from rich.text import Text
+
+    import austere.tui.events as v2_events
+    from austere.tui.theme import PALETTE
+    from austere.tui.tool_renderers import ToolRenderContext
+
+    v2_events._defer_call_block(ToolRenderContext(name=EXIT_PLAN_MODE_TOOL, arguments={}))
+    v2_adapter._print_approval_decision(
+        _invocation(EXIT_PLAN_MODE_TOOL, {}),
+        Text(),
+        approved=False,
+        revising=False,
+        panel_in_scrollback=True,
+    )
+    out = recording_console.export_text(clear=False)
+    # The cancel commits the held call head tagged "canceled", led by a red ⏺.
+    assert "ExitPlanMode · plan ready for review · canceled" in out
+    assert _decision_bullet_triplet(recording_console).hex == PALETTE["danger"]
+
+
 @pytest.mark.asyncio
 async def test_user_question_single_choice_returns_structured_answer(recording_console, monkeypatch):
     captured = {}

@@ -149,16 +149,16 @@ def _pop_deferred_call() -> tuple[ToolRenderContext | None, Text | None]:
     return ctx, note
 
 
-def flush_deferred_tool_call(note: Text | None = None) -> bool:
+def flush_deferred_tool_call(note: Text | None = None, *, bullet_style: str | None = None) -> bool:
     """Commit the call block held since TOOL_CALL_STARTED to the transcript.
 
     STARTED fires before policy/safety/approval resolve, so the block is held
     until the authorization outcome is known and printed once, with `note`
     (accepted/canceled/auto approved/…) appended to its head line. A note
     already attached via hold_deferred_call_note is used when no explicit note
-    is passed. Returns False when nothing was held — callers print a
-    standalone trace then. Tools execute sequentially, so a single slot is
-    enough.
+    is passed. `bullet_style` sets a far-left ⏺ on the head (e.g. red on a
+    cancel). Returns False when nothing was held — callers print a standalone
+    trace then. Tools execute sequentially, so a single slot is enough.
     """
     ctx, held_note = _pop_deferred_call()
     if ctx is None:
@@ -168,8 +168,20 @@ def flush_deferred_tool_call(note: Text | None = None) -> bool:
     renderable = get_renderer(ctx.name).render_call(ctx)
     if note is not None and note.plain:
         renderable = _with_head_note(renderable, note)
-    _print_tool_renderable(renderable)
+    _print_tool_renderable(renderable, bullet_style=bullet_style)
     return True
+
+
+def discard_deferred_tool_call() -> bool:
+    """Drop the held call block without committing any trace to scrollback.
+
+    Used when an approval outcome is not a real decision to record — e.g.
+    exit_plan_mode `feedback`, where the agent will rewrite the plan and
+    resubmit, so no `… · canceled` line should land between the attempts.
+    Returns True when a block was held.
+    """
+    ctx, _ = _pop_deferred_call()
+    return ctx is not None
 
 
 def hold_execution_call(note: Text | None = None) -> bool:

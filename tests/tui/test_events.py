@@ -407,6 +407,31 @@ def test_streamed_and_nonstreamed_command_wrap_identically(recording_console):
     assert len(_command_lines(streamed)) == 2
 
 
+def test_enter_plan_mode_commits_one_block_with_green_bullet(recording_console):
+    from austere.tui.theme import PALETTE
+
+    args = {"task": "重构 TUI 渲染层"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="enter_plan_mode", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="enter_plan_mode",
+            arguments=args,
+            status="ok",
+            text="Entered plan mode.",
+        )
+    )
+    out = recording_console.export_text(clear=False)
+    # Single merged block: `⏺ EnterPlanMode` head + the task under a ⎿ branch —
+    # the call block is suppressed and the old `▎ … entering plan mode` marker is
+    # gone.
+    assert out.count("EnterPlanMode") == 1
+    assert "⎿ 重构 TUI 渲染层" in out
+    assert "entering plan mode" not in out
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
+
+
 def test_web_search_commits_one_block_with_green_bullet(recording_console):
     from austere.tui.theme import PALETTE
 

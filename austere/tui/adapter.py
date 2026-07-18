@@ -67,6 +67,7 @@ from austere.tui.console import OUTPUT_MARGIN_COLUMNS, get_console, without_outp
 from austere.tui.display import ReadBatchView, ToolTail, WebActivityView, get_display
 from austere.tui.events import (
     _print_tool_renderable,
+    discard_deferred_tool_call,
     flush_deferred_tool_call,
     flush_event_stream_v2,
     hold_deferred_call_note,
@@ -351,12 +352,15 @@ class TerminalAdapter:
         # No "approval" prefix — the menu below already says a decision is
         # being asked for.
         sep = f" {GLYPHS['label_sep']} "
-        title = Text()
-        title.append(display_tool_name(invocation.tool_name), style="approval.head")
-        suffix = renderer.approval_title_suffix(ctx)
-        if suffix:
-            title.append(sep, style="muted")
-            title.append(suffix, style="approval.head")
+        title: RenderableType | None = renderer.render_approval_title(ctx)
+        if title is None:
+            head = Text()
+            head.append(display_tool_name(invocation.tool_name), style="approval.head")
+            suffix = renderer.approval_title_suffix(ctx)
+            if suffix:
+                head.append(sep, style="muted")
+                head.append(suffix, style="approval.head")
+            title = head
 
         dangerous = _is_dangerous_safety_review(invocation.safety_review)
         # Same head + left-rule grammar as tool blocks (tool blue, blank line
@@ -421,6 +425,7 @@ class TerminalAdapter:
             invocation,
             panel,
             approved=choice == "approve",
+            revising=choice == "feedback",
             panel_in_scrollback=panel_in_scrollback,
         )
 
@@ -1304,6 +1309,7 @@ def _print_approval_decision(
     *,
     approved: bool,
     panel_in_scrollback: bool,
+    revising: bool = False,
 ) -> None:
     """Commit the durable trace of the approval to scrollback.
 
@@ -1312,11 +1318,18 @@ def _print_approval_decision(
     on its head line, and for write tools accepted off a transient panel, the
     reviewed change detail, since the post-approval result line only reports
     ok.
+
+    `revising` (exit_plan_mode feedback) is not a real cancel: the agent will
+    rewrite the plan and resubmit, so the held call block is dropped with no
+    `… · canceled` trace between the two attempts.
     """
     sep = f" {GLYPHS['label_sep']} "
     if not approved:
         # The TOOL_DENIED event that follows would only repeat this record.
         suppress_next_denied_trace(invocation.tool_name, invocation.arguments)
+    if revising:
+        discard_deferred_tool_call()
+        return
     # A plain approval is silent (the call block is the record; a write's diff
     # commits below). Only a denial ("canceled") or a safety verdict the human
     # overrode is loud enough to note.
@@ -1373,7 +1386,11 @@ def _print_approval_decision(
             _print_tool_renderable(head, bullet_style="danger")
         return
     silent_approve = approved and not note.plain and renderer.suppress_call
-    if not flush_deferred_tool_call(note) and not silent_approve:
+    # A canceled deferred flush leads with a red ⏺ (the "canceled" note rides
+    # the head), matching the cancel bullet on the suppress_call and standalone
+    # records below.
+    flush_bullet = "danger" if not approved else None
+    if not flush_deferred_tool_call(note, bullet_style=flush_bullet) and not silent_approve:
         # Standalone decision record (approval requested outside the event flow):
         # a cancel is a compact record led by a red ⏺ (the bullet says
         # "canceled", so the word is dropped); a safety verdict rides the line.
