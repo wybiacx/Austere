@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from austere.tui import clipboard as clip
+from austere.tui.clipboard import ClipboardContent
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\nfake"
 PNG_HEX = PNG_BYTES.hex().upper()
@@ -194,9 +198,17 @@ def test_linux_missing_utilities_is_empty(monkeypatch):
 # ── Windows ──────────────────────────────────────────────────────────────────
 
 
+def _out_path_from_script(args) -> str:
+    # The output path is baked into the script as `$out = '<path>'`.
+    script = args[-1]
+    match = re.search(r"\$out = '(.*?)'\n", script)
+    assert match, script
+    return match.group(1).replace("''", "'")
+
+
 def test_windows_image_roundtrips_through_temp_file(monkeypatch):
     def fake_run(args, **kwargs):
-        Path(kwargs["env"]["AUSTERE_CLIP_OUT"]).write_bytes(PNG_BYTES)
+        Path(_out_path_from_script(args)).write_bytes(PNG_BYTES)
         return SimpleNamespace(returncode=0, stdout=b"IMAGE\n", stderr=b"")
 
     monkeypatch.setattr(clip.subprocess, "run", fake_run)
@@ -224,10 +236,14 @@ def test_windows_file_drop_list(monkeypatch):
 def test_windows_script_forces_utf8_stdout():
     # Windows PowerShell redirects stdout in the OEM codepage by default; the
     # script must force UTF-8 or non-ASCII paths/text arrive garbled.
-    assert "[Console]::OutputEncoding" in clip._WINDOWS_SCRIPT
-    assert "UTF8" in clip._WINDOWS_SCRIPT
-    # The encoding preamble must run before strict error mode.
-    assert clip._WINDOWS_SCRIPT.strip().startswith("try { [Console]::OutputEncoding")
+    script = clip._powershell_script("C:\\out.png")
+    assert "[Console]::OutputEncoding" in script
+    assert "UTF8" in script
+    # The output path is baked in, then the encoding preamble runs before strict
+    # error mode.
+    assert script.startswith("$out = 'C:\\out.png'\n")
+    assert "$ErrorActionPreference" in script
+    assert script.index("[Console]::OutputEncoding") < script.index("$ErrorActionPreference")
 
 
 def test_windows_non_ascii_file_path_survives(monkeypatch):
@@ -255,6 +271,104 @@ def test_windows_text(monkeypatch):
 
     assert content.kind == "text"
     assert content.text == "你好"
+
+
+# ── WSL (Windows interop) ────────────────────────────────────────────────────
+
+
+def test_is_wsl_detects_env(monkeypatch):
+    monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
+    assert clip._is_wsl() is True
+
+
+def test_is_wsl_detects_proc_version(monkeypatch, tmp_path):
+    monkeypatch.delenv("WSL_DISTRO_NAME", raising=False)
+    monkeypatch.delenv("WSL_INTEROP", raising=False)
+    proc = tmp_path / "version"
+    proc.write_text("Linux version 5.15.0-microsoft-standard-WSL2")
+    real_open = open
+    monkeypatch.setattr(
+        "builtins.open",
+        lambda path, *a, **k: real_open(proc, *a, **k) if path == "/proc/version" else real_open(path, *a, **k),
+    )
+    assert clip._is_wsl() is True
+
+
+def test_is_wsl_false_on_plain_linux(monkeypatch):
+    monkeypatch.delenv("WSL_DISTRO_NAME", raising=False)
+    monkeypatch.delenv("WSL_INTEROP", raising=False)
+
+    def boom(path, *a, **k):
+        raise OSError("no /proc/version")
+
+    monkeypatch.setattr("builtins.open", boom)
+    assert clip._is_wsl() is False
+
+
+def test_read_wsl_image_via_interop(monkeypatch):
+    def fake_run(args, **kwargs):
+        if args[0] == "wslpath" and args[1] == "-w":
+            # Identity translation so the baked path == the Linux temp path the
+            # fake PowerShell writes to (and Python later reads).
+            return SimpleNamespace(returncode=0, stdout=(args[2] + "\n").encode(), stderr=b"")
+        if args[0] == "powershell.exe":
+            Path(_out_path_from_script(args)).write_bytes(PNG_BYTES)
+            return SimpleNamespace(returncode=0, stdout=b"IMAGE\n", stderr=b"")
+        return SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(clip.subprocess, "run", fake_run)
+
+    content = clip._read_wsl()
+
+    assert content.kind == "image"
+    assert content.data == PNG_BYTES
+
+
+def test_read_wsl_file_translates_to_linux_path(monkeypatch):
+    def fake_run(args, **kwargs):
+        if args[0] == "wslpath" and args[1] == "-w":
+            return SimpleNamespace(returncode=0, stdout=(args[2] + "\n").encode(), stderr=b"")
+        if args[0] == "powershell.exe":
+            return SimpleNamespace(returncode=0, stdout=b"FILE:C:\\shots\\img.png\n", stderr=b"")
+        if args[0] == "wslpath" and args[1] == "-u":
+            assert args[2] == "C:\\shots\\img.png"
+            return SimpleNamespace(returncode=0, stdout=b"/mnt/c/shots/img.png\n", stderr=b"")
+        return SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(clip.subprocess, "run", fake_run)
+
+    content = clip._read_wsl()
+
+    assert content.kind == "file"
+    assert content.path == "/mnt/c/shots/img.png"
+
+
+def test_read_clipboard_routes_wsl_before_native_linux(monkeypatch):
+    monkeypatch.setattr(clip.sys, "platform", "linux")
+    monkeypatch.setattr(clip, "_is_wsl", lambda: True)
+    monkeypatch.setattr(
+        clip, "_read_wsl", lambda: ClipboardContent(kind="image", data=PNG_BYTES, mime_type="image/png")
+    )
+    def _fail_native() -> ClipboardContent:
+        pytest.fail("native linux path must not run when WSL interop wins")
+
+    monkeypatch.setattr(clip, "_read_linux", _fail_native)
+
+    content = clip.read_clipboard()
+
+    assert content.kind == "image"
+
+
+def test_read_clipboard_wsl_empty_falls_back_to_native_linux(monkeypatch):
+    monkeypatch.setattr(clip.sys, "platform", "linux")
+    monkeypatch.setattr(clip, "_is_wsl", lambda: True)
+    monkeypatch.setattr(clip, "_read_wsl", lambda: ClipboardContent(kind="empty"))
+    monkeypatch.setattr(clip, "_read_linux", lambda: ClipboardContent(kind="text", text="wslg text"))
+
+    content = clip.read_clipboard()
+
+    assert content.kind == "text"
+    assert content.text == "wslg text"
 
 
 # ── dispatch / hardening ─────────────────────────────────────────────────────

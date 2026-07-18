@@ -46,12 +46,30 @@ def read_clipboard() -> ClipboardContent:
         if sys.platform == "darwin":
             return _read_macos()
         if sys.platform.startswith("linux"):
+            # Under WSL, Python is a Linux process, so this branch runs — but the
+            # real clipboard lives on the Windows side. Go through Windows interop
+            # (powershell.exe) first; only fall back to the native Linux path
+            # (WSLg xclip/wl-paste) when interop yields nothing.
+            if _is_wsl():
+                content = _read_wsl()
+                if content.kind != "empty":
+                    return content
             return _read_linux()
         if sys.platform in ("win32", "cygwin"):
             return _read_windows()
     except Exception:
         pass
     return _EMPTY
+
+
+def _is_wsl() -> bool:
+    if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
+        return True
+    try:
+        with open("/proc/version", encoding="utf-8", errors="replace") as handle:
+            return "microsoft" in handle.read().lower()
+    except OSError:
+        return False
 
 
 def _run(args: list[str]) -> bytes | None:
@@ -194,19 +212,21 @@ def _first_file_uri_path(uris: bytes | None) -> str:
 
 # ── Windows ──────────────────────────────────────────────────────────────────
 
-# One roundtrip: save a bitmap to the given temp path (prints IMAGE), else print
-# the first dropped file (FILE:<path>), else print text (TEXT:<text>).
+# One roundtrip: save a bitmap to $out (prints IMAGE), else print the first
+# dropped file (FILE:<path>), else print text (TEXT:<text>). $out is prepended
+# per call (see _powershell_script) — an env var would not survive the WSL→
+# Windows interop boundary, but a script literal always does.
 # Windows PowerShell redirects stdout in the system OEM codepage (e.g. cp936 on
 # Chinese Windows) by default — force UTF-8 so non-ASCII paths/text survive the
 # UTF-8 decode on the Python side. Best-effort: consoleless hosts may reject the
 # setter, and a garbled fallback beats a crashed read.
-_WINDOWS_SCRIPT = """
+_WINDOWS_SCRIPT_BODY = """
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms | Out-Null
 $img = [System.Windows.Forms.Clipboard]::GetImage()
 if ($img -ne $null) {
-    $img.Save($env:AUSTERE_CLIP_OUT, [System.Drawing.Imaging.ImageFormat]::Png)
+    $img.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
     Write-Output 'IMAGE'
     exit 0
 }
@@ -224,18 +244,48 @@ Write-Output 'EMPTY'
 """
 
 
+def _powershell_script(win_out_path: str) -> str:
+    # Bake the output path in as a single-quoted PowerShell literal ('' escapes
+    # a quote) so it needs no env var — required for the WSL interop path.
+    literal = win_out_path.replace("'", "''")
+    return f"$out = '{literal}'\n{_WINDOWS_SCRIPT_BODY}"
+
+
 def _read_windows() -> ClipboardContent:
+    return _read_powershell_clipboard(["powershell", "-NoProfile", "-STA", "-Command"])
+
+
+def _read_wsl() -> ClipboardContent:
+    # Reach the real Windows clipboard from WSL via interop. The temp PNG lives
+    # on the Linux side (Python reads it there); PowerShell writes it through the
+    # Windows-visible path, and a dropped-file path is translated back to a
+    # Linux path so the attachment pipeline can open it.
+    return _read_powershell_clipboard(
+        ["powershell.exe", "-NoProfile", "-STA", "-Command"],
+        out_to_windows=lambda linux_path: _wslpath("-w", linux_path),
+        file_to_local=lambda windows_path: _wslpath("-u", windows_path),
+    )
+
+
+def _read_powershell_clipboard(
+    command_prefix: list[str],
+    *,
+    out_to_windows=lambda path: path,
+    file_to_local=lambda path: path,
+) -> ClipboardContent:
     # The temp PNG is internal to this call: written by PowerShell, read and
     # deleted before returning — it never enters the attachment lifecycle.
     fd, temp_path = tempfile.mkstemp(suffix=".png")
     os.close(fd)
     try:
+        win_out = out_to_windows(temp_path)
+        if not win_out:
+            return _EMPTY
         try:
             completed = subprocess.run(
-                ["powershell", "-NoProfile", "-STA", "-Command", _WINDOWS_SCRIPT],
+                [*command_prefix, _powershell_script(win_out)],
                 capture_output=True,
                 timeout=_SUBPROCESS_TIMEOUT_SECONDS,
-                env={**os.environ, "AUSTERE_CLIP_OUT": temp_path},
             )
         except Exception:
             return _EMPTY
@@ -251,9 +301,11 @@ def _read_windows() -> ClipboardContent:
                 return ClipboardContent(kind="image", data=data, mime_type="image/png")
             return _EMPTY
         if out.startswith("FILE:"):
-            path = out[len("FILE:") :].strip()
-            if path:
-                return ClipboardContent(kind="file", path=path)
+            win_path = out[len("FILE:") :].strip()
+            local = file_to_local(win_path) if win_path else ""
+            if local:
+                return ClipboardContent(kind="file", path=local)
+            return _EMPTY
         if out.startswith("TEXT:"):
             text = out[len("TEXT:") :]
             if text:
@@ -261,6 +313,13 @@ def _read_windows() -> ClipboardContent:
         return _EMPTY
     finally:
         _unlink_quietly(temp_path)
+
+
+def _wslpath(flag: str, value: str) -> str:
+    out = _run(["wslpath", flag, value])
+    if out is None:
+        return ""
+    return out.decode("utf-8", errors="replace").strip()
 
 
 def _unlink_quietly(path: str) -> None:
