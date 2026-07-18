@@ -178,7 +178,7 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
 }
 ```
 
-已知的正常 miss 场景:compact 触发后前缀重写(一次性);带图会话的新消息会剥离历史图片(一次性);会话前缀低于模型最低可缓存门槛(Opus 系 4096 tokens、Sonnet 4.6 为 2048)时静默不缓存。命中情况可在 usage 的 `cache_hit_tokens` / `cache_write_tokens` 观察。第三方兼容网关是否支持 block 级 `cache_control` 取决于网关实现;不支持时用 `"cache_control": false` 关闭。
+已知的正常 miss 场景:compact 触发后前缀重写(一次性);历史图片累计超过 12MiB 字节预算时最旧图片被移出上下文(每张图至多发生一次;预算内历史图片随稳定前缀重发、正常命中);会话前缀低于模型最低可缓存门槛(Opus 系 4096 tokens、Sonnet 4.6 为 2048)时静默不缓存。命中情况可在 usage 的 `cache_hit_tokens` / `cache_write_tokens` 观察。第三方兼容网关是否支持 block 级 `cache_control` 取决于网关实现;不支持时用 `"cache_control": false` 关闭。
 
 ### 3. runtime(框架自用,不进请求)
 `token_budget`、`compact_threshold`、`max_steps`。

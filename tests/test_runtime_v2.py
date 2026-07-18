@@ -2051,7 +2051,9 @@ def test_runtime_save_run_preserves_user_attachment_content(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_context_builder_does_not_replay_historical_image_attachments(tmp_path):
+async def test_context_builder_replays_historical_image_attachments(tmp_path):
+    # Historical images stay in the projection: rewriting a past user message
+    # would mutate the prompt prefix and break provider prompt caching.
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
     runtime = _make_runtime()
@@ -2064,7 +2066,7 @@ async def test_context_builder_does_not_replay_historical_image_attachments(tmp_
     historical = next(message for message in user_messages if "describe image" in message.content[0].text)
     current = user_messages[-1]
 
-    assert not any(isinstance(block, ImageBlock) for block in historical.content)
+    assert any(isinstance(block, ImageBlock) for block in historical.content)
     assert any(isinstance(block, TextBlock) and block.text.startswith("Attachments:\n") for block in historical.content)
     assert not any(isinstance(block, ImageBlock) for block in current.content)
 

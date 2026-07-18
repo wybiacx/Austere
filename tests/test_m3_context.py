@@ -7,7 +7,9 @@ from austere.core.artifacts import Artifact
 from austere.core.context import COMPACTION_NOTICE, HistoryStore, TiktokenCounter, system_reminder_message
 from austere.core.context.builders.adaptive import COMPACT_TASK_MESSAGE, SUMMARY_HEADER, AdaptiveHistoryBuilder
 from austere.core.context.builders.full_history import FullHistoryBuilder
+from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItemKind
+from austere.core.context.token_counter import IMAGE_CONTEXT_TOKEN_CAP
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.messages import ImageBlock, LLMMessage, TextBlock
 from austere.core.orchestration.engine import GraphEngine
@@ -147,14 +149,35 @@ def test_m3_tiktoken_counter_counts_base64_image_payload_size():
     assert counter.count(large) > counter.count(small)
 
 
-def test_m3_tiktoken_counter_can_exclude_image_payload_size():
+def test_m3_tiktoken_counter_caps_image_context_cost_for_large_images():
     counter = TiktokenCounter()
-    messages = [LLMMessage(role="user", content=[ImageBlock(source="base64", data="a" * 4096, mime_type="image/png")])]
+    block = ImageBlock(source="base64", data="a" * 40_000, mime_type="image/png")
+    messages = [LLMMessage(role="user", content=[block])]
 
-    assert counter.count(messages, include_image_payload=True) > counter.count(
-        messages,
-        include_image_payload=False,
+    context_cost = counter.count(messages, include_image_payload=False)
+
+    assert counter.count(messages, include_image_payload=True) > context_cost
+    assert IMAGE_CONTEXT_TOKEN_CAP <= context_cost <= IMAGE_CONTEXT_TOKEN_CAP + 100
+
+
+def test_m3_tiktoken_counter_does_not_inflate_small_image_context_cost():
+    counter = TiktokenCounter()
+    messages = [LLMMessage(role="user", content=[ImageBlock(source="base64", data="a" * 1024, mime_type="image/png")])]
+
+    assert counter.count(messages, include_image_payload=False) < IMAGE_CONTEXT_TOKEN_CAP
+
+
+def test_m3_tiktoken_counter_accumulates_image_context_cost_per_image():
+    counter = TiktokenCounter()
+    block = ImageBlock(
+        source="artifact",
+        artifact_id="art_1",
+        mime_type="image/png",
+        metadata={"size_bytes": 1024 * 1024},
     )
+    messages = [LLMMessage(role="user", content=[block, block, block])]
+
+    assert counter.count(messages, include_image_payload=False) >= 3 * IMAGE_CONTEXT_TOKEN_CAP
 
 
 # ── FullHistoryBuilder with token counter ────────────────────────────────────
@@ -202,6 +225,107 @@ async def _adaptive_messages(store: HistoryStore) -> list[dict]:
 async def _adaptive_window(store: HistoryStore):
     builder = AdaptiveHistoryBuilder(token_budget=10000)
     return await builder.build(store, node_id="test", run_id="r1")
+
+
+def _image_message(artifact_id: str, size_bytes: int, count: int = 1) -> LLMMessage:
+    blocks: list = [TextBlock(f"Attachments:\n- shot.png (image, image/png, artifact_id={artifact_id})")]
+    blocks.extend(
+        ImageBlock(
+            source="artifact",
+            artifact_id=f"{artifact_id}_{index}",
+            mime_type="image/png",
+            metadata={"size_bytes": size_bytes},
+        )
+        for index in range(count)
+    )
+    return LLMMessage(role="user", content=blocks)
+
+
+def _image_turn(store: HistoryStore, artifact_id: str, size_bytes: int) -> None:
+    store.append_message(_image_message(artifact_id, size_bytes))
+    store.append_message(llm_from_dict({"role": "assistant", "content": "ok"}))
+
+
+def _user_image_flags(messages: list[LLMMessage]) -> list[bool]:
+    return [
+        any(isinstance(block, ImageBlock) for block in message.content)
+        for message in messages
+        if message.role == "user"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_m3_adaptive_builder_keeps_historical_images_under_byte_budget():
+    store = HistoryStore()
+    for turn in range(3):
+        _image_turn(store, f"art_{turn}", 1024 * 1024)
+
+    window = await _adaptive_window(store)
+
+    assert _user_image_flags(window.llm_messages) == [True, True, True]
+
+
+@pytest.mark.asyncio
+async def test_m3_adaptive_builder_drops_oldest_images_over_byte_budget():
+    store = HistoryStore()
+    for turn in range(3):
+        _image_turn(store, f"art_{turn}", 5 * 1024 * 1024)
+
+    window = await _adaptive_window(store)
+
+    # 3 x 5MiB exceeds the 12MiB budget: the oldest image is stripped, the two
+    # newest ride the stable prefix, and the text summary line survives.
+    assert _user_image_flags(window.llm_messages) == [False, True, True]
+    stripped = next(message for message in window.llm_messages if message.role == "user")
+    assert any(isinstance(block, TextBlock) and "art_0" in block.text for block in stripped.content)
+
+
+@pytest.mark.asyncio
+async def test_m3_adaptive_builder_never_strips_current_turn_images():
+    store = HistoryStore()
+    _image_turn(store, "art_old", 1024 * 1024)
+    # Current turn (no reply yet): two 7MiB images in one message exceed the
+    # 12MiB budget on their own, yet must reach the LLM; the older image is
+    # evicted to make room.
+    store.append_message(_image_message("art_new", 7 * 1024 * 1024, count=2))
+
+    window = await _adaptive_window(store)
+
+    assert _user_image_flags(window.llm_messages) == [False, True]
+
+
+@pytest.mark.asyncio
+async def test_m3_adaptive_builder_strips_over_budget_images_once_turn_ends():
+    store = HistoryStore()
+    store.append_message(_image_message("art_big", 7 * 1024 * 1024, count=2))
+    store.append_message(llm_from_dict({"role": "assistant", "content": "described"}))
+    store.append_message(llm_from_dict({"role": "user", "content": "text-only follow-up"}))
+
+    window = await _adaptive_window(store)
+
+    # The exemption expires with the next real user turn: a single over-budget
+    # multi-image message cannot pin the request payload above provider caps
+    # forever, so a run that hit request-too-large self-heals even when the
+    # follow-up carries no image.
+    assert _user_image_flags(window.llm_messages) == [False, False]
+
+
+@pytest.mark.asyncio
+async def test_m3_adaptive_builder_keeps_current_turn_images_through_tool_loop_and_reminders():
+    store = HistoryStore()
+    store.append_message(_image_message("art_big", 7 * 1024 * 1024, count=2))
+    store.append_message(
+        LLMMessage(role="user", content=[TextBlock("<system-reminder>note</system-reminder>")]),
+        metadata=HistoryMetadata(system_reminder=True),
+    )
+    store.append_message(llm_assistant(tool_calls=[_tool_call("call_1")]))
+    store.append_tool_observation(_tool_observation("call_1"))
+
+    window = await _adaptive_window(store)
+
+    # Reminder (user-role) and same-turn tool-loop messages do not end the
+    # turn: the over-budget current-turn images stay in the projection.
+    assert _user_image_flags(window.llm_messages) == [True, False]
 
 
 @pytest.mark.asyncio
@@ -1196,13 +1320,15 @@ async def test_m3_gate_does_not_compact_current_turn_image_payload_before_llm():
             SingleModelRouter(llm),
             executor,
             llm_context=AdaptiveHistoryBuilder(
-                token_budget=1000,
+                # The capped context estimate (~IMAGE_CONTEXT_TOKEN_CAP per image)
+                # must fit; the uncapped payload estimate (~200k) must not.
+                token_budget=10_000,
                 compact_threshold=0.9,
                 token_counter=TiktokenCounter(),
                 tools=executor.llm_tools(),
             ),
             compact_context=AdaptiveHistoryBuilder(
-                token_budget=1000,
+                token_budget=10_000,
                 system_prompt=COMPACT_SYSTEM_PROMPT,
                 task_message=COMPACT_TASK_MESSAGE,
                 token_counter=TiktokenCounter(),

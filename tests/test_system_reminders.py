@@ -23,7 +23,6 @@ from austere.core.context.reminders import (
 from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.llm.anthropic_messages import serialize_llm_messages_to_anthropic
-from austere.core.llm.messages import ImageBlock
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.persistence.codec import _decode_history_item, _encode_history_item
 from austere.core.persistence.plan_file import PLAN_URI_PREFIX, plan_uri
@@ -217,30 +216,6 @@ async def test_projection_keeps_reminder_in_history_order(tmp_path):
     user_texts = [llm_text(message) for message in window.llm_messages if message.role == "user"]
     assert user_texts[-2] == "hello"
     assert "<system-reminder>" in user_texts[-1]
-
-
-@pytest.mark.asyncio
-async def test_reminder_does_not_strip_images_from_current_user_message():
-    store = HistoryStore()
-    store.append_message(
-        llm_from_dict(
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": "look at this"},
-                    {"type": "image_url", "image_url": {"url": "https://example.test/pic.png"}},
-                ],
-            }
-        )
-    )
-    _append_reminder(store, "note")
-
-    builder = AdaptiveHistoryBuilder(token_budget=0)
-    window = await builder.build(store, node_id="llm", run_id="r1")
-
-    real_user = window.llm_messages[0]
-    assert llm_text(real_user) == "look at this"
-    assert any(isinstance(block, ImageBlock) for block in real_user.content)
 
 
 @pytest.mark.asyncio

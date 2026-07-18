@@ -330,12 +330,28 @@ leaking to the next message. A clipboard file reference falls back to the
 validation branches reject empty and oversized payloads at ingestion.
 
 Image attachments enter history as artifact-backed `ImageBlock` references plus a
-text summary. Provider calls materialize only the current-turn image artifacts
-to base64, and historical image blocks are stripped from later context windows.
-Attachment payload size is counted for media/wire-risk estimates, but automatic
-compact uses context-only token counting so a current-turn image is not
-summarized away before the main React LLM sees it. Oversized images are rejected
-at attachment ingestion or before provider materialization.
+text summary. Provider calls materialize image artifacts to base64 at send time;
+historical image blocks are NOT stripped — rewriting a past user message would
+mutate the prompt prefix and break provider prompt caching, and it would take the
+pixels away from later turns. Images ride the stable prefix (base64 encoding is
+deterministic) until compaction flattens them to artifact-id references and the
+pre-summary items leave the projection. A cumulative byte budget
+(`HISTORICAL_IMAGE_BYTE_BUDGET`, 12MiB raw ≈ 16MiB encoded) guards provider
+request-body caps (Anthropic: 32MB), which token counting cannot see: when the
+retained payload would exceed it, image blocks are stripped from the oldest
+messages first. The newest image-bearing message is exempt only while its turn
+is in flight — same-turn assistant/tool/reminder messages don't end it, the
+next real user message (even text-only) does — so the current turn's images
+always reach the LLM, a single over-budget multi-image message cannot pin the
+payload above provider caps forever, each image flips from kept to stripped at
+most once, and a run that hit a request-too-large error self-heals on the next
+user turn.
+Automatic compact counts each image at a
+capped context-cost estimate (`min(IMAGE_CONTEXT_TOKEN_CAP≈1600, payload-derived)`,
+matching provider vision downscaling) so a single large image never falsely
+triggers compaction while accumulated images still push toward it; the uncapped
+payload-size estimate remains for media/wire-risk concerns. Oversized images are
+rejected at attachment ingestion or before provider materialization.
 
 Plan mode restricts the tool surface via
 `austere/core/tools/flow/planning_scope.py`: only `SAFE`, `READS_FS`, and
