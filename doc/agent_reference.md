@@ -315,6 +315,19 @@ The default first-party safe provider exposes `web_search`. Helper builtins
 registered by default; callers must opt in with the local builtin provider's
 `enabled_tools` filter.
 
+Image attachments have two REPL entry points: `/attach <path>` queues a
+path-backed spec for the next sent message, and Ctrl+V in the TUI input box
+pastes the OS clipboard (`austere/tui/clipboard.py`: macOS osascript, Linux
+wl-paste/xclip, Windows PowerShell). A pasted bitmap rides `AttachmentSpec.data`
+(in-memory bytes, no temp file) and is represented by an inline `[image #N]`
+placeholder that binds it to that specific submission (`PromptSubmission`,
+returned by `ReplUI.read_submission`) — deleting the placeholder drops the
+attachment, and a submission whose attachments were not sent (command input,
+pre-history ingestion failure) has them discarded with a notice instead of
+leaking to the next message. A clipboard file reference falls back to the
+`/attach` validation pipeline; plain text falls back to a normal paste. Both
+validation branches reject empty and oversized payloads at ingestion.
+
 Image attachments enter history as artifact-backed `ImageBlock` references plus a
 text summary. Provider calls materialize only the current-turn image artifacts
 to base64, and historical image blocks are stripped from later context windows.

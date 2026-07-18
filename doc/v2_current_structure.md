@@ -55,7 +55,7 @@ austere/
 │   ├── config.py               # provider/model/参数解析 + runtime 解析(resolve_runtime_settings)；参数类 env 已废除
 │   ├── settings_file.py        # ~/.austere/setting.json 解析（别名 type=API形状3种 / params / capabilities / runtime 覆盖 / enabled / api_key 来源）
 │   ├── provider_presets.py     # 内置 provider preset 名（deepseek / openrouter）与对应 type 映射
-│   ├── attachments.py          # /attach 图片附件 ingestion（AttachmentSpec → LLMMessage，大小限制、materialization）
+│   ├── attachments.py          # 图片附件 ingestion（AttachmentSpec 路径/bytes 双分支 → LLMMessage；PromptSubmission、大小与非空校验）
 │   ├── factory.py              # headless runtime factory，供 SDK / 嵌入复用
 │   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet / InstructionBundle / SkillRegistry 字段）
 │   ├── runners.py              # run_react_v2 / run_plan_v2 / resume_react_v2；接受 events + interactions
@@ -66,9 +66,11 @@ austere/
 │   └── views.py                # slash-command 屏的 view-model dataclass + build_*_view 构造器
 ├── tui/
 │   ├── adapter.py              # TerminalAdapter（AgentSession 的终端适配器）
+│   ├── clipboard.py            # OS 剪贴板读取（macOS osascript / Linux wl-paste·xclip / Windows PowerShell）
 │   ├── console.py              # Rich Console singleton
 │   ├── display.py              # streaming/thinking DisplayManager
 │   ├── events.py               # EventKind dispatch handlers
+│   ├── input_app.py            # ReplInputController：持久输入框、type-ahead 队列、Ctrl+V 图片粘贴
 │   ├── layout.py               # left-rule layout primitives
 │   ├── markdown.py              # markdown renderers tuned for terminal transcript
 │   ├── markdown_stream.py      # streaming markdown paragraph commit

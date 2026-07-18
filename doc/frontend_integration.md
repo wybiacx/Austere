@@ -99,6 +99,8 @@ Tool approval 和用户问题是不同协议。plan review 是 `exit_plan_mode` 
 
 `repl.py` 当前拥有终端 slash-command parsing 和终端展示。GUI / WebUI 不应调用 `repl_v2()` 或实现 `ReplUI`，除非它明确要模拟终端 REPL。
 
+确要实现 `ReplUI` 时注意：主输入通道是 `read_submission()`，返回 `PromptSubmission`（文本 + 绑定到该条输入的粘贴附件，见 `austere/app/attachments.py`）；没有附件通道的实现可直接用 `PromptSubmission(text=await self.read_prompt(...))` 委托。`read_prompt()` 仍是带 label 的一次性子输入（feedback / clarify）协议。
+
 初期 Web/GUI 工作应优先使用明确的前端动作，而不是解析终端命令：
 
 - "clear conversation" -> `AgentSession.clear_conversation()`
