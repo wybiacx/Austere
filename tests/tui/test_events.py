@@ -1212,6 +1212,28 @@ def test_tool_denied_renders_warning(recording_console):
     assert "user denied" in out
 
 
+def test_ask_user_question_denied_renders_red_bullet_and_reason_branch(recording_console):
+    from austere.tui.theme import PALETTE
+
+    on_event_v2(
+        _event(
+            EventKind.TOOL_DENIED,
+            node_id="tools",
+            name="ask_user_question",
+            arguments={"questions": [{"id": "q1", "question": "?"}]},
+            text="User did not answer tool 'ask_user_question'. Feedback from user: user question canceled",
+        )
+    )
+    triplet = _bullet_triplet(recording_console)
+    out = recording_console.export_text()
+    # A canceled question mirrors the success block: a red ⏺ head with the
+    # reason on its own ⎿ line (not the generic "· denied ·" one-liner).
+    assert triplet is not None and triplet.hex == PALETTE["danger"]
+    assert "AskUserQuestion" in out
+    assert "⎿" in out
+    assert "user question canceled" in out
+
+
 def test_policy_decided_allow_is_silent(recording_console):
     on_event_v2(_event(EventKind.POLICY_DECIDED, decision="allow", name="read_file"))
     assert recording_console.export_text() == ""

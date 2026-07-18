@@ -432,16 +432,14 @@ async def test_exit_plan_mode_return_to_user_uses_cancel_sentinel(recording_cons
 
 @pytest.mark.asyncio
 async def test_user_question_single_choice_returns_structured_answer(recording_console, monkeypatch):
-    async def fake_select(self, title, choices, *args, **kwargs):
-        assert title == "1/1 · Risk level?"
-        assert kwargs["erase_when_done"] is True
-        assert kwargs["show_hint"] is True
-        assert kwargs["leading_blank"] is False
-        assert choices[0] == ("low", "1 Low risk")
-        assert choices[-1] == ("__custom__", "3 输入你的看法")
-        return "low"
+    captured = {}
 
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    async def fake_wizard(self, specs):
+        captured["specs"] = specs
+        return [(["low"], "")]
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
@@ -462,35 +460,31 @@ async def test_user_question_single_choice_returns_structured_answer(recording_c
     )
 
     assert result.answered is True
+    assert result.answers["risk"]["mode"] == "single"
     assert result.answers["risk"]["selected"] == ["low"]
     assert result.answers["risk"]["custom"] == ""
     assert result.answers["risk"]["text"] == "Low risk"
-    out = recording_console.export_text()
-    assert "1/1 · Risk level?" in out
-    assert "Enter confirm" not in out
+    # The wizard runs live and erases itself: nothing about the menu, the
+    # options, or the chosen answer is committed to scrollback.
+    assert recording_console.export_text() == ""
+    # The spec handed to the wizard keeps the multiple flag and raw options.
+    assert captured["specs"][0]["multiple"] is False
+    assert captured["specs"][0]["options"][0]["id"] == "low"
 
 
 @pytest.mark.asyncio
-async def test_user_question_compact_single_choice_returns_structured_answer(recording_console, monkeypatch):
-    async def fake_select(self, title, choices, *args, **kwargs):
-        assert title == "1/1 · Risk level?"
-        assert choices[0] == ("1", "1 Low risk")
-        assert choices[1] == ("2", "2 Fast")
-        assert choices[-1] == ("__custom__", "3 输入你的看法")
-        return "1"
+async def test_user_question_compact_single_choice_returns_structured_answer(monkeypatch):
+    async def fake_wizard(self, specs):
+        # The compact form is normalized to positional ids "1"/"2".
+        assert [option["id"] for option in specs[0]["options"]] == ["1", "2"]
+        return [(["1"], "")]
 
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
-            {
-                "questions": [
-                    {
-                        "text": "Risk level?",
-                        "choices": ["Low risk", "Fast"],
-                    }
-                ]
-            },
+            {"questions": [{"text": "Risk level?", "choices": ["Low risk", "Fast"]}]},
         )
     )
 
@@ -500,26 +494,13 @@ async def test_user_question_compact_single_choice_returns_structured_answer(rec
 
 
 @pytest.mark.asyncio
-async def test_user_question_multiple_choice_and_custom_returns_structured_answer(recording_console, monkeypatch):
-    async def fake_multi(self, title, choices, **kwargs):
-        assert title == "1/1 · Verification? · 多选"
-        assert kwargs["erase_when_done"] is True
-        assert kwargs["show_hint"] is True
-        assert kwargs["leading_blank"] is False
-        assert choices[0] == ("unit", "1 Unit tests")
-        assert choices[-2] == ("__custom__", "3 输入你的看法")
-        assert choices[-1] == ("__done__", "4 完成选择")
-        return ["unit", "__custom__"]
+async def test_user_question_multiple_choice_and_custom_returns_structured_answer(monkeypatch):
+    async def fake_wizard(self, specs):
+        assert specs[0]["multiple"] is True
+        return [(["unit"], "also run smoke tests")]
 
-    async def fake_one_shot(self, label, **kwargs):
-        assert label == "your view "
-        assert kwargs["allow_rollback_shortcut"] is False
-        return " also run smoke tests "
-
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_multi_select_prompt", fake_multi)
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_one_shot_prompt", fake_one_shot)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
     monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
-
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
@@ -540,64 +521,19 @@ async def test_user_question_multiple_choice_and_custom_returns_structured_answe
     )
 
     assert result.answered is True
+    assert result.answers["verify"]["mode"] == "multiple"
     assert result.answers["verify"]["selected"] == ["unit"]
     assert result.answers["verify"]["custom"] == "also run smoke tests"
     assert result.answers["verify"]["text"] == "Unit tests；自定义：also run smoke tests"
-    out = recording_console.export_text()
-    assert "1/1 · Verification? · 多选" in out
-    assert "Enter toggle/done" not in out
 
 
 @pytest.mark.asyncio
-async def test_user_question_compact_multiple_choice_and_custom_returns_structured_answer(
-    recording_console, monkeypatch
-):
-    async def fake_multi(self, title, choices, **kwargs):
-        assert title == "1/1 · Verification? · 多选"
-        assert choices[0] == ("1", "1 Unit tests")
-        assert choices[1] == ("2", "2 Integration tests")
-        assert choices[-2] == ("__custom__", "3 输入你的看法")
-        assert choices[-1] == ("__done__", "4 完成选择")
-        return ["1", "__custom__"]
+async def test_user_question_answers_are_keyed_by_question_id(monkeypatch):
+    async def fake_wizard(self, specs):
+        return [(["a"], ""), (["b"], "")]
 
-    async def fake_one_shot(self, label, **kwargs):
-        return " also run smoke tests "
-
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_multi_select_prompt", fake_multi)
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_one_shot_prompt", fake_one_shot)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
     monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
-
-    result = await _frontend().request_user_questions(
-        _invocation(
-            "ask_user_question",
-            {
-                "questions": [
-                    {
-                        "text": "Verification?",
-                        "choices": ["Unit tests", "Integration tests"],
-                        "multi": True,
-                    }
-                ]
-            },
-        )
-    )
-
-    assert result.answered is True
-    assert result.answers["q1"]["selected"] == ["1"]
-    assert result.answers["q1"]["custom"] == "also run smoke tests"
-    assert result.answers["q1"]["text"] == "Unit tests；自定义：also run smoke tests"
-
-
-@pytest.mark.asyncio
-async def test_user_question_adds_live_menu_leading_blank_after_first_question(monkeypatch):
-    leading_blanks: list[bool] = []
-
-    async def fake_select(self, title, choices, *args, **kwargs):
-        leading_blanks.append(kwargs["leading_blank"])
-        return choices[0][0]
-
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
@@ -607,13 +543,13 @@ async def test_user_question_adds_live_menu_leading_blank_after_first_question(m
                         "id": "first",
                         "question": "First?",
                         "mode": "single",
-                        "options": [{"id": "a", "label": "A"}],
+                        "options": [{"id": "a", "label": "A"}, {"id": "a2", "label": "A2"}],
                     },
                     {
                         "id": "second",
                         "question": "Second?",
                         "mode": "single",
-                        "options": [{"id": "b", "label": "B"}],
+                        "options": [{"id": "b", "label": "B"}, {"id": "b2", "label": "B2"}],
                     },
                 ]
             },
@@ -621,47 +557,74 @@ async def test_user_question_adds_live_menu_leading_blank_after_first_question(m
     )
 
     assert result.answered is True
-    assert leading_blanks == [False, True]
-
-
-def test_static_user_question_menus_have_single_blank_between(recording_console):
-    frontend = _frontend()
-    choices = [("a", "1 A"), ("b", "2 B")]
-
-    frontend._print_static_question_menu("1/2 · First?", choices, ["a"], multiple=False)
-    frontend._print_static_question_menu("2/2 · Second?", choices, ["b"], multiple=False)
-
-    lines = recording_console.export_text().splitlines()
-    first_last = next(index for index, line in enumerate(lines) if "2 B" in line)
-    second_title = next(index for index, line in enumerate(lines) if "2/2 · Second?" in line)
-    assert lines[first_last + 1].strip() == ""
-    assert second_title == first_last + 2
+    assert result.answers["first"]["selected"] == ["a"]
+    assert result.answers["second"]["selected"] == ["b"]
 
 
 @pytest.mark.asyncio
-async def test_user_question_custom_choice_prompts_for_text(monkeypatch):
-    async def fake_select(self, title, choices, *args, **kwargs):
-        return "__custom__"
+async def test_user_question_non_tty_uses_line_fallback(monkeypatch):
+    class _NoTty:
+        def isatty(self) -> bool:
+            return False
 
-    async def fake_one_shot(self, label, **kwargs):
-        assert label == "your view "
-        assert kwargs["allow_rollback_shortcut"] is False
-        return "我更想先学后端"
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _NoTty())
+    replies = iter(["2", "1"])
 
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_one_shot_prompt", fake_one_shot)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    async def fake_read(self, label="", **kwargs):
+        return next(replies)
 
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "read_prompt", fake_read)
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
             {
                 "questions": [
                     {
-                        "id": "interest",
-                        "question": "Interest?",
+                        "id": "risk",
+                        "question": "Risk?",
                         "mode": "single",
-                        "options": [{"id": "fe", "label": "Frontend"}, {"id": "be", "label": "Backend"}],
+                        "options": [{"id": "low", "label": "Low"}, {"id": "fast", "label": "Fast"}],
+                    },
+                    {
+                        "id": "verify",
+                        "question": "Verify?",
+                        "mode": "multiple",
+                        "options": [{"id": "unit", "label": "Unit"}, {"id": "integ", "label": "Integ"}],
+                    },
+                ]
+            },
+        )
+    )
+
+    assert result.answered is True
+    assert result.answers["risk"]["selected"] == ["fast"]
+    assert result.answers["verify"]["selected"] == ["unit"]
+
+
+@pytest.mark.asyncio
+async def test_user_question_non_tty_single_select_custom_excludes_option(monkeypatch):
+    class _NoTty:
+        def isatty(self) -> bool:
+            return False
+
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _NoTty())
+    # "1 3" = preset option 1 AND the custom row (index 3); then the custom text.
+    replies = iter(["1 3", "my own view"])
+
+    async def fake_read(self, label="", **kwargs):
+        return next(replies)
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "read_prompt", fake_read)
+    result = await _frontend().request_user_questions(
+        _invocation(
+            "ask_user_question",
+            {
+                "questions": [
+                    {
+                        "id": "risk",
+                        "question": "Risk?",
+                        "mode": "single",
+                        "options": [{"id": "low", "label": "Low"}, {"id": "fast", "label": "Fast"}],
                     }
                 ]
             },
@@ -669,17 +632,20 @@ async def test_user_question_custom_choice_prompts_for_text(monkeypatch):
     )
 
     assert result.answered is True
-    assert result.answers["interest"]["selected"] == []
-    assert result.answers["interest"]["custom"] == "我更想先学后端"
-    assert result.answers["interest"]["text"] == "自定义：我更想先学后端"
+    # Single-select stays mutually exclusive: the custom answer wins, the preset
+    # option is dropped — the model never gets two answers for one question.
+    assert result.answers["risk"]["selected"] == []
+    assert result.answers["risk"]["custom"] == "my own view"
+    assert result.answers["risk"]["text"] == "自定义：my own view"
 
 
 @pytest.mark.asyncio
 async def test_user_question_cancel_returns_unanswered(monkeypatch):
-    async def fake_select(self, title, choices, *args, **kwargs):
+    async def fake_wizard(self, specs):
         return None
 
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",

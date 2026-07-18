@@ -1,17 +1,25 @@
 from __future__ import annotations
 
+import asyncio
 from os import terminal_size
 from types import SimpleNamespace
 
 import pytest
 from prompt_toolkit.input import DummyInput
+from prompt_toolkit.input.defaults import create_pipe_input
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.output import DummyOutput
 
 from austere.app.session import SessionStatus
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet
 from austere.tui import adapter as v2_adapter
 from austere.tui.adapter import TerminalAdapter, _context_status_fragments
-from austere.tui.prompt import PROMPT_STYLE, _build_multi_select_app, _build_select_app, create_input_history
+from austere.tui.prompt import (
+    PROMPT_STYLE,
+    _build_question_wizard_app,
+    _build_select_app,
+    create_input_history,
+)
 from austere.tui.theme import PALETTE
 
 
@@ -230,21 +238,6 @@ def test_select_prompt_can_start_with_leading_blank():
     assert text.startswith("\n  answer drink\n")
 
 
-def test_multi_select_prompt_can_start_with_leading_blank():
-    app = _build_multi_select_app(
-        "answer work",
-        [("focus", "1 Focus"), ("done", "完成选择")],
-        done_value="done",
-        leading_blank=True,
-        input=DummyInput(),
-        output=DummyOutput(),
-    )
-
-    fragments = app.layout.container.content.text()
-    text = "".join(fragment for _style, fragment in fragments)
-    assert text.startswith("\n  answer work\n")
-
-
 def test_select_prompt_app_window_uses_menu_style():
     app = _build_select_app(
         "select an action",
@@ -306,26 +299,6 @@ def test_select_prompt_without_auto_toggle_does_not_bind_shift_tab():
     assert ("s-tab",) not in keys
 
 
-def test_multi_select_prompt_binds_space_and_escape():
-    app = _build_multi_select_app(
-        "answer verify",
-        [
-            ("unit", "Unit tests"),
-            ("integration", "Integration tests"),
-            ("__done__", "完成选择"),
-        ],
-        done_value="__done__",
-        input=DummyInput(),
-        output=DummyOutput(),
-    )
-
-    assert app.layout.container.style == "class:menu"
-    keys = [binding.keys for binding in app.key_bindings.bindings]
-    assert (" ",) in keys
-    assert ("c-m",) in keys
-    assert ("escape",) in keys
-
-
 def test_select_prompt_binds_digit_shortcuts_for_each_choice():
     app = _build_select_app(
         "answer drink",
@@ -359,28 +332,6 @@ def test_select_prompt_digit_confirms_choice_directly():
     assert captured["result"] == "tea"
 
 
-def test_multi_select_digit_toggles_and_done_digit_confirms():
-    app = _build_multi_select_app(
-        "answer verify",
-        [("unit", "1 Unit"), ("integration", "2 Integration"), ("__done__", "3 完成选择")],
-        done_value="__done__",
-        input=DummyInput(),
-        output=DummyOutput(),
-    )
-    bindings = {binding.keys: binding for binding in app.key_bindings.bindings}
-    toggle_event = SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None))
-    bindings[("1",)].handler(toggle_event)
-    bindings[("2",)].handler(toggle_event)
-    bindings[("2",)].handler(toggle_event)  # second press un-toggles
-
-    captured: dict[str, object] = {}
-    bindings[("3",)].handler(
-        SimpleNamespace(app=SimpleNamespace(exit=lambda *, result: captured.update(result=result)))
-    )
-
-    assert captured["result"] == ["unit"]
-
-
 def test_select_prompt_can_hide_hint_text():
     app = _build_select_app(
         "answer color",
@@ -393,6 +344,159 @@ def test_select_prompt_can_hide_hint_text():
     fragments = app.layout.container.content.text()
     text = "".join(fragment for _style, fragment in fragments)
     assert "Enter confirm" not in text
+
+
+# ── ask_user_question live wizard ────────────────────────────────────────────
+
+_WIZARD_VIEW = [
+    {"title": "Risk?", "why": "", "multiple": False, "options": [("low", "Low"), ("fast", "Fast")]},
+    {"title": "Verify?", "why": "ctx", "multiple": True, "options": [("unit", "Unit"), ("integ", "Integ")]},
+]
+
+
+async def _drive_wizard(view, keys: str):
+    with create_pipe_input() as inp:
+        inp.send_text(keys)
+        app = _build_question_wizard_app(view, input=inp, output=DummyOutput())
+        return await asyncio.wait_for(app.run_async(), timeout=5)
+
+
+def _wizard_lines(app):
+    return "".join(t for _s, t in app.layout.container.content.text()).split("\n")
+
+
+def test_wizard_renders_rule_progress_title_and_neutral_styles():
+    app = _build_question_wizard_app(_WIZARD_VIEW, input=DummyInput(), output=DummyOutput())
+    fragments = app.layout.container.content.text()
+    text = "".join(fragment for _style, fragment in fragments)
+    styles = {style for style, _text in fragments}
+    # Progress dots + count on the left, the Submit affordance on the right, the
+    # free-text row, and question switching are all present.
+    assert "●" in text and "○" in text
+    assert "1/2" in text
+    assert "Risk?" in text
+    assert "输入你的看法" in text
+    assert "提交" in text
+    assert "←→ 切题" in text
+    # Plain gray/white palette only — the rule plus wizard.* classes, nothing
+    # from the accent (menu.*) menu.
+    allowed = {"", "class:rule"} | {f"class:wizard.{name}" for name in ("active", "item", "title", "hint")}
+    assert styles <= allowed
+
+
+def test_wizard_top_rule_is_indented_two_cols_each_side():
+    app = _build_question_wizard_app(_WIZARD_VIEW, input=DummyInput(), output=DummyOutput())
+    rule = _wizard_lines(app)[0]
+    # 2-space indent on the left; the dashes stop short of the right edge too
+    # (default width 80 → 76 dashes → a 78-col line, leaving 2 on the right).
+    assert rule.startswith("  ─") and rule.endswith("─")
+    assert 2 < len(rule) <= 78
+
+
+def test_wizard_submit_step_pins_submit_right_and_lists_questions():
+    app = _build_question_wizard_app(_WIZARD_VIEW, input=DummyInput(), output=DummyOutput())
+    kb = {binding.keys: binding for binding in app.key_bindings.bindings}
+    ev = SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None))
+    kb[("right",)].handler(ev)
+    kb[("right",)].handler(ev)  # step past both questions onto the submit step
+    lines = _wizard_lines(app)
+    progress = lines[1]  # line 0 is the rule; the progress row sits right below
+    # Submit sits at the far right of the progress row (lots of padding).
+    assert progress.rstrip().endswith("提交 submit")
+    assert progress.index("提交") > 40
+    assert "确认提交" in "\n".join(lines)
+    assert "1. Risk?" in "\n".join(lines) and "2. Verify?" in "\n".join(lines)
+
+
+@pytest.mark.asyncio
+async def test_wizard_single_select_picks_and_auto_advances():
+    single = [{"title": "Pick", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]}]
+    # A single-select pick advances to the next step (here the submit step);
+    # Enter there finishes.
+    assert await _drive_wizard(single, "1\r") == [(["a"], "")]
+
+
+@pytest.mark.asyncio
+async def test_wizard_single_arrows_then_enter_picks_and_advances():
+    single = [{"title": "Pick", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]}]
+    # ↓ highlights the second option; Enter picks it AND advances to submit; a
+    # second Enter finishes.
+    assert await _drive_wizard(single, "\x1b[B\r\r") == [(["b"], "")]
+
+
+@pytest.mark.asyncio
+async def test_wizard_left_right_switch_questions_and_preserve_answers():
+    # q1 digit 1 selects "low" and auto-advances to q2 (multi); digit 1 checks
+    # "unit"; → to the submit step; Enter finishes. Both answers preserved.
+    assert await _drive_wizard(_WIZARD_VIEW, "11\x1b[C\r") == [(["low"], ""), (["unit"], "")]
+
+
+@pytest.mark.asyncio
+async def test_wizard_multi_next_row_advances_via_enter():
+    multi = [{"title": "V", "why": "", "multiple": True, "options": [("unit", "U"), ("integ", "I")]}]
+    # digit 1 toggles "unit"; the "next" row (digit 4) advances to submit; Enter
+    # finishes. Enter never advances a multi question except on that row.
+    assert await _drive_wizard(multi, "14\r") == [(["unit"], "")]
+    # ↓×3 lands on the next row, Enter advances, Enter submits.
+    assert await _drive_wizard(multi, "1\x1b[B\x1b[B\x1b[B\r\r") == [(["unit"], "")]
+
+
+@pytest.mark.asyncio
+async def test_wizard_submit_blocked_until_all_answered():
+    view = [
+        {"title": "A?", "why": "", "multiple": True, "options": [("x", "X"), ("y", "Y")]},
+        {"title": "B?", "why": "", "multiple": True, "options": [("p", "P"), ("q", "Q")]},
+    ]
+    # → → to submit and Enter is blocked (both empty). ← ← back to q1, check x,
+    # → q2 check p, → submit, Enter → done.
+    keys = "\x1b[C\x1b[C\r\x1b[D\x1b[D1\x1b[C1\x1b[C\r"
+    assert await _drive_wizard(view, keys) == [(["x"], ""), (["p"], "")]
+
+
+@pytest.mark.asyncio
+async def test_wizard_inline_custom_text_becomes_the_answer():
+    single = [{"title": "Pick", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]}]
+    # "3" opens the inline editor (the custom row); the text is typed and Enter
+    # commits it (staying on the question). → to submit, Enter finishes.
+    assert await _drive_wizard(single, "3note here\r\x1b[C\r") == [([], "note here")]
+
+
+@pytest.mark.asyncio
+async def test_wizard_single_select_and_custom_are_mutually_exclusive():
+    single = [{"title": "Pick", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]}]
+    # Pick 'a' (auto-advances to submit), ← back, ↓↓ to the custom row, type
+    # "note", commit, → submit, Enter — the custom answer replaces the pick.
+    assert await _drive_wizard(single, "1\x1b[D\x1b[B\x1b[B\rnote\r\x1b[C\r") == [([], "note")]
+    # Reverse order: custom first, then pick 'a' — the pick wins and clears the
+    # custom text, so the question never returns both.
+    assert await _drive_wizard(single, "\x1b[B\x1b[B\rnote\r1\r") == [(["a"], "")]
+
+
+@pytest.mark.asyncio
+async def test_wizard_multi_select_keeps_option_and_custom_together():
+    multi = [{"title": "V", "why": "", "multiple": True, "options": [("u", "U"), ("i", "I")]}]
+    # Multi-select custom is additive — the option AND the custom both return.
+    assert await _drive_wizard(multi, "1\x1b[B\x1b[B\rx\r\x1b[B\r\r") == [(["u"], "x")]
+
+
+def test_wizard_inline_editor_stays_on_the_custom_row():
+    view = [{"title": "Q", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]}]
+    app = _build_question_wizard_app(view, input=DummyInput(), output=DummyOutput())
+    kb = {binding.keys: binding for binding in app.key_bindings.bindings}
+    ev = SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None))
+    kb[("3",)].handler(ev)  # open the editor on the custom row
+    for ch in "note":
+        kb[(Keys.Any,)].handler(SimpleNamespace(app=ev.app, data=ch))
+    # The typed text edits in place on the "输入你的看法" row itself — there is
+    # no separate editor line below it.
+    row = next(line for line in _wizard_lines(app) if "输入你的看法" in line)
+    assert "note▌" in row
+
+
+@pytest.mark.asyncio
+async def test_wizard_cancel_returns_none():
+    single = [{"title": "Pick", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]}]
+    assert await _drive_wizard(single, "\x03") is None
 
 
 # ── persistent input history hardening ───────────────────────────────────────

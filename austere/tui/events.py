@@ -478,6 +478,13 @@ def _on_tool_denied(event: Event) -> None:
     if _consume_suppressed_denied_trace(name, payload.get("arguments", {})):
         # A canceled approval already printed "… · canceled" on the call head.
         return
+    # A renderer may claim the denial with its own block (ask_user_question
+    # renders a red ⏺ head + the reason under a ⎿ branch).
+    renderer = get_renderer(name)
+    denied = renderer.render_denied(ToolRenderContext.from_payload({**payload, "status": "denied"}))
+    if denied is not None:
+        _print_tool_renderable(denied, bullet_style="danger")
+        return
     # One compact line; the boilerplate "User denied execution of tool …"
     # framing collapses to its Reason tail — the call block above already
     # carries what was denied.

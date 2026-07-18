@@ -11,14 +11,18 @@ from collections.abc import Callable
 from pathlib import Path
 
 from prompt_toolkit.application import Application
+from prompt_toolkit.application.current import get_app
 from prompt_toolkit.completion import Completer, WordCompleter
+from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import AnyFormattedText, to_formatted_text
 from prompt_toolkit.history import FileHistory, History, InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import Layout
 from prompt_toolkit.layout.containers import Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.styles import Style
+from prompt_toolkit.utils import get_cwidth
 
 from austere.tui.theme import GLYPHS, PALETTE
 
@@ -108,6 +112,12 @@ PROMPT_STYLE = Style.from_dict(
         "menu.item": "ansiwhite bold bg:default noreverse noinherit",
         "menu.marker": f"{PALETTE['accent']} bold bg:default noreverse noinherit",
         "menu.hint": f"{PALETTE['accent']} bg:default noreverse noinherit",
+        # ask_user_question wizard: a plain gray/white scheme (no accent orange).
+        # Focused row / title / current step read white; everything else is gray.
+        "wizard.title": "ansiwhite bold bg:default noreverse noinherit",
+        "wizard.active": "ansiwhite bold bg:default noreverse noinherit",
+        "wizard.item": f"{PALETTE['muted']} bg:default noreverse noinherit",
+        "wizard.hint": f"{PALETTE['muted']} bg:default noreverse noinherit",
         "selected": f"{PALETTE['accent']} bold bg:default noreverse noinherit",
         "toolbar.key": f"{PALETTE['accent']} bold",
         "toolbar.value": "ansiwhite bold",
@@ -268,110 +278,304 @@ def _build_select_app(
     )
 
 
-def _build_multi_select_app(
-    title: str,
-    choices: list[tuple[str, str]],
-    default_selected: set[str] | None = None,
+def _build_question_wizard_app(
+    questions: list[dict],
     *,
-    done_value: str | None = None,
     erase_when_done: bool = True,
-    show_hint: bool = True,
-    leading_blank: bool = False,
     input=None,
     output=None,
-) -> Application[list[str] | None]:
-    selected_index = 0
-    checked = set(default_selected or set())
-    values = [value for value, _label in choices]
-    digit_count = min(len(choices), 9)
-    kb = KeyBindings()
+) -> Application[list[tuple[list[str], str]] | None]:
+    """A single live wizard spanning every ask_user_question question.
+
+    ``questions`` are presentational view structs, one per question::
+
+        {"title": str, "why": str, "multiple": bool, "options": [(id, label), ...]}
+
+    ↑↓ move the option cursor, ←→ switch questions (answers are preserved),
+    digits quick-pick, Space toggles a multi-select option, and the last row
+    ("输入你的看法") opens an inline editor for a free-text answer. Enter
+    advances (single-select also records the highlighted option); on the last
+    question Enter submits — but only once every question is answered,
+    otherwise a warning points back at the first gap. The whole region erases
+    on exit, so nothing but the caller's one-line summary reaches scrollback.
+
+    Returns per-question ``(selected_ids, custom_text)`` in question order, or
+    ``None`` if the user cancels. Building the structured answer/text is left
+    to the caller so option id/label formatting stays in one place.
+    """
+    total = len(questions)
+    cursors = [0] * total
+    singles: list[str | None] = [None] * total
+    checkeds: list[set[str]] = [set() for _ in range(total)]
+    customs: list[str] = [""] * total
+    st = {"q": 0, "editing": False, "warn": False, "buf": ""}
+
+    # A wizard has `total` question steps plus a final submit step (index
+    # `total`). ←→ moves between steps; the submit step is the rightmost item on
+    # the progress row and finishes the whole wizard. Single-select advances on
+    # the pick itself; multi-select adds an explicit "next" row for that.
+    submit_step = total
+
+    def custom_row(qi: int) -> int:
+        return len(questions[qi]["options"])
+
+    def next_row(qi: int) -> int | None:
+        return len(questions[qi]["options"]) + 1 if questions[qi]["multiple"] else None
+
+    def row_count(qi: int) -> int:
+        return len(questions[qi]["options"]) + (2 if questions[qi]["multiple"] else 1)
+
+    def answered(qi: int) -> bool:
+        if customs[qi].strip():
+            return True
+        if questions[qi]["multiple"]:
+            return bool(checkeds[qi])
+        return singles[qi] is not None
+
+    def first_unanswered() -> int | None:
+        return next((i for i in range(total) if not answered(i)), None)
+
+    def collect() -> list[tuple[list[str], str]]:
+        result: list[tuple[list[str], str]] = []
+        for i, question in enumerate(questions):
+            if question["multiple"]:
+                ids = [oid for oid, _label in question["options"] if oid in checkeds[i]]
+            else:
+                ids = [singles[i]] if singles[i] is not None else []
+            result.append((ids, customs[i].strip()))
+        return result
+
+    def goto(qi: int) -> None:
+        st["q"] = qi % (total + 1)  # wrap across questions + the submit step
+        st["warn"] = False
+
+    def try_submit(event) -> None:
+        if first_unanswered() is None:
+            event.app.exit(result=collect())
+            return
+        st["warn"] = True
+        event.app.invalidate()
+
+    def open_editor(event) -> None:
+        st["editing"] = True
+        st["buf"] = customs[st["q"]]
+        event.app.invalidate()
+
+    def _clip(text: str, width: int) -> str:
+        return text if len(text) <= width else text[: width - 1] + "…"
+
+    def _marker(active: bool) -> tuple[str, str]:
+        if active:
+            return ("class:wizard.active", f"  {GLYPHS['menu_cursor']} ")
+        return ("class:wizard.item", "    ")
+
+    def _width() -> int:
+        try:
+            return get_app().output.get_size().columns
+        except Exception:
+            return 80
+
+    def _progress_row() -> list[tuple[str, str]]:
+        # Question dots on the left; the Submit step pinned to the far right.
+        on_submit = st["q"] == submit_step
+        frags: list[tuple[str, str]] = [("class:wizard.item", "  ")]
+        plain = "  "
+        for i in range(total):
+            active = st["q"] == i
+            dot = "●" if active else "○"
+            frags.append(("class:wizard.active" if active else "class:wizard.item", dot))
+            frags.append(("class:wizard.item", " "))
+            plain += dot + " "
+        if not on_submit:
+            count = f"  {st['q'] + 1}/{total}"
+            frags.append(("class:wizard.item", count))
+            plain += count
+        label = "提交 submit"
+        pad = max(3, _width() - get_cwidth(plain) - get_cwidth(label) - 2)
+        frags.append(("class:wizard.item", " " * pad))
+        frags.append(("class:wizard.active" if on_submit else "class:wizard.item", label))
+        frags.append(("", "\n\n"))
+        return frags
 
     def get_fragments() -> AnyFormattedText:
-        fragments: list[tuple[str, str]] = []
-        if leading_blank:
-            fragments.append(("", "\n"))
-        fragments.extend(
-            [
-                ("class:menu.title", f"  {title}\n"),
-                ("", "\n"),
-            ]
-        )
-        for i, (value, label) in enumerate(choices):
-            mark = "✓" if value == done_value else "☑" if value in checked else "☐"
-            if i == selected_index:
-                fragments.append(("class:menu.marker", f"  {GLYPHS['menu_cursor']} "))
-                fragments.append(("class:menu.selected", f" {mark} {label} "))
-            else:
-                fragments.append(("class:muted", "    "))
-                fragments.append(("class:menu.item", f" {mark} {label} "))
-            fragments.append(("", "\n"))
-        if show_hint:
-            fragments.append(("", "\n"))
-            toggle_keys = f"Space/1-{digit_count}" if digit_count > 1 else "Space"
-            fragments.append(
-                (
-                    "class:menu.hint",
-                    f"  ↑↓ select · Enter toggle/done · {toggle_keys} toggle · Esc cancel",
+        # A rule brackets the top of the live region (indented 2 cols each side),
+        # with the progress row directly beneath it — no blank line between.
+        dashes = "─" * max(0, _width() - 4)
+        frags: list[tuple[str, str]] = [("class:rule", f"  {dashes}\n")]
+        frags.extend(_progress_row())
+        if st["q"] == submit_step:
+            frags.append(("class:wizard.title", "  确认提交\n\n"))
+            for i, question in enumerate(questions):
+                done = answered(i)
+                frags.append(
+                    (
+                        "class:wizard.active" if done else "class:wizard.item",
+                        f"  {'✓' if done else '○'} {i + 1}. {question['title'] or 'answer question'}\n",
+                    )
                 )
-            )
-        return fragments
+            frags.append(("", "\n"))
+            if st["warn"] and first_unanswered() is not None:
+                gap = first_unanswered()
+                frags.append(("class:wizard.active", f"  ⚠ 还有第 {gap + 1} 题未作答 · ←→ 去补全"))
+                return frags
+            frags.append(("class:wizard.hint", "  Enter 提交 · ←→ 返回修改 · Esc 取消"))
+            return frags
 
-    control = FormattedTextControl(get_fragments, focusable=True)
-
-    @kb.add("up")
-    @kb.add("k")
-    def _up(event):
-        nonlocal selected_index
-        selected_index = (selected_index - 1) % len(choices)
-        event.app.invalidate()
-
-    @kb.add("down")
-    @kb.add("j")
-    def _down(event):
-        nonlocal selected_index
-        selected_index = (selected_index + 1) % len(choices)
-        event.app.invalidate()
-
-    def _toggle_index(event, index: int) -> None:
-        nonlocal selected_index
-        selected_index = index
-        value = values[index]
-        if value != done_value:
-            if value in checked:
-                checked.remove(value)
+        qi = st["q"]
+        question = questions[qi]
+        options = question["options"]
+        cur = cursors[qi]
+        frags.append(("class:wizard.title", f"  {question['title'] or 'answer question'}"))
+        if question["multiple"]:
+            frags.append(("class:wizard.item", "  多选"))
+        if question["why"]:
+            frags.append(("class:wizard.item", f"  ·  {question['why']}"))
+        frags.append(("", "\n\n"))
+        for i, (oid, label) in enumerate(options):
+            active = i == cur
+            if question["multiple"]:
+                mark = "☑" if oid in checkeds[qi] else "☐"
             else:
-                checked.add(value)
+                mark = "◉" if singles[qi] == oid else "○"
+            frags.append(_marker(active))
+            frags.append(("class:wizard.active" if active else "class:wizard.item", f" {i + 1} {mark} {label} "))
+            frags.append(("", "\n"))
+        n = len(options)
+        active = cur == n
+        style = "class:wizard.active" if active else "class:wizard.item"
+        frags.append(_marker(active))
+        if st["editing"] and active:
+            # Edit in place, right on the row — no separate line below it.
+            frags.append(("class:wizard.active", f" {n + 1} 输入你的看法：{st['buf']}▌"))
+        elif customs[qi]:
+            frags.append((style, f" {n + 1} 输入你的看法 · {_clip(customs[qi], 40)} "))
+        else:
+            frags.append((style, f" {n + 1} 输入你的看法 "))
+        frags.append(("", "\n"))
+        if question["multiple"]:
+            # A dedicated "next" row — Enter here advances to the next step.
+            next_active = cur == n + 1
+            frags.append(_marker(next_active))
+            frags.append(("class:wizard.active" if next_active else "class:wizard.item", f" {n + 2} 下一题 next "))
+            frags.append(("", "\n"))
+        frags.append(("", "\n"))
+        if st["editing"]:
+            parts = ["Enter 确认输入", "Esc 放弃"]
+        elif question["multiple"]:
+            parts = ["↑↓ 选项", "Space/Enter 勾选", "next 下一题", "←→ 切题", "Esc 取消"]
+        else:
+            parts = ["↑↓ 选项", "Enter 选择并下一题", "←→ 切题", "Esc 取消"]
+        frags.append(("class:wizard.hint", "  " + " · ".join(parts)))
+        return frags
+
+    not_editing = Condition(lambda: not st["editing"])
+    is_editing = Condition(lambda: st["editing"])
+    kb = KeyBindings()
+
+    @kb.add("up", filter=not_editing)
+    @kb.add("k", filter=not_editing)
+    def _up(event):
+        qi = st["q"]
+        if qi == submit_step:
+            return
+        cursors[qi] = (cursors[qi] - 1) % row_count(qi)
         event.app.invalidate()
 
-    def _confirm_result(event) -> None:
-        event.app.exit(result=[value for value in values if value in checked])
-
-    @kb.add(" ")
-    def _toggle(event):
-        _toggle_index(event, selected_index)
-
-    @kb.add("enter")
-    def _confirm(event):
-        if values[selected_index] == done_value:
-            _confirm_result(event)
+    @kb.add("down", filter=not_editing)
+    @kb.add("j", filter=not_editing)
+    def _down(event):
+        qi = st["q"]
+        if qi == submit_step:
             return
-        _toggle_index(event, selected_index)
+        cursors[qi] = (cursors[qi] + 1) % row_count(qi)
+        event.app.invalidate()
 
-    # Digit keys toggle the numbered option; the done row's digit confirms.
-    for digit_index in range(digit_count):
+    @kb.add("left", filter=not_editing)
+    @kb.add("h", filter=not_editing)
+    def _prev(event):
+        goto(st["q"] - 1)
+        event.app.invalidate()
 
-        @kb.add(str(digit_index + 1))
-        def _pick(event, index=digit_index):
-            if values[index] == done_value:
-                _confirm_result(event)
+    @kb.add("right", filter=not_editing)
+    @kb.add("l", filter=not_editing)
+    def _next(event):
+        goto(st["q"] + 1)
+        event.app.invalidate()
+
+    def _activate(event, qi: int) -> None:
+        # Act on the current question row. Single-select picks and advances to
+        # the next step; multi-select toggles, or advances via its "next" row.
+        cur = cursors[qi]
+        if cur == custom_row(qi):
+            open_editor(event)
+            return
+        if questions[qi]["multiple"]:
+            if cur == next_row(qi):
+                goto(qi + 1)
+            else:
+                checkeds[qi] ^= {questions[qi]["options"][cur][0]}
+        else:
+            # Single-select: an explicit pick is THE answer — drop any custom
+            # text so the question never returns both (ambiguous for the model).
+            singles[qi] = questions[qi]["options"][cur][0]
+            customs[qi] = ""
+            goto(qi + 1)
+        event.app.invalidate()
+
+    @kb.add("enter", filter=not_editing)
+    @kb.add(" ", filter=not_editing)
+    def _confirm(event):
+        if st["q"] == submit_step:
+            try_submit(event)
+        else:
+            _activate(event, st["q"])
+
+    for digit in range(1, 10):
+
+        @kb.add(str(digit), filter=not_editing)
+        def _pick(event, digit=digit):
+            qi = st["q"]
+            if qi == submit_step:
                 return
-            _toggle_index(event, index)
+            if digit <= row_count(qi):
+                cursors[qi] = digit - 1
+                _activate(event, qi)
 
-    @kb.add("c-c")
-    @kb.add("escape")
+    @kb.add("c-c", filter=not_editing)
+    @kb.add("escape", filter=not_editing)
     def _cancel(event):
         event.app.exit(result=None)
 
+    # ── inline free-text editor (self-managed, no Buffer) ────────────────────
+    @kb.add("enter", filter=is_editing, eager=True)
+    def _commit(event):
+        qi = st["q"]
+        customs[qi] = st["buf"].strip()
+        # Single-select is mutually exclusive: a custom answer replaces any
+        # previously picked option (never return both).
+        if customs[qi] and not questions[qi]["multiple"]:
+            singles[qi] = None
+        st["editing"] = False
+        event.app.invalidate()
+
+    @kb.add("escape", filter=is_editing, eager=True)
+    @kb.add("c-c", filter=is_editing, eager=True)
+    def _discard(event):
+        st["editing"] = False
+        event.app.invalidate()
+
+    @kb.add("backspace", filter=is_editing, eager=True)
+    def _backspace(event):
+        st["buf"] = st["buf"][:-1]
+        event.app.invalidate()
+
+    @kb.add(Keys.Any, filter=is_editing, eager=True)
+    def _type(event):
+        if event.data and event.data.isprintable():
+            st["buf"] += event.data
+            event.app.invalidate()
+
+    control = FormattedTextControl(get_fragments, focusable=True)
     return Application(
         layout=Layout(Window(content=control, always_hide_cursor=True, style="class:menu")),
         key_bindings=kb,
