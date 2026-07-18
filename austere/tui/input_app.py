@@ -41,6 +41,9 @@ from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import CompletionsMenu
 
+from austere.app.attachments import AttachmentSpec, PromptSubmission, validate_attachment_spec
+from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
+from austere.tui.clipboard import EMPTY_CLIPBOARD_HINT, read_clipboard
 from austere.tui.prompt import PROMPT_STYLE, V2CommandCompleter, create_input_history
 from austere.tui.theme import GLYPHS
 
@@ -59,10 +62,13 @@ class ReplInputController:
         exec_region: Callable[[], AnyFormattedText],
         cycle_approval_mode: Callable[[], object],
         is_turn_active: Callable[[], bool] | None = None,
+        notify: Callable[[str, bool], None] | None = None,
     ) -> None:
-        # Pending type-ahead lines awaiting the next turn. A plain list (not a
-        # Queue) so the box can display them and Esc can retract the last one.
-        self._pending: list[str] = []
+        # Pending type-ahead submissions awaiting the next turn. A plain list
+        # (not a Queue) so the box can display them and Esc can retract the
+        # last one. Each entry carries its own attachments — with type-ahead a
+        # paste must bind to the message being typed, not "the next turn".
+        self._pending: list[PromptSubmission] = []
         self._item_event = asyncio.Event()
         self._interrupt_pending = False
         self.stop_event = asyncio.Event()
@@ -70,6 +76,19 @@ class ReplInputController:
         self._exec_region = exec_region
         self._cycle_approval_mode = cycle_approval_mode
         self._is_turn_active = is_turn_active
+        # Paste feedback channel (message, is_error); wired to the transcript
+        # printers by the adapter, a no-op in tests/headless.
+        self._notify = notify or (lambda message, error: None)
+        # Draft attachments pasted into the buffer, keyed by their placeholder
+        # token ("[image #N]"). The counter is session-monotonic so tokens from
+        # different queued messages never collide.
+        self._draft_attachments: dict[str, AttachmentSpec] = {}
+        self._image_counter = 0
+        # Buffer generation: bumped whenever the draft the user was composing
+        # ends (submit, Ctrl+C reset, Ctrl+L clear). An async clipboard read
+        # that finishes after the draft it was started in is discarded instead
+        # of leaking its placeholder into the NEXT message's buffer.
+        self._buffer_epoch = 0
         self._buffer = Buffer(
             multiline=False,
             completer=V2CommandCompleter(),
@@ -123,7 +142,7 @@ class ReplInputController:
 
     # ── PromptIO bridge ──────────────────────────────────────────────────────
 
-    async def next_submission(self) -> str:
+    async def next_submission(self) -> PromptSubmission:
         while True:
             if self._interrupt_pending:
                 self._interrupt_pending = False
@@ -131,11 +150,11 @@ class ReplInputController:
                 self._interrupt = None
                 raise exc
             if self._pending:
-                text = self._pending.pop(0)
+                submission = self._pending.pop(0)
                 if not self._pending:
                     self._item_event.clear()
                 self.invalidate()
-                return text
+                return submission
             self._item_event.clear()
             await self._item_event.wait()
 
@@ -167,8 +186,10 @@ class ReplInputController:
         if callable(invalidate):
             invalidate()
 
-    def _submit(self, text: str) -> None:
-        self._pending.append(text)
+    def _submit(self, submission: PromptSubmission | str) -> None:
+        if isinstance(submission, str):
+            submission = PromptSubmission(text=submission)
+        self._pending.append(submission)
         self._item_event.set()
         self.invalidate()
 
@@ -181,9 +202,63 @@ class ReplInputController:
         self._item_event.set()
 
     def pending(self) -> list[str]:
-        return list(self._pending)
+        return [submission.text for submission in self._pending]
 
     # ── internals ────────────────────────────────────────────────────────────
+
+    async def _paste_from_clipboard(self) -> None:
+        """Ctrl+V: attach a clipboard image (or fall back to file / plain text).
+
+        An image (bitmap, or an image file reference) becomes a draft
+        attachment represented by an inline "[image #N]" placeholder; the spec
+        binds to this message at accept time. Plain text pastes as text.
+        """
+        epoch = self._buffer_epoch
+        content = await asyncio.to_thread(read_clipboard)
+        if self._buffer_epoch != epoch:
+            # The draft this paste was aimed at is gone (submitted or cleared
+            # while the clipboard was being read); inserting now would bind the
+            # content to the WRONG message. Drop it and ask for a re-paste.
+            self._notify("clipboard paste discarded — input changed while reading; press Ctrl+V again", False)
+            return
+        if content.kind == "image":
+            data = content.data or b""
+            if not data:
+                self._notify(EMPTY_CLIPBOARD_HINT, False)
+                return
+            if len(data) > MAX_IMAGE_ATTACHMENT_BYTES:
+                self._notify(
+                    f"clipboard image exceeds maximum size of {MAX_IMAGE_ATTACHMENT_BYTES} bytes",
+                    True,
+                )
+                return
+            self._image_counter += 1
+            spec = AttachmentSpec(
+                data=data,
+                kind="image",
+                mime_type=content.mime_type or "image/png",
+                name=f"clipboard-image-{self._image_counter}.png",
+            )
+            self._insert_attachment_placeholder(spec)
+            return
+        if content.kind == "file":
+            try:
+                spec = validate_attachment_spec(AttachmentSpec(path=content.path))
+            except (FileNotFoundError, ValueError) as exc:
+                self._notify(str(exc), True)
+                return
+            self._image_counter += 1
+            self._insert_attachment_placeholder(spec)
+            return
+        if content.kind == "text":
+            self._buffer.insert_text(content.text)
+            return
+        self._notify(EMPTY_CLIPBOARD_HINT, False)
+
+    def _insert_attachment_placeholder(self, spec: AttachmentSpec) -> None:
+        token = f"[image #{self._image_counter}]"
+        self._draft_attachments[token] = spec
+        self._buffer.insert_text(f"{token} ")
 
     async def _run_loop(self) -> None:
         while not self._closed:
@@ -202,8 +277,25 @@ class ReplInputController:
     def _accept(self, buff: Buffer) -> bool:
         # Ignore empty / whitespace-only input: Enter on a blank box is a no-op.
         if buff.text.strip():
-            self._submit(buff.text)
+            self._buffer_epoch += 1  # this draft is done; in-flight pastes miss it
+            self._submit(self._build_submission(buff.text))
         return False  # clear the buffer after accepting
+
+    def _build_submission(self, text: str) -> PromptSubmission:
+        """Bind draft attachments whose placeholder is still present in the text.
+
+        Placeholders the user deleted mean "drop that attachment"; either way
+        every draft is consumed here — the buffer is cleared after accept, so
+        no token can survive into the next message.
+        """
+        found: list[tuple[int, AttachmentSpec]] = []
+        for token, spec in self._draft_attachments.items():
+            index = text.find(token)
+            if index >= 0:
+                found.append((index, spec))
+        self._draft_attachments.clear()
+        found.sort(key=lambda item: item[0])
+        return PromptSubmission(text=text, attachments=tuple(spec for _index, spec in found))
 
     def _pending_fragments(self):
         fragments: list[tuple[str, str]] = []
@@ -212,7 +304,7 @@ class ReplInputController:
                 fragments.append(("", "\n"))
             fragments.append(("", "  "))
             fragments.append(("class:pending.marker", "> "))
-            fragments.append(("class:pending", item))
+            fragments.append(("class:pending", item.text))
         return fragments
 
     def _line_prefix(self, line_number: int, wrap_count: int):
@@ -296,12 +388,25 @@ class ReplInputController:
 
         @kb.add("c-l")
         def _clear_input(event):
+            self._buffer_epoch += 1  # cleared draft; in-flight pastes miss it
+            # The abandoned draft's pasted images die with it — a re-typed or
+            # history-recalled "[image #N]" must never re-bind them.
+            self._draft_attachments.clear()
             self._buffer.reset()
             event.app.invalidate()
 
         @kb.add("c-j")
         def _insert_newline(event):
             self._buffer.insert_text("\n")
+
+        @kb.add("c-v")
+        async def _paste(event):
+            # Async handler: the clipboard read shells out to an OS utility, so
+            # it runs in a thread and never blocks the UI event loop. Terminal
+            # paste (Cmd+V / bracketed paste) never emits a c-v key event, so
+            # this binding cannot shadow it.
+            await self._paste_from_clipboard()
+            event.app.invalidate()
 
         @kb.add("escape")
         def _stop(event):
@@ -329,6 +434,8 @@ class ReplInputController:
                 return
             exc = EOFError() if key == "c-d" else KeyboardInterrupt()
             self._signal_interrupt(exc)
+            self._buffer_epoch += 1  # cleared draft; in-flight pastes miss it
+            self._draft_attachments.clear()  # abandoned pastes die with the draft
             self._buffer.reset()  # clear the half-typed line (bash-like Ctrl-C)
             # Exit this app run; the loop re-runs it (a fresh prompt) because
             # _active stays set, so the prompt survives even if the REPL continues.

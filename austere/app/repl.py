@@ -11,7 +11,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Protocol
 
-from austere.app.attachments import AttachmentInput, AttachmentSpec, validate_attachment_spec
+from austere.app.attachments import AttachmentInput, AttachmentSpec, PromptSubmission, validate_attachment_spec
 from austere.app.factory import InMemoryRunStore
 from austere.app.session import AgentSession, SessionCommandResult, SessionStatus, StopSignal
 from austere.app.views import (
@@ -30,6 +30,14 @@ from austere.core.llm.retry import LLMRetryExhaustedError
 
 class ReplUI(Protocol):
     async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False) -> str: ...
+
+    async def read_submission(self, *, allow_rollback_shortcut: bool = False) -> PromptSubmission:
+        """Read the primary turn prompt with its bound attachments.
+
+        Implementations without a native attachment channel can delegate:
+        wrap ``await self.read_prompt(...)`` in ``PromptSubmission(text=...)``.
+        """
+        ...
     async def wait_for_stop_signal(self) -> StopSignal: ...
     async def select_run(self, view: RunsView) -> str | None: ...
     async def select_checkpoint(self, view: CheckpointsView) -> str | None: ...
@@ -60,12 +68,21 @@ async def repl_v2(
     while True:
         try:
             _refresh_context_status(session, repl_ui)
-            user_input = (await repl_ui.read_prompt(allow_rollback_shortcut=True)).strip()
+            submission = await repl_ui.read_submission(allow_rollback_shortcut=True)
         except (EOFError, KeyboardInterrupt):
             _print_exit_resume_hint(session, repl_ui)
             return
 
+        user_input = submission.text.strip()
+        # Attachments pasted into the input box bind to this submission; merge
+        # them ahead of command dispatch so plain messages, /plan, and /skill
+        # all pick them up through the existing pending list (same clearing
+        # semantics as /attach). Whatever a command path leaves unconsumed is
+        # reclaimed below — a paste must never leak into a LATER message.
+        pending_attachments.extend(submission.attachments)
+
         if not user_input:
+            _discard_unconsumed_submission_attachments(submission, pending_attachments, repl_ui)
             continue
 
         if _is_repl_command(user_input):
@@ -75,6 +92,7 @@ async def repl_v2(
                 repl_ui,
                 pending_attachments=pending_attachments,
             )
+            _discard_unconsumed_submission_attachments(submission, pending_attachments, repl_ui)
             if result == "exit":
                 return
             continue
@@ -99,6 +117,11 @@ async def repl_v2(
             if len(session.runtime.history) > history_len:
                 pending_attachments.clear()
             repl_ui.print_error(_format_repl_error(exc))
+        # A failure before the user message entered history (e.g. ingest of a
+        # deleted file reference) keeps the pending list; pasted specs must not
+        # ride the NEXT message — or poison every one after it. /attach specs
+        # keep their retry-until-sent semantics.
+        _discard_unconsumed_submission_attachments(submission, pending_attachments, repl_ui)
 
 
 async def _handle_command(
@@ -277,6 +300,33 @@ async def _handle_skill_command(
         if pending_attachments is not None and len(session.runtime.history) > history_len:
             pending_attachments.clear()
         repl_ui.print_error(_format_repl_error(exc))
+
+
+def _discard_unconsumed_submission_attachments(
+    submission: PromptSubmission,
+    pending_attachments: list[AttachmentInput],
+    repl_ui: ReplUI,
+) -> None:
+    """Drop this submission's pasted attachments if the input never sent them.
+
+    Pasted attachments are bound to the submission they were typed into; a
+    command that does not submit a message (/help, /stats, a typo, …) must not
+    silently forward them to the NEXT message. /attach-queued specs are other
+    objects and stay pending — identity, not equality, decides membership.
+    """
+    if not submission.attachments:
+        return
+    own = {id(spec) for spec in submission.attachments}
+    kept = [spec for spec in pending_attachments if id(spec) not in own]
+    removed = len(pending_attachments) - len(kept)
+    if not removed:
+        return
+    pending_attachments[:] = kept
+    repl_ui.print_info(
+        f"discarded {removed} pasted attachment(s): this input did not send them. "
+        "Paste again (Ctrl+V) with the message that should carry them."
+    )
+    repl_ui.print_blank()
 
 
 def _format_repl_error(exc: Exception) -> str:

@@ -35,6 +35,7 @@ from rich.console import Group, RenderableType
 from rich.rule import Rule
 from rich.text import Text
 
+from austere.app.attachments import PromptSubmission
 from austere.app.session import AgentSession, SessionStatus, StopSignal
 from austere.app.views import (
     CheckpointsView,
@@ -203,6 +204,23 @@ class TerminalAdapter:
 
     # ── PromptIO ───────────────────────────────────────────────────────────
 
+    async def read_submission(self, *, allow_rollback_shortcut: bool = False) -> PromptSubmission:
+        """Read the primary turn prompt with its bound attachments.
+
+        The persistent input owner queues whole submissions (text + pasted
+        attachments); every other path (non-tty, modal one-shot) degrades to a
+        plain-text submission with no attachments.
+        """
+        if sys.stdin.isatty() and self._controller is not None and self._controller.running:
+            # Awaiting input means the previous turn finished — stop its timer.
+            self._end_turn()
+            submission = await self._controller.next_submission()
+            self._begin_turn()
+            static_renderer.print_user_message(submission.text)
+            return submission
+        text = await self.read_prompt(allow_rollback_shortcut=allow_rollback_shortcut)
+        return PromptSubmission(text=text)
+
     async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False, hint: str = "") -> str:
         if not sys.stdin.isatty():
             prefix = f"{GLYPHS['prompt_prefix']} {label} " if label else f"{GLYPHS['prompt_prefix']} "
@@ -212,12 +230,7 @@ class TerminalAdapter:
         # owner so it stays visible during execution. Labeled sub-prompts
         # (feedback / clarify / your view) are modal one-shots.
         if not label and self._controller is not None and self._controller.running:
-            # Awaiting input means the previous turn finished — stop its timer.
-            self._end_turn()
-            text = await self._controller.next_submission()
-            self._begin_turn()
-            static_renderer.print_user_message(text)
-            return text
+            return (await self.read_submission(allow_rollback_shortcut=allow_rollback_shortcut)).text
 
         async with self._modal():
             return await self._one_shot_prompt(label, allow_rollback_shortcut=allow_rollback_shortcut, hint=hint)
@@ -666,6 +679,14 @@ class TerminalAdapter:
     def print_blank(self) -> None:
         static_renderer.print_blank()
 
+    def _notify_paste(self, message: str, error: bool) -> None:
+        # Paste feedback from the input controller: lands in the scrollback
+        # above the input box (patch_stdout keeps the prompt intact).
+        if error:
+            static_renderer.print_error(message)
+        else:
+            static_renderer.print_info(message)
+
     # ── status ─────────────────────────────────────────────────────────────
 
     def bind_session(self, session: AgentSession) -> None:
@@ -761,6 +782,7 @@ class TerminalAdapter:
             exec_region=self._exec_region,
             cycle_approval_mode=self.cycle_approval_mode,
             is_turn_active=lambda: self._turn_active,
+            notify=self._notify_paste,
         )
         get_display().set_redraw_hook(self._controller.invalidate)
         # raw=True: Rich already emits its own ANSI (force_terminal). With
