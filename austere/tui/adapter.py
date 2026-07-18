@@ -77,7 +77,7 @@ from austere.tui.events import (
     suppress_next_write_result_detail,
 )
 from austere.tui.input_app import ReplInputController
-from austere.tui.layout import display_tool_name, left_ruled, read_only_tally_noun
+from austere.tui.layout import display_tool_name, left_ruled, read_only_tally_noun, read_only_tally_verb
 from austere.tui.prompt import (
     PROMPT_STYLE,
     V2CommandCompleter,
@@ -1164,11 +1164,20 @@ def _read_batch_rows(view: ReadBatchView, elapsed: float) -> list[list[tuple[str
     # folded into the tally. All carry the transcript margin so they align with
     # committed blocks. Ephemeral — replaced by a one-line 2b when the batch
     # commits.
+    #
+    # The tally row leads with a pulsing ⏺ (same gutter as the web/bash live
+    # tail): ⏺ + space = OUTPUT_MARGIN_COLUMNS, so the tally text still lines up
+    # with the ⎿-branched op rows below. The committed 2b keeps the plain margin
+    # (no bullet) — the pulse signals "reads in flight", quiet history doesn't.
     margin = " " * OUTPUT_MARGIN_COLUMNS
     sep = f"  {GLYPHS['label_sep']}  "
     branch = GLYPHS["sub_item"]
-    tally = sep.join(f"{label} {count}{read_only_tally_noun(label, count)}" for label, count in view.summary)
-    rows: list[list[tuple[str, str]]] = [[("", margin), *_shimmer_fragments(tally, elapsed)]]
+    tally = sep.join(
+        f"{read_only_tally_verb(label, past=False)} {count}{read_only_tally_noun(label, count)}"
+        for label, count in view.summary
+    )
+    head_gutter = [_pulse_bullet_fragment(elapsed), ("", " ")]
+    rows: list[list[tuple[str, str]]] = [[*head_gutter, *_shimmer_fragments(tally, elapsed)]]
     for op in view.recent:
         rows.append([("", margin), ("class:toolbar.status", f"{branch} {op}")])
     if view.overflow > 0:

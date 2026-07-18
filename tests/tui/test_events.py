@@ -591,7 +591,7 @@ def test_read_only_tool_batch_is_summarized_as_2b(recording_console):
     # Committed scroll line is the "2b" tally — one chip per tool type in
     # first-appearance order with the operand noun, no path/file detail (that
     # lived only in the live overlay while the batch ran).
-    assert "List 1 dir · Read 4 files" in out
+    assert "Listed 1 dir · Read 4 files" in out
     assert "benchmark.cpp" not in out
     assert "/Users/me/project" not in out
     assert "read-only" not in out  # no header line
@@ -616,7 +616,7 @@ def test_single_read_only_call_uses_same_2b_line(recording_console):
     on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
-    assert "Search 1 pattern" in out
+    assert "Searched 1 pattern" in out
     assert "safety_review" not in out  # pattern detail stays out of scroll
     assert "│" not in out
 
@@ -663,8 +663,8 @@ def test_node_boundaries_do_not_seal_read_only_batch(recording_console):
     out = recording_console.export_text()
     git_lines = [line for line in out.splitlines() if "Git" in line]
     assert len(git_lines) == 1
-    assert "GitDiff 1 command" in git_lines[0]
-    assert "GitStatus 1 command" in git_lines[0]
+    assert "Ran GitDiff 1 command" in git_lines[0]
+    assert "Ran GitStatus 1 command" in git_lines[0]
 
 
 def test_read_only_current_line_prefers_display_arguments():
@@ -860,7 +860,7 @@ def test_read_only_tool_batch_tallies_mixed_tool_types(recording_console):
 
     out = recording_console.export_text()
     # One chip per tool type, first-appearance order; grep→Search, file_info→FileInfo.
-    assert "Search 1 pattern · Find 1 glob · List 1 dir · FileInfo 2 files" in out
+    assert "Searched 1 pattern · Found 1 glob · Listed 1 dir · Inspected 2 files" in out
     assert "TODO" not in out
     assert "app.py" not in out
 
@@ -888,7 +888,7 @@ def test_read_only_git_batch_keeps_subcommand_labels(recording_console):
     out = recording_console.export_text()
     # Each git subcommand keeps its own chip (first-appearance order), counted as
     # commands; no raw lowercase token leaks.
-    assert "GitStatus 1 command · GitLog 1 command · GitDiff 1 command" in out
+    assert "Ran GitStatus 1 command · Ran GitLog 1 command · Ran GitDiff 1 command" in out
     assert "git · status" not in out
 
 
@@ -899,7 +899,7 @@ def test_read_only_current_line_relativizes_root_under_cwd(monkeypatch):
         name="read_file", arguments={"file_path": "/repo/src/a.py"}, display_arguments={}
     )
     line = events_module._read_only_current_line(entry)
-    assert line == "Read · src/ · a.py"
+    assert line == "Reading · src/ · a.py"
     assert "/repo" not in line
 
 
@@ -941,7 +941,7 @@ def test_read_only_current_line_normalizes_windows_display_separators(monkeypatc
         name="read_file", arguments={"file_path": r"C:\repo\austere\tui\events.py"}, display_arguments={}
     )
     line = events_module._read_only_current_line(entry)
-    assert line == "Read · austere/tui/ · events.py"
+    assert line == "Reading · austere/tui/ · events.py"
     assert "\\" not in line
 
 
@@ -1564,7 +1564,7 @@ def test_plan_phase_reads_fold_into_one_2b_line(recording_console):
     on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
-    assert "List 1 dir · Read 2 files" in out
+    assert "Listed 1 dir · Read 2 files" in out
 
 
 def test_compact_tool_lines_pack_in_normal_mode_too(recording_console):
@@ -1821,6 +1821,45 @@ def test_background_companion_tools_render_one_block_per_call(recording_console)
     assert "BashKill · 463e2a44f0b6" in out
     assert out.count("BashKill") == 1
     assert "task_id:" not in out
+
+
+def test_background_companion_success_renders_green_bullet(recording_console):
+    from austere.tui.theme import PALETTE
+
+    args = {"task_id": "463e2a44f0b6"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash_output", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash_output",
+            arguments=args,
+            status="ok",
+            text="status: running",
+        )
+    )
+    # A successful read commits a green ⏺ in the far-left gutter, same signal as
+    # the bash execution block these companions serve.
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
+
+
+def test_background_companion_failure_renders_red_bullet(recording_console):
+    from austere.tui.theme import PALETTE
+
+    args = {"task_id": "deadbeef"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash_kill", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash_kill",
+            arguments=args,
+            status="error",
+            text="no such task 'deadbeef'",
+        )
+    )
+    # A failed kill commits a red ⏺ — scannable at a glance.
+    assert _bullet_triplet(recording_console).hex == PALETTE["danger"]
 
 
 def test_held_execution_call_flushes_standalone_when_completion_never_arrives(recording_console):

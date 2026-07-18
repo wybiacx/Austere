@@ -34,6 +34,7 @@ from austere.tui.layout import (
     info_line,
     labeled_block,
     read_only_tally_noun,
+    read_only_tally_verb,
     section_rule,
     status_line,
 )
@@ -796,14 +797,16 @@ def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
     # ordered by first appearance. Path/pattern detail lives only in the live
     # overlay while the batch runs; the committed transcript keeps just the
     # tally so a long read burst collapses to one line. git_* fold into "Git".
-    # The line never wraps — overflow crops with an ellipsis.
+    # The line never wraps — overflow crops with an ellipsis. The whole line is
+    # muted (past tense, e.g. `Read 6 files · Searched 3 patterns`): a committed
+    # read burst is quiet history, not an active tool call, so no accent hue.
     sep = f" {GLYPHS['label_sep']} "
     line = Text(no_wrap=True, overflow="ellipsis")
     for index, (label, count) in enumerate(_read_only_tally(entries)):
         if index:
             line.append(sep, style="muted")
-        line.append(label, style="label.tool")
-        line.append(f" {count}{read_only_tally_noun(label, count)}", style="muted")
+        phrase = read_only_tally_verb(label, past=True)
+        line.append(f"{phrase} {count}{read_only_tally_noun(label, count)}", style="muted")
     return line
 
 
@@ -821,10 +824,14 @@ def _read_only_tally(entries: list[_ReadOnlyToolCall]) -> list[tuple[str, int]]:
 
 
 def _read_only_current_line(entry: _ReadOnlyToolCall) -> str:
-    """Detailed one-op line for the live overlay: `Label · root · detail`."""
+    """Detailed one-op line for the live overlay: `Verb · root · detail`.
+
+    The verb is present participle (`Reading · src · foo.py`) to match the live
+    tally — the op is in flight while this line shows.
+    """
     item = _read_only_tree_item(entry)
     sep = f" {GLYPHS['label_sep']} "
-    parts = [display_tool_name(entry.name)]
+    parts = [read_only_tally_verb(display_tool_name(entry.name), past=False)]
     if item.root not in ("", ".", "git"):
         parts.append(item.root)
     if item.detail:

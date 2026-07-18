@@ -127,6 +127,35 @@ def read_only_tally_noun(label: str, count: int) -> str:
     return f" {noun}" if count == 1 else f" {noun}s"
 
 
+# Tensed leading phrase per read-only tally chip. The live overlay shows the
+# present participle while a read burst runs (`Reading 6 files`); the committed
+# 2b line shows the past tense once it lands (`Read 6 files`). Keyed by display
+# label; git_* subcommands keep their distinct label and take a Running/Ran
+# prefix so the run subcommand stays visible.
+_READ_ONLY_TALLY_TENSE = {
+    "Read": ("Reading", "Read"),
+    "FileInfo": ("Inspecting", "Inspected"),
+    "List": ("Listing", "Listed"),
+    "Find": ("Finding", "Found"),
+    "Search": ("Searching", "Searched"),
+}
+
+
+def read_only_tally_verb(label: str, *, past: bool) -> str:
+    """Tensed leading phrase for a 2b tally chip.
+
+    `("Read", past=False)` → `"Reading"`, `("Read", past=True)` → `"Read"`,
+    `("GitLog", past=True)` → `"Ran GitLog"`. Unknown labels (external read-only
+    tools) fall back to the label verbatim.
+    """
+    verbs = _READ_ONLY_TALLY_TENSE.get(label)
+    if verbs is not None:
+        return verbs[1] if past else verbs[0]
+    if label.startswith("Git"):
+        return f"{'Ran' if past else 'Running'} {label}"
+    return label
+
+
 def left_ruled(
     body: RenderableType | str,
     *,

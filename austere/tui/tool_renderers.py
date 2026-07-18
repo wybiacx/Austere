@@ -545,6 +545,12 @@ class _BackgroundTaskCompanionRenderer(ToolRenderer):
     def _task_id(self, ctx: ToolRenderContext) -> str:
         return str(ctx.arguments_for_display.get("task_id", "") or "")
 
+    def result_bullet_style(self, ctx):
+        # Far-left ⏺ on the committed head: green on success, red on failure —
+        # the same bash-block signal as the execution tools these companions
+        # read output from / kill.
+        return "success" if (ctx.status == "ok" or ctx.status == "") else "danger"
+
     def render_call(self, ctx):
         return _tool_head(self.name, self._task_id(ctx))
 
