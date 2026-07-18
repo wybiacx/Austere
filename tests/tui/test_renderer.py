@@ -391,7 +391,10 @@ def test_run_replay_replays_user_prompts_and_step_events(recording_console):
     lines = [line for line in output.splitlines() if line]
     assert any(line.startswith("› run bench") for line in lines)
     assert not any(line.startswith("  › run bench") for line in lines)
-    assert any(line.startswith("─") for line in lines)
+    # The replayed user prompt renders as a full-width highlighted block (like
+    # the live echo), not wrapped in section rules.
+    assert any(line.startswith("› run bench") and len(line) == recording_console.width for line in lines)
+    assert not any(line.startswith("─") for line in lines)
     assert "bench done" in output
     assert "assistant\n  bench done" not in output
 

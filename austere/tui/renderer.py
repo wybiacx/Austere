@@ -154,20 +154,44 @@ def _print_event_replay(view: ReplayView) -> None:
     get_display().hide()
 
 
-def _print_replayed_user_prompt(content: str) -> None:
+def print_user_message(text: str, *, label: str = "", trailing_blank: bool = False) -> None:
+    """Echo a user message into the transcript with the full-width highlight.
+
+    Shared by the live prompt echo (adapter) and resume/replay so both render
+    identically — a background-highlighted block, never rule-wrapped.
+    """
     console = get_console()
     with without_output_margin(console):
-        console.print()
-        console.print(section_rule())
-        lines = content.splitlines() or [""]
-        first = Text()
-        first.append(f"{GLYPHS['prompt_prefix']} ", style="prompt")
-        first.append(lines[0], style="body")
-        console.print(first)
-        for line in lines[1:]:
-            console.print(Text(f"  {line}", style="body"))
-        console.print(section_rule())
-        console.print()
+        for index, line_text in enumerate(text.split("\n")):
+            line = Text()
+            if index == 0:
+                line.append(f"{GLYPHS['prompt_prefix']} ", style="prompt")
+                if label:
+                    line.append(f"{label} ", style="muted")
+            else:
+                line.append("  ")
+                if label:
+                    line.append(" " * (len(label) + 1))
+            line.append(line_text, style="user_input")
+            pad = max(0, console.width - line.cell_len)
+            if pad:
+                line.append(" " * pad)
+            console.print(line, style="user_message")
+        if trailing_blank:
+            console.print()
+        else:
+            # Direct print outside the display protocols: mark the blank-less
+            # end so the live region supplies its leading gap.
+            from austere.tui.display import get_display
+
+            get_display().note_transcript_text()
+
+
+def _print_replayed_user_prompt(content: str) -> None:
+    # Match the live echo: a background-highlighted block (no rule wrapper), with
+    # a blank line above and below for separation from surrounding replay output.
+    get_console().print()
+    print_user_message(content, trailing_blank=True)
 
 
 def _print_replayed_approved_plan(plan_text: str) -> None:

@@ -133,33 +133,6 @@ def _prompt_continuation(width: int, line_number: int, is_soft_wrap: int) -> str
     return " " * width
 
 
-def _print_user_message_echo(text: str, *, label: str = "", trailing_blank: bool = False) -> None:
-    """Echo submitted input into the transcript with the user-message highlight."""
-    console = get_console()
-    with without_output_margin(console):
-        for index, line_text in enumerate(text.split("\n")):
-            line = Text()
-            if index == 0:
-                line.append(f"{GLYPHS['prompt_prefix']} ", style="prompt")
-                if label:
-                    line.append(f"{label} ", style="muted")
-            else:
-                line.append("  ")
-                if label:
-                    line.append(" " * (len(label) + 1))
-            line.append(line_text, style="user_input")
-            pad = max(0, console.width - line.cell_len)
-            if pad:
-                line.append(" " * pad)
-            console.print(line, style="user_message")
-        if trailing_blank:
-            console.print()
-        else:
-            # Direct print outside the display protocols: mark the blank-less
-            # end so the live region supplies its leading gap.
-            get_display().note_transcript_text()
-
-
 DisplayPathMapper = Callable[[str], str | None]
 
 
@@ -242,7 +215,7 @@ class TerminalAdapter:
             self._end_turn()
             text = await self._controller.next_submission()
             self._begin_turn()
-            _print_user_message_echo(text)
+            static_renderer.print_user_message(text)
             return text
 
         async with self._modal():
@@ -271,7 +244,7 @@ class TerminalAdapter:
             key_bindings=self._read_prompt_keys(allow_rollback_shortcut=allow_rollback_shortcut),
             prompt_continuation=_prompt_continuation,
         )
-        _print_user_message_echo(text, label=label, trailing_blank=True)
+        static_renderer.print_user_message(text, label=label, trailing_blank=True)
         return text
 
     async def wait_for_stop_signal(self) -> StopSignal:

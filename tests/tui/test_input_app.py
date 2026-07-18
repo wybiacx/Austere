@@ -537,9 +537,9 @@ def test_exec_region_no_double_gap_after_flushed_blank(recording_console):
 
 
 def test_user_echo_marks_blankless_transcript_end(recording_console):
-    from austere.tui.adapter import _print_user_message_echo
+    from austere.tui.renderer import print_user_message
 
     display = v2_display.get_display()
     display.reset()
-    _print_user_message_echo("检查一下")
+    print_user_message("检查一下")
     assert display.owes_transcript_gap() is True
