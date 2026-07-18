@@ -23,9 +23,24 @@ _TERMINATION_GRACE_SECONDS = 5
 
 # Output signatures of a filesystem write the OS sandbox denied, matched
 # against the raw (pre-truncation) output of a sandboxed command that exited
-# non-zero.
+# non-zero. Beyond the errno spellings, tools that pre-probe writability with
+# access() (scaffolders like create-next-app) report the denial in their own
+# words — "not writable" / "write permissions" — without ever surfacing an
+# errno. Those probe phrasings are anchored to a filesystem noun on the same
+# line rather than matched bare: the same words describe non-filesystem
+# objects (an unwritable stream, a remote bucket or repository ACL) where
+# sandbox=false cannot help. Write-FAILURE phrasings ("cannot write",
+# "unable to write") stay out entirely: a real denied write almost always
+# prints strerror next to them (already matched above), while the bare
+# phrases are common in unrelated application errors (encoding failures,
+# disk full).
+_FS_NOUN = r"\b(?:path|directory|folder|dir|location)\b"
 _SANDBOX_DENIAL_PATTERN = re.compile(
-    r"permission denied|operation not permitted|read-only file system|\bEACCES\b|\bEPERM\b|\bEROFS\b",
+    r"permission denied|operation not permitted|read-only file system"
+    rf"|{_FS_NOUN}[^\n]{{0,60}}?not writable"
+    rf"|write permissions?[^\n]{{0,60}}?{_FS_NOUN}"
+    rf"|{_FS_NOUN}[^\n]{{0,60}}?write permissions?"
+    r"|\bEACCES\b|\bEPERM\b|\bEROFS\b",
     re.IGNORECASE,
 )
 
@@ -43,8 +58,11 @@ SANDBOX_DENIAL_HINT = (
     "sandbox write denial. A permission or read-only error on a path outside the workspace or the "
     "configured writable roots is the sandbox denying the write, not a real permission problem — "
     "permission-repair suggestions in the output above (sudo/chown/chmod) will not help. Redirect "
-    "the write into the workspace or /tmp when possible; if the operation genuinely requires host "
-    "access, re-run this exact command with sandbox=false (requires human approval)."
+    "the write into the workspace or /tmp when possible; a tool that probes its target's PARENT "
+    "directory for writability (scaffolders like create-next-app) works when pointed at a "
+    "subdirectory of the workspace instead of the workspace root itself. If the operation "
+    "genuinely requires host access, re-run this exact command with sandbox=false (requires "
+    "human approval)."
 )
 
 

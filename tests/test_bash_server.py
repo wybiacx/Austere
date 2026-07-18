@@ -989,6 +989,15 @@ class _PassthroughBackend:
         "mkdir: /opt/x: Operation not permitted",
         "rename failed: EPERM",
         "write error: EROFS",
+        # Writability-probing tools report the denial in their own words,
+        # without an errno spelling: create-next-app's actual messages, plus
+        # generalized variants — the probe phrasings must keep matching any
+        # tool that pairs them with a filesystem noun, not one tool's exact
+        # sentence.
+        "The application path is not writable, please check folder permissions and try again.",
+        "It is likely you do not have write permissions for this folder.",
+        "Error: target directory is not writable",
+        "no write permission for the destination folder",
     ],
 )
 def test_detect_sandbox_denial_matches_denial_signatures(stderr):
@@ -1004,6 +1013,16 @@ def test_detect_sandbox_denial_ignores_unrelated_failures():
     assert detect_sandbox_denial("", "SyntaxError: invalid syntax", 1) is False
     # Word-boundary errno codes: substrings inside longer identifiers no match.
     assert detect_sandbox_denial("", "MY_EACCESS_FLAG unset", 2) is False
+    # Bare write-failure phrasings are application errors, not denials — a
+    # real denied write prints strerror next to them (matched separately).
+    assert detect_sandbox_denial("", "PIL.UnidentifiedImageError: cannot write mode RGBA as JPEG", 1) is False
+    assert detect_sandbox_denial("", "database error: unable to write due to disk full", 1) is False
+    # Probe phrasings on NON-filesystem objects (streams, remote bucket or
+    # repository ACLs) are not sandbox denials — the filesystem-noun anchor
+    # must keep these out.
+    assert detect_sandbox_denial("", "TypeError: stream is not writable", 1) is False
+    assert detect_sandbox_denial("", "AccessDenied: missing write permission for remote bucket", 1) is False
+    assert detect_sandbox_denial("", "API error: insufficient write permissions for repository", 1) is False
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash test")

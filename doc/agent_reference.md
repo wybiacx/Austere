@@ -718,8 +718,14 @@ the toolset rather than being stripped before invocation.
 
 When a sandboxed foreground bash command exits non-zero and its raw
 (pre-truncation) output matches a write-denial signature (permission denied /
-operation not permitted / read-only file system / EACCES / EPERM / EROFS,
-case-insensitive; `shell/runner.py::detect_sandbox_denial`), the result comes
+operation not permitted / read-only file system / EACCES / EPERM / EROFS, plus
+the errno-free phrasings writability-probing tools use — "not writable" /
+"write permission(s)" anchored to a same-line filesystem noun (path /
+directory / folder / dir / location), so the same words describing streams or
+remote bucket/repository ACLs don't match; bare write-failure phrasings like
+"cannot write" are deliberately excluded as too common in unrelated
+application errors — case-insensitive;
+`shell/runner.py::detect_sandbox_denial`), the result comes
 back as a `ToolResult` with `data["sandbox_denial_suspected"] = true` and a
 `[sandbox hint]` appended after the truncation cap. The marker is persisted
 with the observation and journal (audit-visible) but never projected into LLM

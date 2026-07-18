@@ -151,6 +151,10 @@ def test_runtime_instruction_sources_describe_sandbox_shell_cwd(tmp_path):
     assert "writes are limited to the workspace roots and /tmp" in rendered
     assert "Network is not restricted" in rendered
     assert "127.0.0.1 services and external hosts are both reachable" in rendered
+    assert "writes under it are denied" in rendered
+    assert "XDG_CONFIG_HOME=/tmp/" in rendered
+    assert "Scaffolding tools (create-next-app and similar)" in rendered
+    assert "subdirectory of the workspace" in rendered
     assert "shell env: sensitive values filtered" in rendered
     # austere:// usage guidance is owned by filesystem tool instructions, not
     # the environment facts.
@@ -173,6 +177,9 @@ def test_runtime_instruction_sources_describe_host_full_env(tmp_path):
 
     assert "shell env: inherited from the user environment" in rendered
     assert "sensitive values filtered" not in rendered
+    # Sandbox-only write-boundary guidance stays out of the host rendering.
+    assert "writes under it are denied" not in rendered
+    assert "Scaffolding tools" not in rendered
 
 
 def test_runtime_instruction_sources_omit_shell_env_without_execution_tools(tmp_path):

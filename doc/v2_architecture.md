@@ -319,7 +319,7 @@ first-party POSIX `bash` execution toolset 有两种模式：
 
 **额外可写根**：setting.json `sandbox.writable` / `--sandbox-writable`（CLI 整体覆盖文件，空值清空；host 模式忽略并警告）在 sandbox 模式放开额外目录写权限，按 workspace root 对待（git 元数据只读、symlink `.git` fail-closed 守卫、rm 根删除守卫同等覆盖），只影响 shell 沙箱、不改文件系统工具的 out-of-scope 升级。启动时 fail-closed 校验（`shell/writable_paths.py`）：必须是存在的目录；比较按文件系统身份（inode）进行，大小写别名与 symlink 无法绕过；硬拒绝 `/`、HOME 及其祖先、`/etc` 与凭据目录（`~/.ssh`/`~/.aws`/`~/.gnupg`，双向祖先/后代关系）；TOCTOU 守卫拒绝父目录可写（workspace / scratch 区 / 另一个额外根）或包含 workspace root 的配置——可写父目录允许命令 `rm root && ln -s / root` 在下条命令突破沙箱。
 
-**拒写引导**：沙箱内前台 bash 命令非零退出且原始输出匹配拒写特征（permission denied / read-only / EACCES / EPERM / EROFS）时，结果标记 `data["sandbox_denial_suspected"]`（持久化供审计、不进 LLM 投影）并在文本尾部追加 `[sandbox hint]`。hint 是唯一的逃逸驱动：模型据此自行以 `sandbox=false` 重发命令（新 tool call，走 DANGEROUS 审批）——harness 从不改写工具参数，agent 收到的 observation 恒与其给出的参数一致。超过 50k 截断时 hint 与审计标记都在 journal 投影上保留。
+**拒写引导**：沙箱内前台 bash 命令非零退出且原始输出匹配拒写特征（permission denied / read-only / EACCES / EPERM / EROFS，以及可写性预探测类工具不带 errno 的措辞——not writable / write permission(s)，须与同行的文件系统名词（path / directory / folder / dir / location）配对出现，避免命中 stream、远程 bucket/仓库 ACL 等非文件系统对象上的同类字眼；「cannot write」这类裸写失败措辞刻意不收：真实拒写几乎总伴随 strerror 文案，而裸措辞常见于无关的应用错误）时，结果标记 `data["sandbox_denial_suspected"]`（持久化供审计、不进 LLM 投影）并在文本尾部追加 `[sandbox hint]`。hint 是唯一的逃逸驱动：模型据此自行以 `sandbox=false` 重发命令（新 tool call，走 DANGEROUS 审批）——harness 从不改写工具参数，agent 收到的 observation 恒与其给出的参数一致。超过 50k 截断时 hint 与审计标记都在 journal 投影上保留。
 
 如果主机没有可用的沙箱后端（`select_backend()` 返回 None；探测是功能性的，真实执行一次 `sandbox-exec`/`bwrap`），工具配置会失败。这是故意的（fail-closed）：sandbox 模式不能静默降级成普通 shell。
 
