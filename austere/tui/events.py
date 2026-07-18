@@ -16,11 +16,17 @@ from os import path as os_path
 from typing import Any
 
 from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
+from rich.padding import Padding
 from rich.segment import Segment
 from rich.text import Text
 
 from austere.core.runtime.event import Event, EventKind
-from austere.tui.console import get_console
+from austere.tui.console import (
+    OUTPUT_MARGIN_COLUMNS,
+    OutputMargin,
+    get_console,
+    without_output_margin,
+)
 from austere.tui.display import ReadBatchView, get_display, reset_display
 from austere.tui.layout import (
     display_tool_name,
@@ -360,6 +366,7 @@ def _on_tool_call_completed(event: Event) -> None:
         _, held_note = _pop_deferred_call()
         streamed_window = _consume_streamed_tool_output(event.payload)
         head, ok = renderer.execution_result_head(ctx, note=held_note, duration_ms=duration)
+        bullet = "success" if ok else "danger"
         if streamed_window is not None:
             _print_tool_renderable(
                 _ToolOutputRenderable(
@@ -367,10 +374,14 @@ def _on_tool_call_completed(event: Event) -> None:
                     ok=ok,
                     head=head,
                     command_body=renderer.execution_command_body(ctx),
-                )
+                ),
+                bullet_style=bullet,
             )
         else:
-            _print_tool_renderable(renderer.render_merged_result(ctx, note=held_note, duration_ms=duration))
+            _print_tool_renderable(
+                renderer.render_merged_result(ctx, note=held_note, duration_ms=duration),
+                bullet_style=bullet,
+            )
         return
     # Safety net for paths without policy events (replay, direct completions):
     # the call block must reach the transcript before its result — unless the
@@ -1034,7 +1045,7 @@ class _ToolOutputRenderable:
         # "latest N lines" match the count actually rendered.
         shown = rendered.lines
 
-        rule_style = "left_rule.tool" if self.ok else "left_rule.danger"
+        glyph_style = "left_rule.tool" if self.ok else "left_rule.danger"
         head = self.head
         if head is None:
             head = _tool_output_head(
@@ -1043,28 +1054,27 @@ class _ToolOutputRenderable:
         for line in console.render_lines(head, options, pad=False):
             yield from line
             yield Segment.line()
-        yield Segment.line()
         if self.command_body is not None:
-            # Command above the output, inside the same rule; one ruled blank
-            # separates it from the tail so the boundary stays readable.
-            yield from _render_left_rule_segments(
-                console, console.render_lines(self.command_body, body_options, pad=False), rule_style
-            )
-            yield from _render_left_rule_segments(
-                console, console.render_lines(Text(""), body_options, pad=False), rule_style
-            )
+            # Command directly under the head, indented but rule-free; the output
+            # hangs beneath it under a single ⎿ connector (command → output).
+            # Render through the SAME Padding(left=2) primitive as the non-streamed
+            # RunBashRenderer so the command wraps identically whether or not the
+            # run streamed output (the branch reserves 2 more columns than this).
+            for line in console.render_lines(Padding(self.command_body, (0, 0, 0, 2)), options, pad=False):
+                yield from line
+                yield Segment.line()
+        # Everything below the command reads as one ⎿ branch: the omitted notice
+        # (if any) leads, then the output tail — or "(no output yet)" when empty.
+        branch_lines: list[list[Segment]] = []
         if omitted:
-            omitted_line = Text("... earlier output omitted", style="muted")
-            yield from _render_left_rule_segments(
-                console, console.render_lines(omitted_line, body_options, pad=False), rule_style
+            branch_lines.extend(
+                console.render_lines(Text("... earlier output omitted", style="muted"), body_options, pad=False)
             )
-        if not shown:
-            empty_line = Text("(no output yet)", style="muted")
-            yield from _render_left_rule_segments(
-                console, console.render_lines(empty_line, body_options, pad=False), rule_style
-            )
-            return
-        yield from _render_left_rule_segments(console, shown, rule_style)
+        if shown:
+            branch_lines.extend(shown)
+        else:
+            branch_lines.extend(console.render_lines(Text("(no output yet)", style="muted"), body_options, pad=False))
+        yield from _render_branch_segments(console, branch_lines, glyph_style)
 
 
 def _tool_output_head(name: str, *, latest: bool, ok: bool = True, status: str = "ok", extra: str = "") -> Text:
@@ -1127,28 +1137,33 @@ def _rendered_tool_output_tail(
 
 
 def _tool_output_body_options(options: ConsoleOptions) -> ConsoleOptions:
-    body_width = max(1, options.max_width - 2)
+    # Width for the ⎿ output branch only: reserve the 2-space indent plus the
+    # 2-cell "⎿ " prefix. The command body is NOT rendered at this width — it
+    # goes through Padding(left=2) (2 columns) to match the non-streamed layout.
+    body_width = max(1, options.max_width - 4)
     return options.update(width=body_width, max_width=body_width)
 
 
 def _tool_output_line_text(stream: str, line: str) -> Text:
-    text = Text()
-    if stream == "stderr":
-        text.append("[stderr] ", style="warning")
-        text.append(line, style="warning")
-    else:
-        text.append(line, style="body")
-    return text
+    # stdout and stderr render identically — no "[stderr]" marker, no distinct
+    # color. The merged (non-streamed) result already shows raw interleaved
+    # output, so dropping the marker keeps streamed and committed consistent.
+    return Text(line, style="body")
 
 
-def _render_left_rule_segments(
-    console: Console, lines: list[list[Segment]], rule_style: str = "left_rule.tool"
+def _render_branch_segments(
+    console: Console, lines: list[list[Segment]], glyph_style: str = "left_rule.tool"
 ) -> RenderResult:
-    style = console.get_style(rule_style)
-    spacer = Segment(" ")
-    for line in lines:
-        yield Segment(GLYPHS["left_rule"], style)
-        yield spacer
+    # The whole branch sits under the 2-space command indent so the ⎿ connector
+    # lines up with the command's first character; the first line carries the
+    # glyph, continuation lines align two more cells in.
+    style = console.get_style(glyph_style)
+    indent = Segment("  ")
+    first_prefix = Segment(GLYPHS["sub_item"] + " ", style)
+    rest_prefix = Segment("  ")
+    for index, line in enumerate(lines):
+        yield indent
+        yield first_prefix if index == 0 else rest_prefix
         yield from line
         yield Segment.line()
 
@@ -1170,10 +1185,23 @@ def _exit_code_from_text(text: str) -> int | None:
     return None
 
 
-def _print_tool_renderable(renderable: RenderableType) -> None:
+def _print_tool_renderable(renderable: RenderableType, *, bullet_style: str | None = None) -> None:
     console = get_console()
     if get_display().transcript_gap_before_tool(_is_compact_tool_renderable(renderable)):
         console.print()
+    if bullet_style is not None:
+        # A ⏺ bullet in the far-left gutter of the first line (the head): green
+        # on a successful command, red on a failure — a scannable exit signal.
+        with without_output_margin(console):
+            console.print(
+                OutputMargin(
+                    renderable,
+                    OUTPUT_MARGIN_COLUMNS,
+                    marker=GLYPHS["response_prefix"],
+                    marker_style=bullet_style,
+                )
+            )
+        return
     console.print(renderable)
 
 

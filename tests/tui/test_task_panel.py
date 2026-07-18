@@ -213,3 +213,67 @@ def test_read_batch_shimmer_band_moves_with_elapsed():
     # The soft glow's bright center advances left→right as time passes.
     assert brightest_index(0.0) == 0
     assert brightest_index(1.0) > brightest_index(0.5) > brightest_index(0.0)
+
+
+def test_pulse_bullet_breathes_between_dim_and_bright():
+    from austere.tui.adapter import _PULSE_PERIOD, _pulse_bullet_fragment
+
+    def _luminance(style):
+        hexcode = style.split("#", 1)[1][:6]
+        return sum(int(hexcode[i : i + 2], 16) for i in (0, 2, 4))
+
+    trough_style, glyph = _pulse_bullet_fragment(0.0)
+    crest_style, _ = _pulse_bullet_fragment(_PULSE_PERIOD / 2)
+    # The bullet is the ⏺ glyph; it dims at the trough and brightens at the crest.
+    assert glyph == "⏺"
+    assert _luminance(crest_style) > _luminance(trough_style)
+
+
+def test_pulse_bullet_crest_follows_theme_tool_color():
+    from austere.tui.adapter import _PULSE_PERIOD, _pulse_bullet_fragment
+    from austere.tui.theme import PALETTE
+
+    crest_style, _ = _pulse_bullet_fragment(_PULSE_PERIOD / 2)
+    # The crest is the theme's tool hue, derived from PALETTE — not a hardcoded
+    # literal that would drift if the palette's tool color changed.
+    assert crest_style == f"fg:{PALETTE['tool']}"
+
+
+def _bullet_style(console):
+    for seg in console._record_buffer:
+        if seg.text.strip() == "⏺":
+            return seg.style
+    return None
+
+
+def test_tool_tail_head_carries_pulsing_bullet(recording_console):
+    from austere.tui.adapter import _tool_tail_rows
+    from austere.tui.display import ToolTail
+
+    rows = _tool_tail_rows(ToolTail("bash", (("stdout", "compiling"),), command="make"), elapsed=0.0)
+    head = "".join(text for _style, text in rows[0])
+    command_line = "".join(text for _style, text in rows[1])
+    # The head leads with the ⏺ bullet + bare tool name; the command sits on its
+    # own line below (mirroring the committed block), so the ⎿ hangs under it.
+    assert head.startswith("⏺ ")
+    assert head.strip() == "⏺ Bash"
+    assert command_line.strip() == "make"
+
+
+def test_tool_tail_output_hangs_under_command_at_col_four():
+    from austere.tui.adapter import _tool_tail_rows
+    from austere.tui.display import ToolTail
+
+    rows = _tool_tail_rows(
+        ToolTail("bash", (("stdout", "out a"), ("stdout", "out b")), command="make"),
+        elapsed=0.0,
+    )
+    texts = ["".join(t for _s, t in row) for row in rows]
+    # head(⏺ col 0) / command(col 4) / ⎿ output(col 4) / continuation(col 6) —
+    # the ⎿ lines up with the command's first char, exactly like the committed
+    # transcript, so the live→committed handoff never shifts columns.
+    assert texts[0].index("⏺") == 0
+    assert texts[1].index("make") == 4
+    assert texts[2].index("⎿") == 4
+    assert texts[2].index("out a") == 6
+    assert texts[3].index("out b") == 6

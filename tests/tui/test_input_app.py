@@ -183,7 +183,9 @@ def test_exec_region_includes_tool_tail_during_turn(recording_console):
     try:
         text = "".join(fragment for _style, fragment in frontend._exec_region())
         assert "compiling" in text
-        assert "[stderr] warn" in text
+        # stderr renders like stdout — no "[stderr]" marker.
+        assert "warn" in text
+        assert "[stderr]" not in text
         assert "running" in text
     finally:
         display.hide()
@@ -197,25 +199,82 @@ def test_exec_region_tail_head_shows_running_command(recording_console):
     display.show_tool_output_lines("bash", [("stdout", "collecting tests")], command="uv run pytest -q")
     try:
         text = "".join(fragment for _style, fragment in frontend._exec_region())
-        assert "Bash · uv run pytest -q" in text
+        # The command lives on its own line (mirroring the committed block), the
+        # head is just the tool name — not folded into `Bash · <command>`.
+        assert "uv run pytest -q" in text
+        assert "Bash · uv run pytest -q" not in text
         assert "Bash · output" not in text
         assert "collecting tests" in text
     finally:
         display.hide()
 
 
-def test_tool_tail_rows_collapse_and_crop_long_commands():
-    from austere.tui.adapter import _TOOL_TAIL_COMMAND_MAX_CHARS, _tool_tail_rows
+def test_live_and_committed_command_wrap_identically(recording_console):
+    # The live tail and the committed transcript must render the command the same
+    # way — same wrap points, same … truncation — so a narrow terminal or a wide
+    # command never reflows on the live→committed handoff.
+    from austere.tui.adapter import _clamped_command_lines
+    from austere.tui.tool_renderers import ToolRenderContext, get_renderer
+
+    recording_console.width = 24
+    command = "uv run pytest " + "tests/tui/test_events.py " * 4
+
+    live = [line.strip() for line in _clamped_command_lines(command)]
+
+    ctx = ToolRenderContext(
+        name="bash", status="ok", result_text="out\n[exit code: 0]", arguments={"command": command}
+    )
+    recording_console.print(get_renderer("bash").render_merged_result(ctx))
+    rows = [line.rstrip() for line in recording_console.export_text().splitlines()]
+    head_i = next(i for i, line in enumerate(rows) if "Bash" in line)
+    branch_i = next(i for i, line in enumerate(rows) if "⎿" in line)
+    committed = [line.strip() for line in rows[head_i + 1 : branch_i] if line.strip()]
+
+    assert live == committed
+    assert len(live) == 2  # the narrow width forces the two-line clamp in both
+
+
+def _tail_command_text(rows) -> str:
+    # Everything below the bare tool-name head, before the ⎿ output branch.
+    command_rows = []
+    for row in rows[1:]:
+        text = "".join(t for _s, t in row)
+        if "⎿" in text:
+            break
+        if text.strip():
+            command_rows.append(text.strip())
+    return " ".join(command_rows)
+
+
+def test_tool_tail_multiline_command_collapses_and_keeps_all_tokens(recording_console):
+    from austere.tui.adapter import _tool_tail_rows
     from austere.tui.display import ToolTail
 
-    command = "for f in *.txt; do\n  wc -l \"$f\"\ndone" + " # " + "x" * 100
-    rows = _tool_tail_rows(ToolTail("bash", (), command=command))
-    head = "".join(fragment for _style, fragment in rows[0])
-    # Newlines collapse to spaces and the row is cropped with an ellipsis.
-    assert "\n" not in head
-    assert head.rstrip().endswith("…")
-    assert 'do wc -l "$f" done' in head
-    assert len(head) < len(command) + _TOOL_TAIL_COMMAND_MAX_CHARS
+    recording_console.width = 60
+    # A short multi-line script must NOT lose its trailing `done`: newlines
+    # collapse to single spaces before the two-line clamp, so every token stays.
+    command = 'for f in *.txt; do\n  wc -l "$f"\ndone'
+    rows = _tool_tail_rows(ToolTail("bash", (), command=command), elapsed=0.0)
+    text = _tail_command_text(rows)
+    assert "\n" not in text
+    assert 'do wc -l "$f" done' in text  # collapsed, contiguous, nothing dropped
+    assert not text.endswith("…")  # short enough that no truncation is needed
+
+
+def test_tool_tail_rows_clamp_long_command_to_two_lines(recording_console):
+    from austere.tui.adapter import _tool_tail_rows
+    from austere.tui.display import ToolTail
+
+    recording_console.width = 40
+    command = "echo " + "x" * 200
+    rows = _tool_tail_rows(ToolTail("bash", (), command=command), elapsed=0.0)
+    # Head (row 0) is the bare tool name; the command occupies at most two
+    # width-wrapped lines below it, the last cropped with an ellipsis.
+    command_rows = [r for r in rows[1:] if "".join(t for _s, t in r).strip()]
+    command_lines = ["".join(t for _s, t in r) for r in command_rows]
+    assert 1 <= len(command_lines) <= 2
+    assert all("\n" not in line for line in command_lines)
+    assert command_lines[-1].rstrip().endswith("…")
 
 
 def test_format_elapsed_uses_minutes_over_60s():

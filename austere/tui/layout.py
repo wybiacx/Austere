@@ -174,6 +174,51 @@ class LeftRuled:
             yield Segment.line()
 
 
+def branch_ruled(
+    body: RenderableType | str,
+    *,
+    glyph_style: str = "left_rule.tool",
+) -> RenderableType:
+    """命令→输出的树枝式分组:首行挂 `⎿ `，后续行 2 空格对齐。
+
+    渲染样:
+      ⎿ output row 1
+        output row 2
+    """
+    if isinstance(body, str):
+        body = Text.from_markup(body) if "[" in body else Text(body)
+    return BranchRuled(body, glyph_style=glyph_style)
+
+
+class BranchRuled:
+    """Hang a body under a single `⎿` connector, aligning continuation lines.
+
+    The first rendered line gets the `⎿ ` glyph; every later line gets a
+    matching two-cell indent so the whole block reads as one branch off the
+    line above it (a command's output, a result's detail).
+    """
+
+    def __init__(self, body: RenderableType, *, glyph_style: str = "left_rule.tool") -> None:
+        self.body = body
+        self.glyph_style = glyph_style
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        prefix_width = 2  # "⎿ "
+        body_width = max(1, options.max_width - prefix_width)
+        body_options = options.update(width=body_width, max_width=body_width)
+        lines = console.render_lines(self.body, body_options, pad=False)
+        if not lines:
+            lines = [[]]
+
+        glyph_style = console.get_style(self.glyph_style)
+        first_prefix = Segment(GLYPHS["sub_item"] + " ", glyph_style)
+        rest_prefix = Segment(" " * prefix_width)
+        for index, line in enumerate(lines):
+            yield first_prefix if index == 0 else rest_prefix
+            yield from line
+            yield Segment.line()
+
+
 def microlabel(
     label: str,
     *,

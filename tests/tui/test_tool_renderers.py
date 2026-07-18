@@ -783,6 +783,55 @@ def test_run_bash_result_truncates_from_the_head_keeping_the_tail(recording_cons
     assert "earlier line(s) omitted" in out
 
 
+def test_run_bash_command_is_plain_text_not_syntax_highlighted(recording_console):
+    # The transcript command reads as one plain string — no syntax lexer (only
+    # the approval panel highlights). The call block carries the command.
+    ctx = ToolRenderContext(name="bash", arguments={"command": "grep -rn foo ."})
+    rendered = get_renderer("bash").render_call(ctx)
+    assert _syntax_blocks(rendered) == []
+    out = _render_to_text(recording_console, rendered)
+    assert "grep -rn foo ." in out
+
+
+def test_run_bash_long_command_clamps_to_two_lines_with_ellipsis(recording_console):
+    recording_console.width = 40
+    ctx = ToolRenderContext(
+        name="bash",
+        status="ok",
+        result_text="ok\n[exit code: 0]",
+        arguments={"command": "uv run pytest " + "tests/tui/test_events.py " * 6},
+    )
+    out = _render_to_text(recording_console, get_renderer("bash").render_merged_result(ctx))
+    lines = out.splitlines()
+    head_index = next(i for i, line in enumerate(lines) if "Bash" in line)
+    branch_index = next(i for i, line in enumerate(lines) if "⎿" in line)
+    command_lines = [line for line in lines[head_index + 1 : branch_index] if line.strip()]
+    # At most two visual command lines, the last cropped with a … marker.
+    assert len(command_lines) == 2
+    assert command_lines[-1].rstrip().endswith("…")
+
+
+def test_run_bash_result_hangs_output_under_branch_no_left_rule(recording_console):
+    # The merged block reads as command → ⎿ output: no │ left rail, no blank
+    # line between head and command, output hangs under a single ⎿ connector.
+    ctx = ToolRenderContext(
+        name="run_bash",
+        status="ok",
+        result_text="line a\nline b\n[exit code: 0]",
+        arguments={"command": "echo hi"},
+    )
+    out = _render_to_text(recording_console, get_renderer("run_bash").render_result(ctx))
+    lines = out.splitlines()
+    assert "│" not in out
+    # Head, then the command directly below (no intervening blank line).
+    assert "RunBash" in lines[0]
+    assert lines[1].strip() == "echo hi"
+    # Output block hangs under exactly one ⎿; continuation lines carry none.
+    branch_lines = [line for line in lines if "⎿" in line]
+    assert len(branch_lines) == 1
+    assert "line b" in out
+
+
 def test_generic_result_still_truncates_from_the_tail(recording_console):
     body = "\n".join(f"row {i}" for i in range(20))
     ctx = ToolRenderContext(name="mystery_tool", status="ok", result_text=body)
@@ -839,6 +888,24 @@ def test_run_bash_result_places_exit_code_on_the_command_head(recording_console)
     # Output follows the command inside the same block, exit only on the head.
     assert body.index("make") < body.index("done")
     assert "exit 0" not in body
+
+
+def test_bash_output_companion_caps_head_lines_keeping_status(recording_console):
+    # Background task output leads with a `status:` line, so the companion keeps
+    # the HEAD few lines (short like the execution tail) — status stays visible.
+    body = "status: running\noutput:\n" + "\n".join(f"line {i}" for i in range(20))
+    ctx = ToolRenderContext(name="bash_output", status="ok", result_text=body, arguments={"task_id": "abc123"})
+    out = _render_to_text(recording_console, get_renderer("bash_output").render_result(ctx))
+    lines = [line for line in out.splitlines() if line.strip()]
+    # Head + ⎿ branch capped at 4 output lines + a "more line(s)" footer.
+    assert "⎿ status: running" in out
+    assert "line 0" in out
+    assert "line 1" in out
+    assert "line 2" not in out  # 4-line cap: status, output:, line 0, line 1
+    assert "more line(s)" in out
+    assert "│" not in out
+    # head + 4 body lines + footer = 6 rows.
+    assert len(lines) == 6
 
 
 def test_run_bash_failure_with_no_output_still_shows_head(recording_console):

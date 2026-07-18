@@ -14,7 +14,9 @@ from pathlib import PurePath
 from typing import Any
 from urllib.parse import urlparse
 
-from rich.console import Group, RenderableType
+from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
+from rich.padding import Padding
+from rich.segment import Segment
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
@@ -22,6 +24,7 @@ from rich.text import Text
 from austere.core.tools.implementations.plan_mode import PLAN_URI_PREFIX
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui.layout import (
+    branch_ruled,
     display_tool_name,
     info_line,
     key_value_lines,
@@ -348,6 +351,42 @@ class UpdateFileRenderer(ToolRenderer):
 # ── execution ────────────────────────────────────────────────────────────────
 
 
+class _ClampedCommand:
+    """Plain-text command body wrapped and clamped to at most `max_lines`
+    visual lines; an over-long command is cropped with a trailing …. Rendered
+    the same way in the transcript and (via the streamed path) is width-matched
+    to the non-streamed / replay layout, so wrapping never depends on whether
+    the command streamed output.
+
+    Embedded newlines and whitespace runs collapse to single spaces *before*
+    wrapping, so a multi-line command flows as one logical line and the two-line
+    clamp never silently drops a trailing line (e.g. a script's closing `done`).
+    The full multi-line form stays visible in the approval panel and the tool
+    journal; this transcript body is a compact summary."""
+
+    def __init__(self, command: str, *, max_lines: int = 2) -> None:
+        self.command = " ".join(command.split())
+        self.max_lines = max_lines
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        lines = console.render_lines(Text(self.command), options, pad=False)
+        if len(lines) <= self.max_lines:
+            for line in lines:
+                yield from line
+                yield Segment.line()
+            return
+        for line in lines[: self.max_lines - 1]:
+            yield from line
+            yield Segment.line()
+        # Crop the last kept line to leave a cell for the … truncation marker.
+        last = Segment.adjust_line_length(lines[self.max_lines - 1], max(1, options.max_width - 1), pad=False)
+        yield from last
+        # Plain … (no style lookup): the command line is default-colored, and a
+        # bare Console without the theme can't resolve a named style.
+        yield Segment("…")
+        yield Segment.line()
+
+
 class RunBashRenderer(ToolRenderer):
     name = "run_bash"
     approval_detail_ruled = False
@@ -358,8 +397,7 @@ class RunBashRenderer(ToolRenderer):
     def render_call(self, ctx):
         return Group(
             self.execution_call_head(ctx),
-            Text(""),
-            left_ruled(self.execution_command_body(ctx), rule_style="left_rule.tool"),
+            Padding(self.execution_command_body(ctx), (0, 0, 0, 2)),
         )
 
     def execution_call_head(self, ctx: ToolRenderContext) -> Text:
@@ -375,14 +413,10 @@ class RunBashRenderer(ToolRenderer):
         return head
 
     def execution_command_body(self, ctx: ToolRenderContext) -> RenderableType:
-        return Syntax(
-            str(ctx.arguments.get("command", "")),
-            self.syntax_lang,
-            theme="ansi_dark",
-            background_color="default",
-            line_numbers=False,
-            word_wrap=True,
-        )
+        # Plain text, not syntax-highlighted: the executed command reads as one
+        # string in the transcript and live tail (only the approval panel
+        # highlights it). Long commands clamp to two lines with a trailing ….
+        return _ClampedCommand(str(ctx.arguments.get("command", "")))
 
     def execution_result_head(
         self,
@@ -461,17 +495,18 @@ class RunBashRenderer(ToolRenderer):
         """
         head, ok = self.execution_result_head(ctx, note=note, duration_ms=duration_ms)
         _, body_text = _strip_exit_code(ctx.result_text)
-        rule_style = "left_rule.tool" if ok else "left_rule.danger"
-        parts: list[RenderableType] = [self.execution_command_body(ctx)]
+        glyph_style = "left_rule.tool" if ok else "left_rule.danger"
+        rows: list[RenderableType] = [head, Padding(self.execution_command_body(ctx), (0, 0, 0, 2))]
         body_lines = (body_text or "").splitlines()
         preview = body_lines[-_EXEC_RESULT_PREVIEW_LINES:]
         omitted = len(body_lines) - len(preview)
         if preview and any(line.strip() for line in preview):
-            parts.append(Text(""))
+            out_parts: list[RenderableType] = []
             if omitted > 0:
-                parts.append(Text(f"… {omitted} earlier line(s) omitted", style="muted"))
-            parts.append(Text("\n".join(preview), style="body" if ok else "danger"))
-        return Group(head, Text(""), left_ruled(Group(*parts), rule_style=rule_style))
+                out_parts.append(Text(f"… {omitted} earlier line(s) omitted", style="muted"))
+            out_parts.append(Text("\n".join(preview), style="body" if ok else "danger"))
+            rows.append(Padding(branch_ruled(Group(*out_parts), glyph_style=glyph_style), (0, 0, 0, 2)))
+        return Group(*rows)
 
 
 class BashAliasRenderer(RunBashRenderer):
@@ -502,7 +537,17 @@ class _BackgroundTaskCompanionRenderer(ToolRenderer):
     def render_result(self, ctx):
         status = ctx.status if ctx.status not in ("", "ok") else "ok"
         kind = "ok" if status == "ok" else "error"
-        return _result_block(ctx.name, status, ctx.result_text, extra=self._task_id(ctx), kind=kind)
+        # Keep it short like the execution tail, but from the HEAD: background
+        # task output leads with a `status:` line that must stay visible.
+        return _result_block(
+            ctx.name,
+            status,
+            ctx.result_text,
+            extra=self._task_id(ctx),
+            kind=kind,
+            branch=True,
+            max_lines=_EXEC_RESULT_PREVIEW_LINES,
+        )
 
 
 class BashOutputRenderer(_BackgroundTaskCompanionRenderer):
@@ -1249,12 +1294,20 @@ def _result_block(
     kind: str = "ok",
     lang: str | None = None,
     tail: bool = False,
+    branch: bool = False,
+    max_lines: int | None = None,
 ) -> RenderableType | None:
     """`tail=True` keeps the LAST preview lines — execution output (test
-    summaries, tracebacks) puts the interesting part at the end."""
+    summaries, tracebacks) puts the interesting part at the end.
+
+    `branch=True` hangs the body under a single ⎿ connector (no │ rail, no
+    blank line) so the bash-family background companions match the execution
+    tool's command → output grammar. `max_lines` overrides the default preview
+    budget (background task output stays short like the execution tail)."""
     head = info_line(name, extra=extra) if kind == "ok" else status_line(status, name, extra=extra)
     body_lines = (text or "").splitlines() or [""]
-    preview = body_lines[-_RESULT_PREVIEW_LINES:] if tail else body_lines[:_RESULT_PREVIEW_LINES]
+    limit = max_lines if max_lines is not None else _RESULT_PREVIEW_LINES
+    preview = body_lines[-limit:] if tail else body_lines[:limit]
     omitted = len(body_lines) - len(preview)
 
     rule_style = {
@@ -1288,6 +1341,8 @@ def _result_block(
         else:
             parts.append(Text(f"… {omitted} more line(s)", style="muted"))
 
+    if branch:
+        return Group(head, branch_ruled(Group(*parts), glyph_style=rule_style))
     return Group(head, Text(""), left_ruled(Group(*parts), rule_style=rule_style))
 
 

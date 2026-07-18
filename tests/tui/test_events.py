@@ -228,11 +228,13 @@ def test_tool_output_delta_renders_latest_lines(recording_console):
 
     lines = recording_console.render_lines(events_module._render_tool_output_window(window))
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
+    # head + ⎿ branch (omitted notice + 4 output lines); no blank line, no │ rail.
     # The omitted notice is extra chrome, not one of the 4 body lines: the head
     # promises "latest 4 lines" and exactly 4 output lines are shown.
-    assert len(lines) == 7
+    assert len(lines) == 6
     assert "Bash · output · latest 4 lines" in rendered
-    assert "... earlier output omitted" in rendered
+    assert "⎿ ... earlier output omitted" in rendered
+    assert "│" not in rendered
     assert "line 8" not in rendered
     assert "line 9" in rendered
     assert "line 12" in rendered
@@ -288,8 +290,9 @@ def test_streamed_tool_completion_does_not_repeat_full_output(recording_console)
     # The completion is ONE merged block: exit + duration on the command head,
     # command above the streamed tail, no separate `Bash · output` neighbor.
     assert "Bash · exit 0 · 12ms" in out
-    assert "│ echo hello" in out
-    assert "│ hello" in out
+    assert "echo hello" in out
+    assert "⎿ hello" in out
+    assert "│" not in out
     assert "Bash · output" not in out
     assert "latest 10 lines" not in out
     assert out.count("Bash") == 1
@@ -327,8 +330,81 @@ def test_streamed_tool_completion_failure_stays_loud_in_merged_head(recording_co
     out = recording_console.export_text()
     # A non-zero exit folded into the merged head reads as "error", never "ok".
     assert "Bash · error · exit 1 · 5ms" in out
-    assert "│ false" in out
+    assert "false" in out
+    assert "⎿ boom" in out
+    assert "│" not in out
     assert out.count("Bash") == 1
+
+
+def _bullet_triplet(console):
+    for seg in console._record_buffer:
+        if seg.text.strip() == "⏺" and seg.style is not None and seg.style.color is not None:
+            return seg.style.color.triplet
+    return None
+
+
+def _complete_bash(command: str, text: str) -> None:
+    args = {"command": command}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments=args))
+    on_event_v2(
+        _event(EventKind.TOOL_CALL_COMPLETED, node_id="tools", name="bash", arguments=args, status="ok", text=text)
+    )
+
+
+def test_bash_success_renders_green_bullet(recording_console):
+    from austere.tui.theme import PALETTE
+
+    _complete_bash("make", "done\n[exit code: 0]")
+    triplet = _bullet_triplet(recording_console)
+    # A successful command commits a green ⏺ in the far-left gutter of the head.
+    assert triplet is not None
+    assert triplet.hex == PALETTE["success"]
+
+
+def test_bash_failure_renders_red_bullet(recording_console):
+    from austere.tui.theme import PALETTE
+
+    _complete_bash("false", "boom\n[exit code: 1]")
+    triplet = _bullet_triplet(recording_console)
+    # A non-zero exit commits a red ⏺ — the exit signal is scannable at a glance.
+    assert triplet is not None
+    assert triplet.hex == PALETTE["danger"]
+
+
+def test_streamed_and_nonstreamed_command_wrap_identically(recording_console):
+    # Regression: the streamed path once reserved 4 columns for the command
+    # (the ⎿ branch width) while the non-streamed path reserved 2, so the same
+    # command wrapped differently depending on whether output streamed. Both
+    # must now render the command through the same Padding(left=2) layout.
+    from austere.tui.tool_renderers import ToolRenderContext, get_renderer
+
+    recording_console.width = 20
+    command = "x" * 27
+    ctx = ToolRenderContext(
+        name="bash", status="ok", result_text="out\n[exit code: 0]", arguments={"command": command}
+    )
+    renderer = get_renderer("bash")
+    head, ok = renderer.execution_result_head(ctx)
+
+    def _command_lines(renderable):
+        text = "".join(
+            "".join(seg.text for seg in line) + "\n"
+            for line in recording_console.render_lines(renderable, pad=False)
+        )
+        lines = [line.rstrip() for line in text.splitlines()]
+        head_i = next(i for i, line in enumerate(lines) if "Bash" in line)
+        branch_i = next(i for i, line in enumerate(lines) if "⎿" in line)
+        return [line for line in lines[head_i + 1 : branch_i] if line.strip()]
+
+    window = events_module._ToolOutputWindow(name="bash", lines=[("stdout", "out")])
+    streamed = events_module._ToolOutputRenderable(
+        window, ok=ok, head=head, command_body=renderer.execution_command_body(ctx)
+    )
+    non_streamed = renderer.render_merged_result(ctx)
+
+    assert _command_lines(streamed) == _command_lines(non_streamed)
+    # The 27-char command does wrap at this width — the point is both agree.
+    assert len(_command_lines(streamed)) == 2
 
 
 def test_tool_invocation_unknown_names_target_file(recording_console):
@@ -387,10 +463,11 @@ def test_tool_output_rendered_box_caps_wrapped_visual_lines(recording_console):
     lines = recording_console.render_lines(events_module._render_tool_output_window(window))
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
 
-    # 4 wrapped body lines + head + blank + omitted notice = 7 total.
-    assert len(lines) == 7
+    # head + ⎿ omitted notice + 4 wrapped body lines = 6 total (no blank, no │).
+    assert len(lines) == 6
     assert "Bash · output · latest 4 lines" in rendered
-    assert "... earlier output omitted" in rendered
+    assert "⎿ ... earlier output omitted" in rendered
+    assert "│" not in rendered
 
 
 def test_tool_output_rendering_reads_from_tail(recording_console, monkeypatch):
@@ -1168,8 +1245,9 @@ def test_policy_decided_auto_approved_holds_execution_call_for_merged_block(reco
     )
     out = recording_console.export_text()
     assert "Bash · exit 0" in out
-    assert "│ ls" in out
-    assert "│ a.txt" in out
+    assert "ls" in out
+    assert "⎿ a.txt" in out
+    assert "│" not in out
     assert out.count("Bash") == 1
     assert "auto approved" not in out
     assert "review required" not in out
@@ -1626,8 +1704,9 @@ def test_completion_without_policy_event_renders_one_merged_block(recording_cons
     out = recording_console.export_text()
     assert out.count("Bash") == 1
     assert "exit 0" in out
-    assert "│ make" in out
-    assert "│ done" in out
+    assert "make" in out
+    assert "⎿ done" in out
+    assert "│" not in out
     assert out.index("make") < out.index("done")
 
 
@@ -1652,7 +1731,8 @@ def test_background_companion_tools_render_one_block_per_call(recording_console)
     )
     out = recording_console.export_text()
     assert "BashOutput · 463e2a44f0b6" in out
-    assert "│ status: running" in out
+    assert "⎿ status: running" in out
+    assert "│" not in out
     assert out.count("BashOutput") == 1
     assert "task_id:" not in out
 

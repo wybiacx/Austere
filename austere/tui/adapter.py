@@ -29,6 +29,7 @@ from prompt_toolkit.formatted_text import ANSI, AnyFormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich import box
+from rich.color import Color
 from rich.console import Group, RenderableType
 from rich.rule import Rule
 from rich.text import Text
@@ -86,8 +87,8 @@ from austere.tui.prompt import (
     _build_select_app,
     create_input_history,
 )
-from austere.tui.theme import GLYPHS
-from austere.tui.tool_renderers import ToolRenderContext, get_renderer
+from austere.tui.theme import GLYPHS, PALETTE
+from austere.tui.tool_renderers import ToolRenderContext, _ClampedCommand, get_renderer
 
 _SPINNER_FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 _SPINNER_PERIOD = 0.12
@@ -104,8 +105,11 @@ _DEFAULT_STATUS: dict[str, object] = {
 }
 _TASK_PANEL_MAX_ROWS = 4
 _TASK_PANEL_INDENT = "  "
-# Crop for the running command shown in the live tool-output tail head.
-_TOOL_TAIL_COMMAND_MAX_CHARS = 80
+# Columns the committed transcript reserves around the command text: 2 left +
+# 2 right output margins plus a 2-column Padding indent. The live tail renders
+# the command through the SAME _ClampedCommand at (console width − this), so the
+# live and committed command wrap/truncate identically (no reflow on handoff).
+_COMMITTED_COMMAND_INSET = 6
 _TASK_PANEL_GLYPHS = {
     "completed": ("class:toolbar.done", "☑"),
     "in_progress": ("class:toolbar.spinner", "▣"),
@@ -891,7 +895,7 @@ class TerminalAdapter:
             elapsed = time.monotonic() - self._turn_started
             tail = get_display().tool_tail()
             if tail is not None:
-                rows.extend(_tool_tail_rows(tail))
+                rows.extend(_tool_tail_rows(tail, elapsed))
                 rows.append([])  # blank line between the tool output and the spinner row
             read_batch = get_display().read_batch_view()
             if read_batch is not None:
@@ -1200,6 +1204,26 @@ def _shimmer_fragments(text: str, elapsed: float) -> list[tuple[str, str]]:
     return frags
 
 
+# Live command bullet: a ⏺ that pulses (fades dim↔bright) while a command runs,
+# signaling "in progress" before the transcript commits a green/red bullet on
+# completion. A sine over time gives a smooth breathing glow in the tool hue.
+# The crest is the theme's tool color and the trough a dimmed copy of it, so the
+# pulse tracks PALETTE["tool"] instead of drifting from a hardcoded literal.
+_PULSE_PERIOD = 1.1  # seconds per full dim→bright→dim breath
+_PULSE_DIM = 0.45  # trough brightness as a fraction of the crest
+_PULSE_PEAK_RGB = tuple(Color.parse(PALETTE["tool"]).get_truecolor())  # crest = tool hue
+_PULSE_BASE_RGB = tuple(round(channel * _PULSE_DIM) for channel in _PULSE_PEAK_RGB)  # dimmed trough
+
+
+def _pulse_bullet_fragment(elapsed: float) -> tuple[str, str]:
+    intensity = 0.5 * (1.0 - math.cos(2.0 * math.pi * elapsed / _PULSE_PERIOD))
+    r, g, b = (
+        round(base + intensity * (peak - base))
+        for base, peak in zip(_PULSE_BASE_RGB, _PULSE_PEAK_RGB, strict=True)
+    )
+    return (f"fg:#{r:02x}{g:02x}{b:02x}", GLYPHS["response_prefix"])
+
+
 def _read_batch_rows(view: ReadBatchView, elapsed: float) -> list[list[tuple[str, str]]]:
     # Live overlay for an in-flight read-only batch, sitting above the spinner.
     # Up to four rows: the running "2b" tally (Read 6 files · Search 3 patterns ·
@@ -1221,29 +1245,50 @@ def _read_batch_rows(view: ReadBatchView, elapsed: float) -> list[list[tuple[str
     return rows
 
 
-def _tool_tail_rows(tail: ToolTail) -> list[list[tuple[str, str]]]:
-    # Indent + left-rule glyph so the live tail aligns with the committed tool
-    # output blocks in the transcript (which carry the same margin).
-    margin = " " * OUTPUT_MARGIN_COLUMNS
+def _clamped_command_lines(command: str) -> list[str]:
+    # Render the running command through the SAME _ClampedCommand primitive the
+    # committed transcript uses, at the SAME available width and via the SAME
+    # console — so the live command wraps and truncates to ≤2 lines identically,
+    # even on a narrow terminal or with wide characters. Extracting the rendered
+    # text guarantees the live→committed handoff is byte-for-byte, no reflow.
+    console = get_console()
+    inner = max(1, console.width - _COMMITTED_COMMAND_INSET)
+    options = console.options.update(width=inner, max_width=inner)
+    lines = console.render_lines(_ClampedCommand(command), options, pad=False)
+    return ["".join(segment.text for segment in line).rstrip() for line in lines]
+
+
+def _tool_tail_rows(tail: ToolTail, elapsed: float) -> list[list[tuple[str, str]]]:
+    # Mirror the committed merged-result grammar so the live→committed handoff
+    # never reflows: a pulsing ⏺ + tool name in the head, the running command on
+    # its own line (col 4, width-matched to the transcript), then output hung
+    # under a ⎿ at the SAME column (col 4). The transcript later replaces the
+    # pulse ⏺ with a solid green/red bullet in place. stdout and stderr render
+    # identically — no "[stderr]" marker, no distinct color.
     sep = f" {GLYPHS['label_sep']} "
-    rule = GLYPHS["left_rule"]
-    # Merged-execution tools carry the running command in the tail head — it is
-    # the only live surface for "what is executing" (the transcript-side call
-    # block waits for the merged completion). Whitespace-collapsed and cropped
-    # to keep the row single-line.
-    detail = "output"
+    branch = GLYPHS["sub_item"]
+    name = display_tool_name(tail.name)
+    head_gutter = [_pulse_bullet_fragment(elapsed), ("", " ")]
+
+    rows: list[list[tuple[str, str]]] = []
     if tail.command:
-        detail = " ".join(tail.command.split())
-        if len(detail) > _TOOL_TAIL_COMMAND_MAX_CHARS:
-            detail = detail[: _TOOL_TAIL_COMMAND_MAX_CHARS - 1] + "…"
-    rows: list[list[tuple[str, str]]] = [
-        [("", margin), ("class:toolbar.tool.line", f"{display_tool_name(tail.name)}{sep}{detail}")]
-    ]
-    for stream, line in tail.lines:
-        if stream == "stderr":
-            rows.append([("", margin), ("class:toolbar.tool.stderr", f"{rule} [stderr] {line}")])
+        # Head is just the tool name; the command lives on its own line(s) so the
+        # ⎿ below hangs under the command like the committed block.
+        rows.append([*head_gutter, ("class:toolbar.tool.line", name)])
+        for command_line in _clamped_command_lines(tail.command):
+            rows.append([("", "    "), ("class:toolbar.tool.line", command_line)])
+    else:
+        # No command (non-merged streaming tool): keep the legacy `<tool> · output`
+        # head; the ⎿ output still hangs at col 4 to match the committed layout.
+        rows.append([*head_gutter, ("class:toolbar.tool.line", f"{name}{sep}output")])
+
+    for index, (_stream, line) in enumerate(tail.lines):
+        # First output line carries the ⎿ connector at col 4; continuation lines
+        # align two more cells in (col 6).
+        if index == 0:
+            rows.append([("", "    "), ("class:toolbar.tool.line", f"{branch} {line}")])
         else:
-            rows.append([("", margin), ("class:toolbar.tool.line", f"{rule} {line}")])
+            rows.append([("", "      "), ("class:toolbar.tool.line", line)])
     return rows
 
 
