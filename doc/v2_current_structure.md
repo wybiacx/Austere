@@ -74,6 +74,7 @@ austere/
 │   ├── layout.py               # left-rule layout primitives
 │   ├── markdown.py              # markdown renderers tuned for terminal transcript
 │   ├── markdown_stream.py      # streaming markdown paragraph commit
+│   ├── markdown_wrap.py        # CJK-aware Rich text wrapping（markdown.py 使用）
 │   ├── prompt.py               # PROMPT_STYLE / V2CommandCompleter / _build_select_app
 │   ├── renderer.py             # static screens / run replay（只消费 views.py 的 view model）
 │   ├── theme.py                # Rich theme and palette

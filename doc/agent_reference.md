@@ -309,7 +309,8 @@ unfinished batch.
 
 ## Tools / MCP Details
 
-The default first-party safe provider exposes `web_search`. Helper builtins
+The default first-party web provider exposes `web_search` and `web_fetch`
+(both NETWORK). Helper builtins
 (`calculator`, `get_current_time`, `text_count`, `regex_match`, `json_parse`,
 `date_math`, and `hash_text`) remain implemented and exported, but are not
 registered by default; callers must opt in with the local builtin provider's

@@ -92,15 +92,15 @@ ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_laye
 
 ```text
 gate -> [llm | compact]
-llm -> [tools | human]
-tools -> gate
+llm -> [tools | human | gate]
+tools -> [human | gate]
 compact -> gate
 human -> gate
 ```
 
 `gate` 使用和 `llm` 相同的 context policy 预估上下文。超过阈值或设置 `force_compact` 时进入 `compact`，由 `SummarizeNode` 调用 LLM 生成 summary。summary 写入 history 后再回到 `gate`。图片附件的 payload 大小不参与自动 compact 触发；自动 compact 只处理文本上下文和工具 schema 预算，图片大小风险在附件入口和 provider 调用前检查。
 
-`llm` 没有产生 tool call 时路由到 `human`。这会让交互式 ReAct 在每次最终回复后停下来等待下一条用户消息；此状态在 `/runs` 中显示为 `waiting`，加载后不自动继续执行。
+`llm` 产生 tool call 时路由到 `tools`；`tools` 在同批审批被取消（`approval_canceled`）时路由到 `human`，否则回 `gate`。`llm` 没有 tool call 且有正文时路由到 `human`——这会让交互式 ReAct 在每次最终回复后停下来等待下一条用户消息；此状态在 `/runs` 中显示为 `waiting`，加载后不自动继续执行。若 `llm` 回复既非 stop 又无可见正文（如推理模型把答案全写进 thinking 通道的退化轮），则路由回 `gate` 重试而不是停在空白轮，重试有上限（`_MAX_EMPTY_REPLY_RETRIES=2`，`austere/core/agents/react.py`），持续空回复不会无限循环。
 
 ## Plan mode
 
@@ -137,7 +137,7 @@ LLM stream chunks
   -> ContextBuilder projects tool_observation_to_llm_message()
 ```
 
-`LLMNode` 不持有 `ToolExecutor`；它只接收 `ContextWindow.llm_messages` 和 `ContextWindow.llm_tools`，调用 `BaseLLM.generate_stream()` 并组装文本、reasoning 和 tool calls。`LLMStructNode` 复用同一类流聚合逻辑，但会缓冲 assistant 正文而不发 `TEXT_DELTA` / `CONTENT`，用于 plan draft 先进入 review 再展示；它不负责 structured-output kwargs。
+`LLMNode` 不持有 `ToolExecutor`；它只接收 `ContextWindow.llm_messages` 和 `ContextWindow.llm_tools`，调用 `BaseLLM.generate_stream()` 并组装文本、reasoning 和 tool calls。`build_react_graph` 只用 `LLMNode`（`purpose="react"`）；plan mode 复用同一张图，不再有独立的 draft/review 节点。（`LLMStructNode` 仍定义并从 `nodes/__init__.py` 导出，但当前没有任何 graph builder 装配它——它是早期 plan draft→review 流程遗留的孤立代码。）
 
 `ToolNode` 不实现 policy；它只解析 tool call 参数、构造 `ToolInvocation`、调用 executor，并把 tools 层 audit event 适配为 runtime `EventKind`。
 

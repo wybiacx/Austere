@@ -125,7 +125,7 @@ stays `"plannable_react"` for resume compatibility).
 
 ReAct topology:
 ```text
-gate -> [llm | compact],  llm -> [tools | human],  compact/human -> gate
+gate -> [llm | compact],  llm -> [tools | human | gate],  compact/human -> gate
 tools -> [human | gate]
 ```
 
