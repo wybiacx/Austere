@@ -21,8 +21,15 @@ from rich.text import Text
 
 from austere.core.runtime.event import Event, EventKind
 from austere.tui.console import get_console
-from austere.tui.display import get_display, reset_display
-from austere.tui.layout import display_tool_name, info_line, labeled_block, section_rule, status_line
+from austere.tui.display import ReadBatchView, get_display, reset_display
+from austere.tui.layout import (
+    display_tool_name,
+    info_line,
+    labeled_block,
+    read_only_tally_noun,
+    section_rule,
+    status_line,
+)
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
 
@@ -42,7 +49,6 @@ _READ_ONLY_BATCH_TOOLS = frozenset(
     }
 )
 _PATH_GROUP_TOOLS = frozenset({"read_file", "file_info"})
-_SUMMARY_ITEM_LIMIT = 5
 _TOOL_OUTPUT_BOX_LINES = 6
 _TOOL_OUTPUT_HEADER_LINES = 2
 _TOOL_OUTPUT_RAW_LINE_LIMIT = 500
@@ -245,7 +251,9 @@ def _on_text_delta(event: Event) -> None:
 def _on_thinking_delta(_event: Event) -> None:
     # Reasoning text is deliberately not shown (too noisy, and some providers
     # never emit it); the status row's "thinking · Ns" is the progress signal.
-    _flush_read_only_batch()
+    # Deliberately does NOT flush the read-only batch: hidden reasoning must not
+    # seal it, so consecutive read steps fold into one committed 2b line. The
+    # live overlay (if a batch is open) stays visible above the thinking spinner.
     get_display().show_thinking()
 
 
@@ -293,13 +301,13 @@ def _on_tool_call_started(event: Event) -> None:
         _flush_read_only_batch()
         return
     if _is_read_only_batch_tool(ctx.name):
-        _read_only_batch.append(
-            _ReadOnlyToolCall(
-                name=ctx.name,
-                arguments=dict(ctx.arguments),
-                display_arguments=dict(ctx.arguments_for_display),
-            )
+        entry = _ReadOnlyToolCall(
+            name=ctx.name,
+            arguments=dict(ctx.arguments),
+            display_arguments=dict(ctx.arguments_for_display),
         )
+        _read_only_batch.append(entry)
+        _refresh_read_batch_overlay()
         return
     _flush_read_only_batch()
     # STARTED fires before policy/approval resolve. Hold the call block until
@@ -606,10 +614,16 @@ def _on_safety_reviewed(event: Event) -> None:
 
 
 def _on_node_started(event: Event) -> None:
-    if event.node_id != "tools":
-        _flush_read_only_batch()
+    # Node boundaries deliberately do NOT seal the read-only batch. A ReAct round
+    # is llm→tools, so sealing at llm-start / tools-completion would split a
+    # multi-round read burst into one 2b line per round (the double `Git 1 command`
+    # bug). Genuine boundaries seal instead — visible text (_on_text_delta), a
+    # non-read tool (_on_tool_call_started), turn end (RUN_PAUSED/COMPLETED) —
+    # plus the compact summary here, which prints its own rule and must not
+    # straddle a pending batch.
     if event.node_id != "compact":
         return
+    _flush_read_only_batch()
     get_display().hide()
     console = get_console()
     console.print()
@@ -617,9 +631,9 @@ def _on_node_started(event: Event) -> None:
 
 
 def _on_node_completed(event: Event) -> None:
-    _flush_read_only_batch()
     if event.node_id != "compact":
         return
+    _flush_read_only_batch()
     get_display().hide()
     console = get_console()
     console.print(section_rule("compact · done"))
@@ -702,6 +716,11 @@ def _reset_tool_output_windows() -> None:
 
 
 def _flush_read_only_batch() -> None:
+    # Drop the live overlay first, before the empty-batch guard: a failed/denied
+    # lone read pops itself from the batch and THEN flushes, so the batch is
+    # already empty here — without clearing first, its stale overlay would
+    # linger after the error block is printed. clear_read_batch() is idempotent.
+    get_display().clear_read_batch()
     if not _read_only_batch:
         return
     entries = list(_read_only_batch)
@@ -722,61 +741,63 @@ def _flush_read_only_batch() -> None:
 
 
 def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
-    # One line per (root, tool); git reads collapse into a single line. Lines
-    # never wrap — overflow is cropped with an ellipsis, the details matter
-    # less than keeping the transcript short. A single entry uses the same
-    # grammar: the compact look must not depend on whether the model batched
-    # its calls or issued them one per step.
+    # A single "2b" summary line: one `<Label N noun>` chip per read-only tool type,
+    # ordered by first appearance. Path/pattern detail lives only in the live
+    # overlay while the batch runs; the committed transcript keeps just the
+    # tally so a long read burst collapses to one line. git_* fold into "Git".
+    # The line never wraps — overflow crops with an ellipsis.
     sep = f" {GLYPHS['label_sep']} "
-    lines: list[Text] = []
-    for root, rows in _read_only_tree_groups(entries):
-        if root == "git":
-            # Synthetic family label for the git_* read-only tools. Sub-names
-            # come from the full display label (git_status → GitStatus) minus
-            # the shared "Git" prefix, so they route through the allow-list and
-            # never leak a raw lowercase token.
-            line = Text(no_wrap=True, overflow="ellipsis")
-            line.append("Git", style="label.tool")
-            line.append(sep, style="muted")
-            line.append(
-                ", ".join(
-                    f"{display_tool_name(name).removeprefix('Git')} {detail}".strip()
-                    for name, detail, _count in rows
-                ),
-                style="muted",
-            )
-            lines.append(line)
-            continue
-        for name, detail, count in rows:
-            line = _read_only_batch_line(name, count=count)
-            line.append(root, style="muted")
-            if detail:
-                line.append(sep, style="muted")
-                line.append(detail, style="muted")
-            lines.append(line)
-    return Group(*lines)
-
-
-def _read_only_batch_line(name: str, count: int = 1) -> Text:
     line = Text(no_wrap=True, overflow="ellipsis")
-    line.append(display_tool_name(name), style="label.tool")
-    if count > 1:
-        line.append(f" ×{count}", style="muted")
-    line.append(f" {GLYPHS['label_sep']} ", style="muted")
+    for index, (label, count) in enumerate(_read_only_tally(entries)):
+        if index:
+            line.append(sep, style="muted")
+        line.append(label, style="label.tool")
+        line.append(f" {count}{read_only_tally_noun(label, count)}", style="muted")
     return line
 
 
-def _read_only_tree_groups(entries: list[_ReadOnlyToolCall]) -> list[tuple[str, list[tuple[str, str, int]]]]:
-    groups: dict[str, dict[str, list[str]]] = {}
-    for entry in entries:
-        item = _read_only_tree_item(entry)
-        groups.setdefault(item.root, {}).setdefault(item.name, []).append(item.detail)
+def _read_only_tally(entries: list[_ReadOnlyToolCall]) -> list[tuple[str, int]]:
+    """`(type label, count)` for the 2b summary, in first-appearance order.
 
-    tree: list[tuple[str, list[tuple[str, str, int]]]] = []
-    for root, tool_details in groups.items():
-        rows = [(name, _join_items(details), len(details)) for name, details in tool_details.items()]
-        tree.append((root, rows))
-    return tree
+    All git_* read tools collapse to a single "Git" label; every other tool
+    uses its display label (grep/rg both → "Search").
+    """
+    counts: dict[str, int] = {}
+    for entry in entries:
+        label = "Git" if entry.name.startswith("git_") else display_tool_name(entry.name)
+        counts[label] = counts.get(label, 0) + 1
+    return list(counts.items())
+
+
+def _read_only_current_line(entry: _ReadOnlyToolCall) -> str:
+    """Detailed one-op line for the live overlay: `Label · root · detail`."""
+    item = _read_only_tree_item(entry)
+    sep = f" {GLYPHS['label_sep']} "
+    parts = [display_tool_name(entry.name)]
+    if item.root not in ("", ".", "git"):
+        parts.append(item.root)
+    if item.detail:
+        parts.append(item.detail)
+    return sep.join(parts)
+
+
+_READ_BATCH_RECENT = 2
+
+
+def _refresh_read_batch_overlay() -> None:
+    """Push the running tally + latest ≤2 ops into the live overlay.
+
+    ``recent`` is the last two calls in detail (oldest→newest); ``overflow`` is
+    how many earlier calls are only counted in the tally, shown as "+N more".
+    """
+    recent = tuple(_read_only_current_line(entry) for entry in _read_only_batch[-_READ_BATCH_RECENT:])
+    get_display().show_read_batch(
+        ReadBatchView(
+            summary=tuple(_read_only_tally(_read_only_batch)),
+            recent=recent,
+            overflow=max(0, len(_read_only_batch) - len(recent)),
+        )
+    )
 
 
 def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
@@ -910,14 +931,6 @@ def _rstrip_display_seps(path: str, seps: tuple[str, ...]) -> str:
 
 def _normalize_display_path(path: str) -> str:
     return path.replace("\\", "/") if "\\" in _display_path_separators() else path
-
-
-def _join_items(items: Any) -> str:
-    values = [str(item) for item in items if str(item)]
-    if len(values) <= _SUMMARY_ITEM_LIMIT:
-        return ", ".join(values)
-    shown = ", ".join(values[:_SUMMARY_ITEM_LIMIT])
-    return f"{shown}, +{len(values) - _SUMMARY_ITEM_LIMIT} more"
 
 
 def _find_read_only_batch_call(ctx: ToolRenderContext) -> int | None:
@@ -1165,8 +1178,9 @@ def _print_tool_renderable(renderable: RenderableType) -> None:
 
 
 def _is_compact_tool_renderable(renderable: RenderableType) -> bool:
-    """Single-line summaries (and groups of them, like the read-only batch)
-    pack against each other; anything with a body keeps its breathing room."""
+    """Single-line summaries (the read-only 2b line, git one-liners, and groups
+    of such lines) pack against each other; anything with a body keeps its
+    breathing room."""
     if isinstance(renderable, Text):
         return "\n" not in renderable.plain
     if isinstance(renderable, Group):

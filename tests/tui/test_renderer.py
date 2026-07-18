@@ -188,7 +188,9 @@ def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(
     assert "› inspect" in output
     assert "I will inspect the file." in output
     assert "assistant\n  I will inspect the file." not in output
-    assert "Read · . · secret.txt" in output
+    # Replay renders the same committed 2b tally (no live overlay on replay).
+    assert "Read 1" in output
+    assert "secret.txt" not in output
     assert "quiet content" not in output
 
 

@@ -171,3 +171,45 @@ def test_task_panel_overflow_folds_earliest_completed_keeping_order():
     assert "done1" not in body
     assert "+1 more" in body
     assert [t.strip()[-1] for t in rows[:-1]] == ["2", "3", "4", "5"]
+
+
+def test_read_batch_rows_render_tally_ops_and_overflow():
+    from austere.tui.adapter import _read_batch_rows
+    from austere.tui.display import ReadBatchView
+
+    view = ReadBatchView(
+        summary=(("Read", 3), ("Git", 2)),
+        recent=("Read · src/ · a.py", "GitStatus"),
+        overflow=1,
+    )
+    rows = _read_batch_rows(view, elapsed=0.0)
+
+    def text(row):
+        return "".join(fragment for _style, fragment in row).strip()
+
+    # Row 0: the tally. Each char is shimmer-styled, but the text is stable.
+    assert text(rows[0]) == "Read 3 files  ·  Git 2 commands"
+    # Rows 1-2: the two recent ops under a ⎿ branch.
+    assert text(rows[1]) == "⎿ Read · src/ · a.py"
+    assert text(rows[2]) == "⎿ GitStatus"
+    # Row 3: the folded-op footer.
+    assert text(rows[3]) == "+1 more"
+    assert len(rows) == 4
+
+
+def test_read_batch_shimmer_band_moves_with_elapsed():
+    from austere.tui.adapter import _shimmer_fragments
+
+    text = "Read 3 files · Git 2 commands"
+
+    def _luminance(style):  # sum the channels of an "fg:#rrggbb" fragment style
+        hexcode = style.split("#", 1)[1][:6]
+        return sum(int(hexcode[i : i + 2], 16) for i in (0, 2, 4))
+
+    def brightest_index(elapsed):
+        frags = _shimmer_fragments(text, elapsed)
+        return max(range(len(frags)), key=lambda i: _luminance(frags[i][0]))
+
+    # The soft glow's bright center advances left→right as time passes.
+    assert brightest_index(0.0) == 0
+    assert brightest_index(1.0) > brightest_index(0.5) > brightest_index(0.0)

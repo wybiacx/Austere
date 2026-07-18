@@ -157,6 +157,7 @@ def test_tool_call_after_content_uses_single_blank_separator(recording_console):
         )
     )
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
     assert "\n\n\nList" not in out
@@ -183,6 +184,7 @@ def test_tool_call_after_committed_paragraph_uses_single_blank_separator(recordi
         )
     )
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
     assert "\n\n\nList" not in out
@@ -441,7 +443,7 @@ def test_tool_output_delta_updates_live_without_scrollback_blocks(recording_cons
     assert window.lines == [("stdout", "one"), ("stdout", "two")]
 
 
-def test_read_only_tool_batch_is_summarized_on_node_completed(recording_console):
+def test_read_only_tool_batch_is_summarized_as_2b(recording_console):
     calls = [
         ("list_directory", {"path": "/Users/me/project", "depth": 3}, "."),
         ("read_file", {"file_path": "/Users/me/project/benchmark.cpp"}, "bench"),
@@ -461,22 +463,22 @@ def test_read_only_tool_batch_is_summarized_on_node_completed(recording_console)
                 text=text,
             )
         )
-    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
-    assert "List · /Users/me/project/ · depth 3" in out
-    assert "Read ×4 · /Users/me/project/ · benchmark.cpp, mergesort.cpp" in out
-    # An over-wide summary line is cropped with an ellipsis instead of wrapping.
-    read_file_line = next(line for line in out.splitlines() if "Read ×4" in line)
-    assert read_file_line.endswith("…")
-    assert out.count("Read · ") == 0
-    assert "read-only" not in out  # no header line anymore
+    # Committed scroll line is the "2b" tally — one chip per tool type in
+    # first-appearance order with the operand noun, no path/file detail (that
+    # lived only in the live overlay while the batch ran).
+    assert "List 1 dir · Read 4 files" in out
+    assert "benchmark.cpp" not in out
+    assert "/Users/me/project" not in out
+    assert "read-only" not in out  # no header line
     assert "├─" not in out and "└─" not in out
     assert "│" not in out
 
 
-def test_single_read_only_call_uses_same_compact_line(recording_console):
-    """紧凑观感不依赖模型的调用节奏:逐个调用(thinking 触发 flush)也走一行摘要。"""
+def test_single_read_only_call_uses_same_2b_line(recording_console):
+    """紧凑观感不依赖模型的调用节奏:单次调用也走同样的 2b 语法 `Search 1`。"""
     args = {"path": "austere/tui", "pattern": "safety_review"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="rg", arguments=args))
     on_event_v2(
@@ -489,46 +491,156 @@ def test_single_read_only_call_uses_same_compact_line(recording_console):
             text="match",
         )
     )
-    on_event_v2(_event(EventKind.THINKING_DELTA, text="narrowing down"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
-    assert "Search · austere/tui/ · safety_review" in out
-    assert "pattern:" not in out
+    assert "Search 1 pattern" in out
+    assert "safety_review" not in out  # pattern detail stays out of scroll
     assert "│" not in out
 
 
-def test_read_only_tool_batch_prefers_display_arguments(recording_console):
-    raw_path = "/tmp/runs/run_1/tool_outputs/bash-output.txt"
-    display_path = "austere://tool-output/bash-output.txt"
-    arguments = {"file_path": raw_path}
-    display_arguments = {"file_path": display_path}
-
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_STARTED,
-            node_id="tools",
-            name="read_file",
-            arguments=arguments,
-            display_arguments=display_arguments,
+def test_thinking_delta_does_not_seal_read_only_batch(recording_console):
+    """隐形推理不封口:两次读之间只夹 thinking,应合并成一条 2b,由后续真实事件封口。"""
+    for path in ("/repo/a.py", "/repo/b.py"):
+        args = {"file_path": path}
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name="read_file",
+                arguments=args,
+                status="ok",
+                text="ok",
+            )
         )
+        on_event_v2(_event(EventKind.THINKING_DELTA, text="pondering"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
+
+    out = recording_console.export_text()
+    # One merged line for both reads — not two separate `Read 1` lines.
+    assert "Read 2 files" in out
+    assert out.count("Read ") == 1
+
+
+def test_node_boundaries_do_not_seal_read_only_batch(recording_console):
+    """The reported `Git 1` / `Git 1` (now `Git 1 command`) bug: two read-only tools in SEPARATE
+    ReAct rounds (llm→tools boundaries between) must fold into one 2b line, not
+    commit once per round."""
+    for name in ("git_diff", "git_status"):
+        on_event_v2(_event(EventKind.NODE_STARTED, node_id="llm"))
+        on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="llm"))
+        on_event_v2(_event(EventKind.NODE_STARTED, node_id="tools"))
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments={}))
+        on_event_v2(
+            _event(EventKind.TOOL_CALL_COMPLETED, node_id="tools", name=name, arguments={}, status="ok", text="ok")
+        )
+        on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
+
+    out = recording_console.export_text()
+    assert "Git 2 commands" in out
+    assert "Git 1 command" not in out
+
+
+def test_read_only_current_line_prefers_display_arguments():
+    # The live overlay's detail line prefers display_arguments (e.g. an
+    # austere:// resource URI) over the raw on-disk path.
+    entry = events_module._ReadOnlyToolCall(
+        name="read_file",
+        arguments={"file_path": "/tmp/runs/run_1/tool_outputs/bash-output.txt"},
+        display_arguments={"file_path": "austere://tool-output/bash-output.txt"},
     )
+    line = events_module._read_only_current_line(entry)
+    assert "austere://tool-output/" in line
+    assert "bash-output.txt" in line
+    assert "/tmp/runs/run_1/tool_outputs" not in line
+
+
+def test_read_only_start_sets_live_overlay_and_seal_clears_it(recording_console):
+    from austere.tui.display import get_display
+
+    args = {"file_path": "/repo/x.py"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+    on_event_v2(
+        _event(EventKind.TOOL_CALL_COMPLETED, node_id="tools", name="read_file", arguments=args, status="ok", text="ok")
+    )
+
+    # Overlay is set on the read and survives its (hide()-calling) completion.
+    view = get_display().read_batch_view()
+    assert view is not None
+    assert view.summary == (("Read", 1),)
+    assert len(view.recent) == 1
+    assert "x.py" in view.recent[0]
+    assert view.overflow == 0
+
+    # Sealing the batch (here: turn end) drops the overlay.
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
+    assert get_display().read_batch_view() is None
+
+
+def test_read_batch_overlay_shows_latest_two_ops_and_overflow(recording_console):
+    from austere.tui.display import get_display
+
+    for i in range(5):
+        args = {"file_path": f"/f{i}.py"}
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name="read_file",
+                arguments=args,
+                status="ok",
+                text="ok",
+            )
+        )
+
+    view = get_display().read_batch_view()
+    assert view is not None
+    assert view.summary == (("Read", 5),)
+    # Only the latest two ops in detail, oldest→newest.
+    assert len(view.recent) == 2
+    assert "f3.py" in view.recent[0]
+    assert "f4.py" in view.recent[1]
+    # The 3 earlier ops are folded into the tally, surfaced as "+3 more".
+    assert view.overflow == 3
+
+
+def test_failed_lone_read_clears_live_overlay(recording_console):
+    """A failed read is the only entry: it pops itself, then flushes an already
+    empty batch. The overlay must still clear — not linger after the error."""
+    from austere.tui.display import get_display
+
+    args = {"file_path": "/missing.py"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+    assert get_display().read_batch_view() is not None
     on_event_v2(
         _event(
             EventKind.TOOL_CALL_COMPLETED,
             node_id="tools",
             name="read_file",
-            arguments=arguments,
-            display_arguments=display_arguments,
-            status="ok",
-            text="contents",
+            arguments=args,
+            status="error",
+            text="no such file",
         )
     )
-    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
-    out = recording_console.export_text()
-    assert "austere://tool-output/" in out
-    assert "bash-output.txt" in out
-    assert "/tmp/runs/run_1/tool_outputs" not in out
+    assert get_display().read_batch_view() is None
+    assert "no such file" in recording_console.export_text()
+
+
+def test_denied_lone_read_clears_live_overlay(recording_console):
+    from austere.tui.display import get_display
+
+    args = {"file_path": "/secret.txt"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+    assert get_display().read_batch_view() is not None
+    on_event_v2(
+        _event(EventKind.TOOL_DENIED, node_id="tools", name="read_file", arguments=args, reason="policy denied")
+    )
+
+    assert get_display().read_batch_view() is None
 
 
 def test_read_only_tool_error_flushes_prior_batch_and_renders_error(recording_console):
@@ -562,8 +674,11 @@ def test_read_only_tool_error_flushes_prior_batch_and_renders_error(recording_co
     )
 
     out = recording_console.export_text()
-    assert "Read ×2 · /repo/ · a.py, b.py" in out
-    assert "Read · /repo/missing.py" in out
+    # Prior ok reads commit as a 2b tally (no filenames); the failed read still
+    # renders its own detailed call + error block.
+    assert "Read 2" in out
+    assert "a.py" not in out
+    assert "missing.py" in out
     assert "no such file" in out
 
 
@@ -592,12 +707,12 @@ def test_non_read_only_tool_start_flushes_pending_read_only_batch(recording_cons
     on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="calculator"))
 
     out = recording_console.export_text()
-    batch_line = "Read ×2 · /repo/ · a.py, b.py"
+    batch_line = "Read 2"
     assert batch_line in out
     assert out.index(batch_line) < out.index("Calculator · 6*7")
 
 
-def test_read_only_tool_batch_groups_mixed_roots_and_parameters(recording_console):
+def test_read_only_tool_batch_tallies_mixed_tool_types(recording_console):
     calls = [
         ("grep", {"path": "src", "pattern": "TODO"}, "src/app.py:1:TODO"),
         ("find_files", {"path": "tests", "include": "*.py"}, "tests/test_app.py"),
@@ -617,13 +732,13 @@ def test_read_only_tool_batch_groups_mixed_roots_and_parameters(recording_consol
                 text=text,
             )
         )
-    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
-    assert "Search · src/ · TODO" in out
-    assert "FileInfo ×2 · src/ · app.py, config.py" in out
-    assert "Find · tests/ · *.py" in out
-    assert "List · doc/" in out
+    # One chip per tool type, first-appearance order; grep→Search, file_info→FileInfo.
+    assert "Search 1 pattern · Find 1 glob · List 1 dir · FileInfo 2 files" in out
+    assert "TODO" not in out
+    assert "app.py" not in out
 
 
 def test_read_only_git_batch_uses_capitalized_family_label(recording_console):
@@ -644,35 +759,24 @@ def test_read_only_git_batch_uses_capitalized_family_label(recording_console):
                 text=text,
             )
         )
-    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
-    # Family label "Git" + sub-names stripped of the shared "Git" prefix; no raw
-    # lowercase token leaks now that the fallback is an allow-list.
-    assert "Git · Status, Log n=5, Diff --staged" in out
+    # All git_* read tools collapse into a single "Git" chip counted as commands;
+    # no raw lowercase token leaks.
+    assert "Git 3 commands" in out
     assert "git · status" not in out
 
 
-def test_read_only_batch_relativizes_roots_under_cwd(recording_console, monkeypatch):
+def test_read_only_current_line_relativizes_root_under_cwd(monkeypatch):
+    # The overlay detail line relativizes an absolute root against cwd.
     monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: "/repo")
-    for path in ("/repo/src/a.py", "/repo/src/b.py"):
-        args = {"file_path": path}
-        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
-        on_event_v2(
-            _event(
-                EventKind.TOOL_CALL_COMPLETED,
-                node_id="tools",
-                name="read_file",
-                arguments=args,
-                status="ok",
-                text="ok",
-            )
-        )
-    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
-
-    out = recording_console.export_text()
-    assert "Read ×2 · src/ · a.py, b.py" in out
-    assert "/repo" not in out
+    entry = events_module._ReadOnlyToolCall(
+        name="read_file", arguments={"file_path": "/repo/src/a.py"}, display_arguments={}
+    )
+    line = events_module._read_only_current_line(entry)
+    assert line == "Read · src/ · a.py"
+    assert "/repo" not in line
 
 
 def test_shorten_display_path_does_not_match_sibling_prefix(monkeypatch):
@@ -705,27 +809,16 @@ def test_shorten_display_path_relativizes_home(monkeypatch):
     assert events_module._shorten_display_path("/home/me") == "~"
 
 
-def test_read_only_batch_normalizes_windows_display_separators(recording_console, monkeypatch):
+def test_read_only_current_line_normalizes_windows_display_separators(monkeypatch):
     monkeypatch.setattr("austere.tui.events.os.sep", "\\")
     monkeypatch.setattr("austere.tui.events.os.altsep", "/")
     monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: r"C:\repo")
-    args = {"file_path": r"C:\repo\austere\tui\events.py"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_COMPLETED,
-            node_id="tools",
-            name="read_file",
-            arguments=args,
-            status="ok",
-            text="ok",
-        )
+    entry = events_module._ReadOnlyToolCall(
+        name="read_file", arguments={"file_path": r"C:\repo\austere\tui\events.py"}, display_arguments={}
     )
-    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
-
-    out = recording_console.export_text()
-    assert "Read · austere/tui/ · events.py" in out
-    assert "austere\\tui/" not in out
+    line = events_module._read_only_current_line(entry)
+    assert line == "Read · austere/tui/ · events.py"
+    assert "\\" not in line
 
 
 def test_relative_display_suffix_uses_platform_separators(monkeypatch):
@@ -1289,7 +1382,10 @@ def test_reset_event_stream_clears_display(recording_console):
 # ── plan phase spacing ────────────────────────────────────────────────────────
 
 
-def test_plan_phase_tool_lines_pack_without_blank_lines(recording_console):
+def test_plan_phase_reads_fold_into_one_2b_line(recording_console):
+    # Plan-mode reads fold across rounds like normal mode: plan node boundaries
+    # (plan_draft) no longer seal the batch, so the whole read burst commits as
+    # one 2b line at turn end.
     on_event_v2(_event(EventKind.NODE_STARTED, node_id="plan_enter"))
     on_event_v2(_event(EventKind.NODE_STARTED, node_id="plan_draft"))
     args = {"path": "/ws", "depth": 2}
@@ -1304,7 +1400,7 @@ def test_plan_phase_tool_lines_pack_without_blank_lines(recording_console):
             text="ok",
         )
     )
-    on_event_v2(_event(EventKind.NODE_STARTED, node_id="plan_draft"))  # next round flushes
+    on_event_v2(_event(EventKind.NODE_STARTED, node_id="plan_draft"))
     for path in ("/ws/a.py", "/ws/b.py"):
         file_args = {"file_path": path}
         on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="plan_tools", name="read_file", arguments=file_args))
@@ -1318,48 +1414,46 @@ def test_plan_phase_tool_lines_pack_without_blank_lines(recording_console):
                 text="ok",
             )
         )
-    on_event_v2(_event(EventKind.NODE_STARTED, node_id="plan_review"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
-    lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
-    first = next(i for i, line in enumerate(lines) if "List" in line)
-    second = next(i for i, line in enumerate(lines) if "Read ×2" in line)
-    assert second == first + 1  # no blank line between plan-phase tool lines
+    out = recording_console.export_text()
+    assert "List 1 dir · Read 2 files" in out
 
 
 def test_compact_tool_lines_pack_in_normal_mode_too(recording_console):
-    # Round 1: one read-only call, flushed when the next llm round starts.
-    args_a = {"file_path": "/ws/a.py"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args_a))
+    # A read-only batch commits as one compact 2b line; a following compact tool
+    # line (here a non-read calculator, which seals the batch) packs against it
+    # with no blank separator.
+    read_args = {"file_path": "/ws/a.py"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=read_args))
     on_event_v2(
         _event(
             EventKind.TOOL_CALL_COMPLETED,
             node_id="tools",
             name="read_file",
-            arguments=args_a,
+            arguments=read_args,
             status="ok",
             text="ok",
         )
     )
-    on_event_v2(_event(EventKind.NODE_STARTED, node_id="llm"))
-    # Round 2: another read-only call with no streamed prose in between.
-    args_b = {"file_path": "/other/b.py"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args_b))
+    calc_args = {"expression": "6*7"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="calculator", arguments=calc_args))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="calculator"))
     on_event_v2(
         _event(
             EventKind.TOOL_CALL_COMPLETED,
             node_id="tools",
-            name="read_file",
-            arguments=args_b,
+            name="calculator",
+            arguments=calc_args,
             status="ok",
-            text="ok",
+            text="42",
         )
     )
-    on_event_v2(_event(EventKind.NODE_STARTED, node_id="llm"))
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
-    first = next(i for i, line in enumerate(lines) if "a.py" in line)
-    second = next(i for i, line in enumerate(lines) if "b.py" in line)
-    assert second == first + 1  # no blank between consecutive tool summaries
+    first = next(i for i, line in enumerate(lines) if "Read 1 file" in line)
+    second = next(i for i, line in enumerate(lines) if "Calculator" in line)
+    assert second == first + 1  # no blank between consecutive compact tool lines
 
 
 def test_tool_line_then_text_keeps_single_blank_separator(recording_console):

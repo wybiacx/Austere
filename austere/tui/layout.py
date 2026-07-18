@@ -100,6 +100,32 @@ def display_tool_name(raw: str) -> str:
     return raw
 
 
+# Operand/action noun per read-only tally chip, so the 2b summary reads as what
+# was done (`Read 3 files`, `Search 1 pattern`, `Git 2 commands`) rather than a
+# bare tool count. Every read-only label maps to a noun — a bare `Git 3` reads
+# like a version string. Keyed by display label; git_* collapse to "Git".
+_READ_ONLY_TALLY_NOUNS = {
+    "Read": "file",
+    "FileInfo": "file",
+    "List": "dir",
+    "Find": "glob",
+    "Search": "pattern",
+    "Git": "command",
+}
+
+
+def read_only_tally_noun(label: str, count: int) -> str:
+    """Noun (with leading space, pluralized) for a 2b tally chip.
+
+    `("Read", 3)` → `" files"`, `("Git", 1)` → `" command"`. Empty only for an
+    unmapped label (e.g. an external read-only tool with no known noun).
+    """
+    noun = _READ_ONLY_TALLY_NOUNS.get(label)
+    if not noun:
+        return ""
+    return f" {noun}" if count == 1 else f" {noun}s"
+
+
 def left_ruled(
     body: RenderableType | str,
     *,

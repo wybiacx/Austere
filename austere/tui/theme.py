@@ -99,6 +99,7 @@ ATELIER_THEME = Theme(
 
 GLYPHS = {
     "left_rule": "│",
+    "sub_item": "⎿",
     "section_rule": "─",
     "prompt_prefix": "›",
     "response_prefix": "⏺",

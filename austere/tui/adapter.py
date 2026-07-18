@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import math
 import shutil
 import sys
 import time
@@ -64,7 +65,7 @@ from austere.core.tools.implementations.user_question import (
 )
 from austere.tui import renderer as static_renderer
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS, get_console, without_output_margin
-from austere.tui.display import ToolTail, get_display
+from austere.tui.display import ReadBatchView, ToolTail, get_display
 from austere.tui.events import (
     _print_tool_renderable,
     flush_deferred_tool_call,
@@ -77,7 +78,7 @@ from austere.tui.events import (
     suppress_next_write_result_detail,
 )
 from austere.tui.input_app import ReplInputController
-from austere.tui.layout import display_tool_name, left_ruled
+from austere.tui.layout import display_tool_name, left_ruled, read_only_tally_noun
 from austere.tui.prompt import (
     PROMPT_STYLE,
     V2CommandCompleter,
@@ -892,6 +893,10 @@ class TerminalAdapter:
             if tail is not None:
                 rows.extend(_tool_tail_rows(tail))
                 rows.append([])  # blank line between the tool output and the spinner row
+            read_batch = get_display().read_batch_view()
+            if read_batch is not None:
+                rows.extend(_read_batch_rows(read_batch, elapsed))
+                rows.append([])  # blank line between the read overlay and the spinner row
             rows.append(_execution_row(label, elapsed))
             # The live region is "the next renderer" in the lazy-gap protocol:
             # it supplies its own leading blank exactly when scrollback ends
@@ -1126,8 +1131,12 @@ def _format_elapsed(seconds: float) -> str:
     return f"{total // 60}m {total % 60}s"
 
 
+def _spinner_frame(elapsed: float) -> str:
+    return _SPINNER_FRAMES[int(elapsed / _SPINNER_PERIOD) % len(_SPINNER_FRAMES)]
+
+
 def _execution_row(label: str, elapsed: float) -> list[tuple[str, str]]:
-    frame = _SPINNER_FRAMES[int(elapsed / _SPINNER_PERIOD) % len(_SPINNER_FRAMES)]
+    frame = _spinner_frame(elapsed)
     sep = f"  {GLYPHS['label_sep']}  "
     return [
         ("class:toolbar.spinner", f"{frame} "),
@@ -1161,6 +1170,55 @@ def _print_turn_done(elapsed: float, outcome: str | None, *, pinned_tasks: bool 
             get_display().note_transcript_text()
         else:
             console.print()
+
+
+# Read-batch tally shimmer: a soft light drifts left→right across the tally line
+# to signal "reads in progress". Brightness is a continuous RGB interpolation
+# between a dim base and a light peak, with a wide raised-cosine falloff — a
+# gentle glow, not a hard bright point. The whole line stays readable at base.
+_SHIMMER_SPEED = 9.0  # band travel, characters per second (float center = sub-char drift)
+_SHIMMER_WIDTH = 8.0  # glow half-width in chars; larger = softer, wider falloff
+_SHIMMER_TAIL = 14  # dwell past the right edge before the glow loops back
+_SHIMMER_BASE_RGB = (0x78, 0x73, 0x6A)  # dim readable base
+_SHIMMER_PEAK_RGB = (0xEA, 0xE4, 0xD6)  # soft warm light at the glow center
+
+
+def _shimmer_fragments(text: str, elapsed: float) -> list[tuple[str, str]]:
+    if not text:
+        return []
+    center = (elapsed * _SHIMMER_SPEED) % (len(text) + _SHIMMER_TAIL)
+    frags: list[tuple[str, str]] = []
+    for index, char in enumerate(text):
+        distance = abs(index - center)
+        # Raised-cosine bell: 1 at the center, easing smoothly to 0 at ±width.
+        intensity = 0.5 * (1.0 + math.cos(math.pi * distance / _SHIMMER_WIDTH)) if distance < _SHIMMER_WIDTH else 0.0
+        r, g, b = (
+            round(base + intensity * (peak - base))
+            for base, peak in zip(_SHIMMER_BASE_RGB, _SHIMMER_PEAK_RGB, strict=True)
+        )
+        frags.append((f"fg:#{r:02x}{g:02x}{b:02x}", char))
+    return frags
+
+
+def _read_batch_rows(view: ReadBatchView, elapsed: float) -> list[list[tuple[str, str]]]:
+    # Live overlay for an in-flight read-only batch, sitting above the spinner.
+    # Up to four rows: the running "2b" tally (Read 6 files · Search 3 patterns ·
+    # Git 2 commands) with a light sweeping across it, the latest ≤2 ops in
+    # detail under a ⎿ branch, then a "+N more" footer for older ops already
+    # folded into the tally. All carry the transcript margin so they align with
+    # committed blocks. Ephemeral — replaced by a one-line 2b when the batch
+    # commits.
+    margin = " " * OUTPUT_MARGIN_COLUMNS
+    sep = f"  {GLYPHS['label_sep']}  "
+    branch = GLYPHS["sub_item"]
+    tally = sep.join(f"{label} {count}{read_only_tally_noun(label, count)}" for label, count in view.summary)
+    rows: list[list[tuple[str, str]]] = [[("", margin), *_shimmer_fragments(tally, elapsed)]]
+    for op in view.recent:
+        rows.append([("", margin), ("class:toolbar.status", f"{branch} {op}")])
+    if view.overflow > 0:
+        # Align under the ⎿-branched op text (branch glyph + space = 2 cells).
+        rows.append([("", margin), ("class:toolbar.status", f"  +{view.overflow} more")])
+    return rows
 
 
 def _tool_tail_rows(tail: ToolTail) -> list[list[tuple[str, str]]]:
