@@ -338,7 +338,7 @@ def test_streamed_tool_completion_failure_stays_loud_in_merged_head(recording_co
 
 def _bullet_triplet(console):
     for seg in console._record_buffer:
-        if seg.text.strip() == "⏺" and seg.style is not None and seg.style.color is not None:
+        if seg.text.strip() == "●" and seg.style is not None and seg.style.color is not None:
             return seg.style.color.triplet
     return None
 
@@ -356,7 +356,7 @@ def test_bash_success_renders_green_bullet(recording_console):
 
     _complete_bash("make", "done\n[exit code: 0]")
     triplet = _bullet_triplet(recording_console)
-    # A successful command commits a green ⏺ in the far-left gutter of the head.
+    # A successful command commits a green ● in the far-left gutter of the head.
     assert triplet is not None
     assert triplet.hex == PALETTE["success"]
 
@@ -366,7 +366,7 @@ def test_bash_failure_renders_red_bullet(recording_console):
 
     _complete_bash("false", "boom\n[exit code: 1]")
     triplet = _bullet_triplet(recording_console)
-    # A non-zero exit commits a red ⏺ — the exit signal is scannable at a glance.
+    # A non-zero exit commits a red ● — the exit signal is scannable at a glance.
     assert triplet is not None
     assert triplet.hex == PALETTE["danger"]
 
@@ -423,7 +423,7 @@ def test_enter_plan_mode_commits_one_block_with_green_bullet(recording_console):
         )
     )
     out = recording_console.export_text(clear=False)
-    # Single merged block: `⏺ EnterPlanMode` head + the task under a ⎿ branch —
+    # Single merged block: `● EnterPlanMode` head + the task under a ⎿ branch —
     # the call block is suppressed and the old `▎ … entering plan mode` marker is
     # gone.
     assert out.count("EnterPlanMode") == 1
@@ -444,7 +444,7 @@ def test_web_search_commits_one_block_with_green_bullet(recording_console):
         )
     )
     out = recording_console.export_text(clear=False)
-    # Single merged block: query in the head, green ⏺ bullet, ⎿ output, no │.
+    # Single merged block: query in the head, green ● bullet, ⎿ output, no │.
     assert out.count("WebSearch") == 1
     assert 'WebSearch · "latest news"' in out
     assert "⎿" in out
@@ -1253,7 +1253,7 @@ def test_ask_user_question_denied_renders_red_bullet_and_reason_branch(recording
     )
     triplet = _bullet_triplet(recording_console)
     out = recording_console.export_text()
-    # A canceled question mirrors the success block: a red ⏺ head with the
+    # A canceled question mirrors the success block: a red ● head with the
     # reason on its own ⎿ line (not the generic "· denied ·" one-liner).
     assert triplet is not None and triplet.hex == PALETTE["danger"]
     assert "AskUserQuestion" in out
@@ -1863,7 +1863,7 @@ def test_background_companion_success_renders_green_bullet(recording_console):
             text="status: running",
         )
     )
-    # A successful read commits a green ⏺ in the far-left gutter, same signal as
+    # A successful read commits a green ● in the far-left gutter, same signal as
     # the bash execution block these companions serve.
     assert _bullet_triplet(recording_console).hex == PALETTE["success"]
 
@@ -1883,7 +1883,7 @@ def test_background_companion_failure_renders_red_bullet(recording_console):
             text="no such task 'deadbeef'",
         )
     )
-    # A failed kill commits a red ⏺ — scannable at a glance.
+    # A failed kill commits a red ● — scannable at a glance.
     assert _bullet_triplet(recording_console).hex == PALETTE["danger"]
 
 

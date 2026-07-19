@@ -430,7 +430,7 @@ class DisplayManager:
             if self._stream_printed_any and (structural or self._stream_last_structural):
                 console.line(1)
             if is_first:
-                # First block of an assistant text segment carries the ⏺ bullet
+                # First block of an assistant text segment carries the ● bullet
                 # in the left gutter (machine-view "tool" hue), like Claude Code.
                 with without_output_margin(console):
                     console.print(

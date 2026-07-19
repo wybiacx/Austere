@@ -1173,7 +1173,7 @@ def _shimmer_fragments(text: str, elapsed: float) -> list[tuple[str, str]]:
     return frags
 
 
-# Live command bullet: a ⏺ that pulses (fades dim↔bright) while a command runs,
+# Live command bullet: a ● that pulses (fades dim↔bright) while a command runs,
 # signaling "in progress" before the transcript commits a green/red bullet on
 # completion. A sine over time gives a smooth breathing glow in the tool hue.
 # The crest is the theme's tool color and the trough a dimmed copy of it, so the
@@ -1202,8 +1202,8 @@ def _read_batch_rows(view: ReadBatchView, elapsed: float) -> list[list[tuple[str
     # committed blocks. Ephemeral — replaced by a one-line 2b when the batch
     # commits.
     #
-    # The tally row leads with a pulsing ⏺ (same gutter as the web/bash live
-    # tail): ⏺ + space = OUTPUT_MARGIN_COLUMNS, so the tally text still lines up
+    # The tally row leads with a pulsing ● (same gutter as the web/bash live
+    # tail): ● + space = OUTPUT_MARGIN_COLUMNS, so the tally text still lines up
     # with the ⎿-branched op rows below. The committed 2b keeps the plain margin
     # (no bullet) — the pulse signals "reads in flight", quiet history doesn't.
     margin = " " * OUTPUT_MARGIN_COLUMNS
@@ -1224,10 +1224,10 @@ def _read_batch_rows(view: ReadBatchView, elapsed: float) -> list[list[tuple[str
 
 
 def _web_activity_rows(view: WebActivityView, elapsed: float) -> list[list[tuple[str, str]]]:
-    # Live overlay for an in-flight web_search/web_fetch: a pulsing ⏺ (like the
+    # Live overlay for an in-flight web_search/web_fetch: a pulsing ● (like the
     # bash live tail) plus the activity line drawn with the same left→right
     # shimmer as the read-only tally, signaling the network call is running. The
-    # transcript later commits a solid green/red ⏺ in the same gutter. Ephemeral.
+    # transcript later commits a solid green/red ● in the same gutter. Ephemeral.
     head_gutter = [_pulse_bullet_fragment(elapsed), ("", " ")]
     return [[*head_gutter, *_shimmer_fragments(view.label, elapsed)]]
 
@@ -1247,10 +1247,10 @@ def _clamped_command_lines(command: str) -> list[str]:
 
 def _tool_tail_rows(tail: ToolTail, elapsed: float) -> list[list[tuple[str, str]]]:
     # Mirror the committed merged-result grammar so the live→committed handoff
-    # never reflows: a pulsing ⏺ + tool name in the head, the running command on
+    # never reflows: a pulsing ● + tool name in the head, the running command on
     # its own line (col 4, width-matched to the transcript), then output hung
     # under a ⎿ at the SAME column (col 4). The transcript later replaces the
-    # pulse ⏺ with a solid green/red bullet in place. stdout and stderr render
+    # pulse ● with a solid green/red bullet in place. stdout and stderr render
     # identically — no "[stderr]" marker, no distinct color.
     sep = f" {GLYPHS['label_sep']} "
     branch = GLYPHS["sub_item"]
@@ -1398,12 +1398,12 @@ def _print_approval_decision(
     # suppress_call tools (web_search/web_fetch) never print a generic
     # "approval · <tool>" line: a plain approval is SILENT (the result block
     # below is the whole record), and a cancel commits the tool's OWN head
-    # (WebSearch · "query") led by a red ⏺ — the same block shape as a result,
+    # (WebSearch · "query") led by a red ● — the same block shape as a result,
     # not an approval-flavored line. Only a surfaced safety verdict falls back
     # to the standalone line. Other tools keep their degenerate-fallback record.
     if renderer.suppress_call and verdict is None:
         if not approved:
-            # The tool's own head (WebSearch · "query"), led by a red ⏺ and
+            # The tool's own head (WebSearch · "query"), led by a red ● and
             # tagged "canceled" — the query rides the approval title suffix, so
             # no misleading result count (nothing ran).
             ctx = ToolRenderContext(name=invocation.tool_name, arguments=invocation.arguments)
@@ -1418,13 +1418,13 @@ def _print_approval_decision(
             _print_tool_renderable(head, bullet_style="danger")
         return
     silent_approve = approved and not note.plain and renderer.suppress_call
-    # A canceled deferred flush leads with a red ⏺ (the "canceled" note rides
+    # A canceled deferred flush leads with a red ● (the "canceled" note rides
     # the head), matching the cancel bullet on the suppress_call and standalone
     # records below.
     flush_bullet = "danger" if not approved else None
     if not flush_deferred_tool_call(note, bullet_style=flush_bullet) and not silent_approve:
         # Standalone decision record (approval requested outside the event flow):
-        # a cancel is a compact record led by a red ⏺ (the bullet says
+        # a cancel is a compact record led by a red ● (the bullet says
         # "canceled", so the word is dropped); a safety verdict rides the line.
         line = Text()
         line.append("approval", style="label.tool")

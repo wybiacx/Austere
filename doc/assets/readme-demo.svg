@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="680" viewBox="0 0 900 680" role="img" aria-label="Austere REPL：只读工具压缩成一行 2b tally；Bash 执行块以 ⏺ 头 + 命令 + ⎿ 输出尾呈现失败态；assistant 文本带 ⏺ 项目符号；update_file 停在审批面板，行号 diff 与 approve/cancel 菜单等待人工决定">
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="680" viewBox="0 0 900 680" role="img" aria-label="Austere REPL：只读工具压缩成一行 2b tally；Bash 执行块以 ● 头 + 命令 + ⎿ 输出尾呈现失败态；assistant 文本带 ● 项目符号；update_file 停在审批面板，行号 diff 与 approve/cancel 菜单等待人工决定">
   <!-- 手绘演示卡片。颜色取自 austere/tui/theme.py 的 Atelier 调色板；
        版式对照 tool_renderers.py / layout.py / renderer.py / prompt.py 的真实渲染语法：
-       左竖条 │ (left_ruled) · 分支 ⎿ (branch_ruled) · 响应符 ⏺ (OutputMargin marker) ·
+       左竖条 │ (left_ruled) · 分支 ⎿ (branch_ruled) · 响应符 ● (OutputMargin marker) ·
        提示符 › (prompt/menu_cursor) · 分隔 · (label_sep)。全图统一 14px 字号。 -->
   <style>
     text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 14px; white-space: pre; }
@@ -33,19 +33,19 @@
   <rect x="8" y="152" width="884" height="30" fill="#2a2622"/>
   <text x="28" y="173"><tspan class="subtle">›</tspan><tspan class="body"> host 模式已经改成完全继承 env 了，把旧断言更新一下</tspan></text>
 
-  <!-- 只读工具批量提交为单行 2b tally（muted，无 ⏺；path/pattern 只在运行时 overlay 出现） -->
+  <!-- 只读工具批量提交为单行 2b tally（muted，无 ●；path/pattern 只在运行时 overlay 出现） -->
   <text x="46" y="213" class="muted">Searched 1 pattern · Read 2 files</text>
 
-  <!-- assistant 文本首行带 ⏺ 项目符号（tool 蓝，机器视角） -->
-  <text x="28" y="249"><tspan class="tool">⏺</tspan><tspan class="body"> 先跑一下失败的用例确认现状：</tspan></text>
+  <!-- assistant 文本首行带 ● 项目符号（tool 蓝，机器视角） -->
+  <text x="28" y="249"><tspan class="tool">●</tspan><tspan class="body"> 先跑一下失败的用例确认现状：</tspan></text>
 
-  <!-- Bash 执行块：render_merged_result —— ⏺ 头(失败态红) + 命令 + ⎿ 输出尾 -->
-  <text x="28" y="287"><tspan class="danger">⏺</tspan><tspan class="tool bold"> Bash</tspan><tspan class="muted"> · </tspan><tspan class="tool">复现失败用例</tspan><tspan class="muted"> · </tspan><tspan class="danger">error</tspan><tspan class="muted"> · exit 1</tspan></text>
+  <!-- Bash 执行块：render_merged_result —— ● 头(失败态红) + 命令 + ⎿ 输出尾 -->
+  <text x="28" y="287"><tspan class="danger">●</tspan><tspan class="tool bold"> Bash</tspan><tspan class="muted"> · </tspan><tspan class="tool">复现失败用例</tspan><tspan class="muted"> · </tspan><tspan class="danger">error</tspan><tspan class="muted"> · exit 1</tspan></text>
   <text x="62" y="313" class="body">uv run pytest tests/test_bash_server.py -k inherit_env</text>
   <text x="62" y="339"><tspan class="danger">⎿ </tspan><tspan class="danger">FAILED test_inherit_env · assert "OPENAI_API_KEY" not in env</tspan></text>
 
   <!-- assistant 文本 -->
-  <text x="28" y="379"><tspan class="tool">⏺</tspan><tspan class="body"> host 分支不再剥离敏感变量，这两条断言要反过来：</tspan></text>
+  <text x="28" y="379"><tspan class="tool">●</tspan><tspan class="body"> host 分支不再剥离敏感变量，这两条断言要反过来：</tspan></text>
 
   <!-- 审批面板（transient）：title = 「Update · <path>」，approval.head = tool 蓝加粗 -->
   <text x="46" y="417"><tspan class="tool bold">Update</tspan><tspan class="muted"> · </tspan><tspan class="tool bold">tests/test_bash_server.py</tspan></text>

@@ -1237,7 +1237,7 @@ def test_enter_plan_mode_call_shows_task_and_ok_prints_head_and_task_branch(reco
     renderer = get_renderer("enter_plan_mode")
     out_ok = _render_to_text(recording_console, renderer.render_result(ok_ctx))
     # The ok block is a head + the task hung under a ⎿ branch — no marker line,
-    # and a green ⏺ (added by the events layer) via result_bullet_style.
+    # and a green ● (added by the events layer) via result_bullet_style.
     assert "EnterPlanMode" in out_ok
     assert "⎿ 重构 TUI 渲染层" in out_ok
     assert "entering plan mode" not in out_ok
@@ -1261,16 +1261,16 @@ def test_exit_plan_mode_renders_head_approval_detail_and_results(recording_conso
     assert "Read config" in out_detail
     assert "Call API" in out_detail
     assert "/runs/run_1/plan/plan.md" in out_detail
-    # The approval-panel title is a single ⏺ line: the plan URI rides the head
+    # The approval-panel title is a single ● line: the plan URI rides the head
     # tail, not a second ⎿ branch.
     out_title = _render_to_text(recording_console, renderer.render_approval_title(call_ctx))
-    assert "⏺ ExitPlanMode · plan review · austere://plans/plan.md" in out_title
+    assert "● ExitPlanMode · plan review · austere://plans/plan.md" in out_title
     assert "⎿" not in out_title
     # No preview → head without the URI tail (the approval flow still shows it).
     no_preview = _render_to_text(
         recording_console, renderer.render_approval_title(ToolRenderContext(name="exit_plan_mode", arguments={}))
     )
-    assert "⏺ ExitPlanMode · plan review" in no_preview
+    assert "● ExitPlanMode · plan review" in no_preview
     assert "austere://" not in no_preview
 
     ok = _render_to_text(
@@ -1420,7 +1420,7 @@ def test_ask_user_question_hangs_qa_under_one_branch_with_success_bullet(recordi
         ),
     )
     out = _render_to_text(recording_console, renderer.render_result(ctx))
-    # A ⏺ bullet (green) leads the head; the far-left glyph itself is applied by
+    # A ● bullet (green) leads the head; the far-left glyph itself is applied by
     # the events layer, so here we assert the style hook.
     assert renderer.result_bullet_style(ctx) == "success"
     assert "AskUserQuestion" in out
@@ -1457,7 +1457,7 @@ def test_ask_user_question_denied_renders_head_and_reason_branch(recording_conso
     assert denied is not None
     out = _render_to_text(recording_console, denied)
     # Same block shape as success — an "AskUserQuestion" head with the reason on
-    # its own ⎿ line (the red ⏺ bullet is applied by the events layer).
+    # its own ⎿ line (the red ● bullet is applied by the events layer).
     assert "AskUserQuestion" in out
     assert out.count("⎿") == 1
     assert "user question canceled" in out

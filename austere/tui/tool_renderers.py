@@ -145,7 +145,7 @@ class ToolRenderer:
         )
 
     def result_bullet_style(self, ctx: ToolRenderContext) -> str | None:
-        """Style name for a far-left ⏺ bullet on the result head, or None for no
+        """Style name for a far-left ● bullet on the result head, or None for no
         bullet. Tools whose result reads as produced output (web_search/fetch)
         opt in with "success"/"danger" so the transcript matches the bash block.
         """
@@ -153,7 +153,7 @@ class ToolRenderer:
 
     def render_denied(self, ctx: ToolRenderContext) -> RenderableType | None:
         """Custom rendering for a denied/canceled call, or None to keep the
-        generic one-line ``<name> · denied · <reason>``. Opting in gets a red ⏺
+        generic one-line ``<name> · denied · <reason>``. Opting in gets a red ●
         head plus the reason under a ⎿ branch (the events layer supplies the
         bullet)."""
         return None
@@ -551,7 +551,7 @@ class _BackgroundTaskCompanionRenderer(ToolRenderer):
         return str(ctx.arguments_for_display.get("task_id", "") or "")
 
     def result_bullet_style(self, ctx):
-        # Far-left ⏺ on the committed head: green on success, red on failure —
+        # Far-left ● on the committed head: green on success, red on failure —
         # the same bash-block signal as the execution tools these companions
         # read output from / kill.
         return "success" if (ctx.status == "ok" or ctx.status == "") else "danger"
@@ -822,7 +822,7 @@ def _full_args_approval_detail(ctx: ToolRenderContext) -> RenderableType:
 class WebSearchRenderer(ToolRenderer):
     name = "web_search"
     # The call block is suppressed: the merged result carries the query in its
-    # head, so the transcript reads as one bash-like block (⏺ head + ⎿ output).
+    # head, so the transcript reads as one bash-like block (● head + ⎿ output).
     suppress_call = True
     # Borrow bash's approval form: no │ rail, a tool-blue top rule, and the full
     # argument body below a concise title.
@@ -884,7 +884,7 @@ class WebSearchRenderer(ToolRenderer):
 class WebFetchRenderer(ToolRenderer):
     name = "web_fetch"
     # Call block suppressed: the merged result head carries the domain, so the
-    # transcript reads as one bash-like block (⏺ head + ⎿ output).
+    # transcript reads as one bash-like block (● head + ⎿ output).
     suppress_call = True
     # Borrow bash's approval form: no │ rail, top rule, full argument body.
     approval_detail_ruled = False
@@ -1056,9 +1056,9 @@ class SkillRenderer(ToolRenderer):
 
 class EnterPlanModeRenderer(ToolRenderer):
     name = "enter_plan_mode"
-    # One merged block (bash/web style): a ⏺ head + the task under a ⎿ branch.
+    # One merged block (bash/web style): a ● head + the task under a ⎿ branch.
     # The call block is suppressed so entering plan mode reads as a single
-    # `⏺ EnterPlanMode / ⎿ <task>` block instead of a head plus a marker line.
+    # `● EnterPlanMode / ⎿ <task>` block instead of a head plus a marker line.
     suppress_call = True
 
     def result_bullet_style(self, ctx):
@@ -1136,7 +1136,7 @@ class ExitPlanModeRenderer(ToolRenderer):
         return Group(header, Text(""), CompactMarkdown(preview.content or "(empty plan)"))
 
     def render_approval_title(self, ctx):
-        # Single-line title led by a ⏺: `⏺ ExitPlanMode · plan review · <uri>`.
+        # Single-line title led by a ●: `● ExitPlanMode · plan review · <uri>`.
         head = Text()
         head.append(f"{GLYPHS['response_prefix']} ", style="approval.head")
         head.append(display_tool_name("exit_plan_mode"), style="approval.head")
@@ -1170,7 +1170,7 @@ class ExitPlanModeRenderer(ToolRenderer):
 
 class AskUserQuestionRenderer(ToolRenderer):
     """The live wizard is erased once answered, so the transcript keeps the
-    durable record: a ⏺ head with every question and its answer hung under a
+    durable record: a ● head with every question and its answer hung under a
     single ⎿ branch (one connector, continuation lines just indented)."""
 
     name = "ask_user_question"
@@ -1195,7 +1195,7 @@ class AskUserQuestionRenderer(ToolRenderer):
         return "danger" if _is_error_result(ctx) else "success"
 
     def render_denied(self, ctx):
-        # Canceled question: same shape as a success/error block — a red ⏺ head
+        # Canceled question: same shape as a success/error block — a red ● head
         # with the denial reason on its own ⎿ line.
         text = " ".join((ctx.result_text or "").split()) or "user question canceled"
         return Group(

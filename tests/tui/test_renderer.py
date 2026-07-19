@@ -19,7 +19,7 @@ from austere.tui.theme import GLYPHS
 from tests.llm_helpers import llm_from_dict
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
-# The first block of a replayed assistant text segment carries the ⏺ bullet.
+# The first block of a replayed assistant text segment carries the ● bullet.
 _FIRST_MARGIN = GLYPHS["response_prefix"] + " " * (OUTPUT_MARGIN_COLUMNS - cell_len(GLYPHS["response_prefix"]))
 
 

@@ -187,9 +187,9 @@ def test_read_batch_rows_render_tally_ops_and_overflow():
     def text(row):
         return "".join(fragment for _style, fragment in row).strip()
 
-    # Row 0: the tally, led by a pulsing ⏺ gutter. Chars are shimmer/pulse-styled,
+    # Row 0: the tally, led by a pulsing ● gutter. Chars are shimmer/pulse-styled,
     # but the text is stable.
-    assert text(rows[0]) == "⏺ Reading 3 files  ·  Running Git 2 commands"
+    assert text(rows[0]) == "● Reading 3 files  ·  Running Git 2 commands"
     # Rows 1-2: the two recent ops under a ⎿ branch.
     assert text(rows[1]) == "⎿ Read · src/ · a.py"
     assert text(rows[2]) == "⎿ GitStatus"
@@ -225,8 +225,8 @@ def test_pulse_bullet_breathes_between_dim_and_bright():
 
     trough_style, glyph = _pulse_bullet_fragment(0.0)
     crest_style, _ = _pulse_bullet_fragment(_PULSE_PERIOD / 2)
-    # The bullet is the ⏺ glyph; it dims at the trough and brightens at the crest.
-    assert glyph == "⏺"
+    # The bullet is the ● glyph; it dims at the trough and brightens at the crest.
+    assert glyph == "●"
     assert _luminance(crest_style) > _luminance(trough_style)
 
 
@@ -241,11 +241,11 @@ def test_web_activity_rows_render_a_shimmering_line():
     view = WebActivityView(label='Searching · "latest news"')
     rows = _web_activity_rows(view, elapsed=0.0)
     assert len(rows) == 1
-    # The row leads with the pulsing ⏺ bullet (like the bash live tail).
-    assert rows[0][0][1] == "⏺"
+    # The row leads with the pulsing ● bullet (like the bash live tail).
+    assert rows[0][0][1] == "●"
     assert rows[0][0][0].startswith("fg:")
     text = "".join(fragment for _style, fragment in rows[0])
-    assert text.startswith("⏺ ")
+    assert text.startswith("● ")
     assert 'Searching · "latest news"' in text
     # The label characters carry an fg:#rrggbb shimmer whose bright band moves in
     # time (skip the leading pulse bullet + its spacer fragment).
@@ -268,7 +268,7 @@ def test_pulse_bullet_crest_follows_theme_tool_color():
 
 def _bullet_style(console):
     for seg in console._record_buffer:
-        if seg.text.strip() == "⏺":
+        if seg.text.strip() == "●":
             return seg.style
     return None
 
@@ -280,10 +280,10 @@ def test_tool_tail_head_carries_pulsing_bullet(recording_console):
     rows = _tool_tail_rows(ToolTail("bash", (("stdout", "compiling"),), command="make"), elapsed=0.0)
     head = "".join(text for _style, text in rows[0])
     command_line = "".join(text for _style, text in rows[1])
-    # The head leads with the ⏺ bullet + bare tool name; the command sits on its
+    # The head leads with the ● bullet + bare tool name; the command sits on its
     # own line below (mirroring the committed block), so the ⎿ hangs under it.
-    assert head.startswith("⏺ ")
-    assert head.strip() == "⏺ Bash"
+    assert head.startswith("● ")
+    assert head.strip() == "● Bash"
     assert command_line.strip() == "make"
 
 
@@ -296,10 +296,10 @@ def test_tool_tail_output_hangs_under_command_at_col_four():
         elapsed=0.0,
     )
     texts = ["".join(t for _s, t in row) for row in rows]
-    # head(⏺ col 0) / command(col 4) / ⎿ output(col 4) / continuation(col 6) —
+    # head(● col 0) / command(col 4) / ⎿ output(col 4) / continuation(col 6) —
     # the ⎿ lines up with the command's first char, exactly like the committed
     # transcript, so the live→committed handoff never shifts columns.
-    assert texts[0].index("⏺") == 0
+    assert texts[0].index("●") == 0
     assert texts[1].index("make") == 4
     assert texts[2].index("⎿") == 4
     assert texts[2].index("out a") == 6

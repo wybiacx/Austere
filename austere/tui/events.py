@@ -156,7 +156,7 @@ def flush_deferred_tool_call(note: Text | None = None, *, bullet_style: str | No
     until the authorization outcome is known and printed once, with `note`
     (accepted/canceled/auto approved/…) appended to its head line. A note
     already attached via hold_deferred_call_note is used when no explicit note
-    is passed. `bullet_style` sets a far-left ⏺ on the head (e.g. red on a
+    is passed. `bullet_style` sets a far-left ● on the head (e.g. red on a
     cancel). Returns False when nothing was held — callers print a standalone
     trace then. Tools execute sequentially, so a single slot is enough.
     """
@@ -492,7 +492,7 @@ def _on_tool_denied(event: Event) -> None:
         # A canceled approval already printed "… · canceled" on the call head.
         return
     # A renderer may claim the denial with its own block (ask_user_question
-    # renders a red ⏺ head + the reason under a ⎿ branch).
+    # renders a red ● head + the reason under a ⎿ branch).
     renderer = get_renderer(name)
     denied = renderer.render_denied(ToolRenderContext.from_payload({**payload, "status": "denied"}))
     if denied is not None:
@@ -1249,7 +1249,7 @@ def _print_tool_renderable(renderable: RenderableType, *, bullet_style: str | No
     if get_display().transcript_gap_before_tool(_is_compact_tool_renderable(renderable)):
         console.print()
     if bullet_style is not None:
-        # A ⏺ bullet in the far-left gutter of the first line (the head): green
+        # A ● bullet in the far-left gutter of the first line (the head): green
         # on a successful command, red on a failure — a scannable exit signal.
         with without_output_margin(console):
             console.print(

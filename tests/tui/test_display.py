@@ -19,8 +19,13 @@ from austere.tui.display import (
 from austere.tui.theme import GLYPHS
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
-# The first block of an assistant text segment carries the ⏺ bullet in the gutter.
+# The first block of an assistant text segment carries the ● bullet in the gutter.
 _FIRST_MARGIN = GLYPHS["response_prefix"] + " " * (OUTPUT_MARGIN_COLUMNS - cell_len(GLYPHS["response_prefix"]))
+
+
+def test_response_prefix_is_u25cf_black_circle():
+    assert GLYPHS["response_prefix"] == "●"
+    assert ord(GLYPHS["response_prefix"]) == 0x25CF
 
 
 def test_initial_mode_is_idle():

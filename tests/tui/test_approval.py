@@ -432,7 +432,7 @@ async def test_exit_plan_mode_return_to_user_uses_cancel_sentinel(recording_cons
 
 def _decision_bullet_triplet(console):
     for seg in console._record_buffer:
-        if seg.text.strip() == "⏺" and seg.style is not None and seg.style.color is not None:
+        if seg.text.strip() == "●" and seg.style is not None and seg.style.color is not None:
             return seg.style.color.triplet
     return None
 
@@ -474,7 +474,7 @@ def test_exit_plan_mode_cancel_flushes_call_head_with_red_bullet(recording_conso
         panel_in_scrollback=True,
     )
     out = recording_console.export_text(clear=False)
-    # The cancel commits the held call head tagged "canceled", led by a red ⏺.
+    # The cancel commits the held call head tagged "canceled", led by a red ●.
     assert "ExitPlanMode · plan ready for review · canceled" in out
     assert _decision_bullet_triplet(recording_console).hex == PALETTE["danger"]
 
@@ -941,9 +941,9 @@ async def test_approval_decision_record_prints_canceled(recording_console, monke
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     await _frontend().request_tool_approval(_invocation())
     out = recording_console.export_text()
-    # A canceled approval commits a compact record led by a red ⏺ (the bullet
+    # A canceled approval commits a compact record led by a red ● (the bullet
     # conveys "canceled", so the word itself is dropped).
-    assert "⏺ approval · RunBash" in out
+    assert "● approval · RunBash" in out
     assert "canceled" not in out
 
 
@@ -956,8 +956,8 @@ async def test_web_search_cancel_commits_red_bullet_record(recording_console, mo
     await _frontend().request_tool_approval(_invocation("web_search", {"query": "latest news"}))
     out = recording_console.export_text()
     # A canceled web_search commits its OWN head (WebSearch · "query"), led by a
-    # red ⏺ and tagged "canceled" — not a generic "approval · WebSearch" line.
-    assert '⏺ WebSearch · "latest news" · canceled' in out
+    # red ● and tagged "canceled" — not a generic "approval · WebSearch" line.
+    assert '● WebSearch · "latest news" · canceled' in out
     assert "approval · WebSearch" not in out
 
 
@@ -1005,7 +1005,7 @@ async def test_tty_approval_panel_moves_to_menu_header_not_scrollback(recording_
     # only the decision record.
     assert captured["header"] is not None
     assert "echo hi" not in out
-    assert "⏺ approval · RunBash" in out
+    assert "● approval · RunBash" in out
 
 
 @pytest.mark.asyncio
@@ -1047,7 +1047,7 @@ async def test_tty_write_cancel_does_not_commit_panel(recording_console, monkeyp
     )
     await _frontend().request_tool_approval(invocation)
     out = recording_console.export_text()
-    assert "⏺ approval · Write" in out
+    assert "● approval · Write" in out
     assert "int main" not in out
 
 

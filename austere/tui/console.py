@@ -47,7 +47,7 @@ class OutputMargin:
     """Reserve symmetric transcript margins without padding the right edge.
 
     An optional ``marker`` replaces the blank left gutter on the **first** line
-    only (e.g. a ``⏺`` response bullet), padded with spaces to the full margin
+    only (e.g. a ``●`` response bullet), padded with spaces to the full margin
     width so the body stays aligned regardless of the glyph's cell width.
     """
 
