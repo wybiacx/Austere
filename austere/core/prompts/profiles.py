@@ -14,6 +14,7 @@ from austere.core.prompts.catalog import (
     REACT_SAFETY_PROMPT,
     REACT_TOOL_USE_PROMPT,
     REACT_TRUTH_AND_CONTEXT_PROMPT,
+    SYSTEM_REMINDER_CONTRACT_PROMPT,
 )
 from austere.core.prompts.model import PromptLayer, PromptProfile
 
@@ -53,6 +54,14 @@ def react_profile() -> PromptProfile:
                 priority=20,
                 source="austere.core.prompts.catalog.REACT_TRUTH_AND_CONTEXT_PROMPT",
                 tags=frozenset({"react", "truth"}),
+            ),
+            PromptLayer(
+                name="react.system_reminders",
+                role="system",
+                content=SYSTEM_REMINDER_CONTRACT_PROMPT,
+                priority=25,
+                source="austere.core.prompts.catalog.SYSTEM_REMINDER_CONTRACT_PROMPT",
+                tags=frozenset({"react", "system_reminders"}),
             ),
             PromptLayer(
                 name="react.tool_use",

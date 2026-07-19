@@ -13,6 +13,7 @@ from austere.app.config import (
     resolve_provider_model_selection,
     resolve_runtime_settings,
     resolve_safety_review_llm_config,
+    resolve_sandbox_writable,
 )
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.settings_file import load_settings
@@ -56,12 +57,19 @@ class HeadlessRuntimeConfig:
     compact_threshold: float | None = None
     minimal_env: bool = False
     env_allow: Sequence[str] | None = None
+    # Extra sandbox-writable roots. None follows setting.json sandbox.writable
+    # (like provider/compact_threshold); an explicit sequence overrides the
+    # file as a whole. Only meaningful with tool_mode="sandbox" — dropped
+    # otherwise, matching the CLI.
+    sandbox_writable: Sequence[str] | None = None
     mcp_config: str | Path | None = None
     tool_selection: ToolSelection | None = None
-    # enter_plan_mode is off by default in headless assembly: the deny
-    # interaction port cancels plan review, so agent-initiated plan mode would
-    # terminate an unattended run early. Enable only with a real interaction
-    # port that can review plans.
+    # enter_plan_mode is off by default in headless assembly: without an
+    # approval callback the exit_plan_mode review is denied under
+    # manual/fs_auto/fs_auto_safety, so agent-initiated plan mode would stop
+    # an unattended run early. Enable only with an interaction port that can
+    # review plans — or with approval="auto", which auto-approves the plan
+    # before the callback (unreviewed execution is the full-auto semantics).
     plan_mode_tool: bool = False
     run_store: RunStoreSetting = "sqlite"
     run_store_path: str | Path | None = None
@@ -255,6 +263,13 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         settings.safety_review.timeout_seconds if settings is not None and settings.safety_review is not None else None
     )
 
+    sandbox_writable = resolve_sandbox_writable(
+        list(config.sandbox_writable) if config.sandbox_writable is not None else None,
+        settings,
+    )
+    if config.tool_mode != "sandbox":
+        sandbox_writable = []
+
     return AgentRuntimeV2(
         llm_config=llm_config,
         policy=policy,
@@ -268,6 +283,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         compact_threshold=compact_threshold,
         minimal_env=config.minimal_env,
         env_allow=list(config.env_allow or []),
+        sandbox_writable=sandbox_writable,
         autosave=config.autosave,
         run_store_path=run_store_path,
         memory_enabled=config.memory_enabled,

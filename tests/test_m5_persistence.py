@@ -35,6 +35,7 @@ from austere.core.persistence import (
     snapshot_run,
     snapshot_to_dict,
 )
+from austere.core.persistence.codec import _encode_event
 from austere.core.persistence.snapshot import RunSnapshot
 from austere.core.prompts.model import PromptLayer
 from austere.core.runtime.event import Event, EventKind
@@ -724,3 +725,31 @@ async def test_m5_failed_node_snapshot_retries_same_node():
     assert [step.node_id for step in restored.state.steps] == ["fail", "fail"]
     assert restored.state.steps[0].output.error == "RuntimeError: boom"
     assert restored.state.steps[-1].output.text == "recovered"
+
+
+def test_display_diff_persists_on_tool_result_and_completed_event():
+    from austere.core.persistence.codec import _decode_tool_result, _encode_tool_result
+
+    # display_diff round-trips through the ToolResult codec (history + journal).
+    result = ToolResult(status="ok", text="Successfully updated x.py: 3 -> 3 chars", display_diff="-old\n+new")
+    restored = _decode_tool_result(_encode_tool_result(result))
+    assert restored.display_diff == "-old\n+new"
+    assert restored.text == "Successfully updated x.py: 3 -> 3 chars"
+
+    # The completed event carries display_diff and it is NOT stripped at the
+    # persistence boundary (unlike the old transient preview), so event-backed
+    # replay renders the diff.
+    event = Event(
+        run_id="run-1",
+        step_id="step-1",
+        node_id="tools",
+        kind=EventKind.TOOL_CALL_COMPLETED,
+        payload={
+            "name": "update_file",
+            "status": "ok",
+            "text": "Successfully updated x.py: 3 -> 3 chars",
+            "display_diff": "-old\n+new",
+        },
+    )
+    encoded = _encode_event(event)
+    assert encoded["payload"]["display_diff"] == "-old\n+new"

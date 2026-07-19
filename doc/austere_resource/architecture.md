@@ -56,6 +56,7 @@ austere://<namespace>/<resource-id>
 ```text
 austere://tool-output/<filename>
 austere://memory/<path>
+austere://plans/<name>.md
 ```
 
 语义：
@@ -73,6 +74,7 @@ Namespace：
 | --- | --- | --- | --- |
 | `tool-output` | current run | read-only | 当前 run 的工具输出产物 |
 | `memory` | global/user + project | read/write `.md` | 全局和项目 Markdown 记忆 |
+| `plans` | current run | read-only | plan mode 的命名计划文件（唯一写入口是 `write_plan`/`update_plan`，handler 只读） |
 | `artifact` | current run | system-write/read | run 内 artifact |
 | `object` | content-addressed | read-only | content-addressed object store |
 
@@ -228,12 +230,11 @@ filesystem 工具在处理路径前先判断是否是 `austere://` URI。
 
 - `write_file`
 - `update_file`
-- `preview_update_file`
 - `preview_write`
 
 对 `austere://tool-output/...` 返回只读错误。
 
-普通路径仍经过 workspace/sandbox containment 校验：绝对路径行为保持兼容，host mode 下 workspace-relative path 会相对第一个 workspace 解析。
+普通路径仍经过 workspace containment 校验：绝对路径行为保持兼容，workspace-relative path 会相对第一个 workspace 解析（两种工具模式都以 workspace 为作用域）。
 
 工具 schema 保留 `file_path` / `path` 参数，但描述应说明支持 absolute path、workspace-relative path 和受支持的 Austere 内部资源 URI，并保留 file/directory 的目标类型语义。
 
@@ -316,21 +317,31 @@ TUI 渲染应使用资源 resolver 的 display 规则：
 - memory 写入返回 `memory_mutation` metadata，不记录为 workspace rollback mutation。
 - runtime 启动时会补建基础目录和 index skeleton；只在缺失时创建，不覆盖已有文件。
 
-Bootstrap 创建：
+Bootstrap 创建（`_bootstrap_memory_store()`，`austere/app/runtime.py`）——只补建 root 与 global 两层：
 
 ```text
 ~/.austere/memory/
   index.md
   global/
     index.md
-  projects/
-    <project_id>/
-      index.md
 ```
+
+`projects/<project_id>/index.md` 不在 bootstrap 中创建，而是**惰性**生成：首次写入某个项目 memory 文件时由 `filesystem/paths.py` 按需补建该项目的 index skeleton（`DEFAULT_PROJECT_MEMORY_INDEX`）。
 
 `profile.md`、`preferences.md`、`workflows.md`、`facts.md` 等内容文件只作为 index 中的建议入口，不由 bootstrap 自动创建。
 
 通用 memory 操作（自动增加、删除、清洗、遗忘、冲突处理）仍适合未来专用 memory tools，而不是强行塞进 filesystem 工具语义。
+
+## Plans Namespace
+
+`austere://plans/<name>.md` 暴露 plan mode 的命名计划文件（`PlanResourceHandler`，`austere/core/resources/plan.py`），scope 为当前 run。
+
+语义：
+
+- 只读 handler：文件支持 READ_TEXT/METADATA，root 支持 LIST/METADATA。`read_file` 在 react 与 plan 两种模式下都能回读任意计划文件，`list_directory("austere://plans/")` 浏览当前 run 的命名计划。
+- 唯一写入口是 plan-mode 工具 `write_plan`/`update_plan`；`write_file`/`update_file` 无论走 URI 还是裸真实路径都被拒（handler 只读 + `readonly_roots` 守卫兜底）。
+- backing store：SQLite run store 下位于 `~/.austere/runs/<run_id>/plan/<name>.md`，memory run store 下惰性落到系统临时目录。
+- 名字是不可信输入，经 `normalize_plan_file_name` 白名单校验（basename-only、`[A-Za-z0-9._-]`、自动补 `.md`、限长）。
 
 ## 测试计划
 
@@ -355,8 +366,8 @@ Filesystem：
 
 - `read_file` 支持 tool-output URI。
 - `grep` / `rg`、`file_info`、`list_directory`、`find_files` 支持 tool-output URI。
-- `write_file`、`update_file`、`preview_update_file` 拒绝 tool-output URI。
-- 普通绝对路径行为保持兼容；host mode workspace-relative path 相对第一个 workspace 解析。
+- `write_file`、`update_file` 拒绝 tool-output URI。
+- 普通绝对路径行为保持兼容；workspace-relative path 相对第一个 workspace 解析（两种工具模式都以 workspace 为作用域）。
 
 Runtime：
 

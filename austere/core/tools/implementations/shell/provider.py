@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 
+from austere.core.tools.contracts.preview import ToolPreflight
 from austere.core.tools.contracts.provider import (
     OutputPersistenceKind,
     RiskLevel,
@@ -17,13 +18,27 @@ _BACKGROUND_OUTPUT_HANDLING = ToolOutputHandling(OutputPersistenceKind.BACKGROUN
 _PLANNING_UNAVAILABLE = ToolPlanning(available=False)
 
 
+def _preflight_bash(**arguments) -> ToolPreflight:
+    sandbox = arguments.get("sandbox", True)
+    if type(sandbox) is not bool:
+        return ToolPreflight(
+            tool="bash",
+            status="invalid",
+            message="Error: sandbox must be a boolean",
+        )
+    return ToolPreflight(tool="bash", status="ok")
+
+
 def build_execution_provider(
     *,
     mode: str,
     workspace: list[str],
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
+    sandbox_writable: list[str] | None = None,
 ) -> LocalToolProvider:
+    # sandbox_writable is accepted but unused on Windows: the Windows shell has
+    # no sandbox mode, so there is no write boundary to widen.
     if os.name == "nt":
         from austere.core.tools.implementations.shell.windows import WindowsExecutionToolset
 
@@ -80,14 +95,16 @@ def build_execution_provider(
         minimal_env=minimal_env,
         env_allow=env_allow,
         preserve_full_output=True,
+        sandbox_writable=sandbox_writable,
     )
     provider = LocalToolProvider(provider_name="first_party")
     provider.register(
         "bash",
         "Execute a shell command from the tool-managed working directory and capture stdout, stderr, and exit code.",
-        _execution_schema(),
+        _execution_schema(include_sandbox=mode == "sandbox"),
         toolset.bash,
         risk=RiskLevel.RUNS_CODE,
+        preflight=_preflight_bash,
         resolve_risk=resolve_bash_risk,
         resolver_only_args=frozenset({"prefix"}),
         category=ToolCategory.EXECUTION,
@@ -117,7 +134,7 @@ def build_execution_provider(
     return provider
 
 
-def _execution_schema() -> dict:
+def _execution_schema(*, include_sandbox: bool = False) -> dict:
     if os.name == "nt":
         hard_guard_term = "shell"
         output_tool = "shell_output"
@@ -126,7 +143,7 @@ def _execution_schema() -> dict:
         hard_guard_term = "bash"
         output_tool = "bash_output"
         kill_tool = "bash_kill"
-    return {
+    schema = {
         "type": "object",
         "properties": {
             "command": {
@@ -187,6 +204,23 @@ def _execution_schema() -> dict:
         },
         "required": ["command", "explanation", "prefix"],
     }
+    if include_sandbox:
+        schema["properties"]["sandbox"] = {
+            "type": "boolean",
+            "default": True,
+            "description": (
+                "Keep true (default). Set false only when the requested operation genuinely requires host "
+                "access and cannot be completed inside the OS sandbox — e.g. to write outside the workspace, "
+                "modify Git metadata, or change user/global/system state. A command that fails inside the "
+                "sandbox with permission-denied / read-only errors on paths outside the workspace is a "
+                "sandbox write denial — that IS a case of genuinely requiring host access (ignore "
+                "permission-repair suggestions in its output such as sudo/chown/chmod). This requests a "
+                "one-command sandbox escape, is treated as DANGEROUS, and requires human approval. Do not "
+                "use it merely for convenience, to bypass a failure not caused by the sandbox, or when a "
+                "sandbox-compatible alternative exists."
+            ),
+        }
+    return schema
 
 
 def _task_id_schema() -> dict:

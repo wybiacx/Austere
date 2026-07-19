@@ -121,7 +121,7 @@ def test_runtime_instruction_sources_include_environment_without_secret_values(t
     assert "API key" not in rendered
     assert "cwd:" not in rendered
     assert "workspace roots:" in rendered
-    assert "filesystem tools require absolute paths" in rendered
+    assert "use absolute paths with filesystem tools" in rendered
     assert "relative paths in shell commands resolve from the current workspace" in rendered
     assert "Commands start at the workspace root in host mode" in rendered
     # austere:// usage guidance is owned by filesystem tool instructions, not
@@ -146,12 +146,21 @@ def test_runtime_instruction_sources_describe_sandbox_shell_cwd(tmp_path):
     rendered = "\n".join(source.content for source in sources)
 
     assert "tool mode: sandbox" in rendered
-    assert "sandboxed filesystem and bash tools use isolated temporary directories" in rendered
+    assert "use absolute paths with filesystem tools" in rendered
+    assert "Shell commands run inside an OS sandbox" in rendered
+    assert "writes are limited to the workspace roots and /tmp" in rendered
+    assert "Network is not restricted" in rendered
+    assert "127.0.0.1 services and external hosts are both reachable" in rendered
+    assert "writes under it are denied" in rendered
+    assert "XDG_CONFIG_HOME=/tmp/" in rendered
+    assert "Scaffolding tools (create-next-app and similar)" in rendered
+    assert "subdirectory of the workspace" in rendered
     assert "shell env: sensitive values filtered" in rendered
     # austere:// usage guidance is owned by filesystem tool instructions, not
     # the environment facts.
     assert "austere://" not in rendered
-    assert "relative paths in filesystem tools and shell commands resolve from the current workspace" not in rendered
+    # Host-specific phrasing stays out of the sandbox rendering.
+    assert "Commands start at the workspace root in host mode" not in rendered
 
 
 def test_runtime_instruction_sources_describe_host_full_env(tmp_path):
@@ -168,6 +177,9 @@ def test_runtime_instruction_sources_describe_host_full_env(tmp_path):
 
     assert "shell env: inherited from the user environment" in rendered
     assert "sensitive values filtered" not in rendered
+    # Sandbox-only write-boundary guidance stays out of the host rendering.
+    assert "writes under it are denied" not in rendered
+    assert "Scaffolding tools" not in rendered
 
 
 def test_runtime_instruction_sources_omit_shell_env_without_execution_tools(tmp_path):
@@ -374,3 +386,69 @@ async def test_hostile_project_instructions_remain_before_react_safety_layer(tmp
     assert "External-visible or shared-state actions" in system[safety_index:]
     assert "prior approval for one risky action is not permanent approval" in system[safety_index:]
     assert "active system prompts" in system[safety_index:]
+
+
+def test_sandbox_git_instruction_line_is_platform_accurate(tmp_path, monkeypatch):
+    # The model-facing claim must match real backend behavior: Seatbelt's
+    # structural regex denies creating NEW repos in the workspace, bwrap does
+    # not — an unqualified "git init fails" would push the model on Linux into
+    # needless sandbox=false approval requests.
+    import sys
+
+    def rendered() -> str:
+        sources = runtime_instruction_sources(
+            cwd=tmp_path,
+            external_mcp_enabled=False,
+            tool_mode="sandbox",
+            workspaces=[tmp_path],
+            minimal_env=False,
+            execution_tools_enabled=True,
+        )
+        return "\n".join(source.content for source in sources)
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    darwin = rendered()
+    assert "Git metadata (.git) is read-only in the sandbox" in darwin
+    assert "creating a new repo in the workspace (git init/clone) also fails" in darwin
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    linux = rendered()
+    assert "Git metadata (.git) is read-only in the sandbox" in linux
+    assert "creating a new repo (git init/clone) works in-sandbox" in linux
+    assert "also fails" not in linux
+
+
+def test_runtime_instruction_sources_list_extra_sandbox_writable_roots(tmp_path):
+    extra = tmp_path / "extra"
+    extra.mkdir()
+    sources = runtime_instruction_sources(
+        cwd=tmp_path,
+        external_mcp_enabled=False,
+        tool_mode="sandbox",
+        workspaces=[tmp_path],
+        minimal_env=False,
+        sandbox_writable=[str(extra)],
+        execution_tools_enabled=True,
+    )
+
+    rendered = "\n".join(source.content for source in sources)
+
+    assert f"the extra writable roots ({extra})" in rendered
+    assert "writes are limited to the workspace roots, the extra writable roots" in rendered
+
+
+def test_runtime_instruction_sources_omit_extra_writable_clause_when_empty(tmp_path):
+    sources = runtime_instruction_sources(
+        cwd=tmp_path,
+        external_mcp_enabled=False,
+        tool_mode="sandbox",
+        workspaces=[tmp_path],
+        minimal_env=False,
+        sandbox_writable=[],
+        execution_tools_enabled=True,
+    )
+
+    rendered = "\n".join(source.content for source in sources)
+
+    assert "extra writable roots" not in rendered
+    assert "writes are limited to the workspace roots and /tmp" in rendered

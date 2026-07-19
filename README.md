@@ -18,11 +18,11 @@
 
 ## 运行时契约
 
-- **Plannable ReAct** — 普通对话即 ReAct；`/plan <task>` 或 agent 自主进入 planner 子图，产出 Markdown 计划，人工审阅通过后才执行。
+- **Plan mode** — 普通对话即 ReAct；`/plan <task>` 或 agent 自主进入持久的只读规划模式，模型用 `write_plan`/`update_plan` 在本次规划会话的命名计划文件（`austere://plans/<name>.md`）中起草与增量修订，再以无参 `exit_plan_mode` 提交，**计划审阅就是该工具调用的审批**（审批面板展示计划文件内容；批准即执行、附反馈否决即修订文件；会话文件指针保证新会话在成功 write_plan 之前无法提交任何既存内容），裸 `/plan` 退出。
 - **逐命令审批** — 写文件 / 执行命令 / 网络默认人工审批；四档审批模式随时切换，`fs auto+safety` 档对 shell 命令做 LLM 安全审查。
 - **可回滚** — first-party 文件写入记录可逆 mutation，`/rollback` 精确还原；其余副作用如实警告，不假装可逆。
 - **可恢复** — run 默认持久化到 SQLite，node-boundary 粒度 `--resume`；工具调用 journal 保证崩溃后不盲目重试。
-- **工具开箱即用** — 内建 filesystem / git（只读）/ bash·shell / web_search / skill / task 工具；外部 MCP 按需显式追加。
+- **工具开箱即用** — 内建 filesystem / git（只读）/ bash·shell / web_search / skill / task / plan 工具；外部 MCP 按需显式追加。
 - **Python SDK** — `austere.ask()` / `Client` headless 嵌入，与 CLI 走同一套 runtime 与策略。
 
 ## Quickstart
@@ -93,11 +93,11 @@ uv run --project path/to/Austere austere
 | `/help` | 显示所有命令 |
 | `/messages` | 打印 memory 中的消息条目 |
 | `/clear` | 清空对话，开新 run |
-| `/attach <path>` | 暂存一张图片附件，随下一条普通输入或 `/plan` 发送 |
+| `/attach <path>` | 暂存一张图片附件，随下一条普通输入或 `/plan` 发送；输入框内 `Ctrl+V` 可直接粘贴剪贴板图片 |
 | `/stats` | 当前 run / step / token 统计 |
 | `/compact` | 下一轮强制 compact（`SummarizeNode` 压缩历史） |
 | `/summary` | 打印最近一次 summary |
-| `@planner <task>`, `/plan <task>` | 进入 planner 子图，必要时通过 `ask_user_question` 请求决策，生成 Markdown 计划进入审阅；批准后执行 |
+| `@planner <task>`, `/plan <task>` | 进入持久 plan mode（跨轮生效），计划起草在本会话的 `austere://plans/<name>.md`，必要时通过 `ask_user_question` 请求决策，经 `exit_plan_mode` 审批后执行；裸 `/plan` 退出 |
 | `/tools` | 列出可用工具 |
 | `/skill [list\|reload\|<name> [task]]` | 列出 / 重新扫描 / 加载 skill 指令手册 |
 | `/save` | 把当前 run 写到磁盘快照 |
@@ -115,7 +115,9 @@ uv run --project path/to/Austere austere
 - `Shift+Tab` 与 `/approval` 等价，循环切换审批模式；切换后若覆盖当前调用会自动批准。
 - `fs auto+safety` 在 fs auto 基础上对 bash/shell 命令做 LLM 安全审查：判定 safe 的命令一次性放行，uncertain/dangerous 或审查不可用仍走人工审批（dangerous 默认选中 cancel）。审查模型经 `setting.json` 的 `safety_review` 节配置，未配置回落主模型（见 [`doc/setting_json/README.md`](doc/setting_json/README.md)）。
 - 执行中按 `Esc` 停止当前轮：已生成的可见回复保留并标记 interrupted，停在工具调用中时已完成结果保留、剩余调用记为 denied。`Ctrl+L` 清空输入框（不清空对话）。
-- `@planner` / `/plan` 的用户问题和审阅独立于普通工具审批：planner 只暴露 safe / read-only / user-input 工具，仍遵循原始 `PolicySet`；批准后只有“用户批准的计划”进入执行上下文，planner 草稿/问答/反馈作为 plan internal history 保留但不污染执行上下文。详见 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
+- 输入框内按 `Ctrl+V` 读取系统剪贴板：图片（macOS / Linux / Windows）以 `[image #N]` 占位符附加到**当前这条**消息——删除占位符即移除附件，附件只随本条消息发送，走命令或提交失败都不会遗留到下一条；剪贴板是图片文件引用时按路径附加（同 `/attach` 校验），是纯文本时按普通粘贴插入。图片上限 10MB。
+- 发送后的图片会留在后续轮次的上下文中（模型之后仍能看到，且前缀稳定利于 provider prompt cache 命中），直到自动 compact 把它压缩为引用；历史图片累计超过 12MiB 时从最旧的开始移出上下文，当前这条消息的图片不受影响。
+- `@planner` / `/plan` 进入的 plan mode 只暴露 safe / read-only / user-input 工具，仍遵循原始 `PolicySet`；计划正文落在每个规划会话自己的命名计划文件（`austere://plans/<name>.md`，只读资源，仅 `write_plan`/`update_plan` 可写，一个 run 可保留多份命名计划文件，显式复用名字会重写该文件），计划审阅走 `exit_plan_mode` 的工具审批面板（approve / approve + auto-edits / revise / return to user，面板内容即计划文件），规划轮次是普通历史，模式跨轮持续直至批准或裸 `/plan` 退出。详见 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
 
 ## 配置
 
@@ -132,9 +134,11 @@ uv run --project path/to/Austere austere
 
 ```bash
 --tool-mode host|sandbox          # 内建工具模式，默认 host（workspace = 当前目录）
---workspace /foo,/bar             # 自定义 host 模式 workspace
+--workspace /foo,/bar             # 自定义 workspace（host/sandbox 通用）
+--sandbox-writable ~/.gradle,/opt/cache # sandbox 模式额外可写目录（逗号分隔，仅 sandbox 生效）
 --mcp-config config/mcp.local.json # 追加外部 MCP（stdio + streamable-http + SSE）
 --no-memory                       # 关闭 austere://memory 资源与 memory 指令注入
+--no-auto-plan                    # 关闭 agent 经 enter_plan_mode 自主进入 plan 模式（/plan、@planner 不受影响）
 --token-budget <TOKENS>           # 触发 compact 的 token 预算；DeepSeek 默认 1M，其它默认 200K
 --compact-threshold 0.9           # 达到 budget 的多少比例触发
 --max-steps <N>                   # 可选调试保护：单轮自动执行节点预算
@@ -148,12 +152,13 @@ uv run --project path/to/Austere austere
 
 host 模式默认启用：
 
-- **filesystem** — read / write / update / preview / find / list / grep / file_info。path 参数支持绝对路径、相对第一个 workspace 的路径和 `austere://` resource URI；`write_file` / `update_file` 属于 `WRITES_FS`，需审批并记录可 rollback 的 workspace mutation。
+- **filesystem** — read / write / update / find / list / grep / file_info。path 参数支持绝对路径、相对第一个 workspace 的路径和 `austere://` resource URI；`write_file` / `update_file` 属于 `WRITES_FS`，需审批并记录可 rollback 的 workspace mutation。
 - **git（只读）** — `git_status` / `git_log` / `git_diff` / `git_show` / `git_refs`。
 - **执行** — POSIX `bash` / Windows `shell`，支持 `run_in_background` 与配套 `*_output` / `*_kill`。
 - **safe / skill / task** — `web_search`；按需加载 skill 指令手册；每 run 任务列表。
+- **plan** — `enter_plan_mode`（agent 自主进入，`--no-auto-plan` 可关）与 plan 模式专属的 `write_plan` / `update_plan` / `exit_plan_mode`：在 `austere://plans/<name>.md` 起草修订计划并经审批出口提交，普通 ReAct 上下文不会列出后三者。
 
-`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认人工审批。bash sandbox 依赖 Linux `unshare --net`，缺失时直接退出（不静默降级）；Windows `shell` 只支持 host 模式。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现但不进默认工具集，需要时在代码中显式 `build_local_provider(enabled_tools=...)`。
+`WRITES_FS` / `RUNS_CODE` / `NETWORK` / `DANGEROUS` 默认人工审批。bash sandbox 使用 OS 沙箱（macOS Seatbelt / Linux bubblewrap）：workspace + `/tmp` + `/var/tmp`（macOS 另含每用户 Darwin 临时/缓存目录）可写、其余只读；额外可写目录经 setting.json `sandbox.writable` 或 `--sandbox-writable` 配置（按 workspace root 对待，启动时 fail-closed 校验）。HOME 采用「读真实、写沙箱」策略——可读到宿主真实的 git/cargo/rustup 等配置，写入仍被拦在沙箱内（npm/yarn 缓存经 `npm_config_cache`/`YARN_CACHE_FOLDER` 重定向到 runtime 目录，故装包可在沙箱内跑）；网络不隔离（本地 127.0.0.1 服务与外部主机都可达，受控网络留待后续）；主机无可用后端时直接退出（fail-closed，不静默降级）。Windows `shell` 只支持 host 模式。helper builtins（`calculator`、`get_current_time`、`text_count`、`regex_match`、`json_parse`、`date_math`、`hash_text`）保留实现但不进默认工具集，需要时在代码中显式 `build_local_provider(enabled_tools=...)`。
 
 > 命令 blocklist **不是安全边界**。host 模式没有 OS 隔离，真正的防线是逐条人工审批。
 
@@ -188,7 +193,7 @@ async with austere.Client(workspace="./my-project", provider="deepseek") as clie
     second = await client.ask("继续看测试覆盖")
 ```
 
-SDK 默认不加载 `.env`（需要时传 `env_file=".env"`），但默认读取 `~/.austere/setting.json`（`read_settings=False` 关闭，`settings_file=...` 重定向）。`provider` 默认 `None`（跟随 `active`，否则 deepseek），`compact_threshold` 默认 `None`（跟随文件，否则 0.9），`approval` 默认 `"deny"`（高风险工具被拒绝，可用 `"fs_auto"` / `"fs_auto_safety"` / `"auto"` 放宽；`fs_auto_safety` 下 LLM 审查判定 safe 的 bash/shell 命令可无人值守执行，uncertain/dangerous 落到 deny port 被拒）。可选 `tool_selection=ToolSelection(...)`（按工具名或风险级白/黑名单）在 listing 层裁剪工具面——被裁掉的工具不进 LLM 列表；无人值守场景常用它去掉 `ask_user_question`（`USER_INPUT` 风险即使 `approval="auto"` 也不跳过，留着会让 run 卡住）。result types（`AskResult` / `SDKMessage` / `SDKToolCall` / `SDKArtifact` / `SDKUsage`）与错误类型见 [`doc/agent_reference.md`](doc/agent_reference.md#sdk-api)。
+SDK 默认不加载 `.env`（需要时传 `env_file=".env"`），但默认读取 `~/.austere/setting.json`（`read_settings=False` 关闭，`settings_file=...` 重定向）。`provider` 默认 `None`（跟随 `active`，否则 deepseek），`compact_threshold` 默认 `None`（跟随文件，否则 0.9），`approval` 默认 `"deny"`（高风险工具被拒绝，可用 `"fs_auto"` / `"fs_auto_safety"` / `"auto"` 放宽；`fs_auto_safety` 下 LLM 审查判定 safe 的 bash/shell 命令可无人值守执行，uncertain/dangerous 落到 deny port 被拒）。可选 `sandbox_writable=[...]`（sandbox 模式额外可写目录，`None` 跟随文件）与 `tool_selection=ToolSelection(...)`（按工具名或风险级白/黑名单）在 listing 层裁剪工具面——被裁掉的工具不进 LLM 列表；无人值守场景常用它去掉 `ask_user_question`（`USER_INPUT` 风险即使 `approval="auto"` 也不跳过，留着会让 run 卡住）。result types（`AskResult` / `SDKMessage` / `SDKToolCall` / `SDKArtifact` / `SDKUsage`）与错误类型见 [`doc/agent_reference.md`](doc/agent_reference.md#sdk-api)。
 
 ## 构建平台 wheel
 
@@ -238,8 +243,8 @@ austere/
 
 ## 已知限制
 
-- resume 是 node-boundary 粒度，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续。headless 场景用户问题默认 denied、plan review 默认 cancel。
+- resume 是 node-boundary 粒度，不保证 LLM stream 中途恢复；ReAct 普通回复后的 waiting-human pause 需要下一条普通用户消息继续。headless 场景用户问题默认 denied、plan review 默认 denied（未审阅的计划不执行，plan 模式保持激活）。
 - rollback 只能精确撤销 first-party filesystem `write_file` / `update_file` 的 workspace mutation；执行命令、网络、危险工具或第三方写入只提示为 unknown side effects。
 - 工具调用 journal 能区分未开始 / 已完成未写入 memory / 已开始结果未知的调用，避免自动重试 unknown 调用，但不保证外部副作用 exactly-once。
-- bash sandbox 依赖 Linux `unshare --net`，不是完整文件系统沙箱，也不做 execution workspace 路径守卫；host 模式无 OS 隔离，安全依赖人工审批。Windows `shell` 只支持 host 模式。
+- bash sandbox 通过 OS 沙箱（macOS Seatbelt / Linux bubblewrap）限制写入范围（workspace + runtime 目录 + `/tmp` + `/var/tmp`，macOS 另含每用户 Darwin 临时/缓存目录，以及配置的额外可写根），全盘仍可读，HOME 采用「读真实、写沙箱」策略（可读宿主真实 git/cargo/rustup 等配置，写入被拦在沙箱内），网络不隔离（本地 127.0.0.1 与外部均可达），也不做 execution workspace 路径守卫；host 模式无 OS 隔离，安全依赖人工审批。Windows `shell` 只支持 host 模式。
 - 执行工具没有安全边界：不可信任务请使用 sandbox 模式并保持人工审批。

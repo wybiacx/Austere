@@ -36,22 +36,23 @@ current working directory, and its `.env` is the one loaded.
 ## Current Graphs
 
 ```text
-ReAct:             gate -> [llm|compact], llm -> [tools|human], tools/compact/human -> gate
-Plannable ReAct:  plan_draft -> [plan_tools|plan_review],
-                  plan_tools -> plan_draft,
-                  plan_review -> [gate|plan_draft|stop], then normal ReAct
-                  tools -> [plan_enter|human|gate], plan_enter -> plan_draft
+ReAct:  gate -> [llm|compact], llm -> [tools|human], tools -> [human|gate], compact/human -> gate
 ```
 
-Ordinary CLI input follows the ReAct path. `@planner <task>` and
-`/plan <task>` call `AgentRuntimeV2.begin_plan_turn()`, start at `plan_draft`,
-may ask user questions through the `ask_user_question` tool, and require
-user review before execution. The agent can also enter the planner on its own
-by calling the `enter_plan_mode(task)` tool (see First-Party Tools below): the
-plannable tools route detects the recorded request and transitions to
-`plan_enter`, which appends the `plan_request` anchor message and initializes
-plan state before `plan_draft`. `austere.core.agents` exposes both
-`build_react_graph` and `build_plannable_react_graph`.
+Ordinary CLI input follows the ReAct path. Plan mode is a persistent
+run-state flag, not a subgraph: `@planner <task>` / `/plan <task>` call
+`AgentRuntimeV2.begin_plan_turn()` (flag + ordinary turn), and the agent can
+set the flag itself via the `enter_plan_mode(task)` tool. While active, the
+gate/llm context switches to the planner profile with a restricted read-only
+tool surface; each planning session selects a named plan file
+(`austere://plans/<name>.md`) through `write_plan`/`update_plan` and submits it
+through the argumentless `exit_plan_mode`, whose tool approval is the plan
+review (the approval panel shows the session file's content; the per-session
+file pointer prevents submitting stale content before the new session's
+first successful `write_plan`). Ordinary input
+does not cancel plan mode; bare `/plan` is the explicit exit. `austere.core.agents` exposes
+`build_react_graph` (snapshot `graph_name` remains `"plannable_react"` for
+resume compatibility of older runs paused at normal nodes).
 
 ## Prompt And Instructions
 
@@ -76,10 +77,11 @@ When memory is enabled (`memory_enabled=True`, the default; disable with the CLI
 See "Memory" below.
 
 `AgentRuntimeV2` resolves the `InstructionBundle` before building context
-builders. ReAct `gate` / `llm` receive instructions via
-`AdaptiveHistoryBuilder(instruction_layers=...)`; planner's
-`PlanDraftContextBuilder` receives the same layers separately because it strips
-prior ReAct system messages. Compact context does not inject project
+builders. `gate` / `llm` share one `PlanModeSwitchBuilder` that delegates to a
+react `AdaptiveHistoryBuilder` (shared layers + react-only write/shell/web
+guidance) or a plan-mode `AdaptiveHistoryBuilder` (planner profile, shared
+layers + the `exit_plan_mode` instruction layer, restricted tool schemas)
+depending on the live plan flag. Compact context does not inject project
 instructions; after summarization the next turn re-injects the current static
 instructions.
 
@@ -150,7 +152,7 @@ means "no whitelist on that axis". Filtering happens at the **listing layer** vi
 not merely policy-denied). This is the correct way to run headless without
 `ask_user_question`: its `USER_INPUT` risk is never auto-approved even under
 `approval="auto"`, so leaving it listed lets the agent stall an unattended run.
-See "Tools And MCP" for how the wrapper composes with the planner read-only view.
+See "Tools And MCP" for how the wrapper composes with the plan-mode restriction.
 
 ## Build And Release
 
@@ -227,7 +229,7 @@ or `corrupted`), current node, summary, primary workspace, all workspaces,
 snapshot path, and decode/version errors.
 
 Rollback uses a separate checkpoint stream from node-boundary resume. Runtime
-creates `turn_start` checkpoints before ordinary and planner user input,
+creates `turn_start` checkpoints before ordinary and plan-mode user input,
 `manual_save` checkpoints on explicit save, and `rollback_result` checkpoints
 after a successful rollback. SQLite node-boundary autosave is a resume
 projection update only and does not enter the rollback timeline.
@@ -270,18 +272,28 @@ and resumes through `human -> gate`. Bare `/resume` first continues the current
 loaded run when `runtime.can_resume()` is true; otherwise it shows a
 selection of resumable saved runs for the current workspace.
 
-For plan mode, planner tool calls either inspect read-only context or ask user
-questions through `ask_user_question`; the resulting tool observations route
-back to `plan_draft`. When the planner does not call tools, its direct Markdown
-output is stored as the draft and enters `current_node="plan_review"`. Reject
-feedback and chat feedback are stored as plan-internal history and route back to
-`plan_draft`. Approve stores `state.data["plan"]["approved_plan"]`, writes a
-ReAct-visible approved handoff with the approved plan plus user planning
-decisions, and resumes through `gate`. Interaction defer writes a ReAct-visible
-deferred handoff and pauses at review; interaction cancel writes a canceled handoff,
-marks the plan canceled, and stops the graph. A normal new user prompt cancels
-an active plan as "redirected by ordinary user input". Headless
-`DenyUserInteractionPort` denies user questions and cancels review.
+In plan mode, tool calls either inspect read-only context, draft the plan
+file, or ask user questions through `ask_user_question`; observations are
+ordinary history. The model drafts this session's named plan file under
+`austere://plans/` with `write_plan`/`update_plan` and submits it via the
+argumentless `exit_plan_mode`, which requires approval
+(`plan_exit_requires_review` policy rule) — the approval panel renders the
+session file's current content from the tool's preview hook, and the
+per-session file pointer (reset on activation, set only by a successful
+`write_plan`) means exit errors instead of submitting stale content the
+current session never wrote. Approval clears the flag and execution continues in the
+same run with the full tool surface (the approved plan stays readable at its
+URI, surviving compaction); denial carries the reviewer's feedback in the
+denied tool result and the model revises the plan file (still in plan mode);
+cancel-to-human routes back to the prompt with the flag still set. Ordinary user input never cancels plan mode; bare `/plan`
+or `AgentSession.exit_plan_mode()` is the explicit exit. A headless run
+without an approval callback never approves `exit_plan_mode` under
+`manual`/`fs_auto`/`fs_auto_safety`; an explicit `approval="auto"`
+auto-approves it before the callback is consulted, so full-auto runs execute
+the plan without review by design. Legacy snapshots paused inside the removed
+`plan_enter`/`plan_draft`/`plan_tools`/`plan_review` subgraph load but are not
+resumable (`can_resume()` returns False with a resume warning), and
+`normalize_plan_state` clears legacy active review-loop state on load.
 
 Step-scoped events are stored on `Step.events`. Top-level snapshot events should
 stay graph-level only, with restore logic remaining backwards-compatible with
@@ -297,36 +309,73 @@ unfinished batch.
 
 ## Tools / MCP Details
 
-The default first-party safe provider exposes `web_search`. Helper builtins
+The default first-party web provider exposes `web_search` and `web_fetch`
+(both NETWORK). Helper builtins
 (`calculator`, `get_current_time`, `text_count`, `regex_match`, `json_parse`,
 `date_math`, and `hash_text`) remain implemented and exported, but are not
 registered by default; callers must opt in with the local builtin provider's
 `enabled_tools` filter.
 
-Image attachments enter history as artifact-backed `ImageBlock` references plus a
-text summary. Provider calls materialize only the current-turn image artifacts
-to base64, and historical image blocks are stripped from later context windows.
-Attachment payload size is counted for media/wire-risk estimates, but automatic
-compact uses context-only token counting so a current-turn image is not
-summarized away before the main React LLM sees it. Oversized images are rejected
-at attachment ingestion or before provider materialization.
+Image attachments have two REPL entry points: `/attach <path>` queues a
+path-backed spec for the next sent message, and Ctrl+V in the TUI input box
+pastes the OS clipboard (`austere/tui/clipboard.py`: macOS osascript, Linux
+wl-paste/xclip, Windows PowerShell). A pasted bitmap rides `AttachmentSpec.data`
+(in-memory bytes, no temp file) and is represented by an inline `[image #N]`
+placeholder that binds it to that specific submission (`PromptSubmission`,
+returned by `ReplUI.read_submission`) — deleting the placeholder drops the
+attachment, and a submission whose attachments were not sent (command input,
+pre-history ingestion failure) has them discarded with a notice instead of
+leaking to the next message. A clipboard file reference falls back to the
+`/attach` validation pipeline; plain text falls back to a normal paste. Both
+validation branches reject empty and oversized payloads at ingestion.
 
-Planning tools are a read-only view of the runtime provider. The planner may
-see/invoke only `SAFE`, `READS_FS`, and `USER_INPUT` tools that have not opted
-out with `metadata["planner_available"] = False`, and those calls still pass
-through the original `PolicySet`; writes, code execution, network, dangerous
-tools, and planner-disabled read tools must be denied in plan mode even if
-present in the base provider.
+Image attachments enter history as artifact-backed `ImageBlock` references plus a
+text summary. Provider calls materialize image artifacts to base64 at send time;
+historical image blocks are NOT stripped — rewriting a past user message would
+mutate the prompt prefix and break provider prompt caching, and it would take the
+pixels away from later turns. Images ride the stable prefix (base64 encoding is
+deterministic) until compaction flattens them to artifact-id references and the
+pre-summary items leave the projection. A cumulative byte budget
+(`HISTORICAL_IMAGE_BYTE_BUDGET`, 12MiB raw ≈ 16MiB encoded) guards provider
+request-body caps (Anthropic: 32MB), which token counting cannot see: when the
+retained payload would exceed it, image blocks are stripped from the oldest
+messages first. The newest image-bearing message is exempt only while its turn
+is in flight — same-turn assistant/tool/reminder messages don't end it, the
+next real user message (even text-only) does — so the current turn's images
+always reach the LLM, a single over-budget multi-image message cannot pin the
+payload above provider caps forever, each image flips from kept to stripped at
+most once, and a run that hit a request-too-large error self-heals on the next
+user turn.
+Automatic compact counts each image at a
+capped context-cost estimate (`min(IMAGE_CONTEXT_TOKEN_CAP≈1600, payload-derived)`,
+matching provider vision downscaling) so a single large image never falsely
+triggers compaction while accumulated images still push toward it; the uncapped
+payload-size estimate remains for media/wire-risk concerns. Oversized images are
+rejected at attachment ingestion or before provider materialization.
+
+Plan mode restricts the tool surface via
+`austere/core/tools/flow/planning_scope.py`: only `SAFE`, `READS_FS`, and
+`USER_INPUT` tools with `planning.available` are listed to the LLM
+(`planner_llm_tools`) and invocable (`ToolExecutor.evaluate_policy` denies the
+rest while the flag is active, escalated out-of-scope reads included,
+fail-closed on a throwing risk resolver). Allowed calls still pass through the
+original `PolicySet`; writes, code execution, network, dangerous tools, and
+planning-disabled read tools must be denied in plan mode even if present in
+the base provider.
 
 `FilteredToolProvider` (`austere/core/tools/providers/filtered.py`) is the
 general listing-layer subset mechanism. When the SDK/runtime receives a
 `tool_selection` (`ToolSelection`: name allow/deny + risk-set allow/deny, `deny`
 wins), `AgentRuntimeV2.start()` wraps the assembled `CompositeToolProvider` in it
-so filtered tools never enter `list()` and never reach the LLM. Unlike the
-planner read-only view it is *owning* (it replaces `self.provider`), so it
+so filtered tools never enter `list()` and never reach the LLM. It is *owning* (it replaces `self.provider`), so it
 delegates `preview` / `preflight` / `close` to keep the approval-preview channel
-and MCP subprocess teardown intact. It composes with the planner view as an
-intersection (planner stays at most read-only). Primary use: headless callers
+and MCP subprocess teardown intact. It composes with the plan-mode restriction
+as an intersection (plan mode stays at most read-only). The plan-mode-only
+tools (`PLAN_MODE_ONLY_TOOLS` = `write_plan`/`update_plan`/`exit_plan_mode`)
+are exempt from filtering (`FilteredToolProvider(exempt_names=...)`): a
+selection that omitted or denied them would strand an entered plan mode
+without a drafting surface or a model-usable exit, and the react surface
+never lists them anyway. Primary use: headless callers
 drop `ask_user_question` — a `USER_INPUT` tool that `should_auto_approve` never
 auto-approves, so leaving it listed would stall an unattended run.
 
@@ -350,63 +399,133 @@ The tools package is split by responsibility:
 - `austere.core.tools.assembly`: first-party provider composition.
 
 The `ask_user_question` tool is also always available as a first-party user-input
-channel, used by the planner node to request structured single/multiple-choice
-decisions from the user.
+channel, used in plan mode (and ordinary turns) to request structured
+single/multiple-choice decisions from the user.
 
 Task tools (`task_create`, `task_list`, `task_get`, `task_update`) are
-`RiskLevel.SAFE` and available in plan mode when registered. Runtime assembly
-stores their per-run state in `RunState.data["tasks"]`; direct first-party
-provider assembly must pass `task_state_provider` to register them. Their
-when-to-use guidance is injected only when the tools are registered.
+`RiskLevel.SAFE` but not side-effect free: they mutate (and `task_update` can
+delete) tracked tasks in run state. Task tracking is an execution concern, so
+all four carry `ToolPlanning(available=False)` and none is available in plan
+mode — the plan text describes the task breakdown, and the tracker is
+populated during execution, after approval. Runtime assembly stores their
+per-run state in `RunState.data["tasks"]`; direct first-party provider
+assembly must pass `task_state_provider` to register them. Their when-to-use
+guidance is injected only when the tools are registered, and only into ReAct
+context (never plan-mode context).
 
 The `skill` tool (`RiskLevel.SAFE`) loads on-demand instruction manuals; see
 "Skills" for discovery, the `/skill` command, and read-failure recovery.
 
-The `enter_plan_mode(task)` tool (`RiskLevel.SAFE`) lets the agent request plan
-mode on its own: it records the task in `RunState.data` and the plannable tools
-route hands control to `plan_enter` after the batch finishes. It carries
-`ToolPlanning(available=False)` so the planner's read-only view never lists it
-(no recursive entry), and it denies when a plan is already active. Human
-control lives at the exit: the drafted plan still goes through
-`request_plan_review` before execution. Abuse control is layered: at most one
-auto entry per user turn (the `plan_enter_used_this_turn` flag is set when the
-tool accepts a request and denies further calls until the next
-`begin_turn`/`begin_plan_turn` clears it), the `--no-auto-plan` CLI flag
-disables the tool entirely (`/plan` and `@planner` keep working), and the tool
-description plus a react-only instruction layer say when (not) to use it.
-Registration requires `plan_state_provider` in first-party assembly; the CLI
-runtime passes it by default while headless assembly omits it
-(`HeadlessRuntimeConfig.plan_mode_tool` defaults to `False`), because the deny
-interaction port cancels plan review and would end an unattended run early. An
-`approval_canceled` batch outcome wins over a pending entry request and clears
-it, and a new user turn drops any stale un-consumed entry request. Every
-result the tool returns — success, denial, or the empty-task error —
-carries `ToolResult.stop_batch=True`, so any tool calls batched after it
-never run (`CANCELED` termination on success/error, `SKIPPED_AFTER_DENIAL`
-on denial); this is enforced mechanically, not by prompt text, so a model
-that batched side-effecting calls relying on plan review gating them stays
-safe even when entry is denied or the task is empty. The one path outside
-the promise is raw arguments that fail JSON parsing: `ToolNode` synthesizes
-that error before the provider is reached and — as for every tool — does not
-stop the batch, which is why the description and instruction tell the model
-to call `enter_plan_mode` alone. Crash recovery replays the same
-semantics: any journaled non-denied `continue_batch=False` terminal record
-cancels the remaining same-batch pending calls on resume, and a successful
-one also reconstructs the in-memory state the tool had written (the entry
-request and the used flag, rebuilt from the journal record's `task`
-argument), so a resumed run still routes into `plan_enter` instead of
-silently continuing in execution mode under a visible "Entering plan mode"
-result.
-Every message that hands control back from plan mode to ReAct starts with the
-`[plan mode exited]` marker (approve/cancel review handoffs, and the synthetic
-notice `begin_turn` appends when ordinary input cancels an active plan or
-drops a pending un-consumed entry request), so the react agent never mistakes
-itself for still being in plan mode; deferred is not an exit and carries no
-marker.
+The plan-mode tools flip the persistent plan flag directly, and each planning
+session points to a named plan file selected by its first successful
+`write_plan` (`austere://plans/<name>.md`, backed by `PlanFileStore`: beside
+run persistence under `runs/<run_id>/plan/` for `SQLiteRunStore`, in a lazily
+created temp root for `InMemoryRunStore`; agent-chosen names are untrusted
+input, validated by `normalize_plan_file_name` — basename-only,
+`[A-Za-z0-9._-]`, `.md` appended, length-capped). The session's plan-file
+pointer (`plan["file"]`, reset by every activation, set only by a successful
+`write_plan`) is the mechanical stale-plan guard: `exit_plan_mode`,
+`update_plan`, and the approval preview read only the pointed file, so a
+re-entered plan mode cannot submit or preview any existing plan file until
+`write_plan` succeeds in the new session — explicitly rewriting an existing
+name and submitting that rewrite is a supported flow. `enter_plan_mode(task)`
+(`RiskLevel.SAFE`, `ToolPlanning(available=False)` so plan-mode context never
+lists it — no recursive entry) activates the flag; it denies when plan mode is
+already active and is limited to one auto entry per user turn
+(`plan_enter_used_this_turn`, cleared at the next `begin_turn`), with the
+`--no-auto-plan` CLI flag / `FirstPartyToolConfig.enter_plan_mode_enabled`
+disabling it entirely (`/plan` and `@planner` keep working).
+
+`write_plan(content, name?)` and `update_plan(old_string, new_string,
+replace_all)` (both `RiskLevel.SAFE`, `ToolPlanning(available=True)`, no
+approval, not stop-batch) are the plan files' only write path: `write_plan`
+creates or rewrites the whole document (target resolution: explicit validated
+`name` > the session pointer > auto `plan-<n>.md`; a successful write sets
+the pointer), `update_plan` edits the pointed file with `update_file`
+semantics (exact match; multiple matches require `replace_all`; a 0-match
+miss returns a recovery `Hint:`). Both error outside plan mode and attach the
+revision diff to `ToolResult.display_diff` — persisted for audit and replay,
+while the TUI keeps drafting quiet at one status line per revision (the
+review surface is the exit approval panel, not the drafting timeline). The
+`austere://plans/` resource handler is read-only and
+multi-name (files: READ_TEXT/METADATA; root: LIST/METADATA, so
+`list_directory("austere://plans/")` browses the run's current named plan
+files): `read_file` on any plan URI works during planning and during
+execution — the approved plan survives context compaction at its URI, and
+existing plan files remain readable, unless a later `write_plan` explicitly
+rewrites the same name — while `write_file`/`update_file` are refused both
+through the URI (no WRITE_TEXT capability) and at the bare real paths (the
+plan directory is registered as a read-only filesystem root).
+
+The argumentless `exit_plan_mode`
+(`RiskLevel.SAFE`, `ToolPlanning(available=True)`; a legacy `plan` kwarg is
+tolerated and ignored) is the review gate: it errors when the session pointer
+is unset (nothing written this session — the stale-plan guard) or the pointed
+file is blank, and the `plan_exit_requires_review` policy rule in
+`build_default_tool_policy` makes it REQUIRE_APPROVAL by name, so
+`manual`/`fs_auto`/`fs_auto_safety` prompt the human with the session plan
+file's content — delivered through the tool's registered `preview` hook as a
+`ToolPreview`; an unset pointer yields an error preview so the panel warns
+instead of displaying a previous session's plan (approval runs before the
+tool function does). A headless run without an approval callback never
+approves it under those modes, while `auto` auto-approves before the callback
+is consulted — including headless `approval="auto"`, where unreviewed
+execution is the configured full-auto semantics. All three plan-mode-only tools
+(`PLAN_MODE_ONLY_TOOLS`) are **always registered** when `plan_state_provider`
+is set — a mode the user can enter must always have its drafting surface and
+its exit (assembly then also requires `plan_file_store` + `current_run_id`,
+raising `ValueError` otherwise) — and the executor denies all three while
+plan mode is inactive (`plan_tools_require_plan_mode`), so a stray call never
+raises a pointless approval prompt. Human control lives at this exit; the TUI
+menu offers approve / approve + auto-edits (switches the shared `PolicySet`
+to `fs_auto`) / revise (feedback collected in a loop — empty input or EOF
+returns to the menu instead of denying with nothing actionable; the feedback
+lands in the denied tool result text) / return to user (cancel-to-human,
+plan mode stays active).
+
+An approved `exit_plan_mode`'s ok result carries the approved plan document
+on `ToolResult.display_metadata["plan_document"]` — the UI-only display
+channel (persisted with the observation, carried on the completed event and
+`ReplayToolResult`, and, like `display_diff`, deliberately dropped by the
+LLM projection). `display_diff` is not used, since its contract is a
+unified diff and the plan is not one; `provider_metadata` is not used
+either — it stays reserved for provider protocol data and IS copied into
+the projected message metadata. After a human approval the TUI collapses
+the result to one line (the panel already showed the plan), while on the
+unreviewed `auto` path — where no panel ever appears — rendering it is the
+user's only view of what was approved. The execute-now handoff rides the
+result text itself — "begin executing now; if the task tools are available,
+start by converting the plan's steps into tasks with `task_create`" (the
+conditional phrasing matters: `tool_selection` may have filtered the task
+tools out, and an unconditional directive would send the model at a tool it
+cannot see) — which is a real history event at the
+exact tail position the next LLM call reads last, persists and drifts back
+with the conversation like any observation, and stays append-only for prefix
+caching (a floating per-window reminder would break the incremental prompt
+cache on every call during execution).
+
+Every result `enter_plan_mode`/`exit_plan_mode` returns — success, denial, or
+a validation error — carries `ToolResult.stop_batch=True`, so tool calls
+batched after them never run (`CANCELED` termination on success/error,
+`SKIPPED_AFTER_DENIAL` on denial); the mode flip and the review gate are
+enforced mechanically, not by prompt text. The one path outside the promise
+is raw arguments that fail JSON parsing: `ToolNode` synthesizes that error
+before the provider is reached and does not stop the batch, which is why the
+descriptions and instructions tell the model to call these tools alone. Crash
+recovery replays the same semantics: a journaled ok `enter_plan_mode`
+re-activates the flag (task rebuilt from the journal arguments) and a
+journaled ok `exit_plan_mode` deactivates it, and any non-denied
+`continue_batch=False` terminal record cancels the remaining same-batch
+pending calls on resume; `write_plan`/`update_plan` need no replay because
+their effect is the on-disk plan file, which survives the crash itself.
+Registration of the enter tool is gated by `plan_mode_tool` (headless
+`HeadlessRuntimeConfig.plan_mode_tool` defaults to `False`; under
+`manual`/`fs_auto`/`fs_auto_safety` an unattended run without an approval
+callback would stall at the unapprovable exit instead of finishing its work,
+while `approval="auto"` auto-approves it by design).
 
 Filesystem read tools are `read_file`, `find_files`, `list_directory`, the text
-search tool, `file_info`, and `preview_update_file`; write tools are `write_file`
-and `update_file`. The text search tool is chosen once at provider assembly by
+search tool, and `file_info`; write tools are `write_file` and `update_file`. The text search tool is chosen once at provider assembly by
 `build_filesystem_provider`: when ripgrep is on `PATH` it registers `rg`
 (ripgrep-backed, respecting `.gitignore` by default, with ripgrep-native
 parameters `glob`/`file_type`/`fixed_strings`/`no_ignore`/`hidden`); otherwise it
@@ -424,17 +543,20 @@ binary files (NUL in the first 8KB) and files over 10MB (surfaced as
 `skipped_binary`/`skipped_too_large` counts, with oversized paths listed in
 `skipped_too_large_files`, capped at 10), never matches across lines, and
 anchors `^`/`$` at line boundaries. Filesystem path parameters accept absolute paths,
-host-mode workspace-relative paths resolved against the first workspace, and
-supported `austere://` resource URIs. `austere://memory/...` resource URIs map
-to the on-disk memory store through the resource resolver (see "Memory"). The
+workspace-relative paths resolved against the first workspace (both tool modes scope
+to the workspace), and supported `austere://` resource URIs. `austere://memory/...` resource URIs map
+to the on-disk memory store through the resource resolver (see "Memory");
+`austere://plans/<name>.md` maps read-only to the current run's named plan
+files (see the plan-mode tools). The
 provider schema describes path parameters as "Absolute path, workspace-relative
 path, or supported austere:// resource URI" and adds the expected target type
-(file, directory, or file/directory) for tool-call guidance. `preview_update_file`
-and `update_file` accept `file_path`, `old_string`, `new_string`, and optional
-`replace_all` for exact string replacement. Multiple matches without
-`replace_all` are an error; 0-match misses return recovery hints.
-`preview_update_file` returns the diff without writing; `update_file` writes
-atomically while preserving mode.
+(file, directory, or file/directory) for tool-call guidance. `update_file`
+accepts `file_path`, `old_string`, `new_string`, and optional `replace_all` for
+exact string replacement. Multiple matches without `replace_all` are an error;
+0-match misses return recovery hints. `update_file` writes atomically while
+preserving mode; the LLM-visible result is a diff-less summary and the unified
+diff travels on `ToolResult.display_diff` (out of the LLM projection, but
+persisted so live and resume/replay both render it).
 
 The filesystem implementation is split into focused modules while
 `toolset.py` remains the public facade and per-provider state binder:
@@ -446,6 +568,55 @@ validation, resource URI resolution, read-only roots, and workspace containment,
 `writes.py` owns write/update/preview/preflight tools, and `common.py` holds
 shared JSON/glob/path formatting helpers. New filesystem path behavior should
 flow through `paths._resolve()` rather than tool-specific absolute-path checks.
+
+Filesystem tools are in-process Python I/O and never pass through the OS
+sandbox, so out-of-workspace access is gated at the tool layer instead (both
+tool modes, consistently). `paths._resolve(require_in_scope=False)` returns the
+real out-of-workspace path rather than raising (the read-only tool-output-store
+guard is unchanged — it still refuses writes). The pure predicate
+`is_path_in_scope(path, state)` mirrors `_resolve`'s resolution (relative paths
+join the first workspace, then realpath, then inside-check; `..` escapes are
+classified correctly; resource URIs are in-scope) and fails closed on any
+exception, so it is safe to call from a risk resolver. Read tools
+(`read_file`/`list_directory`/`file_info`/`find_files`/search) resolve
+out-of-scope targets and return their contents (READS_FS, auto-approved in
+fs_auto). Read tools bind `resolve_out_of_scope_risk`, which
+escalates an out-of-workspace `file_path`/`path` to `DANGEROUS` so it needs
+manual approval — except `auto` mode, which still auto-approves DANGEROUS by
+design. `write_file`/`update_file` bind `resolve_write_risk` instead: it
+delegates the out-of-scope check, then additionally escalates git-metadata
+targets to `DANGEROUS` in both tool modes via `is_git_metadata_path` — three
+checks, any hit escalates, errors degrade to escalation:
+
+- a `.git` segment in the **unresolved** (normpath'd) spelling — a path written
+  as `.git/hooks/...` is metadata by intent even when `.git` is a symlink
+  whose resolution has no `.git` segment;
+- a `.git` segment in the **realpath** — an innocently-spelled symlink INTO
+  `.git` is classified by where it lands;
+- **containment** in a path from `discover_git_metadata_paths` over the
+  workspace roots (the same discovery the OS sandbox denies) — catches
+  metadata at non-`.git`-named resolved locations: a symlinked `.git`'s target
+  dir written directly, or a `--separate-git-dir` gitdir.
+
+Name matching alone cannot see the third class; resolution alone cannot see
+the first (that single-view gap was a real bypass: with `.git -> metadata`, a
+realpath-only check classified `.git/hooks/pre-commit` as an ordinary
+workspace write). `.gitignore`/`.gitattributes`/`.github` never match. This
+closes the in-process bypass around the shell sandbox's read-only git
+metadata — without it, a `write_file` into `.git/hooks/pre-commit` would
+auto-approve under fs_auto. Reads of `.git` content stay un-escalated (routine
+inspection). Residual: a nested repo deep in the tree using
+`--separate-git-dir` keeps its external gitdir invisible to resolve-only
+discovery (same class as the Linux nested-repo residual). Out-of-scope writes are deliberately **not** content-tracked: they
+record no rollback mutation (the target's prior bytes are never persisted into
+the run store just because a write was approved) and return a diff-less
+`UNTRACKED` summary, which `/rollback` reports as a non-auto-reversible unknown
+side effect. Their pre-approval preview/preflight never leaks file-derived
+content to the model: `preflight_write`/`preflight_update` validate pure
+arguments only (no file read, so no equality oracle / mismatch snippet / match
+count reaches the LLM via a `status=="invalid"` tool result), while the human
+still sees the full line-numbered diff in the approval-only `ToolPreview`
+channel.
 
 Mutating tools may expose a read-only `preview(name, args)` hook returning a
 `ToolPreview`. `ToolExecutor` attaches it before the approval prompt on a
@@ -459,9 +630,150 @@ tool names share the first-party namespace and duplicate names fail startup.
 TUI also has a `run_bash` renderer for compatibility with older/local tool
 names.
 
-Bash sandbox mode requires Linux `unshare --net`. If `unshare` is missing, the
-bash tool configuration fails instead of silently running without network
-isolation.
+Bash sandbox mode wraps commands in an OS sandbox backend (Seatbelt via
+`sandbox-exec` on macOS, bubblewrap on Linux): the whole filesystem stays
+readable, writes are confined to the workspace roots plus the per-call runtime
+dir, `/tmp`, and `/var/tmp` (shared scratch space many programs hardcode instead
+of honoring TMPDIR); on macOS the per-user Darwin temp/cache dirs (`/var/folders/.../{T,C}`)
+are also writable because the Xcode toolchain (xcrun, and the git/cc shims that
+call it) hardcodes them via confstr, bypassing TMPDIR/XDG. Users can widen the
+write boundary with extra writable roots — setting.json `sandbox.writable` or
+`--sandbox-writable` (comma-separated; the CLI value overrides the file list as
+a whole, an explicit empty value clears it; host mode ignores them with a
+warning). Entries are validated fail-closed at startup
+(`shell/writable_paths.py`, invoked from `_apply_config`): they must be existing
+directories, are expanduser+realpath normalized and deduplicated, and all
+comparisons are filesystem-identity aware (`(st_dev, st_ino)`, not string
+prefixes) so a case-insensitive alias (`~/.SSH` on macOS) or a symlink cannot
+slip a denied target past. A hard deny-list refuses `/`, the home directory and
+any of its ancestors, and `/etc` / the credential dirs `~/.ssh`, `~/.aws`,
+`~/.gnupg` in EITHER ancestor/descendant direction — so opening macOS
+`/private` (which contains `/private/etc`) is refused, not just `/etc` and its
+descendants. A TOCTOU guard additionally refuses any root whose PARENT is
+itself sandbox-writable (a workspace root, or a scratch area from
+`_sandbox_scratch_areas`: `/tmp`, `/var/tmp`, the Darwin temp/cache dirs): a
+writable parent would let a sandboxed command `rm root && ln -s / root`, and the
+next command's per-call realpath would follow the link and widen the sandbox to
+`/` with no `sandbox=false`. A root whose parent is read-only (the meaningful
+case — `~/.gradle`, `/opt/cache`) cannot be replaced in place and passes.
+Accepted roots are treated
+like workspace roots: git-metadata discovery, the Seatbelt structural `.git`
+regex, the symlinked-`.git` fail-closed guard, and the rm root-deletion guard
+all cover them. They widen only the shell sandbox — the filesystem tools'
+workspace scope (and its out-of-scope DANGEROUS escalation) is unchanged.
+Network is NOT
+isolated in this layer — the sandbox shares the host
+network namespace so a coding agent can reach host 127.0.0.1 services (dev
+servers, DBs, proxies); external hosts are reachable too. Controlled network (a
+domain allowlist) is a separate, later piece; see
+`doc/sandbox_default_mode_plan.md`. Backend selection is fail-closed for an
+explicit request — an explicit `--tool-mode sandbox` with no available backend
+makes the bash tool configuration fail instead of silently degrading (the error
+points the user at `--tool-mode host`). The CLI's implicit default (no
+`--tool-mode` flag) differs at fresh start: it prefers sandbox and degrades to
+host with an info line when no backend is available (Windows / backend-less
+hosts land in host mode); the SDK/headless default stays `host`. Resume pins
+only an explicit mode: an explicit sandbox run resumed on a host without a
+backend fails the same way by design, while an implicit-default run stays
+unpinned and re-resolves (and thus degrades) per resume host.
+
+Git metadata is read-only inside the writable workspace roots: a sandboxed
+write into `.git/hooks` or `.git/config` would plant code the HOST executes on
+the user's next git invocation, and a writable `.git` also lets in-sandbox
+commands destroy the very history the "git + checkpoint" backstop relies on.
+`_sandbox_spec` discovers the metadata per call (`implementations/git/metadata.py`,
+resolve-only, pure Python, never raises — shared with the filesystem risk
+resolver as the single source of truth for where git keeps its metadata): each
+workspace root's `.git` dir, or — for a linked worktree/submodule — the `.git`
+pointer file itself (protected before parsing, so re-pointing stays denied),
+its `gitdir:` target, and that gitdir's `commondir`. Both backends deny writes to the discovered paths
+(`SandboxSpec.readonly_subpaths`: Seatbelt `(subpath)` denies after the
+workspace allow — SBPL is last-match-wins — and bwrap `--ro-bind`s after all
+writable binds). Seatbelt additionally emits a structural any-depth
+`.git`-segment regex deny per workspace root (`SandboxSpec.git_protected_roots`;
+never the runtime dir, whose redirected `XDG_CACHE_HOME` legitimately holds git
+clones from build tools), so macOS also covers nested vendored repos, TOCTOU,
+and newly created repos — `git init`/`git clone` into the workspace fails
+in-sandbox there. bwrap cannot express patterns, so those cases are documented
+Linux residuals. Git reads keep working: status/log/diff are untouched, and the
+sandbox env sets `GIT_OPTIONAL_LOCKS=0` so read commands skip the opportunistic
+`.git/index.lock` refresh instead of warning on every call. Git state changes
+(staging, commit, checkout, rebase, tag, stash, fetch) fail with permission
+errors and go through the `sandbox=false` escape or host mode — both
+human-approved paths. `git push` mutates the remote, which the filesystem layer
+cannot gate (network is not isolated); the safety reviewer's VCS-never-safe
+rule remains the control there.
+
+A workspace root whose `.git` is a **symlink** is a special layout: bind
+mounts follow the link, so bwrap can protect the link's target but not the
+link inode — a sandboxed command could delete the link and recreate `.git` as
+a fresh writable dir, defeating the protection for that repo. Backends declare
+`protects_git_symlink`: Seatbelt opts in (verified on-host — the structural
+regex denies unlinking and recreating the link itself, and the discovered-
+target subpath deny blocks content writes through and around it); bwrap
+cannot, and the POSIX facade **fails closed** — `bash()` refuses sandboxed
+execution on that layout with an actionable error (re-run with
+`sandbox=false`, use `--tool-mode host`, or normalize the layout), the same
+philosophy as the no-backend refusal. Unknown backends default to unprotected
+(fail-closed). Known non-goals: hardlink aliasing of `.git`
+files and bare `*.git` directory names are outside this boundary's threat
+model (it hardens against accidental/low-effort mutation, not an adversarial
+in-sandbox agent).
+
+In sandbox tool mode, `bash` exposes a per-call escape: when the requested operation genuinely needs
+host access and has no sandbox-compatible alternative, `sandbox=false` requests
+to run that one command outside the sandbox (for example, to write outside the
+workspace, modify Git metadata, install global tools, or touch user/system
+state). A sandboxed command failing with permission/read-only errors on paths
+outside the workspace IS a sandbox write denial — that qualifies as genuinely
+requiring host access; the schema tells the model to ignore permission-repair
+suggestions in the failing tool's own output (sudo/chown/chmod). It must not be
+used merely for convenience or to bypass a failure not caused by the sandbox.
+It resolves to `DANGEROUS` (manual approval, danger-styled; `auto` mode
+still auto-approves) and can never be
+LLM-safe-auto — `_should_safety_review` skips the reviewer for `sandbox=false`,
+so an escape can never be waved through as `safe`. Host mode omits `sandbox` from
+the model-facing schema because it already runs unconfined; setting it to `true`
+cannot turn a host-mode call into a sandboxed call. The `sandbox` argument remains
+a real tool parameter (not resolver-only), so legacy or resumed calls still reach
+the toolset rather than being stripped before invocation.
+
+When a sandboxed foreground bash command exits non-zero and its raw
+(pre-truncation) output matches a write-denial signature (permission denied /
+operation not permitted / read-only file system / EACCES / EPERM / EROFS, plus
+the errno-free phrasings writability-probing tools use — "not writable" /
+"write permission(s)" anchored to a same-line filesystem noun (path /
+directory / folder / dir / location), so the same words describing streams or
+remote bucket/repository ACLs don't match; bare write-failure phrasings like
+"cannot write" are deliberately excluded as too common in unrelated
+application errors — case-insensitive;
+`shell/runner.py::detect_sandbox_denial`), the result comes
+back as a `ToolResult` with `data["sandbox_denial_suspected"] = true` and a
+`[sandbox hint]` appended after the truncation cap. The marker is persisted
+with the observation and journal (audit-visible) but never projected into LLM
+messages — the model sees only the hint, which sits directly next to the error
+where it can outweigh the failing tool's own misdiagnosis (npm's `sudo chown`
+advice, etc.). When the output exceeds the 50k context cap, `ToolResultPreparer`
+re-appends the hint after the truncation notice (so it survives head-truncation
+as visible text) and keeps the marker on the JOURNAL projection even though the
+rest of `data` is dropped, so the persisted audit record stays truthful; the
+context projection drops `data` as usual (the LLM projection never reads it).
+Detection runs only for runs actually wrapped by the sandbox (never host mode,
+`sandbox=false` escapes, background tasks, or timeouts).
+
+The hint is the whole escalation mechanism: the MODEL, having read the
+failure and the hint side by side, re-issues the command itself with
+`sandbox=false` as an ordinary new tool call — new tool_call_id, new
+invocation, the unchanged DANGEROUS approval panel (which carries the
+agent's own `explanation` for why host access is needed). The harness never
+rewrites tool arguments or initiates an escape on the agent's behalf, so
+the observation an agent receives always corresponds to the arguments it
+gave. Under `auto` the model's escape auto-approves — the documented
+full-auto semantics. Recovery needs no special handling: one tool_call is
+one invocation is one observation. CANCELED journal records (a user stop
+mid-batch) replay on load as a batch stop — remaining same-batch pending
+calls are skipped with cancel observations, mirroring the live path's
+`_cancel_remaining` — and never mark the run done.
 
 The bash/shell command blocklist keeps only the hard red line: irreversible
 disk/boot destruction, privilege escalation, fork bombs, mount/chroot, and
@@ -477,8 +789,22 @@ not a security boundary — an approved command can read `.env` anyway, and
 stripping `DATABASE_URL`/`*_TOKEN`-style dev config silently breaks real
 workflows; the cost is that commands like `env` can carry secrets into LLM
 context, which per-command approval remains the control for. Sandbox mode keeps
-the sensitive-value filter plus HOME/XDG redirection. `--minimal-env` restricts
-either mode to a whitelist extended by `--env-allow`.
+the sensitive-value filter and a **read-real, write-sandbox** HOME policy: `HOME`
+stays at the real home so tools read the user's real config/identity
+(`~/.gitconfig`, `~/.config`, `~/.cargo`, `~/.rustup`, `~/.npmrc`) — the sandbox
+already allows reads everywhere, it just used to point `HOME` at an empty
+throwaway dir, which broke `git` identity, `rustup` default-toolchain lookup,
+etc. The OS sandbox still denies writes under the real home, so a tool that must
+write there (`cargo` fetching crates, `rustup` installing a toolchain, a
+first-run tool writing `~/.config`) fails and needs `sandbox=false`/host — a
+deliberate trade-off. Only the write-hot caches (`XDG_CACHE_HOME`, plus the
+non-XDG npm/yarn caches via `npm_config_cache`/`YARN_CACHE_FOLDER` — pure
+regenerable data, config stays in `~/.npmrc`) and
+`TMPDIR`-class variables are redirected into the writable runtime dir;
+`XDG_CONFIG_HOME`/`XDG_DATA_HOME` keep their real-home values so config reads hit
+the real files. This opens no new read exposure (`cat ~/.ssh/id_rsa` was already
+readable) and changes no write boundary. `--minimal-env` restricts either mode
+to a whitelist extended by `--env-allow`.
 
 Approval mode is a `PolicySet` field with four tiers cycled by Shift+Tab:
 `manual` → `fs_auto` → `fs_auto_safety` → `auto`. `fs_auto_safety` behaves like
@@ -486,6 +812,25 @@ Approval mode is a `PolicySet` field with four tiers cycled by Shift+Tab:
 safety review (`CommandSafetyReviewer`) over execution-tool invocations that
 carry a `command` argument and reach `REQUIRE_APPROVAL` without a policy
 auto-approval (bash prefix `ALLOW` rules win earlier and skip the review).
+
+The reviewer runs one of two profiles. A first-party `bash`/`shell` command
+that is actually confined by the sandbox is reviewed with a **narrowed**
+profile; everything else uses the host profile. Confinement is decided by
+`ToolExecutor.execution_sandboxed`, derived from the real toolset state
+(configured sandbox mode *and* an available backend — never the MCP-tinted
+effective mode) and never applied to a non-first-party tool or an escaped
+(`sandbox=false`) command. Because the OS sandbox physically confines writes to
+the workspace, runtime dir, and `/tmp`, the narrowed profile treats local
+edits, project tests/builds, and reinstalling the project's own locked deps
+(`npm ci`, `pip install -r`, `pip install -e .`, poetry/cargo/go build) as
+`safe`, while installing a *new* package, VCS state changes (`git
+add`/`commit`/`push`, including compound `... && git commit` forms),
+out-of-workspace or shared-`/tmp` deletes, in-bounds mass destruction, and
+off-machine exfiltration stay `uncertain`/`dangerous`. The host profile is
+stricter (ordinary `push`/install are `uncertain`, only genuine exfiltration is
+`dangerous`). The narrowing changes only the `safe` threshold; the
+verdict-to-action mapping below is identical. This reuses the existing
+`safe_by_review` auto-approval path, so `should_auto_approve` is untouched.
 
 The reviewer treats the command text as untrusted adversarial input (the agent
 authored it; `explanation`/`prefix` can lie) and returns a strict-JSON verdict
@@ -529,7 +874,15 @@ runtime temp files, and bounded timeout cleanup. Timeout handling must not block
 forever while waiting for process shutdown; shell-wrapper timeouts clean the
 process group/process tree and return partial captured output. Synchronous tools
 run off the event loop via `asyncio.to_thread` in `LocalToolProvider.invoke`, so
-a blocking command never freezes the loop.
+a blocking command never freezes the loop. No per-process rlimits are set in
+either mode — memory/fd/CPU limits inherit the user environment's ulimits.
+Address-space caps like `RLIMIT_AS` break modern runtimes (V8's wasm trap
+handler reserves ~10 GiB of virtual address space per instance, which broke
+Node 24 `fetch`/pnpm/Vitest under the old 4 GiB cap) while measuring the wrong
+thing for containment (per-process virtual address space, not physical use).
+Process resource isolation, like network isolation, is a separate later piece;
+foreground commands stay bounded by the wall-clock timeout and process-group
+kill, background tasks are managed via `bash_kill`.
 
 Execution tools support `run_in_background`: the command starts and returns a
 task id immediately instead of blocking. `bash_output`/`shell_output` read
@@ -543,8 +896,7 @@ context, and output/kill refuse tasks owned by another run (tasks created
 without a context, e.g. direct embedding, stay unrestricted). Both
 companions are planner-unavailable (`ToolPlanning(available=False)`).
 Tasks live in a module-level registry with a stable log dir cleaned at process
-exit or on confirmed kill. Background processes drop the CPU-time rlimit and
-force `PYTHONUNBUFFERED=1`.
+exit or on confirmed kill. Background processes force `PYTHONUNBUFFERED=1`.
 
 Long-output persistence is capability-driven rather than name-driven. Providers
 set `metadata[OUTPUT_PERSISTENCE_KIND]` on the relevant `ToolDefinition`:
@@ -649,10 +1001,11 @@ command behavior.
 
 ### Built-in skills
 
-The package ships `skill-creator` (author a new Austere skill) and
-`skill-installer` (install an external skill from a local path, git repository,
-or remote URL) as built-in skills via package-data, with a wheel-content guard
-against regressions.
+The package ships `code-review` (review code changes and produce a
+severity-ordered, report-only findings report), `skill-creator` (author a new
+Austere skill), and `skill-installer` (install an external skill from a local
+path, git repository, or remote URL) as built-in skills via package-data, with
+a wheel-content guard against regressions.
 
 ### Filesystem roots
 

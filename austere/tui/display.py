@@ -40,7 +40,13 @@ from dataclasses import dataclass
 
 from rich.text import Text
 
-from austere.tui.console import get_console
+from austere.tui.console import (
+    OUTPUT_MARGIN_COLUMNS,
+    OutputMargin,
+    get_console,
+    without_output_margin,
+)
+from austere.tui.layout import display_tool_name
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.markdown_stream import (
     is_structural_block,
@@ -79,6 +85,37 @@ class ToolTail:
 
     name: str
     lines: tuple[tuple[str, str], ...]  # (stream, line)
+    # The running command (merged-execution tools): shown in the tail head so
+    # the transcript-side call block can wait for the merged completion.
+    command: str = ""
+
+
+@dataclass(frozen=True)
+class ReadBatchView:
+    """Live overlay for an in-flight read-only batch, shown above the spinner.
+
+    Renders as up to four rows: the running "2b" tally (``summary``), then the
+    latest ≤2 ops in detail (``recent``, oldest→newest, drawn with a ``⎿``
+    branch), then a ``+N more`` footer (``overflow``) for the older ops already
+    folded into the tally. This overlay is orthogonal to the display ``_mode`` —
+    it sits above the thinking/running spinner and both show at once. Ephemeral:
+    never persisted, cleared when the batch commits its 2b summary to scrollback.
+    """
+
+    summary: tuple[tuple[str, int], ...]  # (type label, count)
+    recent: tuple[str, ...] = ()  # latest ≤2 detailed op lines, oldest→newest
+    overflow: int = 0  # older ops folded into the tally, shown as "+N more"
+
+
+@dataclass(frozen=True)
+class WebActivityView:
+    """Live overlay for an in-flight web_search / web_fetch, shown above the
+    spinner while the network call runs. A single line (``label``) drawn with a
+    left→right shimmer, like the read-only batch tally. Orthogonal to the
+    display ``_mode`` and ephemeral: never persisted, cleared on completion.
+    """
+
+    label: str  # fully formatted, e.g. 'Searching · "query"' / "Fetching · apnews.com"
 
 
 class DisplayManager:
@@ -90,8 +127,15 @@ class DisplayManager:
         self._tool_output_started: float | None = None
         self._tool_output_name: str = "tool"
         self._tool_output_lines: list[tuple[str, str]] = []
+        self._tool_output_command: str = ""
         self._safety_review_started: float | None = None
         self._safety_review_name: str = "tool"
+        # Read-only batch overlay: orthogonal to _mode, lives above the spinner
+        # while a read burst accumulates; None when no batch is open.
+        self._read_batch: ReadBatchView | None = None
+        # Web activity overlay: orthogonal to _mode, shown while a web_search /
+        # web_fetch network call is in flight; None when nothing is running.
+        self._web_activity: WebActivityView | None = None
         self._stream_status_word: str = ""
         self._stream_status_next_rotate: float = 0.0
         # Committed-block spacing state: paragraphs pack tightly, structural
@@ -169,9 +213,44 @@ class DisplayManager:
         if self._mode == "safety_review":
             self._mode = "idle"
 
+    # ── read-only batch overlay ──────────────────────────────────────────────
+
+    def show_read_batch(self, view: ReadBatchView) -> None:
+        """Set/refresh the read-only batch overlay (above the spinner).
+
+        Orthogonal to _mode: a thinking/running spinner keeps showing below.
+        Deliberately NOT cleared by hide() — a read completion calls hide() and
+        the overlay must survive to the next op; only clear_read_batch() (batch
+        commit) and reset() (turn boundary) drop it.
+        """
+        self._read_batch = view
+
+    def clear_read_batch(self) -> None:
+        self._read_batch = None
+
+    def read_batch_view(self) -> ReadBatchView | None:
+        return self._read_batch
+
+    # ── web activity overlay ─────────────────────────────────────────────────
+
+    def show_web_activity(self, view: WebActivityView) -> None:
+        """Set the in-flight web_search/web_fetch overlay (above the spinner).
+
+        Orthogonal to _mode and deliberately NOT cleared by hide(): the network
+        call runs across event boundaries, so only clear_web_activity() (on
+        completion/denial) and reset() (turn boundary) drop it.
+        """
+        self._web_activity = view
+
+    def clear_web_activity(self) -> None:
+        self._web_activity = None
+
+    def web_activity_view(self) -> WebActivityView | None:
+        return self._web_activity
+
     # ── tool output stream ─────────────────────────────────────────────────
 
-    def show_tool_output_lines(self, name: str, lines: list[tuple[str, str]]) -> None:
+    def show_tool_output_lines(self, name: str, lines: list[tuple[str, str]], command: str = "") -> None:
         if self._mode != "tool_output":
             self._md_buffer = ""
             self._deferred_markdown_chunks = []
@@ -179,9 +258,12 @@ class DisplayManager:
             self._stream_printed_any = False
             self._stream_last_structural = False
             self._tool_output_started = time.time()
+            self._tool_output_command = ""
             self._mode = "tool_output"
         self._tool_output_name = name
         self._tool_output_lines = list(lines)
+        if command:
+            self._tool_output_command = command
         self._request_tool_redraw()
 
     def _request_tool_redraw(self) -> None:
@@ -215,6 +297,7 @@ class DisplayManager:
             final_markdown = self._md_buffer.rstrip("\n")
         self._md_buffer = ""
         self._tool_output_lines = []
+        self._tool_output_command = ""
         self._mode = "idle"
         if was_streaming:
             chunks = list(self._deferred_markdown_chunks)
@@ -239,6 +322,8 @@ class DisplayManager:
         self._stream_printed_any = False
         self._stream_last_structural = False
         self._transcript_tail = ""
+        self._read_batch = None
+        self._web_activity = None
 
     def shutdown(self) -> None:
         self.reset()
@@ -255,14 +340,18 @@ class DisplayManager:
         if self._mode == "tool_output":
             return StreamStatus("tool_output", "running", now - (self._tool_output_started or now))
         if self._mode == "safety_review":
-            label = f"safety {GLYPHS['label_sep']} {self._safety_review_name}"
+            label = f"safety {GLYPHS['label_sep']} {display_tool_name(self._safety_review_name)}"
             return StreamStatus("safety_review", label, now - (self._safety_review_started or now))
         return None
 
     def tool_tail(self) -> ToolTail | None:
         if self._mode != "tool_output":
             return None
-        return ToolTail(self._tool_output_name, tuple(self._tool_output_lines[-_TOOL_TAIL_LINES:]))
+        return ToolTail(
+            self._tool_output_name,
+            tuple(self._tool_output_lines[-_TOOL_TAIL_LINES:]),
+            command=self._tool_output_command,
+        )
 
     def transcript_gap_before_tool(self, compact: bool) -> bool:
         """Decide the separating blank before a tool block; update the tail.
@@ -334,12 +423,26 @@ class DisplayManager:
             if not block.strip():
                 continue
             structural = is_structural_block(block)
-            if not self._stream_printed_any and self._transcript_tail.startswith("tool"):
+            is_first = not self._stream_printed_any
+            if is_first and self._transcript_tail.startswith("tool"):
                 # Tool blocks no longer trail a blank; supply the tool→text gap.
                 console.line(1)
             if self._stream_printed_any and (structural or self._stream_last_structural):
                 console.line(1)
-            console.print(CompactMarkdown(block))
+            if is_first:
+                # First block of an assistant text segment carries the ⏺ bullet
+                # in the left gutter (machine-view "tool" hue), like Claude Code.
+                with without_output_margin(console):
+                    console.print(
+                        OutputMargin(
+                            CompactMarkdown(block),
+                            OUTPUT_MARGIN_COLUMNS,
+                            marker=GLYPHS["response_prefix"],
+                            marker_style="tool",
+                        )
+                    )
+            else:
+                console.print(CompactMarkdown(block))
             self._transcript_tail = "text"
             self._stream_printed_any = True
             self._stream_last_structural = structural

@@ -48,7 +48,7 @@ from austere.core.runtime.interrupts import (
     InterruptReason,
     InterruptStateKey,
 )
-from austere.core.runtime.plan import PLAN_ENTER_REQUEST_KEY, PLAN_ENTER_USED_KEY
+from austere.core.runtime.plan import PLAN_ENTER_USED_KEY, get_plan_task, is_plan_active
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.runtime.tool_recovery import RECOVERED_TOOL_STOP_AFTER_BATCH_KEY
@@ -211,7 +211,7 @@ def test_clear_history_starts_new_run_with_refreshed_runtime_instructions(monkey
     assert "Project rule: initial." not in rendered
 
 
-def test_load_run_restores_captured_runtime_instructions(monkeypatch, tmp_path):
+def test_load_run_reresolves_runtime_instructions_for_current_host(monkeypatch, tmp_path):
     import austere.core.instructions.sources as sources
 
     (tmp_path / "AGENTS.md").write_text("Project rule: initial.", encoding="utf-8")
@@ -247,10 +247,149 @@ def test_load_run_restores_captured_runtime_instructions(monkeypatch, tmp_path):
     restored.load_run(saved.run_id)
 
     rendered = "\n".join(layer.content for layer in restored.instruction_layers)
-    assert "current date: 2099-01-01" in rendered
-    assert "Project rule: initial." in rendered
-    assert "2099-01-02" not in rendered
-    assert "changed before resume" not in rendered
+    assert "current date: 2099-01-02" in rendered
+    assert "Project rule: changed before resume." in rendered
+    assert "2099-01-01" not in rendered
+    assert "Project rule: initial." not in rendered
+
+
+def test_load_run_rerenders_tool_mode_for_current_process(tmp_path):
+    # The motivating scenario: a run started under sandbox mode resumed by a
+    # process whose effective tool mode is host must not keep claiming sandbox
+    # in the system prompt.
+    llm_config = {
+        "provider": "chat_completions",
+        "model_name": "test",
+        "api_key": "not-needed",
+        "base_url": "http://127.0.0.1/v1",
+    }
+    runtime = AgentRuntimeV2(
+        llm_config=llm_config,
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+        tool_mode="sandbox",
+    )
+    runtime.run.state.current_node = "llm"
+    runtime.run.state.done = False
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+    assert "tool mode: sandbox" in rendered
+    saved = runtime.save_run()
+
+    restored = AgentRuntimeV2(
+        llm_config=llm_config,
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+        tool_mode="host",
+    )
+    restored.load_run(saved.run_id)
+
+    rendered = "\n".join(layer.content for layer in restored.instruction_layers)
+    assert "tool mode: host" in rendered
+    assert "tool mode: sandbox" not in rendered
+    assert "inside an OS sandbox" not in rendered
+
+
+def test_load_run_preserves_caller_owned_instruction_bundle(tmp_path):
+    llm_config = {
+        "provider": "chat_completions",
+        "model_name": "test",
+        "api_key": "not-needed",
+        "base_url": "http://127.0.0.1/v1",
+    }
+    runtime = AgentRuntimeV2(
+        llm_config=llm_config,
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+    )
+    runtime.run.state.current_node = "llm"
+    runtime.run.state.done = False
+    saved = runtime.save_run()
+
+    custom = InstructionBundle()
+    restored = AgentRuntimeV2(
+        llm_config=llm_config,
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+        instructions=custom,
+    )
+    restored.load_run(saved.run_id)
+
+    assert restored.instructions is custom
+
+
+def test_rollback_reresolves_runtime_instructions_for_current_host(monkeypatch, tmp_path):
+    import austere.core.instructions.sources as sources
+
+    (tmp_path / "AGENTS.md").write_text("Project rule: initial.", encoding="utf-8")
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-01")
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+    )
+    runtime.save_run()
+    checkpoint = runtime.list_checkpoints()[-1]
+
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-02")
+    (tmp_path / "AGENTS.md").write_text("Project rule: current at rollback time.", encoding="utf-8")
+
+    result = runtime.rollback(checkpoint.checkpoint_id, restore_workspace=False)
+
+    assert result.applied
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+    assert "current date: 2099-01-02" in rendered
+    assert "Project rule: current at rollback time." in rendered
+    assert "2099-01-01" not in rendered
+    assert "Project rule: initial." not in rendered
+
+
+def test_rollback_after_cross_mode_resume_keeps_current_tool_mode(tmp_path):
+    # The reviewer scenario: a checkpoint captured under sandbox mode, resumed
+    # by a host-mode process, then rolled back — the prompt must keep the
+    # host-mode guidance instead of reviving the sandbox claim.
+    llm_config = {
+        "provider": "chat_completions",
+        "model_name": "test",
+        "api_key": "not-needed",
+        "base_url": "http://127.0.0.1/v1",
+    }
+    runtime = AgentRuntimeV2(
+        llm_config=llm_config,
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+        tool_mode="sandbox",
+    )
+    runtime.run.state.current_node = "llm"
+    runtime.run.state.done = False
+    saved = runtime.save_run()
+    checkpoint = runtime.list_checkpoints()[-1]
+
+    restored = AgentRuntimeV2(
+        llm_config=llm_config,
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+        tool_mode="host",
+    )
+    restored.load_run(saved.run_id)
+    result = restored.rollback(checkpoint.checkpoint_id, restore_workspace=False)
+
+    assert result.applied
+    rendered = "\n".join(layer.content for layer in restored.instruction_layers)
+    assert "tool mode: host" in rendered
+    assert "tool mode: sandbox" not in rendered
+    assert "inside an OS sandbox" not in rendered
 
 
 def test_load_legacy_run_keeps_current_runtime_instructions(monkeypatch, tmp_path):
@@ -308,7 +447,7 @@ async def test_react_execution_does_not_refresh_runtime_instructions(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_resume_react_execution_uses_restored_runtime_instructions(monkeypatch, tmp_path):
+async def test_resume_react_execution_uses_reresolved_runtime_instructions(monkeypatch, tmp_path):
     import austere.core.instructions.sources as sources
 
     (tmp_path / "AGENTS.md").write_text("Project rule: initial.", encoding="utf-8")
@@ -346,18 +485,13 @@ async def test_resume_react_execution_uses_restored_runtime_instructions(monkeyp
     restored.executor = ToolExecutor(LocalToolProvider())
     restored.load_run(saved.run_id)
 
-    def fail_refresh():
-        raise AssertionError("resume must use run-captured runtime instructions")
-
-    monkeypatch.setattr(restored, "refresh_runtime_instructions", fail_refresh)
-
     await resume_react_v2(restored)
 
     rendered = "\n".join(layer.content for layer in restored.instruction_layers)
-    assert "current date: 2099-01-01" in rendered
-    assert "Project rule: initial." in rendered
-    assert "2099-01-02" not in rendered
-    assert "changed before resume" not in rendered
+    assert "current date: 2099-01-02" in rendered
+    assert "Project rule: changed before resume." in rendered
+    assert "2099-01-01" not in rendered
+    assert "Project rule: initial." not in rendered
 
 
 def test_explicit_refresh_runtime_instructions_picks_up_current_workspace_state(monkeypatch, tmp_path):
@@ -473,10 +607,10 @@ def test_reload_skills_after_resume_only_refreshes_skill_manifest_layer(monkeypa
     assert after_non_skill == before_non_skill
     rendered = "\n".join(layer.content for layer in restored.instruction_layers)
     assert "resumed-skill: visible after resume reload" in rendered
-    assert "current date: 2099-01-01" in rendered
-    assert "Project rule: initial." in rendered
-    assert "2099-01-02" not in rendered
-    assert "changed before resume" not in rendered
+    assert "current date: 2099-01-02" in rendered
+    assert "Project rule: changed before resume." in rendered
+    assert "2099-01-01" not in rendered
+    assert "Project rule: initial." not in rendered
 
 
 def test_refresh_runtime_instructions_preserves_caller_owned_bundle(tmp_path):
@@ -503,7 +637,8 @@ def test_refresh_runtime_instructions_preserves_caller_owned_bundle(tmp_path):
 
     runtime.executor = ToolExecutor(LocalToolProvider())
     llm_context, _compact_context = runtime.build_context_builders()
-    assert llm_context.instruction_layers == ()
+    assert llm_context.react.instruction_layers == ()
+    assert llm_context.plan.instruction_layers == ()
 
 
 def test_runtime_v2_marks_first_party_tool_environment(tmp_path):
@@ -541,13 +676,14 @@ def test_runtime_v2_injects_shared_tool_guidance(tmp_path):
     layer_names = {layer.name for layer in runtime.instruction_layers}
     assert "instructions.filesystem_read" in layer_names
     assert "instructions.git_tools" in layer_names
-    assert "instructions.task_tools" in layer_names
     assert "instructions.ask_user_question" in layer_names
     rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
     assert "read_file" in rendered
     assert "git_status" in rendered
-    assert "task_create" in rendered
-    assert "in_progress before starting" in rendered
+    # Task-tool guidance is react-only, never in the shared (planner-visible)
+    # layers.
+    assert "instructions.task_tools" not in layer_names
+    assert "task_create" not in rendered
 
 
 def test_runtime_v2_write_shell_web_guidance_is_react_only_not_in_shared_layers(tmp_path):
@@ -562,25 +698,35 @@ def test_runtime_v2_write_shell_web_guidance_is_react_only_not_in_shared_layers(
         instruction_cwd=tmp_path,
     )
 
-    # Shared instruction_layers go to the planner; filesystem write, shell, and
-    # web must be absent because those tools/actions are denied in plan mode.
+    # Shared instruction_layers go to the planner; filesystem write, shell,
+    # web, and task tools must be absent because those tools/actions are
+    # denied in plan mode.
     shared_names = {layer.name for layer in runtime.instruction_layers}
     assert "instructions.filesystem_write" not in shared_names
     assert "instructions.shell_execution" not in shared_names
     assert "instructions.web_tools" not in shared_names
-    # Filesystem read, git, task_tools, and ask_user_question remain shared.
+    assert "instructions.task_tools" not in shared_names
+    # Filesystem read, git, and ask_user_question remain shared.
     assert "instructions.filesystem_read" in shared_names
     assert "instructions.git_tools" in shared_names
-    assert "instructions.task_tools" in shared_names
     assert "instructions.ask_user_question" in shared_names
 
-    # React context appends write/shell/web guidance alongside the shared layers.
+    # React context appends write/shell/web/task guidance alongside the shared
+    # layers.
     runtime.executor = ToolExecutor(LocalToolProvider())
     llm_context, _compact_context = runtime.build_context_builders()
-    react_names = {layer.name for layer in llm_context.instruction_layers}
+    react_names = {layer.name for layer in llm_context.react.instruction_layers}
     assert "instructions.filesystem_write" in react_names
     assert "instructions.shell_execution" in react_names
     assert "instructions.web_tools" in react_names
+    assert "instructions.task_tools" in react_names
+    # Plan-mode context keeps only shared layers plus the exit guidance.
+    plan_names = {layer.name for layer in llm_context.plan.instruction_layers}
+    assert "instructions.filesystem_write" not in plan_names
+    assert "instructions.shell_execution" not in plan_names
+    assert "instructions.web_tools" not in plan_names
+    assert "instructions.task_tools" not in plan_names
+    assert "instructions.exit_plan_mode" in plan_names
 
 
 def test_runtime_v2_marks_shell_env_when_execution_server_configured(tmp_path):
@@ -2039,7 +2185,9 @@ def test_runtime_save_run_preserves_user_attachment_content(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_context_builder_does_not_replay_historical_image_attachments(tmp_path):
+async def test_context_builder_replays_historical_image_attachments(tmp_path):
+    # Historical images stay in the projection: rewriting a past user message
+    # would mutate the prompt prefix and break provider prompt caching.
     image_path = tmp_path / "image.png"
     image_path.write_bytes(b"png bytes")
     runtime = _make_runtime()
@@ -2052,7 +2200,7 @@ async def test_context_builder_does_not_replay_historical_image_attachments(tmp_
     historical = next(message for message in user_messages if "describe image" in message.content[0].text)
     current = user_messages[-1]
 
-    assert not any(isinstance(block, ImageBlock) for block in historical.content)
+    assert any(isinstance(block, ImageBlock) for block in historical.content)
     assert any(isinstance(block, TextBlock) and block.text.startswith("Attachments:\n") for block in historical.content)
     assert not any(isinstance(block, ImageBlock) for block in current.content)
 
@@ -2386,9 +2534,12 @@ def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
     assert observation.result.termination.canceled_by == "runtime"
 
     # New user message must follow the synthetic tool result, so OpenAI-shaped
-    # APIs see a legal assistant(tool_calls) -> tool -> user chain.
-    assert items[-1].content.role == "user"
-    assert llm_text(items[-1].content) == "try a smaller scope instead"
+    # APIs see a legal assistant(tool_calls) -> tool -> user chain. The
+    # interrupt reminder rides behind the user message.
+    assert items[-2].content.role == "user"
+    assert llm_text(items[-2].content) == "try a smaller scope instead"
+    assert items[-1].metadata.system_reminder is True
+    assert "max_auto_steps limit (30)" in llm_text(items[-1].content)
     # pending_tool_calls and cancel_reason are consumed.
     assert runtime.run.state.pending_tool_calls == []
     assert InterruptStateKey.CANCEL_REASON.value not in runtime.run.state.data
@@ -2605,7 +2756,27 @@ def test_runtime_load_marks_started_tool_invocation_unknown_and_clears_pending(t
     assert observation.tool_call_id == "call_1"
     assert observation.result.status == "error"
     assert "may have executed" in observation.result.text
-    assert any(event.kind == EventKind.TOOL_INVOCATION_UNKNOWN for event in runtime.run.events)
+    unknown_event = next(
+        event for event in runtime.run.events if event.kind == EventKind.TOOL_INVOCATION_UNKNOWN
+    )
+    # The durable event carries only the minimal identifier (the command), so
+    # recovery can name the affected target without persisting full arguments.
+    assert unknown_event.payload.get("arguments") == {"command": "touch x"}
+
+
+def test_unknown_event_arguments_keeps_only_minimal_identifier():
+    from austere.app.runtime import _unknown_event_arguments
+
+    # Write payloads are stripped to the target path — content never persisted.
+    assert _unknown_event_arguments({"file_path": "a.py", "content": "x" * 10_000}) == {"file_path": "a.py"}
+    assert _unknown_event_arguments(
+        {"file_path": "a.py", "old_string": "y" * 10_000, "new_string": "z" * 10_000}
+    ) == {"file_path": "a.py"}
+    # Commands are normalized and truncated for display.
+    assert _unknown_event_arguments({"command": "  make    test  "}) == {"command": "make test"}
+    assert _unknown_event_arguments({"command": "a" * 200}) == {"command": "a" * 80}
+    # Nothing identifying → empty payload, not an error.
+    assert _unknown_event_arguments({"expression": "2+2"}) == {}
 
 
 def test_runtime_load_uses_file_tool_invocation_journal_for_file_run_store(tmp_path):
@@ -2819,9 +2990,10 @@ def test_runtime_load_replays_successful_batch_stop_for_remaining_pending_tools(
     assert runtime.run.state.done is False
     assert runtime.can_resume() is True
     # The tool only mutated in-memory state before the crash; recovery must
-    # rebuild the plan entry request from the journal so resume still routes
-    # the tools node into plan_enter instead of silently dropping plan mode.
-    assert runtime.run.state.data[PLAN_ENTER_REQUEST_KEY] == "refactor"
+    # replay the flag flip from the journal so a resumed run agrees with the
+    # successful "Entered plan mode" result the model saw.
+    assert is_plan_active(runtime.run.state) is True
+    assert get_plan_task(runtime.run.state) == "refactor"
     assert runtime.run.state.data[PLAN_ENTER_USED_KEY] is True
 
 
@@ -2875,9 +3047,57 @@ def test_runtime_load_replays_error_batch_stop_for_remaining_pending_tools(tmp_p
     assert "'enter_plan_mode' stopped the tool batch" in canceled.result.text
     assert runtime.run.state.done is False
     assert runtime.can_resume() is True
-    # An error result never recorded an entry request, so nothing is rebuilt.
-    assert PLAN_ENTER_REQUEST_KEY not in runtime.run.state.data
+    # An error result never activated plan mode, so nothing is replayed.
+    assert is_plan_active(runtime.run.state) is False
     assert PLAN_ENTER_USED_KEY not in runtime.run.state.data
+
+
+def test_runtime_load_replays_exit_plan_mode_flag_clear(tmp_path):
+    # Mirror crash window for the exit direction: exit_plan_mode finished ok
+    # in the journal but the node-boundary autosave never ran, so the
+    # persisted snapshot still says plan mode is active. Recovery must clear
+    # the flag so a resumed run does not re-enter plan context after the plan
+    # was approved.
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = Run(id="run_plan_exit_stop", history=HistoryStore())
+    run.state.current_node = "tools"
+    run.state.data["plan"] = {"active": True, "task": "refactor", "entered_by": "user"}
+    run.state.pending_tool_calls = [
+        ToolCall(id="call_1", name="exit_plan_mode", arguments="{}"),
+    ]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = "run_plan_exit_stop:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id="run_plan_exit_stop",
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="exit_plan_mode",
+            arguments={},
+            risk=RiskLevel.SAFE,
+            provider="local",
+        )
+    )
+    journal.record_finished(
+        invocation_id,
+        ToolResult(status="ok", text="Your plan was approved under the current approval policy."),
+        continue_batch=False,
+        continue_graph=True,
+    )
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run("run_plan_exit_stop")
+
+    assert runtime.run.state.pending_tool_calls == []
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
+    assert [item.content.tool_call_id for item in tool_items] == ["call_1"]
+    assert tool_items[0].content.result.status == "ok"
+    assert is_plan_active(runtime.run.state) is False
+    assert runtime.can_resume() is True
 
 
 def test_runtime_load_replays_denied_continue_graph_false_as_stopped_run(tmp_path):
@@ -3335,3 +3555,54 @@ def test_runtime_load_does_not_replay_historical_missing_denial_for_current_pend
     assert runtime.can_resume() is True
     tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
     assert [(item.content.tool_call_id, item.metadata.step_id) for item in tool_items] == [("call_1", "old_step")]
+
+
+def test_runtime_load_replays_batch_stop_for_canceled_invocation(tmp_path):
+    # A user stop mid-batch journals the in-flight call as CANCELED; the live
+    # path cancels the remaining calls without journaling them. On
+    # crash-before-autosave recovery must replay that promise — restore the
+    # cancel observation, skip the remaining same-batch calls, and keep the
+    # run resumable (never marked done).
+    store = SQLiteRunStore(tmp_path / "runs")
+    run_id = "run_canceled_batch"
+    run = Run(id=run_id, history=HistoryStore())
+    run.state.current_node = "tools"
+    run.state.pending_tool_calls = [
+        ToolCall(id="call_1", name="bash", arguments='{"command": "touch x"}'),
+        ToolCall(id="call_2", name="bash", arguments='{"command": "echo next"}'),
+    ]
+    store.save(snapshot_run(run, graph_name="plannable_react"))
+    journal = SQLiteToolInvocationJournal(store.db_path)
+    invocation_id = f"{run_id}:step_tools:call_1:1"
+    journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id=run_id,
+            step_id="step_tools",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=0,
+            tool_name="bash",
+            arguments={"command": "touch x"},
+            risk=RiskLevel.RUNS_CODE,
+            provider="first_party",
+        )
+    )
+    journal.record_canceled(invocation_id, "user requested stop")
+
+    runtime = _runtime_for_sqlite_journal(tmp_path, store)
+    runtime.load_run(run_id)
+
+    assert runtime.run.state.pending_tool_calls == []
+    assert runtime.run.state.done is False
+    tool_items = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
+    by_call = {item.content.tool_call_id: item.content for item in tool_items}
+    assert set(by_call) == {"call_1", "call_2"}
+    assert by_call["call_1"].result.status == "denied"
+    assert by_call["call_1"].result.termination is not None
+    assert by_call["call_1"].result.termination.kind == ToolTerminationKind.CANCELED
+    assert "user requested stop" in by_call["call_1"].result.text
+    assert by_call["call_2"].result.status == "denied"
+    assert by_call["call_2"].result.termination is not None
+    assert by_call["call_2"].result.termination.kind == ToolTerminationKind.CANCELED
+    assert "user requested stop" in by_call["call_2"].result.text

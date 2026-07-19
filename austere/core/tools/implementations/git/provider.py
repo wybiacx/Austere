@@ -50,6 +50,8 @@ class GitToolset:
         repo_path: str = "",
         max_count: int = 20,
         ref: str = "HEAD",
+        from_ref: str = "",
+        to_ref: str = "",
         author: str = "",
         grep: str = "",
         since: str = "",
@@ -64,6 +66,8 @@ class GitToolset:
         return git_log(
             max_count=max_count,
             ref=ref,
+            from_ref=from_ref,
+            to_ref=to_ref,
             author=author,
             grep=grep,
             since=since,
@@ -163,6 +167,18 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
                     "type": "string",
                     "description": "Git revision reference. Default 'HEAD'.",
                 },
+                "from_ref": {
+                    "type": "string",
+                    "description": (
+                        "Starting ref for a commit range. If set, logs from_ref..to_ref "
+                        "(to_ref defaults to HEAD), overriding ref. E.g. from_ref='v0.5.0' "
+                        "lists commits added since that tag."
+                    ),
+                },
+                "to_ref": {
+                    "type": "string",
+                    "description": "Ending ref for the range. Used with from_ref for git log <from>..<to>.",
+                },
                 "author": {
                     "type": "string",
                     "description": "Filter by author name (substring match).",
@@ -185,7 +201,10 @@ def build_git_provider(*, workspace: list[str] | None = None) -> LocalToolProvid
                 },
                 "all_branches": {
                     "type": "boolean",
-                    "description": "Include all branches. Default false.",
+                    "description": (
+                        "Include all branches. Default false. Ignored when from_ref is set "
+                        "(the range already defines the commit set)."
+                    ),
                 },
             },
         },

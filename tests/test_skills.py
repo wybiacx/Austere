@@ -140,14 +140,14 @@ def test_registry_builtin_tier_and_user_override(tmp_path):
     assert by_name["shared"].description == "user shared"
 
 
-# --- shipped meta skills -------------------------------------------------
+# --- shipped built-in skills ---------------------------------------------
 
 
-def test_builtin_meta_skills_are_present_and_loadable():
+def test_builtin_skills_are_present_and_loadable():
     registry = SkillRegistry(builtin_root=builtin_skills_root())
     by_name = {d.name: d for d in registry.descriptors()}
 
-    for name in ("skill-creator", "skill-installer"):
+    for name in ("code-review", "skill-creator", "skill-installer"):
         assert name in by_name, f"missing built-in skill: {name}"
         descriptor = by_name[name]
         assert descriptor.source == "builtin"

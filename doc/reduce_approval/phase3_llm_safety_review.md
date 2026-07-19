@@ -34,7 +34,7 @@ Phase 3 新增第四个审批档 `fs_auto_safety`,循环变为 **manual → fs_a
 - **只在人本来要被打断的时刻触发**:manual/fs_auto 档人工逐条看、auto 档全信任,均不审查;prefix ALLOW 规则在 `PolicySet.decide()` 阶段就赢,天然跳过审查。
 - **verdict 三档 = 动作三种**,不做五档/风险分数(档位粒度应等于动作粒度)。解释结构另行加细:可选 `categories`(固定词表)+ `evidence`(触发片段),宽松解析——它们畸形只降级为空,**只有 `verdict` 非法才算审查不可用**。
 - **JSON 字段顺序 verdict 后置**(reason/categories/evidence 在前):自回归生成先分析后结论,提升小模型判定质量。
-- **命令文本按对抗输入处理**:`explanation`/`prefix` 可说谎,提示词只判命令本身、忽略内嵌指令、拿不准偏 uncertain;**发布/离机副作用(git push、包发布、上传)永不 safe**——这是在软边界上复刻 Claude Code / Codex 的网络硬边界。
+- **命令文本按对抗输入处理**:`explanation`/`prefix` 可说谎,提示词只判命令本身、忽略内嵌指令、拿不准偏 uncertain;**发布/离机副作用(git push、包发布、上传)永不 safe**——这是在软边界上复刻 Claude Code / Codex 的网络硬边界。(当前实现已细化档位:`git push` 降为 `uncertain`(人工确认),只有真外泄 / force push 才 `dangerous`;两者都不 safe,"永不 safe" 仍成立。见 `flow/safety_review.py`。)
 - **截断审查永不放行(机械保证)**:超过 8000 字符的命令只把前缀发给审查模型。"只看到前缀就不能授权整条命令"不能依赖提示词遵守——`_demote_truncated` 在代码层把截断命令的 `safe` verdict 强制降级为 `uncertain`(理由标注 length limit),其余 verdict 打上 `truncated` 标记透传给面板与审计。危险片段藏在 8000 字符之后、或模型无视 `[truncated]` 标记误判 safe,都不再可能触发自动放行。
 - **`reason` 语言对齐会话**:本地 Unicode 脚本检测 `explanation` 的语言,只把语言标签注入提示词,**explanation 原文永不进 LLM**(不打开注入通道)。
 - **审查模型独立配置 + 全懒化**:setting.json `safety_review` 节(provider/model 别名 + timeout,默认 12s),未配置回落主模型配置但构建独立 client(不共享会话流)。配置解析含 API key 查找整体懒化进审查器工厂:key 缺失不阻断任何启动路径,首次审查时降级 unavailable 并保留原始错误;只有文件结构错误在启动时 fail-fast。
@@ -44,5 +44,5 @@ Phase 3 新增第四个审批档 `fs_auto_safety`,循环变为 **manual → fs_a
 ## 明确不做 / 后续方向
 
 - **ask 前缀层(匹配命令永远人工、跳过审查)曾实现后回退**:它是对"无害但有工作流意义"命令(如 `git commit`)的偏好级 gate,对应 Claude Code 的 `ask` 规则。决定等 bash/shell 工具接入 OS 沙箱后一并设计;届时规则序采用 **DENY > ask > allow > 其他** 的契约。
-- **长期方向**:Claude Code 与 Codex 均以 OS 沙箱(macOS Seatbelt / Linux Landlock+bubblewrap)为免打断的主边界、LLM 仅做窄判定。Austere 的 `--tool-mode sandbox` 目前仅支持 Linux `unshare`;接入 Seatbelt 后,`fs_auto_safety` 可演进为"沙箱内自动 + LLM 审查仅裁决出界请求",让 LLM 从唯一防线退居第二层。
+- **长期方向(已部分落地)**:Claude Code 与 Codex 均以 OS 沙箱(macOS Seatbelt / Linux Landlock+bubblewrap)为免打断的主边界、LLM 仅做窄判定。Austere 的 `--tool-mode sandbox` 已接入 macOS Seatbelt / Linux bubblewrap(workspace 可写、文件写入隔离;网络当前不隔离,受控网络留待后续)。"沙箱内自动 + LLM 审查仅裁决出界请求"这条演进**已实现**:对确属沙箱内(`ToolExecutor.execution_sandboxed`,仅 first-party bash/shell 且非 `sandbox=false` 逃逸)的命令,审查器切换到**收窄剖面**(`review(sandboxed=...)`,`flow/safety_review.py`)——本地编辑/测试/构建、锁定依赖重装判 `safe`,新装包、git 状态变更、出界或 `/tmp` 删除、界内大规模破坏、离机外泄仍 `uncertain`/`dangerous`;其余命令沿用更严的 host 剖面。LLM 由此从唯一防线退居第二层。
 - LLM 审查是**软边界**:host 模式无 OS 隔离,审查是在补沙箱的缺,不能视为可证明的安全边界。

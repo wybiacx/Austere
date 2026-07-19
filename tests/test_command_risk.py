@@ -5,8 +5,26 @@ from austere.core.tools.implementations.shell.command_risk import (
     PREFIX_RISK_MAP,
     _is_simple_command,
     _prefix_matches_tokens,
+    resolve_bash_risk,
     resolve_command_risk,
 )
+
+
+class TestResolveBashRisk:
+    def test_sandbox_escape_is_dangerous(self):
+        args = {"command": "echo hi", "prefix": "echo", "sandbox": False}
+        assert resolve_bash_risk(args) == RiskLevel.DANGEROUS
+
+    def test_sandbox_true_defers_to_command_risk(self):
+        args = {"command": "echo hi", "prefix": "echo", "sandbox": True}
+        assert resolve_bash_risk(args) == RiskLevel.SAFE
+
+    def test_absent_sandbox_defers_to_command_risk(self):
+        assert resolve_bash_risk({"command": "pip install x", "prefix": "pip install"}) == RiskLevel.NETWORK
+
+    def test_non_boolean_sandbox_is_dangerous(self):
+        for value in (None, 0, 1, "", [], {}):
+            assert resolve_bash_risk({"command": "echo hi", "prefix": "echo", "sandbox": value}) == RiskLevel.DANGEROUS
 
 
 class TestIsSimpleCommand:

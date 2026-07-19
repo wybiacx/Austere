@@ -10,7 +10,7 @@ def test_toolset_module_keeps_public_facade_functions(tmp_path):
 
     assert filesystem_server.read_file(str(target)) == "1\thello"
     assert "note.txt" in filesystem_server.list_directory(".")
-    assert "Successfully updated" in filesystem_server.update_file(str(target), "hello", "hi")
+    assert "Successfully updated" in filesystem_server.update_file(str(target), "hello", "hi").text
     assert filesystem_server.read_file(str(target)) == "1\thi"
 
 
@@ -27,4 +27,8 @@ def test_filesystem_toolset_binds_per_provider_state(tmp_path):
 
     assert first_toolset.read_file(str(first / "note.txt")) == "1\tfirst"
     assert second_toolset.read_file(str(second / "note.txt")) == "1\tsecond"
-    assert "outside allowed workspace" in first_toolset.read_file(str(second / "note.txt"))
+    # Per-provider state binds each toolset's workspace root: a relative path
+    # resolves against that toolset's own workspace. (Out-of-scope reads are now
+    # allowed, so a cross-workspace absolute read no longer errors — step 2.)
+    assert first_toolset.read_file("note.txt") == "1\tfirst"
+    assert second_toolset.read_file("note.txt") == "1\tsecond"

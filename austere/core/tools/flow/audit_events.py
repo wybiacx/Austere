@@ -134,19 +134,25 @@ class ToolAuditEventFactory:
     ) -> ToolAuditEvent:
         event_kind = ToolAuditKind.TOOL_DENIED if result.status == "denied" else ToolAuditKind.TOOL_CALL_COMPLETED
         display_arguments = self.display_arguments(invocation.tool_name, invocation.arguments)
-        return ToolAuditEvent(
-            event_kind,
-            {
-                "name": invocation.tool_name,
-                "tool_call_id": invocation.tool_call_id,
-                "invocation_id": invocation_id,
-                "arguments": invocation.arguments,
-                "display_arguments": display_arguments,
-                "status": result.status,
-                "text": result.text,
-                **_result_payload(result),
-            },
-        )
+        payload: dict[str, Any] = {
+            "name": invocation.tool_name,
+            "tool_call_id": invocation.tool_call_id,
+            "invocation_id": invocation_id,
+            "arguments": invocation.arguments,
+            "display_arguments": display_arguments,
+            "status": result.status,
+            "text": result.text,
+            **_result_payload(result),
+        }
+        # The human-facing display channels ride the completed event so the UI
+        # renders them where result.text stays lean. Unlike the transient
+        # approval preview, both are persisted (mirroring result.display_diff /
+        # result.display_metadata), so live and event-backed replay match.
+        if result.display_diff:
+            payload["display_diff"] = result.display_diff
+        if result.display_metadata:
+            payload["display_metadata"] = result.display_metadata
+        return ToolAuditEvent(event_kind, payload)
 
 
 def _result_payload(result: ToolResult) -> dict[str, Any]:

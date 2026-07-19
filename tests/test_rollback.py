@@ -228,6 +228,62 @@ async def test_runtime_rollback_removes_file_created_by_write_file(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_runtime_rollback_does_not_track_out_of_scope_write(tmp_path):
+    # An out-of-scope write records NO content-based rollback (approving the
+    # write is not consent to persist the target's bytes). It is surfaced as a
+    # non-auto-reversible unknown side effect and rollback leaves it in place.
+    runtime = await _started_runtime(tmp_path)
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    outside = tmp_path / "outside.txt"
+    invocation_id = f"{runtime.run.id}:step_1:call_1:1"
+    runtime.tool_journal.record_planned(
+        ToolInvocationRecord(
+            invocation_id=invocation_id,
+            run_id=runtime.run.id,
+            step_id="step_1",
+            node_id="tools",
+            tool_call_id="call_1",
+            batch_index=1,
+            tool_name="write_file",
+            arguments={"file_path": str(outside), "content": "new"},
+            risk=RiskLevel.DANGEROUS,
+            provider="first_party",
+        )
+    )
+
+    outcome = await runtime.executor.execute(
+        ToolInvocation(
+            tool_name="write_file",
+            arguments={"file_path": str(outside), "content": "new"},
+            run_id=runtime.run.id,
+            node_id="tools",
+            step_id="step_1",
+            tool_call_id="call_1",
+        ),
+        policy_result=PolicyDecision.ALLOW,
+        invocation_id=invocation_id,
+    )
+
+    assert outcome.result.status == "ok"
+    assert outcome.result.filesystem_effect is not None
+    assert outcome.result.filesystem_effect.kind == FilesystemEffectKind.UNTRACKED
+    assert outside.read_text(encoding="utf-8") == "new"
+    # No workspace mutation was persisted for the out-of-scope write.
+    assert runtime.run_store.list_workspace_mutations(runtime.run.id) == []
+
+    preview = runtime.preview_rollback(checkpoint.checkpoint_id)
+    assert "write_file" in preview.unknown_side_effects
+
+    result = runtime.rollback(checkpoint.checkpoint_id)
+
+    assert result.applied is True
+    # Not auto-reverted: the out-of-scope file stays (its old bytes were never
+    # stored, so there is nothing to restore).
+    assert outside.exists()
+
+
+@pytest.mark.asyncio
 async def test_runtime_rollback_removes_created_parent_directories(tmp_path):
     runtime = await _started_runtime(tmp_path)
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
@@ -794,9 +850,13 @@ async def test_runtime_rollback_does_not_warn_for_legacy_tracked_filesystem_writ
 
 @pytest.mark.asyncio
 async def test_runtime_rollback_does_not_warn_for_filesystem_write_before_write_failure(tmp_path):
+    # A write that fails at resolution (NO_CHANGE) must leave no rollback trace.
+    # An out-of-scope path no longer fails (step 2 allows it with approval), so
+    # this uses an invalid null-byte path — still rejected by _resolve.
     runtime = await _started_runtime(tmp_path)
     checkpoint = runtime.create_run_checkpoint(kind="turn_start")
     assert checkpoint is not None
+    bad_path = str(tmp_path / "workspace") + "/bad\x00.txt"
     invocation_id = f"{runtime.run.id}:step_error:call_error:1"
     runtime.tool_journal.record_planned(
         ToolInvocationRecord(
@@ -807,7 +867,7 @@ async def test_runtime_rollback_does_not_warn_for_filesystem_write_before_write_
             tool_call_id="call_error",
             batch_index=1,
             tool_name="write_file",
-            arguments={"file_path": str(tmp_path / "workspace" / "../outside.txt"), "content": "new"},
+            arguments={"file_path": bad_path, "content": "new"},
             risk=RiskLevel.WRITES_FS,
             provider="first_party",
         )
@@ -816,7 +876,7 @@ async def test_runtime_rollback_does_not_warn_for_filesystem_write_before_write_
     outcome = await runtime.executor.execute(
         ToolInvocation(
             tool_name="write_file",
-            arguments={"file_path": str(tmp_path / "workspace" / "../outside.txt"), "content": "new"},
+            arguments={"file_path": bad_path, "content": "new"},
             run_id=runtime.run.id,
             node_id="tools",
             step_id="step_error",
@@ -829,7 +889,6 @@ async def test_runtime_rollback_does_not_warn_for_filesystem_write_before_write_
     assert outcome.result.status == "error"
     assert outcome.result.filesystem_effect is not None
     assert outcome.result.filesystem_effect.kind == FilesystemEffectKind.NO_CHANGE
-    assert not (tmp_path / "outside.txt").exists()
     preview = runtime.preview_rollback(checkpoint.checkpoint_id)
     assert preview.changes == ()
     assert preview.unknown_side_effects == ()

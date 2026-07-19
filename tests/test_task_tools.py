@@ -27,6 +27,9 @@ def test_tools_are_safe_builtins():
     for definition in by_name.values():
         assert definition.risk == RiskLevel.SAFE
         assert definition.category == ToolCategory.BUILTIN
+        # Task tracking is an execution concern (SAFE but not side-effect
+        # free): every task tool stays out of the plan-mode surface.
+        assert definition.planning.available is False
 
 
 def test_first_party_includes_tasks_only_when_state_provider_set(tmp_path):
@@ -48,6 +51,7 @@ def test_task_tools_instruction_carries_when_to_use_and_status_rules():
     content = source.content
     assert "substantial multi-step work" in content
     assert "user-visible goals" in content
+    assert "call task_list first" in content
     assert "build the task graph before execution" in content
     assert "known user-visible work-unit tasks" in content
     assert "add blockedBy/blocks dependencies" in content

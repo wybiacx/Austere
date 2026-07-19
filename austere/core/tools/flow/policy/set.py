@@ -143,12 +143,22 @@ def normalize_policy_result(result: PolicyDecision | PolicyResult) -> PolicyResu
 def build_default_tool_policy() -> PolicySet:
     return PolicySet(
         [
+            # Plan review gate: exit_plan_mode is SAFE-risk, so approval-mode
+            # auto-approval stays off in manual/fs_auto/fs_auto_safety (the
+            # human reviews the plan) while `auto` mode auto-approves, matching
+            # the convention for other approval-requiring tools.
+            PolicyRule(
+                decision=PolicyDecision.REQUIRE_APPROVAL,
+                tool_names=frozenset({"exit_plan_mode"}),
+                reason="Exiting plan mode submits the plan for user review.",
+                name="plan_exit_requires_review",
+            ),
             PolicyRule(
                 decision=PolicyDecision.REQUIRE_APPROVAL,
                 risks=frozenset({RiskLevel.WRITES_FS, RiskLevel.RUNS_CODE, RiskLevel.NETWORK, RiskLevel.DANGEROUS}),
                 reason="This tool can modify state, execute code, or reach the network.",
                 name="manual_approval_for_risky_tools",
-            )
+            ),
         ]
     )
 

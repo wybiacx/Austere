@@ -11,7 +11,9 @@ from rich.markdown import (
     ListElement,
     ListItem,
     Markdown,
+    MarkdownContext,
     Paragraph,
+    TableDataElement,
     TableElement,
 )
 from rich.rule import Rule
@@ -19,16 +21,24 @@ from rich.segment import Segment
 from rich.syntax import Syntax
 from rich.table import Table
 
-from austere.tui.theme import PALETTE
+from austere.tui.markdown_wrap import CJKText
 
 
 class CompactParagraph(Paragraph):
     new_line = False
 
+    def on_enter(self, context: MarkdownContext) -> None:
+        super().on_enter(context)
+        self.text = CJKText(justify="left")
+
 
 class CompactHeading(Heading):
     new_line = False
     LEVEL_ALIGN = {f"h{level}": "left" for level in range(1, 7)}
+
+    def on_enter(self, context: MarkdownContext) -> None:
+        super().on_enter(context)
+        self.text = CJKText()
 
 
 class CompactListElement(ListElement):
@@ -78,10 +88,10 @@ class CompactCodeBlock(CodeBlock):
             code,
             self.lexer_name,
             theme=self.theme,
-            background_color=PALETTE["code_bg"],
+            background_color=None,
             line_numbers=False,
             word_wrap=True,
-            padding=(1, 0, 1, 1),
+            padding=(0, 0, 0, 1),
         )
 
 
@@ -103,7 +113,7 @@ class CompactTableElement(TableElement):
             for column in self.header.row.cells:
                 heading = column.content.copy()
                 heading.stylize("markdown.table.header")
-                table.add_column(heading)
+                table.add_column(heading, overflow="fold")
 
         if self.body is not None:
             for row in self.body.rows:
@@ -111,6 +121,12 @@ class CompactTableElement(TableElement):
                 table.add_row(*row_content)
 
         yield table
+
+
+class CompactTableDataElement(TableDataElement):
+    def __init__(self, justify: str) -> None:
+        super().__init__(justify)
+        self.content = CJKText("", justify=justify)
 
 
 class CompactMarkdown(Markdown):
@@ -132,6 +148,8 @@ class CompactMarkdown(Markdown):
         "ordered_list_open": CompactListElement,
         "list_item_open": CompactListItem,
         "table_open": CompactTableElement,
+        "td_open": CompactTableDataElement,
+        "th_open": CompactTableDataElement,
     }
 
     def __init__(

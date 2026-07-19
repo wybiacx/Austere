@@ -10,16 +10,23 @@ import difflib
 import json
 import re
 from dataclasses import dataclass, field
+from pathlib import PurePath
 from typing import Any
 from urllib.parse import urlparse
 
-from rich.console import Group, RenderableType
+from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
+from rich.padding import Padding
+from rich.segment import Segment
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
+from austere.core.tools.implementations.plan_mode import PLAN_URI_PREFIX
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui.layout import (
+    branch_ruled,
+    display_tool_name,
+    info_line,
     key_value_lines,
     left_ruled,
     status_line,
@@ -28,6 +35,10 @@ from austere.tui.markdown import CompactMarkdown
 from austere.tui.theme import GLYPHS, PALETTE
 
 _RESULT_PREVIEW_LINES = 12
+# Execution (bash/shell) merged-block output tail. Kept short so a long run's
+# transcript stays scannable; the shared _RESULT_PREVIEW_LINES governs other
+# tools' previews and is deliberately left untouched.
+_EXEC_RESULT_PREVIEW_LINES = 4
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
 _DIFF_TOKEN_RE = re.compile(r"\w+|\s+|[^\w\s]+", re.UNICODE)
 
@@ -41,9 +52,17 @@ class ToolRenderContext:
     display_arguments: dict[str, Any] = field(default_factory=dict)
     status: str = ""
     result_text: str = ""
-    # 审批阶段由 ToolInvocation.preview 透传的只读预览（带真实行号 diff）。
-    # 仅审批路径有值；timeline 渲染（from_payload）始终为 None。
+    # 审批阶段的只读预览（带真实行号 diff），由 ToolInvocation.preview 透传；
+    # 仅审批渲染用（render_approval_detail），结果/replay 渲染不用它。可能为 None。
     preview: Any = None
+    # 审批阶段 first-party bash/shell 的实际 OS sandbox 状态；其他工具为 None。
+    execution_sandboxed: bool | None = None
+    # 结果阶段展示 diff：来自 completed 事件 payload 的 display_diff（源自
+    # result.display_diff，已持久化），供 live 与 replay 渲染写后 diff。
+    display_diff: str = ""
+    # 工具特定的 UI 展示载荷（源自 result.display_metadata，已持久化、不进 LLM
+    # 投影）：exit_plan_mode 的获批计划正文（"plan_document"）走这里。
+    display_metadata: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> ToolRenderContext:
@@ -53,12 +72,17 @@ class ToolRenderContext:
         display_args = payload.get("display_arguments", {})
         if not isinstance(display_args, dict):
             display_args = args
+        display_metadata = payload.get("display_metadata", {})
+        if not isinstance(display_metadata, dict):
+            display_metadata = {}
         return cls(
             name=str(payload.get("name", "") or "tool"),
             arguments=args,
             display_arguments=display_args,
             status=str(payload.get("status", "") or ""),
             result_text=str(payload.get("text", "") or ""),
+            display_diff=str(payload.get("display_diff", "") or ""),
+            display_metadata=display_metadata,
         )
 
     @property
@@ -78,21 +102,25 @@ class ToolRenderer:
     # detail is surfaced elsewhere — e.g. task tools render to the pinned task
     # panel — but still want a one-line completion marker.
     suppress_call: bool = False
-    # Human-facing label override. Interchangeable tools picked by environment
-    # (rg vs grep) share one label so the transcript looks the same on every
-    # machine; the LLM-facing tool name is untouched.
-    display_name: str | None = None
+    # The completion result re-renders everything the call block carried
+    # (head, target, detail), so a call block still held at completion is
+    # dropped instead of flushed — one merged block, not two near-identical
+    # neighbors. Write tools and merged execution tools set this.
+    result_supersedes_call: bool = False
+    # Execution tool whose call block is held through the whole run: the
+    # command lives in the live toolbar while running and the completion
+    # prints one merged block (head · exit + command + output tail). Implies
+    # result_supersedes_call.
+    merged_execution: bool = False
     # Whether the approval detail body gets the left-rule wrap. Shell commands
     # opt out: a bare highlighted command reads better than a ruled block.
     approval_detail_ruled: bool = True
 
     def label(self, ctx: ToolRenderContext) -> str:
-        return self.display_name or ctx.name
+        return display_tool_name(ctx.name)
 
     def render_call(self, ctx: ToolRenderContext) -> RenderableType:
         head = Text()
-        head.append("tool", style="label.tool")
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
         head.append(self.label(ctx), style="label.tool")
 
         body = self._format_args(ctx.arguments_for_display)
@@ -105,16 +133,30 @@ class ToolRenderer:
 
         exit_code, body_text = _strip_exit_code(ctx.result_text)
         if not ok:
-            return _result_block(self.label(ctx), ctx.status, body_text, kind="error")
+            return _result_block(ctx.name, ctx.status, body_text, kind="error")
 
         extra = f"exit {exit_code}" if exit_code is not None else ""
         return _result_block(
-            self.label(ctx),
+            ctx.name,
             "ok",
             body_text,
             extra=extra,
             kind="ok",
         )
+
+    def result_bullet_style(self, ctx: ToolRenderContext) -> str | None:
+        """Style name for a far-left ⏺ bullet on the result head, or None for no
+        bullet. Tools whose result reads as produced output (web_search/fetch)
+        opt in with "success"/"danger" so the transcript matches the bash block.
+        """
+        return None
+
+    def render_denied(self, ctx: ToolRenderContext) -> RenderableType | None:
+        """Custom rendering for a denied/canceled call, or None to keep the
+        generic one-line ``<name> · denied · <reason>``. Opting in gets a red ⏺
+        head plus the reason under a ⎿ branch (the events layer supplies the
+        bullet)."""
+        return None
 
     def render_approval_detail(self, ctx: ToolRenderContext) -> RenderableType:
         if not ctx.arguments:
@@ -125,6 +167,11 @@ class ToolRenderer:
 
     def approval_title_suffix(self, ctx: ToolRenderContext) -> str:
         return ""
+
+    def render_approval_title(self, ctx: ToolRenderContext) -> RenderableType | None:
+        """Custom approval-panel title renderable (may span lines), or None to
+        use the generic `<ToolName> · <approval_title_suffix>` head."""
+        return None
 
     # helpers
 
@@ -176,9 +223,8 @@ class ListDirectoryRenderer(ToolRenderer):
 class GrepRenderer(ToolRenderer):
     name = "grep"
     quiet_result_on_ok = True
-    # rg/grep 是装配期二选一的同用途工具,给人看的标签统一成 "search",
+    # rg/grep 是装配期二选一的同用途工具,统一显示成 "Search"(见 _TOOL_DISPLAY_NAMES),
     # transcript 不再随机器上有没有 ripgrep 而变。
-    display_name = "search"
 
     def _format_args(self, arguments):
         pairs = [
@@ -202,6 +248,7 @@ class FileInfoRenderer(ToolRenderer):
 
 class WriteFileRenderer(ToolRenderer):
     name = "write_file"
+    result_supersedes_call = True
 
     def render_call(self, ctx):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
@@ -234,10 +281,22 @@ class WriteFileRenderer(ToolRenderer):
         return str(ctx.arguments_for_display.get("file_path", "") or "")
 
     def render_result(self, ctx):
-        if ctx.status != "ok":
-            return _result_block("write_file", ctx.status, ctx.result_text, kind="error")
         path = str(ctx.arguments_for_display.get("file_path", "?"))
-        head = status_line("ok", "write_file", extra=path)
+        if ctx.status != "ok":
+            # Carry the path on failure too: an auto-approved write drops its call
+            # block, so this error head is the only place the target file appears.
+            return _result_block("write_file", ctx.status, ctx.result_text, extra=path, kind="error")
+        head = info_line("write_file", extra=path)
+        # Overwriting an existing file: the completed event carries the execution
+        # -time diff (result.display_diff), so show the compact diff instead of
+        # the whole new file. A new file has no "before" (empty display_diff), so
+        # it falls through to the full-content view below.
+        if ctx.display_diff:
+            return Group(
+                head,
+                Text(""),
+                left_ruled(_render_review_diff(ctx.display_diff, lang=_guess_lang(path)), rule_style="left_rule.tool"),
+            )
         content = ctx.arguments.get("content")
         if not isinstance(content, str) or not content.strip():
             return head
@@ -253,6 +312,7 @@ class WriteFileRenderer(ToolRenderer):
 
 class UpdateFileRenderer(ToolRenderer):
     name = "update_file"
+    result_supersedes_call = True
 
     def render_call(self, ctx):
         path = str(ctx.arguments_for_display.get("file_path", "?"))
@@ -288,63 +348,127 @@ class UpdateFileRenderer(ToolRenderer):
         return str(ctx.arguments_for_display.get("file_path", "") or "")
 
     def render_result(self, ctx):
-        if ctx.status != "ok":
-            return _result_block("update_file", ctx.status, ctx.result_text, kind="error")
         path = str(ctx.arguments_for_display.get("file_path", "?"))
-        return _render_update_diff_result("update_file", path, ctx.result_text)
-
-
-class PreviewUpdateFileRenderer(ToolRenderer):
-    name = "preview_update_file"
-
-    def render_call(self, ctx):
-        path = str(ctx.arguments_for_display.get("file_path", "?"))
-        return _tool_head(self.name, path)
-
-    def render_result(self, ctx):
         if ctx.status != "ok":
-            return _result_block("preview_update_file", ctx.status, ctx.result_text, kind="error")
-        return None
+            # Carry the path on failure too: an auto-approved update drops its call
+            # block, so this error head is the only place the target file appears.
+            return _result_block("update_file", ctx.status, ctx.result_text, extra=path, kind="error")
+        # The result text is diff-less now; the execution-time diff rides the
+        # completed event as result.display_diff, so live and replay both show it.
+        # After a human approval the result detail is suppressed to a status line
+        # (the approval panel already showed the diff).
+        head = info_line("update_file", extra=path)
+        if not ctx.display_diff:
+            return head
+        return Group(
+            head,
+            Text(""),
+            left_ruled(_render_review_diff(ctx.display_diff, lang=_guess_lang(path)), rule_style="left_rule.tool"),
+        )
 
 
 # ── execution ────────────────────────────────────────────────────────────────
 
 
+class _ClampedCommand:
+    """Plain-text command body wrapped and clamped to at most `max_lines`
+    visual lines; an over-long command is cropped with a trailing …. Rendered
+    the same way in the transcript and (via the streamed path) is width-matched
+    to the non-streamed / replay layout, so wrapping never depends on whether
+    the command streamed output.
+
+    Embedded newlines and whitespace runs collapse to single spaces *before*
+    wrapping, so a multi-line command flows as one logical line and the two-line
+    clamp never silently drops a trailing line (e.g. a script's closing `done`).
+    The full multi-line form stays visible in the approval panel and the tool
+    journal; this transcript body is a compact summary."""
+
+    def __init__(self, command: str, *, max_lines: int = 2) -> None:
+        self.command = " ".join(command.split())
+        self.max_lines = max_lines
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        lines = console.render_lines(Text(self.command), options, pad=False)
+        if len(lines) <= self.max_lines:
+            for line in lines:
+                yield from line
+                yield Segment.line()
+            return
+        for line in lines[: self.max_lines - 1]:
+            yield from line
+            yield Segment.line()
+        # Crop the last kept line to leave a cell for the … truncation marker.
+        last = Segment.adjust_line_length(lines[self.max_lines - 1], max(1, options.max_width - 1), pad=False)
+        yield from last
+        # Plain … (no style lookup): the command line is default-colored, and a
+        # bare Console without the theme can't resolve a named style.
+        yield Segment("…")
+        yield Segment.line()
+
+
 class RunBashRenderer(ToolRenderer):
     name = "run_bash"
     approval_detail_ruled = False
+    result_supersedes_call = True
+    merged_execution = True
+    syntax_lang = "bash"
 
     def render_call(self, ctx):
-        return self._render_execution_call(ctx, "bash")
+        return Group(
+            self.execution_call_head(ctx),
+            Padding(self.execution_command_body(ctx), (0, 0, 0, 2)),
+        )
 
-    def _render_execution_call(self, ctx: ToolRenderContext, lang: str) -> RenderableType:
-        command = str(ctx.arguments.get("command", ""))
-        timeout = ctx.arguments.get("timeout")
+    def execution_call_head(self, ctx: ToolRenderContext) -> Text:
         head = Text()
-        head.append("tool", style="label.tool")
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
-        head.append(ctx.name, style="label.tool")
+        head.append(self.label(ctx), style="label.tool")
         suffix = self.approval_title_suffix(ctx)
         if suffix:
             head.append(f" {GLYPHS['label_sep']} ", style="muted")
             head.append(suffix, style="label.tool")
+        timeout = ctx.arguments.get("timeout")
         if timeout is not None:
             head.append(f"  timeout={timeout}s", style="muted")
+        return head
 
-        code = Syntax(
-            command,
-            lang,
-            theme="ansi_dark",
-            background_color="default",
-            line_numbers=False,
-            word_wrap=True,
-        )
-        return Group(head, Text(""), left_ruled(code, rule_style="left_rule.tool"))
+    def execution_command_body(self, ctx: ToolRenderContext) -> RenderableType:
+        # Plain text, not syntax-highlighted: the executed command reads as one
+        # string in the transcript and live tail (only the approval panel
+        # highlights it). Long commands clamp to two lines with a trailing ….
+        return _ClampedCommand(str(ctx.arguments.get("command", "")))
+
+    def execution_result_head(
+        self,
+        ctx: ToolRenderContext,
+        *,
+        note: Text | None = None,
+        duration_ms: int | None = None,
+    ) -> tuple[Text, bool]:
+        """Merged-block head: `Bash · <suffix>  timeout=Ns [· note] [· status] · exit N [· Nms]`.
+
+        The status word only shows on failure (danger, never swallowed); a
+        clean run stays silent of it like the rest of the transcript.
+        """
+        exit_code, _ = _strip_exit_code(ctx.result_text)
+        ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
+        head = self.execution_call_head(ctx)
+        sep = f" {GLYPHS['label_sep']} "
+        if note is not None and note.plain:
+            head.append(sep, style="muted")
+            head.append_text(note)
+        if not ok:
+            status = ctx.status if ctx.status not in ("", "ok") else "error"
+            head.append(sep, style="muted")
+            head.append(status, style="danger")
+        if exit_code is not None:
+            head.append(sep, style="muted")
+            head.append(f"exit {exit_code}", style="muted")
+        if duration_ms is not None:
+            head.append(sep, style="muted")
+            head.append(f"{duration_ms}ms", style="muted")
+        return head, ok
 
     def render_approval_detail(self, ctx):
-        return self._approval_detail(ctx, "bash")
-
-    def _approval_detail(self, ctx: ToolRenderContext, lang: str) -> RenderableType:
         command = ctx.arguments.get("command")
         if not isinstance(command, str) or command == "":
             return Text("missing argument: command", style="danger")
@@ -352,7 +476,7 @@ class RunBashRenderer(ToolRenderer):
         # 无左竖条的命令用与 markdown 围栏代码块同款的底色块提供边界感。
         return Syntax(
             command,
-            lang,
+            self.syntax_lang,
             theme="ansi_dark",
             background_color=PALETTE["code_bg"],
             line_numbers=False,
@@ -361,19 +485,47 @@ class RunBashRenderer(ToolRenderer):
         )
 
     def approval_title_suffix(self, ctx):
+        parts: list[str] = []
         explanation = ctx.arguments.get("explanation")
         if isinstance(explanation, str) and explanation.strip():
             # Collapse newlines/whitespace so the single-line panel title stays clean.
-            return " ".join(explanation.split())
-        return ""
+            parts.append(" ".join(explanation.split()))
+        if ctx.execution_sandboxed is not None:
+            parts.append("in sandbox" if ctx.execution_sandboxed else "out of sandbox")
+        return f" {GLYPHS['label_sep']} ".join(parts)
 
     def render_result(self, ctx):
-        exit_code, body_text = _strip_exit_code(ctx.result_text)
-        ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
-        kind = "ok" if ok else "error"
-        extra = f"exit {exit_code}" if exit_code is not None else ""
-        status = "ok" if ok else (ctx.status or "error")
-        return _result_block(ctx.name, status, body_text, extra=extra, kind=kind, lang="bash", tail=True)
+        return self.render_merged_result(ctx)
+
+    def render_merged_result(
+        self,
+        ctx: ToolRenderContext,
+        *,
+        note: Text | None = None,
+        duration_ms: int | None = None,
+    ) -> RenderableType:
+        """One block for the whole call: head (with exit code) + command + output tail.
+
+        Used at completion (live, no streamed window) and by replay — the call
+        block never printed separately, so the command always renders here.
+        Output keeps the last preview lines (test summaries, tracebacks put
+        the interesting part at the end), plain-styled to match the streamed
+        window; a clean run with no output shows just head + command.
+        """
+        head, ok = self.execution_result_head(ctx, note=note, duration_ms=duration_ms)
+        _, body_text = _strip_exit_code(ctx.result_text)
+        glyph_style = "left_rule.tool" if ok else "left_rule.danger"
+        rows: list[RenderableType] = [head, Padding(self.execution_command_body(ctx), (0, 0, 0, 2))]
+        body_lines = (body_text or "").splitlines()
+        preview = body_lines[-_EXEC_RESULT_PREVIEW_LINES:]
+        omitted = len(body_lines) - len(preview)
+        if preview and any(line.strip() for line in preview):
+            out_parts: list[RenderableType] = []
+            if omitted > 0:
+                out_parts.append(Text(f"… {omitted} earlier line(s) omitted", style="muted"))
+            out_parts.append(Text("\n".join(preview), style="body" if ok else "danger"))
+            rows.append(Padding(branch_ruled(Group(*out_parts), glyph_style=glyph_style), (0, 0, 0, 2)))
+        return Group(*rows)
 
 
 class BashAliasRenderer(RunBashRenderer):
@@ -382,20 +534,61 @@ class BashAliasRenderer(RunBashRenderer):
 
 class ShellRenderer(RunBashRenderer):
     name = "shell"
+    syntax_lang = "powershell"
+
+
+class _BackgroundTaskCompanionRenderer(ToolRenderer):
+    """bash_output/bash_kill 及 shell 变体:一次调用一个块。
+
+    call 块与结果块都以 task_id 开头,分开渲染纯属重复——call 块被 hold,
+    完成时只落 `<Name> · <task_id>` 头 + 结果体的单块(result_supersedes_call);
+    call 渲染只在降级 flush(denied/crash)时出现,保持一行紧凑。
+    """
+
+    result_supersedes_call = True
+
+    def _task_id(self, ctx: ToolRenderContext) -> str:
+        return str(ctx.arguments_for_display.get("task_id", "") or "")
+
+    def result_bullet_style(self, ctx):
+        # Far-left ⏺ on the committed head: green on success, red on failure —
+        # the same bash-block signal as the execution tools these companions
+        # read output from / kill.
+        return "success" if (ctx.status == "ok" or ctx.status == "") else "danger"
 
     def render_call(self, ctx):
-        return self._render_execution_call(ctx, "powershell")
-
-    def render_approval_detail(self, ctx):
-        return self._approval_detail(ctx, "powershell")
+        return _tool_head(self.name, self._task_id(ctx))
 
     def render_result(self, ctx):
-        exit_code, body_text = _strip_exit_code(ctx.result_text)
-        ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
-        kind = "ok" if ok else "error"
-        extra = f"exit {exit_code}" if exit_code is not None else ""
-        status = "ok" if ok else (ctx.status or "error")
-        return _result_block(ctx.name, status, body_text, extra=extra, kind=kind, lang="powershell", tail=True)
+        status = ctx.status if ctx.status not in ("", "ok") else "ok"
+        kind = "ok" if status == "ok" else "error"
+        # Keep it short like the execution tail, but from the HEAD: background
+        # task output leads with a `status:` line that must stay visible.
+        return _result_block(
+            ctx.name,
+            status,
+            ctx.result_text,
+            extra=self._task_id(ctx),
+            kind=kind,
+            branch=True,
+            max_lines=_EXEC_RESULT_PREVIEW_LINES,
+        )
+
+
+class BashOutputRenderer(_BackgroundTaskCompanionRenderer):
+    name = "bash_output"
+
+
+class ShellOutputRenderer(_BackgroundTaskCompanionRenderer):
+    name = "shell_output"
+
+
+class BashKillRenderer(_BackgroundTaskCompanionRenderer):
+    name = "bash_kill"
+
+
+class ShellKillRenderer(_BackgroundTaskCompanionRenderer):
+    name = "shell_kill"
 
 
 class RunPythonRenderer(ToolRenderer):
@@ -404,9 +597,7 @@ class RunPythonRenderer(ToolRenderer):
     def render_call(self, ctx):
         code = str(ctx.arguments.get("code", ""))
         head = Text()
-        head.append("tool", style="label.tool")
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
-        head.append("run_python", style="label.tool")
+        head.append(self.label(ctx), style="label.tool")
 
         body = Syntax(
             code,
@@ -445,7 +636,7 @@ class CalculatorRenderer(ToolRenderer):
     def render_result(self, ctx):
         if _is_error_result(ctx):
             return _safe_error_block(ctx.name or self.name, ctx)
-        return status_line("ok", ctx.name or self.name, extra=_compact_text(ctx.result_text.strip() or "(empty)"))
+        return info_line(ctx.name or self.name, extra=_compact_text(ctx.result_text.strip() or "(empty)"))
 
 
 class CalculateAliasRenderer(CalculatorRenderer):
@@ -465,7 +656,7 @@ class GetCurrentTimeRenderer(ToolRenderer):
     def render_result(self, ctx):
         if _is_error_result(ctx):
             return _safe_error_block("get_current_time", ctx)
-        return status_line("ok", "get_current_time", extra=ctx.result_text.strip())
+        return info_line("get_current_time", extra=ctx.result_text.strip())
 
 
 class TextCountRenderer(ToolRenderer):
@@ -492,7 +683,7 @@ class TextCountRenderer(ToolRenderer):
         ]
         if "substring_occurrences" in data:
             parts.append(f"substring {data.get('substring_occurrences', 0)}")
-        return status_line("ok", "text_count", extra=f" {GLYPHS['label_sep']} ".join(parts))
+        return info_line("text_count", extra=f" {GLYPHS['label_sep']} ".join(parts))
 
 
 class DateMathRenderer(ToolRenderer):
@@ -521,7 +712,7 @@ class DateMathRenderer(ToolRenderer):
             extra = f"{data.get('date', '')} {GLYPHS['label_sep']} {data.get('weekday', '')}"
         else:
             extra = _compact_text(ctx.result_text)
-        return status_line("ok", "date_math", extra=extra.strip())
+        return info_line("date_math", extra=extra.strip())
 
 
 class HashTextRenderer(ToolRenderer):
@@ -541,7 +732,7 @@ class HashTextRenderer(ToolRenderer):
         algorithm = str(data.get("algorithm", "") or "")
         byte_count = data.get("bytes", 0)
         digest = str(data.get("hex", "") or "")
-        head = status_line("ok", "hash_text", extra=f"{algorithm} {GLYPHS['label_sep']} {byte_count} bytes")
+        head = info_line("hash_text", extra=f"{algorithm} {GLYPHS['label_sep']} {byte_count} bytes")
         body = Text(f"  {digest}", style="accent") if digest else Text("")
         return Group(head, body) if digest else head
 
@@ -569,7 +760,7 @@ class JsonParseRenderer(ToolRenderer):
         extra = json_type
         if path:
             extra = f"{extra} {GLYPHS['label_sep']} {path}"
-        head = status_line("ok", "json_parse", extra=extra)
+        head = info_line("json_parse", extra=extra)
         value_text = _json_value_summary(value)
         return Group(head, Text(f"  value {GLYPHS['label_sep']} {value_text}", style="muted"))
 
@@ -597,7 +788,7 @@ class RegexMatchRenderer(ToolRenderer):
         extra = "no matches" if not matched else f"{count} match{'es' if count != 1 else ''}"
         if truncated:
             extra = f"{extra} {GLYPHS['label_sep']} truncated"
-        head = status_line("ok", "regex_match", extra=extra)
+        head = info_line("regex_match", extra=extra)
         matches = data.get("matches")
         if not isinstance(matches, list) or not matches:
             return head
@@ -617,8 +808,36 @@ class RegexMatchRenderer(ToolRenderer):
         return Group(head, body)
 
 
+def _full_args_approval_detail(ctx: ToolRenderContext) -> RenderableType:
+    """Approval body listing every argument with its FULL (untruncated) value —
+    web tools use this so the complete query / URL and all params stay visible
+    before approval, even while the title keeps a concise preview."""
+    args = ctx.arguments_for_display
+    if not args:
+        return Text("(no arguments)", style="muted")
+    pairs = [(key, str(value)) for key, value in args.items()]
+    return key_value_lines(pairs, key_style="approval.key", val_style="approval.value")
+
+
 class WebSearchRenderer(ToolRenderer):
     name = "web_search"
+    # The call block is suppressed: the merged result carries the query in its
+    # head, so the transcript reads as one bash-like block (⏺ head + ⎿ output).
+    suppress_call = True
+    # Borrow bash's approval form: no │ rail, a tool-blue top rule, and the full
+    # argument body below a concise title.
+    approval_detail_ruled = False
+
+    def result_bullet_style(self, ctx):
+        return "success" if (ctx.status == "ok" or ctx.status == "") else "danger"
+
+    def approval_title_suffix(self, ctx):
+        query = str(ctx.arguments.get("query", "") or "")
+        return f'"{_compact_text(query, 80)}"' if query else ""
+
+    def render_approval_detail(self, ctx):
+        # Concise title, but the body keeps the FULL query and every param.
+        return _full_args_approval_detail(ctx)
 
     def render_call(self, ctx):
         query = str(ctx.arguments.get("query", "") or "")
@@ -630,34 +849,57 @@ class WebSearchRenderer(ToolRenderer):
 
     def render_result(self, ctx):
         if _is_error_result(ctx):
-            return _safe_error_block("web_search", ctx)
+            return _safe_error_block("web_search", ctx, branch=True)
         summary = _parse_web_search_result(ctx.result_text)
         if summary is None:
-            return _result_block("web_search", "ok", ctx.result_text, kind="ok")
+            return _result_block("web_search", "ok", ctx.result_text, kind="ok", branch=True)
         answer, results = summary
         result_count = len(results)
-        extra = f"{result_count} result{'s' if result_count != 1 else ''}"
-        head = status_line("ok", "web_search", extra=extra)
+        sep = f" {GLYPHS['label_sep']} "
+        query = str(ctx.arguments.get("query", "") or "")
+        extra_parts = [f'"{_compact_text(query, 80)}"'] if query else []
+        extra_parts.append(f"{result_count} result{'s' if result_count != 1 else ''}")
+        head = info_line("web_search", extra=sep.join(extra_parts))
         body = Text()
         if answer:
-            body.append(f"  answer {GLYPHS['label_sep']} ", style="label.tool")
+            body.append("answer", style="label.tool")
+            body.append(sep, style="muted")
             body.append(_compact_text(answer, 120), style="muted")
         for index, (title, url) in enumerate(results[:5], start=1):
             if body.plain:
                 body.append("\n")
             domain = urlparse(url).netloc or url
-            body.append(f"  {index}. ", style="subtle")
+            body.append(f"{index}. ", style="subtle")
             body.append(_compact_text(title, 80), style="body")
             if domain:
-                body.append(f" {GLYPHS['label_sep']} {domain}", style="muted")
+                body.append(f"{sep}{domain}", style="muted")
         omitted = result_count - 5
         if omitted > 0:
-            body.append(f"\n  ... {omitted} more result(s)", style="muted")
-        return Group(head, body) if body.plain else head
+            body.append(f"\n… {omitted} more result(s)", style="muted")
+        if body.plain:
+            return Group(head, branch_ruled(body, glyph_style="left_rule.tool"))
+        return head
 
 
 class WebFetchRenderer(ToolRenderer):
     name = "web_fetch"
+    # Call block suppressed: the merged result head carries the domain, so the
+    # transcript reads as one bash-like block (⏺ head + ⎿ output).
+    suppress_call = True
+    # Borrow bash's approval form: no │ rail, top rule, full argument body.
+    approval_detail_ruled = False
+
+    def result_bullet_style(self, ctx):
+        return "success" if (ctx.status == "ok" or ctx.status == "") else "danger"
+
+    def approval_title_suffix(self, ctx):
+        url = str(ctx.arguments.get("url", "") or "")
+        domain = urlparse(url).netloc or url
+        return _compact_text(domain, 80) if domain else ""
+
+    def render_approval_detail(self, ctx):
+        # Concise (domain) title, but the body keeps the FULL URL and every param.
+        return _full_args_approval_detail(ctx)
 
     def render_call(self, ctx):
         url = str(ctx.arguments.get("url", "") or "")
@@ -670,47 +912,47 @@ class WebFetchRenderer(ToolRenderer):
 
     def render_result(self, ctx):
         if _is_error_result(ctx):
-            return _safe_error_block("web_fetch", ctx)
+            return _safe_error_block("web_fetch", ctx, branch=True)
         summary = _parse_web_fetch_result(ctx.result_text)
         if summary is None:
-            return _result_block("web_fetch", "ok", ctx.result_text, kind="ok")
+            return _result_block("web_fetch", "ok", ctx.result_text, kind="ok", branch=True)
 
+        sep = f" {GLYPHS['label_sep']} "
         status = summary.get("Status", "")
         content_type = summary.get("Content-Type", "")
         characters = summary.get("Extracted-Characters", "")
         content_truncated = summary.get("Content-Truncated", "").lower() == "true"
-        extra_parts = [part for part in (status, f"extracted {characters} chars" if characters else "") if part]
+        final_url = summary.get("Final URL", "")
+        requested = str(ctx.arguments.get("url", "") or "")
+        domain = urlparse(final_url or requested).netloc or (final_url or requested)
+        # Domain lives in the head now (no duplicate "source" body line).
+        extra_parts = [part for part in (_compact_text(domain, 80) if domain else "", status) if part]
+        if characters:
+            extra_parts.append(f"extracted {characters} chars")
         if content_truncated:
             extra_parts.append("content truncated")
-        head = status_line("ok", "web_fetch", extra=f" {GLYPHS['label_sep']} ".join(extra_parts))
+        head = info_line("web_fetch", extra=sep.join(extra_parts))
 
         body = Text()
-        final_url = summary.get("Final URL", "")
-        domain = urlparse(final_url).netloc or final_url
-        if domain:
-            body.append("  source ", style="label.tool")
-            body.append(f"{GLYPHS['label_sep']} ", style="muted")
-            body.append(_compact_text(domain, 100), style="muted")
         if content_type:
-            if body.plain:
-                body.append("\n")
-            body.append("  type ", style="label.tool")
-            body.append(f"{GLYPHS['label_sep']} ", style="muted")
+            body.append("type", style="label.tool")
+            body.append(sep, style="muted")
             body.append(_compact_text(content_type, 100), style="muted")
         notice = summary.get("Notice", "")
         if notice:
             if body.plain:
                 body.append("\n")
-            body.append("  notice ", style="label.tool")
-            body.append(f"{GLYPHS['label_sep']} ", style="muted")
+            body.append("notice", style="label.tool")
+            body.append(sep, style="muted")
             body.append(_compact_text(notice, 140), style="muted")
         content = summary.get("_content", "")
         if content:
             if body.plain:
                 body.append("\n")
-            body.append("  ")
             body.append(_compact_text(content, 180), style="body")
-        return Group(head, body) if body.plain else head
+        if body.plain:
+            return Group(head, branch_ruled(body, glyph_style="left_rule.tool"))
+        return head
 
 
 class GitStatusRenderer(ToolRenderer):
@@ -731,8 +973,14 @@ class GitLogRenderer(ToolRenderer):
     quiet_result_on_ok = True
 
     def render_call(self, ctx):
-        ref = str(ctx.arguments.get("ref", "HEAD"))
-        extra = ref if ref != "HEAD" else ""
+        from_ref = str(ctx.arguments.get("from_ref", ""))
+        if from_ref:
+            # Mirror the command layer: an omitted to_ref runs from_ref..HEAD.
+            to_ref = str(ctx.arguments.get("to_ref", "")) or "HEAD"
+            extra = f"{from_ref}..{to_ref}"
+        else:
+            ref = str(ctx.arguments.get("ref", "HEAD"))
+            extra = ref if ref != "HEAD" else ""
         max_count = ctx.arguments.get("max_count", 20)
         if max_count != 20:
             extra = f"{extra} n={max_count}" if extra else f"n={max_count}"
@@ -799,48 +1047,183 @@ class SkillRenderer(ToolRenderer):
         return _tool_head("skill", str(ctx.arguments.get("name", "") or "?"))
 
     def render_result(self, ctx):
+        # Loading a skill succeeds silently — the call block already named it,
+        # and its manual body belongs to the model's context, not the transcript.
         if _is_error_result(ctx):
             return _safe_error_block("skill", ctx)
-        skill_name = str(ctx.arguments.get("name", "") or "?")
-        lines = len((ctx.result_text or "").splitlines())
-        return status_line("ok", "skill", extra=f"{skill_name} {GLYPHS['label_sep']} {lines} lines loaded")
+        return None
 
 
 class EnterPlanModeRenderer(ToolRenderer):
-    """A successful call is followed immediately by the plan_enter marker
-    ("▎ plan · entering plan mode"), so only the request and failures print."""
-
     name = "enter_plan_mode"
+    # One merged block (bash/web style): a ⏺ head + the task under a ⎿ branch.
+    # The call block is suppressed so entering plan mode reads as a single
+    # `⏺ EnterPlanMode / ⎿ <task>` block instead of a head plus a marker line.
+    suppress_call = True
+
+    def result_bullet_style(self, ctx):
+        return "success" if ctx.status == "ok" else "danger"
 
     def render_call(self, ctx):
         task = _compact_text(str(ctx.arguments.get("task", "") or ""), 80)
         return _tool_head("enter_plan_mode", task)
 
     def render_result(self, ctx):
+        if ctx.status != "ok":
+            return _result_block("enter_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
+        task = _compact_text(str(ctx.arguments.get("task", "") or ""))
+        head = info_line("enter_plan_mode")
+        if not task:
+            return head
+        return Group(head, branch_ruled(Text(task, style="muted"), glyph_style="left_rule.tool"))
+
+
+def _plan_uri_from_result(result_text: str | None) -> str:
+    # The plan tools' ok text carries the target URI ("wrote austere://plans/
+    # plan-x.md (12 chars)"); fall back to the namespace prefix if absent.
+    for token in (result_text or "").split():
+        if token.startswith(PLAN_URI_PREFIX):
+            return token
+    return PLAN_URI_PREFIX
+
+
+class WritePlanRenderer(ToolRenderer):
+    """Plan drafting succeeds silently: the call block names the target file and
+    the review surface is the exit_plan_mode approval panel. The revision diff
+    still rides display_diff into persistence (audit, other frontends), but
+    re-rendering it here would just repeat what the panel shows."""
+
+    name = "write_plan"
+
+    def render_call(self, ctx):
+        # The call head shows the agent-chosen name when present, else the
+        # namespace prefix — the specific URI is not echoed on success.
+        name = str(ctx.arguments.get("name", "") or "")
+        return _tool_head(self.name, name or PLAN_URI_PREFIX)
+
+    def render_result(self, ctx):
+        if ctx.status != "ok":
+            return _result_block(self.name, ctx.status or "error", ctx.result_text, kind="error")
+        return None
+
+
+class UpdatePlanRenderer(WritePlanRenderer):
+    name = "update_plan"
+
+
+class ExitPlanModeRenderer(ToolRenderer):
+    """The plan lives in the plan file; the exit call carries no text. The
+    approval panel is the review surface — it renders the file's current
+    content from the preview channel — and the timeline call block stays a
+    one-line head so the plan body is never dumped twice. The ok result
+    carries the approved plan on display_metadata["plan_document"]: after a
+    human approval, events suppression collapses the result to one line (the
+    panel already showed it); on the unreviewed path (auto approval never
+    opens a panel) rendering it here is the user's only view of what was
+    approved."""
+
+    name = "exit_plan_mode"
+
+    def render_call(self, ctx):
+        return _tool_head("exit_plan_mode", "plan ready for review")
+
+    def render_approval_detail(self, ctx):
+        preview = ctx.preview
+        if preview is None or getattr(preview, "tool", "") != "exit_plan_mode" or preview.kind == "error":
+            error = getattr(preview, "error", "") or "plan file preview unavailable"
+            return Text(f"{error} — deny and ask for write_plan", style="danger")
+        header = Text(f"plan file {GLYPHS['label_sep']} {preview.path}", style="muted")
+        return Group(header, Text(""), CompactMarkdown(preview.content or "(empty plan)"))
+
+    def render_approval_title(self, ctx):
+        # Single-line title led by a ⏺: `⏺ ExitPlanMode · plan review · <uri>`.
+        head = Text()
+        head.append(f"{GLYPHS['response_prefix']} ", style="approval.head")
+        head.append(display_tool_name("exit_plan_mode"), style="approval.head")
+        head.append(f" {GLYPHS['label_sep']} plan review", style="approval.head")
+        path = str(getattr(ctx.preview, "path", "") or "")
+        if path:
+            uri = f"{PLAN_URI_PREFIX}{PurePath(path).name}"
+            head.append(f" {GLYPHS['label_sep']} {uri}", style="approval.head")
+        return head
+
+    def render_result(self, ctx):
         if ctx.status == "ok":
-            return None
-        return _result_block("enter_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
+            head = info_line("exit_plan_mode", extra="plan approved · executing")
+            plan_document = ctx.display_metadata.get("plan_document")
+            if not isinstance(plan_document, str) or not plan_document.strip():
+                return head
+            uri = _plan_uri_from_result(ctx.result_text)
+            header = Text(f"plan file {GLYPHS['label_sep']} {uri}", style="muted")
+            return Group(
+                head,
+                Text(""),
+                left_ruled(
+                    Group(header, Text(""), CompactMarkdown(plan_document)),
+                    rule_style="left_rule.tool",
+                ),
+            )
+        if ctx.status == "denied":
+            return status_line("denied", "exit_plan_mode", extra="plan not approved")
+        return _result_block("exit_plan_mode", ctx.status or "error", ctx.result_text, kind="error")
 
 
 class AskUserQuestionRenderer(ToolRenderer):
-    """The interactive menus (and their static echoes) already display the
-    questions and the chosen options, so the timeline skips the call block and
-    folds the answers into one compact completion line — enough for scrollback
-    and replay without repeating the whole block."""
+    """The live wizard is erased once answered, so the transcript keeps the
+    durable record: a ⏺ head with every question and its answer hung under a
+    single ⎿ branch (one connector, continuation lines just indented)."""
 
     name = "ask_user_question"
     suppress_call = True
 
     def render_result(self, ctx):
         if _is_error_result(ctx):
-            return _safe_error_block("ask_user_question", ctx)
-        answers = [
-            line.split(":", 1)[1].strip()
-            for line in (ctx.result_text or "").splitlines()
-            if line.startswith("- ") and ":" in line
-        ]
-        extra = _compact_text("；".join(answer for answer in answers if answer), 110) or "answered"
-        return status_line("ok", "ask_user_question", extra=extra)
+            return _safe_error_block("ask_user_question", ctx, branch=True)
+        rows = _ask_question_answer_rows(ctx)
+        if not rows:
+            return info_line("ask_user_question", extra="answered")
+        body = Text()
+        for index, (title, answer) in enumerate(rows):
+            if index:
+                body.append("\n")
+            body.append(title, style="muted")
+            body.append("：")
+            body.append(_compact_text(answer, 120), style="body")
+        return Group(info_line("ask_user_question"), branch_ruled(body, glyph_style="left_rule.tool"))
+
+    def result_bullet_style(self, ctx):
+        return "danger" if _is_error_result(ctx) else "success"
+
+    def render_denied(self, ctx):
+        # Canceled question: same shape as a success/error block — a red ⏺ head
+        # with the denial reason on its own ⎿ line.
+        text = " ".join((ctx.result_text or "").split()) or "user question canceled"
+        return Group(
+            info_line("ask_user_question"),
+            branch_ruled(Text(text, style="danger"), glyph_style="left_rule.danger"),
+        )
+
+
+def _ask_question_answer_rows(ctx: ToolRenderContext) -> list[tuple[str, str]]:
+    """Pair each answered question's title with its answer for the ⎿ branch.
+
+    Titles come from the invocation arguments (`question`/`text`, keyed by the
+    same id the tool result uses — explicit `id` or the positional `q<n>`);
+    answers come from the tool result's `- <id>: <text>` lines."""
+    titles: dict[str, str] = {}
+    questions = ctx.arguments.get("questions")
+    if isinstance(questions, list):
+        for index, question in enumerate(questions, start=1):
+            if not isinstance(question, dict):
+                continue
+            qid = str(question.get("id") or f"q{index}")
+            titles[qid] = str(question.get("question") or question.get("text") or "").strip() or qid
+    rows: list[tuple[str, str]] = []
+    for line in (ctx.result_text or "").splitlines():
+        if line.startswith("- ") and ":" in line:
+            qid, answer = line[2:].split(":", 1)
+            rows.append((titles.get(qid.strip(), qid.strip()), answer.strip()))
+    return rows
 
 
 class _TaskToolRenderer(ToolRenderer):
@@ -870,9 +1253,7 @@ def get_renderer(name: str) -> ToolRenderer:
 
 def _tool_head(name: str, extra: str = "") -> Text:
     head = Text()
-    head.append("tool", style="label.tool")
-    head.append(f" {GLYPHS['label_sep']} ", style="muted")
-    head.append(name, style="label.tool")
+    head.append(display_tool_name(name), style="label.tool")
     if extra:
         head.append(f" {GLYPHS['label_sep']} ", style="muted")
         head.append(extra, style="muted")
@@ -888,11 +1269,14 @@ def _register_builtins() -> None:
         RgRenderer(),
         FileInfoRenderer(),
         WriteFileRenderer(),
-        PreviewUpdateFileRenderer(),
         UpdateFileRenderer(),
         RunBashRenderer(),
         BashAliasRenderer(),
         ShellRenderer(),
+        BashOutputRenderer(),
+        ShellOutputRenderer(),
+        BashKillRenderer(),
+        ShellKillRenderer(),
         RunPythonRenderer(),
         CalculatorRenderer(),
         CalculateAliasRenderer(),
@@ -911,6 +1295,9 @@ def _register_builtins() -> None:
         GitRefsRenderer(),
         SkillRenderer(),
         EnterPlanModeRenderer(),
+        WritePlanRenderer(),
+        UpdatePlanRenderer(),
+        ExitPlanModeRenderer(),
         AskUserQuestionRenderer(),
     ):
         register(renderer)
@@ -961,9 +1348,9 @@ def _is_error_result(ctx: ToolRenderContext) -> bool:
     return ctx.status != "ok" or (ctx.result_text or "").lstrip().startswith("Error:")
 
 
-def _safe_error_block(name: str, ctx: ToolRenderContext) -> RenderableType:
+def _safe_error_block(name: str, ctx: ToolRenderContext, *, branch: bool = False) -> RenderableType:
     status = ctx.status if ctx.status != "ok" else "error"
-    return _result_block(name, status, ctx.result_text, kind="error")
+    return _result_block(name, status, ctx.result_text, kind="error", branch=branch)
 
 
 def _json_value_summary(value: Any) -> str:
@@ -1037,12 +1424,20 @@ def _result_block(
     kind: str = "ok",
     lang: str | None = None,
     tail: bool = False,
-) -> RenderableType:
+    branch: bool = False,
+    max_lines: int | None = None,
+) -> RenderableType | None:
     """`tail=True` keeps the LAST preview lines — execution output (test
-    summaries, tracebacks) puts the interesting part at the end."""
-    head = status_line(status, name, extra=extra)
+    summaries, tracebacks) puts the interesting part at the end.
+
+    `branch=True` hangs the body under a single ⎿ connector (no │ rail, no
+    blank line) so the bash-family background companions match the execution
+    tool's command → output grammar. `max_lines` overrides the default preview
+    budget (background task output stays short like the execution tail)."""
+    head = info_line(name, extra=extra) if kind == "ok" else status_line(status, name, extra=extra)
     body_lines = (text or "").splitlines() or [""]
-    preview = body_lines[-_RESULT_PREVIEW_LINES:] if tail else body_lines[:_RESULT_PREVIEW_LINES]
+    limit = max_lines if max_lines is not None else _RESULT_PREVIEW_LINES
+    preview = body_lines[-limit:] if tail else body_lines[:limit]
     omitted = len(body_lines) - len(preview)
 
     rule_style = {
@@ -1051,7 +1446,9 @@ def _result_block(
     }.get(kind, "left_rule.tool")
 
     if not preview or all(not line.strip() for line in preview):
-        return head
+        # Success with no output is silent (like a shell); an error head still
+        # shows so a failure is never swallowed.
+        return None if kind == "ok" else head
 
     body_text = "\n".join(preview)
     if lang and kind == "ok":
@@ -1074,20 +1471,9 @@ def _result_block(
         else:
             parts.append(Text(f"… {omitted} more line(s)", style="muted"))
 
+    if branch:
+        return Group(head, branch_ruled(Group(*parts), glyph_style=rule_style))
     return Group(head, Text(""), left_ruled(Group(*parts), rule_style=rule_style))
-
-
-def _render_update_diff_result(name: str, path: str, result_text: str):
-    head = status_line("ok", name, extra=path)
-    parts = result_text.split("\n", 1)
-    diff_text = parts[1] if len(parts) > 1 else ""
-    if not diff_text.strip() or diff_text.strip() == "(no textual diff)":
-        return head
-    return Group(
-        head,
-        Text(""),
-        left_ruled(_render_review_diff(diff_text, lang=_guess_lang(path)), rule_style="left_rule.tool"),
-    )
 
 
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")

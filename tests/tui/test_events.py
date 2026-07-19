@@ -17,6 +17,13 @@ def _event(kind: EventKind, *, node_id: str = "llm", **payload) -> Event:
     return Event(run_id="run-1", step_id="step-1", node_id=node_id, kind=kind, payload=payload)
 
 
+# update_file result text is diff-less now; the diff rides the completed event
+# as result.display_diff, which is what the renderer shows on the unsuppressed
+# (auto-approved / replay) path.
+_UPDATE_SUMMARY = "Successfully updated x.py: 3 -> 3 chars"
+_UPDATE_DIFF = "--- x.py (before)\n+++ x.py (after)\n@@ -1 +1 @@\n-old\n+new"
+
+
 def test_text_delta_feeds_display(recording_console):
     on_event_v2(_event(EventKind.TEXT_DELTA, text="hello"))
     dm = v2_display.get_display()
@@ -30,14 +37,6 @@ def test_compact_text_delta_is_hidden(recording_console):
     assert dm.mode == "idle"
     assert dm._md_buffer == ""
     assert "abc" not in recording_console.export_text()
-
-
-def test_plan_draft_text_delta_does_not_stream_plan_body(recording_console):
-    on_event_v2(_event(EventKind.TEXT_DELTA, node_id="plan_draft", text="Plan\n1. Do work"))
-    dm = v2_display.get_display()
-    assert dm.mode == "thinking"
-    assert dm._md_buffer == ""
-    assert "Do work" not in recording_console.export_text()
 
 
 def test_compact_completed_does_not_glue_to_stream_text(recording_console):
@@ -63,21 +62,23 @@ def test_thinking_delta_does_not_print_reasoning_text(recording_console):
 
 
 def test_tool_call_started_hides_display_and_defers_until_policy(recording_console):
+    # A SAFE tool resolves to "allow" and flushes its held call block there;
+    # write/execution tools stay held for their merged completion instead.
     on_event_v2(_event(EventKind.TEXT_DELTA, text="streaming…"))
     on_event_v2(
         _event(
             EventKind.TOOL_CALL_STARTED,
-            name="write_file",
-            arguments={"file_path": "x.py"},
+            name="calculator",
+            arguments={"expression": "1+1"},
         )
     )
     assert v2_display.get_display().mode == "idle"
     # The call block waits for the authorization outcome.
-    assert "write_file" not in recording_console.export_text()
-    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="write_file"))
+    assert "Calculator" not in recording_console.export_text()
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="calculator"))
     out = recording_console.export_text()
-    assert "write_file" in out
-    assert "x.py" in out
+    assert "Calculator" in out
+    assert "1+1" in out
 
 
 def test_task_tools_render_nothing_on_ok(recording_console):
@@ -116,7 +117,7 @@ def test_task_tool_errors_still_reach_the_transcript(recording_console):
         )
     )
     out = recording_console.export_text()
-    assert "task_update" in out
+    assert "TaskUpdate" in out
     assert "unknown task id 99" in out
 
 
@@ -124,12 +125,12 @@ def test_tool_call_started_prefers_display_arguments(recording_console):
     on_event_v2(
         _event(
             EventKind.TOOL_CALL_STARTED,
-            name="write_file",
+            name="mystery_tool",
             arguments={"file_path": "/tmp/runs/run_1/tool_outputs/bash.txt"},
             display_arguments={"file_path": "austere://tool-output/bash.txt"},
         )
     )
-    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="write_file"))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="mystery_tool"))
 
     out = recording_console.export_text()
     assert "austere://tool-output/bash.txt" in out
@@ -156,10 +157,11 @@ def test_tool_call_after_content_uses_single_blank_separator(recording_console):
         )
     )
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
-    assert "\n\n\ntools · list_directory" not in out
-    assert f"\n{_MARGIN}\n{_MARGIN}tools · list_directory" in out
+    assert "\n\n\nList" not in out
+    assert f"\n{_MARGIN}\n{_MARGIN}List" in out
 
 
 def test_tool_call_after_committed_paragraph_uses_single_blank_separator(recording_console):
@@ -182,10 +184,11 @@ def test_tool_call_after_committed_paragraph_uses_single_blank_separator(recordi
         )
     )
     on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
-    assert "\n\n\ntools · list_directory" not in out
-    assert f"\n{_MARGIN}\n{_MARGIN}tools · list_directory" in out
+    assert "\n\n\nList" not in out
+    assert f"\n{_MARGIN}\n{_MARGIN}List" in out
 
 
 def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):
@@ -202,7 +205,7 @@ def test_tool_call_completed_is_quiet_for_read_file_ok(recording_console):
     assert "file contents" not in out
 
 
-def test_tool_output_delta_renders_latest_ten_lines(recording_console):
+def test_tool_output_delta_renders_latest_lines(recording_console):
     on_event_v2(
         _event(
             EventKind.TOOL_OUTPUT_DELTA,
@@ -225,11 +228,15 @@ def test_tool_output_delta_renders_latest_ten_lines(recording_console):
 
     lines = recording_console.render_lines(events_module._render_tool_output_window(window))
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
-    assert len(lines) == 10
-    assert "tool · bash · output · latest 10 lines" in rendered
-    assert "... earlier output omitted" in rendered
-    assert "line 5" not in rendered
-    assert "line 6" in rendered
+    # head + ⎿ branch (omitted notice + 4 output lines); no blank line, no │ rail.
+    # The omitted notice is extra chrome, not one of the 4 body lines: the head
+    # promises "latest 4 lines" and exactly 4 output lines are shown.
+    assert len(lines) == 6
+    assert "Bash · output · latest 4 lines" in rendered
+    assert "⎿ ... earlier output omitted" in rendered
+    assert "│" not in rendered
+    assert "line 8" not in rendered
+    assert "line 9" in rendered
     assert "line 12" in rendered
 
 
@@ -280,12 +287,244 @@ def test_streamed_tool_completion_does_not_repeat_full_output(recording_console)
     )
 
     out = recording_console.export_text()
-    assert "tool · bash · ok · exit 0 · 12ms" in out
-    assert "tool · bash · output\n  \n  ▎ hello" in out
+    # The completion is ONE merged block: exit + duration on the command head,
+    # command above the streamed tail, no separate `Bash · output` neighbor.
+    assert "Bash · exit 0 · 12ms" in out
+    assert "echo hello" in out
+    assert "⎿ hello" in out
+    assert "│" not in out
+    assert "Bash · output" not in out
     assert "latest 10 lines" not in out
-    assert "hello" in out
-    assert out.count("hello") == 1
+    assert out.count("Bash") == 1
+    # Command and streamed tail each show once (the command contains "hello" too).
+    assert out.count("hello") == 2
     assert "invocation:invocation_1" not in events_module._tool_output_windows
+
+
+def test_streamed_tool_completion_failure_stays_loud_in_merged_head(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_2",
+            tool_call_id="call_2",
+            stream="stdout",
+            text="boom\n",
+            sequence=1,
+        )
+    )
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_2",
+            tool_call_id="call_2",
+            arguments={"command": "false"},
+            status="ok",
+            text="boom\n[exit code: 1]",
+            duration_ms=5,
+        )
+    )
+    out = recording_console.export_text()
+    # A non-zero exit folded into the merged head reads as "error", never "ok".
+    assert "Bash · error · exit 1 · 5ms" in out
+    assert "false" in out
+    assert "⎿ boom" in out
+    assert "│" not in out
+    assert out.count("Bash") == 1
+
+
+def _bullet_triplet(console):
+    for seg in console._record_buffer:
+        if seg.text.strip() == "⏺" and seg.style is not None and seg.style.color is not None:
+            return seg.style.color.triplet
+    return None
+
+
+def _complete_bash(command: str, text: str) -> None:
+    args = {"command": command}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments=args))
+    on_event_v2(
+        _event(EventKind.TOOL_CALL_COMPLETED, node_id="tools", name="bash", arguments=args, status="ok", text=text)
+    )
+
+
+def test_bash_success_renders_green_bullet(recording_console):
+    from austere.tui.theme import PALETTE
+
+    _complete_bash("make", "done\n[exit code: 0]")
+    triplet = _bullet_triplet(recording_console)
+    # A successful command commits a green ⏺ in the far-left gutter of the head.
+    assert triplet is not None
+    assert triplet.hex == PALETTE["success"]
+
+
+def test_bash_failure_renders_red_bullet(recording_console):
+    from austere.tui.theme import PALETTE
+
+    _complete_bash("false", "boom\n[exit code: 1]")
+    triplet = _bullet_triplet(recording_console)
+    # A non-zero exit commits a red ⏺ — the exit signal is scannable at a glance.
+    assert triplet is not None
+    assert triplet.hex == PALETTE["danger"]
+
+
+def test_streamed_and_nonstreamed_command_wrap_identically(recording_console):
+    # Regression: the streamed path once reserved 4 columns for the command
+    # (the ⎿ branch width) while the non-streamed path reserved 2, so the same
+    # command wrapped differently depending on whether output streamed. Both
+    # must now render the command through the same Padding(left=2) layout.
+    from austere.tui.tool_renderers import ToolRenderContext, get_renderer
+
+    recording_console.width = 20
+    command = "x" * 27
+    ctx = ToolRenderContext(
+        name="bash", status="ok", result_text="out\n[exit code: 0]", arguments={"command": command}
+    )
+    renderer = get_renderer("bash")
+    head, ok = renderer.execution_result_head(ctx)
+
+    def _command_lines(renderable):
+        text = "".join(
+            "".join(seg.text for seg in line) + "\n"
+            for line in recording_console.render_lines(renderable, pad=False)
+        )
+        lines = [line.rstrip() for line in text.splitlines()]
+        head_i = next(i for i, line in enumerate(lines) if "Bash" in line)
+        branch_i = next(i for i, line in enumerate(lines) if "⎿" in line)
+        return [line for line in lines[head_i + 1 : branch_i] if line.strip()]
+
+    window = events_module._ToolOutputWindow(name="bash", lines=[("stdout", "out")])
+    streamed = events_module._ToolOutputRenderable(
+        window, ok=ok, head=head, command_body=renderer.execution_command_body(ctx)
+    )
+    non_streamed = renderer.render_merged_result(ctx)
+
+    assert _command_lines(streamed) == _command_lines(non_streamed)
+    # The 27-char command does wrap at this width — the point is both agree.
+    assert len(_command_lines(streamed)) == 2
+
+
+def test_enter_plan_mode_commits_one_block_with_green_bullet(recording_console):
+    from austere.tui.theme import PALETTE
+
+    args = {"task": "重构 TUI 渲染层"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="enter_plan_mode", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="enter_plan_mode",
+            arguments=args,
+            status="ok",
+            text="Entered plan mode.",
+        )
+    )
+    out = recording_console.export_text(clear=False)
+    # Single merged block: `⏺ EnterPlanMode` head + the task under a ⎿ branch —
+    # the call block is suppressed and the old `▎ … entering plan mode` marker is
+    # gone.
+    assert out.count("EnterPlanMode") == 1
+    assert "⎿ 重构 TUI 渲染层" in out
+    assert "entering plan mode" not in out
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
+
+
+def test_web_search_commits_one_block_with_green_bullet(recording_console):
+    from austere.tui.theme import PALETTE
+
+    args = {"query": "latest news", "max_results": 10}
+    text = "[Answer]\nX.\n\n[Results]\n1. First\n   URL: https://example.com/1"
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="web_search", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED, node_id="tools", name="web_search", arguments=args, status="ok", text=text
+        )
+    )
+    out = recording_console.export_text(clear=False)
+    # Single merged block: query in the head, green ⏺ bullet, ⎿ output, no │.
+    assert out.count("WebSearch") == 1
+    assert 'WebSearch · "latest news"' in out
+    assert "⎿" in out
+    assert "│" not in out
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
+
+
+def test_web_search_shows_and_clears_live_shimmer(recording_console):
+    import austere.tui.display as v2_display
+
+    args = {"query": "latest news"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="web_search", arguments=args))
+    view = v2_display.get_display().web_activity_view()
+    assert view is not None
+    assert view.label == 'Searching · "latest news"'
+
+    on_event_v2(
+        _event(EventKind.TOOL_CALL_COMPLETED, node_id="tools", name="web_search", arguments=args, status="ok", text="")
+    )
+    assert v2_display.get_display().web_activity_view() is None
+
+
+def test_web_fetch_live_shimmer_shows_domain(recording_console):
+    import austere.tui.display as v2_display
+
+    args = {"url": "https://www.example.com/docs/page"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="web_fetch", arguments=args))
+    assert v2_display.get_display().web_activity_view().label == "Fetching · www.example.com"
+    on_event_v2(_event(EventKind.TOOL_DENIED, node_id="tools", name="web_fetch", arguments=args, reason="denied"))
+    assert v2_display.get_display().web_activity_view() is None
+
+
+def test_tool_invocation_unknown_names_target_file(recording_console):
+    # A crashed auto-approved write drops its call block; the unknown-after-crash
+    # line must still name which file may be partially written.
+    on_event_v2(
+        _event(
+            EventKind.TOOL_INVOCATION_UNKNOWN,
+            node_id="tools",
+            name="write_file",
+            arguments={"file_path": "/ws/important.py", "content": "x" * 999},
+            risk="writes_fs",
+            reason="tool may have executed, but the result was not persisted before the crash",
+        )
+    )
+    out = recording_console.export_text()
+    assert "Write · /ws/important.py · unknown after crash · writes_fs" in out
+    assert "retried" in out
+    # The full content is not dumped into the audit line.
+    assert "xxxx" not in out
+
+
+def test_tool_invocation_unknown_names_command_for_shell(recording_console):
+    on_event_v2(
+        _event(
+            EventKind.TOOL_INVOCATION_UNKNOWN,
+            node_id="tools",
+            name="bash",
+            arguments={"command": "rm -rf build && make"},
+            risk="runs_code",
+            reason="tool may have executed, but the result was not persisted before the crash",
+        )
+    )
+    out = recording_console.export_text()
+    assert "Bash · rm -rf build && make · unknown after crash · runs_code" in out
+
+
+def test_tool_invocation_unknown_without_arguments_stays_bare(recording_console):
+    # Legacy events with no arguments still render (no identifier segment).
+    on_event_v2(
+        _event(
+            EventKind.TOOL_INVOCATION_UNKNOWN,
+            node_id="tools",
+            name="write_file",
+            risk="writes_fs",
+            reason="tool result is unknown",
+        )
+    )
+    out = recording_console.export_text()
+    assert "Write · unknown after crash · writes_fs" in out
 
 
 def test_tool_output_rendered_box_caps_wrapped_visual_lines(recording_console):
@@ -294,9 +533,11 @@ def test_tool_output_rendered_box_caps_wrapped_visual_lines(recording_console):
     lines = recording_console.render_lines(events_module._render_tool_output_window(window))
     rendered = "\n".join("".join(segment.text for segment in line) for line in lines)
 
-    assert len(lines) == 10
-    assert "tool · bash · output · latest 10 lines" in rendered
-    assert "... earlier output omitted" in rendered
+    # head + ⎿ omitted notice + 4 wrapped body lines = 6 total (no blank, no │).
+    assert len(lines) == 6
+    assert "Bash · output · latest 4 lines" in rendered
+    assert "⎿ ... earlier output omitted" in rendered
+    assert "│" not in rendered
 
 
 def test_tool_output_rendering_reads_from_tail(recording_console, monkeypatch):
@@ -349,13 +590,13 @@ def test_tool_output_delta_updates_live_without_scrollback_blocks(recording_cons
     assert window.lines == [("stdout", "one"), ("stdout", "two")]
 
 
-def test_read_only_tool_batch_is_summarized_on_node_completed(recording_console):
+def test_read_only_tool_batch_is_summarized_as_2b(recording_console):
     calls = [
         ("list_directory", {"path": "/Users/me/project", "depth": 3}, "."),
         ("read_file", {"file_path": "/Users/me/project/benchmark.cpp"}, "bench"),
         ("read_file", {"file_path": "/Users/me/project/mergesort.cpp"}, "merge"),
-        ("read_file", {"file_path": "/Users/me/project/quicksort.cpp"}, "quick"),
-        ("read_file", {"file_path": "/Users/me/project/shuffle.cpp"}, "shuffle"),
+        ("read_file", {"file_path": "/Users/me/project/quicksort_benchmark.cpp"}, "quick"),
+        ("read_file", {"file_path": "/Users/me/project/shuffle_benchmark.cpp"}, "shuffle"),
     ]
     for name, arguments, text in calls:
         on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
@@ -369,22 +610,22 @@ def test_read_only_tool_batch_is_summarized_on_node_completed(recording_console)
                 text=text,
             )
         )
-    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
-    assert "tools · list_directory · /Users/me/project/ · depth 3" in out
-    assert "tools · read_file ×4 · /Users/me/project/ · benchmark.cpp, mergesort.cpp" in out
-    # An over-wide summary line is cropped with an ellipsis instead of wrapping.
-    read_file_line = next(line for line in out.splitlines() if "read_file ×4" in line)
-    assert read_file_line.endswith("…")
-    assert out.count("tool · read_file") == 0
-    assert "read-only" not in out  # no header line anymore
+    # Committed scroll line is the "2b" tally — one chip per tool type in
+    # first-appearance order with the operand noun, no path/file detail (that
+    # lived only in the live overlay while the batch ran).
+    assert "Listed 1 dir · Read 4 files" in out
+    assert "benchmark.cpp" not in out
+    assert "/Users/me/project" not in out
+    assert "read-only" not in out  # no header line
     assert "├─" not in out and "└─" not in out
-    assert "▎" not in out
+    assert "│" not in out
 
 
-def test_single_read_only_call_uses_same_compact_line(recording_console):
-    """紧凑观感不依赖模型的调用节奏:逐个调用(thinking 触发 flush)也走一行摘要。"""
+def test_single_read_only_call_uses_same_2b_line(recording_console):
+    """紧凑观感不依赖模型的调用节奏:单次调用也走同样的 2b 语法 `Search 1`。"""
     args = {"path": "austere/tui", "pattern": "safety_review"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="rg", arguments=args))
     on_event_v2(
@@ -397,46 +638,158 @@ def test_single_read_only_call_uses_same_compact_line(recording_console):
             text="match",
         )
     )
-    on_event_v2(_event(EventKind.THINKING_DELTA, text="narrowing down"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
-    assert "tools · search · austere/tui/ · safety_review" in out
-    assert "pattern:" not in out
-    assert "▎" not in out
+    assert "Searched 1 pattern" in out
+    assert "safety_review" not in out  # pattern detail stays out of scroll
+    assert "│" not in out
 
 
-def test_read_only_tool_batch_prefers_display_arguments(recording_console):
-    raw_path = "/tmp/runs/run_1/tool_outputs/bash-output.txt"
-    display_path = "austere://tool-output/bash-output.txt"
-    arguments = {"file_path": raw_path}
-    display_arguments = {"file_path": display_path}
-
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_STARTED,
-            node_id="tools",
-            name="read_file",
-            arguments=arguments,
-            display_arguments=display_arguments,
+def test_thinking_delta_does_not_seal_read_only_batch(recording_console):
+    """隐形推理不封口:两次读之间只夹 thinking,应合并成一条 2b,由后续真实事件封口。"""
+    for path in ("/repo/a.py", "/repo/b.py"):
+        args = {"file_path": path}
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name="read_file",
+                arguments=args,
+                status="ok",
+                text="ok",
+            )
         )
+        on_event_v2(_event(EventKind.THINKING_DELTA, text="pondering"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
+
+    out = recording_console.export_text()
+    # One merged line for both reads — not two separate `Read 1` lines.
+    assert "Read 2 files" in out
+    assert out.count("Read ") == 1
+
+
+def test_node_boundaries_do_not_seal_read_only_batch(recording_console):
+    """Two read-only tools in SEPARATE ReAct rounds (llm→tools boundaries
+    between) must fold into one 2b line, not commit once per round. With
+    per-subcommand git labels this is one line carrying both chips, not two."""
+    for name in ("git_diff", "git_status"):
+        on_event_v2(_event(EventKind.NODE_STARTED, node_id="llm"))
+        on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="llm"))
+        on_event_v2(_event(EventKind.NODE_STARTED, node_id="tools"))
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments={}))
+        on_event_v2(
+            _event(EventKind.TOOL_CALL_COMPLETED, node_id="tools", name=name, arguments={}, status="ok", text="ok")
+        )
+        on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
+
+    out = recording_console.export_text()
+    git_lines = [line for line in out.splitlines() if "Git" in line]
+    assert len(git_lines) == 1
+    assert "Ran GitDiff 1 command" in git_lines[0]
+    assert "Ran GitStatus 1 command" in git_lines[0]
+
+
+def test_read_only_current_line_prefers_display_arguments():
+    # The live overlay's detail line prefers display_arguments (e.g. an
+    # austere:// resource URI) over the raw on-disk path.
+    entry = events_module._ReadOnlyToolCall(
+        name="read_file",
+        arguments={"file_path": "/tmp/runs/run_1/tool_outputs/bash-output.txt"},
+        display_arguments={"file_path": "austere://tool-output/bash-output.txt"},
     )
+    line = events_module._read_only_current_line(entry)
+    assert "austere://tool-output/" in line
+    assert "bash-output.txt" in line
+    assert "/tmp/runs/run_1/tool_outputs" not in line
+
+
+def test_read_only_start_sets_live_overlay_and_seal_clears_it(recording_console):
+    from austere.tui.display import get_display
+
+    args = {"file_path": "/repo/x.py"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+    on_event_v2(
+        _event(EventKind.TOOL_CALL_COMPLETED, node_id="tools", name="read_file", arguments=args, status="ok", text="ok")
+    )
+
+    # Overlay is set on the read and survives its (hide()-calling) completion.
+    view = get_display().read_batch_view()
+    assert view is not None
+    assert view.summary == (("Read", 1),)
+    assert len(view.recent) == 1
+    assert "x.py" in view.recent[0]
+    assert view.overflow == 0
+
+    # Sealing the batch (here: turn end) drops the overlay.
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
+    assert get_display().read_batch_view() is None
+
+
+def test_read_batch_overlay_shows_latest_two_ops_and_overflow(recording_console):
+    from austere.tui.display import get_display
+
+    for i in range(5):
+        args = {"file_path": f"/f{i}.py"}
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+        on_event_v2(
+            _event(
+                EventKind.TOOL_CALL_COMPLETED,
+                node_id="tools",
+                name="read_file",
+                arguments=args,
+                status="ok",
+                text="ok",
+            )
+        )
+
+    view = get_display().read_batch_view()
+    assert view is not None
+    assert view.summary == (("Read", 5),)
+    # Only the latest two ops in detail, oldest→newest.
+    assert len(view.recent) == 2
+    assert "f3.py" in view.recent[0]
+    assert "f4.py" in view.recent[1]
+    # The 3 earlier ops are folded into the tally, surfaced as "+3 more".
+    assert view.overflow == 3
+
+
+def test_failed_lone_read_clears_live_overlay(recording_console):
+    """A failed read is the only entry: it pops itself, then flushes an already
+    empty batch. The overlay must still clear — not linger after the error."""
+    from austere.tui.display import get_display
+
+    args = {"file_path": "/missing.py"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+    assert get_display().read_batch_view() is not None
     on_event_v2(
         _event(
             EventKind.TOOL_CALL_COMPLETED,
             node_id="tools",
             name="read_file",
-            arguments=arguments,
-            display_arguments=display_arguments,
-            status="ok",
-            text="contents",
+            arguments=args,
+            status="error",
+            text="no such file",
         )
     )
-    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
 
-    out = recording_console.export_text()
-    assert "austere://tool-output/" in out
-    assert "bash-output.txt" in out
-    assert "/tmp/runs/run_1/tool_outputs" not in out
+    assert get_display().read_batch_view() is None
+    assert "no such file" in recording_console.export_text()
+
+
+def test_denied_lone_read_clears_live_overlay(recording_console):
+    from austere.tui.display import get_display
+
+    args = {"file_path": "/secret.txt"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+    assert get_display().read_batch_view() is not None
+    on_event_v2(
+        _event(EventKind.TOOL_DENIED, node_id="tools", name="read_file", arguments=args, reason="policy denied")
+    )
+
+    assert get_display().read_batch_view() is None
 
 
 def test_read_only_tool_error_flushes_prior_batch_and_renders_error(recording_console):
@@ -470,8 +823,11 @@ def test_read_only_tool_error_flushes_prior_batch_and_renders_error(recording_co
     )
 
     out = recording_console.export_text()
-    assert "tools · read_file ×2 · /repo/ · a.py, b.py" in out
-    assert "tool · read_file · /repo/missing.py" in out
+    # Prior ok reads commit as a 2b tally (no filenames); the failed read still
+    # renders its own detailed call + error block.
+    assert "Read 2" in out
+    assert "a.py" not in out
+    assert "missing.py" in out
     assert "no such file" in out
 
 
@@ -493,19 +849,19 @@ def test_non_read_only_tool_start_flushes_pending_read_only_batch(recording_cons
         _event(
             EventKind.TOOL_CALL_STARTED,
             node_id="tools",
-            name="write_file",
-            arguments={"file_path": "x.py"},
+            name="calculator",
+            arguments={"expression": "6*7"},
         )
     )
-    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="write_file"))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="calculator"))
 
     out = recording_console.export_text()
-    batch_line = "tools · read_file ×2 · /repo/ · a.py, b.py"
+    batch_line = "Read 2"
     assert batch_line in out
-    assert out.index(batch_line) < out.index("tool · write_file · x.py")
+    assert out.index(batch_line) < out.index("Calculator · 6*7")
 
 
-def test_read_only_tool_batch_groups_mixed_roots_and_parameters(recording_console):
+def test_read_only_tool_batch_tallies_mixed_tool_types(recording_console):
     calls = [
         ("grep", {"path": "src", "pattern": "TODO"}, "src/app.py:1:TODO"),
         ("find_files", {"path": "tests", "include": "*.py"}, "tests/test_app.py"),
@@ -525,35 +881,51 @@ def test_read_only_tool_batch_groups_mixed_roots_and_parameters(recording_consol
                 text=text,
             )
         )
-    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
-    assert "tools · search · src/ · TODO" in out
-    assert "tools · file_info ×2 · src/ · app.py, config.py" in out
-    assert "tools · find_files · tests/ · *.py" in out
-    assert "tools · list_directory · doc/" in out
+    # One chip per tool type, first-appearance order; grep→Search, file_info→FileInfo.
+    assert "Searched 1 pattern · Found 1 glob · Listed 1 dir · Inspected 2 files" in out
+    assert "TODO" not in out
+    assert "app.py" not in out
 
 
-def test_read_only_batch_relativizes_roots_under_cwd(recording_console, monkeypatch):
-    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: "/repo")
-    for path in ("/repo/src/a.py", "/repo/src/b.py"):
-        args = {"file_path": path}
-        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
+def test_read_only_git_batch_keeps_subcommand_labels(recording_console):
+    calls = [
+        ("git_status", {}, "clean"),
+        ("git_log", {"max_count": 5}, "log"),
+        ("git_diff", {"staged": True}, "diff"),
+    ]
+    for name, arguments, text in calls:
+        on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name=name, arguments=arguments))
         on_event_v2(
             _event(
                 EventKind.TOOL_CALL_COMPLETED,
                 node_id="tools",
-                name="read_file",
-                arguments=args,
+                name=name,
+                arguments=arguments,
                 status="ok",
-                text="ok",
+                text=text,
             )
         )
-    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
     out = recording_console.export_text()
-    assert "tools · read_file ×2 · src/ · a.py, b.py" in out
-    assert "/repo" not in out
+    # Each git subcommand keeps its own chip (first-appearance order), counted as
+    # commands; no raw lowercase token leaks.
+    assert "Ran GitStatus 1 command · Ran GitLog 1 command · Ran GitDiff 1 command" in out
+    assert "git · status" not in out
+
+
+def test_read_only_current_line_relativizes_root_under_cwd(monkeypatch):
+    # The overlay detail line relativizes an absolute root against cwd.
+    monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: "/repo")
+    entry = events_module._ReadOnlyToolCall(
+        name="read_file", arguments={"file_path": "/repo/src/a.py"}, display_arguments={}
+    )
+    line = events_module._read_only_current_line(entry)
+    assert line == "Reading · src/ · a.py"
+    assert "/repo" not in line
 
 
 def test_shorten_display_path_does_not_match_sibling_prefix(monkeypatch):
@@ -586,27 +958,16 @@ def test_shorten_display_path_relativizes_home(monkeypatch):
     assert events_module._shorten_display_path("/home/me") == "~"
 
 
-def test_read_only_batch_normalizes_windows_display_separators(recording_console, monkeypatch):
+def test_read_only_current_line_normalizes_windows_display_separators(monkeypatch):
     monkeypatch.setattr("austere.tui.events.os.sep", "\\")
     monkeypatch.setattr("austere.tui.events.os.altsep", "/")
     monkeypatch.setattr("austere.tui.events.os.getcwd", lambda: r"C:\repo")
-    args = {"file_path": r"C:\repo\austere\tui\events.py"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args))
-    on_event_v2(
-        _event(
-            EventKind.TOOL_CALL_COMPLETED,
-            node_id="tools",
-            name="read_file",
-            arguments=args,
-            status="ok",
-            text="ok",
-        )
+    entry = events_module._ReadOnlyToolCall(
+        name="read_file", arguments={"file_path": r"C:\repo\austere\tui\events.py"}, display_arguments={}
     )
-    on_event_v2(_event(EventKind.NODE_COMPLETED, node_id="tools"))
-
-    out = recording_console.export_text()
-    assert "tools · read_file · austere/tui/ · events.py" in out
-    assert "austere\\tui/" not in out
+    line = events_module._read_only_current_line(entry)
+    assert line == "Reading · austere/tui/ · events.py"
+    assert "\\" not in line
 
 
 def test_relative_display_suffix_uses_platform_separators(monkeypatch):
@@ -655,7 +1016,7 @@ def test_tool_call_completed_renders_write_file_path(recording_console):
         )
     )
     out = recording_console.export_text()
-    assert "write_file" in out
+    assert "Write" in out
     assert "x.py" in out
     assert "?" not in out
 
@@ -675,7 +1036,7 @@ def test_write_file_completed_suppresses_content_after_approval(recording_consol
     )
 
     out = recording_console.export_text()
-    assert "write_file" in out
+    assert "Write" in out
     assert "x.py" in out
     assert "secret line" not in out
 
@@ -699,6 +1060,50 @@ def test_write_file_completed_without_approval_shows_full_content(recording_cons
     assert "more line(s)" not in out
 
 
+def test_exit_plan_mode_completed_suppresses_plan_after_approval(recording_console):
+    # The plan review panel already displayed the plan; the approved
+    # completion collapses to a line, without a "?" placeholder for the
+    # file_path argument this tool does not have.
+    suppress_next_write_result_detail("exit_plan_mode", {})
+
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="exit_plan_mode",
+            arguments={},
+            status="ok",
+            text="The approved plan is saved at austere://plans/plan-fix.md",
+            display_metadata={"plan_document": "# Plan\n1. Read config\n2. Call API\n"},
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "ExitPlanMode" in out
+    assert "Read config" not in out
+    assert "?" not in out
+
+
+def test_exit_plan_mode_completed_without_approval_renders_plan(recording_console):
+    # Auto approval never opens a review panel, so the completion is the
+    # user's only view of the approved plan.
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            name="exit_plan_mode",
+            arguments={},
+            status="ok",
+            text="The approved plan is saved at austere://plans/plan-fix.md",
+            display_metadata={"plan_document": "# Plan\n1. Read config\n2. Call API\n"},
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "plan approved" in out
+    assert "austere://plans/plan-fix.md" in out
+    assert "Read config" in out
+    assert "Call API" in out
+
+
 def test_update_file_completed_suppresses_diff_after_approval_preview(recording_console):
     arguments = {"file_path": "x.py", "old_string": "old", "new_string": "new"}
     suppress_next_write_result_detail("update_file", arguments)
@@ -709,12 +1114,13 @@ def test_update_file_completed_suppresses_diff_after_approval_preview(recording_
             name="update_file",
             arguments=arguments,
             status="ok",
-            text="Successfully updated x.py: 3 -> 3 chars\n--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new",
+            text=_UPDATE_SUMMARY,
+            display_diff=_UPDATE_DIFF,
         )
     )
 
     out = recording_console.export_text()
-    assert "update_file" in out
+    assert "Update" in out
     assert "x.py" in out
     assert "- old" not in out
     assert "+ new" not in out
@@ -722,7 +1128,6 @@ def test_update_file_completed_suppresses_diff_after_approval_preview(recording_
 
 def test_update_file_completed_suppression_is_consumed_once(recording_console):
     arguments = {"file_path": "x.py", "old_string": "old", "new_string": "new"}
-    result_text = "Successfully updated x.py: 3 -> 3 chars\n--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new"
     suppress_next_write_result_detail("update_file", arguments)
 
     on_event_v2(
@@ -731,7 +1136,8 @@ def test_update_file_completed_suppression_is_consumed_once(recording_console):
             name="update_file",
             arguments=arguments,
             status="ok",
-            text=result_text,
+            text=_UPDATE_SUMMARY,
+            display_diff=_UPDATE_DIFF,
         )
     )
     recording_console.export_text(clear=True)
@@ -741,7 +1147,8 @@ def test_update_file_completed_suppression_is_consumed_once(recording_console):
             name="update_file",
             arguments=arguments,
             status="ok",
-            text=result_text,
+            text=_UPDATE_SUMMARY,
+            display_diff=_UPDATE_DIFF,
         )
     )
 
@@ -761,7 +1168,8 @@ def test_update_file_completed_suppression_resets_for_replay(recording_console):
             name="update_file",
             arguments=arguments,
             status="ok",
-            text="Successfully updated x.py: 3 -> 3 chars\n--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new",
+            text=_UPDATE_SUMMARY,
+            display_diff=_UPDATE_DIFF,
         )
     )
 
@@ -790,7 +1198,6 @@ def test_update_file_completed_error_ignores_suppression(recording_console):
 
 def test_update_file_completed_error_consumes_suppression(recording_console):
     arguments = {"file_path": "x.py", "old_string": "old", "new_string": "new"}
-    result_text = "Successfully updated x.py: 3 -> 3 chars\n--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new"
     suppress_next_write_result_detail("update_file", arguments)
 
     on_event_v2(
@@ -809,7 +1216,8 @@ def test_update_file_completed_error_consumes_suppression(recording_console):
             name="update_file",
             arguments=arguments,
             status="ok",
-            text=result_text,
+            text=_UPDATE_SUMMARY,
+            display_diff=_UPDATE_DIFF,
         )
     )
 
@@ -831,22 +1239,52 @@ def test_tool_denied_renders_warning(recording_console):
     assert "user denied" in out
 
 
+def test_ask_user_question_denied_renders_red_bullet_and_reason_branch(recording_console):
+    from austere.tui.theme import PALETTE
+
+    on_event_v2(
+        _event(
+            EventKind.TOOL_DENIED,
+            node_id="tools",
+            name="ask_user_question",
+            arguments={"questions": [{"id": "q1", "question": "?"}]},
+            text="User did not answer tool 'ask_user_question'. Feedback from user: user question canceled",
+        )
+    )
+    triplet = _bullet_triplet(recording_console)
+    out = recording_console.export_text()
+    # A canceled question mirrors the success block: a red ⏺ head with the
+    # reason on its own ⎿ line (not the generic "· denied ·" one-liner).
+    assert triplet is not None and triplet.hex == PALETTE["danger"]
+    assert "AskUserQuestion" in out
+    assert "⎿" in out
+    assert "user question canceled" in out
+
+
 def test_policy_decided_allow_is_silent(recording_console):
     on_event_v2(_event(EventKind.POLICY_DECIDED, decision="allow", name="read_file"))
     assert recording_console.export_text() == ""
 
 
-def test_policy_decided_deny_renders(recording_console):
+@pytest.mark.parametrize(
+    ("name", "display_name"),
+    [
+        ("dangerous_tool", "dangerous_tool"),
+        ("write_file", "Write"),
+        ("Write", "Write (external)"),
+    ],
+)
+def test_policy_decided_deny_renders_unambiguous_display_name(recording_console, name, display_name):
     on_event_v2(
         _event(
             EventKind.POLICY_DECIDED,
             decision="deny",
-            name="dangerous_tool",
+            name=name,
             reason="blocked by policy",
         )
     )
     out = recording_console.export_text()
-    assert "policy denied" in out
+    assert f"policy · {display_name} · policy denied" in out
     assert "blocked by policy" in out
 
 
@@ -865,19 +1303,47 @@ def test_policy_decided_require_approval_is_silent(recording_console):
     assert recording_console.export_text() == ""
 
 
-def test_policy_decided_auto_approved_renders_short_status(recording_console):
+def test_policy_decided_auto_approved_holds_execution_call_for_merged_block(recording_console):
+    # Auto-approved bash: the call block stays held through the run (the
+    # command lives in the live toolbar) and the completion prints one merged
+    # block — no "auto approved" ceremony anywhere.
+    args = {"command": "ls", "description": "list"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments=args))
     on_event_v2(
         _event(
             EventKind.POLICY_DECIDED,
+            node_id="tools",
             decision="require_approval",
-            name="write_file",
+            name="bash",
             auto_approved=True,
             approval_mode="fs_auto",
             reason="state changes and code execution need approval",
         )
     )
+    # Nothing reaches scrollback while the command runs; the toolbar carries it.
+    assert recording_console.export_text() == ""
+    display = v2_display.get_display()
+    assert display.mode == "tool_output"
+    tail = display.tool_tail()
+    assert tail is not None
+    assert tail.command == "ls"
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash",
+            arguments=args,
+            status="ok",
+            text="a.txt\n[exit code: 0]",
+        )
+    )
     out = recording_console.export_text()
-    assert "policy · write_file · auto approved · fs auto" in out
+    assert "Bash · exit 0" in out
+    assert "ls" in out
+    assert "⎿ a.txt" in out
+    assert "│" not in out
+    assert out.count("Bash") == 1
+    assert "auto approved" not in out
     assert "review required" not in out
     assert "state changes and code execution need approval" not in out
 
@@ -900,7 +1366,7 @@ def test_policy_decided_pending_safety_review_sets_spinner_status_not_scrollback
     status = v2_display.get_display().status_line()
     assert status is not None
     assert status.kind == "safety_review"
-    assert status.label == "safety · bash"
+    assert status.label == "safety · Bash"
 
 
 def test_safe_by_review_event_sequence_never_prints_review_required(recording_console):
@@ -927,13 +1393,13 @@ def test_safe_by_review_event_sequence_never_prints_review_required(recording_co
         )
     )
     out = recording_console.export_text()
-    assert "safety · bash · safe · auto approved · mini-model" in out
+    assert "safety · Bash · safe · mini-model" in out
     assert "review required" not in out
     # Verdict clears the transient spinner status.
     assert v2_display.get_display().status_line() is None
 
 
-def test_safety_reviewed_safe_renders_auto_approved_line(recording_console):
+def test_safety_reviewed_safe_renders_safe_line(recording_console):
     on_event_v2(
         _event(
             EventKind.SAFETY_REVIEWED,
@@ -945,7 +1411,7 @@ def test_safety_reviewed_safe_renders_auto_approved_line(recording_console):
         )
     )
     out = recording_console.export_text()
-    assert "safety · bash · safe · auto approved · mini-model" in out
+    assert "safety · Bash · safe · mini-model" in out
 
 
 def test_safety_verdict_line_packs_against_tool_head(recording_console):
@@ -1010,16 +1476,6 @@ def test_node_started_renders_for_compact(recording_console):
     out = recording_console.export_text()
     assert "compact" in out
     assert "summarizing" in out
-
-
-def test_node_started_renders_for_plan_enter(recording_console):
-    on_event_v2(_event(EventKind.NODE_STARTED, node_id="plan_enter"))
-    out = recording_console.export_text()
-    assert "▎ plan · entering plan mode" in out
-    assert "─" not in out  # quiet marker, not a full-width rule
-    lines = out.splitlines()
-    marker = next(i for i, line in enumerate(lines) if "entering plan mode" in line)
-    assert lines[marker + 1].strip() == ""  # blank before the plan tool lines
 
 
 def test_node_failed_renders_error(recording_console):
@@ -1098,7 +1554,10 @@ def test_reset_event_stream_clears_display(recording_console):
 # ── plan phase spacing ────────────────────────────────────────────────────────
 
 
-def test_plan_phase_tool_lines_pack_without_blank_lines(recording_console):
+def test_plan_phase_reads_fold_into_one_2b_line(recording_console):
+    # Plan-mode reads fold across rounds like normal mode: plan node boundaries
+    # (plan_draft) no longer seal the batch, so the whole read burst commits as
+    # one 2b line at turn end.
     on_event_v2(_event(EventKind.NODE_STARTED, node_id="plan_enter"))
     on_event_v2(_event(EventKind.NODE_STARTED, node_id="plan_draft"))
     args = {"path": "/ws", "depth": 2}
@@ -1113,7 +1572,7 @@ def test_plan_phase_tool_lines_pack_without_blank_lines(recording_console):
             text="ok",
         )
     )
-    on_event_v2(_event(EventKind.NODE_STARTED, node_id="plan_draft"))  # next round flushes
+    on_event_v2(_event(EventKind.NODE_STARTED, node_id="plan_draft"))
     for path in ("/ws/a.py", "/ws/b.py"):
         file_args = {"file_path": path}
         on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="plan_tools", name="read_file", arguments=file_args))
@@ -1127,48 +1586,46 @@ def test_plan_phase_tool_lines_pack_without_blank_lines(recording_console):
                 text="ok",
             )
         )
-    on_event_v2(_event(EventKind.NODE_STARTED, node_id="plan_review"))
+    on_event_v2(_event(EventKind.RUN_PAUSED, node_id="llm"))
 
-    lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
-    first = next(i for i, line in enumerate(lines) if "list_directory" in line)
-    second = next(i for i, line in enumerate(lines) if "read_file ×2" in line)
-    assert second == first + 1  # no blank line between plan-phase tool lines
+    out = recording_console.export_text()
+    assert "Listed 1 dir · Read 2 files" in out
 
 
 def test_compact_tool_lines_pack_in_normal_mode_too(recording_console):
-    # Round 1: one read-only call, flushed when the next llm round starts.
-    args_a = {"file_path": "/ws/a.py"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args_a))
+    # A read-only batch commits as one compact 2b line; a following compact tool
+    # line (here a non-read calculator, which seals the batch) packs against it
+    # with no blank separator.
+    read_args = {"file_path": "/ws/a.py"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=read_args))
     on_event_v2(
         _event(
             EventKind.TOOL_CALL_COMPLETED,
             node_id="tools",
             name="read_file",
-            arguments=args_a,
+            arguments=read_args,
             status="ok",
             text="ok",
         )
     )
-    on_event_v2(_event(EventKind.NODE_STARTED, node_id="llm"))
-    # Round 2: another read-only call with no streamed prose in between.
-    args_b = {"file_path": "/other/b.py"}
-    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="read_file", arguments=args_b))
+    calc_args = {"expression": "6*7"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="calculator", arguments=calc_args))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="calculator"))
     on_event_v2(
         _event(
             EventKind.TOOL_CALL_COMPLETED,
             node_id="tools",
-            name="read_file",
-            arguments=args_b,
+            name="calculator",
+            arguments=calc_args,
             status="ok",
-            text="ok",
+            text="42",
         )
     )
-    on_event_v2(_event(EventKind.NODE_STARTED, node_id="llm"))
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
-    first = next(i for i, line in enumerate(lines) if "a.py" in line)
-    second = next(i for i, line in enumerate(lines) if "b.py" in line)
-    assert second == first + 1  # no blank between consecutive tool summaries
+    first = next(i for i, line in enumerate(lines) if "Read 1 file" in line)
+    second = next(i for i, line in enumerate(lines) if "Calculator" in line)
+    assert second == first + 1  # no blank between consecutive compact tool lines
 
 
 def test_tool_line_then_text_keeps_single_blank_separator(recording_console):
@@ -1189,7 +1646,7 @@ def test_tool_line_then_text_keeps_single_blank_separator(recording_console):
     v2_display.get_display().hide()
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
-    tool_line = next(i for i, line in enumerate(lines) if "read_file" in line)
+    tool_line = next(i for i, line in enumerate(lines) if "Read" in line)
     text_line = next(i for i, line in enumerate(lines) if "看完了" in line)
     assert lines[tool_line + 1] == ""  # exactly one blank between tool and text
     assert text_line == tool_line + 2
@@ -1208,7 +1665,7 @@ def test_compact_tool_line_then_block_gets_a_blank(recording_console):
             text="ok",
         )
     )
-    # A bash call block (multi-line: head + command body) follows.
+    # A bash merged block (multi-line: head + command body) follows at completion.
     on_event_v2(
         _event(
             EventKind.TOOL_CALL_STARTED,
@@ -1218,15 +1675,25 @@ def test_compact_tool_line_then_block_gets_a_blank(recording_console):
         )
     )
     on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="bash"))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash",
+            arguments={"command": "make test"},
+            status="ok",
+            text="ok\n[exit code: 0]",
+        )
+    )
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
-    tool_line = next(i for i, line in enumerate(lines) if "read_file" in line)
-    bash_line = next(i for i, line in enumerate(lines) if "tool · bash" in line)
+    tool_line = next(i for i, line in enumerate(lines) if "Read" in line)
+    bash_line = next(i for i, line in enumerate(lines) if "Bash" in line)
     assert lines[tool_line + 1] == ""  # breathing room before the block
     assert bash_line == tool_line + 2
 
 
-def test_auto_approved_note_merges_into_deferred_call_head(recording_console):
+def test_auto_approved_write_renders_single_head_not_duplicate(recording_console):
     args = {"file_path": "x.py", "content": "body"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="write_file", arguments=args))
     assert recording_console.export_text() == ""
@@ -1240,8 +1707,22 @@ def test_auto_approved_note_merges_into_deferred_call_head(recording_console):
             approval_mode="fs_auto",
         )
     )
+    # Auto-approval is silent: the duplicate pre-execution call head is discarded.
+    assert recording_console.export_text() == ""
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="write_file",
+            arguments=args,
+            status="ok",
+            text="wrote",
+        )
+    )
     out = recording_console.export_text()
-    assert "tool · write_file · x.py · auto approved · fs auto" in out
+    # Exactly one head + content, no duplicate line and no "auto approved" ceremony.
+    assert out.count("Write · x.py") == 1
+    assert "auto approved" not in out
     assert "policy ·" not in out
 
 
@@ -1271,14 +1752,37 @@ def test_safe_verdict_merges_into_deferred_call_head(recording_console):
             model="mini-model",
         )
     )
+    # Still held through the run: the verdict rides the merged completion head.
+    assert recording_console.export_text() == ""
+    display = v2_display.get_display()
+    assert display.mode == "tool_output"
+    tail = display.tool_tail()
+    assert tail is not None
+    assert tail.command == "uv run pytest -q"
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash",
+            arguments=args,
+            status="ok",
+            text="all passed\n[exit code: 0]",
+        )
+    )
     out = recording_console.export_text()
-    head_line = next(line for line in out.splitlines() if "tool · bash" in line)
-    assert "safe · auto approved · mini-model" in head_line
-    assert "safety · bash" not in out
+    head_line = next(line for line in out.splitlines() if "Bash" in line)
+    assert "safe · mini-model" in head_line
+    assert "exit 0" in head_line
+    assert head_line.index("safe · mini-model") < head_line.index("exit 0")
+    assert "auto approved" not in head_line
+    assert "safety · Bash" not in out
     assert "uv run pytest -q" in out
 
 
-def test_deferred_call_block_flushes_before_result_without_policy_event(recording_console):
+def test_completion_without_policy_event_renders_one_merged_block(recording_console):
+    # Replay/degenerate paths (no POLICY_DECIDED): the held call block is
+    # superseded by the merged completion — command + output in one block,
+    # exit on the head, never a duplicate call head.
     args = {"command": "make", "description": "build"}
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments=args))
     on_event_v2(
@@ -1292,7 +1796,121 @@ def test_deferred_call_block_flushes_before_result_without_policy_event(recordin
         )
     )
     out = recording_console.export_text()
-    assert out.index("make") < out.index("exit 0")
+    assert out.count("Bash") == 1
+    assert "exit 0" in out
+    assert "make" in out
+    assert "⎿ done" in out
+    assert "│" not in out
+    assert out.index("make") < out.index("done")
+
+
+def test_background_companion_tools_render_one_block_per_call(recording_console):
+    # bash_output/bash_kill call and result blocks both lead with the task id;
+    # the held call block is superseded by the completion so each call is ONE
+    # compact block: `BashOutput · <task_id>` head + result body.
+    args = {"task_id": "463e2a44f0b6"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash_output", arguments=args))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="bash_output"))
+    # Held through the (fast) read: nothing printed at authorization.
+    assert recording_console.export_text() == ""
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash_output",
+            arguments=args,
+            status="ok",
+            text="status: running\noutput:\nINFO: 127.0.0.1 GET /api 200 OK",
+        )
+    )
+    out = recording_console.export_text()
+    assert "BashOutput · 463e2a44f0b6" in out
+    assert "⎿ status: running" in out
+    assert "│" not in out
+    assert out.count("BashOutput") == 1
+    assert "task_id:" not in out
+
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash_kill", arguments=args))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="bash_kill"))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash_kill",
+            arguments=args,
+            status="ok",
+            text="[killed background task '463e2a44f0b6'; exit code -9]",
+        )
+    )
+    out = recording_console.export_text()
+    assert "BashKill · 463e2a44f0b6" in out
+    assert out.count("BashKill") == 1
+    assert "task_id:" not in out
+
+
+def test_background_companion_success_renders_green_bullet(recording_console):
+    from austere.tui.theme import PALETTE
+
+    args = {"task_id": "463e2a44f0b6"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash_output", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash_output",
+            arguments=args,
+            status="ok",
+            text="status: running",
+        )
+    )
+    # A successful read commits a green ⏺ in the far-left gutter, same signal as
+    # the bash execution block these companions serve.
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
+
+
+def test_background_companion_failure_renders_red_bullet(recording_console):
+    from austere.tui.theme import PALETTE
+
+    args = {"task_id": "deadbeef"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash_kill", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash_kill",
+            arguments=args,
+            status="error",
+            text="no such task 'deadbeef'",
+        )
+    )
+    # A failed kill commits a red ⏺ — scannable at a glance.
+    assert _bullet_triplet(recording_console).hex == PALETTE["danger"]
+
+
+def test_held_execution_call_flushes_standalone_when_completion_never_arrives(recording_console):
+    # Safety net: a crash/stop between authorization and completion must not
+    # lose the command — the turn-end flush prints the held call block as the
+    # classic standalone head + command.
+    args = {"command": "uv run pytest", "description": "run tests"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.POLICY_DECIDED,
+            node_id="tools",
+            decision="require_approval",
+            name="bash",
+            auto_approved=True,
+            approval_mode="auto",
+        )
+    )
+    assert recording_console.export_text() == ""
+
+    from austere.tui.events import flush_event_stream_v2
+
+    flush_event_stream_v2()
+    out = recording_console.export_text()
+    assert "Bash" in out
+    assert "uv run pytest" in out
 
 
 def test_flush_event_stream_commits_owed_gap_before_turn_done(recording_console):

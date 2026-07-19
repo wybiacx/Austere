@@ -412,6 +412,35 @@ def test_phase0_tool_observation_to_message_appends_artifact_summaries():
     }
 
 
+def test_phase0_tool_observation_projection_splits_provider_and_display_channels():
+    # provider_metadata is provider protocol data and stays in the projected
+    # message metadata; display_metadata (e.g. exit_plan_mode's approved plan)
+    # and display_diff are display-only channels — events and replay payloads
+    # carry them to the UI, and the LLM projection deliberately drops them.
+    # The "never projected to the LLM" contract is this function's, not a
+    # side effect of adapters ignoring message metadata.
+    observation = ToolObservation(
+        tool_call_id="call_1",
+        tool_name="exit_plan_mode",
+        arguments={},
+        result=ToolResult(
+            status="ok",
+            text="approved",
+            provider_metadata={"provider_state": "session-42"},
+            display_metadata={"plan_document": "# Plan\n1. Do it\n"},
+            display_diff="--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y",
+        ),
+    )
+
+    message = tool_observation_to_llm_message(observation)
+    assert message.metadata["provider_metadata"] == {"provider_state": "session-42"}
+    assert "display_metadata" not in message.metadata
+    assert "display_diff" not in message.metadata
+    assert "plan_document" not in str(message.metadata)
+    assert message.tool_result is not None
+    assert "display_metadata" not in message.tool_result.metadata
+
+
 def test_phase0_node_result_message_metadata_is_indexed_by_message_position():
     run = Run(id="run-persist", history=HistoryStore())
     result = NodeResult(

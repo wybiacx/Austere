@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from rich.cells import cell_len
 from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
 from rich.control import Control
 from rich.segment import Segment
@@ -43,21 +44,44 @@ class AustereConsole(Console):
 
 
 class OutputMargin:
-    """Reserve symmetric transcript margins without padding the right edge."""
+    """Reserve symmetric transcript margins without padding the right edge.
 
-    def __init__(self, renderable: RenderableType, columns: int) -> None:
+    An optional ``marker`` replaces the blank left gutter on the **first** line
+    only (e.g. a ``⏺`` response bullet), padded with spaces to the full margin
+    width so the body stays aligned regardless of the glyph's cell width.
+    """
+
+    def __init__(
+        self,
+        renderable: RenderableType,
+        columns: int,
+        *,
+        marker: str | None = None,
+        marker_style: str | None = None,
+    ) -> None:
         self.renderable = renderable
         self.columns = max(0, columns)
+        self.marker = marker
+        self.marker_style = marker_style
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         body_width = max(1, options.max_width - self.columns * 2)
         body_options = options.update(width=body_width, max_width=body_width)
         lines = console.render_lines(self.renderable, body_options, pad=False)
-        prefix = Segment(" " * self.columns)
-        for line in lines:
-            yield prefix
+        blank = Segment(" " * self.columns)
+        first_prefix = self._marker_prefix(console) if self.marker else blank
+        for index, line in enumerate(lines):
+            yield first_prefix if index == 0 else blank
             yield from line
             yield Segment.line()
+
+    def _marker_prefix(self, console: Console) -> Segment:
+        text = self.marker or ""
+        pad = self.columns - cell_len(text)
+        if pad > 0:
+            text += " " * pad
+        style = console.get_style(self.marker_style) if self.marker_style else None
+        return Segment(text, style)
 
 
 _console: Console | None = None

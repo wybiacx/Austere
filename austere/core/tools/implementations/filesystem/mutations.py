@@ -27,6 +27,18 @@ def _file_digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _stream_file_digest(path: str) -> tuple[bool, str]:
+    """Return existence and digest without retaining the file contents."""
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except FileNotFoundError:
+        return False, ""
+    return True, digest.hexdigest()
+
+
 def _snapshot_file(path: str) -> _FileSnapshot:
     try:
         with open(path, "rb") as handle:
@@ -88,12 +100,13 @@ def _created_parent_dirs(safe_path: str) -> tuple[str, ...]:
     return tuple(created)
 
 
-def _tracked_tool_result(text: str) -> ToolResult:
+def _tracked_tool_result(text: str, display_diff: str = "") -> ToolResult:
     return ToolResult(
         status="ok",
         text=text,
         data=text,
         filesystem_effect=FilesystemEffect(FilesystemEffectKind.TRACKED),
+        display_diff=display_diff,
     )
 
 

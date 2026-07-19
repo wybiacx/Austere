@@ -6,7 +6,8 @@ import re
 from austere.core.resources import ResourceCapability, ResourceError
 from austere.core.resources.memory import DEFAULT_PROJECT_MEMORY_INDEX, project_index_path_for_memory_uri_path
 from austere.core.tools.implementations.filesystem.common import _normalize_workspace_paths
-from austere.core.tools.implementations.filesystem.state import _FilesystemState, _get_sandbox_root, _state_var
+from austere.core.tools.implementations.filesystem.state import _FilesystemState, _state_var
+from austere.core.tools.implementations.git.metadata import discover_git_metadata_paths
 
 _PATH = os.path
 _IS_WINDOWS = os.name == "nt"
@@ -125,13 +126,21 @@ def _resolve(
     path: str,
     *,
     allow_readonly: bool = False,
+    require_in_scope: bool = True,
     resource_capability: ResourceCapability | None = None,
 ) -> str:
     """Resolve path with full symlink resolution, checking workspace bounds.
 
-    In host mode, relative paths are resolved against the first workspace
-    directory (not the process CWD), so the workspace behaves as the agent's
-    effective working directory for file operations.
+    Relative paths are resolved against the first workspace directory (not
+    the process CWD), so the workspace behaves as the agent's effective
+    working directory for file operations. Both tool modes scope to the
+    workspace; the OS-level sandbox applies to shell commands only.
+
+    `require_in_scope=False` lets a path outside every workspace root resolve
+    instead of raising, so out-of-scope access can be gated by tool approval
+    (out-of-scope writes escalate to a manual-approval risk; reads are allowed).
+    It does NOT relax the read-only tool-output-store guard — that store is
+    never writable regardless of scope.
     """
     if _is_resource_uri(path):
         capability = resource_capability or (
@@ -143,24 +152,10 @@ def _resolve(
     expanded = _PATH.expanduser(path)
     state = _state_var.get()
     readonly_roots = _readonly_roots(state)
-    if state.mode == "sandbox":
-        root = _get_sandbox_root()
-        if _PATH.isabs(expanded):
-            real = _PATH.realpath(expanded)
-            if _is_inside(real, root):
-                return real
-            if allow_readonly:
-                for readonly_root in readonly_roots:
-                    if _is_inside(real, readonly_root):
-                        return real
-            raise PermissionError(f"Path '{path}' escapes filesystem sandbox")
-        # relative path: resolve against sandbox root
-        real = _PATH.realpath(_PATH.join(root, expanded))
-        if _is_inside(real, root):
-            return real
-        raise PermissionError(f"Path '{path}' escapes filesystem sandbox")
+    if not state.workspace:
+        raise PermissionError("filesystem tools are not configured with a workspace")
 
-    # host mode: resolve relative paths against workspace root
+    # resolve relative paths against workspace root
     if not _PATH.isabs(expanded):
         expanded = _PATH.join(state.workspace[0], expanded)
 
@@ -170,10 +165,93 @@ def _resolve(
         if _is_inside(real, readonly_root):
             if allow_readonly:
                 return real
-            raise PermissionError(f"Path '{path}' is inside a read-only tool output store")
+            raise PermissionError(f"Path '{path}' is inside a read-only managed store")
 
     for ws in state.workspace:
         if _is_inside(real, ws):
             return real
 
+    if not require_in_scope:
+        return real
+
     raise PermissionError(f"Path '{path}' is outside allowed workspace")
+
+
+def is_path_in_scope(path: str, state: _FilesystemState) -> bool:
+    """Pure scope check for tool risk resolution — never raises.
+
+    Runs in `ToolExecutor._enrich_invocation` (outside the toolset's contextvar
+    binding), so it takes the toolset state explicitly instead of reading
+    `_state_var`. It MUST mirror `_resolve`'s resolution: relative paths are
+    joined to the first workspace root and fully realpath-resolved BEFORE the
+    inside check, so `../outside.txt` and out-of-tree symlinks are correctly
+    classified out-of-scope (otherwise an escaping write would be auto-approved).
+    Managed resource URIs (e.g. austere://memory) are in-scope. Any unexpected
+    error degrades to out-of-scope so the caller escalates to approval rather
+    than silently auto-approving something it could not classify.
+    """
+    try:
+        if _is_resource_uri(path):
+            return True
+        _validate_user_path(path)
+        if not state.workspace:
+            return True
+        expanded = _PATH.expanduser(path)
+        if not _PATH.isabs(expanded):
+            expanded = _PATH.join(state.workspace[0], expanded)
+        real = _PATH.realpath(expanded)
+        return any(_is_inside(real, ws) for ws in state.workspace)
+    except Exception:
+        return False
+
+
+def _has_git_segment(path: str) -> bool:
+    # Whole `.git` path segment only (file or dir), so `.gitignore`/
+    # `.gitattributes`/`.github` stay ordinary working-tree content;
+    # case-insensitive because the common dev filesystems are (a spurious
+    # escalation of a literal `.GIT` dir on Linux is harmless — it only
+    # prompts a human).
+    return any(part.lower() == ".git" for part in path.split(os.sep))
+
+
+def is_git_metadata_path(path: str, state: _FilesystemState) -> bool:
+    """Whether a write target is (or lands inside) git metadata — never raises.
+
+    Companion to `is_path_in_scope` for tool risk resolution: same explicit
+    state, same resolution base (expanduser → join to the first workspace
+    root). Three checks, any hit escalates:
+
+    - lexical `.git` segment on the UNRESOLVED (normpath'd) spelling — a path
+      written as `.git/hooks/...` is metadata by intent even when `.git` is a
+      symlink whose resolution has no `.git` segment;
+    - `.git` segment on the realpath — an innocently-spelled symlink INTO
+      `.git` is classified by where it actually lands;
+    - containment in a discovered metadata dir for any workspace root
+      (`discover_git_metadata_paths` — the same source of truth the OS sandbox
+      denies) — catches metadata living at non-`.git`-named resolved locations:
+      a symlinked `.git`'s target dir written directly, or a
+      `--separate-git-dir` gitdir.
+
+    Name matching alone cannot see the third class; resolution alone cannot see
+    the first. Managed resource URIs are never git metadata. Any unexpected
+    error degrades to True so the caller escalates to approval rather than
+    auto-approving something it could not classify.
+    """
+    try:
+        if _is_resource_uri(path):
+            return False
+        _validate_user_path(path)
+        expanded = _PATH.expanduser(path)
+        if not _PATH.isabs(expanded) and state.workspace:
+            expanded = _PATH.join(state.workspace[0], expanded)
+        if _has_git_segment(_PATH.normpath(expanded)):
+            return True
+        real = _PATH.realpath(expanded)
+        if _has_git_segment(real):
+            return True
+        for meta in discover_git_metadata_paths(state.workspace):
+            if _is_inside(real, meta):
+                return True
+        return False
+    except Exception:
+        return True

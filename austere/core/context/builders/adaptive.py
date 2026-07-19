@@ -7,7 +7,9 @@ from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.token_counter import TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
+from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.core.llm.messages import (
+    ContentBlock,
     ImageBlock,
     LLMMessage,
     LLMToolSchema,
@@ -27,52 +29,108 @@ __all__ = [
 ]
 
 
-def _project_items(
-    items,
-    *,
-    prefix_messages: list[LLMMessage] | None = None,
-) -> list[LLMMessage]:
-    messages: list[LLMMessage] = []
+# Anthropic's request-body cap is 32MB and base64 inflates raw bytes by 4/3, so
+# 12MiB of retained raw image payload (~16MiB encoded) leaves headroom for the
+# current turn's attachments, prompt text, and tool schemas. Token counting
+# cannot guard this dimension: capped context-cost estimates stay tiny while the
+# wire payload grows, so without a byte budget a few large images would wedge
+# the run on request-too-large errors with no compaction trigger in sight.
+HISTORICAL_IMAGE_BYTE_BUDGET = 12 * 1024 * 1024
+
+
+def _project_items(items) -> list[LLMMessage]:
+    # Historical image blocks are intentionally kept: rewriting a past user
+    # message would mutate the prompt prefix and break provider prompt caching.
+    # Images leave context when compaction flattens them to artifact refs, or
+    # oldest-first when the cumulative payload exceeds the byte budget.
+    projected: list[LLMMessage] = []
+    real_user_flags: list[bool] = []
     for item in items:
         if item.kind == HistoryItemKind.MESSAGE:
-            messages.append(item.content)
+            message = item.content
+            # Reminders are user-role but never start a turn: treating one as
+            # a real user message would expire the current-turn exemption for
+            # images the LLM has not seen yet.
+            is_real_user = message.role == "user" and not item.metadata.system_reminder
         elif item.kind == HistoryItemKind.TOOL_RESULT:
-            messages.append(tool_observation_to_llm_message(item.content))
-
-    prefix = prefix_messages or []
-    indexed_messages = [*prefix, *messages]
-    current_user_index = _latest_user_index(indexed_messages)
-    message_offset = len(prefix)
-
-    projected: list[LLMMessage] = []
-    for index, message in enumerate(messages):
-        if _is_historical_user_message_with_attachments(message, index + message_offset, current_user_index):
-            message = _strip_image_blocks(message)
+            message = tool_observation_to_llm_message(item.content)
+            is_real_user = False
+        else:
+            continue
         if _is_legal_llm_message(message):
             projected.append(message)
-    return projected
+            real_user_flags.append(is_real_user)
+    return _apply_image_byte_budget(projected, real_user_flags)
 
 
-def _is_historical_user_message_with_attachments(
-    message: LLMMessage,
-    index: int,
-    current_user_index: int | None,
-) -> bool:
-    return current_user_index is not None and index < current_user_index and message.role == "user"
+def _apply_image_byte_budget(messages: list[LLMMessage], real_user_flags: list[bool]) -> list[LLMMessage]:
+    sizes = [_message_image_bytes(message) for message in messages]
+    image_indexes = [index for index, size in enumerate(sizes) if size > 0]
+    if not image_indexes:
+        return messages
+    # The newest image-bearing message is exempt only while its turn is still
+    # in flight (no real user message follows it — assistant/tool/reminder
+    # messages from the same turn's loop don't end it): the current turn's
+    # images must reach the LLM even when they alone exceed the budget, and
+    # keeping the exemption across the whole turn keeps the prefix stable for
+    # the tool loop. The next real user turn — even a text-only one — expires
+    # the exemption, so an over-budget image message cannot pin the payload
+    # above provider request-body caps forever: a run that hit
+    # request-too-large self-heals on the next user turn. Exempt bytes still
+    # count, so older images are evicted first to make room. Cumulative
+    # newest-first size only grows and the exemption ends at most once, so
+    # each image flips from kept to stripped at most once — the prefix
+    # mutation stays bounded.
+    newest = image_indexes[-1]
+    turn_in_flight = not any(real_user_flags[newest + 1 :])
+    exempt_index = newest if turn_in_flight else None
+    used = 0
+    projected = list(messages)
+    changed = False
+    for index in reversed(image_indexes):
+        used += sizes[index]
+        if index != exempt_index and used > HISTORICAL_IMAGE_BYTE_BUDGET:
+            projected[index] = _strip_image_blocks(messages[index])
+            changed = True
+    return projected if changed else messages
+
+
+def _message_blocks(message: LLMMessage) -> list[ContentBlock]:
+    if message.role == "tool" and message.tool_result is not None:
+        return message.tool_result.content
+    return message.content
+
+
+def _message_image_bytes(message: LLMMessage) -> int:
+    return sum(
+        _image_block_raw_bytes(block) for block in _message_blocks(message) if isinstance(block, ImageBlock)
+    )
+
+
+def _image_block_raw_bytes(block: ImageBlock) -> int:
+    if block.source == "base64":
+        return len(block.data) * 3 // 4
+    value = block.metadata.get("size_bytes")
+    if isinstance(value, int) and value >= 0:
+        return value
+    if isinstance(value, str) and value.isdigit():
+        return int(value)
+    # Artifact images always materialize to base64 at send time, so an
+    # unrecorded size assumes the ingestion cap. url/file blocks ship as
+    # references, not payload.
+    return MAX_IMAGE_ATTACHMENT_BYTES if block.source == "artifact" else 0
 
 
 def _strip_image_blocks(message: LLMMessage) -> LLMMessage:
-    content = [block for block in message.content if not isinstance(block, ImageBlock)]
-    if len(content) == len(message.content):
-        return message
-    return replace(message, content=content)
-
-
-def _latest_user_index(messages: list[LLMMessage]) -> int | None:
-    for index in range(len(messages) - 1, -1, -1):
-        if messages[index].role == "user":
-            return index
-    return None
+    blocks = _message_blocks(message)
+    kept: list[ContentBlock] = [block for block in blocks if not isinstance(block, ImageBlock)]
+    if not kept:
+        images = [block for block in blocks if isinstance(block, ImageBlock)]
+        refs = ", ".join(ref for ref in ((block.artifact_id or block.uri) for block in images) if ref)
+        kept = [TextBlock(f"[image dropped from context: {refs or 'unknown'}]")]
+    if message.role == "tool" and message.tool_result is not None:
+        return replace(message, tool_result=replace(message.tool_result, content=kept))
+    return replace(message, content=kept)
 
 
 def _is_legal_llm_message(message: LLMMessage) -> bool:
@@ -81,11 +139,34 @@ def _is_legal_llm_message(message: LLMMessage) -> bool:
     return bool(message.content) or bool(message.tool_calls)
 
 
+TRANSCRIPT_OPEN = "<transcript>"
+TRANSCRIPT_CLOSE = "</transcript>"
+
+
+def _fence_transcript(text: str) -> str:
+    """Wrap the flat transcript in explicit data delimiters.
+
+    A bare transcript reads like a live conversation, and its tail can derail
+    the compactor: an unanswered question or imperative text near the end
+    pulls the model into continuing the dialog instead of compressing it (a
+    transcript-embedded instruction wins the role contest). The fence marks
+    the whole block as data; the compact prompts tell the model that nothing
+    inside it is addressed to it. A literal closing tag inside the
+    conversation content is defused so it cannot end the fence early.
+    """
+    body = text.replace(TRANSCRIPT_CLOSE, "[/transcript]")
+    return f"{TRANSCRIPT_OPEN}\n{body}\n{TRANSCRIPT_CLOSE}"
+
+
 def _flatten_items(items) -> str:
     """Convert history items into a flat text transcript for compaction."""
     lines: list[str] = []
     for item in items:
         if item.kind == HistoryItemKind.MESSAGE:
+            if item.metadata.system_reminder:
+                # Reminders reflect runtime state at injection time; keep the
+                # stale operational noise out of compaction summaries.
+                continue
             msg = item.content
             role = msg.role
             content = llm_message_text(msg, include_non_text_refs=True)
@@ -123,7 +204,8 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         token_counter: TokenCounter | None = None,
         # Token 计数器，None 时不计数（estimated_tokens 为 0，不会触发 auto-compact）。
         compact_threshold: float = 0.8,
-        # 触发 compact 的阈值比例。estimated_tokens 使用 context-only 计数，不含图片 payload；
+        # 触发 compact 的阈值比例。estimated_tokens 使用 context 成本计数：图片按封顶估算
+        # （min(IMAGE_CONTEXT_TOKEN_CAP, payload 推算)）计入，而非 base64 体积；
         # 当 estimated_tokens > token_budget * compact_threshold 时，TruncationReport.overflow_tokens
         # > 0，route 函数据此路由到 compact 节点。
         prompt_profile: PromptProfile | None = None,
@@ -150,13 +232,10 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         run_id: str | None = None,
     ) -> ContextWindow:
         messages = self._prompt_messages()
-        turn_prefix_messages: list[LLMMessage] = []
 
         latest = history.latest_summary()
         if latest and isinstance(latest.content, str):
-            summary_message = LLMMessage(role="user", content=[TextBlock(SUMMARY_HEADER + latest.content)])
-            messages.append(summary_message)
-            turn_prefix_messages.append(summary_message)
+            messages.append(LLMMessage(role="user", content=[TextBlock(SUMMARY_HEADER + latest.content)]))
             relevant_items = history.items_after(latest.id)
         else:
             relevant_items = history.items()
@@ -165,9 +244,9 @@ class AdaptiveHistoryBuilder(ContextBuilder):
             # Compact mode: dump history as flat text so the LLM reads it as data, not dialog
             text = _flatten_items(relevant_items)
             if text:
-                messages.append(LLMMessage(role="user", content=[TextBlock(text)]))
+                messages.append(LLMMessage(role="user", content=[TextBlock(_fence_transcript(text))]))
         else:
-            messages.extend(_project_items(relevant_items, prefix_messages=turn_prefix_messages))
+            messages.extend(_project_items(relevant_items))
 
         tokens = self._count(messages, self.llm_tools)
         truncated = 0

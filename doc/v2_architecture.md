@@ -37,7 +37,7 @@ austere/core/skills          SkillRegistry / SKILL.md 解析 / skill tool / mani
 - headless runtime 装配集中在 `austere.app.factory`，供 SDK 和其他无 UI 嵌入复用。
 - 除 `austere/app/cli.py` 负责构造 `TerminalAdapter` 外，app 层不 import `tui`：运行输出通过 `RunEventSink`，用户决策通过 `UserInteractionPort`，会话 command/query 通过 `AgentSession`。`NullRunEventSink` 和 `DenyUserInteractionPort` 是 headless/SDK 默认实现。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 中的 view-model dataclass；`tui/renderer.py` 不允许读 `runtime.*` / `history.items()` / `executor.provider` / `list_saved_runs`（meta-test 守契约）。
-- 用户问题和 plan review 跨 app↔tui 的数据形状分别通过 `ask_user_question` 的工具回调结果和 `PlanReviewRequest` / `PlanReviewResult` 承载；它们和普通工具 approval 是不同协议。计划澄清没有单独的 callback；planner 需要用户决策时统一调用 `ask_user_question`。
+- 用户问题跨 app↔tui 的数据形状通过 `ask_user_question` 的工具回调结果承载，和普通工具 approval 是不同协议。plan review 没有独立协议：计划审阅就是 `exit_plan_mode` 工具调用的 approval（`ToolApprovalResult`，deny 可携 `feedback`）；planner 需要用户决策时统一调用 `ask_user_question`。
 - `tui` 只渲染 typed runtime event 和 view model，不实现 provider 策略。
 - `persistence/` 不序列化 graph/LLM/provider/executor。
 
@@ -66,7 +66,7 @@ user input
 
 ReAct 的普通最终回复会进入 `human` pause，而不是 graph completion。`HumanNode` 在没有新用户输入时写入 `awaiting_human` 并返回 `NodeResult(pause=True)`；GraphEngine 记录 `RUN_PAUSED`，snapshot 中保持 `done=false`、`current_node="human"`。下一条普通用户消息由 `AgentRuntimeV2.begin_turn()` 写入 history，并把 `human_input_ready` 标记为 true，使 graph 从 `human -> gate` 继续。
 
-plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 `plan_request`，把 `current_node` 设为 `plan_draft`；agent 也可在 ReAct 回合内经 `enter_plan_mode` 工具走 `plan_enter` 节点进入同一 planner 循环（见 Plannable ReAct graph 一节）；planner 可通过 `ask_user_question` 工具请求必要用户决策，回答作为 tool observation 回到 `plan_draft`，再生成计划并停在 `plan_review` 等待用户 review（经 `UserInteractionPort.request_plan_review`）。不存在独立的 plan clarify node 或 `request_plan_clarification` 回调。普通新输入会取消 active plan，并在必要时先为 pending plan tool calls 补 synthetic denied observations。所有从 plan 模式交还控制权给 ReAct 的消息都以 `PLAN_MODE_EXITED_MARKER`（`[plan mode exited]`）开头——approve/cancel 的 review handoff 如此，`begin_turn` 重定向取消 active plan、或丢弃一个未被消费的 `enter_plan_mode` 请求（成功进入请求后 run 在 `plan_enter` 之前停止）时，也会追加一条带标记的 synthetic user 消息（`node_id="plan_exit"`）；deferred 不是退出，不带标记。没有这个标记，react agent（尤其经 `enter_plan_mode` 进入后，其 "Entering plan mode" 工具结果仍留在 react 上下文里）可能误以为自己仍在 plan 模式中。
+plan mode 是持久 run-state 标志（`run.state.data["plan"]`），不是子图。`@planner <task>` / `/plan <task>` 由 `begin_plan_turn` 置位标志后走普通回合；agent 也可经 SAFE 的 `enter_plan_mode(task)` 工具自主置位（受每回合一次 + `--no-auto-plan` 限制）。标志激活期间，gate/llm 的共享 context builder（`PlanModeSwitchBuilder`）切换到 planner profile + 受限只读工具 schema，`ToolExecutor.evaluate_policy` 在调用层拒绝非 planner 工具。普通用户输入**不**取消 plan mode（规划期澄清对话保持在模式内）；退出路径只有三条：无参 `exit_plan_mode` 获批（同一 run 内继续执行，工具面恢复）、裸 `/plan`、`AgentSession.exit_plan_mode()`。计划正文不走工具参数：每个规划会话用 `write_plan`/`update_plan` 起草与增量修订**本会话经首次成功 write_plan 选定的命名计划文件**（`austere://plans/<name>.md`，磁盘 `runs/<run_id>/plan/`，一个 run 可保留多份；显式传入已有名字会重写该文件）。会话的文件指针（`plan["file"]`，每次激活重置、仅本会话一次成功 write_plan 置位）是提交门的机械保证：exit/update/preview 只认指针文件，新会话在成功 write_plan 之前无法提交或预览任何既存内容（显式重写旧名后提交是受支持的流程）。计划审阅就是 `exit_plan_mode` 的工具审批：approve 放行并清标志；deny 携用户反馈写进 denied ToolResult 文本，模型修订计划文件后再次提交（每轮修订是增量编辑而非全文重传）；cancel-to-human（哨兵 reason）令 ToolNode 产出 `approval_canceled` outcome 路由回 `human`，模式仍激活。规划轮次是普通历史，不再有 `plan_internal` 过滤、合成 handoff 消息或 `[plan mode exited]` 标记；批准后的计划留在计划文件里，compact 之后执行期可按其 URI `read_file` 回读。
 
 用户主动停止当前轮的信号由具体 adapter 转成 `StopSignal`，REPL 调用 `AgentSession.request_stop()`。`AgentSession` 写入 `InterruptStateKey.USER_STOP_REQUESTED` / `InterruptStateKey.CANCEL_REASON` 并取消当前 active task。其中 `USER_STOP_REQUESTED` 是进程内 transient 信号，在 `RunState` 序列化边界（`_encode_run_state` 经 `TRANSIENT_STATE_KEYS`）被剥离、绝不持久化，避免 resume 触发一个从未发生的 stop；`CANCEL_REASON` 则持久化，供下次 `begin_turn()` 解释未匹配的 pending tool calls。`LLMNode` 在流式生成阶段被取消时保存 partial assistant message 和 interrupted metadata；`ToolNode` 在工具阶段被取消时保留已完成 observation，并把当前/剩余工具调用记录为 denied/canceled observation。core 只依赖 `austere.core.runtime.interrupts` 中的 `StrEnum`，不认识 Esc、prompt_toolkit 或任何 TUI 细节。
 
@@ -74,64 +74,49 @@ plan review 使用 graph pause。`@planner <task>` 和 `/plan <task>` 先写入 
 
 `austere.core.prompts` 将 prompt 文本和分层渲染从 app config、context builder、agent graph 和 node 中收敛出来：
 
-- `catalog.py` 保存 ROLE、compact、planner、approved-plan、repair 等 prompt 文本。
+- `catalog.py` 保存 ROLE、compact、planner、repair 等 prompt 文本。
 - `profiles.py` 定义 `react`、`compact`、`planner` 三类 profile，每个 profile 由有序 `PromptLayer` 组成。
 - `PromptAssembler` 按 `priority` 和定义顺序把 profile 渲染成 `list[LLMMessage]`（`render_profile_messages` / `render_messages` 都返回 list）。`PromptAssembly`（`prompts/model.py`）定义了 profile + messages + tools 的聚合结构，当前已定义和导出但 PromptAssembler 尚未消费，为预留数据结构。
 
 `ContextWindow` 仍然是 provider 调用边界，包含 `llm_messages`、`llm_tools`、`estimated_tokens` 和 `truncation_report`。`AdaptiveHistoryBuilder` 负责把 prompt profile 输出、latest summary、history message/tool observations 投影为 `ContextWindow`；它不拥有 prompt 文本。`LLMNode` 和 `LLMStructNode` 不理解 prompt 层，只消费 `ContextWindow.llm_messages` / `ContextWindow.llm_tools`。Provider-specific wire shape 只在 adapter 层由 `LLMMessage` / `LLMToolSchema` 投影生成。
 
-`austere.core.instructions` 是运行期指令入口：`InstructionSource` / `InstructionBundle` 把 environment、project、user preference 等外部指令归一化为 `PromptLayer`，再由 context builder 注入当前 prompt profile。默认 runtime source 会生成当前工作目录、workspace、OS/Python、当前日期和时区、内建工具模式、外部 MCP 状态等稳定环境摘要，并读取工作目录/workspace 根目录中的 `AGENTS.md`（截断上限 `DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT`，16000 字符，避免大文件主导 prompt）。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会注入 prompt。环境层只放短事实，`austere://` 的行为规则归 tool-use prompt 层独有，不在此重复。新 run 会在 runtime 创建时捕获 `runtime.instructions`；同一个 run 的普通 turn、`/resume` 和 `austere --resume` 都恢复并复用该 run 已保存的 instruction bundle，避免 system prompt 前缀漂移影响 provider prompt cache。`runtime.refresh_runtime_instructions()` 仅作为显式维护/debug 边界使用，不由普通用户轮次或 resume 隐式调用。`prompts/` 不负责读取 workspace 文件，只保存静态 prompt 文本和 profile。
+`austere.core.instructions` 是运行期指令入口：`InstructionSource` / `InstructionBundle` 把 environment、project、user preference 等外部指令归一化为 `PromptLayer`，再由 context builder 注入当前 prompt profile。默认 runtime source 会生成当前工作目录、workspace、OS/Python、当前日期和时区、内建工具模式、外部 MCP 状态等稳定环境摘要，并读取工作目录/workspace 根目录中的 `AGENTS.md`（截断上限 `DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT`，16000 字符，避免大文件主导 prompt）。只有实际启用 bash/shell 工具时才会注入 shell env 策略，环境变量值和 API key 值不会注入 prompt。环境层只放短事实，`austere://` 的行为规则归 tool-use prompt 层独有，不在此重复。新 run 会在 runtime 创建时捕获 `runtime.instructions`，同一个 run 的普通 turn 内保持稳定（不逐轮重解析，保护 system prompt 前缀的 provider prompt cache）。`/resume`、`austere --resume` 和 `/rollback` 则按当前主机重新解析（`load_run`/`rollback` 调用 `runtime.refresh_runtime_instructions()`）：有效工具模式与沙箱/host 指引来自当前进程本身，恢复冻结的 bundle 可能失实描述执行环境（如 sandbox run 在无后端主机上降级 host，或跨会话 rollback 到不同模式下建的 checkpoint）；rollback 的重解析发生在 workspace 变更逆转之后，AGENTS.md 层因此反映回滚后的文件内容。快照仍持久化捕获的 bundle 供审计；caller 显式传入的 instruction bundle 永不被重解析覆盖。`prompts/` 不负责读取 workspace 文件，只保存静态 prompt 文本和 profile。
 
 memory 启用时（默认；`--no-memory` 关闭），`runtime_instruction_sources` 还会加入 `memory_instruction_source`，注入 memory 根（`austere://memory/`、`austere://memory/global/`、当前 project memory `austere://memory/projects/<workspace_id>/`）、index 摘要片段和使用规则（memory 仅 Markdown，相关时才读、用户明确要求才写）。memory 仅在 `memory_root` 和 `current_project_memory_uri` 都存在时注入；初始化失败时改为注入错误类名。详见 `## Memory`。
 
 skill 子系统（默认开启）通过 `skill_manifest_instruction` 把已发现 skill 的 name + description 列表注入 prompt（priority 57，位于 memory 56 和 safety 70 之间）。这是 progressive disclosure 的发现层：只有轻量的 name/description 进入 prompt，skill 的完整 `SKILL.md` 正文由 LLM 按需通过 `skill` 工具加载。无 skill 时返回 `None`，不注入任何内容。详见 `## Skills`。
 
-ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers；planner 的 `PlanDraftContextBuilder` 也单独接收同一批 layers，因为它会从 prior ReAct context 中剔除 system messages；compact context 不注入项目指令。
+ReAct 的 `gate` / `llm` context 使用 `AdaptiveHistoryBuilder(instruction_layers=...)` 注入这批 layers；plan-mode context builder 接收同一批共享 layers 外加 `exit_plan_mode` 指令层（write/shell/web 等 react-only 指导层不进入）；compact context 不注入项目指令。
 
 ## ReAct graph
 
 ```text
 gate -> [llm | compact]
-llm -> [tools | human]
-tools -> gate
+llm -> [tools | human | gate]
+tools -> [human | gate]
 compact -> gate
 human -> gate
 ```
 
 `gate` 使用和 `llm` 相同的 context policy 预估上下文。超过阈值或设置 `force_compact` 时进入 `compact`，由 `SummarizeNode` 调用 LLM 生成 summary。summary 写入 history 后再回到 `gate`。图片附件的 payload 大小不参与自动 compact 触发；自动 compact 只处理文本上下文和工具 schema 预算，图片大小风险在附件入口和 provider 调用前检查。
 
-`llm` 没有产生 tool call 时路由到 `human`。这会让交互式 ReAct 在每次最终回复后停下来等待下一条用户消息；此状态在 `/runs` 中显示为 `waiting`，加载后不自动继续执行。
+`llm` 产生 tool call 时路由到 `tools`；`tools` 在同批审批被取消（`approval_canceled`）时路由到 `human`，否则回 `gate`。`llm` 没有 tool call 且有正文时路由到 `human`——这会让交互式 ReAct 在每次最终回复后停下来等待下一条用户消息；此状态在 `/runs` 中显示为 `waiting`，加载后不自动继续执行。若 `llm` 回复既非 stop 又无可见正文（如推理模型把答案全写进 thinking 通道的退化轮），则路由回 `gate` 重试而不是停在空白轮，重试有上限（`_MAX_EMPTY_REPLY_RETRIES=2`，`austere/core/agents/react.py`），持续空回复不会无限循环。
 
-## Plannable ReAct graph
+## Plan mode
 
-`build_plannable_react_graph()` 在 ReAct 图外接一个 planner 子图。普通对话仍从 `gate` 进入；`@planner <task>` 和 `/plan <task>` 从 `plan_draft` 进入；agent 也可以在 ReAct 回合中调用 `enter_plan_mode(task)` 工具自主请求进入 planner(见下)。
+plan mode 复用同一张 ReAct 图，没有额外节点。三层机制协同：
 
-```text
-plan_draft -> [plan_tools | plan_review]
-plan_tools -> plan_draft
-plan_review -> [gate | plan_draft | stop]
-gate -> [llm | compact]
-llm -> [tools | human]
-tools -> [plan_enter | human | gate]
-plan_enter -> plan_draft
-compact/human -> gate
-```
+- **状态**：`run.state.data["plan"]` = `{"active", "task", "entered_by", "file"}`（`austere/core/runtime/plan.py`），随快照持久化、跨用户轮存活。`normalize_plan_state` 在 `load_run` 时把旧版 review-loop 形态（带 `status`/`version`/`current` 键）归一为 inactive；`can_resume()` 对停在已移除的 `plan_enter`/`plan_draft`/`plan_tools`/`plan_review` 节点的旧快照返回 False，`_resume_warnings` 给出明确降级提示。
+- **上下文**：`PlanModeSwitchBuilder`（`austere/core/context/builders/switch.py`）持有 react / plan 两个 `AdaptiveHistoryBuilder` 和一个状态谓词闭包，`build()` 时按标志委派。`gate` 和 `llm` 注册**同一实例**，token 记账与实际请求一致；tools→gate 回边保证模式翻转后必经 gate 重建。react 面的 tools 列表剔除 `PLAN_MODE_ONLY_TOOLS`（`write_plan`/`update_plan`/`exit_plan_mode`）；plan 面用 `planner_llm_tools()`（planner profile + 共享指令层 + exit 指令层 + 受限 schema）。compact 不需要感知：规划轮次就是普通历史。**投影层不做逐窗口的动态注入**：曾考虑过在 react 窗口尾部悬浮一条 execute-now 提醒，被否——尾部浮动内容让每次调用的消息前缀在上一次的注入点分叉，执行期每一轮都打穿增量前缀缓存（anthropic 显式断点与 DeepSeek 自动上下文缓存同理）；批准后的执行交接由 exit 工具结果文本承载（真实历史事件、只增不改、天然缓存安全）。
+- **强制**：`austere/core/tools/flow/planning_scope.py` 定义 planner 面判定（`SAFE`/`READS_FS`/`USER_INPUT` 且 `planning.available`；resolver 越界读在调用层升险拒绝，resolver 抛异常 fail-closed 为 DANGEROUS）。`ToolExecutor` 经可选 `plan_state_provider` 在 `evaluate_policy` 前置执行：标志激活时拒绝非 planner 工具，未激活时拒绝 `PLAN_MODE_ONLY_TOOLS`（规则 `plan_tools_require_plan_mode`，防幻觉调用弹出无意义审批面板）。允许的调用仍走原始 `PolicySet`。
 
-`PlanDraftNode` 使用 `LLMStructNode`、planner system prompt、runtime instruction layers 和专用 context builder；`LLMStructNode` 缓冲 planner 正文直到节点完成，不向 UI 流式输出 draft body，也不为该次调用附加 JSON `response_format`。planner 有 tool call 时进入 `plan_tools`；无 tool call 且输出非空时，输出文本就是直接 Markdown plan，并送到 review。需要用户决策或偏好时，planner 调用 `ask_user_question`，由 tool observation 回到 `plan_draft` 继续生成或修订计划。planner context 会先把最近一次 `plan_request` 之前的可见 history 交给普通 ReAct `llm` context builder 投影（默认是 `AdaptiveHistoryBuilder`，因此已有 summary 时使用 latest summary + 之后的消息/工具结果），去掉其中的 ReAct system message 后，再投影当前 plan loop 的 planner request、draft/review feedback 以及 `plan_tools` observation。带 `plan_internal=True` 且没有 `react_context=True` 的旧 planner 记录不会进入这个前置上下文。
+计划正文的载体是每个规划会话自己的命名计划文件：`PlanFileStore`（`austere/core/persistence/plan_file.py`，SQLite run store 下位于 `runs/<run_id>/plan/<name>.md`，memory run store 下惰性落到系统临时目录；agent 提供的名字是不可信输入，经 `normalize_plan_file_name` 白名单校验——basename-only、`[A-Za-z0-9._-]`、自动补 `.md`、限长）+ 只读多名资源 handler `austere://plans/`（`austere/core/resources/plan.py`，文件 READ_TEXT/METADATA、root LIST/METADATA——`read_file` 在两种模式下都可回读任意计划、`list_directory("austere://plans/")` 可浏览当前的命名计划文件，`write_file`/`update_file` 无论走 URI 还是裸真实路径都被拒，后者由 `readonly_roots` 守卫兜住）。唯一写入口是 SAFE 的 `write_plan(content, name?)`（目标解析：显式名 > 会话指针 > 自动 `plan-<n>.md`；成功置位 `plan["file"]` 指针；结果带 `display_diff` 修订差异）与 `update_plan(old_string, new_string, replace_all)`（只作用于指针文件；镜像 `update_file` 语义：多匹配需 `replace_all`，0 匹配回 `Hint:`），两者非 stop-batch、零审批，模式外调用直接 error。
 
-`PlanToolNode` 复用 `ToolNode`，executor 包装 runtime provider 为 planning provider：只允许 `RiskLevel.SAFE`、`RiskLevel.READS_FS` 和 `RiskLevel.USER_INPUT` 工具出现在 schema 中，也只允许这些工具被 invoke。允许的工具仍继续经过原始 `PolicySet`；`USER_INPUT` 工具必须走用户问题回调，不会被 auto approval 跳过。用户取消或缺少 UI 时，`ask_user_question` 返回 denied observation 并按工具执行控制停止当前 graph。
+`enter_plan_mode(task)`（SAFE，`ToolPlanning(available=False)`——plan 面永不列出它）直接置位标志；无参 `exit_plan_mode`（SAFE，`ToolPlanning(available=True)`；遗留 `plan` 参数被容忍并忽略）校验激活状态、**会话指针已置位**、指针文件非空后清标志——指针为空（本会话从未 write_plan）时 error 且留在模式内，这就是"再次进入后直接提交旧计划"的机械拦截。enter/exit 所有返回路径都带 `ToolResult.stop_batch=True`：executor 映射为 `continue_batch=False`，`ToolNode` 取消同批剩余调用——模式翻转（或审阅否决）之后批着的调用绝不执行，这是机械保证而非提示词约定（唯一例外是 raw 参数 JSON 解析失败：`ToolNode` 在 provider 之前合成 error 观察且不停批，所以描述和指令层要求单独调用）。三个 plan-mode-only 工具**恒注册**（`plan_state_provider` 存在即注册——能进的模式必须能起草、能出；此时装配要求同时提供 `plan_file_store` + `current_run_id`，缺失即 `ValueError`），`enter_plan_mode` 才由 `plan_mode_tool` / `FirstPartyToolConfig.enter_plan_mode_enabled`（CLI `--no-auto-plan`）门控；headless 默认不注册 enter（`HeadlessRuntimeConfig.plan_mode_tool=False`）。
 
-`PlanEnterNode` 是 agent 自主进入 planner 的过渡节点。`enter_plan_mode(task)` 工具(SAFE,`ToolPlanning(available=False)`,planner 只读视图永远看不到它)只把 task 写入 `RunState.data` 的 `plan_enter_request` 键;plannable 图**替换**了继承自 ReAct 的 tools 路由——`approval_canceled` 优先回 `human` 并清除请求键,否则检测到请求键路由到 `plan_enter`。`plan_enter` 弹出请求、在图中途补齐 `begin_plan_turn` 在回合边界做的两笔:追加 `node_id="plan_request"`、`plan_internal=True` 的锚点消息(经 `NodeResult.message_metadata` 覆盖引擎基底 metadata),再 `init_plan_state`,然后沿普通边进入 `plan_draft`。已在 plan 中调用工具会 denied;工具返回的所有结果——成功、denied、空 task 的 error——都带 `ToolResult.stop_batch=True`(瞬态控制流字段,codec 不持久化),executor 将其映射为 `continue_batch=False`,`ToolNode` 取消同批剩余 tool calls(成功/error 路径 CANCELED termination,denied 路径 SKIPPED_AFTER_DENIAL)——工具描述承诺"该工具返回的每个结果都会取消其后批量调用":模型可能据此把副作用调用批在 enter_plan_mode 之后,denied 或空 task 都不能放行它们。"进入计划审查前不再执行任何东西"因此是机械保证而非提示词约定。承诺之外的唯一路径是 raw 参数 JSON 解析失败:`ToolNode` 在进入 provider 之前就合成 error 观察(不经 journal),与所有工具一致不停批——所以描述和指令层都要求单独调用该工具、不要批其他调用。该保证覆盖崩溃恢复:journal 落库 `continue_batch=False` 后、节点边界 autosave 前崩溃时,`_apply_recovered_batch_controls` 会识别任何非 denied 的 `continue_batch=False` 终态记录(COMPLETED/FAILED),像正常路径一样为同批剩余 pending calls 写入 CANCELED 恢复观察并清空 pending;成功记录还会从 journal 的 `task` 参数重建工具写入的内存状态(`plan_enter_request` 与 used 标志随未持久化的 RunState 丢失)——resume 后 tools 路由仍进入 `plan_enter`,不依赖 LLM 从可见的 ok 观察中自行察觉 plan 其实没有进入。denied 记录则按 journal 的 `continue_batch=False` 走既有 denial 回放,跳过同批剩余调用。工具注册由装配层的 `plan_state_provider` 决定:CLI runtime 默认传入,headless 装配默认不注册(`HeadlessRuntimeConfig.plan_mode_tool=False`)——deny interaction port 会把 review 直接 cancel,自动进 plan 等于让无人值守 run 提前终止。防滥用是双层机械闸 + 软引导:每用户回合最多自动进入一次(工具接受请求时置位 `plan_enter_used_this_turn`,重入 denied,`begin_turn`/`begin_plan_turn` 在下一次用户输入时清除,同时丢弃未被消费的陈旧请求键(`begin_turn` 丢弃时追加 `[plan mode exited]` 通知);该标志随快照持久化,回合中途 resume 仍受限),CLI `--no-auto-plan` 可整体关闭该工具(`/plan`、`@planner` 不受影响),其上是工具描述 + 仅注入 ReAct 上下文的指令层;出口的 plan review 闸门保留人的最终决定权。TUI 在 `plan_enter` 的 `NODE_STARTED` 上打一行进入痕迹。
+计划审阅 = `exit_plan_mode` 的审批。`build_default_tool_policy` 里按工具名的 `plan_exit_requires_review` 规则给它 REQUIRE_APPROVAL；SAFE 风险使 `manual`/`fs_auto`/`fs_auto_safety` 都提示人工（fs_auto 只自动放行 READS_FS/WRITES_FS），`auto` 在回调之前就被 `should_auto_approve` 放行（包括 headless 显式配置 `approval="auto"` 的场景——全自动语义就是不审阅）；headless 无审批回调时其余三种模式下 `approval_flow` 返回 not-approved，未审阅的计划不会执行。TUI 的专用审批菜单（`_request_exit_plan_approval_choice`）：approve / approve + auto-edits（顺手 `session.set_approval_mode(FS_AUTO)`，消除"批准了计划还要逐条批准编辑"的断层）/ revise（菜单内循环收集反馈，空输入/EOF 回菜单而非空反馈否决；deny + feedback 经 `_denied_by_approval` 进入 denied ToolResult 文本投影给模型）/ return to user（cancel-to-human 哨兵 → `approval_canceled` → `human`，模式仍激活）。计划正文经 exit 注册的 `preview` 钩子（读**指针文件** → `ToolPreview.content`；指针未置位时返回 error preview——审批先于工具执行，面板必须显示警示而不是把上一个会话的计划当作待批内容）渲染为审批面板的 Markdown（`ExitPlanModeRenderer.render_approval_detail`，标题携带具体文件的 URI、正文头行标注真实路径供用户外部编辑），批准后落 scrollback（`_APPROVAL_RECORD_DETAIL_TOOLS`）。起草期保持安静：`write_plan`/`update_plan` 的结果在 TUI 只渲染一行状态（修订 diff 仍随 `display_diff` 持久化，供审计与其他前端）；获批 exit 的 ok 结果在 `display_metadata["plan_document"]` 上携带**计划原文**（UI-only 展示通道：随观察持久化、completed 事件与 `ReplayToolResult` 透传、与 `display_diff` 一样被 LLM 投影刻意丢弃。不复用 `display_diff`——其契约是 unified diff；也不复用 `provider_metadata`——那是 provider 协议数据的保留通道，**会**进投影消息 metadata），人审路径经 events 抑制折叠为一行（面板已展示过），`auto` 审批路径（面板从不出现）由 `ExitPlanModeRenderer.render_result` 渲染——那是用户看到获批内容的唯一途径。
 
-`PlanReviewNode` 通过 `UserInteractionPort.request_plan_review()` 请求用户审阅：
-
-- approve：`state.data["plan"]` 标为 approved，并追加一条 `react_context=True` / `plan_handoff=True` / `plan_approved=True` 的 user message，包含原始请求、批准计划、`ask_user_question` 用户答案和 review feedback，随后路由到 `gate` 执行。
-- reject/chat：把反馈写成 `plan_internal=True` 的 user message，路由回 `plan_draft` 修订。
-- defer：追加一条 `react_context=True` / `plan_handoff=True` 的 deferred handoff，标记该计划未批准不可执行，然后 pause 在 `plan_review`（`_plan_review_route` 返回 `None` → stop），保留当前计划供 `/resume` 继续审阅。
-- cancel：追加一条 canceled handoff，标记该计划已取消不可执行，然后标记计划 canceled 并结束当前图（返回 `None` → stop）。
-- 未知 action：fail-closed 为 cancel，避免继续执行未确认计划。
-
-ReAct 的 `gate` / `llm` / `compact` context builder 被 `ReactPlanFilterContextBuilder` 包装，会过滤 `plan_internal=True` 的 history item。显式 `react_context=True` 的 plan review handoff 会进入执行上下文；同一 `plan_id` 只保留最新 handoff，避免 deferred 后又 approved 时产生冲突上下文。
+崩溃恢复对称覆盖两个方向：journal 落库 ok 的 `enter_plan_mode`/`exit_plan_mode` 后、节点边界 autosave 前崩溃时，`_apply_recovered_batch_controls` 从 journal 重放标志翻转（enter → activate + used 标志；exit → deactivate），并像正常路径一样为同批剩余 pending calls 写入 CANCELED 恢复观察。`write_plan`/`update_plan` 无需重放：其效果就是磁盘上的计划文件，崩溃自幸存。
 
 ## LLM 和 tool call 数据流
 
@@ -152,7 +137,7 @@ LLM stream chunks
   -> ContextBuilder projects tool_observation_to_llm_message()
 ```
 
-`LLMNode` 不持有 `ToolExecutor`；它只接收 `ContextWindow.llm_messages` 和 `ContextWindow.llm_tools`，调用 `BaseLLM.generate_stream()` 并组装文本、reasoning 和 tool calls。`LLMStructNode` 复用同一类流聚合逻辑，但会缓冲 assistant 正文而不发 `TEXT_DELTA` / `CONTENT`，用于 plan draft 先进入 review 再展示；它不负责 structured-output kwargs。
+`LLMNode` 不持有 `ToolExecutor`；它只接收 `ContextWindow.llm_messages` 和 `ContextWindow.llm_tools`，调用 `BaseLLM.generate_stream()` 并组装文本、reasoning 和 tool calls。`build_react_graph` 只用 `LLMNode`（`purpose="react"`）；plan mode 复用同一张图，不再有独立的 draft/review 节点。（`LLMStructNode` 仍定义并从 `nodes/__init__.py` 导出，但当前没有任何 graph builder 装配它——它是早期 plan draft→review 流程遗留的孤立代码。）
 
 `ToolNode` 不实现 policy；它只解析 tool call 参数、构造 `ToolInvocation`、调用 executor，并把 tools 层 audit event 适配为 runtime `EventKind`。
 
@@ -175,9 +160,9 @@ LLM stream chunks
 
 `PolicySet.approval_mode` 是 session-level override，由 `AgentSession`（响应 Terminal Shift+Tab、`/approval` 命令）在 `manual` / `fs_auto` / `fs_auto_safety` / `auto` 间循环切换，adapter 只请求 session 切换。executor 和 session 共享同一 `PolicySet` 实例，因此切换即时生效，不需要 UI 全局变量。
 
-用户问题和 plan review 不等于普通工具 auto-approve。`RiskLevel.USER_INPUT` 工具不绑定 Shift+Tab auto approve，必须走 user question callback；`DenyUserInteractionPort` 会拒绝用户问题，并让 plan review 默认 cancel，避免无 UI 场景自动执行未审阅计划。因此无人值守（headless）场景通常用 `tool_selection` 在 listing 层去掉 `ask_user_question`（见下），否则 agent 一旦提问就会因 `USER_INPUT` 永不被 auto approve 而卡住整个 run。
+用户问题不等于普通工具 auto-approve。`RiskLevel.USER_INPUT` 工具不绑定 Shift+Tab auto approve，必须走 user question callback；`DenyUserInteractionPort` 拒绝用户问题，也不批准任何走到回调的工具审批（包括 `exit_plan_mode`）；但 `auto` 审批模式在回调之前就自动放行，所以显式 `approval="auto"` 的无 UI 运行仍会按全自动语义执行计划。因此无人值守（headless）场景通常用 `tool_selection` 在 listing 层去掉 `ask_user_question`（见下），否则 agent 一旦提问就会因 `USER_INPUT` 永不被 auto approve 而卡住整个 run。
 
-工具面裁剪走 listing 层，不走 policy 层。传入 `tool_selection`（`ToolSelection`：按工具名 + 按 `RiskLevel` 的 allow/deny，`deny` 优先）时，`AgentRuntimeV2.start()` 把组装好的 `CompositeToolProvider` 包一层 `FilteredToolProvider`（`providers/filtered.py`）：被过滤的工具不进 `list()`、不进 LLM schema，模型看不见就不会调用。它是 owning 包装（替换 `self.provider`），委托 `preview`/`preflight`/`close` 以保住 approval preview 通道和 MCP 子进程回收；与 planner 只读视图叠加时取交集（planner 至多只读）。经 `ask` / `Client` / `HeadlessRuntimeConfig` 的可选 `tool_selection` 暴露。
+工具面裁剪走 listing 层，不走 policy 层。传入 `tool_selection`（`ToolSelection`：按工具名 + 按 `RiskLevel` 的 allow/deny，`deny` 优先）时，`AgentRuntimeV2.start()` 把组装好的 `CompositeToolProvider` 包一层 `FilteredToolProvider`（`providers/filtered.py`）：被过滤的工具不进 `list()`、不进 LLM schema，模型看不见就不会调用。它是 owning 包装（替换 `self.provider`），委托 `preview`/`preflight`/`close` 以保住 approval preview 通道和 MCP 子进程回收；与 plan-mode 限制叠加时取交集（plan mode 至多只读）。经 `ask` / `Client` / `HeadlessRuntimeConfig` 的可选 `tool_selection` 暴露。
 
 Tools 包按职责分层：`contracts/` 放 `ToolInvocation`、`ToolResult`、
 `ToolDefinition`、`ToolProvider`、`RiskLevel` 和 metadata key；`flow/` 放
@@ -217,16 +202,17 @@ find_files
 list_directory
 rg (ripgrep 在场) 或 grep
 file_info
-preview_update_file
 write_file
 update_file
 ```
 
-默认风险分级中，`read_file` / `find_files` / `list_directory` / 文本搜索工具 / `file_info` / `preview_update_file` 是 `READS_FS`，`write_file` / `update_file` 是 `WRITES_FS`。文本搜索工具在 provider 组装时二选一：ripgrep 在 `PATH` 上时注册 `rg`（ripgrep 引擎，默认尊重 `.gitignore`，rg 原生参数 `glob`/`file_type`/`fixed_strings`/`no_ignore`/`hidden`），否则注册纯 Python 的 `grep`（`include`/`exclude`/`literal`），对应的 read-search instruction 也随之切换。filesystem path 参数接受绝对路径、host mode 下相对第一个 workspace 解析的 workspace-relative path，以及受支持的 `austere://` resource URI。所有普通路径都会经过 realpath 和 workspace/read-only root containment 校验；sandbox 模式下相对路径解析到私有临时目录，绝对路径必须留在 sandbox 或允许的只读根内。工具 schema 使用统一基础描述 `Absolute path, workspace-relative path, or supported austere:// resource URI.`，并追加 file/directory/file-or-directory 的目标类型语义，避免 LLM 丢失参数用途。
+默认风险分级中，`read_file` / `find_files` / `list_directory` / 文本搜索工具 / `file_info` 是 `READS_FS`，`write_file` / `update_file` 是 `WRITES_FS`。文本搜索工具在 provider 组装时二选一：ripgrep 在 `PATH` 上时注册 `rg`（ripgrep 引擎，默认尊重 `.gitignore`，rg 原生参数 `glob`/`file_type`/`fixed_strings`/`no_ignore`/`hidden`），否则注册纯 Python 的 `grep`（`include`/`exclude`/`literal`），对应的 read-search instruction 也随之切换。filesystem path 参数接受绝对路径、相对第一个 workspace 解析的 workspace-relative path，以及受支持的 `austere://` resource URI。两种工具模式的 filesystem 语义已统一为 workspace 作用域（sandbox 不再用私有临时目录）：普通路径经 realpath 解析，并按 workspace、只读 resource root 与 out-of-scope 规则分类。out-of-workspace 目标并非在解析阶段一律拒绝，而是由绑定的 `resolve_out_of_scope_risk` 升为 `DANGEROUS`；获批的 out-of-scope 写入标记为 `UNTRACKED`，不保存旧内容或 rollback mutation。工具 schema 使用统一基础描述 `Absolute path, workspace-relative path, or supported austere:// resource URI.`，并追加 file/directory/file-or-directory 的目标类型语义，避免 LLM 丢失参数用途。
 
-filesystem implementation 保持 `toolset.py` 作为 public facade 和 per-provider state binder，具体职责拆分到 `state.py`（mode/workspace/resource state）、`paths.py`（路径校验、resource URI、read-only roots、workspace containment）、`reads.py`（`read_file` / `list_directory` / `file_info`）、`search.py`（`find_files` / `grep` / `ripgrep`）、`replace.py`（exact replace 准备和 diff）、`mutations.py`（snapshot、atomic write、rollback mutation recording）、`writes.py`（write/update/preview/preflight）和 `common.py`（JSON/glob/path formatting helper）。新增路径行为应集中修改 `paths._resolve()`，不要在单个工具入口再加绝对路径预检。
+`write_file` / `update_file` 绑定更严格的 `resolve_write_risk`：先复用 out-of-scope 判定，再用 `is_git_metadata_path` 检测未解析路径中的 `.git` 段、realpath 中的 `.git` 段，以及目标是否落入 `discover_git_metadata_paths` 发现的 `.git` 指针文件、gitdir 或 common dir；任一命中都升为 `DANGEROUS`，而读取 Git 元数据仍保持 `READS_FS`。这层进程内风险判定与 Bash OS 沙箱配套：沙箱保持工作树可写，但将已发现的 Git 元数据设为只读；Seatbelt 还用任意深度 `.git` 路径规则覆盖 macOS 上的嵌套、新建仓库和 TOCTOU，bwrap 则只保护调用前发现的路径，因此 Linux 上新建仓库仍可行。现有仓库的 staging、commit、checkout、rebase 等状态变更需使用 `sandbox=false` 或 host 模式；不支持保护 workspace-root 符号链接 `.git` 的 backend 会在执行前 fail-closed。
 
-`preview_update_file` 和 `update_file` 的契约都是 `file_path`、`old_string`、`new_string` 加可选 `replace_all`，在文件中查找 `old_string` 并替换为 `new_string`。`replace_all` 为 true 时替换所有出现；为 false 时，0 匹配会拒绝并用 `Hint:` 指导纠正，多次匹配也会拒绝并提示开启 `replace_all`。`preview_update_file` 只返回 diff；`update_file` 校验通过后执行替换并原子写入，保留文件权限。
+filesystem implementation 保持 `toolset.py` 作为 public facade 和 per-provider state binder，具体职责拆分到 `state.py`（mode/workspace/resource state）、`paths.py`（路径解析、resource URI、scope/read-only/git-metadata 风险 helper）、`reads.py`（`read_file` / `list_directory` / `file_info`）、`search.py`（`find_files` / `grep` / `ripgrep`）、`replace.py`（exact replace 准备和 diff）、`mutations.py`（snapshot、atomic write、rollback mutation recording）、`writes.py`（write/update/preview/preflight）和 `common.py`（JSON/glob/path formatting helper）。共享路径语义应集中在 `paths._resolve()` 及绑定的风险 resolver，不要在单个工具入口增加 ad-hoc 预检。
+
+`update_file` 的契约是 `file_path`、`old_string`、`new_string` 加可选 `replace_all`，在文件中查找 `old_string` 并替换为 `new_string`。`replace_all` 为 true 时替换所有出现；为 false 时，0 匹配会拒绝并用 `Hint:` 指导纠正，多次匹配也会拒绝并提示开启 `replace_all`。校验通过后执行替换并原子写入，保留文件权限。返回给 LLM 的是 diff-less 摘要（diff 对模型是冗余内容——模型自己写的 `old_string`/`new_string`，无需回显）；执行时的 unified diff 走 `ToolResult.display_diff`（不进 LLM 投影，但随 result / completed 事件持久化，供 live 与 replay 渲染）。
 
 ## First-party Providers
 
@@ -246,7 +232,7 @@ definition metadata 带入 `ToolInvocation.metadata`，`ToolResultPreparer` 再�
 capability 决定是否保存完整输出、截断 context 文本，并剥离
 `web_fetch_full_content` / `web_fetch_content_truncated` 这类内部 metadata。
 
-执行工具除前台同步执行外，还支持 `run_in_background`：立即返回 task id 而不阻塞，由 `bash_output` / `shell_output`（`READS_FS`，读增量日志和状态）和 `bash_kill` / `shell_kill`（`MANAGES_PROCESS` 免审批，非只读：不进 planner，回滚审计计为未知副作用）管理。后台任务创建时从工具执行上下文记录 owner run id，output/kill 对归属其它 run 的任务一律拒绝（无上下文创建的任务不受限，兼容直连嵌入）。后台任务登记在模块级 registry，日志目录在进程退出（`atexit`）或确认 kill 后回收；确认 kill 指进程 `poll()` 已返回退出码，still-terminating 的任务会保留以便重试/查看/兜底回收。后台进程去掉 CPU 时间 rlimit（否则会误杀 CPU 密集的长任务）并强制 `PYTHONUNBUFFERED=1`。`LocalToolProvider.invoke` 通过 `asyncio.to_thread` 把同步工具放到事件循环外执行，长命令不会阻塞 loop（用户停止信号保持可响应），async 工具仍在 loop 上运行；前台命令超时会返回已捕获的部分输出。
+执行工具除前台同步执行外，还支持 `run_in_background`：立即返回 task id 而不阻塞，由 `bash_output` / `shell_output`（`READS_FS`，读增量日志和状态）和 `bash_kill` / `shell_kill`（`MANAGES_PROCESS` 免审批，非只读：不进 planner，回滚审计计为未知副作用）管理。后台任务创建时从工具执行上下文记录 owner run id，output/kill 对归属其它 run 的任务一律拒绝（无上下文创建的任务不受限，兼容直连嵌入）。后台任务登记在模块级 registry，日志目录在进程退出（`atexit`）或确认 kill 后回收；确认 kill 指进程 `poll()` 已返回退出码，still-terminating 的任务会保留以便重试/查看/兜底回收。后台进程强制 `PYTHONUNBUFFERED=1`。`LocalToolProvider.invoke` 通过 `asyncio.to_thread` 把同步工具放到事件循环外执行，长命令不会阻塞 loop（用户停止信号保持可响应），async 工具仍在 loop 上运行；前台命令超时会返回已捕获的部分输出。
 
 ## Artifacts
 
@@ -281,7 +267,7 @@ skill 是按需加载的指令手册（on-demand instruction manuals）。每个
 
 built-in/global skill root 位于 workspace 之外，所以 `AgentRuntimeV2._filesystem_readonly_roots()` 把它们暴露为只读 filesystem roots，让 `read_file` 能加载 skill 的 bundled files。project skill 已经在 workspace 内，不需要（也不应该）额外暴露——那会让它们变得不可写。
 
-当前随包发布的 built-in skill：`skill-creator`（创建新 Austere skill）和 `skill-installer`（从本地路径/git/URL 安装外部 skill）。
+当前随包发布的 built-in skill：`code-review`（审查代码改动，产出按严重性排序、带 file:line 证据的发现报告，report-only）、`skill-creator`（创建新 Austere skill）和 `skill-installer`（从本地路径/git/URL 安装外部 skill）。
 
 ## Persistence
 
@@ -311,7 +297,6 @@ Rollback checkpoint 是面向用户撤销的独立时间线，不是 graph resum
 ## TUI event 策略
 
 - `TEXT_DELTA`：进入 streaming markdown display；compact 节点输出绕过 markdown stream，直接打印。
-- `plan_draft` 的 `TEXT_DELTA`：只显示 thinking spinner，不流式打印草稿；完整计划由 review 面板展示。
 - `THINKING_DELTA`：显示 spinner；如果已经开始 streaming，不打断可见 markdown buffer。
 - `TOOL_CALL_STARTED` / `TOOL_CALL_COMPLETED` / `TOOL_DENIED`：走 tool renderer registry。
 - `POLICY_DECIDED(allow)`：静默。
@@ -321,16 +306,22 @@ Rollback checkpoint 是面向用户撤销的独立时间线，不是 graph resum
 - `CONTENT`：不渲染，避免重复打印。
 - `RUN_PAUSED` / `RUN_COMPLETED`：收尾 streaming display。
 
-Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果默认静默；`preview_update_file`、`write_file`、`update_file`、`bash`、兼容名 `run_bash`、以及 Windows `shell` 在 approval/result 阶段有专门渲染。`write_file` / `update_file` 的审批渲染优先消费 `ToolInvocation.preview`（`ToolExecutor` 审批前经 provider `preview()` 钩子附加的只读 `ToolPreview`，仅审批期存在、不进快照），把基于真实文件的 diff 渲染成带行号的 GitHub 风格 review（删除暗红底、新增暗绿底、字体原色）；没有 preview 时回退到参数级 diff（标注 “no file context”，直接对比 `old_string` 和 `new_string`）。`preview_update_file` 是普通 READS_FS 工具，result 阶段展示它返回的 diff。预览与执行复用同一套校验/diff 逻辑，保证审批所见即执行所做。
+Tool renderer registry 是 TUI 的扩展点。read-only filesystem 成功结果默认静默；`write_file`、`update_file`、`bash`、兼容名 `run_bash`、以及 Windows `shell` 在 approval/result 阶段有专门渲染。`write_file` / `update_file` 的**审批**渲染优先消费 `ToolInvocation.preview`（`ToolExecutor` 审批前经 provider `preview()` 钩子附加的只读 `ToolPreview`，仅审批期存在、不进快照），把基于真实文件的 diff 渲染成带行号的 GitHub 风格 review（删除暗红底、新增暗绿底、字体原色）；没有 preview 时回退到参数级 diff（标注 “no file context”，直接对比 `old_string` 和 `new_string`）。**结果**阶段的 diff 改由 `ToolResult.display_diff` 驱动（执行时计算、随 result / completed 事件持久化、不进 LLM 投影），live 与 replay 复用同一 renderer，因此自动审批下与 `--resume` 后都能看到写后 diff。工具特定的非 diff UI 载荷走并列的 `ToolResult.display_metadata`：它同样随 result 持久化并透传 completed event 与 replay、同样不进入 LLM 投影；不要复用 `provider_metadata`，后者保留给 provider 协议数据并会复制到投影消息 metadata。`update_file` 返回给 LLM 的是 diff-less 摘要（避免把对模型冗余的 diff 塞进工具返回）。
 
 ## Bash sandbox
 
 first-party POSIX `bash` execution toolset 有两种模式：
 
-- `sandbox`：临时工作目录、受限 env、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程组清理、bounded timeout cleanup，并要求 `unshare --net` 做网络 namespace 隔离。
-- `host`：以第一个 workspace 为 cwd，完全继承用户环境变量（env 过滤不是安全边界——被批准的命令本就能读 `.env`，剥掉 `DATABASE_URL`/`*_TOKEN` 类开发配置只会静默弄坏真实工作流；代价是 `env` 之类命令可能把秘密带进 LLM 上下文，真正的防线仍是逐命令人工审批。需要收紧用 `--minimal-env` + `--env-allow`），使用命令 blocklist、rm 目标检查、资源限制、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、bounded timeout cleanup 和输出截断。
+- `sandbox`：与 host 相同以第一个 workspace 为 cwd，但命令被包进 OS 沙箱（macOS Seatbelt `sandbox-exec` / Linux bubblewrap）：全盘可读，写入只允许 workspace roots、每次调用的 runtime 临时目录、`/tmp` 和 `/var/tmp`（大量程序硬编码共享临时目录而不走 `TMPDIR`，故放开写以保证日常可用；与全盘可读同级的隔离让步）；macOS 还允许经 `confstr` 解析的每用户 Darwin 临时/缓存目录（通常为 `/var/folders/.../{T,C}`），因为 Xcode 工具链会绕过 `TMPDIR`/XDG 并直接写入这些目录。env 保留敏感值过滤，并采用“读真实、写沙箱”的 HOME 策略：`HOME` 保持宿主真实值，使 git/cargo/rustup 等工具能读取用户配置，但 OS 沙箱仍拒绝写入真实 home；只有写热点缓存（`XDG_CACHE_HOME`，以及不遵循 XDG 的 npm/yarn 缓存 `npm_config_cache`/`YARN_CACHE_FOLDER`）和 `TMPDIR`/`TMP`/`TEMP` 等临时变量重定向到可写的 runtime 目录，`XDG_CONFIG_HOME`/`XDG_DATA_HOME` 保持真实 home 对应值。**网络不隔离**：沙箱共享宿主网络栈，coding agent 需要访问宿主上的 127.0.0.1 服务（dev server、DB、代理）来调试，Linux 若用 `--unshare-net` 会把 loopback 隔进独立 netns 破坏这一点，故不启用；外部网络也因此开放。受控网络（域名 allowlist）是独立的后续件，见 `doc/sandbox_default_mode_plan.md`。
+- `host`：以第一个 workspace 为 cwd，完全继承用户环境变量（env 过滤不是安全边界——被批准的命令本就能读 `.env`，剥掉 `DATABASE_URL`/`*_TOKEN` 类开发配置只会静默弄坏真实工作流；代价是 `env` 之类命令可能把秘密带进 LLM 上下文，真正的防线仍是逐命令人工审批。需要收紧用 `--minimal-env` + `--env-allow`），使用命令 blocklist、rm 目标检查、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、bounded timeout cleanup 和输出截断。
 
-如果 sandbox 模式找不到 `unshare`，工具配置会失败。这是故意的：sandbox 模式不能静默降级成普通 shell。
+两种模式都不给子进程设置 rlimit——内存/fd/CPU 上限继承用户环境的 ulimit。`RLIMIT_AS` 这类地址空间上限会打破现代运行时的大地址空间预留（V8 wasm trap handler 每实例预留约 10 GiB 虚拟地址、不占物理内存，Node 24 的 `fetch`/pnpm/Vitest 都因此在 4 GiB cap 下失败），而且它按进程计、度量的不是物理占用，本就防不住多进程负载耗尽内存。进程资源隔离与网络隔离一样是独立的后续件；前台命令仍受墙钟超时 + 进程组终止兜底，后台任务由 `bash_kill` 管理。
+
+**额外可写根**：setting.json `sandbox.writable` / `--sandbox-writable`（CLI 整体覆盖文件，空值清空；host 模式忽略并警告）在 sandbox 模式放开额外目录写权限，按 workspace root 对待（git 元数据只读、symlink `.git` fail-closed 守卫、rm 根删除守卫同等覆盖），只影响 shell 沙箱、不改文件系统工具的 out-of-scope 升级。启动时 fail-closed 校验（`shell/writable_paths.py`）：必须是存在的目录；比较按文件系统身份（inode）进行，大小写别名与 symlink 无法绕过；硬拒绝 `/`、HOME 及其祖先、`/etc` 与凭据目录（`~/.ssh`/`~/.aws`/`~/.gnupg`，双向祖先/后代关系）；TOCTOU 守卫拒绝父目录可写（workspace / scratch 区 / 另一个额外根）或包含 workspace root 的配置——可写父目录允许命令 `rm root && ln -s / root` 在下条命令突破沙箱。
+
+**拒写引导**：沙箱内前台 bash 命令非零退出且原始输出匹配拒写特征（permission denied / read-only / EACCES / EPERM / EROFS，以及可写性预探测类工具不带 errno 的措辞——not writable / write permission(s)，须与同行的文件系统名词（path / directory / folder / dir / location）配对出现，避免命中 stream、远程 bucket/仓库 ACL 等非文件系统对象上的同类字眼；「cannot write」这类裸写失败措辞刻意不收：真实拒写几乎总伴随 strerror 文案，而裸措辞常见于无关的应用错误）时，结果标记 `data["sandbox_denial_suspected"]`（持久化供审计、不进 LLM 投影）并在文本尾部追加 `[sandbox hint]`。hint 是唯一的逃逸驱动：模型据此自行以 `sandbox=false` 重发命令（新 tool call，走 DANGEROUS 审批）——harness 从不改写工具参数，agent 收到的 observation 恒与其给出的参数一致。超过 50k 截断时 hint 与审计标记都在 journal 投影上保留。
+
+如果主机没有可用的沙箱后端（`select_backend()` 返回 None；探测是功能性的，真实执行一次 `sandbox-exec`/`bwrap`），工具配置会失败。这是故意的（fail-closed）：sandbox 模式不能静默降级成普通 shell。
 
 执行工具不再做 workspace 路径 guardrail：普通文件参数、重定向目标、`file://` URL、shell 展开和字面绝对路径不会被执行工具按 workspace 边界静态拒绝。它仍保留命令 blocklist 和删除目标检查；删除目标检查拒绝 workspace root 删除和通配删除，降低误删风险。host 模式没有 OS 级隔离，因此不可信任务应使用 sandbox 模式，并保持人工审批。
 
@@ -340,21 +331,21 @@ stdout/stderr 不直接挂在 subprocess PIPE 上等待 EOF，而是写入 runti
 
 bash/shell 的命令 blocklist 只保留 `_HARD_RED_LINE`：无条件拒绝。涵盖不可逆磁盘/引导/备份破坏、提权、fork bomb、mount/chroot、覆盖系统配置。当 `.exe` / `.com` / 全路径 / 引号变形可能绕过纯模式匹配时，红线按**归一化命令名**匹配（`_normalize_command_name` 会剥 `.com/.exe/.cmd/.bat/.ps1` 并取 basename），所以 `format.com C:`、`C:\Windows\System32\cipher.exe /w` 等都会命中。
 
-blocklist **不是安全边界**：host 模式没有 OS 级隔离，因此真正的防线是逐条人工审批——务必保持审批为 manual，不可信任务用 sandbox 模式（保留 `unshare --net` 和隔离临时目录，限制爆炸半径）。历史上的 `--trust` flag 及其 `tool_trust` 传递链、TUI 底部的 `trust` / `non-trust` 标记均已删除。
+blocklist **不是安全边界**：host 模式没有 OS 级隔离，因此真正的防线是逐条人工审批——务必保持审批为 manual，不可信任务用 sandbox 模式（OS 沙箱限制文件写入范围，限制爆炸半径；网络当前不隔离）。历史上的 `--trust` flag 及其 `tool_trust` 传递链、TUI 底部的 `trust` / `non-trust` 标记均已删除。
 
 ## Windows shell toolset
 
 first-party Windows `shell` execution toolset 只支持 `host` 模式，以第一个 workspace 为 cwd，完全继承用户环境变量（同 POSIX host 模式；需要收紧用 `--minimal-env` + `--env-allow`），使用命令 blocklist、删除目标检查、关闭子进程 stdin、stdout/stderr runtime 临时文件捕获、进程树超时清理、bounded timeout cleanup 和输出截断。后端自动选择 `pwsh` / `powershell.exe` / `cmd.exe`。
 
-Windows `shell` 不支持 sandbox 模式：Windows 当前实现没有提供等价于 Linux `unshare --net` 的 OS-level 隔离，因此会显式失败而不是静默降级。
+Windows `shell` 不支持 sandbox 模式：Windows 当前实现没有提供等价的 OS-level 沙箱后端，因此会显式失败而不是静默降级。
 
 Windows 测试中，符号链接覆盖可能因为未开启 Developer Mode 或缺少管理员权限而跳过；这属于平台能力限制，不代表 filesystem guardrail 行为失败。
 
 ## 已知限制
 
-- CLI 目前产品化了普通 ReAct 输入和 planner 子图（`@planner` / `/plan`）；其他 graph 范式还没有产品化入口。
+- CLI 目前产品化了普通 ReAct 输入和 plan mode（`@planner` / `/plan`）；其他 graph 范式还没有产品化入口。
 - resume 是 node-boundary；tool invocation journal 能恢复或标记 mid-tool crash 状态，但外部副作用仍不保证 exactly-once。
 - rollback 只精确回滚 first-party filesystem `write_file` / `update_file` 的 workspace mutation；命令、网络、危险工具和第三方写入只能作为 unknown side effects 提醒用户。
-- bash sandbox 依赖 `unshare --net`，并且不是完整文件系统隔离。
+- bash sandbox 依赖主机可用的 OS 沙箱后端（macOS Seatbelt / Linux bubblewrap），fail-closed；filesystem 等进程内工具不经过 OS 沙箱，靠 Python 路径校验限定 workspace。
 - bash/shell 执行工具不做 workspace 路径守卫；host 模式无 OS 隔离，安全依赖人工审批、命令 blocklist、删除目标检查，以及不可信任务使用 sandbox 模式。
 - Windows `shell` 只支持 host 模式；真实 Windows 环境需要额外 smoke test 覆盖 PowerShell/cmd 启动和超时清理。

@@ -19,6 +19,7 @@ from austere.core.llm import SingleModelRouter, StreamChunk
 from austere.core.orchestration.engine import GraphEngine
 from austere.core.orchestration.node import NodeContext
 from austere.core.orchestration.nodes.tool_node import ToolNode
+from austere.core.persistence.plan_file import PlanFileStore
 from austere.core.persistence.tool_outputs import ToolOutputStore
 from austere.core.resources import AustereResourceResolver, ResourceCapability, ResourceError
 from austere.core.resources.memory import project_index_path_for_memory_uri_path
@@ -850,7 +851,6 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert definitions["read_file"].category == ToolCategory.FILESYSTEM
     assert definitions["write_file"].risk == RiskLevel.WRITES_FS
     assert definitions["write_file"].category == ToolCategory.FILESYSTEM
-    assert definitions["preview_update_file"].risk == RiskLevel.READS_FS
     assert definitions["update_file"].risk == RiskLevel.WRITES_FS
     assert definitions[execution_tool].risk == RiskLevel.RUNS_CODE
     assert definitions[execution_tool].category == ToolCategory.EXECUTION
@@ -870,6 +870,7 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     command_description = execution_parameters["command"]["description"]
     explanation_description = execution_parameters["explanation"]["description"]
     background_description = execution_parameters["run_in_background"]["description"]
+    assert "sandbox" not in execution_parameters
     assert "tool-managed working directory" in command_description
     assert "Use paths relative" in command_description
     assert "Avoid newline-separated commands" in command_description
@@ -902,6 +903,29 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     list_directory_path = definitions["list_directory"].schema["properties"]["path"]["description"]
     assert "Absolute path" in list_directory_path
     assert "directory" in list_directory_path
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX bash schema test")
+def test_first_party_sandbox_provider_exposes_bash_escape_schema(monkeypatch, tmp_path):
+    import austere.core.tools.implementations.shell.posix as bash_server
+
+    # Provider construction only checks that a backend exists; this test inspects
+    # the schema and never executes a command through the placeholder.
+    monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", object())
+    provider = build_first_party_provider(
+        FirstPartyToolConfig(tool_mode="sandbox", workspace=[str(tmp_path)])
+    )
+    bash_definition = next(definition for definition in provider.list() if definition.name == "bash")
+
+    sandbox = bash_definition.schema["properties"]["sandbox"]
+    assert sandbox["type"] == "boolean"
+    assert sandbox["default"] is True
+    assert "sandbox" not in bash_definition.schema["required"]
+    assert "genuinely requires host access" in sandbox["description"]
+    assert "requires human approval" in sandbox["description"]
+    assert "sandbox-compatible alternative" in sandbox["description"]
+    assert "user explicitly asked" not in sandbox["description"]
+    assert "never set it on your own initiative" not in sandbox["description"]
 
 
 def test_ask_user_question_preflight_validates_schema():
@@ -1440,6 +1464,56 @@ def test_tool_output_resource_resolver_rejects_invalid_file_reads(tmp_path, uri)
         resolver.resolve(uri, ResourceCapability.READ_TEXT)
 
 
+def test_plan_resource_resolver_resolves_readonly_named_plans(tmp_path):
+    plan_store = PlanFileStore(tmp_path / "runs")
+    current_run = {"id": "run_resources"}
+    first = plan_store.write_text(current_run["id"], "plan-refactor.md", "# Plan A\n")
+    second = plan_store.write_text(current_run["id"], "plan-bug-fix.md", "# Plan B\n")
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: current_run["id"],
+        plan_file_store=plan_store,
+    )
+
+    resolved_first = resolver.resolve("austere://plans/plan-refactor.md", ResourceCapability.READ_TEXT)
+    resolved_second = resolver.resolve("austere://plans/plan-bug-fix.md", ResourceCapability.READ_TEXT)
+    root = resolver.resolve("austere://plans/", ResourceCapability.LIST)
+
+    assert resolved_first.path == first
+    assert resolved_second.path == second
+    assert resolved_first.readonly is True
+    assert root.path == plan_store.plan_dir(current_run["id"])
+    assert root.readonly is True
+    assert resolver.display_uri_for_path(first) == "austere://plans/plan-refactor.md"
+
+
+@pytest.mark.parametrize(
+    "uri, capability",
+    [
+        ("austere://plans/", ResourceCapability.READ_TEXT),
+        ("austere://plans/plan.md?x=1", ResourceCapability.READ_TEXT),
+        ("austere://plans/plan.md#part", ResourceCapability.READ_TEXT),
+        ("austere://plans/../plan.md", ResourceCapability.READ_TEXT),
+        ("austere://plans/a/b.md", ResourceCapability.READ_TEXT),
+        ("austere://plans/计划.md", ResourceCapability.READ_TEXT),
+        # The plans namespace is read-only: write_plan/update_plan are the
+        # single write path, never write_file via the resource layer.
+        ("austere://plans/plan.md", ResourceCapability.WRITE_TEXT),
+        ("austere://plans/plan.md", ResourceCapability.LIST),
+        ("austere://plans/", ResourceCapability.WRITE_TEXT),
+    ],
+)
+def test_plan_resource_resolver_rejects_invalid_names_and_writes(tmp_path, uri, capability):
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: "run_resources",
+        plan_file_store=PlanFileStore(tmp_path / "runs"),
+    )
+
+    with pytest.raises(ResourceError):
+        resolver.resolve(uri, capability)
+
+
 def test_memory_resource_resolver_validates_and_resolves_markdown_resources(tmp_path):
     memory_root = tmp_path / "memory"
     resolver = AustereResourceResolver.for_runtime(
@@ -1763,10 +1837,6 @@ async def test_filesystem_tools_reject_tool_output_resource_writes(tmp_path):
         "update_file",
         {"file_path": stored.uri, "old_string": "alpha", "new_string": "changed"},
     )
-    preview_update_result = await provider.invoke(
-        "preview_update_file",
-        {"file_path": stored.uri, "old_string": "alpha", "new_string": "changed"},
-    )
     preview_write = await provider.preview("write_file", {"file_path": stored.uri, "content": "changed"})
     preflight_write = await provider.preflight("write_file", {"file_path": stored.uri, "content": "changed"})
     preflight = await provider.preflight(
@@ -1776,7 +1846,6 @@ async def test_filesystem_tools_reject_tool_output_resource_writes(tmp_path):
 
     assert "does not support write_text" in write_result.text
     assert "does not support write_text" in update_result.text
-    assert "does not support write_text" in preview_update_result.text
     assert preview_write is not None
     assert "does not support write_text" in preview_write.error
     assert preflight_write is not None
@@ -1954,9 +2023,49 @@ async def test_filesystem_readonly_roots_are_readable_but_not_writable(tmp_path)
 
     assert "2\tbeta" in read_result.text
     assert '"exists": true' in info_result.text
-    assert "read-only tool output store" in write_result.text
-    assert "read-only tool output store" in update_result.text
+    assert "read-only managed store" in write_result.text
+    assert "read-only managed store" in update_result.text
     assert output_file.read_text(encoding="utf-8") == "alpha\nbeta\ngamma\n"
+
+
+@pytest.mark.asyncio
+async def test_plan_file_is_readable_everywhere_but_writable_only_via_plan_tools(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(parents=True)
+    plan_store = PlanFileStore(tmp_path / "runs")
+    plan_path = plan_store.write_text("run_1", "plan-fix.md", "# The plan\n")
+    resolver = AustereResourceResolver.for_runtime(
+        tool_output_store=ToolOutputStore(tmp_path / "runs"),
+        current_run_id=lambda: "run_1",
+        plan_file_store=plan_store,
+    )
+    provider = build_first_party_provider(
+        FirstPartyToolConfig(
+            tool_mode="host",
+            workspace=[str(workspace)],
+            resource_resolver=resolver,
+            readonly_roots_provider=lambda: [str(plan_store.plan_dir("run_1"))],
+        )
+    )
+
+    uri_read = await provider.invoke("read_file", {"file_path": "austere://plans/plan-fix.md"})
+    path_read = await provider.invoke("read_file", {"file_path": str(plan_path)})
+    uri_write = await provider.invoke("write_file", {"file_path": "austere://plans/plan-fix.md", "content": "x"})
+    path_write = await provider.invoke("write_file", {"file_path": str(plan_path), "content": "x"})
+    path_update = await provider.invoke(
+        "update_file",
+        {"file_path": str(plan_path), "old_string": "The plan", "new_string": "changed"},
+    )
+
+    assert "# The plan" in uri_read.text
+    assert "# The plan" in path_read.text
+    # The plans namespace has no WRITE_TEXT capability...
+    assert "does not support write_text" in uri_write.text
+    # ...and the real path sits under a read-only managed root, so write_file/
+    # update_file can never bypass the plan-mode tools.
+    assert "read-only managed store" in path_write.text
+    assert "read-only managed store" in path_update.text
+    assert plan_path.read_text(encoding="utf-8") == "# The plan\n"
 
 
 @pytest.mark.asyncio
@@ -2080,6 +2189,71 @@ def _writes_and_runs_policy(*, approval_mode: ApprovalMode = ApprovalMode.MANUAL
         ],
         approval_mode=approval_mode,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("execution_sandboxed", "arguments", "expected"),
+    [
+        (True, {"command": "echo hi"}, True),
+        (True, {"command": "echo hi", "sandbox": False}, False),
+        (False, {"command": "echo hi"}, False),
+    ],
+)
+async def test_executor_attaches_actual_sandbox_state_to_shell_approval(
+    execution_sandboxed, arguments, expected
+):
+    provider = LocalToolProvider(provider_name="first_party")
+    provider.register(
+        "bash",
+        "Run a command.",
+        {"type": "object", "properties": {"command": {"type": "string"}}},
+        lambda command, sandbox=True: f"ran {command}",
+        risk=RiskLevel.RUNS_CODE,
+        category=ToolCategory.EXECUTION,
+    )
+    approvals = []
+
+    async def approve(invocation):
+        approvals.append(invocation)
+        return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
+
+    executor = ToolExecutor(
+        provider,
+        policy=_approval_policy(),
+        approval_callback=approve,
+        execution_sandboxed=execution_sandboxed,
+    )
+
+    await executor.execute(
+        ToolInvocation(tool_name="bash", arguments=arguments, run_id="run", node_id="tools")
+    )
+
+    assert len(approvals) == 1
+    assert approvals[0].execution_sandboxed is expected
+
+
+@pytest.mark.asyncio
+async def test_executor_leaves_non_first_party_sandbox_state_unknown():
+    approvals = []
+
+    async def approve(invocation):
+        approvals.append(invocation)
+        return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
+
+    executor = ToolExecutor(
+        _provider(),
+        policy=_approval_policy(),
+        approval_callback=approve,
+        execution_sandboxed=True,
+    )
+
+    await executor.execute(
+        ToolInvocation(tool_name="bash", arguments={"command": "echo hi"}, run_id="run", node_id="tools")
+    )
+
+    assert len(approvals) == 1
+    assert approvals[0].execution_sandboxed is None
 
 
 @pytest.mark.asyncio
@@ -3668,3 +3842,85 @@ def test_m2_artifact_ref_keeps_large_content_out_of_memory_items():
     assert isinstance(ref, ArtifactRef)
     assert ref.id == artifact.id
     assert not hasattr(ref, "content")
+
+
+@pytest.mark.asyncio
+async def test_executor_carries_display_diff_on_completed_event():
+    # The diff-less update_file result carries its diff on result.display_diff;
+    # the executor mirrors it onto the completed event so live/replay render it.
+    diff = "--- x.py\n+++ x.py\n@@ -1 +1 @@\n-old\n+new"
+    provider = LocalToolProvider()
+    provider.register(
+        "update_file",
+        "Update.",
+        {"type": "object", "properties": {}},
+        lambda: ToolResult(status="ok", text="Successfully updated x.py: 3 -> 3 chars", display_diff=diff),
+    )
+    executor = ToolExecutor(provider)
+    invocation = ToolInvocation(
+        tool_name="update_file",
+        arguments={},
+        run_id="run_update",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+    events: list = []
+
+    outcome = await executor.execute(invocation, invocation_id="invocation_1", audit=events.append)
+
+    assert outcome.result.text == "Successfully updated x.py: 3 -> 3 chars"
+    completed = [event for event in events if event.kind == ToolAuditKind.TOOL_CALL_COMPLETED]
+    assert len(completed) == 1
+    assert completed[0].payload["display_diff"] == diff
+    assert "---" not in completed[0].payload["text"]
+
+
+def _foreground_invocation(command: str = "npm i") -> ToolInvocation:
+    return ToolInvocation(
+        tool_name="bash",
+        arguments={"command": command},
+        run_id="r",
+        node_id="tools",
+        output_handling=ToolOutputHandling(OutputPersistenceKind.FOREGROUND),
+    )
+
+
+def test_result_preparer_preserves_sandbox_denial_hint_across_truncation():
+    # Real providers use preserve_full_output=True, so the runner does NOT
+    # truncate — the >50k output with its trailing sandbox-denial hint reaches
+    # ToolResultPreparer, whose head-truncation would otherwise drop the hint
+    # (and the marker) exactly when the model most needs the guidance.
+    from austere.core.tools.flow.result_preparer import ToolResultPreparer
+    from austere.core.tools.implementations.shell.runner import SANDBOX_DENIAL_DATA_KEY, SANDBOX_DENIAL_HINT
+
+    big_output = "npm error EACCES\n" * 4000  # > 50k
+    text = big_output + "[exit code: 1]\n" + SANDBOX_DENIAL_HINT
+    result = ToolResult(status="ok", text=text, exit_code=1, data={SANDBOX_DENIAL_DATA_KEY: True})
+
+    context_result, journal_result = ToolResultPreparer(output_store=None).prepare(
+        _foreground_invocation(), result, invocation_id="inv1"
+    )
+
+    # Head-truncated, but the hint survived at the tail of both projections.
+    assert "[output truncated for context at 50000 chars" in context_result.text
+    assert context_result.text.rstrip().endswith(SANDBOX_DENIAL_HINT)
+    assert journal_result.text.rstrip().endswith(SANDBOX_DENIAL_HINT)
+    # The machine-readable audit marker survives on the JOURNAL projection (the
+    # context projection drops data as usual — the LLM projection never reads it).
+    assert journal_result.data == {SANDBOX_DENIAL_DATA_KEY: True}
+    assert context_result.data is None
+
+
+def test_result_preparer_does_not_add_hint_without_denial_marker():
+    from austere.core.tools.flow.result_preparer import ToolResultPreparer
+    from austere.core.tools.implementations.shell.runner import SANDBOX_DENIAL_HINT
+
+    result = ToolResult(status="ok", text="line\n" * 15000, exit_code=0)  # > 50k, no marker
+
+    context_result, _ = ToolResultPreparer(output_store=None).prepare(
+        _foreground_invocation(), result, invocation_id="inv1"
+    )
+
+    assert "[output truncated for context at 50000 chars" in context_result.text
+    assert SANDBOX_DENIAL_HINT not in context_result.text

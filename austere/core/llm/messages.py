@@ -132,6 +132,11 @@ def tool_observation_to_llm_message(observation: ToolObservation) -> LLMMessage:
         }
     if observation.result.provider_metadata:
         metadata["provider_metadata"] = observation.result.provider_metadata
+    # result.display_metadata (and display_diff) are deliberately NOT copied:
+    # they are display-only channels that reach the UI via completed events
+    # and replay payloads. Keeping them out of the projection makes "never
+    # projected to the LLM" a property of this function rather than of
+    # adapters happening to ignore message metadata.
     tool_result = LLMToolResult(
         tool_call_id=observation.tool_call_id,
         content=content,

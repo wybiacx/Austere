@@ -45,6 +45,7 @@ def environment_instruction(
     workspaces: list[str | Path] | None = None,
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
+    sandbox_writable: list[str] | None = None,
     execution_tools_enabled: bool = False,
     priority: int = 52,
 ) -> InstructionSource:
@@ -67,15 +68,55 @@ def environment_instruction(
         f"- workspace roots: {', '.join(str(path) for path in workspace_paths)}",
     ]
     if execution_tools_enabled:
+        # Path guidance is mode-independent: nudge filesystem tools toward
+        # unambiguous absolute paths (resolution is lenient, this is guidance,
+        # not enforcement); shell relative paths anchor at the workspace.
+        lines.append(
+            "- workspace paths: use absolute paths with filesystem tools; relative paths in shell commands resolve "
+            "from the current workspace."
+        )
         if tool_mode == "host":
-            lines.append(
-                "- workspace paths: filesystem tools require absolute paths; relative paths in shell commands resolve "
-                "from the current workspace. Commands start at the workspace root in host mode."
-            )
+            lines.append("- Commands start at the workspace root in host mode.")
         else:
+            extra_writable = ", ".join(str(_normalize_path(path)) for path in (sandbox_writable or []))
+            extra_clause = f", the extra writable roots ({extra_writable})" if extra_writable else ""
             lines.append(
-                "- tool paths: sandboxed filesystem and bash tools use isolated temporary directories; prefer relative "
-                "paths within each tool root."
+                "- Shell commands run inside an OS sandbox: the filesystem is readable, writes are limited to "
+                f"the workspace roots{extra_clause} and /tmp (writes elsewhere fail). Network is not restricted "
+                "— local 127.0.0.1 services and external hosts are both reachable."
+            )
+            # These two preempt the most common in-sandbox dead ends: tools
+            # writing config under the (write-denied) real HOME, and
+            # scaffolders aborting on their parent-directory writability
+            # probe — neither failure surfaces an errno the reactive
+            # [sandbox hint] reliably catches, so the guidance must land
+            # before the first attempt.
+            lines.append(
+                "- HOME points at the real home for reads, but writes under it are denied; common caches "
+                "(XDG_CACHE_HOME, npm, yarn) and TMPDIR are already redirected. A tool failing to write "
+                "config or state under HOME needs that write redirected per-command via its env var "
+                "(e.g. XDG_CONFIG_HOME=/tmp/...) or the sandbox=false escape."
+            )
+            lines.append(
+                "- Scaffolding tools (create-next-app and similar) often probe whether the TARGET's parent "
+                "directory is writable, and the parent of a workspace root is read-only: scaffold into a "
+                "subdirectory of the workspace instead, or into /tmp and copy the result over."
+            )
+            # Platform-accurate on purpose: Seatbelt's structural regex also
+            # denies creating NEW repos in the workspace; bwrap protects only
+            # discovered metadata, so `git init`/`git clone` succeed on Linux —
+            # claiming otherwise would push the model into needless
+            # sandbox=false approval requests.
+            if sys.platform == "darwin":
+                new_repo_clause = "creating a new repo in the workspace (git init/clone) also fails; "
+            else:
+                new_repo_clause = "creating a new repo (git init/clone) works in-sandbox; "
+            lines.append(
+                "- Git metadata (.git) is read-only in the sandbox: git status/log/diff work, but git state "
+                "changes on an existing repo (staging, commit, checkout, branch, rebase) fail there; "
+                + new_repo_clause
+                + "run the failing git operations with the bash sandbox=false escape, which requires "
+                "human approval."
             )
         if minimal_env:
             env_strategy = "minimal"
@@ -188,6 +229,7 @@ def runtime_instruction_sources(
     workspaces: list[str | Path] | None = None,
     minimal_env: bool = False,
     env_allow: list[str] | None = None,
+    sandbox_writable: list[str] | None = None,
     execution_tools_enabled: bool = False,
     memory_root: str | Path | None = None,
     current_project_memory_uri: str | None = None,
@@ -204,6 +246,7 @@ def runtime_instruction_sources(
             workspaces=workspaces,
             minimal_env=minimal_env,
             env_allow=env_allow,
+            sandbox_writable=sandbox_writable,
             execution_tools_enabled=execution_tools_enabled,
         ),
         *project_instruction_sources(cwd=cwd, workspaces=workspaces),

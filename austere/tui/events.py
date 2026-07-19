@@ -14,15 +14,30 @@ import os
 from dataclasses import dataclass
 from os import path as os_path
 from typing import Any
+from urllib.parse import urlparse
 
 from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
+from rich.padding import Padding
 from rich.segment import Segment
 from rich.text import Text
 
 from austere.core.runtime.event import Event, EventKind
-from austere.tui.console import get_console
-from austere.tui.display import get_display, reset_display
-from austere.tui.layout import labeled_block, left_ruled, section_rule, status_line
+from austere.tui.console import (
+    OUTPUT_MARGIN_COLUMNS,
+    OutputMargin,
+    get_console,
+    without_output_margin,
+)
+from austere.tui.display import ReadBatchView, WebActivityView, get_display, reset_display
+from austere.tui.layout import (
+    display_tool_name,
+    info_line,
+    labeled_block,
+    read_only_tally_noun,
+    read_only_tally_verb,
+    section_rule,
+    status_line,
+)
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
 
@@ -34,7 +49,6 @@ _READ_ONLY_BATCH_TOOLS = frozenset(
         "rg",
         "find_files",
         "file_info",
-        "preview_update_file",
         "git_status",
         "git_log",
         "git_diff",
@@ -42,9 +56,8 @@ _READ_ONLY_BATCH_TOOLS = frozenset(
         "git_refs",
     }
 )
-_PATH_GROUP_TOOLS = frozenset({"read_file", "file_info", "preview_update_file"})
-_SUMMARY_ITEM_LIMIT = 5
-_TOOL_OUTPUT_BOX_LINES = 10
+_PATH_GROUP_TOOLS = frozenset({"read_file", "file_info"})
+_TOOL_OUTPUT_BOX_LINES = 6
 _TOOL_OUTPUT_HEADER_LINES = 2
 _TOOL_OUTPUT_RAW_LINE_LIMIT = 500
 
@@ -71,6 +84,9 @@ class _ToolOutputWindow:
     omitted: int = 0
     pending_stream: str = "stdout"
     pending_text: str = ""
+    # The running command, sourced from the held call block at first delta so
+    # the live toolbar tail can show what is executing.
+    command: str = ""
 
 
 def on_event_v2(event: Event) -> None:
@@ -133,16 +149,16 @@ def _pop_deferred_call() -> tuple[ToolRenderContext | None, Text | None]:
     return ctx, note
 
 
-def flush_deferred_tool_call(note: Text | None = None) -> bool:
+def flush_deferred_tool_call(note: Text | None = None, *, bullet_style: str | None = None) -> bool:
     """Commit the call block held since TOOL_CALL_STARTED to the transcript.
 
     STARTED fires before policy/safety/approval resolve, so the block is held
     until the authorization outcome is known and printed once, with `note`
     (accepted/canceled/auto approved/…) appended to its head line. A note
     already attached via hold_deferred_call_note is used when no explicit note
-    is passed. Returns False when nothing was held — callers print a
-    standalone trace then. Tools execute sequentially, so a single slot is
-    enough.
+    is passed. `bullet_style` sets a far-left ⏺ on the head (e.g. red on a
+    cancel). Returns False when nothing was held — callers print a standalone
+    trace then. Tools execute sequentially, so a single slot is enough.
     """
     ctx, held_note = _pop_deferred_call()
     if ctx is None:
@@ -152,7 +168,39 @@ def flush_deferred_tool_call(note: Text | None = None) -> bool:
     renderable = get_renderer(ctx.name).render_call(ctx)
     if note is not None and note.plain:
         renderable = _with_head_note(renderable, note)
-    _print_tool_renderable(renderable)
+    _print_tool_renderable(renderable, bullet_style=bullet_style)
+    return True
+
+
+def discard_deferred_tool_call() -> bool:
+    """Drop the held call block without committing any trace to scrollback.
+
+    Used when an approval outcome is not a real decision to record — e.g.
+    exit_plan_mode `feedback`, where the agent will rewrite the plan and
+    resubmit, so no `… · canceled` line should land between the attempts.
+    Returns True when a block was held.
+    """
+    ctx, _ = _pop_deferred_call()
+    return ctx is not None
+
+
+def hold_execution_call(note: Text | None = None) -> bool:
+    """Authorization resolved for a merged-execution tool: keep its call block
+    held through the whole run instead of committing it to scrollback.
+
+    The command surfaces in the live toolbar while running (an early entry
+    into tool_output mode, so even a silent long command stays visible) and
+    the completion handler prints ONE merged block — head with the decision
+    `note` and exit code folded in, command, output tail. Returns False when
+    the held call is not a merged-execution tool — callers flush as before.
+    """
+    ctx = _deferred_call_block
+    if ctx is None or not get_renderer(ctx.name).merged_execution:
+        return False
+    if note is not None and note.plain:
+        hold_deferred_call_note(note)
+    command = str(ctx.arguments.get("command", "") or "")
+    get_display().show_tool_output_lines(ctx.name, [], command=command)
     return True
 
 
@@ -193,11 +241,11 @@ def _consume_suppressed_denied_trace(name: str, arguments: Any) -> bool:
 
 
 def suppress_next_write_result_detail(tool_name: str, arguments: dict[str, Any]) -> None:
-    """Suppress the next live result detail after a write-tool approval.
+    """Suppress the next live result detail after a human approval.
 
-    The approval panel already showed the full change (diff / new content), so
-    the completion only needs a status line — printing the change again would
-    double it in the transcript.
+    The approval panel already showed the full change (diff / new content /
+    reviewed plan), so the completion only needs a status line — printing the
+    content again would double it in the transcript.
     """
     if tool_name not in _WRITE_RESULT_SUPPRESS_TOOLS:
         return
@@ -213,9 +261,6 @@ def _on_text_delta(event: Event) -> None:
         return
     _flush_read_only_batch()
     display = get_display()
-    if event.node_id == "plan_draft":
-        display.show_thinking()
-        return
     if event.node_id == "compact":
         # Compact output is internal context state. Keep the status rules visible,
         # but do not leak the generated summary into the user's transcript.
@@ -226,7 +271,9 @@ def _on_text_delta(event: Event) -> None:
 def _on_thinking_delta(_event: Event) -> None:
     # Reasoning text is deliberately not shown (too noisy, and some providers
     # never emit it); the status row's "thinking · Ns" is the progress signal.
-    _flush_read_only_batch()
+    # Deliberately does NOT flush the read-only batch: hidden reasoning must not
+    # seal it, so consecutive read steps fold into one committed 2b line. The
+    # live overlay (if a batch is open) stays visible above the thinking spinner.
     get_display().show_thinking()
 
 
@@ -270,17 +317,20 @@ def _on_llm_stream_interrupted(event: Event) -> None:
 def _on_tool_call_started(event: Event) -> None:
     get_display().hide()
     ctx = ToolRenderContext.from_payload(event.payload)
+    if _is_web_activity_tool(ctx.name):
+        # Live shimmer while the network call runs; cleared on completion/denial.
+        get_display().show_web_activity(WebActivityView(label=_web_activity_label(ctx)))
     if get_renderer(ctx.name).suppress_call:
         _flush_read_only_batch()
         return
     if _is_read_only_batch_tool(ctx.name):
-        _read_only_batch.append(
-            _ReadOnlyToolCall(
-                name=ctx.name,
-                arguments=dict(ctx.arguments),
-                display_arguments=dict(ctx.arguments_for_display),
-            )
+        entry = _ReadOnlyToolCall(
+            name=ctx.name,
+            arguments=dict(ctx.arguments),
+            display_arguments=dict(ctx.arguments_for_display),
         )
+        _read_only_batch.append(entry)
+        _refresh_read_batch_overlay()
         return
     _flush_read_only_batch()
     # STARTED fires before policy/approval resolve. Hold the call block until
@@ -293,6 +343,9 @@ def _on_tool_call_started(event: Event) -> None:
 def _on_tool_call_completed(event: Event) -> None:
     get_display().hide()
     ctx = ToolRenderContext.from_payload(event.payload)
+
+    if _is_web_activity_tool(ctx.name):
+        get_display().clear_web_activity()
 
     if _is_read_only_batch_tool(ctx.name):
         ok = ctx.status == "ok" or ctx.status == ""
@@ -310,29 +363,72 @@ def _on_tool_call_completed(event: Event) -> None:
 
     _flush_read_only_batch()
     if _consume_suppressed_write_result_detail(ctx):
-        # Approved write: the call block was held through execution so the
-        # approval and the ok result collapse into one line instead of two
-        # near-identical neighbors.
-        path = str(ctx.arguments_for_display.get("file_path", "?"))
-        held_ctx, held_note = _pop_deferred_call()
-        if held_ctx is not None:
-            renderable = get_renderer(held_ctx.name).render_call(held_ctx)
-            outcome = Text()
-            if held_note is not None and held_note.plain:
-                outcome.append_text(held_note)
-                outcome.append(f" {GLYPHS['label_sep']} ", style="muted")
-            outcome.append("ok", style="success")
-            _print_tool_renderable(_with_head_note(renderable, outcome))
+        # Approved write: the reviewed panel (committed at approval time) already
+        # carries the tool, path, and diff, so the held call block would only
+        # repeat the path. Drop it — the panel is the record. A failure never
+        # reaches here (it falls through to the loud error block). Only the
+        # degenerate path with no held block (approval outside the event flow)
+        # keeps a one-line record so the operation is not lost entirely.
+        held_ctx, _ = _pop_deferred_call()
+        if held_ctx is None:
+            path = str(ctx.arguments_for_display.get("file_path", "") or "")
+            _print_tool_renderable(info_line(ctx.name, extra=path))
+        return
+    renderer = get_renderer(ctx.name)
+    duration_ms = event.payload.get("duration_ms")
+    duration = duration_ms if isinstance(duration_ms, int) and duration_ms > 0 else None
+    if renderer.merged_execution:
+        # The whole call renders as ONE block here: head (decision note + exit
+        # code + duration folded in), command, output tail. The call block was
+        # held through the run (or, on replay/degenerate paths, never resolved
+        # its authorization) — pop it for its note and drop it; the merged
+        # block supersedes it.
+        _, held_note = _pop_deferred_call()
+        streamed_window = _consume_streamed_tool_output(event.payload)
+        head, ok = renderer.execution_result_head(ctx, note=held_note, duration_ms=duration)
+        bullet = "success" if ok else "danger"
+        if streamed_window is not None:
+            _print_tool_renderable(
+                _ToolOutputRenderable(
+                    streamed_window,
+                    ok=ok,
+                    head=head,
+                    command_body=renderer.execution_command_body(ctx),
+                ),
+                bullet_style=bullet,
+            )
         else:
-            _print_tool_renderable(status_line("ok", ctx.name, extra=path))
+            _print_tool_renderable(
+                renderer.render_merged_result(ctx, note=held_note, duration_ms=duration),
+                bullet_style=bullet,
+            )
         return
     # Safety net for paths without policy events (replay, direct completions):
-    # the call block must reach the transcript before its result.
-    flush_deferred_tool_call()
+    # the call block must reach the transcript before its result — unless the
+    # result block already supersedes it. A write tool's result carries the same
+    # head (Write · path) plus the diff, and live auto-approval discards its call
+    # block in _on_policy_decided; replay never replays POLICY_DECIDED, so drop
+    # any still-held block here too instead of printing a duplicate head.
+    if renderer.result_supersedes_call:
+        _reset_deferred_call_block()
+    else:
+        flush_deferred_tool_call()
     streamed_window = _consume_streamed_tool_output(event.payload)
     if streamed_window is not None:
-        _print_tool_renderable(_render_tool_output_window(streamed_window))
-        _print_tool_renderable(_render_streamed_tool_completion(event.payload, ctx))
+        # Merge the completion into the output window head: the exit code and
+        # duration ride the same `<tool> · output …` line, not a second
+        # near-identical neighbor. A failure stays loud (error word + red
+        # rule).
+        exit_code = _exit_code_from_text(ctx.result_text)
+        ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
+        status = "ok" if ok else (ctx.status if ctx.status not in ("", "ok") else "error")
+        extra_parts: list[str] = []
+        if exit_code is not None:
+            extra_parts.append(f"exit {exit_code}")
+        if duration is not None:
+            extra_parts.append(f"{duration}ms")
+        extra = f" {GLYPHS['label_sep']} ".join(extra_parts)
+        _print_tool_renderable(_render_tool_output_window(streamed_window, ok=ok, status=status, extra=extra))
         return
     _print_tool_result(ctx)
 
@@ -354,10 +450,13 @@ def _on_tool_output_delta(event: Event) -> None:
     window = _tool_output_windows.get(key)
     if window is None:
         window = _ToolOutputWindow(name=name, lines=[])
+        held = _deferred_call_block
+        if held is not None and held.name == name:
+            window.command = str(held.arguments.get("command", "") or "")
         _tool_output_windows[key] = window
     window.name = name
     _append_tool_output(window, stream, text)
-    display.show_tool_output_lines(window.name, _tool_output_tail_lines(window))
+    display.show_tool_output_lines(window.name, _tool_output_tail_lines(window), command=window.command)
 
 
 def _tool_output_tail_lines(window: _ToolOutputWindow) -> list[tuple[str, str]]:
@@ -369,18 +468,21 @@ def _tool_output_tail_lines(window: _ToolOutputWindow) -> list[tuple[str, str]]:
 
 
 def _print_tool_result(ctx: ToolRenderContext) -> None:
-    renderable = get_renderer(ctx.name).render_result(ctx)
+    renderer = get_renderer(ctx.name)
+    renderable = renderer.render_result(ctx)
     if renderable is None:
         # quiet success paths are represented by the call line or the read-only
         # batch summary, so they do not need another result block.
         return
-    _print_tool_renderable(renderable)
+    _print_tool_renderable(renderable, bullet_style=renderer.result_bullet_style(ctx))
 
 
 def _on_tool_denied(event: Event) -> None:
     get_display().hide()
     payload = event.payload
     name = str(payload.get("name", "") or "tool")
+    if _is_web_activity_tool(name):
+        get_display().clear_web_activity()
     _remove_read_only_batch_call(name, payload.get("arguments", {}))
     _flush_read_only_batch()
     # Denials that never went through an approval decision (policy deny,
@@ -388,6 +490,13 @@ def _on_tool_denied(event: Event) -> None:
     flush_deferred_tool_call()
     if _consume_suppressed_denied_trace(name, payload.get("arguments", {})):
         # A canceled approval already printed "… · canceled" on the call head.
+        return
+    # A renderer may claim the denial with its own block (ask_user_question
+    # renders a red ⏺ head + the reason under a ⎿ branch).
+    renderer = get_renderer(name)
+    denied = renderer.render_denied(ToolRenderContext.from_payload({**payload, "status": "denied"}))
+    if denied is not None:
+        _print_tool_renderable(denied, bullet_style="danger")
         return
     # One compact line; the boilerplate "User denied execution of tool …"
     # framing collapses to its Reason tail — the call block above already
@@ -404,13 +513,21 @@ def _on_tool_invocation_unknown(event: Event) -> None:
     name = str(payload.get("name", "") or "tool")
     risk = str(payload.get("risk", "") or "unknown risk")
     reason = str(payload.get("reason", "") or "tool result is unknown")
+    sep = f" {GLYPHS['label_sep']} "
+    # Name the target: for a crashed write, which file may be partially written
+    # is the audit fact that matters most. The header carries it when present.
+    identifier = _unknown_call_identifier(payload.get("arguments"))
+    label = display_tool_name(name)
+    if identifier:
+        label += f"{sep}{identifier}"
+    label += f"{sep}unknown after crash{sep}{risk}"
     body = Text(
         f"{reason}. This call will not be retried automatically.",
         style="warning",
     )
     get_console().print(
         labeled_block(
-            f"tool {GLYPHS['label_sep']} {name} {GLYPHS['label_sep']} unknown after crash {GLYPHS['label_sep']} {risk}",
+            label,
             body,
             label_style="warning",
             rule_style="left_rule.warning",
@@ -418,33 +535,52 @@ def _on_tool_invocation_unknown(event: Event) -> None:
     )
 
 
+def _unknown_call_identifier(arguments: Any) -> str:
+    """A short human-facing identifier for a crashed call: the target file for
+    writes, the command for shells. Empty when nothing identifying is present."""
+    if not isinstance(arguments, dict):
+        return ""
+    file_path = arguments.get("file_path")
+    if isinstance(file_path, str) and file_path:
+        return file_path
+    command = arguments.get("command")
+    if isinstance(command, str) and command.strip():
+        return " ".join(command.split())[:80]
+    return ""
+
+
 def _on_policy_decided(event: Event) -> None:
     decision = event.payload.get("decision", "")
     if decision == "allow":
-        # Authorization resolved without approval: commit the held call block.
+        # Authorization resolved without approval: commit the held call block —
+        # unless it belongs to a merged-execution tool, whose block stays held
+        # for the single merged completion block (command lives in the toolbar
+        # meanwhile), or to a tool whose result re-renders the call head
+        # (bash_output/bash_kill): those stay held too, superseded at
+        # completion, still flushed by the safety net if completion never comes.
+        if hold_execution_call():
+            return
+        held = _deferred_call_block
+        if held is not None and get_renderer(held.name).result_supersedes_call:
+            return
         flush_deferred_tool_call()
         return
     get_display().hide()
     _flush_read_only_batch()
 
     name = str(event.payload.get("name", "tool"))
-    sep = f" {GLYPHS['label_sep']} "
     if decision == "require_approval" and event.payload.get("auto_approved"):
-        approval_mode = str(event.payload.get("approval_mode", "") or "").replace("_", " ")
-        note = Text()
-        note.append("auto approved", style="warning")
-        if approval_mode:
-            note.append(sep, style="muted")
-            note.append(approval_mode, style="muted")
-        if not flush_deferred_tool_call(note):
-            # No held call block (replay/degenerate paths): standalone trace.
-            line = Text()
-            line.append("policy", style="label.tool")
-            line.append(sep, style="muted")
-            line.append(name, style="label.tool")
-            line.append(sep, style="muted")
-            line.append_text(note)
-            _print_tool_renderable(line)
+        # Auto-approval is success under a mode the user set globally — no
+        # per-call ceremony. Merged-execution tools keep their block held for
+        # the merged completion; write tools drop the duplicate call head
+        # entirely; everything else commits its call block silently, its
+        # result carries the outcome.
+        if hold_execution_call():
+            return
+        if get_renderer(name).result_supersedes_call:
+            _reset_deferred_call_block()
+        else:
+            flush_deferred_tool_call()
         return
     if decision == "require_approval" and event.payload.get("pending_safety_review"):
         # A safety review runs next; a safe verdict auto-approves with no human
@@ -471,7 +607,7 @@ def _on_policy_decided(event: Event) -> None:
     body = Text(str(reason) if reason else "(no reason)", style="muted")
     get_console().print(
         labeled_block(
-            f"policy {GLYPHS['label_sep']} {name} {GLYPHS['label_sep']} {title}",
+            f"policy {GLYPHS['label_sep']} {display_tool_name(name)} {GLYPHS['label_sep']} {title}",
             body,
             label_style=label_style,
             rule_style=rule_style,
@@ -493,19 +629,23 @@ def _on_safety_reviewed(event: Event) -> None:
     name = str(event.payload.get("name", "") or "tool")
     model = str(event.payload.get("model", "") or "")
     sep = f" {GLYPHS['label_sep']} "
+    # The reviewer actually judged this command, so surface `safe · <model>` —
+    # that verdict is information, not ceremony. The "auto approved" word is
+    # dropped (auto-approval under the user's mode needs no per-call label).
     note = Text()
     note.append("safe", style="success")
-    note.append(sep, style="muted")
-    note.append("auto approved", style="muted")
     if model:
         note.append(sep, style="muted")
         note.append(model, style="muted")
+    if hold_execution_call(note):
+        # Merged-execution tool: the verdict rides the merged completion head.
+        return
     if not flush_deferred_tool_call(note):
         # No held call block (replay/degenerate paths): standalone trace.
         line = Text()
         line.append("safety", style="label.tool")
         line.append(sep, style="muted")
-        line.append(name, style="label.tool")
+        line.append(display_tool_name(name), style="label.tool")
         line.append(sep, style="muted")
         line.append_text(note)
         _print_tool_renderable(line)
@@ -515,24 +655,16 @@ def _on_safety_reviewed(event: Event) -> None:
 
 
 def _on_node_started(event: Event) -> None:
-    if event.node_id != "tools":
-        _flush_read_only_batch()
-    if event.node_id == "plan_enter":
-        get_display().hide()
-        console = get_console()
-        console.print()
-        # Same left-ruled accent grammar as the banner — a quiet phase marker
-        # instead of a full-width dashed rule. The trailing blank keeps the
-        # (blank-less) plan tool lines from gluing onto the marker.
-        head = Text()
-        head.append("plan", style="accent")
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
-        head.append("entering plan mode", style="muted")
-        console.print(left_ruled(head, rule_style="left_rule.accent"))
-        console.print()
-        return
+    # Node boundaries deliberately do NOT seal the read-only batch. A ReAct round
+    # is llm→tools, so sealing at llm-start / tools-completion would split a
+    # multi-round read burst into one 2b line per round (the double `Git 1 command`
+    # bug). Genuine boundaries seal instead — visible text (_on_text_delta), a
+    # non-read tool (_on_tool_call_started), turn end (RUN_PAUSED/COMPLETED) —
+    # plus the compact summary here, which prints its own rule and must not
+    # straddle a pending batch.
     if event.node_id != "compact":
         return
+    _flush_read_only_batch()
     get_display().hide()
     console = get_console()
     console.print()
@@ -540,9 +672,9 @@ def _on_node_started(event: Event) -> None:
 
 
 def _on_node_completed(event: Event) -> None:
-    _flush_read_only_batch()
     if event.node_id != "compact":
         return
+    _flush_read_only_batch()
     get_display().hide()
     console = get_console()
     console.print(section_rule("compact · done"))
@@ -580,7 +712,12 @@ _deferred_call_block: ToolRenderContext | None = None
 _deferred_call_note: Text | None = None
 _suppressed_denied_traces: set[str] = set()
 _tool_output_windows: dict[str, _ToolOutputWindow] = {}
-_WRITE_RESULT_SUPPRESS_TOOLS = frozenset({"write_file", "update_file"})
+# Tools whose approval panel already displayed the full change/document, so a
+# human-approved completion collapses to one line instead of repeating it:
+# the write tools' diff panels, and the plan review panel (exit_plan_mode's
+# ok result carries the approved plan on display_metadata["plan_document"]
+# for the unreviewed path).
+_WRITE_RESULT_SUPPRESS_TOOLS = frozenset({"write_file", "update_file", "exit_plan_mode"})
 _suppressed_write_result_details: set[str] = set()
 
 
@@ -611,6 +748,29 @@ def _is_read_only_batch_tool(name: str) -> bool:
     return name in _READ_ONLY_BATCH_TOOLS
 
 
+_WEB_ACTIVITY_TOOLS = frozenset({"web_search", "web_fetch"})
+
+
+def _is_web_activity_tool(name: str) -> bool:
+    return name in _WEB_ACTIVITY_TOOLS
+
+
+def _web_activity_label(ctx: ToolRenderContext) -> str:
+    """The live shimmer line for an in-flight web tool: `Searching · "query"` /
+    `Fetching · domain`."""
+    sep = f" {GLYPHS['label_sep']} "
+
+    def clip(text: str, limit: int = 70) -> str:
+        text = " ".join(text.split())
+        return text if len(text) <= limit else text[: limit - 1] + "…"
+
+    if ctx.name == "web_fetch":
+        url = str(ctx.arguments.get("url", "") or "")
+        return f"Fetching{sep}{clip(urlparse(url).netloc or url)}"
+    query = str(ctx.arguments.get("query", "") or "")
+    return f'Searching{sep}"{clip(query)}"'
+
+
 def _reset_read_only_batch() -> None:
     _read_only_batch.clear()
 
@@ -620,6 +780,11 @@ def _reset_tool_output_windows() -> None:
 
 
 def _flush_read_only_batch() -> None:
+    # Drop the live overlay first, before the empty-batch guard: a failed/denied
+    # lone read pops itself from the batch and THEN flushes, so the batch is
+    # already empty here — without clearing first, its stale overlay would
+    # linger after the error block is printed. clear_read_batch() is idempotent.
+    get_display().clear_read_batch()
     if not _read_only_batch:
         return
     entries = list(_read_only_batch)
@@ -640,51 +805,69 @@ def _flush_read_only_batch() -> None:
 
 
 def _render_read_only_batch(entries: list[_ReadOnlyToolCall]) -> RenderableType:
-    # One line per (root, tool); git reads collapse into a single line. Lines
-    # never wrap — overflow is cropped with an ellipsis, the details matter
-    # less than keeping the transcript short. A single entry uses the same
-    # grammar: the compact look must not depend on whether the model batched
-    # its calls or issued them one per step.
+    # A single "2b" summary line: one `<Label N noun>` chip per read-only tool type,
+    # ordered by first appearance. Path/pattern detail lives only in the live
+    # overlay while the batch runs; the committed transcript keeps just the
+    # tally so a long read burst collapses to one line. git_* fold into "Git".
+    # The line never wraps — overflow crops with an ellipsis. The whole line is
+    # muted (past tense, e.g. `Read 6 files · Searched 3 patterns`): a committed
+    # read burst is quiet history, not an active tool call, so no accent hue.
     sep = f" {GLYPHS['label_sep']} "
-    lines: list[Text] = []
-    for root, rows in _read_only_tree_groups(entries):
-        if root == "git":
-            line = _read_only_batch_line("git")
-            line.append(", ".join(f"{name} {detail}".strip() for name, detail, _count in rows), style="muted")
-            lines.append(line)
-            continue
-        for name, detail, count in rows:
-            line = _read_only_batch_line(name, count=count)
-            line.append(root, style="muted")
-            if detail:
-                line.append(sep, style="muted")
-                line.append(detail, style="muted")
-            lines.append(line)
-    return Group(*lines)
-
-
-def _read_only_batch_line(name: str, count: int = 1) -> Text:
     line = Text(no_wrap=True, overflow="ellipsis")
-    line.append("tools", style="label.tool")
-    line.append(f" {GLYPHS['label_sep']} ", style="muted")
-    line.append(name, style="label.tool")
-    if count > 1:
-        line.append(f" ×{count}", style="muted")
-    line.append(f" {GLYPHS['label_sep']} ", style="muted")
+    for index, (label, count) in enumerate(_read_only_tally(entries)):
+        if index:
+            line.append(sep, style="muted")
+        phrase = read_only_tally_verb(label, past=True)
+        line.append(f"{phrase} {count}{read_only_tally_noun(label, count)}", style="muted")
     return line
 
 
-def _read_only_tree_groups(entries: list[_ReadOnlyToolCall]) -> list[tuple[str, list[tuple[str, str, int]]]]:
-    groups: dict[str, dict[str, list[str]]] = {}
-    for entry in entries:
-        item = _read_only_tree_item(entry)
-        groups.setdefault(item.root, {}).setdefault(item.name, []).append(item.detail)
+def _read_only_tally(entries: list[_ReadOnlyToolCall]) -> list[tuple[str, int]]:
+    """`(type label, count)` for the 2b summary, in first-appearance order.
 
-    tree: list[tuple[str, list[tuple[str, str, int]]]] = []
-    for root, tool_details in groups.items():
-        rows = [(name, _join_items(details), len(details)) for name, details in tool_details.items()]
-        tree.append((root, rows))
-    return tree
+    Each tool uses its display label — git subcommands stay distinct
+    (git_log → GitLog, git_diff → GitDiff); grep/rg both → "Search".
+    """
+    counts: dict[str, int] = {}
+    for entry in entries:
+        label = display_tool_name(entry.name)
+        counts[label] = counts.get(label, 0) + 1
+    return list(counts.items())
+
+
+def _read_only_current_line(entry: _ReadOnlyToolCall) -> str:
+    """Detailed one-op line for the live overlay: `Verb · root · detail`.
+
+    The verb is present participle (`Reading · src · foo.py`) to match the live
+    tally — the op is in flight while this line shows.
+    """
+    item = _read_only_tree_item(entry)
+    sep = f" {GLYPHS['label_sep']} "
+    parts = [read_only_tally_verb(display_tool_name(entry.name), past=False)]
+    if item.root not in ("", ".", "git"):
+        parts.append(item.root)
+    if item.detail:
+        parts.append(item.detail)
+    return sep.join(parts)
+
+
+_READ_BATCH_RECENT = 2
+
+
+def _refresh_read_batch_overlay() -> None:
+    """Push the running tally + latest ≤2 ops into the live overlay.
+
+    ``recent`` is the last two calls in detail (oldest→newest); ``overflow`` is
+    how many earlier calls are only counted in the tally, shown as "+N more".
+    """
+    recent = tuple(_read_only_current_line(entry) for entry in _read_only_batch[-_READ_BATCH_RECENT:])
+    get_display().show_read_batch(
+        ReadBatchView(
+            summary=tuple(_read_only_tally(_read_only_batch)),
+            recent=recent,
+            overflow=max(0, len(_read_only_batch) - len(recent)),
+        )
+    )
 
 
 def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
@@ -702,9 +885,9 @@ def _read_only_tree_item(entry: _ReadOnlyToolCall) -> _ReadOnlyTreeItem:
         detail = include if include != "*" else ""
         return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=detail)
     if entry.name in ("grep", "rg"):
-        # 环境二选一的搜索工具共用 "search" 标签(与 GrepRenderer.display_name 一致)。
+        # 保留原始名,由 display_tool_name 统一映射成 "Search"(grep/rg 同用途)。
         pattern = str(arguments.get("pattern", "") or "")
-        return _ReadOnlyTreeItem(root=_tree_root(path), name="search", detail=pattern)
+        return _ReadOnlyTreeItem(root=_tree_root(path), name=entry.name, detail=pattern)
     if entry.name == "git_status":
         return _ReadOnlyTreeItem(root="git", name="git_status")
     if entry.name == "git_log":
@@ -820,14 +1003,6 @@ def _normalize_display_path(path: str) -> str:
     return path.replace("\\", "/") if "\\" in _display_path_separators() else path
 
 
-def _join_items(items: Any) -> str:
-    values = [str(item) for item in items if str(item)]
-    if len(values) <= _SUMMARY_ITEM_LIMIT:
-        return ", ".join(values)
-    shown = ", ".join(values[:_SUMMARY_ITEM_LIMIT])
-    return f"{shown}, +{len(values) - _SUMMARY_ITEM_LIMIT} more"
-
-
 def _find_read_only_batch_call(ctx: ToolRenderContext) -> int | None:
     for index in range(len(_read_only_batch) - 1, -1, -1):
         entry = _read_only_batch[index]
@@ -881,13 +1056,37 @@ def _append_tool_output_line(window: _ToolOutputWindow, stream: str, line: str) 
         window.omitted += 1
 
 
-def _render_tool_output_window(window: _ToolOutputWindow) -> RenderableType:
-    return _ToolOutputRenderable(window)
+def _render_tool_output_window(
+    window: _ToolOutputWindow,
+    *,
+    ok: bool = True,
+    status: str = "ok",
+    extra: str = "",
+) -> RenderableType:
+    return _ToolOutputRenderable(window, ok=ok, status=status, extra=extra)
 
 
 class _ToolOutputRenderable:
-    def __init__(self, window: _ToolOutputWindow) -> None:
+    def __init__(
+        self,
+        window: _ToolOutputWindow,
+        *,
+        ok: bool = True,
+        status: str = "ok",
+        extra: str = "",
+        head: Text | None = None,
+        command_body: RenderableType | None = None,
+    ) -> None:
         self.window = window
+        self.ok = ok
+        self.status = status
+        self.extra = extra
+        # Merged-execution completion: a prebuilt head (exit code folded in)
+        # plus the command rendered above the output tail, so the whole call
+        # is one block. Without them this renders the legacy `<tool> · output`
+        # head over the bare tail.
+        self.head = head
+        self.command_body = command_body
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         body_budget = max(1, _TOOL_OUTPUT_BOX_LINES - _TOOL_OUTPUT_HEADER_LINES)
@@ -899,33 +1098,60 @@ class _ToolOutputRenderable:
             limit=body_budget,
         )
         omitted = rendered.omitted
-        output_budget = max(1, body_budget - (1 if omitted else 0))
-        shown = rendered.lines[-output_budget:]
+        # Show the full output budget; the "... earlier output omitted" notice is
+        # extra chrome above the tail, not one of the promised body_budget lines.
+        # Keeping the notice out of the budget is what makes the head's
+        # "latest N lines" match the count actually rendered.
+        shown = rendered.lines
 
-        for line in console.render_lines(_tool_output_head(self.window.name, latest=omitted), options, pad=False):
+        glyph_style = "left_rule.tool" if self.ok else "left_rule.danger"
+        head = self.head
+        if head is None:
+            head = _tool_output_head(
+                self.window.name, latest=omitted, ok=self.ok, status=self.status, extra=self.extra
+            )
+        for line in console.render_lines(head, options, pad=False):
             yield from line
             yield Segment.line()
-        yield Segment.line()
+        if self.command_body is not None:
+            # Command directly under the head, indented but rule-free; the output
+            # hangs beneath it under a single ⎿ connector (command → output).
+            # Render through the SAME Padding(left=2) primitive as the non-streamed
+            # RunBashRenderer so the command wraps identically whether or not the
+            # run streamed output (the branch reserves 2 more columns than this).
+            for line in console.render_lines(Padding(self.command_body, (0, 0, 0, 2)), options, pad=False):
+                yield from line
+                yield Segment.line()
+        # Everything below the command reads as one ⎿ branch: the omitted notice
+        # (if any) leads, then the output tail — or "(no output yet)" when empty.
+        branch_lines: list[list[Segment]] = []
         if omitted:
-            omitted_line = Text("... earlier output omitted", style="muted")
-            yield from _render_left_rule_segments(console, console.render_lines(omitted_line, body_options, pad=False))
-        if not shown:
-            empty_line = Text("(no output yet)", style="muted")
-            yield from _render_left_rule_segments(console, console.render_lines(empty_line, body_options, pad=False))
-            return
-        yield from _render_left_rule_segments(console, shown)
+            branch_lines.extend(
+                console.render_lines(Text("... earlier output omitted", style="muted"), body_options, pad=False)
+            )
+        if shown:
+            branch_lines.extend(shown)
+        else:
+            branch_lines.extend(console.render_lines(Text("(no output yet)", style="muted"), body_options, pad=False))
+        yield from _render_branch_segments(console, branch_lines, glyph_style)
 
 
-def _tool_output_head(name: str, *, latest: bool) -> Text:
+def _tool_output_head(name: str, *, latest: bool, ok: bool = True, status: str = "ok", extra: str = "") -> Text:
+    sep = f" {GLYPHS['label_sep']} "
     head = Text()
-    head.append("tool", style="label.tool")
-    head.append(f" {GLYPHS['label_sep']} ", style="muted")
-    head.append(name, style="label.tool")
-    head.append(f" {GLYPHS['label_sep']} ", style="muted")
+    head.append(display_tool_name(name), style="label.tool")
+    head.append(sep, style="muted")
     head.append("output", style="label.tool")
     if latest:
-        head.append(f" {GLYPHS['label_sep']} ", style="muted")
-        head.append("latest 10 lines", style="muted")
+        head.append(sep, style="muted")
+        head.append(f"latest {_TOOL_OUTPUT_BOX_LINES - _TOOL_OUTPUT_HEADER_LINES} lines", style="muted")
+    if not ok:
+        # Failure stays loud even folded into the output head.
+        head.append(sep, style="muted")
+        head.append(status, style="danger")
+    if extra:
+        head.append(sep, style="muted")
+        head.append(extra, style="muted")
     return head
 
 
@@ -970,26 +1196,33 @@ def _rendered_tool_output_tail(
 
 
 def _tool_output_body_options(options: ConsoleOptions) -> ConsoleOptions:
-    body_width = max(1, options.max_width - 2)
+    # Width for the ⎿ output branch only: reserve the 2-space indent plus the
+    # 2-cell "⎿ " prefix. The command body is NOT rendered at this width — it
+    # goes through Padding(left=2) (2 columns) to match the non-streamed layout.
+    body_width = max(1, options.max_width - 4)
     return options.update(width=body_width, max_width=body_width)
 
 
 def _tool_output_line_text(stream: str, line: str) -> Text:
-    text = Text()
-    if stream == "stderr":
-        text.append("[stderr] ", style="warning")
-        text.append(line, style="warning")
-    else:
-        text.append(line, style="body")
-    return text
+    # stdout and stderr render identically — no "[stderr]" marker, no distinct
+    # color. The merged (non-streamed) result already shows raw interleaved
+    # output, so dropping the marker keeps streamed and committed consistent.
+    return Text(line, style="body")
 
 
-def _render_left_rule_segments(console: Console, lines: list[list[Segment]]) -> RenderResult:
-    rule_style = console.get_style("left_rule.tool")
-    spacer = Segment(" ")
-    for line in lines:
-        yield Segment(GLYPHS["left_rule"], rule_style)
-        yield spacer
+def _render_branch_segments(
+    console: Console, lines: list[list[Segment]], glyph_style: str = "left_rule.tool"
+) -> RenderResult:
+    # The whole branch sits under the 2-space command indent so the ⎿ connector
+    # lines up with the command's first character; the first line carries the
+    # glyph, continuation lines align two more cells in.
+    style = console.get_style(glyph_style)
+    indent = Segment("  ")
+    first_prefix = Segment(GLYPHS["sub_item"] + " ", style)
+    rest_prefix = Segment("  ")
+    for index, line in enumerate(lines):
+        yield indent
+        yield first_prefix if index == 0 else rest_prefix
         yield from line
         yield Segment.line()
 
@@ -997,19 +1230,6 @@ def _render_left_rule_segments(console: Console, lines: list[list[Segment]]) -> 
 def _consume_streamed_tool_output(payload: dict[str, Any]) -> _ToolOutputWindow | None:
     key = _tool_output_key(payload)
     return _tool_output_windows.pop(key, None)
-
-
-def _render_streamed_tool_completion(payload: dict[str, Any], ctx: ToolRenderContext) -> RenderableType:
-    exit_code = _exit_code_from_text(ctx.result_text)
-    ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
-    status = "ok" if ok else (ctx.status or "error")
-    extra_parts: list[str] = []
-    if exit_code is not None:
-        extra_parts.append(f"exit {exit_code}")
-    duration_ms = payload.get("duration_ms")
-    if isinstance(duration_ms, int) and duration_ms > 0:
-        extra_parts.append(f"{duration_ms}ms")
-    return status_line(status, ctx.name, extra=f" {GLYPHS['label_sep']} ".join(extra_parts))
 
 
 def _exit_code_from_text(text: str) -> int | None:
@@ -1024,16 +1244,30 @@ def _exit_code_from_text(text: str) -> int | None:
     return None
 
 
-def _print_tool_renderable(renderable: RenderableType) -> None:
+def _print_tool_renderable(renderable: RenderableType, *, bullet_style: str | None = None) -> None:
     console = get_console()
     if get_display().transcript_gap_before_tool(_is_compact_tool_renderable(renderable)):
         console.print()
+    if bullet_style is not None:
+        # A ⏺ bullet in the far-left gutter of the first line (the head): green
+        # on a successful command, red on a failure — a scannable exit signal.
+        with without_output_margin(console):
+            console.print(
+                OutputMargin(
+                    renderable,
+                    OUTPUT_MARGIN_COLUMNS,
+                    marker=GLYPHS["response_prefix"],
+                    marker_style=bullet_style,
+                )
+            )
+        return
     console.print(renderable)
 
 
 def _is_compact_tool_renderable(renderable: RenderableType) -> bool:
-    """Single-line summaries (and groups of them, like the read-only batch)
-    pack against each other; anything with a body keeps its breathing room."""
+    """Single-line summaries (the read-only 2b line, git one-liners, and groups
+    of such lines) pack against each other; anything with a body keeps its
+    breathing room."""
     if isinstance(renderable, Text):
         return "\n" not in renderable.plain
     if isinstance(renderable, Group):

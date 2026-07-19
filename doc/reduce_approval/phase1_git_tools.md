@@ -13,7 +13,10 @@
 > `repo_path`；显式传入绝对路径时，可以只读检查 workspace 外的本地
 > git 仓库。当前实现还会拒绝 option-like revision 参数，并在传给 git
 > 的 revision 前使用 `--end-of-options`，防止 `ref` / `from_ref` /
-> `to_ref` 被解析为 `--output=...` 等 git 选项。
+> `to_ref` 被解析为 `--output=...` 等 git 选项。当前 Bash sandbox 还会将已有仓库的
+> Git 元数据设为只读：读取不受影响，但状态变更需通过 `sandbox=false` 或 host 模式；
+> workspace 内新建仓库在 macOS Seatbelt 下会失败，在 Linux bwrap 下仍可行。下文关于
+> `git init` 的描述是注册策略和历史错误文案，不表示所有 sandbox 平台都可直接执行。
 
 ---
 

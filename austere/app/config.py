@@ -22,6 +22,7 @@ __all__ = [
     "resolve_provider_model_selection",
     "resolve_reasoning_display",
     "resolve_runtime_settings",
+    "resolve_sandbox_writable",
     "resolve_token_budget",
 ]
 
@@ -279,6 +280,22 @@ def resolve_runtime_settings(
         resolved_threshold = DEFAULT_COMPACT_THRESHOLD
     resolved_max_steps = max_steps if max_steps is not None else selection.max_steps
     return resolved_budget, resolved_threshold, resolved_max_steps
+
+
+def resolve_sandbox_writable(
+    cli_value: list[str] | None,
+    settings: Settings | None,
+) -> list[str]:
+    """Resolve extra sandbox-writable roots (precedence: CLI > file > none).
+
+    The CLI value overrides the file list as a whole (an explicit empty list
+    clears the file configuration); ``None`` means "not set on the CLI".
+    """
+    if cli_value is not None:
+        return list(cli_value)
+    if settings is not None and settings.sandbox is not None:
+        return list(settings.sandbox.writable)
+    return []
 
 
 def _env_api_key(provider_type: str) -> str | None:

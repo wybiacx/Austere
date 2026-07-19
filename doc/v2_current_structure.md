@@ -13,7 +13,7 @@ austere/
 │   ├── results.py              # Run -> AskResult extraction
 │   └── types.py                # AskResult / SDKMessage / SDKToolCall / SDKArtifact / SDKUsage
 ├── core/
-│   ├── agents/                 # ReAct / plannable ReAct / manual-compact graph builder
+│   ├── agents/                 # ReAct / manual-compact graph builder（plan mode 是状态标志，不是子图）
 │   ├── artifacts/              # Artifact、ArtifactRef、ArtifactStore
 │   ├── context/                # HistoryStore、ContextWindow、ContextBuilder
 │   │   └── builders/           # ContextBuilder Protocol (base.py)、AdaptiveHistoryBuilder、FullHistoryBuilder
@@ -22,13 +22,13 @@ austere/
 │   │   ├── router.py           # ModelRouter / SingleModelRouter
 │   │   └── attachment_*.py     # attachment limits、resolution、materialization
 │   ├── orchestration/          # Graph、CompiledGraph、GraphEngine、Node
-│   │   └── nodes/              # LLMNode、ToolNode、HumanNode、SummarizeNode、PlanDraft/Tool/Review、LLMStruct
-│   ├── persistence/            # RunSnapshot、rollback checkpoint/mutation、RunStore、SQLite index/per-run stores、codec
+│   │   └── nodes/              # LLMNode、ToolNode、HumanNode、SummarizeNode、LLMStruct
+│   ├── persistence/            # RunSnapshot、rollback checkpoint/mutation、RunStore、SQLite index/per-run stores、codec、PlanFileStore
 │   ├── prompts/                # prompt catalog、profile、assembler
-│   ├── resources/              # AustereResourceResolver、austere:// URI resolver、ToolOutputResourceHandler、MemoryResourceHandler
+│   ├── resources/              # AustereResourceResolver、austere:// URI resolver、ToolOutput/Memory/Plan resource handlers
 │   ├── runtime/                # Run、RunState、Step、Event、plan state、rollback
 │   ├── skills/                 # SkillRegistry、SKILL.md 解析、skill tool provider、manifest instruction
-│   │   ├── builtin/            # 随包发布的内置 skill（skill-creator、skill-installer）
+│   │   ├── builtin/            # 随包发布的内置 skill（code-review、skill-creator、skill-installer）
 │   │   ├── model.py            # SkillDescriptor（name/description/path/source）
 │   │   ├── registry.py         # 三层 registry（builtin < global < project）、缓存发现、reload
 │   │   ├── parse.py            # YAML-style frontmatter 分割（name/description）
@@ -46,15 +46,16 @@ austere/
 │       │   ├── shell/          # bash（POSIX）/ shell（Windows）+ background execution
 │       │   ├── web/            # web_search、web_fetch provider
 │       │   ├── user_question/  # ask_user_question 工具
-│       │   ├── tasks/           # task_create / task_list / task_get / task_update
+│       │   ├── tasks/          # task_create / task_list / task_get / task_update
+│       │   ├── plan_mode/      # enter/write/update/exit plan tools、计划指令与 provider
 │       │   └── shared/         # 跨工具共享纯实现：calculator、regex、text utils
-│       └── assembly/           # first-party provider composition（first_party.py + instructions.py），含 skill/tasks provider
+│       └── assembly/           # first-party provider composition（first_party.py + instructions.py），含 skill/tasks/plan provider
 ├── app/
 │   ├── cli.py                  # austere CLI；唯一装配 TerminalAdapter 的 app 文件
 │   ├── config.py               # provider/model/参数解析 + runtime 解析(resolve_runtime_settings)；参数类 env 已废除
 │   ├── settings_file.py        # ~/.austere/setting.json 解析（别名 type=API形状3种 / params / capabilities / runtime 覆盖 / enabled / api_key 来源）
 │   ├── provider_presets.py     # 内置 provider preset 名（deepseek / openrouter）与对应 type 映射
-│   ├── attachments.py          # /attach 图片附件 ingestion（AttachmentSpec → LLMMessage，大小限制、materialization）
+│   ├── attachments.py          # 图片附件 ingestion（AttachmentSpec 路径/bytes 双分支 → LLMMessage；PromptSubmission、大小与非空校验）
 │   ├── factory.py              # headless runtime factory，供 SDK / 嵌入复用
 │   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet / InstructionBundle / SkillRegistry 字段）
 │   ├── runners.py              # run_react_v2 / run_plan_v2 / resume_react_v2；接受 events + interactions
@@ -65,12 +66,15 @@ austere/
 │   └── views.py                # slash-command 屏的 view-model dataclass + build_*_view 构造器
 ├── tui/
 │   ├── adapter.py              # TerminalAdapter（AgentSession 的终端适配器）
+│   ├── clipboard.py            # OS 剪贴板读取（macOS osascript / Linux wl-paste·xclip / Windows PowerShell）
 │   ├── console.py              # Rich Console singleton
 │   ├── display.py              # streaming/thinking DisplayManager
 │   ├── events.py               # EventKind dispatch handlers
+│   ├── input_app.py            # ReplInputController：持久输入框、type-ahead 队列、Ctrl+V 图片粘贴
 │   ├── layout.py               # left-rule layout primitives
 │   ├── markdown.py              # markdown renderers tuned for terminal transcript
 │   ├── markdown_stream.py      # streaming markdown paragraph commit
+│   ├── markdown_wrap.py        # CJK-aware Rich text wrapping（markdown.py 使用）
 │   ├── prompt.py               # PROMPT_STYLE / V2CommandCompleter / _build_select_app
 │   ├── renderer.py             # static screens / run replay（只消费 views.py 的 view model）
 │   ├── theme.py                # Rich theme and palette
@@ -92,11 +96,11 @@ tests/
 
 `austere/app/session.py` 定义 `AgentSession`，作为平台无关的 command/query 边界；`austere/app/events.py` 定义 `RunEventSink`，负责 runtime event lifecycle；`austere/app/interactions.py` 定义 `UserInteractionPort`，负责 tool approval、ask_user_question 和 plan review。
 
-`NullRunEventSink` 是无输出默认实现；`DenyUserInteractionPort` 是 headless fail-safe 默认实现，会拒绝工具审批、拒绝用户问题并取消 plan review。
+`NullRunEventSink` 是无输出默认实现；`DenyUserInteractionPort` 是 headless fail-safe 默认实现，会拒绝走到回调的工具审批（含 `exit_plan_mode`）并拒绝用户问题；注意 `approval="auto"` 在回调之前就自动放行，全自动运行不经审阅执行计划。
 
 TUI 侧的 `TerminalAdapter` 实现事件渲染、用户交互菜单和 REPL 输入/静态屏渲染。`austere/app` 下只允许 `cli.py` 实例化 TUI adapter；其他 app 模块只依赖 session/events/interactions 协议。
 
-`austere/app/views.py` 定义 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `CheckpointsView` / `ReplayView` / `TaskPanelView` 等）和对应 `build_*_view()` 构造器。
+`austere/app/views.py` 定义 view-model dataclass（`MessagesView` / `StatsView` / `ToolsView` / `RunsView` / `SummaryView` / `CheckpointsView` / `ReplayView` / `TaskPanelView` 等）和对应 `build_*_view()` 构造器。`ReplayToolResult` 把持久化工具结果的 `display_diff` 与 `display_metadata` 带到 replay；live completed event 与 replay 都经 `ToolRenderContext` 进入同一 renderer，保证 UI-only 载荷在实时与恢复展示中一致。
 
 `austere/app` 下只允许 `cli.py` 一处 `from austere.tui import …`；`tests/test_runners_headless.py` 用子进程 import 验证 runner 不会拉入 TUI；`tests/test_app_views.py` 用 grep 守 renderer 不读 runtime/history/provider 内部。
 
@@ -109,12 +113,13 @@ austere.core.tools.implementations.git           # git_status、git_log、git_di
 austere.core.tools.implementations.shell         # POSIX bash / Windows shell toolset + provider
 austere.core.tools.implementations.user_question # ask_user_question 工具
 austere.core.tools.implementations.tasks          # task_create / task_list / task_get / task_update
+austere.core.tools.implementations.plan_mode      # enter_plan_mode / write_plan / update_plan / exit_plan_mode
 austere.core.skills.tool                         # skill 工具（SAFE，progressive disclosure）
 ```
 
 `austere.core.tools.implementations.filesystem` 内部按职责拆分：`toolset.py` 保持 public facade 和 `FilesystemToolset` per-provider state binder，`provider.py` 注册 schema/risk/preview/preflight，`state.py` 管理 mode/workspace/resource resolver，`paths.py` 统一处理 path validation、workspace-relative resolution、resource URI 和 read-only roots，`reads.py` / `search.py` / `writes.py` 承载具体工具，`replace.py` 准备 exact string replacement 与 diff，`mutations.py` 记录 rollback mutation 与 atomic write，`common.py` 放共享 JSON/glob/path helper。
 
-First-party provider 装配位于 `austere.core.tools.assembly.first_party`。`build_first_party_provider` 组合 user_question / web / filesystem / execution / git provider，并在传入 `skill_registry` 时追加 skill provider。外部 MCP 接入位于 `austere.core.tools.providers.mcp` / `mcp_config`；Austere 不再提供 first-party 工具的本地 MCP stdio adapter。
+First-party provider 装配位于 `austere.core.tools.assembly.first_party`。`build_first_party_provider` 组合 user_question / web / filesystem / execution / git / tasks provider，在传入 `skill_registry` 时追加 skill provider，并在提供 plan-state 依赖时注册 plan-mode 工具；此时装配还要求 `PlanFileStore` 与当前 run id。计划文件由 `austere.core.persistence.plan_file` 按 run 存储，`austere.core.resources.plan` 以只读 `austere://plans/` 资源暴露，唯一写入口是 `write_plan` / `update_plan`。外部 MCP 接入位于 `austere.core.tools.providers.mcp` / `mcp_config`；Austere 不再提供 first-party 工具的本地 MCP stdio adapter。
 
 ## 测试
 

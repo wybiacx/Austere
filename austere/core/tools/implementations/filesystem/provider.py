@@ -70,6 +70,7 @@ def build_filesystem_provider(
         },
         toolset.read_file,
         risk=RiskLevel.READS_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         category=ToolCategory.FILESYSTEM,
     )
     provider.register(
@@ -89,6 +90,7 @@ def build_filesystem_provider(
         },
         toolset.find_files,
         risk=RiskLevel.READS_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         category=ToolCategory.FILESYSTEM,
     )
     provider.register(
@@ -97,6 +99,7 @@ def build_filesystem_provider(
         {"type": "object", "properties": {"path": _path_schema("Directory"), "depth": {"type": "integer"}}},
         toolset.list_directory,
         risk=RiskLevel.READS_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         category=ToolCategory.FILESYSTEM,
     )
     if ripgrep_available():
@@ -122,6 +125,7 @@ def build_filesystem_provider(
             },
             toolset.ripgrep,
             risk=RiskLevel.READS_FS,
+            resolve_risk=toolset.resolve_out_of_scope_risk,
             category=ToolCategory.FILESYSTEM,
         )
     else:
@@ -148,6 +152,7 @@ def build_filesystem_provider(
             },
             toolset.grep,
             risk=RiskLevel.READS_FS,
+            resolve_risk=toolset.resolve_out_of_scope_risk,
             category=ToolCategory.FILESYSTEM,
         )
     provider.register(
@@ -160,6 +165,7 @@ def build_filesystem_provider(
         },
         toolset.file_info,
         risk=RiskLevel.READS_FS,
+        resolve_risk=toolset.resolve_out_of_scope_risk,
         category=ToolCategory.FILESYSTEM,
     )
     provider.register(
@@ -176,24 +182,18 @@ def build_filesystem_provider(
         },
         toolset.write_file,
         risk=RiskLevel.WRITES_FS,
+        resolve_risk=toolset.resolve_write_risk,
         preview=toolset.preview_write,
         preflight=toolset.preflight_write,
         category=ToolCategory.FILESYSTEM,
     )
     provider.register(
-        "preview_update_file",
-        "Preview an exact string replacement in an existing file without writing.",
-        _string_replace_schema(),
-        toolset.preview_update_file,
-        risk=RiskLevel.READS_FS,
-        category=ToolCategory.FILESYSTEM,
-    )
-    provider.register(
         "update_file",
-        "Replace an exact string in an existing file and return a unified diff.",
+        "Replace an exact string in an existing file and return a short summary of the change.",
         _string_replace_schema(),
         toolset.update_file,
         risk=RiskLevel.WRITES_FS,
+        resolve_risk=toolset.resolve_write_risk,
         preview=toolset.preview_update,
         preflight=toolset.preflight_update,
         category=ToolCategory.FILESYSTEM,

@@ -26,6 +26,11 @@ from austere.core.tools.flow.approval_flow import ToolApprovalFlow
 from austere.core.tools.flow.audit_events import ToolAuditEventFactory
 from austere.core.tools.flow.journal import NullToolInvocationJournal, ToolInvocationJournal
 from austere.core.tools.flow.outcome import ToolAuditEvent, ToolAuditSink, ToolExecutionOutcome
+from austere.core.tools.flow.planning_scope import (
+    PLAN_ALLOWED_RISKS,
+    is_planner_listable,
+    planner_resolved_risk,
+)
 from austere.core.tools.flow.policy.set import (
     ApprovalMode,
     PolicyDecision,
@@ -74,9 +79,20 @@ class ToolExecutor:
         output_store: ToolOutputStore | None = None,
         display_path_mapper: DisplayPathMapper | None = None,
         safety_reviewer: CommandSafetyReviewer | None = None,
+        execution_sandboxed: bool = False,
+        plan_state_provider: Callable[[], Any] | None = None,
     ):
         self.provider = provider
         self.policy = policy or PolicySet()
+        # Returns the live run state (an object with `.data`). When set,
+        # evaluate_policy enforces the read-only planner surface while plan
+        # mode is active, and denies exit_plan_mode while it is not.
+        self.plan_state_provider = plan_state_provider
+        # True when first-party shell commands actually run inside the OS
+        # sandbox (tool-mode sandbox AND a backend is available). Consulted only
+        # to widen the safety-review "safe" bar for physically-confined
+        # commands; never relaxes anything for un-sandboxed executions.
+        self.execution_sandboxed = execution_sandboxed
         self.approval_callback = approval_callback
         self.user_question_callback = user_question_callback
         self.journal = journal or NullToolInvocationJournal()
@@ -192,6 +208,21 @@ class ToolExecutor:
     def _requires_user_input(self, invocation: ToolInvocation) -> bool:
         return invocation.risk == RiskLevel.USER_INPUT
 
+    def _execution_sandbox_state(self, invocation: ToolInvocation) -> bool | None:
+        """Actual confinement for first-party shell calls; unknown otherwise."""
+        if invocation.provider != "first_party" or invocation.tool_name not in {"bash", "shell"}:
+            return None
+        sandbox = invocation.arguments.get("sandbox", True)
+        if type(sandbox) is not bool:
+            return None
+        if sandbox is False:
+            return False
+        return self.execution_sandboxed
+
+    def _is_sandboxed_exec(self, invocation: ToolInvocation) -> bool:
+        """Whether the command gets the physically-confined review profile."""
+        return self._execution_sandbox_state(invocation) is True
+
     def _should_safety_review(self, invocation: ToolInvocation) -> bool:
         if self.safety_reviewer is None:
             return False
@@ -199,11 +230,62 @@ class ToolExecutor:
             return False
         if invocation.category != ToolCategory.EXECUTION:
             return False
+        # A deliberate escape or malformed sandbox value must never be
+        # LLM-safe-auto'd with the physically-confined review profile.
+        sandbox = invocation.arguments.get("sandbox", True)
+        if type(sandbox) is not bool or sandbox is False:
+            return False
         command = invocation.arguments.get("command")
         return isinstance(command, str) and bool(command.strip())
 
     def evaluate_policy(self, invocation: ToolInvocation) -> PolicyResult:
-        return normalize_policy_result(self.policy.decide(self._enrich_invocation(invocation)))
+        enriched = self._enrich_invocation(invocation)
+        plan_result = self._plan_mode_policy(enriched)
+        if plan_result is not None:
+            return plan_result
+        return normalize_policy_result(self.policy.decide(enriched))
+
+    def _plan_mode_policy(self, invocation: ToolInvocation) -> PolicyResult | None:
+        """Plan-mode overlay on the policy: read-only surface while active.
+
+        Returns None when the overlay has nothing to say (no state provider,
+        or the invocation is fine under the current mode) so the ordinary
+        PolicySet decides.
+        """
+        if self.plan_state_provider is None:
+            return None
+        # Deferred imports: runtime.plan and implementations.plan_mode both
+        # reach back through packages that are mid-initialization when
+        # tools/__init__ imports this module.
+        from austere.core.runtime.plan import is_plan_active
+        from austere.core.tools.implementations.plan_mode import PLAN_MODE_ONLY_TOOLS
+
+        state = self.plan_state_provider()
+        if not is_plan_active(state):
+            if invocation.tool_name in PLAN_MODE_ONLY_TOOLS:
+                return PolicyResult(
+                    decision=PolicyDecision.DENY,
+                    reason=f"{invocation.tool_name} is only available while in plan mode.",
+                    rule_name="plan_tools_require_plan_mode",
+                )
+            return None
+        definition = self.definition(invocation.tool_name)
+        if definition is None or not is_planner_listable(definition):
+            return PolicyResult(
+                decision=PolicyDecision.DENY,
+                reason="Plan mode allows only safe or read-only tools.",
+                rule_name="planner_read_only_tools",
+            )
+        # A read tool's resolver may escalate an out-of-scope target beyond the
+        # read-only set — deny that during planning (e.g. reading outside the
+        # workspace), while ordinary in-scope reads pass.
+        if planner_resolved_risk(definition, invocation.arguments) not in PLAN_ALLOWED_RISKS:
+            return PolicyResult(
+                decision=PolicyDecision.DENY,
+                reason="Plan mode allows only reads within the workspace; out-of-scope access is blocked.",
+                rule_name="planner_read_only_tools",
+            )
+        return None
 
     def _denied_by_policy(self, invocation: ToolInvocation, decision: PolicyResult) -> ToolResult:
         return ToolResult(
@@ -285,7 +367,10 @@ class ToolExecutor:
             )
 
         preflight = await self._preflight(enriched_invocation)
-        approval_invocation = enriched_invocation
+        approval_invocation = replace(
+            enriched_invocation,
+            execution_sandboxed=self._execution_sandbox_state(enriched_invocation),
+        )
         if preflight is not None:
             if preflight.status == "invalid":
                 result = self._preflight_invalid_result(enriched_invocation, decision, preflight.message)
@@ -307,7 +392,7 @@ class ToolExecutor:
                     continue_graph=True,
                 )
             if preflight.preview is not None:
-                approval_invocation = replace(enriched_invocation, preview=preflight.preview)
+                approval_invocation = replace(approval_invocation, preview=preflight.preview)
 
         if self._requires_user_input(enriched_invocation):
             result = await self._execute_user_question_tool(
@@ -324,7 +409,10 @@ class ToolExecutor:
             safety_review: SafetyReviewResult | None = None
             safe_by_review = False
             if pending_safety_review:
-                safety_review = await self.safety_reviewer.review(enriched_invocation)
+                safety_review = await self.safety_reviewer.review(
+                    enriched_invocation,
+                    sandboxed=self._is_sandboxed_exec(enriched_invocation),
+                )
                 self._record(
                     events,
                     audit,

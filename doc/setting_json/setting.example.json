@@ -9,6 +9,9 @@
     "model": "flash",
     "timeout_seconds": 12
   },
+  "sandbox": {
+    "writable": ["~/.gradle"]
+  },
   "providers": {
     "deepseek": {
       "preset": "deepseek",

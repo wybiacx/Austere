@@ -2,217 +2,80 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 
 import pytest
 
 from austere.app.events import NULL_RUN_EVENT_SINK
-from austere.app.interactions import DENY_USER_INTERACTION_PORT, DenyUserInteractionPort
+from austere.app.interactions import DENY_USER_INTERACTION_PORT
 from austere.app.repl import _handle_command
-from austere.app.runners import resume_react_v2, run_plan_v2
-from austere.app.runtime import AgentRuntimeV2
-from austere.app.session import AgentSession, StopSignal
-from austere.core.agents import build_plannable_react_graph
-from austere.core.agents.plannable_react import ReadOnlyPlanningProvider, _plannable_tools_route
-from austere.core.context.builders.adaptive import SUMMARY_HEADER, AdaptiveHistoryBuilder
-from austere.core.context.history_metadata import HistoryMetadata, node_metadata, plan_internal_metadata
+from austere.app.runtime import REMOVED_PLAN_NODES, AgentRuntimeV2
+from austere.app.session import AgentSession
+from austere.core.agents import build_react_graph
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
-from austere.core.instructions import InstructionBundle, resolve_instructions, static_instruction
+from austere.core.instructions import InstructionBundle
 from austere.core.llm import SingleModelRouter, StreamChunk
-from austere.core.llm.messages import ImageBlock
 from austere.core.orchestration.engine import GraphEngine
-from austere.core.orchestration.node import NodeResult
-from austere.core.orchestration.nodes.plan_node import _ask_user_question_entries
+from austere.core.persistence.plan_file import PLAN_URI_PREFIX, PlanFileStore
 from austere.core.runtime.plan import (
-    PLAN_ENTER_REQUEST_KEY,
     PLAN_ENTER_USED_KEY,
-    PLAN_MODE_EXITED_MARKER,
-    PlanReviewAction,
-    PlanReviewResult,
-    init_plan_state,
+    activate_plan_mode,
+    deactivate_plan_mode,
+    get_plan_task,
+    is_plan_active,
+    normalize_plan_state,
+    plan_entered_by,
 )
 from austere.core.runtime.run import Run
 from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
-from austere.core.tools.contracts.call import ToolCall
-from austere.core.tools.contracts.observation import ToolObservation
-from austere.core.tools.contracts.provider import ToolPlanning
-from austere.core.tools.contracts.result import ToolResult, ToolTerminationKind
+from austere.core.tools.contracts.approval import ToolApprovalResult
+from austere.core.tools.contracts.invocation import ToolInvocation
+from austere.core.tools.contracts.provider import RiskLevel, ToolPlanning
+from austere.core.tools.contracts.result import ToolTerminationKind
 from austere.core.tools.flow.executor import ToolExecutor
-from austere.core.tools.flow.policy import PolicyDecision, PolicyRule, PolicySet
-from austere.core.tools.implementations.plan_mode import ENTER_PLAN_MODE_TOOL, build_plan_mode_provider
+from austere.core.tools.flow.planning_scope import planner_llm_tools
+from austere.core.tools.flow.policy import (
+    ApprovalMode,
+    PolicyDecision,
+    PolicySet,
+    build_default_tool_policy,
+)
+from austere.core.tools.implementations.plan_mode import (
+    ENTER_PLAN_MODE_TOOL,
+    EXIT_PLAN_MODE_TOOL,
+    PLAN_MODE_ONLY_TOOLS,
+    UPDATE_PLAN_TOOL,
+    WRITE_PLAN_TOOL,
+    PlanModeToolset,
+    build_plan_mode_provider,
+)
+from austere.core.tools.implementations.shell.bash_prefix_approval import BashApprovalPrefixStore
+from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES, build_tasks_provider
 from austere.core.tools.implementations.user_question import (
     ASK_USER_QUESTION_SCHEMA,
     ASK_USER_QUESTION_TOOL,
-    AskUserQuestionResult,
     ask_user_question,
     preflight_ask_user_question,
 )
-from austere.core.tools.providers import RiskLevel
+from austere.core.tools.providers import FilteredToolProvider, ToolSelection
 from austere.core.tools.providers.composite import CompositeToolProvider
 from austere.core.tools.providers.local import LocalToolProvider
 from tests.llm_helpers import llm_from_dict, llm_text
 
-
-class PlanningLLM:
-    def __init__(self):
-        self.calls = []
-
-    async def generate_stream(self, messages, tools=None, **kwargs):
-        system = llm_text(messages[0])
-        self.calls.append((system, messages, tools, kwargs))
-        if "planner sub-agent" in system:
-            text = "\n".join(str(llm_text(message) or "") for message in messages)
-            if not any(message.role == "tool" for message in messages) and "Plan review" not in text:
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="read_1")
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="read_file")
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"path": "config.toml"}')
-            elif "retry" in text:
-                yield StreamChunk(
-                    delta_type="text",
-                    text=_draft_decision("Plan v2\n1. Read config\n2. Call API with retry"),
-                )
-            else:
-                yield StreamChunk(delta_type="text", text=_draft_decision("Plan v1\n1. Read config\n2. Call API"))
-        else:
-            yield StreamChunk(delta_type="text", text="executing approved plan")
-        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
-
-
-class FinalPlanLLM:
-    async def generate_stream(self, messages, tools=None, **kwargs):
-        system = llm_text(messages[0])
-        if "planner sub-agent" in system:
-            yield StreamChunk(delta_type="text", text=_draft_decision("Plan\n1. Inspect\n2. Execute"))
-        else:
-            yield StreamChunk(delta_type="text", text="done")
-        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
-
-
-class ClarifyingPlanLLM:
-    def __init__(self):
-        self.calls = []
-
-    async def generate_stream(self, messages, tools=None, **kwargs):
-        system = llm_text(messages[0])
-        self.calls.append((system, messages, tools, kwargs))
-        if "planner sub-agent" in system:
-            text = "\n".join(str(llm_text(message) or "") for message in messages)
-            if not any(message.role == "tool" for message in messages):
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="read_1")
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name="read_file")
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"path": "config.toml"}')
-            elif "prefer low risk" not in text and "requires user input" not in text:
-                args = {
-                    "questions": [
-                        {
-                            "id": "risk_level",
-                            "question": "What risk level should the migration prefer?",
-                            "mode": "single",
-                            "options": [
-                                {"id": "low", "label": "Low risk"},
-                                {"id": "fast", "label": "Fast rollout"},
-                            ],
-                            "why": "Risk tolerance changes the rollout plan.",
-                        }
-                    ]
-                }
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="question_1")
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=ASK_USER_QUESTION_TOOL)
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args=json.dumps(args))
-            else:
-                yield StreamChunk(delta_type="text", text=_draft_decision("Plan\n1. Inspect\n2. Roll out safely"))
-        else:
-            yield StreamChunk(delta_type="text", text="executing clarified plan")
-        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
-
-
-class RecordingPlanReviewPort(DenyUserInteractionPort):
-    def __init__(self, action: PlanReviewAction | str):
-        self.action = action
-        self.requests = []
-
-    async def request_plan_review(self, request):
-        self.requests.append(request)
-        return PlanReviewResult(action=self.action, feedback="test review response")
-
-
-class RecordingUserQuestionPort(DenyUserInteractionPort):
-    def __init__(self, *, answered: bool = True):
-        self.answered = answered
-        self.requests = []
-
-    async def request_user_questions(self, invocation):
-        self.requests.append(invocation)
-        if not self.answered:
-            return AskUserQuestionResult(
-                answered=False,
-                feedback="test user question response unavailable",
-                continue_graph=False,
-            )
-        return AskUserQuestionResult(
-            answered=True,
-            answers={
-                "risk_level": {
-                    "mode": "single",
-                    "selected": ["low"],
-                    "custom": "",
-                    "text": "prefer low risk",
-                }
-            },
-        )
+PLAN_SYSTEM_MARKER = "You are Austere in plan mode"
 
 
 class _SilentReplUI:
-    async def wait_for_stop_signal(self) -> StopSignal:
+    async def wait_for_stop_signal(self):
         await asyncio.Future()
 
-    def print_blank(self) -> None:
-        return None
-
     def print_info(self, message: str) -> None:
-        return None
+        pass
 
     def print_error(self, message: str) -> None:
-        return None
+        pass
 
-
-def _draft_decision(plan: str) -> str:
-    return plan
-
-
-def test_plan_handoff_entries_normalize_compact_user_question_arguments():
-    observation = ToolObservation(
-        tool_call_id="call_1",
-        tool_name=ASK_USER_QUESTION_TOOL,
-        arguments={
-            "questions": [
-                {
-                    "text": "Risk level?",
-                    "choices": ["Low risk", "Fast"],
-                    "why": "This affects rollout.",
-                }
-            ]
-        },
-        result=ToolResult(
-            status="ok",
-            text="User answered the questions:\n- q1: Low risk",
-            data={
-                "answers": {
-                    "q1": {
-                        "mode": "single",
-                        "selected": ["1"],
-                        "custom": "",
-                        "text": "Low risk",
-                    }
-                }
-            },
-        ),
-    )
-
-    assert _ask_user_question_entries(observation) == [
-        "- Risk level?: Low risk",
-        "  Reason this mattered: This affects rollout.",
-    ]
+    def print_blank(self) -> None:
+        pass
 
 
 def _provider(calls: list[str] | None = None) -> LocalToolProvider:
@@ -248,21 +111,50 @@ def _provider(calls: list[str] | None = None) -> LocalToolProvider:
         risk=RiskLevel.NETWORK,
     )
     provider.register(
-        "web_fetch",
-        "Fetch a web page.",
-        {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]},
-        lambda url: calls.append(f"network:{url}") or "fetched",
-        risk=RiskLevel.NETWORK,
-    )
-    provider.register(
         "bash_output",
-        "Read new output from a background bash task started with run_in_background.",
+        "Read new output from a background bash task.",
         {"type": "object", "properties": {"task_id": {"type": "string"}}, "required": ["task_id"]},
         lambda task_id: calls.append(f"bash_output:{task_id}") or "output",
         risk=RiskLevel.READS_FS,
         planning=ToolPlanning(available=False),
     )
     return provider
+
+
+def _plan_provider(data_provider, *, plan_files: PlanFileStore | None = None, run_id: str = "run_plan"):
+    return build_plan_mode_provider(
+        data_provider,
+        plan_files=plan_files or PlanFileStore(None),
+        current_run_id=lambda: run_id,
+    )
+
+
+def _plan_executor(
+    run: Run,
+    calls: list[str] | None = None,
+    *,
+    plan_files: PlanFileStore | None = None,
+    policy: PolicySet | None = None,
+    approval_callback=None,
+    user_question_callback=None,
+) -> ToolExecutor:
+    provider = CompositeToolProvider(
+        [
+            _provider(calls),
+            build_plan_mode_provider(
+                lambda: run.state.data,
+                plan_files=plan_files or PlanFileStore(None),
+                current_run_id=lambda: run.id,
+            ),
+        ]
+    )
+    return ToolExecutor(
+        provider,
+        policy=policy or build_default_tool_policy(),
+        approval_callback=approval_callback,
+        user_question_callback=user_question_callback,
+        plan_state_provider=lambda: run.state,
+    )
 
 
 def _runtime(tmp_path, llm=None, calls: list[str] | None = None) -> AgentRuntimeV2:
@@ -276,537 +168,781 @@ def _runtime(tmp_path, llm=None, calls: list[str] | None = None) -> AgentRuntime
         run_store_path=tmp_path / "runs",
         instructions=InstructionBundle(),
     )
-    runtime.model_router = SingleModelRouter(llm or FinalPlanLLM())
-    runtime.executor = ToolExecutor(_provider(calls))
+    runtime.model_router = SingleModelRouter(llm or PlanFlowLLM())
+    runtime.executor = _plan_executor(runtime.run, calls, plan_files=runtime.plan_file_store)
     return runtime
 
 
-@pytest.mark.asyncio
-async def test_plan_graph_loops_through_tools_review_feedback_and_approved_react():
-    calls: list[str] = []
-    history = HistoryStore()
-    history.append_message(
-        llm_from_dict({"role": "user", "content": "ship the feature"}),
-        metadata=node_metadata("run_plan", "plan_request"),
-    )
-    run = Run(id="run_plan", history=history)
-    run.state.current_node = "plan_draft"
-    init_plan_state(run.state, "ship the feature")
-    reviews = []
+def _plan_text(version: int) -> str:
+    if version == 1:
+        return "Plan v1\n1. Read config\n2. Call API"
+    return "Plan v2\n1. Read config\n2. Call API with retry"
 
-    def review(request):
-        reviews.append(request)
-        if len(reviews) == 1:
-            return PlanReviewResult(action="reject", feedback="add retry logic")
-        return PlanReviewResult(action="approve")
 
-    graph = build_plannable_react_graph(
-        SingleModelRouter(PlanningLLM()),
-        ToolExecutor(_provider(calls)),
-        plan_review_callback=review,
-    )
-
-    await GraphEngine(max_auto_steps=20).run(graph, run)
-
-    assert calls == ["read:config.toml"]
-    assert [review.plan_text for review in reviews] == [
-        "Plan v1\n1. Read config\n2. Call API",
-        "Plan v2\n1. Read config\n2. Call API with retry",
-    ]
-    assert run.state.data["plan"]["status"] == "approved"
-    assert run.state.data["plan"]["approved_plan"] == reviews[-1].plan_text
-    assert [step.node_id for step in run.state.steps] == [
-        "plan_draft",
-        "plan_tools",
-        "plan_draft",
-        "plan_review",
-        "plan_draft",
-        "plan_review",
-        "gate",
-        "llm",
-        "human",
+def _tool_call_chunks(tool_id: str, name: str, arguments: dict, *, index: int = 0):
+    return [
+        StreamChunk(delta_type="tool_call", tool_index=index, tool_id=tool_id),
+        StreamChunk(delta_type="tool_call", tool_index=index, tool_name=name),
+        StreamChunk(delta_type="tool_call", tool_index=index, tool_args=json.dumps(arguments)),
     ]
 
 
-@pytest.mark.asyncio
-async def test_plan_graph_clarifies_before_first_draft_and_then_executes():
-    calls: list[str] = []
-    history = HistoryStore()
-    history.append_message(
-        llm_from_dict({"role": "user", "content": "ship the migration"}),
-        metadata=node_metadata("run_clarify", "plan_request"),
+class PlanFlowLLM:
+    """Plan-mode aware fake: read → write_plan → exit_plan_mode() → execute.
+
+    The plan document travels through the plan file, so a denied exit (with
+    reviewer feedback in the transcript) triggers a rewrite before the next
+    argumentless exit_plan_mode call."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        system = llm_text(messages[0])
+        self.calls.append((system, messages, tools, kwargs))
+        transcript = "\n".join(str(llm_text(message) or "") for message in messages)
+        if PLAN_SYSTEM_MARKER in system:
+            chunks = []
+            if not any(message.role == "tool" for message in messages):
+                chunks = _tool_call_chunks("read_1", "read_file", {"path": "config.toml"})
+            elif f"wrote {PLAN_URI_PREFIX}" not in transcript:
+                chunks = _tool_call_chunks("write_1", WRITE_PLAN_TOOL, {"content": _plan_text(1)})
+            elif "add retry logic" in transcript and f"rewrote {PLAN_URI_PREFIX}" not in transcript:
+                chunks = _tool_call_chunks("write_2", WRITE_PLAN_TOOL, {"content": _plan_text(2)})
+            else:
+                chunks = _tool_call_chunks("exit_1", EXIT_PLAN_MODE_TOOL, {})
+            for chunk in chunks:
+                yield chunk
+        else:
+            yield StreamChunk(delta_type="text", text="executing approved plan")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+class _ApprovalScript:
+    """Approval callback fed by a list of ToolApprovalResult (exit_plan_mode only)."""
+
+    def __init__(self, results: list[ToolApprovalResult]):
+        self.results = list(results)
+        self.invocations: list[ToolInvocation] = []
+
+    def __call__(self, invocation: ToolInvocation) -> ToolApprovalResult:
+        self.invocations.append(invocation)
+        if self.results:
+            return self.results.pop(0)
+        return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
+
+
+def _approve() -> ToolApprovalResult:
+    return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
+
+
+def _deny_with_feedback(feedback: str) -> ToolApprovalResult:
+    return ToolApprovalResult(approved=False, feedback=feedback, continue_batch=False, continue_graph=True)
+
+
+# ── plan-mode tools ──────────────────────────────────────────────────────────
+
+
+def test_exit_plan_mode_requires_active_plan_mode_and_plan_file():
+    data: dict = {}
+    plan_files = PlanFileStore(None)
+    provider = _plan_provider(lambda: data, plan_files=plan_files, run_id="run_exit")
+
+    inactive = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert inactive.status == "error"
+    assert "Not in plan mode" in inactive.text
+    assert inactive.stop_batch is True
+
+    state = _StateData(data)
+    activate_plan_mode(state, "task")
+    missing = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert missing.status == "error"
+    assert "write_plan" in missing.text
+    assert missing.stop_batch is True
+    assert is_plan_active(state) is True
+
+    wrote = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Plan\n1. Do it"}))
+    assert wrote.status == "ok"
+    # A legacy-shaped call still passing `plan` is tolerated (ignored), never a
+    # TypeError: an invoker-synthesized error would not carry stop_batch.
+    ok = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {"plan": "ignored"}))
+    assert ok.status == "ok"
+    assert "approved" in ok.text
+    assert f"{PLAN_URI_PREFIX}plan-1.md" in ok.text
+    assert ok.stop_batch is True
+    assert is_plan_active(state) is False
+    assert plan_files.read_text("run_exit", "plan-1.md") == "Plan\n1. Do it"
+
+
+def test_reentered_plan_mode_cannot_submit_previous_plan():
+    # The session pointer, not file existence, gates submission: a second
+    # planning session must not be able to submit (or even preview) the first
+    # session's approved plan without drafting its own file.
+    data: dict = {}
+    plan_files = PlanFileStore(None)
+    provider = _plan_provider(lambda: data, plan_files=plan_files, run_id="run_reenter")
+    toolset = PlanModeToolset(
+        lambda: data, plan_files=plan_files, current_run_id=lambda: "run_reenter"
     )
-    run = Run(id="run_clarify", history=history)
-    run.state.current_node = "plan_draft"
-    init_plan_state(run.state, "ship the migration")
-    llm = ClarifyingPlanLLM()
-    user_question_frontend = RecordingUserQuestionPort()
-    reviews = []
+    state = _StateData(data)
 
-    def review(request):
-        reviews.append(request)
-        return PlanReviewResult(action="approve")
+    activate_plan_mode(state, "first task")
+    asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "old plan", "name": "plan-first.md"}))
+    approved = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert approved.status == "ok"
 
-    graph = build_plannable_react_graph(
-        SingleModelRouter(llm),
-        ToolExecutor(_provider(calls), user_question_callback=user_question_frontend.request_user_questions),
-        plan_review_callback=review,
+    activate_plan_mode(state, "second task")
+    stale = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert stale.status == "error"
+    assert "this planning session" in stale.text
+    assert stale.stop_batch is True
+    assert is_plan_active(state) is True
+    # Approval happens before the tool runs, so the panel preview must warn
+    # instead of rendering the previous session's plan as if up for review.
+    preview = toolset.preview_exit_plan_mode()
+    assert preview.kind == "error"
+    # update_plan is equally session-bound.
+    blocked = asyncio.run(provider.invoke(UPDATE_PLAN_TOOL, {"old_string": "old", "new_string": "new"}))
+    assert blocked.status == "error"
+
+    asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "new plan", "name": "plan-second.md"}))
+    ok = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert ok.status == "ok"
+    assert f"{PLAN_URI_PREFIX}plan-second.md" in ok.text
+    # Using a different name leaves the first session's plan untouched.
+    assert plan_files.read_text("run_reenter", "plan-first.md") == "old plan"
+    assert plan_files.read_text("run_reenter", "plan-second.md") == "new plan"
+
+
+def test_new_session_may_explicitly_rewrite_existing_named_plan():
+    # Rewriting an existing name is a supported flow, not a bypass: the
+    # pointer only blocks submitting content the current session never wrote.
+    # This pins the overwrite semantics so a future maintainer doesn't
+    # mistake them for a stale-plan hole.
+    data: dict = {}
+    plan_files = PlanFileStore(None)
+    provider = _plan_provider(lambda: data, plan_files=plan_files, run_id="run_rewrite")
+    state = _StateData(data)
+
+    activate_plan_mode(state, "first task")
+    asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "old", "name": "plan-auth.md"}))
+    assert asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {})).status == "ok"
+
+    activate_plan_mode(state, "second task")
+    # Before this session writes, the existing file is not submittable.
+    assert asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {})).status == "error"
+
+    rewrote = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "new", "name": "plan-auth.md"}))
+    assert rewrote.status == "ok"
+    assert f"rewrote {PLAN_URI_PREFIX}plan-auth.md" in rewrote.text
+    assert plan_files.read_text("run_rewrite", "plan-auth.md") == "new"
+
+    ok = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert ok.status == "ok"
+    assert f"{PLAN_URI_PREFIX}plan-auth.md" in ok.text
+    assert is_plan_active(state) is False
+
+
+def test_exit_plan_mode_result_carries_plan_and_task_bridge():
+    data: dict = {}
+    plan_files = PlanFileStore(None)
+    provider = _plan_provider(lambda: data, plan_files=plan_files, run_id="run_approved")
+    state = _StateData(data)
+
+    activate_plan_mode(state, "task")
+    content = "# Plan\n1. Read config\n2. Call API\n"
+    asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": content, "name": "plan-fix.md"}))
+    ok = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert ok.status == "ok"
+    assert is_plan_active(state) is False
+    # The ok result carries the approved plan document on display_metadata
+    # (the UI-only display channel, never projected to the LLM; display_diff
+    # stays diff-only and provider_metadata stays provider protocol data) so
+    # the TUI can show what was approved on the unreviewed auto path, and
+    # nudges the model to bridge into the task tools — conditionally, since
+    # tool_selection may have filtered them out (not filtering-exempt).
+    assert ok.display_diff == ""
+    assert ok.provider_metadata == {}
+    assert ok.display_metadata["plan_document"] == content
+    assert "If the task tools are available" in ok.text
+    assert "task_create" in ok.text
+
+
+def test_write_plan_creates_and_rewrites_with_display_diff():
+    data: dict = {}
+    plan_files = PlanFileStore(None)
+    provider = _plan_provider(lambda: data, plan_files=plan_files, run_id="run_write")
+    state = _StateData(data)
+
+    inactive = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Plan"}))
+    assert inactive.status == "error"
+    assert "only available while in plan mode" in inactive.text
+
+    activate_plan_mode(state, "task")
+    empty = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "   "}))
+    assert empty.status == "error"
+
+    invalid = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Plan", "name": "a/b.md"}))
+    assert invalid.status == "error"
+
+    # First unnamed write auto-names the session file (plan-<n>.md).
+    first = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Plan v1\n1. Read config\n"}))
+    assert first.status == "ok"
+    assert f"wrote {PLAN_URI_PREFIX}plan-1.md" in first.text
+    # Not a review gate: drafting never stops the batch.
+    assert first.stop_batch is False
+    assert "+Plan v1" in first.display_diff
+    assert plan_files.read_text("run_write", "plan-1.md") == "Plan v1\n1. Read config\n"
+
+    # A later unnamed write keeps revising this session's pointer file.
+    second = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Plan v2\n1. Retry\n"}))
+    assert second.status == "ok"
+    assert f"rewrote {PLAN_URI_PREFIX}plan-1.md" in second.text
+    assert "-Plan v1" in second.display_diff
+    assert "+Plan v2" in second.display_diff
+    assert plan_files.read_text("run_write", "plan-1.md") == "Plan v2\n1. Retry\n"
+
+    # An explicit name (".md" appended) redirects the session pointer.
+    named = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Named plan\n", "name": "plan-fix-auth"}))
+    assert named.status == "ok"
+    assert f"wrote {PLAN_URI_PREFIX}plan-fix-auth.md" in named.text
+    assert plan_files.read_text("run_write", "plan-fix-auth.md") == "Named plan\n"
+    assert plan_files.list_names("run_write") == ["plan-1.md", "plan-fix-auth.md"]
+
+
+def test_update_plan_mirrors_update_file_semantics():
+    data: dict = {}
+    plan_files = PlanFileStore(None)
+    provider = _plan_provider(lambda: data, plan_files=plan_files, run_id="run_update")
+    state = _StateData(data)
+
+    inactive = asyncio.run(provider.invoke(UPDATE_PLAN_TOOL, {"old_string": "a", "new_string": "b"}))
+    assert inactive.status == "error"
+    assert "only available while in plan mode" in inactive.text
+
+    activate_plan_mode(state, "task")
+    no_file = asyncio.run(provider.invoke(UPDATE_PLAN_TOOL, {"old_string": "a", "new_string": "b"}))
+    assert no_file.status == "error"
+    assert "write_plan" in no_file.text
+
+    asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Step A\nStep B\nStep A\n"}))
+
+    identical = asyncio.run(provider.invoke(UPDATE_PLAN_TOOL, {"old_string": "x", "new_string": "x"}))
+    assert identical.status == "error"
+
+    miss = asyncio.run(provider.invoke(UPDATE_PLAN_TOOL, {"old_string": "Step C", "new_string": "X"}))
+    assert miss.status == "error"
+    assert "not found" in miss.text
+
+    multi = asyncio.run(provider.invoke(UPDATE_PLAN_TOOL, {"old_string": "Step A", "new_string": "Step Z"}))
+    assert multi.status == "error"
+    assert "matches 2 locations" in multi.text
+
+    replaced_all = asyncio.run(
+        provider.invoke(
+            UPDATE_PLAN_TOOL,
+            {"old_string": "Step A", "new_string": "Step Z", "replace_all": True},
+        )
     )
+    assert replaced_all.status == "ok"
+    assert "2 replacements" in replaced_all.text
+    assert replaced_all.stop_batch is False
+    assert plan_files.read_text("run_update", "plan-1.md") == "Step Z\nStep B\nStep Z\n"
 
-    await GraphEngine(max_auto_steps=20).run(graph, run)
-
-    assert calls == ["read:config.toml"]
-    assert user_question_frontend.requests[0].arguments["questions"][0]["question"] == (
-        "What risk level should the migration prefer?"
-    )
-    assert reviews[0].plan_text == "Plan\n1. Inspect\n2. Roll out safely"
-    assert run.state.data["plan"]["status"] == "approved"
-    assert [step.node_id for step in run.state.steps] == [
-        "plan_draft",
-        "plan_tools",
-        "plan_draft",
-        "plan_tools",
-        "plan_draft",
-        "plan_review",
-        "gate",
-        "llm",
-        "human",
-    ]
-
-    planner_calls = [messages for system, messages, _tools, _kwargs in llm.calls if "planner sub-agent" in system]
-    planner_kwargs = [kwargs for system, _messages, _tools, kwargs in llm.calls if "planner sub-agent" in system]
-    final_planner_context = "\n".join(str(llm_text(message) or "") for message in planner_calls[-1])
-    assert "prefer low risk" in final_planner_context
-    assert all("response_format" not in kwargs for kwargs in planner_kwargs)
-
-    react_window = await graph.context_builder.build(run.history, node_id="llm", run_id=run.id)
-    react_context = "\n".join(str(llm_text(message) or "") for message in react_window.llm_messages)
-    assert "Plan\n1. Inspect\n2. Roll out safely" in react_context
-    assert "prefer low risk" in react_context
-    assert "What risk level should the migration prefer?" in react_context
-    assert "Risk tolerance changes the rollout plan." in react_context
+    single = asyncio.run(provider.invoke(UPDATE_PLAN_TOOL, {"old_string": "Step B", "new_string": "Step Y"}))
+    assert single.status == "ok"
+    assert "1 replacement" in single.text
+    assert "-Step B" in single.display_diff
+    assert "+Step Y" in single.display_diff
 
 
-def test_plan_draft_route_does_not_expose_legacy_retry_path(tmp_path):
+class _StateData:
+    __slots__ = ("data",)
+
+    def __init__(self, data: dict):
+        self.data = data
+
+
+def test_enter_plan_mode_activates_flag_and_denies_reentry():
+    data: dict = {}
+    provider = _plan_provider(lambda: data)
+    state = _StateData(data)
+
+    ok = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "first entry"}))
+    assert ok.status == "ok"
+    assert ok.stop_batch is True
+    assert is_plan_active(state) is True
+    assert get_plan_task(state) == "first entry"
+    assert plan_entered_by(state) == "agent"
+
+    denied = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "second entry"}))
+    assert denied.status == "denied"
+    assert "Already in plan mode" in denied.text
+    assert denied.stop_batch is True
+
+
+def test_enter_plan_mode_rejects_empty_task():
+    provider = _plan_provider(dict)
+    result = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "   "}))
+    assert result.status == "error"
+    assert result.stop_batch is True
+
+
+def test_enter_plan_mode_limited_to_once_per_turn_and_reset_by_begin_turn(tmp_path):
     runtime = _runtime(tmp_path)
-    graph = build_plannable_react_graph(runtime.model_router, runtime.executor)
+    data = runtime.run.state.data
+    provider = _plan_provider(lambda: data)
 
-    route = next(route for route in graph.graph.conditional_routes if route.name == "plan_draft_route")
+    first = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "first entry"}))
+    assert first.status == "ok"
+    deactivate_plan_mode(runtime.run.state)  # simulate an approved exit
 
-    assert route.path_map == {"tools": "plan_tools", "review": "plan_review"}
+    second = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "second entry"}))
+    assert second.status == "denied"
+    assert "already entered this turn" in second.text
+    assert second.stop_batch is True
 
-
-@pytest.mark.asyncio
-async def test_planner_only_sees_and_executes_safe_or_readonly_tools(tmp_path):
-    calls: list[str] = []
-    runtime = _runtime(tmp_path, calls=calls)
-    runtime.begin_plan_turn("inspect safely")
-    graph = build_plannable_react_graph(runtime.model_router, runtime.executor)
-    window = await graph.context_builder.build(runtime.history, node_id="plan_draft", run_id=runtime.run.id)
-
-    tool_names = [schema.name for schema in window.llm_tools or []]
-    assert tool_names == ["read_file", ASK_USER_QUESTION_TOOL]
-    assert "web_fetch" not in tool_names
-
-    runtime.run.state.current_node = "plan_tools"
-    runtime.run.state.pending_tool_calls = [
-        ToolCall(id="write_1", name="write_file", arguments='{"file_path": "/var/tmp/x.py"}')
-    ]
-
-    await GraphEngine(max_auto_steps=5).run(graph, runtime.run)
-
-    observations = [
-        item.content
-        for item in runtime.history.items()
-        if item.metadata.node_id == "plan_tools" and item.metadata.tool_name == "write_file"
-    ]
-    assert observations[0].result.status == "denied"
-    assert observations[0].result.text == "Tool 'write_file' denied by policy."
-    assert calls == []
+    runtime.begin_turn("next user input")
+    assert PLAN_ENTER_USED_KEY not in runtime.run.state.data
+    third = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "third entry"}))
+    assert third.status == "ok"
 
 
-@pytest.mark.asyncio
-async def test_planner_does_not_see_first_party_background_output_tool(tmp_path):
-    provider = build_first_party_provider(FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)]))
-    graph = build_plannable_react_graph(SingleModelRouter(FinalPlanLLM()), ToolExecutor(provider))
-    history = HistoryStore()
-    history.append_message(
-        llm_from_dict({"role": "user", "content": "inspect safely"}),
-        metadata=node_metadata("run_first_party", "plan_request"),
-    )
-
-    window = await graph.context_builder.build(history, node_id="plan_draft", run_id="run_first_party")
-
-    tool_names = {schema.name for schema in window.llm_tools or []}
-    output_tool = "shell_output" if os.name == "nt" else "bash_output"
-    assert output_tool not in tool_names
-    assert ("shell" if os.name == "nt" else "bash") not in tool_names
-    assert ("shell_kill" if os.name == "nt" else "bash_kill") not in tool_names
-    assert "read_file" in tool_names
+def _first_party_plan_config(tmp_path, **overrides) -> FirstPartyToolConfig:
+    settings = {
+        "tool_mode": "host",
+        "workspace": [str(tmp_path)],
+        "plan_state_provider": dict,
+        "plan_file_store": PlanFileStore(None),
+        "current_run_id": lambda: "run_assembly",
+    }
+    settings.update(overrides)
+    return FirstPartyToolConfig(**settings)
 
 
-@pytest.mark.asyncio
-async def test_planner_denies_metadata_disabled_readonly_tools(tmp_path):
-    calls: list[str] = []
-    runtime = _runtime(tmp_path, calls=calls)
-    runtime.begin_plan_turn("inspect safely")
-    graph = build_plannable_react_graph(runtime.model_router, runtime.executor)
-    runtime.run.state.current_node = "plan_tools"
-    runtime.run.state.pending_tool_calls = [
-        ToolCall(id="output_1", name="bash_output", arguments='{"task_id": "task-1"}')
-    ]
+def test_first_party_assembly_registers_exit_always_and_enter_by_flag(tmp_path):
+    without_state = build_first_party_provider(FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)]))
+    names = {definition.name for definition in without_state.list()}
+    assert ENTER_PLAN_MODE_TOOL not in names
+    assert names.isdisjoint(PLAN_MODE_ONLY_TOOLS)
 
-    await GraphEngine(max_auto_steps=5).run(graph, runtime.run)
+    with_enter = build_first_party_provider(_first_party_plan_config(tmp_path))
+    names = {definition.name for definition in with_enter.list()}
+    assert ENTER_PLAN_MODE_TOOL in names
+    assert names >= PLAN_MODE_ONLY_TOOLS
 
-    observations = [
-        item.content
-        for item in runtime.history.items()
-        if item.metadata.node_id == "plan_tools" and item.metadata.tool_name == "bash_output"
-    ]
-    assert observations[0].result.status == "denied"
-    assert observations[0].result.text == "Tool 'bash_output' denied by policy."
-    assert calls == []
+    no_enter = build_first_party_provider(_first_party_plan_config(tmp_path, enter_plan_mode_enabled=False))
+    names = {definition.name for definition in no_enter.list()}
+    assert ENTER_PLAN_MODE_TOOL not in names
+    # The drafting surface and the exit are always registered with plan mode:
+    # a mode the user can enter must be draftable and exitable.
+    assert names >= PLAN_MODE_ONLY_TOOLS
 
 
-@pytest.mark.asyncio
-async def test_plan_messages_without_plan_request_fail_closed():
-    history = HistoryStore()
-    history.append_message(llm_from_dict({"role": "user", "content": "ordinary react task"}))
-    graph = build_plannable_react_graph(SingleModelRouter(FinalPlanLLM()), ToolExecutor(_provider()))
-
-    window = await graph.context_builder.build(history, node_id="plan_draft", run_id="run_missing_plan")
-
-    assert len(window.llm_messages) == 1
-    assert "planner sub-agent" in llm_text(window.llm_messages[0])
-    assert "ordinary react task" not in str(window.llm_messages)
+def test_first_party_assembly_requires_plan_file_store_with_plan_state(tmp_path):
+    with pytest.raises(ValueError, match="plan_file_store"):
+        build_first_party_provider(
+            FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)], plan_state_provider=dict)
+        )
+    with pytest.raises(ValueError, match="current_run_id"):
+        build_first_party_provider(
+            _first_party_plan_config(tmp_path, current_run_id=None)
+        )
 
 
-@pytest.mark.asyncio
-async def test_plan_context_includes_prior_visible_history_before_plan_request(tmp_path):
-    runtime = _runtime(tmp_path)
-    runtime.history.append_message(
-        llm_from_dict({"role": "user", "content": "Earlier requirement: keep the CLI stable"})
-    )
-    runtime.history.append_message(
-        llm_from_dict({"role": "assistant", "content": "Acknowledged"}),
-        metadata=node_metadata(runtime.run.id, "llm"),
-    )
-    runtime.history.append_message(
-        llm_from_dict({"role": "assistant", "content": "old hidden planner draft"}),
-        metadata=plan_internal_metadata(runtime.run.id, "plan_draft"),
-    )
-    runtime.history.append_message(
-        llm_from_dict({"role": "user", "content": "The user approved this previous plan."}),
-        metadata=HistoryMetadata(
-            node_id="plan_review",
-            run_id=runtime.run.id,
-            plan_internal=True,
-            react_context=True,
-        ),
-    )
-    runtime.begin_plan_turn("plan the next change")
-    graph = build_plannable_react_graph(runtime.model_router, runtime.executor)
-
-    window = await graph.context_builder.build(runtime.history, node_id="plan_draft", run_id=runtime.run.id)
-    rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
-
-    assert "planner sub-agent" in llm_text(window.llm_messages[0])
-    assert "Earlier requirement: keep the CLI stable" in rendered
-    assert "Acknowledged" in rendered
-    assert "The user approved this previous plan." in rendered
-    assert "plan the next change" in rendered
-    assert "old hidden planner draft" not in rendered
+# ── policy ───────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_plan_context_reuses_adaptive_prior_context_without_react_system(tmp_path):
-    runtime = _runtime(tmp_path)
-    runtime.history.append_message(llm_from_dict({"role": "user", "content": "old detail before summary"}))
-    runtime.history.append_summary("<summary>preserve summarized context</summary>")
-    runtime.history.append_message(llm_from_dict({"role": "user", "content": "new detail after summary"}))
-    runtime.begin_plan_turn("plan with adaptive context")
-    graph = build_plannable_react_graph(
-        runtime.model_router,
-        runtime.executor,
-        llm_context=AdaptiveHistoryBuilder(token_budget=200000, system_prompt="REACT SYSTEM"),
-    )
-
-    window = await graph.context_builder.build(runtime.history, node_id="plan_draft", run_id=runtime.run.id)
-    rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
-
-    assert llm_text(window.llm_messages[0]).startswith("You are Austere's planner sub-agent.")
-    assert "REACT SYSTEM" not in rendered
-    assert SUMMARY_HEADER in rendered
-    assert "preserve summarized context" in rendered
-    assert "new detail after summary" in rendered
-    assert "old detail before summary" not in rendered
-    assert "plan with adaptive context" in rendered
+def _invocation(name: str, arguments: dict | None = None) -> ToolInvocation:
+    return ToolInvocation(tool_name=name, arguments=arguments or {}, run_id="run", node_id="tools")
 
 
-@pytest.mark.asyncio
-async def test_plan_context_injects_runtime_instructions(tmp_path):
-    runtime = _runtime(tmp_path)
-    runtime.instructions = resolve_instructions(
+def test_default_policy_requires_review_for_exit_plan_mode():
+    policy = build_default_tool_policy()
+    result = policy.decide(_invocation(EXIT_PLAN_MODE_TOOL))
+    assert result.decision == PolicyDecision.REQUIRE_APPROVAL
+    assert result.rule_name == "plan_exit_requires_review"
+
+    # SAFE risk: manual and fs_auto prompt the human; auto auto-approves.
+    invocation = _invocation(EXIT_PLAN_MODE_TOOL)
+    assert policy.should_auto_approve(invocation) is False
+    policy.approval_mode = ApprovalMode.FS_AUTO
+    assert policy.should_auto_approve(invocation) is False
+    policy.approval_mode = ApprovalMode.AUTO
+    assert policy.should_auto_approve(invocation) is True
+
+
+def test_exit_plan_mode_rule_survives_bash_prefix_policy_rebuild(tmp_path):
+    policy = build_default_tool_policy()
+    store = BashApprovalPrefixStore(tmp_path)
+    store.add("git status *")
+    store.install_into_policy(policy)
+
+    result = policy.decide(_invocation(EXIT_PLAN_MODE_TOOL))
+    assert result.decision == PolicyDecision.REQUIRE_APPROVAL
+    assert result.rule_name == "plan_exit_requires_review"
+
+
+# ── executor plan-mode enforcement ───────────────────────────────────────────
+
+
+def test_executor_denies_non_planner_tools_while_plan_active():
+    run = Run(id="run_enforce", history=HistoryStore())
+    executor = _plan_executor(run)
+    activate_plan_mode(run.state, "task")
+
+    denied = executor.evaluate_policy(_invocation("write_file", {"path": "x"}))
+    assert denied.decision == PolicyDecision.DENY
+    assert denied.rule_name == "planner_read_only_tools"
+
+    network = executor.evaluate_policy(_invocation("web_search", {"query": "q"}))
+    assert network.decision == PolicyDecision.DENY
+
+    unavailable = executor.evaluate_policy(_invocation("bash_output", {"task_id": "t"}))
+    assert unavailable.decision == PolicyDecision.DENY
+
+    read = executor.evaluate_policy(_invocation("read_file", {"path": "x"}))
+    assert read.decision == PolicyDecision.ALLOW
+
+    question = executor.evaluate_policy(_invocation(ASK_USER_QUESTION_TOOL, {"questions": []}))
+    assert question.decision == PolicyDecision.ALLOW
+
+    # The drafting tools are SAFE and planner-listable: no approval friction.
+    draft = executor.evaluate_policy(_invocation(WRITE_PLAN_TOOL, {"content": "p"}))
+    assert draft.decision == PolicyDecision.ALLOW
+    revise = executor.evaluate_policy(_invocation(UPDATE_PLAN_TOOL, {"old_string": "a", "new_string": "b"}))
+    assert revise.decision == PolicyDecision.ALLOW
+
+    exit_result = executor.evaluate_policy(_invocation(EXIT_PLAN_MODE_TOOL))
+    assert exit_result.decision == PolicyDecision.REQUIRE_APPROVAL
+
+
+def test_executor_denies_plan_only_tools_when_inactive():
+    run = Run(id="run_inactive", history=HistoryStore())
+    executor = _plan_executor(run)
+
+    for name in sorted(PLAN_MODE_ONLY_TOOLS):
+        result = executor.evaluate_policy(_invocation(name))
+        assert result.decision == PolicyDecision.DENY
+        assert result.rule_name == "plan_tools_require_plan_mode"
+
+    # Ordinary tools follow the normal policy when the flag is off.
+    write = executor.evaluate_policy(_invocation("write_file", {"path": "x"}))
+    assert write.decision == PolicyDecision.REQUIRE_APPROVAL
+
+
+def test_executor_plan_mode_blocks_out_of_scope_and_failing_resolver_reads(tmp_path):
+    from austere.core.tools.implementations.filesystem import build_filesystem_provider
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "inside.txt").write_text("data")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret")
+
+    run = Run(id="run_scope", history=HistoryStore())
+    provider = CompositeToolProvider(
         [
-            static_instruction(
-                "project",
-                "Project rule: plan before editing shared runners.",
-                priority=55,
-                source="AGENTS.md",
-                tags=frozenset({"project"}),
-            )
+            build_filesystem_provider(mode="host", workspace=[str(ws)]),
+            _plan_provider(lambda: run.state.data, run_id=run.id),
         ]
     )
-    runtime.begin_plan_turn("plan the runner change")
+    executor = ToolExecutor(
+        provider,
+        policy=build_default_tool_policy(),
+        plan_state_provider=lambda: run.state,
+    )
+    activate_plan_mode(run.state, "task")
+
+    in_scope = executor.evaluate_policy(_invocation("read_file", {"file_path": str(ws / "inside.txt")}))
+    assert in_scope.decision == PolicyDecision.ALLOW
+
+    out_of_scope = executor.evaluate_policy(_invocation("read_file", {"file_path": str(outside)}))
+    assert out_of_scope.decision == PolicyDecision.DENY
+    assert out_of_scope.rule_name == "planner_read_only_tools"
+
+
+def test_executor_plan_mode_fails_closed_on_throwing_resolver():
+    def _boom(_arguments):
+        raise RuntimeError("resolver failure")
+
+    provider = LocalToolProvider()
+    provider.register(
+        "flaky_read",
+        "Read with a broken resolver.",
+        {"type": "object", "properties": {}},
+        lambda: "data",
+        risk=RiskLevel.READS_FS,
+        resolve_risk=_boom,
+    )
+    run = Run(id="run_flaky", history=HistoryStore())
+    executor = ToolExecutor(
+        CompositeToolProvider([provider, _plan_provider(lambda: run.state.data, run_id=run.id)]),
+        policy=build_default_tool_policy(),
+        plan_state_provider=lambda: run.state,
+    )
+    activate_plan_mode(run.state, "task")
+
+    result = executor.evaluate_policy(_invocation("flaky_read"))
+    assert result.decision == PolicyDecision.DENY
+
+
+def test_planner_llm_tools_projection(tmp_path):
+    provider = build_first_party_provider(_first_party_plan_config(tmp_path, task_state_provider=dict))
+    names = {schema.name for schema in planner_llm_tools(provider)}
+    assert names >= PLAN_MODE_ONLY_TOOLS
+    assert ENTER_PLAN_MODE_TOOL not in names
+    assert "read_file" in names
+    assert "write_file" not in names
+    assert "bash" not in names and "shell" not in names
+    assert "bash_output" not in names and "shell_output" not in names
+    # Task tracking is an execution concern: none of the task tools (SAFE but
+    # not side-effect free) belong to the plan-mode surface.
+    assert names.isdisjoint(TASK_TOOL_NAMES)
+
+
+def test_executor_plan_mode_denies_all_task_tools():
+    run = Run(id="run_tasks", history=HistoryStore())
+    provider = CompositeToolProvider(
+        [
+            build_tasks_provider(lambda: run.state.data),
+            _plan_provider(lambda: run.state.data, run_id=run.id),
+        ]
+    )
+    executor = ToolExecutor(
+        provider,
+        policy=build_default_tool_policy(),
+        plan_state_provider=lambda: run.state,
+    )
+    activate_plan_mode(run.state, "task")
+
+    arguments = {
+        "task_create": {"subject": "s", "description": "d"},
+        "task_list": {},
+        "task_get": {"taskId": "1"},
+        "task_update": {"taskId": "1", "status": "deleted"},
+    }
+    for name in TASK_TOOL_NAMES:
+        result = executor.evaluate_policy(_invocation(name, arguments[name]))
+        assert result.decision == PolicyDecision.DENY
+        assert result.rule_name == "planner_read_only_tools"
+
+
+# ── context switcher ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_context_switcher_swaps_profile_and_tools(tmp_path):
+    runtime = _runtime(tmp_path)
+    llm_context, _compact = runtime.build_context_builders()
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+
+    react_window = await llm_context.build(runtime.history, node_id="llm", run_id=runtime.run.id)
+    react_system = llm_text(react_window.llm_messages[0])
+    react_tools = {schema.name for schema in react_window.llm_tools or []}
+    assert PLAN_SYSTEM_MARKER not in react_system
+    assert react_tools.isdisjoint(PLAN_MODE_ONLY_TOOLS)
+    assert "write_file" in react_tools
+
+    activate_plan_mode(runtime.run.state, "plan it")
+    plan_window = await llm_context.build(runtime.history, node_id="llm", run_id=runtime.run.id)
+    plan_system = llm_text(plan_window.llm_messages[0])
+    plan_tools = {schema.name for schema in plan_window.llm_tools or []}
+    assert PLAN_SYSTEM_MARKER in plan_system
+    assert plan_tools >= PLAN_MODE_ONLY_TOOLS
+    assert ENTER_PLAN_MODE_TOOL not in plan_tools
+    assert "write_file" not in plan_tools
+
+    # gate and llm share the same switcher instance.
+    gate_window = await llm_context.build(runtime.history, node_id="gate", run_id=runtime.run.id)
+    assert {schema.name for schema in gate_window.llm_tools or []} == plan_tools
+
+    deactivate_plan_mode(runtime.run.state)
+    back = await llm_context.build(runtime.history, node_id="llm", run_id=runtime.run.id)
+    assert {schema.name for schema in back.llm_tools or []}.isdisjoint(PLAN_MODE_ONLY_TOOLS)
+
+
+# ── end-to-end graph flows ───────────────────────────────────────────────────
+
+
+async def _run_graph(runtime: AgentRuntimeV2, approval: _ApprovalScript, *, max_auto_steps: int = 30) -> None:
+    runtime.executor.approval_callback = approval
+    runtime.executor.approval_flow.approval_callback = approval
     llm_context, compact_context = runtime.build_context_builders()
-    graph = build_plannable_react_graph(
+    graph = build_react_graph(
         runtime.model_router,
         runtime.executor,
         llm_context=llm_context,
         compact_context=compact_context,
-        instruction_layers=runtime.instruction_layers,
     )
-
-    window = await graph.context_builder.build(runtime.history, node_id="plan_draft", run_id=runtime.run.id)
-
-    assert "planner sub-agent" in llm_text(window.llm_messages[0])
-    assert "Project rule: plan before editing shared runners." in llm_text(window.llm_messages[0])
+    await GraphEngine(max_auto_steps=max_auto_steps).run(graph, runtime.run)
 
 
 @pytest.mark.asyncio
-async def test_planner_context_excludes_react_only_shell_web_guidance(tmp_path):
-    # A runtime that resolves its own instructions (instructions=None) injects
-    # shell/web guidance only into the react context, never the shared layers
-    # the planner receives.
-    runtime = AgentRuntimeV2(
-        llm_config={
-            "provider": "chat_completions",
-            "model_name": "test",
-            "api_key": "not-needed",
-            "base_url": "http://127.0.0.1/v1",
-        },
-        run_store_path=tmp_path / "runs",
-        instruction_cwd=tmp_path,
-    )
-    runtime.model_router = SingleModelRouter(FinalPlanLLM())
-    runtime.executor = ToolExecutor(_provider(None))
-    runtime.begin_plan_turn("plan the runner change")
-    llm_context, compact_context = runtime.build_context_builders()
-    graph = build_plannable_react_graph(
-        runtime.model_router,
-        runtime.executor,
-        llm_context=llm_context,
-        compact_context=compact_context,
-        instruction_layers=runtime.instruction_layers,
-    )
-
-    window = await graph.context_builder.build(runtime.history, node_id="plan_draft", run_id=runtime.run.id)
-    rendered = llm_text(window.llm_messages[0])
-
-    # Shell and web tools are denied in plan mode, so their guidance must not
-    # leak into the planner system prompt.
-    assert "Bash/shell execution guidelines" not in rendered
-    assert "Web tools" not in rendered
-    # ask_user_question is allowed in plan mode and stays in the shared layers.
-    assert "ask_user_question usage" in rendered
-
-
-@pytest.mark.asyncio
-async def test_planner_respects_original_tool_policy_for_readonly_tools():
+async def test_plan_flow_revise_then_approve_executes_in_same_run(tmp_path):
     calls: list[str] = []
-    history = HistoryStore()
-    history.append_message(
-        llm_from_dict({"role": "user", "content": "ship the feature"}),
-        metadata=node_metadata("run_policy", "plan_request"),
-    )
-    run = Run(id="run_policy", history=history)
-    run.state.current_node = "plan_draft"
-    init_plan_state(run.state, "ship the feature")
-    policy = PolicySet(
-        [
-            PolicyRule(
-                decision=PolicyDecision.DENY,
-                tool_names=frozenset({"read_file"}),
-                reason="read disabled for test",
-                name="deny_read_file",
-            )
-        ]
-    )
-    graph = build_plannable_react_graph(SingleModelRouter(PlanningLLM()), ToolExecutor(_provider(calls), policy=policy))
+    runtime = _runtime(tmp_path, calls=calls)
+    approval = _ApprovalScript([_deny_with_feedback("add retry logic"), _approve()])
+    runtime.begin_plan_turn("ship the feature")
 
-    await GraphEngine(max_auto_steps=10).run(graph, run)
+    await _run_graph(runtime, approval)
 
+    # Planner explored read-only; the batched write tool never existed here.
+    assert calls == ["read:config.toml"]
+    # Two review rounds: v1 denied with feedback, v2 approved.
+    assert [invocation.tool_name for invocation in approval.invocations] == [
+        EXIT_PLAN_MODE_TOOL,
+        EXIT_PLAN_MODE_TOOL,
+    ]
+    # The exit call carries no plan text; the reviewer sees the plan file via
+    # the preview channel, and the file itself holds the latest revision.
+    assert approval.invocations[0].arguments == {}
+    assert approval.invocations[0].preview.content == _plan_text(1)
+    assert approval.invocations[1].preview.content == _plan_text(2)
+    assert runtime.plan_file_store.read_text(runtime.run.id, "plan-1.md") == _plan_text(2)
+
+    # The denied observation carries the user's feedback to the model.
     observations = [
         item.content
-        for item in run.history.items()
-        if item.metadata.node_id == "plan_tools" and item.metadata.tool_name == "read_file"
+        for item in runtime.history.items(kind=HistoryItemKind.TOOL_RESULT)
+        if item.content.tool_name == EXIT_PLAN_MODE_TOOL
     ]
     assert observations[0].result.status == "denied"
-    assert "denied by policy" in observations[0].result.text
-    assert calls == []
+    assert "add retry logic" in observations[0].result.text
+    assert observations[1].result.status == "ok"
+
+    # Approved exit turned the flag off and execution continued in-run.
+    assert is_plan_active(runtime.run.state) is False
+    assert {step.node_id for step in runtime.run.state.steps} <= {"gate", "llm", "tools", "human"}
+    transcript = "\n".join(
+        str(llm_text(item.content) or "") for item in runtime.history.items(kind=HistoryItemKind.MESSAGE)
+    )
+    assert "executing approved plan" in transcript
 
 
 @pytest.mark.asyncio
-async def test_react_context_after_approval_filters_plan_internal_history():
-    calls: list[str] = []
-    history = HistoryStore()
-    history.append_message(
-        llm_from_dict({"role": "user", "content": "ship the feature"}),
-        metadata=node_metadata("run_filter", "plan_request"),
-    )
-    run = Run(id="run_filter", history=history)
-    run.state.current_node = "plan_draft"
-    init_plan_state(run.state, "ship the feature")
-    reviews = []
-
-    def review(request):
-        reviews.append(request)
-        if len(reviews) == 1:
-            return PlanReviewResult(action="reject", feedback="add retry logic")
-        return PlanReviewResult(action="approve")
-
-    graph = build_plannable_react_graph(
-        SingleModelRouter(PlanningLLM()),
-        ToolExecutor(_provider(calls)),
-        plan_review_callback=review,
-    )
-
-    await GraphEngine(max_auto_steps=20).run(graph, run)
-    run.history.append_message(
-        llm_from_dict({"role": "assistant", "content": "kept despite plan-prefixed node"}),
-        metadata=node_metadata(run.id, "plan_external"),
-    )
-    window = await graph.context_builder.build(run.history, node_id="llm", run_id=run.id)
-    rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
-
-    assert "The user approved this plan" in rendered
-    assert "Plan v2" in rendered
-    assert "Plan v1" not in rendered
-    assert "add retry logic" in rendered
-    assert "kept despite plan-prefixed node" in rendered
-    assert [message for message in window.llm_messages if message.role == "tool"] == []
-
-
-@pytest.mark.asyncio
-async def test_plan_review_handoff_discussion_starts_at_current_plan_request(tmp_path):
-    runtime = _runtime(tmp_path, llm=FinalPlanLLM())
-    run_id = runtime.run.id
-    runtime.history.append_message(
-        llm_from_dict({"role": "user", "content": "old plan request"}),
-        metadata=plan_internal_metadata(run_id, "plan_request"),
-    )
-    runtime.history.append_tool_observation(
-        ToolObservation(
-            tool_call_id="old_question",
-            tool_name=ASK_USER_QUESTION_TOOL,
-            arguments={
-                "questions": [
-                    {
-                        "id": "old_risk",
-                        "question": "Old risk preference?",
-                        "mode": "single",
-                        "options": [{"id": "low", "label": "Low"}, {"id": "fast", "label": "Fast"}],
-                        "why": "Old plan only.",
-                    }
-                ]
-            },
-            result=ToolResult(
-                status="ok",
-                text="User answered the questions:\n- old_risk: stale low risk",
-                data={
-                    "answers": {
-                        "old_risk": {
-                            "mode": "single",
-                            "selected": ["low"],
-                            "text": "stale low risk",
-                        }
-                    }
-                },
-            ),
-        ),
-        metadata=plan_internal_metadata(run_id, "plan_tools"),
-    )
-    runtime.history.append_message(
-        llm_from_dict({"role": "user", "content": "Plan review reject feedback:\nstale retry feedback"}),
-        metadata=plan_internal_metadata(run_id, "plan_review"),
-    )
-    runtime.begin_plan_turn("new plan request")
-    graph = build_plannable_react_graph(
-        runtime.model_router,
-        runtime.executor,
-        plan_review_callback=lambda _request: PlanReviewResult(action="approve", feedback="fresh approval"),
-    )
-
-    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
-    window = await graph.context_builder.build(runtime.history, node_id="llm", run_id=run_id)
-    rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
-
-    assert "new plan request" in rendered
-    assert "fresh approval" in rendered
-    assert "stale low risk" not in rendered
-    assert "Old risk preference?" not in rendered
-    assert "stale retry feedback" not in rendered
-
-
-@pytest.mark.asyncio
-async def test_plan_approval_carries_request_attachment_into_react_context(tmp_path):
-    image_path = tmp_path / "image.png"
-    image_path.write_bytes(b"png bytes")
-    runtime = _runtime(tmp_path, llm=FinalPlanLLM())
-    runtime.begin_plan_turn("describe the image", attachments=[image_path])
-    graph = build_plannable_react_graph(
-        runtime.model_router,
-        runtime.executor,
-        plan_review_callback=lambda _request: PlanReviewResult(action="approve"),
-    )
-
-    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
-    window = await graph.context_builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
-    approved_messages = [
-        message
-        for message in window.llm_messages
-        if message.role == "user"
-        and any("The user approved this plan" in getattr(block, "text", "") for block in message.content)
-    ]
-
-    assert approved_messages
-    assert any(isinstance(block, ImageBlock) for block in approved_messages[-1].content)
-
-
-def test_plan_pending_tool_cancellation_records_plan_tool_node(tmp_path):
+async def test_plan_mode_persists_across_ordinary_turns(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.begin_plan_turn("inspect safely")
-    runtime.run.state.current_node = "plan_tools"
-    runtime.run.state.pending_tool_calls = [
-        ToolCall(id="read_1", name="read_file", arguments='{"file_path": "/var/tmp/config.toml"}')
-    ]
+    runtime.begin_plan_turn("plan the migration")
+    assert is_plan_active(runtime.run.state) is True
+    assert plan_entered_by(runtime.run.state) == "user"
 
-    runtime.begin_turn("redirect away")
+    runtime.begin_turn("actually, prefer the low-risk path")
+    assert is_plan_active(runtime.run.state) is True
 
-    observations = [
-        item
-        for item in runtime.history.items()
-        if item.kind == "tool_result" and item.metadata.tool_name == "read_file"
-    ]
-    assert observations[0].metadata.node_id == "plan_tools"
-    assert observations[0].metadata.plan_internal is True
+    assert runtime.exit_plan_mode() is True
+    assert is_plan_active(runtime.run.state) is False
+    assert runtime.exit_plan_mode() is False
 
 
-def test_begin_plan_turn_sets_plan_state_and_plan_entry(tmp_path):
+def test_begin_plan_turn_appends_plain_user_message(tmp_path):
     runtime = _runtime(tmp_path)
-
     run = runtime.begin_plan_turn("draft a migration plan")
 
-    assert run.state.current_node == "plan_draft"
-    assert run.state.data["plan"]["request"] == "draft a migration plan"
-    metadata = list(runtime.history.items())[-1].metadata
-    assert metadata.node_id == "plan_request"
-    assert metadata.plan_internal is True
+    assert is_plan_active(run.state) is True
+    assert get_plan_task(run.state) == "draft a migration plan"
+    last = list(runtime.history.items())[-1]
+    assert last.metadata.plan_internal is False
+    assert last.metadata.node_id == ""
+    assert llm_text(last.content) == "draft a migration plan"
+
+
+class BatchedEnterLLM:
+    """Batches enter_plan_mode with a trailing side-effect call."""
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        system = llm_text(messages[0])
+        tool_names = {schema.name for schema in tools or []}
+        transcript = "\n".join(str(llm_text(message) or "") for message in messages)
+        if PLAN_SYSTEM_MARKER in system:
+            if f"wrote {PLAN_URI_PREFIX}" not in transcript:
+                chunks = _tool_call_chunks("write_plan_1", WRITE_PLAN_TOOL, {"content": _plan_text(1)})
+            else:
+                chunks = _tool_call_chunks("exit_1", EXIT_PLAN_MODE_TOOL, {})
+            for chunk in chunks:
+                yield chunk
+        elif ENTER_PLAN_MODE_TOOL in tool_names and not any(message.role == "tool" for message in messages):
+            for chunk in _tool_call_chunks("plan_1", ENTER_PLAN_MODE_TOOL, {"task": "refactor the module"}):
+                yield chunk
+            for chunk in _tool_call_chunks("write_1", "write_file", {"path": "out.txt"}, index=1):
+                yield chunk
+        else:
+            yield StreamChunk(delta_type="text", text="executing approved plan")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
 
 @pytest.mark.asyncio
-async def test_headless_plan_command_cancels_at_review(tmp_path):
-    runtime = _runtime(tmp_path)
+async def test_enter_plan_mode_cancels_same_batch_side_effect_tools(tmp_path):
+    calls: list[str] = []
+    runtime = _runtime(tmp_path, llm=BatchedEnterLLM(), calls=calls)
+    approval = _ApprovalScript([_approve()])
+    runtime.begin_turn("refactor the module")
+
+    await _run_graph(runtime, approval)
+
+    assert not [call for call in calls if call.startswith("write:")]
+    canceled = [
+        item.content
+        for item in runtime.history.items(kind=HistoryItemKind.TOOL_RESULT)
+        if item.content.tool_name == "write_file"
+    ]
+    assert len(canceled) == 1
+    assert canceled[0].result.status == "denied"
+    assert canceled[0].result.termination.kind == ToolTerminationKind.CANCELED
+    assert "stopped the tool batch" in canceled[0].result.text
+    # Agent-initiated entry went through, the plan was reviewed, execution ran.
+    assert is_plan_active(runtime.run.state) is False
+    assert get_plan_task(runtime.run.state) == ""
+    assert [invocation.tool_name for invocation in approval.invocations] == [EXIT_PLAN_MODE_TOOL]
+
+
+class BatchedExitLLM:
+    """In plan mode, batches exit_plan_mode with a trailing read call."""
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        system = llm_text(messages[0])
+        transcript = "\n".join(str(llm_text(message) or "") for message in messages)
+        if PLAN_SYSTEM_MARKER in system:
+            if f"wrote {PLAN_URI_PREFIX}" not in transcript:
+                for chunk in _tool_call_chunks("write_plan_1", WRITE_PLAN_TOOL, {"content": _plan_text(1)}):
+                    yield chunk
+            else:
+                for chunk in _tool_call_chunks("exit_1", EXIT_PLAN_MODE_TOOL, {}):
+                    yield chunk
+                for chunk in _tool_call_chunks("read_1", "read_file", {"path": "late.toml"}, index=1):
+                    yield chunk
+        else:
+            yield StreamChunk(delta_type="text", text="executing approved plan")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+@pytest.mark.asyncio
+async def test_exit_plan_mode_stop_batch_cancels_trailing_calls(tmp_path):
+    calls: list[str] = []
+    runtime = _runtime(tmp_path, llm=BatchedExitLLM(), calls=calls)
+    approval = _ApprovalScript([_approve()])
+    runtime.begin_plan_turn("plan then exit")
+
+    await _run_graph(runtime, approval)
+
+    assert "read:late.toml" not in calls
+    trailing = [
+        item.content
+        for item in runtime.history.items(kind=HistoryItemKind.TOOL_RESULT)
+        if item.content.tool_name == "read_file"
+    ]
+    assert trailing and trailing[0].result.status == "denied"
+    assert "stopped the tool batch" in trailing[0].result.text
+    assert is_plan_active(runtime.run.state) is False
+
+
+# ── headless safety ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_headless_plan_denied_exit_stops_run_without_executing(tmp_path):
+    calls: list[str] = []
+    runtime = _runtime(tmp_path, calls=calls)
 
     session = AgentSession(
         runtime,
@@ -815,17 +951,61 @@ async def test_headless_plan_command_cancels_at_review(tmp_path):
     )
     await _handle_command("@planner draft a release plan", session, _SilentReplUI())
 
+    # The deny port never approves exit_plan_mode: the run stops, the plan is
+    # never executed, and plan mode stays on for a future attended session.
     assert runtime.run.state.done is True
-    assert runtime.run.state.current_node is None
-    assert runtime.run.state.data["plan"]["current"] == "Plan\n1. Inspect\n2. Execute"
-    assert runtime.run.state.data["plan"]["status"] == "canceled"
-    assert runtime.run.state.data["plan"]["cancel_reason"] == "plan review unavailable"
+    assert is_plan_active(runtime.run.state) is True
+    transcript = "\n".join(
+        str(llm_text(item.content) or "") for item in runtime.history.items(kind=HistoryItemKind.MESSAGE)
+    )
+    assert "executing approved plan" not in transcript
+    observations = [
+        item.content
+        for item in runtime.history.items(kind=HistoryItemKind.TOOL_RESULT)
+        if item.content.tool_name == EXIT_PLAN_MODE_TOOL
+    ]
+    assert observations and observations[-1].result.status == "denied"
+
+
+class ClarifyingPlanLLM:
+    """Asks a user question during planning before drafting the plan."""
+
+    async def generate_stream(self, messages, tools=None, **kwargs):
+        system = llm_text(messages[0])
+        transcript = "\n".join(str(llm_text(message) or "") for message in messages)
+        if PLAN_SYSTEM_MARKER in system:
+            if not any(message.role == "tool" for message in messages):
+                questions = {
+                    "questions": [
+                        {
+                            "id": "risk",
+                            "question": "What risk level?",
+                            "mode": "single",
+                            "options": [
+                                {"id": "low", "label": "Low risk"},
+                                {"id": "fast", "label": "Fast rollout"},
+                            ],
+                            "why": "Risk tolerance changes the rollout plan.",
+                        }
+                    ]
+                }
+                chunks = _tool_call_chunks("question_1", ASK_USER_QUESTION_TOOL, questions)
+            elif f"wrote {PLAN_URI_PREFIX}" not in transcript:
+                chunks = _tool_call_chunks("write_plan_1", WRITE_PLAN_TOOL, {"content": _plan_text(1)})
+            else:
+                chunks = _tool_call_chunks("exit_1", EXIT_PLAN_MODE_TOOL, {})
+            for chunk in chunks:
+                yield chunk
+        else:
+            yield StreamChunk(delta_type="text", text="executing approved plan")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
 
 
 @pytest.mark.asyncio
 async def test_headless_plan_user_question_denial_does_not_hang(tmp_path):
-    calls: list[str] = []
-    runtime = _runtime(tmp_path, llm=ClarifyingPlanLLM(), calls=calls)
+    from austere.app.runners import run_plan_v2
+
+    runtime = _runtime(tmp_path, llm=ClarifyingPlanLLM())
 
     await run_plan_v2(
         runtime,
@@ -834,552 +1014,194 @@ async def test_headless_plan_user_question_denial_does_not_hang(tmp_path):
         interactions=DENY_USER_INTERACTION_PORT,
     )
 
-    assert calls == ["read:config.toml"]
     assert runtime.run.state.done is True
-    assert runtime.run.state.current_node is None
     observations = [
         item.content
-        for item in runtime.run.history.items()
-        if item.kind == HistoryItemKind.TOOL_RESULT and item.metadata.tool_name == ASK_USER_QUESTION_TOOL
+        for item in runtime.run.history.items(kind=HistoryItemKind.TOOL_RESULT)
+        if item.content.tool_name == ASK_USER_QUESTION_TOOL
     ]
     assert observations
     assert observations[-1].result.status == "denied"
-    assert "User did not answer" in observations[-1].result.text
-    assert runtime.run.state.data["plan"]["status"] == "inspecting"
     assert runtime.can_resume() is False
 
 
-@pytest.mark.asyncio
-async def test_plan_draft_accepts_direct_markdown(tmp_path):
-    class MarkdownPlanLLM:
-        async def generate_stream(self, messages, tools=None, **kwargs):
-            system = llm_text(messages[0])
-            if "planner sub-agent" in system:
-                yield StreamChunk(delta_type="text", text="Plan\n1. Inspect\n2. Execute")
-            else:
-                yield StreamChunk(delta_type="text", text="done")
-            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
-
-    reviews = []
-    runtime = _runtime(tmp_path, llm=MarkdownPlanLLM())
-    runtime.begin_plan_turn("draft markdown directly")
-    graph = build_plannable_react_graph(
-        runtime.model_router,
-        runtime.executor,
-        plan_review_callback=lambda request: reviews.append(request) or PlanReviewResult(action="approve"),
-    )
-
-    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
-
-    assert reviews[0].plan_text == "Plan\n1. Inspect\n2. Execute"
-    assert runtime.run.state.steps[0].output.outcome == "review"
-    assert runtime.run.state.data["plan"]["current"] == reviews[0].plan_text
-
-
-@pytest.mark.asyncio
-async def test_plan_draft_preserves_markdown_with_json_code_fence(tmp_path):
-    class MarkdownWithJsonFenceLLM:
-        async def generate_stream(self, messages, tools=None, **kwargs):
-            system = llm_text(messages[0])
-            if "planner sub-agent" in system:
-                yield StreamChunk(
-                    delta_type="text",
-                    text='Plan\n```json\n{"key": "value"}\n```\n1. Keep the example',
-                )
-            else:
-                yield StreamChunk(delta_type="text", text="done")
-            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
-
-    reviews = []
-    runtime = _runtime(tmp_path, llm=MarkdownWithJsonFenceLLM())
-    runtime.begin_plan_turn("draft markdown with json example")
-    graph = build_plannable_react_graph(
-        runtime.model_router,
-        runtime.executor,
-        plan_review_callback=lambda request: reviews.append(request) or PlanReviewResult(action="approve"),
-    )
-
-    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
-
-    assert reviews[0].plan_text == 'Plan\n```json\n{"key": "value"}\n```\n1. Keep the example'
-    assert runtime.run.state.steps[0].output.outcome == "review"
-    assert runtime.run.state.data["plan"]["current"] == reviews[0].plan_text
-
-
-@pytest.mark.asyncio
-async def test_plan_draft_empty_output_cancels(tmp_path):
-    class EmptyPlanLLM:
-        async def generate_stream(self, messages, tools=None, **kwargs):
-            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
-
-    reviews = []
-    runtime = _runtime(tmp_path, llm=EmptyPlanLLM())
-    runtime.begin_plan_turn("empty parser output")
-    graph = build_plannable_react_graph(
-        runtime.model_router,
-        runtime.executor,
-        plan_review_callback=lambda request: reviews.append(request) or PlanReviewResult(action="approve"),
-    )
-
-    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
-
-    assert reviews == []
-    assert runtime.run.state.done is True
-    assert runtime.run.state.current_node is None
-    assert runtime.run.state.data["plan"]["status"] == "canceled"
-    assert runtime.run.state.data["plan"]["cancel_reason"] == "planner returned empty output"
-
-
-@pytest.mark.asyncio
-async def test_plan_review_defer_pauses_at_review_with_current_plan(tmp_path):
-    runtime = _runtime(tmp_path)
-    runtime.begin_plan_turn("defer this plan")
-
-    graph = build_plannable_react_graph(
-        runtime.model_router,
-        runtime.executor,
-        plan_review_callback=lambda _request: PlanReviewResult(
-            action=PlanReviewAction.DEFER,
-            feedback="user pressed escape",
-        ),
-    )
-    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
-
-    assert runtime.run.state.done is False
-    assert runtime.run.state.current_node == "plan_review"
-    assert runtime.run.state.data["plan"]["status"] == "deferred"
-    assert runtime.run.state.data["plan"]["current"] == "Plan\n1. Inspect\n2. Execute"
-    assert runtime.can_resume() is True
-    handoffs = [
-        item
-        for item in runtime.history.items()
-        if item.metadata.plan_handoff_status == "deferred" and item.metadata.react_context
-    ]
-    assert handoffs
-    rendered = "\n".join(
-        str(llm_text(message) or "")
-        for message in (
-            await graph.context_builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
-        ).llm_messages
-    )
-    assert "Review result: deferred" in rendered
-    assert "This plan is not approved and must not be executed" in rendered
-    assert "user pressed escape" in rendered
-
-
-@pytest.mark.asyncio
-async def test_resume_deferred_plan_review_displays_same_plan_after_reload(tmp_path):
-    runtime = _runtime(tmp_path)
-    first_frontend = RecordingPlanReviewPort(PlanReviewAction.DEFER)
-
-    await run_plan_v2(
-        runtime,
-        "draft a release plan",
-        events=NULL_RUN_EVENT_SINK,
-        interactions=first_frontend,
-    )
-    saved = runtime.save_run()
-
-    restored = _runtime(tmp_path)
-    restored.load_run(saved.run_id)
-    resume_frontend = RecordingPlanReviewPort(PlanReviewAction.DEFER)
-
-    await resume_react_v2(
-        restored,
-        events=NULL_RUN_EVENT_SINK,
-        interactions=resume_frontend,
-    )
-
-    assert first_frontend.requests[0].plan_text == "Plan\n1. Inspect\n2. Execute"
-    assert resume_frontend.requests[0].plan_text == first_frontend.requests[0].plan_text
-    assert restored.run.state.done is False
-    assert restored.run.state.current_node == "plan_review"
-
-
-@pytest.mark.asyncio
-async def test_plan_review_cancel_marks_plan_canceled_and_stops(tmp_path):
-    runtime = _runtime(tmp_path)
-    runtime.begin_plan_turn("cancel this plan")
-
-    graph = build_plannable_react_graph(
-        runtime.model_router,
-        runtime.executor,
-        plan_review_callback=lambda _request: PlanReviewResult(
-            action=PlanReviewAction.CANCEL,
-            feedback="user pressed escape",
-        ),
-    )
-    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
-
-    assert runtime.run.state.done is True
-    assert runtime.run.state.current_node is None
-    assert runtime.run.state.data["plan"]["status"] == "canceled"
-    assert runtime.run.state.data["plan"]["cancel_reason"] == "user pressed escape"
-    assert runtime.can_resume() is False
-    handoffs = [
-        item
-        for item in runtime.history.items()
-        if item.metadata.plan_handoff_status == "canceled" and item.metadata.react_context
-    ]
-    assert handoffs
-    rendered = "\n".join(
-        str(llm_text(message) or "")
-        for message in (
-            await graph.context_builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
-        ).llm_messages
-    )
-    assert "Review result: canceled" in rendered
-    assert PLAN_MODE_EXITED_MARKER in rendered
-    assert "Do not execute this plan" in rendered
-    assert "user pressed escape" in rendered
-
-
-@pytest.mark.asyncio
-async def test_plan_review_handoff_dedupes_defer_before_approval(tmp_path):
-    runtime = _runtime(tmp_path)
-    runtime.begin_plan_turn("review twice")
-    review_actions = [
-        PlanReviewResult(action=PlanReviewAction.DEFER, feedback="first defer"),
-        PlanReviewResult(action=PlanReviewAction.APPROVE, feedback="then approve"),
-    ]
-
-    def review(_request):
-        return review_actions.pop(0)
-
-    graph = build_plannable_react_graph(
-        runtime.model_router,
-        runtime.executor,
-        plan_review_callback=review,
-    )
-
-    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
-    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
-
-    handoffs = [item for item in runtime.history.items() if item.metadata.plan_handoff]
-    assert [item.metadata.plan_handoff_status for item in handoffs] == ["deferred", "approved"]
-    assert len({item.metadata.plan_id for item in handoffs}) == 1
-    window = await graph.context_builder.build(runtime.history, node_id="llm", run_id=runtime.run.id)
-    rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
-
-    assert "Review result: approved" in rendered
-    assert "then approve" in rendered
-    assert "Review result: deferred" not in rendered
-    assert "first defer" not in rendered
-
-
-class AutoPlanLLM:
-    """React turn requests plan mode via enter_plan_mode, planner drafts, react executes."""
-
-    async def generate_stream(self, messages, tools=None, **kwargs):
-        system = llm_text(messages[0])
-        if "planner sub-agent" in system:
-            yield StreamChunk(delta_type="text", text=_draft_decision("Plan\n1. Inspect\n2. Execute"))
-        else:
-            text = "\n".join(str(llm_text(message) or "") for message in messages)
-            if "Review result: approved" in text:
-                yield StreamChunk(delta_type="text", text="executing approved plan")
-            else:
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="plan_1")
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=ENTER_PLAN_MODE_TOOL)
-                yield StreamChunk(
-                    delta_type="tool_call",
-                    tool_index=0,
-                    tool_args='{"task": "ship the feature safely"}',
-                )
-        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
-
-
-def _composite_with_plan_mode(run: Run, calls: list[str] | None = None) -> CompositeToolProvider:
-    return CompositeToolProvider([_provider(calls), build_plan_mode_provider(lambda: run.state.data)])
-
-
-@pytest.mark.asyncio
-async def test_agent_enters_plan_mode_via_tool_and_executes_approved_plan():
-    history = HistoryStore()
-    history.append_message(llm_from_dict({"role": "user", "content": "ship the feature"}))
-    run = Run(id="run_auto_plan", history=history)
-    reviews = []
-
-    def review(request):
-        reviews.append(request)
-        return PlanReviewResult(action=PlanReviewAction.APPROVE)
-
-    graph = build_plannable_react_graph(
-        SingleModelRouter(AutoPlanLLM()),
-        ToolExecutor(_composite_with_plan_mode(run)),
-        plan_review_callback=review,
-    )
-
-    await GraphEngine(max_auto_steps=20).run(graph, run)
-
-    assert [step.node_id for step in run.state.steps] == [
-        "gate",
-        "llm",
-        "tools",
-        "plan_enter",
-        "plan_draft",
-        "plan_review",
-        "gate",
-        "llm",
-        "human",
-    ]
-    assert run.state.data["plan"]["status"] == "approved"
-    assert run.state.data["plan"]["request"] == "ship the feature safely"
-    assert PLAN_ENTER_REQUEST_KEY not in run.state.data
-    assert [review.request for review in reviews] == ["ship the feature safely"]
-
-    anchors = [
-        item for item in run.history.items(kind=HistoryItemKind.MESSAGE) if item.metadata.node_id == "plan_request"
-    ]
-    assert len(anchors) == 1
-    assert anchors[0].metadata.plan_internal
-    assert llm_text(anchors[0].content) == "ship the feature safely"
-
-    window = await graph.context_builder.build(run.history, node_id="llm", run_id=run.id)
-    rendered = "\n".join(str(llm_text(message) or "") for message in window.llm_messages)
-    assert "Review result: approved" in rendered
-    assert PLAN_MODE_EXITED_MARKER in rendered
-
-
-def test_enter_plan_mode_tool_denied_when_plan_already_active():
-    data: dict = {}
-    provider = build_plan_mode_provider(lambda: data)
-    toolset_result = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "first entry"}))
-    assert toolset_result.status == "ok"
-    assert data[PLAN_ENTER_REQUEST_KEY] == "first entry"
-
-    data[PLAN_ENTER_REQUEST_KEY] = ""
-    data["plan"] = {"active": True, "status": "drafting"}
-    denied = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "second entry"}))
-    assert denied.status == "denied"
-    assert "Already in plan mode" in denied.text
-    # The tool description promises unconditional cancellation of same-batch
-    # trailing calls; a denial must uphold it too.
-    assert denied.stop_batch is True
-    assert data[PLAN_ENTER_REQUEST_KEY] == ""
-
-
-def test_enter_plan_mode_tool_rejects_empty_task():
-    provider = build_plan_mode_provider(dict)
-    result = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "   "}))
-    assert result.status == "error"
-    # The cancellation promise is unconditional: a malformed call must not
-    # let side-effecting calls batched after it run either.
-    assert result.stop_batch is True
-
-
-def test_enter_plan_mode_limited_to_once_per_turn_and_reset_by_begin_turn(tmp_path):
-    runtime = _runtime(tmp_path)
-    data = runtime.run.state.data
-    provider = build_plan_mode_provider(lambda: data)
-
-    first = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "first entry"}))
-    assert first.status == "ok"
-    data.pop(PLAN_ENTER_REQUEST_KEY, None)  # simulate plan_enter consuming the request
-
-    second = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "second entry"}))
-    assert second.status == "denied"
-    assert "already entered this turn" in second.text
-    assert second.stop_batch is True
-    assert PLAN_ENTER_REQUEST_KEY not in data
-
-    runtime.begin_turn("next user input")
-    third = asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "third entry"}))
-    assert third.status == "ok"
-    assert data[PLAN_ENTER_REQUEST_KEY] == "third entry"
-
-
-class BatchedAutoPlanLLM:
-    """Emits enter_plan_mode and a side-effect tool call in the same batch."""
-
-    async def generate_stream(self, messages, tools=None, **kwargs):
-        system = llm_text(messages[0])
-        if "planner sub-agent" in system:
-            yield StreamChunk(delta_type="text", text=_draft_decision("Plan\n1. Inspect\n2. Execute"))
-        else:
-            text = "\n".join(str(llm_text(message) or "") for message in messages)
-            if "Review result: approved" in text:
-                yield StreamChunk(delta_type="text", text="executing approved plan")
-            else:
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="plan_1")
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=ENTER_PLAN_MODE_TOOL)
-                yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"task": "refactor the module"}')
-                yield StreamChunk(delta_type="tool_call", tool_index=1, tool_id="write_1")
-                yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="write_file")
-                yield StreamChunk(delta_type="tool_call", tool_index=1, tool_args='{"path": "out.txt"}')
-        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
-
-
-@pytest.mark.asyncio
-async def test_enter_plan_mode_cancels_same_batch_side_effect_tools():
-    calls: list[str] = []
-    history = HistoryStore()
-    history.append_message(llm_from_dict({"role": "user", "content": "refactor the module"}))
-    run = Run(id="run_batch_plan", history=history)
-    graph = build_plannable_react_graph(
-        SingleModelRouter(BatchedAutoPlanLLM()),
-        ToolExecutor(_composite_with_plan_mode(run, calls)),
-        plan_review_callback=lambda request: PlanReviewResult(action=PlanReviewAction.APPROVE),
-    )
-
-    await GraphEngine(max_auto_steps=20).run(graph, run)
-
-    # The batched side-effect tool must never execute before plan review.
-    assert not [call for call in calls if call.startswith("write:")]
-    canceled = [
-        item.content
-        for item in run.history.items(kind=HistoryItemKind.TOOL_RESULT)
-        if item.content.tool_name == "write_file"
-    ]
-    assert len(canceled) == 1
-    assert canceled[0].result.status == "denied"
-    assert canceled[0].result.termination.kind == ToolTerminationKind.CANCELED
-    assert "stopped the tool batch" in canceled[0].result.text
-    assert "plan_enter" in [step.node_id for step in run.state.steps]
-    assert run.state.data["plan"]["status"] == "approved"
-
-
-class DeniedBatchPlanLLM:
-    """Batches enter_plan_mode (denied: entry already used this turn) with a trailing read."""
-
-    def __init__(self):
-        self.batches = 0
-
-    async def generate_stream(self, messages, tools=None, **kwargs):
-        if self.batches == 0:
-            self.batches += 1
-            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_id="plan_1")
-            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_name=ENTER_PLAN_MODE_TOOL)
-            yield StreamChunk(delta_type="tool_call", tool_index=0, tool_args='{"task": "plan again"}')
-            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_id="read_1")
-            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_name="read_file")
-            yield StreamChunk(delta_type="tool_call", tool_index=1, tool_args='{"path": "config.txt"}')
-        else:
-            yield StreamChunk(delta_type="text", text="proceeding without plan mode")
-        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
-
-
-@pytest.mark.asyncio
-async def test_enter_plan_mode_denial_still_cancels_same_batch_trailing_tools():
-    calls: list[str] = []
-    history = HistoryStore()
-    history.append_message(llm_from_dict({"role": "user", "content": "plan it again"}))
-    run = Run(id="run_denied_batch_plan", history=history)
-    run.state.data[PLAN_ENTER_USED_KEY] = True  # auto entry already spent this turn
-    graph = build_plannable_react_graph(
-        SingleModelRouter(DeniedBatchPlanLLM()),
-        ToolExecutor(_composite_with_plan_mode(run, calls)),
-        plan_review_callback=lambda request: PlanReviewResult(action=PlanReviewAction.APPROVE),
-    )
-
-    await GraphEngine(max_auto_steps=20).run(graph, run)
-
-    # The tool description promises unconditionally that calls batched after
-    # enter_plan_mode never run; a denial must not let them execute either.
-    assert calls == []
-    observations = {
-        item.content.tool_name: item.content for item in run.history.items(kind=HistoryItemKind.TOOL_RESULT)
+# ── legacy snapshots ─────────────────────────────────────────────────────────
+
+
+def test_normalize_plan_state_clears_legacy_review_loop_state():
+    run = Run(id="run_legacy", history=HistoryStore())
+    run.state.data["plan"] = {
+        "active": True,
+        "status": "drafting",
+        "plan_id": "abc",
+        "request": "old task",
+        "current": "Plan v1",
+        "version": 1,
     }
-    denied = observations[ENTER_PLAN_MODE_TOOL]
-    assert denied.result.status == "denied"
-    skipped = observations["read_file"]
-    assert skipped.result.status == "denied"
-    assert skipped.result.termination is not None
-    assert skipped.result.termination.kind == ToolTerminationKind.SKIPPED_AFTER_DENIAL
-    assert PLAN_ENTER_REQUEST_KEY not in run.state.data
-    assert "plan_enter" not in [step.node_id for step in run.state.steps]
+    normalize_plan_state(run.state)
+    assert is_plan_active(run.state) is False
+
+    # The new shape passes through untouched.
+    activate_plan_mode(run.state, "new task")
+    normalize_plan_state(run.state)
+    assert is_plan_active(run.state) is True
+    assert get_plan_task(run.state) == "new task"
 
 
-def test_begin_turn_drops_stale_plan_entry_request(tmp_path):
+def test_can_resume_degrades_for_removed_plan_nodes(tmp_path):
     runtime = _runtime(tmp_path)
-    data = runtime.run.state.data
-    provider = build_plan_mode_provider(lambda: data)
-    assert asyncio.run(provider.invoke(ENTER_PLAN_MODE_TOOL, {"task": "interrupted"})).status == "ok"
-    assert data[PLAN_ENTER_REQUEST_KEY] == "interrupted"
-
-    runtime.begin_turn("redirecting user input")
-
-    assert PLAN_ENTER_REQUEST_KEY not in data
-    assert PLAN_ENTER_USED_KEY not in data
-    # Plan state was never initialized (the run stopped before plan_enter),
-    # but the successful "Entering plan mode" tool result stays visible in
-    # react context — dropping the request must still leave an exit marker.
-    notices = [
-        item for item in runtime.history.items(kind=HistoryItemKind.MESSAGE) if item.metadata.node_id == "plan_exit"
-    ]
-    assert len(notices) == 1
-    assert llm_text(notices[0].content).startswith(PLAN_MODE_EXITED_MARKER)
-    assert notices[0].metadata.synthetic
+    runtime.run.state.done = False
+    for node in sorted(REMOVED_PLAN_NODES):
+        runtime.run.state.current_node = node
+        assert runtime.can_resume() is False
+    runtime.run.state.current_node = "tools"
+    assert runtime.can_resume() is True
 
 
-def test_plannable_tools_route_prefers_cancel_and_clears_stale_request():
-    run = Run(id="run_route", history=HistoryStore())
-    run.state.data[PLAN_ENTER_REQUEST_KEY] = "pending task"
+def test_load_run_normalizes_legacy_plan_state(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.begin_turn("hello")
+    runtime.run.state.data["plan"] = {"active": True, "status": "drafting", "current": "Plan v1"}
+    runtime.run.state.current_node = "plan_draft"
+    snapshot = runtime.save_run()
 
-    canceled = _plannable_tools_route(run, "tools", NodeResult(outcome="approval_canceled"))
-    assert canceled == "human"
-    assert PLAN_ENTER_REQUEST_KEY not in run.state.data
+    runtime.load_run(snapshot.run_id)
 
-    run.state.data[PLAN_ENTER_REQUEST_KEY] = "pending task"
-    assert _plannable_tools_route(run, "tools", NodeResult()) == "plan"
-    assert _plannable_tools_route(Run(id="run_plain", history=HistoryStore()), "tools", NodeResult()) is None
-
-
-def test_planner_read_only_view_excludes_enter_plan_mode():
-    run = Run(id="run_view", history=HistoryStore())
-    provider = _composite_with_plan_mode(run)
-    assert ENTER_PLAN_MODE_TOOL in {definition.name for definition in provider.list()}
-
-    planner_view = ReadOnlyPlanningProvider(provider)
-    assert ENTER_PLAN_MODE_TOOL not in {definition.name for definition in planner_view.list()}
+    assert is_plan_active(runtime.run.state) is False
+    assert runtime.can_resume() is False
 
 
-def test_first_party_assembly_registers_plan_mode_tool_only_with_state_provider(tmp_path):
-    without = build_first_party_provider(FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)]))
-    assert ENTER_PLAN_MODE_TOOL not in {definition.name for definition in without.list()}
+def test_resume_warnings_flag_removed_plan_nodes(tmp_path):
+    runtime = _runtime(tmp_path)
+    session = AgentSession(runtime)
+    runtime.begin_turn("hello")
+    runtime.run.state.current_node = "plan_review"
+    snapshot = runtime.save_run()
 
-    with_tool = build_first_party_provider(
-        FirstPartyToolConfig(tool_mode="host", workspace=[str(tmp_path)], plan_state_provider=dict)
+    warnings = session._resume_warnings(snapshot)
+
+    assert any("removed plan-mode subgraph" in warning for warning in warnings)
+
+
+def test_tool_selection_cannot_filter_out_plan_mode_only_tools(tmp_path):
+    # A ToolSelection that omits (or denies) the plan-mode-only tools must not
+    # strand an entered plan mode without a drafting surface or a model-usable
+    # exit: runtime assembly exempts them from filtering at listing and invoke.
+    run = Run(id="run_selection", history=HistoryStore())
+    base = build_first_party_provider(
+        _first_party_plan_config(
+            tmp_path,
+            plan_state_provider=lambda: run.state.data,
+            current_run_id=lambda: run.id,
+        )
     )
-    assert ENTER_PLAN_MODE_TOOL in {definition.name for definition in with_tool.list()}
+    for selection in (
+        ToolSelection(allow_names=frozenset({"read_file", "find_files"})),
+        ToolSelection(deny_names=frozenset(PLAN_MODE_ONLY_TOOLS)),
+    ):
+        filtered = FilteredToolProvider(base, selection, exempt_names=PLAN_MODE_ONLY_TOOLS)
+        names = {definition.name for definition in filtered.list()}
+        assert names >= PLAN_MODE_ONLY_TOOLS
+        assert {schema.name for schema in planner_llm_tools(filtered)} >= PLAN_MODE_ONLY_TOOLS | {"read_file"}
+
+        executor = ToolExecutor(
+            filtered,
+            policy=build_default_tool_policy(),
+            plan_state_provider=lambda: run.state,
+        )
+        activate_plan_mode(run.state, "task")
+        decision = executor.evaluate_policy(_invocation(EXIT_PLAN_MODE_TOOL))
+        assert decision.decision == PolicyDecision.REQUIRE_APPROVAL
+
+        wrote = asyncio.run(filtered.invoke(WRITE_PLAN_TOOL, {"content": "Plan v1"}))
+        assert wrote.status == "ok"
+        result = asyncio.run(filtered.invoke(EXIT_PLAN_MODE_TOOL, {}))
+        assert result.status == "ok"
+        assert is_plan_active(run.state) is False
+
+
+def test_plan_flow_works_with_memory_run_store(tmp_path):
+    # An in-memory run store keeps run data off disk; the plan draft lands in
+    # a lazily created temp root instead, so the flow is identical.
+    from austere.app.factory import InMemoryRunStore
+
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        run_store=InMemoryRunStore(),
+        instructions=InstructionBundle(),
+    )
+    provider = _plan_provider(
+        lambda: runtime.run.state.data,
+        plan_files=runtime.plan_file_store,
+        run_id=runtime.run.id,
+    )
+    activate_plan_mode(runtime.run.state, "task")
+
+    wrote = asyncio.run(provider.invoke(WRITE_PLAN_TOOL, {"content": "Plan v1"}))
+    assert wrote.status == "ok"
+    assert runtime.plan_file_store.read_text(runtime.run.id, "plan-1.md") == "Plan v1"
+    ok = asyncio.run(provider.invoke(EXIT_PLAN_MODE_TOOL, {}))
+    assert ok.status == "ok"
+    assert is_plan_active(runtime.run.state) is False
+
+
+def test_bare_plan_exit_persists_across_reload(tmp_path):
+    def make_runtime() -> AgentRuntimeV2:
+        runtime = AgentRuntimeV2(
+            llm_config={
+                "provider": "chat_completions",
+                "model_name": "test",
+                "api_key": "not-needed",
+                "base_url": "http://127.0.0.1/v1",
+            },
+            run_store_path=tmp_path / "runs",
+            instructions=InstructionBundle(),
+            autosave=True,
+        )
+        runtime.model_router = SingleModelRouter(PlanFlowLLM())
+        runtime.executor = _plan_executor(runtime.run, plan_files=runtime.plan_file_store)
+        return runtime
+
+    runtime = make_runtime()
+    session = AgentSession(runtime)
+    runtime.begin_plan_turn("plan something")
+    runtime.checkpoint_run(runtime.run)  # node-boundary autosave persisted active=True
+    run_id = runtime.run.id
+
+    result = session.exit_plan_mode()
+    assert result.status == "ok"
+
+    reloaded = make_runtime()
+    reloaded.load_run(run_id)
+    assert is_plan_active(reloaded.run.state) is False
+
+
+# ── repl / session commands ──────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
-async def test_deferred_handoff_has_no_plan_mode_exited_marker(tmp_path):
+async def test_bare_plan_command_toggles_plan_mode_off(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.begin_plan_turn("defer me")
-    graph = build_plannable_react_graph(
-        runtime.model_router,
-        runtime.executor,
-        plan_review_callback=lambda _request: PlanReviewResult(action=PlanReviewAction.DEFER, feedback="later"),
-    )
+    session = AgentSession(runtime)
+    activate_plan_mode(runtime.run.state, "task")
 
-    await GraphEngine(max_auto_steps=10).run(graph, runtime.run)
+    await _handle_command("/plan", session, _SilentReplUI())
+    assert is_plan_active(runtime.run.state) is False
 
-    handoffs = [item for item in runtime.history.items() if item.metadata.plan_handoff_status == "deferred"]
-    assert handoffs
-    # Deferred keeps the plan pending — it is not an exit from plan mode.
-    assert PLAN_MODE_EXITED_MARKER not in llm_text(handoffs[0].content)
+    # A second bare /plan is a harmless no-op.
+    await _handle_command("/plan", session, _SilentReplUI())
+    assert is_plan_active(runtime.run.state) is False
 
 
-def test_begin_turn_redirect_appends_plan_mode_exited_notice(tmp_path):
+def test_session_status_reports_plan_mode(tmp_path):
     runtime = _runtime(tmp_path)
-    runtime.begin_plan_turn("plan something")
-    assert runtime.run.state.data["plan"]["active"] is True
-
-    runtime.begin_turn("actually, just answer a quick question instead")
-
-    assert runtime.run.state.data["plan"]["status"] == "canceled"
-    notices = [
-        item for item in runtime.history.items(kind=HistoryItemKind.MESSAGE) if item.metadata.node_id == "plan_exit"
-    ]
-    assert len(notices) == 1
-    assert llm_text(notices[0].content).startswith(PLAN_MODE_EXITED_MARKER)
-    assert notices[0].metadata.synthetic
-
-    # A turn without an active plan appends no notice.
-    runtime.begin_turn("and another ordinary turn")
-    notices = [
-        item for item in runtime.history.items(kind=HistoryItemKind.MESSAGE) if item.metadata.node_id == "plan_exit"
-    ]
-    assert len(notices) == 1
+    session = AgentSession(runtime)
+    assert session.status().plan_active is False
+    activate_plan_mode(runtime.run.state, "task")
+    assert session.status().plan_active is True
+    assert session.plan_mode_active() is True

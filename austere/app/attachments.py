@@ -15,12 +15,30 @@ AttachmentKind = Literal["image", "file"]
 
 @dataclass(frozen=True)
 class AttachmentSpec:
-    path: str | Path
+    # Either a filesystem path OR in-memory bytes (`data`, e.g. a clipboard
+    # image). When `data` is set the path is ignored and `name` labels the
+    # artifact; `mime_type` is then required and must be an image type.
+    path: str | Path = ""
     kind: AttachmentKind | None = None
     mime_type: str | None = None
+    data: bytes | None = None
+    name: str | None = None
 
 
 AttachmentInput = AttachmentSpec | str | Path
+
+
+@dataclass(frozen=True)
+class PromptSubmission:
+    """One user prompt read from the UI: the text plus its bound attachments.
+
+    Attachments pasted into the input box (Ctrl+V) belong to the specific
+    message being typed — with type-ahead several submissions can queue, so the
+    binding must travel with the text instead of a global "next message" list.
+    """
+
+    text: str
+    attachments: tuple[AttachmentSpec, ...] = ()
 
 
 def ingest_user_attachments(
@@ -61,6 +79,8 @@ def _coerce_attachment_spec(attachment: AttachmentInput) -> AttachmentSpec:
 
 
 def validate_attachment_spec(spec: AttachmentSpec) -> AttachmentSpec:
+    if spec.data is not None:
+        return _validate_data_spec(spec)
     path = Path(spec.path).expanduser()
     if not path.exists():
         raise FileNotFoundError(f"attachment not found: {path}")
@@ -70,13 +90,45 @@ def validate_attachment_spec(spec: AttachmentSpec) -> AttachmentSpec:
     kind = spec.kind or ("image" if mime_type.startswith("image/") else "file")
     if kind != "image" or not mime_type.startswith("image/"):
         raise ValueError("file attachments are not supported yet; only image attachments are supported")
-    if path.stat().st_size > MAX_IMAGE_ATTACHMENT_BYTES:
+    size = path.stat().st_size
+    if size == 0:
+        raise ValueError(f"image attachment is empty: {path}")
+    if size > MAX_IMAGE_ATTACHMENT_BYTES:
         raise ValueError(f"image attachment exceeds maximum size of {MAX_IMAGE_ATTACHMENT_BYTES} bytes")
     return AttachmentSpec(path=path, kind=kind, mime_type=mime_type)
 
 
+def _validate_data_spec(spec: AttachmentSpec) -> AttachmentSpec:
+    data = spec.data or b""
+    mime_type = spec.mime_type or ""
+    kind = spec.kind or ("image" if mime_type.startswith("image/") else "file")
+    if kind != "image" or not mime_type.startswith("image/"):
+        raise ValueError("file attachments are not supported yet; only image attachments are supported")
+    if not data:
+        # Fail fast: an empty image would enter run history as an artifact and
+        # be re-sent (and rejected by the provider) on every following turn.
+        raise ValueError("image attachment is empty")
+    if len(data) > MAX_IMAGE_ATTACHMENT_BYTES:
+        raise ValueError(f"image attachment exceeds maximum size of {MAX_IMAGE_ATTACHMENT_BYTES} bytes")
+    return AttachmentSpec(data=data, name=spec.name, kind=kind, mime_type=mime_type)
+
+
 def _ingest_attachment(spec: AttachmentSpec, artifact_store: ArtifactStore) -> tuple[Artifact, AttachmentKind]:
     spec = validate_attachment_spec(spec)
+    if spec.data is not None:
+        # In-memory attachment (clipboard image): no filesystem path exists, so
+        # no local_path metadata — resolution always uses the stored bytes.
+        artifact = Artifact(
+            name=spec.name or "clipboard.png",
+            kind=spec.kind or "image",
+            mime_type=spec.mime_type or "",
+            content=spec.data,
+            metadata={
+                "source": "user_attachment",
+                "size_bytes": len(spec.data),
+            },
+        )
+        return artifact_store.put(artifact), spec.kind or "image"
     path = Path(spec.path)
 
     data = path.read_bytes()

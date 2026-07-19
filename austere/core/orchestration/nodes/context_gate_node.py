@@ -3,6 +3,18 @@ from __future__ import annotations
 from austere.core.orchestration.node import NodeContext, NodeResult
 from austere.core.runtime.event import EventKind
 
+# Set by the engine when a summary actually lands in history; popped by the
+# next gate pass. INVARIANT: the flag is only meaningful within one
+# uninterrupted graph pass. Recording completion (not the gate's routing
+# intent) keeps it truthful when the compact never runs (max_auto_steps, a
+# user stop, a failed summarize call leave no flag), and begin_turn clears it
+# on new user input — fresh input adds compactable material, so "the last
+# compaction could not shrink the context" no longer follows (a manual
+# /compact graph has no gate to consume it, so it would otherwise always
+# leak into the next turn). The flag persists in RunState.data, so a crash
+# between the summary and the gate resumes with the correct meaning.
+COMPACT_COMPLETED_KEY = "compact_completed"
+
 
 class ContextGateNode:
     def __init__(self, id: str):
@@ -12,8 +24,27 @@ class ContextGateNode:
         report = ctx.window.truncation_report
         overflow_tokens = report.overflow_tokens if report else 0
         force_compact = bool(ctx.state.data.get("force_compact"))
+        just_compacted = bool(ctx.state.data.pop(COMPACT_COMPLETED_KEY, None))
 
         if force_compact or overflow_tokens > 0:
+            if just_compacted and not force_compact:
+                # The compaction that just ran could not shrink the context
+                # below the threshold — the floor (prompt + tool schemas +
+                # summary tail) is above it. Compacting again cannot make
+                # progress; each retry is a real LLM call and the loop would
+                # only die at max_auto_steps. Hand the context to the LLM
+                # instead: the budget threshold is not the provider's hard
+                # limit, so the call may succeed — and if not, it fails with
+                # an honest provider error.
+                ctx.emit(
+                    EventKind.PHASE_TRANSITION,
+                    {
+                        "target": "llm",
+                        "reason": "compact_no_progress",
+                        "overflow_tokens": overflow_tokens,
+                    },
+                )
+                return NodeResult(outcome="llm", output_text="compact_no_progress")
             ctx.state.data["force_compact"] = False
             reason = "force_compact" if force_compact else "overflow"
             ctx.emit(

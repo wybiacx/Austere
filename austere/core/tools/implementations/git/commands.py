@@ -425,6 +425,8 @@ def git_status(repo_path: str = "", *, repo_root: str = "") -> str:
 def git_log(
     max_count: int = 20,
     ref: str = "HEAD",
+    from_ref: str = "",
+    to_ref: str = "",
     author: str = "",
     grep: str = "",
     since: str = "",
@@ -438,12 +440,16 @@ def git_log(
     Args:
         max_count: Maximum commits. Default 20, capped at 100.
         ref: Git revision. Default 'HEAD'.
+        from_ref: Starting ref for a commit range. If set, log the range
+            from_ref..to_ref (to_ref defaults to HEAD), overriding ref.
+        to_ref: Ending ref for the range. Used with from_ref.
         author: Filter by author name (substring).
         grep: Filter by commit message (substring).
         since: ISO date. Only commits after this date.
         until: ISO date. Only commits before this date.
         path: Only commits touching this file/directory.
-        all_branches: Include all branches. Default false.
+        all_branches: Include all branches. Default false. Ignored in range mode
+            (when from_ref is set), where the range defines the commit set.
     """
     try:
         root = repo_root or _find_git_root()
@@ -461,8 +467,14 @@ def git_log(
     # Build format with NUL-delimited fields and a terminator
     format_spec = "%H%x00%h%x00%an%x00%ae%x00%aI%x00%s%x00%b%x00--GITLOG--"
 
+    range_mode = bool(from_ref.strip())
     try:
-        ref = _validate_git_revision_arg(ref, field="ref")
+        if range_mode:
+            from_ref = _validate_git_revision_arg(from_ref, field="from_ref")
+            to_ref = _validate_git_revision_arg(to_ref, field="to_ref") if to_ref.strip() else "HEAD"
+            revision = f"{from_ref}..{to_ref}"
+        else:
+            revision = _validate_git_revision_arg(ref, field="ref")
     except GitError as e:
         return f"Error: {e}"
 
@@ -475,9 +487,12 @@ def git_log(
         cmd.extend(["--since", since])
     if until:
         cmd.extend(["--until", until])
-    if all_branches:
+    # --all widens the positive revision set to every ref, which would pull in
+    # commits unreachable from to_ref and break the documented from_ref..to_ref
+    # range. A range already fully specifies the commit set, so ignore it there.
+    if all_branches and not range_mode:
         cmd.append("--all")
-    cmd.extend(["--end-of-options", ref])
+    cmd.extend(["--end-of-options", revision])
     if path:
         cmd.extend(["--", path])
 

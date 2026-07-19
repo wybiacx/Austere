@@ -31,6 +31,7 @@ COMPILED_EXACT = {
 KEPT_ENTRY_FILES: set[str] = set()
 # 内置 skill 以 package-data 形式随 wheel 发布；防止 package-data 配置回归后静默丢失。
 REQUIRED_DATA_FILES = (
+    "austere/core/skills/builtin/code-review/SKILL.md",
     "austere/core/skills/builtin/skill-creator/SKILL.md",
     "austere/core/skills/builtin/skill-installer/SKILL.md",
 )

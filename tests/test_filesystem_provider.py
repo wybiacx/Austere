@@ -28,7 +28,6 @@ async def test_filesystem_provider_registers_expected_tools_with_risk_and_catego
         search_tool,
         "file_info",
         "write_file",
-        "preview_update_file",
         "update_file",
     }
     assert definitions["read_file"].risk == RiskLevel.READS_FS
@@ -36,7 +35,6 @@ async def test_filesystem_provider_registers_expected_tools_with_risk_and_catego
     assert definitions["list_directory"].risk == RiskLevel.READS_FS
     assert definitions[search_tool].risk == RiskLevel.READS_FS
     assert definitions["file_info"].risk == RiskLevel.READS_FS
-    assert definitions["preview_update_file"].risk == RiskLevel.READS_FS
     assert definitions["write_file"].risk == RiskLevel.WRITES_FS
     assert definitions["update_file"].risk == RiskLevel.WRITES_FS
     assert {tool.category for tool in definitions.values()} == {ToolCategory.FILESYSTEM}
@@ -102,7 +100,6 @@ def test_filesystem_provider_path_schema_documents_supported_path_forms(tmp_path
         (search_tool, "path"): "file or directory",
         ("file_info", "file_path"): "file or directory",
         ("write_file", "file_path"): "file",
-        ("preview_update_file", "file_path"): "file",
         ("update_file", "file_path"): "file",
     }
 

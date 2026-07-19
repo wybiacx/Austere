@@ -9,10 +9,10 @@ from __future__ import annotations
 import pytest
 
 from austere.app.views import CheckpointRow, CheckpointsView, RunRow, RunsView
-from austere.core.runtime.plan import PlanReviewRequest
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.safety import SafetyReviewResult, SafetyVerdict
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet
+from austere.core.tools.implementations.plan_mode import EXIT_PLAN_MODE_TOOL
 from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.core.tools.providers import RiskLevel
 from austere.tui import adapter as v2_adapter
@@ -326,86 +326,169 @@ async def test_escape_cancel_choice_returns_to_human(recording_console, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_plan_review_reject_collects_feedback(recording_console, monkeypatch):
-    async def fake_select(self, *a, **kw):
-        assert kw["allow_approval_mode_cycle"] is False
-        return "reject"
+async def test_exit_plan_mode_approve_returns_approved(recording_console, monkeypatch):
+    captured = {}
 
-    async def fake_read(self, label="you"):
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        captured["choices"] = choices
+        return "approve"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    frontend = _frontend()
+    result = await frontend.request_tool_approval(_invocation(EXIT_PLAN_MODE_TOOL, {}))
+
+    assert result.approved is True
+    assert result.continue_batch is True
+    assert result.continue_graph is True
+    assert [value for value, _label in captured["choices"]] == [
+        "approve",
+        "approve_fs_auto",
+        "feedback",
+        "cancel_to_human",
+    ]
+    # The stay-in-plan-mode consequence is spelled out on the cancel label.
+    labels = dict(captured["choices"])
+    assert "stay in plan mode" in labels["cancel_to_human"]
+    assert frontend.policy.approval_mode is ApprovalMode.MANUAL
+
+
+@pytest.mark.asyncio
+async def test_exit_plan_mode_approve_fs_auto_switches_approval_mode(recording_console, monkeypatch):
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        return "approve_fs_auto"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    frontend = _frontend()
+    result = await frontend.request_tool_approval(_invocation(EXIT_PLAN_MODE_TOOL, {}))
+
+    assert result.approved is True
+    assert result.continue_batch is True
+    assert result.continue_graph is True
+    assert frontend.policy.approval_mode is ApprovalMode.FS_AUTO
+
+
+@pytest.mark.asyncio
+async def test_exit_plan_mode_revise_collects_feedback(recording_console, monkeypatch):
+    select_calls = []
+
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        select_calls.append(title)
+        return "feedback"
+
+    async def fake_read(self, label="you", **kw):
         return "  add retry logic  "
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "read_prompt", fake_read)
+    result = await _frontend().request_tool_approval(_invocation(EXIT_PLAN_MODE_TOOL, {}))
 
-    result = await _frontend().request_plan_review(
-        PlanReviewRequest(plan_text="Plan\n1. Call API", version=1, request="ship")
-    )
-
-    out = recording_console.export_text()
-    assert result.action == "reject"
+    assert result.approved is False
     assert result.feedback == "add retry logic"
-    assert "plan review" in out
-    assert "Call API" in out
+    assert result.continue_batch is False
+    assert result.continue_graph is True
+    assert len(select_calls) == 1
 
 
 @pytest.mark.asyncio
-async def test_plan_review_approve_does_not_cycle_tool_approval_mode(recording_console, monkeypatch):
-    async def fake_select(self, *a, **kw):
-        assert kw["allow_approval_mode_cycle"] is False
-        assert kw["cancel_hint"] == "cancel"
-        assert [value for value, _label in a[1]] == ["approve", "reject", "cancel"]
-        return "approve"
+async def test_exit_plan_mode_empty_feedback_returns_to_menu(recording_console, monkeypatch):
+    # An empty (or EOF-canceled) feedback prompt must never deny the plan with
+    # nothing actionable for the model: the menu is shown again instead.
+    reads = iter([EOFError(), "", "  split into two phases  "])
+    select_calls = []
 
-    frontend = _frontend()
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        select_calls.append(title)
+        return "feedback"
+
+    async def fake_read(self, label="you", **kw):
+        value = next(reads)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "read_prompt", fake_read)
+    result = await _frontend().request_tool_approval(_invocation(EXIT_PLAN_MODE_TOOL, {}))
 
-    result = await frontend.request_plan_review(PlanReviewRequest(plan_text="Plan", version=2, request="ship"))
-
-    assert result.action == "approve"
-    assert frontend.policy.auto_approve is False
+    assert result.approved is False
+    assert result.feedback == "split into two phases"
+    # EOF and empty feedback each re-presented the menu before the real input.
+    assert len(select_calls) == 3
 
 
 @pytest.mark.asyncio
-async def test_plan_review_explicit_cancel_returns_cancel(recording_console, monkeypatch):
-    async def fake_select(self, *a, **kw):
-        assert kw["cancel_hint"] == "cancel"
-        return "cancel"
+async def test_exit_plan_mode_return_to_user_uses_cancel_sentinel(recording_console, monkeypatch):
+    async def fake_select(self, title, choices, default_index=0, **kw):
+        return "cancel_to_human"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    result = await _frontend().request_tool_approval(_invocation(EXIT_PLAN_MODE_TOOL, {}))
 
-    result = await _frontend().request_plan_review(PlanReviewRequest(plan_text="Plan", version=2, request="ship"))
+    assert result.approved is False
+    assert result.continue_batch is False
+    assert result.continue_graph is True
+    assert result.reason == BASH_APPROVAL_CANCEL_REASON
 
-    assert result.action == "cancel"
-    assert result.feedback == "plan review canceled"
+
+def _decision_bullet_triplet(console):
+    for seg in console._record_buffer:
+        if seg.text.strip() == "⏺" and seg.style is not None and seg.style.color is not None:
+            return seg.style.color.triplet
+    return None
 
 
-@pytest.mark.asyncio
-async def test_plan_review_escape_returns_cancel(recording_console, monkeypatch):
-    async def fake_select(self, *a, **kw):
-        assert kw["allow_approval_mode_cycle"] is False
-        assert kw["cancel_hint"] == "cancel"
-        return None
+def test_exit_plan_mode_feedback_drops_held_call_block_without_trace(recording_console):
+    # Revising the plan (feedback) is not a cancel: the held call block is
+    # dropped so no `ExitPlanMode · … · canceled` line lands before the retry.
+    from rich.text import Text
 
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    import austere.tui.events as v2_events
+    from austere.tui.tool_renderers import ToolRenderContext
 
-    result = await _frontend().request_plan_review(PlanReviewRequest(plan_text="Plan", version=2, request="ship"))
+    v2_events._defer_call_block(ToolRenderContext(name=EXIT_PLAN_MODE_TOOL, arguments={}))
+    v2_adapter._print_approval_decision(
+        _invocation(EXIT_PLAN_MODE_TOOL, {}),
+        Text(),
+        approved=False,
+        revising=True,
+        panel_in_scrollback=True,
+    )
+    assert recording_console.export_text().strip() == ""
+    # The held block was consumed, so a later flush finds nothing.
+    assert v2_events.flush_deferred_tool_call() is False
 
-    assert result.action == "cancel"
-    assert result.feedback == "plan review canceled"
+
+def test_exit_plan_mode_cancel_flushes_call_head_with_red_bullet(recording_console):
+    from rich.text import Text
+
+    import austere.tui.events as v2_events
+    from austere.tui.theme import PALETTE
+    from austere.tui.tool_renderers import ToolRenderContext
+
+    v2_events._defer_call_block(ToolRenderContext(name=EXIT_PLAN_MODE_TOOL, arguments={}))
+    v2_adapter._print_approval_decision(
+        _invocation(EXIT_PLAN_MODE_TOOL, {}),
+        Text(),
+        approved=False,
+        revising=False,
+        panel_in_scrollback=True,
+    )
+    out = recording_console.export_text(clear=False)
+    # The cancel commits the held call head tagged "canceled", led by a red ⏺.
+    assert "ExitPlanMode · plan ready for review · canceled" in out
+    assert _decision_bullet_triplet(recording_console).hex == PALETTE["danger"]
 
 
 @pytest.mark.asyncio
 async def test_user_question_single_choice_returns_structured_answer(recording_console, monkeypatch):
-    async def fake_select(self, title, choices, *args, **kwargs):
-        assert title == "1/1 · Risk level?"
-        assert kwargs["erase_when_done"] is True
-        assert kwargs["show_hint"] is True
-        assert kwargs["leading_blank"] is False
-        assert choices[0] == ("low", "1 Low risk")
-        assert choices[-1] == ("__custom__", "3 输入你的看法")
-        return "low"
+    captured = {}
 
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    async def fake_wizard(self, specs):
+        captured["specs"] = specs
+        return [(["low"], "")]
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
@@ -426,35 +509,31 @@ async def test_user_question_single_choice_returns_structured_answer(recording_c
     )
 
     assert result.answered is True
+    assert result.answers["risk"]["mode"] == "single"
     assert result.answers["risk"]["selected"] == ["low"]
     assert result.answers["risk"]["custom"] == ""
     assert result.answers["risk"]["text"] == "Low risk"
-    out = recording_console.export_text()
-    assert "1/1 · Risk level?" in out
-    assert "Enter confirm" not in out
+    # The wizard runs live and erases itself: nothing about the menu, the
+    # options, or the chosen answer is committed to scrollback.
+    assert recording_console.export_text() == ""
+    # The spec handed to the wizard keeps the multiple flag and raw options.
+    assert captured["specs"][0]["multiple"] is False
+    assert captured["specs"][0]["options"][0]["id"] == "low"
 
 
 @pytest.mark.asyncio
-async def test_user_question_compact_single_choice_returns_structured_answer(recording_console, monkeypatch):
-    async def fake_select(self, title, choices, *args, **kwargs):
-        assert title == "1/1 · Risk level?"
-        assert choices[0] == ("1", "1 Low risk")
-        assert choices[1] == ("2", "2 Fast")
-        assert choices[-1] == ("__custom__", "3 输入你的看法")
-        return "1"
+async def test_user_question_compact_single_choice_returns_structured_answer(monkeypatch):
+    async def fake_wizard(self, specs):
+        # The compact form is normalized to positional ids "1"/"2".
+        assert [option["id"] for option in specs[0]["options"]] == ["1", "2"]
+        return [(["1"], "")]
 
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
-            {
-                "questions": [
-                    {
-                        "text": "Risk level?",
-                        "choices": ["Low risk", "Fast"],
-                    }
-                ]
-            },
+            {"questions": [{"text": "Risk level?", "choices": ["Low risk", "Fast"]}]},
         )
     )
 
@@ -464,26 +543,13 @@ async def test_user_question_compact_single_choice_returns_structured_answer(rec
 
 
 @pytest.mark.asyncio
-async def test_user_question_multiple_choice_and_custom_returns_structured_answer(recording_console, monkeypatch):
-    async def fake_multi(self, title, choices, **kwargs):
-        assert title == "1/1 · Verification? · 多选"
-        assert kwargs["erase_when_done"] is True
-        assert kwargs["show_hint"] is True
-        assert kwargs["leading_blank"] is False
-        assert choices[0] == ("unit", "1 Unit tests")
-        assert choices[-2] == ("__custom__", "3 输入你的看法")
-        assert choices[-1] == ("__done__", "4 完成选择")
-        return ["unit", "__custom__"]
+async def test_user_question_multiple_choice_and_custom_returns_structured_answer(monkeypatch):
+    async def fake_wizard(self, specs):
+        assert specs[0]["multiple"] is True
+        return [(["unit"], "also run smoke tests")]
 
-    async def fake_one_shot(self, label, **kwargs):
-        assert label == "your view "
-        assert kwargs["allow_rollback_shortcut"] is False
-        return " also run smoke tests "
-
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_multi_select_prompt", fake_multi)
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_one_shot_prompt", fake_one_shot)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
     monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
-
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
@@ -504,64 +570,19 @@ async def test_user_question_multiple_choice_and_custom_returns_structured_answe
     )
 
     assert result.answered is True
+    assert result.answers["verify"]["mode"] == "multiple"
     assert result.answers["verify"]["selected"] == ["unit"]
     assert result.answers["verify"]["custom"] == "also run smoke tests"
     assert result.answers["verify"]["text"] == "Unit tests；自定义：also run smoke tests"
-    out = recording_console.export_text()
-    assert "1/1 · Verification? · 多选" in out
-    assert "Enter toggle/done" not in out
 
 
 @pytest.mark.asyncio
-async def test_user_question_compact_multiple_choice_and_custom_returns_structured_answer(
-    recording_console, monkeypatch
-):
-    async def fake_multi(self, title, choices, **kwargs):
-        assert title == "1/1 · Verification? · 多选"
-        assert choices[0] == ("1", "1 Unit tests")
-        assert choices[1] == ("2", "2 Integration tests")
-        assert choices[-2] == ("__custom__", "3 输入你的看法")
-        assert choices[-1] == ("__done__", "4 完成选择")
-        return ["1", "__custom__"]
+async def test_user_question_answers_are_keyed_by_question_id(monkeypatch):
+    async def fake_wizard(self, specs):
+        return [(["a"], ""), (["b"], "")]
 
-    async def fake_one_shot(self, label, **kwargs):
-        return " also run smoke tests "
-
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_multi_select_prompt", fake_multi)
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_one_shot_prompt", fake_one_shot)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
     monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
-
-    result = await _frontend().request_user_questions(
-        _invocation(
-            "ask_user_question",
-            {
-                "questions": [
-                    {
-                        "text": "Verification?",
-                        "choices": ["Unit tests", "Integration tests"],
-                        "multi": True,
-                    }
-                ]
-            },
-        )
-    )
-
-    assert result.answered is True
-    assert result.answers["q1"]["selected"] == ["1"]
-    assert result.answers["q1"]["custom"] == "also run smoke tests"
-    assert result.answers["q1"]["text"] == "Unit tests；自定义：also run smoke tests"
-
-
-@pytest.mark.asyncio
-async def test_user_question_adds_live_menu_leading_blank_after_first_question(monkeypatch):
-    leading_blanks: list[bool] = []
-
-    async def fake_select(self, title, choices, *args, **kwargs):
-        leading_blanks.append(kwargs["leading_blank"])
-        return choices[0][0]
-
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
@@ -571,13 +592,13 @@ async def test_user_question_adds_live_menu_leading_blank_after_first_question(m
                         "id": "first",
                         "question": "First?",
                         "mode": "single",
-                        "options": [{"id": "a", "label": "A"}],
+                        "options": [{"id": "a", "label": "A"}, {"id": "a2", "label": "A2"}],
                     },
                     {
                         "id": "second",
                         "question": "Second?",
                         "mode": "single",
-                        "options": [{"id": "b", "label": "B"}],
+                        "options": [{"id": "b", "label": "B"}, {"id": "b2", "label": "B2"}],
                     },
                 ]
             },
@@ -585,47 +606,74 @@ async def test_user_question_adds_live_menu_leading_blank_after_first_question(m
     )
 
     assert result.answered is True
-    assert leading_blanks == [False, True]
-
-
-def test_static_user_question_menus_have_single_blank_between(recording_console):
-    frontend = _frontend()
-    choices = [("a", "1 A"), ("b", "2 B")]
-
-    frontend._print_static_question_menu("1/2 · First?", choices, ["a"], multiple=False)
-    frontend._print_static_question_menu("2/2 · Second?", choices, ["b"], multiple=False)
-
-    lines = recording_console.export_text().splitlines()
-    first_last = next(index for index, line in enumerate(lines) if "2 B" in line)
-    second_title = next(index for index, line in enumerate(lines) if "2/2 · Second?" in line)
-    assert lines[first_last + 1].strip() == ""
-    assert second_title == first_last + 2
+    assert result.answers["first"]["selected"] == ["a"]
+    assert result.answers["second"]["selected"] == ["b"]
 
 
 @pytest.mark.asyncio
-async def test_user_question_custom_choice_prompts_for_text(monkeypatch):
-    async def fake_select(self, title, choices, *args, **kwargs):
-        return "__custom__"
+async def test_user_question_non_tty_uses_line_fallback(monkeypatch):
+    class _NoTty:
+        def isatty(self) -> bool:
+            return False
 
-    async def fake_one_shot(self, label, **kwargs):
-        assert label == "your view "
-        assert kwargs["allow_rollback_shortcut"] is False
-        return "我更想先学后端"
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _NoTty())
+    replies = iter(["2", "1"])
 
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_one_shot_prompt", fake_one_shot)
-    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
+    async def fake_read(self, label="", **kwargs):
+        return next(replies)
 
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "read_prompt", fake_read)
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
             {
                 "questions": [
                     {
-                        "id": "interest",
-                        "question": "Interest?",
+                        "id": "risk",
+                        "question": "Risk?",
                         "mode": "single",
-                        "options": [{"id": "fe", "label": "Frontend"}, {"id": "be", "label": "Backend"}],
+                        "options": [{"id": "low", "label": "Low"}, {"id": "fast", "label": "Fast"}],
+                    },
+                    {
+                        "id": "verify",
+                        "question": "Verify?",
+                        "mode": "multiple",
+                        "options": [{"id": "unit", "label": "Unit"}, {"id": "integ", "label": "Integ"}],
+                    },
+                ]
+            },
+        )
+    )
+
+    assert result.answered is True
+    assert result.answers["risk"]["selected"] == ["fast"]
+    assert result.answers["verify"]["selected"] == ["unit"]
+
+
+@pytest.mark.asyncio
+async def test_user_question_non_tty_single_select_custom_excludes_option(monkeypatch):
+    class _NoTty:
+        def isatty(self) -> bool:
+            return False
+
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _NoTty())
+    # "1 3" = preset option 1 AND the custom row (index 3); then the custom text.
+    replies = iter(["1 3", "my own view"])
+
+    async def fake_read(self, label="", **kwargs):
+        return next(replies)
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "read_prompt", fake_read)
+    result = await _frontend().request_user_questions(
+        _invocation(
+            "ask_user_question",
+            {
+                "questions": [
+                    {
+                        "id": "risk",
+                        "question": "Risk?",
+                        "mode": "single",
+                        "options": [{"id": "low", "label": "Low"}, {"id": "fast", "label": "Fast"}],
                     }
                 ]
             },
@@ -633,17 +681,20 @@ async def test_user_question_custom_choice_prompts_for_text(monkeypatch):
     )
 
     assert result.answered is True
-    assert result.answers["interest"]["selected"] == []
-    assert result.answers["interest"]["custom"] == "我更想先学后端"
-    assert result.answers["interest"]["text"] == "自定义：我更想先学后端"
+    # Single-select stays mutually exclusive: the custom answer wins, the preset
+    # option is dropped — the model never gets two answers for one question.
+    assert result.answers["risk"]["selected"] == []
+    assert result.answers["risk"]["custom"] == "my own view"
+    assert result.answers["risk"]["text"] == "自定义：my own view"
 
 
 @pytest.mark.asyncio
 async def test_user_question_cancel_returns_unanswered(monkeypatch):
-    async def fake_select(self, title, choices, *args, **kwargs):
+    async def fake_wizard(self, specs):
         return None
 
-    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_run_question_wizard", fake_wizard)
+    monkeypatch.setattr(v2_adapter.sys, "stdin", _TtyStdin())
     result = await _frontend().request_user_questions(
         _invocation(
             "ask_user_question",
@@ -679,7 +730,7 @@ async def test_update_file_approval_includes_diff(recording_console, monkeypatch
     )
     await _frontend().request_tool_approval(invocation)
     out = recording_console.export_text()
-    assert "update_file · x.py" in out
+    assert "Update · x.py" in out
     assert "x.py" in out
     assert "foo" in out
     assert "bar" in out
@@ -700,18 +751,19 @@ async def test_write_file_approval_title_includes_path(recording_console, monkey
     )
     await _frontend().request_tool_approval(invocation)
     out = recording_console.export_text()
-    assert "write_file · dfs.c" in out
+    assert "Write · dfs.c" in out
     assert "int main" in out
-    assert "│" not in out
+    # Left-rule grammar uses "│" as the rail; a panel would add corners. Guard
+    # the corners + horizontal rules, not the bare vertical (now the rail glyph).
     assert "╭" not in out
     assert "╰" not in out
     # Head + left-rule grammar, no full-width horizontal rules.
     assert "──" not in out
     lines = out.splitlines()
-    title_index = next(index for index, line in enumerate(lines) if line.strip().startswith("write_file · dfs.c"))
+    title_index = next(index for index, line in enumerate(lines) if line.strip().startswith("Write · dfs.c"))
     # A blank line separates the head from the left-ruled body.
     assert lines[title_index + 1].strip() == ""
-    assert lines[title_index + 2].strip() == "▎ new file"
+    assert lines[title_index + 2].strip() == "│ new file"
 
 
 @pytest.mark.asyncio
@@ -869,13 +921,16 @@ async def test_unavailable_safety_review_renders_annotation(recording_console, m
 
 
 @pytest.mark.asyncio
-async def test_approval_decision_record_prints_accepted(recording_console, monkeypatch):
+async def test_approval_decision_record_is_silent_of_accepted(recording_console, monkeypatch):
     async def fake_select(self, *a, **kw):
         return "approve"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     await _frontend().request_tool_approval(_invocation())
-    assert "approval · run_bash · accepted" in recording_console.export_text()
+    out = recording_console.export_text()
+    # A plain approval is silent of ceremony: the record names the tool, not "accepted".
+    assert "approval · RunBash" in out
+    assert "accepted" not in out
 
 
 @pytest.mark.asyncio
@@ -885,7 +940,38 @@ async def test_approval_decision_record_prints_canceled(recording_console, monke
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     await _frontend().request_tool_approval(_invocation())
-    assert "approval · run_bash · canceled" in recording_console.export_text()
+    out = recording_console.export_text()
+    # A canceled approval commits a compact record led by a red ⏺ (the bullet
+    # conveys "canceled", so the word itself is dropped).
+    assert "⏺ approval · RunBash" in out
+    assert "canceled" not in out
+
+
+@pytest.mark.asyncio
+async def test_web_search_cancel_commits_red_bullet_record(recording_console, monkeypatch):
+    async def fake_select(self, *a, **kw):
+        return "cancel_to_human"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    await _frontend().request_tool_approval(_invocation("web_search", {"query": "latest news"}))
+    out = recording_console.export_text()
+    # A canceled web_search commits its OWN head (WebSearch · "query"), led by a
+    # red ⏺ and tagged "canceled" — not a generic "approval · WebSearch" line.
+    assert '⏺ WebSearch · "latest news" · canceled' in out
+    assert "approval · WebSearch" not in out
+
+
+@pytest.mark.asyncio
+async def test_web_search_approve_prints_no_redundant_approval_line(recording_console, monkeypatch):
+    async def fake_select(self, *a, **kw):
+        return "approve"
+
+    monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
+    await _frontend().request_tool_approval(_invocation("web_search", {"query": "latest news"}))
+    out = recording_console.export_text()
+    # A plain approval of web_search is silent: the result block (printed on
+    # completion) is the whole record, so no "approval · WebSearch" line.
+    assert "approval · WebSearch" not in out
 
 
 @pytest.mark.asyncio
@@ -897,7 +983,9 @@ async def test_approval_decision_record_carries_safety_verdict(recording_console
     review = SafetyReviewResult(verdict=SafetyVerdict.DANGEROUS, reason="pipes into shell", model="m")
     await _frontend().request_tool_approval(_invocation_with_safety_review(review))
     out = recording_console.export_text()
-    record_line = next(line for line in out.splitlines() if "approval · bash · accepted" in line)
+    # Approval is silent of "accepted", but an overridden safety verdict is loud.
+    record_line = next(line for line in out.splitlines() if "approval · Bash" in line)
+    assert "accepted" not in record_line
     assert "dangerous" in record_line
 
 
@@ -917,7 +1005,7 @@ async def test_tty_approval_panel_moves_to_menu_header_not_scrollback(recording_
     # only the decision record.
     assert captured["header"] is not None
     assert "echo hi" not in out
-    assert "approval · run_bash · canceled" in out
+    assert "⏺ approval · RunBash" in out
 
 
 @pytest.mark.asyncio
@@ -936,11 +1024,12 @@ async def test_tty_write_approve_commits_reviewed_panel_after_decision(recording
     await _frontend().request_tool_approval(invocation)
     out = recording_console.export_text()
     # Accepting a write off a transient panel commits the reviewed detail to
-    # scrollback (the post-approval result line only reports ok).
-    assert "approval · write_file · accepted" in out
-    assert "write_file · dfs.c" in out
+    # scrollback; the decision record is silent of "accepted".
+    assert "approval · Write" in out
+    assert "accepted" not in out
+    assert "Write · dfs.c" in out
     assert "int main" in out
-    assert out.index("approval · write_file · accepted") < out.index("write_file · dfs.c")
+    assert out.index("approval · Write") < out.index("Write · dfs.c")
 
 
 @pytest.mark.asyncio
@@ -958,7 +1047,7 @@ async def test_tty_write_cancel_does_not_commit_panel(recording_console, monkeyp
     )
     await _frontend().request_tool_approval(invocation)
     out = recording_console.export_text()
-    assert "approval · write_file · canceled" in out
+    assert "⏺ approval · Write" in out
     assert "int main" not in out
 
 
@@ -984,7 +1073,7 @@ async def test_tty_oversized_panel_falls_back_to_scrollback(recording_console, m
     # Taller than the viewport: reviewed in scrollback (once), no dynamic header.
     assert captured["header"] is None
     assert out.count("line 119") == 1
-    assert out.index("write_file · big.txt") < out.index("approval · write_file · accepted")
+    assert out.index("Write · big.txt") < out.index("approval · Write")
 
 
 @pytest.mark.asyncio
@@ -1013,9 +1102,30 @@ async def test_manual_accept_merges_decision_into_deferred_call_head(recording_c
     invocation = ToolInvocation(tool_name="bash", arguments=args, run_id="r", node_id="tools")
     await _frontend().request_tool_approval(invocation)
 
+    # Approved execution call stays held through the run — the command lives in
+    # the live toolbar, nothing new reaches scrollback before completion.
+    assert "Bash · " not in recording_console.export_text()
+    from austere.tui.display import get_display
+
+    tail = get_display().tool_tail()
+    assert tail is not None
+    assert tail.command == "pwd && ls"
+
+    on_event_v2(
+        Event(
+            run_id="r",
+            step_id="s",
+            node_id="tools",
+            kind=EventKind.TOOL_CALL_COMPLETED,
+            payload={"name": "bash", "arguments": args, "status": "ok", "text": "src\n[exit code: 0]"},
+        )
+    )
     out = recording_console.export_text()
-    head_line = next(line for line in out.splitlines() if "tool · bash" in line)
-    assert "验证工作目录 · accepted" in head_line
+    head_line = next(line for line in out.splitlines() if "Bash · " in line)
+    # Approval is silent: the merged head keeps the explanation, drops "accepted".
+    assert "验证工作目录" in head_line
+    assert "exit 0" in head_line
+    assert "accepted" not in head_line
     assert "pwd && ls" in out
     assert "approval ·" not in out
 
@@ -1031,15 +1141,15 @@ async def test_bash_approval_detail_has_no_left_rule(recording_console, monkeypa
     )
     out = recording_console.export_text()
     command_line = next(line for line in out.splitlines() if "wc -l data.txt" in line)
-    assert "▎" not in command_line
+    assert "│" not in command_line
     # Head and body are separated by a blank line here too.
     lines = out.splitlines()
-    title_index = next(index for index, line in enumerate(lines) if line.strip() == "bash · 验证文件行数")
+    title_index = next(index for index, line in enumerate(lines) if line.strip() == "Bash · 验证文件行数")
     assert lines[title_index + 1].strip() == ""
 
 
 @pytest.mark.asyncio
-async def test_approved_write_merges_accept_and_ok_into_one_line(recording_console, monkeypatch):
+async def test_approved_write_shows_reviewed_panel_without_duplicate_path(recording_console, monkeypatch):
     from austere.core.runtime.event import Event, EventKind
     from austere.tui.events import on_event_v2
 
@@ -1061,10 +1171,12 @@ async def test_approved_write_merges_accept_and_ok_into_one_line(recording_conso
     ev(EventKind.TOOL_CALL_COMPLETED, name="write_file", arguments=args, status="ok", text="ok")
 
     out = recording_console.export_text()
-    merged = next(line for line in out.splitlines() if "tool · write_file · x.py" in line)
-    assert "accepted · ok" in merged
-    # One merged line — no separate "write_file · ok" status neighbor.
-    assert "write_file · ok ·" not in out
+    # The reviewed panel is the record: the path appears once (panel title), not
+    # repeated by a redundant call head, and there is no "accepted"/"ok" ceremony.
+    assert out.count("Write · x.py") == 1
+    assert "accepted" not in out
+    assert "· ok" not in out
+    assert "print('hi')" in out
     # The reviewed panel is still committed on accept (transient panel path).
     assert "print('hi')" in out
 
@@ -1098,7 +1210,7 @@ async def test_canceled_approval_silences_following_denied_event(recording_conso
 
     out = recording_console.export_text()
     # One line total: the canceled call head. The denied event adds nothing.
-    assert "tool · write_file · big.py · canceled" in out
+    assert "Write · big.py · canceled" in out
     assert "denied" not in out
 
 
@@ -1120,4 +1232,4 @@ def test_denied_without_approval_dialog_still_prints(recording_console):
         )
     )
     out = recording_console.export_text()
-    assert "tool · bash · denied · blocked by policy" in out
+    assert "Bash · denied · blocked by policy" in out

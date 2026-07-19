@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from rich.cells import cell_len
+
 from austere.tui import display as display_module
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.display import (
@@ -14,8 +16,11 @@ from austere.tui.display import (
     _stream_status_text,
     get_display,
 )
+from austere.tui.theme import GLYPHS
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
+# The first block of an assistant text segment carries the ⏺ bullet in the gutter.
+_FIRST_MARGIN = GLYPHS["response_prefix"] + " " * (OUTPUT_MARGIN_COLUMNS - cell_len(GLYPHS["response_prefix"]))
 
 
 def test_initial_mode_is_idle():
@@ -130,7 +135,7 @@ def test_status_line_reports_safety_review():
     status = dm.status_line()
     assert status is not None
     assert status.kind == "safety_review"
-    assert status.label == "safety · bash"
+    assert status.label == "safety · Bash"
     assert status.elapsed >= 0.0
 
     dm.clear_safety_review()
@@ -165,6 +170,28 @@ def test_tool_output_lines_status_and_tail():
     dm.hide()
     assert dm.tool_tail() is None
     assert dm.status_line() is None
+
+
+def test_tool_output_command_survives_line_updates_and_clears_on_hide():
+    dm = DisplayManager()
+    # The hold path enters tool_output mode with the command and no lines yet.
+    dm.show_tool_output_lines("bash", [], command="uv run pytest")
+    tail = dm.tool_tail()
+    assert tail is not None
+    assert tail.command == "uv run pytest"
+    # Later delta updates without a command must not clobber it.
+    dm.show_tool_output_lines("bash", [("stdout", "collecting...")])
+    tail = dm.tool_tail()
+    assert tail is not None
+    assert tail.command == "uv run pytest"
+    assert tail.lines == (("stdout", "collecting..."),)
+
+    dm.hide()
+    # A fresh tool_output session starts with a clean command.
+    dm.show_tool_output_lines("bash", [("stdout", "x")])
+    tail = dm.tool_tail()
+    assert tail is not None
+    assert tail.command == ""
 
 
 def test_tool_output_redraw_hook_is_throttled(monkeypatch):
@@ -307,12 +334,30 @@ def test_feed_markdown_packs_committed_paragraphs_tightly(recording_console):
 
     out = recording_console.export_text()
     lines = [line.rstrip() for line in out.splitlines()]
-    first = lines.index(f"{_MARGIN}First paragraph.")
+    first = lines.index(f"{_FIRST_MARGIN}First paragraph.")
     assert lines[first + 1] == f"{_MARGIN}Second paragraph."
 
 
 def test_streamed_spacing_is_independent_of_chunk_rhythm(recording_console):
     source = "第一句。\n\n第二句。\n\n## 标题\n\n- 条目一\n- 条目二\n\n结尾段落。\n"
+
+    def render(step: int) -> str:
+        dm = DisplayManager()
+        for index in range(0, len(source), step):
+            dm.feed_markdown(source[index : index + step])
+            dm.flush_deferred_markdown(force=True)
+        dm.hide()
+        return recording_console.export_text(clear=True)
+
+    assert render(3) == render(len(source))
+
+
+def test_streamed_cjk_wrapping_is_independent_of_chunk_rhythm(recording_console):
+    source = (
+        "**austere/core/prompts/catalog.py:** 在 Communication "
+        "部分新增了一条指引，确保中英文混排能够自然填满终端宽度。\n"
+    )
+    recording_console.width = 40
 
     def render(step: int) -> str:
         dm = DisplayManager()
@@ -333,7 +378,7 @@ def test_feed_markdown_preserves_single_pending_blank_before_streamed_table(reco
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
     table_start = next(index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌"))
-    assert lines[table_start - 2] == f"{_MARGIN}Intro paragraph."
+    assert lines[table_start - 2] == f"{_FIRST_MARGIN}Intro paragraph."
     assert lines[table_start - 1].strip() == ""
 
 
@@ -397,7 +442,7 @@ def test_streaming_markdown_uses_compact_block_spacing(recording_console):
     out = recording_console.export_text()
     lines = [line.rstrip() for line in out.splitlines()]
     assert "\n\n\n" not in out
-    assert lines[0] == f"{_MARGIN}Project analysis"  # no leading blank
+    assert lines[0] == f"{_FIRST_MARGIN}Project analysis"  # no leading blank
     assert f"{_MARGIN}Files" in lines
     table_start = next(
         index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌") and line.endswith("┐")

@@ -157,7 +157,16 @@ def resolve_command_risk(command: str, prefix: str | None) -> RiskLevel | None:
 
 
 def resolve_bash_risk(arguments: dict[str, Any]) -> RiskLevel | None:
-    """Adapter: extract command/prefix from bash/shell invocation arguments."""
+    """Adapter: extract command/prefix from bash/shell invocation arguments.
+
+    A proactive sandbox escape (`sandbox=false`) removes physical confinement,
+    so it is always DANGEROUS — manual approval in every mode but `auto`, and it
+    is deliberately kept off the LLM safe-auto path (see the executor).
+    """
+    if "sandbox" in arguments:
+        sandbox = arguments["sandbox"]
+        if type(sandbox) is not bool or sandbox is False:
+            return RiskLevel.DANGEROUS
     return resolve_command_risk(
         command=str(arguments.get("command", "")),
         prefix=arguments.get("prefix"),

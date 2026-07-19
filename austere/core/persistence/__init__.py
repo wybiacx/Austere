@@ -12,6 +12,12 @@ from austere.core.persistence.codec import (
     snapshot_to_dict,
 )
 from austere.core.persistence.errors import PersistenceError, SnapshotDecodeError, SnapshotVersionError
+from austere.core.persistence.plan_file import (
+    PLAN_URI_PREFIX,
+    PlanFileStore,
+    normalize_plan_file_name,
+    plan_uri,
+)
 from austere.core.persistence.snapshot import (
     SNAPSHOT_SCHEMA_VERSION,
     RunSnapshot,
@@ -29,7 +35,9 @@ __all__ = [
     "FileMutationOperation",
     "GraphMetadata",
     "IncrementalRunStore",
+    "PLAN_URI_PREFIX",
     "PersistenceError",
+    "PlanFileStore",
     "RunCheckpoint",
     "RunCheckpointRecord",
     "RunSnapshot",
@@ -44,6 +52,8 @@ __all__ = [
     "StoredToolOutput",
     "ToolOutputStore",
     "WorkspaceMutation",
+    "normalize_plan_file_name",
+    "plan_uri",
     "restore_run",
     "snapshot_from_dict",
     "snapshot_run",

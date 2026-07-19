@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from rich.cells import cell_len
+
 from austere.app.views import StatsView, build_replay_view
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.history_store import HistoryStore
@@ -13,9 +15,12 @@ from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocation
 from austere.core.tools.providers import RiskLevel
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.renderer import print_banner, print_info, print_run_replay, print_stats
+from austere.tui.theme import GLYPHS
 from tests.llm_helpers import llm_from_dict
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
+# The first block of a replayed assistant text segment carries the ⏺ bullet.
+_FIRST_MARGIN = GLYPHS["response_prefix"] + " " * (OUTPUT_MARGIN_COLUMNS - cell_len(GLYPHS["response_prefix"]))
 
 
 def test_banner_shows_model_and_reasoning_without_provider(recording_console):
@@ -27,7 +32,7 @@ def test_banner_shows_model_and_reasoning_without_provider(recording_console):
     assert "high" in output
     assert "openrouter" not in output
     lines = [line for line in output.splitlines() if line]
-    assert lines[0].startswith("▎")
+    assert lines[0].startswith("│")
     assert not lines[0].startswith("  ")
     assert any(line.startswith("/help") for line in lines)
 
@@ -87,7 +92,31 @@ def test_replay_uses_tool_renderer_quiet_results(recording_console):
 
     output = recording_console.export_text()
     assert "quiet content" not in output
-    assert "tool · read_file" not in output
+    assert "read_file" not in output
+
+
+def test_history_replay_renders_update_file_display_diff(recording_console):
+    # History-backed replay pulls the diff from the persisted result.display_diff
+    # (the result text is diff-less), so a resumed run still shows the change.
+    history = HistoryStore()
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="update_file",
+            arguments={"file_path": "x.py", "old_string": "old", "new_string": "new"},
+            result=ToolResult(
+                status="ok",
+                text="Successfully updated x.py: 3 -> 3 chars",
+                display_diff="--- x.py (before)\n+++ x.py (after)\n@@ -1 +1 @@\n-old\n+new",
+            ),
+        )
+    )
+
+    print_run_replay(build_replay_view(history))
+
+    output = recording_console.export_text()
+    assert "- old" in output
+    assert "+ new" in output
 
 
 def test_replay_uses_tool_renderer_for_bash_output(recording_console):
@@ -104,7 +133,7 @@ def test_replay_uses_tool_renderer_for_bash_output(recording_console):
     print_run_replay(build_replay_view(history))
 
     output = recording_console.export_text()
-    assert "tool · bash · ok · exit 0" in output
+    assert "Bash · exit 0" in output
     assert "hi" in output
 
 
@@ -131,7 +160,7 @@ def test_replay_labels_assistant_tool_call_only_messages(recording_console):
 
     output = recording_console.export_text()
     assert "› explore" in output
-    assert f"{_MARGIN}assistant\n{_MARGIN}  tool calls: list_directory" in output
+    assert f"{_MARGIN}assistant\n{_MARGIN}  tool calls: List" in output
 
 
 def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(recording_console):
@@ -159,7 +188,9 @@ def test_semantic_run_replay_uses_event_style_for_assistant_and_read_only_tools(
     assert "› inspect" in output
     assert "I will inspect the file." in output
     assert "assistant\n  I will inspect the file." not in output
-    assert "tools · read_file · . · secret.txt" in output
+    # Replay renders the same committed 2b tally (no live overlay on replay).
+    assert "Read 1" in output
+    assert "secret.txt" not in output
     assert "quiet content" not in output
 
 
@@ -179,8 +210,56 @@ def test_semantic_run_replay_uses_tool_renderer_for_bash_output(recording_consol
     print_run_replay(build_replay_view(run))
 
     output = recording_console.export_text()
-    assert "tool · bash · ok · exit 0" in output
+    assert "Bash · exit 0" in output
+    # The merged result carries the command too, so replay shows what ran.
+    assert "echo hi" in output
     assert "hi" in output
+
+
+def test_semantic_run_replay_does_not_duplicate_write_head(recording_console):
+    # Replay never replays POLICY_DECIDED, so the auto-approval call-block
+    # discard that runs live must be mirrored at completion — otherwise the
+    # held call head ("Write · path") prints alongside the result head.
+    history = HistoryStore()
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="write_file",
+            arguments={"file_path": "app.py", "content": "print('hi')\n"},
+            result=ToolResult(status="ok", text="wrote app.py"),
+        ),
+        metadata=node_metadata("run_1", "tools", "step_tools"),
+    )
+    run = Run(id="run_1", history=history)
+
+    print_run_replay(build_replay_view(run))
+
+    output = recording_console.export_text()
+    assert output.count("Write · app.py") == 1
+
+
+def test_semantic_run_replay_does_not_duplicate_update_head(recording_console):
+    history = HistoryStore()
+    result = ToolResult(
+        status="ok",
+        text="updated app.py",
+        display_diff="--- app.py\n+++ app.py\n@@ -1 +1 @@\n-old\n+new",
+    )
+    history.append_tool_observation(
+        ToolObservation(
+            tool_call_id="call_1",
+            tool_name="update_file",
+            arguments={"file_path": "app.py", "old_string": "old", "new_string": "new"},
+            result=result,
+        ),
+        metadata=node_metadata("run_1", "tools", "step_tools"),
+    )
+    run = Run(id="run_1", history=history)
+
+    print_run_replay(build_replay_view(run))
+
+    output = recording_console.export_text()
+    assert output.count("Update · app.py") == 1
 
 
 def test_memory_replay_renders_journal_tool_status_metadata(recording_console):
@@ -207,8 +286,68 @@ def test_memory_replay_renders_journal_tool_status_metadata(recording_console):
 
     output = recording_console.export_text()
     assert "› run command" in output
-    assert "tool · bash · unknown_after_crash · provider=first_party · risk=runs_code" in output
+    assert "Bash · unknown_after_crash · provider=first_party · risk=runs_code" in output
+    assert "tool · bash" not in output  # replay matches the live prefix-less format
     assert "crashed before the result was persisted" in output
+
+
+def test_memory_replay_success_hides_completed_status_word(recording_console):
+    # A successful call is "completed" in the journal and "ok" in the result;
+    # neither status word reaches the replay line. provider/risk still show.
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "run command"}))
+    record = ToolInvocationRecord(
+        invocation_id="run_1:step_1:call_1:1",
+        run_id="run_1",
+        step_id="step_1",
+        node_id="tools",
+        tool_call_id="call_1",
+        batch_index=0,
+        tool_name="bash",
+        arguments={"command": "echo hi"},
+        risk=RiskLevel.RUNS_CODE,
+        provider="first_party",
+        status=ToolInvocationStatus.COMPLETED,
+        result=ToolResult(status="ok", text="hi\n[exit code: 0]"),
+        created_at=1.0,
+        updated_at=2.0,
+        finished_at=2.0,
+    )
+
+    print_run_replay(build_replay_view(history, tool_records=[record]))
+
+    output = recording_console.export_text()
+    assert "Bash · provider=first_party · risk=runs_code" in output
+    assert "tool · bash" not in output  # replay matches the live prefix-less format
+    assert "completed" not in output
+    assert "· ok" not in output
+
+
+def test_replay_tool_status_line_styles_tool_name_with_label_tool():
+    # The replay audit line must match the live tool-line grammar: the tool name
+    # carries the slate-blue `label.tool` hue, separators/metadata stay muted —
+    # not a uniformly grey line. Assert the style spans, not just plain text.
+    from austere.app.views import ReplayToolResult
+    from austere.tui.renderer import _replay_tool_status_line
+
+    line = _replay_tool_status_line(
+        ReplayToolResult(
+            tool_name="bash",
+            arguments={},
+            display_arguments={},
+            status="",
+            text="",
+            provider="first_party",
+            risk="runs_code",
+            status_detail="unknown_after_crash",
+        )
+    )
+    assert line is not None
+    assert line.plain == "Bash · unknown_after_crash · provider=first_party · risk=runs_code"
+    spans = {(line.plain[s.start : s.end], str(s.style)) for s in line.spans}
+    assert ("Bash", "label.tool") in spans
+    # Everything except the tool name is muted; the tool hue is never on metadata.
+    assert all(str(s.style) == "muted" for s in line.spans if line.plain[s.start : s.end] != "Bash")
 
 
 def test_run_replay_replays_user_prompts_and_step_events(recording_console):
@@ -252,7 +391,10 @@ def test_run_replay_replays_user_prompts_and_step_events(recording_console):
     lines = [line for line in output.splitlines() if line]
     assert any(line.startswith("› run bench") for line in lines)
     assert not any(line.startswith("  › run bench") for line in lines)
-    assert any(line.startswith("─") for line in lines)
+    # The replayed user prompt renders as a full-width highlighted block (like
+    # the live echo), not wrapped in section rules.
+    assert any(line.startswith("› run bench") and len(line) == recording_console.width for line in lines)
+    assert not any(line.startswith("─") for line in lines)
     assert "bench done" in output
     assert "assistant\n  bench done" not in output
 
@@ -319,7 +461,7 @@ def test_event_backed_run_replay_uses_streaming_markdown_table_spacing(recording
 
     lines = [line.rstrip() for line in recording_console.export_text().splitlines()]
     table_start = next(index for index, line in enumerate(lines) if line.startswith(f"{_MARGIN}┌"))
-    assert lines[table_start - 2] == f"{_MARGIN}Intro paragraph."
+    assert lines[table_start - 2] == f"{_FIRST_MARGIN}Intro paragraph."
     assert lines[table_start - 1].strip() == ""
 
 

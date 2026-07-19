@@ -176,6 +176,10 @@ class ReplayToolResult:
     provider: str = ""
     risk: str = ""
     status_detail: str = ""
+    display_diff: str = ""
+    # Tool-specific UI display payload (mirrors ToolResult.display_metadata),
+    # e.g. exit_plan_mode's approved plan under "plan_document".
+    display_metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -419,6 +423,8 @@ def _build_run_replay_view(
     for item in run.history.items():
         if item.kind != HistoryItemKind.MESSAGE:
             continue
+        if item.metadata.system_reminder:
+            continue
         message = item.content
         if message.role == "user":
             entries.append((item.ts, sequence, _replay_user_entry(message, item.metadata)))
@@ -452,6 +458,8 @@ def _build_semantic_event_replay_view(
 
     for item in run.history.items():
         if item.kind == HistoryItemKind.MESSAGE:
+            if item.metadata.system_reminder:
+                continue
             message = item.content
             role = message.role
             if role == "user":
@@ -507,6 +515,8 @@ def _build_history_replay_view(
     sequence = 0
     for item in history.items():
         if item.kind == HistoryItemKind.MESSAGE:
+            if item.metadata.system_reminder:
+                continue
             message = item.content
             role = message.role
             if role == "user" and item.metadata.plan_approved:
@@ -550,6 +560,8 @@ def _build_history_replay_view(
                         provider=record.provider if record is not None else "",
                         risk=record.risk.value if record is not None and record.risk is not None else "",
                         status_detail=record.status.value if record is not None else "",
+                        display_diff=observation.result.display_diff,
+                        display_metadata=dict(observation.result.display_metadata),
                     ),
                 )
             )
@@ -830,6 +842,14 @@ def _tool_result_payload(result) -> dict[str, Any]:
     provider_metadata = getattr(result, "provider_metadata", None)
     if provider_metadata:
         payload["provider_metadata"] = provider_metadata
+    display_metadata = getattr(result, "display_metadata", None)
+    if display_metadata:
+        payload["display_metadata"] = display_metadata
+    display_diff = getattr(result, "display_diff", "")
+    if display_diff:
+        # Mirror the live completed event so synthetic replay events (events
+        # missing) render the same diff as event-backed replay.
+        payload["display_diff"] = display_diff
     return payload
 
 
@@ -866,6 +886,8 @@ def _replay_tool_entry_from_record(record: ToolInvocationRecord) -> ReplayToolRe
         provider=record.provider,
         risk=record.risk.value if record.risk is not None else "",
         status_detail=record.status.value,
+        display_diff=result.display_diff if result is not None else "",
+        display_metadata=dict(result.display_metadata) if result is not None else {},
     )
 
 

@@ -826,3 +826,58 @@ def test_result_extraction_matches_reused_tool_call_ids_by_order():
         ("call_1", {"command": "first"}, "first result"),
         ("call_1", {"command": "second"}, "second result"),
     ]
+
+
+def test_headless_runtime_threads_sandbox_writable(monkeypatch, tmp_path):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "k")
+
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="deepseek",
+            workspace=tmp_path,
+            run_store="memory",
+            tool_mode="sandbox",
+            sandbox_writable=[str(tmp_path / "extra")],
+            read_settings=False,
+        )
+    )
+
+    assert runtime.sandbox_writable == [str(tmp_path / "extra")]
+
+
+def test_headless_runtime_drops_sandbox_writable_in_host_mode(monkeypatch, tmp_path):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "k")
+
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="deepseek",
+            workspace=tmp_path,
+            run_store="memory",
+            tool_mode="host",
+            sandbox_writable=[str(tmp_path / "extra")],
+            read_settings=False,
+        )
+    )
+
+    assert runtime.sandbox_writable == []
+
+
+def test_headless_runtime_sandbox_writable_follows_settings_file(monkeypatch, tmp_path):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "k")
+    settings_path = tmp_path / "setting.json"
+    settings_path.write_text(
+        json.dumps({"sandbox": {"writable": ["/from/file"]}}),
+        encoding="utf-8",
+    )
+
+    runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="deepseek",
+            workspace=tmp_path,
+            run_store="memory",
+            tool_mode="sandbox",
+            settings_file=settings_path,
+        )
+    )
+
+    assert runtime.sandbox_writable == ["/from/file"]

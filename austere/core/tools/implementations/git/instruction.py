@@ -11,7 +11,8 @@ Git tool guidance:
   for staging, committing, or other mutating git operations.
 - Use bash/shell for git only when the dedicated git tools do not cover the
   needed operation; mutating actions such as staging, committing, or pushing
-  always go through the shell/approval path.
+  always go through the shell/approval path (in sandbox mode, with
+  sandbox=false — git metadata is read-only inside the sandbox).
 - Large git_diff/git_show output degrades to a file-level summary; re-query
   with the `path` parameter to view specific files instead of requesting the
   full diff again."""

@@ -39,6 +39,11 @@ class FilesystemEffectKind(StrEnum):
     NO_CHANGE = "no_change"
     MEMORY_MUTATION = "memory_mutation"
     TRACKING_FAILED = "tracking_failed"
+    # An out-of-scope (outside-workspace) write that deliberately records NO
+    # content-based rollback: approving the write does not imply consent to
+    # persist the target's prior bytes into the run store. /rollback surfaces it
+    # as a non-auto-reversible unknown side effect.
+    UNTRACKED = "untracked"
 
 
 @dataclass(frozen=True)
@@ -75,7 +80,25 @@ class ToolResult:
     output: ToolResultOutput = field(default_factory=ToolResultOutput)
     filesystem_effect: FilesystemEffect | None = None
     termination: ToolTermination | None = None
+    # Provider-level protocol metadata (reserved for third-party providers,
+    # e.g. MCP result metadata): persisted with the observation and copied
+    # into the LLM projection's message metadata. Not for UI payloads — those
+    # belong on display_metadata below.
     provider_metadata: dict[str, Any] = field(default_factory=dict)
+    # Tool-specific UI display payload (e.g. exit_plan_mode's approved plan
+    # under "plan_document"): persisted with the observation and carried on
+    # completed events and replay payloads for rendering. Display-only — like
+    # display_diff, the LLM projection (tool_observation_to_llm_message)
+    # deliberately drops it.
+    display_metadata: dict[str, Any] = field(default_factory=dict)
+    # Human-facing diff of a mutating tool's change (unified diff), for TUI
+    # rendering only. Deliberately kept OUT of the LLM projection (never read by
+    # tool_observation_to_llm_message) — the diff is redundant noise for the
+    # model, which authored the edit and does not need it echoed back — but IS
+    # persisted (history observation + journal record + completed event) so live
+    # and resume/replay both show the change. Empty when there is no diff (new
+    # file, out-of-scope write).
+    display_diff: str = ""
     # Control-flow request: stop the current tool batch after this call; the
     # tool node cancels the remaining calls in the batch. Transient — consumed
     # within the batch and intentionally not persisted by the snapshot codec.

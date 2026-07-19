@@ -23,7 +23,7 @@ from austere.app.views import (
     ToolsView,
 )
 from austere.tui.console import get_console, without_output_margin
-from austere.tui.layout import key_value_lines, left_ruled, section_rule
+from austere.tui.layout import display_tool_name, key_value_lines, left_ruled, section_rule
 from austere.tui.markdown import CompactMarkdown
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
@@ -73,7 +73,7 @@ def print_help() -> None:
         ("/stats", "run / step / token stats"),
         ("/compact", "force compact next turn"),
         ("/summary", "print latest summary"),
-        ("@planner <task>, /plan <task>", "draft and review a plan before execution"),
+        ("@planner <task>, /plan <task>", "enter plan mode (persists across turns); bare /plan exits"),
         ("/tools", "list available tools"),
         ("/skill [list | reload | <name> [task]]", "list / reload skills, or load one"),
         ("/save", "save current run snapshot"),
@@ -154,20 +154,44 @@ def _print_event_replay(view: ReplayView) -> None:
     get_display().hide()
 
 
-def _print_replayed_user_prompt(content: str) -> None:
+def print_user_message(text: str, *, label: str = "", trailing_blank: bool = False) -> None:
+    """Echo a user message into the transcript with the full-width highlight.
+
+    Shared by the live prompt echo (adapter) and resume/replay so both render
+    identically — a background-highlighted block, never rule-wrapped.
+    """
     console = get_console()
     with without_output_margin(console):
-        console.print()
-        console.print(section_rule())
-        lines = content.splitlines() or [""]
-        first = Text()
-        first.append(f"{GLYPHS['prompt_prefix']} ", style="prompt")
-        first.append(lines[0], style="body")
-        console.print(first)
-        for line in lines[1:]:
-            console.print(Text(f"  {line}", style="body"))
-        console.print(section_rule())
-        console.print()
+        for index, line_text in enumerate(text.split("\n")):
+            line = Text()
+            if index == 0:
+                line.append(f"{GLYPHS['prompt_prefix']} ", style="prompt")
+                if label:
+                    line.append(f"{label} ", style="muted")
+            else:
+                line.append("  ")
+                if label:
+                    line.append(" " * (len(label) + 1))
+            line.append(line_text, style="user_input")
+            pad = max(0, console.width - line.cell_len)
+            if pad:
+                line.append(" " * pad)
+            console.print(line, style="user_message")
+        if trailing_blank:
+            console.print()
+        else:
+            # Direct print outside the display protocols: mark the blank-less
+            # end so the live region supplies its leading gap.
+            from austere.tui.display import get_display
+
+            get_display().note_transcript_text()
+
+
+def _print_replayed_user_prompt(content: str) -> None:
+    # Match the live echo: a background-highlighted block (no rule wrapper), with
+    # a blank line above and below for separation from surrounding replay output.
+    get_console().print()
+    print_user_message(content, trailing_blank=True)
 
 
 def _print_replayed_approved_plan(plan_text: str) -> None:
@@ -203,7 +227,10 @@ def _print_memory_replay(view: ReplayView) -> None:
                 if entry.tool_names:
                     console.print(
                         Padding(
-                            Text(f"tool calls: {', '.join(entry.tool_names)}", style="muted"),
+                            Text(
+                                f"tool calls: {', '.join(display_tool_name(n) for n in entry.tool_names)}",
+                                style="muted",
+                            ),
                             (0, 0, 1, 2),
                         )
                     )
@@ -221,6 +248,8 @@ def _print_memory_replay(view: ReplayView) -> None:
                     display_arguments=entry.display_arguments,
                     status=entry.status,
                     result_text=entry.text,
+                    display_diff=entry.display_diff,
+                    display_metadata=entry.display_metadata,
                 )
             )
             if result is not None:
@@ -234,15 +263,29 @@ def _print_memory_replay(view: ReplayView) -> None:
 def _replay_tool_status_line(entry: ReplayToolResult) -> Text | None:
     if not (entry.status_detail or entry.provider or entry.risk):
         return None
-    parts = [f"tool {GLYPHS['label_sep']} {entry.tool_name}"]
+    meta: list[str] = []
     status = entry.status_detail or entry.status
-    if status:
-        parts.append(status)
+    # Success stays silent of the status word (Unix philosophy): the journal
+    # marks a successful call "completed" and the result "ok" — hide both, and
+    # surface only a genuine problem (error/failed/denied/canceled/
+    # unknown_after_crash). provider/risk meta still print when present.
+    if status and status not in ("ok", "completed"):
+        meta.append(status)
     if entry.provider:
-        parts.append(f"provider={entry.provider}")
+        meta.append(f"provider={entry.provider}")
     if entry.risk:
-        parts.append(f"risk={entry.risk}")
-    return Text(f" {GLYPHS['label_sep']} ".join(parts), style="muted") if len(parts) > 1 else None
+        meta.append(f"risk={entry.risk}")
+    if not meta:
+        return None
+    # Mirror the live tool-line grammar so replay matches: the tool name carries
+    # the slate-blue `label.tool` hue, separators and metadata stay muted.
+    sep = f" {GLYPHS['label_sep']} "
+    line = Text()
+    line.append(display_tool_name(entry.tool_name), style="label.tool")
+    for item in meta:
+        line.append(sep, style="muted")
+        line.append(item, style="muted")
+    return line
 
 
 def print_summary(view: SummaryView) -> None:

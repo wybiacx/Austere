@@ -7,6 +7,12 @@ from typing import Any, Protocol
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
 from austere.core.llm.messages import ImageBlock, LLMMessage, LLMToolSchema, TextBlock
 
+# Providers downscale oversized images before tokenizing, so one image costs at
+# most ~1.6k context tokens (Anthropic caps near 1600) regardless of file size.
+# The context-cost estimate (include_image_payload=False) is capped here; the
+# uncapped payload estimate stays for media/wire-size concerns.
+IMAGE_CONTEXT_TOKEN_CAP = 1600
+
 
 class TokenCounter(Protocol):
     def count(
@@ -69,15 +75,23 @@ class TiktokenCounter:
         metadata = " ".join(part for part in (block.mime_type, block.artifact_id) if part)
         if not include_image_payload:
             ref = block.artifact_id or block.uri
-            return 85 + len(self._encoder.encode(" ".join(part for part in (metadata, ref) if part)))
+            payload = self._image_payload_estimate(block)
+            context_cost = IMAGE_CONTEXT_TOKEN_CAP if payload is None else min(IMAGE_CONTEXT_TOKEN_CAP, payload)
+            return context_cost + len(self._encoder.encode(" ".join(part for part in (metadata, ref) if part)))
+        payload = self._image_payload_estimate(block)
+        if payload is not None:
+            return payload + len(self._encoder.encode(metadata))
+        ref = block.artifact_id or block.uri
+        return 85 + len(self._encoder.encode(ref))
+
+    def _image_payload_estimate(self, block: ImageBlock) -> int | None:
         if block.source == "base64":
-            return max(256, len(block.data) // 4) + len(self._encoder.encode(metadata))
+            return max(256, len(block.data) // 4)
         if block.source == "artifact":
             size = _image_size_bytes(block)
             base64_chars = math.ceil(size * 4 / 3)
-            return max(256, base64_chars // 4) + len(self._encoder.encode(metadata))
-        ref = block.artifact_id or block.uri
-        return 85 + len(self._encoder.encode(ref))
+            return max(256, base64_chars // 4)
+        return None
 
     def _count_tools(self, tools: list[Any]) -> int:
         serializable = []

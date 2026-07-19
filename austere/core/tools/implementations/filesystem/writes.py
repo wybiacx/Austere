@@ -11,6 +11,7 @@ from austere.core.tools.implementations.filesystem.mutations import (
     _rollback_no_change_result,
     _rollback_tracking_failed_result,
     _snapshot_file,
+    _stream_file_digest,
     _tracked_tool_result,
 )
 from austere.core.tools.implementations.filesystem.paths import (
@@ -18,12 +19,52 @@ from austere.core.tools.implementations.filesystem.paths import (
     _ensure_project_memory_index,
     _is_memory_resource_uri,
     _resolve,
+    is_path_in_scope,
 )
 from austere.core.tools.implementations.filesystem.replace import (
-    _format_replace_result,
+    _MAX_PERSISTED_DIFF_CHARS,
+    _format_replace_summary,
     _prepare_replace,
     _unified_file_diff,
+    _validate_replace_args,
 )
+from austere.core.tools.implementations.filesystem.state import _state_var
+
+
+def _untracked_write_result(text: str, display_path: str) -> ToolResult:
+    """Result for an out-of-scope write that records no content-based rollback.
+
+    Surfaced as UNTRACKED so /rollback reports it as a non-auto-reversible
+    unknown side effect, and the target's prior bytes are never persisted.
+    """
+    note = f"{text} (outside the workspace; not auto-reversible)"
+    return ToolResult(
+        status="ok",
+        text=note,
+        data=note,
+        filesystem_effect=FilesystemEffect(FilesystemEffectKind.UNTRACKED, path=display_path),
+    )
+
+
+def _write_display_diff(before, content: str, display_path: str, encoding: str) -> str:
+    """Execution-time unified diff for a write_file overwrite (human-facing only).
+
+    Empty for a new file (no "before"), an unchanged overwrite, or a binary/
+    undecodable target. Computed from the bytes actually read at execution, so
+    the diff reflects what was really written (no preflight/execute skew).
+    """
+    if not before.exists or before.content is None:
+        return ""
+    try:
+        existing = before.content.decode(encoding)
+    except (UnicodeDecodeError, LookupError):
+        return ""
+    if existing == content:
+        return ""
+    # The old side is not bounded by the model's output limit, so cap the diff
+    # before it enters result, journal, event, and replay persistence.
+    diff, _ = _unified_file_diff(existing, content, display_path, _MAX_PERSISTED_DIFF_CHARS)
+    return diff
 
 
 def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | ToolResult:
@@ -35,10 +76,23 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
         encoding: File encoding, defaults to 'utf-8'.
     """
     try:
-        safe_path = _resolve(file_path)
+        safe_path = _resolve(file_path, require_in_scope=False)
     except PermissionError as e:
         return _rollback_no_change_result(f"Error: {e}")
     display_path = _display_path_for_resource(safe_path, file_path)
+
+    if not is_path_in_scope(file_path, _state_var.get()):
+        # Out-of-scope write: execute it (already gated by DANGEROUS approval)
+        # but record NO content-based rollback — approving the write is not
+        # consent to persist the target's prior bytes into the run store.
+        # Use _atomic_write (temp file + os.replace) so a mid-write failure
+        # (encoding error, ENOSPC) never truncates the target: there is no
+        # rollback for an UNTRACKED write, so it must not clobber on failure.
+        try:
+            _atomic_write(safe_path, content, encoding=encoding)
+        except Exception as e:
+            return f"Error writing file: {e}"
+        return _untracked_write_result(f"Successfully wrote {len(content)} chars to {display_path}", display_path)
 
     try:
         before = _snapshot_file(safe_path)
@@ -60,6 +114,7 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
             text=text,
             data=text,
             filesystem_effect=FilesystemEffect(FilesystemEffectKind.MEMORY_MUTATION, path=display_path),
+            display_diff=_write_display_diff(before, content, display_path, encoding),
         )
 
     try:
@@ -76,20 +131,12 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
         return _rollback_tracking_failed_result("write_file", safe_path, e)
 
     text = f"Successfully wrote {len(content)} chars to {display_path}"
-    return _tracked_tool_result(text) if tracked else text
-
-
-def preview_update_file(
-    file_path: str,
-    old_string: str,
-    new_string: str,
-    replace_all: bool = False,
-) -> str:
-    """Preview an exact string replacement in an existing file without writing."""
-    prepared = _prepare_replace(file_path, old_string, new_string, replace_all)
-    if prepared.message:
-        return prepared.message
-    return _format_replace_result("Preview update", prepared)
+    display_diff = _write_display_diff(before, content, display_path, encoding)
+    # Always return a ToolResult so display_diff survives even on the untracked
+    # (no checkpoint) path — a plain str would be wrapped without it (local.py).
+    if tracked:
+        return _tracked_tool_result(text, display_diff)
+    return ToolResult(status="ok", text=text, data=text, display_diff=display_diff)
 
 
 def update_file(
@@ -98,7 +145,10 @@ def update_file(
     new_string: str,
     replace_all: bool = False,
 ) -> str | ToolResult:
-    """Replace an exact string in an existing file and return a unified diff.
+    """Replace an exact string in an existing file and return a short summary of the change.
+
+    The LLM-visible result is a diff-less summary (path + character-count delta);
+    the full unified diff travels on result.display_diff for TUI rendering only.
 
     Args:
         file_path: Absolute path, workspace-relative path, or supported austere:// resource URI.
@@ -106,12 +156,56 @@ def update_file(
         new_string: Replacement text.
         replace_all: If true, replace all occurrences; if false (default), multiple matches are an error.
     """
-    prepared = _prepare_replace(file_path, old_string, new_string, replace_all)
+    out_of_scope = not is_path_in_scope(file_path, _state_var.get())
+    # Out-of-scope: redact file-derived detail (mismatch snippet, match count)
+    # from any 0-match / multi-match error, so the post-approval result never
+    # leaks the target's contents.
+    prepared = _prepare_replace(
+        file_path,
+        old_string,
+        new_string,
+        replace_all,
+        redact_content=out_of_scope,
+        max_diff_chars=_MAX_PERSISTED_DIFF_CHARS,
+    )
     if prepared.message:
         return _rollback_no_change_result(prepared.message)
 
+    if out_of_scope:
+        # Verify the source without retaining its bytes: out-of-scope writes are
+        # untracked, so they need concurrency detection but no rollback snapshot.
+        try:
+            exists, digest = _stream_file_digest(prepared.safe_path)
+        except Exception as e:
+            return f"Error reading file before update: {e}"
+        if not exists or digest != prepared.source_digest:
+            return _rollback_no_change_result(
+                "Error: file changed while update_file was preparing the edit. "
+                "File was not changed; read the current content and retry."
+            )
+        try:
+            _atomic_write(prepared.safe_path, prepared.updated)
+        except Exception as e:
+            return f"Error writing file: {e}"
+        # Diff-less summary: the result enters LLM context / journal, so it must
+        # not carry the out-of-scope file's old-content diff (the pre-approval
+        # preview still shows the human the full diff).
+        return _untracked_write_result(
+            _format_replace_summary("Successfully updated", prepared),
+            prepared.display_path or file_path,
+        )
+
     try:
         before = _snapshot_file(prepared.safe_path)
+    except Exception as e:
+        return f"Error reading file before update: {e}"
+    if not before.exists or before.digest != prepared.source_digest:
+        return _rollback_no_change_result(
+            "Error: file changed while update_file was preparing the edit. "
+            "File was not changed; read the current content and retry."
+        )
+
+    try:
         _atomic_write(prepared.safe_path, prepared.updated)
         after = _snapshot_file(prepared.safe_path)
     except Exception as e:
@@ -119,7 +213,7 @@ def update_file(
 
     if _is_memory_resource_uri(file_path):
         _ensure_project_memory_index(prepared.safe_path, file_path)
-        text = _format_replace_result("Successfully updated", prepared)
+        text = _format_replace_summary("Successfully updated", prepared)
         return ToolResult(
             status="ok",
             text=text,
@@ -128,6 +222,7 @@ def update_file(
                 FilesystemEffectKind.MEMORY_MUTATION,
                 path=prepared.display_path or file_path,
             ),
+            display_diff=prepared.preview.diff,
         )
 
     try:
@@ -142,8 +237,16 @@ def update_file(
     except Exception as e:
         return _rollback_tracking_failed_result("update_file", prepared.safe_path, e)
 
-    text = _format_replace_result("Successfully updated", prepared)
-    return _tracked_tool_result(text) if tracked else text
+    # LLM-visible text is a diff-less summary: the model authored the change, so
+    # echoing the diff back to it is redundant noise in the tool result. The diff
+    # travels on result.display_diff — persisted but out of the LLM projection —
+    # so live and replay both render it. `prepared.preview.diff` is the execution
+    # -time diff (prepared re-read the file here), so it matches what was written.
+    text = _format_replace_summary("Successfully updated", prepared)
+    display_diff = prepared.preview.diff
+    if tracked:
+        return _tracked_tool_result(text, display_diff)
+    return ToolResult(status="ok", text=text, data=text, display_diff=display_diff)
 
 
 def preview_update(
@@ -163,6 +266,17 @@ def preflight_update(
     replace_all: bool = False,
 ) -> ToolPreflight:
     """Read-only gate for update_file before approval or execution."""
+    if not is_path_in_scope(file_path, _state_var.get()):
+        # Out-of-scope: preflight runs BEFORE approval and its `invalid` message
+        # becomes a tool result (journal / LLM). So it validates PURE ARGUMENTS
+        # only — it must not open the target, because a content-derived message
+        # (mismatch snippet, match count) would leak the file before consent.
+        # Match checking is deferred to post-approval execution; the human still
+        # sees the diff via preview_update (a human-only ToolPreview channel).
+        arg_error = _validate_replace_args(old_string, new_string)
+        if arg_error is not None:
+            return ToolPreflight(tool="update_file", status="invalid", message=arg_error)
+        return ToolPreflight(tool="update_file", status="ok")
     prepared = _prepare_replace(file_path, old_string, new_string, replace_all)
     if prepared.message:
         return ToolPreflight(tool="update_file", status="invalid", preview=prepared.preview, message=prepared.message)
@@ -170,9 +284,17 @@ def preflight_update(
 
 
 def preview_write(file_path: str, content: str, max_diff_chars: int = 20_000, encoding: str = "utf-8") -> ToolPreview:
-    """Read-only preview of write_file: new file body, or diff against existing."""
+    """Read-only preview of write_file: new file body, or diff against existing.
+
+    The diff is read from the target (even out-of-scope) so the approval panel
+    shows the human exactly what will change before they consent. The preview is
+    transient and human-facing only: it never enters the audit event (which
+    records model-supplied arguments, not the existing file) or the LLM context,
+    so it is not a covert read channel — the out-of-scope write itself is gated
+    by its DANGEROUS approval.
+    """
     try:
-        safe_path = _resolve(file_path)
+        safe_path = _resolve(file_path, require_in_scope=False)
     except PermissionError as e:
         return ToolPreview(tool="write_file", path=file_path, kind="error", error=str(e))
     display_path = _display_path_for_resource(safe_path, file_path)
@@ -199,6 +321,15 @@ def preview_write(file_path: str, content: str, max_diff_chars: int = 20_000, en
 
 def preflight_write(file_path: str, content: str, encoding: str = "utf-8") -> ToolPreflight:
     """Read-only gate for write_file before approval or execution."""
+    if not is_path_in_scope(file_path, _state_var.get()):
+        # Out-of-scope: do NOT read the target in preflight. A content-derived
+        # result (e.g. "new content is identical to the existing file") could
+        # reach the model as a pre-approval tool result via status=="invalid",
+        # forming an equality oracle over a file the user has not consented to
+        # read. Defer everything to approval: the human still sees the diff via
+        # preview_write (a human-only ToolPreview channel); path/write errors
+        # surface at execution.
+        return ToolPreflight(tool="write_file", status="ok")
     preview = preview_write(file_path, content, encoding=encoding)
     if preview.kind == "error":
         message = preview.error or f"Error: write_file could not write {preview.path}"

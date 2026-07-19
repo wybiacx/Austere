@@ -13,16 +13,30 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from austere.app.attachments import AttachmentInput, ingest_user_attachments
-from austere.core.context import TiktokenCounter
+from austere.core.context import (
+    SystemReminder,
+    SystemReminderProvider,
+    TiktokenCounter,
+    ToolReminderProvider,
+    append_split_reminders,
+    collect_system_reminders,
+    collect_tool_reminders,
+    sanitize_reminder_value,
+    system_reminder_message,
+)
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
+from austere.core.context.builders.base import ContextBuilder
+from austere.core.context.builders.switch import PlanModeSwitchBuilder
 from austere.core.context.history_metadata import HistoryMetadata, plan_internal_metadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
 from austere.core.llm import LLMFactory, ModelRouter, SingleModelRouter
-from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
+from austere.core.llm.messages import llm_message_text
+from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
 from austere.core.persistence import (
     GraphMetadata,
     IncrementalRunStore,
+    PlanFileStore,
     RunCheckpoint,
     RunCheckpointRecord,
     RunSnapshot,
@@ -31,11 +45,12 @@ from austere.core.persistence import (
     SQLiteRunStore,
     SQLiteToolInvocationJournal,
     ToolOutputStore,
+    plan_uri,
     restore_run,
     snapshot_run,
 )
 from austere.core.prompts.model import PromptLayer
-from austere.core.prompts.profiles import compact_profile, react_profile
+from austere.core.prompts.profiles import compact_profile, planner_profile, react_profile
 from austere.core.resources import AustereResourceResolver
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.human import (
@@ -46,15 +61,12 @@ from austere.core.runtime.human import (
 )
 from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.plan import (
-    PLAN_MODE_EXITED_MARKER,
-    clear_plan_entry_request,
+    activate_plan_mode,
     clear_plan_entry_used,
-    has_plan_entry_request,
-    init_plan_state,
+    deactivate_plan_mode,
     is_plan_active,
-    mark_plan_canceled,
     mark_plan_entry_used,
-    request_plan_entry,
+    normalize_plan_state,
 )
 from austere.core.runtime.rollback import RollbackPreview, RollbackResult, apply_rollback, build_rollback_preview
 from austere.core.runtime.run import Run
@@ -82,16 +94,24 @@ from austere.core.tools.flow.journal import (
     ToolInvocationRecord,
     ToolInvocationStatus,
 )
+from austere.core.tools.flow.planning_scope import planner_llm_tools
 from austere.core.tools.flow.policy import PolicyDecision, PolicySet, build_default_tool_policy
 from austere.core.tools.flow.safety_review import (
     DEFAULT_SAFETY_REVIEW_TIMEOUT_SECONDS,
     CommandSafetyReviewer,
 )
-from austere.core.tools.implementations.plan_mode import ENTER_PLAN_MODE_TOOL, plan_mode_tool_instruction
+from austere.core.tools.implementations.plan_mode import (
+    ENTER_PLAN_MODE_TOOL,
+    EXIT_PLAN_MODE_TOOL,
+    PLAN_MODE_ONLY_TOOLS,
+    exit_plan_mode_instruction,
+    plan_mode_tool_instruction,
+)
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
 )
+from austere.core.tools.implementations.tasks.provider import TASK_STATE_KEY
 from austere.core.tools.providers import (
     FilteredToolProvider,
     MCPServerConfig,
@@ -103,20 +123,14 @@ from austere.core.tools.providers.composite import CompositeToolProvider
 
 logger = logging.getLogger(__name__)
 _DEFAULT_CANCEL_REASON = "interrupted before execution"
+# Only ever produced by _task_reminders; the dedup scan uses it to identify
+# which reminder message carries the most recent task snapshot.
+_TASK_SNAPSHOT_HEADER = "Current task list (background state, not a user request):"
 
-
-def _plan_mode_exited_notice() -> LLMMessage:
-    return LLMMessage(
-        role="user",
-        content=[
-            TextBlock(
-                f"{PLAN_MODE_EXITED_MARKER} The pending plan was canceled because the user "
-                "redirected with new input. Respond to the new input in normal execution "
-                "mode; do not execute the canceled plan unless the user explicitly asks."
-            )
-        ],
-    )
-
+# Node ids of the removed plan-review subgraph. Legacy snapshots paused inside
+# it have no node to resume in the collapsed graph; loading them degrades to
+# not-resumable instead of crashing the engine on an unknown node.
+REMOVED_PLAN_NODES = frozenset({"plan_enter", "plan_draft", "plan_tools", "plan_review"})
 
 RESUME_GRAPH_KEY = "resume_graph"
 _LEGACY_ACTIVE_GRAPH_KEY = "active_graph"
@@ -143,14 +157,21 @@ class AgentRuntimeV2:
     force_compact: bool = False
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)
+    # Extra sandbox-writable roots for the shell sandbox (sandbox tool-mode
+    # only; validated fail-closed at execution-tool configure time).
+    sandbox_writable: list[str] = field(default_factory=list)
     mcp_server_configs: list[MCPServerConfig] | None = None
     # Optional subset of the assembled tool surface. When set, the LLM only sees
     # the surviving tools (see FilteredToolProvider). None = full tool set.
     tool_selection: ToolSelection | None = None
-    # Register the enter_plan_mode tool so the agent can request plan mode on
-    # its own. Headless assembly disables it by default: the deny interaction
-    # port cancels plan review, so an unattended run entering plan mode would
-    # terminate early instead of finishing its work.
+    # Register the enter_plan_mode tool so the agent can enter plan mode on
+    # its own. Gates only agent-initiated entry: exit_plan_mode is always
+    # registered so an entered plan mode always has an exit. Headless assembly
+    # disables entry by default — with no approval callback exit_plan_mode is
+    # never approved under manual/fs_auto/fs_auto_safety, so an unattended run
+    # entering plan mode would stall instead of finishing its work. (An
+    # explicit approval="auto" auto-approves before the callback, executing
+    # the plan unreviewed — the configured full-auto semantics.)
     plan_mode_tool: bool = True
     instructions: InstructionBundle | None = None
     instruction_cwd: str | Path | None = None
@@ -184,6 +205,7 @@ class AgentRuntimeV2:
     _safety_reviewer: CommandSafetyReviewer | None = field(init=False, default=None)
     bash_approval_prefix_store: BashApprovalPrefixStore = field(init=False)
     tool_output_store: ToolOutputStore | None = field(init=False, default=None)
+    plan_file_store: PlanFileStore = field(init=False)
     resource_resolver: AustereResourceResolver = field(init=False)
     skill_registry: SkillRegistry = field(init=False)
     _active_configs: list[MCPServerConfig] = field(init=False, default_factory=list)
@@ -197,6 +219,21 @@ class AgentRuntimeV2:
     _instruction_cwd_path: Path = field(init=False)
     _workspace_roots: tuple[Path, ...] = field(init=False, default_factory=tuple)
     _current_project_memory_id: str = field(init=False, default="")
+    # Internal registries, not part of the constructor/SDK surface.
+    # system_reminder_providers run once per user turn in begin_turn();
+    # tool_reminder_providers run per tool observation after the batch lands
+    # in history (wired into GraphEngine by the runners).
+    system_reminder_providers: list[SystemReminderProvider] = field(init=False, default_factory=list)
+    tool_reminder_providers: list[ToolReminderProvider] = field(init=False, default_factory=list)
+    # summary_reminder_providers regenerate no-carry state projections right
+    # after every summary the engine writes (wired via GraphEngine's
+    # summary_reminder_provider by the runners).
+    summary_reminder_providers: list[SystemReminderProvider] = field(init=False, default_factory=list)
+    # One-shot notices consumed by the built-in begin_turn reminder providers.
+    # In-process only, never persisted: losing one to a crash costs only the
+    # advisory text (the synthesized observations stay in history).
+    _interrupt_notice: tuple[str, int] | None = field(init=False, default=None)
+    _recovery_notice: str | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
         self._instruction_cwd_path = (
@@ -222,6 +259,12 @@ class AgentRuntimeV2:
             self.run_store = SQLiteRunStore(self.run_store_path)
         if isinstance(self.run_store, SQLiteRunStore):
             self.tool_output_store = ToolOutputStore(self.run_store.runs_root)
+        # Plan drafts live beside the run's persisted data when the store has a
+        # disk root; a memory run store gets a lazily created temp root instead
+        # (the plan file is a live-session working file, not run persistence).
+        self.plan_file_store = PlanFileStore(
+            self.run_store.runs_root if isinstance(self.run_store, SQLiteRunStore) else None
+        )
         if self.tool_journal is None:
             self.tool_journal = self._build_tool_journal()
         self.run = self._new_run()
@@ -231,7 +274,26 @@ class AgentRuntimeV2:
             current_run_id=lambda: self.run.id,
             memory_root=self._memory_root_path() if self.memory_enabled else None,
             current_workspace_id=self._current_workspace_id if self.memory_enabled else None,
+            plan_file_store=self.plan_file_store,
         )
+        # Built-in plan-approval reminder: fires right after an approved
+        # exit_plan_mode lands in history, then nothing further is tracked.
+        self.register_tool_reminder_provider(self._plan_approval_reminders)
+        # Recovery-notice drain for direct resumes (open-batch case).
+        self.register_tool_reminder_provider(self._recovery_tool_reminders)
+        # Task snapshot refresh behind an approved plan exit (no-op via dedup
+        # unless a plan-mode compaction dropped the previous snapshot).
+        self.register_tool_reminder_provider(self._plan_exit_task_reminders)
+        # Built-in begin_turn reminders, in injection order: world-state
+        # uncertainty first (crash recovery), then why the previous turn was
+        # cut short, then the standing task snapshot.
+        self.register_system_reminder_provider(self._recovery_reminders)
+        self.register_system_reminder_provider(self._interrupt_reminders)
+        self.register_system_reminder_provider(self._task_reminders)
+        # The task snapshot is a regenerable projection (carry=False):
+        # compaction drops the stale copy and this regenerates a fresh one
+        # behind the summary — or nothing, when every task completed mid-turn.
+        self.register_summary_reminder_provider(self._task_reminders)
 
     @staticmethod
     def _new_history() -> HistoryStore:
@@ -254,11 +316,15 @@ class AgentRuntimeV2:
                 workspace=[str(path) for path in self._instruction_workspaces(cwd)],
                 minimal_env=self.minimal_env,
                 env_allow=self.env_allow,
+                sandbox_writable=self.sandbox_writable,
                 readonly_roots_provider=self._filesystem_readonly_roots,
                 resource_resolver=self.resource_resolver,
                 skill_registry=self.skill_registry,
                 task_state_provider=lambda: self.run.state.data,
-                plan_state_provider=(lambda: self.run.state.data) if self.plan_mode_tool else None,
+                plan_state_provider=lambda: self.run.state.data,
+                plan_file_store=self.plan_file_store,
+                current_run_id=lambda: self.run.id,
+                enter_plan_mode_enabled=self.plan_mode_tool,
             )
         )
         providers: list[ToolProvider] = [first_party]
@@ -271,7 +337,17 @@ class AgentRuntimeV2:
         # reach the LLM. The wrapper owns lifecycle (delegates close), so MCP
         # subprocesses are still torn down via getattr(self.provider, "close").
         if self.tool_selection is not None and not self.tool_selection.is_empty():
-            self.provider = FilteredToolProvider(composite, self.tool_selection)
+            self.provider = FilteredToolProvider(
+                composite,
+                self.tool_selection,
+                # Plan mode must always keep its drafting surface and its
+                # model-usable exit: a selection that filtered write_plan or
+                # exit_plan_mode out would strand an entered plan mode (denied
+                # at both listing and invoke). The react surface never lists
+                # these tools anyway (build_context_builders strips them), so
+                # the exemption widens nothing outside plan mode.
+                exempt_names=PLAN_MODE_ONLY_TOOLS,
+            )
         else:
             self.provider = composite
         self._safety_reviewer = self._build_safety_reviewer()
@@ -286,7 +362,25 @@ class AgentRuntimeV2:
             output_store=self.tool_output_store,
             display_path_mapper=self.resource_resolver.display_uri_for_path,
             safety_reviewer=self._safety_reviewer,
+            execution_sandboxed=self._execution_sandboxed(tool_mode),
+            plan_state_provider=lambda: self.run.state,
         )
+
+    @staticmethod
+    def _execution_sandboxed(tool_mode: str) -> bool:
+        """Whether first-party shell commands actually run inside the OS sandbox.
+
+        Requires BOTH sandbox tool-mode and an available backend — never trust
+        the mode alone, so a "mode says sandbox but no backend" host can never
+        get the permissive sandbox review profile without real confinement.
+        Reaching here means the execution provider already constructed (POSIX,
+        fail-closed), so the lazy posix import is safe.
+        """
+        if tool_mode != "sandbox":
+            return False
+        from austere.core.tools.implementations.shell.posix import sandbox_backend_available
+
+        return sandbox_backend_available()
 
     def _build_safety_reviewer(self) -> CommandSafetyReviewer:
         # Lazy factory: config resolution AND client construction both happen
@@ -335,9 +429,17 @@ class AgentRuntimeV2:
                 if inspect.isawaitable(result):
                     await result
 
+    def _reset_turn_notices(self) -> None:
+        # The one-shot notices describe the run they were stashed for; every
+        # entry point that replaces self.run must drop them or the next
+        # begin_turn would inject another run's warning.
+        self._interrupt_notice = None
+        self._recovery_notice = None
+
     def clear_history(self) -> None:
         self.run = self._new_run()
         self.history = self.run.history
+        self._reset_turn_notices()
         self.force_compact = False
         self._active_checkpoint_id = ""
         if self._runtime_owned_instructions:
@@ -367,29 +469,20 @@ class AgentRuntimeV2:
             self.token_budget = min(self.token_budget, limit)
 
     def begin_turn(self, user_input: str, *, attachments: Sequence[AttachmentInput] | None = None) -> Run:
-        # A pending agent-initiated entry request (enter_plan_mode succeeded but
-        # the run stopped before plan_enter initialized plan state) needs the
-        # same exit notice as an active plan; capture it before the cancel
-        # helper clears it.
-        had_plan_entry_request = has_plan_entry_request(self.run.state)
+        # Plan mode is persistent: ordinary user input does NOT cancel it, so
+        # a clarification exchange during planning stays in plan mode. Exit is
+        # an approved exit_plan_mode call or an explicit user command.
         self._cancel_pending_tool_calls_before_new_input()
+        # The gate's no-progress flag is scoped to one uninterrupted pass:
+        # new user input adds fresh compactable material, so "the last
+        # compaction could not shrink the context" no longer follows.
+        self.run.state.data.pop(COMPACT_COMPLETED_KEY, None)
         awaiting_human = is_awaiting_human(self.run.state)
-        plan_was_active = is_plan_active(self.run.state)
-        if plan_was_active:
-            mark_plan_canceled(self.run.state, "redirected by ordinary user input")
-        if plan_was_active or had_plan_entry_request:
-            # Visible exit marker for the react agent: plan internals are
-            # filtered from react context, but an agent-initiated entry leaves
-            # its "Entering plan mode" tool result visible — without this
-            # notice the agent may believe it is still in plan mode.
-            self.history.append_message(
-                _plan_mode_exited_notice(),
-                metadata=HistoryMetadata(node_id="plan_exit", run_id=self.run.id, synthetic=True),
-            )
         self.clear_resume_graph()
         self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
         user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
         self.history.append_message(user_message)
+        self._append_system_reminders()
         self.run.state.done = False
         if awaiting_human:
             mark_human_input_ready(self.run.state)
@@ -402,10 +495,229 @@ class AgentRuntimeV2:
             self.force_compact = False
         return self.run
 
+    def register_system_reminder_provider(self, provider: SystemReminderProvider) -> None:
+        self.system_reminder_providers.append(provider)
+
+    def register_tool_reminder_provider(self, provider: ToolReminderProvider) -> None:
+        self.tool_reminder_providers.append(provider)
+
+    def register_summary_reminder_provider(self, provider: SystemReminderProvider) -> None:
+        self.summary_reminder_providers.append(provider)
+
+    def collect_tool_reminders(self, observation: ToolObservation) -> tuple[SystemReminder, ...]:
+        """Fail-safe collector the runners wire into GraphEngine."""
+        return collect_tool_reminders(self.tool_reminder_providers, observation)
+
+    def collect_summary_reminders(self) -> tuple[SystemReminder, ...]:
+        """Fail-safe collector the runners wire into GraphEngine."""
+        return collect_system_reminders(self.summary_reminder_providers)
+
+    def _plan_approval_reminders(self, observation: ToolObservation) -> tuple[SystemReminder, ...]:
+        """Same-turn execution nudge after an approved exit_plan_mode.
+
+        The exit result's execute-now directive is a tool-role message and the
+        react profile (switched back at the same moment) carries no
+        plan-execution rule, so a soft miss parks the run at HumanNode. A
+        user-role reminder right behind the observation is the strongest
+        signal the next LLM call reads. Actor-neutral wording on purpose: in
+        `auto` approval mode no human reviewed the plan.
+        """
+        if observation.tool_name != EXIT_PLAN_MODE_TOOL or observation.result.status != "ok":
+            return ()
+        return self._plan_approval_reminder_content(_approved_file_from_result(observation.result))
+
+    @staticmethod
+    def _plan_approval_reminder_content(name: str) -> tuple[SystemReminder, ...]:
+        uri = plan_uri(name) if name else "austere://plans/"
+        return (
+            SystemReminder(
+                name="plan_approved",
+                content=(
+                    f"The plan at {uri} was just approved under the current approval "
+                    "policy; plan mode is off and the full tool surface is available. "
+                    "Begin executing that plan now with tool calls: do not stop at an "
+                    "acknowledgement, do not ask for another confirmation, and do not "
+                    "re-plan unless the user asks. If the task tools are available, "
+                    "first convert the plan's steps into tasks with task_create and "
+                    "work through them in order. Re-read the plan with read_file if "
+                    "it is no longer in context."
+                ),
+            ),
+        )
+
+    def _plan_exit_task_reminders(self, observation: ToolObservation) -> tuple[SystemReminder, ...]:
+        """Restore task visibility right after an approved plan exit.
+
+        A compaction during planning drops the previous task snapshot
+        (no-carry) and regenerates nothing (the provider is plan-mode
+        silent), while the exit directive tells the model to convert plan
+        steps into tasks — without the snapshot it duplicates existing ones.
+        The exit tool flipped the flag off before its observation landed, so
+        _task_reminders runs normally here; when the old snapshot is still
+        visible its dedup makes this a no-op.
+        """
+        if observation.tool_name != EXIT_PLAN_MODE_TOOL or observation.result.status != "ok":
+            return ()
+        return self._task_reminders()
+
+    def _recovery_reminders(self) -> tuple[SystemReminder, ...]:
+        """One-shot drain of the crash-recovery notice.
+
+        The synthesized unknown-outcome observations only say the tool "may
+        have executed"; the notice adds the actionable half — verify real
+        state before retrying. A load with a closed batch appends it to
+        history directly; the stash only holds the open-batch case, drained
+        by whichever comes first: the first post-resume tool batch
+        (_recovery_tool_reminders) or the next begin_turn.
+        """
+        notice = self._recovery_notice
+        self._recovery_notice = None
+        if not notice:
+            return ()
+        return (SystemReminder(name="crash_recovery", content=notice),)
+
+    def _recovery_tool_reminders(self, observation: ToolObservation) -> tuple[SystemReminder, ...]:
+        """Tool-channel drain for a direct resume that never hits begin_turn.
+
+        Called per observation; the first call of the resumed batch drains
+        the stash and the engine appends the reminder once, after the whole
+        batch — the legal position the load-time append could not take.
+        """
+        return self._recovery_reminders()
+
+    def _interrupt_reminders(self) -> tuple[SystemReminder, ...]:
+        """One-shot explanation of a user stop before the new turn's work.
+
+        Without it the model reads the synthesized denied observations as
+        tool failures and tends to re-run them; a mid-text stop leaves no
+        trace at all.
+        """
+        notice = self._interrupt_notice
+        self._interrupt_notice = None
+        if notice is None:
+            return ()
+        reason, canceled_count = notice
+        parts = [
+            f"The previous turn was stopped before it finished: {reason}. "
+            "Treat this as a deliberate interruption, not an error."
+        ]
+        if canceled_count:
+            calls = "call was" if canceled_count == 1 else "calls were"
+            parts.append(
+                f"{canceled_count} pending tool {calls} canceled before execution — "
+                "the calls did not fail. Do not automatically re-run them; "
+                "respond to the user's latest message first and re-issue a "
+                "canceled call only if the new request needs it."
+            )
+        else:
+            parts.append("Respond to the user's latest message first.")
+        return (SystemReminder(name="turn_interrupted", content=" ".join(parts)),)
+
+    def _task_reminders(self) -> tuple[SystemReminder, ...]:
+        """Task-list snapshot while unfinished tasks exist.
+
+        The task state feeds only the TUI panel; after a compaction the model
+        loses every task-tool result and forgets the list. Skipped in plan
+        mode, where the task tools are not on the surface at all.
+
+        Snapshots are persistent history messages, so growth control matters:
+        only unfinished tasks are listed (completed ones fold into a count,
+        blockedBy keeps only still-unfinished dependencies), and an unchanged
+        snapshot is not re-injected while an identical one is still visible
+        after the latest summary — compaction drops old snapshots from the
+        window, which makes the visibility check false and re-injects.
+        """
+        if is_plan_active(self.run.state):
+            return ()
+        container = self.run.state.data.get(TASK_STATE_KEY)
+        items = container.get("items") if isinstance(container, dict) else None
+        tasks = [task for task in items.values() if isinstance(task, dict)] if isinstance(items, dict) else []
+        unfinished = [task for task in tasks if task.get("status") in ("pending", "in_progress")]
+        latest_snapshot = self._latest_visible_task_snapshot_text()
+        if not unfinished:
+            # Nothing left to work on. If an older snapshot still claims
+            # unfinished work, supersede it with a tombstone (the contract
+            # makes the model trust the latest reminder); with no snapshot in
+            # the window there is nothing to correct.
+            if latest_snapshot is None:
+                return ()
+            content = (
+                _TASK_SNAPSHOT_HEADER + "\nNo unfinished tasks remain — every previously listed "
+                "task is completed or removed. Disregard older task "
+                "snapshots."
+            )
+            if content in latest_snapshot:
+                return ()
+            return (SystemReminder(name="task_list", content=content, carry=False),)
+        status_by_id = {str(task.get("id")): task.get("status") for task in tasks}
+        lines = []
+        for task in unfinished:
+            # subject/owner/blockedBy are model tool arguments, often derived
+            # from user or external content — defuse reminder tags so the
+            # data cannot break out of the reminder envelope.
+            subject = sanitize_reminder_value(str(task.get("subject")))
+            owner = str(task.get("owner") or "")
+            owner_part = f" owner={sanitize_reminder_value(owner)}" if owner else ""
+            open_deps = [
+                sanitize_reminder_value(str(dep))
+                for dep in (task.get("blockedBy") or [])
+                if status_by_id.get(str(dep)) in ("pending", "in_progress")
+            ]
+            blocked = f" blockedBy={open_deps}" if open_deps else ""
+            lines.append(f"[{task.get('id')}] ({task.get('status')}) {subject}{owner_part}{blocked}")
+        completed_count = sum(1 for task in tasks if task.get("status") == "completed")
+        completed_line = f"\n({completed_count} completed task(s) not shown)" if completed_count else ""
+        content = (
+            _TASK_SNAPSHOT_HEADER
+            + "\n"
+            + "\n".join(lines)
+            + completed_line
+            + "\nAddress the user's latest message first, then keep working "
+            "through the unfinished tasks, updating each with task_update as "
+            "you go. Clean up tasks that are no longer relevant."
+        )
+        if latest_snapshot is not None and content in latest_snapshot:
+            return ()
+        return (SystemReminder(name="task_list", content=content, carry=False),)
+
+    def _latest_visible_task_snapshot_text(self) -> str | None:
+        """Message text of the most recent task snapshot after the latest summary.
+
+        Dedup compares against the MOST RECENT snapshot only, never any older
+        one: after a state revert (pending -> in_progress -> pending) an
+        any-match test would find the older twin, suppress the injection,
+        and leave the stale snapshot as the model's latest — which the
+        reminder contract tells the model to trust. Window-based, not
+        bookkeeping-based, on purpose: a remembered fingerprint would keep
+        skipping after a compaction dropped the old snapshot from the
+        window — the exact forgetting this provider fixes.
+        """
+        summary = self.history.latest_summary()
+        window = self.history.items_after(summary.id) if summary is not None else self.history.items()
+        latest_text: str | None = None
+        for item in window:
+            if item.kind != HistoryItemKind.MESSAGE or not item.metadata.system_reminder:
+                continue
+            text = llm_message_text(item.content)
+            if _TASK_SNAPSHOT_HEADER in text:
+                latest_text = text
+        return latest_text
+
+    def _append_system_reminders(self) -> None:
+        # Reminders are ordinary history messages appended right after the
+        # user message, so their position never moves across LLM calls
+        # (prompt-cache friendly). The metadata flag keeps them out of
+        # replay views and compaction transcripts; append_split_reminders
+        # separates turn-scoped directives from regenerable projections.
+        reminders = collect_system_reminders(self.system_reminder_providers)
+        if reminders:
+            append_split_reminders(self.history, reminders, HistoryMetadata(run_id=self.run.id))
+
     def begin_manual_compact(self) -> Run:
         self._cancel_pending_tool_calls_before_new_input(
             "manual /compact requested before pending tool execution completed"
         )
+        self.run.state.data.pop(COMPACT_COMPLETED_KEY, None)
         self.force_compact = False
         self.run.state.done = False
         clear_human_state(self.run.state)
@@ -414,27 +726,21 @@ class AgentRuntimeV2:
         return self.run
 
     def begin_plan_turn(self, user_input: str, *, attachments: Sequence[AttachmentInput] | None = None) -> Run:
-        self._cancel_pending_tool_calls_before_new_input()
-        self.clear_resume_graph()
-        self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
-        user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
-        self.history.append_message(
-            user_message,
-            metadata=HistoryMetadata(
-                node_id="plan_request",
-                run_id=self.run.id,
-                plan=True,
-                plan_internal=True,
-            ),
-        )
-        init_plan_state(self.run.state, user_input)
-        self.run.state.done = False
-        clear_human_state(self.run.state)
-        self.run.state.current_node = "plan_draft"
-        if self.force_compact:
-            self.run.state.data["force_compact"] = True
-            self.force_compact = False
-        return self.run
+        """User-initiated plan-mode entry: flip the flag, then an ordinary turn.
+
+        The user message is plain history — the context layer switches gate/llm
+        to the planner profile via the plan-mode flag, not via message
+        metadata.
+        """
+        activate_plan_mode(self.run.state, user_input, entered_by="user")
+        return self.begin_turn(user_input, attachments=attachments)
+
+    def exit_plan_mode(self) -> bool:
+        """Explicit user exit (bare ``/plan``). Returns False when not active."""
+        if not is_plan_active(self.run.state):
+            return False
+        deactivate_plan_mode(self.run.state)
+        return True
 
     def _cancel_pending_tool_calls_before_new_input(self, default_reason: str = _DEFAULT_CANCEL_REASON) -> str | None:
         # If a previous turn left unmatched tool_calls in pending state (e.g.
@@ -446,12 +752,14 @@ class AgentRuntimeV2:
         # history stays legal and the model can see why its plan was cut off.
         pending = list(self.run.state.pending_tool_calls)
         self.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
-        # New user input resets the agent-initiated plan-entry state: the
-        # per-turn limit flag, and any stale entry request an interrupted turn
-        # left behind (it would misroute the next tools batch into plan mode).
+        # New user input resets the per-turn agent plan-entry limit.
         clear_plan_entry_used(self.run.state)
-        clear_plan_entry_request(self.run.state)
         reason = self.run.state.data.pop(InterruptStateKey.CANCEL_REASON.value, None)
+        if reason or pending:
+            # Consumed by _interrupt_reminders at the next begin_turn. A
+            # recorded reason without pending calls is a stop mid-text; it
+            # still deserves the explanation.
+            self._interrupt_notice = (reason or default_reason, len(pending))
         if pending:
             self._record_canceled_tool_calls(pending, reason or default_reason, self._pending_tool_node_id())
             self.run.state.pending_tool_calls = []
@@ -498,8 +806,8 @@ class AgentRuntimeV2:
         return (
             not self.run.state.done
             and self.run.state.current_node is not None
+            and self.run.state.current_node not in REMOVED_PLAN_NODES
             and not is_waiting_for_human(self.run.state)
-            and self.run.state.data.get("plan", {}).get("status") != "canceled"
         )
 
     def is_resume_graph(self, graph_name: str) -> bool:
@@ -697,9 +1005,16 @@ class AgentRuntimeV2:
         if not result.applied:
             return result
         rollback_snapshot = replace(checkpoint.snapshot, updated_at=time.time())
-        self._restore_runtime_instructions(rollback_snapshot)
+        # Like resume, rollback re-resolves instructions instead of restoring
+        # the checkpoint's frozen bundle: a checkpoint may come from a previous
+        # session with a different effective tool mode, and restoring its
+        # bundle would reintroduce the sandbox/host misdescription load_run
+        # just fixed. Running after apply_rollback also means the re-read
+        # AGENTS.md reflects the restored workspace files.
+        self.refresh_runtime_instructions()
         self.run = restore_run(rollback_snapshot)
         self.history = self.run.history
+        self._reset_turn_notices()
         self.force_compact = False
         self.run_store.prune_rollback_history(checkpoint.run_id, from_sequence=checkpoint.sequence)
         self._prune_tool_outputs_after(checkpoint.run_id, created_after=checkpoint.created_at)
@@ -808,8 +1123,18 @@ class AgentRuntimeV2:
         snapshot = self.run_store.load(run_id)
         checkpoints = self.run_store.list_run_checkpoints(snapshot.run_id)
         snapshot = self._sync_loaded_snapshot_to_latest_rollback(snapshot, checkpoints)
-        self._restore_runtime_instructions(snapshot)
+        # Resume re-resolves instructions for the current host instead of
+        # restoring the snapshot's frozen bundle: the effective tool mode (and
+        # thus the sandbox/host guidance) comes from this process, and a frozen
+        # prompt could misdescribe the actual execution environment (e.g. a
+        # sandbox-mode run resumed on a backend-less host that degraded to
+        # host mode). The persisted bundle stays in the snapshot for audit.
+        self.refresh_runtime_instructions()
         self.run = restore_run(snapshot)
+        self._reset_turn_notices()
+        # Legacy snapshots may carry an active plan-review-loop state the
+        # collapsed runtime cannot resume; clear it instead of trusting it.
+        normalize_plan_state(self.run.state)
         self.history = self.run.history
         self.force_compact = False
         self.latest_run_used_workspace_fallback = False
@@ -866,14 +1191,17 @@ class AgentRuntimeV2:
         return self.instructions.layers if self.instructions is not None else ()
 
     def refresh_runtime_instructions(self) -> None:
-        """Explicitly re-resolve runtime instruction sources.
+        """Re-resolve runtime instruction sources from the current host state.
 
-        Runtime-owned instruction bundles are normally captured when a new run
-        starts, persisted with that run, and restored across resume so the LLM
-        system prompt prefix remains cache-friendly and reproducible. This
-        method is an explicit maintenance/debug boundary for rebuilding the full
-        bundle from the current workspace state. It does not re-scan skill
-        directories; that remains ``reload_skills``'s job.
+        Runtime-owned instruction bundles are captured when a new run starts
+        and stay stable across the run's ordinary turns (no per-turn refresh,
+        keeping the system prompt prefix cache-friendly). ``load_run`` and
+        ``rollback`` call this instead of restoring the snapshot's frozen
+        bundle so the prompt always describes this process's actual execution
+        environment — most importantly the effective tool mode and its
+        sandbox/host guidance — rather than the environment the run was
+        started under. It does not re-scan skill directories; that remains
+        ``reload_skills``'s job.
 
         No-op when the instruction bundle was supplied by the caller
         (``instructions=...``): that bundle is caller-owned and must not be
@@ -887,11 +1215,6 @@ class AgentRuntimeV2:
         if not self._runtime_owned_instructions:
             return None
         return self.instructions
-
-    def _restore_runtime_instructions(self, snapshot: RunSnapshot) -> None:
-        if not self._runtime_owned_instructions or snapshot.runtime_instructions is None:
-            return
-        self.instructions = snapshot.runtime_instructions
 
     def reload_skills(self) -> None:
         """Re-scan skill directories and refresh only the skill manifest layer.
@@ -922,6 +1245,7 @@ class AgentRuntimeV2:
             workspaces=workspaces,
             minimal_env=self.minimal_env,
             env_allow=self.env_allow,
+            sandbox_writable=self.sandbox_writable,
             execution_tools_enabled=self._execution_tools_enabled(),
             memory_root=self._memory_root_path() if self.memory_enabled else None,
             current_project_memory_uri=(
@@ -932,9 +1256,9 @@ class AgentRuntimeV2:
         manifest = skill_manifest_instruction(self.skill_registry.descriptors())
         if manifest is not None:
             sources = (*sources, manifest)
-        # Filesystem read, git, task tools, and ask_user_question are available
-        # to the planner, so their guidance is injected alongside the skill
-        # manifest. Filesystem write, shell, and web guidance is react-only —
+        # Filesystem read, git, and ask_user_question are available to the
+        # planner, so their guidance is injected alongside the skill manifest.
+        # Filesystem write, shell, web, and task-tool guidance is react-only —
         # those tools/actions are denied in plan mode — and is appended to the
         # react context in build_context_builders.
         sources = (*sources, *shared_first_party_tool_instruction_sources())
@@ -1012,6 +1336,10 @@ class AgentRuntimeV2:
         roots = [str(builtin_skills_root()), str(self._skills_root_path())]
         if self.tool_output_store is not None:
             roots.append(str(self.tool_output_store.output_dir(self.run.id)))
+        # The plan file is readable by real path but writable only through the
+        # plan-mode tools — write_file/update_file at the bare path is refused
+        # here, matching the read-only austere://plans/ resource handler.
+        roots.append(str(self.plan_file_store.plan_dir(self.run.id)))
         return roots
 
     def _snapshot_metadata(self) -> GraphMetadata:
@@ -1075,6 +1403,40 @@ class AgentRuntimeV2:
             self.run.state.done = True
         for record in unknown_records:
             self._record_unknown_tool_event(record)
+        # A repeat load of the same stale snapshot (a crash before the first
+        # post-load save, or simply load-quit-load without a turn) finds the
+        # records already marked UNKNOWN_AFTER_CRASH: mark_ returns nothing
+        # and they arrive through the restored path instead. They still carry
+        # an unknown outcome and need the verify-before-retry notice, so fold
+        # them back into the unknown set (deduped against the fresh marks).
+        unknown_ids = {record.invocation_id for record in unknown_records}
+        notice_unknown = list(unknown_records) + [
+            record
+            for record in recovered_records
+            if record.status is ToolInvocationStatus.UNKNOWN_AFTER_CRASH and record.invocation_id not in unknown_ids
+        ]
+        restored_records = [
+            record for record in recovered_records if record.status is not ToolInvocationStatus.UNKNOWN_AFTER_CRASH
+        ]
+        if notice_unknown or restored_records:
+            notice = _recovery_notice_content(notice_unknown, restored_records)
+            if self.run.state.pending_tool_calls:
+                # Remaining same-batch calls execute on a direct resume and
+                # their observations must chain to the assistant tool_calls
+                # message — a user-role reminder cannot legally sit in
+                # between. Stash it instead: the engine's tool-reminder
+                # channel appends it after that batch lands
+                # (_recovery_tool_reminders), or begin_turn drains it if the
+                # user redirects with a new message first.
+                self._recovery_notice = notice
+            else:
+                # Batch closed: append now so a direct resume (which never
+                # passes through begin_turn) still puts the warning in front
+                # of the next LLM call.
+                self.run.history.append_message(
+                    system_reminder_message([SystemReminder(name="crash_recovery", content=notice)]),
+                    metadata=HistoryMetadata(run_id=self.run.id, system_reminder=True),
+                )
 
     def _append_journal_observation_if_missing(self, record: ToolInvocationRecord) -> bool:
         if record.result is None or self._has_tool_observation_for_record(record):
@@ -1130,13 +1492,14 @@ class AgentRuntimeV2:
     def _apply_recovered_batch_controls(self, terminal_records: list[ToolInvocationRecord]) -> tuple[set[str], bool]:
         """Replay journal batch/graph controls for terminal records on resume.
 
-        Covers both terminal shapes that stop a batch on the live path: denied
-        results (policy/approval/user-question) and non-denied results that
+        Covers the terminal shapes that stop a batch on the live path: denied
+        results (policy/approval/user-question), non-denied results that
         recorded ``continue_batch=False`` (``ToolResult.stop_batch`` on an ok
-        or error result, e.g. ``enter_plan_mode``). Without the latter, a
-        crash between the journal write and the node-boundary autosave would
-        resume the remaining same-batch calls that the live path had promised
-        to cancel.
+        or error result, e.g. ``enter_plan_mode``), and canceled records
+        (a user/runtime stop mid-batch, whose live path cancels the remaining
+        calls without journaling them). Without these, a crash between the
+        journal write and the node-boundary autosave would resume the
+        remaining same-batch calls that the live path had promised to cancel.
         """
 
         skipped_call_ids: set[str] = set()
@@ -1153,23 +1516,70 @@ class AgentRuntimeV2:
                 and record.result is not None
                 and record.result.status != "denied"
             ):
-                if record.tool_name == ENTER_PLAN_MODE_TOOL and record.result.status == "ok":
-                    # enter_plan_mode only mutated in-memory state; a crash
-                    # before the next node-boundary autosave loses the entry
-                    # request while journal and history keep the successful
-                    # "Entering plan mode" result. Rebuild it from the journal
-                    # so resume still routes into plan_enter.
-                    task = record.arguments.get("task")
-                    if isinstance(task, str) and task.strip() and request_plan_entry(self.run.state, task.strip()):
-                        mark_plan_entry_used(self.run.state)
+                if record.result.status == "ok":
+                    # The enter/exit tools only mutate in-memory state; a crash
+                    # between the journal write and the next node-boundary
+                    # autosave loses the flag flip while journal and history
+                    # keep the successful result. Replay it symmetrically so a
+                    # resumed run agrees with what the model was told.
+                    # write_plan/update_plan need no replay: their effect is
+                    # the on-disk plan file, which survives the crash itself.
+                    if record.tool_name == ENTER_PLAN_MODE_TOOL:
+                        task = record.arguments.get("task")
+                        if isinstance(task, str) and task.strip():
+                            activate_plan_mode(self.run.state, task.strip(), entered_by="agent")
+                            mark_plan_entry_used(self.run.state)
+                    elif record.tool_name == EXIT_PLAN_MODE_TOOL:
+                        deactivate_plan_mode(self.run.state)
                 remaining = self._pending_calls_after_record(pending, record)
                 for call in remaining:
                     if call.id in terminal_call_ids or call.id in skipped_call_ids:
                         continue
-                    self._record_batch_stopped_call(call, record.node_id, record.tool_name)
+                    self._record_batch_stopped_call(
+                        call, record.node_id, f"'{record.tool_name}' stopped the tool batch"
+                    )
                     skipped_call_ids.add(call.id)
+                if record.result.status == "ok" and record.tool_name == EXIT_PLAN_MODE_TOOL:
+                    # The live path injects the execution reminder through the
+                    # engine's tool-reminder hook; a crash that lost the batch
+                    # loses the reminder with it. This branch only runs when
+                    # the observation had to be restored from the journal, so
+                    # re-injecting here never duplicates a live reminder. The
+                    # approved file name travels on the exit result's data —
+                    # the in-memory session pointer may not have survived a
+                    # same-batch write_plan + exit crash window.
+                    # Same reminders the live path produces through the
+                    # engine's tool-reminder hook (_plan_approval_reminders +
+                    # _plan_exit_task_reminders), packaged by the same carry
+                    # split — plan mode was deactivated just above, so the
+                    # task provider generates normally and its dedup makes
+                    # the snapshot a no-op when one is still visible.
+                    append_split_reminders(
+                        self.run.history,
+                        [
+                            *self._plan_approval_reminder_content(_approved_file_from_result(record.result)),
+                            *self._task_reminders(),
+                        ],
+                        HistoryMetadata(run_id=self.run.id, node_id=record.node_id),
+                    )
                 if record.continue_graph is False:
                     stop_graph = True
+                break
+            if record.status is ToolInvocationStatus.CANCELED:
+                # A canceled record is a user/runtime stop mid-batch: the live
+                # path cancels the remaining calls (_cancel_remaining) without
+                # journaling them, so replay that as a batch stop. Never
+                # stop_graph — a user stop leaves the run resumable, not done.
+                reason = ""
+                if record.result is not None and record.result.termination is not None:
+                    reason = record.result.termination.reason
+                reason = reason or "the tool batch was stopped by a user stop"
+                remaining = self._pending_calls_after_record(pending, record)
+                for call in remaining:
+                    if call.id in terminal_call_ids or call.id in skipped_call_ids:
+                        continue
+                    self._record_batch_stopped_call(call, record.node_id, reason)
+                    skipped_call_ids.add(call.id)
                 break
             if record.status != ToolInvocationStatus.DENIED:
                 continue
@@ -1231,14 +1641,13 @@ class AgentRuntimeV2:
             metadata=self._pending_tool_metadata(node_id).merge(HistoryMetadata(recovered_from_journal=True)),
         )
 
-    def _record_batch_stopped_call(self, call: ToolCall, node_id: str, stopping_tool: str) -> None:
+    def _record_batch_stopped_call(self, call: ToolCall, node_id: str, reason: str) -> None:
         """Mirror of ToolNode's live-path cancellation for a recovered batch stop."""
 
         try:
             arguments = json.loads(call.arguments or "{}")
         except json.JSONDecodeError:
             arguments = {"_raw": call.arguments}
-        reason = f"'{stopping_tool}' stopped the tool batch"
         observation = ToolObservation(
             tool_call_id=call.id,
             tool_name=call.name,
@@ -1286,6 +1695,12 @@ class AgentRuntimeV2:
             payload={
                 "name": record.tool_name,
                 "tool_call_id": record.tool_call_id,
+                # Only the minimal identifier (target file / command) — enough for
+                # recovery to name which file may be partially written, the single
+                # most important audit fact. This event is durable, and the full
+                # arguments (write content, replacement strings) already live in
+                # the invocation journal; copying them here would bloat the store.
+                "arguments": _unknown_event_arguments(record.arguments),
                 "risk": record.risk.value if record.risk is not None else "",
                 "reason": "tool may have executed, but the result was not persisted before the crash",
             },
@@ -1295,9 +1710,10 @@ class AgentRuntimeV2:
     def _react_execution_instruction_layers(self) -> tuple[PromptLayer, ...]:
         """Instruction layers for tools only available in the react execution path.
 
-        Filesystem writes, shell, and web tools are denied in plan mode, so
-        their usage guidance must stay out of the shared ``instruction_layers``
-        (which the planner receives) and be appended to the react context only.
+        Filesystem writes, shell, web, and task tools are denied in plan mode,
+        so their usage guidance must stay out of the shared
+        ``instruction_layers`` (which the planner receives) and be appended to
+        the react context only.
         The enter_plan_mode guidance follows the same rule: the planner never
         sees that tool, and it is only injected when the tool is registered.
         Skipped for caller-owned instruction bundles, matching runtime-owned
@@ -1310,15 +1726,41 @@ class AgentRuntimeV2:
             sources.append(plan_mode_tool_instruction())
         return tuple(source.to_prompt_layer() for source in sources)
 
-    def build_context_builders(self) -> tuple[AdaptiveHistoryBuilder, AdaptiveHistoryBuilder]:
+    def _plan_mode_instruction_layers(self) -> tuple[PromptLayer, ...]:
+        """Plan-mode-only guidance (the exit_plan_mode contract).
+
+        Follows the react-execution-layer ownership rule: skipped for
+        caller-owned instruction bundles."""
+        if not self._runtime_owned_instructions:
+            return ()
+        return (exit_plan_mode_instruction().to_prompt_layer(),)
+
+    def build_context_builders(self) -> tuple[ContextBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()
-        llm_context = AdaptiveHistoryBuilder(
+        # The plan-mode-only tools (write_plan/update_plan/exit_plan_mode) are
+        # registered with the provider (plan mode must always have its drafting
+        # surface and its exit) but only the plan-mode surface may list them.
+        react_tools = [tool for tool in self.executor.llm_tools() if tool.name not in PLAN_MODE_ONLY_TOOLS]
+        react_context = AdaptiveHistoryBuilder(
             token_budget=self.token_budget,
             token_counter=counter,
             compact_threshold=self.compact_threshold,
             prompt_profile=react_profile(),
             instruction_layers=(*self.instruction_layers, *self._react_execution_instruction_layers()),
-            tools=self.executor.llm_tools(),
+            tools=react_tools,
+        )
+        plan_context = AdaptiveHistoryBuilder(
+            token_budget=self.token_budget,
+            token_counter=counter,
+            compact_threshold=self.compact_threshold,
+            prompt_profile=planner_profile(),
+            instruction_layers=(*self.instruction_layers, *self._plan_mode_instruction_layers()),
+            tools=planner_llm_tools(self.executor.provider),
+        )
+        llm_context = PlanModeSwitchBuilder(
+            lambda: is_plan_active(self.run.state),
+            plan=plan_context,
+            react=react_context,
         )
         compact_context = AdaptiveHistoryBuilder(
             token_budget=self.token_budget,
@@ -1327,6 +1769,49 @@ class AgentRuntimeV2:
             prompt_profile=compact_profile(),
         )
         return llm_context, compact_context
+
+
+def _approved_file_from_result(result: ToolResult | None) -> str:
+    data = result.data if result is not None else None
+    name = data.get("approved_file") if isinstance(data, dict) else ""
+    return name if isinstance(name, str) else ""
+
+
+def _recovery_notice_content(
+    unknown_records: list[ToolInvocationRecord],
+    restored_records: list[ToolInvocationRecord],
+) -> str:
+    parts = ["This run was restored after an unexpected shutdown."]
+    if unknown_records:
+        names = ", ".join(sorted({record.tool_name for record in unknown_records}))
+        count = len(unknown_records)
+        calls = "call has an unknown outcome" if count == 1 else "calls have unknown outcomes"
+        parts.append(
+            f"{count} tool {calls} ({names}): each may or may not have "
+            "executed, so verify the actual state (e.g. git_status, "
+            "read_file) before retrying them or building on their results."
+        )
+    if restored_records:
+        count = len(restored_records)
+        results = "result was" if count == 1 else "results were"
+        parts.append(f"{count} tool {results} restored from the invocation journal and can be trusted.")
+    return " ".join(parts)
+
+
+def _unknown_event_arguments(arguments: dict) -> dict:
+    """Minimal identifying args for the durable unknown-after-crash event.
+
+    Returns only the target file or a normalized/truncated command — never the
+    large payloads (write ``content``, ``old_string``/``new_string``) that
+    already live in the invocation journal. Keeps the persisted event small.
+    """
+    file_path = arguments.get("file_path")
+    if isinstance(file_path, str) and file_path:
+        return {"file_path": file_path}
+    command = arguments.get("command")
+    if isinstance(command, str) and command.strip():
+        return {"command": " ".join(command.split())[:80]}
+    return {}
 
 
 def _snapshot_message_text(content: dict) -> str:

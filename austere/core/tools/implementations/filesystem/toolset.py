@@ -1,19 +1,21 @@
 """
 First-party filesystem tool implementation.
 
-Two modes:
-  sandbox (default): Relative paths only, rooted in a private temp directory.
-  host: Paths restricted to --workspace directories.
+Both tool modes scope paths to the --workspace directories; relative paths
+resolve against the first workspace root. The OS-level sandbox in sandbox
+mode applies to shell command execution, not to these in-process tools.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from austere.core.resources import AustereResourceResolver
 from austere.core.tools.contracts.preview import ToolPreflight, ToolPreview
+from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.contracts.result import ToolResult
+from austere.core.tools.implementations.filesystem.paths import is_git_metadata_path, is_path_in_scope
 from austere.core.tools.implementations.filesystem.reads import file_info, list_directory, read_file
 from austere.core.tools.implementations.filesystem.search import find_files, grep, ripgrep
 from austere.core.tools.implementations.filesystem.state import (
@@ -22,16 +24,12 @@ from austere.core.tools.implementations.filesystem.state import (
     _state_var,
 )
 from austere.core.tools.implementations.filesystem.state import (
-    cleanup as cleanup,
-)
-from austere.core.tools.implementations.filesystem.state import (
     configure as configure,
 )
 from austere.core.tools.implementations.filesystem.writes import (
     preflight_update,
     preflight_write,
     preview_update,
-    preview_update_file,
     preview_write,
     update_file,
     write_file,
@@ -69,6 +67,59 @@ class FilesystemToolset:
         finally:
             _state_var.reset(token)
 
+    def resolve_out_of_scope_risk(self, arguments: dict[str, Any]) -> RiskLevel | None:
+        """Escalate an out-of-scope (outside every workspace root) read or write
+        to DANGEROUS so it needs manual approval; in-scope access falls back to
+        the tool's static risk (None). Both reads and writes are gated: an
+        out-of-scope read (READS_FS) would otherwise auto-approve in fs_auto and
+        exfiltrate arbitrary files. Runs in the executor's risk-resolution step,
+        outside the `_call` contextvar binding, so it checks this toolset's own
+        state directly and never raises.
+
+        NOTE: DANGEROUS is still auto-approved in the `auto` approval mode (like
+        every non-USER_INPUT risk), so `auto` executes out-of-scope fs access
+        without a prompt — consistent with `auto` meaning "trust everything"
+        (bash can already write anywhere there). manual/fs_auto/fs_auto_safety
+        all require an explicit human approval for out-of-scope access.
+
+        Write tools use `resolve_write_risk` instead, which adds a git-metadata
+        check on top of this one."""
+        target = self._risk_target(arguments)
+        if target is None:
+            return None
+        if is_path_in_scope(target, self._state):
+            return None
+        return RiskLevel.DANGEROUS
+
+    def resolve_write_risk(self, arguments: dict[str, Any]) -> RiskLevel | None:
+        """Risk resolver for write_file/update_file: out-of-scope escalation
+        plus DANGEROUS for targets inside git metadata (`.git` path segment).
+
+        A first-party write into `.git` (hooks, config, refs) would otherwise
+        auto-approve under fs_auto/fs_auto_safety and plant code the HOST
+        executes on the user's next git invocation — the same vector the shell
+        sandbox closes at the OS layer. Sibling of (not a change to)
+        `resolve_out_of_scope_risk` so reads of `.git/config` keep their static
+        READS_FS risk. Mode-independent: filesystem tools never run inside the
+        OS sandbox, and a `.git` write merits a human look in host mode too.
+        `auto` still auto-approves, consistent with out-of-scope semantics."""
+        risk = self.resolve_out_of_scope_risk(arguments)
+        if risk is not None:
+            return risk
+        target = self._risk_target(arguments)
+        if target is not None and is_git_metadata_path(target, self._state):
+            return RiskLevel.DANGEROUS
+        return None
+
+    @staticmethod
+    def _risk_target(arguments: dict[str, Any]) -> str | None:
+        target = arguments.get("file_path")
+        if not isinstance(target, str) or not target:
+            target = arguments.get("path")
+        if not isinstance(target, str) or not target:
+            return None
+        return target
+
     def find_files(
         self,
         path: str = ".",
@@ -105,21 +156,6 @@ class FilesystemToolset:
     ) -> str | ToolResult:
         return self._call(
             update_file,
-            file_path=file_path,
-            old_string=old_string,
-            new_string=new_string,
-            replace_all=replace_all,
-        )
-
-    def preview_update_file(
-        self,
-        file_path: str,
-        old_string: str,
-        new_string: str,
-        replace_all: bool = False,
-    ) -> str:
-        return self._call(
-            preview_update_file,
             file_path=file_path,
             old_string=old_string,
             new_string=new_string,

@@ -23,6 +23,10 @@ class ToolInvocation:
     # Transient, approval-only: the provider's read-only preview of a mutating
     # call. Attached by ToolExecutor before the approval prompt; never persisted.
     preview: ToolPreview | None = None
+    # Transient, approval-only: whether this specific first-party bash/shell
+    # call will actually run inside the OS sandbox. None for unrelated tools or
+    # unknown execution providers. Attached by ToolExecutor; never persisted.
+    execution_sandboxed: bool | None = None
     # Transient, approval-only: the LLM safety-review verdict for execution
     # commands in fs_auto_safety mode. Attached by ToolExecutor before the
     # approval prompt; never persisted.

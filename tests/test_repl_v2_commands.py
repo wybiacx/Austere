@@ -7,7 +7,12 @@ import time
 import pytest
 
 from austere.app import repl as repl_module
-from austere.app.attachments import MAX_IMAGE_ATTACHMENT_BYTES, ingest_user_attachments
+from austere.app.attachments import (
+    MAX_IMAGE_ATTACHMENT_BYTES,
+    AttachmentSpec,
+    PromptSubmission,
+    ingest_user_attachments,
+)
 from austere.app.repl import (
     _format_repl_error,
     _parse_attach_path_arg,
@@ -198,6 +203,11 @@ class RecordingReplUI:
     async def wait_for_stop_signal(self) -> StopSignal:
         await asyncio.Future()
 
+    async def read_submission(self, *, allow_rollback_shortcut: bool = False) -> PromptSubmission:
+        # Default bridge mirroring TerminalAdapter's fallback path: subclasses
+        # implementing read_prompt get plain-text submissions for free.
+        return PromptSubmission(text=await self.read_prompt(allow_rollback_shortcut=allow_rollback_shortcut))
+
 
 class SelectingReplUI(RecordingReplUI):
     def __init__(self, selected_run_id: str | None):
@@ -271,6 +281,17 @@ class SinglePromptReplUI(RecordingReplUI):
     async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False) -> str:
         self.rollback_shortcut_flags.append(allow_rollback_shortcut)
         return self.answer
+
+
+class SubmissionReplUI(RecordingReplUI):
+    """Feeds whole submissions (text + attachments), like the Ctrl+V paste path."""
+
+    def __init__(self, submissions: list[PromptSubmission]):
+        super().__init__()
+        self.submissions = list(submissions)
+
+    async def read_submission(self, *, allow_rollback_shortcut: bool = False) -> PromptSubmission:
+        return self.submissions.pop(0) if self.submissions else PromptSubmission(text="/exit")
 
 
 def _record_created_file_mutation(tmp_path, runtime: AgentRuntimeV2, checkpoint_id: str, content: str):
@@ -519,6 +540,154 @@ async def test_repl_sends_pending_attachment_with_next_prompt(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_repl_submission_attachments_ride_their_own_message(tmp_path):
+    runtime = _runtime(tmp_path)
+    llm = CaptureMessagesLLM()
+    runtime.model_router = SingleModelRouter(llm)
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    spec = AttachmentSpec(data=b"png bytes", mime_type="image/png", name="clipboard-image-1.png")
+    frontend = SubmissionReplUI(
+        [
+            PromptSubmission(text="describe [image #1]", attachments=(spec,)),
+            PromptSubmission(text="/exit"),
+        ]
+    )
+
+    await repl_module.repl_v2(_session(runtime), frontend)
+
+    image_blocks = [block for block in llm.messages[-1].content if isinstance(block, ImageBlock)]
+    assert image_blocks[0].source == "base64"
+    assert image_blocks[0].mime_type == "image/png"
+    assert not frontend.error_messages
+
+
+@pytest.mark.asyncio
+async def test_repl_submission_attachments_do_not_leak_through_commands(tmp_path):
+    # A paste bound to a command that sends no message (/approval, /help, a
+    # typo, …) must be discarded with a notice — never silently forwarded to
+    # the NEXT message.
+    runtime = _runtime(tmp_path)
+    llm = CaptureMessagesLLM()
+    runtime.model_router = SingleModelRouter(llm)
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    spec = AttachmentSpec(data=b"png bytes", mime_type="image/png", name="clipboard-image-1.png")
+    frontend = SubmissionReplUI(
+        [
+            PromptSubmission(text="/approval", attachments=(spec,)),
+            PromptSubmission(text="describe it"),
+            PromptSubmission(text="/exit"),
+        ]
+    )
+
+    await repl_module.repl_v2(_session(runtime), frontend)
+
+    image_blocks = [block for block in llm.messages[-1].content if isinstance(block, ImageBlock)]
+    assert image_blocks == []
+    assert any("discarded 1 pasted attachment" in message for message in frontend.info_messages)
+
+
+@pytest.mark.asyncio
+async def test_repl_ingest_failure_discards_pasted_attachment(tmp_path):
+    # A pasted file reference deleted before submit fails ingestion BEFORE the
+    # user message enters history. The pasted spec must be reclaimed: the next
+    # message goes out clean instead of silently carrying (or re-failing on)
+    # the previous submission's attachment.
+    runtime = _runtime(tmp_path)
+    llm = CaptureMessagesLLM()
+    runtime.model_router = SingleModelRouter(llm)
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+    spec = AttachmentSpec(path=image_path, kind="image", mime_type="image/png")
+    image_path.unlink()  # gone by the time begin_turn ingests it
+    frontend = SubmissionReplUI(
+        [
+            PromptSubmission(text="describe [image #1]", attachments=(spec,)),
+            PromptSubmission(text="plain follow-up"),
+            PromptSubmission(text="/exit"),
+        ]
+    )
+
+    await repl_module.repl_v2(_session(runtime), frontend)
+
+    assert any("attachment not found" in message for message in frontend.error_messages)
+    assert any("discarded 1 pasted attachment" in message for message in frontend.info_messages)
+    # The follow-up went through and carried no image anywhere in its context.
+    assert llm.messages
+    assert all(not isinstance(block, ImageBlock) for message in llm.messages for block in message.content)
+
+
+@pytest.mark.asyncio
+async def test_repl_attach_queue_retained_after_ingest_failure(tmp_path):
+    # Contrast: /attach specs belong to no submission — they keep the old
+    # retry-until-sent semantics, failing again on the next attempt instead of
+    # being reclaimed.
+    runtime = _runtime(tmp_path)
+    llm = CaptureMessagesLLM()
+    runtime.model_router = SingleModelRouter(llm)
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+
+    class DeletingReplUI(PromptingReplUI):
+        async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False) -> str:
+            text = await super().read_prompt(label, allow_rollback_shortcut=allow_rollback_shortcut)
+            if text == "first try":
+                image_path.unlink(missing_ok=True)
+            return text
+
+    frontend = DeletingReplUI([f"/attach {image_path}", "first try", "second try", "/exit"])
+
+    await repl_module.repl_v2(_session(runtime), frontend)
+
+    assert sum("attachment not found" in message for message in frontend.error_messages) == 2
+    assert not any("discarded" in message for message in frontend.info_messages)
+
+
+@pytest.mark.asyncio
+async def test_repl_attach_pending_survives_intervening_command(tmp_path):
+    # /attach keeps its old semantics: the queued spec belongs to no specific
+    # submission, so the reclaim must not touch it across command detours.
+    runtime = _runtime(tmp_path)
+    llm = CaptureMessagesLLM()
+    runtime.model_router = SingleModelRouter(llm)
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    image_path = tmp_path / "image.png"
+    image_path.write_bytes(b"png bytes")
+    frontend = PromptingReplUI([f"/attach {image_path}", "/approval", "describe it", "/exit"])
+
+    await repl_module.repl_v2(_session(runtime), frontend)
+
+    image_blocks = [block for block in llm.messages[-1].content if isinstance(block, ImageBlock)]
+    assert image_blocks and image_blocks[0].source == "base64"
+    assert not any("discarded" in message for message in frontend.info_messages)
+
+
+@pytest.mark.asyncio
+async def test_repl_submission_attachments_reach_plan_command(monkeypatch, tmp_path):
+    runtime = _runtime(tmp_path)
+    captured: dict[str, object] = {}
+
+    async def fake_submit_plan(self, task, *, attachments=None):
+        self.runtime.begin_plan_turn(task, attachments=attachments)
+        captured["attachments"] = attachments
+        return SessionCommandResult("ok", run=self.runtime.run)
+
+    monkeypatch.setattr(AgentSession, "submit_plan", fake_submit_plan)
+    spec = AttachmentSpec(data=b"png bytes", mime_type="image/png", name="clipboard-image-1.png")
+    frontend = SubmissionReplUI(
+        [
+            PromptSubmission(text="/plan describe [image #1]", attachments=(spec,)),
+            PromptSubmission(text="/exit"),
+        ]
+    )
+
+    await repl_module.repl_v2(_session(runtime), frontend)
+
+    assert captured["attachments"] == (spec,)
+
+
+@pytest.mark.asyncio
 async def test_manual_compact_transcript_uses_attachment_summary_not_payload(tmp_path):
     runtime = _runtime(tmp_path)
     llm = CompactOnlyLLM()
@@ -728,7 +897,10 @@ async def test_compact_command_runs_immediately_and_waits_for_human(tmp_path):
 
     await _handle_command("/compact", runtime, frontend)
 
-    assert _message_texts(runtime.history) == ["existing request"]
+    texts = _message_texts(runtime.history)
+    # The engine appends its compaction notice behind the summary.
+    assert texts[0] == "existing request"
+    assert len(texts) == 2 and "not a transcript" in texts[1]
     assert [item.content for item in runtime.history.items(kind=HistoryItemKind.SUMMARY)] == ["manual compacted"]
     assert [step.node_id for step in runtime.run.state.steps] == ["compact", "human"]
     assert runtime.run.state.current_node == "human"
@@ -736,6 +908,25 @@ async def test_compact_command_runs_immediately_and_waits_for_human(tmp_path):
     assert llm.modes == ["compact"]
     assert runtime.is_resume_graph(MANUAL_COMPACT_GRAPH) is False
     assert "conversation compacted." in frontend.info_messages
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_completion_flag_cleared_by_next_user_turn(tmp_path):
+    from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
+
+    runtime = _runtime(tmp_path)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "existing request"}))
+    _install_compact_llm(runtime, CompactOnlyLLM("manual compacted"))
+
+    await _handle_command("/compact", runtime, RecordingReplUI())
+
+    # The manual compact graph has no gate to consume the completion flag.
+    assert runtime.run.state.data.get(COMPACT_COMPLETED_KEY) is True
+
+    # New user input brings new compactable material; a lingering flag would
+    # make the gate skip a needed compaction and ship the oversized context.
+    runtime.begin_turn("huge new message")
+    assert COMPACT_COMPLETED_KEY not in runtime.run.state.data
 
 
 @pytest.mark.asyncio

@@ -23,6 +23,7 @@ from austere.core.prompts.catalog import (
     REACT_TOOL_USE_PROMPT,
     REACT_TRUTH_AND_CONTEXT_PROMPT,
     ROLE_PROMPT,
+    SYSTEM_REMINDER_CONTRACT_PROMPT,
 )
 from austere.core.prompts.model import PromptLayer, PromptProfile
 from austere.core.prompts.profiles import compact_profile, planner_profile, react_profile
@@ -31,6 +32,7 @@ from austere.core.tools.implementations.filesystem import (
     filesystem_write_instruction,
 )
 from austere.core.tools.implementations.git import git_tools_instruction
+from austere.core.tools.implementations.plan_mode import exit_plan_mode_instruction
 from austere.core.tools.implementations.shell import shell_execution_instruction
 from austere.core.tools.implementations.user_question import ask_user_question_instruction
 from austere.core.tools.implementations.web import web_tools_instruction
@@ -100,6 +102,11 @@ def test_react_profile_includes_concrete_communication_guidance():
     assert "lead with the conclusion" in rendered
     assert "changes what the user decides" in rendered
     assert "structured report only when the user asks" in rendered
+    assert "Prefer plain language and simple formatting" in rendered
+    assert "technical terms only when" in rendered
+    assert "they improve precision" in rendered
+    assert "headings, lists, or tables only when they" in rendered
+    assert "materially improve readability" in rendered
     assert "complete, readable sentences" in rendered
     assert "colon into a tool call" in rendered
     assert "Before the first tool call" in rendered
@@ -192,7 +199,6 @@ def test_filesystem_write_instruction_includes_expected_guidance():
     assert "Filesystem write guidance" in content
     assert "write_file" in content
     assert "update_file" in content
-    assert "preview_update_file" in content
     assert "echo >" in content
     assert "heredocs" in content
     assert "`austere://memory/...`, use Markdown `.md` files" in content
@@ -310,6 +316,7 @@ def test_react_profile_keeps_split_layer_order_available():
         "react.communication",
         "react.intent_handling",
         "react.truth_and_context",
+        "react.system_reminders",
         "react.tool_use",
         "react.execution",
         "react.engineering_workflow",
@@ -324,6 +331,7 @@ def test_react_profile_keeps_split_layer_order_available():
         ("system", REACT_COMMUNICATION_PROMPT),
         ("system", REACT_INTENT_HANDLING_PROMPT),
         ("system", REACT_TRUTH_AND_CONTEXT_PROMPT),
+        ("system", SYSTEM_REMINDER_CONTRACT_PROMPT),
         ("system", REACT_TOOL_USE_PROMPT),
         ("system", REACT_EXECUTION_PROMPT),
         ("system", REACT_ENGINEERING_WORKFLOW_PROMPT),
@@ -351,6 +359,7 @@ def test_prompt_assembler_orders_extra_layers_with_profile_layers():
         "react.communication",
         "react.intent_handling",
         "react.truth_and_context",
+        "react.system_reminders",
         "react.tool_use",
         "react.execution",
         "react.engineering_workflow",
@@ -398,7 +407,8 @@ def test_compact_profile_renders_system_then_task_message():
     ]
     rendered = "\n".join(llm_text(message) for message in messages)
     assert "plain Markdown" in rendered
-    assert "Do NOT use XML" in rendered
+    assert "<summary></summary>" in rendered
+    assert "DATA, not a conversation with you" in rendered
     assert "dense but complete" in rendered
     assert "Preserve continuity over brevity" in rendered
     assert "Modified files" in rendered
@@ -414,7 +424,6 @@ def test_compact_profile_renders_system_then_task_message():
     assert "Never preserve secrets" in rendered
     assert "lengths, prefixes, suffixes" in rendered
     assert "present, missing, configured, or not configured" in rendered
-    assert "<summary>" not in rendered
 
 
 def test_planner_profile_does_not_include_react_system_prompt():
@@ -463,18 +472,46 @@ def test_planner_profile_requires_executable_markdown_plan_structure():
 
     assert "unstated design decisions" in rendered
     assert "executable Markdown plan" in rendered
-    assert "output only the Markdown plan itself" in rendered
-    assert "wrap it in JSON" in rendered
+    # The plan travels through this session's named plan file, not an
+    # exit_plan_mode argument; the detailed file/review workflow lives in the
+    # plan-mode instruction layer, the prompt keeps only the pointer.
+    assert "austere://plans/" in rendered
+    assert "`write_plan`" in rendered
+    assert "`update_plan`" in rendered
+    assert "calling `exit_plan_mode`" in rendered
+    assert "plan-mode tool guidance" in rendered
+    assert "`plan` argument" not in rendered
+    # The generic denied-call rule must not swallow the exit denial loop.
+    assert "reviewer feedback" in rendered
+    assert "revise the\n  plan file and submit again" in rendered
     assert "Context, Implementation, Verification, and" in rendered
     assert "Risks / Assumptions" in rendered
+    # Section names must not force English headings on non-English requests.
+    assert "equivalents in the conversation language" in rendered
     assert "recommended approach" in rendered
     assert "alternative only when" in rendered
     assert "key files, modules, or subsystems" in rendered
     assert "project patterns" in rendered
     assert "end-to-end verification" in rendered
+    assert "submitting a filler plan" in rendered
     assert '"decision":"draft"' not in rendered
     assert '"questions":[]' not in rendered
     assert "Planner output was not a valid structured decision" not in rendered
+
+
+def test_planner_profile_includes_truth_secrets_and_tool_discipline():
+    messages = PromptAssembler(planner_profile()).render_profile_messages()
+    rendered = llm_text(messages[0])
+
+    # Shared with the react profile so plan mode keeps the same red lines
+    # while it inspects files and drafts a persisted plan document.
+    assert "Truth and context:" in rendered
+    assert "Never fabricate tool results" in rendered
+    assert "tool output contradicts prior assumptions" in rendered
+    assert "Never reveal secrets" in rendered
+    assert "encoded forms, or partially redacted values" in rendered
+    assert "read-only calls in parallel" in rendered
+    assert "change approach instead of repeating the same call" in rendered
 
 
 def test_shell_execution_instruction_includes_expected_guidance():
@@ -549,6 +586,29 @@ def test_web_tools_instruction_includes_expected_guidance():
     assert "timezone from the environment" in content
     assert source.name == "web_tools"
     assert source.priority == 62
+
+
+def test_exit_plan_mode_instruction_includes_workflow_contract():
+    source = exit_plan_mode_instruction()
+    content = source.content
+
+    # The instruction layer is the single home of the plan-file/review
+    # workflow; the planner system prompt keeps only a pointer to it.
+    assert "You are in plan mode" in content
+    assert "write_plan" in content
+    assert "update_plan" in content
+    assert "austere://plans/" in content
+    assert "rewrites" in content
+    assert "submits only the file this session has written" in content
+    assert "re-read it with read_file before calling update_plan" in content
+    assert "old_string must match the file exactly" in content
+    assert "no arguments" in content
+    assert "Call it alone" in content
+    assert "reviewer feedback" in content
+    assert "still in plan mode" in content
+    assert "begin executing" in content
+    assert source.name == "exit_plan_mode"
+    assert source.priority == 61
 
 
 def test_ask_user_question_instruction_includes_expected_guidance():

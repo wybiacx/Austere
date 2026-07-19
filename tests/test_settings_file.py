@@ -10,6 +10,7 @@ from austere.app.config import (
     resolve_config,
     resolve_model_name,
     resolve_runtime_settings,
+    resolve_sandbox_writable,
     resolve_token_budget,
 )
 from austere.app.settings_file import (
@@ -864,3 +865,47 @@ def test_safety_review_rejects_malformed_sections(tmp_path, section):
         load_settings(
             _write(tmp_path, {"providers": _SAFETY_PROVIDERS, "safety_review": section})
         )
+
+
+def test_load_settings_sandbox_section_defaults_to_none(tmp_path):
+    settings = load_settings(_write(tmp_path, {}))
+    assert settings is not None
+    assert settings.sandbox is None
+
+
+def test_load_settings_parses_sandbox_writable(tmp_path):
+    settings = load_settings(_write(tmp_path, {"sandbox": {"writable": ["~/.gradle", "/opt/cache"]}}))
+    assert settings is not None
+    assert settings.sandbox is not None
+    assert settings.sandbox.writable == ("~/.gradle", "/opt/cache")
+
+
+def test_load_settings_sandbox_section_allows_missing_writable(tmp_path):
+    settings = load_settings(_write(tmp_path, {"sandbox": {}}))
+    assert settings.sandbox is not None
+    assert settings.sandbox.writable == ()
+
+
+@pytest.mark.parametrize(
+    "sandbox_raw",
+    [
+        "not-an-object",
+        {"writable": "not-a-list"},
+        {"writable": [123]},
+        {"writable": [""]},
+        {"writable": ["  "]},
+    ],
+)
+def test_load_settings_rejects_malformed_sandbox_section(tmp_path, sandbox_raw):
+    with pytest.raises(SettingsError, match="sandbox"):
+        load_settings(_write(tmp_path, {"sandbox": sandbox_raw}))
+
+
+def test_resolve_sandbox_writable_precedence(tmp_path):
+    settings = load_settings(_write(tmp_path, {"sandbox": {"writable": ["/from/file"]}}))
+
+    # CLI overrides the file list as a whole; [] clears it; None falls through.
+    assert resolve_sandbox_writable(["/from/cli"], settings) == ["/from/cli"]
+    assert resolve_sandbox_writable([], settings) == []
+    assert resolve_sandbox_writable(None, settings) == ["/from/file"]
+    assert resolve_sandbox_writable(None, None) == []
