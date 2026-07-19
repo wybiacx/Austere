@@ -666,10 +666,16 @@ isolated in this layer — the sandbox shares the host
 network namespace so a coding agent can reach host 127.0.0.1 services (dev
 servers, DBs, proxies); external hosts are reachable too. Controlled network (a
 domain allowlist) is a separate, later piece; see
-`doc/sandbox_default_mode_plan.md`. Backend selection is fail-closed — with no
-available backend the bash tool configuration fails instead of silently
-degrading (the error points the user at `--tool-mode host`). Resuming a
-sandbox-mode run on a host without a backend fails the same way by design.
+`doc/sandbox_default_mode_plan.md`. Backend selection is fail-closed for an
+explicit request — an explicit `--tool-mode sandbox` with no available backend
+makes the bash tool configuration fail instead of silently degrading (the error
+points the user at `--tool-mode host`). The CLI's implicit default (no
+`--tool-mode` flag) differs at fresh start: it prefers sandbox and degrades to
+host with an info line when no backend is available (Windows / backend-less
+hosts land in host mode); the SDK/headless default stays `host`. Resume pins
+only an explicit mode: an explicit sandbox run resumed on a host without a
+backend fails the same way by design, while an implicit-default run stays
+unpinned and re-resolves (and thus degrades) per resume host.
 
 Git metadata is read-only inside the writable workspace roots: a sandboxed
 write into `.git/hooks` or `.git/config` would plant code the HOST executes on

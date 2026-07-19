@@ -1,8 +1,8 @@
 """austere CLI — v2 ReAct REPL entry point.
 
 Usage:
-  austere                              # built-in host tools, workspace = cwd
-  austere --tool-mode sandbox          # sandbox mode
+  austere                              # built-in tools, sandbox by default (host if unsupported)
+  austere --tool-mode host             # force host mode (no OS isolation)
   austere --provider openrouter
   austere --resume                    # load latest saved run; continue if executable
   austere --resume <run-id>           # load a specific saved run
@@ -74,12 +74,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--tool-mode",
-        default="host",
+        default=None,
         choices=["sandbox", "host"],
         help=(
-            "Built-in tool mode (default: host). sandbox wraps shell commands in an OS sandbox "
+            "Built-in tool mode. Default: sandbox on Linux/macOS, auto-degrading to host when no OS "
+            "sandbox backend is available (e.g. Windows). sandbox wraps shell commands in an OS sandbox "
             "(Seatbelt on macOS, bwrap on Linux): writes confined to the workspace and /tmp; network is not "
-            "isolated (host 127.0.0.1 services and external hosts reachable)."
+            "isolated (host 127.0.0.1 services and external hosts reachable). An explicit --tool-mode sandbox "
+            "on a host without a backend errors instead of degrading."
         ),
     )
     parser.add_argument(
@@ -260,8 +262,9 @@ async def _run(
     # Extra writable roots only mean something in sandbox mode: host mode is
     # writable everywhere, so warn (not error) and drop them — the same
     # setting.json stays usable across both modes.
+    tool_mode = _resolve_tool_mode(args.tool_mode, adapter)
     resolved_sandbox_writable = resolve_sandbox_writable(sandbox_writable, settings)
-    if resolved_sandbox_writable and args.tool_mode != "sandbox":
+    if resolved_sandbox_writable and tool_mode != "sandbox":
         adapter.print_info("sandbox.writable is ignored in host mode (writes are unrestricted there)")
         resolved_sandbox_writable = []
     runtime = AgentRuntimeV2(
@@ -269,7 +272,7 @@ async def _run(
         policy=policy,
         safety_review_llm_config=safety_review_llm_config,
         safety_review_timeout=safety_review_timeout,
-        tool_mode=args.tool_mode,
+        tool_mode=tool_mode,
         mcp_workspace=workspace,
         plan_mode_tool=not args.no_auto_plan,
         max_auto_steps=max_steps,
@@ -322,6 +325,26 @@ def _run_store(args: argparse.Namespace) -> RunStore | None:
     return SQLiteRunStore(path)
 
 
+def _resolve_tool_mode(requested: str | None, adapter) -> str:
+    """Resolve the effective built-in tool mode at startup.
+
+    An explicit ``--tool-mode`` value passes through unchanged: an explicit
+    ``sandbox`` on a backend-less host is left fail-closed (the deeper
+    ``configure_bash_sandbox`` guard errors rather than silently degrading a
+    deliberate isolation request). Only the implicit default degrades: prefer
+    ``sandbox`` when a backend exists, otherwise fall back to ``host`` with an
+    info line (Windows / hosts without a backend land here).
+    """
+    if requested is not None:
+        return requested
+    from austere.core.tools.implementations.shell.posix import sandbox_backend_available
+
+    if sandbox_backend_available():
+        return "sandbox"
+    adapter.print_info("sandbox mode unavailable (no OS sandbox backend on this platform); using host mode")
+    return "host"
+
+
 def _resume_command_base(args: argparse.Namespace) -> tuple[str, ...]:
     command = ["austere"]
     if args.run_store != "sqlite":
@@ -329,6 +352,13 @@ def _resume_command_base(args: argparse.Namespace) -> tuple[str, ...]:
     default_path = str(Path.home() / ".austere")
     if args.run_store_path != default_path:
         command.extend(["--run-store-path", args.run_store_path])
+    # Pin an EXPLICIT tool mode so resume preserves the user's isolation choice
+    # (a run started with --tool-mode host must not silently become the sandbox
+    # default on resume). An implicit default (None) stays unpinned and
+    # re-resolves per resume host, mirroring _resolve_tool_mode's own
+    # explicit-vs-implicit split.
+    if args.tool_mode is not None:
+        command.extend(["--tool-mode", args.tool_mode])
     if args.no_memory:
         command.append("--no-memory")
     if args.no_auto_plan:

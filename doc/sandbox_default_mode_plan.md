@@ -5,8 +5,10 @@
 
 ## 1. 背景与目标
 
-当前 `--tool-mode` 默认 `host`，`sandbox` 是可选的强隔离模式。产品方向变更：
-**sandbox 将转为 Linux / macOS 上的日常默认模式**（Windows 无 OS 沙箱后端，维持 host）。
+历史基线 `--tool-mode` 默认 `host`，`sandbox` 是可选的强隔离模式。产品方向变更：
+**sandbox 转为 Linux / macOS 上的日常默认模式**（Windows 无 OS 沙箱后端，维持 host）。
+CLI 侧已落地这一翻默认（隐式默认 sandbox、无后端降级 host，见 §5.1 阶段4）；SDK/headless
+默认仍 `host`。
 
 这个前提翻转会改变一系列此前"可选强隔离"定位下成立的裁决。核心连锁：
 
@@ -399,7 +401,7 @@ gVisor/VM —— 摩擦大增，与"低摩擦默认模式"冲突。**倾向不�
 | 1a（审计修宽 writable 集） | **首轮已修**（滚动进行） | 审计脚本:`scripts/audit_sandbox_writable_set.py`(在真实 wrap+env 下跑代表性命令,列出被拒的写 + 负向不过度放宽 sanity;各平台各跑一次)。**macOS 首轮**:`git`/`cc`/任何 Xcode 工具链 shim 经 `xcrun` 把 `xcrun_db` 缓存硬编码到 `confstr(_CS_DARWIN_USER_TEMP_DIR)`(=`/var/folders/.../T`),**无视 TMPDIR/XDG**,沙箱内一律 `Operation not permitted`。因无 env 可重定向,把 Darwin 用户级 temp/cache(`.../{T,C}`)加进 Seatbelt 可写集(与 `/tmp` 同级容纳,Linux 不受影响);负向实测真实 HOME、`/usr/local`、文件系统根仍拒。**Linux(bwrap)首轮已实测(Ubuntu)**:① `/dev/shm` + `multiprocessing.shared_memory` → **实测可写**(bwrap `--dev /dev` 已提供可写 `/dev/shm`),原"不含它"的分析假设被推翻,**无需修**;② `/var/tmp` → 实测 DENY,与 `/tmp` 同性质(全局共享 scratch、跨重启持久),已加进两 backend 可写集(bwrap 带存在性 guard,无 `/var/tmp` 的容器不因 bind 失败全盘挂;Seatbelt 对称加);③ `XDG_RUNTIME_DIR`(`/run/user/<uid>`)→ 实测 DENY,但**有意保持拒绝**(记为已知残留):它是宿主活跃 session 运行时目录(dbus/systemd/gpg socket),bind 进可写集是安全倒退,env 重定向又有 dbus/keyring/secret-service 副作用,且 coding 命令罕写——留待确有工具实撞再评估 env 重定向。macOS 的 confstr 问题 Linux 无对应物(Linux 走 XDG/TMPDIR/HOME:缓存类 `XDG_CACHE_HOME`/`TMPDIR` 重定向进 runtime dir,配置类 `HOME`/`XDG_CONFIG_HOME`/`XDG_DATA_HOME` 保持真实以供读——见 §3.2 读真实/写沙箱)。可写集现为:workspace + 每调用 runtime dir + `/tmp` + `/var/tmp`(+ macOS Darwin `{T,C}`)。 |
 | 2（P0.5） | **已落地** | `_resolve(require_in_scope=False)` + `is_path_in_scope`（失败关闭）；读放行、读写越界经 `resolve_out_of_scope_risk` → `DANGEROUS`（人工；`auto` 仍自动）；越界写 `UNTRACKED`（不记 rollback、不留旧字节、diff-less 结果）；`preflight_write`/`preflight_update` 只校验纯参数，审批前不向模型泄露文件派生内容（相等性 oracle / 失配片段 / 匹配计数），人类仍经 `ToolPreview` 看完整 diff。 |
 | 3（P0 第二步） | **部分落地** | per-call `sandbox=false` 逃逸入口已落地（`DANGEROUS`、永不 LLM-safe-auto、真实工具参数非 resolver-only），host 剖面「发布/离机永不 safe」已收窄到真外泄；**反应式逃逸循环（撞沙箱失败 → 裁决 → 放宽重跑）暂缓**——OS 沙箱 deny 的可靠自动识别不成立，故不做启发式，仅保留主动逃逸。 |
-| 4（翻默认） | **推迟** | `--tool-mode` 默认维持 `host`；4b 无后端 fail-closed 错误已可执行并指向 `--tool-mode host`。按决策待手感验证后再翻。 |
+| 4（翻默认） | **CLI 已落地（SDK/resume 待办）** | CLI 隐式默认翻为 sandbox（`cli.py:_resolve_tool_mode`）：无 `--tool-mode` flag 时优先 sandbox，无后端降级 host 并打印一条 info（Windows/无后端主机落 host）。**只有隐式默认降级**——显式 `--tool-mode sandbox` 无后端仍 fail-closed 报错（`configure` 兜底，指向 `--tool-mode host`）。SDK/headless 默认仍 `host`，跨主机 resume 未动（见 §6 #5）。 |
 
 ### 5.2 Git 元数据只读（2026-07-12）
 
@@ -482,8 +484,9 @@ gVisor/VM —— 摩擦大增，与"低摩擦默认模式"冲突。**倾向不�
    （准 vs 省的权衡）。另需定"大规模/不可逆破坏"的判定尺度（多少路径、是否含 `--hard`/`-fdx`）。
 4. **fs out-of-scope 写的风险档**：用现成 `DANGEROUS` 还是新增专用档（语义更准但要铺开
    渲染/审计，见 §4 P0.5）。
-5. **默认模式切换的兼容**：`--tool-mode` 默认值改动、既有 host 用户与文档、跨主机
-   resume（沙箱模式 resume 到无后端主机；含 `sandbox_escaped` 历史条目的重放语义）的行为。
+5. **默认模式切换的兼容**：CLI 隐式默认已切 sandbox（无后端降级 host，见 §5.1 阶段4）。
+   **仍待办**：SDK/headless 默认（当前仍 `host`）是否同步、跨主机 resume（沙箱模式 resume 到
+   无后端主机是否也降级而非报错；含 `sandbox_escaped` 历史条目的重放语义）的行为。
 
 ## 7. 明确不做的 & 未来触发条件
 

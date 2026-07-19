@@ -4,7 +4,15 @@ import os
 
 import pytest
 
-from austere.app.cli import _get_version, _load_env_file, _resume_command_base, _run_store, build_parser, main
+from austere.app.cli import (
+    _get_version,
+    _load_env_file,
+    _resolve_tool_mode,
+    _resume_command_base,
+    _run_store,
+    build_parser,
+    main,
+)
 from austere.app.config import resolve_config, resolve_model_name, resolve_reasoning_display, resolve_token_budget
 from austere.core.persistence import SQLiteRunStore
 
@@ -64,12 +72,69 @@ def test_austere_cli_accepts_mcp_config_path():
     assert args.mcp_config == "mcp.servers.json"
 
 
-def test_austere_cli_defaults_to_builtin_host_tools():
+def test_austere_cli_tool_mode_defaults_to_unset():
+    # None is the sentinel for "no explicit --tool-mode": _resolve_tool_mode then
+    # prefers sandbox and degrades to host only when no backend is available.
     args = build_parser().parse_args([])
 
-    assert args.tool_mode == "host"
+    assert args.tool_mode is None
     assert not hasattr(args, "no_mcp")
     assert args.no_memory is False
+
+
+class _RecordingAdapter:
+    def __init__(self):
+        self.infos: list[str] = []
+
+    def print_info(self, message: str) -> None:
+        self.infos.append(message)
+
+
+def test_resolve_tool_mode_implicit_prefers_sandbox_when_backend_available(monkeypatch):
+    monkeypatch.setattr(
+        "austere.core.tools.implementations.shell.posix.sandbox_backend_available",
+        lambda: True,
+    )
+    adapter = _RecordingAdapter()
+
+    assert _resolve_tool_mode(None, adapter) == "sandbox"
+    assert adapter.infos == []
+
+
+def test_resolve_tool_mode_implicit_degrades_to_host_without_backend(monkeypatch):
+    monkeypatch.setattr(
+        "austere.core.tools.implementations.shell.posix.sandbox_backend_available",
+        lambda: False,
+    )
+    adapter = _RecordingAdapter()
+
+    assert _resolve_tool_mode(None, adapter) == "host"
+    assert len(adapter.infos) == 1
+    assert "host mode" in adapter.infos[0]
+
+
+def test_resolve_tool_mode_explicit_sandbox_passes_through_without_backend(monkeypatch):
+    # Explicit --tool-mode sandbox stays fail-closed: no silent degrade, no info
+    # line; the deeper configure guard errors downstream.
+    monkeypatch.setattr(
+        "austere.core.tools.implementations.shell.posix.sandbox_backend_available",
+        lambda: False,
+    )
+    adapter = _RecordingAdapter()
+
+    assert _resolve_tool_mode("sandbox", adapter) == "sandbox"
+    assert adapter.infos == []
+
+
+def test_resolve_tool_mode_explicit_host_passes_through(monkeypatch):
+    monkeypatch.setattr(
+        "austere.core.tools.implementations.shell.posix.sandbox_backend_available",
+        lambda: True,
+    )
+    adapter = _RecordingAdapter()
+
+    assert _resolve_tool_mode("host", adapter) == "host"
+    assert adapter.infos == []
 
 
 def test_austere_cli_accepts_no_memory_and_preserves_resume_command():
@@ -86,6 +151,27 @@ def test_austere_cli_accepts_no_auto_plan_and_preserves_resume_command():
     assert defaults.no_auto_plan is False
     assert disabled.no_auto_plan is True
     assert _resume_command_base(disabled) == ("austere", "--no-auto-plan")
+
+
+def test_resume_command_pins_explicit_host_tool_mode():
+    # An explicit --tool-mode host must survive resume so it can't silently
+    # become the sandbox default.
+    args = build_parser().parse_args(["--tool-mode", "host"])
+
+    assert _resume_command_base(args) == ("austere", "--tool-mode", "host")
+
+
+def test_resume_command_pins_explicit_sandbox_tool_mode():
+    args = build_parser().parse_args(["--tool-mode", "sandbox"])
+
+    assert _resume_command_base(args) == ("austere", "--tool-mode", "sandbox")
+
+
+def test_resume_command_omits_implicit_tool_mode():
+    # No explicit flag => unpinned; resume re-resolves per host.
+    args = build_parser().parse_args([])
+
+    assert _resume_command_base(args) == ("austere",)
 
 
 def test_austere_cli_compact_threshold_defaults_to_unset():
