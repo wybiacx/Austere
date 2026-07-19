@@ -13,7 +13,7 @@
 </div>
 
 <p align="center">
-  <img src="doc/assets/readme-demo.svg" width="760" alt="Austere REPL：只读工具压缩成单行免审批执行；update_file 停在审批面板，行号 diff 与 approve/cancel 菜单等待人工决定">
+  <img src="doc/assets/readme-demo.svg" width="840" alt="Austere REPL：只读工具压缩成单行 2b tally 免审批执行；Bash 执行块以 ⏺ 头 + 命令 + ⎿ 输出尾呈现失败态；assistant 文本带 ⏺ 项目符号；update_file 停在审批面板，行号 diff 与 approve/cancel 菜单等待人工决定">
 </p>
 
 ## 运行时契约

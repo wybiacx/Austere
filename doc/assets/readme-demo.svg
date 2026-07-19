@@ -1,66 +1,84 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="480" viewBox="0 0 760 480" role="img" aria-label="Austere REPL：update_file 审批面板，行号 diff 与 approve/cancel 菜单">
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="680" viewBox="0 0 900 680" role="img" aria-label="Austere REPL：只读工具压缩成一行 2b tally；Bash 执行块以 ⏺ 头 + 命令 + ⎿ 输出尾呈现失败态；assistant 文本带 ⏺ 项目符号；update_file 停在审批面板，行号 diff 与 approve/cancel 菜单等待人工决定">
   <!-- 手绘演示卡片。颜色取自 austere/tui/theme.py 的 Atelier 调色板；
-       版式对照 tool_renderers.py / adapter.py / prompt.py 的真实渲染语法。 -->
+       版式对照 tool_renderers.py / layout.py / renderer.py / prompt.py 的真实渲染语法：
+       左竖条 │ (left_ruled) · 分支 ⎿ (branch_ruled) · 响应符 ⏺ (OutputMargin marker) ·
+       提示符 › (prompt/menu_cursor) · 分隔 · (label_sep)。全图统一 14px 字号。 -->
   <style>
-    text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 13px; white-space: pre; }
+    text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 14px; white-space: pre; }
     .body { fill: #dcd8cc; }
     .bold { font-weight: 700; }
     .muted { fill: #a8a39a; }
     .subtle { fill: #6a655d; }
     .accent { fill: #e88a6a; }
     .tool { fill: #8aaabe; }
-    .success { fill: #8ab57a; }
+    .danger { fill: #d07060; }
+    .white { fill: #f2efe6; }
   </style>
 
+  <clipPath id="card"><rect x="0.5" y="0.5" width="899" height="679" rx="14"/></clipPath>
+
   <!-- 终端卡片 -->
-  <rect x="0.5" y="0.5" width="759" height="479" rx="12" fill="#171512" stroke="#35312a"/>
-  <circle cx="26" cy="30" r="5.5" fill="#d07060"/>
-  <circle cx="46" cy="30" r="5.5" fill="#dcb870"/>
-  <circle cx="66" cy="30" r="5.5" fill="#8ab57a"/>
+  <rect x="0.5" y="0.5" width="899" height="679" rx="14" fill="#171512" stroke="#35312a"/>
+  <g clip-path="url(#card)">
+  <circle cx="30" cy="32" r="6" fill="#d07060"/>
+  <circle cx="52" cy="32" r="6" fill="#dcb870"/>
+  <circle cx="74" cy="32" r="6" fill="#8ab57a"/>
 
-  <!-- banner -->
-  <text x="28" y="68"><tspan class="accent">▎</tspan><tspan class="body bold"> austere</tspan></text>
-  <text x="28" y="90"><tspan class="accent">▎</tspan><tspan class="muted"> deepseek-v4-pro · high</tspan></text>
+  <!-- banner: left_ruled(Group(title, meta), rule_style=left_rule.accent) -->
+  <text x="28" y="80"><tspan class="accent">│</tspan><tspan class="body bold"> austere</tspan></text>
+  <text x="28" y="106"><tspan class="accent">│</tspan><tspan class="muted"> gpt-5.6-sol · high</tspan></text>
+  <text x="28" y="134" class="muted">/help for commands · /exit to quit · shift+tab approval · ctrl+l clears input · ctrl+j newline · esc/ctrl+c stop · esc retract</text>
 
-  <!-- 用户消息（全宽底色带） -->
-  <rect x="20" y="108" width="720" height="22" fill="#2a2622"/>
-  <text x="28" y="124"><tspan class="accent bold">› </tspan><tspan class="body">host 模式已经改成完全继承 env 了，把旧断言更新一下</tspan></text>
+  <!-- 用户消息回显：print_user_message —— 全宽底色带，› 用 dim 灰(prompt 样式) -->
+  <rect x="8" y="152" width="884" height="30" fill="#2a2622"/>
+  <text x="28" y="173"><tspan class="subtle">›</tspan><tspan class="body"> host 模式已经改成完全继承 env 了，把旧断言更新一下</tspan></text>
 
-  <!-- 只读工具压缩批量行 -->
-  <text x="28" y="158"><tspan class="tool">tools</tspan><tspan class="muted"> · </tspan><tspan class="tool">rg</tspan><tspan class="muted"> · austere · pattern: def _build_env</tspan></text>
-  <text x="28" y="180"><tspan class="tool">tools</tspan><tspan class="muted"> · </tspan><tspan class="tool">read_file</tspan><tspan class="muted"> · tests/test_bash_server.py</tspan></text>
+  <!-- 只读工具批量提交为单行 2b tally（muted，无 ⏺；path/pattern 只在运行时 overlay 出现） -->
+  <text x="46" y="213" class="muted">Searched 1 pattern · Read 2 files</text>
 
-  <!-- assistant -->
-  <text x="28" y="214" class="body">host 分支不再剥离敏感变量，这两条断言要反过来：</text>
+  <!-- assistant 文本首行带 ⏺ 项目符号（tool 蓝，机器视角） -->
+  <text x="28" y="249"><tspan class="tool">⏺</tspan><tspan class="body"> 先跑一下失败的用例确认现状：</tspan></text>
 
-  <!-- 审批面板：标题 -->
-  <text x="28" y="248"><tspan class="tool bold">update_file</tspan><tspan class="muted"> · </tspan><tspan class="tool bold">tests/test_bash_server.py</tspan></text>
+  <!-- Bash 执行块：render_merged_result —— ⏺ 头(失败态红) + 命令 + ⎿ 输出尾 -->
+  <text x="28" y="287"><tspan class="danger">⏺</tspan><tspan class="tool bold"> Bash</tspan><tspan class="muted"> · </tspan><tspan class="tool">复现失败用例</tspan><tspan class="muted"> · </tspan><tspan class="danger">error</tspan><tspan class="muted"> · exit 1</tspan></text>
+  <text x="62" y="313" class="body">uv run pytest tests/test_bash_server.py -k inherit_env</text>
+  <text x="62" y="339"><tspan class="danger">⎿ </tspan><tspan class="danger">FAILED test_inherit_env · assert "OPENAI_API_KEY" not in env</tspan></text>
 
-  <!-- 审批面板：左竖条 + 行号 diff -->
-  <rect x="28" y="260" width="3" height="110" fill="#8aaabe"/>
-  <text x="72" y="276" text-anchor="end" class="muted">50</text>
-  <text x="84" y="276" class="body">    env = bash_server._build_env(str(tmp_path), sandbox=False)</text>
+  <!-- assistant 文本 -->
+  <text x="28" y="379"><tspan class="tool">⏺</tspan><tspan class="body"> host 分支不再剥离敏感变量，这两条断言要反过来：</tspan></text>
 
-  <rect x="40" y="282" width="700" height="22" fill="#590000"/>
-  <text x="72" y="298" text-anchor="end" class="muted">52</text>
-  <text x="84" y="298" class="body">    assert "OPENAI_API_KEY" not in env</text>
+  <!-- 审批面板（transient）：title = 「Update · <path>」，approval.head = tool 蓝加粗 -->
+  <text x="46" y="417"><tspan class="tool bold">Update</tspan><tspan class="muted"> · </tspan><tspan class="tool bold">tests/test_bash_server.py</tspan></text>
 
-  <rect x="40" y="304" width="700" height="22" fill="#590000"/>
-  <text x="72" y="320" text-anchor="end" class="muted">53</text>
-  <text x="84" y="320" class="body">    assert "DATABASE_URL" not in env</text>
+  <!-- left_ruled(detail, left_rule.tool)：│ 竖条 + header + 行号 diff -->
+  <text x="46" y="443"><tspan class="tool">│</tspan><tspan class="muted">  1 occurrence</tspan></text>
+  <text x="46" y="461" class="tool">│</text>
 
-  <rect x="40" y="326" width="700" height="22" fill="#003806"/>
-  <text x="72" y="342" text-anchor="end" class="muted">52</text>
-  <text x="84" y="342" class="body">    assert env["OPENAI_API_KEY"] == "secret"</text>
+  <!-- 删除行：整行 diff.remove 底色 #590000，行内变化片段用更亮 #a81818 强调；行号 gutter 也在带内 -->
+  <rect x="62" y="465" width="810" height="24" fill="#590000"/>
+  <rect x="312" y="465" width="84" height="24" fill="#a81818"/>
+  <text x="46" y="482" class="tool">│</text>
+  <text x="68" y="482"><tspan class="muted">52</tspan><tspan class="body"> - assert "OPENAI_API_KEY" not in env</tspan></text>
 
-  <rect x="40" y="348" width="700" height="22" fill="#003806"/>
-  <text x="72" y="364" text-anchor="end" class="muted">53</text>
-  <text x="84" y="364" class="body">    assert env["DATABASE_URL"] == "postgres://localhost/dev"</text>
+  <rect x="62" y="489" width="810" height="24" fill="#590000"/>
+  <rect x="295" y="489" width="84" height="24" fill="#a81818"/>
+  <text x="46" y="506" class="tool">│</text>
+  <text x="68" y="506"><tspan class="muted">53</tspan><tspan class="body"> - assert "DATABASE_URL" not in env</tspan></text>
 
-  <!-- 审批菜单：选中 approve -->
-  <text x="36" y="398"><tspan class="accent bold">▎ </tspan><tspan class="accent bold">approve · execute the tool</tspan></text>
-  <text x="52" y="420" class="body bold">cancel · return to user</text>
+  <!-- 新增行：diff.add 底色 #003806，强调 #0a7a17 -->
+  <rect x="62" y="513" width="810" height="24" fill="#003806"/>
+  <rect x="362" y="513" width="92" height="24" fill="#0a7a17"/>
+  <text x="46" y="530" class="tool">│</text>
+  <text x="68" y="530"><tspan class="muted">52</tspan><tspan class="body"> + assert env["OPENAI_API_KEY"] == "secret"</tspan></text>
 
-  <!-- 菜单快捷键提示 -->
-  <text x="36" y="452" class="accent" opacity="0.85">1-2 / Enter confirm · Shift+Tab mode · Esc cancel</text>
+  <rect x="62" y="537" width="810" height="24" fill="#003806"/>
+  <rect x="345" y="537" width="244" height="24" fill="#0a7a17"/>
+  <text x="46" y="554" class="tool">│</text>
+  <text x="68" y="554"><tspan class="muted">53</tspan><tspan class="body"> + assert env["DATABASE_URL"] == "postgres://localhost/dev"</tspan></text>
+
+  <!-- 审批菜单（_build_select_app）：灰/白配色，光标 › ，选中项白色加粗 -->
+  <text x="36" y="596"><tspan class="white bold">›  approve · execute the tool</tspan></text>
+  <text x="68" y="622" class="muted">cancel · return to user</text>
+  <text x="36" y="650" class="muted">1-2 / Enter confirm · Shift+Tab mode · Esc cancel</text>
+  </g>
 </svg>
