@@ -70,13 +70,11 @@ ATELIER_THEME = Theme(
         "tool.arg_val": PALETTE["body"],
         "banner.title": f"{PALETTE['body']} bold",
         "banner.meta": PALETTE["muted"],
-        # approval 区跟输入箭头同色；不指定背景 = 用终端默认背景。
-        "approval.title": f"{PALETTE['accent']} bold",
-        "approval.border": PALETTE["accent"],
         # 工具审批块用机器视角的冷色(tool blue),与工具调用块同族;
-        # accent 橙保留给人类视角的菜单/问题标题。
+        # 明细 key 与选择菜单一同收成灰/白(对齐 ask_user_question 向导),
+        # 不再用 accent 橙——橙只留给横幅/历史等非交互标记。
         "approval.head": f"{PALETTE['tool']} bold",
-        "approval.key": PALETTE["accent"],
+        "approval.key": PALETTE["muted"],
         "approval.value": "bold",
         "approval.hint": "default",
         "markdown.h1": "bold",

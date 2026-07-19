@@ -52,11 +52,17 @@ def test_select_prompt_menu_styles_use_default_background():
         assert "noreverse" in style
 
 
-def test_select_prompt_menu_uses_prompt_accent():
+def test_select_prompt_menu_matches_wizard_gray_white_scheme():
     rules = _style_rules()
 
-    for name in ("menu.title", "menu.selected", "menu.marker", "menu.hint", "selected"):
-        assert PALETTE["accent"] in rules[name]
+    # Select menus share the ask_user_question wizard's gray/white scheme — no
+    # accent orange. Title / selected / cursor read white; items / hint gray.
+    for name in ("menu.title", "menu.selected", "menu.marker"):
+        assert "ansiwhite" in rules[name]
+        assert PALETTE["accent"] not in rules[name]
+    for name in ("menu.item", "menu.hint"):
+        assert PALETTE["muted"] in rules[name]
+        assert PALETTE["accent"] not in rules[name]
 
 
 def test_bottom_toolbar_uses_no_accent():

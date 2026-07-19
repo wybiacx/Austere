@@ -106,13 +106,15 @@ PROMPT_STYLE = Style.from_dict(
         # Live input arrow: white (the transcript echoes it in dim gray instead).
         "prompt": "ansiwhite bold",
         "muted": PALETTE["muted"],
-        # 菜单用 accent 强调，不指定背景 = 用终端默认背景。
+        # 选择菜单统一走 ask_user_question 向导的灰/白配色（无 accent 橙）：
+        # 聚焦项/标题/光标读白，未选中项与提示读灰，靠明度对比引导视线。
+        # 不指定背景 = 用终端默认背景。
         "menu": "bg:default noreverse noinherit",
-        "menu.title": f"{PALETTE['accent']} bold bg:default noreverse noinherit",
-        "menu.selected": f"{PALETTE['accent']} bold bg:default noreverse noinherit",
-        "menu.item": "ansiwhite bold bg:default noreverse noinherit",
-        "menu.marker": f"{PALETTE['accent']} bold bg:default noreverse noinherit",
-        "menu.hint": f"{PALETTE['accent']} bg:default noreverse noinherit",
+        "menu.title": "ansiwhite bold bg:default noreverse noinherit",
+        "menu.selected": "ansiwhite bold bg:default noreverse noinherit",
+        "menu.item": f"{PALETTE['muted']} bg:default noreverse noinherit",
+        "menu.marker": "ansiwhite bold bg:default noreverse noinherit",
+        "menu.hint": f"{PALETTE['muted']} bg:default noreverse noinherit",
         # ask_user_question wizard: a plain gray/white scheme (no accent orange).
         # Focused row / title / current step read white; everything else is gray.
         "wizard.title": "ansiwhite bold bg:default noreverse noinherit",
