@@ -1005,7 +1005,13 @@ class AgentRuntimeV2:
         if not result.applied:
             return result
         rollback_snapshot = replace(checkpoint.snapshot, updated_at=time.time())
-        self._restore_runtime_instructions(rollback_snapshot)
+        # Like resume, rollback re-resolves instructions instead of restoring
+        # the checkpoint's frozen bundle: a checkpoint may come from a previous
+        # session with a different effective tool mode, and restoring its
+        # bundle would reintroduce the sandbox/host misdescription load_run
+        # just fixed. Running after apply_rollback also means the re-read
+        # AGENTS.md reflects the restored workspace files.
+        self.refresh_runtime_instructions()
         self.run = restore_run(rollback_snapshot)
         self.history = self.run.history
         self._reset_turn_notices()
@@ -1117,7 +1123,13 @@ class AgentRuntimeV2:
         snapshot = self.run_store.load(run_id)
         checkpoints = self.run_store.list_run_checkpoints(snapshot.run_id)
         snapshot = self._sync_loaded_snapshot_to_latest_rollback(snapshot, checkpoints)
-        self._restore_runtime_instructions(snapshot)
+        # Resume re-resolves instructions for the current host instead of
+        # restoring the snapshot's frozen bundle: the effective tool mode (and
+        # thus the sandbox/host guidance) comes from this process, and a frozen
+        # prompt could misdescribe the actual execution environment (e.g. a
+        # sandbox-mode run resumed on a backend-less host that degraded to
+        # host mode). The persisted bundle stays in the snapshot for audit.
+        self.refresh_runtime_instructions()
         self.run = restore_run(snapshot)
         self._reset_turn_notices()
         # Legacy snapshots may carry an active plan-review-loop state the
@@ -1179,14 +1191,17 @@ class AgentRuntimeV2:
         return self.instructions.layers if self.instructions is not None else ()
 
     def refresh_runtime_instructions(self) -> None:
-        """Explicitly re-resolve runtime instruction sources.
+        """Re-resolve runtime instruction sources from the current host state.
 
-        Runtime-owned instruction bundles are normally captured when a new run
-        starts, persisted with that run, and restored across resume so the LLM
-        system prompt prefix remains cache-friendly and reproducible. This
-        method is an explicit maintenance/debug boundary for rebuilding the full
-        bundle from the current workspace state. It does not re-scan skill
-        directories; that remains ``reload_skills``'s job.
+        Runtime-owned instruction bundles are captured when a new run starts
+        and stay stable across the run's ordinary turns (no per-turn refresh,
+        keeping the system prompt prefix cache-friendly). ``load_run`` and
+        ``rollback`` call this instead of restoring the snapshot's frozen
+        bundle so the prompt always describes this process's actual execution
+        environment — most importantly the effective tool mode and its
+        sandbox/host guidance — rather than the environment the run was
+        started under. It does not re-scan skill directories; that remains
+        ``reload_skills``'s job.
 
         No-op when the instruction bundle was supplied by the caller
         (``instructions=...``): that bundle is caller-owned and must not be
@@ -1200,11 +1215,6 @@ class AgentRuntimeV2:
         if not self._runtime_owned_instructions:
             return None
         return self.instructions
-
-    def _restore_runtime_instructions(self, snapshot: RunSnapshot) -> None:
-        if not self._runtime_owned_instructions or snapshot.runtime_instructions is None:
-            return
-        self.instructions = snapshot.runtime_instructions
 
     def reload_skills(self) -> None:
         """Re-scan skill directories and refresh only the skill manifest layer.

@@ -211,7 +211,7 @@ def test_clear_history_starts_new_run_with_refreshed_runtime_instructions(monkey
     assert "Project rule: initial." not in rendered
 
 
-def test_load_run_restores_captured_runtime_instructions(monkeypatch, tmp_path):
+def test_load_run_reresolves_runtime_instructions_for_current_host(monkeypatch, tmp_path):
     import austere.core.instructions.sources as sources
 
     (tmp_path / "AGENTS.md").write_text("Project rule: initial.", encoding="utf-8")
@@ -247,10 +247,149 @@ def test_load_run_restores_captured_runtime_instructions(monkeypatch, tmp_path):
     restored.load_run(saved.run_id)
 
     rendered = "\n".join(layer.content for layer in restored.instruction_layers)
-    assert "current date: 2099-01-01" in rendered
-    assert "Project rule: initial." in rendered
-    assert "2099-01-02" not in rendered
-    assert "changed before resume" not in rendered
+    assert "current date: 2099-01-02" in rendered
+    assert "Project rule: changed before resume." in rendered
+    assert "2099-01-01" not in rendered
+    assert "Project rule: initial." not in rendered
+
+
+def test_load_run_rerenders_tool_mode_for_current_process(tmp_path):
+    # The motivating scenario: a run started under sandbox mode resumed by a
+    # process whose effective tool mode is host must not keep claiming sandbox
+    # in the system prompt.
+    llm_config = {
+        "provider": "chat_completions",
+        "model_name": "test",
+        "api_key": "not-needed",
+        "base_url": "http://127.0.0.1/v1",
+    }
+    runtime = AgentRuntimeV2(
+        llm_config=llm_config,
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+        tool_mode="sandbox",
+    )
+    runtime.run.state.current_node = "llm"
+    runtime.run.state.done = False
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+    assert "tool mode: sandbox" in rendered
+    saved = runtime.save_run()
+
+    restored = AgentRuntimeV2(
+        llm_config=llm_config,
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+        tool_mode="host",
+    )
+    restored.load_run(saved.run_id)
+
+    rendered = "\n".join(layer.content for layer in restored.instruction_layers)
+    assert "tool mode: host" in rendered
+    assert "tool mode: sandbox" not in rendered
+    assert "inside an OS sandbox" not in rendered
+
+
+def test_load_run_preserves_caller_owned_instruction_bundle(tmp_path):
+    llm_config = {
+        "provider": "chat_completions",
+        "model_name": "test",
+        "api_key": "not-needed",
+        "base_url": "http://127.0.0.1/v1",
+    }
+    runtime = AgentRuntimeV2(
+        llm_config=llm_config,
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+    )
+    runtime.run.state.current_node = "llm"
+    runtime.run.state.done = False
+    saved = runtime.save_run()
+
+    custom = InstructionBundle()
+    restored = AgentRuntimeV2(
+        llm_config=llm_config,
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+        instructions=custom,
+    )
+    restored.load_run(saved.run_id)
+
+    assert restored.instructions is custom
+
+
+def test_rollback_reresolves_runtime_instructions_for_current_host(monkeypatch, tmp_path):
+    import austere.core.instructions.sources as sources
+
+    (tmp_path / "AGENTS.md").write_text("Project rule: initial.", encoding="utf-8")
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-01")
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+    )
+    runtime.save_run()
+    checkpoint = runtime.list_checkpoints()[-1]
+
+    monkeypatch.setattr(sources, "_current_date", lambda: "2099-01-02")
+    (tmp_path / "AGENTS.md").write_text("Project rule: current at rollback time.", encoding="utf-8")
+
+    result = runtime.rollback(checkpoint.checkpoint_id, restore_workspace=False)
+
+    assert result.applied
+    rendered = "\n".join(layer.content for layer in runtime.instruction_layers)
+    assert "current date: 2099-01-02" in rendered
+    assert "Project rule: current at rollback time." in rendered
+    assert "2099-01-01" not in rendered
+    assert "Project rule: initial." not in rendered
+
+
+def test_rollback_after_cross_mode_resume_keeps_current_tool_mode(tmp_path):
+    # The reviewer scenario: a checkpoint captured under sandbox mode, resumed
+    # by a host-mode process, then rolled back — the prompt must keep the
+    # host-mode guidance instead of reviving the sandbox claim.
+    llm_config = {
+        "provider": "chat_completions",
+        "model_name": "test",
+        "api_key": "not-needed",
+        "base_url": "http://127.0.0.1/v1",
+    }
+    runtime = AgentRuntimeV2(
+        llm_config=llm_config,
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+        tool_mode="sandbox",
+    )
+    runtime.run.state.current_node = "llm"
+    runtime.run.state.done = False
+    saved = runtime.save_run()
+    checkpoint = runtime.list_checkpoints()[-1]
+
+    restored = AgentRuntimeV2(
+        llm_config=llm_config,
+        instruction_cwd=tmp_path,
+        mcp_workspace=[str(tmp_path)],
+        run_store_path=tmp_path / "runs",
+        tool_mode="host",
+    )
+    restored.load_run(saved.run_id)
+    result = restored.rollback(checkpoint.checkpoint_id, restore_workspace=False)
+
+    assert result.applied
+    rendered = "\n".join(layer.content for layer in restored.instruction_layers)
+    assert "tool mode: host" in rendered
+    assert "tool mode: sandbox" not in rendered
+    assert "inside an OS sandbox" not in rendered
 
 
 def test_load_legacy_run_keeps_current_runtime_instructions(monkeypatch, tmp_path):
@@ -308,7 +447,7 @@ async def test_react_execution_does_not_refresh_runtime_instructions(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_resume_react_execution_uses_restored_runtime_instructions(monkeypatch, tmp_path):
+async def test_resume_react_execution_uses_reresolved_runtime_instructions(monkeypatch, tmp_path):
     import austere.core.instructions.sources as sources
 
     (tmp_path / "AGENTS.md").write_text("Project rule: initial.", encoding="utf-8")
@@ -346,18 +485,13 @@ async def test_resume_react_execution_uses_restored_runtime_instructions(monkeyp
     restored.executor = ToolExecutor(LocalToolProvider())
     restored.load_run(saved.run_id)
 
-    def fail_refresh():
-        raise AssertionError("resume must use run-captured runtime instructions")
-
-    monkeypatch.setattr(restored, "refresh_runtime_instructions", fail_refresh)
-
     await resume_react_v2(restored)
 
     rendered = "\n".join(layer.content for layer in restored.instruction_layers)
-    assert "current date: 2099-01-01" in rendered
-    assert "Project rule: initial." in rendered
-    assert "2099-01-02" not in rendered
-    assert "changed before resume" not in rendered
+    assert "current date: 2099-01-02" in rendered
+    assert "Project rule: changed before resume." in rendered
+    assert "2099-01-01" not in rendered
+    assert "Project rule: initial." not in rendered
 
 
 def test_explicit_refresh_runtime_instructions_picks_up_current_workspace_state(monkeypatch, tmp_path):
@@ -473,10 +607,10 @@ def test_reload_skills_after_resume_only_refreshes_skill_manifest_layer(monkeypa
     assert after_non_skill == before_non_skill
     rendered = "\n".join(layer.content for layer in restored.instruction_layers)
     assert "resumed-skill: visible after resume reload" in rendered
-    assert "current date: 2099-01-01" in rendered
-    assert "Project rule: initial." in rendered
-    assert "2099-01-02" not in rendered
-    assert "changed before resume" not in rendered
+    assert "current date: 2099-01-02" in rendered
+    assert "Project rule: changed before resume." in rendered
+    assert "2099-01-01" not in rendered
+    assert "Project rule: initial." not in rendered
 
 
 def test_refresh_runtime_instructions_preserves_caller_owned_bundle(tmp_path):
