@@ -892,10 +892,17 @@ class TerminalAdapter:
             rows.append(_execution_row(label, elapsed))
             # The live region is "the next renderer" in the lazy-gap protocol:
             # it supplies its own leading blank exactly when scrollback ends
-            # blank-less (tool line / text / user echo). thinking/streaming
-            # keep their unconditional blank — their transcript state can lag
-            # a beat behind the deferred markdown flush.
-            if kind in ("thinking", "streaming") or get_display().owes_transcript_gap():
+            # blank-less (tool line / text / user echo). thinking/streaming keep
+            # an unconditional blank — their transcript state can lag a beat
+            # behind the deferred markdown flush — but ONLY when the spinner is
+            # the top live row. With an overlay (tool tail / read batch / web)
+            # above it, the overlay is what abuts the transcript and commits via
+            # the lazy-gap protocol, so its leading gap follows owes() alone;
+            # forcing a blank there stacks a second one on the real blank a
+            # streaming hide() already left in scrollback.
+            has_overlay = tail is not None or read_batch is not None or web_activity is not None
+            force_spinner_blank = not has_overlay and kind in ("thinking", "streaming")
+            if force_spinner_blank or get_display().owes_transcript_gap():
                 rows.insert(0, [])
         task_rows = self._task_panel_rows()
         if task_rows:

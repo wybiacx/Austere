@@ -811,6 +811,29 @@ def test_exec_region_no_double_gap_after_flushed_blank(recording_console):
     assert fragments and fragments[0] != ("", "\n")
 
 
+def test_exec_region_no_double_gap_before_read_batch_after_stream(recording_console):
+    """流式正文收尾后,read batch overlay 上方不叠加第二行空行。
+
+    streaming hide() 已给 scrollback 留了一行真实空行(tail=""),此时 spinner
+    虽是 thinking,但 overlay 才是紧贴 transcript 的顶行,前导空行只由 owes 决定。
+    """
+    from austere.tui.display import ReadBatchView
+
+    frontend = TerminalAdapter(PolicySet())
+    frontend._turn_active = True
+    frontend._turn_started = 0.0
+    display = v2_display.get_display()
+    display.reset()  # tail == "" : transcript ends on a real blank
+    display.show_thinking()  # spinner kind == "thinking"
+    display.show_read_batch(ReadBatchView(summary=(("file", 1),), recent=("read foo.py",)))
+    try:
+        assert display.owes_transcript_gap() is False
+        fragments = frontend._exec_region()
+        assert fragments and fragments[0] != ("", "\n")  # no stacked blank
+    finally:
+        display.reset()
+
+
 def test_user_echo_marks_blankless_transcript_end(recording_console):
     from austere.tui.renderer import print_user_message
 
