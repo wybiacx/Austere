@@ -995,10 +995,11 @@ command behavior.
 
 ### Built-in skills
 
-The package ships `skill-creator` (author a new Austere skill) and
-`skill-installer` (install an external skill from a local path, git repository,
-or remote URL) as built-in skills via package-data, with a wheel-content guard
-against regressions.
+The package ships `code-review` (review code changes and produce a
+severity-ordered, report-only findings report), `skill-creator` (author a new
+Austere skill), and `skill-installer` (install an external skill from a local
+path, git repository, or remote URL) as built-in skills via package-data, with
+a wheel-content guard against regressions.
 
 ### Filesystem roots
 

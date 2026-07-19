@@ -28,7 +28,7 @@ austere/
 │   ├── resources/              # AustereResourceResolver、austere:// URI resolver、ToolOutput/Memory/Plan resource handlers
 │   ├── runtime/                # Run、RunState、Step、Event、plan state、rollback
 │   ├── skills/                 # SkillRegistry、SKILL.md 解析、skill tool provider、manifest instruction
-│   │   ├── builtin/            # 随包发布的内置 skill（skill-creator、skill-installer）
+│   │   ├── builtin/            # 随包发布的内置 skill（code-review、skill-creator、skill-installer）
 │   │   ├── model.py            # SkillDescriptor（name/description/path/source）
 │   │   ├── registry.py         # 三层 registry（builtin < global < project）、缓存发现、reload
 │   │   ├── parse.py            # YAML-style frontmatter 分割（name/description）
