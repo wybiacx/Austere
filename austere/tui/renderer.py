@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from rich.console import Group
+from rich.console import Console, ConsoleOptions, Group, RenderResult
 from rich.padding import Padding
+from rich.segment import Segment
 from rich.text import Text
 
 from austere.app.views import (
@@ -25,6 +26,7 @@ from austere.app.views import (
 from austere.tui.console import get_console, without_output_margin
 from austere.tui.layout import display_tool_name, key_value_lines, left_ruled, section_rule
 from austere.tui.markdown import CompactMarkdown
+from austere.tui.markdown_wrap import CJKText
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import ToolRenderContext, get_renderer
 
@@ -155,6 +157,23 @@ def _print_event_replay(view: ReplayView) -> None:
     get_display().hide()
 
 
+class _UserMessageLine:
+    """Render one source line as CJK-aware, full-width highlighted rows."""
+
+    def __init__(self, text: CJKText) -> None:
+        self.text = text
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        style = console.get_style("user_message")
+        lines = console.render_lines(self.text, options, pad=False)
+        for line in lines:
+            cell_width = sum(segment.cell_length for segment in line)
+            yield from line
+            if cell_width < options.max_width:
+                yield Segment(" " * (options.max_width - cell_width), style)
+            yield Segment.line()
+
+
 def print_user_message(text: str, *, label: str = "", trailing_blank: bool = False) -> None:
     """Echo a user message into the transcript with the full-width highlight.
 
@@ -164,7 +183,7 @@ def print_user_message(text: str, *, label: str = "", trailing_blank: bool = Fal
     console = get_console()
     with without_output_margin(console):
         for index, line_text in enumerate(text.split("\n")):
-            line = Text()
+            line = CJKText(style="user_message")
             if index == 0:
                 line.append(f"{GLYPHS['prompt_prefix']} ", style="prompt")
                 if label:
@@ -174,10 +193,7 @@ def print_user_message(text: str, *, label: str = "", trailing_blank: bool = Fal
                 if label:
                     line.append(" " * (len(label) + 1))
             line.append(line_text, style="user_input")
-            pad = max(0, console.width - line.cell_len)
-            if pad:
-                line.append(" " * pad)
-            console.print(line, style="user_message")
+            console.print(_UserMessageLine(line))
         if trailing_blank:
             console.print()
         else:

@@ -14,7 +14,7 @@ from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.providers import RiskLevel
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
-from austere.tui.renderer import print_banner, print_help, print_info, print_run_replay, print_stats
+from austere.tui.renderer import print_banner, print_help, print_info, print_run_replay, print_stats, print_user_message
 from austere.tui.theme import GLYPHS
 from tests.llm_helpers import llm_from_dict
 
@@ -49,6 +49,17 @@ def test_info_status_prints_without_transcript_margin(recording_console):
     print_info("loaded run: run_1")
 
     assert recording_console.export_text() == "loaded run: run_1\n"
+
+
+def test_user_message_fills_line_before_wrapping_continuous_cjk(recording_console):
+    recording_console.width = 48
+
+    print_user_message("顺便修复一下 ask_user_question工具tui显示横线的时候最右边缩进有三列的问题")
+
+    lines = recording_console.export_text().splitlines()
+    assert lines[0].startswith("› 顺便修复一下 ask_user_question工具tui显示横线")
+    assert lines[1].lstrip().startswith("的时候")
+    assert all(cell_len(line) == recording_console.width for line in lines)
 
 
 def test_print_stats_shows_last_reported_prompt_tokens(recording_console):
