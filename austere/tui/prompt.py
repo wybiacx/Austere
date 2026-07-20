@@ -311,7 +311,8 @@ def _build_question_wizard_app(
 
     ↑↓ move the option cursor, ←→ switch questions (answers are preserved),
     digits quick-pick, Space toggles a multi-select option, and the last row
-    ("输入你的看法") opens an inline editor for a free-text answer. Enter
+    ("输入你的看法") opens an inline editor where ←→ moves the insertion
+    cursor. Enter
     advances (single-select also records the highlighted option); on the last
     question Enter submits — but only once every question is answered,
     otherwise a warning points back at the first gap. The whole region erases
@@ -326,7 +327,7 @@ def _build_question_wizard_app(
     singles: list[str | None] = [None] * total
     checkeds: list[set[str]] = [set() for _ in range(total)]
     customs: list[str] = [""] * total
-    st = {"q": 0, "editing": False, "warn": False, "buf": ""}
+    st = {"q": 0, "editing": False, "warn": False, "buf": "", "buf_cursor": 0}
 
     # A wizard has `total` question steps plus a final submit step (index
     # `total`). ←→ moves between steps; the submit step is the rightmost item on
@@ -377,15 +378,65 @@ def _build_question_wizard_app(
     def open_editor(event) -> None:
         st["editing"] = True
         st["buf"] = customs[st["q"]]
+        st["buf_cursor"] = len(st["buf"])
         event.app.invalidate()
 
     def _clip(text: str, width: int) -> str:
         return text if len(text) <= width else text[: width - 1] + "…"
 
-    def _marker(active: bool) -> tuple[str, str]:
+    def _clip_cells(text: str, width: int) -> str:
+        cells = 0
+        result: list[str] = []
+        for char in text:
+            char_width = get_cwidth(char)
+            if cells + char_width > width:
+                break
+            result.append(char)
+            cells += char_width
+        return "".join(result)
+
+    def _wrap_visual_lines(text: str, *, width: int) -> list[str]:
+        width = max(1, width)
+        normalized = " ".join(text.split())
+        lines: list[str] = []
+        current: list[str] = []
+        cells = 0
+        for char in normalized:
+            char_width = get_cwidth(char)
+            if current and cells + char_width > width:
+                lines.append("".join(current))
+                current = []
+                cells = 0
+            current.append(char)
+            cells += char_width
+        lines.append("".join(current))
+        return lines
+
+    def _clamp_visual_lines(text: str, *, width: int, max_lines: int) -> list[str]:
+        width = max(1, width)
+        lines = _wrap_visual_lines(text, width=width)
+        if len(lines) <= max_lines:
+            return lines
+        visible = lines[:max_lines]
+        visible[-1] = _clip_cells(visible[-1], width - 1) + "…"
+        return visible
+
+    def _marker(active: bool, *, anchor: bool = True) -> list[tuple[str, str]]:
+        fragments: list[tuple[str, str]] = []
         if active:
-            return ("class:wizard.active", f"  {GLYPHS['menu_cursor']} ")
-        return ("class:wizard.item", "    ")
+            # FormattedTextControl exposes this logical position to Window so
+            # wrapped content scrolls far enough to keep the active row visible.
+            if anchor:
+                fragments.append(("[SetCursorPosition]", ""))
+            fragments.append(("class:wizard.active", f"  {GLYPHS['menu_cursor']} "))
+        else:
+            fragments.append(("class:wizard.item", "    "))
+        return fragments
+
+    def _line_prefix(_line_number: int, wrap_count: int) -> list[tuple[str, str]]:
+        # Keep soft-wrapped text inside the wizard's visual gutter instead of
+        # restarting at the terminal's left edge.
+        return [("class:wizard.item", "    ")] if wrap_count else []
 
     def _width() -> int:
         try:
@@ -425,15 +476,22 @@ def _build_question_wizard_app(
             frags.append(("class:wizard.title", "  确认提交\n\n"))
             for i, question in enumerate(questions):
                 done = answered(i)
+                prefix = f"  {'✓' if done else '○'} {i + 1}. "
+                title = _clamp_visual_lines(
+                    question["title"] or "answer question",
+                    width=max(1, _width() - get_cwidth(prefix) - 2),
+                    max_lines=1,
+                )[0]
                 frags.append(
                     (
                         "class:wizard.active" if done else "class:wizard.item",
-                        f"  {'✓' if done else '○'} {i + 1}. {question['title'] or 'answer question'}\n",
+                        f"{prefix}{title}\n",
                     )
                 )
             frags.append(("", "\n"))
             if st["warn"] and first_unanswered() is not None:
                 gap = first_unanswered()
+                frags.append(("[SetCursorPosition]", ""))
                 frags.append(("class:wizard.active", f"  ⚠ 还有第 {gap + 1} 题未作答 · ←→ 去补全"))
                 return frags
             frags.append(("class:wizard.hint", "  Enter 提交 · ←→ 返回修改 · Esc 取消"))
@@ -443,11 +501,23 @@ def _build_question_wizard_app(
         question = questions[qi]
         options = question["options"]
         cur = cursors[qi]
-        frags.append(("class:wizard.title", f"  {question['title'] or 'answer question'}"))
+        title_lines = _wrap_visual_lines(
+            question["title"] or "answer question",
+            width=max(1, _width() - 4),
+        )
+        frags.append(("class:wizard.title", "\n".join(f"  {line}" for line in title_lines)))
         if question["multiple"]:
-            frags.append(("class:wizard.item", "  多选"))
+            if get_cwidth(title_lines[-1]) + get_cwidth("  多选") <= _width() - 4:
+                frags.append(("class:wizard.item", "  多选"))
+            else:
+                frags.append(("class:wizard.item", "\n  多选"))
         if question["why"]:
-            frags.append(("class:wizard.item", f"  ·  {question['why']}"))
+            why_lines = _clamp_visual_lines(
+                question["why"],
+                width=max(1, _width() - 4),
+                max_lines=4,
+            )
+            frags.append(("class:wizard.item", "\n" + "\n".join(f"    {line}" for line in why_lines)))
         frags.append(("", "\n\n"))
         for i, (oid, label) in enumerate(options):
             active = i == cur
@@ -455,16 +525,22 @@ def _build_question_wizard_app(
                 mark = "☑" if oid in checkeds[qi] else "☐"
             else:
                 mark = "◉" if singles[qi] == oid else "○"
-            frags.append(_marker(active))
+            frags.extend(_marker(active))
             frags.append(("class:wizard.active" if active else "class:wizard.item", f" {i + 1} {mark} {label} "))
             frags.append(("", "\n"))
         n = len(options)
         active = cur == n
         style = "class:wizard.active" if active else "class:wizard.item"
-        frags.append(_marker(active))
-        if st["editing"] and active:
-            # Edit in place, right on the row — no separate line below it.
-            frags.append(("class:wizard.active", f" {n + 1} 输入你的看法：{st['buf']}▌"))
+        editing_active = st["editing"] and active
+        frags.extend(_marker(active, anchor=not editing_active))
+        if editing_active:
+            # Keep Window's scroll anchor at the actual edit cursor, not at the
+            # start of a potentially multi-line custom response.
+            before = st["buf"][: st["buf_cursor"]]
+            after = st["buf"][st["buf_cursor"] :]
+            frags.append(("class:wizard.active", f" {n + 1} 输入你的看法：{before}"))
+            frags.append(("[SetCursorPosition]", ""))
+            frags.append(("class:wizard.active", f"▌{after}"))
         elif customs[qi]:
             frags.append((style, f" {n + 1} 输入你的看法 · {_clip(customs[qi], 40)} "))
         else:
@@ -473,12 +549,12 @@ def _build_question_wizard_app(
         if question["multiple"]:
             # A dedicated "next" row — Enter here advances to the next step.
             next_active = cur == n + 1
-            frags.append(_marker(next_active))
+            frags.extend(_marker(next_active))
             frags.append(("class:wizard.active" if next_active else "class:wizard.item", f" {n + 2} 下一题 next "))
             frags.append(("", "\n"))
         frags.append(("", "\n"))
         if st["editing"]:
-            parts = ["Enter 确认输入", "Esc 放弃"]
+            parts = ["←→ 移动", "Enter 确认输入", "Esc 放弃"]
         elif question["multiple"]:
             parts = ["↑↓ 选项", "Space/Enter 勾选", "next 下一题", "←→ 切题", "Esc 取消"]
         else:
@@ -570,9 +646,11 @@ def _build_question_wizard_app(
         qi = st["q"]
         customs[qi] = st["buf"].strip()
         # Single-select is mutually exclusive: a custom answer replaces any
-        # previously picked option (never return both).
+        # previously picked option (never return both), then advances just like
+        # choosing one of the predefined options.
         if customs[qi] and not questions[qi]["multiple"]:
             singles[qi] = None
+            goto(qi + 1)
         st["editing"] = False
         event.app.invalidate()
 
@@ -582,20 +660,43 @@ def _build_question_wizard_app(
         st["editing"] = False
         event.app.invalidate()
 
+    @kb.add("left", filter=is_editing, eager=True)
+    def _edit_left(event):
+        st["buf_cursor"] = max(0, st["buf_cursor"] - 1)
+        event.app.invalidate()
+
+    @kb.add("right", filter=is_editing, eager=True)
+    def _edit_right(event):
+        st["buf_cursor"] = min(len(st["buf"]), st["buf_cursor"] + 1)
+        event.app.invalidate()
+
     @kb.add("backspace", filter=is_editing, eager=True)
     def _backspace(event):
-        st["buf"] = st["buf"][:-1]
-        event.app.invalidate()
+        cursor = st["buf_cursor"]
+        if cursor > 0:
+            st["buf"] = st["buf"][: cursor - 1] + st["buf"][cursor:]
+            st["buf_cursor"] -= 1
+            event.app.invalidate()
 
     @kb.add(Keys.Any, filter=is_editing, eager=True)
     def _type(event):
         if event.data and event.data.isprintable():
-            st["buf"] += event.data
+            cursor = st["buf_cursor"]
+            st["buf"] = st["buf"][:cursor] + event.data + st["buf"][cursor:]
+            st["buf_cursor"] += len(event.data)
             event.app.invalidate()
 
     control = FormattedTextControl(get_fragments, focusable=True)
     return Application(
-        layout=Layout(Window(content=control, always_hide_cursor=True, style="class:menu")),
+        layout=Layout(
+            Window(
+                content=control,
+                wrap_lines=True,
+                get_line_prefix=_line_prefix,
+                always_hide_cursor=True,
+                style="class:menu",
+            )
+        ),
         key_bindings=kb,
         style=PROMPT_STYLE,
         full_screen=False,

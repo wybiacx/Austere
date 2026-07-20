@@ -5,10 +5,14 @@ from os import terminal_size
 from types import SimpleNamespace
 
 import pytest
+from prompt_toolkit.application.current import set_app
 from prompt_toolkit.input import DummyInput
 from prompt_toolkit.input.defaults import create_pipe_input
 from prompt_toolkit.keys import Keys
+from prompt_toolkit.layout.mouse_handlers import MouseHandlers
+from prompt_toolkit.layout.screen import Screen, WritePosition
 from prompt_toolkit.output import DummyOutput
+from prompt_toolkit.output.base import Size
 
 from austere.app.session import SessionStatus
 from austere.core.tools.flow.policy import ApprovalMode, PolicySet, approval_mode_label
@@ -430,6 +434,47 @@ def _wizard_lines(app):
     return "".join(t for _s, t in app.layout.container.content.text()).split("\n")
 
 
+class _SizedDummyOutput(DummyOutput):
+    def __init__(self, columns: int, rows: int = 40):
+        self._size = Size(rows=rows, columns=columns)
+
+    def get_size(self) -> Size:
+        return self._size
+
+
+def _build_sized_wizard(view, *, columns: int, rows: int = 40):
+    output = _SizedDummyOutput(columns, rows)
+    return _build_question_wizard_app(view, input=DummyInput(), output=output)
+
+
+def _render_wizard_app(app, *, columns: int, rows: int, trim_right: bool = True) -> list[str]:
+    window = app.layout.container
+    app.render_counter += 1
+    with set_app(app):
+        screen = Screen()
+        window.write_to_screen(
+            screen,
+            MouseHandlers(),
+            WritePosition(xpos=0, ypos=0, width=columns, height=rows),
+            parent_style="",
+            erase_bg=False,
+            z_index=None,
+        )
+    lines = ["".join(screen.data_buffer[y][x].char for x in range(columns)) for y in range(rows)]
+    return [line.rstrip() for line in lines] if trim_right else lines
+
+
+def _render_wizard_lines(
+    view,
+    *,
+    columns: int,
+    rows: int = 40,
+    trim_right: bool = True,
+) -> list[str]:
+    app = _build_sized_wizard(view, columns=columns, rows=rows)
+    return _render_wizard_app(app, columns=columns, rows=rows, trim_right=trim_right)
+
+
 def test_wizard_renders_rule_progress_title_and_neutral_styles():
     app = _build_question_wizard_app(_WIZARD_VIEW, input=DummyInput(), output=DummyOutput())
     fragments = app.layout.container.content.text()
@@ -445,25 +490,168 @@ def test_wizard_renders_rule_progress_title_and_neutral_styles():
     assert "←→ 切题" in text
     # Plain gray/white palette only — the rule plus wizard.* classes, nothing
     # from the accent (menu.*) menu.
-    allowed = {"", "class:rule"} | {f"class:wizard.{name}" for name in ("active", "item", "title", "hint")}
+    allowed = {"", "[SetCursorPosition]", "class:rule"} | {
+        f"class:wizard.{name}" for name in ("active", "item", "title", "hint")
+    }
     assert styles <= allowed
 
 
-def test_wizard_top_rule_is_indented_two_cols_each_side():
-    app = _build_question_wizard_app(_WIZARD_VIEW, input=DummyInput(), output=DummyOutput())
-    rule = _wizard_lines(app)[0]
-    # 2-space indent on the left; the dashes stop short of the right edge too
-    # (default width 80 → 76 dashes → a 78-col line, leaving 2 on the right).
-    assert rule.startswith("  ─") and rule.endswith("─")
-    assert 2 < len(rule) <= 78
+def test_wizard_wraps_long_cjk_question_reason_and_option_at_narrow_width():
+    view = [
+        {
+            "title": "Windows Terminal 无法应用 `Ctrl+V`，请选择完整交互方案尾部标题",
+            "why": "这决定是否修改终端配置，以及是否保留快捷键兼容说明尾部原因",
+            "multiple": False,
+            "options": [
+                ("recommended", "推荐新增 `Ctrl+Alt+V` 读取剪贴板图片并保留现有绑定尾部选项"),
+                ("keep", "保留现状"),
+            ],
+        }
+    ]
+
+    lines = _render_wizard_lines(view, columns=36)
+    text = "\n".join(lines)
+
+    assert "尾部标题" in text
+    assert "尾部原因" in text
+    assert "尾部选项" in text
+    title_tail = next(line for line in lines if "尾部标题" in line)
+    assert title_tail.startswith("  ") and not title_tail.startswith("    ")
+    for suffix in ("尾部原因", "尾部选项"):
+        wrapped_line = next(line for line in lines if suffix in line)
+        assert wrapped_line.startswith("    ")
+
+
+def test_wizard_clamps_why_to_four_visual_lines_with_ellipsis():
+    view = [
+        {
+            "title": "Q",
+            "why": "reason " * 50 + "WHY_END",
+            "multiple": False,
+            "options": [("a", "A"), ("b", "B")],
+        }
+    ]
+
+    lines = _render_wizard_lines(view, columns=36, rows=12)
+    title_row = lines.index("  Q")
+
+    assert lines[title_row + 1].startswith("    reason")
+    assert lines[title_row + 4].endswith("…")
+    assert lines[title_row + 5] == ""
+    assert "WHY_END" not in "\n".join(lines)
+
+
+def test_wizard_scrolls_wrapped_active_option_and_custom_row_into_view():
+    long_label = (
+        "这是一个足够长的选项文本，用于制造多行软换行并确认活动选项能够滚入可视区域。"
+        "继续增加长度，确保所有选项加起来会溢出终端高度。"
+    )
+    view = [
+        {
+            "title": "请选择一个选项",
+            "why": "这是一段较长的说明，用于增加内容高度并触发受限终端的垂直滚动。",
+            "multiple": False,
+            "options": [(str(index), f"{long_label} 第{index}项尾部") for index in range(1, 5)],
+        }
+    ]
+    app = _build_sized_wizard(view, columns=36, rows=24)
+    kb = {binding.keys: binding for binding in app.key_bindings.bindings}
+    ev = SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None))
+
+    for _ in range(3):
+        kb[("down",)].handler(ev)
+    lines = _render_wizard_app(app, columns=36, rows=24)
+
+    assert app.layout.container.vertical_scroll > 0
+    assert any("›  4 ○" in line for line in lines)
+    assert "第4项尾部" in "\n".join(lines)
+
+    kb[("down",)].handler(ev)
+    lines = _render_wizard_app(app, columns=36, rows=24)
+    assert any("›  5 输入你的看法" in line for line in lines)
+
+    for _ in range(4):
+        kb[("up",)].handler(ev)
+    lines = _render_wizard_app(app, columns=36, rows=24)
+    assert any("›  1 ○" in line for line in lines)
+
+
+def test_wizard_scrolls_multi_select_next_row_into_view():
+    long_label = "多选项包含足够长的中文说明，需要经过多次软换行才能完整展示。" * 2
+    view = [
+        {
+            "title": "请选择多个选项",
+            "why": "验证下一题操作行不会落在受限窗口之外。",
+            "multiple": True,
+            "options": [(str(index), f"{long_label} 第{index}项") for index in range(1, 5)],
+        }
+    ]
+    app = _build_sized_wizard(view, columns=36, rows=24)
+    kb = {binding.keys: binding for binding in app.key_bindings.bindings}
+    ev = SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None))
+
+    for _ in range(5):
+        kb[("down",)].handler(ev)
+    lines = _render_wizard_app(app, columns=36, rows=24)
+
+    assert app.layout.container.vertical_scroll > 0
+    assert any("›  6 下一题 next" in line for line in lines)
+
+
+def test_wizard_top_rule_has_symmetric_visual_indent():
+    rule = _render_wizard_lines(_WIZARD_VIEW, columns=80, trim_right=False)[0]
+    assert rule == "  " + "─" * 76 + "  "
+
+
+def test_wizard_submit_clamps_titles_and_anchors_unanswered_warning():
+    view = [
+        {
+            "title": "Long question title " * 8 + str(index),
+            "why": "",
+            "multiple": False,
+            "options": [("a", "A"), ("b", "B")],
+        }
+        for index in range(4)
+    ]
+    app = _build_sized_wizard(view, columns=36, rows=12)
+    handlers = {binding.handler.__name__: binding.handler for binding in app.key_bindings.bindings}
+    ev = SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None))
+
+    for _ in range(4):
+        handlers["_next"](ev)
+    handlers["_confirm"](ev)
+    lines = _render_wizard_app(app, columns=36, rows=12)
+
+    question_lines = [line for line in lines if any(line.startswith(f"  ○ {index}. ") for index in range(1, 5))]
+    assert len(question_lines) == 4
+    assert all(line.endswith("…") for line in question_lines)
+    assert any("还有第 1 题未作答" in line for line in lines)
+
+
+def test_wizard_long_custom_input_keeps_end_and_cursor_visible():
+    view = [{"title": "Q", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]}]
+    app = _build_sized_wizard(view, columns=36, rows=12)
+    handlers = {binding.handler.__name__: binding.handler for binding in app.key_bindings.bindings}
+    ev = SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None))
+    digit_three = next(binding for binding in app.key_bindings.bindings if binding.keys == ("3",))
+    digit_three.handler(ev)
+
+    for char in "x" * 500 + "INPUT_END":
+        handlers["_type"](SimpleNamespace(app=ev.app, data=char))
+    lines = _render_wizard_app(app, columns=36, rows=12)
+    text = "\n".join(lines)
+
+    assert "INPUT_END" in text
+    assert "▌" in text
+    assert text.index("INPUT_END") < text.index("▌")
 
 
 def test_wizard_submit_step_pins_submit_right_and_lists_questions():
     app = _build_question_wizard_app(_WIZARD_VIEW, input=DummyInput(), output=DummyOutput())
-    kb = {binding.keys: binding for binding in app.key_bindings.bindings}
+    handlers = {binding.handler.__name__: binding.handler for binding in app.key_bindings.bindings}
     ev = SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None))
-    kb[("right",)].handler(ev)
-    kb[("right",)].handler(ev)  # step past both questions onto the submit step
+    handlers["_next"](ev)
+    handlers["_next"](ev)  # step past both questions onto the submit step
     lines = _wizard_lines(app)
     progress = lines[1]  # line 0 is the rule; the progress row sits right below
     # Submit sits at the far right of the progress row (lots of padding).
@@ -521,20 +709,38 @@ async def test_wizard_submit_blocked_until_all_answered():
 @pytest.mark.asyncio
 async def test_wizard_inline_custom_text_becomes_the_answer():
     single = [{"title": "Pick", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]}]
-    # "3" opens the inline editor (the custom row); the text is typed and Enter
-    # commits it (staying on the question). → to submit, Enter finishes.
-    assert await _drive_wizard(single, "3note here\r\x1b[C\r") == [([], "note here")]
+    # "3" opens the inline editor; Enter commits the single-select custom answer
+    # and advances directly to submit, where the second Enter finishes.
+    assert await _drive_wizard(single, "3note here\r\r") == [([], "note here")]
+
+
+@pytest.mark.asyncio
+async def test_wizard_single_custom_answer_advances_to_next_question():
+    view = [
+        {"title": "First", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]},
+        {"title": "Second", "why": "", "multiple": False, "options": [("x", "X"), ("y", "Y")]},
+    ]
+
+    assert await _drive_wizard(view, "3note\r1\r") == [([], "note"), (["x"], "")]
+
+
+@pytest.mark.asyncio
+async def test_wizard_custom_input_supports_cursor_movement_and_insertion():
+    single = [{"title": "Pick", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]}]
+    keys = "3abcd\x1b[D\x1b[DX\r\r"
+
+    assert await _drive_wizard(single, keys) == [([], "abXcd")]
 
 
 @pytest.mark.asyncio
 async def test_wizard_single_select_and_custom_are_mutually_exclusive():
     single = [{"title": "Pick", "why": "", "multiple": False, "options": [("a", "A"), ("b", "B")]}]
     # Pick 'a' (auto-advances to submit), ← back, ↓↓ to the custom row, type
-    # "note", commit, → submit, Enter — the custom answer replaces the pick.
-    assert await _drive_wizard(single, "1\x1b[D\x1b[B\x1b[B\rnote\r\x1b[C\r") == [([], "note")]
-    # Reverse order: custom first, then pick 'a' — the pick wins and clears the
-    # custom text, so the question never returns both.
-    assert await _drive_wizard(single, "\x1b[B\x1b[B\rnote\r1\r") == [(["a"], "")]
+    # "note", commit auto-advances to submit, Enter — custom replaces the pick.
+    assert await _drive_wizard(single, "1\x1b[D\x1b[B\x1b[B\rnote\r\r") == [([], "note")]
+    # Reverse order: custom auto-advances, then return and pick 'a' — the pick
+    # wins and clears custom text, so the question never returns both.
+    assert await _drive_wizard(single, "\x1b[B\x1b[B\rnote\r\x1b[D1\r") == [(["a"], "")]
 
 
 @pytest.mark.asyncio
