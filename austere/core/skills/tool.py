@@ -23,8 +23,11 @@ SKILL_TOOL_DESCRIPTION = (
     "Load a skill's full instructions on demand. Skills are listed in the "
     "'Available Skills' section of your context. When a task matches a skill, "
     "call this with the skill name; the returned text is your operating manual "
-    "for that task. The result may list bundled files you can read with "
-    "read_file or run with bash."
+    "for that task. Do not call this again for a skill whose full instructions "
+    "are already available in the current context, unless the user asks to reload "
+    "it, the skill may have changed, the previous load failed, or the needed "
+    "instructions are no longer present. The result may list bundled files you can "
+    "read with read_file or run with bash."
 )
 
 

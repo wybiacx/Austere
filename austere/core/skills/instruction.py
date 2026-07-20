@@ -26,7 +26,10 @@ def skill_manifest_instruction(
         "Available Skills:",
         "Skills are on-demand instruction manuals for specific kinds of tasks. "
         "When the current task matches a skill, call the `skill` tool with its name "
-        "to load the full instructions, then follow them.",
+        "to load the full instructions, then follow them. Do not call `skill` again "
+        "for a skill whose full instructions are already available in the current "
+        "context, unless the user asks to reload it, the skill may have changed, the "
+        "previous load failed, or the needed instructions are no longer present.",
         "",
     ]
     for descriptor in descriptors:

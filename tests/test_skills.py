@@ -224,6 +224,8 @@ def test_skill_tool_definition_is_safe_builtin(tmp_path):
     assert definition.name == "skill"
     assert definition.risk == RiskLevel.SAFE
     assert definition.category == ToolCategory.BUILTIN
+    assert "Do not call this again" in definition.description
+    assert "already available in the current context" in definition.description
 
 
 @pytest.mark.asyncio
@@ -313,6 +315,8 @@ def test_skill_manifest_lists_skills(tmp_path):
     assert source is not None
     assert source.priority == 57
     assert "code-review: review diffs" in source.content
+    assert "Do not call `skill` again" in source.content
+    assert "already available in the current context" in source.content
 
 
 @pytest.mark.asyncio
