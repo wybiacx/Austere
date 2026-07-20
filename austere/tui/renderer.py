@@ -69,6 +69,7 @@ def print_help() -> None:
         ("/exit, /quit", "exit the repl"),
         ("/messages", "print history items"),
         ("/attach <path>", "attach an image to the next prompt"),
+        ("Alt+V / Ctrl+V", "paste the system clipboard (use Alt+V in Windows Terminal)"),
         ("/clear", "clear conversation"),
         ("/stats", "run / step / token stats"),
         ("/compact", "force compact next turn"),

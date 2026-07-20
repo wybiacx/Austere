@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -244,6 +245,97 @@ def test_windows_script_forces_utf8_stdout():
     assert script.startswith("$out = 'C:\\out.png'\n")
     assert "$ErrorActionPreference" in script
     assert script.index("[Console]::OutputEncoding") < script.index("$ErrorActionPreference")
+
+
+def test_windows_script_prefers_raw_png_then_bitmap_fallbacks():
+    script = clip._powershell_script("C:\\out.png")
+
+    raw_png = script.index("GetDataPresent('PNG')")
+    drawing_bitmap = script.index("'System.Drawing.Bitmap'")
+    winforms_image = script.index("[System.Windows.Forms.Clipboard]::GetImage()")
+    wpf_image = script.index("if (Save-ClipboardWpfImage)")
+    files = script.index("[System.Windows.Forms.Clipboard]::GetFileDropList()")
+    text = script.index("[System.Windows.Forms.Clipboard]::GetText()")
+
+    assert raw_png < drawing_bitmap < winforms_image < wpf_image < files < text
+    assert "[System.IO.File]::WriteAllBytes" in script
+    assert "PngBitmapEncoder" in script
+    assert "Test-ClipboardImageFile" in script
+    assert "Length -gt 0" in script
+
+
+def test_windows_script_keeps_trying_after_one_image_format_fails():
+    script = clip._powershell_script("C:\\out.png")
+
+    assert "function Save-ClipboardPngBytes" in script
+    assert "function Save-ClipboardDrawingImage" in script
+    assert "function Save-ClipboardWpfImage" in script
+    # Conversion helpers catch their own format-specific failures instead of the
+    # top-level strict error mode aborting file/text fallback.
+    assert script.count("Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue") == 3
+    assert script.count("return $false") >= 6
+
+
+def _replace_script(script: str, old: str, new: str) -> str:
+    assert old in script
+    return script.replace(old, new, 1)
+
+
+def _run_powershell_script(script: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        ["powershell", "-NoProfile", "-STA", "-Command", script],
+        capture_output=True,
+        timeout=15,
+    )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell clipboard control-flow test")
+@pytest.mark.parametrize(
+    ("failing_read", "other_read"),
+    [
+        (
+            "$dataObject = [System.Windows.Forms.Clipboard]::GetDataObject()",
+            "$img = [System.Windows.Forms.Clipboard]::GetImage()",
+        ),
+        (
+            "$img = [System.Windows.Forms.Clipboard]::GetImage()",
+            "$dataObject = [System.Windows.Forms.Clipboard]::GetDataObject()",
+        ),
+    ],
+)
+def test_windows_winforms_image_read_failure_reaches_wpf_fallback(failing_read, other_read):
+    script = clip._powershell_script("C:\\out.png")
+    script = _replace_script(script, failing_read, "throw 'forced WinForms image read failure'")
+    script = _replace_script(script, other_read, f"{other_read.split(' = ', 1)[0]} = $null")
+    script = _replace_script(script, "if (Save-ClipboardWpfImage) {", "if ($true) {")
+
+    completed = _run_powershell_script(script)
+
+    assert completed.returncode == 0, completed.stderr.decode(errors="replace")
+    assert completed.stdout.decode("utf-8-sig").strip() == "IMAGE"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell clipboard control-flow test")
+def test_windows_file_read_failure_still_reaches_text_fallback():
+    script = clip._powershell_script("C:\\out.png")
+    script = _replace_script(
+        script,
+        "$dataObject = [System.Windows.Forms.Clipboard]::GetDataObject()",
+        "$dataObject = $null",
+    )
+    script = _replace_script(script, "$img = [System.Windows.Forms.Clipboard]::GetImage()", "$img = $null")
+    script = _replace_script(script, "if (Save-ClipboardWpfImage) {", "if ($false) {")
+    script = _replace_script(
+        script,
+        "$files = [System.Windows.Forms.Clipboard]::GetFileDropList()",
+        "throw 'forced file-list read failure'",
+    )
+    script = _replace_script(script, "$text = [System.Windows.Forms.Clipboard]::GetText()", "$text = 'fallback text'")
+
+    completed = _run_powershell_script(script)
+
+    assert completed.returncode == 0, completed.stderr.decode(errors="replace")
+    assert completed.stdout.decode("utf-8-sig").strip() == "TEXT:fallback text"
 
 
 def test_windows_non_ascii_file_path_survives(monkeypatch):

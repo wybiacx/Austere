@@ -93,7 +93,7 @@ uv run --project path/to/Austere austere
 | `/help` | 显示所有命令 |
 | `/messages` | 打印 memory 中的消息条目 |
 | `/clear` | 清空对话，开新 run |
-| `/attach <path>` | 暂存一张图片附件，随下一条普通输入或 `/plan` 发送；输入框内 `Ctrl+V` 可直接粘贴剪贴板图片 |
+| `/attach <path>` | 暂存一张图片附件，随下一条普通输入或 `/plan` 发送；输入框内 `Alt+V` / `Ctrl+V` 可直接读取系统剪贴板 |
 | `/stats` | 当前 run / step / token 统计 |
 | `/compact` | 下一轮强制 compact（`SummarizeNode` 压缩历史） |
 | `/summary` | 打印最近一次 summary |
@@ -115,7 +115,7 @@ uv run --project path/to/Austere austere
 - `Shift+Tab` 与 `/approval` 等价，循环切换审批模式；切换后若覆盖当前调用会自动批准。
 - `fs auto+safety` 在 fs auto 基础上对 bash/shell 命令做 LLM 安全审查：判定 safe 的命令一次性放行，uncertain/dangerous 或审查不可用仍走人工审批（dangerous 默认选中 cancel）。审查模型经 `setting.json` 的 `safety_review` 节配置，未配置回落主模型（见 [`doc/setting_json/README.md`](doc/setting_json/README.md)）。
 - 执行中按 `Esc` 停止当前轮：已生成的可见回复保留并标记 interrupted，停在工具调用中时已完成结果保留、剩余调用记为 denied。`Ctrl+L` 清空输入框（不清空对话）。
-- 输入框内按 `Ctrl+V` 读取系统剪贴板：图片（macOS / Linux / Windows）以 `[image #N]` 占位符附加到**当前这条**消息——删除占位符即移除附件，附件只随本条消息发送，走命令或提交失败都不会遗留到下一条；剪贴板是图片文件引用时按路径附加（同 `/attach` 校验），是纯文本时按普通粘贴插入。图片上限 10MB。
+- 输入框内按左侧 `Alt+V` 或应用能收到的 `Ctrl+V` 读取系统剪贴板：图片（macOS / Linux / Windows）以 `[image #N]` 占位符附加到**当前这条**消息——删除占位符即移除附件，附件只随本条消息发送，走命令或提交失败都不会遗留到下一条；剪贴板是图片文件引用时按路径附加（同 `/attach` 校验），是纯文本时按普通粘贴插入。Windows Terminal 默认截获 `Ctrl+V`，无需修改终端配置，使用左侧 `Alt+V`；这会覆盖输入框原有的 `Alt+V` 向上翻页，翻页仍可使用 `PageUp`。图片上限 10MB。
 - 发送后的图片会留在后续轮次的上下文中（模型之后仍能看到，且前缀稳定利于 provider prompt cache 命中），直到自动 compact 把它压缩为引用；历史图片累计超过 12MiB 时从最旧的开始移出上下文，当前这条消息的图片不受影响。
 - `@planner` / `/plan` 进入的 plan mode 只暴露 safe / read-only / user-input 工具，仍遵循原始 `PolicySet`；计划正文落在每个规划会话自己的命名计划文件（`austere://plans/<name>.md`，只读资源，仅 `write_plan`/`update_plan` 可写，一个 run 可保留多份命名计划文件，显式复用名字会重写该文件），计划审阅走 `exit_plan_mode` 的工具审批面板（approve / approve + auto-edits / revise / return to user，面板内容即计划文件），规划轮次是普通历史，模式跨轮持续直至批准或裸 `/plan` 退出。详见 [`doc/v2_architecture.md`](doc/v2_architecture.md)。
 

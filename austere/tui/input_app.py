@@ -219,7 +219,7 @@ class ReplInputController:
             # The draft this paste was aimed at is gone (submitted or cleared
             # while the clipboard was being read); inserting now would bind the
             # content to the WRONG message. Drop it and ask for a re-paste.
-            self._notify("clipboard paste discarded — input changed while reading; press Ctrl+V again", False)
+            self._notify("clipboard paste discarded — input changed while reading; press Alt+V or Ctrl+V again", False)
             return
         if content.kind == "image":
             data = content.data or b""
@@ -400,11 +400,14 @@ class ReplInputController:
             self._buffer.insert_text("\n")
 
         @kb.add("c-v")
+        @kb.add("escape", "v")
         async def _paste(event):
             # Async handler: the clipboard read shells out to an OS utility, so
-            # it runs in a thread and never blocks the UI event loop. Terminal
-            # paste (Cmd+V / bracketed paste) never emits a c-v key event, so
-            # this binding cannot shadow it.
+            # it runs in a thread and never blocks the UI event loop. Alt+V is
+            # encoded as Escape,V by both VT and native Win32 input; unlike
+            # Ctrl+V, Windows Terminal does not intercept it. The longer binding
+            # wins when both keys arrive together, while a lone Esc still flushes
+            # after ttimeoutlen and keeps its stop/retract behavior below.
             await self._paste_from_clipboard()
             event.app.invalidate()
 

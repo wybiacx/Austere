@@ -14,7 +14,7 @@ from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.providers import RiskLevel
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
-from austere.tui.renderer import print_banner, print_info, print_run_replay, print_stats
+from austere.tui.renderer import print_banner, print_help, print_info, print_run_replay, print_stats
 from austere.tui.theme import GLYPHS
 from tests.llm_helpers import llm_from_dict
 
@@ -35,6 +35,14 @@ def test_banner_shows_model_and_reasoning_without_provider(recording_console):
     assert lines[0].startswith("│")
     assert not lines[0].startswith("  ")
     assert any(line.startswith("/help") for line in lines)
+
+
+def test_help_recommends_alt_v_for_windows_terminal(recording_console):
+    print_help()
+
+    output = recording_console.export_text()
+    assert "Alt+V / Ctrl+V" in output
+    assert "use Alt+V in Windows Terminal" in output
 
 
 def test_info_status_prints_without_transcript_margin(recording_console):

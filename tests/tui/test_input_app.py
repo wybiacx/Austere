@@ -43,6 +43,7 @@ def test_controller_binds_expected_keys():
     assert ("c-l",) in keys
     assert ("c-j",) in keys
     assert ("c-v",) in keys
+    assert ("escape", "v") in keys
     assert ("escape",) in keys
     # Double-Esc rollback was removed: it misfired while retracting pending lines.
     assert ("escape", "escape") not in keys
@@ -146,6 +147,36 @@ async def test_paste_image_inserts_placeholder_and_accept_binds_spec(monkeypatch
     assert spec.mime_type == "image/png"
     assert spec.name == "clipboard-image-1.png"
     assert controller._draft_attachments == {}  # drafts consumed by accept
+
+
+@pytest.mark.asyncio
+async def test_alt_v_pastes_without_triggering_escape(monkeypatch):
+    controller = _controller()
+    controller._submit("already queued")
+    _patch_clipboard(monkeypatch, ClipboardContent(kind="image", data=b"png bytes", mime_type="image/png"))
+    binding = _bindings(controller)[("escape", "v")]
+    invalidated: list[bool] = []
+
+    await binding.handler(SimpleNamespace(app=SimpleNamespace(invalidate=lambda: invalidated.append(True))))
+
+    assert controller.pending() == ["already queued"]
+    assert not controller.stop_event.is_set()
+    assert controller._buffer.text == "[image #1] "
+    assert len(controller._draft_attachments) == 1
+    assert invalidated == [True]
+
+
+@pytest.mark.asyncio
+async def test_alt_v_text_falls_back_to_plain_insert(monkeypatch):
+    controller = _controller()
+    _patch_clipboard(monkeypatch, ClipboardContent(kind="text", text="pasted words"))
+    binding = _bindings(controller)[("escape", "v")]
+
+    await binding.handler(SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None)))
+
+    assert controller._buffer.text == "pasted words"
+    assert controller._draft_attachments == {}
+    assert not controller.stop_event.is_set()
 
 
 @pytest.mark.asyncio

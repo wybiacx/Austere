@@ -66,11 +66,11 @@ austere/
 │   └── views.py                # slash-command 屏的 view-model dataclass + build_*_view 构造器
 ├── tui/
 │   ├── adapter.py              # TerminalAdapter（AgentSession 的终端适配器）
-│   ├── clipboard.py            # OS 剪贴板读取（macOS osascript / Linux wl-paste·xclip / Windows PowerShell）
+│   ├── clipboard.py            # OS 剪贴板读取（macOS osascript / Linux wl-paste·xclip / Windows PowerShell PNG·Bitmap）
 │   ├── console.py              # Rich Console singleton
 │   ├── display.py              # streaming/thinking DisplayManager
 │   ├── events.py               # EventKind dispatch handlers
-│   ├── input_app.py            # ReplInputController：持久输入框、type-ahead 队列、Ctrl+V 图片粘贴
+│   ├── input_app.py            # ReplInputController：持久输入框、type-ahead 队列、Alt+V / Ctrl+V 图片粘贴
 │   ├── layout.py               # left-rule layout primitives
 │   ├── markdown.py              # markdown renderers tuned for terminal transcript
 │   ├── markdown_stream.py      # streaming markdown paragraph commit

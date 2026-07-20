@@ -317,10 +317,13 @@ registered by default; callers must opt in with the local builtin provider's
 `enabled_tools` filter.
 
 Image attachments have two REPL entry points: `/attach <path>` queues a
-path-backed spec for the next sent message, and Ctrl+V in the TUI input box
-pastes the OS clipboard (`austere/tui/clipboard.py`: macOS osascript, Linux
-wl-paste/xclip, Windows PowerShell). A pasted bitmap rides `AttachmentSpec.data`
-(in-memory bytes, no temp file) and is represented by an inline `[image #N]`
+path-backed spec for the next sent message, and left Alt+V (`escape`, `v`) or a
+terminal-delivered Ctrl+V in the TUI input box reads the OS clipboard
+(`austere/tui/clipboard.py`: macOS osascript, Linux wl-paste/xclip, Windows
+PowerShell). Windows Terminal consumes Ctrl+V for its own paste action, so Alt+V
+is the configuration-free Windows entry point; it overrides prompt_toolkit's
+Meta-V page-up binding, while PageUp remains available. A pasted bitmap rides
+`AttachmentSpec.data` (in-memory bytes, no temp file) and is represented by an inline `[image #N]`
 placeholder that binds it to that specific submission (`PromptSubmission`,
 returned by `ReplUI.read_submission`) — deleting the placeholder drops the
 attachment, and a submission whose attachments were not sent (command input,

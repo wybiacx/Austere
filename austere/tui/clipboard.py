@@ -224,18 +224,100 @@ _WINDOWS_SCRIPT_BODY = """
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms | Out-Null
-$img = [System.Windows.Forms.Clipboard]::GetImage()
-if ($img -ne $null) {
-    $img.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
+
+function Test-ClipboardImageFile {
+    return (Test-Path -LiteralPath $out -PathType Leaf) -and ((Get-Item -LiteralPath $out).Length -gt 0)
+}
+
+function Save-ClipboardPngBytes($value) {
+    try {
+        if ($value -is [byte[]]) {
+            [System.IO.File]::WriteAllBytes($out, $value)
+        } elseif ($value -is [System.IO.MemoryStream]) {
+            [System.IO.File]::WriteAllBytes($out, $value.ToArray())
+        } elseif ($value -is [System.IO.Stream]) {
+            if ($value.CanSeek) { $value.Position = 0 }
+            $target = [System.IO.File]::Open($out, [System.IO.FileMode]::Create)
+            try { $value.CopyTo($target) } finally { $target.Dispose() }
+        } else {
+            return $false
+        }
+        return Test-ClipboardImageFile
+    } catch {
+        Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+}
+
+function Save-ClipboardDrawingImage($value) {
+    try {
+        if ($value -eq $null) { return $false }
+        $value.Save($out, [System.Drawing.Imaging.ImageFormat]::Png)
+        return Test-ClipboardImageFile
+    } catch {
+        Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+}
+
+function Save-ClipboardWpfImage {
+    try {
+        Add-Type -AssemblyName PresentationCore | Out-Null
+        $source = [System.Windows.Clipboard]::GetImage()
+        if ($source -eq $null) { return $false }
+        $encoder = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
+        $encoder.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($source))
+        $target = [System.IO.File]::Open($out, [System.IO.FileMode]::Create)
+        try { $encoder.Save($target) } finally { $target.Dispose() }
+        return Test-ClipboardImageFile
+    } catch {
+        Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+}
+
+$dataObject = $null
+try { $dataObject = [System.Windows.Forms.Clipboard]::GetDataObject() } catch {}
+if ($dataObject -ne $null) {
+    try {
+        if ($dataObject.GetDataPresent('PNG')) {
+            $pngData = $dataObject.GetData('PNG')
+            if (Save-ClipboardPngBytes $pngData) {
+                Write-Output 'IMAGE'
+                exit 0
+            }
+        }
+    } catch {}
+    foreach ($format in @('System.Drawing.Bitmap', 'Bitmap')) {
+        try {
+            if ($dataObject.GetDataPresent($format)) {
+                $drawingImage = $dataObject.GetData($format)
+                if (Save-ClipboardDrawingImage $drawingImage) {
+                    Write-Output 'IMAGE'
+                    exit 0
+                }
+            }
+        } catch {}
+    }
+}
+$img = $null
+try { $img = [System.Windows.Forms.Clipboard]::GetImage() } catch {}
+if (Save-ClipboardDrawingImage $img) {
     Write-Output 'IMAGE'
     exit 0
 }
-$files = [System.Windows.Forms.Clipboard]::GetFileDropList()
+if (Save-ClipboardWpfImage) {
+    Write-Output 'IMAGE'
+    exit 0
+}
+$files = $null
+try { $files = [System.Windows.Forms.Clipboard]::GetFileDropList() } catch {}
 if ($files -ne $null -and $files.Count -gt 0) {
     Write-Output ('FILE:' + $files[0])
     exit 0
 }
-$text = [System.Windows.Forms.Clipboard]::GetText()
+$text = $null
+try { $text = [System.Windows.Forms.Clipboard]::GetText() } catch {}
 if ($text) {
     Write-Output ('TEXT:' + $text)
     exit 0
