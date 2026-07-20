@@ -1,6 +1,6 @@
 [project]
 name = "austere"
-version = "0.5.0"
+version = "0.6.0"
 description = "Austere LLM agent runtime and REPL"
 readme = "PACKAGE_README.md"
 requires-python = ">=3.12"
