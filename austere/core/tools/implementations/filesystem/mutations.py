@@ -144,7 +144,7 @@ def _atomic_write(safe_path: str, data: str, encoding: str = "utf-8") -> None:
     os.makedirs(directory, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=directory, prefix=".austere_tmp_")
     try:
-        with os.fdopen(fd, "w", encoding=encoding) as f:
+        with os.fdopen(fd, "w", encoding=encoding, newline="") as f:
             f.write(data)
         with suppress(OSError):
             os.chmod(tmp, stat_module.S_IMODE(os.stat(safe_path).st_mode))

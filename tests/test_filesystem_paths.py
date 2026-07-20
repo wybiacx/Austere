@@ -188,12 +188,12 @@ def test_is_git_metadata_path(tmp_path):
     assert is_git_metadata_path("bad\x00path", state) is True  # invalid → conservative escalation
 
 
-def test_is_git_metadata_path_resolves_symlink_into_git(tmp_path):
+def test_is_git_metadata_path_resolves_symlink_into_git(tmp_path, create_symlink):
     ws = tmp_path / "ws"
     (ws / ".git").mkdir(parents=True)
     (ws / ".git" / "config").write_text("[core]\n", encoding="utf-8")
     link = ws / "innocent.txt"
-    link.symlink_to(ws / ".git" / "config")
+    create_symlink(link, ws / ".git" / "config")
     state = FilesystemToolset(mode="host", workspace=[str(ws)])._state
 
     # Classified by where the path actually lands, not by its spelling.
@@ -232,13 +232,13 @@ def test_write_tools_use_write_risk_resolver(tmp_path):
     assert definitions["read_file"].resolve_risk.__func__ is FilesystemToolset.resolve_out_of_scope_risk
 
 
-def test_is_git_metadata_path_symlinked_git(tmp_path):
+def test_is_git_metadata_path_symlinked_git(tmp_path, create_symlink):
     # `.git` itself is a symlink: realpath loses the .git segment, so the
     # lexical axis must catch the spelled path and the semantic axis (shared
     # discovery) must catch direct writes into the link's target dir.
     ws = tmp_path / "ws"
     (ws / "metadata" / "hooks").mkdir(parents=True)
-    (ws / ".git").symlink_to("metadata")
+    create_symlink(ws / ".git", "metadata", target_is_directory=True)
     state = FilesystemToolset(mode="host", workspace=[str(ws)])._state
 
     assert is_git_metadata_path(str(ws / ".git" / "hooks" / "pre-commit"), state) is True  # lexical

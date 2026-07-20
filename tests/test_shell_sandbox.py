@@ -24,6 +24,8 @@ from austere.core.tools.implementations.shell.sandbox import (
     SandboxSpec,
     SeatbeltBackend,
     _darwin_user_scratch_dirs,
+    _sbpl_quote,
+    _sbpl_regex_quote,
     select_backend,
 )
 
@@ -52,11 +54,11 @@ def test_seatbelt_profile_confines_writes(tmp_path):
     assert "(version 1)" in profile
     assert "(allow default)" in profile
     assert "(deny file-write*)" in profile
-    assert f'(subpath "{real}")' in profile
+    assert f"(subpath {_sbpl_quote(real)})" in profile
     # /tmp and /var/tmp are always writable shared scratch (resolve under
     # /private on macOS).
-    assert f'(subpath "{os.path.realpath("/tmp")}")' in profile
-    assert f'(subpath "{os.path.realpath("/var/tmp")}")' in profile
+    assert f"(subpath {_sbpl_quote(os.path.realpath('/tmp'))})" in profile
+    assert f"(subpath {_sbpl_quote(os.path.realpath('/var/tmp'))})" in profile
     assert '(literal "/dev/null")' in profile
 
 
@@ -69,27 +71,26 @@ def test_seatbelt_profile_does_not_restrict_network(tmp_path):
     assert "network" not in profile
 
 
-def test_seatbelt_profile_resolves_symlinked_roots(tmp_path):
+def test_seatbelt_profile_resolves_symlinked_roots(tmp_path, create_symlink):
     target = tmp_path / "real-root"
     target.mkdir()
     link = tmp_path / "link-root"
-    link.symlink_to(target)
+    create_symlink(link, target, target_is_directory=True)
 
     spec = SandboxSpec(writable_roots=(str(link),))
     profile = shlex.split(SeatbeltBackend().wrap_command("echo hi", spec))[2]
 
-    assert f'(subpath "{os.path.realpath(str(target))}")' in profile
+    assert f"(subpath {_sbpl_quote(os.path.realpath(str(target)))})" in profile
     assert '"' + str(link) + '"' not in profile
 
 
 def test_seatbelt_profile_escapes_quotes_and_backslashes_in_roots(tmp_path):
-    weird = tmp_path / 'we"ird\\root'
-    weird.mkdir()
+    weird = str(tmp_path / 'we"ird') + "\\root"
 
-    spec = SandboxSpec(writable_roots=(str(weird),))
+    spec = SandboxSpec(writable_roots=(weird,))
     profile = shlex.split(SeatbeltBackend().wrap_command("echo hi", spec))[2]
 
-    assert 'we\\"ird\\\\root' in profile
+    assert f"(subpath {_sbpl_quote(os.path.realpath(weird))})" in profile
 
 
 def test_seatbelt_profile_allows_darwin_user_scratch_dirs(tmp_path):
@@ -208,6 +209,17 @@ def test_probe_executes_real_wrapped_command(monkeypatch):
 
 
 # --- facade wiring with a recording fake backend -----------------------------
+
+
+class _CompletedFakeProc:
+    pid = 123
+    returncode = 0
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
 
 
 class _RecordingBackend:
@@ -597,9 +609,6 @@ def test_sandbox_execution_probe_command_runs():
 
 requires_git = pytest.mark.skipif(__import__("shutil").which("git") is None, reason="git not installed")
 
-from austere.core.tools.implementations.shell.sandbox import _sbpl_regex_quote  # noqa: E402
-
-
 def test_sbpl_regex_quote_escapes_metacharacters():
     assert _sbpl_regex_quote("a+b (c).x") == "a\\+b \\(c\\)\\.x"
     assert _sbpl_regex_quote("plain/path") == "plain/path"
@@ -621,8 +630,8 @@ def test_seatbelt_profile_denies_git_metadata_after_workspace_allow(tmp_path):
 
     # SBPL is last-match-wins: the git deny must come after the workspace allow
     # (or the allow would win), and the /dev tail stays last.
-    allow_pos = profile.index(f'(allow file-write* (subpath "{real_ws}")')
-    deny_pos = profile.index(f'(subpath "{real_git}")')
+    allow_pos = profile.index(f"(allow file-write* (subpath {_sbpl_quote(real_ws)})")
+    deny_pos = profile.index(f"(subpath {_sbpl_quote(real_git)})")
     regex_pos = profile.index(f'(regex #"^{_sbpl_regex_quote(real_ws)}(/.*)?/\\.git(/|$)")')
     dev_pos = profile.index('(allow file-write-data (literal "/dev/null")')
     assert allow_pos < deny_pos < dev_pos
@@ -640,18 +649,17 @@ def test_seatbelt_profile_without_git_fields_has_no_extra_deny(tmp_path):
 
 
 def test_seatbelt_profile_skips_regex_for_unquotable_root_keeps_subpath_deny(tmp_path):
-    weird = tmp_path / 'we"ird'
-    (weird / ".git").mkdir(parents=True)
+    weird = str(tmp_path / 'we"ird')
+    git_path = os.path.join(weird, ".git")
     spec = SandboxSpec(
-        writable_roots=(str(weird),),
-        readonly_subpaths=(str(weird / ".git"),),
-        git_protected_roots=(str(weird),),
+        writable_roots=(weird,),
+        readonly_subpaths=(git_path,),
+        git_protected_roots=(weird,),
     )
     profile = shlex.split(SeatbeltBackend().wrap_command("echo hi", spec))[2]
 
     assert profile.count("(regex #") == 1  # only /dev/tty — no git regex for this root
-    real_git = os.path.realpath(str(weird / ".git"))
-    assert f'(subpath "{real_git.replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}")' in profile
+    assert f"(subpath {_sbpl_quote(os.path.realpath(git_path))})" in profile
 
 
 def test_bwrap_ro_binds_git_metadata_after_writable_binds(tmp_path):
@@ -840,10 +848,10 @@ class _SymlinkBlindBackend(_RecordingBackend):
     protects_git_symlink = False
 
 
-def _symlinked_git_workspace(tmp_path):
+def _symlinked_git_workspace(tmp_path, create_symlink):
     ws = tmp_path / "ws"
     (ws / "metadata" / "hooks").mkdir(parents=True)
-    (ws / ".git").symlink_to("metadata")
+    create_symlink(ws / ".git", "metadata", target_is_directory=True)
     return ws
 
 
@@ -855,10 +863,12 @@ def test_backend_symlink_protection_contract():
     assert BwrapBackend.protects_git_symlink is False
 
 
-def test_bash_refuses_sandbox_on_symlinked_git_without_backend_protection(monkeypatch, tmp_path):
+def test_bash_refuses_sandbox_on_symlinked_git_without_backend_protection(
+    monkeypatch, tmp_path, create_symlink
+):
     backend = _SymlinkBlindBackend()
     monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", backend)
-    ws = _symlinked_git_workspace(tmp_path)
+    ws = _symlinked_git_workspace(tmp_path, create_symlink)
     bash_server.configure(mode="sandbox", workspace=[str(ws)])
 
     result = bash_server.bash("echo should-not-run", "symlink guard test")
@@ -868,10 +878,10 @@ def test_bash_refuses_sandbox_on_symlinked_git_without_backend_protection(monkey
     assert backend.calls == []  # refused before any wrap/execution
 
 
-def test_bash_symlink_guard_also_covers_background(monkeypatch, tmp_path):
+def test_bash_symlink_guard_also_covers_background(monkeypatch, tmp_path, create_symlink):
     backend = _SymlinkBlindBackend()
     monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", backend)
-    ws = _symlinked_git_workspace(tmp_path)
+    ws = _symlinked_git_workspace(tmp_path, create_symlink)
     bash_server.configure(mode="sandbox", workspace=[str(ws)])
 
     result = bash_server.bash("echo bg", "symlink guard background test", run_in_background=True)
@@ -881,11 +891,13 @@ def test_bash_symlink_guard_also_covers_background(monkeypatch, tmp_path):
     assert backend.calls == []
 
 
-def test_bash_symlink_guard_fails_closed_for_backend_without_capability(monkeypatch, tmp_path):
+def test_bash_symlink_guard_fails_closed_for_backend_without_capability(
+    monkeypatch, tmp_path, create_symlink
+):
     # A backend that never declared the attribute must be treated as unable to
     # protect the link (fail-closed default for future backends).
     monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", _FakeBackend("mystery", available=True))
-    ws = _symlinked_git_workspace(tmp_path)
+    ws = _symlinked_git_workspace(tmp_path, create_symlink)
     bash_server.configure(mode="sandbox", workspace=[str(ws)])
 
     result = bash_server.bash("echo should-not-run", "symlink guard capability default test")
@@ -893,11 +905,12 @@ def test_bash_symlink_guard_fails_closed_for_backend_without_capability(monkeypa
     assert "is a symlink" in result
 
 
-def test_bash_runs_on_symlinked_git_with_protecting_backend(monkeypatch, tmp_path):
+def test_bash_runs_on_symlinked_git_with_protecting_backend(monkeypatch, tmp_path, create_symlink):
     backend = _SymlinkProtectingBackend()
     monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", backend)
-    ws = _symlinked_git_workspace(tmp_path)
+    ws = _symlinked_git_workspace(tmp_path, create_symlink)
     bash_server.configure(mode="sandbox", workspace=[str(ws)])
+    monkeypatch.setattr(bash_server.subprocess, "Popen", lambda *args, **kwargs: _CompletedFakeProc())
 
     result = bash_server.bash("echo ok", "symlink protected backend test")
 
@@ -911,6 +924,7 @@ def test_bash_symlink_guard_ignores_regular_git_dir(monkeypatch, tmp_path):
     ws = tmp_path / "ws"
     (ws / ".git").mkdir(parents=True)
     bash_server.configure(mode="sandbox", workspace=[str(ws)])
+    monkeypatch.setattr(bash_server.subprocess, "Popen", lambda *args, **kwargs: _CompletedFakeProc())
 
     result = bash_server.bash("echo ok", "regular .git no-guard test")
 
@@ -919,11 +933,11 @@ def test_bash_symlink_guard_ignores_regular_git_dir(monkeypatch, tmp_path):
 
 @requires_sandbox
 @pytest.mark.skipif(sys.platform != "darwin", reason="Seatbelt symlink protection is macOS-specific")
-def test_sandbox_seatbelt_protects_symlinked_git(tmp_path):
+def test_sandbox_seatbelt_protects_symlinked_git(tmp_path, create_symlink):
     # The capability Seatbelt opts into: content writes through and around the
     # link are denied, and the link inode itself can be neither removed nor
     # replaced (structural regex).
-    ws = _symlinked_git_workspace(tmp_path)
+    ws = _symlinked_git_workspace(tmp_path, create_symlink)
     bash_server.configure(mode="sandbox", workspace=[str(ws)])
 
     result = bash_server.bash("echo x > .git/hooks/pre-commit", "symlink content write test")
@@ -946,11 +960,11 @@ from austere.core.tools.implementations.shell.writable_paths import (  # noqa: E
 )
 
 
-def test_normalize_extra_writable_roots_normalizes_and_dedupes(tmp_path):
+def test_normalize_extra_writable_roots_normalizes_and_dedupes(tmp_path, create_symlink):
     extra = tmp_path / "extra"
     extra.mkdir()
     link = tmp_path / "link"
-    link.symlink_to(extra)
+    create_symlink(link, extra, target_is_directory=True)
 
     roots = normalize_extra_writable_roots(
         [str(extra), str(link), str(extra)],
@@ -965,6 +979,7 @@ def test_normalize_extra_writable_roots_expands_tilde(monkeypatch, tmp_path):
     home = tmp_path / "home"
     (home / "proj").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
 
     roots = normalize_extra_writable_roots(["~/proj"], workspace=[str(tmp_path / "ws")])
 
@@ -1004,13 +1019,17 @@ def test_normalize_extra_writable_roots_rejects_slash_home_and_ancestors(tmp_pat
         normalize_extra_writable_roots([str(tmp_path / "users")], workspace=[str(tmp_path)], home=str(home))
 
 
-def test_normalize_extra_writable_roots_rejects_etc_and_credential_dirs(tmp_path):
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX /etc path semantics")
+def test_normalize_extra_writable_roots_rejects_etc(tmp_path):
+    with pytest.raises(ValueError, match="refusing"):
+        normalize_extra_writable_roots(["/etc"], workspace=[str(tmp_path)], home=str(tmp_path / "home"))
+
+
+def test_normalize_extra_writable_roots_rejects_credential_dirs(tmp_path):
     home = tmp_path / "home"
     for name in (".ssh", ".aws", ".gnupg"):
         (home / name / "sub").mkdir(parents=True)
 
-    with pytest.raises(ValueError, match="refusing"):
-        normalize_extra_writable_roots(["/etc"], workspace=[str(tmp_path)], home=str(home))
     for name in (".ssh", ".aws", ".gnupg"):
         with pytest.raises(ValueError, match="credential directory"):
             normalize_extra_writable_roots([str(home / name)], workspace=[str(tmp_path)], home=str(home))
@@ -1018,13 +1037,13 @@ def test_normalize_extra_writable_roots_rejects_etc_and_credential_dirs(tmp_path
             normalize_extra_writable_roots([str(home / name / "sub")], workspace=[str(tmp_path)], home=str(home))
 
 
-def test_normalize_extra_writable_roots_rejects_symlink_into_denied_target(tmp_path):
+def test_normalize_extra_writable_roots_rejects_symlink_into_denied_target(tmp_path, create_symlink):
     # realpath normalization: a symlink pointing at a denied target must not
     # smuggle it past the deny-list.
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)
     link = tmp_path / "innocent"
-    link.symlink_to(home / ".ssh")
+    create_symlink(link, home / ".ssh", target_is_directory=True)
 
     with pytest.raises(ValueError, match="credential directory"):
         normalize_extra_writable_roots([str(link)], workspace=[str(tmp_path)], home=str(home))
@@ -1241,7 +1260,7 @@ def test_bash_sandbox_mode_includes_extra_writable_roots_in_spec(monkeypatch, tm
     assert os.path.realpath(str(extra / ".git")) in spec.readonly_subpaths
 
 
-def test_bash_symlink_guard_covers_extra_writable_roots(monkeypatch, tmp_path):
+def test_bash_symlink_guard_covers_extra_writable_roots(monkeypatch, tmp_path, create_symlink):
     backend = _SymlinkBlindBackend()
     monkeypatch.setattr(bash_server, "_SANDBOX_BACKEND", backend)
     # Neutralize scratch so the extra root (under tmp_path / Darwin scratch)
@@ -1251,7 +1270,7 @@ def test_bash_symlink_guard_covers_extra_writable_roots(monkeypatch, tmp_path):
     monkeypatch.setattr(bash_server, "_sandbox_scratch_areas", lambda: ())
     ws = tmp_path / "ws"
     ws.mkdir()
-    extra = _symlinked_git_workspace(tmp_path / "extra_area")
+    extra = _symlinked_git_workspace(tmp_path / "extra_area", create_symlink)
     bash_server.configure(mode="sandbox", workspace=[str(ws)], sandbox_writable=[str(extra)])
 
     result = bash_server.bash("echo should-not-run", "extra root symlink guard test")

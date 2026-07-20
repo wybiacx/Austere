@@ -99,7 +99,7 @@ def write_file(file_path: str, content: str, encoding: str = "utf-8") -> str | T
         is_memory_resource = _is_memory_resource_uri(file_path)
         created_dirs = () if is_memory_resource or before.exists else _created_parent_dirs(safe_path)
         os.makedirs(os.path.dirname(safe_path) or ".", exist_ok=True)
-        with open(safe_path, "w", encoding=encoding) as f:
+        with open(safe_path, "w", encoding=encoding, newline="") as f:
             f.write(content)
         after = _snapshot_file(safe_path)
         operation_type = "overwrite" if before.exists else "create"

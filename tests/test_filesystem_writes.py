@@ -42,6 +42,18 @@ def test_write_file_resolves_relative_plain_paths_against_workspace(tmp_path):
     assert "Successfully wrote 6 chars" in result.text
 
 
+def test_write_file_preserves_explicit_line_endings(tmp_path):
+    _use_host_workspace(tmp_path)
+    lf_target = tmp_path / "lf.txt"
+    crlf_target = tmp_path / "crlf.txt"
+
+    write_file(str(lf_target), "hello\nworld\n")
+    write_file(str(crlf_target), "hello\r\nworld\r\n")
+
+    assert lf_target.read_bytes() == b"hello\nworld\n"
+    assert crlf_target.read_bytes() == b"hello\r\nworld\r\n"
+
+
 def test_write_file_caps_persisted_overwrite_diff(tmp_path):
     _use_host_workspace(tmp_path)
     target = tmp_path / "large.txt"

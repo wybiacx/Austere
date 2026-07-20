@@ -7,6 +7,9 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from prompt_toolkit.application.current import create_app_session
+from prompt_toolkit.input import DummyInput
+from prompt_toolkit.output import DummyOutput
 
 from austere.app.attachments import MAX_IMAGE_ATTACHMENT_BYTES, PromptSubmission
 from austere.core.tools.flow.policy import PolicySet
@@ -18,12 +21,13 @@ from austere.tui.input_app import ReplInputController
 
 
 def _controller(notify=None) -> ReplInputController:
-    return ReplInputController(
-        status_row=lambda: [],
-        exec_region=lambda: [],
-        cycle_approval_mode=lambda: None,
-        notify=notify,
-    )
+    with create_app_session(input=DummyInput(), output=DummyOutput()):
+        return ReplInputController(
+            status_row=lambda: [],
+            exec_region=lambda: [],
+            cycle_approval_mode=lambda: None,
+            notify=notify,
+        )
 
 
 def _patch_clipboard(monkeypatch, content: ClipboardContent) -> None:
