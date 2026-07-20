@@ -39,7 +39,7 @@ class AustereConsole(Console):
             bool(objects)
             and self._output_margin_disabled == 0
             and self.output_margin_columns > 0
-            and not any(isinstance(renderable, Control) for renderable in objects)
+            and not any(isinstance(renderable, (Control, OutputMargin)) for renderable in objects)
         )
 
 

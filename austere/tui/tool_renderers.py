@@ -173,6 +173,10 @@ class ToolRenderer:
         use the generic `<ToolName> · <approval_title_suffix>` head."""
         return None
 
+    def approval_title_bullet_style(self, ctx: ToolRenderContext) -> str | None:
+        """Style for a far-left approval-title bullet, or None for a plain margin."""
+        return None
+
     # helpers
 
     def _format_args(self, arguments: dict[str, Any]) -> RenderableType:
@@ -1136,9 +1140,9 @@ class ExitPlanModeRenderer(ToolRenderer):
         return Group(header, Text(""), CompactMarkdown(preview.content or "(empty plan)"))
 
     def render_approval_title(self, ctx):
-        # Single-line title led by a ●: `● ExitPlanMode · plan review · <uri>`.
+        # The ● is supplied by the approval panel's far-left gutter so the title
+        # text stays aligned with the detail body instead of shifting right.
         head = Text()
-        head.append(f"{GLYPHS['response_prefix']} ", style="approval.head")
         head.append(display_tool_name("exit_plan_mode"), style="approval.head")
         head.append(f" {GLYPHS['label_sep']} plan review", style="approval.head")
         path = str(getattr(ctx.preview, "path", "") or "")
@@ -1146,6 +1150,9 @@ class ExitPlanModeRenderer(ToolRenderer):
             uri = f"{PLAN_URI_PREFIX}{PurePath(path).name}"
             head.append(f" {GLYPHS['label_sep']} {uri}", style="approval.head")
         return head
+
+    def approval_title_bullet_style(self, ctx):
+        return "approval.head"
 
     def render_result(self, ctx):
         if ctx.status == "ok":

@@ -65,7 +65,7 @@ from austere.core.tools.implementations.user_question import (
     normalize_ask_user_question_arguments,
 )
 from austere.tui import renderer as static_renderer
-from austere.tui.console import OUTPUT_MARGIN_COLUMNS, get_console, without_output_margin
+from austere.tui.console import OUTPUT_MARGIN_COLUMNS, OutputMargin, get_console, without_output_margin
 from austere.tui.display import ReadBatchView, ToolTail, WebActivityView, get_display
 from austere.tui.events import (
     _print_tool_renderable,
@@ -111,10 +111,13 @@ _TASK_PANEL_INDENT = "  "
 # the command through the SAME _ClampedCommand at (console width − this), so the
 # live and committed command wrap/truncate identically (no reflow on handoff).
 _COMMITTED_COMMAND_INSET = 6
+# Keep these markers ASCII-only. PowerShell's legacy Win32 output can render
+# checkbox/block glyphs through a fallback font whose cell width disagrees with
+# prompt_toolkit, making the pinned panel drift or leave redraw artifacts.
 _TASK_PANEL_GLYPHS = {
-    "completed": ("class:toolbar.done", "☑"),
-    "in_progress": ("class:toolbar.spinner", "▣"),
-    "pending": ("class:toolbar.status", "☐"),
+    "completed": ("class:toolbar.done", "[x]"),
+    "in_progress": ("class:toolbar.spinner", "[>]"),
+    "pending": ("class:toolbar.status", "[ ]"),
 }
 _NO_VERTICAL_PANEL_BOX = box.Box("────\n    \n────\n    \n────\n────\n    \n────\n")
 _CONTEXT_STATUS_RIGHT_PADDING = 4
@@ -378,6 +381,14 @@ class TerminalAdapter:
                 characters=GLYPHS["section_rule"],
             )
             panel = Group(top_rule, title, Text(), detail)
+        title_bullet_style = renderer.approval_title_bullet_style(ctx)
+        if title_bullet_style is not None:
+            panel = OutputMargin(
+                panel,
+                OUTPUT_MARGIN_COLUMNS,
+                marker=GLYPHS["response_prefix"],
+                marker_style=title_bullet_style,
+            )
         # The panel is transient interaction context: it lives in the dynamic
         # region with the menu and is erased with it. Scrollback gets only the
         # decision record. Fallback to the scrollback print when there is no
@@ -944,7 +955,7 @@ class TerminalAdapter:
             visible = visible[:max_rows]
         rows: list[list[tuple[str, str]]] = []
         for row in visible:
-            style, glyph = _TASK_PANEL_GLYPHS.get(row.status, ("class:toolbar.status", "☐"))
+            style, glyph = _TASK_PANEL_GLYPHS.get(row.status, ("class:toolbar.status", "[ ]"))
             if row.status == "in_progress":
                 subject_style = "class:toolbar.value"
             elif row.status == "completed":

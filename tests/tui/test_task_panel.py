@@ -99,15 +99,33 @@ def test_exec_region_renders_pinned_task_panel_when_idle():
     text = "".join(fragment for _style, fragment in frontend._exec_region())
     assert "Alpha" in text
     assert "Beta" in text
-    # Box glyphs, no "tasks N/M" header line.
-    assert "☑" in text  # Alpha completed
-    assert "▣" in text  # Beta in_progress
+    # Fixed-width ASCII markers stay aligned on legacy Windows PowerShell.
+    assert "[x]" in text  # Alpha completed
+    assert "[>]" in text  # Beta in_progress
     assert "tasks" not in text
 
 
 def test_exec_region_empty_without_tasks():
     frontend = TerminalAdapter(PolicySet())
     assert frontend._exec_region() == []
+
+
+def test_task_panel_uses_fixed_width_markers_and_completed_strike_style():
+    frontend = TerminalAdapter(PolicySet())
+    frontend.apply_status(
+        _status(
+            task_panel=(
+                TaskPanelRow(id="1", status="completed", subject="done"),
+                TaskPanelRow(id="2", status="in_progress", subject="active"),
+                TaskPanelRow(id="3", status="pending", subject="next"),
+            )
+        )
+    )
+
+    rows = frontend._task_panel_rows()
+    assert [row[1][1] for row in rows] == ["[x] ", "[>] ", "[ ] "]
+    assert "strike" in rows[0][2][0]
+    assert all("strike" not in row[2][0] for row in rows[1:])
 
 
 def _row_texts(rows):

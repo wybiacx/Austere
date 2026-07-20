@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from rich.control import Control
 
-from austere.tui.console import OUTPUT_MARGIN_COLUMNS, without_output_margin
+from austere.tui.console import OUTPUT_MARGIN_COLUMNS, OutputMargin, without_output_margin
 
 _MARGIN = " " * OUTPUT_MARGIN_COLUMNS
 
@@ -31,3 +31,9 @@ def test_recording_console_can_temporarily_disable_output_margin(recording_conso
         recording_console.print("alpha\nbeta")
 
     assert recording_console.export_text() == "alpha\nbeta\n"
+
+
+def test_recording_console_does_not_double_wrap_explicit_output_margin(recording_console):
+    recording_console.print(OutputMargin("alpha\nbeta", OUTPUT_MARGIN_COLUMNS, marker="●"))
+
+    assert recording_console.export_text() == f"● alpha\n{_MARGIN}beta\n"

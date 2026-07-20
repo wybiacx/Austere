@@ -350,6 +350,10 @@ async def test_exit_plan_mode_approve_returns_approved(recording_console, monkey
     labels = dict(captured["choices"])
     assert "stay in plan mode" in labels["cancel_to_human"]
     assert frontend.policy.approval_mode is ApprovalMode.MANUAL
+    title_line = next(
+        line for line in recording_console.export_text().splitlines() if "ExitPlanMode · plan review" in line
+    )
+    assert title_line.startswith("● ExitPlanMode")
 
 
 @pytest.mark.asyncio

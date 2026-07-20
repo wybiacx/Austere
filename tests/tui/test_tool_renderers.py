@@ -1261,16 +1261,19 @@ def test_exit_plan_mode_renders_head_approval_detail_and_results(recording_conso
     assert "Read config" in out_detail
     assert "Call API" in out_detail
     assert "/runs/run_1/plan/plan.md" in out_detail
-    # The approval-panel title is a single ● line: the plan URI rides the head
-    # tail, not a second ⎿ branch.
+    # The title text has no embedded bullet: the approval panel supplies ● in
+    # the far-left gutter so the head and detail keep one shared alignment.
     out_title = _render_to_text(recording_console, renderer.render_approval_title(call_ctx))
-    assert "● ExitPlanMode · plan review · austere://plans/plan.md" in out_title
+    assert "ExitPlanMode · plan review · austere://plans/plan.md" in out_title
+    assert "●" not in out_title
     assert "⎿" not in out_title
+    assert renderer.approval_title_bullet_style(call_ctx) == "approval.head"
     # No preview → head without the URI tail (the approval flow still shows it).
     no_preview = _render_to_text(
         recording_console, renderer.render_approval_title(ToolRenderContext(name="exit_plan_mode", arguments={}))
     )
-    assert "● ExitPlanMode · plan review" in no_preview
+    assert "ExitPlanMode · plan review" in no_preview
+    assert "●" not in no_preview
     assert "austere://" not in no_preview
 
     ok = _render_to_text(
