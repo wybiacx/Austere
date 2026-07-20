@@ -673,12 +673,12 @@ domain allowlist) is a separate, later piece; see
 explicit request — an explicit `--tool-mode sandbox` with no available backend
 makes the bash tool configuration fail instead of silently degrading (the error
 points the user at `--tool-mode host`). The CLI's implicit default (no
-`--tool-mode` flag) differs at fresh start: it prefers sandbox and degrades to
-host with an info line when no backend is available (Windows / backend-less
-hosts land in host mode); the SDK/headless default stays `host`. Resume pins
-only an explicit mode: an explicit sandbox run resumed on a host without a
-backend fails the same way by design, while an implicit-default run stays
-unpinned and re-resolves (and thus degrades) per resume host.
+`--tool-mode` flag) is `host` on Windows. Linux and macOS prefer sandbox and
+degrade to host with an info line when no backend is available; the
+SDK/headless default stays `host`. Resume pins only an explicit mode: an
+explicit sandbox run resumed on a host without a backend fails the same way by
+design, while an implicit-default run stays unpinned and re-resolves per resume
+host.
 
 Git metadata is read-only inside the writable workspace roots: a sandboxed
 write into `.git/hooks` or `.git/config` would plant code the HOST executes on

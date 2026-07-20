@@ -74,7 +74,7 @@ def test_austere_cli_accepts_mcp_config_path():
 
 def test_austere_cli_tool_mode_defaults_to_unset():
     # None is the sentinel for "no explicit --tool-mode": _resolve_tool_mode then
-    # prefers sandbox and degrades to host only when no backend is available.
+    # selects the platform-specific default.
     args = build_parser().parse_args([])
 
     assert args.tool_mode is None
@@ -90,7 +90,16 @@ class _RecordingAdapter:
         self.infos.append(message)
 
 
+def test_resolve_tool_mode_implicit_defaults_to_host_on_windows(monkeypatch):
+    monkeypatch.setattr("austere.app.cli._IS_WINDOWS", True)
+    adapter = _RecordingAdapter()
+
+    assert _resolve_tool_mode(None, adapter) == "host"
+    assert adapter.infos == []
+
+
 def test_resolve_tool_mode_implicit_prefers_sandbox_when_backend_available(monkeypatch):
+    monkeypatch.setattr("austere.app.cli._IS_WINDOWS", False)
     monkeypatch.setattr(
         "austere.core.tools.implementations.shell.posix.sandbox_backend_available",
         lambda: True,
@@ -102,6 +111,7 @@ def test_resolve_tool_mode_implicit_prefers_sandbox_when_backend_available(monke
 
 
 def test_resolve_tool_mode_implicit_degrades_to_host_without_backend(monkeypatch):
+    monkeypatch.setattr("austere.app.cli._IS_WINDOWS", False)
     monkeypatch.setattr(
         "austere.core.tools.implementations.shell.posix.sandbox_backend_available",
         lambda: False,

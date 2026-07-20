@@ -1,7 +1,7 @@
 """austere CLI — v2 ReAct REPL entry point.
 
 Usage:
-  austere                              # built-in tools, sandbox by default (host if unsupported)
+  austere                              # host by default on Windows; sandbox-preferred on Linux/macOS
   austere --tool-mode host             # force host mode (no OS isolation)
   austere --provider openrouter
   austere --resume                    # load latest saved run; continue if executable
@@ -44,6 +44,8 @@ from austere.core.tools.providers import load_mcp_server_configs
 from austere.logging import setup_logging
 from austere.tui.adapter import TerminalAdapter
 
+_IS_WINDOWS = os.name == "nt"
+
 
 def _get_version() -> str:
     """Return the installed Austere version, or 'unknown'."""
@@ -77,8 +79,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         choices=["sandbox", "host"],
         help=(
-            "Built-in tool mode. Default: sandbox on Linux/macOS, auto-degrading to host when no OS "
-            "sandbox backend is available (e.g. Windows). sandbox wraps shell commands in an OS sandbox "
+            "Built-in tool mode. Default: host on Windows; sandbox on Linux/macOS, auto-degrading to host "
+            "when no OS sandbox backend is available. sandbox wraps shell commands in an OS sandbox "
             "(Seatbelt on macOS, bwrap on Linux): writes confined to the workspace and /tmp; network is not "
             "isolated (host 127.0.0.1 services and external hosts reachable). An explicit --tool-mode sandbox "
             "on a host without a backend errors instead of degrading."
@@ -331,12 +333,15 @@ def _resolve_tool_mode(requested: str | None, adapter) -> str:
     An explicit ``--tool-mode`` value passes through unchanged: an explicit
     ``sandbox`` on a backend-less host is left fail-closed (the deeper
     ``configure_bash_sandbox`` guard errors rather than silently degrading a
-    deliberate isolation request). Only the implicit default degrades: prefer
-    ``sandbox`` when a backend exists, otherwise fall back to ``host`` with an
-    info line (Windows / hosts without a backend land here).
+    deliberate isolation request). The implicit default is ``host`` on
+    Windows. Linux and macOS prefer ``sandbox`` when a backend exists and fall
+    back to ``host`` with an info line when one is unavailable.
     """
     if requested is not None:
         return requested
+    if _IS_WINDOWS:
+        return "host"
+
     from austere.core.tools.implementations.shell.posix import sandbox_backend_available
 
     if sandbox_backend_available():
