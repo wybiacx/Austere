@@ -91,7 +91,7 @@ class CompactCodeBlock(CodeBlock):
             background_color=None,
             line_numbers=False,
             word_wrap=True,
-            padding=(0, 0, 0, 1),
+            padding=(0, 0, 0, 0),
         )
 
 

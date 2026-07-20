@@ -107,8 +107,8 @@ def test_compact_markdown_renders_fenced_code_with_syntax_highlighting(recording
     assert all(style.bgcolor is None for style in styles)
 
     lines = text.splitlines()
-    assert lines[0].startswith(f"{_MARGIN} def greet(name):")
-    assert lines[1].startswith(f"{_MARGIN}     return f'hello {{name}}'")
+    assert lines[0].startswith(f"{_MARGIN}def greet(name):")
+    assert lines[1].startswith(f"{_MARGIN}    return f'hello {{name}}'")
     assert len(lines) == 2
 
 
