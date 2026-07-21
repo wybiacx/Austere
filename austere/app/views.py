@@ -277,6 +277,14 @@ def build_resumable_runs_view(runtime: AgentRuntimeV2) -> RunsView:
     )
 
 
+def build_resume_candidates_view(runtime: AgentRuntimeV2) -> RunsView:
+    return _build_runs_view_from_records(
+        runtime.list_loadable_run_records(),
+        newest_first=True,
+        limit=None,
+    )
+
+
 def build_checkpoints_view(runtime: AgentRuntimeV2) -> CheckpointsView:
     all_checkpoints = runtime.list_checkpoints()
     hidden_checkpoint_id = _current_rollback_baseline_checkpoint_id(all_checkpoints)
@@ -320,9 +328,9 @@ def _format_checkpoint_time(ts: float) -> str:
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
 
 
-def _build_runs_view_from_records(records, *, newest_first: bool) -> RunsView:
+def _build_runs_view_from_records(records, *, newest_first: bool, limit: int | None = RECENT_RUNS_LIMIT) -> RunsView:
     rows: list[RunRow] = []
-    recent_records = list(records[:RECENT_RUNS_LIMIT])
+    recent_records = list(records if limit is None else records[:limit])
     if not newest_first:
         recent_records.reverse()
     for record in recent_records:

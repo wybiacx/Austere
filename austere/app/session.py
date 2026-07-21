@@ -33,6 +33,7 @@ from austere.app.views import (
     build_messages_view,
     build_replay_view,
     build_resumable_runs_view,
+    build_resume_candidates_view,
     build_runs_view,
     build_stats_view,
     build_summary_view,
@@ -330,6 +331,9 @@ class AgentSession:
 
     def resumable_runs_view(self) -> RunsView:
         return build_resumable_runs_view(self.runtime)
+
+    def resume_candidates_view(self) -> RunsView:
+        return build_resume_candidates_view(self.runtime)
 
     def checkpoints_view(self) -> CheckpointsView:
         return build_checkpoints_view(self.runtime)

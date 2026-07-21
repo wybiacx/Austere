@@ -244,9 +244,9 @@ async def _handle_command(
             except Exception as exc:
                 repl_ui.print_error(_format_repl_error(exc))
             return None
-        runs = session.resumable_runs_view()
+        runs = session.resume_candidates_view()
         if not runs.runs:
-            repl_ui.print_info("no saved incomplete or waiting runs to resume. Use /resume <run_id> or /resume latest.")
+            repl_ui.print_info("no saved runs to load or resume. Use /resume <run_id> if you know the id.")
             repl_ui.print_blank()
             return None
         selected_run_id = await repl_ui.select_run(runs)

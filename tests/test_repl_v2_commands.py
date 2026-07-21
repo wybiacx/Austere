@@ -1350,9 +1350,57 @@ async def test_resume_command_without_id_selects_saved_run(tmp_path):
     await _handle_command("/resume", runtime, frontend)
 
     assert frontend.selection_view is not None
-    assert [run.run_id for run in frontend.selection_view.runs] == [newer.run_id, older.run_id]
+    assert [run.run_id for run in frontend.selection_view.runs] == [
+        newer.run_id,
+        "done-run",
+        "unresumable-run",
+        older.run_id,
+    ]
     assert runtime.run.id == newer.run_id
     assert _message_texts(runtime.history) == ["newer"]
+
+
+@pytest.mark.asyncio
+async def test_resume_command_without_id_lists_more_than_one_page(tmp_path):
+    saved_runtime = _runtime(tmp_path)
+    saved_ids: list[str] = []
+    for index in range(7):
+        saved_runtime.run = Run(id=f"run-{index}", history=HistoryStore())
+        saved_runtime.history = saved_runtime.run.history
+        saved_runtime.history.append_message(llm_from_dict({"role": "user", "content": f"run {index}"}))
+        saved_ids.append(saved_runtime.save_run().run_id)
+
+    runtime = _runtime(tmp_path)
+    frontend = SelectingReplUI("run-6")
+
+    await _handle_command("/resume", runtime, frontend)
+
+    assert frontend.selection_view is not None
+    assert [run.run_id for run in frontend.selection_view.runs] == list(reversed(saved_ids))
+    assert runtime.run.id == "run-6"
+
+
+@pytest.mark.asyncio
+async def test_resume_command_without_id_loads_done_run_without_resuming(tmp_path, monkeypatch):
+    saved_runtime = _runtime(tmp_path)
+    saved_runtime.run = Run(id="done-run", history=HistoryStore())
+    saved_runtime.history = saved_runtime.run.history
+    saved_runtime.run.state.done = True
+    saved_runtime.history.append_message(llm_from_dict({"role": "user", "content": "done"}))
+    saved_runtime.save_run()
+
+    runtime = _runtime(tmp_path)
+
+    async def fail_resume_current(self):
+        raise AssertionError("done run should load without auto-resume")
+
+    monkeypatch.setattr(AgentSession, "resume_current", fail_resume_current)
+    frontend = SelectingReplUI("done-run")
+
+    await _handle_command("/resume", runtime, frontend)
+
+    assert runtime.run.id == "done-run"
+    assert _message_texts(runtime.history) == ["done"]
 
 
 @pytest.mark.asyncio
@@ -1399,22 +1447,14 @@ async def test_resume_command_without_id_shows_only_current_workspace_runs(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_resume_command_without_resumable_runs_reports_empty(tmp_path):
-    saved_runtime = _runtime(tmp_path)
-    saved_runtime.run.state.done = True
-    saved_runtime.history.append_message(llm_from_dict({"role": "user", "content": "done"}))
-    saved_runtime.save_run()
-
+async def test_resume_command_without_saved_runs_reports_empty(tmp_path):
     runtime = _runtime(tmp_path)
     frontend = SelectingReplUI(None)
 
     await _handle_command("/resume", runtime, frontend)
 
     assert frontend.selection_view is None
-    assert (
-        "no saved incomplete or waiting runs to resume. Use /resume <run_id> or /resume latest."
-        in frontend.info_messages
-    )
+    assert "no saved runs to load or resume. Use /resume <run_id> if you know the id." in frontend.info_messages
 
 
 @pytest.mark.asyncio

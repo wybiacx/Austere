@@ -210,14 +210,14 @@ async def test_run_selection_uses_latest_top_run_as_default(recording_console, m
     result = await _frontend().select_run(view)
 
     assert result == "newer-run"
-    assert captured["title"] == "select run to resume"
+    assert captured["title"] == "select run to load/resume"
     assert [value for value, _label in captured["choices"]] == ["newer-run", "older-run"]
-    assert captured["choices"][0][1].startswith("newer-ru · ")
+    assert captured["choices"][0][1].startswith("newer-ru · incomplete · ")
     assert captured["choices"][0][1].endswith(" · newer")
-    assert "incomplete" not in captured["choices"][0][1]
     assert "node=" not in captured["choices"][0][1]
     assert captured["default_index"] == 0
     assert captured["kwargs"]["allow_approval_mode_cycle"] is False
+    assert captured["kwargs"]["page_size"] == 5
 
 
 @pytest.mark.asyncio

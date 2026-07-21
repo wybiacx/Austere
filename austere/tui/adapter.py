@@ -284,10 +284,11 @@ class TerminalAdapter:
         if not choices:
             return None
         return await self._select_prompt(
-            "select run to resume",
+            "select run to load/resume",
             choices,
             default_index=0,
             allow_approval_mode_cycle=False,
+            page_size=5,
         )
 
     async def select_checkpoint(self, view: CheckpointsView) -> str | None:
@@ -1049,6 +1050,7 @@ class TerminalAdapter:
         cancel_hint: str = "cancel",
         leading_blank: bool = False,
         header: AnyFormattedText | None = None,
+        page_size: int | None = None,
     ) -> str | None:
         if not choices:
             raise ValueError("_select_prompt requires at least one choice")
@@ -1070,6 +1072,7 @@ class TerminalAdapter:
             cancel_hint=cancel_hint,
             leading_blank=leading_blank,
             header=header,
+            page_size=page_size,
         )
         async with self._modal():
             return await app.run_async()
@@ -1498,7 +1501,7 @@ def _format_bash_approval_prefix_label(pattern: str) -> str:
 
 def _run_selection_label(run: RunRow) -> str:
     summary = f" · {run.summary[:70]}" if run.summary else ""
-    return f"{run.run_id[:8]} · {_format_time(run.updated_at)}{summary}"
+    return f"{run.run_id[:8]} · {run.status} · {_format_time(run.updated_at)}{summary}"
 
 
 def _format_time(ts: float) -> str:

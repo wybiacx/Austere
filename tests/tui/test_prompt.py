@@ -415,6 +415,73 @@ def test_select_prompt_can_hide_hint_text():
     assert "Enter confirm" not in text
 
 
+def test_select_prompt_pages_choices_with_left_right_keys():
+    app = _build_select_app(
+        "select run",
+        [(f"run-{index}", f"Run {index}") for index in range(7)],
+        page_size=5,
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+    captured: dict[str, object] = {}
+    event = SimpleNamespace(
+        app=SimpleNamespace(invalidate=lambda: None, exit=lambda *, result: captured.update(result=result))
+    )
+
+    text = "".join(fragment for _style, fragment in app.layout.container.content.text())
+    assert "Run 0" in text
+    assert "Run 4" in text
+    assert "Run 5" not in text
+    assert "←/→ page 1/2" in text
+
+    _select_binding(app, "right")(event)
+    text = "".join(fragment for _style, fragment in app.layout.container.content.text())
+    assert "Run 0" not in text
+    assert "Run 5" in text
+    assert "Run 6" in text
+    assert "←/→ page 2/2" in text
+
+    _select_binding(app, "enter")(event)
+    assert captured["result"] == "run-5"
+
+
+def test_select_prompt_digit_shortcuts_apply_to_current_page():
+    app = _build_select_app(
+        "select run",
+        [(f"run-{index}", f"Run {index}") for index in range(7)],
+        page_size=5,
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+    captured: dict[str, object] = {}
+    event = SimpleNamespace(
+        app=SimpleNamespace(invalidate=lambda: None, exit=lambda *, result: captured.update(result=result))
+    )
+
+    _select_binding(app, "right")(event)
+    _select_binding(app, "2")(event)
+
+    assert captured["result"] == "run-6"
+
+
+def test_select_prompt_without_paging_keeps_original_hint():
+    app = _build_select_app(
+        "answer drink",
+        [("coffee", "1 Coffee"), ("tea", "2 Tea")],
+        input=DummyInput(),
+        output=DummyOutput(),
+    )
+
+    text = "".join(fragment for _style, fragment in app.layout.container.content.text())
+    assert "1-2 / Enter confirm" in text
+    assert "←/→ page" not in text
+
+
+def _select_binding(app, *keys):
+    normalized = tuple(Keys.ControlM if key == "enter" else key for key in keys)
+    return next(binding.handler for binding in app.key_bindings.bindings if binding.keys == normalized)
+
+
 # ── ask_user_question live wizard ────────────────────────────────────────────
 
 _WIZARD_VIEW = [

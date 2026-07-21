@@ -1107,6 +1107,15 @@ class AgentRuntimeV2:
     def list_resumable_run_records(self, *, limit: int) -> list[SavedRunRecord]:
         return self.run_store.list_resumable_records(tuple(self._current_workspace_keys()), limit=limit)
 
+    def list_loadable_run_records(self) -> list[SavedRunRecord]:
+        records = [
+            record
+            for record in self.list_saved_run_records()
+            if record.status != "corrupted" and self._record_matches_current_workspace(record)
+        ]
+        records.sort(key=lambda record: record.updated_at, reverse=True)
+        return records
+
     def delete_saved_run(self, run_id: str) -> None:
         self.run_store.delete(run_id)
 
@@ -1173,12 +1182,7 @@ class AgentRuntimeV2:
         records = [record for record in self.list_saved_run_records() if record.status != "corrupted"]
         if not records:
             raise FileNotFoundError("no saved runs")
-        current_workspaces = set(self._current_workspace_keys())
-        workspace_matches = [
-            record
-            for record in records
-            if any(self._normalize_workspace_key(workspace) in current_workspaces for workspace in record.workspaces)
-        ]
+        workspace_matches = [record for record in records if self._record_matches_current_workspace(record)]
         candidates = workspace_matches or records
         latest = max(candidates, key=lambda record: record.updated_at)
         used_fallback = not bool(workspace_matches)
@@ -1356,6 +1360,11 @@ class AgentRuntimeV2:
         if metadata.workspaces:
             return [self._normalize_workspace_key(path) for path in metadata.workspaces]
         return [self._normalize_workspace_key(metadata.cwd)]
+
+    def _record_matches_current_workspace(self, record: SavedRunRecord) -> bool:
+        current_workspaces = set(self._current_workspace_keys())
+        record_workspaces = record.workspaces or ((record.workspace,) if record.workspace else ())
+        return any(self._normalize_workspace_key(workspace) in current_workspaces for workspace in record_workspaces)
 
     def _normalize_workspace_key(self, path: str) -> str:
         return str(Path(path).expanduser().resolve(strict=False))

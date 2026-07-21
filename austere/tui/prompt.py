@@ -190,6 +190,7 @@ def _build_select_app(
     show_hint: bool = True,
     leading_blank: bool = False,
     header: AnyFormattedText | None = None,
+    page_size: int | None = None,
     input=None,
     output=None,
 ) -> Application[str | None]:
@@ -206,8 +207,29 @@ def _build_select_app(
     `ANSI(...)` first.
     """
     selected = max(0, min(default_index, len(choices) - 1))
-    digit_count = min(len(choices), 9)
+    effective_page_size = page_size if page_size is not None and page_size > 0 and len(choices) > page_size else None
+    max_digit_count = min(effective_page_size or len(choices), 9)
     kb = KeyBindings()
+
+    def _page_count() -> int:
+        if effective_page_size is None:
+            return 1
+        return (len(choices) + effective_page_size - 1) // effective_page_size
+
+    def _page_index() -> int:
+        if effective_page_size is None:
+            return 0
+        return selected // effective_page_size
+
+    def _visible_range() -> tuple[int, int]:
+        if effective_page_size is None:
+            return 0, len(choices)
+        start = _page_index() * effective_page_size
+        return start, min(start + effective_page_size, len(choices))
+
+    def _visible_choices() -> list[tuple[int, tuple[str, str]]]:
+        start, end = _visible_range()
+        return list(enumerate(choices[start:end], start=start))
 
     def get_fragments() -> AnyFormattedText:
         fragments: list[tuple[str, str]] = []
@@ -226,7 +248,8 @@ def _build_select_app(
                     ("", "\n"),
                 ]
             )
-        for i, (_value, label) in enumerate(choices):
+        visible_choices = _visible_choices()
+        for i, (_value, label) in visible_choices:
             if i == selected:
                 fragments.append(("class:menu.marker", f"  {GLYPHS['menu_cursor']} "))
                 fragments.append(("class:menu.selected", f" {label} "))
@@ -236,8 +259,11 @@ def _build_select_app(
             fragments.append(("", "\n"))
         if show_hint:
             fragments.append(("", "\n"))
+            digit_count = min(len(visible_choices), 9)
             confirm_keys = f"1-{digit_count} / Enter" if digit_count > 1 else "Enter"
             parts = [f"{confirm_keys} confirm"]
+            if effective_page_size is not None:
+                parts.append(f"←/→ page {_page_index() + 1}/{_page_count()}")
             if on_cycle_approval_mode is not None:
                 parts.append("Shift+Tab mode")
             parts.append(f"Esc {cancel_hint}")
@@ -250,14 +276,35 @@ def _build_select_app(
     @kb.add("k")
     def _up(event):
         nonlocal selected
-        selected = (selected - 1) % len(choices)
+        start, end = _visible_range()
+        selected = end - 1 if selected <= start else selected - 1
         event.app.invalidate()
 
     @kb.add("down")
     @kb.add("j")
     def _down(event):
         nonlocal selected
-        selected = (selected + 1) % len(choices)
+        start, end = _visible_range()
+        selected = start if selected >= end - 1 else selected + 1
+        event.app.invalidate()
+
+    @kb.add("left")
+    def _previous_page(event):
+        nonlocal selected
+        if effective_page_size is None or _page_index() == 0:
+            return
+        offset = selected % effective_page_size
+        selected = max(0, (_page_index() - 1) * effective_page_size + offset)
+        event.app.invalidate()
+
+    @kb.add("right")
+    def _next_page(event):
+        nonlocal selected
+        if effective_page_size is None or _page_index() >= _page_count() - 1:
+            return
+        offset = selected % effective_page_size
+        next_start = (_page_index() + 1) * effective_page_size
+        selected = min(next_start + offset, len(choices) - 1)
         event.app.invalidate()
 
     @kb.add("enter")
@@ -270,11 +317,14 @@ def _build_select_app(
         event.app.exit(result=None)
 
     # Digit keys pick the numbered option directly (one keystroke to confirm).
-    for digit_index in range(digit_count):
+    for digit_index in range(max_digit_count):
 
         @kb.add(str(digit_index + 1))
         def _pick(event, index=digit_index):
-            event.app.exit(result=choices[index][0])
+            visible = _visible_choices()
+            if index >= len(visible):
+                return
+            event.app.exit(result=visible[index][1][0])
 
     if on_cycle_approval_mode is not None:
 
