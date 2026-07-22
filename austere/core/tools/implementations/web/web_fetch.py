@@ -3,6 +3,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import time
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -19,6 +20,17 @@ _MAX_RESPONSE_BYTES = 10_000_000
 _MAX_URL_CHARS = 2_000
 _DEFAULT_TIMEOUT_SECONDS = 10.0
 _MAX_TIMEOUT_SECONDS = 30.0
+# The httpx timeout bounds each socket operation, not the whole call: a server
+# that drips a chunk every few seconds never trips the read timeout, and each
+# redirect hop gets the full budget again. The total deadline (derived from the
+# per-operation timeout) is the wall-clock ceiling across all redirects, the
+# body download, and extraction start.
+_TOTAL_TIMEOUT_MULTIPLIER = 3.0
+_MIN_TOTAL_TIMEOUT_SECONDS = 30.0
+_MAX_TOTAL_TIMEOUT_SECONDS = 90.0
+# BeautifulSoup (html.parser) + markdownify are pure Python; pathological
+# multi-megabyte HTML can burn CPU for minutes with no way to interrupt it.
+_MAX_HTML_PARSE_CHARS = 2_000_000
 _MAX_REDIRECTS = 5
 _USER_AGENT = "Austere web_fetch/2.0"
 _NOISE_TAGS = frozenset(
@@ -78,6 +90,10 @@ WEB_FETCH_SCHEMA = {
 }
 
 
+class _TotalDeadlineExceeded(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class _FetchData:
     original_url: str
@@ -110,19 +126,28 @@ def web_fetch(
         original_url, request_url = _validate_url_input(url)
         max_chars = _clamp_int(max_chars, minimum=1, maximum=_MAX_FETCH_CHARS, name="max_chars")
         timeout = _clamp_float(timeout, minimum=1.0, maximum=_MAX_TIMEOUT_SECONDS, name="timeout")
+        total_timeout = _total_timeout(timeout)
+        deadline = time.monotonic() + total_timeout
         fetched = _fetch(
             original_url=original_url,
             request_url=request_url,
             timeout=timeout,
             follow_redirects=follow_redirects,
+            deadline=deadline,
         )
         if not 200 <= fetched.status_code < 300:
             text = _format_http_error(fetched)
             return ToolResult(status="error", text=text, error=text)
+        # Extraction cannot be interrupted once started; refuse to enter it
+        # when the fetch already consumed the budget.
+        _check_deadline(deadline)
         extracted = _extract_content(fetched, max_chars=max_chars)
     except ValueError as exc:
         text = f"Error: {exc}"
         return ToolResult(status="error", text=text, error=str(exc))
+    except _TotalDeadlineExceeded:
+        error = f"web fetch exceeded total time limit (~{total_timeout:.0f}s)"
+        return ToolResult(status="timeout", text=f"Error: {error}", error=error)
     except httpx.TimeoutException:
         text = "Error: web fetch timed out"
         return ToolResult(status="timeout", text=text, error="web fetch timed out")
@@ -219,17 +244,28 @@ def _is_disallowed_address(address: ipaddress.IPv4Address | ipaddress.IPv6Addres
     return not address.is_global or address.is_multicast
 
 
+def _total_timeout(timeout: float) -> float:
+    return min(max(timeout * _TOTAL_TIMEOUT_MULTIPLIER, _MIN_TOTAL_TIMEOUT_SECONDS), _MAX_TOTAL_TIMEOUT_SECONDS)
+
+
+def _check_deadline(deadline: float) -> None:
+    if time.monotonic() >= deadline:
+        raise _TotalDeadlineExceeded
+
+
 def _fetch(
     *,
     original_url: str,
     request_url: str,
     timeout: float,
     follow_redirects: bool,
+    deadline: float,
 ) -> _FetchData:
     current_url = request_url
     redirect_count = 0
     with httpx.Client(headers={"User-Agent": _USER_AGENT}, timeout=timeout) as client:
         while True:
+            _check_deadline(deadline)
             _validate_fetch_url(current_url)
             with client.stream("GET", current_url, follow_redirects=False) as response:
                 redirect_to = _redirect_target(response)
@@ -256,7 +292,7 @@ def _fetch(
                         content_length=response.headers.get("content-length", ""),
                         content=b"",
                     )
-                content = _read_response(response, _MAX_RESPONSE_BYTES)
+                content = _read_response(response, _MAX_RESPONSE_BYTES, deadline)
                 return _FetchData(
                     original_url=original_url,
                     request_url=request_url,
@@ -285,13 +321,16 @@ def _host_key(url: str) -> str:
     return (parsed.hostname or "").rstrip(".").lower()
 
 
-def _read_response(response: httpx.Response, byte_limit: int) -> bytes:
+def _read_response(response: httpx.Response, byte_limit: int, deadline: float) -> bytes:
     content_length = _parse_content_length(response.headers.get("content-length", ""))
     if content_length is not None and content_length > byte_limit:
         raise ValueError(f"response exceeds web_fetch maximum response size ({byte_limit} bytes)")
     chunks: list[bytes] = []
     total = 0
     for chunk in response.iter_bytes():
+        # A server dripping a chunk every few seconds never trips the httpx
+        # per-read timeout; the deadline is the only bound on a slow-drip body.
+        _check_deadline(deadline)
         if not chunk:
             continue
         total += len(chunk)
@@ -312,14 +351,21 @@ def _parse_content_length(value: str) -> int | None:
 def _extract_content(fetched: _FetchData, *, max_chars: int) -> _ExtractedContent:
     media_type = _media_type(fetched.content_type)
     if _is_html_type(media_type):
-        markdown = _html_to_markdown(_decode_bytes(fetched.content, fetched.content_type))
+        html = _decode_bytes(fetched.content, fetched.content_type)
+        source_capped = len(html) > _MAX_HTML_PARSE_CHARS
+        if source_capped:
+            html = html[:_MAX_HTML_PARSE_CHARS]
+        markdown = _html_to_markdown(html)
         text, content_truncated = _truncate_text(markdown, max_chars)
-        notice = ""
+        notices: list[str] = []
+        if source_capped:
+            notices.append(f"Source HTML truncated to {_MAX_HTML_PARSE_CHARS} characters before extraction.")
         if len(markdown) < _SHORT_HTML_NOTICE_THRESHOLD:
-            notice = (
+            notices.append(
                 "Only a small amount of Markdown was extracted from this HTML page. "
                 "The page may be an application shell or may expose better content through a raw/API endpoint."
             )
+        notice = " ".join(notices)
         return _ExtractedContent(
             text=text,
             full_text=markdown,

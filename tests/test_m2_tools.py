@@ -761,6 +761,84 @@ def test_web_fetch_cross_host_redirect_requires_explicit_fetch(monkeypatch):
     assert "Redirect-To: https://other.example/final" in result
 
 
+class _SteppingClock:
+    """Fake time.monotonic advancing by a fixed step on every call."""
+
+    def __init__(self, step: float):
+        self.step = step
+        self.now = -step
+
+    def __call__(self) -> float:
+        self.now += self.step
+        return self.now
+
+
+class _DrippingResponse:
+    """Response whose body arrives in many chunks, each under the read timeout."""
+
+    status_code = 200
+    reason_phrase = "OK"
+
+    def __init__(self, url: str, chunks: list[bytes]):
+        self.url = url
+        self.headers = {"content-type": "text/plain"}
+        self._chunks = chunks
+
+    def iter_bytes(self):
+        yield from self._chunks
+
+
+def test_web_fetch_slow_drip_body_hits_total_deadline(monkeypatch):
+    # timeout=10 -> total deadline 30s. Each monotonic() call advances 12s:
+    # deadline base, redirect-loop check, then the per-chunk checks cross 30s
+    # before the byte limit does — exactly the slow-drip scenario the per-read
+    # httpx timeout never catches.
+    monkeypatch.setattr(web_fetch_module.time, "monotonic", _SteppingClock(step=12.0))
+    _install_fake_web_fetch_client(
+        monkeypatch,
+        lambda method, url, follow_redirects: _DrippingResponse(url, [b"x"] * 10),
+    )
+
+    result = web_fetch_module.web_fetch("https://example.com/slow")
+
+    assert result.status == "timeout"
+    assert "total time limit" in result.text
+
+
+def test_web_fetch_redirect_chain_hits_total_deadline(monkeypatch):
+    monkeypatch.setattr(web_fetch_module.time, "monotonic", _SteppingClock(step=12.0))
+
+    def handler(method, url, follow_redirects):
+        return _web_response(method, url, status=302, headers={"location": "/again"})
+
+    _install_fake_web_fetch_client(monkeypatch, handler)
+
+    result = web_fetch_module.web_fetch("https://example.com/start")
+
+    assert result.status == "timeout"
+    assert "total time limit" in result.text
+
+
+def test_web_fetch_caps_html_parse_input(monkeypatch):
+    monkeypatch.setattr(web_fetch_module, "_MAX_HTML_PARSE_CHARS", 100)
+    html = "<html><body><p>" + "keep " * 40 + "</p></body></html>"
+    _install_fake_web_fetch_client(
+        monkeypatch,
+        lambda method, url, follow_redirects: _web_response(
+            method,
+            url,
+            headers={"content-type": "text/html"},
+            content=html.encode(),
+        ),
+    )
+
+    result = web_fetch_module.web_fetch("https://example.com/huge")
+
+    assert result.status == "ok"
+    assert "Source HTML truncated to 100 characters before extraction." in result.text
+    assert "keep" in result.text
+
+
 def test_web_fetch_reports_http_network_and_binary_errors(monkeypatch):
     _install_fake_web_fetch_client(
         monkeypatch,
