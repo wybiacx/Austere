@@ -172,3 +172,39 @@ async def test_null_context_builder_returns_empty_window():
 
     assert window.llm_messages == []
     assert window.llm_tools is None
+
+
+@pytest.mark.asyncio
+async def test_node_completed_event_carries_timing_payload():
+    run = Run(id="run_timing", history=HistoryStore())
+    graph = Graph(nodes={"start": TextNode("start", "go")}, entry="start", edges=[])
+
+    await GraphEngine(max_auto_steps=2).run(graph, run)
+
+    completed = [event for event in run.events if event.kind == EventKind.NODE_COMPLETED]
+    assert completed
+    for event in completed:
+        assert isinstance(event.payload["duration_ms"], int)
+        assert event.payload["duration_ms"] >= 0
+        assert isinstance(event.payload["context_build_ms"], int)
+        assert event.payload["context_build_ms"] >= 0
+
+
+@pytest.mark.asyncio
+async def test_node_failed_event_carries_timing_payload():
+    class BoomNode:
+        id = "boom"
+
+        async def run(self, ctx: NodeContext) -> NodeResult:
+            raise RuntimeError("boom")
+
+    run = Run(id="run_timing_failure", history=HistoryStore())
+    graph = Graph(nodes={"boom": BoomNode()}, entry="boom", edges=[])
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await GraphEngine(max_auto_steps=2).run(graph, run)
+
+    failed = [event for event in run.events if event.kind == EventKind.NODE_FAILED]
+    assert len(failed) == 1
+    assert failed[0].payload["duration_ms"] >= 0
+    assert failed[0].payload["context_build_ms"] >= 0

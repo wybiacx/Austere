@@ -118,7 +118,9 @@ class GraphEngine:
     ) -> NodeResult:
         node = graph.get_node(node_id)
         step_id = str(uuid.uuid4())
+        build_started = time.monotonic()
         window = await context_builder.build(run.history, node_id=node_id, run_id=run.id)
+        context_build_ms = int((time.monotonic() - build_started) * 1000)
         events: list[Event] = []
 
         def emit(kind: EventKind, payload: dict) -> None:
@@ -145,13 +147,16 @@ class GraphEngine:
             )
         except Exception as exc:
             duration_ms = int((time.monotonic() - started) * 1000)
-            self._record_failure(run, step_id, node_id, window, events, emit, exc, duration_ms)
+            self._record_failure(run, step_id, node_id, window, events, emit, exc, duration_ms, context_build_ms)
             raise
 
         duration_ms = int((time.monotonic() - started) * 1000)
         self._persist_result(result, run, node_id, step_id)
         self._update_pending_tools(result, run.state)
-        emit(EventKind.NODE_COMPLETED, {"stop": result.stop})
+        emit(
+            EventKind.NODE_COMPLETED,
+            {"stop": result.stop, "duration_ms": duration_ms, "context_build_ms": context_build_ms},
+        )
         self._record_step(result, run, step_id, node_id, window, events, duration_ms)
         return result
 
@@ -165,9 +170,13 @@ class GraphEngine:
         emit: Callable[[EventKind, dict], None],
         exc: Exception,
         duration_ms: int,
+        context_build_ms: int,
     ) -> None:
         error_text = f"{type(exc).__name__}: {exc}"
-        emit(EventKind.NODE_FAILED, {"error": error_text})
+        emit(
+            EventKind.NODE_FAILED,
+            {"error": error_text, "duration_ms": duration_ms, "context_build_ms": context_build_ms},
+        )
         run.state.done = False
         # A node exception may carry the token usage its failed LLM calls
         # consumed (e.g. SummaryComplianceError); record it so /stats and

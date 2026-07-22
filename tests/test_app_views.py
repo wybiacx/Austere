@@ -128,6 +128,33 @@ def test_views_project_tools_runs_and_stats(tmp_path):
     assert stats.steps_by_node == {"llm": 1}
 
 
+def test_stats_node_timings_aggregate_and_sort(tmp_path):
+    runtime = _runtime(tmp_path)
+    # A tools-node step duration includes any human approval wait; per-tool
+    # execution time lives on ToolResult.duration_ms. The aggregation here is
+    # over Step.duration_ms as recorded by the engine.
+    durations = [("llm", 1200), ("tools", 400), ("llm", 800), ("gate", 5)]
+    for index, (node_id, duration_ms) in enumerate(durations):
+        runtime.run.state.steps.append(
+            Step(
+                id=f"step_{index}",
+                node_id=node_id,
+                inputs=ContextWindow(),
+                output=StepOutput(text="ok"),
+                usage=Usage(),
+                duration_ms=duration_ms,
+            )
+        )
+
+    stats = build_stats_view(runtime)
+
+    assert [(row.node_id, row.count, row.total_ms, row.avg_ms, row.max_ms) for row in stats.node_timings] == [
+        ("llm", 2, 2000, 1000, 1200),
+        ("tools", 1, 400, 400, 400),
+        ("gate", 1, 5, 5, 5),
+    ]
+
+
 def test_usage_projects_provider_cache_fields():
     deepseek_usage = Usage.from_dict(
         {

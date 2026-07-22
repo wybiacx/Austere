@@ -390,7 +390,16 @@ def print_stats(view: StatsView) -> None:
     ]
     if view.context_overflow_tokens:
         pairs.append(("context overflow", f"{view.context_overflow_tokens:,}"))
-    if view.steps_by_node:
+    if view.node_timings:
+        for row in view.node_timings:
+            pairs.append(
+                (
+                    f"node · {row.node_id}",
+                    f"{row.count}× · total {_format_duration_ms(row.total_ms)}"
+                    f" · avg {_format_duration_ms(row.avg_ms)} · max {_format_duration_ms(row.max_ms)}",
+                )
+            )
+    elif view.steps_by_node:
         pairs.append(("steps by node", str(view.steps_by_node)))
 
     console.print()
@@ -398,6 +407,12 @@ def print_stats(view: StatsView) -> None:
     console.print(key_value_lines(pairs, key_style="muted", val_style="body"))
     console.print(section_rule())
     console.print()
+
+
+def _format_duration_ms(ms: int) -> str:
+    if ms < 10_000:
+        return f"{ms}ms"
+    return f"{ms / 1000:.1f}s"
 
 
 def _format_cache_hit_rate(view: StatsView) -> str:

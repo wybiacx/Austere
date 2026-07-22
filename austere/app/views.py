@@ -124,6 +124,15 @@ class CheckpointsView:
 
 
 @dataclass(frozen=True)
+class NodeTimingRow:
+    node_id: str
+    count: int
+    total_ms: int
+    avg_ms: int
+    max_ms: int
+
+
+@dataclass(frozen=True)
 class StatsView:
     run_id: str
     steps: int
@@ -142,6 +151,7 @@ class StatsView:
     cache_write_tokens: int = 0
     cache_hit_rate: float | None = None
     steps_by_node: dict[str, int] = field(default_factory=dict)
+    node_timings: tuple[NodeTimingRow, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -379,7 +389,29 @@ def build_stats_view(runtime: AgentRuntimeV2) -> StatsView:
         token_budget=runtime.token_budget,
         compact_threshold=runtime.compact_threshold,
         steps_by_node=steps_by_node,
+        node_timings=_aggregate_node_timings(steps),
     )
+
+
+def _aggregate_node_timings(steps) -> tuple[NodeTimingRow, ...]:
+    # Note: a tools-node step duration includes any human approval wait; the
+    # per-tool execution time lives on ToolResult.duration_ms instead.
+    totals: dict[str, tuple[int, int, int]] = {}
+    for step in steps:
+        count, total_ms, max_ms = totals.get(step.node_id, (0, 0, 0))
+        totals[step.node_id] = (count + 1, total_ms + step.duration_ms, max(max_ms, step.duration_ms))
+    rows = [
+        NodeTimingRow(
+            node_id=node_id,
+            count=count,
+            total_ms=total_ms,
+            avg_ms=total_ms // count,
+            max_ms=max_ms,
+        )
+        for node_id, (count, total_ms, max_ms) in totals.items()
+    ]
+    rows.sort(key=lambda row: row.total_ms, reverse=True)
+    return tuple(rows)
 
 
 def _latest_context_step(steps) -> Any | None:
