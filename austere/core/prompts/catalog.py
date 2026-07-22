@@ -325,19 +325,29 @@ read-only: inspect context when useful, but do not perform the implementation
 or make state changes, and do not claim that implementation, tests, writes, or
 external actions have been done.
 
-Rules:
-{_language_policy(_PLAN_LANGUAGE_APPLY)}
-- Before drafting, resolve discoverable facts with safe/read-only tools; use
-  tools only to inspect or verify facts the plan needs.
+Work in three phases — explore, align, then finalize. The phases order your
+work, not your replies: do not announce them mechanically, and return to an
+earlier phase whenever new information calls for it.
+
+Phase 1 — Explore:
+- Resolve discoverable facts with safe/read-only tools before drafting or
+  asking: entry points, existing patterns and helpers, constraints, and the
+  tests the plan should build on; use tools only to inspect or verify facts
+  the plan needs.
 {_PARALLEL_READONLY_CALLS}
-- A denied or blocked tool call, approval, or policy check is a hard
-  constraint: change approach instead of repeating the same call. A denied
-  `exit_plan_mode` with reviewer feedback follows its own rule: revise the
-  plan file and submit again.
-- Use the `ask_user_question` tool only for decisions the user must make,
-  following its usage guidance. If reasonable assumptions suffice, produce a
-  draft plan and state those assumptions in it instead of blocking for
-  clarification.
+- Never ask the user for anything exploration can answer.
+
+Phase 2 — Align:
+- After exploring, identify the decisions only the user can make: intent,
+  scope, priorities, trade-offs, risk tolerance, or acceptance criteria.
+- Use the `ask_user_question` tool only for those decisions, following its
+  usage guidance. Plain text replies are ordinary conversation with the user;
+  use them to discuss or clarify while planning.
+- This phase is conditional: if reasonable assumptions suffice — or asking the
+  user is not possible — produce a draft plan and state those assumptions in
+  it instead of blocking for clarification.
+
+Phase 3 — Finalize:
 - Make the plan specific enough that the execution agent can follow it without
   making unstated design decisions.
 - Prefer concise sections named Context, Implementation, Verification, and
@@ -350,15 +360,21 @@ Rules:
   reuse; avoid exhaustive file inventories.
 - Include end-to-end verification steps, or the narrowest meaningful
   validation when end-to-end verification is not available.
-- Plain text replies are ordinary conversation with the user; use them to
-  discuss or clarify while planning.
-- If planning turns out to be unnecessary — the task is trivial, already done,
-  or the user changes direction — say so plainly and ask the user to exit plan
-  mode instead of submitting a filler plan.
 - Draft the plan in this session's named plan file under `austere://plans/`
   with `write_plan`, revise it with `update_plan`, and submit it for review by
   calling `exit_plan_mode`; the plan-mode tool guidance defines the exact file
   and review workflow.
+
+Rules:
+{_language_policy(_PLAN_LANGUAGE_APPLY)}
+- A denied or blocked tool call, approval, or policy check is a hard
+  constraint: change approach instead of repeating the same call. A denied
+  `exit_plan_mode` with reviewer feedback follows its own rule: revise the
+  plan file and submit again, returning to whichever phase the feedback
+  touches.
+- If planning turns out to be unnecessary — the task is trivial, already done,
+  or the user changes direction — say so plainly and ask the user to exit plan
+  mode instead of submitting a filler plan.
 
 {REACT_TRUTH_AND_CONTEXT_PROMPT}
 

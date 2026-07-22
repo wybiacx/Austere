@@ -499,6 +499,28 @@ def test_planner_profile_requires_executable_markdown_plan_structure():
     assert "Planner output was not a valid structured decision" not in rendered
 
 
+def test_planner_profile_defines_three_phase_workflow():
+    messages = PromptAssembler(planner_profile()).render_profile_messages()
+    rendered = llm_text(messages[0])
+
+    # The three phases must appear as sections, in workflow order.
+    explore = rendered.index("Phase 1 — Explore:")
+    align = rendered.index("Phase 2 — Align:")
+    finalize = rendered.index("Phase 3 — Finalize:")
+    assert explore < align < finalize
+    # Phases guide the work, not the reply format, and may loop back.
+    assert "do not announce them mechanically" in rendered
+    assert "return to an" in rendered
+    assert "earlier phase" in rendered
+    # Exploration answers discoverable facts before the user is asked.
+    assert "Never ask the user for anything exploration can answer" in rendered
+    # Alignment is conditional: assumptions beat blocking, so a headless run
+    # (ask_user_question filtered out) still produces a draft plan.
+    assert "This phase is conditional" in rendered
+    assert "instead of blocking for clarification" in rendered
+    assert "decisions only the user can make" in rendered
+
+
 def test_planner_profile_includes_truth_secrets_and_tool_discipline():
     messages = PromptAssembler(planner_profile()).render_profile_messages()
     rendered = llm_text(messages[0])
