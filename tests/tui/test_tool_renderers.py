@@ -488,8 +488,8 @@ def test_update_file_result_shows_diff(recording_console):
 
 
 def test_update_file_result_shows_full_diff_without_truncation(recording_console):
-    # The unreviewed (auto-approved) completion is the only place the change is
-    # ever shown — it must never be elided.
+    # update_file edits are small and targeted, so the diff renders in full —
+    # unlike write_file's whole-file material, which gets a capped preview.
     diff_body = "\n".join(f"+added line {i}" for i in range(60))
     ctx = ToolRenderContext(
         name="update_file",
@@ -552,8 +552,9 @@ def test_update_file_approval_diff_is_not_truncated(recording_console):
     assert "more diff line" not in out
 
 
-def test_write_file_result_without_approval_shows_full_content(recording_console):
-    # New file (no diff preview): still shows the full written content.
+def test_write_file_result_without_approval_caps_content(recording_console):
+    # New file (no diff): the completion shows a 10-line content preview with an
+    # elision footer — the full content is in the journal and the file itself.
     content = "\n".join(f"row {i}" for i in range(60))
     ctx = ToolRenderContext(
         name="write_file",
@@ -565,8 +566,51 @@ def test_write_file_result_without_approval_shows_full_content(recording_console
 
     assert "Write · x.py" in out
     assert "row 0" in out
-    assert "row 59" in out
-    assert "more line(s)" not in out
+    assert "row 9" in out
+    assert "row 10" not in out
+    assert "50 more line(s)" in out
+
+
+def test_write_file_result_rewrite_diff_shows_both_sides(recording_console):
+    # Whole-file rewrite: the unified diff lists every deletion before every
+    # addition. The capped preview must budget both sides — a plain prefix cut
+    # would show deletions only and hide the written content entirely.
+    diff_body = "\n".join(f"-old {i}" for i in range(30)) + "\n" + "\n".join(f"+new {i}" for i in range(30))
+    ctx = ToolRenderContext(
+        name="write_file",
+        status="ok",
+        result_text="Successfully wrote 300 chars to x.py",
+        arguments={"file_path": "x.py", "content": "irrelevant"},
+        display_diff=f"--- x.py (before)\n+++ x.py (after)\n@@ -1,30 +1,30 @@\n{diff_body}",
+    )
+    out = _render_to_text(recording_console, get_renderer("write_file").render_result(ctx))
+
+    assert "old 0" in out
+    assert "old 9" in out
+    assert "old 10" not in out
+    assert "new 0" in out
+    assert "new 9" in out
+    assert "new 10" not in out
+    assert "⋮" in out
+    assert "40 more diff line" in out
+
+
+def test_write_file_result_overwrite_diff_is_capped(recording_console):
+    # A write_file overwrite is a whole-file rewrite, so its diff gets the
+    # 20-row cap (update_file's targeted-edit diff stays uncapped).
+    diff_body = "\n".join(f"+added line {i}" for i in range(60))
+    ctx = ToolRenderContext(
+        name="write_file",
+        status="ok",
+        result_text="Successfully wrote 600 chars to x.py",
+        arguments={"file_path": "x.py", "content": "irrelevant"},
+        display_diff=f"--- x.py (before)\n+++ x.py (after)\n@@ -1 +1,60 @@\n{diff_body}",
+    )
+    out = _render_to_text(recording_console, get_renderer("write_file").render_result(ctx))
+
+    assert "added line 19" in out
+    assert "added line 20" not in out
+    assert "40 more diff line" in out
 
 
 def test_write_file_result_shows_overwrite_diff_instead_of_full_content(recording_console):

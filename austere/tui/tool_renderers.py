@@ -39,6 +39,16 @@ _RESULT_PREVIEW_LINES = 12
 # transcript stays scannable; the shared _RESULT_PREVIEW_LINES governs other
 # tools' previews and is deliberately left untouched.
 _EXEC_RESULT_PREVIEW_LINES = 4
+# write_file result-block transcript caps. A write_file result is whole-file
+# material (a full rewrite's diff or a new file's entire content), so it gets a
+# capped preview — the full change lives in the approval panel (manual /
+# DANGEROUS-escalated calls), the tool journal, and the file on disk. Diff rows
+# (context and gap rows included) get more room than a new file's full content,
+# which is model-authored text with low information density. update_file is
+# deliberately uncapped: its edits are small and targeted, and the diff is the
+# user's view of the change.
+_WRITE_RESULT_DIFF_LINES = 20
+_WRITE_RESULT_CONTENT_LINES = 10
 _EXIT_CODE_RE = re.compile(r"^\[exit code: (-?\d+)\]\s*$")
 _DIFF_TOKEN_RE = re.compile(r"\w+|\s+|[^\w\s]+", re.UNICODE)
 
@@ -294,23 +304,30 @@ class WriteFileRenderer(ToolRenderer):
         # Overwriting an existing file: the completed event carries the execution
         # -time diff (result.display_diff), so show the compact diff instead of
         # the whole new file. A new file has no "before" (empty display_diff), so
-        # it falls through to the full-content view below.
+        # it falls through to the content preview below.
         if ctx.display_diff:
             return Group(
                 head,
                 Text(""),
-                left_ruled(_render_review_diff(ctx.display_diff, lang=_guess_lang(path)), rule_style="left_rule.tool"),
+                left_ruled(
+                    _render_review_diff(ctx.display_diff, cap=_WRITE_RESULT_DIFF_LINES, lang=_guess_lang(path)),
+                    rule_style="left_rule.tool",
+                ),
             )
         content = ctx.arguments.get("content")
         if not isinstance(content, str) or not content.strip():
             return head
-        # This is the unreviewed path (auto-approved writes): show the full
-        # written content, since no approval panel ever displayed it. After a
-        # human approval, events suppression prints only the status line.
+        # This is the unreviewed path (auto-approved writes; also replay): a
+        # capped preview keeps the transcript scannable — the full content is in
+        # the journal and the file itself. After a human approval, events
+        # suppression prints only the status line.
         return Group(
             head,
             Text(""),
-            left_ruled(_capped_code(content, _guess_lang(path)), rule_style="left_rule.tool"),
+            left_ruled(
+                _capped_code(content, _guess_lang(path), cap=_WRITE_RESULT_CONTENT_LINES),
+                rule_style="left_rule.tool",
+            ),
         )
 
 
@@ -358,9 +375,11 @@ class UpdateFileRenderer(ToolRenderer):
             # block, so this error head is the only place the target file appears.
             return _result_block("update_file", ctx.status, ctx.result_text, extra=path, kind="error")
         # The result text is diff-less now; the execution-time diff rides the
-        # completed event as result.display_diff, so live and replay both show it.
-        # After a human approval the result detail is suppressed to a status line
-        # (the approval panel already showed the diff).
+        # completed event as result.display_diff, so live and replay both show
+        # it — in full: update_file edits are small and targeted, unlike
+        # write_file's whole-file material. After a human approval the result
+        # detail is suppressed to a status line (the approval panel already
+        # showed the diff).
         head = info_line("update_file", extra=path)
         if not ctx.display_diff:
             return head
@@ -1525,25 +1544,53 @@ def _line_no(old_no: str, new_no: str, sign: str) -> str:
     return old_no if sign == "-" else new_no
 
 
+def _capped_diff_rows(
+    rows: list[tuple[str, str, str, str]], cap: int | None
+) -> tuple[list[tuple[int, tuple[str, str, str, str]]], int]:
+    """Select the rows a capped diff render shows, as (original_index, row).
+
+    Plain prefix truncation is wrong for the whole-file-rewrite shape a
+    write_file overwrite produces: the unified diff lists every "-" row before
+    every "+" row, so the first `cap` rows would be deletions only, hiding the
+    written content entirely. When the prefix window has no addition but the
+    diff has one, the budget is split — head of the deletions, a gap marker,
+    head of the additions. Original indexes key `_diff_emphasis_spans`, which
+    is computed over the full row list. Returns (shown, omitted_row_count);
+    the synthetic gap marker carries index -1 and is not counted as shown.
+    """
+    indexed = list(enumerate(rows))
+    if cap is None or len(rows) <= cap:
+        return indexed, 0
+    prefix = indexed[:cap]
+    first_plus = next((index for index, (_, _, sign, _) in indexed if sign == "+"), None)
+    if first_plus is None or any(row[2] == "+" for _, row in prefix):
+        return prefix, len(rows) - cap
+    head_budget = cap // 2
+    tail = indexed[first_plus : first_plus + cap - head_budget]
+    shown = indexed[:head_budget] + [(-1, ("", "", "gap", ""))] + tail
+    return shown, len(rows) - head_budget - len(tail)
+
+
 def _render_review_diff(diff_text: str, cap: int | None = None, lang: str = "text") -> RenderableType:
     """Render a unified diff as a line-numbered, color-coded review (git-style).
 
     One gutter column holds the line number; removed lines are red and show the
-    old number, added lines are green and show the new number. Shown in full by
-    default — both the approval panel and the unreviewed auto-approve result
-    are the user's only chance to see the change.
+    old number, added lines are green and show the new number. The approval
+    panel and update_file results render uncapped (the review surface must show
+    the whole change, and targeted edits stay small); write_file result blocks
+    pass a cap and rely on the journal / the file on disk for the full change.
     """
     rows = _parse_unified_rows(diff_text)
     if not rows:
         return Text("(no textual diff)", style="muted")
     emphasis_spans = _diff_emphasis_spans(rows)
     width = max(1, *(len(_line_no(old, new, sign)) for old, new, sign, _ in rows))
-    shown = rows if cap is None else rows[:cap]
+    shown, omitted = _capped_diff_rows(rows, cap)
     table = Table.grid(padding=(0, 1), expand=True)
     table.add_column(width=width, justify="right", no_wrap=True)
     table.add_column(width=1, no_wrap=True)
     table.add_column(ratio=1, overflow="fold")
-    for index, (old_no, new_no, sign, text) in enumerate(shown):
+    for index, (old_no, new_no, sign, text) in shown:
         if sign == "gap":
             table.add_row(Text("⋮", style="diff.hunk"), Text(""), Text(""))
             continue
@@ -1561,7 +1608,6 @@ def _render_review_diff(diff_text: str, cap: int | None = None, lang: str = "tex
             body,
             style=row_style,
         )
-    omitted = len(rows) - len(shown)
     if omitted > 0:
         return Group(table, Text(f"… {omitted} more diff line(s)", style="muted"))
     return table

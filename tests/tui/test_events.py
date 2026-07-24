@@ -1041,7 +1041,7 @@ def test_write_file_completed_suppresses_content_after_approval(recording_consol
     assert "secret line" not in out
 
 
-def test_write_file_completed_without_approval_shows_full_content(recording_console):
+def test_write_file_completed_without_approval_caps_content(recording_console):
     arguments = {"file_path": "x.py", "content": "\n".join(f"row {i}" for i in range(60))}
 
     on_event_v2(
@@ -1056,8 +1056,9 @@ def test_write_file_completed_without_approval_shows_full_content(recording_cons
 
     out = recording_console.export_text()
     assert "row 0" in out
-    assert "row 59" in out
-    assert "more line(s)" not in out
+    assert "row 9" in out
+    assert "row 10" not in out
+    assert "50 more line(s)" in out
 
 
 def test_exit_plan_mode_completed_suppresses_plan_after_approval(recording_console):
