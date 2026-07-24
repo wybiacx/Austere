@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 
 # Sits in the first-party tool guidance block (58-64) before safety (70).
 SHELL_EXECUTION_PRIORITY = 61
@@ -103,7 +104,44 @@ def _powershell_supports_pipeline_chain() -> bool:
     return True
 
 
-def _execution_guidance() -> str:
+def _sandbox_guidance() -> str:
+    """Workarounds for running bash inside the OS sandbox.
+
+    The first two preempt the most common in-sandbox dead ends: tools writing
+    config under the (write-denied) real HOME, and scaffolders aborting on
+    their parent-directory writability probe — neither failure surfaces an
+    errno the reactive [sandbox hint] reliably catches, so the guidance must
+    land before the first attempt. The environment instruction states only the
+    sandbox facts; the "when X fails do Y" advice belongs to this tool's
+    guidance.
+    """
+    # Platform-accurate on purpose: Seatbelt's structural regex also denies
+    # creating NEW repos in the workspace; bwrap protects only discovered
+    # metadata, so `git init`/`git clone` succeed on Linux — claiming
+    # otherwise would push the model into needless sandbox=false approval
+    # requests.
+    if sys.platform == "darwin":
+        new_repo_clause = "creating a new repo in the workspace (git init/clone) also fails; "
+    else:
+        new_repo_clause = "creating a new repo (git init/clone) works in-sandbox; "
+    return (
+        "Sandbox notes (bash commands run inside the OS sandbox described in the environment):\n"
+        "- HOME points at the real home for reads, but writes under it are denied; common caches "
+        "(XDG_CACHE_HOME, npm, yarn) and TMPDIR are already redirected. A tool failing to write "
+        "config or state under HOME needs that write redirected per-command via its env var "
+        "(e.g. XDG_CONFIG_HOME=/tmp/...) or the sandbox=false escape.\n"
+        "- Scaffolding tools (create-next-app and similar) often probe whether the TARGET's parent "
+        "directory is writable, and the parent of a workspace root is read-only: scaffold into a "
+        "subdirectory of the workspace instead, or into /tmp and copy the result over.\n"
+        "- Git metadata (.git) is read-only in the sandbox: git status/log/diff work, but git state "
+        "changes on an existing repo (staging, commit, checkout, branch, rebase) fail there; "
+        + new_repo_clause
+        + "run the failing git operations with the bash sandbox=false escape, which requires "
+        "human approval."
+    )
+
+
+def _execution_guidance(*, sandboxed: bool = False) -> str:
     if os.name == "nt":
         if _powershell_supports_pipeline_chain():
             ampersand_syntax = _AMPERSAND_SYNTAX_SUPPORTED
@@ -115,15 +153,18 @@ def _execution_guidance() -> str:
             ampersand_syntax=ampersand_syntax,
             ampersand_usage=ampersand_usage,
         )
-    return _SHELL_EXECUTION_GUIDANCE_POSIX
+    guidance = _SHELL_EXECUTION_GUIDANCE_POSIX
+    if sandboxed:
+        guidance = f"{guidance}\n\n{_sandbox_guidance()}"
+    return guidance
 
 
-def shell_execution_instruction(*, priority: int = SHELL_EXECUTION_PRIORITY):
+def shell_execution_instruction(*, sandboxed: bool = False, priority: int = SHELL_EXECUTION_PRIORITY):
     from austere.core.instructions.model import InstructionSource
 
     return InstructionSource(
         name="shell_execution",
-        content=_execution_guidance(),
+        content=_execution_guidance(sandboxed=sandboxed),
         priority=priority,
         source="runtime.shell_execution",
         tags=frozenset({"shell", "execution", "runtime"}),

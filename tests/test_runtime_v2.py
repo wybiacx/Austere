@@ -39,7 +39,7 @@ from austere.core.persistence import (
     SQLiteToolInvocationJournal,
     snapshot_run,
 )
-from austere.core.prompts.catalog import REACT_FINAL_ANSWER_PROMPT, REACT_IDENTITY_PROMPT
+from austere.core.prompts.catalog import REACT_IDENTITY_PROMPT, REACT_TURN_ENDING_PROMPT
 from austere.core.resources import ResourceCapability, ResourceError
 from austere.core.runtime.event import EventKind
 from austere.core.runtime.human import HumanStateKey, is_awaiting_human
@@ -141,7 +141,7 @@ async def test_runtime_v2_injects_environment_and_project_instructions(tmp_path)
     assert len(system_messages) == 1
     system = llm_text(system_messages[0])
     assert REACT_IDENTITY_PROMPT in system
-    assert REACT_FINAL_ANSWER_PROMPT in system
+    assert REACT_TURN_ENDING_PROMPT in system
     assert "Environment:" in system
     assert f"current workspace: {tmp_path.resolve(strict=False)}" in system
     assert "cwd:" not in system

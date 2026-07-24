@@ -34,7 +34,7 @@ def build_inventory(
     react_instructions = resolve_instructions(
         (
             *shared_instructions.layers,
-            *react_execution_tool_instruction_sources(),
+            *react_execution_tool_instruction_sources(sandboxed=tool_mode != "host"),
         )
     )
     return [

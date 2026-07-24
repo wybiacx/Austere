@@ -1730,7 +1730,11 @@ class AgentRuntimeV2:
         """
         if not self._runtime_owned_instructions:
             return ()
-        sources = list(react_execution_tool_instruction_sources())
+        # Same criterion as the environment instruction's tool_mode line, so
+        # the env facts and the shell sandbox workarounds can never disagree
+        # (never _execution_sandboxed, whose backend-availability check
+        # belongs to the approval review profile).
+        sources = list(react_execution_tool_instruction_sources(sandboxed=self._effective_tool_mode() != "host"))
         if self.plan_mode_tool:
             sources.append(plan_mode_tool_instruction())
         return tuple(source.to_prompt_layer() for source in sources)

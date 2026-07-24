@@ -13,15 +13,13 @@ from austere.core.prompts.catalog import (
     COMPACT_TASK_MESSAGE,
     PLAN_SYSTEM_PROMPT,
     REACT_COMMUNICATION_PROMPT,
+    REACT_DELIVERY_PROMPT,
     REACT_ENGINEERING_WORKFLOW_PROMPT,
-    REACT_EXECUTION_PROMPT,
-    REACT_FINAL_ANSWER_PROMPT,
     REACT_IDENTITY_PROMPT,
-    REACT_INTENT_HANDLING_PROMPT,
-    REACT_REVIEW_PROMPT,
+    REACT_PRINCIPLES_PROMPT,
     REACT_SAFETY_PROMPT,
     REACT_TOOL_USE_PROMPT,
-    REACT_TRUTH_AND_CONTEXT_PROMPT,
+    REACT_TURN_ENDING_PROMPT,
     ROLE_PROMPT,
     SYSTEM_REMINDER_CONTRACT_PROMPT,
 )
@@ -111,27 +109,40 @@ def test_react_profile_includes_concrete_communication_guidance():
     assert "colon into a tool call" in rendered
     assert "Before the first tool call" in rendered
     assert "keep private reasoning" in rendered
-    assert "Make the final answer self-sufficient" in rendered
-    assert "verification status" in rendered
-    assert "incidental investigation detail" in rendered
-    assert "do not replace it" in rendered
 
 
-def test_react_profile_includes_intent_handling_boundaries():
+def test_react_profile_includes_governing_principles():
     messages = PromptAssembler(react_profile()).render_profile_messages()
     rendered = llm_text(messages[0])
 
-    assert "Intent handling:" in rendered
+    assert "Principles:" in rendered
+    assert "only source of truth" in rendered
+    assert "Never fabricate tool results" in rendered
+    assert "trust the tool output and revise the plan" in rendered
+    assert "Smallest verified change" in rendered
+    assert "narrowest\n  change that fulfills the request" in rendered
+    assert "most relevant\n  available check" in rendered
+    assert "user's explicit request outranks defaults" in rendered
+    assert "safety red lines, which never yield" in rendered
+    assert "approval, policy check, or hook is a hard" in rendered
+    assert "replan or change approach instead of repeating the call" in rendered
+
+
+def test_react_profile_includes_intent_and_delivery_boundaries():
+    messages = PromptAssembler(react_profile()).render_profile_messages()
+    rendered = llm_text(messages[0])
+
+    assert "Intent and delivery:" in rendered
     assert "Classify the request before acting" in rendered
     assert "direct question" in rendered
     assert "exploratory analysis" in rendered
+    assert "let\n  the classification pick the deliverable" in rendered
     assert "Answer direct questions without modifying files" in rendered
     assert "trade-offs" in rendered
     assert "ranked diagnosis" in rendered
     assert "broad survey" in rendered
     assert "explicitly asks for implementation" in rendered
     assert "For review, audit, or inspection requests" in rendered
-    assert "fix them only" in rendered
     assert "Resolve discoverable facts with read-only inspection" in rendered
 
 
@@ -140,7 +151,7 @@ def test_react_profile_prefers_read_only_investigation_before_clarifying():
     rendered = llm_text(messages[0])
 
     # The "investigate first, ask only for decisions the user must make" rule is
-    # stated once authoritatively in the intent-handling layer.
+    # stated once authoritatively in the delivery layer.
     assert "Resolve discoverable facts with read-only inspection before asking the user" in rendered
     assert "decisions the user must make" in rendered
     assert "risk tolerance" in rendered
@@ -157,9 +168,7 @@ def test_react_profile_tool_use_keeps_generic_tool_policy():
     assert "answer simple questions directly" in rendered
     assert "read-only calls in parallel" in rendered
     assert "diagnostic information" in rendered
-    assert "approval, policy check, or hook is a hard" in rendered
-    assert "Replan instead of repeating the call" in rendered
-    assert "never use command execution" in rendered
+    assert "Never use command execution to bypass" in rendered
     assert "bypass tool policy" in rendered
     assert "`austere://` values are Austere internal resource URIs" not in rendered
     assert "For read-only git inspection" not in rendered
@@ -260,23 +269,38 @@ def test_react_profile_includes_execution_discipline():
     rendered = llm_text(messages[0])
 
     assert "end to end" in rendered
-    assert "Do not end your turn with a plan or promise" in rendered
-    assert "state the exact blocker" in rendered
+    assert "safe and reversible" in rendered
     assert "approved plan is wrong or incomplete" in rendered
     assert "instead of silently diverging" in rendered
 
 
-def test_react_profile_includes_review_mode_contract():
+def test_react_profile_includes_turn_ending_contract():
     messages = PromptAssembler(react_profile()).render_profile_messages()
     rendered = llm_text(messages[0])
 
-    assert "Review mode:" in rendered
-    assert "findings ordered by severity" in rendered
+    assert "Ending your turn:" in rendered
+    assert "Do not end your turn with a plan or promise" in rendered
+    assert "state the exact blocker" in rendered
+    assert "Offering optional follow-ups after the task is complete is fine" in rendered
+    assert "Make the final answer self-sufficient" in rendered
+    assert "verification status" in rendered
+    assert "incidental investigation detail" in rendered
+    assert "do not replace it" in rendered
+    assert "name the files that changed" in rendered
+    assert "relay the important lines" in rendered
+
+
+def test_react_profile_includes_review_delivery_contract():
+    messages = PromptAssembler(react_profile()).render_profile_messages()
+    rendered = llm_text(messages[0])
+
+    assert "deliver findings ordered by\n  severity" in rendered
     assert "behavioral risk" in rendered
-    assert "cites the tightest file" in rendered
+    assert "cites the\n  tightest file" in rendered
     assert "missing tests" in rendered
     assert "speculative concerns" in rendered
     assert "no actionable issues" in rendered
+    assert "Fix findings only when the user explicitly asks" in rendered
 
 
 def test_react_profile_includes_git_safety_rules():
@@ -313,31 +337,27 @@ def test_react_profile_keeps_split_layer_order_available():
 
     assert [layer.name for layer in assembler.ordered_layers()] == [
         "react.identity",
+        "react.principles",
         "react.communication",
-        "react.intent_handling",
-        "react.truth_and_context",
+        "react.delivery",
         "react.system_reminders",
         "react.tool_use",
-        "react.execution",
         "react.engineering_workflow",
-        "react.review",
         "react.safety",
-        "react.final_answer",
+        "react.turn_ending",
     ]
     assert [
         (message.role, llm_text(message)) for message in assembler.render_profile_messages(merge_adjacent_roles=False)
     ] == [
         ("system", REACT_IDENTITY_PROMPT),
+        ("system", REACT_PRINCIPLES_PROMPT),
         ("system", REACT_COMMUNICATION_PROMPT),
-        ("system", REACT_INTENT_HANDLING_PROMPT),
-        ("system", REACT_TRUTH_AND_CONTEXT_PROMPT),
+        ("system", REACT_DELIVERY_PROMPT),
         ("system", SYSTEM_REMINDER_CONTRACT_PROMPT),
         ("system", REACT_TOOL_USE_PROMPT),
-        ("system", REACT_EXECUTION_PROMPT),
         ("system", REACT_ENGINEERING_WORKFLOW_PROMPT),
-        ("system", REACT_REVIEW_PROMPT),
         ("system", REACT_SAFETY_PROMPT),
-        ("system", REACT_FINAL_ANSWER_PROMPT),
+        ("system", REACT_TURN_ENDING_PROMPT),
     ]
 
 
@@ -356,17 +376,15 @@ def test_prompt_assembler_orders_extra_layers_with_profile_layers():
 
     assert names == [
         "react.identity",
+        "react.principles",
         "react.communication",
-        "react.intent_handling",
-        "react.truth_and_context",
+        "react.delivery",
         "react.system_reminders",
         "react.tool_use",
-        "react.execution",
         "react.engineering_workflow",
-        "react.review",
         "instructions.project",
         "react.safety",
-        "react.final_answer",
+        "react.turn_ending",
     ]
 
 
@@ -533,7 +551,7 @@ def test_planner_profile_includes_truth_secrets_and_tool_discipline():
     assert "Never reveal secrets" in rendered
     assert "encoded forms, or partially redacted values" in rendered
     assert "read-only calls in parallel" in rendered
-    assert "change approach instead of repeating the same call" in rendered
+    assert "replan or change approach instead of repeating the call" in rendered
 
 
 def test_shell_execution_instruction_includes_expected_guidance():
@@ -574,8 +592,43 @@ def test_shell_execution_instruction_includes_expected_guidance():
     assert "`run_in_background` argument" in content
     assert "execution tools bash/shell, run_in_background" not in content
     assert "`run_in_background` instead of appending `&`" in content
+    # Sandbox workarounds appear only when the caller marks the run sandboxed.
+    assert "Sandbox notes" not in content
+    assert "HOME points at the real home" not in content
     assert source.name == "shell_execution"
     assert source.priority == 61
+
+
+@pytest.mark.skipif(os.name == "nt", reason="sandbox backends are POSIX-only")
+def test_shell_execution_instruction_appends_sandbox_workarounds_when_sandboxed():
+    content = shell_execution_instruction(sandboxed=True).content
+
+    # Imperative "when X fails do Y" advice lives here, not in the
+    # declarative environment instruction.
+    assert "Sandbox notes" in content
+    assert "HOME points at the real home" in content
+    assert "XDG_CONFIG_HOME=/tmp/..." in content
+    assert "Scaffolding tools (create-next-app and similar)" in content
+    assert "subdirectory of the workspace instead" in content
+    assert "Git metadata (.git) is read-only in the sandbox" in content
+    assert "sandbox=false escape, which requires " in content
+    # The workarounds extend, not replace, the base execution guidance.
+    assert "Bash execution guidelines" in content
+    assert "Always provide the required `prefix` argument" in content
+
+
+@pytest.mark.skipif(os.name == "nt", reason="sandbox backends are POSIX-only")
+def test_shell_sandbox_git_guidance_is_platform_accurate(monkeypatch):
+    from austere.core.tools.implementations.shell import instruction as shell_instruction
+
+    monkeypatch.setattr(shell_instruction.sys, "platform", "darwin")
+    darwin = shell_instruction.shell_execution_instruction(sandboxed=True).content
+    assert "creating a new repo in the workspace (git init/clone) also fails" in darwin
+
+    monkeypatch.setattr(shell_instruction.sys, "platform", "linux")
+    linux = shell_instruction.shell_execution_instruction(sandboxed=True).content
+    assert "creating a new repo (git init/clone) works in-sandbox" in linux
+    assert "also fails" not in linux
 
 
 def test_shell_execution_instruction_detects_powershell_pipeline_chain(monkeypatch):

@@ -80,43 +80,13 @@ def environment_instruction(
         else:
             extra_writable = ", ".join(str(_normalize_path(path)) for path in (sandbox_writable or []))
             extra_clause = f", the extra writable roots ({extra_writable})" if extra_writable else ""
+            # Declarative facts only: the "when X fails do Y" sandbox
+            # workarounds live in the shell tool guidance
+            # (shell/instruction.py), which owns how to use the tool.
             lines.append(
                 "- Shell commands run inside an OS sandbox: the filesystem is readable, writes are limited to "
                 f"the workspace roots{extra_clause} and /tmp (writes elsewhere fail). Network is not restricted "
                 "— local 127.0.0.1 services and external hosts are both reachable."
-            )
-            # These two preempt the most common in-sandbox dead ends: tools
-            # writing config under the (write-denied) real HOME, and
-            # scaffolders aborting on their parent-directory writability
-            # probe — neither failure surfaces an errno the reactive
-            # [sandbox hint] reliably catches, so the guidance must land
-            # before the first attempt.
-            lines.append(
-                "- HOME points at the real home for reads, but writes under it are denied; common caches "
-                "(XDG_CACHE_HOME, npm, yarn) and TMPDIR are already redirected. A tool failing to write "
-                "config or state under HOME needs that write redirected per-command via its env var "
-                "(e.g. XDG_CONFIG_HOME=/tmp/...) or the sandbox=false escape."
-            )
-            lines.append(
-                "- Scaffolding tools (create-next-app and similar) often probe whether the TARGET's parent "
-                "directory is writable, and the parent of a workspace root is read-only: scaffold into a "
-                "subdirectory of the workspace instead, or into /tmp and copy the result over."
-            )
-            # Platform-accurate on purpose: Seatbelt's structural regex also
-            # denies creating NEW repos in the workspace; bwrap protects only
-            # discovered metadata, so `git init`/`git clone` succeed on Linux —
-            # claiming otherwise would push the model into needless
-            # sandbox=false approval requests.
-            if sys.platform == "darwin":
-                new_repo_clause = "creating a new repo in the workspace (git init/clone) also fails; "
-            else:
-                new_repo_clause = "creating a new repo (git init/clone) works in-sandbox; "
-            lines.append(
-                "- Git metadata (.git) is read-only in the sandbox: git status/log/diff work, but git state "
-                "changes on an existing repo (staging, commit, checkout, branch, rebase) fail there; "
-                + new_repo_clause
-                + "run the failing git operations with the bash sandbox=false escape, which requires "
-                "human approval."
             )
         if minimal_env:
             env_strategy = "minimal"
