@@ -80,4 +80,4 @@ austere/tui/          # terminal adapter and renderers
 
 - `doc/agent_reference.md`: environment, LLM, SDK, build/release, persistence, tools/MCP, skills, and memory details.
 - `doc/v2_architecture.md`: layering, graph/data flow, tool policy, TUI events, persistence, and sandbox behavior.
-- `doc/prompt_governance.md`: prompt residency, token inventory, and prompt regression policy.
+- `doc/prompt_governance.md`: prompt residency, conceptual integrity rules, and prompt regression policy.

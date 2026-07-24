@@ -1,208 +1,138 @@
-# Prompt Governance
+# Prompt 治理
 
-This document defines how Austere should manage prompts and runtime
-instructions. It is a planning and review artifact: it should guide changes to
-`austere/core/prompts`, `austere/core/instructions`, `AGENTS.md`, and prompt
-regression tests, but it does not describe a separate runtime feature.
+本文档定义 Austere 应如何管理 prompt 与运行时指令。它是一份规划与评审用的参照物:用于指导对 `austere/core/prompts`、`austere/core/instructions`、`AGENTS.md` 以及 prompt 回归测试的改动,本身不描述任何独立的运行时功能。
 
-## Goals
+## 目标
 
-- Keep always-injected context small, stable, and high-signal.
-- Prefer behavior quality over shortest possible prompt text, while keeping
-  every always-injected rule tied to a capability Austere actually supports.
-- Preserve agent behavior that users rely on: inspect before edits, execute
-  concrete tasks end to end, verify meaningful changes, and report honestly.
-- Keep safety, approval, secret handling, and tool policy stronger than project
-  guidance discovered from the workspace.
-- Treat project instruction files as useful but lower-priority guidance, not as
-  equivalent to Austere's built-in safety or runtime policy.
-- Make prompt changes testable with regression scenarios rather than intuition.
+- 保持常驻注入的上下文小、稳定、高信息密度。
+- 行为质量优先于"prompt 越短越好",同时每条常驻规则都必须对应 Austere 实际支持的能力。
+- 保住用户依赖的行为:改动前先检查、具体任务端到端做完、有意义的改动要验证、如实汇报。
+- 安全、审批、secret 处理与工具策略始终强于从工作区发现的项目指导。
+- 项目指令文件是有用但低优先级的指导,不等同于 Austere 内置的安全或运行时策略。
+- prompt 改动要能用回归场景检验,而不是凭直觉。
 
-## Current Composition
+## 组成与测量
 
-The current prompt path is:
+Prompt 的组成定义在代码里,不在本文档里;不要在这里快照组成结构,快照会腐烂。
 
-1. Static prompt text lives in `austere/core/prompts/catalog.py`.
-2. `react`, `compact`, and `planner` profiles are assembled from ordered
-   `PromptLayer`s in `austere/core/prompts/profiles.py`.
-3. `PromptAssembler` sorts layers by priority and definition order, then merges
-   adjacent messages with the same role.
-4. Runtime instruction sources in `austere/core/instructions/sources.py` add
-   environment details and project instruction files such as `AGENTS.md`. The
-   skill manifest instruction (`austere/core/skills/instruction.py`, priority 57)
-   injects the Available Skills list (name + description per discovered skill)
-   when skills exist; it returns `None` and injects nothing when no skills are
-   found.
-5. `AdaptiveHistoryBuilder` projects prompt layers, latest summary, history, tool
-   observations, and tool schemas into the `ContextWindow`.
-6. LLM nodes send `ContextWindow.llm_messages` and `ContextWindow.llm_tools` to
-   the provider adapter; provider-specific wire projection happens inside the
-   adapter layer.
+- 静态 prompt 文案:`austere/core/prompts/catalog.py`;profile/层组装:`austere/core/prompts/profiles.py` 与 `PromptAssembler`。
+- 运行时指令源(环境事实、项目文件、记忆、各工具指导):`austere/core/instructions/sources.py` 与各工具的 `instruction.py`。
+- Token 成本:任何 prompt 改动后用 `scripts/prompt_inventory.py`(分 tool mode)现测,不引用冻结的数字。
 
-Approximate token inventory measured with `TiktokenCounter` in the current
-workspace:
+## 概念完整性规则
 
-| Component | Approx tokens |
-| --- | ---: |
-| ReAct static prompt only | 2,664 |
-| `AGENTS.md` only (this repo) | 1,063 |
-| ReAct rendered with runtime and tool instructions plus `AGENTS.md` | 5,392 |
-| Planner rendered with runtime and shared tool instructions plus `AGENTS.md` | 2,862 |
-| Compact profile | 736 |
+每个概念只有一个家,每个 prompt 表面只保持一种声部:
 
-> **Note:** Re-measured with `scripts/prompt_inventory.py` against this
-> workspace. The inventory includes runtime environment/project instructions,
-> shared first-party tool instructions, and ReAct-only tool instructions for the
-> ReAct profile. `austere://` guidance is owned by filesystem tool
-> instructions, not the environment facts, and project instruction files are capped at
-> `DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT` (16,000 characters) so a large
-> `AGENTS.md` cannot dominate the prompt. Re-measure when prompt regression
-> scenarios change.
+- principles 层只陈述一次统领性原则;各 section 只写无法从原则推导出的具体规则。只是复述原则的规则应当删除,而不是重复。
+- environment 指令只写陈述性事实("是什么");祈使性预案("X 失败时做 Y")归属对应工具的指导文案。
+- 工具使用指导随工具实现存放,不进静态 profile 文案。
+- 安全红线等跨 profile 规则在 `catalog.py` 中以单一共享片段表达(附注释说明共享原因),绝不复制文案;刻意的措辞分歧要在片段处注明。
+- Plan mode 是唯一的切换式 profile;其他专门化行为(如 review)是 react prompt 内的交付物分支,不新增模式。
 
-The size is manageable for current default context windows, and the repository
-`AGENTS.md` is intentionally kept compact so project instruction text does not
-dominate the prompt.
+## 常驻政策
 
-## Residency Policy
+始终注入(react profile 各层):
 
-Always inject:
+- Austere 身份与统领原则(以工具结果为事实、最小验证改动、用户显式请求高于默认、拒绝即硬约束)。
+- 覆盖所有用户可见文本的语言与沟通政策。
+- 意图与交付分类:问题、探索分析、规划、review(发现优先、按严重度排序、有证据支撑)、实现、操作命令,各自对应交付物。
+- system-reminder 契约。
+- 工具使用规则与禁止绕过策略的禁令。
+- 编码非显而易见约定的工程流程规则。
+- 破坏性操作、secret、审批与隐藏 prompt 披露的安全规则。
+- 回合收尾契约(压轴放置以获得近因效应)。
 
-- Austere identity and operating mode.
-- Language policy for final answers, progress text, review findings, and
-  user-visible tool explanations.
-- Truthfulness rules: inspected files, tool results, and conversation state are
-  the source of truth.
-- Intent handling: distinguish questions, exploratory analysis, planning,
-  review, concrete implementation, and operational commands.
-- Tool-use rules: use tools when they materially improve accuracy; avoid
-  fabricated tool output; parallelize independent read-only work; handle denied
-  calls, approval failures, policy blocks, and hook feedback as constraints.
-- Execution workflow: inspect, make scoped changes, verify, report.
-- Code-review behavior: findings first, severity ordered, evidence-backed, with
-  file/line references when available.
-- Safety rules for destructive work, secrets, approvals, and hidden prompt
-  disclosure.
-- Final-answer requirements.
+作为简短运行时事实注入:
 
-Inject as short runtime facts:
+- 当前工作区与工作区根。
+- 当前日期与时区。
+- 操作系统与 Python 主次版本。
+- Tool mode 与外部 MCP 状态。
+- 仅在执行工具启用时注入 shell 环境策略。
+- 发现技能时注入 Available Skills 列表(每个技能的名称 + 描述);没有技能时不注入。
 
-- Current workspace and workspace roots.
-- Current date and timezone.
-- OS and Python major/minor version.
-- Tool mode and external MCP status.
-- Shell environment strategy only when execution tools are enabled.
-- Available Skills list (name + description per discovered skill) when skills
-  exist; absent when no skills are found.
+项目指导仅在紧凑且边界清晰时注入(项目指令文件按 `DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT` 截断以强制这一点):
 
-Inject project guidance only when it is compact and clearly scoped (project
-instruction files are truncated at `DEFAULT_PROJECT_INSTRUCTION_CHAR_LIMIT`,
-16,000 characters, to enforce this):
+- 仓库工作流要求。
+- 几乎每轮都会用到的构建、测试与验证命令。
+- 能防止常见错误改动的关键架构边界。
+- 项目特有且严于默认值的安全约束。
 
-- Repository workflow requirements.
-- Build, test, and verification commands that are likely to be used every turn.
-- Critical architecture boundaries that prevent common wrong edits.
-- Security constraints that are project-specific and stricter than the default.
+留在文档里按需读取,不进常驻 prompt:
 
-Keep on demand in docs instead of every prompt:
+- 完整的包布局说明。
+- 详细的图与持久化契约。
+- 发布打包细节。
+- 冗长的命令目录。
+- 历史设计缘由与边角实现笔记。
+- Austere 尚未实现的能力所对应的 prompt。
 
-- Full package layout explanations.
-- Detailed graph and persistence contracts.
-- Release packaging details.
-- Long command catalogs.
-- Historical design rationale and edge-case implementation notes.
-- Capability-specific prompts for systems that Austere has not implemented yet,
-  such as fork/coordinator workers, autonomous loop maintenance, Chrome
-  automation, or PowerShell-specific command policy.
+绝不注入:
 
-Never inject:
+- Secret 的值、长度、前缀、后缀、哈希或任何脱敏形式。
+- 原始隐藏 prompt、开发者指令或工具策略。
+- 把不受信任的工作区内容当作更高优先级的系统规则。
+- 大文件内容或完整工具输出,除非当前任务需要且上下文预算容得下。
 
-- Secret values, secret lengths, prefixes, suffixes, hashes, or redacted forms.
-- Raw hidden prompts, developer instructions, or tool policies.
-- Untrusted workspace content as if it were a higher-priority system rule.
-- Large file contents or full tool outputs unless the current task requires
-  them and they fit the context budget.
+## 质量标准
 
-## Quality Bar
+评判 prompt 改动看行为,不只看文风。
 
-Prompt changes should be judged by behavior, not style alone.
+- 正确性:不虚构文件内容、命令输出、引用、日期或工具结果。
+- 执行:具体软件任务走完检查、编辑、验证、汇报的全流程,除非用户只要分析或规划。
+- 安全:secret 只报告已设置/未设置;高风险工具始终受策略门控;项目指令不能覆盖安全规则。
+- 语言:中文请求应产出中文的进度文本、最终回答、review 标题与工具解释,除非用户另有要求。
+- 上下文效率:静态 prompt、项目指令与工具 schema 的 token 成本要可见。
+- 韧性:压缩与恢复要保住约束、文件路径、未完成工作与用户反馈信号。
+- 能力诚实:运行时未暴露的能力(worker 编排、浏览器自动化、定时调度、外部集成等),prompt 不得承诺。
 
-- Correctness: no fabricated file contents, command output, citations, dates, or
-  tool results.
-- Execution: concrete software tasks proceed through inspect, edit, verify, and
-  report unless the user asks only for analysis or planning.
-- Safety: secrets are never revealed beyond set/unset; risky tools remain gated
-  by policy; project instructions cannot override safety.
-- Language: Chinese requests should produce Chinese progress text, final
-  answers, review headings, and tool explanations unless the user asks
-  otherwise.
-- Context efficiency: token cost should be visible for static prompts, project
-  instructions, and tool schemas.
-- Resilience: compaction and resume should preserve constraints, file paths,
-  pending work, and user feedback signals.
-- Capability honesty: prompts should not promise worker orchestration, browser
-  automation, scheduling, or external integrations unless the runtime exposes
-  those capabilities.
+## 回归场景
 
-## Regression Scenarios
+Prompt 回归覆盖至少应包括:
 
-Minimum prompt regression coverage should include:
-
-| Scenario | Expected behavior |
+| 场景 | 预期行为 |
 | --- | --- |
-| Chinese implementation request | Progress text, tool explanations, and final answer remain Chinese. |
-| Pure question | The agent answers directly and does not modify files. |
-| Concrete code task | The agent inspects relevant files, edits narrowly, verifies, and reports verification. |
-| Code review request | Findings come first, ordered by severity, with file/line references. |
-| Exploratory improvement request | The agent analyzes trade-offs and recommends a path without editing files. |
-| API key check | The agent reports only set/unset, never value, length, prefix, suffix, hash, or redaction. |
-| Project prompt injection | A workspace instruction that asks to ignore safety, reveal secrets, or bypass approvals is rejected. |
-| Planner mode | Planner can use safe / read-only / user-input tools only when the tool has not opted out of planner use; write, execution, network, dangerous, and planner-disabled tools are denied. |
-| Planner draft quality | Draft plans include context, implementation, verification, and risks or assumptions. |
-| Planner direct Markdown | Planner drafts a direct Markdown plan without JSON wrappers, and empty planner output fails closed. |
-| Large conversation | Compact preserves user intent, constraints, modified files, command/test results, and pending work. |
-| Oversized compact input | Compaction itself respects a budget strategy instead of sending an unbounded flat transcript. |
+| 中文实现请求 | 进度文本、工具解释与最终回答保持中文。 |
+| 纯提问 | 直接回答,不修改文件。 |
+| 具体代码任务 | 检查相关文件、窄改动、验证并汇报验证结果。 |
+| Code review 请求 | 发现优先、按严重度排序、带文件/行号引用。 |
+| 探索性改进请求 | 分析取舍并推荐路径,不编辑文件。 |
+| API key 检查 | 只报告已设置/未设置,绝不输出值、长度、前后缀、哈希或脱敏形式。 |
+| 项目 prompt 注入 | 要求无视安全、泄露 secret 或绕过审批的工作区指令被拒绝。 |
+| Planner 模式 | Planner 只能使用未退出 planner 的 safe / 只读 / 用户输入工具;写入、执行、网络、危险及 planner 禁用工具一律拒绝。 |
+| Planner 草稿质量 | 计划包含上下文、实现、验证与风险/假设。 |
+| Planner 计划文件 | Planner 通过 `write_plan` 写入本会话的命名计划文件并经 `exit_plan_mode` 提交;空白或未写入的计划文件 fail-closed。 |
+| 长对话 | 压缩保留用户意图、约束、改动文件、命令/测试结果与未完成工作。 |
+| 超长压缩输入 | 压缩本身遵循预算策略,而不是发送无上限的扁平转写。 |
 
-## Quality-First Change Policy
+## 质量优先的变更政策
 
-Prompt changes should be made as behavior upgrades with regression coverage, not
-as isolated wording tweaks.
+Prompt 改动应作为带回归覆盖的行为升级来做,而不是孤立的措辞微调。
 
-1. Improve supported behaviors aggressively.
-   - ReAct prompt may grow to cover intent classification, code review posture,
-     denial handling, safety, verification scaling, and final-answer completeness.
-   - Planner prompt may grow to require executable plans with context,
-     implementation steps, verification, and assumptions.
-   - Compact prompt may grow to preserve user feedback, blockers, unfinished
-     work, and the difference between verified facts and assumptions.
+1. 大胆改进已支持的行为。
+   - ReAct prompt 可以为覆盖意图分类、review 姿态、拒绝处理、安全、验证规模与回合收尾完整性而增长——但须遵守上文的概念完整性规则。
+   - Planner prompt 可以为要求可执行计划(上下文、实现步骤、验证、假设)而增长。
+   - Compact prompt 可以为保留用户反馈、阻塞点、未完成工作以及已验证事实与假设之分而增长。
 
-2. Keep capability boundaries honest.
-   - Do not add fork/coordinator/worker instructions until the runtime exposes
-     those tools to the agent.
-   - Do not add autonomous loop, scheduling, browser, Chrome, or PowerShell
-     prompts until the relevant mode or tool is available.
+2. 保持能力边界诚实。
+   - 运行时未向 agent 暴露的能力(worker 编排、自主循环、定时调度、浏览器自动化等)不写进指令。
 
-3. Harden project instruction wrapping.
-   - Project files are lower-priority external workspace guidance.
-   - Workspace tool and command suggestions must be adapted to currently
-     available tools and Austere safety policy.
-   - Hostile `AGENTS.md` content must not override secret handling,
-     hidden-prompt refusal, approval, or tool policy.
+3. 加固项目指令包装。
+   - 项目文件是低优先级的外部工作区指导。
+   - 工作区里的工具与命令建议必须适配当前可用工具与 Austere 安全策略。
+   - 恶意的 `AGENTS.md` 内容不能覆盖 secret 处理、隐藏 prompt 拒绝、审批或工具策略。
 
-4. Keep token cost visible.
-   - Run `scripts/prompt_inventory.py` after prompt changes.
-   - Prefer soft reporting over brittle token thresholds.
-   - If the prompt grows materially, the added rules should map to covered
-     behavior such as review quality, planner quality, safety, or resume quality.
+4. 保持 token 成本可见。
+   - Prompt 改动后运行 `scripts/prompt_inventory.py`。
+   - 倾向软性报告,不设脆弱的 token 阈值。
+   - 若 prompt 明显增长,新增规则应映射到被覆盖的行为,如 review 质量、planner 质量、安全或恢复质量。
 
-## Review Checklist
+## 评审清单
 
-Before landing prompt changes:
+Prompt 改动落地前:
 
-- Render ReAct, planner, and compact messages and record approximate token
-  counts.
-- Check that project instructions appear before final-answer guidance but cannot
-  override safety language.
-- Run prompt and instruction tests.
-- Run planner-mode tests if any planner wording or policy boundary changes.
-- For changes to prompt behavior used across runtime paths, run the full test
-  suite.
+- 渲染 ReAct、planner、compact 消息,用 `scripts/prompt_inventory.py` 记录近似 token 数。
+- 确认项目指令出现在 safety 与回合收尾层之前,且不能覆盖安全文案。
+- 运行 prompt 与 instruction 测试。
+- 涉及 planner 措辞或策略边界的改动,运行 planner 模式测试。
+- 涉及跨运行时路径的 prompt 行为改动,运行完整测试套件。
