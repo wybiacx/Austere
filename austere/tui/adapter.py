@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import inspect
 import math
-import random
 import shutil
 import sys
 import time
@@ -65,7 +64,7 @@ from austere.core.tools.implementations.user_question import (
     normalize_ask_user_question_arguments,
 )
 from austere.tui import renderer as static_renderer
-from austere.tui.console import OUTPUT_MARGIN_COLUMNS, OutputMargin, get_console, without_output_margin
+from austere.tui.console import OUTPUT_MARGIN_COLUMNS, OutputMargin, get_console
 from austere.tui.display import ReadBatchView, ToolTail, WebActivityView, get_display
 from austere.tui.events import (
     _print_tool_renderable,
@@ -75,12 +74,19 @@ from austere.tui.events import (
     hold_deferred_call_note,
     hold_execution_call,
     on_event_v2,
+    print_turn_finished,
     reset_event_stream_v2,
     suppress_next_denied_trace,
     suppress_next_write_result_detail,
 )
 from austere.tui.input_app import ReplInputController
-from austere.tui.layout import display_tool_name, left_ruled, read_only_tally_noun, read_only_tally_verb
+from austere.tui.layout import (
+    display_tool_name,
+    format_elapsed,
+    left_ruled,
+    read_only_tally_noun,
+    read_only_tally_verb,
+)
 from austere.tui.prompt import (
     PROMPT_STYLE,
     V2CommandCompleter,
@@ -165,10 +171,20 @@ class TerminalAdapter:
         self._turn_outcome: str | None = None
         # Whether the current turn actually ran a graph (vs a REPL command).
         self._turn_executed = False
+        # 本 turn 收到的 TURN_FINISHED 事件 payload（duration_ms/outcome），
+        # live 拦截后由 _end_turn 渲染；None 表示本 turn 没有事件（REPL 命令）。
+        self._turn_finished_payload: dict[str, Any] | None = None
 
     # ── RunEventSink ───────────────────────────────────────────────────────
 
     def on_event(self, event: Event) -> None:
+        if event.kind is EventKind.TURN_FINISHED:
+            # live 时不经 on_event_v2 渲染：done 标记必须等 _end_turn（下次
+            # prompt 读取、live region 拆除后）落 scrollback，且要带 pinned
+            # task panel 的间距处理。回放路径绕过本方法直调 on_event_v2，
+            # 由 _on_turn_finished 渲染——结构上保证不双打。
+            self._turn_finished_payload = dict(event.payload)
+            return
         self._maybe_update_task_panel(event)
         on_event_v2(event)
 
@@ -833,6 +849,7 @@ class TerminalAdapter:
         self._turn_started = time.monotonic()
         self._turn_outcome = None
         self._turn_executed = False
+        self._turn_finished_payload = None
         # Discard any Esc pressed while idle at the prompt. Clearing here (the real
         # turn boundary) rather than in wait_for_stop_signal() means an Esc pressed
         # AFTER the turn begins but before wait_for_stop_signal() starts is kept.
@@ -852,10 +869,21 @@ class TerminalAdapter:
         # The marker is committed to scrollback — the live region above the
         # input box exists only while a turn is executing.
         if self._turn_active and self._turn_executed:
-            _print_turn_done(
-                time.monotonic() - self._turn_started,
-                self._turn_outcome,
-                pinned_tasks=bool(self._status.get("task_panel")),
+            payload = self._turn_finished_payload or {}
+            # 本地非 None 的 outcome 优先于事件 payload：审批菜单的 fallback
+            # cancel（无 approval_canceled step outcome）只有 adapter 知道。
+            outcome = self._turn_outcome or str(payload.get("outcome") or "ok")
+            duration_ms = payload.get("duration_ms")
+            if not isinstance(duration_ms, int) or duration_ms < 0:
+                # 无事件时（旧路径/异常兜底）退回本地 monotonic 计时。
+                duration_ms = int((time.monotonic() - self._turn_started) * 1000)
+            # Pinned task panel renders directly below in the live region: keep
+            # the marker hugging it (blank-less end) instead of pushing a blank
+            # between; the next turn still gets its leading gap via the mark.
+            print_turn_finished(
+                duration_ms,
+                outcome,
+                trailing_blank=not self._status.get("task_panel"),
             )
         self._turn_active = False
         if self._turn_ticker is not None:
@@ -1095,13 +1123,6 @@ class TerminalAdapter:
                 return shortcuts[answer]
 
 
-def _format_elapsed(seconds: float) -> str:
-    total = int(seconds)
-    if total < 60:
-        return f"{total}s"
-    return f"{total // 60}m {total % 60}s"
-
-
 def _spinner_frame(elapsed: float) -> str:
     return _SPINNER_FRAMES[int(elapsed / _SPINNER_PERIOD) % len(_SPINNER_FRAMES)]
 
@@ -1111,52 +1132,13 @@ def _execution_row(label: str, elapsed: float) -> list[tuple[str, str]]:
     sep = f"  {GLYPHS['label_sep']}  "
     # Capitalize the leading word (working → Working) without touching the rest.
     label = label[:1].upper() + label[1:]
-    text = f"{label}{sep}{_format_elapsed(elapsed)}{sep}Esc stop"
+    text = f"{label}{sep}{format_elapsed(elapsed)}{sep}Esc stop"
     # The turning glyph stays a dim anchor; a soft light sweeps the text beside
     # it, the same shimmer the read-only batch tally uses.
     return [
         ("class:toolbar.spinner.dim", f"{frame} "),
         *_shimmer_fragments(text, elapsed),
     ]
-
-
-# Success marker word: rotated so the completion line isn't always "done".
-_DONE_WORDS = ("done", "complete", "finished", "wrapped up", "all set")
-_last_done_word: str | None = None
-
-
-def _choose_done_word() -> str:
-    """Pick a completion word, capitalized, avoiding an immediate repeat."""
-    global _last_done_word
-    choices = [word for word in _DONE_WORDS if word != _last_done_word]
-    _last_done_word = random.choice(choices)
-    return _last_done_word.capitalize()
-
-
-def _print_turn_done(elapsed: float, outcome: str | None, *, pinned_tasks: bool = False) -> None:
-    """Commit the turn's done/stopped marker to scrollback at turn end."""
-    # Tool blocks no longer trail a blank; supply the gap when a turn ends
-    # right after one (cancel/stop paths).
-    get_display().flush_transcript_gap()
-    line = Text()
-    if outcome is None:
-        line.append(f"{GLYPHS['done']} ", style="success")
-        line.append(_choose_done_word(), style="muted")
-    else:
-        line.append(f"{GLYPHS['canceled']} ", style="warning")
-        line.append(outcome, style="muted")
-    line.append(f"  {GLYPHS['label_sep']}  ", style="muted")
-    line.append(_format_elapsed(elapsed), style="muted")
-    console = get_console()
-    with without_output_margin(console):
-        console.print(line)
-        if pinned_tasks:
-            # The pinned task panel renders directly below in the live region;
-            # keep the done marker hugging it instead of pushing a blank between.
-            # Mark the blank-less end so the next turn still gets its leading gap.
-            get_display().note_transcript_text()
-        else:
-            console.print()
 
 
 # Read-batch tally shimmer: a soft light drifts left→right across the tally line

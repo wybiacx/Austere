@@ -116,7 +116,7 @@ def restore_run(snapshot: RunSnapshot | dict[str, Any]) -> Run:
     state.steps = [_decode_step(step_data) for step_data in snapshot.steps]
     run = Run(id=snapshot.run_id, history=history, state=state, artifacts=artifacts)
     if hasattr(run, "events"):
-        top_level = [_decode_event(event_data) for event_data in snapshot.events]
+        top_level = [event for event_data in snapshot.events if (event := _decode_event(event_data)) is not None]
         # Legacy snapshots stored every event at the top level. Detect that
         # via the presence of step-scoped events in the top-level list and
         # treat it as authoritative; new snapshots only carry graph-level
@@ -357,7 +357,7 @@ def _decode_step(data: dict[str, Any]) -> Step:
         output=_decode_step_output(data.get("output", {})),
         usage=_decode_usage(data.get("usage", {})),
         duration_ms=int(data.get("duration_ms", 0)),
-        events=[_decode_event(event_data) for event_data in data.get("events", [])],
+        events=[event for event_data in data.get("events", []) if (event := _decode_event(event_data)) is not None],
     )
 
 
@@ -413,12 +413,24 @@ def _encode_event(event: Event) -> dict[str, Any]:
     }
 
 
-def _decode_event(data: dict[str, Any]) -> Event:
+def _decode_event(data: dict[str, Any]) -> Event | None:
+    # 未来新增的 EventKind 会让旧版本解码失败；未知/缺失/脏的种类降级为
+    # 跳过该事件，而不是让整个 run 不可加载（缺失 kind → EventKind(None)
+    # 是 ValueError，不可哈希的脏值是 TypeError）。
+    try:
+        kind = EventKind(data.get("kind"))
+    except (ValueError, TypeError):
+        _LOG.warning(
+            "skipping event with unknown kind %r (run %s) — likely written by a newer version",
+            data.get("kind"),
+            data.get("run_id", ""),
+        )
+        return None
     return Event(
         run_id=str(data.get("run_id", "")),
         step_id=str(data.get("step_id", "")),
         node_id=str(data.get("node_id", "")),
-        kind=EventKind(data["kind"]),
+        kind=kind,
         payload=_decode_value(data.get("payload", {})) or {},
         ts=float(data.get("ts", 0.0)),
     )

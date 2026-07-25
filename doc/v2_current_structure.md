@@ -58,7 +58,7 @@ austere/
 │   ├── attachments.py          # 图片附件 ingestion（AttachmentSpec 路径/bytes 双分支 → LLMMessage；PromptSubmission、大小与非空校验）
 │   ├── factory.py              # headless runtime factory，供 SDK / 嵌入复用
 │   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet / InstructionBundle / SkillRegistry 字段）
-│   ├── runners.py              # run_react_v2 / run_plan_v2 / resume_react_v2；接受 events + interactions
+│   ├── runners.py              # run_react_v2 / run_plan_v2 / resume_react_v2；接受 on_event 回调 + interactions（sink 生命周期归 AgentSession）
 │   ├── repl.py                 # REPL loop 和 slash commands；围绕 AgentSession 调用
 │   ├── events.py               # RunEventSink + NullRunEventSink
 │   ├── interactions.py         # UserInteractionPort + DenyUserInteractionPort

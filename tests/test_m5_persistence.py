@@ -616,6 +616,70 @@ def test_m5_snapshot_does_not_double_store_step_scoped_events():
     assert kinds.count(EventKind.TOOL_CALL_COMPLETED) == 1  # no duplication
 
 
+def test_m5_snapshot_round_trips_turn_finished_event():
+    run = _make_run()
+    run.events.append(
+        Event(
+            run_id="run_m5",
+            step_id="",
+            node_id="",
+            kind=EventKind.TURN_FINISHED,
+            payload={"duration_ms": 87000, "outcome": "error"},
+            ts=300.0,
+        )
+    )
+
+    snapshot = snapshot_run(run)
+    assert EventKind.TURN_FINISHED.value in [event["kind"] for event in snapshot.events]
+
+    restored = restore_run(snapshot)
+    turn_events = [event for event in restored.events if event.kind is EventKind.TURN_FINISHED]
+    assert len(turn_events) == 1
+    assert turn_events[0].step_id == ""
+    assert turn_events[0].payload == {"duration_ms": 87000, "outcome": "error"}
+    assert turn_events[0].ts == 300.0
+
+
+def test_m5_restore_skips_unknown_event_kinds():
+    # 未来版本新增的 EventKind 不应让旧版本整个 run 不可加载。
+    snapshot = snapshot_to_dict(snapshot_run(_make_run()))
+    snapshot["events"] = [
+        {
+            "run_id": "run_m5",
+            "step_id": "",
+            "node_id": "",
+            "kind": "kind_from_the_future",
+            "payload": {},
+            "ts": 1.0,
+        }
+    ]
+    snapshot["steps"][0]["events"].append(
+        {
+            "run_id": "run_m5",
+            "step_id": "step_1",
+            "node_id": "tools",
+            "kind": "another_future_kind",
+            "payload": {},
+            "ts": 2.0,
+        }
+    )
+    # 损坏快照：kind 缺失同样降级跳过，而不是 KeyError 炸掉整个 run。
+    snapshot["events"].append(
+        {
+            "run_id": "run_m5",
+            "step_id": "",
+            "node_id": "",
+            "payload": {},
+            "ts": 3.0,
+        }
+    )
+
+    restored = restore_run(snapshot)
+
+    assert all(event.kind in set(EventKind) for event in restored.events)
+    assert all(event.kind in set(EventKind) for step in restored.state.steps for event in step.events)
+
+
 def test_m5_restore_is_backwards_compatible_with_legacy_full_event_list():
     # Build a snapshot dict in the legacy shape (every event at top level,
     # including step-scoped ones) and assert restore_run does not duplicate.

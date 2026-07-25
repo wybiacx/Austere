@@ -567,6 +567,105 @@ def test_replay_view_synthesizes_events_when_events_are_only_durable_state_marke
     assert event.payload["text"] == "bench done"
 
 
+def test_semantic_replay_merges_turn_finished_events_in_ts_order():
+    # SQLite 恢复的 run 只剩 durable 事件、走语义合成回放；持久化的 turn
+    # 完成标记必须在这条路径上被合并进来，否则 resume 后就看不到了。
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
+    history.get(user_id).ts = 1.0
+    assistant_id = history.append_message(
+        llm_from_dict({"role": "assistant", "content": "bench done"}),
+        metadata=node_metadata("run_1", "llm", "step_1"),
+    )
+    history.get(assistant_id).ts = 2.0
+    run = Run(id="run_1", history=history)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.RUN_COMPLETED,
+            payload={},
+            ts=3.0,
+        )
+    )
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.TURN_FINISHED,
+            payload={"duration_ms": 87000, "outcome": "ok"},
+            ts=4.0,
+        )
+    )
+
+    view = build_replay_view(run)
+
+    assert view.event_backed is True
+    kinds = [
+        entry.event.kind if type(entry).__name__ == "ReplayEvent" else type(entry).__name__ for entry in view.entries
+    ]
+    # RUN_COMPLETED 不出现 → 证明走的是语义合成分支（TURN_FINISHED 不触发
+    # event-backed 门），且 turn 标记按 ts 排在最后。
+    assert kinds == ["ReplayUserPrompt", EventKind.TEXT_DELTA, EventKind.TURN_FINISHED]
+    assert view.entries[-1].event.payload == {"duration_ms": 87000, "outcome": "ok"}
+
+
+def test_replay_view_with_only_turn_finished_falls_back_to_history_replay():
+    # 只剩 turn 标记、语义分支合成不出任何事件时，仍应回退纯 history 回放。
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    run = Run(id="run_1", history=history)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.TURN_FINISHED,
+            payload={"duration_ms": 10, "outcome": "ok"},
+            ts=2.0,
+        )
+    )
+
+    view = build_replay_view(run)
+
+    assert view.event_backed is False
+    assert all(type(entry).__name__ != "ReplayEvent" for entry in view.entries)
+
+
+def test_event_backed_replay_passes_turn_finished_through():
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "hi"}))
+    run = Run(id="run_1", history=history)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="step_1",
+            node_id="llm",
+            kind=EventKind.TEXT_DELTA,
+            payload={"text": "streamed"},
+            ts=2.0,
+        )
+    )
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.TURN_FINISHED,
+            payload={"duration_ms": 500, "outcome": "stopped"},
+            ts=3.0,
+        )
+    )
+
+    view = build_replay_view(run)
+
+    assert view.event_backed is True
+    events = [entry.event for entry in view.entries if type(entry).__name__ == "ReplayEvent"]
+    assert [event.kind for event in events] == [EventKind.TEXT_DELTA, EventKind.TURN_FINISHED]
+
+
 def test_event_backed_replay_synthesizes_assistant_text_when_only_node_failed_event_remains():
     history = HistoryStore()
     user_id = history.append_message(llm_from_dict({"role": "user", "content": "check fix"}))

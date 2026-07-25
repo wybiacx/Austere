@@ -9,7 +9,6 @@ from austere.api.errors import AustereConfigurationError, AustereExecutionError
 from austere.api.results import _result_from_run
 from austere.api.types import AskResult
 from austere.app.attachments import AttachmentInput
-from austere.app.events import NULL_RUN_EVENT_SINK
 from austere.app.factory import (
     ApprovalSetting,
     HeadlessRuntimeConfig,
@@ -176,7 +175,6 @@ class Client:
             run = await run_react_v2(
                 runtime,
                 prompt,
-                events=NULL_RUN_EVENT_SINK,
                 interactions=DENY_USER_INTERACTION_PORT,
                 attachments=attachments,
             )

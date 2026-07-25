@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 from dataclasses import dataclass
 from os import path as os_path
 from typing import Any
@@ -31,6 +32,7 @@ from austere.tui.console import (
 from austere.tui.display import ReadBatchView, WebActivityView, get_display, reset_display
 from austere.tui.layout import (
     display_tool_name,
+    format_elapsed,
     info_line,
     labeled_block,
     read_only_tally_noun,
@@ -705,6 +707,63 @@ def _on_run_completed(_event: Event) -> None:
     get_display().hide()
 
 
+# Success marker word: rotated so the completion line isn't always "done".
+_DONE_WORDS = ("done", "complete", "finished", "wrapped up", "all set")
+_last_done_word: str | None = None
+
+
+def _choose_done_word() -> str:
+    """Pick a completion word, capitalized, avoiding an immediate repeat."""
+    global _last_done_word
+    choices = [word for word in _DONE_WORDS if word != _last_done_word]
+    _last_done_word = random.choice(choices)
+    return _last_done_word.capitalize()
+
+
+def print_turn_finished(duration_ms: int, outcome: str, *, trailing_blank: bool = True) -> None:
+    """turn 完成标记：`✓ <轮换词> · Xs` / `✕ stopped|canceled|error · Xs`。
+
+    live（adapter._end_turn）与回放（_on_turn_finished）共用一个渲染函数：
+    ✓/✕ 与耗时在回放中与当时一致；成功词是装饰性轮换，每次渲染重新选取。
+    `trailing_blank=False` 时不打尾部空行，只标记 blank-less 结尾，由下一个
+    渲染方（pinned task panel、回放的用户块、末尾的 print_blank）供给间距。
+    """
+    # Tool blocks no longer trail a blank; supply the gap when a turn ends
+    # right after one (cancel/stop paths).
+    get_display().flush_transcript_gap()
+    line = Text()
+    if outcome == "ok":
+        line.append(f"{GLYPHS['done']} ", style="success")
+        line.append(_choose_done_word(), style="muted")
+    else:
+        line.append(f"{GLYPHS['canceled']} ", style="warning")
+        line.append(outcome, style="muted")
+    line.append(f"  {GLYPHS['label_sep']}  ", style="muted")
+    line.append(format_elapsed(duration_ms / 1000), style="muted")
+    console = get_console()
+    with without_output_margin(console):
+        console.print(line)
+        if trailing_blank:
+            console.print()
+        else:
+            get_display().note_transcript_text()
+
+
+def _on_turn_finished(event: Event) -> None:
+    # 只在回放路径到达这里：live 时 TerminalAdapter.on_event 拦截该事件、
+    # 由 _end_turn 渲染（含 pinned task panel 的间距处理）。
+    _flush_read_only_batch()
+    get_display().hide()
+    duration_ms = event.payload.get("duration_ms")
+    # 不打尾部空行：回放中标记后面要么是自带前导空行的用户块，要么是
+    # resume/rollback 打完 replay 后的 print_blank——打了就是双空行。
+    print_turn_finished(
+        int(duration_ms) if isinstance(duration_ms, (int, float)) else 0,
+        str(event.payload.get("outcome") or "ok"),
+        trailing_blank=False,
+    )
+
+
 _read_only_batch: list[_ReadOnlyToolCall] = []
 # Call block held between TOOL_CALL_STARTED and the authorization outcome,
 # plus the decision note attached while a write tool runs to completion.
@@ -1295,4 +1354,5 @@ _HANDLERS = {
     EventKind.NODE_FAILED: _on_node_failed,
     EventKind.RUN_PAUSED: _on_run_completed,
     EventKind.RUN_COMPLETED: _on_run_completed,
+    EventKind.TURN_FINISHED: _on_turn_finished,
 }

@@ -13,7 +13,6 @@ import sys
 
 import pytest
 
-from austere.app.events import NULL_RUN_EVENT_SINK
 from austere.app.interactions import DENY_USER_INTERACTION_PORT
 from austere.app.runners import run_react_v2
 from austere.app.runtime import AgentRuntimeV2
@@ -66,7 +65,6 @@ async def test_run_react_v2_runs_headless():
     run = await run_react_v2(
         runtime,
         "headless hello",
-        events=NULL_RUN_EVENT_SINK,
         interactions=DENY_USER_INTERACTION_PORT,
     )
 

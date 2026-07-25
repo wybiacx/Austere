@@ -156,6 +156,14 @@ def read_only_tally_verb(label: str, *, past: bool) -> str:
     return label
 
 
+def format_elapsed(seconds: float) -> str:
+    """turn 耗时展示：`59s` / `1m 27s`。spinner 行与 turn 完成标记共用。"""
+    total = int(seconds)
+    if total < 60:
+        return f"{total}s"
+    return f"{total // 60}m {total % 60}s"
+
+
 def left_ruled(
     body: RenderableType | str,
     *,

@@ -52,7 +52,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - compact 是显式 graph 路径，不是 context builder 的隐式副作用。
 - resume 粒度固定为 node boundary，`RunState.current_node` 表示下一次要执行的 node，或 graph pause 时的暂停 node。
 - rollback checkpoint 是用户撤销时间线，独立于 `current_node` resume 指针；成功 rollback 会恢复 snapshot 并清理被回滚时间线之后的 checkpoint/mutation。
-- 应用层 (`app/`) 不依赖具体 UI：通过 `AgentSession`、`RunEventSink`、`UserInteractionPort` 和 shared view models 与具体平台解耦。`TerminalAdapter` 是终端实现，headless/SDK 默认使用 `NULL_RUN_EVENT_SINK` 和 `DENY_USER_INTERACTION_PORT`，使得 `run_react_v2` 等可以在无 UI 环境下执行。
+- 应用层 (`app/`) 不依赖具体 UI：通过 `AgentSession`、`RunEventSink`、`UserInteractionPort` 和 shared view models 与具体平台解耦。`TerminalAdapter` 是终端实现；headless/SDK 的 `AgentSession` 默认使用 `NULL_RUN_EVENT_SINK` 和 `DENY_USER_INTERACTION_PORT`，而 `run_react_v2` 等 runner 只接收 `on_event` 回调（默认 `None`），天然可在无 UI 环境下执行。
 - 公共 SDK 边界在 `austere/api/`；外部嵌入优先使用 `austere.ask` / `austere.Client`，避免直接依赖 `AgentRuntimeV2`、runner、session、policy 等内部装配细节。
 - 用户停止当前轮是 terminal `ReplUI.wait_for_stop_signal()` 返回的 UI-neutral `StopSignal`；`AgentSession.request_stop()` 负责取消 active run task 并写入 `RunState.data`，core 节点只读取 `austere.core.runtime.interrupts` 中的状态枚举。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 的 view-model dataclass；tui renderer 不直接读 runtime/history/provider/persistence 对象，第二种前端（Web/SDK）可以复用同一组 view model。

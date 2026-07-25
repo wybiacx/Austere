@@ -538,6 +538,14 @@ def _build_semantic_event_replay_view(
             sequence += 1
             synthetic_events += 1
 
+    # SQLite 恢复的 run 只剩 durable 事件，走不到 event-backed 分支；持久化的
+    # turn 完成标记在这里合并进语义回放。刻意不计入 synthetic_events：只剩
+    # turn 标记的 run 仍应回退到纯 history 回放。
+    for event in _events_for_replay(run):
+        if event.kind is EventKind.TURN_FINISHED and not event.step_id:
+            entries.append((event.ts, sequence, ReplayEvent(event)))
+            sequence += 1
+
     if synthetic_events == 0:
         return None
     sorted_entries = tuple(entry for _ts, _sequence, entry in sorted(entries, key=lambda item: (item[0], item[1])))

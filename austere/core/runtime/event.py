@@ -36,6 +36,10 @@ class EventKind(StrEnum):
     PHASE_TRANSITION = "phase_transition"
     RUN_PAUSED = "run_paused"
     RUN_COMPLETED = "run_completed"
+    # 每个图 turn 结束时由 app 层发射一次（step_id=="", node_id==""）。
+    # payload 约定: {"duration_ms": int, "outcome": "ok"|"stopped"|"canceled"|"error"}；
+    # ts 用构造默认的 time.time()——回放按 ts 排序定位该标记。
+    TURN_FINISHED = "turn_finished"
 
     # Non-streaming fallback
     CONTENT = "content"

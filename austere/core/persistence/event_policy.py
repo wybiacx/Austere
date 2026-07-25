@@ -10,6 +10,7 @@ _DURABLE_EVENT_KINDS = {
     EventKind.RUN_PAUSED.value,
     EventKind.RUN_COMPLETED.value,
     EventKind.TOOL_INVOCATION_UNKNOWN.value,
+    EventKind.TURN_FINISHED.value,
 }
 
 

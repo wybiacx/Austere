@@ -426,6 +426,11 @@ async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: Rep
         return
     result = session.rollback(checkpoint_id, restore_workspace=scope == "all", force=force)
     _print_command_result(result, repl_ui)
+    if result.status == "ok":
+        # 回滚后 scrollback 里仍留着已回滚的轮次；像 resume 一样重打一份
+        # 回滚后状态的完整 transcript，作为当前会话的权威视图。
+        repl_ui.print_run_replay(session.replay_view())
+        repl_ui.print_blank()
 
 
 def _print_skills(session: AgentSession, repl_ui: ReplUI) -> None:

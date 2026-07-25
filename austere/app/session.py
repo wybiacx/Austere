@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -41,6 +42,7 @@ from austere.app.views import (
     build_tools_view,
 )
 from austere.core.persistence import PersistenceError
+from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
 from austere.core.runtime.rollback import RollbackPreview
@@ -102,6 +104,7 @@ class AgentSession:
         self.reasoning = reasoning
         self.mcp_enabled = mcp_enabled
         self._active_task: asyncio.Task[object] | None = None
+        self._active_graph_name = "plannable_react"
         self._stop_requested = False
         self._stop_reason = ""
 
@@ -117,7 +120,7 @@ class AgentSession:
             lambda: run_react_v2(
                 self.runtime,
                 text,
-                events=self.events,
+                on_event=self.events.on_event,
                 interactions=self.interactions,
                 attachments=attachments,
             )
@@ -133,7 +136,7 @@ class AgentSession:
             lambda: run_plan_v2(
                 self.runtime,
                 task,
-                events=self.events,
+                on_event=self.events.on_event,
                 interactions=self.interactions,
                 attachments=attachments,
             )
@@ -163,9 +166,10 @@ class AgentSession:
         result = await self._run_turn(
             lambda: run_manual_compact_v2(
                 self.runtime,
-                events=self.events,
+                on_event=self.events.on_event,
                 interactions=self.interactions,
-            )
+            ),
+            graph_name=MANUAL_COMPACT_GRAPH,
         )
         if result.status == "ok" and result.run is not None and is_waiting_for_human(result.run.state):
             return SessionCommandResult("ok", "conversation compacted.", result.run)
@@ -178,14 +182,15 @@ class AgentSession:
             return await self._run_turn(
                 lambda: resume_manual_compact_v2(
                     self.runtime,
-                    events=self.events,
+                    on_event=self.events.on_event,
                     interactions=self.interactions,
-                )
+                ),
+                graph_name=MANUAL_COMPACT_GRAPH,
             )
         return await self._run_turn(
             lambda: resume_react_v2(
                 self.runtime,
-                events=self.events,
+                on_event=self.events.on_event,
                 interactions=self.interactions,
             )
         )
@@ -265,7 +270,7 @@ class AgentSession:
         self._stop_reason = reason or InterruptReason.USER_STOP.value
         self.runtime.run.state.data[InterruptStateKey.USER_STOP_REQUESTED.value] = True
         self.runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] = self._stop_reason
-        self._checkpoint_after_stop()
+        self._checkpoint_after_stop(graph_name=self._active_graph_name)
         self._active_task.cancel()
         return True
 
@@ -361,23 +366,38 @@ class AgentSession:
 
     # Internals
 
-    async def _run_turn(self, factory) -> SessionCommandResult:
+    async def _run_turn(self, factory, *, graph_name: str = "plannable_react") -> SessionCommandResult:
         if self._active_task is not None and not self._active_task.done():
             return SessionCommandResult("blocked", "a run is already active", self.runtime.run)
         self._stop_requested = False
         self._stop_reason = ""
-        task = asyncio.create_task(factory())
-        self._active_task = task
+        self._active_graph_name = graph_name
+        started = time.monotonic()
+        steps_before = len(self.runtime.run.state.steps)
         try:
+            # sink 生命周期归 session：reset → 图事件 → TURN_FINISHED → flush，
+            # turn 汇总事件落在窗口内（见 RunEventSink 协议注释）。reset 与
+            # create_task 在 try 内，与 finally 的 flush 配对——两者之间的
+            # 任何异常都不会把 sink 留在"已 reset 未 flush"状态。
+            self.events.reset_run_events()
+            task = asyncio.create_task(factory())
+            self._active_task = task
             run = await task
             if self._stop_requested:
+                self._finish_turn("stopped", started, graph_name=graph_name, checkpoint=False)
                 return SessionCommandResult("stopped", "stopped current turn.", run)
+            self._finish_turn(self._classify_outcome(run, steps_before), started, graph_name=graph_name)
             return SessionCommandResult("ok", run=run)
         except asyncio.CancelledError:
             if self._stop_requested:
                 with suppress(asyncio.CancelledError):
                     await task
+                # checkpoint=False：finally 里的 _checkpoint_after_stop 会持久化。
+                self._finish_turn("stopped", started, graph_name=graph_name, checkpoint=False)
                 return SessionCommandResult("stopped", "stopped current turn.", self.runtime.run)
+            raise
+        except Exception:
+            self._finish_turn("error", started, graph_name=graph_name)
             raise
         finally:
             if self._stop_requested:
@@ -385,12 +405,44 @@ class AgentSession:
                 # lingers in live state. Persistence already drops it (see
                 # TRANSIENT_STATE_KEYS), so any checkpoint here is clean.
                 self.runtime.run.state.data.pop(InterruptStateKey.USER_STOP_REQUESTED.value, None)
-                self._checkpoint_after_stop()
+                self._checkpoint_after_stop(graph_name=graph_name)
             self._active_task = None
+            self.events.flush_run_events()
 
-    def _checkpoint_after_stop(self) -> None:
+    def _classify_outcome(self, run: Run, steps_before: int) -> str:
+        # approval-cancel 后还会路由到 human 节点，其 pause step 带
+        # outcome="await_human"（不是空），所以"逆序找第一个非空 outcome"
+        # 会误判成 ok。审批取消必然终结本 turn，存在性检查即等价于终态。
+        if any(step.output.outcome == "approval_canceled" for step in run.state.steps[steps_before:]):
+            return "canceled"
+        return "ok"
+
+    def _finish_turn(self, outcome: str, started: float, *, graph_name: str, checkpoint: bool = True) -> None:
+        run = self.runtime.run
+        event = Event(
+            run_id=run.id,
+            step_id="",
+            node_id="",
+            kind=EventKind.TURN_FINISHED,
+            payload={
+                "duration_ms": int((time.monotonic() - started) * 1000),
+                "outcome": outcome,
+            },
+        )
+        run.events.append(event)
+        self.events.on_event(event)
+        if not checkpoint:
+            return
+        # 引擎最后一次 autosave 在 engine.run 内部（RUN_PAUSED/RUN_COMPLETED 处），
+        # 此处 append 的事件需要再投影一次才会入库。
         try:
-            self.runtime.checkpoint_run(self.runtime.run)
+            self.runtime.checkpoint_run(run, graph_name=graph_name)
+        except Exception:
+            logger.warning("failed to checkpoint run after turn finished", exc_info=True)
+
+    def _checkpoint_after_stop(self, *, graph_name: str) -> None:
+        try:
+            self.runtime.checkpoint_run(self.runtime.run, graph_name=graph_name)
         except Exception:
             logger.warning("failed to checkpoint run after user stop", exc_info=True)
 

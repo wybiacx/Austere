@@ -1544,6 +1544,51 @@ def test_run_paused_hides_display(recording_console):
     assert v2_display.get_display().mode == "idle"
 
 
+def test_turn_finished_renders_ok_marker(recording_console):
+    from austere.tui.events import _DONE_WORDS
+
+    event = Event(
+        run_id="run-1",
+        step_id="",
+        node_id="",
+        kind=EventKind.TURN_FINISHED,
+        payload={"duration_ms": 87000, "outcome": "ok"},
+    )
+    on_event_v2(event)
+    out = recording_console.export_text()
+    assert any(f"✓ {word.capitalize()}" in out for word in _DONE_WORDS)
+    assert "1m 27s" in out
+
+
+@pytest.mark.parametrize("outcome", ["stopped", "canceled", "error"])
+def test_turn_finished_renders_non_ok_marker(recording_console, outcome):
+    event = Event(
+        run_id="run-1",
+        step_id="",
+        node_id="",
+        kind=EventKind.TURN_FINISHED,
+        payload={"duration_ms": 5000, "outcome": outcome},
+    )
+    on_event_v2(event)
+    out = recording_console.export_text()
+    assert f"✕ {outcome}" in out
+    assert "5s" in out
+
+
+def test_turn_finished_hides_streaming_display(recording_console):
+    on_event_v2(_event(EventKind.TEXT_DELTA, text="streaming…"))
+    on_event_v2(
+        Event(
+            run_id="run-1",
+            step_id="",
+            node_id="",
+            kind=EventKind.TURN_FINISHED,
+            payload={"duration_ms": 0, "outcome": "ok"},
+        )
+    )
+    assert v2_display.get_display().mode == "idle"
+
+
 def test_reset_event_stream_clears_display(recording_console):
     on_event_v2(_event(EventKind.TEXT_DELTA, text="partial"))
     reset_event_stream_v2()

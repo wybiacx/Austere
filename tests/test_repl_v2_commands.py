@@ -739,6 +739,58 @@ async def test_rollback_last_turn_restores_checkpoint_snapshot(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_rollback_success_reprints_run_replay(tmp_path):
+    # 回滚成功后像 resume 一样重打完整 transcript，覆盖 scrollback 里的残留。
+    runtime = _runtime(tmp_path)
+    runtime.autosave = True
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "after"}))
+
+    class ReplayRecordingRollbackUI(RollbackSelectingReplUI):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.replay_views = []
+
+        def print_run_replay(self, view) -> None:
+            self.replay_views.append(view)
+
+    frontend = ReplayRecordingRollbackUI(scope="conversation")
+    await _handle_command("/rollback --last-turn", runtime, frontend)
+
+    assert any("rollback applied" in message for message in frontend.info_messages)
+    assert len(frontend.replay_views) == 1
+    # 重放视图是回滚后的状态：不含已回滚的轮次。
+    entry_texts = [getattr(entry, "text", "") for entry in frontend.replay_views[0].entries]
+    assert any("before" in text for text in entry_texts)
+    assert not any("after" in text for text in entry_texts)
+
+
+@pytest.mark.asyncio
+async def test_rollback_canceled_scope_does_not_reprint_replay(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.autosave = True
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+
+    class ReplayRecordingRollbackUI(RollbackSelectingReplUI):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.replay_views = []
+
+        def print_run_replay(self, view) -> None:
+            self.replay_views.append(view)
+
+    frontend = ReplayRecordingRollbackUI(scope=None)
+    await _handle_command("/rollback --last-turn", runtime, frontend)
+
+    assert "rollback canceled." in frontend.info_messages
+    assert frontend.replay_views == []
+
+
+@pytest.mark.asyncio
 async def test_rollback_without_args_uses_checkpoint_selection(tmp_path):
     runtime = _runtime(tmp_path)
     runtime.autosave = True

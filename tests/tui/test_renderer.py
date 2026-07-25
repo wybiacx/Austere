@@ -14,6 +14,7 @@ from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
 from austere.core.tools.providers import RiskLevel
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
+from austere.tui.display import get_display
 from austere.tui.renderer import print_banner, print_help, print_info, print_run_replay, print_stats, print_user_message
 from austere.tui.theme import GLYPHS
 from tests.llm_helpers import llm_from_dict
@@ -416,6 +417,132 @@ def test_run_replay_replays_user_prompts_and_step_events(recording_console):
     assert not any(line.startswith("─") for line in lines)
     assert "bench done" in output
     assert "assistant\n  bench done" not in output
+
+
+def test_run_replay_renders_turn_finished_marker_exactly_once(recording_console):
+    # 语义回放路径（只剩 durable 事件）：turn 完成标记恰好渲染一行。
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
+    history.get(user_id).ts = 1.0
+    assistant_id = history.append_message(
+        llm_from_dict({"role": "assistant", "content": "bench done"}),
+        metadata=node_metadata("run_1", "llm", "step_1"),
+    )
+    history.get(assistant_id).ts = 2.0
+    run = Run(id="run_1", history=history)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.TURN_FINISHED,
+            payload={"duration_ms": 87000, "outcome": "ok"},
+            ts=3.0,
+        )
+    )
+
+    print_run_replay(build_replay_view(run))
+
+    output = recording_console.export_text()
+    assert output.count("1m 27s") == 1
+    assert "✓" in output
+    # 标记按 ts 排在 assistant 文本之后。
+    assert output.index("bench done") < output.index("1m 27s")
+
+
+def test_run_replay_turn_marker_followed_by_prompt_has_single_blank(recording_console):
+    # 标记不打尾部空行，间距由下一个用户块的前导空行供给——否则双空行。
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "first turn"}))
+    history.get(user_id).ts = 1.0
+    assistant_id = history.append_message(
+        llm_from_dict({"role": "assistant", "content": "first done"}),
+        metadata=node_metadata("run_1", "llm", "step_1"),
+    )
+    history.get(assistant_id).ts = 2.0
+    second_user_id = history.append_message(llm_from_dict({"role": "user", "content": "second turn"}))
+    history.get(second_user_id).ts = 4.0
+    run = Run(id="run_1", history=history)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.TURN_FINISHED,
+            payload={"duration_ms": 87000, "outcome": "ok"},
+            ts=3.0,
+        )
+    )
+
+    print_run_replay(build_replay_view(run))
+
+    lines = recording_console.export_text().splitlines()
+    marker_index = next(i for i, line in enumerate(lines) if "1m 27s" in line)
+    assert lines[marker_index + 1].strip() == ""
+    assert lines[marker_index + 2].startswith("› second turn")
+    # replay 收尾的 flush_event_stream_v2 必须清掉标记留下的 blank-less 债，
+    # 否则 live region 下次重绘会基于过期 debt 多插一个前导空行。
+    assert get_display().owes_transcript_gap() is False
+
+
+def test_run_replay_turn_marker_as_last_entry_ends_blankless_with_no_gap_debt(recording_console):
+    # 标记是最后一个条目：输出以标记行收尾（不带尾部空行），唯一的收尾空行
+    # 由外层 resume/rollback 的 print_blank() 供给；gap 债同样必须清零。
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "only turn"}))
+    history.get(user_id).ts = 1.0
+    assistant_id = history.append_message(
+        llm_from_dict({"role": "assistant", "content": "only done"}),
+        metadata=node_metadata("run_1", "llm", "step_1"),
+    )
+    history.get(assistant_id).ts = 2.0
+    run = Run(id="run_1", history=history)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.TURN_FINISHED,
+            payload={"duration_ms": 87000, "outcome": "ok"},
+            ts=3.0,
+        )
+    )
+
+    print_run_replay(build_replay_view(run))
+
+    lines = recording_console.export_text().splitlines()
+    non_blank = [line for line in lines if line.strip()]
+    assert "1m 27s" in non_blank[-1]  # 标记行是最后的非空行
+    assert lines and "1m 27s" in lines[-1]  # 且后面没有跟随尾部空行
+    assert get_display().owes_transcript_gap() is False
+
+
+def test_run_replay_renders_stopped_turn_marker(recording_console):
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "stop me"}))
+    history.get(user_id).ts = 1.0
+    assistant_id = history.append_message(
+        llm_from_dict({"role": "assistant", "content": "partial"}),
+        metadata=node_metadata("run_1", "llm", "step_1"),
+    )
+    history.get(assistant_id).ts = 2.0
+    run = Run(id="run_1", history=history)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.TURN_FINISHED,
+            payload={"duration_ms": 5000, "outcome": "stopped"},
+            ts=3.0,
+        )
+    )
+
+    print_run_replay(build_replay_view(run))
+
+    output = recording_console.export_text()
+    assert "✕ stopped" in output
+    assert "5s" in output
 
 
 def test_run_replay_renders_persisted_assistant_text_before_failed_node(recording_console):

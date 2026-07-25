@@ -5,7 +5,7 @@
 ## 总体原则
 
 - 非终端前端不应复用 `austere.app.repl.repl_v2()` 作为主循环；`repl.py` 是 terminal shell orchestration。
-- 非终端前端应通过 `AgentSession` 或 `austere.app.runners` 驱动 graph turn。
+- 非终端前端应通过 `AgentSession` 驱动 graph turn。`austere.app.runners` 是低层执行层：只接收 `on_event` 回调输出原始事件流，不驱动 `RunEventSink` 生命周期，也不发射 turn 汇总事件（`TURN_FINISHED`）——直接调用 runner 的前端需要自行承担这些职责。
 - 运行时事件通过 `RunEventSink` 输出。
 - 用户决策通过 `UserInteractionPort` 输入，包括 tool approval、`ask_user_question` 和 plan review。
 - 静态屏幕数据通过 `austere.app.views` 中的 view-model dataclass 获取；前端自行渲染。
@@ -71,6 +71,7 @@ HTTP handler 不应直接等待完整的 `AgentSession.submit_message()` 调用�
 - 明确 backpressure 策略：有界队列、丢弃策略、断连策略或持久化 event log。
 - `reset_run_events()` 表示开始新的 turn stream。
 - `flush_run_events()` 表示当前 turn 已发出的事件已经交给 bridge。
+- 生命周期由 `AgentSession._run_turn` 驱动：`reset` → N × `on_event` → `flush`。turn 汇总事件 `TURN_FINISHED` 在正常结束（ok/stopped/canceled/error）的 turn 中是最后一个事件，但进程级中断（KeyboardInterrupt、外部取消）会跳过它——**关流信号必须用 `flush_run_events()`**，不要等 `TURN_FINISHED`。事件桥只需实现这三个方法，不需要自己判定 turn 边界。
 
 事件桥可以 fan out 到多个 client，但必须为同一 session 保持每个 turn 内的事件顺序。
 

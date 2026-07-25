@@ -1010,7 +1010,6 @@ async def test_headless_plan_user_question_denial_does_not_hang(tmp_path):
     await run_plan_v2(
         runtime,
         "ship the migration",
-        events=NULL_RUN_EVENT_SINK,
         interactions=DENY_USER_INTERACTION_PORT,
     )
 

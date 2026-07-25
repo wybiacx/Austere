@@ -171,6 +171,63 @@ def test_sqlite_run_store_round_trips_run_state_memory_steps_events_and_artifact
         store.load("run_sqlite")
 
 
+def test_sqlite_run_store_round_trips_turn_finished_event(tmp_path):
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("turn_finished_sqlite")
+    run.events.append(
+        Event(
+            run_id=run.id,
+            step_id="",
+            node_id="",
+            kind=EventKind.TURN_FINISHED,
+            payload={"duration_ms": 87000, "outcome": "ok"},
+            ts=300.0,
+        )
+    )
+    store.save(snapshot_run(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",))))
+
+    restored = restore_run(store.load(run.id))
+
+    assert [event.kind for event in restored.events] == [EventKind.RUN_PAUSED, EventKind.TURN_FINISHED]
+    turn_event = restored.events[-1]
+    assert turn_event.step_id == ""
+    assert turn_event.payload == {"duration_ms": 87000, "outcome": "ok"}
+    assert turn_event.ts == 300.0
+
+
+def test_sqlite_checkpoint_marker_carries_turn_finished_event(tmp_path):
+    # turn N 的 turn_start checkpoint 在 turn N-1 的事件 append 之后创建，
+    # rollback 恢复的快照必须携带既往轮次的 turn 完成标记。
+    store = SQLiteRunStore(tmp_path / "runs")
+    run = _make_run("turn_finished_marker")
+    run.events.append(
+        Event(
+            run_id=run.id,
+            step_id="",
+            node_id="",
+            kind=EventKind.TURN_FINISHED,
+            payload={"duration_ms": 5000, "outcome": "stopped"},
+            ts=300.0,
+        )
+    )
+    store.save_checkpoint(run, graph_name="react", graph_metadata=GraphMetadata(workspaces=("/workspace",)))
+    store.save_run_checkpoint_marker(
+        run,
+        checkpoint_id="cp_turn",
+        sequence=1,
+        kind="turn_start",
+        graph_name="react",
+        graph_metadata=GraphMetadata(workspaces=("/workspace",)),
+        summary="next turn",
+        created_at=10.0,
+    )
+
+    restored = restore_run(store.load_run_checkpoint(run.id, "cp_turn").snapshot)
+
+    turn_events = [event for event in restored.events if event.kind is EventKind.TURN_FINISHED]
+    assert [event.payload["outcome"] for event in turn_events] == ["stopped"]
+
+
 def test_sqlite_run_store_does_not_restore_tool_output_delta_events(tmp_path):
     store = SQLiteRunStore(tmp_path / "runs")
     run = _make_run("run_live_delta")
