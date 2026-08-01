@@ -119,6 +119,18 @@ def test_react_profile_includes_governing_principles():
     assert "only source of truth" in rendered
     assert "Never fabricate tool results" in rendered
     assert "trust the tool output and revise the plan" in rendered
+    assert "Means serve the goal" in rendered
+    assert "instruments, not\n  the deliverable" in rendered
+    assert "the user's stated goal" in rendered
+    assert "scale effort to what is at stake" in rendered
+    assert "finishing a procedure is\n  not finishing the task" in rendered
+    # The safety carve-out keeps "means serve the goal" from reading as "the
+    # goal justifies the means"; it must survive any later dedup pass.
+    assert "approvals, and policy gates are not\n  means" in rendered
+    assert "Craft decides efficiency and precision" in rendered
+    assert "know the tools and the code before" in rendered
+    assert "capability that already exists" in rendered
+    assert "one well-aimed action over repeated trial and error" in rendered
     assert "Smallest verified change" in rendered
     assert "narrowest\n  change that fulfills the request" in rendered
     assert "most relevant\n  available check" in rendered
@@ -245,6 +257,10 @@ def test_react_profile_includes_minimal_intervention_engineering_rules():
     assert "entry points" in rendered
     assert "data" in rendered
     assert "flow" in rendered
+    # Reuse of existing helpers/patterns is a principle; only the surrounding-code
+    # conformance half is not derivable from it, so only that half lives here.
+    assert "Match the naming and style of the surrounding code" in rendered
+    assert "Follow existing project patterns" not in rendered
     assert "Keep every change scoped" in rendered
     assert "additions beyond what was asked" in rendered
     assert "unexpected or unrelated changes" in rendered
