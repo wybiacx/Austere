@@ -463,7 +463,7 @@ def _build_run_replay_view(
     for item in run.history.items():
         if item.kind != HistoryItemKind.MESSAGE:
             continue
-        if item.metadata.system_reminder:
+        if item.metadata.runtime_reminder:
             continue
         message = item.content
         if message.role == "user":
@@ -498,7 +498,7 @@ def _build_semantic_event_replay_view(
 
     for item in run.history.items():
         if item.kind == HistoryItemKind.MESSAGE:
-            if item.metadata.system_reminder:
+            if item.metadata.runtime_reminder:
                 continue
             message = item.content
             role = message.role
@@ -563,7 +563,7 @@ def _build_history_replay_view(
     sequence = 0
     for item in history.items():
         if item.kind == HistoryItemKind.MESSAGE:
-            if item.metadata.system_reminder:
+            if item.metadata.runtime_reminder:
                 continue
             message = item.content
             role = message.role

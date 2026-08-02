@@ -11,16 +11,16 @@ from austere.core.tools.contracts.observation import ToolObservation
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_REMINDER_OPEN = "<system-reminder>"
-SYSTEM_REMINDER_CLOSE = "</system-reminder>"
+RUNTIME_REMINDER_OPEN = "<runtime-reminder>"
+RUNTIME_REMINDER_CLOSE = "</runtime-reminder>"
 
 
 @dataclass(frozen=True)
-class SystemReminder:
+class RuntimeReminder:
     """One runtime-injected reminder.
 
     ``name`` identifies the providing source (for audit and tests); ``content``
-    is the raw text without the ``<system-reminder>`` tags. ``carry=False``
+    is the raw text without the ``<runtime-reminder>`` tags. ``carry=False``
     marks a regenerable state projection (e.g. the task snapshot): compaction
     drops it instead of carrying a stale copy past the summary — the engine
     regenerates a fresh one there.
@@ -36,19 +36,19 @@ class SystemReminder:
 # clearing of a provider's own one-shot state is fine, anything beyond that is
 # not. Returned reminders become ordinary history messages, so their position
 # in the conversation never moves (prompt-cache friendly).
-SystemReminderProvider = Callable[[], Sequence[SystemReminder]]
+RuntimeReminderProvider = Callable[[], Sequence[RuntimeReminder]]
 
 # Providers run once per tool observation, after the whole batch of
 # observations lands in history (the reminder message must never sit between
 # two tool results of the same batch — OpenAI-shaped APIs reject that). Same
-# cheap/synchronous contract as SystemReminderProvider.
-ToolReminderProvider = Callable[[ToolObservation], Sequence[SystemReminder]]
+# cheap/synchronous contract as RuntimeReminderProvider.
+ToolReminderProvider = Callable[[ToolObservation], Sequence[RuntimeReminder]]
 
 
 # Appended by the engine right after every summary it writes. The summary is
 # a paraphrase; without this notice the model tends to cite pre-compaction
 # code and command output from memory of the paraphrase alone.
-COMPACTION_NOTICE = SystemReminder(
+COMPACTION_NOTICE = RuntimeReminder(
     name="compaction",
     content=(
         "The conversation before this point was compacted into the summary "
@@ -61,18 +61,18 @@ COMPACTION_NOTICE = SystemReminder(
 )
 
 
-def collect_system_reminders(providers: Sequence[SystemReminderProvider]) -> tuple[SystemReminder, ...]:
+def collect_runtime_reminders(providers: Sequence[RuntimeReminderProvider]) -> tuple[RuntimeReminder, ...]:
     """Run providers fail-safe and drop empty-content reminders.
 
     Reminders are advisory: a throwing provider is logged and skipped so it
     can never break turn setup.
     """
-    collected: list[SystemReminder] = []
+    collected: list[RuntimeReminder] = []
     for provider in providers:
         try:
             reminders = provider()
         except Exception:
-            logger.exception("system reminder provider failed; skipping")
+            logger.exception("runtime reminder provider failed; skipping")
             continue
         collected.extend(reminder for reminder in reminders if reminder.content.strip())
     return tuple(collected)
@@ -81,9 +81,9 @@ def collect_system_reminders(providers: Sequence[SystemReminderProvider]) -> tup
 def collect_tool_reminders(
     providers: Sequence[ToolReminderProvider],
     observation: ToolObservation,
-) -> tuple[SystemReminder, ...]:
+) -> tuple[RuntimeReminder, ...]:
     """Run observation-triggered providers with the same fail-safe contract."""
-    return collect_system_reminders([lambda provider=provider: provider(observation) for provider in providers])
+    return collect_runtime_reminders([lambda provider=provider: provider(observation) for provider in providers])
 
 
 # Display cap for a single dynamic field inside a reminder; the underlying
@@ -98,7 +98,7 @@ def sanitize_reminder_value(text: str) -> str:
 
     Reminder bodies embed data that ultimately derives from user or tool
     content (task subjects, owners, dependency ids). Left verbatim, a value
-    could break the reminder's structure: ``</system-reminder>`` escapes the
+    could break the reminder's structure: ``</runtime-reminder>`` escapes the
     envelope, and a newline puts the rest of the value on its own line at the
     same textual level as the runtime's instruction lines. Tag delimiters are
     defused, control characters flatten to spaces (keeping the one-line-per-
@@ -107,8 +107,8 @@ def sanitize_reminder_value(text: str) -> str:
     composing reminder content.
     """
     sanitized = (
-        text.replace(SYSTEM_REMINDER_OPEN, "[system-reminder]")
-        .replace(SYSTEM_REMINDER_CLOSE, "[/system-reminder]")
+        text.replace(RUNTIME_REMINDER_OPEN, "[runtime-reminder]")
+        .replace(RUNTIME_REMINDER_CLOSE, "[/runtime-reminder]")
         .translate(_CONTROL_CHARS)
     )
     if len(sanitized) > _REMINDER_VALUE_MAX_CHARS:
@@ -116,17 +116,19 @@ def sanitize_reminder_value(text: str) -> str:
     return sanitized
 
 
-def render_system_reminders(reminders: Sequence[SystemReminder]) -> str:
-    return "\n\n".join(f"{SYSTEM_REMINDER_OPEN}\n{reminder.content}\n{SYSTEM_REMINDER_CLOSE}" for reminder in reminders)
+def render_runtime_reminders(reminders: Sequence[RuntimeReminder]) -> str:
+    return "\n\n".join(
+        f"{RUNTIME_REMINDER_OPEN}\n{reminder.content}\n{RUNTIME_REMINDER_CLOSE}" for reminder in reminders
+    )
 
 
-def system_reminder_message(reminders: Sequence[SystemReminder]) -> LLMMessage:
-    return LLMMessage(role="user", content=[TextBlock(render_system_reminders(reminders))])
+def runtime_reminder_message(reminders: Sequence[RuntimeReminder]) -> LLMMessage:
+    return LLMMessage(role="user", content=[TextBlock(render_runtime_reminders(reminders))])
 
 
 def append_split_reminders(
     history: HistoryStore,
-    reminders: Sequence[SystemReminder],
+    reminders: Sequence[RuntimeReminder],
     metadata: HistoryMetadata,
 ) -> None:
     """Append reminders as history messages, split by carry class.
@@ -142,13 +144,13 @@ def append_split_reminders(
     regenerable = [reminder for reminder in reminders if not reminder.carry]
     if carried:
         history.append_message(
-            system_reminder_message(carried),
-            metadata=replace(metadata, system_reminder=True, system_reminder_no_carry=False),
+            runtime_reminder_message(carried),
+            metadata=replace(metadata, runtime_reminder=True, runtime_reminder_no_carry=False),
         )
     if regenerable:
         history.append_message(
-            system_reminder_message(regenerable),
-            metadata=replace(metadata, system_reminder=True, system_reminder_no_carry=True),
+            runtime_reminder_message(regenerable),
+            metadata=replace(metadata, runtime_reminder=True, runtime_reminder_no_carry=True),
         )
 
 
@@ -165,7 +167,7 @@ def carried_reminder_messages(items: Iterable[HistoryItem]) -> tuple[LLMMessage,
     summary marks that any earlier current reminders were already carried
     past it — both reset the collection, so repeated same-turn compactions
     never accumulate duplicate copies. Messages flagged
-    ``system_reminder_no_carry`` (regenerable state projections: the
+    ``runtime_reminder_no_carry`` (regenerable state projections: the
     compaction notice, the task snapshot) are never carried — a stale copy is
     worse than none, and the engine regenerates fresh ones behind the
     summary.
@@ -177,8 +179,8 @@ def carried_reminder_messages(items: Iterable[HistoryItem]) -> tuple[LLMMessage,
             continue
         if item.kind != HistoryItemKind.MESSAGE:
             continue
-        if item.metadata.system_reminder:
-            if not item.metadata.system_reminder_no_carry:
+        if item.metadata.runtime_reminder:
+            if not item.metadata.runtime_reminder_no_carry:
                 carried.append(item.content)
         elif item.content.role == "user":
             carried.clear()

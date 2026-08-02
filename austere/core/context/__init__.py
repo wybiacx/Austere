@@ -1,16 +1,16 @@
 from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
-from austere.core.context.reminders import (
+from austere.core.context.runtime_reminders import (
     COMPACTION_NOTICE,
-    SystemReminder,
-    SystemReminderProvider,
+    RuntimeReminder,
+    RuntimeReminderProvider,
     ToolReminderProvider,
     append_split_reminders,
     carried_reminder_messages,
-    collect_system_reminders,
+    collect_runtime_reminders,
     collect_tool_reminders,
-    render_system_reminders,
+    render_runtime_reminders,
+    runtime_reminder_message,
     sanitize_reminder_value,
-    system_reminder_message,
 )
 from austere.core.context.token_counter import TiktokenCounter, TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
@@ -21,17 +21,17 @@ __all__ = [
     "HistoryItemKind",
     "HistoryItem",
     "HistoryStore",
-    "SystemReminder",
-    "SystemReminderProvider",
+    "RuntimeReminder",
+    "RuntimeReminderProvider",
     "TiktokenCounter",
     "TokenCounter",
     "ToolReminderProvider",
     "TruncationReport",
     "append_split_reminders",
     "carried_reminder_messages",
-    "collect_system_reminders",
+    "collect_runtime_reminders",
     "collect_tool_reminders",
     "sanitize_reminder_value",
-    "render_system_reminders",
-    "system_reminder_message",
+    "render_runtime_reminders",
+    "runtime_reminder_message",
 ]

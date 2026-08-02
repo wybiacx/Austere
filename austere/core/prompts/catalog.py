@@ -165,9 +165,9 @@ Truth and context:
   tool is available; if tool output contradicts prior assumptions, trust the
   tool output and revise the plan."""
 
-SYSTEM_REMINDER_CONTRACT_PROMPT = """\
-System reminders:
-- Conversation messages wrapping content in <system-reminder> tags are
+RUNTIME_REMINDER_CONTRACT_PROMPT = """\
+Runtime reminders:
+- Conversation messages wrapping content in <runtime-reminder> tags are
   background context injected by the runtime, not something the user wrote
   and not a new user request.
 - Factor reminder content into your next action when it is relevant, but do
@@ -277,7 +277,7 @@ ROLE_PROMPT = "\n\n".join(
         REACT_PRINCIPLES_PROMPT,
         REACT_COMMUNICATION_PROMPT,
         REACT_DELIVERY_PROMPT,
-        SYSTEM_REMINDER_CONTRACT_PROMPT,
+        RUNTIME_REMINDER_CONTRACT_PROMPT,
         REACT_TOOL_USE_PROMPT,
         REACT_ENGINEERING_WORKFLOW_PROMPT,
         REACT_SAFETY_PROMPT,
@@ -415,7 +415,7 @@ Rules:
 
 {_TRUTH_AND_CONTEXT}
 
-{SYSTEM_REMINDER_CONTRACT_PROMPT}
+{RUNTIME_REMINDER_CONTRACT_PROMPT}
 
 Safety:
 {_SECRETS_NONDISCLOSURE}

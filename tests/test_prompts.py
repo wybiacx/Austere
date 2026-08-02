@@ -21,7 +21,7 @@ from austere.core.prompts.catalog import (
     REACT_TOOL_USE_PROMPT,
     REACT_TURN_ENDING_PROMPT,
     ROLE_PROMPT,
-    SYSTEM_REMINDER_CONTRACT_PROMPT,
+    RUNTIME_REMINDER_CONTRACT_PROMPT,
 )
 from austere.core.prompts.model import PromptLayer, PromptProfile
 from austere.core.prompts.profiles import compact_profile, planner_profile, react_profile
@@ -356,7 +356,7 @@ def test_react_profile_keeps_split_layer_order_available():
         "react.principles",
         "react.communication",
         "react.delivery",
-        "react.system_reminders",
+        "react.runtime_reminders",
         "react.tool_use",
         "react.engineering_workflow",
         "react.safety",
@@ -369,7 +369,7 @@ def test_react_profile_keeps_split_layer_order_available():
         ("system", REACT_PRINCIPLES_PROMPT),
         ("system", REACT_COMMUNICATION_PROMPT),
         ("system", REACT_DELIVERY_PROMPT),
-        ("system", SYSTEM_REMINDER_CONTRACT_PROMPT),
+        ("system", RUNTIME_REMINDER_CONTRACT_PROMPT),
         ("system", REACT_TOOL_USE_PROMPT),
         ("system", REACT_ENGINEERING_WORKFLOW_PROMPT),
         ("system", REACT_SAFETY_PROMPT),
@@ -395,7 +395,7 @@ def test_prompt_assembler_orders_extra_layers_with_profile_layers():
         "react.principles",
         "react.communication",
         "react.delivery",
-        "react.system_reminders",
+        "react.runtime_reminders",
         "react.tool_use",
         "react.engineering_workflow",
         "instructions.project",

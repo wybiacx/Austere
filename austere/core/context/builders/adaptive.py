@@ -51,7 +51,7 @@ def _project_items(items) -> list[LLMMessage]:
             # Reminders are user-role but never start a turn: treating one as
             # a real user message would expire the current-turn exemption for
             # images the LLM has not seen yet.
-            is_real_user = message.role == "user" and not item.metadata.system_reminder
+            is_real_user = message.role == "user" and not item.metadata.runtime_reminder
         elif item.kind == HistoryItemKind.TOOL_RESULT:
             message = tool_observation_to_llm_message(item.content)
             is_real_user = False
@@ -163,7 +163,7 @@ def _flatten_items(items) -> str:
     lines: list[str] = []
     for item in items:
         if item.kind == HistoryItemKind.MESSAGE:
-            if item.metadata.system_reminder:
+            if item.metadata.runtime_reminder:
                 # Reminders reflect runtime state at injection time; keep the
                 # stale operational noise out of compaction summaries.
                 continue

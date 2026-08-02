@@ -2538,7 +2538,7 @@ def test_begin_turn_synthesizes_denied_observation_with_cancel_reason():
     # interrupt reminder rides behind the user message.
     assert items[-2].content.role == "user"
     assert llm_text(items[-2].content) == "try a smaller scope instead"
-    assert items[-1].metadata.system_reminder is True
+    assert items[-1].metadata.runtime_reminder is True
     assert "max_auto_steps limit (30)" in llm_text(items[-1].content)
     # pending_tool_calls and cancel_reason are consumed.
     assert runtime.run.state.pending_tool_calls == []

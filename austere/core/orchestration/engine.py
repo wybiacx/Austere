@@ -8,12 +8,12 @@ from dataclasses import replace
 from austere.core.artifacts import Artifact, ArtifactRef
 from austere.core.context.builders import ContextBuilder, FullHistoryBuilder
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
-from austere.core.context.reminders import (
+from austere.core.context.runtime_reminders import (
     COMPACTION_NOTICE,
-    SystemReminder,
+    RuntimeReminder,
     append_split_reminders,
     carried_reminder_messages,
-    system_reminder_message,
+    runtime_reminder_message,
 )
 from austere.core.context.window import ContextWindow
 from austere.core.llm.messages import LLMMessage
@@ -32,12 +32,12 @@ class GraphEngine:
         self,
         context_builder: ContextBuilder | None = None,
         max_auto_steps: int | None = None,
-        tool_reminder_provider: Callable[[ToolObservation], Sequence[SystemReminder]] | None = None,
-        summary_reminder_provider: Callable[[], Sequence[SystemReminder]] | None = None,
+        tool_reminder_provider: Callable[[ToolObservation], Sequence[RuntimeReminder]] | None = None,
+        summary_reminder_provider: Callable[[], Sequence[RuntimeReminder]] | None = None,
     ):
         self.context_builder = context_builder or FullHistoryBuilder()
         self.max_auto_steps = max_auto_steps
-        # Observation-triggered system reminders (must not raise; the app
+        # Observation-triggered runtime reminders (must not raise; the app
         # layer passes a fail-safe collector). Appended after the WHOLE batch
         # of observations so a user-role reminder never sits between two tool
         # results of the same assistant tool_calls message.
@@ -221,10 +221,10 @@ class GraphEngine:
             # the reminder contract). no_carry keeps the notice and the
             # regenerated reminders out of the next carry, so repeated
             # same-turn compactions never accumulate stale copies.
-            no_carry_meta = replace(meta, system_reminder=True, system_reminder_no_carry=True)
-            run.history.append_message(system_reminder_message([COMPACTION_NOTICE]), metadata=no_carry_meta)
+            no_carry_meta = replace(meta, runtime_reminder=True, runtime_reminder_no_carry=True)
+            run.history.append_message(runtime_reminder_message([COMPACTION_NOTICE]), metadata=no_carry_meta)
             for message in carried:
-                run.history.append_message(message, metadata=replace(meta, system_reminder=True))
+                run.history.append_message(message, metadata=replace(meta, runtime_reminder=True))
             if self.summary_reminder_provider is not None:
                 regenerated = self.summary_reminder_provider()
                 if regenerated:
@@ -233,7 +233,7 @@ class GraphEngine:
                     # next same-turn compaction would carry the old copy AND
                     # regenerate a fresh one (see the channel contract in
                     # __init__).
-                    run.history.append_message(system_reminder_message(regenerated), metadata=no_carry_meta)
+                    run.history.append_message(runtime_reminder_message(regenerated), metadata=no_carry_meta)
         else:
             messages = _result_llm_messages(result)
             for index, message in enumerate(messages):

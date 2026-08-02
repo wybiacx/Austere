@@ -4,7 +4,7 @@ import pytest
 
 from austere.core.agents import build_react_graph
 from austere.core.artifacts import Artifact
-from austere.core.context import COMPACTION_NOTICE, HistoryStore, TiktokenCounter, system_reminder_message
+from austere.core.context import COMPACTION_NOTICE, HistoryStore, TiktokenCounter, runtime_reminder_message
 from austere.core.context.builders.adaptive import COMPACT_TASK_MESSAGE, SUMMARY_HEADER, AdaptiveHistoryBuilder
 from austere.core.context.builders.full_history import FullHistoryBuilder
 from austere.core.context.history_metadata import HistoryMetadata
@@ -315,8 +315,8 @@ async def test_m3_adaptive_builder_keeps_current_turn_images_through_tool_loop_a
     store = HistoryStore()
     store.append_message(_image_message("art_big", 7 * 1024 * 1024, count=2))
     store.append_message(
-        LLMMessage(role="user", content=[TextBlock("<system-reminder>note</system-reminder>")]),
-        metadata=HistoryMetadata(system_reminder=True),
+        LLMMessage(role="user", content=[TextBlock("<runtime-reminder>note</runtime-reminder>")]),
+        metadata=HistoryMetadata(runtime_reminder=True),
     )
     store.append_message(llm_assistant(tool_calls=[_tool_call("call_1")]))
     store.append_tool_observation(_tool_observation("call_1"))
@@ -747,7 +747,7 @@ def test_m3_extract_summary_block_requires_anchored_block():
     # handles that case instead.
     assert extract_summary_block("Here it is: <summary>body</summary> done") is None
     # A derailed conversational reply carries no wrapper at all.
-    assert extract_summary_block("在本次对话中，我只收到了一条 <system-reminder> 标签…") is None
+    assert extract_summary_block("在本次对话中，我只收到了一条 <runtime-reminder> 标签…") is None
 
 
 @pytest.mark.asyncio
@@ -1391,7 +1391,7 @@ async def test_m3_gate_compacts_before_large_tool_schema_reaches_llm():
     messages = list(history.items(kind=HistoryItemKind.MESSAGE))
     message_dicts = [item.content for item in messages]
     # The compacted context carries the summary plus the engine's notice.
-    summary_messages = [llm_user(SUMMARY_HEADER + "short"), system_reminder_message([COMPACTION_NOTICE])]
+    summary_messages = [llm_user(SUMMARY_HEADER + "short"), runtime_reminder_message([COMPACTION_NOTICE])]
     message_only_tokens = counter.count(message_dicts)
     summary_with_tools_tokens = counter.count(summary_messages, tools)
     with_tools_tokens = counter.count(message_dicts, tools)

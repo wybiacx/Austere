@@ -14,15 +14,15 @@ from pathlib import Path
 
 from austere.app.attachments import AttachmentInput, ingest_user_attachments
 from austere.core.context import (
-    SystemReminder,
-    SystemReminderProvider,
+    RuntimeReminder,
+    RuntimeReminderProvider,
     TiktokenCounter,
     ToolReminderProvider,
     append_split_reminders,
-    collect_system_reminders,
+    collect_runtime_reminders,
     collect_tool_reminders,
+    runtime_reminder_message,
     sanitize_reminder_value,
-    system_reminder_message,
 )
 from austere.core.context.builders.adaptive import AdaptiveHistoryBuilder
 from austere.core.context.builders.base import ContextBuilder
@@ -220,15 +220,15 @@ class AgentRuntimeV2:
     _workspace_roots: tuple[Path, ...] = field(init=False, default_factory=tuple)
     _current_project_memory_id: str = field(init=False, default="")
     # Internal registries, not part of the constructor/SDK surface.
-    # system_reminder_providers run once per user turn in begin_turn();
+    # runtime_reminder_providers run once per user turn in begin_turn();
     # tool_reminder_providers run per tool observation after the batch lands
     # in history (wired into GraphEngine by the runners).
-    system_reminder_providers: list[SystemReminderProvider] = field(init=False, default_factory=list)
+    runtime_reminder_providers: list[RuntimeReminderProvider] = field(init=False, default_factory=list)
     tool_reminder_providers: list[ToolReminderProvider] = field(init=False, default_factory=list)
     # summary_reminder_providers regenerate no-carry state projections right
     # after every summary the engine writes (wired via GraphEngine's
     # summary_reminder_provider by the runners).
-    summary_reminder_providers: list[SystemReminderProvider] = field(init=False, default_factory=list)
+    summary_reminder_providers: list[RuntimeReminderProvider] = field(init=False, default_factory=list)
     # One-shot notices consumed by the built-in begin_turn reminder providers.
     # In-process only, never persisted: losing one to a crash costs only the
     # advisory text (the synthesized observations stay in history).
@@ -287,9 +287,9 @@ class AgentRuntimeV2:
         # Built-in begin_turn reminders, in injection order: world-state
         # uncertainty first (crash recovery), then why the previous turn was
         # cut short, then the standing task snapshot.
-        self.register_system_reminder_provider(self._recovery_reminders)
-        self.register_system_reminder_provider(self._interrupt_reminders)
-        self.register_system_reminder_provider(self._task_reminders)
+        self.register_runtime_reminder_provider(self._recovery_reminders)
+        self.register_runtime_reminder_provider(self._interrupt_reminders)
+        self.register_runtime_reminder_provider(self._task_reminders)
         # The task snapshot is a regenerable projection (carry=False):
         # compaction drops the stale copy and this regenerates a fresh one
         # behind the summary — or nothing, when every task completed mid-turn.
@@ -482,7 +482,7 @@ class AgentRuntimeV2:
         self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
         user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
         self.history.append_message(user_message)
-        self._append_system_reminders()
+        self._append_runtime_reminders()
         self.run.state.done = False
         if awaiting_human:
             mark_human_input_ready(self.run.state)
@@ -495,24 +495,24 @@ class AgentRuntimeV2:
             self.force_compact = False
         return self.run
 
-    def register_system_reminder_provider(self, provider: SystemReminderProvider) -> None:
-        self.system_reminder_providers.append(provider)
+    def register_runtime_reminder_provider(self, provider: RuntimeReminderProvider) -> None:
+        self.runtime_reminder_providers.append(provider)
 
     def register_tool_reminder_provider(self, provider: ToolReminderProvider) -> None:
         self.tool_reminder_providers.append(provider)
 
-    def register_summary_reminder_provider(self, provider: SystemReminderProvider) -> None:
+    def register_summary_reminder_provider(self, provider: RuntimeReminderProvider) -> None:
         self.summary_reminder_providers.append(provider)
 
-    def collect_tool_reminders(self, observation: ToolObservation) -> tuple[SystemReminder, ...]:
+    def collect_tool_reminders(self, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
         """Fail-safe collector the runners wire into GraphEngine."""
         return collect_tool_reminders(self.tool_reminder_providers, observation)
 
-    def collect_summary_reminders(self) -> tuple[SystemReminder, ...]:
+    def collect_summary_reminders(self) -> tuple[RuntimeReminder, ...]:
         """Fail-safe collector the runners wire into GraphEngine."""
-        return collect_system_reminders(self.summary_reminder_providers)
+        return collect_runtime_reminders(self.summary_reminder_providers)
 
-    def _plan_approval_reminders(self, observation: ToolObservation) -> tuple[SystemReminder, ...]:
+    def _plan_approval_reminders(self, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
         """Same-turn execution nudge after an approved exit_plan_mode.
 
         The exit result's execute-now directive is a tool-role message and the
@@ -527,10 +527,10 @@ class AgentRuntimeV2:
         return self._plan_approval_reminder_content(_approved_file_from_result(observation.result))
 
     @staticmethod
-    def _plan_approval_reminder_content(name: str) -> tuple[SystemReminder, ...]:
+    def _plan_approval_reminder_content(name: str) -> tuple[RuntimeReminder, ...]:
         uri = plan_uri(name) if name else "austere://plans/"
         return (
-            SystemReminder(
+            RuntimeReminder(
                 name="plan_approved",
                 content=(
                     f"The plan at {uri} was just approved under the current approval "
@@ -545,7 +545,7 @@ class AgentRuntimeV2:
             ),
         )
 
-    def _plan_exit_task_reminders(self, observation: ToolObservation) -> tuple[SystemReminder, ...]:
+    def _plan_exit_task_reminders(self, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
         """Restore task visibility right after an approved plan exit.
 
         A compaction during planning drops the previous task snapshot
@@ -560,7 +560,7 @@ class AgentRuntimeV2:
             return ()
         return self._task_reminders()
 
-    def _recovery_reminders(self) -> tuple[SystemReminder, ...]:
+    def _recovery_reminders(self) -> tuple[RuntimeReminder, ...]:
         """One-shot drain of the crash-recovery notice.
 
         The synthesized unknown-outcome observations only say the tool "may
@@ -574,9 +574,9 @@ class AgentRuntimeV2:
         self._recovery_notice = None
         if not notice:
             return ()
-        return (SystemReminder(name="crash_recovery", content=notice),)
+        return (RuntimeReminder(name="crash_recovery", content=notice),)
 
-    def _recovery_tool_reminders(self, observation: ToolObservation) -> tuple[SystemReminder, ...]:
+    def _recovery_tool_reminders(self, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
         """Tool-channel drain for a direct resume that never hits begin_turn.
 
         Called per observation; the first call of the resumed batch drains
@@ -585,7 +585,7 @@ class AgentRuntimeV2:
         """
         return self._recovery_reminders()
 
-    def _interrupt_reminders(self) -> tuple[SystemReminder, ...]:
+    def _interrupt_reminders(self) -> tuple[RuntimeReminder, ...]:
         """One-shot explanation of a user stop before the new turn's work.
 
         Without it the model reads the synthesized denied observations as
@@ -611,9 +611,9 @@ class AgentRuntimeV2:
             )
         else:
             parts.append("Respond to the user's latest message first.")
-        return (SystemReminder(name="turn_interrupted", content=" ".join(parts)),)
+        return (RuntimeReminder(name="turn_interrupted", content=" ".join(parts)),)
 
-    def _task_reminders(self) -> tuple[SystemReminder, ...]:
+    def _task_reminders(self) -> tuple[RuntimeReminder, ...]:
         """Task-list snapshot while unfinished tasks exist.
 
         The task state feeds only the TUI panel; after a compaction the model
@@ -648,7 +648,7 @@ class AgentRuntimeV2:
             )
             if content in latest_snapshot:
                 return ()
-            return (SystemReminder(name="task_list", content=content, carry=False),)
+            return (RuntimeReminder(name="task_list", content=content, carry=False),)
         status_by_id = {str(task.get("id")): task.get("status") for task in tasks}
         lines = []
         for task in unfinished:
@@ -678,7 +678,7 @@ class AgentRuntimeV2:
         )
         if latest_snapshot is not None and content in latest_snapshot:
             return ()
-        return (SystemReminder(name="task_list", content=content, carry=False),)
+        return (RuntimeReminder(name="task_list", content=content, carry=False),)
 
     def _latest_visible_task_snapshot_text(self) -> str | None:
         """Message text of the most recent task snapshot after the latest summary.
@@ -696,20 +696,20 @@ class AgentRuntimeV2:
         window = self.history.items_after(summary.id) if summary is not None else self.history.items()
         latest_text: str | None = None
         for item in window:
-            if item.kind != HistoryItemKind.MESSAGE or not item.metadata.system_reminder:
+            if item.kind != HistoryItemKind.MESSAGE or not item.metadata.runtime_reminder:
                 continue
             text = llm_message_text(item.content)
             if _TASK_SNAPSHOT_HEADER in text:
                 latest_text = text
         return latest_text
 
-    def _append_system_reminders(self) -> None:
+    def _append_runtime_reminders(self) -> None:
         # Reminders are ordinary history messages appended right after the
         # user message, so their position never moves across LLM calls
         # (prompt-cache friendly). The metadata flag keeps them out of
         # replay views and compaction transcripts; append_split_reminders
         # separates turn-scoped directives from regenerable projections.
-        reminders = collect_system_reminders(self.system_reminder_providers)
+        reminders = collect_runtime_reminders(self.runtime_reminder_providers)
         if reminders:
             append_split_reminders(self.history, reminders, HistoryMetadata(run_id=self.run.id))
 
@@ -1443,8 +1443,8 @@ class AgentRuntimeV2:
                 # passes through begin_turn) still puts the warning in front
                 # of the next LLM call.
                 self.run.history.append_message(
-                    system_reminder_message([SystemReminder(name="crash_recovery", content=notice)]),
-                    metadata=HistoryMetadata(run_id=self.run.id, system_reminder=True),
+                    runtime_reminder_message([RuntimeReminder(name="crash_recovery", content=notice)]),
+                    metadata=HistoryMetadata(run_id=self.run.id, runtime_reminder=True),
                 )
 
     def _append_journal_observation_if_missing(self, record: ToolInvocationRecord) -> bool:
