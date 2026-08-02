@@ -288,7 +288,7 @@ denied tool result and the model revises the plan file (still in plan mode);
 cancel-to-human routes back to the prompt with the flag still set. Ordinary user input never cancels plan mode; bare `/plan`
 or `AgentSession.exit_plan_mode()` is the explicit exit. A headless run
 without an approval callback never approves `exit_plan_mode` under
-`manual`/`fs_auto`/`fs_auto_safety`; an explicit `approval="auto"`
+`manual`/`auto_edits`; an explicit `approval="auto"`
 auto-approves it before the callback is consulted, so full-auto runs execute
 the plan without review by design. Legacy snapshots paused inside the removed
 `plan_enter`/`plan_draft`/`plan_tools`/`plan_review` subgraph load but are not
@@ -466,7 +466,7 @@ tolerated and ignored) is the review gate: it errors when the session pointer
 is unset (nothing written this session — the stale-plan guard) or the pointed
 file is blank, and the `plan_exit_requires_review` policy rule in
 `build_default_tool_policy` makes it REQUIRE_APPROVAL by name, so
-`manual`/`fs_auto`/`fs_auto_safety` prompt the human with the session plan
+`manual`/`auto_edits` prompt the human with the session plan
 file's content — delivered through the tool's registered `preview` hook as a
 `ToolPreview`; an unset pointer yields an error preview so the panel warns
 instead of displaying a previous session's plan (approval runs before the
@@ -480,8 +480,8 @@ its exit (assembly then also requires `plan_file_store` + `current_run_id`,
 raising `ValueError` otherwise) — and the executor denies all three while
 plan mode is inactive (`plan_tools_require_plan_mode`), so a stray call never
 raises a pointless approval prompt. Human control lives at this exit; the TUI
-menu offers approve / approve + auto-edits (switches the shared `PolicySet`
-to `fs_auto`) / revise (feedback collected in a loop — empty input or EOF
+menu offers approve / approve + auto edits (switches the shared `PolicySet`
+to `auto_edits`) / revise (feedback collected in a loop — empty input or EOF
 returns to the menu instead of denying with nothing actionable; the feedback
 lands in the denied tool result text) / return to user (cancel-to-human,
 plan mode stays active).
@@ -523,7 +523,7 @@ pending calls on resume; `write_plan`/`update_plan` need no replay because
 their effect is the on-disk plan file, which survives the crash itself.
 Registration of the enter tool is gated by `plan_mode_tool` (headless
 `HeadlessRuntimeConfig.plan_mode_tool` defaults to `False`; under
-`manual`/`fs_auto`/`fs_auto_safety` an unattended run without an approval
+`manual`/`auto_edits` an unattended run without an approval
 callback would stall at the unapprovable exit instead of finishing its work,
 while `approval="auto"` auto-approves it by design).
 
@@ -583,7 +583,7 @@ classified correctly; resource URIs are in-scope) and fails closed on any
 exception, so it is safe to call from a risk resolver. Read tools
 (`read_file`/`list_directory`/`file_info`/`find_files`/search) resolve
 out-of-scope targets and return their contents (READS_FS, auto-approved in
-fs_auto). Read tools bind `resolve_out_of_scope_risk`, which
+auto_edits). Read tools bind `resolve_out_of_scope_risk`, which
 escalates an out-of-workspace `file_path`/`path` to `DANGEROUS` so it needs
 manual approval — except `auto` mode, which still auto-approves DANGEROUS by
 design. `write_file`/`update_file` bind `resolve_write_risk` instead: it
@@ -607,7 +607,7 @@ realpath-only check classified `.git/hooks/pre-commit` as an ordinary
 workspace write). `.gitignore`/`.gitattributes`/`.github` never match. This
 closes the in-process bypass around the shell sandbox's read-only git
 metadata — without it, a `write_file` into `.git/hooks/pre-commit` would
-auto-approve under fs_auto. Reads of `.git` content stay un-escalated (routine
+auto-approve under auto_edits. Reads of `.git` content stay un-escalated (routine
 inspection). Residual: a nested repo deep in the tree using
 `--separate-git-dir` keeps its external gitdir invisible to resolve-only
 discovery (same class as the Linux nested-repo residual). Out-of-scope writes are deliberately **not** content-tracked: they
@@ -809,29 +809,52 @@ the real files. This opens no new read exposure (`cat ~/.ssh/id_rsa` was already
 readable) and changes no write boundary. `--minimal-env` restricts either mode
 to a whitelist extended by `--env-allow`.
 
-Approval mode is a `PolicySet` field with four tiers cycled by Shift+Tab:
-`manual` → `fs_auto` → `fs_auto_safety` → `auto`. `fs_auto_safety` behaves like
-`fs_auto` (auto-approves `READS_FS`/`WRITES_FS`) and additionally runs an LLM
-safety review (`CommandSafetyReviewer`) over execution-tool invocations that
-carry a `command` argument and reach `REQUIRE_APPROVAL` without a policy
-auto-approval (bash prefix `ALLOW` rules win earlier and skip the review).
+Approval mode is a `PolicySet` field with three tiers cycled by Shift+Tab:
+`manual` → `auto_edits` → `auto`. `auto_edits` auto-approves
+`READS_FS`/`WRITES_FS`; `manual` auto-approves nothing. Both non-auto tiers
+run an LLM safety review (`CommandSafetyReviewer`) over execution-tool
+invocations that carry a `command` argument and reach `REQUIRE_APPROVAL`
+without a policy auto-approval (bash prefix `ALLOW` rules win earlier and
+skip the review); `auto` never reviews because every such invocation is
+already auto-approved.
 
-The reviewer runs one of two profiles. A first-party `bash`/`shell` command
-that is actually confined by the sandbox is reviewed with a **narrowed**
-profile; everything else uses the host profile. Confinement is decided by
-`ToolExecutor.execution_sandboxed`, derived from the real toolset state
-(configured sandbox mode *and* an available backend — never the MCP-tinted
-effective mode) and never applied to a non-first-party tool or an escaped
-(`sandbox=false`) command. Because the OS sandbox physically confines writes to
-the workspace, runtime dir, and `/tmp`, the narrowed profile treats local
-edits, project tests/builds, and reinstalling the project's own locked deps
-(`npm ci`, `pip install -r`, `pip install -e .`, poetry/cargo/go build) as
-`safe`, while installing a *new* package, VCS state changes (`git
-add`/`commit`/`push`, including compound `... && git commit` forms),
-out-of-workspace or shared-`/tmp` deletes, in-bounds mass destruction, and
-off-machine exfiltration stay `uncertain`/`dangerous`. The host profile is
+The reviewer runs one of three profiles (`SafetyReviewProfile`, selected by
+`ToolExecutor._safety_review_profile`). In `manual` mode every command is
+reviewed with the strict **read-only** profile, regardless of sandbox
+confinement: `safe` is reserved for strictly read-only, workspace-confined
+inspection (listing and reading workspace files, searching, read-only git,
+version checks); any file write/create/delete, running the project's
+tests/builds/scripts, package installs, git state changes, and anything that
+sends data off-machine are at least `uncertain` and go to the human — so an
+LLM verdict can never auto-run a write the mode promises a human will see. In `auto_edits` mode, a first-party
+`bash`/`shell` command that is actually confined by the sandbox is reviewed
+with a **narrowed** sandbox profile; everything else uses the host profile.
+Confinement is decided by `ToolExecutor.execution_sandboxed`, derived from the
+real toolset state (configured sandbox mode *and* an available backend — never
+the MCP-tinted effective mode) and never applied to a non-first-party tool or
+an escaped (`sandbox=false`) command. Because the OS sandbox physically
+confines writes to the workspace, runtime dir, and `/tmp`, the narrowed
+profile treats local edits, project tests/builds, and reinstalling the
+project's own locked deps (`npm ci`, `pip install -r`, `pip install -e .`,
+poetry/cargo/go build) as `safe`, while installing a *new* package, VCS state
+changes (`git add`/`commit`/`push`, including compound `... && git commit`
+forms), out-of-workspace or shared-`/tmp` deletes, in-bounds mass destruction,
+and off-machine exfiltration stay `uncertain`/`dangerous`. The host profile is
 stricter (ordinary `push`/install are `uncertain`, only genuine exfiltration is
-`dangerous`). The narrowing changes only the `safe` threshold; the
+`dangerous`). All three profiles additionally state that the command's
+output is returned to the agent and sent to the LLM provider, so reading
+credential/secret material anywhere (`~/.ssh`, `~/.aws`, `~/.gnupg`, private
+keys, keychains, shell history, `.env`, `credentials`/`.netrc`/`.pypirc`),
+dumping environment variables (`env`/`printenv`, echoing secret-named
+variables), and reads outside the project workspace are instructed to be
+`uncertain` at minimum. Parent traversal (`../...`) and changing the working
+directory away from the workspace before reading are explicitly included.
+This is a reviewer rule, not a mechanical path-containment guarantee. To judge
+scope, the reviewer renders the workspace roots into its system prompt
+(trusted harness config, wired from `AgentRuntimeV2._workspace_roots`; never
+mixed into the untrusted command turn — with no roots configured the fallback
+treats every absolute path and `~` as out-of-workspace). The profiles change
+only the `safe` threshold; the
 verdict-to-action mapping below is identical. This reuses the existing
 `safe_by_review` auto-approval path, so `should_auto_approve` is untouched.
 
@@ -848,7 +871,22 @@ unavailable. Commands over the review length cap are sent truncated, and a
 truncated review can never yield `safe`: the reviewer mechanically demotes it
 to `uncertain` (`truncated` is surfaced on the panel and in the audit
 payload), so the "truncated is never safe" prompt rule is a defense in depth,
-not the enforcement. The human-facing `reason` is written in the conversation
+not the enforcement. Beyond that truncation demotion there is DELIBERATELY
+no mechanical command analysis: earlier iterations layered regex/lexer scope
+gates over the verdict and each was bypassable another way (backslash
+escapes, quote concatenation, case aliasing, shell-dialect differences)
+while steadily growing the module — they were removed as not worth their
+complexity. The control is the conservative prompt: the read_only profile
+DEFAULTS to `uncertain` and answers `safe` only on positive confirmation
+that a command is both strictly read-only AND plainly workspace-confined —
+any indirection in a path (shell variables, command substitution, escapes,
+quote concatenation, `~`, encodings) is explicitly ruled "cannot confirm →
+uncertain" — plus the fact that every non-safe verdict falls back to human
+approval. A safe auto-approval therefore trusts the reviewer model's
+judgment: the feature is a friction reducer, not a security boundary.
+Per-command human approval remains the boundary (the same stance the
+execution blocklist takes), and an OS-level read-confined sandbox for
+safe-auto commands is the long-term complete fix. The human-facing `reason` is written in the conversation
 language, inferred by local Unicode-script detection on the agent's
 `explanation` argument — only the fixed language label enters the prompt,
 never the untrusted explanation text itself. `safe` auto-approves one-shot — journaled via
@@ -865,12 +903,15 @@ setting.json `safety_review` section and falls back to the main session model
 config (a separate lazily-built client, never the in-flight session LLM).
 Reviewer config resolution (including API-key lookup) is deferred into the
 same lazy factory: a configured-but-missing reviewer key never blocks startup
-or non-safety sessions — it surfaces as "safety review unavailable" (with the
-original error) only when fs_auto_safety actually reviews a command. Only
-setting.json shape errors (bad section type, unknown alias, invalid timeout)
-fail fast at load time.
-Headless: `approval="fs_auto_safety"` lets `safe` commands run unattended;
-`uncertain`/`dangerous` hit the deny port and are denied without blocking.
+or sessions that never trigger a review — it surfaces as "safety review
+unavailable" (with the original error) only when a command review actually
+runs. Only setting.json shape errors (bad section type, unknown alias, invalid
+timeout) fail fast at load time.
+Headless: `approval="manual"` and `approval="auto_edits"` both let `safe`
+commands run unattended (`manual` with the read-only bar);
+`uncertain`/`dangerous` hit the deny port and are denied without blocking. A
+headless run that must never execute commands should drop `bash`/`shell` via
+`tool_selection` instead of relying on the approval mode.
 
 Bash/shell subprocesses run with `stdin` closed, stdout/stderr captured via
 runtime temp files, and bounded timeout cleanup. Timeout handling must not block

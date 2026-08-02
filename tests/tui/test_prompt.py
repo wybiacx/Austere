@@ -119,8 +119,7 @@ def test_input_arrow_white_history_arrow_dim():
 def test_bottom_toolbar_leads_with_color_coded_mode_and_dims_model():
     modes = {
         ApprovalMode.MANUAL: "class:toolbar.mode.manual",
-        ApprovalMode.FS_AUTO: "class:toolbar.mode.fs_auto",
-        ApprovalMode.FS_AUTO_SAFETY: "class:toolbar.mode.fs_auto_safety",
+        ApprovalMode.AUTO_EDITS: "class:toolbar.mode.auto_edits",
         ApprovalMode.AUTO: "class:toolbar.mode.full_auto",
     }
     for mode, style in modes.items():
@@ -139,12 +138,11 @@ def test_bottom_toolbar_leads_with_color_coded_mode_and_dims_model():
             "class:toolbar.model",
         ]
 
-    # Every mode is a distinct color; the two fs-auto variants differ; and no
-    # mode uses accent orange or warning yellow on this row.
+    # Every mode is a distinct color; and no mode uses accent orange or
+    # warning yellow on this row.
     rules = _style_rules()
     resolved = [rules[style.removeprefix("class:")] for style in modes.values()]
     assert len(set(resolved)) == len(resolved)
-    assert rules["toolbar.mode.fs_auto"] != rules["toolbar.mode.fs_auto_safety"]
     for style in modes.values():
         rule = rules[style.removeprefix("class:")]
         assert PALETTE["accent"] not in rule

@@ -71,16 +71,16 @@ class FilesystemToolset:
         """Escalate an out-of-scope (outside every workspace root) read or write
         to DANGEROUS so it needs manual approval; in-scope access falls back to
         the tool's static risk (None). Both reads and writes are gated: an
-        out-of-scope read (READS_FS) would otherwise auto-approve in fs_auto and
-        exfiltrate arbitrary files. Runs in the executor's risk-resolution step,
+        out-of-scope read (READS_FS) would otherwise auto-approve in auto_edits
+        and exfiltrate arbitrary files. Runs in the executor's risk-resolution step,
         outside the `_call` contextvar binding, so it checks this toolset's own
         state directly and never raises.
 
         NOTE: DANGEROUS is still auto-approved in the `auto` approval mode (like
         every non-USER_INPUT risk), so `auto` executes out-of-scope fs access
         without a prompt — consistent with `auto` meaning "trust everything"
-        (bash can already write anywhere there). manual/fs_auto/fs_auto_safety
-        all require an explicit human approval for out-of-scope access.
+        (bash can already write anywhere there). manual/auto_edits both
+        require an explicit human approval for out-of-scope access.
 
         Write tools use `resolve_write_risk` instead, which adds a git-metadata
         check on top of this one."""
@@ -96,7 +96,7 @@ class FilesystemToolset:
         plus DANGEROUS for targets inside git metadata (`.git` path segment).
 
         A first-party write into `.git` (hooks, config, refs) would otherwise
-        auto-approve under fs_auto/fs_auto_safety and plant code the HOST
+        auto-approve under auto_edits and plant code the HOST
         executes on the user's next git invocation — the same vector the shell
         sandbox closes at the OS layer. Sibling of (not a change to)
         `resolve_out_of_scope_risk` so reads of `.git/config` keep their static

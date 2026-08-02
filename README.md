@@ -19,7 +19,7 @@
 ## 运行时契约
 
 - **Plan mode** — 普通对话即 ReAct；`/plan <task>` 或 agent 自主进入持久的只读规划模式，模型用 `write_plan`/`update_plan` 在本次规划会话的命名计划文件（`austere://plans/<name>.md`）中起草与增量修订，再以无参 `exit_plan_mode` 提交，**计划审阅就是该工具调用的审批**（审批面板展示计划文件内容；批准即执行、附反馈否决即修订文件；会话文件指针保证新会话在成功 write_plan 之前无法提交任何既存内容），裸 `/plan` 退出。
-- **逐命令审批** — 写文件 / 执行命令 / 网络默认人工审批；四档审批模式随时切换，`fs auto+safety` 档对 shell 命令做 LLM 安全审查。
+- **逐命令审批** — 写文件 / 执行命令 / 网络默认人工审批；三档审批模式（manual / auto edits / auto）随时切换，manual 与 auto edits 档对 shell 命令做 LLM 安全审查（manual 档只放行明确只读的命令）。
 - **可回滚** — first-party 文件写入记录可逆 mutation，`/rollback` 精确还原；其余副作用如实警告，不假装可逆。
 - **可恢复** — run 默认持久化到 SQLite，node-boundary 粒度 `--resume`；工具调用 journal 保证崩溃后不盲目重试。
 - **工具开箱即用** — 内建 filesystem / git（只读）/ bash·shell / web_search / skill / task / plan 工具；外部 MCP 按需显式追加。
@@ -107,13 +107,13 @@ uv run --project path/to/Austere austere
 | `/resume [ID\|latest]` | 无参数时先继续当前可执行 run，否则选择 workspace 内可恢复 saved run |
 | `/delete-run <ID>` | 删除指定 run 快照 |
 | `/prune-runs --done` | 删除所有已完成 run 快照 |
-| `/approval` | 循环切换 manual / fs auto / fs auto+safety / auto 审批模式 |
+| `/approval` | 循环切换 manual / auto edits / auto 审批模式 |
 | `/exit`, `/quit` | 退出 |
 
 交互细节：
 
 - `Shift+Tab` 与 `/approval` 等价，循环切换审批模式；切换后若覆盖当前调用会自动批准。
-- `fs auto+safety` 在 fs auto 基础上对 bash/shell 命令做 LLM 安全审查：判定 safe 的命令一次性放行，uncertain/dangerous 或审查不可用仍走人工审批（dangerous 默认选中 cancel）。审查模型经 `setting.json` 的 `safety_review` 节配置，未配置回落主模型（见 [`doc/setting_json/README.md`](doc/setting_json/README.md)）。
+- manual 与 `auto edits` 档都对 bash/shell 命令做 LLM 安全审查：判定 safe 的命令一次性放行，uncertain/dangerous 或审查不可用仍走人工审批（dangerous 默认选中 cancel）。manual 档用严格只读标准（只有 workspace 内的纯只读命令算 safe；写文件、跑测试/构建、装包、git 状态变更都进人审），`auto edits` 档在此之上自动放行文件读写，命令审查用 host / 沙盒收窄两档标准。三档提示词都要求审查模型把 workspace 外读取（包括 `../` 或先切换到 workspace 外再读取）、凭据类文件（`~/.ssh`、`~/.aws`、私钥、`.env` 等）与环境变量 dump 判为至少 uncertain；这是一条模型判断规则而非机械路径保证。safe 自动放行是减少鉴权次数的便利过滤器而非安全边界——它信任审查模型在"默认 uncertain、只有明确的 workspace 内朴素只读命令才 safe"标准下的判断，逐命令人工审批才是边界。审查模型经 `setting.json` 的 `safety_review` 节配置，未配置回落主模型（见 [`doc/setting_json/README.md`](doc/setting_json/README.md)）。
 - 执行中按 `Esc` 停止当前轮：已生成的可见回复保留并标记 interrupted，停在工具调用中时已完成结果保留、剩余调用记为 denied。`Ctrl+L` 清空输入框（不清空对话）。
 - 输入框内按左侧 `Alt+V` 或应用能收到的 `Ctrl+V` 读取系统剪贴板：图片（macOS / Linux / Windows）以 `[image #N]` 占位符附加到**当前这条**消息——删除占位符即移除附件，附件只随本条消息发送，走命令或提交失败都不会遗留到下一条；剪贴板是图片文件引用时按路径附加（同 `/attach` 校验），是纯文本时按普通粘贴插入。Windows Terminal 默认截获 `Ctrl+V`，无需修改终端配置，使用左侧 `Alt+V`；这会覆盖输入框原有的 `Alt+V` 向上翻页，翻页仍可使用 `PageUp`。图片上限 10MB。
 - 发送后的图片会留在后续轮次的上下文中（模型之后仍能看到，且前缀稳定利于 provider prompt cache 命中），直到自动 compact 把它压缩为引用；历史图片累计超过 12MiB 时从最旧的开始移出上下文，当前这条消息的图片不受影响。
@@ -193,7 +193,7 @@ async with austere.Client(workspace="./my-project", provider="deepseek") as clie
     second = await client.ask("继续看测试覆盖")
 ```
 
-SDK 默认不加载 `.env`（需要时传 `env_file=".env"`），但默认读取 `~/.austere/setting.json`（`read_settings=False` 关闭，`settings_file=...` 重定向）。`provider` 默认 `None`（跟随 `active`，否则 deepseek），`compact_threshold` 默认 `None`（跟随文件，否则 0.9），`approval` 默认 `"deny"`（高风险工具被拒绝，可用 `"fs_auto"` / `"fs_auto_safety"` / `"auto"` 放宽；`fs_auto_safety` 下 LLM 审查判定 safe 的 bash/shell 命令可无人值守执行，uncertain/dangerous 落到 deny port 被拒）。可选 `sandbox_writable=[...]`（sandbox 模式额外可写目录，`None` 跟随文件）与 `tool_selection=ToolSelection(...)`（按工具名或风险级白/黑名单）在 listing 层裁剪工具面——被裁掉的工具不进 LLM 列表；无人值守场景常用它去掉 `ask_user_question`（`USER_INPUT` 风险即使 `approval="auto"` 也不跳过，留着会让 run 卡住）。result types（`AskResult` / `SDKMessage` / `SDKToolCall` / `SDKArtifact` / `SDKUsage`）与错误类型见 [`doc/agent_reference.md`](doc/agent_reference.md#sdk-api)。
+SDK 默认不加载 `.env`（需要时传 `env_file=".env"`），但默认读取 `~/.austere/setting.json`（`read_settings=False` 关闭，`settings_file=...` 重定向）。`provider` 默认 `None`（跟随 `active`，否则 deepseek），`compact_threshold` 默认 `None`（跟随文件，否则 0.9），`approval` 默认 `"manual"`（需要审批的工具落到 deny port 被拒，可用 `"auto_edits"` / `"auto"` 放宽；manual/auto_edits 下 LLM 审查判定 safe 的 bash/shell 命令可无人值守执行——manual 用严格只读标准——完全禁止执行命令时用 `tool_selection` 摘掉 bash/shell）。可选 `sandbox_writable=[...]`（sandbox 模式额外可写目录，`None` 跟随文件）与 `tool_selection=ToolSelection(...)`（按工具名或风险级白/黑名单）在 listing 层裁剪工具面——被裁掉的工具不进 LLM 列表；无人值守场景常用它去掉 `ask_user_question`（`USER_INPUT` 风险即使 `approval="auto"` 也不跳过，留着会让 run 卡住）。result types（`AskResult` / `SDKMessage` / `SDKToolCall` / `SDKArtifact` / `SDKUsage`）与错误类型见 [`doc/agent_reference.md`](doc/agent_reference.md#sdk-api)。
 
 ## 构建平台 wheel
 

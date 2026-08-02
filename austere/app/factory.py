@@ -37,7 +37,7 @@ from austere.core.tools.flow.policy import ApprovalMode, build_default_tool_poli
 from austere.core.tools.providers import ToolSelection, load_mcp_server_configs
 
 ToolMode = Literal["host", "sandbox"]
-ApprovalSetting = Literal["deny", "fs_auto", "fs_auto_safety", "auto"]
+ApprovalSetting = Literal["manual", "auto_edits", "auto"]
 RunStoreSetting = Literal["sqlite", "memory"]
 ProviderSetting = Literal["deepseek", "openrouter"]
 
@@ -51,7 +51,7 @@ class HeadlessRuntimeConfig:
     model: str | None = None
     workspace: str | Path | Sequence[str | Path] | None = None
     tool_mode: ToolMode = "host"
-    approval: ApprovalSetting = "deny"
+    approval: ApprovalSetting = "manual"
     max_steps: int | None = None
     token_budget: int | None = None
     compact_threshold: float | None = None
@@ -66,8 +66,8 @@ class HeadlessRuntimeConfig:
     tool_selection: ToolSelection | None = None
     # enter_plan_mode is off by default in headless assembly: without an
     # approval callback the exit_plan_mode review is denied under
-    # manual/fs_auto/fs_auto_safety, so agent-initiated plan mode would stop
-    # an unattended run early. Enable only with an interaction port that can
+    # manual/auto_edits, so agent-initiated plan mode would stop an
+    # unattended run early. Enable only with an interaction port that can
     # review plans — or with approval="auto", which auto-approves the plan
     # before the callback (unreviewed execution is the full-auto semantics).
     plan_mode_tool: bool = False
@@ -255,7 +255,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
 
     # Deferred: resolved inside the reviewer's lazy factory so a missing
     # reviewer API key never blocks headless builds — it degrades to "safety
-    # review unavailable" if fs_auto_safety is actually used.
+    # review unavailable" when a command review actually runs.
     def safety_review_llm_config() -> dict | None:
         return resolve_safety_review_llm_config(settings)
 
@@ -308,15 +308,10 @@ def _normalize_workspaces(workspace: str | Path | Sequence[str | Path] | None) -
 
 
 def _approval_mode(approval: ApprovalSetting) -> ApprovalMode:
-    if approval == "deny":
-        return ApprovalMode.MANUAL
-    if approval == "fs_auto":
-        return ApprovalMode.FS_AUTO
-    if approval == "fs_auto_safety":
-        return ApprovalMode.FS_AUTO_SAFETY
-    if approval == "auto":
-        return ApprovalMode.AUTO
-    raise ValueError(f"unknown approval setting: {approval}")
+    try:
+        return ApprovalMode(approval)
+    except ValueError:
+        raise ValueError(f"unknown approval setting: {approval}") from None
 
 
 def _merge_llm_options(llm_config: dict, options: dict[str, Any] | None) -> dict:

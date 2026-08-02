@@ -271,18 +271,18 @@ async def test_client_turn_with_denied_tool_does_not_reuse_previous_answer(monke
 
 
 def test_headless_runtime_maps_approval_mode(tmp_path):
-    fs_auto = build_headless_runtime(
-        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", approval="fs_auto")
+    manual = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", approval="manual")
     )
-    fs_auto_safety = build_headless_runtime(
-        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", approval="fs_auto_safety")
+    auto_edits = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", approval="auto_edits")
     )
     auto = build_headless_runtime(
         HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory", approval="auto")
     )
 
-    assert fs_auto.policy.approval_mode == ApprovalMode.FS_AUTO
-    assert fs_auto_safety.policy.approval_mode == ApprovalMode.FS_AUTO_SAFETY
+    assert manual.policy.approval_mode == ApprovalMode.MANUAL
+    assert auto_edits.policy.approval_mode == ApprovalMode.AUTO_EDITS
     assert auto.policy.approval_mode == ApprovalMode.AUTO
 
 
@@ -363,8 +363,8 @@ def test_headless_runtime_reads_settings_file(monkeypatch, tmp_path):
 def test_headless_runtime_builds_when_safety_review_key_missing(monkeypatch, tmp_path):
     """配置了 safety_review 但审查模型的 key 缺失时,启动不受影响。
 
-    key 解析被懒化进审查器工厂:普通会话(manual/fs_auto/auto)照常构建,
-    只有真正进入 fs_auto_safety 触发审查时才降级为 unavailable。
+    key 解析被懒化进审查器工厂:会话照常构建,只有真正触发一次命令审查
+    (manual/auto_edits 档)时才降级为 unavailable。
     """
     monkeypatch.setenv("MY_KEY", "secret")
     monkeypatch.delenv("MISSING_SAFETY_KEY", raising=False)

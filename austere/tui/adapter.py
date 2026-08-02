@@ -128,12 +128,11 @@ _TASK_PANEL_GLYPHS = {
 _NO_VERTICAL_PANEL_BOX = box.Box("────\n    \n────\n    \n────\n────\n    \n────\n")
 _CONTEXT_STATUS_RIGHT_PADDING = 4
 # Approval mode color, keyed by `approval_mode_label` output. Each mode is a
-# distinct hue: green (manual) → teal (fs auto+safety) / violet (fs auto) → red
-# (full auto). See PROMPT_STYLE `toolbar.mode.*`.
+# distinct hue: green (manual) → teal (auto edits) → red (full auto). See
+# PROMPT_STYLE `toolbar.mode.*`.
 _APPROVAL_MODE_STYLE = {
     "manual": "class:toolbar.mode.manual",
-    "fs auto": "class:toolbar.mode.fs_auto",
-    "fs auto+safety": "class:toolbar.mode.fs_auto_safety",
+    "auto edits": "class:toolbar.mode.auto_edits",
     "auto": "class:toolbar.mode.full_auto",
 }
 
@@ -429,8 +428,8 @@ class TerminalAdapter:
             choice, feedback = await self._request_exit_plan_approval_choice(
                 invocation, header=header, menu_title=menu_title
             )
-            if choice == "approve_fs_auto":
-                self._switch_approval_mode_to_fs_auto()
+            if choice == "approve_auto_edits":
+                self._switch_approval_mode_to_auto_edits()
                 choice = "approve"
         else:
             choice = await self._select_prompt(
@@ -644,7 +643,7 @@ class TerminalAdapter:
                     menu_title,
                     [
                         ("approve", "approve · execute the plan"),
-                        ("approve_fs_auto", "approve + auto-edits · switch approvals to fs auto"),
+                        ("approve_auto_edits", "approve + auto edits · switch approvals to auto edits"),
                         ("feedback", "revise · give feedback (multi-line: Ctrl+J)"),
                         ("cancel_to_human", "return to user · stay in plan mode"),
                     ],
@@ -665,11 +664,11 @@ class TerminalAdapter:
                 return "feedback", feedback
             self.print_info("empty feedback — returning to the menu")
 
-    def _switch_approval_mode_to_fs_auto(self) -> None:
+    def _switch_approval_mode_to_auto_edits(self) -> None:
         if self.session is not None:
-            self.session.set_approval_mode(ApprovalMode.FS_AUTO)
+            self.session.set_approval_mode(ApprovalMode.AUTO_EDITS)
         elif self.policy is not None:
-            self.policy.approval_mode = ApprovalMode.FS_AUTO
+            self.policy.approval_mode = ApprovalMode.AUTO_EDITS
         self.print_info(f"approval mode: {self.approval_mode_label()}")
 
     # ── Screens ────────────────────────────────────────────────────────────

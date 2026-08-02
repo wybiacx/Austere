@@ -18,10 +18,9 @@ PALETTE = {
     "success": "#8ab57a",
     "warning": "#dcb870",
     "danger": "#d07060",
-    # Approval-mode chips (see prompt.py toolbar.mode.*): the fs-auto pair takes
-    # two distinct cool hues so they never read as the warm safe/danger anchors.
-    "mode_fs_auto": "#a884c4",  # violet — auto writes, unreviewed
-    "mode_fs_auto_safety": "#6fa89e",  # teal — auto writes, safety-reviewed
+    # Approval-mode chips (see prompt.py toolbar.mode.*): auto_edits takes a
+    # cool hue so it never reads as the warm safe/danger anchors.
+    "mode_auto_edits": "#6fa89e",  # teal — auto edits, safety-reviewed commands
     "code_fg": "#dcd8cc",
     "code_bg": "#1c1a18",
     "inline_code": "#a6cce0",

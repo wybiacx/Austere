@@ -126,12 +126,10 @@ PROMPT_STYLE = Style.from_dict(
         # the model is always a dim gray so the mode carries the eye. Separators
         # + the ctx label recede to `subtle` (the rule color) as quiet structure.
         # Colors: green (manual, human-gated) and red (auto, full autonomy)
-        # anchor the ends; the fs-auto pair takes two distinct cool hues — teal
-        # for the safety-reviewed variant (a cousin of the safe green), violet
-        # for the unreviewed one. No yellow/orange on this row.
+        # anchor the ends; auto_edits takes a cool teal (a cousin of the safe
+        # green). No yellow/orange on this row.
         "toolbar.mode.manual": f"{PALETTE['success']} bold",
-        "toolbar.mode.fs_auto": f"{PALETTE['mode_fs_auto']} bold",
-        "toolbar.mode.fs_auto_safety": f"{PALETTE['mode_fs_auto_safety']} bold",
+        "toolbar.mode.auto_edits": f"{PALETTE['mode_auto_edits']} bold",
         "toolbar.mode.full_auto": f"{PALETTE['danger']} bold",
         "toolbar.model": PALETTE["muted"],
         "toolbar.key": PALETTE["subtle"],

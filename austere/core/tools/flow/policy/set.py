@@ -16,24 +16,20 @@ class PolicyDecision(StrEnum):
 
 class ApprovalMode(StrEnum):
     MANUAL = "manual"
-    FS_AUTO = "fs_auto"
-    FS_AUTO_SAFETY = "fs_auto_safety"
+    AUTO_EDITS = "auto_edits"
     AUTO = "auto"
 
 
 APPROVAL_MODE_CYCLE = (
     ApprovalMode.MANUAL,
-    ApprovalMode.FS_AUTO,
-    ApprovalMode.FS_AUTO_SAFETY,
+    ApprovalMode.AUTO_EDITS,
     ApprovalMode.AUTO,
 )
 
 
 def approval_mode_label(mode: ApprovalMode) -> str:
-    if mode == ApprovalMode.FS_AUTO:
-        return "fs auto"
-    if mode == ApprovalMode.FS_AUTO_SAFETY:
-        return "fs auto+safety"
+    if mode == ApprovalMode.AUTO_EDITS:
+        return "auto edits"
     return mode.value
 
 
@@ -113,7 +109,7 @@ class PolicySet:
             return False
         if self.approval_mode == ApprovalMode.AUTO:
             return True
-        if self.approval_mode in {ApprovalMode.FS_AUTO, ApprovalMode.FS_AUTO_SAFETY}:
+        if self.approval_mode == ApprovalMode.AUTO_EDITS:
             return inv.risk in {RiskLevel.READS_FS, RiskLevel.WRITES_FS}
         return False
 
@@ -144,9 +140,9 @@ def build_default_tool_policy() -> PolicySet:
     return PolicySet(
         [
             # Plan review gate: exit_plan_mode is SAFE-risk, so approval-mode
-            # auto-approval stays off in manual/fs_auto/fs_auto_safety (the
-            # human reviews the plan) while `auto` mode auto-approves, matching
-            # the convention for other approval-requiring tools.
+            # auto-approval stays off in manual/auto_edits (the human reviews
+            # the plan) while `auto` mode auto-approves, matching the
+            # convention for other approval-requiring tools.
             PolicyRule(
                 decision=PolicyDecision.REQUIRE_APPROVAL,
                 tool_names=frozenset({"exit_plan_mode"}),

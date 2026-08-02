@@ -342,7 +342,7 @@ async def test_exit_plan_mode_approve_returns_approved(recording_console, monkey
     assert result.continue_graph is True
     assert [value for value, _label in captured["choices"]] == [
         "approve",
-        "approve_fs_auto",
+        "approve_auto_edits",
         "feedback",
         "cancel_to_human",
     ]
@@ -357,9 +357,9 @@ async def test_exit_plan_mode_approve_returns_approved(recording_console, monkey
 
 
 @pytest.mark.asyncio
-async def test_exit_plan_mode_approve_fs_auto_switches_approval_mode(recording_console, monkeypatch):
+async def test_exit_plan_mode_approve_auto_edits_switches_approval_mode(recording_console, monkeypatch):
     async def fake_select(self, title, choices, default_index=0, **kw):
-        return "approve_fs_auto"
+        return "approve_auto_edits"
 
     monkeypatch.setattr(v2_adapter.TerminalAdapter, "_select_prompt", fake_select)
     frontend = _frontend()
@@ -368,7 +368,7 @@ async def test_exit_plan_mode_approve_fs_auto_switches_approval_mode(recording_c
     assert result.approved is True
     assert result.continue_batch is True
     assert result.continue_graph is True
-    assert frontend.policy.approval_mode is ApprovalMode.FS_AUTO
+    assert frontend.policy.approval_mode is ApprovalMode.AUTO_EDITS
 
 
 @pytest.mark.asyncio
@@ -803,12 +803,8 @@ async def test_cycle_approval_mode_updates_policy():
     frontend = _frontend()
     assert frontend.approval_mode_label() == "manual"
 
-    assert frontend.cycle_approval_mode() == "fs auto"
-    assert frontend.policy.approval_mode == ApprovalMode.FS_AUTO
-    assert frontend.policy.auto_approve is False
-
-    assert frontend.cycle_approval_mode() == "fs auto+safety"
-    assert frontend.policy.approval_mode == ApprovalMode.FS_AUTO_SAFETY
+    assert frontend.cycle_approval_mode() == "auto edits"
+    assert frontend.policy.approval_mode == ApprovalMode.AUTO_EDITS
     assert frontend.policy.auto_approve is False
 
     assert frontend.cycle_approval_mode() == "auto"
@@ -832,10 +828,10 @@ def test_approval_toggle_for_invocation_approves_filesystem_writes_before_all_au
     )
 
     assert frontend._cycle_approval_mode_for_invocation(invocation) is True
-    assert frontend.policy.approval_mode == ApprovalMode.FS_AUTO
+    assert frontend.policy.approval_mode == ApprovalMode.AUTO_EDITS
 
 
-def test_approval_toggle_for_invocation_keeps_code_execution_manual_in_fs_auto():
+def test_approval_toggle_for_invocation_keeps_code_execution_manual_in_auto_edits():
     frontend = _frontend()
     invocation = ToolInvocation(
         tool_name="bash",
@@ -846,7 +842,7 @@ def test_approval_toggle_for_invocation_keeps_code_execution_manual_in_fs_auto()
     )
 
     assert frontend._cycle_approval_mode_for_invocation(invocation) is False
-    assert frontend.policy.approval_mode == ApprovalMode.FS_AUTO
+    assert frontend.policy.approval_mode == ApprovalMode.AUTO_EDITS
 
 
 def _invocation_with_safety_review(review: SafetyReviewResult) -> ToolInvocation:

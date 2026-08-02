@@ -1317,7 +1317,7 @@ def test_policy_decided_auto_approved_holds_execution_call_for_merged_block(reco
             decision="require_approval",
             name="bash",
             auto_approved=True,
-            approval_mode="fs_auto",
+            approval_mode="auto_edits",
             reason="state changes and code execution need approval",
         )
     )
@@ -1358,7 +1358,7 @@ def test_policy_decided_pending_safety_review_sets_spinner_status_not_scrollback
             name="bash",
             auto_approved=False,
             pending_safety_review=True,
-            approval_mode="fs_auto_safety",
+            approval_mode="auto_edits",
             reason="state changes and code execution need approval",
         )
     )
@@ -1380,7 +1380,7 @@ def test_safe_by_review_event_sequence_never_prints_review_required(recording_co
             name="bash",
             auto_approved=False,
             pending_safety_review=True,
-            approval_mode="fs_auto_safety",
+            approval_mode="auto_edits",
         )
     )
     on_event_v2(
@@ -1449,7 +1449,7 @@ def test_safety_reviewed_non_safe_is_silent(recording_console, verdict):
             name="bash",
             auto_approved=False,
             pending_safety_review=True,
-            approval_mode="fs_auto_safety",
+            approval_mode="auto_edits",
         )
     )
     on_event_v2(
@@ -1750,7 +1750,7 @@ def test_auto_approved_write_renders_single_head_not_duplicate(recording_console
             decision="require_approval",
             name="write_file",
             auto_approved=True,
-            approval_mode="fs_auto",
+            approval_mode="auto_edits",
         )
     )
     # Auto-approval is silent: the duplicate pre-execution call head is discarded.
@@ -1783,7 +1783,7 @@ def test_safe_verdict_merges_into_deferred_call_head(recording_console):
             name="bash",
             auto_approved=False,
             pending_safety_review=True,
-            approval_mode="fs_auto_safety",
+            approval_mode="auto_edits",
         )
     )
     # Held through the review: nothing in scrollback yet.

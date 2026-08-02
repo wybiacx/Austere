@@ -1,4 +1,8 @@
-"""ToolExecutor 在 fs_auto_safety 模式下的 LLM 安全审查流测试。"""
+"""ToolExecutor 在 manual/auto_edits 模式下的 LLM 安全审查流测试。
+
+manual 档用严格只读 profile（safe 仅限纯只读命令），auto_edits 档沿用
+host/sandbox 两档；auto 档不审查（一切 REQUIRE_APPROVAL 已自动放行）。
+"""
 
 from __future__ import annotations
 
@@ -21,7 +25,10 @@ from austere.core.tools.flow.policy import (
     next_approval_mode,
 )
 from austere.core.tools.flow.policy.set import APPROVAL_MODE_CYCLE
-from austere.core.tools.flow.safety_review import LLM_SAFETY_REVIEW_SAFE_REASON
+from austere.core.tools.flow.safety_review import (
+    LLM_SAFETY_REVIEW_SAFE_REASON,
+    SafetyReviewProfile,
+)
 from austere.core.tools.providers.local import LocalToolProvider
 
 
@@ -29,11 +36,16 @@ class _StubReviewer:
     def __init__(self, result: SafetyReviewResult):
         self.result = result
         self.reviewed: list[ToolInvocation] = []
-        self.sandboxed_flags: list[bool] = []
+        self.profiles: list[SafetyReviewProfile] = []
 
-    async def review(self, invocation: ToolInvocation, *, sandboxed: bool = False) -> SafetyReviewResult:
+    async def review(
+        self,
+        invocation: ToolInvocation,
+        *,
+        profile: SafetyReviewProfile = SafetyReviewProfile.HOST,
+    ) -> SafetyReviewResult:
         self.reviewed.append(invocation)
-        self.sandboxed_flags.append(sandboxed)
+        self.profiles.append(profile)
         return self.result
 
 
@@ -107,7 +119,7 @@ def _provider() -> LocalToolProvider:
 
 def _executor(reviewer, *, approval_callback=None, journal=None, policy=None) -> ToolExecutor:
     policy = policy or build_default_tool_policy()
-    policy.approval_mode = ApprovalMode.FS_AUTO_SAFETY
+    policy.approval_mode = ApprovalMode.AUTO_EDITS
     return ToolExecutor(
         _provider(),
         policy=policy,
@@ -169,10 +181,10 @@ def _first_party_bash_provider() -> LocalToolProvider:
 
 
 @pytest.mark.asyncio
-async def test_sandboxed_first_party_bash_passes_sandbox_flag():
+async def test_sandboxed_first_party_bash_selects_sandbox_profile():
     reviewer = _StubReviewer(_safe_result())
     policy = build_default_tool_policy()
-    policy.approval_mode = ApprovalMode.FS_AUTO_SAFETY
+    policy.approval_mode = ApprovalMode.AUTO_EDITS
     executor = ToolExecutor(
         _first_party_bash_provider(),
         policy=policy,
@@ -182,7 +194,7 @@ async def test_sandboxed_first_party_bash_passes_sandbox_flag():
 
     await executor.execute(_bash_invocation(), invocation_id="inv-1")
 
-    assert reviewer.sandboxed_flags == [True]
+    assert reviewer.profiles == [SafetyReviewProfile.SANDBOX]
 
 
 @pytest.mark.asyncio
@@ -192,7 +204,7 @@ async def test_non_first_party_execution_never_gets_sandbox_profile():
     # must be reviewed with the strict host profile.
     reviewer = _StubReviewer(_safe_result())
     policy = build_default_tool_policy()
-    policy.approval_mode = ApprovalMode.FS_AUTO_SAFETY
+    policy.approval_mode = ApprovalMode.AUTO_EDITS
     executor = ToolExecutor(
         _provider(),  # provider_name="local"
         policy=policy,
@@ -202,7 +214,26 @@ async def test_non_first_party_execution_never_gets_sandbox_profile():
 
     await executor.execute(_bash_invocation(), invocation_id="inv-1")
 
-    assert reviewer.sandboxed_flags == [False]
+    assert reviewer.profiles == [SafetyReviewProfile.HOST]
+
+
+@pytest.mark.asyncio
+async def test_manual_mode_always_reviews_with_read_only_profile():
+    # manual 的关键语义：即使命令实际跑在 OS 沙盒里，也用严格只读 profile —
+    # 否则沙盒放宽档会把"编辑文件"判 safe 自动放行，绕过 manual 对写的人审承诺。
+    reviewer = _StubReviewer(_safe_result())
+    policy = build_default_tool_policy()
+    policy.approval_mode = ApprovalMode.MANUAL
+    executor = ToolExecutor(
+        _first_party_bash_provider(),
+        policy=policy,
+        safety_reviewer=reviewer,
+        execution_sandboxed=True,
+    )
+
+    await executor.execute(_bash_invocation(), invocation_id="inv-1")
+
+    assert reviewer.profiles == [SafetyReviewProfile.READ_ONLY]
 
 
 @pytest.mark.asyncio
@@ -212,7 +243,7 @@ async def test_sandbox_escape_command_skips_review_and_goes_manual():
     # is otherwise sandboxed.
     reviewer = _StubReviewer(_safe_result())
     policy = build_default_tool_policy()
-    policy.approval_mode = ApprovalMode.FS_AUTO_SAFETY
+    policy.approval_mode = ApprovalMode.AUTO_EDITS
     approvals: list[ToolInvocation] = []
 
     async def _approval(invocation):
@@ -247,7 +278,7 @@ async def test_malformed_sandbox_value_is_rejected_before_review_or_approval(tmp
 
     reviewer = _StubReviewer(_safe_result())
     policy = build_default_tool_policy()
-    policy.approval_mode = ApprovalMode.FS_AUTO_SAFETY
+    policy.approval_mode = ApprovalMode.AUTO_EDITS
     approvals = []
     provider = build_execution_provider(mode="host", workspace=[str(tmp_path)])
     executor = ToolExecutor(
@@ -279,7 +310,8 @@ async def test_malformed_sandbox_value_is_rejected_before_review_or_approval(tmp
 
 
 @pytest.mark.asyncio
-async def test_policy_event_has_no_pending_review_outside_safety_mode():
+async def test_policy_event_declares_pending_review_in_manual_mode():
+    # manual 现在也审查 bash：policy 事件必须如实声明"接下来是安全审查"。
     reviewer = _StubReviewer(_safe_result())
     policy = build_default_tool_policy()
     policy.approval_mode = ApprovalMode.MANUAL
@@ -292,7 +324,41 @@ async def test_policy_event_has_no_pending_review_outside_safety_mode():
     outcome = await executor.execute(_bash_invocation(), invocation_id="inv-1")
 
     policy_event = next(event for event in outcome.events if event.kind == ToolAuditKind.POLICY_DECIDED)
-    assert policy_event.payload["pending_safety_review"] is False
+    assert policy_event.payload["pending_safety_review"] is True
+    assert reviewer.profiles == [SafetyReviewProfile.READ_ONLY]
+
+
+@pytest.mark.asyncio
+async def test_manual_mode_safe_verdict_auto_executes_without_callback():
+    # headless 语义：manual + 无审批回调时，只读判 safe 的命令无人自动执行。
+    reviewer = _StubReviewer(_safe_result())
+    journal = _RecordingJournal()
+    policy = build_default_tool_policy()
+    policy.approval_mode = ApprovalMode.MANUAL
+    executor = ToolExecutor(
+        _provider(),
+        policy=policy,
+        journal=journal,
+        safety_reviewer=reviewer,
+    )
+    outcome = await executor.execute(_bash_invocation(), invocation_id="inv-1")
+
+    assert outcome.result.status == "ok"
+    assert journal.approval_required == []
+    assert journal.approval_decided[0].reason == LLM_SAFETY_REVIEW_SAFE_REASON
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("result", [_uncertain_result(), _dangerous_result(), _unavailable_result()])
+async def test_manual_mode_non_safe_verdicts_still_require_human(result):
+    reviewer = _StubReviewer(result)
+    policy = build_default_tool_policy()
+    policy.approval_mode = ApprovalMode.MANUAL
+    executor = ToolExecutor(_provider(), policy=policy, safety_reviewer=reviewer)
+    outcome = await executor.execute(_bash_invocation(), invocation_id="inv-1")
+
+    # 无审批回调时降级为拒绝，而不是因非 safe 判定而放行。
+    assert outcome.result.status == "denied"
 
 
 @pytest.mark.asyncio
@@ -365,7 +431,7 @@ async def test_non_command_execution_tool_is_not_reviewed():
 
 
 @pytest.mark.asyncio
-async def test_writes_fs_auto_approves_without_review_in_safety_mode():
+async def test_writes_fs_auto_approves_without_review_in_auto_edits_mode():
     reviewer = _StubReviewer(_dangerous_result())
     executor = _executor(reviewer, approval_callback=None)
     invocation = ToolInvocation(
@@ -401,7 +467,7 @@ async def test_prefix_allow_rule_skips_review():
 
 
 @pytest.mark.asyncio
-async def test_no_reviewer_in_safety_mode_falls_back_to_manual():
+async def test_no_reviewer_falls_back_to_manual_approval():
     seen: list[str] = []
 
     async def _approval(invocation):
@@ -417,37 +483,37 @@ async def test_no_reviewer_in_safety_mode_falls_back_to_manual():
 
 
 @pytest.mark.asyncio
-async def test_review_skipped_outside_safety_mode():
+async def test_review_skipped_in_auto_mode():
+    # auto 档一切 REQUIRE_APPROVAL 已自动放行，审查永不触发。
     reviewer = _StubReviewer(_safe_result())
     policy = build_default_tool_policy()
+    policy.approval_mode = ApprovalMode.AUTO
     executor = ToolExecutor(
         _provider(),
         policy=policy,
         approval_callback=lambda inv: ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True),
         safety_reviewer=reviewer,
     )
-    for mode in (ApprovalMode.MANUAL, ApprovalMode.FS_AUTO, ApprovalMode.AUTO):
-        policy.approval_mode = mode
-        outcome = await executor.execute(_bash_invocation(), invocation_id="inv-1")
-        assert outcome.result.status == "ok"
+    outcome = await executor.execute(_bash_invocation(), invocation_id="inv-1")
+    assert outcome.result.status == "ok"
     assert reviewer.reviewed == []
 
 
-def test_approval_mode_cycle_has_four_tiers_in_order():
+def test_approval_mode_cycle_has_three_tiers_in_order():
     assert APPROVAL_MODE_CYCLE == (
         ApprovalMode.MANUAL,
-        ApprovalMode.FS_AUTO,
-        ApprovalMode.FS_AUTO_SAFETY,
+        ApprovalMode.AUTO_EDITS,
         ApprovalMode.AUTO,
     )
-    assert next_approval_mode(ApprovalMode.FS_AUTO) == ApprovalMode.FS_AUTO_SAFETY
-    assert next_approval_mode(ApprovalMode.FS_AUTO_SAFETY) == ApprovalMode.AUTO
-    assert approval_mode_label(ApprovalMode.FS_AUTO_SAFETY) == "fs auto+safety"
+    assert next_approval_mode(ApprovalMode.MANUAL) == ApprovalMode.AUTO_EDITS
+    assert next_approval_mode(ApprovalMode.AUTO_EDITS) == ApprovalMode.AUTO
+    assert next_approval_mode(ApprovalMode.AUTO) == ApprovalMode.MANUAL
+    assert approval_mode_label(ApprovalMode.AUTO_EDITS) == "auto edits"
 
 
-def test_should_auto_approve_matrix_in_safety_mode():
+def test_should_auto_approve_matrix_in_auto_edits_mode():
     policy = build_default_tool_policy()
-    policy.approval_mode = ApprovalMode.FS_AUTO_SAFETY
+    policy.approval_mode = ApprovalMode.AUTO_EDITS
 
     def _inv(risk: RiskLevel) -> ToolInvocation:
         return ToolInvocation(

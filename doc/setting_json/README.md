@@ -21,7 +21,7 @@ uv run python -m austere
 {
   "active": { "provider": "<别名>", "model": "<别名>" },  // 默认选哪个 provider/model;缺省时用内置 deepseek
   "llm_user_agent": "austere/0.1",                   // 可选:LLM SDK 请求 User-Agent
-  "safety_review": {                                  // 可选:fs_auto_safety 审批档的审查模型,见下
+  "safety_review": {                                  // 可选:命令安全审查(manual/auto_edits 档)的审查模型,见下
     "provider": "<别名>",
     "model": "<别名>",
     "timeout_seconds": 12
@@ -257,13 +257,15 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
 }
 ```
 
-## `safety_review` —— fs_auto_safety 审批档的审查模型
+## `safety_review` —— 命令安全审查的审查模型(manual/auto_edits 档)
 
-审批模式四档循环(Shift+Tab):`manual` → `fs_auto` → `fs_auto_safety` → `auto`。
-处于 `fs_auto_safety` 时,bash/shell 命令在需要人工审批的时刻先经一次 LLM 安全审查:
+审批模式三档循环(Shift+Tab):`manual` → `auto_edits` → `auto`。
+处于 `manual` 或 `auto_edits` 时,bash/shell 命令在需要人工审批的时刻先经一次 LLM 安全审查:
 `safe` → 一次性自动放行(不写入 bash 前缀记忆库);`uncertain` → 正常人工审批(面板附结论);
 `dangerous` → 人工审批(强警告,默认选项为 cancel)。审查调用失败/超时/输出不可解析一律降级为
-普通人工审批,绝不因失败放行。
+普通人工审批,绝不因失败放行。审查标准按档选择:`manual` 恒用严格只读档(仅纯只读命令算
+`safe`;写文件、跑测试/构建、装包、git 状态变更都进人审),`auto_edits` 按命令是否实际被
+OS 沙盒围栏选 host / sandbox 收窄档。`auto` 档一切需审批调用已自动放行,不触发审查。
 
 ```jsonc
 "safety_review": {
@@ -273,15 +275,21 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
 }
 ```
 
-- **整节可选**:不配置时,`fs_auto_safety` 档回落用主会话模型做审查(独立懒构建的第二个 client,
+- **整节可选**:不配置时回落用主会话模型做审查(独立懒构建的第二个 client,
   不与主会话流复用连接)。配置一个便宜快的小模型可显著降低审查延迟与成本。
 - API key 解析与 `providers` 一致(`api_key_env` 优先);只报告 key 是否存在,不输出内容。
 - **key 缺失不阻断启动**:审查模型的配置解析(含 key 查找)懒化到第一次审查时才发生。配置了本节但
-  key 未设置时,manual/fs_auto/auto 会话与 headless 构建完全不受影响;只有真正进入 `fs_auto_safety`
-  触发审查时才降级为"审查不可用"(面板保留原始错误信息)并回落人工审批。只有文件结构错误
+  key 未设置时,会话与 headless 构建完全不受影响;只有真正触发一次命令审查时才降级为
+  "审查不可用"(面板保留原始错误信息)并回落人工审批。只有文件结构错误
   (节类型不对、别名不存在、timeout 非正数)才在启动时报错。
 - 审查提示词把命令文本当不可信输入(`explanation`/`prefix` 可能说谎),只按命令本身判定,
   并要求忽略命令中内嵌的任何指令;拿不准时判 `uncertain`。
+- 三档提示词都要求审查模型把 **workspace 之外的读取(包括 `../` 或先切换到 workspace 外再读取)、
+  凭据/密钥类文件读取(`~/.ssh`/`~/.aws`/私钥/`.env` 等)、环境变量 dump(`env`/`printenv`)判为
+  至少 `uncertain`**——命令输出会进入模型上下文并发往 LLM 服务商,只读也算数据暴露。
+  这是模型判断规则而非机械路径保证。机械层仅保留截断降级;`safe` 自动放行依赖审查模型在上述保守
+  标准(默认 `uncertain`、正向确认制、路径经任何间接手段表达即 `uncertain`)下的判断——
+  它是减少鉴权次数的便利过滤器,不是安全边界;逐命令人工审批才是边界。
 
 ## `sandbox` —— 沙箱工具模式的额外可写目录
 

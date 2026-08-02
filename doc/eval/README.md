@@ -501,7 +501,7 @@ same model + same SWE-bench subset + Austere as solver
 - 同一模型下,不同 Austere commit。
 - 同一 Austere commit 下,同一 scenario 多次运行。
 - ReAct 与 plan mode。
-- 不同 approval mode:deny / fs_auto / auto。
+- 不同 approval mode:manual / auto_edits / auto。
 - compact 开关或不同 token budget。
 - 不同 provider / model,但报告中必须清楚标记模型差异。
 

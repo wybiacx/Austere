@@ -405,7 +405,7 @@ def resolve_config(
 
 
 def resolve_safety_review_llm_config(settings: Settings | None) -> dict | None:
-    """Resolve the reviewer model for the ``fs_auto_safety`` approval mode.
+    """Resolve the reviewer model for the command safety review (manual/auto_edits modes).
 
     Returns ``None`` when no ``safety_review`` section is configured — the
     caller falls back to the main session model configuration.

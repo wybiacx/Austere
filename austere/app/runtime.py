@@ -168,7 +168,7 @@ class AgentRuntimeV2:
     # its own. Gates only agent-initiated entry: exit_plan_mode is always
     # registered so an entered plan mode always has an exit. Headless assembly
     # disables entry by default — with no approval callback exit_plan_mode is
-    # never approved under manual/fs_auto/fs_auto_safety, so an unattended run
+    # never approved under manual/auto_edits, so an unattended run
     # entering plan mode would stall instead of finishing its work. (An
     # explicit approval="auto" auto-approves before the callback, executing
     # the plan unreviewed — the configured full-auto semantics.)
@@ -182,12 +182,12 @@ class AgentRuntimeV2:
     run_store: RunStore | None = None
     tool_journal: ToolInvocationJournal | None = None
     resume_command_base: tuple[str, ...] = ("austere",)
-    # Reviewer model for fs_auto_safety mode. Accepts a resolved config dict or
-    # a zero-arg callable resolved lazily on first review, so a missing
-    # reviewer API key degrades to `unavailable` at review time instead of
-    # failing sessions that never enter fs_auto_safety. None = fall back to the
-    # main llm_config (a separate lazily-built client instance, never
-    # self._llm).
+    # Reviewer model for the command safety review (manual/auto_edits modes).
+    # Accepts a resolved config dict or a zero-arg callable resolved lazily on
+    # first review, so a missing reviewer API key degrades to `unavailable` at
+    # review time instead of failing sessions that never trigger a review.
+    # None = fall back to the main llm_config (a separate lazily-built client
+    # instance, never self._llm).
     safety_review_llm_config: dict | Callable[[], dict | None] | None = None
     safety_review_timeout: float | None = None
     # PolicySet is built eagerly so the frontend can share it (e.g. Shift+Tab
@@ -384,9 +384,9 @@ class AgentRuntimeV2:
 
     def _build_safety_reviewer(self) -> CommandSafetyReviewer:
         # Lazy factory: config resolution AND client construction both happen
-        # on the first review in fs_auto_safety mode, so a missing reviewer API
-        # key (or any resolve error) surfaces there as `unavailable` — never as
-        # a startup failure for sessions that don't use the safety tier. The
+        # on the first command review, so a missing reviewer API key (or any
+        # resolve error) surfaces there as `unavailable` — never as a startup
+        # failure for sessions that never trigger a review. The
         # fallback builds a second client from the main llm_config instead of
         # sharing self._llm, so a review can never interleave with an in-flight
         # session stream.
@@ -398,6 +398,9 @@ class AgentRuntimeV2:
         return CommandSafetyReviewer(
             llm_factory=_create_reviewer_llm,
             timeout_seconds=self.safety_review_timeout or DEFAULT_SAFETY_REVIEW_TIMEOUT_SECONDS,
+            # Trusted scope context for the review prompt: lets the reviewer
+            # judge in-workspace vs out-of-workspace reads.
+            workspace_roots=[str(path) for path in self._workspace_roots],
         )
 
     def remember_bash_approval_prefix(self, invocation: ToolInvocation) -> str:

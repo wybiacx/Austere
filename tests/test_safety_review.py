@@ -11,9 +11,11 @@ from austere.core.llm.messages import LLMMessage, TextBlock
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.safety import SafetyVerdict
 from austere.core.tools.flow.safety_review import (
+    _READ_ONLY_SYSTEM_PROMPT,
     _SANDBOX_SYSTEM_PROMPT,
     _SYSTEM_PROMPT,
     CommandSafetyReviewer,
+    SafetyReviewProfile,
     _reason_language,
 )
 
@@ -79,10 +81,7 @@ async def test_reviewer_parses_categories_and_evidence():
 
 @pytest.mark.asyncio
 async def test_reviewer_filters_unknown_and_duplicate_categories():
-    llm = _FakeLLM(
-        '{"categories": ["made_up", "destructive_fs", "destructive_fs", 42], '
-        '"verdict": "dangerous"}'
-    )
+    llm = _FakeLLM('{"categories": ["made_up", "destructive_fs", "destructive_fs", 42], "verdict": "dangerous"}')
     reviewer = CommandSafetyReviewer(lambda: llm)
 
     result = await reviewer.review(_invocation())
@@ -373,7 +372,7 @@ async def test_default_review_uses_host_profile():
 
     await reviewer.review(_invocation())
 
-    assert _system_text(llm) == _SYSTEM_PROMPT
+    assert _system_text(llm).startswith(_SYSTEM_PROMPT)
 
 
 @pytest.mark.asyncio
@@ -381,9 +380,9 @@ async def test_sandboxed_review_uses_sandbox_profile():
     llm = _FakeLLM('{"verdict": "safe"}')
     reviewer = CommandSafetyReviewer(lambda: llm)
 
-    await reviewer.review(_invocation("pip install requests"), sandboxed=True)
+    await reviewer.review(_invocation("pip install requests"), profile=SafetyReviewProfile.SANDBOX)
 
-    assert _system_text(llm) == _SANDBOX_SYSTEM_PROMPT
+    assert _system_text(llm).startswith(_SANDBOX_SYSTEM_PROMPT)
     assert _SANDBOX_SYSTEM_PROMPT != _SYSTEM_PROMPT
     # The sandbox profile judges only the two residual axes and tells the model
     # the sandbox physically confines file writes, so ordinary installs/pushes
@@ -395,6 +394,87 @@ async def test_sandboxed_review_uses_sandbox_profile():
     assert "runtime dir" in low
     assert "/tmp" in low
     assert "outside the workspace is not" in low
+
+
+@pytest.mark.asyncio
+async def test_read_only_review_uses_read_only_profile():
+    llm = _FakeLLM('{"verdict": "safe"}')
+    reviewer = CommandSafetyReviewer(lambda: llm)
+
+    await reviewer.review(_invocation("cat README.md"), profile=SafetyReviewProfile.READ_ONLY)
+
+    assert _system_text(llm).startswith(_READ_ONLY_SYSTEM_PROMPT)
+    assert _READ_ONLY_SYSTEM_PROMPT != _SYSTEM_PROMPT
+    # manual 档的 safe 门槛:只有纯只读算 safe;写文件、跑测试/构建、装包、
+    # git 状态变更即使是日常开发活动也至少 uncertain。
+    low = _READ_ONLY_SYSTEM_PROMPT.lower()
+    assert "strictly read-only" in low
+    assert "running the project's tests, builds" in low
+    assert "git add" in low
+    assert "installing or\n  updating packages" in low.replace("\r\n", "\n")
+
+
+@pytest.mark.asyncio
+async def test_workspace_roots_rendered_into_system_prompt():
+    llm = _FakeLLM('{"verdict": "safe"}')
+    reviewer = CommandSafetyReviewer(lambda: llm, workspace_roots=["/ws/a", "/ws/b"])
+
+    await reviewer.review(_invocation(), profile=SafetyReviewProfile.READ_ONLY)
+
+    system = _system_text(llm)
+    assert system.startswith(_READ_ONLY_SYSTEM_PROMPT)
+    assert "- /ws/a" in system
+    assert "- /ws/b" in system
+    assert "authoritative" in system
+    assert "Plain relative paths with no `..`" in system
+    assert "changes the working directory" in system
+    assert "Reads of relative paths" not in system
+    # roots 是可信配置,只进 system turn,不与不可信命令文本混排。
+    user = next(m for m in llm.seen_messages if m.role == "user")
+    user_text = "".join(block.text for block in user.content if isinstance(block, TextBlock))
+    assert "/ws/a" not in user_text
+
+
+@pytest.mark.asyncio
+async def test_missing_workspace_roots_render_conservative_fallback():
+    llm = _FakeLLM('{"verdict": "safe"}')
+    reviewer = CommandSafetyReviewer(lambda: llm)
+
+    await reviewer.review(_invocation())
+
+    system = _system_text(llm)
+    assert "workspace roots: unknown" in system.lower()
+    assert "plain relative paths with no `..`" in system
+    assert "uses parent traversal or changes the working directory" in system
+
+
+def test_host_and_sandbox_profiles_treat_parent_traversal_as_out_of_workspace():
+    for prompt in (_SYSTEM_PROMPT, _SANDBOX_SYSTEM_PROMPT):
+        assert "Parent traversal such as `../file`" in prompt
+        assert "changes the working\n  directory away from the workspace" in prompt
+
+
+def test_all_profiles_forbid_credential_reads_and_env_dumps():
+    """三档 prompt 都必须写明:凭据材料读取与环境变量 dump 永不 safe。"""
+    for prompt in (_READ_ONLY_SYSTEM_PROMPT, _SYSTEM_PROMPT, _SANDBOX_SYSTEM_PROMPT):
+        low = prompt.lower()
+        assert "~/.ssh" in low
+        assert "data-exposure" in low
+        assert "printenv" in low
+        assert "llm provider" in low
+        assert "reads outside the project workspace" in low
+
+
+def test_read_only_prompt_defaults_to_uncertain_and_confines_safe_to_workspace():
+    """只读档的唯一控制就是这段 prompt:默认 uncertain + 双条件正向确认 + 朴素书写规则。"""
+    low = _READ_ONLY_SYSTEM_PROMPT.lower()
+    assert 'default verdict is "uncertain"' in low
+    assert "positively confirm both" in low
+    assert "plainly written" in low
+    # 间接手段(变量/命令替换/转义/引号拼接/~/编码)一律 uncertain。
+    assert "command substitution" in low
+    assert "quote concatenation" in low
+    assert "reads outside the project workspace are not" in low
 
 
 @pytest.mark.asyncio

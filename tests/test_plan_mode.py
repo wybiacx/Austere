@@ -563,10 +563,10 @@ def test_default_policy_requires_review_for_exit_plan_mode():
     assert result.decision == PolicyDecision.REQUIRE_APPROVAL
     assert result.rule_name == "plan_exit_requires_review"
 
-    # SAFE risk: manual and fs_auto prompt the human; auto auto-approves.
+    # SAFE risk: manual and auto_edits prompt the human; auto auto-approves.
     invocation = _invocation(EXIT_PLAN_MODE_TOOL)
     assert policy.should_auto_approve(invocation) is False
-    policy.approval_mode = ApprovalMode.FS_AUTO
+    policy.approval_mode = ApprovalMode.AUTO_EDITS
     assert policy.should_auto_approve(invocation) is False
     policy.approval_mode = ApprovalMode.AUTO
     assert policy.should_auto_approve(invocation) is True

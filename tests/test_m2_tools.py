@@ -2777,7 +2777,7 @@ async def test_m2_preflight_invalid_returns_error_observation_without_stopping_b
 
 
 @pytest.mark.asyncio
-async def test_m2_fs_auto_approval_mode_auto_approves_filesystem_writes():
+async def test_m2_auto_edits_approval_mode_auto_approves_filesystem_writes():
     provider = LocalToolProvider()
     provider.register(
         "write_file",
@@ -2796,7 +2796,7 @@ async def test_m2_fs_auto_approval_mode_auto_approves_filesystem_writes():
     approvals = []
     executor = ToolExecutor(
         provider,
-        policy=_writes_and_runs_policy(approval_mode=ApprovalMode.FS_AUTO),
+        policy=_writes_and_runs_policy(approval_mode=ApprovalMode.AUTO_EDITS),
         approval_callback=lambda inv: approvals.append(inv) or False,
     )
 
@@ -2816,15 +2816,15 @@ async def test_m2_fs_auto_approval_mode_auto_approves_filesystem_writes():
     assert ToolAuditKind.APPROVAL_REQUIRED not in event_kinds
     policy_event = next(event for event in outcome.events if event.kind == ToolAuditKind.POLICY_DECIDED)
     assert policy_event.payload["auto_approved"] is True
-    assert policy_event.payload["approval_mode"] == "fs_auto"
+    assert policy_event.payload["approval_mode"] == "auto_edits"
 
 
 @pytest.mark.asyncio
-async def test_m2_fs_auto_approval_mode_still_requires_code_execution_approval():
+async def test_m2_auto_edits_approval_mode_still_requires_code_execution_approval():
     approvals = []
     executor = ToolExecutor(
         _provider(),
-        policy=_writes_and_runs_policy(approval_mode=ApprovalMode.FS_AUTO),
+        policy=_writes_and_runs_policy(approval_mode=ApprovalMode.AUTO_EDITS),
         approval_callback=lambda inv: approvals.append(inv) or False,
     )
 
@@ -2844,7 +2844,7 @@ async def test_m2_fs_auto_approval_mode_still_requires_code_execution_approval()
     assert ToolAuditKind.APPROVAL_REQUIRED in event_kinds
     policy_event = next(event for event in outcome.events if event.kind == ToolAuditKind.POLICY_DECIDED)
     assert policy_event.payload["auto_approved"] is False
-    assert policy_event.payload["approval_mode"] == "fs_auto"
+    assert policy_event.payload["approval_mode"] == "auto_edits"
 
 
 @pytest.mark.asyncio

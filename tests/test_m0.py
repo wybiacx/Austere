@@ -576,7 +576,7 @@ async def test_executor_preflight_ok_auto_approval_invokes_without_callback():
                 name="writes",
             )
         ],
-        approval_mode=ApprovalMode.FS_AUTO,
+        approval_mode=ApprovalMode.AUTO_EDITS,
     )
 
     outcome = await ToolExecutor(

@@ -107,8 +107,8 @@ def test_status_and_approval_mode_use_shared_policy(tmp_path):
     assert session.status().model == "model-x"
     assert session.status().context_tokens == 75
     assert session.status().context_overflow_tokens == 15
-    assert session.cycle_approval_mode() == ApprovalMode.FS_AUTO
-    assert runtime.policy.approval_mode == ApprovalMode.FS_AUTO
+    assert session.cycle_approval_mode() == ApprovalMode.AUTO_EDITS
+    assert runtime.policy.approval_mode == ApprovalMode.AUTO_EDITS
     session.set_approval_mode(ApprovalMode.AUTO)
     assert runtime.policy.approval_mode == ApprovalMode.AUTO
 

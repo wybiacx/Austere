@@ -56,7 +56,7 @@ Austere 的方向是把 Agent 做成 graph/runtime 的薄封装。真正的底�
 - 公共 SDK 边界在 `austere/api/`；外部嵌入优先使用 `austere.ask` / `austere.Client`，避免直接依赖 `AgentRuntimeV2`、runner、session、policy 等内部装配细节。
 - 用户停止当前轮是 terminal `ReplUI.wait_for_stop_signal()` 返回的 UI-neutral `StopSignal`；`AgentSession.request_stop()` 负责取消 active run task 并写入 `RunState.data`，core 节点只读取 `austere.core.runtime.interrupts` 中的状态枚举。
 - slash-command 屏跨 app↔tui 的数据形状是 `austere.app.views` 的 view-model dataclass；tui renderer 不直接读 runtime/history/provider/persistence 对象，第二种前端（Web/SDK）可以复用同一组 view model。
-- approval 模式是 `PolicySet.approval_mode` 字段，由 `ToolExecutor` 读取；前端只负责在 `manual` / `fs_auto` / `fs_auto_safety` / `auto` 间切换，不再持有自己的审批模式全局状态。
+- approval 模式是 `PolicySet.approval_mode` 字段，由 `ToolExecutor` 读取；前端只负责在 `manual` / `auto_edits` / `auto` 间切换，不再持有自己的审批模式全局状态。
 - user-input questions 是独立交互端口，不复用普通工具 approval；`RiskLevel.USER_INPUT` 不会被 auto approval 跳过，`DenyUserInteractionPort` 对用户问题默认 denied，TUI 用户问题菜单不绑定 Shift+Tab auto-approve。plan review 不是独立端口：计划审阅就是 `exit_plan_mode` 的普通工具审批（deny 携 feedback 打回修订）；`auto` 审批模式在回调之前自动放行。
 - plan mode 是持久 run-state 标志：规划消息是普通历史，不再使用 `plan_internal` 过滤或 `react_context=True` 的 handoff 投影（这两个 metadata 字段仅为读取旧持久化运行而保留）。
 
