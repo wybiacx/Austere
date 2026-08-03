@@ -811,24 +811,25 @@ to a whitelist extended by `--env-allow`.
 
 Approval mode is a `PolicySet` field with three tiers cycled by Shift+Tab:
 `manual` → `auto_edits` → `auto`. `auto_edits` auto-approves
-`READS_FS`/`WRITES_FS`; `manual` auto-approves nothing. Both non-auto tiers
-run an LLM safety review (`CommandSafetyReviewer`) over execution-tool
-invocations that carry a `command` argument and reach `REQUIRE_APPROVAL`
-without a policy auto-approval (bash prefix `ALLOW` rules win earlier and
-skip the review); `auto` never reviews because every such invocation is
-already auto-approved.
+`READS_FS`/`WRITES_FS`; `manual` auto-approves nothing. `auto_edits` is the
+only tier that runs an LLM safety review (`CommandSafetyReviewer`), over
+execution-tool invocations that carry a `command` argument and reach
+`REQUIRE_APPROVAL` without a policy auto-approval (bash prefix `ALLOW` rules
+win earlier and skip the review). `manual` never calls the reviewer: every
+command that reaches `REQUIRE_APPROVAL` goes to the human unchanged, so an
+LLM verdict can never stand in for that approval. The one bypass is the same
+bash prefix `ALLOW` rule — a prefix the user explicitly saved via the
+approval panel's *remember* choice, installed by
+`BashApprovalPrefixStore.install_into_policy` ahead of every non-DENY rule
+and therefore effective in **all** modes — so the mode's promise is precisely
+"every command not explicitly remembered by the user needs human approval".
+`auto` never reviews because every such invocation is already auto-approved.
 
-The reviewer runs one of three profiles (`SafetyReviewProfile`, selected by
-`ToolExecutor._safety_review_profile`). In `manual` mode every command is
-reviewed with the strict **read-only** profile, regardless of sandbox
-confinement: `safe` is reserved for strictly read-only, workspace-confined
-inspection (listing and reading workspace files, searching, read-only git,
-version checks); any file write/create/delete, running the project's
-tests/builds/scripts, package installs, git state changes, and anything that
-sends data off-machine are at least `uncertain` and go to the human — so an
-LLM verdict can never auto-run a write the mode promises a human will see. In `auto_edits` mode, a first-party
-`bash`/`shell` command that is actually confined by the sandbox is reviewed
-with a **narrowed** sandbox profile; everything else uses the host profile.
+The reviewer runs one of two profiles (`SafetyReviewProfile`, selected by
+`ToolExecutor._safety_review_profile`) according to the command's actual
+confinement: a first-party `bash`/`shell` command that is actually confined by
+the sandbox is reviewed with a **narrowed** sandbox profile; everything else
+uses the host profile.
 Confinement is decided by `ToolExecutor.execution_sandboxed`, derived from the
 real toolset state (configured sandbox mode *and* an available backend — never
 the MCP-tinted effective mode) and never applied to a non-first-party tool or
@@ -841,7 +842,7 @@ changes (`git add`/`commit`/`push`, including compound `... && git commit`
 forms), out-of-workspace or shared-`/tmp` deletes, in-bounds mass destruction,
 and off-machine exfiltration stay `uncertain`/`dangerous`. The host profile is
 stricter (ordinary `push`/install are `uncertain`, only genuine exfiltration is
-`dangerous`). All three profiles additionally state that the command's
+`dangerous`). Both profiles additionally state that the command's
 output is returned to the agent and sent to the LLM provider, so reading
 credential/secret material anywhere (`~/.ssh`, `~/.aws`, `~/.gnupg`, private
 keys, keychains, shell history, `.env`, `credentials`/`.netrc`/`.pypirc`),
@@ -876,13 +877,9 @@ no mechanical command analysis: earlier iterations layered regex/lexer scope
 gates over the verdict and each was bypassable another way (backslash
 escapes, quote concatenation, case aliasing, shell-dialect differences)
 while steadily growing the module — they were removed as not worth their
-complexity. The control is the conservative prompt: the read_only profile
-DEFAULTS to `uncertain` and answers `safe` only on positive confirmation
-that a command is both strictly read-only AND plainly workspace-confined —
-any indirection in a path (shell variables, command substitution, escapes,
-quote concatenation, `~`, encodings) is explicitly ruled "cannot confirm →
-uncertain" — plus the fact that every non-safe verdict falls back to human
-approval. A safe auto-approval therefore trusts the reviewer model's
+complexity. The control is the conservative prompt: both profiles answer
+`uncertain` whenever they cannot positively confirm what a command does —
+plus the fact that every non-safe verdict falls back to human approval. A safe auto-approval therefore trusts the reviewer model's
 judgment: the feature is a friction reducer, not a security boundary.
 Per-command human approval remains the boundary (the same stance the
 execution blocklist takes), and an OS-level read-confined sandbox for
@@ -907,11 +904,13 @@ or sessions that never trigger a review — it surfaces as "safety review
 unavailable" (with the original error) only when a command review actually
 runs. Only setting.json shape errors (bad section type, unknown alias, invalid
 timeout) fail fast at load time.
-Headless: `approval="manual"` and `approval="auto_edits"` both let `safe`
-commands run unattended (`manual` with the read-only bar);
-`uncertain`/`dangerous` hit the deny port and are denied without blocking. A
-headless run that must never execute commands should drop `bash`/`shell` via
-`tool_selection` instead of relying on the approval mode.
+Headless: `approval="auto_edits"` lets `safe` commands run unattended;
+`uncertain`/`dangerous` hit the deny port and are denied without blocking.
+Under the SDK default `approval="manual"` no review runs at all, so every
+command hits the deny port except one matching a remembered bash prefix
+(`AgentRuntimeV2` installs the workspace's prefix store with or without a
+TUI) — a headless run that must execute arbitrary commands has to opt into
+`auto_edits` (or `auto`).
 
 Bash/shell subprocesses run with `stdin` closed, stdout/stderr captured via
 runtime temp files, and bounded timeout cleanup. Timeout handling must not block

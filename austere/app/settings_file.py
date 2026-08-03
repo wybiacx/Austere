@@ -112,7 +112,7 @@ class ProviderEntry:
 
 @dataclass(frozen=True)
 class SafetyReviewEntry:
-    """Reviewer model for the command safety review (manual/auto_edits modes).
+    """Reviewer model for the command safety review (auto_edits mode).
 
     ``provider``/``model`` reference aliases the same way ``active`` does.
     When the section is absent the reviewer falls back to the main session

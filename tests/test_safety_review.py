@@ -12,7 +12,6 @@ from austere.core.llm.messages import LLMMessage, TextBlock
 from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.contracts.safety import SafetyVerdict
 from austere.core.tools.flow.safety_review import (
-    _READ_ONLY_SYSTEM_PROMPT,
     _SANDBOX_SYSTEM_PROMPT,
     _SYSTEM_PROMPT,
     CommandSafetyReviewer,
@@ -358,32 +357,14 @@ async def test_sandboxed_review_uses_sandbox_profile():
 
 
 @pytest.mark.asyncio
-async def test_read_only_review_uses_read_only_profile():
-    llm = _FakeLLM('{"verdict": "safe"}')
-    reviewer = CommandSafetyReviewer(lambda: llm)
-
-    await reviewer.review(_invocation("cat README.md"), profile=SafetyReviewProfile.READ_ONLY)
-
-    assert _system_text(llm).startswith(_READ_ONLY_SYSTEM_PROMPT)
-    assert _READ_ONLY_SYSTEM_PROMPT != _SYSTEM_PROMPT
-    # manual 档的 safe 门槛:只有纯只读算 safe;写文件、跑测试/构建、装包、
-    # git 状态变更即使是日常开发活动也至少 uncertain。
-    low = _READ_ONLY_SYSTEM_PROMPT.lower()
-    assert "strictly read-only" in low
-    assert "running the project's tests, builds" in low
-    assert "git add" in low
-    assert "installing or\n  updating packages" in low.replace("\r\n", "\n")
-
-
-@pytest.mark.asyncio
 async def test_workspace_roots_rendered_into_system_prompt():
     llm = _FakeLLM('{"verdict": "safe"}')
     reviewer = CommandSafetyReviewer(lambda: llm, workspace_roots=["/ws/a", "/ws/b"])
 
-    await reviewer.review(_invocation(), profile=SafetyReviewProfile.READ_ONLY)
+    await reviewer.review(_invocation(), profile=SafetyReviewProfile.HOST)
 
     system = _system_text(llm)
-    assert system.startswith(_READ_ONLY_SYSTEM_PROMPT)
+    assert system.startswith(_SYSTEM_PROMPT)
     assert '- "/ws/a"' in system
     assert '- "/ws/b"' in system
     assert "authoritative" in system

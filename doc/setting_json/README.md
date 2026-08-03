@@ -21,7 +21,7 @@ uv run python -m austere
 {
   "active": { "provider": "<别名>", "model": "<别名>" },  // 默认选哪个 provider/model;缺省时用内置 deepseek
   "llm_user_agent": "austere/0.1",                   // 可选:LLM SDK 请求 User-Agent
-  "safety_review": {                                  // 可选:命令安全审查(manual/auto_edits 档)的审查模型,见下
+  "safety_review": {                                  // 可选:命令安全审查(auto_edits 档)的审查模型,见下
     "provider": "<别名>",
     "model": "<别名>",
     "timeout_seconds": 12
@@ -257,15 +257,15 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
 }
 ```
 
-## `safety_review` —— 命令安全审查的审查模型(manual/auto_edits 档)
+## `safety_review` —— 命令安全审查的审查模型(auto_edits 档)
 
 审批模式三档循环(Shift+Tab):`manual` → `auto_edits` → `auto`。
-处于 `manual` 或 `auto_edits` 时,bash/shell 命令在需要人工审批的时刻先经一次 LLM 安全审查:
+只有 `auto_edits` 档做安全审查:bash/shell 命令在需要人工审批的时刻先经一次 LLM 审查,
 `safe` → 一次性自动放行(不写入 bash 前缀记忆库);`uncertain` → 正常人工审批(面板附结论);
 `dangerous` → 人工审批(强警告,默认选项为 cancel)。审查调用失败/超时/输出不可解析一律降级为
-普通人工审批,绝不因失败放行。审查标准按档选择:`manual` 恒用严格只读档(仅纯只读命令算
-`safe`;写文件、跑测试/构建、装包、git 状态变更都进人审),`auto_edits` 按命令是否实际被
-OS 沙盒围栏选 host / sandbox 收窄档。`auto` 档一切需审批调用已自动放行,不触发审查。
+普通人工审批,绝不因失败放行。审查标准按命令是否实际被 OS 沙盒围栏选 host / sandbox 收窄档。
+`manual` 档不调用审查模型——未被用户显式记忆为批准前缀的命令一律原样进人审;`auto` 档一切需审批调用已自动放行。
+两档都不触发审查,因此本节只在 `auto_edits` 下生效。
 
 ```jsonc
 "safety_review": {

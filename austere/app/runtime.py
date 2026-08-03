@@ -182,7 +182,7 @@ class AgentRuntimeV2:
     run_store: RunStore | None = None
     tool_journal: ToolInvocationJournal | None = None
     resume_command_base: tuple[str, ...] = ("austere",)
-    # Reviewer model for the command safety review (manual/auto_edits modes).
+    # Reviewer model for the command safety review (auto_edits mode).
     # Accepts a resolved config dict or a zero-arg callable resolved lazily on
     # first review, so a missing reviewer API key degrades to `unavailable` at
     # review time instead of failing sessions that never trigger a review.

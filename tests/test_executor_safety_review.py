@@ -1,7 +1,9 @@
-"""ToolExecutor 在 manual/auto_edits 模式下的 LLM 安全审查流测试。
+"""ToolExecutor 的 LLM 安全审查流测试。
 
-manual 档用严格只读 profile（safe 仅限纯只读命令），auto_edits 档沿用
-host/sandbox 两档；auto 档不审查（一切 REQUIRE_APPROVAL 已自动放行）。
+auto_edits 是唯一审查档，按命令是否实际被 OS 沙盒围栏选 host/sandbox profile；
+manual 把走到 REQUIRE_APPROVAL 的命令原样交给人（用户自己记忆的 bash 前缀是有意
+保留的例外，它在策略层就 ALLOW，跨档位生效），auto 一切 REQUIRE_APPROVAL 已自动
+放行——两者都不调用审查模型。
 """
 
 from __future__ import annotations
@@ -218,22 +220,32 @@ async def test_non_first_party_execution_never_gets_sandbox_profile():
 
 
 @pytest.mark.asyncio
-async def test_manual_mode_always_reviews_with_read_only_profile():
-    # manual 的关键语义：即使命令实际跑在 OS 沙盒里，也用严格只读 profile —
-    # 否则沙盒放宽档会把"编辑文件"判 safe 自动放行，绕过 manual 对写的人审承诺。
+async def test_manual_mode_never_reviews():
+    # manual 的关键语义：即使配了审查模型、命令又跑在 OS 沙盒里，也不得调用
+    # 审查模型——走到 REQUIRE_APPROVAL 的命令必须原样送到人面前。
     reviewer = _StubReviewer(_safe_result())
     policy = build_default_tool_policy()
     policy.approval_mode = ApprovalMode.MANUAL
+    approvals: list[ToolInvocation] = []
+
+    async def _approval(invocation):
+        approvals.append(invocation)
+        return ToolApprovalResult(approved=True, continue_batch=True, continue_graph=True)
+
     executor = ToolExecutor(
         _first_party_bash_provider(),
         policy=policy,
+        approval_callback=_approval,
         safety_reviewer=reviewer,
         execution_sandboxed=True,
     )
 
     await executor.execute(_bash_invocation(), invocation_id="inv-1")
 
-    assert reviewer.profiles == [SafetyReviewProfile.READ_ONLY]
+    assert reviewer.reviewed == []
+    assert len(approvals) == 1
+    # 面板拿到的 invocation 上不该挂任何 verdict。
+    assert approvals[0].safety_review is None
 
 
 @pytest.mark.asyncio
@@ -310,8 +322,9 @@ async def test_malformed_sandbox_value_is_rejected_before_review_or_approval(tmp
 
 
 @pytest.mark.asyncio
-async def test_policy_event_declares_pending_review_in_manual_mode():
-    # manual 现在也审查 bash：policy 事件必须如实声明"接下来是安全审查"。
+async def test_policy_event_declares_no_pending_review_in_manual_mode():
+    # manual 不审查：policy 事件必须如实声明"接下来是人工审批"，
+    # 否则 TUI 会打出一行永远等不到结果的"审查中"。
     reviewer = _StubReviewer(_safe_result())
     policy = build_default_tool_policy()
     policy.approval_mode = ApprovalMode.MANUAL
@@ -324,13 +337,14 @@ async def test_policy_event_declares_pending_review_in_manual_mode():
     outcome = await executor.execute(_bash_invocation(), invocation_id="inv-1")
 
     policy_event = next(event for event in outcome.events if event.kind == ToolAuditKind.POLICY_DECIDED)
-    assert policy_event.payload["pending_safety_review"] is True
-    assert reviewer.profiles == [SafetyReviewProfile.READ_ONLY]
+    assert policy_event.payload["pending_safety_review"] is False
+    assert reviewer.reviewed == []
 
 
 @pytest.mark.asyncio
-async def test_manual_mode_safe_verdict_auto_executes_without_callback():
-    # headless 语义：manual + 无审批回调时，只读判 safe 的命令无人自动执行。
+async def test_manual_mode_without_callback_denies_commands():
+    # headless 语义：manual 下没有人可问就等于没有批准——无审批回调时命令被拒，
+    # 不存在"审查判 safe 于是无人值守放行"的口子。
     reviewer = _StubReviewer(_safe_result())
     journal = _RecordingJournal()
     policy = build_default_tool_policy()
@@ -343,22 +357,9 @@ async def test_manual_mode_safe_verdict_auto_executes_without_callback():
     )
     outcome = await executor.execute(_bash_invocation(), invocation_id="inv-1")
 
-    assert outcome.result.status == "ok"
-    assert journal.approval_required == []
-    assert journal.approval_decided[0].reason == LLM_SAFETY_REVIEW_SAFE_REASON
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("result", [_uncertain_result(), _dangerous_result(), _unavailable_result()])
-async def test_manual_mode_non_safe_verdicts_still_require_human(result):
-    reviewer = _StubReviewer(result)
-    policy = build_default_tool_policy()
-    policy.approval_mode = ApprovalMode.MANUAL
-    executor = ToolExecutor(_provider(), policy=policy, safety_reviewer=reviewer)
-    outcome = await executor.execute(_bash_invocation(), invocation_id="inv-1")
-
-    # 无审批回调时降级为拒绝，而不是因非 safe 判定而放行。
     assert outcome.result.status == "denied"
+    assert reviewer.reviewed == []
+    assert journal.approval_required == ["inv-1"]
 
 
 @pytest.mark.asyncio
@@ -480,6 +481,35 @@ async def test_no_reviewer_falls_back_to_manual_approval():
 
     assert outcome.result.status == "ok"
     assert seen == ["bash"]
+
+
+@pytest.mark.asyncio
+async def test_manual_mode_still_honors_remembered_bash_prefix(tmp_path):
+    # 有意保留的例外：用户自己在审批面板选 remember 记下的前缀，经
+    # install_into_policy 排在所有非 DENY 规则之前，因此在**每个**档位（含 manual）
+    # 都于 PolicySet.decide() 阶段 ALLOW——既不审查也不再问人。manual 的承诺是
+    # "未被用户显式记忆的命令都要人审"，而不是"每条命令都要人审"。
+    from austere.core.tools.implementations.shell.bash_prefix_approval import BashApprovalPrefixStore
+
+    reviewer = _StubReviewer(_safe_result())
+    policy = build_default_tool_policy()
+    policy.approval_mode = ApprovalMode.MANUAL
+    store = BashApprovalPrefixStore(tmp_path)
+    store.add("git status *")
+    store.install_into_policy(policy)
+    approvals: list[ToolInvocation] = []
+
+    executor = ToolExecutor(
+        _provider(),
+        policy=policy,
+        approval_callback=approvals.append,
+        safety_reviewer=reviewer,
+    )
+    outcome = await executor.execute(_bash_invocation("git status --short"), invocation_id="inv-1")
+
+    assert outcome.result.status == "ok"
+    assert approvals == []
+    assert reviewer.reviewed == []
 
 
 @pytest.mark.asyncio

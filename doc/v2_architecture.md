@@ -147,7 +147,7 @@ LLM stream chunks
 
 1. 根据 `PolicySet` 做 allow / deny / require approval。
 2. deny 时返回 synthetic denied result，不调用 provider。
-3. require approval 时，先看 `PolicySet.approval_mode`：`auto` 直接视为已批准；`auto_edits` 只对 `READS_FS` / `WRITES_FS` 短路批准；`manual` 与 `auto_edits` 都对带 `command` 参数的 EXECUTION 工具做一次 LLM 安全审查（`CommandSafetyReviewer`；profile 按模式选择——`manual` 恒用严格只读档，`auto_edits` 按实际沙盒围栏选 host/sandbox 档）——`safe` 一次性放行（journal 理由 `llm_safety_review:safe`），`uncertain` / `dangerous` / 审查不可用则把 verdict 瞬态挂到 invocation 上走 approval callback；否则才调用 approval callback。
+3. require approval 时，先看 `PolicySet.approval_mode`：`auto` 直接视为已批准；`auto_edits` 只对 `READS_FS` / `WRITES_FS` 短路批准，并对带 `command` 参数的 EXECUTION 工具做一次 LLM 安全审查（`CommandSafetyReviewer`；profile 按命令实际是否被沙盒围栏选 host/sandbox 档）——`safe` 一次性放行（journal 理由 `llm_safety_review:safe`），`uncertain` / `dangerous` / 审查不可用则把 verdict 瞬态挂到 invocation 上走 approval callback；`manual` 不审查，直接走 approval callback。唯一的例外是用户已记忆的 bash 前缀：它装成 ALLOW 规则并排在 REQUIRE_APPROVAL 规则之前，而 `PolicySet.decide()` 取第一条匹配的规则就返回，因此命中前缀的命令在上面第 1 步就被判成 allow，根本走不到本步——所有档位皆如此。
 4. approval allow 后调用 provider。
 5. 发出 invocation started/completed/failed audit event（安全审查另发 `SAFETY_REVIEWED`）。
 

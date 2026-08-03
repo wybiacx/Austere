@@ -225,15 +225,12 @@ class ToolExecutor:
         return self._execution_sandbox_state(invocation) is True
 
     def _safety_review_profile(self, invocation: ToolInvocation) -> SafetyReviewProfile:
-        """Pick the reviewer's safe bar for the current approval mode.
+        """Pick the reviewer's safe bar from the command's actual confinement.
 
-        Manual mode always reviews with the strict read-only profile — even
-        for sandbox-confined commands — so an LLM verdict can never auto-run
-        a file edit the mode promises a human will see. The widened sandbox
-        profile is exclusive to auto_edits, where writes auto-approve anyway.
+        A command the OS sandbox physically confines gets the widened bar
+        (local writes are already bounded); everything else gets the stricter
+        host bar.
         """
-        if self.policy.approval_mode == ApprovalMode.MANUAL:
-            return SafetyReviewProfile.READ_ONLY
         if self._is_sandboxed_exec(invocation):
             return SafetyReviewProfile.SANDBOX
         return SafetyReviewProfile.HOST
@@ -241,10 +238,12 @@ class ToolExecutor:
     def _should_safety_review(self, invocation: ToolInvocation) -> bool:
         if self.safety_reviewer is None:
             return False
-        # manual and auto_edits both review; auto never reaches here because
-        # every REQUIRE_APPROVAL invocation is already auto-approved, but the
-        # explicit check keeps the contract readable.
-        if self.policy.approval_mode == ApprovalMode.AUTO:
+        # auto_edits is the only reviewing tier: `manual` sends every command
+        # that reaches REQUIRE_APPROVAL to the human instead (a user-remembered
+        # bash prefix is ALLOWed earlier, in every mode, and never gets here),
+        # and `auto` never reaches here because every REQUIRE_APPROVAL
+        # invocation is already auto-approved.
+        if self.policy.approval_mode != ApprovalMode.AUTO_EDITS:
             return False
         if invocation.category != ToolCategory.EXECUTION:
             return False
