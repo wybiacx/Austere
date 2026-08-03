@@ -13,6 +13,7 @@ from austere.app.views import (
     MessagesView,
     ReplayApprovedPlan,
     ReplayEvent,
+    ReplayEviction,
     ReplayMessage,
     ReplaySummary,
     ReplayToolResult,
@@ -115,6 +116,8 @@ def print_messages(view: MessagesView) -> None:
             console.print(prefix + line)
         elif item.kind == "artifact":
             console.print(prefix + Text("artifact  ", style="accent") + Text(item.artifact_summary, style="body"))
+        elif item.kind == "eviction":
+            console.print(prefix + Text(item.text, style="muted"))
         elif item.kind == "message":
             if item.tool_names:
                 console.print(
@@ -152,6 +155,9 @@ def _print_event_replay(view: ReplayView) -> None:
         elif isinstance(entry, ReplaySummary):
             get_display().hide()
             _print_replayed_summary(entry.text)
+        elif isinstance(entry, ReplayEviction):
+            get_display().hide()
+            _print_replayed_eviction(entry.text)
 
     flush_event_stream_v2()
     get_display().hide()
@@ -226,6 +232,11 @@ def _print_replayed_summary(summary_text: str) -> None:
     console.print(Padding(CompactMarkdown(summary_text), (0, 0, 1, 2)))
 
 
+def _print_replayed_eviction(text: str) -> None:
+    console = get_console()
+    console.print(Padding(Text(text, style="muted"), (0, 0, 1, 0)))
+
+
 def _print_memory_replay(view: ReplayView) -> None:
     console = get_console()
     if not view.entries:
@@ -273,6 +284,8 @@ def _print_memory_replay(view: ReplayView) -> None:
                 console.print(Padding(result, (0, 0, 1, 2)))
         elif isinstance(entry, ReplaySummary):
             _print_replayed_summary(entry.text)
+        elif isinstance(entry, ReplayEviction):
+            _print_replayed_eviction(entry.text)
     console.print(section_rule())
     console.print()
 

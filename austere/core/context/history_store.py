@@ -18,6 +18,9 @@ class HistoryItemKind(StrEnum):
     TOOL_RESULT = "tool_result"
     ARTIFACT = "artifact"
     SUMMARY = "summary"
+    # 投影期工具结果淘汰标记；content 是 EvictionRecord dict
+    # （austere.core.context.eviction）。标记本身不进 LLM 投影。
+    EVICTION = "eviction"
 
 
 @dataclass
@@ -105,6 +108,18 @@ class HistoryStore:
         metadata: HistoryMetadata | None = None,
     ) -> str:
         return self.append_artifact_ref(artifact.to_ref(), metadata=metadata)
+
+    def append_eviction(self, content: dict, *, metadata: HistoryMetadata | None = None) -> str:
+        # content 的形状由 austere.core.context.eviction.EvictionRecord 定义；
+        # 这里保持 dict 以免 history_store 反向依赖 eviction 模块。
+        return self.append(
+            HistoryItem(
+                id=str(uuid.uuid4()),
+                kind=HistoryItemKind.EVICTION,
+                content=dict(content),
+                metadata=_metadata_or_default(metadata, "HistoryStore.append_eviction()"),
+            )
+        )
 
     def append_summary(self, text: str, *, metadata: HistoryMetadata | None = None) -> str:
         return self.append(

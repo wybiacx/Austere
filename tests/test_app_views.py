@@ -4,6 +4,7 @@ from pathlib import Path
 
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.views import (
+    ReplayEviction,
     build_messages_view,
     build_replay_view,
     build_resume_candidates_view,
@@ -13,6 +14,7 @@ from austere.app.views import (
     build_task_panel_view,
     build_tools_view,
 )
+from austere.core.context.eviction import EvictionRecord
 from austere.core.context.history_metadata import HistoryMetadata, node_metadata
 from austere.core.context.history_store import HistoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
@@ -79,6 +81,32 @@ def test_views_project_messages_and_summary(tmp_path):
     summary = build_summary_view(runtime.history)
     assert summary.has_summary is True
     assert summary.text == "older context"
+
+
+def test_views_render_eviction_markers(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    runtime.history.append_message(llm_from_dict({"role": "assistant", "content": "working on it"}))
+    record = EvictionRecord(floor_item_id="f1", reason="auto", evicted_count=2, tokens_saved=3500)
+    runtime.history.append_eviction(record.to_content())
+    runtime.history.append_eviction({"nonsense": True})  # 损坏标记不渲染
+
+    messages = build_messages_view(runtime.history)
+    assert [item.kind for item in messages.items] == ["message", "message", "eviction"]
+    assert "2 stale tool results" in messages.items[2].text
+    assert "3500 tokens saved" in messages.items[2].text
+
+    # 纯 history 回放
+    history_replay = build_replay_view(runtime.history)
+    history_evictions = [entry for entry in history_replay.entries if isinstance(entry, ReplayEviction)]
+    assert len(history_evictions) == 1
+    assert "context eviction" in history_evictions[0].text
+
+    # SQLite 恢复的语义回放(assistant 消息触发合成事件分支)
+    run_replay = build_replay_view(runtime.run)
+    assert run_replay.event_backed is True
+    run_evictions = [entry for entry in run_replay.entries if isinstance(entry, ReplayEviction)]
+    assert len(run_evictions) == 1
 
 
 def test_views_project_tools_runs_and_stats(tmp_path):

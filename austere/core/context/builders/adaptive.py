@@ -4,7 +4,14 @@ import json
 from dataclasses import replace
 
 from austere.core.context.builders.base import ContextBuilder
-from austere.core.context.history_store import HistoryItemKind, HistoryStore
+from austere.core.context.eviction import (
+    EVICTION_WATERMARK_RATIO,
+    EvictionRecord,
+    apply_evictions,
+    propose_eviction,
+    stub_token_saving,
+)
+from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
 from austere.core.context.token_counter import TokenCounter
 from austere.core.context.window import ContextWindow, TruncationReport
 from austere.core.llm.attachment_limits import MAX_IMAGE_ATTACHMENT_BYTES
@@ -133,6 +140,20 @@ def _strip_image_blocks(message: LLMMessage) -> LLMMessage:
     return replace(message, content=kept)
 
 
+def _current_turn_start_index(items: list[HistoryItem]) -> int:
+    """最后一条真实 user 消息的下标;该下标起豁免淘汰(当前 turn 的结果
+    必须保持原文)。范围内没有真实 user 消息时返回 0——全部豁免,
+    保守不淘汰(如 summary 落在 turn 中途之后)。"""
+    for index in range(len(items) - 1, -1, -1):
+        item = items[index]
+        if item.kind != HistoryItemKind.MESSAGE:
+            continue
+        message = item.content
+        if message.role == "user" and not item.metadata.runtime_reminder:
+            return index
+    return 0
+
+
 def _is_legal_llm_message(message: LLMMessage) -> bool:
     if message.role != "assistant":
         return True
@@ -241,19 +262,34 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         else:
             relevant_items = history.items()
 
+        # 已落地的 EVICTION 标记先生效:llm 投影与 compact flat transcript
+        # 共用同一淘汰后视图。
+        items = apply_evictions(list(relevant_items))
+
         if self._uses_flat_transcript():
             # Compact mode: dump history as flat text so the LLM reads it as data, not dialog
-            text = _flatten_items(relevant_items)
+            text = _flatten_items(items)
             if text:
                 messages.append(LLMMessage(role="user", content=[TextBlock(_fence_transcript(text))]))
         else:
-            messages.extend(_project_items(relevant_items))
+            messages.extend(_project_items(items))
 
         tokens = self._count(messages, self.llm_tools)
         truncated = 0
+        suggestion: EvictionRecord | None = None
+        final_tokens = tokens
         if self.token_budget > 0:
             budget_at = int(self.token_budget * self.compact_threshold)
-            truncated = max(tokens - budget_at, 0) if tokens > budget_at else 0
+            if tokens > budget_at:
+                # 第一级:先试算工具结果淘汰(零 LLM 成本)。overflow 按试算
+                # 淘汰后的总数计——淘汰足够则 gate 直接放行给 llm,不够才落
+                # 到全量 LLM 压缩。flat transcript 模式(compact 节点)只
+                # 应用已有标记,不再试算。
+                if not self._uses_flat_transcript():
+                    suggestion = self._propose_eviction(items, tokens, budget_at)
+                if suggestion is not None:
+                    final_tokens = tokens - suggestion.tokens_saved
+                truncated = max(final_tokens - budget_at, 0)
 
         return ContextWindow(
             llm_messages=messages,
@@ -261,11 +297,29 @@ class AdaptiveHistoryBuilder(ContextBuilder):
             estimated_tokens=tokens,
             truncation_report=TruncationReport(
                 original_tokens=tokens,
-                final_tokens=tokens,
+                final_tokens=final_tokens,
                 overflow_tokens=truncated,
                 strategy="adaptive",
+                eviction_suggestion=suggestion,
             ),
         )
+
+    def _propose_eviction(self, items: list[HistoryItem], tokens: int, budget_at: int) -> EvictionRecord | None:
+        if self.token_counter is None:
+            return None
+        # 淘汰到滞后水位而非 trigger 本身,避免"刚淘汰又撞线"的每 turn
+        # 前缀突变;候选豁免当前 turn(最后一条真实 user 消息起)。
+        return propose_eviction(
+            items,
+            saving_for=self._eviction_saving,
+            current_tokens=tokens,
+            target_tokens=int(budget_at * EVICTION_WATERMARK_RATIO),
+            exempt_from_index=_current_turn_start_index(items),
+            reason="auto",
+        )
+
+    def _eviction_saving(self, item: HistoryItem) -> int:
+        return stub_token_saving(item, self._count)
 
     def _count(self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None) -> int:
         if self.token_counter is None:
