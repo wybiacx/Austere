@@ -43,6 +43,8 @@ from austere.core.runtime.interrupts import InterruptStateKey
 from austere.core.runtime.run import Run
 from austere.core.runtime.step import Step, StepOutput
 from austere.core.tools.contracts.call import ToolCall
+from austere.core.tools.contracts.observation import ToolObservation
+from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.providers.local import LocalToolProvider
 from tests.llm_helpers import llm_from_dict, llm_text
@@ -703,6 +705,282 @@ async def test_manual_compact_transcript_uses_attachment_summary_not_payload(tmp
     assert "cG5nIGJ5dGVz" not in llm.transcripts[0]
 
 
+# ── /compact 分级(第一级工具结果淘汰) ────────────────────────────────────────
+
+
+def _stale_tool_observation(text: str) -> ToolObservation:
+    return ToolObservation(
+        tool_call_id="call-stale",
+        tool_name="bash",
+        arguments={"command": "cat big.log"},
+        result=ToolResult(status="ok", text=text),
+    )
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_skips_llm_when_eviction_is_enough(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.token_budget = 20000
+    runtime.compact_threshold = 0.5
+    llm = CompactOnlyLLM()
+    _install_compact_llm(runtime, llm)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "task one"}))
+    runtime.history.append_tool_observation(_stale_tool_observation("beta " * 15000))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "task two"}))
+
+    result = await _session(runtime).compact()
+
+    assert result.status == "ok"
+    assert "LLM compaction skipped" in result.message
+    assert llm.modes == []  # 没有任何 LLM 调用
+    markers = list(runtime.history.items(kind=HistoryItemKind.EVICTION))
+    assert len(markers) == 1
+    assert not list(runtime.history.items(kind=HistoryItemKind.SUMMARY))
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_runs_llm_on_evicted_view_when_still_over_trigger(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.token_budget = 20000
+    runtime.compact_threshold = 0.5
+    llm = CompactOnlyLLM()
+    _install_compact_llm(runtime, llm)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "alpha " * 15000}))  # 不可淘汰
+    runtime.history.append_tool_observation(_stale_tool_observation("beta " * 15000))
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "task two"}))
+
+    result = await _session(runtime).compact()
+
+    assert result.status == "ok"
+    assert "then compacted" in result.message
+    assert llm.modes == ["compact"]
+    # flat transcript 用淘汰后视图
+    assert "[tool result evicted from context]" in llm.transcripts[0]
+    assert "beta beta" not in llm.transcripts[0]
+    assert len(list(runtime.history.items(kind=HistoryItemKind.EVICTION))) == 1
+    assert len(list(runtime.history.items(kind=HistoryItemKind.SUMMARY))) == 1
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_reports_nothing_to_do_on_small_context(tmp_path):
+    runtime = _runtime(tmp_path)
+    llm = CompactOnlyLLM()
+    _install_compact_llm(runtime, llm)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "tiny conversation"}))
+
+    result = await _session(runtime).compact()
+
+    assert result.status == "ok"
+    assert "nothing to compact" in result.message
+    assert llm.modes == []
+    assert not list(runtime.history.items(kind=HistoryItemKind.EVICTION))
+    assert not list(runtime.history.items(kind=HistoryItemKind.SUMMARY))
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_skip_path_still_cancels_pending_tools(tmp_path):
+    """skip 路径也是用户输入边界:被中断 turn 的 pending 工具调用必须取消,
+    不能活过一次"成功"的 /compact 再被裸 /resume 真正执行。"""
+    from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
+
+    runtime = _runtime(tmp_path)
+    runtime.history.append_message(
+        llm_from_dict(
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "echo", "arguments": '{"text": "pending"}'},
+                    }
+                ],
+            }
+        )
+    )
+    runtime.run.state.pending_tool_calls = [ToolCall(id="call_1", name="echo", arguments='{"text": "pending"}')]
+    runtime.run.state.current_node = "tools"
+    runtime.run.state.data[COMPACT_COMPLETED_KEY] = True
+    runtime.force_compact = True
+    llm = CompactOnlyLLM()
+    _install_compact_llm(runtime, llm)
+
+    result = await _session(runtime).compact()
+
+    assert result.status == "ok"
+    assert llm.modes == []  # 小上下文 → skip 路径,无 LLM 调用
+    assert runtime.run.state.pending_tool_calls == []
+    observations = list(runtime.history.items(kind=HistoryItemKind.TOOL_RESULT))
+    assert len(observations) == 1
+    assert observations[0].content.result.status == "denied"
+    assert "manual /compact" in observations[0].content.result.text
+    # 被裁的 turn 不可再 resume,/resume 不会执行已取消的调用
+    assert runtime.can_resume() is False
+    # 陈旧压缩标志按 /compact 的既有约定重置
+    assert COMPACT_COMPLETED_KEY not in runtime.run.state.data
+    assert runtime.force_compact is False
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_skip_path_consumes_interrupted_execution_position(tmp_path):
+    """无 pending 但停在可恢复非 human 节点:skip 路径同样消费执行位置,
+    裸 /resume 不会继续用户以为已被 /compact 替代的旧轮次。"""
+    runtime = _runtime(tmp_path)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "small task"}))
+    runtime.run.state.current_node = "llm"  # Ctrl+C 停在 llm,无 pending
+    runtime.run.state.data[InterruptStateKey.CANCEL_REASON.value] = "user pressed Ctrl+C"
+    llm = CompactOnlyLLM()
+    _install_compact_llm(runtime, llm)
+
+    result = await _session(runtime).compact()
+
+    assert result.status == "ok"
+    assert llm.modes == []
+    # 终态与图路径统一:human 等待,/runs 显示 waiting,不可 resume
+    assert runtime.run.state.current_node == "human"
+    assert is_waiting_for_human(runtime.run.state) is True
+    assert runtime.can_resume() is False
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_skip_path_clears_stale_manual_compact_resume_graph(tmp_path):
+    """被中断的 manual compact 留下的 resume graph 指针也被消费:
+    否则 /resume 会去跑一次刚被告知已跳过的全量压缩。"""
+    runtime = _runtime(tmp_path)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "small task"}))
+    runtime.run.state.current_node = "compact"
+    runtime.run.state.data[RESUME_GRAPH_KEY] = MANUAL_COMPACT_GRAPH
+    llm = CompactOnlyLLM()
+    _install_compact_llm(runtime, llm)
+
+    result = await _session(runtime).compact()
+
+    assert result.status == "ok"
+    assert llm.modes == []
+    assert runtime.run.state.current_node == "human"
+    assert is_waiting_for_human(runtime.run.state) is True
+    assert RESUME_GRAPH_KEY not in runtime.run.state.data
+    assert runtime.can_resume() is False
+
+
+@pytest.mark.asyncio
+async def test_compact_blocked_while_run_active_leaves_state_untouched(tmp_path):
+    """第一级也在 _run_turn 的并发守卫之内:一次运行进行中的 /compact
+    必须先被 blocked,不能先作废在跑 turn 的 pending 与执行位置。"""
+    runtime = _runtime(tmp_path)
+    runtime.run.state.pending_tool_calls = [ToolCall(id="call_1", name="echo", arguments="{}")]
+    runtime.run.state.current_node = "tools"
+    session = _session(runtime)
+
+    async def never_finishes():
+        await asyncio.sleep(30)
+
+    task = asyncio.create_task(never_finishes())
+    session._active_task = task
+    try:
+        result = await session.compact()
+    finally:
+        task.cancel()
+
+    assert result.status == "blocked"
+    assert runtime.run.state.pending_tool_calls  # 未被作废
+    assert runtime.run.state.current_node == "tools"
+    assert not list(runtime.history.items(kind=HistoryItemKind.EVICTION))
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_force_bypasses_tiering(tmp_path):
+    """/compact force:跳过分级,预算内也直接全量 LLM 压缩(旧语义直通)。"""
+    runtime = _runtime(tmp_path)  # 默认预算,小上下文本会走 skip 路径
+    llm = CompactOnlyLLM()
+    _install_compact_llm(runtime, llm)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "tiny conversation"}))
+
+    result = await _session(runtime).compact(force=True)
+
+    assert result.status == "ok"
+    assert result.message == "conversation compacted."
+    assert llm.modes == ["compact"]
+    assert not list(runtime.history.items(kind=HistoryItemKind.EVICTION))
+    assert len(list(runtime.history.items(kind=HistoryItemKind.SUMMARY))) == 1
+
+
+@pytest.mark.asyncio
+async def test_compact_force_command_parses_and_runs_full_compaction(tmp_path):
+    runtime = _runtime(tmp_path)
+    llm = CompactOnlyLLM()
+    _install_compact_llm(runtime, llm)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "tiny conversation"}))
+    frontend = RecordingReplUI()
+
+    await _handle_command("/compact force", runtime, frontend)
+
+    assert llm.modes == ["compact"]
+    assert "conversation compacted." in frontend.info_messages
+
+
+@pytest.mark.asyncio
+async def test_compact_rejects_unknown_argument(tmp_path):
+    runtime = _runtime(tmp_path)
+    llm = CompactOnlyLLM()
+    _install_compact_llm(runtime, llm)
+    frontend = RecordingReplUI()
+
+    await _handle_command("/compact hard", runtime, frontend)
+
+    assert any("usage: /compact" in message for message in frontend.error_messages)
+    assert llm.modes == []
+
+
+def test_manual_compact_input_boundary_reports_state_changes(tmp_path):
+    """边界清理弹掉的持久化标志要能触发 skip 路径的 checkpoint。"""
+    from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
+
+    runtime = _runtime(tmp_path)
+    assert runtime._manual_compact_input_boundary() is False
+    runtime.run.state.data[COMPACT_COMPLETED_KEY] = True
+    assert runtime._manual_compact_input_boundary() is True
+    assert COMPACT_COMPLETED_KEY not in runtime.run.state.data
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_skip_path_preserves_waiting_human_state(tmp_path):
+    """常见场景(运行停在 human 等输入)下 skip 路径不动运行状态:
+    终态与全量压缩跑完后一致,仍在 human 等待。"""
+    runtime = _runtime(tmp_path)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "tiny conversation"}))
+    runtime.run.state.current_node = "human"
+    runtime.run.state.data[HumanStateKey.AWAITING_HUMAN.value] = True
+    llm = CompactOnlyLLM()
+    _install_compact_llm(runtime, llm)
+
+    result = await _session(runtime).compact()
+
+    assert result.status == "ok"
+    assert llm.modes == []
+    assert runtime.run.state.current_node == "human"
+    assert is_waiting_for_human(runtime.run.state) is True
+
+
+@pytest.mark.asyncio
+async def test_manual_compact_zero_budget_keeps_legacy_full_compaction(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.token_budget = 0  # 计数关闭:分级不可用,保持旧行为
+    llm = CompactOnlyLLM()
+    _install_compact_llm(runtime, llm)
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "tiny conversation"}))
+    runtime.history.append_tool_observation(_stale_tool_observation("beta " * 15000))
+
+    result = await _session(runtime).compact()
+
+    assert result.status == "ok"
+    assert result.message == "conversation compacted."
+    assert llm.modes == ["compact"]
+    assert not list(runtime.history.items(kind=HistoryItemKind.EVICTION))
+    assert len(list(runtime.history.items(kind=HistoryItemKind.SUMMARY))) == 1
+
+
 @pytest.mark.asyncio
 async def test_checkpoints_command_lists_current_run_checkpoints(tmp_path):
     runtime = _runtime(tmp_path)
@@ -942,6 +1220,9 @@ async def test_rollback_all_blocks_conflicts_but_conversation_only_applies(tmp_p
 @pytest.mark.asyncio
 async def test_compact_command_runs_immediately_and_waits_for_human(tmp_path):
     runtime = _runtime(tmp_path)
+    # 计数关闭 → 分级不可用,小上下文也直接跑全量压缩(旧语义);
+    # 这里验证的是 compact 图本身的行为,分级判定有自己的测试。
+    runtime.token_budget = 0
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "existing request"}))
     llm = CompactOnlyLLM("manual compacted")
     _install_compact_llm(runtime, llm)
@@ -967,6 +1248,7 @@ async def test_manual_compact_completion_flag_cleared_by_next_user_turn(tmp_path
     from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
 
     runtime = _runtime(tmp_path)
+    runtime.token_budget = 0  # 关闭分级,保证 compact 图实际运行
     runtime.history.append_message(llm_from_dict({"role": "user", "content": "existing request"}))
     _install_compact_llm(runtime, CompactOnlyLLM("manual compacted"))
 
@@ -987,7 +1269,7 @@ async def test_compact_command_stop_does_not_print_compacted(tmp_path, monkeypat
     started = asyncio.Event()
     frontend = StopReplUI(started)
 
-    async def fake_manual_compact(self):
+    async def fake_manual_compact(self, *, force=False):
         assert self.runtime is runtime
         self._active_task = asyncio.current_task()
         started.set()

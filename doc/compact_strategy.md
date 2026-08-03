@@ -95,14 +95,14 @@ tiktoken 只做冷启动和增量。顺带解决 gate/llm 每次 build 全量重
 
 | # | 改进 | 状态 |
 |---|------|------|
-| 2 | 工具结果淘汰(microcompaction) | 设计定稿,待实现 |
+| 2 | 工具结果淘汰(microcompaction) | 已实现(2026-08,`austere/core/context/eviction.py`) |
 | 1 | 保留近期原文尾部 | 未开始 |
 | 3 | 旧 summary 并入 fence | 未开始 |
 | 4 | compact 独立模型入口 | 未开始 |
 | 5 | 实测 usage 触发信号 | 未开始 |
-| 6 | 小项若干 | 未开始 |
+| 6 | 小项若干 | 默认值三处不一致已修(统一 0.9);其余未开始 |
 
-## 工具结果淘汰设计(设计定稿,待实现)
+## 工具结果淘汰设计(已实现)
 
 讨论中已确认的决策(按讨论顺序):
 
@@ -121,6 +121,8 @@ tiktoken 只做冷启动和增量。顺带解决 gate/llm 每次 build 全量重
    无当前 turn 豁免——与全量压缩的覆盖范围一致);淘汰后仍 > trigger 才跑 LLM
    压缩,否则报告战果、跳过 LLM(上下文很小时提示无可压缩)。
    `token_budget = 0`(计数关闭)时分级不可用,保持旧的直接全量压缩行为。
+   实现附注:`/compact force` 跳过分级判定直通全量 LLM 压缩,保留旧语义的
+   显式入口(预算内主动把历史浓缩成 summary 的场景)。
 5. **淘汰记录进 history,而非 RunState.data**(compact 本就属于交互历史:第二级的
    SUMMARY item 就是先例)。新 `HistoryItemKind.EVICTION` 标记追加在 history
    末尾,content 携带 `{floor_item_id, reason: auto|manual, evicted_count,

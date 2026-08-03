@@ -75,7 +75,7 @@ def print_help() -> None:
         ("Alt+V / Ctrl+V", "paste the system clipboard (use Alt+V in Windows Terminal)"),
         ("/clear", "clear conversation"),
         ("/stats", "run / step / token stats"),
-        ("/compact", "force compact next turn"),
+        ("/compact", "compact context in tiers ('/compact force' always summarizes)"),
         ("/summary", "print latest summary"),
         ("@planner <task>, /plan <task>", "enter plan mode (persists across turns); bare /plan exits"),
         ("/tools", "list available tools"),

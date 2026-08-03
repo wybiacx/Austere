@@ -95,7 +95,7 @@ uv run --project path/to/Austere austere
 | `/clear` | 清空对话，开新 run |
 | `/attach <path>` | 暂存一张图片附件，随下一条普通输入或 `/plan` 发送；输入框内 `Alt+V` / `Ctrl+V` 可直接读取系统剪贴板 |
 | `/stats` | 当前 run / step / token 统计 |
-| `/compact` | 下一轮强制 compact（`SummarizeNode` 压缩历史） |
+| `/compact` | 分级压缩：先淘汰陈旧大工具结果，仍超阈值才用 LLM 全量压缩（预算内则报告后跳过）；`/compact force` 跳过分级直接全量压缩 |
 | `/summary` | 打印最近一次 summary |
 | `@planner <task>`, `/plan <task>` | 进入持久 plan mode（跨轮生效），计划起草在本会话的 `austere://plans/<name>.md`，必要时通过 `ask_user_question` 请求决策，经 `exit_plan_mode` 审批后执行；裸 `/plan` 退出 |
 | `/tools` | 列出可用工具 |
