@@ -1,4 +1,4 @@
-"""Windows command guards: blocklist, tokenizer, path checks, remove-target checks.
+"""Windows command guards: blocklist, tokenizer, remove-target checks.
 
 Pure functions of (command, roots) with no ContextVar state. Filesystem
 touchpoints go through a `PathOps` bundle the facade builds per call from its
@@ -13,7 +13,6 @@ import os
 import re
 from collections.abc import Callable
 from typing import NamedTuple
-from urllib.parse import unquote, urlparse
 
 
 class PathOps(NamedTuple):
@@ -57,17 +56,12 @@ def _blocked_pattern(pattern: str) -> str:
 
 
 _HARD_RED_LINE_RE = re.compile("|".join(_blocked_pattern(item) for item in _HARD_RED_LINE), re.IGNORECASE)
-_WINDOWS_ABS_PATH_RE = re.compile(
-    r"(?<![\w.-])(?:[A-Za-z]:[\\/][^\s'\"`;|&<>()]+|\\\\[^\s'\"`;|&<>()]+\\[^\s'\"`;|&<>()]+(?:\\[^\s'\"`;|&<>()]+)*)"
-)
-_HTTP_URL_RE = re.compile(r"https?://[^\s'\"`;|&<>()]+", re.IGNORECASE)
 _TOKEN_RE = re.compile(r'"([^"]*)"|\'([^\']*)\'|(\S+)')
 _SHELL_SEPARATORS = {"&", "&&", "|", "||", ";"}
 _COMMAND_WRAPPERS = {"call", "cmd", "command", "exec", "nohup", "start"}
 _REDIRECT_OPERATORS = {"<", ">", ">>", "2>", "2>>", "1>", "1>>"}
 _FD_REDIRECT_RE = re.compile(r"^(?:\d*)[<>]&-?$|^(?:\d*)[<>]&\d+$")
 _ATTACHED_REDIRECT_RE = re.compile(r"^(?:\d*)(?:>>?|<)(.+)$")
-_SAFE_DEVICE_NAMES = {"nul"}
 
 
 def _strip_extended_path_prefix(path: str) -> str:
@@ -88,15 +82,6 @@ def _path_lexists_default(path: str) -> bool:
 
 def _normalize_workspace_paths(paths: list[str]) -> list[str]:
     return [ntpath.realpath(ntpath.abspath(ntpath.expanduser(path))) for path in paths]
-
-
-def _is_inside(path: str, root: str, ops: PathOps) -> bool:
-    path_real = ops.canonical(path)
-    root_real = ops.canonical(root)
-    try:
-        return ntpath.commonpath([path_real, root_real]) == root_real
-    except ValueError:
-        return False
 
 
 def _check_blocked(command: str) -> None:
@@ -133,11 +118,6 @@ def _tokenize(command: str) -> list[str]:
     return tokens
 
 
-def _is_drive_relative(token: str) -> bool:
-    drive, tail = ntpath.splitdrive(token)
-    return bool(drive and tail and not ntpath.isabs(token))
-
-
 def _normalize_command_name(token: str) -> str:
     command_name = ntpath.basename(token).lower()
     # Strip the executable launcher extensions (PATHEXT) so blocklist
@@ -160,78 +140,6 @@ def _is_command_wrapper(token: str) -> bool:
     return _normalize_command_name(token) in _COMMAND_WRAPPERS
 
 
-def _is_http_url_token(token: str) -> bool:
-    return bool(_HTTP_URL_RE.fullmatch(token))
-
-
-def _is_safe_device_token(token: str) -> bool:
-    return token.lower().rstrip(":") in _SAFE_DEVICE_NAMES
-
-
-def _check_environment_expansion(token: str) -> None:
-    # Legacy path-checker behavior: static path analysis cannot resolve runtime
-    # expansion. The execution entrypoint no longer calls this workspace path
-    # guard.
-    if not (re.search(r"%[^%]+%", token) or "$env:" in token.lower()):
-        return
-    raise ValueError(f"environment-variable path expansion is not allowed: {token}")
-
-
-def _check_path_shape(token: str) -> None:
-    if _is_drive_relative(token):
-        raise ValueError(f"drive-relative paths are not allowed: {token}")
-
-    parts = [part for part in re.split(r"[\\/]+", token) if part]
-    if ".." in parts:
-        raise ValueError(f"parent-directory traversal is not allowed: {token}")
-
-
-def _is_lexically_inside(path: str, root: str) -> bool:
-    path_abs = ntpath.abspath(ntpath.expanduser(_strip_extended_path_prefix(path)))
-    root_abs = ntpath.abspath(ntpath.expanduser(_strip_extended_path_prefix(root)))
-    try:
-        return ntpath.commonpath([ntpath.normcase(path_abs), ntpath.normcase(root_abs)]) == ntpath.normcase(root_abs)
-    except ValueError:
-        return False
-
-
-def _check_absolute_path(token: str, roots: list[str], ops: PathOps, *, allow_host_command: bool = False) -> None:
-    if _is_safe_device_token(token):
-        return
-    if allow_host_command:
-        return
-    if ntpath.isabs(token) and not any(_is_inside(token, root, ops) for root in roots):
-        raise ValueError(f"path is outside allowed workspace: {token}")
-
-
-def _file_url_path(token: str) -> str | None:
-    parsed = urlparse(token)
-    if parsed.scheme.lower() != "file":
-        return None
-
-    path = unquote(parsed.path)
-    if re.match(r"^/[A-Za-z]:[\\/]", path):
-        path = path[1:]
-    if parsed.netloc and parsed.netloc.lower() != "localhost":
-        return r"\\" + parsed.netloc + path.replace("/", "\\")
-    return path
-
-
-def _check_file_url(token: str, roots: list[str], ops: PathOps) -> bool:
-    path = _file_url_path(token)
-    if path is None:
-        return False
-    if not path:
-        raise ValueError(f"file URL path is empty: {token}")
-    _check_strict_path_token(path, roots, ops)
-    return True
-
-
-def _check_embedded_absolute_paths(token: str, roots: list[str], ops: PathOps) -> None:
-    for match in _WINDOWS_ABS_PATH_RE.finditer(token):
-        _check_absolute_path(match.group(0), roots, ops)
-
-
 def _is_fd_redirect(token: str) -> bool:
     return bool(_FD_REDIRECT_RE.fullmatch(token))
 
@@ -246,83 +154,6 @@ def _attached_redirect_target(token: str) -> str | None:
     if target.startswith("&") and (target[1:].isdigit() or target == "&-"):
         return None
     return target
-
-
-def _check_command_token(token: str, roots: list[str], ops: PathOps) -> None:
-    if _is_http_url_token(token) or _is_safe_device_token(token):
-        return
-    if _check_file_url(token, roots, ops):
-        return
-
-    _check_environment_expansion(token)
-    _check_path_shape(token)
-
-    if ntpath.isabs(token):
-        _check_absolute_path(token, roots, ops, allow_host_command=True)
-        return
-
-    _check_embedded_absolute_paths(token, roots, ops)
-
-    pathish = "\\" in token or "/" in token or bool(ntpath.splitdrive(token)[0])
-    if pathish:
-        candidate = ntpath.join(roots[0], token)
-        if not any(_is_lexically_inside(candidate, root) for root in roots):
-            raise ValueError(f"path is outside allowed workspace: {token}")
-
-
-def _check_strict_path_token(token: str, roots: list[str], ops: PathOps) -> None:
-    if token in _SHELL_SEPARATORS:
-        return
-    if _is_slash_option(token):
-        return
-    if _is_http_url_token(token) or _is_safe_device_token(token):
-        return
-    if _check_file_url(token, roots, ops):
-        return
-
-    _check_environment_expansion(token)
-    _check_path_shape(token)
-    if token.startswith("-"):
-        _check_embedded_absolute_paths(token, roots, ops)
-        return
-
-    if ntpath.isabs(token):
-        _check_absolute_path(token, roots, ops)
-        return
-
-    _check_existing_relative_path(token, roots, ops)
-
-
-def _check_existing_relative_path(token: str, roots: list[str], ops: PathOps) -> None:
-    if token in _SHELL_SEPARATORS:
-        return
-    if token.startswith("-") or _is_slash_option(token):
-        return
-    if _is_http_url_token(token):
-        return
-    if any(char in token for char in "%$<>`"):
-        return
-    if _is_drive_relative(token):
-        raise ValueError(f"drive-relative paths are not allowed: {token}")
-
-    pathish = "\\" in token or "/" in token or bool(ntpath.splitdrive(token)[0])
-    if not pathish or ntpath.isabs(token):
-        return
-
-    candidate = ntpath.join(roots[0], token)
-    if ops.lexists(candidate):
-        if not any(_is_inside(candidate, root, ops) for root in roots):
-            raise ValueError(f"path is outside allowed workspace: {token}")
-        return
-
-    parent = ntpath.dirname(candidate) or roots[0]
-    while parent and not ops.lexists(parent):
-        next_parent = ntpath.dirname(parent)
-        if next_parent == parent:
-            break
-        parent = next_parent
-    if parent and ops.lexists(parent) and not any(_is_inside(parent, root, ops) for root in roots):
-        raise ValueError(f"path is outside allowed workspace: {token}")
 
 
 def _iter_token_roles(tokens: list[str]):
@@ -367,17 +198,6 @@ def _iter_token_roles(tokens: list[str]):
             yield "command", token
             continue
         yield "argument", token
-
-
-def _check_paths(command: str, roots: list[str], ops: PathOps) -> None:
-    tokens = _tokenize(command)
-    for role, token in _iter_token_roles(tokens):
-        if role in {"non_path", "fd_redirect"}:
-            continue
-        if role == "command":
-            _check_command_token(token, roots, ops)
-            continue
-        _check_strict_path_token(token, roots, ops)
 
 
 def _is_remove_command(token: str) -> bool:

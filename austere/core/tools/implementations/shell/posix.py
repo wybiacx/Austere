@@ -53,9 +53,6 @@ from austere.core.tools.implementations.shell.guard_posix import (
     _check_blocked as _check_blocked,
 )
 from austere.core.tools.implementations.shell.guard_posix import (
-    _check_paths as _check_paths,
-)
-from austere.core.tools.implementations.shell.guard_posix import (
     _check_rm_targets as _check_rm_targets,
 )
 from austere.core.tools.implementations.shell.runner import (

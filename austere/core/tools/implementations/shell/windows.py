@@ -43,9 +43,6 @@ from austere.core.tools.implementations.shell.guard_windows import (
     _check_blocked as _check_blocked,
 )
 from austere.core.tools.implementations.shell.guard_windows import (
-    _check_paths as _guard_check_paths,
-)
-from austere.core.tools.implementations.shell.guard_windows import (
     _check_remove_targets as _guard_check_remove_targets,
 )
 from austere.core.tools.implementations.shell.runner import (
@@ -243,10 +240,6 @@ _path_lexists = _path_lexists_default
 def _path_ops() -> PathOps:
     # Built per call so monkeypatched _canonical/_path_lexists take effect.
     return PathOps(canonical=_canonical, lexists=_path_lexists)
-
-
-def _check_paths(command: str, roots: list[str]) -> None:
-    _guard_check_paths(command, roots, _path_ops())
 
 
 def _check_remove_targets(command: str, roots: list[str]) -> None:
