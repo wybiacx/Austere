@@ -153,7 +153,9 @@ class AgentRuntimeV2:
     mcp_workspace: list[str] | None = None
     max_auto_steps: int | None = None
     token_budget: int = 200000
-    compact_threshold: float = 0.8
+    # Matches app.config.DEFAULT_COMPACT_THRESHOLD (the CLI always resolves and
+    # passes an explicit value; this default covers direct embedding).
+    compact_threshold: float = 0.9
     force_compact: bool = False
     minimal_env: bool = False
     env_allow: list[str] = field(default_factory=list)

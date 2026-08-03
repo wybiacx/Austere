@@ -27,7 +27,7 @@ class PolicyContextBuilder(ContextBuilder):
         *,
         token_counter: TokenCounter | None = None,
         token_budget: int = 0,
-        compact_threshold: float = 0.8,
+        compact_threshold: float = 0.9,
     ):
         self._build_messages = build_messages
         self._build_tools = build_tools

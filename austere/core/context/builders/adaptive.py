@@ -203,8 +203,9 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         # Provider-neutral tool schemas are injected into ContextWindow.llm_tools.
         token_counter: TokenCounter | None = None,
         # Token 计数器，None 时不计数（estimated_tokens 为 0，不会触发 auto-compact）。
-        compact_threshold: float = 0.8,
-        # 触发 compact 的阈值比例。estimated_tokens 使用 context 成本计数：图片按封顶估算
+        compact_threshold: float = 0.9,
+        # 触发 compact 的阈值比例（默认与 app 层 DEFAULT_COMPACT_THRESHOLD 一致）。
+        # estimated_tokens 使用 context 成本计数：图片按封顶估算
         # （min(IMAGE_CONTEXT_TOKEN_CAP, payload 推算)）计入，而非 base64 体积；
         # 当 estimated_tokens > token_budget * compact_threshold 时，TruncationReport.overflow_tokens
         # > 0，route 函数据此路由到 compact 节点。
