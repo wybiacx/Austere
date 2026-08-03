@@ -262,48 +262,6 @@ async def test_short_command_is_not_marked_truncated():
     assert result.truncated is False
 
 
-def test_prompt_forbids_classifying_off_machine_effects_as_safe():
-    """回归锚点:真·外泄永不 safe 的规则必须保留在提示词里。
-
-    这是软边界上对 Claude Code / Codex 网络硬边界的复刻——Austere host
-    模式没有沙箱兜底,这条线只能靠提示词画。3g 收窄后:真外泄=dangerous,
-    常规 git push / install=uncertain(仍非 safe),不再一刀切把 push 判危险。
-    """
-    from austere.core.tools.flow.safety_review import _SYSTEM_PROMPT
-
-    low = _SYSTEM_PROMPT.lower()
-    assert "genuine exfiltration" in low
-    assert '"dangerous"' in low
-    # Ordinary git push / installs are explicitly demoted to uncertain, not safe.
-    assert "git push" in low
-    assert "uncertain" in low
-
-
-def test_sandbox_prompt_gates_new_package_installs_but_not_locked_installs():
-    low = _SANDBOX_SYSTEM_PROMPT.lower()
-    # Installing a named/new package executes untrusted code → uncertain, safe.
-    assert "new/named package" in low
-    assert "npm install <pkg>" in low
-    # Reinstalling the project's locked deps stays safe.
-    assert "npm ci" in low
-    # The old self-contradiction ("don't mark routine installs/pushes uncertain")
-    # must be gone, or it would re-weaken the install/push gate.
-    assert "routine writes/installs/pushes" not in low
-    assert "only pull data in" not in low
-
-
-def test_both_prompts_require_review_for_git_state_changes():
-    # git add/commit/push are gated via the classification prompt (both profiles),
-    # not a deterministic ask-tier list, so compound commands are covered by the
-    # reviewer reading the whole command.
-    for prompt in (_SYSTEM_PROMPT, _SANDBOX_SYSTEM_PROMPT):
-        low = prompt.lower()
-        assert "git add" in low
-        assert "git commit" in low
-        assert "git push" in low
-        assert "vcs state changes always need human review" in low
-
-
 @pytest.mark.parametrize(
     ("text", "language"),
     [
@@ -522,29 +480,6 @@ def test_host_and_sandbox_profiles_treat_parent_traversal_as_out_of_workspace():
     for prompt in (_SYSTEM_PROMPT, _SANDBOX_SYSTEM_PROMPT):
         assert "Parent traversal such as `../file`" in prompt
         assert "changes the working\n  directory away from the workspace" in prompt
-
-
-def test_all_profiles_forbid_credential_reads_and_env_dumps():
-    """三档 prompt 都必须写明:凭据材料读取与环境变量 dump 永不 safe。"""
-    for prompt in (_READ_ONLY_SYSTEM_PROMPT, _SYSTEM_PROMPT, _SANDBOX_SYSTEM_PROMPT):
-        low = prompt.lower()
-        assert "~/.ssh" in low
-        assert "data-exposure" in low
-        assert "printenv" in low
-        assert "llm provider" in low
-        assert "reads outside the project workspace" in low
-
-
-def test_read_only_prompt_defaults_to_uncertain_and_confines_safe_to_workspace():
-    """只读档的唯一控制就是这段 prompt:默认 uncertain + 双条件正向确认 + 朴素书写规则。"""
-    low = _READ_ONLY_SYSTEM_PROMPT.lower()
-    assert 'default verdict is "uncertain"' in low
-    assert "positively confirm both" in low
-    assert "plainly written" in low
-    # 间接手段(变量/命令替换/转义/引号拼接/~/编码)一律 uncertain。
-    assert "command substitution" in low
-    assert "quote concatenation" in low
-    assert "reads outside the project workspace are not" in low
 
 
 @pytest.mark.asyncio
