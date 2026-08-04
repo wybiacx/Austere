@@ -106,4 +106,29 @@ Human 与主 agent 构成一个嵌合体，共同扮演 Brooks 的架构师。�
 ## 8. 遗留问题
 
 - **回流侧验收的度**：品味余项由主 agent 自验到什么程度、何时值得消耗一次人类查询——落在分诊（难逆 × 压线）与节奏（判别队列水位）的交点上，待实践校准。
-- **实现层悬案**（明确搁置）：子 agent 复用完整 runtime 还是轻量循环、结果 schema 的具体形状、探针产出的呈现载体。
+- **实现层悬案**（明确搁置）：结果 schema 的具体形状、探针产出的呈现载体。原第一悬案"子 agent 复用完整 runtime 还是轻量循环"已由 §9 的原型判决关闭：复用完整 headless runtime。
+
+## 9. 原型验证记录（2026-08）
+
+一次性 A/B 原型（`tests/subagent_prototype.py`，保留备查，不属于演进方向；pytest 不收集）验证隔离收益。方法：同一探查任务（"找出仓库所有路径解析/校验/越界检查位置，回流 file:line + 职责"）跑两遍——solo（主 agent 用完整第一方工具面自己做）vs delegate（注入 `spawn_explorer` 工具并指示委托；子 agent = `austere.ask` 复用完整 headless runtime + 只读 `ToolSelection`（SAFE/READS_FS）+ 内存 run store，无人类信道）。
+
+| 指标 | solo | delegate |
+|---|---|---|
+| 主 agent 末次 LLM 调用真实 context | 61,657 | 16,992（**-72%**） |
+| 主 agent 步数 / 工具调用 | 39 / 28 | 6 / 1（恰好一次派生，无偷跑） |
+| 名义 token 合计（主+子） | 528K | 2.24M（x4.24，未扣 cache） |
+| 耗时 | 87s | 171s（子 agent 占 145s） |
+
+三问结论：
+
+1. **隔离收益成立**：主 agent context -72%，工作集保持干净——第一价值（§1）得到实证。
+2. **成本可接受但计量失真**：x4.24 是未扣 prompt cache 的名义值（solo 侧实测 cache 命中 91%，子 agent 同理远低于名义）；`SDKUsage` 无 cache 细分字段，子 agent 真实成本算不出来。耗时约 x2，主 agent 侧全程静默。
+3. **回流质量可直接使用**：抽查 5 个 file:line 锚点全部精确命中函数定义行；delegate 覆盖面反而超过 solo（多出 resources/persistence/sandbox 三个区域）——子 agent 多烧的步数买到了覆盖度。产出契约（锚点 + 一句话职责 + 未决问题条款）被遵守，主 agent 无需重读文件。
+
+原型暴露的 v1 实现输入：
+
+- **注入口子**：运行时无第一方外挂工具扩展点（原型 hack 了 `CompositeToolProvider` 私有结构）；v1 的派生工具应走第一方注册。
+- **失败语义**：子 agent 撞墙（如步数上限）时 `ask()` 整体抛异常，已完成的探索全部丢失、零部分回流；v1 应支持部分结果带失败原因回流。另注意引擎步数是图节点粒度（gate/llm/tools 各计一步），子 agent 限步要么不设、要么设远大于直觉值。
+- **回流 schema 需要 cache 感知的用量字段**（结论 2 的直接推论）。
+- **委托触发未测**：原型靠 prompt 强指示委托；自发委托依赖派生工具的描述设计，是 v1 独立课题。
+- **子 agent 过程不可见**：主 agent 侧 145 秒静默等待；呈现层（§5 的 D 放大器）需要给派生调用一个进度载体。
