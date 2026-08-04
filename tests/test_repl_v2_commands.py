@@ -1981,6 +1981,35 @@ async def test_repl_submission_outranks_pending_wake(tmp_path, monkeypatch):
     assert frontend.wake_notes == []
 
 
+class InterruptingWakeReplUI(RecordingReplUI):
+    """Ctrl+C at the idle prompt while the wake race is armed."""
+
+    supports_background_wake = True
+
+    def begin_wake_turn_display(self, note: str) -> None:
+        return None
+
+    def end_wake_turn_display(self) -> None:
+        return None
+
+    async def read_submission(self, *, allow_rollback_shortcut: bool = False) -> PromptSubmission:
+        raise KeyboardInterrupt
+
+
+@pytest.mark.asyncio
+async def test_repl_idle_interrupt_exits_through_the_wake_race(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [])  # nothing pending: the doorbell never rings
+    session = AgentSession(runtime, background_wake=True)
+    frontend = InterruptingWakeReplUI()
+
+    await asyncio.wait_for(repl_module.repl_v2(session, frontend), timeout=10)
+
+    # The interrupt reached repl_v2's exit handler instead of escaping the
+    # prompt task and taking the event loop down with it.
+    assert frontend.info_messages[0] == "Goodbye. You can resume this run with:"
+
+
 @pytest.mark.asyncio
 async def test_repl_without_wake_capability_never_races(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)

@@ -552,17 +552,20 @@ async def _read_submission_or_run_wake(
     then rides that turn's begin_turn reminder instead). A wake win runs the
     wake turn and returns None so the caller loops back to the prompt.
     """
-    submission_task = asyncio.create_task(repl_ui.read_submission(allow_rollback_shortcut=True))
+    submission_task = asyncio.create_task(_read_submission_or_interrupt(repl_ui))
     wake_task = asyncio.create_task(session.wait_for_background_wake())
     try:
         await asyncio.wait({submission_task, wake_task}, return_when=asyncio.FIRST_COMPLETED)
         if submission_task.done():
-            return await submission_task
+            outcome = await submission_task
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
         # Retract the pending prompt read; the persistent input box keeps any
         # half-typed draft, and queued submissions stay queued (the controller
         # only pops at the await point, which cancellation cannot split).
         submission_task.cancel()
-        with suppress(asyncio.CancelledError, EOFError, KeyboardInterrupt):
+        with suppress(asyncio.CancelledError):
             await submission_task
         await _run_wake_turn(session, repl_ui)
         return None
@@ -572,6 +575,20 @@ async def _read_submission_or_run_wake(
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task
+
+
+async def _read_submission_or_interrupt(repl_ui: ReplUI) -> PromptSubmission | BaseException:
+    """Read the idle prompt, returning an interrupt instead of raising it.
+
+    A KeyboardInterrupt escaping a Task body is re-raised by asyncio into the
+    event loop itself, which kills run_until_complete before repl_v2's exit
+    handler ever sees it. Handing it back as a value keeps Ctrl+C / Ctrl+D on
+    the ordinary exit path; the caller re-raises outside the task.
+    """
+    try:
+        return await repl_ui.read_submission(allow_rollback_shortcut=True)
+    except (EOFError, KeyboardInterrupt) as exc:
+        return exc
 
 
 async def _run_wake_turn(session: AgentSession, repl_ui: ReplUI) -> None:
