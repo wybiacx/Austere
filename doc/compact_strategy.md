@@ -133,9 +133,12 @@ tiktoken 只做冷启动和增量。顺带解决 gate/llm 每次 build 全量重
 
 设计要点:
 
-- **合格条件**:TOOL_RESULT 且投影文本 ≥ 2000 字符(按字符判定,不依赖分词器;
-  天然保护 ask_user_question 回答、审批结论等小而承重的结果)。自动路径豁免
-  当前 turn(最后一条真实 user 消息之后的结果)。
+- **合格条件**:TOOL_RESULT 且 result.text ≥ 2000 字符(按字符判定,不依赖
+  分词器;天然保护 ask_user_question 回答、审批结论等小而承重的结果)。刻意
+  不计 artifact summary 行:stub 只替换 text、保留 artifact 行,线和替换量
+  同一口径,stub 后必然跌破合格线——否则 artifact 撑线的条目 stub 后仍合格
+  (且 stub 投影更大),flip-once 失效。自动路径豁免当前 turn(最后一条真实
+  user 消息之后的结果)。
 - **apply 规则**:取 summary 之后范围内**最新**标记,stub 掉 floor 及之前所有
   合格条目;summary 之前的旧标记自然出范围;floor 不在范围内时 fail-closed
   (不淘汰)。

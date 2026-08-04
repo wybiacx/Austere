@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from austere.core.context.history_store import HistoryItem, HistoryItemKind
-from austere.core.llm.messages import LLMMessage, tool_observation_content, tool_observation_to_llm_message
+from austere.core.llm.messages import LLMMessage, tool_observation_to_llm_message
 from austere.core.tools.contracts.observation import ToolObservation
 
 __all__ = [
@@ -34,8 +34,11 @@ __all__ = [
     "stub_tool_observation",
 ]
 
-# 合格线按投影文本字符数判定(不依赖分词器):小而承重的结果
-# (ask_user_question 回答、审批结论等)天然受保护。
+# 合格线只看 result.text 字符数(不依赖分词器):小而承重的结果
+# (ask_user_question 回答、审批结论等)天然受保护。刻意不计 artifact
+# summary 行——stub 也只替换 result.text、保留 artifact 行,线和替换量
+# 同一口径,stub 后必然跌破合格线(flip-once 的结构性来源);若计入
+# artifact 行,artifact 撑线的条目 stub 后仍合格、stub 投影反而更大。
 EVICTION_MIN_CHARS = 2000
 
 # 撞线后淘汰到 trigger 的这个比例(滞后水位):留出余量,避免
@@ -91,7 +94,7 @@ def is_eviction_eligible(item: HistoryItem) -> bool:
     observation = item.content
     if not isinstance(observation, ToolObservation):
         return False
-    return len(tool_observation_content(observation)) >= EVICTION_MIN_CHARS
+    return len(observation.result.text) >= EVICTION_MIN_CHARS
 
 
 def stub_tool_observation(observation: ToolObservation) -> ToolObservation:
@@ -123,7 +126,7 @@ def apply_evictions(items: Sequence[HistoryItem]) -> list[HistoryItem]:
 
     纯函数:不 mutate 传入条目,stub 通过 dataclasses.replace 产出新对象。
     floor 不在范围内(已随 summary 出范围等)时 fail-closed 原样返回。
-    flip-once 是结构性的:已 stub 条目的投影文本低于合格线,后续标记的
+    flip-once 是结构性的:已 stub 条目的 result.text 低于合格线,后续标记的
     floor 只会更靠后,被 stub 的条目不会复活。
     """
     items = list(items)

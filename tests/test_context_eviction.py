@@ -82,14 +82,32 @@ def test_eligibility_requires_tool_result_at_min_chars():
     assert is_eviction_eligible(items[2])
 
 
-def test_eligibility_counts_projected_text_with_artifact_lines():
-    observation = _observation(SMALL_TEXT)
-    observation.result.artifacts.append(ArtifactRef(id="a1", name="report.txt", kind="file"))
+def test_eligibility_ignores_artifact_lines_so_stubs_stay_below_line():
+    # 合格线只看 result.text:stub 也只替换 text、保留 artifact 行。若计入
+    # artifact 行,artifact 撑线的条目 stub 后仍合格且 stub 投影更大,
+    # flip-once 失效。
+    def _with_artifacts(observation: ToolObservation) -> ToolObservation:
+        for i in range(60):
+            observation.result.artifacts.append(
+                ArtifactRef(id=f"a{i}", name=f"shot-{i}.png", uri=f"austere://artifacts/shot-{i}.png")
+            )
+        return observation
+
+    artifact_heavy = _with_artifacts(_observation("captured screenshots, see artifacts"))
     store = HistoryStore()
-    store.append_tool_observation(observation)
+    store.append_tool_observation(artifact_heavy)
     item = next(store.items())
-    # 合格性按投影文本(text + artifact summary 行)判定,与 LLM 实际看到的一致
-    assert is_eviction_eligible(item) == (len(tool_observation_content(observation)) >= EVICTION_MIN_CHARS)
+    assert len(tool_observation_content(artifact_heavy)) >= EVICTION_MIN_CHARS  # 投影确实超线
+    assert not is_eviction_eligible(item)  # 但 text 短 → 不合格(stub 帮不上忙)
+
+    # flip-once 回归:大 text + artifact 的合格条目,stub 后必然跌破合格线
+    big = _with_artifacts(_observation(BIG_TEXT))
+    store2 = HistoryStore()
+    store2.append_tool_observation(big)
+    assert is_eviction_eligible(next(store2.items()))
+    store3 = HistoryStore()
+    store3.append_tool_observation(stub_tool_observation(big))
+    assert not is_eviction_eligible(next(store3.items()))
 
 
 # ── stub ──────────────────────────────────────────────────────────────────────
