@@ -24,10 +24,12 @@ from austere.core.llm.messages import LLMMessage, tool_observation_to_llm_messag
 from austere.core.tools.contracts.observation import ToolObservation
 
 __all__ = [
+    "EVICTION_EXEMPT_TAIL_RATIO",
     "EVICTION_MIN_CHARS",
     "EVICTION_WATERMARK_RATIO",
     "EvictionRecord",
     "apply_evictions",
+    "exempt_tail_boundary",
     "is_eviction_eligible",
     "propose_eviction",
     "stub_token_saving",
@@ -41,9 +43,17 @@ __all__ = [
 # artifact 行,artifact 撑线的条目 stub 后仍合格、stub 投影反而更大。
 EVICTION_MIN_CHARS = 2000
 
-# 撞线后淘汰到 trigger 的这个比例(滞后水位):留出余量,避免
-# "刚淘汰又撞线"导致每 turn 前缀突变、prompt cache 命中率被打穿。
-EVICTION_WATERMARK_RATIO = 0.75
+# 撞线后淘汰到 trigger 的这个比例(滞后水位):每次淘汰事件的前缀 cache
+# 重写成本与深度无关(oldest-first,第一个 stub 就打穿消息区前缀),排得
+# 深增长空间才大、事件频率才低——0.5 相对 0.75 把事件频率减半。
+EVICTION_WATERMARK_RATIO = 0.5
+
+# 豁免窗口 = 该比例 × token_budget:投影尾部最近这么多 token 的条目豁免
+# 淘汰(模型正在依赖的近期工作集必须保持原文,不看 turn 边界——按 turn
+# 豁免会让单 prompt 长工具循环的全部结果落在豁免区,第一级永不触发)。
+# 跨越窗口边界的条目(straddler)计入豁免:窗口语义是"最近这么多 token
+# 必然原文",刚读过的结果绝不被 stub。
+EVICTION_EXEMPT_TAIL_RATIO = 0.25
 
 _ARGS_PREVIEW_MAX_CHARS = 120
 
@@ -152,6 +162,24 @@ def apply_evictions(items: Sequence[HistoryItem]) -> list[HistoryItem]:
     return items
 
 
+def exempt_tail_boundary(
+    items: Sequence[HistoryItem],
+    *,
+    size_for: Callable[[HistoryItem], int],
+    exempt_budget: int,
+) -> int:
+    """尾部滞后窗口的豁免边界:从最新条目向前累计 size_for,累计首次超过
+    exempt_budget 的下标即边界(该 straddler 条目有一部分落在窗口内,计入
+    豁免)。全部装得下时返回 0——全豁免,保守不淘汰。
+    """
+    accumulated = 0
+    for index in range(len(items) - 1, -1, -1):
+        accumulated += size_for(items[index])
+        if accumulated > exempt_budget:
+            return index
+    return 0
+
+
 def propose_eviction(
     items: Sequence[HistoryItem],
     *,
@@ -163,7 +191,7 @@ def propose_eviction(
 ) -> EvictionRecord | None:
     """oldest-first 试算:选出使估算降到 target_tokens 以下的最小 floor。
 
-    候选是 exempt_from_index 之前(当前 turn 豁免;None 表示无豁免)的合格
+    候选是 exempt_from_index 之前(尾部窗口豁免;None 表示无豁免)的合格
     条目。target 到不了时 floor 落在最后一个候选(淘汰所有合格条目);
     target_tokens=None 表示无水位、直接淘汰全部候选(manual 全量语义)。
     无候选返回 None。apply 会 stub floor 及之前的所有合格条目,与此处的

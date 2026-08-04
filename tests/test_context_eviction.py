@@ -9,6 +9,7 @@ from austere.core.context.eviction import (
     EVICTION_MIN_CHARS,
     EvictionRecord,
     apply_evictions,
+    exempt_tail_boundary,
     is_eviction_eligible,
     propose_eviction,
     stub_tool_observation,
@@ -66,6 +67,7 @@ def _store_with(*entries) -> tuple[HistoryStore, list]:
 
 BIG_TEXT = "x" * EVICTION_MIN_CHARS
 SMALL_TEXT = "x" * (EVICTION_MIN_CHARS - 1)
+FILLER_TEXT = "f" * 600  # 不合格的小结果,用作尾部豁免窗口的填充
 
 
 # ── 合格性 ────────────────────────────────────────────────────────────────────
@@ -269,7 +271,7 @@ def test_propose_stops_at_target_oldest_first():
     )
 
 
-def test_propose_respects_current_turn_exemption():
+def test_propose_respects_exempt_boundary():
     _, items = _store_with(
         ("tool", _observation(BIG_TEXT, tool_call_id="c1")),
         ("user", "next task"),
@@ -280,12 +282,50 @@ def test_propose_respects_current_turn_exemption():
         saving_for=lambda _: 10,
         current_tokens=1000,
         target_tokens=0,
-        exempt_from_index=1,  # user 消息及之后豁免
+        exempt_from_index=1,  # 下标 1 起豁免(边界由调用方按尾部窗口计算)
         reason="auto",
     )
     assert record == EvictionRecord(
         floor_item_id=items[0].id, reason="auto", evicted_count=1, tokens_saved=10
     )
+
+
+# ── 尾部豁免边界 ──────────────────────────────────────────────────────────────
+
+
+def test_exempt_tail_boundary_includes_straddler():
+    _, items = _store_with(
+        ("tool", _observation(BIG_TEXT, tool_call_id="c1")),
+        ("tool", _observation(BIG_TEXT, tool_call_id="c2")),
+        ("tool", _observation(BIG_TEXT, tool_call_id="c3")),
+    )
+    # 尾部累计:c3=100 ≤ 150;c2 累计 200 > 150 → c2 是 straddler,计入豁免
+    assert exempt_tail_boundary(items, size_for=lambda _: 100, exempt_budget=150) == 1
+
+
+def test_exempt_tail_boundary_all_fits_returns_zero():
+    _, items = _store_with(
+        ("tool", _observation(BIG_TEXT, tool_call_id="c1")),
+        ("tool", _observation(BIG_TEXT, tool_call_id="c2")),
+    )
+    assert exempt_tail_boundary(items, size_for=lambda _: 10, exempt_budget=1000) == 0
+    assert exempt_tail_boundary([], size_for=lambda _: 10, exempt_budget=1000) == 0
+
+
+def test_exempt_tail_boundary_zero_size_items_do_not_consume_window():
+    # 不投影的条目(EVICTION 标记等)size 为 0,不推进窗口累计
+    _, items = _store_with(
+        ("tool", _observation(BIG_TEXT, tool_call_id="c1")),
+        ("tool", _observation(BIG_TEXT, tool_call_id="c2")),
+        ("tool", _observation(BIG_TEXT, tool_call_id="c3")),
+        ("eviction", {"floor_item_id": "f", "reason": "auto", "evicted_count": 0, "tokens_saved": 0}),
+    )
+
+    def size_for(item):
+        return 0 if item.kind == HistoryItemKind.EVICTION else 1000
+
+    # marker 不占窗口:c3 进窗(1000 ≤ 1500),c2 是 straddler(2000 > 1500)
+    assert exempt_tail_boundary(items, size_for=size_for, exempt_budget=1500) == 1
 
 
 def test_propose_unreachable_target_evicts_all_candidates():
@@ -354,11 +394,13 @@ class CharCounter:
 
 
 def _two_turn_store() -> HistoryStore:
-    """上一 turn 有一条大工具结果,当前 turn 是新的 user 消息。"""
+    """上一 turn 有一条大工具结果;当前 turn 已产出一条小结果作尾部窗口
+    填充,让上一 turn 的大结果落到豁免窗口之外、成为候选。"""
     store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "task one"}))
     store.append_tool_observation(_observation(BIG_TEXT, tool_call_id="c1"))
     store.append_message(llm_from_dict({"role": "user", "content": "task two"}))
+    store.append_tool_observation(_observation(FILLER_TEXT, tool_call_id="c2"))
     return store
 
 
@@ -374,8 +416,9 @@ async def test_builder_no_suggestion_under_trigger():
 
 @pytest.mark.asyncio
 async def test_builder_proposes_eviction_over_trigger_and_reports_post_eviction_overflow():
-    # budget_at = 500,原文 ~2016 chars 超线;淘汰旧工具结果后降到水位内
-    builder = AdaptiveHistoryBuilder(token_budget=1000, token_counter=CharCounter(), compact_threshold=0.5)
+    # budget_at = 1000,原文 ~2616 chars 超线;豁免窗口 500 罩住尾部填充 c2,
+    # 上一 turn 的 c1 是候选,淘汰后降回线下
+    builder = AdaptiveHistoryBuilder(token_budget=2000, token_counter=CharCounter(), compact_threshold=0.5)
     store = _two_turn_store()
     window = await builder.build(store, node_id="gate")
     report = window.truncation_report
@@ -393,16 +436,34 @@ async def test_builder_proposes_eviction_over_trigger_and_reports_post_eviction_
 
 
 @pytest.mark.asyncio
-async def test_builder_exempts_current_turn_results():
+async def test_builder_exempts_tail_window_results():
     builder = AdaptiveHistoryBuilder(token_budget=1000, token_counter=CharCounter(), compact_threshold=0.5)
     store = HistoryStore()
     store.append_message(llm_from_dict({"role": "user", "content": "only turn"}))
     store.append_tool_observation(_observation(BIG_TEXT, tool_call_id="c1"))
     window = await builder.build(store, node_id="gate")
     report = window.truncation_report
-    # 唯一的大结果属于当前 turn,豁免 → 无建议,overflow 如实上报
+    # 唯一的大结果是最新条目(straddler 计入豁免)→ 无建议,overflow 如实上报
     assert report.eviction_suggestion is None
     assert report.overflow_tokens > 0
+
+
+@pytest.mark.asyncio
+async def test_builder_evicts_older_results_within_single_turn():
+    # 豁免是尾部窗口而非整个当前 turn:单 prompt 长工具循环(无历史轮次)
+    # 也能淘汰 turn 早期的旧结果,最新结果保持原文
+    builder = AdaptiveHistoryBuilder(token_budget=2000, token_counter=CharCounter(), compact_threshold=0.5)
+    store = HistoryStore()
+    store.append_message(llm_from_dict({"role": "user", "content": "one long task"}))
+    for call_id in ("c1", "c2", "c3"):
+        store.append_tool_observation(_observation(BIG_TEXT, tool_call_id=call_id))
+    window = await builder.build(store, node_id="gate")
+    suggestion = window.truncation_report.eviction_suggestion
+    assert suggestion is not None
+    # 豁免窗口 500 罩住最新的 c3(straddler);floor 落在 c2
+    items = list(store.items())
+    assert suggestion.floor_item_id == items[2].id
+    assert suggestion.evicted_count == 2
 
 
 @pytest.mark.asyncio
@@ -412,6 +473,7 @@ async def test_builder_insufficient_eviction_still_overflows():
     store.append_message(llm_from_dict({"role": "user", "content": "x" * 3000}))  # 不可淘汰的大 user 消息
     store.append_tool_observation(_observation(BIG_TEXT, tool_call_id="c1"))
     store.append_message(llm_from_dict({"role": "user", "content": "task two"}))
+    store.append_tool_observation(_observation(FILLER_TEXT, tool_call_id="c2"))  # 窗口填充,c1 出窗
     window = await builder.build(store, node_id="gate")
     report = window.truncation_report
     suggestion = report.eviction_suggestion
@@ -436,9 +498,10 @@ async def test_builder_applies_landed_marker_to_llm_projection():
     builder = AdaptiveHistoryBuilder(token_budget=0, token_counter=CharCounter())
     window = await builder.build(store, node_id="llm")
     tool_messages = [m for m in window.llm_messages if m.role == "tool"]
-    assert len(tool_messages) == 1
+    assert len(tool_messages) == 2
     assert "[tool result evicted from context]" in llm_message_text(tool_messages[0])
     assert BIG_TEXT not in llm_message_text(tool_messages[0])
+    assert FILLER_TEXT in llm_message_text(tool_messages[1])  # floor 之后保留原文
 
 
 # ── gate → engine 端到端 ──────────────────────────────────────────────────────
@@ -483,7 +546,7 @@ def _react_graph(llm, *, llm_budget: int):
 async def test_gate_eviction_lands_marker_and_llm_sees_stub_view():
     llm = RecordingLLM()
     run = Run(id="run_evict_enough", history=_two_turn_store())
-    await GraphEngine(max_auto_steps=10).run(_react_graph(llm, llm_budget=1000), run)
+    await GraphEngine(max_auto_steps=10).run(_react_graph(llm, llm_budget=2000), run)
 
     # 淘汰足够 → 不跑 compact,llm 直接放行
     assert [step.node_id for step in run.state.steps] == ["gate", "llm", "human"]
@@ -511,6 +574,7 @@ async def test_gate_insufficient_eviction_compacts_on_evicted_transcript():
     history.append_message(llm_from_dict({"role": "user", "content": "y" * 3000}))  # 不可淘汰
     history.append_tool_observation(_observation(BIG_TEXT, tool_call_id="c1"))
     history.append_message(llm_from_dict({"role": "user", "content": "task two"}))
+    history.append_tool_observation(_observation(FILLER_TEXT, tool_call_id="c2"))  # 窗口填充,c1 出窗
     run = Run(id="run_evict_short", history=history)
     await GraphEngine(max_auto_steps=10).run(_react_graph(llm, llm_budget=1000), run)
 

@@ -5,9 +5,11 @@ from dataclasses import replace
 
 from austere.core.context.builders.base import ContextBuilder
 from austere.core.context.eviction import (
+    EVICTION_EXEMPT_TAIL_RATIO,
     EVICTION_WATERMARK_RATIO,
     EvictionRecord,
     apply_evictions,
+    exempt_tail_boundary,
     propose_eviction,
     stub_token_saving,
 )
@@ -138,20 +140,6 @@ def _strip_image_blocks(message: LLMMessage) -> LLMMessage:
     if message.role == "tool" and message.tool_result is not None:
         return replace(message, tool_result=replace(message.tool_result, content=kept))
     return replace(message, content=kept)
-
-
-def _current_turn_start_index(items: list[HistoryItem]) -> int:
-    """最后一条真实 user 消息的下标;该下标起豁免淘汰(当前 turn 的结果
-    必须保持原文)。范围内没有真实 user 消息时返回 0——全部豁免,
-    保守不淘汰(如 summary 落在 turn 中途之后)。"""
-    for index in range(len(items) - 1, -1, -1):
-        item = items[index]
-        if item.kind != HistoryItemKind.MESSAGE:
-            continue
-        message = item.content
-        if message.role == "user" and not item.metadata.runtime_reminder:
-            return index
-    return 0
 
 
 def _is_legal_llm_message(message: LLMMessage) -> bool:
@@ -308,18 +296,30 @@ class AdaptiveHistoryBuilder(ContextBuilder):
         if self.token_counter is None:
             return None
         # 淘汰到滞后水位而非 trigger 本身,避免"刚淘汰又撞线"的每 turn
-        # 前缀突变;候选豁免当前 turn(最后一条真实 user 消息起)。
+        # 前缀突变;豁免投影尾部最近 EVICTION_EXEMPT_TAIL_RATIO × budget
+        # token 的条目(模型正在依赖的近期工作集,不看 turn 边界)。
         return propose_eviction(
             items,
             saving_for=self._eviction_saving,
             current_tokens=tokens,
             target_tokens=int(budget_at * EVICTION_WATERMARK_RATIO),
-            exempt_from_index=_current_turn_start_index(items),
+            exempt_from_index=exempt_tail_boundary(
+                items,
+                size_for=self._item_projected_size,
+                exempt_budget=int(self.token_budget * EVICTION_EXEMPT_TAIL_RATIO),
+            ),
             reason="auto",
         )
 
     def _eviction_saving(self, item: HistoryItem) -> int:
         return stub_token_saving(item, self._count)
+
+    def _item_projected_size(self, item: HistoryItem) -> int:
+        if item.kind == HistoryItemKind.MESSAGE:
+            return self._count([item.content])
+        if item.kind == HistoryItemKind.TOOL_RESULT:
+            return self._count([tool_observation_to_llm_message(item.content)])
+        return 0
 
     def _count(self, messages: list[LLMMessage], tools: list[LLMToolSchema] | None = None) -> int:
         if self.token_counter is None:

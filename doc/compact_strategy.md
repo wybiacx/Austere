@@ -113,12 +113,13 @@ tiktoken 只做冷启动和增量。顺带解决 gate/llm 每次 build 全量重
 2. **阈值触发,不用常驻比例预算**。常驻预算会让淘汰随大输出持续发生——每个 turn
    都在很深的位置突变前缀,cache 命中率被打穿。改为:trigger
    (`compact_threshold × token_budget`)之前投影零突变;撞线时一次批量淘汰到
-   **滞后水位**(建议 `0.75 × trigger`,避免"刚淘汰又撞线"的每 turn 突变);
+   **滞后水位**(`0.5 × trigger`:每次淘汰事件的前缀 cache 重写成本与深度无关,
+   排得深增长空间才大、事件频率才低);
    淘汰后仍超 trigger 才落到全量 LLM 压缩(第二级)。cache miss 从
    "每 turn 一次"变为"每淘汰事件一次"。
 3. **flat transcript(compact 投影)使用淘汰后视图**,与 llm 投影不分叉。
 4. **手动 `/compact` 同样分级**:强制淘汰**所有**合格候选(floor 到 history 末尾,
-   无当前 turn 豁免——与全量压缩的覆盖范围一致);淘汰后仍 > trigger 才跑 LLM
+   无尾部窗口豁免——与全量压缩的覆盖范围一致);淘汰后仍 > trigger 才跑 LLM
    压缩,否则报告战果、跳过 LLM(上下文很小时提示无可压缩)。
    `token_budget = 0`(计数关闭)时分级不可用,保持旧的直接全量压缩行为。
    实现附注:`/compact force` 跳过分级判定直通全量 LLM 压缩,保留旧语义的
@@ -137,8 +138,10 @@ tiktoken 只做冷启动和增量。顺带解决 gate/llm 每次 build 全量重
   分词器;天然保护 ask_user_question 回答、审批结论等小而承重的结果)。刻意
   不计 artifact summary 行:stub 只替换 text、保留 artifact 行,线和替换量
   同一口径,stub 后必然跌破合格线——否则 artifact 撑线的条目 stub 后仍合格
-  (且 stub 投影更大),flip-once 失效。自动路径豁免当前 turn(最后一条真实
-  user 消息之后的结果)。
+  (且 stub 投影更大),flip-once 失效。自动路径豁免投影尾部最近
+  `0.25 × token_budget` token 的条目(尾部滞后窗口,跨线的 straddler 计入豁免;
+  不看 turn 边界——按 turn 豁免会让单 prompt 长工具循环的全部结果落在豁免区,
+  第一级永不触发)。
 - **apply 规则**:取 summary 之后范围内**最新**标记,stub 掉 floor 及之前所有
   合格条目;summary 之前的旧标记自然出范围;floor 不在范围内时 fail-closed
   (不淘汰)。
