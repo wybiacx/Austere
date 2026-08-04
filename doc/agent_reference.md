@@ -928,7 +928,7 @@ foreground commands stay bounded by the wall-clock timeout and process-group
 kill, background tasks are managed via `bash_kill`.
 
 Execution tools support `run_in_background`: the command starts and returns a
-task id immediately instead of blocking. `bash_output`/`shell_output` read
+task id (and OS pid) immediately instead of blocking. `bash_output`/`shell_output` read
 incremental output and report status; `bash_kill`/`shell_kill` stop a task.
 `bash_output`/`shell_output` are `READS_FS`; `bash_kill`/`shell_kill` are
 `MANAGES_PROCESS` — zero-approval in default policy, but not read-only: the
@@ -938,6 +938,40 @@ background tasks record the creating run's id from the tool execution
 context, and output/kill refuse tasks owned by another run (tasks created
 without a context, e.g. direct embedding, stay unrestricted). Both
 companions are planner-unavailable (`ToolPlanning(available=False)`).
+
+Background task exits are push-notified: the tool guidance tells the model
+NOT to poll `bash_output` for completion. The drain source lives in
+`shell/background.py` — `pending_exit_notifications(run_id)` is a pure peek
+over the per-facade registries (owner-filtered), `mark_exit_notified` flips a
+per-task `exit_notified` flag, `bash_output` reading an exited status flips
+it too (the model already saw the exit), and `bash_kill` suppresses the
+announcement on both branches — a confirmed kill pops the task, an
+unconfirmed still-terminating kill marks it notified — so an asked-for exit
+is never announced. One reminder builder
+(`AgentRuntimeV2._background_completion_reminders`, silent in plan mode
+without draining — the companions are planner-unavailable) feeds three
+delivery paths: the begin_turn reminder channel, the tool-batch channel
+(mid-turn), and the idle wake turn (`begin_wake_turn()`: a turn opened by the
+completion reminder with no user message; `None` when nothing is pending).
+A daemon waiter thread per task (`watch_task_exit`) fires a process-global
+exit listener that rings the session's wake doorbell; the interactive REPL
+races the idle prompt against the doorbell when the UI declares
+`supports_background_wake` (queued type-ahead outranks a wake). The
+`--no-auto-wake` CLI flag disables only the wake; the reminder channels keep
+delivering at the next injection point, which is also the headless/non-tty
+behavior. The doorbell is best-effort in-process signaling — notification
+correctness always rests on the peek/mark drain.
+
+> **TODO (planned follow-up):** add a blocking-wait parameter to
+> `bash_output`/`shell_output` (e.g. `wait`/timeout seconds: block until the
+> task exits or the timeout elapses, then return status + output in one
+> observation). It serves headless runs — which have no idle wake loop — and
+> the "model explicitly wants to wait here" case, collapsing a poll loop into
+> a single observation. Known wart to design around: the tool body runs in
+> `asyncio.to_thread`, which cannot be cancelled — a user stop during the
+> blocking wait only takes effect when the wait returns, so the wait cap must
+> stay modest (mirror the foreground timeout cap).
+
 Tasks live in a module-level registry with a stable log dir cleaned at process
 exit or on confirmed kill. Background processes force `PYTHONUNBUFFERED=1`.
 

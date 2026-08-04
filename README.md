@@ -139,6 +139,7 @@ uv run --project path/to/Austere austere
 --mcp-config config/mcp.local.json # 追加外部 MCP（stdio + streamable-http + SSE）
 --no-memory                       # 关闭 austere://memory 资源与 memory 指令注入
 --no-auto-plan                    # 关闭 agent 经 enter_plan_mode 自主进入 plan 模式（/plan、@planner 不受影响）
+--no-auto-wake                    # 关闭后台任务退出时自动唤醒 agent（完成通知改由下次用户消息/工具批送达）
 --token-budget <TOKENS>           # 触发 compact 的 token 预算；DeepSeek 默认 1M，其它默认 200K
 --compact-threshold 0.9           # 达到 budget 的多少比例触发
 --max-steps <N>                   # 可选调试保护：单轮自动执行节点预算
@@ -154,7 +155,7 @@ host 模式默认启用：
 
 - **filesystem** — read / write / update / find / list / grep / file_info。path 参数支持绝对路径、相对第一个 workspace 的路径和 `austere://` resource URI；`write_file` / `update_file` 属于 `WRITES_FS`，需审批并记录可 rollback 的 workspace mutation。
 - **git（只读）** — `git_status` / `git_log` / `git_diff` / `git_show` / `git_refs`。
-- **执行** — POSIX `bash` / Windows `shell`，支持 `run_in_background` 与配套 `*_output` / `*_kill`。
+- **执行** — POSIX `bash` / Windows `shell`，支持 `run_in_background` 与配套 `*_output` / `*_kill`；后台任务退出会主动通知模型（不必轮询 `*_output`），REPL 空闲时还会自动唤醒 agent，`--no-auto-wake` 可关。
 - **safe / skill / task** — `web_search`；按需加载 skill 指令手册；每 run 任务列表。
 - **plan** — `enter_plan_mode`（agent 自主进入，`--no-auto-plan` 可关）与 plan 模式专属的 `write_plan` / `update_plan` / `exit_plan_mode`：在 `austere://plans/<name>.md` 起草修订计划并经审批出口提交，普通 ReAct 上下文不会列出后三者。
 

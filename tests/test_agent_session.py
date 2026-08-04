@@ -17,6 +17,7 @@ from austere.core.tools.contracts.approval import ToolApprovalResult
 from austere.core.tools.contracts.provider import RiskLevel
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.policy import ApprovalMode, PolicyDecision, PolicyRule, PolicySet
+from austere.core.tools.implementations.shell import background as shell_background
 from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.core.tools.providers.local import LocalToolProvider
 
@@ -269,3 +270,124 @@ async def test_turn_finished_marks_canceled_through_real_approval_cancel(tmp_pat
     assert "approval_canceled" in turn_outcomes
     assert "await_human" in turn_outcomes
     assert [event.payload["outcome"] for event in _turn_finished_events(runtime.run)] == ["canceled"]
+
+
+# ---------------------------------------------------------------------------
+# background wake
+
+
+class _FakeBackgroundExits:
+    def __init__(self, entries):
+        self.entries = list(entries)
+        self.marked: list[str] = []
+
+    def pending(self, run_id: str):
+        return tuple(entry for entry in self.entries if entry.task_id not in self.marked)
+
+    def mark(self, task_ids):
+        self.marked.extend(task_ids)
+
+
+def _install_background_exits(monkeypatch, entries) -> _FakeBackgroundExits:
+    fake = _FakeBackgroundExits(entries)
+    monkeypatch.setattr(shell_background, "pending_exit_notifications", fake.pending)
+    monkeypatch.setattr(shell_background, "mark_exit_notified", fake.mark)
+    return fake
+
+
+def _task_exit(task_id: str = "abc123") -> shell_background.BackgroundTaskExit:
+    return shell_background.BackgroundTaskExit(task_id=task_id, command="sleep 5", pid=4242, exit_code=0)
+
+
+@pytest.mark.asyncio
+async def test_submit_background_wake_runs_turn(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    fake = _install_background_exits(monkeypatch, [_task_exit()])
+    session = AgentSession(runtime, background_wake=True)
+
+    result = await session.submit_background_wake()
+
+    assert result.status == "ok"
+    assert fake.marked == ["abc123"]
+    assert runtime.run.state.current_node == "human"
+    assert [event.payload["outcome"] for event in _turn_finished_events(runtime.run)] == ["ok"]
+
+
+@pytest.mark.asyncio
+async def test_submit_background_wake_noop_without_pending(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [])
+    session = AgentSession(runtime, background_wake=True)
+
+    result = await session.submit_background_wake()
+
+    assert result.status == "noop"
+    assert _turn_finished_events(runtime.run) == []
+
+
+@pytest.mark.asyncio
+async def test_submit_background_wake_noop_when_disabled_or_plan_active(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [_task_exit()])
+
+    disabled = AgentSession(runtime)
+    assert disabled.has_pending_background_wake() is False
+    assert (await disabled.submit_background_wake()).status == "noop"
+
+    session = AgentSession(runtime, background_wake=True)
+    runtime.begin_plan_turn("plan something")
+    assert session.has_pending_background_wake() is False
+    assert (await session.submit_background_wake()).status == "noop"
+
+
+@pytest.mark.asyncio
+async def test_wait_for_background_wake_checks_before_waiting(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [_task_exit()])
+    session = AgentSession(runtime, background_wake=True)
+
+    # Pending already set: must return without ever touching the doorbell
+    # (lost-wakeup guard).
+    await asyncio.wait_for(session.wait_for_background_wake(), timeout=1)
+
+
+@pytest.mark.asyncio
+async def test_wait_for_background_wake_wakes_on_doorbell(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    fake = _install_background_exits(monkeypatch, [])
+    session = AgentSession(runtime, background_wake=True)
+
+    waiter = asyncio.create_task(session.wait_for_background_wake())
+    await asyncio.sleep(0.05)
+    assert not waiter.done()
+
+    fake.entries.append(_task_exit())
+    session.notify_wake()
+    await asyncio.wait_for(waiter, timeout=1)
+
+
+@pytest.mark.asyncio
+async def test_enable_background_wake_arms_exit_listener(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    fake = _install_background_exits(monkeypatch, [])
+    session = AgentSession(runtime, background_wake=True)
+
+    captured: list[object] = []
+    monkeypatch.setattr(shell_background, "set_task_exit_listener", captured.append)
+    session.enable_background_wake()
+    session.enable_background_wake()  # idempotent
+    assert len(captured) == 1
+    listener = captured[0]
+    assert callable(listener)
+
+    waiter = asyncio.create_task(session.wait_for_background_wake())
+    await asyncio.sleep(0.05)
+    fake.entries.append(_task_exit())
+    # Simulate the waiter thread firing the listener.
+    await asyncio.to_thread(listener, _task_exit())
+    await asyncio.wait_for(waiter, timeout=1)
+
+    disabled = AgentSession(runtime)
+    captured.clear()
+    disabled.enable_background_wake()
+    assert captured == []

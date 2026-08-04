@@ -19,6 +19,7 @@ from austere.app.runners import (
     run_manual_compact_v2,
     run_plan_v2,
     run_react_v2,
+    run_wake_v2,
 )
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, REMOVED_PLAN_NODES, AgentRuntimeV2, ManualCompactTier
 from austere.app.views import (
@@ -49,6 +50,7 @@ from austere.core.runtime.rollback import RollbackPreview
 from austere.core.runtime.run import Run
 from austere.core.skills import SkillDescriptor, load_skill_body, render_skill_body
 from austere.core.tools.flow.policy import ApprovalMode, approval_mode_label
+from austere.core.tools.implementations.shell import background as shell_background
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +97,7 @@ class AgentSession:
         model: str = "",
         reasoning: str = "default",
         mcp_enabled: bool = False,
+        background_wake: bool = False,
     ):
         self.runtime = runtime
         self.events = events
@@ -103,10 +106,16 @@ class AgentSession:
         self.model = model
         self.reasoning = reasoning
         self.mcp_enabled = mcp_enabled
+        self.background_wake = background_wake
         self._active_task: asyncio.Task[object] | None = None
         self._active_graph_name = "plannable_react"
         self._stop_requested = False
         self._stop_reason = ""
+        # Generic wake doorbell: producers call notify_wake() (from the event
+        # loop) to signal "re-check wake conditions". Background-task exits are
+        # the first producer; future ones (e.g. subagents) reuse the same bell.
+        self._wake_event = asyncio.Event()
+        self._background_wake_enabled = False
 
     # Commands
 
@@ -161,6 +170,81 @@ class AgentSession:
         if task:
             content = f"{content}\n\n{task}"
         return await self.submit_message(content, attachments=attachments)
+
+    # Background wake
+
+    def enable_background_wake(self) -> None:
+        """Arm the background-task exit listener (idempotent; called at REPL start).
+
+        Captures the running loop so waiter threads can ring the doorbell via
+        call_soon_threadsafe. A no-op when the session was constructed with
+        background_wake=False (--no-auto-wake / headless): the listener is
+        purely a latency optimization — the reminder channels still deliver
+        every completion at the next injection point.
+        """
+        if not self.background_wake or self._background_wake_enabled:
+            return
+        loop = asyncio.get_running_loop()
+
+        def _on_task_exit(_exit: shell_background.BackgroundTaskExit) -> None:
+            try:
+                loop.call_soon_threadsafe(self.notify_wake)
+            except RuntimeError:
+                # Loop already closed (shutdown). The exit stays in the
+                # pending set; nothing is lost, only the doorbell.
+                pass
+
+        shell_background.set_task_exit_listener(_on_task_exit)
+        self._background_wake_enabled = True
+
+    def notify_wake(self) -> None:
+        """Ring the wake doorbell (event-loop thread). Generic entry point for
+        future wake producers beyond background tasks."""
+        self._wake_event.set()
+
+    def has_pending_background_wake(self) -> bool:
+        if not self.background_wake or self._turn_active():
+            return False
+        if self.plan_mode_active():
+            # The output/kill companions are planner-unavailable; the reminder
+            # provider defers the drain, so reporting False here keeps the
+            # wait/submit pair from busy-looping during plan-mode idle.
+            return False
+        return bool(shell_background.pending_exit_notifications(self.runtime.run.id))
+
+    def background_wake_note(self) -> str:
+        """One-line transcript notice explaining why the agent woke up."""
+        pending = shell_background.pending_exit_notifications(self.runtime.run.id)
+        if len(pending) == 1:
+            entry = pending[0]
+            return f"background task '{entry.task_id}' exited (code {entry.exit_code}) — waking agent"
+        if pending:
+            return f"{len(pending)} background tasks finished — waking agent"
+        return "background task finished — waking agent"
+
+    async def wait_for_background_wake(self) -> None:
+        """Return when a wake-worthy background completion is pending.
+
+        Check-first ordering closes the lost-wakeup window between a turn
+        finishing (task exits while HumanNode routing lands) and the caller
+        starting to wait on the doorbell.
+        """
+        while True:
+            if self.has_pending_background_wake():
+                return
+            self._wake_event.clear()
+            await self._wake_event.wait()
+
+    async def submit_background_wake(self) -> SessionCommandResult:
+        if not self.has_pending_background_wake():
+            return SessionCommandResult("noop", "no background completion pending.", self.runtime.run)
+        return await self._run_turn(
+            lambda: run_wake_v2(
+                self.runtime,
+                on_event=self.events.on_event,
+                interactions=self.interactions,
+            )
+        )
 
     async def compact(self, *, force: bool = False) -> SessionCommandResult:
         # 第一级在 _run_turn 之外改运行状态(取消 pending、消费执行位置、

@@ -8,15 +8,19 @@ monkeypatchable through the facade namespace.
 """
 
 import atexit
+import logging
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from austere.core.tools.contracts.result import ToolResult, ToolResultOutput
 from austere.core.tools.flow.execution_context import get_tool_execution_context
 from austere.core.tools.implementations.shell.runner import _format_output
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -30,6 +34,100 @@ class _BackgroundTask:
     # Run that created the task. Empty when created outside a tool execution
     # context (direct embedding/tests); such tasks stay unrestricted.
     owner_run_id: str = ""
+    # Whether the task's exit has already reached the agent's context — set by
+    # the completion reminder provider and by read_task_output when the model
+    # reads an exited status. In-process only, like the registry itself.
+    exit_notified: bool = False
+
+
+@dataclass(frozen=True)
+class BackgroundTaskExit:
+    """Snapshot of one exited background task for completion notification."""
+
+    task_id: str
+    command: str
+    pid: int
+    exit_code: int
+
+
+# Every registry constructed in this process, so notification queries cover
+# both platform facades (posix bash / windows shell) without background.py
+# importing either facade module (which import this one).
+_REGISTRIES: list["BackgroundRegistry"] = []
+
+# Process-global exit listener invoked from waiter threads when a background
+# task's process exits. App-layer wiring only; tests must reset it.
+_task_exit_listener: Callable[[BackgroundTaskExit], None] | None = None
+
+
+def set_task_exit_listener(listener: Callable[[BackgroundTaskExit], None] | None) -> None:
+    global _task_exit_listener
+    _task_exit_listener = listener
+
+
+def _task_exit_snapshot(task: _BackgroundTask, exit_code: int) -> BackgroundTaskExit:
+    return BackgroundTaskExit(
+        task_id=task.task_id,
+        command=task.command,
+        pid=task.proc.pid,
+        exit_code=exit_code,
+    )
+
+
+def watch_task_exit(task: _BackgroundTask) -> None:
+    """Spawn a daemon waiter thread that fires the exit listener on task exit.
+
+    The waiter is a latency optimization for the app-layer wake doorbell; the
+    notification source of truth stays pending_exit_notifications (peek), so a
+    missed or spurious fire is harmless. Popen.wait() is safe alongside the
+    poll()/terminate calls elsewhere (CPython serializes waitpid internally).
+    """
+
+    def _wait_and_notify() -> None:
+        try:
+            exit_code = task.proc.wait()
+        except Exception:
+            return
+        listener = _task_exit_listener
+        if listener is None:
+            return
+        try:
+            listener(_task_exit_snapshot(task, exit_code))
+        except Exception:
+            # Interpreter shutdown / closed event loop / listener bugs must
+            # never surface from a daemon thread.
+            logger.debug("background task exit listener failed", exc_info=True)
+
+    threading.Thread(target=_wait_and_notify, daemon=True, name=f"austere-bg-wait-{task.task_id}").start()
+
+
+def pending_exit_notifications(run_id: str) -> tuple[BackgroundTaskExit, ...]:
+    """Exited-but-unnotified tasks visible to ``run_id`` (pure peek, no side effects).
+
+    Ownership mirrors _check_task_owner: tasks with an empty owner_run_id stay
+    unrestricted. Registries are iterated over snapshots because tool calls
+    mutate the tasks dicts from worker threads.
+    """
+    pending: list[BackgroundTaskExit] = []
+    for registry in list(_REGISTRIES):
+        for task in list(registry.tasks.values()):
+            if task.exit_notified:
+                continue
+            if task.owner_run_id and task.owner_run_id != run_id:
+                continue
+            code = task.proc.poll()
+            if code is None:
+                continue
+            pending.append(_task_exit_snapshot(task, code))
+    return tuple(pending)
+
+
+def mark_exit_notified(task_ids: Iterable[str]) -> None:
+    wanted = set(task_ids)
+    for registry in list(_REGISTRIES):
+        for task in list(registry.tasks.values()):
+            if task.task_id in wanted:
+                task.exit_notified = True
 
 
 class BackgroundRegistry:
@@ -45,6 +143,7 @@ class BackgroundRegistry:
         self.tasks: dict[str, _BackgroundTask] = {}
         self._root_dir: str | None = None
         self._terminate = terminate
+        _REGISTRIES.append(self)
 
     def root(self) -> str:
         if self._root_dir is None:
@@ -104,6 +203,10 @@ def read_task_output(
     except OSError as e:
         return f"Error: {e}"
     status = _task_status(task)
+    if status != "running":
+        # The model has now seen the exit; the completion reminder must not
+        # repeat it.
+        task.exit_notified = True
     if preserve_full_output:
         return ToolResult(
             status="ok",
@@ -138,7 +241,10 @@ def kill_task(
     code = task.proc.poll()
     if code is None:
         # Not confirmed dead: keep the task registered so it can be retried,
-        # stay visible to the output tool, and still be reaped at exit.
+        # stay visible to the output tool, and still be reaped at exit. The
+        # exit was explicitly requested, though — when the process eventually
+        # dies it must not come back as a completion notification.
+        task.exit_notified = True
         return f"[background task '{task_id}' still terminating; retry {tool_name}]"
     registry.tasks.pop(task_id, None)
     # The task is gone from the registry, so its log is no longer reachable via

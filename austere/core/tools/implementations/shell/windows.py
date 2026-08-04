@@ -32,6 +32,7 @@ from austere.core.tools.implementations.shell.background import (
     _BackgroundTask,
     kill_task,
     read_task_output,
+    watch_task_exit,
 )
 from austere.core.tools.implementations.shell.guard_windows import (
     PathOps,
@@ -328,7 +329,7 @@ def _run_background(command: str, state: _ExecutionState) -> str:
         shutil.rmtree(task_dir, ignore_errors=True)
         return f"Error: {exc}"
     ctx = get_tool_execution_context()
-    _background_tasks[task_id] = _BackgroundTask(
+    task = _BackgroundTask(
         task_id,
         command,
         proc,
@@ -336,11 +337,15 @@ def _run_background(command: str, state: _ExecutionState) -> str:
         task_dir,
         owner_run_id=ctx.run_id if ctx is not None else "",
     )
+    _background_tasks[task_id] = task
+    watch_task_exit(task)
     return (
-        f"[started background task '{task_id}']\n"
+        f"[started background task '{task_id}' (pid {proc.pid})]\n"
         f"command: {command}\n"
         f"Use shell_output with task_id='{task_id}' to read new output, "
-        f"or shell_kill with task_id='{task_id}' to stop it."
+        f"or shell_kill with task_id='{task_id}' to stop it. "
+        f"You will be notified automatically when this task exits — do not "
+        f"poll shell_output in a loop just to wait for completion."
     )
 
 

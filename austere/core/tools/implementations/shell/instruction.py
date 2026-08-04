@@ -34,7 +34,11 @@ and bash_kill are available for background tasks):
   is necessary, keep it brief and explain why.
 - For dev servers, watchers, and long-running commands, use
   `run_in_background` instead of appending `&`. Read output with
-  bash_output and stop tasks with bash_kill when needed."""
+  bash_output and stop tasks with bash_kill when needed.
+- When a background task exits you are notified automatically (with its exit
+  code). Do not call bash_output in a loop just to wait for completion: after
+  starting a task, continue other work or end your turn, and read the output
+  when the notification arrives or when you need interim progress."""
 
 _SHELL_EXECUTION_GUIDANCE_WINDOWS = """\
 Shell execution guidelines (shell is available; use its \
@@ -70,7 +74,11 @@ and shell_kill are available for background tasks):
   is necessary, keep it brief and explain why.
 - For dev servers, watchers, and long-running commands, use
   `run_in_background` instead of appending `&`. Read output with
-  shell_output and stop tasks with shell_kill when needed."""
+  shell_output and stop tasks with shell_kill when needed.
+- When a background task exits you are notified automatically (with its exit
+  code). Do not call shell_output in a loop just to wait for completion: after
+  starting a task, continue other work or end your turn, and read the output
+  when the notification arrives or when you need interim progress."""
 
 # PowerShell 7+ (pwsh) and cmd both support && / || pipeline-chain operators.
 _AMPERSAND_SYNTAX_SUPPORTED = "The `&&`, `||`, and `|` operators work in PowerShell."

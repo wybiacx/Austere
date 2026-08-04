@@ -66,7 +66,8 @@ def build_execution_provider(
         )
         provider.register(
             "shell_output",
-            "Read new output from a background shell task started with run_in_background.",
+            "Read new output from a background shell task started with run_in_background. "
+            "Task exits are announced automatically — call this to read output, not to poll for completion.",
             _task_id_schema(),
             toolset.shell_output,
             risk=RiskLevel.READS_FS,
@@ -112,7 +113,8 @@ def build_execution_provider(
     )
     provider.register(
         "bash_output",
-        "Read new output from a background bash task started with run_in_background.",
+        "Read new output from a background bash task started with run_in_background. "
+        "Task exits are announced automatically — call this to read output, not to poll for completion.",
         _task_id_schema(),
         toolset.bash_output,
         risk=RiskLevel.READS_FS,
@@ -185,7 +187,9 @@ def _execution_schema(*, include_sandbox: bool = False) -> dict:
                     "Set this to true to start the command in the background. Pass the command normally; do not use "
                     "shell-level backgrounding inside the command. Read its output with "
                     f"{output_tool} and stop it with {kill_tool}. Use this for long-running tests, builds, "
-                    "dev servers, watchers, and commands whose duration is uncertain."
+                    "dev servers, watchers, and commands whose duration is uncertain. "
+                    "You are notified automatically when the task exits (with its exit code) — do not poll "
+                    f"{output_tool} in a loop just to wait for completion."
                 ),
             },
             "prefix": {

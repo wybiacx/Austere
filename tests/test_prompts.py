@@ -239,6 +239,9 @@ def test_shell_execution_instruction_names_the_current_platform_tools():
 
     # The instruction names one platform's tools, never a merged "bash/shell".
     assert "bash/shell" not in content
+    # Background completion is push-notified; the instruction forbids polling.
+    assert "notified automatically" in content
+    assert "in a loop just to wait for completion" in content
     # Sandbox workarounds appear only when the caller marks the run sandboxed.
     assert "Sandbox notes" not in content
 

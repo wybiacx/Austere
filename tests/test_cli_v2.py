@@ -163,6 +163,15 @@ def test_austere_cli_accepts_no_auto_plan_and_preserves_resume_command():
     assert _resume_command_base(disabled) == ("austere", "--no-auto-plan")
 
 
+def test_austere_cli_accepts_no_auto_wake_and_preserves_resume_command():
+    defaults = build_parser().parse_args([])
+    disabled = build_parser().parse_args(["--no-auto-wake"])
+
+    assert defaults.no_auto_wake is False
+    assert disabled.no_auto_wake is True
+    assert _resume_command_base(disabled) == ("austere", "--no-auto-wake")
+
+
 def test_resume_command_pins_explicit_host_tool_mode():
     # An explicit --tool-mode host must survive resume so it can't silently
     # become the sandbox default.

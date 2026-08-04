@@ -46,6 +46,7 @@ from austere.core.tools.contracts.call import ToolCall
 from austere.core.tools.contracts.observation import ToolObservation
 from austere.core.tools.contracts.result import ToolResult
 from austere.core.tools.flow.executor import ToolExecutor
+from austere.core.tools.implementations.shell import background as shell_background
 from austere.core.tools.providers.local import LocalToolProvider
 from tests.llm_helpers import llm_from_dict, llm_text
 
@@ -1879,3 +1880,115 @@ async def test_prune_runs_done_deletes_only_completed_runs(tmp_path):
     assert "deleted 1 completed run(s)." in frontend.info_messages
     with pytest.raises(FileNotFoundError):
         runtime.load_run(done.run_id)
+
+
+# ---------------------------------------------------------------------------
+# background wake race
+
+
+class _FakeBackgroundExits:
+    def __init__(self, entries):
+        self.entries = list(entries)
+        self.marked: list[str] = []
+        self.listeners: list[object] = []
+
+    def pending(self, run_id: str):
+        return tuple(entry for entry in self.entries if entry.task_id not in self.marked)
+
+    def mark(self, task_ids):
+        self.marked.extend(task_ids)
+
+
+def _install_background_exits(monkeypatch, entries) -> _FakeBackgroundExits:
+    fake = _FakeBackgroundExits(entries)
+    monkeypatch.setattr(shell_background, "pending_exit_notifications", fake.pending)
+    monkeypatch.setattr(shell_background, "mark_exit_notified", fake.mark)
+    # Keep repl_v2's enable_background_wake from installing a real global
+    # listener that would outlive the test.
+    monkeypatch.setattr(shell_background, "set_task_exit_listener", fake.listeners.append)
+    return fake
+
+
+def _bg_task_exit(task_id: str = "abc123") -> shell_background.BackgroundTaskExit:
+    return shell_background.BackgroundTaskExit(task_id=task_id, command="sleep 5", pid=4242, exit_code=0)
+
+
+class WakeCapableReplUI(RecordingReplUI):
+    """Blocks the prompt until the wake turn ends, then submits /exit."""
+
+    supports_background_wake = True
+
+    def __init__(self):
+        super().__init__()
+        self.wake_notes: list[str] = []
+        self.wake_ends = 0
+        self.release_exit = asyncio.Event()
+
+    async def read_submission(self, *, allow_rollback_shortcut: bool = False) -> PromptSubmission:
+        await self.release_exit.wait()
+        return PromptSubmission(text="/exit")
+
+    def begin_wake_turn_display(self, note: str) -> None:
+        self.wake_notes.append(note)
+
+    def end_wake_turn_display(self) -> None:
+        self.wake_ends += 1
+        self.release_exit.set()
+
+
+class WakeCapableSubmissionReplUI(SubmissionReplUI):
+    supports_background_wake = True
+
+    def __init__(self, submissions):
+        super().__init__(submissions)
+        self.wake_notes: list[str] = []
+
+    def begin_wake_turn_display(self, note: str) -> None:
+        self.wake_notes.append(note)
+
+    def end_wake_turn_display(self) -> None:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_repl_wake_turn_runs_when_background_task_finishes(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    runtime.model_router = SingleModelRouter(CaptureMessagesLLM())
+    runtime.executor = ToolExecutor(LocalToolProvider())
+    fake = _install_background_exits(monkeypatch, [_bg_task_exit()])
+    session = AgentSession(runtime, background_wake=True)
+    frontend = WakeCapableReplUI()
+
+    await asyncio.wait_for(repl_module.repl_v2(session, frontend), timeout=10)
+
+    assert frontend.wake_notes == ["background task 'abc123' exited (code 0) — waking agent"]
+    assert frontend.wake_ends == 1
+    assert fake.marked == ["abc123"]
+    # The wake turn opened with the completion reminder and ran the graph.
+    assert any("task 'abc123'" in text for text in _message_texts(runtime.history))
+
+
+@pytest.mark.asyncio
+async def test_repl_submission_outranks_pending_wake(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [_bg_task_exit()])
+    session = AgentSession(runtime, background_wake=True)
+    frontend = WakeCapableSubmissionReplUI([])  # immediately submits /exit
+
+    await asyncio.wait_for(repl_module.repl_v2(session, frontend), timeout=10)
+
+    # Both race branches were ready; the submission won and no wake turn ran.
+    assert frontend.wake_notes == []
+
+
+@pytest.mark.asyncio
+async def test_repl_without_wake_capability_never_races(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    fake = _install_background_exits(monkeypatch, [_bg_task_exit()])
+    session = AgentSession(runtime, background_wake=True)
+    frontend = SubmissionReplUI([])  # duck-typed fake without the wake surface
+
+    await asyncio.wait_for(repl_module.repl_v2(session, frontend), timeout=10)
+
+    # No wake turn ran: the pending exit was never drained.
+    assert fake.marked == []

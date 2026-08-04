@@ -55,6 +55,15 @@ class ReplUI(Protocol):
     def print_error(self, message: str) -> None: ...
     def print_blank(self) -> None: ...
 
+    # Background-wake surface. The loop reads these via getattr with defaults,
+    # so duck-typed UIs (test fakes, minimal frontends) may omit all three —
+    # they then simply never race the prompt against the wake doorbell.
+    @property
+    def supports_background_wake(self) -> bool: ...
+
+    def begin_wake_turn_display(self, note: str) -> None: ...
+    def end_wake_turn_display(self) -> None: ...
+
 
 async def repl_v2(
     session: AgentSession,
@@ -64,11 +73,18 @@ async def repl_v2(
 ) -> None:
     if resume_run_id:
         await _load_and_maybe_resume(session, resume_run_id, repl_ui)
+    session.enable_background_wake()
     pending_attachments: list[AttachmentInput] = []
     while True:
         try:
             _refresh_context_status(session, repl_ui)
-            submission = await repl_ui.read_submission(allow_rollback_shortcut=True)
+            if session.background_wake and getattr(repl_ui, "supports_background_wake", False):
+                submission = await _read_submission_or_run_wake(session, repl_ui)
+                if submission is None:
+                    # A wake turn ran; re-check status and go back to waiting.
+                    continue
+            else:
+                submission = await repl_ui.read_submission(allow_rollback_shortcut=True)
         except (EOFError, KeyboardInterrupt):
             _print_exit_resume_hint(session, repl_ui)
             return
@@ -523,6 +539,53 @@ def _print_exit_resume_hint(session: AgentSession, repl_ui: ReplUI) -> None:
 
 def _refresh_context_status(session: AgentSession, repl_ui: ReplUI) -> None:
     repl_ui.apply_status(session.status())
+
+
+async def _read_submission_or_run_wake(
+    session: AgentSession,
+    repl_ui: ReplUI,
+) -> PromptSubmission | None:
+    """Race the idle prompt against the background-wake doorbell.
+
+    Returns the submission when the user wins; when both are ready the
+    submission still wins (queued type-ahead outranks a wake — the wake notice
+    then rides that turn's begin_turn reminder instead). A wake win runs the
+    wake turn and returns None so the caller loops back to the prompt.
+    """
+    submission_task = asyncio.create_task(repl_ui.read_submission(allow_rollback_shortcut=True))
+    wake_task = asyncio.create_task(session.wait_for_background_wake())
+    try:
+        await asyncio.wait({submission_task, wake_task}, return_when=asyncio.FIRST_COMPLETED)
+        if submission_task.done():
+            return await submission_task
+        # Retract the pending prompt read; the persistent input box keeps any
+        # half-typed draft, and queued submissions stay queued (the controller
+        # only pops at the await point, which cancellation cannot split).
+        submission_task.cancel()
+        with suppress(asyncio.CancelledError, EOFError, KeyboardInterrupt):
+            await submission_task
+        await _run_wake_turn(session, repl_ui)
+        return None
+    finally:
+        for task in (submission_task, wake_task):
+            if not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+
+async def _run_wake_turn(session: AgentSession, repl_ui: ReplUI) -> None:
+    begin_display = getattr(repl_ui, "begin_wake_turn_display", None)
+    if begin_display is not None:
+        begin_display(session.background_wake_note())
+    try:
+        result = await _run_with_stop(session, repl_ui, session.submit_background_wake)
+        if result is not None:
+            _print_command_result(result, repl_ui)
+    finally:
+        end_display = getattr(repl_ui, "end_wake_turn_display", None)
+        if end_display is not None:
+            end_display()
 
 
 async def _run_with_stop(

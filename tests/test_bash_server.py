@@ -5,6 +5,7 @@ import re
 import shlex
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -15,12 +16,17 @@ from austere.core.tools.flow.execution_context import (
     reset_tool_execution_context,
     set_tool_execution_context,
 )
+from austere.core.tools.implementations.shell import background
 from austere.core.tools.implementations.shell import posix as bash_server
 
 
 @pytest.fixture(autouse=True)
 def reset_bash_server_state(tmp_path):
     bash_server.configure(mode="host", workspace=[str(tmp_path)], minimal_env=False)
+    yield
+    # The exit listener is a process-global slot; a leaked one would receive
+    # exits from later tests' tasks.
+    background.set_task_exit_listener(None)
 
 
 @pytest.mark.parametrize("sandbox", [None, 0, 1, "", [], {}])
@@ -585,6 +591,10 @@ def test_bash_kill_keeps_task_when_termination_unconfirmed(monkeypatch, tmp_path
         # The task stays registered so it can be retried, inspected, and reaped.
         assert task_id in bash_server._background_tasks
         assert "unknown background task" not in bash_server.bash_output(task_id)
+        # The exit was explicitly requested: when the process eventually dies,
+        # it must never come back as a completion notification.
+        assert bash_server._background_tasks[task_id].exit_notified is True
+        assert task_id not in [entry.task_id for entry in background.pending_exit_notifications("")]
     finally:
         monkeypatch.undo()
         bash_server.bash_kill(task_id)
@@ -685,6 +695,104 @@ def test_bash_kill_removes_task_directory(tmp_path):
     assert "killed background task" in result
     # A confirmed kill reclaims the task dir immediately, not at process exit.
     assert not os.path.exists(task_dir)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_background_start_reports_pid_and_notification_promise(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("sleep 30", "start a background process", run_in_background=True)
+    match = re.search(r"started background task '([0-9a-f]+)' \(pid (\d+)\)", started)
+    assert match is not None
+    task_id, pid = match.group(1), int(match.group(2))
+
+    try:
+        assert pid == bash_server._background_tasks[task_id].proc.pid
+        assert "notified automatically" in started
+        # A still-running task is not an exit notification candidate.
+        assert task_id not in [entry.task_id for entry in background.pending_exit_notifications("")]
+    finally:
+        bash_server.bash_kill(task_id)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_background_exit_fires_listener_and_pending_notifications(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    fired = threading.Event()
+    exits: list[background.BackgroundTaskExit] = []
+
+    def listener(task_exit: background.BackgroundTaskExit) -> None:
+        exits.append(task_exit)
+        fired.set()
+
+    background.set_task_exit_listener(listener)
+    token = _run_context_token("run-a")
+    try:
+        started = bash_server.bash("echo bg-done", "start a short background process", run_in_background=True)
+    finally:
+        reset_tool_execution_context(token)
+    match = re.search(r"started background task '([0-9a-f]+)'", started)
+    assert match is not None
+    task_id = match.group(1)
+
+    try:
+        assert fired.wait(timeout=10)
+        task_exit = exits[0]
+        assert task_exit.task_id == task_id
+        assert task_exit.command == "echo bg-done"
+        assert task_exit.exit_code == 0
+        assert task_exit.pid == bash_server._background_tasks[task_id].proc.pid
+
+        pending_ids = [entry.task_id for entry in background.pending_exit_notifications("run-a")]
+        assert task_id in pending_ids
+        # Another run cannot see an owned task's exit.
+        assert task_id not in [entry.task_id for entry in background.pending_exit_notifications("run-b")]
+
+        background.mark_exit_notified([task_id])
+        assert task_id not in [entry.task_id for entry in background.pending_exit_notifications("run-a")]
+    finally:
+        token = _run_context_token("run-a")
+        try:
+            bash_server.bash_kill(task_id)
+        finally:
+            reset_tool_execution_context(token)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_bash_output_on_exited_task_suppresses_pending_notification(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("echo seen", "start a short background process", run_in_background=True)
+    match = re.search(r"started background task '([0-9a-f]+)'", started)
+    assert match is not None
+    task_id = match.group(1)
+
+    try:
+        task = bash_server._background_tasks[task_id]
+        for _ in range(100):
+            if task.proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert task.proc.poll() is not None
+        assert task_id in [entry.task_id for entry in background.pending_exit_notifications("")]
+
+        # The model read the exited status itself; the reminder must not repeat it.
+        assert "exited with code 0" in bash_server.bash_output(task_id)
+        assert task_id not in [entry.task_id for entry in background.pending_exit_notifications("")]
+    finally:
+        bash_server.bash_kill(task_id)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_killed_task_leaves_no_pending_notification(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("sleep 30", "start a background process", run_in_background=True)
+    match = re.search(r"started background task '([0-9a-f]+)'", started)
+    assert match is not None
+    task_id = match.group(1)
+
+    assert "killed background task" in bash_server.bash_kill(task_id)
+    # The kill popped the task from the registry: the agent asked for the
+    # exit, so it never becomes a completion notification.
+    assert task_id not in [entry.task_id for entry in background.pending_exit_notifications("")]
 
 
 def test_bash_server_sandbox_env_disables_optional_git_locks(monkeypatch, tmp_path):

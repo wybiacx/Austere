@@ -293,6 +293,22 @@ class TerminalAdapter:
         self._turn_outcome = "stopped"
         return StopSignal(reason="user pressed Esc to stop the current turn")
 
+    @property
+    def supports_background_wake(self) -> bool:
+        # The wake race cancels a pending read_submission, which is only safe
+        # against the persistent input controller (a non-tty to_thread(input)
+        # read would leave a stuck reader thread behind).
+        return self._controller is not None and self._controller.running
+
+    def begin_wake_turn_display(self, note: str) -> None:
+        static_renderer.print_info(note)
+        # Runs the real turn boundary: clears stale idle Esc (which would
+        # otherwise insta-stop the wake turn) and starts the ticker.
+        self._begin_turn()
+
+    def end_wake_turn_display(self) -> None:
+        self._end_turn()
+
     async def select_run(self, view: RunsView) -> str | None:
         get_display().hide()
         choices = [(run.run_id, _run_selection_label(run)) for run in view.runs]

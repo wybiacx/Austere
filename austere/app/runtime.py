@@ -6,6 +6,7 @@ import hashlib
 import inspect
 import json
 import logging
+import os
 import time
 import uuid
 from collections.abc import Callable, Sequence
@@ -115,6 +116,7 @@ from austere.core.tools.implementations.plan_mode import (
     exit_plan_mode_instruction,
     plan_mode_tool_instruction,
 )
+from austere.core.tools.implementations.shell import background as shell_background
 from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
@@ -302,6 +304,9 @@ class AgentRuntimeV2:
         self.register_tool_reminder_provider(self._plan_approval_reminders)
         # Recovery-notice drain for direct resumes (open-batch case).
         self.register_tool_reminder_provider(self._recovery_tool_reminders)
+        # Mid-turn background completion: the exit surfaces right after the
+        # tool batch that was running when the task finished.
+        self.register_tool_reminder_provider(self._background_completion_tool_reminders)
         # Task snapshot refresh behind an approved plan exit (no-op via dedup
         # unless a plan-mode compaction dropped the previous snapshot).
         self.register_tool_reminder_provider(self._plan_exit_task_reminders)
@@ -310,6 +315,9 @@ class AgentRuntimeV2:
         # cut short, then the standing task snapshot.
         self.register_runtime_reminder_provider(self._recovery_reminders)
         self.register_runtime_reminder_provider(self._interrupt_reminders)
+        # Background-completion notice goes before the standing task snapshot:
+        # "why the world changed" reads before "what remains to do".
+        self.register_runtime_reminder_provider(self._background_completion_reminders)
         self.register_runtime_reminder_provider(self._task_reminders)
         # The task snapshot is a regenerable projection (carry=False):
         # compaction drops the stale copy and this regenerates a fresh one
@@ -519,6 +527,49 @@ class AgentRuntimeV2:
             self.force_compact = False
         return self.run
 
+    def begin_wake_turn(self) -> Run | None:
+        """Start a turn with no user message, opened by a background-completion
+        reminder.
+
+        The wake mechanism only creates an injection opportunity: notification
+        content and the one-shot drain flag are shared with the begin_turn and
+        tool-batch channels. Returns None — leaving run state untouched — when
+        nothing is pending (already drained elsewhere, task killed, or plan
+        mode active), so a stale doorbell never produces an empty turn whose
+        history would end without a user-role message.
+
+        Peek → checkpoint → append → mark, in that order: the checkpoint write
+        can fail (real store I/O, no internal catch), and a failure must not
+        consume the notification — marking only after the notice is in history
+        keeps the exit deliverable by a later channel. The whole sequence is
+        synchronous (no await), and nothing else drains while no turn is
+        active, so peek/mark cannot race.
+        """
+        if is_plan_active(self.run.state):
+            return None
+        pending = shell_background.pending_exit_notifications(self.run.id)
+        if not pending:
+            return None
+        self._cancel_pending_tool_calls_before_new_input()
+        self.run.state.data.pop(COMPACT_COMPLETED_KEY, None)
+        awaiting_human = is_awaiting_human(self.run.state)
+        self.clear_resume_graph()
+        self.create_run_checkpoint(kind="turn_start", summary="[background task wake]")
+        reminders = self._build_background_completion_reminder(pending)
+        append_split_reminders(self.history, reminders, HistoryMetadata(run_id=self.run.id))
+        shell_background.mark_exit_notified([entry.task_id for entry in pending])
+        # Remaining providers (recovery/interrupt notices, task snapshot); the
+        # background provider sees the marked tasks and contributes nothing.
+        self._append_runtime_reminders()
+        self.run.state.done = False
+        if awaiting_human:
+            mark_human_input_ready(self.run.state)
+            self.run.state.current_node = "human"
+        else:
+            clear_human_state(self.run.state)
+            self.run.state.current_node = None
+        return self.run
+
     def register_runtime_reminder_provider(self, provider: RuntimeReminderProvider) -> None:
         self.runtime_reminder_providers.append(provider)
 
@@ -636,6 +687,53 @@ class AgentRuntimeV2:
         else:
             parts.append("Respond to the user's latest message first.")
         return (RuntimeReminder(name="turn_interrupted", content=" ".join(parts)),)
+
+    def _background_completion_reminders(self) -> tuple[RuntimeReminder, ...]:
+        """One-shot notice for background tasks that exited unseen.
+
+        Single drain source for the begin_turn and tool-batch channels
+        (begin_wake_turn peeks/marks around its checkpoint itself, via the
+        same builder), so a task's exit reaches the model exactly once
+        (bash_output reading an exited status marks the task notified too).
+        Marking before return is safe on these channels: the only step after
+        the drain is an in-memory history append. Plan mode returns without
+        draining — bash_output/bash_kill are planner-unavailable, so the
+        notice waits for the next react-surface injection point instead of
+        dead-ending a planning session.
+        """
+        if is_plan_active(self.run.state):
+            return ()
+        pending = shell_background.pending_exit_notifications(self.run.id)
+        if not pending:
+            return ()
+        reminders = self._build_background_completion_reminder(pending)
+        shell_background.mark_exit_notified([entry.task_id for entry in pending])
+        return reminders
+
+    @staticmethod
+    def _build_background_completion_reminder(
+        pending: Sequence[shell_background.BackgroundTaskExit],
+    ) -> tuple[RuntimeReminder, ...]:
+        output_tool = "shell_output" if os.name == "nt" else "bash_output"
+        lines = [
+            f"- task '{entry.task_id}' (pid {entry.pid}, command: "
+            f"{sanitize_reminder_value(entry.command)}) exited with code {entry.exit_code}"
+            for entry in pending
+        ]
+        content = (
+            "Background task(s) finished:\n"
+            + "\n".join(lines)
+            + f"\nRead any remaining output with {output_tool}(task_id=...). "
+            "If work was waiting on this task, continue it; otherwise briefly "
+            "report the exit to the user and stop. If the user has sent a new "
+            "message, address that first."
+        )
+        return (RuntimeReminder(name="background_task_completed", content=content),)
+
+    def _background_completion_tool_reminders(self, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
+        """Tool-channel drain: called per observation, the first call of a
+        batch drains and the rest see an empty pending set."""
+        return self._background_completion_reminders()
 
     def _task_reminders(self) -> tuple[RuntimeReminder, ...]:
         """Task-list snapshot while unfinished tasks exist.

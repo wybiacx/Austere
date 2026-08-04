@@ -48,6 +48,7 @@ from austere.core.tools.implementations.shell.background import (
     _BackgroundTask,
     kill_task,
     read_task_output,
+    watch_task_exit,
 )
 from austere.core.tools.implementations.shell.guard_posix import (
     _check_blocked as _check_blocked,
@@ -473,7 +474,7 @@ def _run_background(command: str, state: _ExecutionState, sandbox: bool) -> str:
         shutil.rmtree(task_dir, ignore_errors=True)
         return f"Error: {e}"
     ctx = get_tool_execution_context()
-    _background_tasks[task_id] = _BackgroundTask(
+    task = _BackgroundTask(
         task_id,
         command,
         proc,
@@ -481,11 +482,15 @@ def _run_background(command: str, state: _ExecutionState, sandbox: bool) -> str:
         task_dir,
         owner_run_id=ctx.run_id if ctx is not None else "",
     )
+    _background_tasks[task_id] = task
+    watch_task_exit(task)
     return (
-        f"[started background task '{task_id}']\n"
+        f"[started background task '{task_id}' (pid {proc.pid})]\n"
         f"command: {command}\n"
         f"Use bash_output with task_id='{task_id}' to read new output, "
-        f"or bash_kill with task_id='{task_id}' to stop it."
+        f"or bash_kill with task_id='{task_id}' to stop it. "
+        f"You will be notified automatically when this task exits — do not "
+        f"poll bash_output in a loop just to wait for completion."
     )
 
 

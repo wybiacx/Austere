@@ -48,6 +48,22 @@ async def run_plan_v2(
     return run
 
 
+async def run_wake_v2(
+    runtime: AgentRuntimeV2,
+    *,
+    on_event: OnEvent | None = None,
+    interactions: UserInteractionPort = DENY_USER_INTERACTION_PORT,
+) -> Run:
+    """Run a background-completion wake turn: no user message, opened by the
+    completion reminder. A no-op returning the current run when nothing is
+    pending (the session pre-checks, so this is only a race guard)."""
+    run = runtime.begin_wake_turn()
+    if run is None:
+        return runtime.run
+    await _execute_with_reason_capture(runtime, run, on_event=on_event, interactions=interactions)
+    return run
+
+
 async def resume_react_v2(
     runtime: AgentRuntimeV2,
     *,

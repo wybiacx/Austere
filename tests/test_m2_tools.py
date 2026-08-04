@@ -963,6 +963,8 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
     assert "user's latest request" in explanation_description
     assert "important context or risk" in explanation_description
     assert "do not use shell-level backgrounding inside the command" in background_description
+    assert "notified automatically when the task exits" in background_description
+    assert "do not poll" in background_description
     if os.name == "nt":
         assert "shell_output" in background_description
         assert "shell_kill" in background_description

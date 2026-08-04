@@ -936,3 +936,37 @@ def test_user_echo_marks_blankless_transcript_end(recording_console):
     display.reset()
     print_user_message("检查一下")
     assert display.owes_transcript_gap() is True
+
+
+# ---------------------------------------------------------------------------
+# background wake display surface
+
+
+def test_supports_background_wake_requires_running_controller():
+    frontend = TerminalAdapter(PolicySet())
+    assert frontend.supports_background_wake is False
+
+    frontend._controller = SimpleNamespace(running=False)
+    assert frontend.supports_background_wake is False
+    frontend._controller = SimpleNamespace(running=True)
+    assert frontend.supports_background_wake is True
+
+
+def test_wake_turn_display_pairs_turn_boundary_and_clears_stale_esc(recording_console):
+    frontend = TerminalAdapter(PolicySet())
+    stop_event = asyncio.Event()
+    stop_event.set()  # stale Esc pressed while idle
+    frontend._controller = SimpleNamespace(
+        running=True, stop_event=stop_event, invalidate=lambda: None
+    )
+
+    frontend.begin_wake_turn_display("background task 'abc' exited (code 0) — resuming")
+
+    assert frontend._turn_active is True
+    # The stale idle Esc must not insta-stop the wake turn.
+    assert not stop_event.is_set()
+    printed = recording_console.export_text()
+    assert "resuming" in printed
+
+    frontend.end_wake_turn_display()
+    assert frontend._turn_active is False

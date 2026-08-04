@@ -153,6 +153,15 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--no-auto-wake",
+        action="store_true",
+        help=(
+            "Do not wake the agent automatically when a background bash task "
+            "exits while the REPL is idle; completion notices then arrive with "
+            "the next user message or tool batch instead"
+        ),
+    )
+    parser.add_argument(
         "--resume",
         nargs="?",
         const="latest",
@@ -302,6 +311,7 @@ async def _run(
         model=model_name,
         reasoning=reasoning_display,
         mcp_enabled=bool(args.mcp_config),
+        background_wake=not args.no_auto_wake,
     )
     try:
         await runtime.start(
@@ -368,6 +378,8 @@ def _resume_command_base(args: argparse.Namespace) -> tuple[str, ...]:
         command.append("--no-memory")
     if args.no_auto_plan:
         command.append("--no-auto-plan")
+    if args.no_auto_wake:
+        command.append("--no-auto-wake")
     return tuple(command)
 
 
