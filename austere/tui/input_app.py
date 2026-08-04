@@ -47,6 +47,15 @@ from austere.tui.clipboard import EMPTY_CLIPBOARD_HINT, read_clipboard
 from austere.tui.prompt import PROMPT_STYLE, V2CommandCompleter, create_input_history
 from austere.tui.theme import GLYPHS
 
+# Idle Ctrl+C is a two-step exit: the first press clears the line and arms this
+# confirmation, which takes the status row over; the second press interrupts for
+# real. Text edits (through the buffer hook) and every key handler registered
+# below disarm it, so a stray Ctrl+C never leaves the REPL. Navigation-only
+# default bindings (arrows, Home/End, Tab) do not — on the line Ctrl+C just
+# cleared they do nothing anyway, and the timeout is the backstop.
+EXIT_CONFIRM_HINT = "press Ctrl+C again to exit"
+EXIT_CONFIRM_TIMEOUT = 2.0
+
 
 class _PauseSignal(BaseException):
     """Raised via app.exit() to suspend the app while a modal Application runs."""
@@ -89,6 +98,11 @@ class ReplInputController:
         # that finishes after the draft it was started in is discarded instead
         # of leaking its placeholder into the NEXT message's buffer.
         self._buffer_epoch = 0
+        # Idle Ctrl+C exit confirmation (see EXIT_CONFIRM_HINT). Editing the
+        # buffer is an explicit "I'm still here" and disarms it; Buffer.reset()
+        # bypasses the text setter, so Ctrl+C clearing its own line does not.
+        self._exit_confirm_active = False
+        self._exit_confirm_timer: asyncio.TimerHandle | None = None
         self._buffer = Buffer(
             multiline=False,
             completer=V2CommandCompleter(),
@@ -96,6 +110,7 @@ class ReplInputController:
             history=create_input_history(),
             auto_suggest=AutoSuggestFromHistory(),
             accept_handler=self._accept,
+            on_text_changed=lambda _buffer: self._disarm_exit_confirm(),
         )
         self._app: Application = self._build_app()
         self._loop_task: asyncio.Task[None] | None = None
@@ -204,6 +219,23 @@ class ReplInputController:
     def pending(self) -> list[str]:
         return [submission.text for submission in self._pending]
 
+    # ── exit confirmation ────────────────────────────────────────────────────
+
+    def _arm_exit_confirm(self) -> None:
+        self._exit_confirm_active = True
+        self._exit_confirm_timer = asyncio.get_running_loop().call_later(
+            EXIT_CONFIRM_TIMEOUT, self._disarm_exit_confirm
+        )
+        self.invalidate()
+
+    def _disarm_exit_confirm(self) -> None:
+        if self._exit_confirm_timer is not None:
+            self._exit_confirm_timer.cancel()
+            self._exit_confirm_timer = None
+        if self._exit_confirm_active:
+            self._exit_confirm_active = False
+            self.invalidate()
+
     # ── internals ────────────────────────────────────────────────────────────
 
     async def _paste_from_clipboard(self) -> None:
@@ -297,6 +329,13 @@ class ReplInputController:
         found.sort(key=lambda item: item[0])
         return PromptSubmission(text=text, attachments=tuple(spec for _index, spec in found))
 
+    def _status_fragments(self):
+        # The exit confirmation borrows the status row for its lifetime: one
+        # row either way, so the box never jumps a line to announce itself.
+        if self._exit_confirm_active:
+            return [("", "  "), ("class:toolbar.hint", EXIT_CONFIRM_HINT)]
+        return self._status_row()
+
     def _pending_fragments(self):
         fragments: list[tuple[str, str]] = []
         for index, item in enumerate(self._pending):
@@ -343,7 +382,7 @@ class ReplInputController:
         )
         rule = Window(height=1, char=GLYPHS["section_rule"], style="class:rule")
         status_window = Window(
-            FormattedTextControl(self._status_row),
+            FormattedTextControl(self._status_fragments),
             height=1,
             style="class:bottom-toolbar",
         )
@@ -372,10 +411,25 @@ class ReplInputController:
             full_screen=False,
             erase_when_done=True,
         )
-        # Shorten the escape-sequence timeout so a lone Esc (stop / retract a
-        # pending line) registers promptly instead of after the 0.5s default.
-        # Arrow-key escape sequences still parse: they arrive batched in one read.
+        # A lone Esc (stop / retract a pending line / cancel the exit
+        # confirmation) has to clear two timers, and it is only prompt if BOTH
+        # are shortened:
+        #   ttimeoutlen — the vt100 parser can't tell "\x1b" apart from the head
+        #     of an escape sequence (arrow keys are "\x1b[A") until this elapses.
+        #   timeoutlen  — `escape` is both a complete binding and the prefix of
+        #     every Alt+<key> binding, so the key processor waits this long for a
+        #     possible second key. At the 1.0s default it, not ttimeoutlen,
+        #     dominates: a lone Esc took ~1.05s to register.
+        # timeoutlen is a direct trade, and its blast radius is wider than our
+        # own Alt+V: it is the delivery window for ALL Esc-prefixed bindings,
+        # including prompt_toolkit's 36 default emacs ones (Alt+B/F/D/Backspace
+        # word motions, Alt+←/→, digit arguments). Batched bytes never need it,
+        # but on a packet-splitting link (ssh/mosh) anything slower than this
+        # degrades to "Esc + a literal character" — and an idle Esc retracts a
+        # queued type-ahead line or requests a stop. 0.1s is the settled middle:
+        # 0.05s was measurably too tight for Alt+V on a real terminal.
         app.ttimeoutlen = 0.05
+        app.timeoutlen = 0.1
         return app
 
     def _build_keys(self) -> KeyBindings:
@@ -383,11 +437,13 @@ class ReplInputController:
 
         @kb.add("s-tab")
         def _toggle(event):
+            self._disarm_exit_confirm()
             self._cycle_approval_mode()
             event.app.invalidate()
 
         @kb.add("c-l")
         def _clear_input(event):
+            self._disarm_exit_confirm()
             self._buffer_epoch += 1  # cleared draft; in-flight pastes miss it
             # The abandoned draft's pasted images die with it — a re-typed or
             # history-recalled "[image #N]" must never re-bind them.
@@ -406,13 +462,22 @@ class ReplInputController:
             # it runs in a thread and never blocks the UI event loop. Alt+V is
             # encoded as Escape,V by both VT and native Win32 input; unlike
             # Ctrl+V, Windows Terminal does not intercept it. The longer binding
-            # wins when both keys arrive together, while a lone Esc still flushes
-            # after ttimeoutlen and keeps its stop/retract behavior below.
+            # wins when both keys arrive together; a lone Esc still flushes on
+            # its own (see the two timeouts in _build_app) and keeps its behavior
+            # below.
+            self._disarm_exit_confirm()
             await self._paste_from_clipboard()
             event.app.invalidate()
 
         @kb.add("escape")
         def _stop(event):
+            if self._exit_confirm_active:
+                # Esc is the cancel key: while the exit confirmation is armed it
+                # only takes that back. Falling through would also retract a
+                # queued line or request a stop — destructive for a keystroke
+                # the user meant as "never mind".
+                self._disarm_exit_confirm()
+                return
             # Esc retracts the most recent queued type-ahead line if any; only
             # once the queue is empty does Esc request a stop of the current turn.
             if self._pending:
@@ -435,11 +500,18 @@ class ReplInputController:
                 self.stop_event.set()
                 event.app.invalidate()
                 return
-            exc = EOFError() if key == "c-d" else KeyboardInterrupt()
-            self._signal_interrupt(exc)
             self._buffer_epoch += 1  # cleared draft; in-flight pastes miss it
             self._draft_attachments.clear()  # abandoned pastes die with the draft
             self._buffer.reset()  # clear the half-typed line (bash-like Ctrl-C)
+            if key == "c-c" and not self._exit_confirm_active:
+                # First idle Ctrl+C clears the line and asks for confirmation;
+                # the app keeps running, so the prompt does not even blink.
+                self._arm_exit_confirm()
+                return
+            # Ctrl+D stays a one-press EOF (bash semantics); Ctrl+C got here as
+            # the confirming second press.
+            self._disarm_exit_confirm()
+            self._signal_interrupt(EOFError() if key == "c-d" else KeyboardInterrupt())
             # Exit this app run; the loop re-runs it (a fresh prompt) because
             # _active stays set, so the prompt survives even if the REPL continues.
             event.app.exit(exception=_PauseSignal())
