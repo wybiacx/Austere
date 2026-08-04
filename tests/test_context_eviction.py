@@ -200,6 +200,25 @@ def test_apply_ignores_garbage_marker_content():
     assert applied[0].content.result.text == BIG_TEXT
 
 
+def test_apply_keeps_last_parseable_marker_when_newer_one_is_garbage():
+    # 损坏的新标记不会让已生效的旧标记失效:整体放弃会把已 stub 的条目
+    # 在投影里复活,前缀突变打穿 prompt cache;沿用旧 floor 只是"少淘汰",
+    # 是新标记效果的子集,下次撞线会重新试算。
+    _, items = _store_with(
+        ("tool", _observation(BIG_TEXT, tool_call_id="c1")),
+        ("tool", _observation(BIG_TEXT, tool_call_id="c2")),
+    )
+    store = HistoryStore()
+    for item in items:
+        store.append(item)
+    old = EvictionRecord(floor_item_id=items[0].id, reason="auto", evicted_count=1, tokens_saved=10)
+    store.append_eviction(old.to_content())
+    store.append_eviction({"floor_item_id": items[1].id, "reason": "bogus"})
+    applied = apply_evictions(list(store.items()))
+    assert applied[0].content.result.text != BIG_TEXT  # 旧 floor 仍生效
+    assert applied[1].content.result.text == BIG_TEXT  # 损坏标记的 floor 不生效
+
+
 def test_apply_without_marker_returns_items_unchanged():
     _, items = _store_with(("tool", _observation(BIG_TEXT)),)
     applied = apply_evictions(items)
