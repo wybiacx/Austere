@@ -445,6 +445,17 @@ class ReplInputController:
         app.timeoutlen = 0.1
         return app
 
+    def _escape_once(self, event) -> None:
+        """One Esc press: retract the newest queued line, else request a stop."""
+        if self._pending:
+            self._pending.pop()
+            if not self._pending:
+                self._item_event.clear()
+            self.request_urgent_redraw(event.app)
+        else:
+            self.stop_event.set()
+            event.app.invalidate()
+
     def _build_keys(self) -> KeyBindings:
         kb = KeyBindings()
 
@@ -491,16 +502,34 @@ class ReplInputController:
                 # the user meant as "never mind".
                 self._disarm_exit_confirm()
                 return
-            # Esc retracts the most recent queued type-ahead line if any; only
-            # once the queue is empty does Esc request a stop of the current turn.
+            self._escape_once(event)
+
+        @kb.add("escape", "escape")
+        def _rollback_shortcut(event):
+            # Double-Esc opens /rollback, but only where a single Esc would have
+            # nothing to do. Its earlier version fired while the user was
+            # double-tapping Esc to retract queued lines; each branch below
+            # therefore keeps the plain-Esc meaning whenever one exists, and
+            # only the idle case (empty queue, no running turn) is reinterpreted.
+            if self._exit_confirm_active:
+                # The one branch that does NOT replay both presses: Esc is the
+                # cancel key here, and _stop() already refuses to fall through
+                # for exactly one press. Consuming both keeps "never mind" from
+                # also retracting a line or requesting a stop.
+                self._disarm_exit_confirm()
+                return
             if self._pending:
-                self._pending.pop()
-                if not self._pending:
-                    self._item_event.clear()
-                self.request_urgent_redraw(event.app)
-            else:
-                self.stop_event.set()
-                event.app.invalidate()
+                self._escape_once(event)  # retract two lines: one per keystroke
+                self._escape_once(event)
+                return
+            if self._is_turn_active is not None and self._is_turn_active():
+                # One call covers both presses: the queue is empty by here, so
+                # _escape_once() only sets stop_event, which is idempotent.
+                self._escape_once(event)
+                return
+            # Queued like a typed command, so the REPL dispatches it through the
+            # ordinary command path (and echoes it) with no extra plumbing.
+            self._submit("/rollback")
 
         @kb.add("c-c")
         @kb.add("c-d")

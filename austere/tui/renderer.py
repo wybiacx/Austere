@@ -83,7 +83,7 @@ def print_help() -> None:
         ("/save", "save current run snapshot"),
         ("/runs", "list saved run snapshots"),
         ("/checkpoints", "list conversation rollback points"),
-        ("/rollback [id|--last-turn]", "choose a rollback point and scope"),
+        ("/rollback [id|--last-turn], Esc Esc", "choose a rollback point and scope"),
         ("/resume [id|latest]", "load a run; continue if executable"),
         ("/delete-run <id>", "delete a saved run snapshot"),
         ("/prune-runs --done", "delete completed run snapshots"),

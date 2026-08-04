@@ -45,8 +45,9 @@ def test_controller_binds_expected_keys():
     assert ("c-v",) in keys
     assert ("escape", "v") in keys
     assert ("escape",) in keys
-    # Double-Esc rollback was removed: it misfired while retracting pending lines.
-    assert ("escape", "escape") not in keys
+    # Double-Esc rollback is back, now gated: it only reinterprets the idle case
+    # (empty queue, no running turn), so retracting pending lines cannot misfire.
+    assert ("escape", "escape") in keys
 
 
 def test_escape_key_timeouts_are_both_shortened():
@@ -119,6 +120,52 @@ def test_escape_retract_falls_back_to_invalidate_during_terminal_output():
 
     assert controller.pending() == []
     assert calls == ["invalidate"]
+
+
+def test_double_escape_queues_rollback_when_idle():
+    controller = _controller()
+    binding = _bindings(controller)[("escape", "escape")]
+
+    binding.handler(SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None)))
+
+    assert controller.pending() == ["/rollback"]
+    assert not controller.stop_event.is_set()
+
+
+def test_double_escape_retracts_two_queued_lines_instead_of_rolling_back():
+    controller = _controller()
+    for text in ("first", "second", "third"):
+        controller._submit(text)
+    binding = _bindings(controller)[("escape", "escape")]
+
+    binding.handler(SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None)))
+
+    assert controller.pending() == ["first"]  # exactly two single-Esc presses
+    assert not controller.stop_event.is_set()
+
+
+def test_double_escape_stops_the_turn_instead_of_rolling_back():
+    controller = _controller()
+    controller._is_turn_active = lambda: True
+    binding = _bindings(controller)[("escape", "escape")]
+
+    binding.handler(SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None)))
+
+    assert controller.stop_event.is_set()
+    assert controller.pending() == []
+
+
+@pytest.mark.asyncio
+async def test_double_escape_only_cancels_the_exit_confirmation():
+    controller = _controller()
+    controller._arm_exit_confirm()
+    binding = _bindings(controller)[("escape", "escape")]
+
+    binding.handler(SimpleNamespace(app=SimpleNamespace(invalidate=lambda: None)))
+
+    assert controller._exit_confirm_active is False
+    assert controller.pending() == []
+    assert not controller.stop_event.is_set()
 
 
 @pytest.mark.asyncio

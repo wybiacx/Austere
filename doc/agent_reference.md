@@ -241,7 +241,8 @@ either keep workspace files unchanged or replay reversible workspace mutations
 in reverse order. On success the discarded user input of the boundary turn is
 prefilled into the input line as an editable draft (read from the pre-rollback
 history, not from the truncated checkpoint summary); attachments are not
-restored and the REPL says so.
+restored and the REPL says so. In the TUI, an idle double-Esc runs `/rollback`;
+with queued type-ahead or a running turn, Esc keeps its retract/stop meaning.
 
 SQLite files follow normal high-water behavior: deleting or pruning rows does
 not necessarily shrink the root index or per-run databases. Use
