@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import json
+import string
+from io import StringIO
 
-from rich.console import Group
+from rich.console import Console, Group
 from rich.padding import Padding
 from rich.syntax import Syntax
 
 from austere.core.tools.contracts.preview import ToolPreview
 from austere.tui.console import OUTPUT_MARGIN_COLUMNS
 from austere.tui.layout import _TOOL_DISPLAY_NAMES, display_tool_name
+from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import (
     _REGISTRY,
     ToolRenderContext,
     ToolRenderer,
+    _ClampedOutput,
     _guess_lang,
     _render_review_diff,
     _strip_exit_code,
@@ -801,19 +805,9 @@ def test_shell_call_shows_explanation_in_title(recording_console):
     assert "Remove-Item cache" in out
 
 
-def test_run_python_call_head_is_prefix_less(recording_console):
-    ctx = ToolRenderContext(name="run_python", arguments={"code": "print(2 + 2)"})
-
-    out = _render_to_text(recording_console, get_renderer("run_python").render_call(ctx))
-
-    assert "RunPython" in out
-    assert "tool ·" not in out
-    assert "print(2 + 2)" in out
-
-
-def test_run_bash_result_truncates_from_the_head_keeping_the_tail(recording_console):
-    # Execution output puts the interesting part (test summary, traceback) at
-    # the END, so the preview keeps the last lines and omits the earlier ones.
+def test_run_bash_result_truncates_from_the_tail_keeping_the_head(recording_console):
+    # A SUCCESSFUL command leads with its subject, so the preview keeps the
+    # first lines and reports the omitted remainder in a footer below them.
     body = "\n".join(f"output line {i}" for i in range(20))
     ctx = ToolRenderContext(
         name="run_bash",
@@ -822,9 +816,125 @@ def test_run_bash_result_truncates_from_the_head_keeping_the_tail(recording_cons
         arguments={"command": "make test"},
     )
     out = _render_to_text(recording_console, get_renderer("run_bash").render_result(ctx))
-    assert "output line 19" in out
-    assert "output line 0" not in out
-    assert "earlier line(s) omitted" in out
+    assert "output line 0" in out
+    assert "output line 19" not in out
+    assert "16 more line(s)" in out
+    # The footer sits BELOW the kept lines, not above them.
+    assert out.index("output line 3") < out.index("16 more line(s)")
+
+
+def test_run_bash_failure_keeps_the_tail_so_the_diagnosis_survives(recording_console):
+    # A FAILING command is read for its diagnosis, and _format_output appends
+    # stderr after stdout — so the preview must fold from the HEAD instead, or
+    # a red block would show nothing but the command's banner.
+    body = "\n".join(
+        ["=== test session starts ===", "platform darwin", *[f"tests/foo_{i}.py ." for i in range(20)]]
+        + ["E   AssertionError: expected 4 got 5", "[stderr]", "RuntimeError: teardown exploded"]
+    )
+    ctx = ToolRenderContext(
+        name="run_bash",
+        status="ok",
+        result_text=f"{body}\n[exit code: 1]",
+        arguments={"command": "uv run pytest"},
+    )
+    out = _render_to_text(recording_console, get_renderer("run_bash").render_result(ctx))
+    assert "RuntimeError: teardown exploded" in out
+    assert "E   AssertionError: expected 4 got 5" in out
+    assert "=== test session starts ===" not in out
+    # The notice LEADS here — what was dropped is above the kept lines.
+    assert "21 earlier line(s) omitted" in out
+    assert out.index("21 earlier line(s) omitted") < out.index("RuntimeError")
+
+
+def test_run_bash_failure_short_output_is_not_folded(recording_console):
+    # Under the budget nothing folds, in either direction.
+    ctx = ToolRenderContext(
+        name="run_bash",
+        status="ok",
+        result_text="boom\n[stderr]\nnot found\n[exit code: 127]",
+        arguments={"command": "nope"},
+    )
+    out = _render_to_text(recording_console, get_renderer("run_bash").render_result(ctx))
+    assert "boom" in out
+    assert "not found" in out
+    assert "omitted" not in out
+    assert "more line(s)" not in out
+
+
+def test_run_bash_result_clamps_a_single_long_line_to_the_visual_budget(recording_console):
+    # A 1000-char line must not blow the block open: the clamp counts VISUAL
+    # lines, crops the last one with a …, and reports nothing as omitted
+    # (every line had something on screen).
+    recording_console.width = 40
+    ctx = ToolRenderContext(
+        name="run_bash",
+        status="ok",
+        result_text="x" * 1000 + "\n[exit code: 0]",
+        arguments={"command": "curl api"},
+    )
+    out = _render_to_text(recording_console, get_renderer("run_bash").render_result(ctx))
+    # head + command + 4 wrapped body lines.
+    assert len([line for line in out.splitlines() if line.strip()]) == 6
+    assert "…" in out
+    assert "more line(s)" not in out
+
+
+def test_run_bash_failure_clamps_a_single_long_line_from_the_tail(recording_console):
+    # The visual-line clamp works in the tail direction too, and the … marks
+    # the cut on the dropped side — the START of the line here, not the end.
+    #
+    # The cell the marker occupies must be taken from that same side. Cropping
+    # the other end instead deletes a character the NEXT visible line continues
+    # from, so the kept lines silently stop joining up — which a repeated-
+    # character body cannot expose. Hence the varying sequence below.
+    recording_console.width = 40
+    seq = "".join(string.ascii_letters[index % 52] for index in range(400))
+    ctx = ToolRenderContext(
+        name="run_bash",
+        status="ok",
+        result_text=f"{seq}\n[exit code: 1]",
+        arguments={"command": "curl api"},
+    )
+    out = _render_to_text(recording_console, get_renderer("run_bash").render_result(ctx))
+    body = [line.strip() for line in out.splitlines() if line.strip()][2:]
+    assert len(body) == 4
+    # Marker leads the first body line (after the ⎿ connector); the last line
+    # ends on real content, since the drop happened above.
+    assert body[0].startswith(f"{GLYPHS['sub_item']} …")
+    assert "…" not in body[-1]
+    # Nothing was swallowed at the cut: what is on screen is a contiguous run.
+    assert "".join(body).removeprefix(f"{GLYPHS['sub_item']} ").replace("…", "") in seq
+
+
+def test_clamped_output_renders_on_a_themeless_console():
+    # set_console() takes any Console, so an embedder can install one without
+    # the Austere theme. Resolving the body's named style must fall back there
+    # instead of raising MissingStyle — and the lookup runs on every render,
+    # not just the ones that actually crop.
+    console = Console(file=StringIO(), width=20, force_terminal=False)
+    console.print(_ClampedOutput("x" * 100, max_lines=2, style="danger", tail=True))
+    console.print(_ClampedOutput("short", max_lines=2, style="body"))
+
+
+def test_run_bash_clamp_ellipsis_inherits_the_body_style(recording_console):
+    # A default-coloured … inside a red failure block would read as unrelated
+    # chrome; the marker carries the body's own style.
+    recording_console.width = 40
+    ctx = ToolRenderContext(
+        name="run_bash",
+        status="ok",
+        result_text="z" * 1000 + "\n[exit code: 1]",
+        arguments={"command": "curl api"},
+    )
+    danger = recording_console.get_style("danger")
+    markers = [
+        segment
+        for line in recording_console.render_lines(get_renderer("run_bash").render_result(ctx), pad=False)
+        for segment in line
+        if segment.text == "…"
+    ]
+    assert markers
+    assert all(segment.style == danger for segment in markers)
 
 
 def test_run_bash_command_is_plain_text_not_syntax_highlighted(recording_console):

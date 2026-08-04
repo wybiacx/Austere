@@ -18,7 +18,6 @@ from typing import Any
 from urllib.parse import urlparse
 
 from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
-from rich.padding import Padding
 from rich.segment import Segment
 from rich.text import Text
 
@@ -193,7 +192,7 @@ def hold_execution_call(note: Text | None = None) -> bool:
     The command surfaces in the live toolbar while running (an early entry
     into tool_output mode, so even a silent long command stays visible) and
     the completion handler prints ONE merged block — head with the decision
-    `note` and exit code folded in, command, output tail. Returns False when
+    `note` and exit code folded in, command, output preview. Returns False when
     the held call is not a merged-execution tool — callers flush as before.
     """
     ctx = _deferred_call_block
@@ -381,29 +380,22 @@ def _on_tool_call_completed(event: Event) -> None:
     duration = duration_ms if isinstance(duration_ms, int) and duration_ms > 0 else None
     if renderer.merged_execution:
         # The whole call renders as ONE block here: head (decision note + exit
-        # code + duration folded in), command, output tail. The call block was
+        # code + duration folded in), command, output preview. The call block was
         # held through the run (or, on replay/degenerate paths, never resolved
         # its authorization) — pop it for its note and drop it; the merged
         # block supersedes it.
         _, held_note = _pop_deferred_call()
-        streamed_window = _consume_streamed_tool_output(event.payload)
-        head, ok = renderer.execution_result_head(ctx, note=held_note, duration_ms=duration)
-        bullet = "success" if ok else "danger"
-        if streamed_window is not None:
-            _print_tool_renderable(
-                _ToolOutputRenderable(
-                    streamed_window,
-                    ok=ok,
-                    head=head,
-                    command_body=renderer.execution_command_body(ctx),
-                ),
-                bullet_style=bullet,
-            )
-        else:
-            _print_tool_renderable(
-                renderer.render_merged_result(ctx, note=held_note, duration_ms=duration),
-                bullet_style=bullet,
-            )
+        # The streamed window is a LIVE surface only: it tails the output while
+        # the command runs, but the committed preview picks its own end to keep
+        # (head on success, tail on failure) out of ctx.result_text, which
+        # always carries the output in full. So render from the result text on
+        # both paths (one layout, no streamed/non-streamed drift) and drop the
+        # window — still popping it so it cannot leak.
+        _consume_streamed_tool_output(event.payload)
+        _print_tool_renderable(
+            renderer.render_merged_result(ctx, note=held_note, duration_ms=duration),
+            bullet_style="success" if renderer.execution_ok(ctx) else "danger",
+        )
         return
     # Safety net for paths without policy events (replay, direct completions):
     # the call block must reach the transcript before its result — unless the
@@ -1133,19 +1125,11 @@ class _ToolOutputRenderable:
         ok: bool = True,
         status: str = "ok",
         extra: str = "",
-        head: Text | None = None,
-        command_body: RenderableType | None = None,
     ) -> None:
         self.window = window
         self.ok = ok
         self.status = status
         self.extra = extra
-        # Merged-execution completion: a prebuilt head (exit code folded in)
-        # plus the command rendered above the output tail, so the whole call
-        # is one block. Without them this renders the legacy `<tool> · output`
-        # head over the bare tail.
-        self.head = head
-        self.command_body = command_body
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         body_budget = max(1, _TOOL_OUTPUT_BOX_LINES - _TOOL_OUTPUT_HEADER_LINES)
@@ -1164,24 +1148,11 @@ class _ToolOutputRenderable:
         shown = rendered.lines
 
         glyph_style = "left_rule.tool" if self.ok else "left_rule.danger"
-        head = self.head
-        if head is None:
-            head = _tool_output_head(
-                self.window.name, latest=omitted, ok=self.ok, status=self.status, extra=self.extra
-            )
+        head = _tool_output_head(self.window.name, latest=omitted, ok=self.ok, status=self.status, extra=self.extra)
         for line in console.render_lines(head, options, pad=False):
             yield from line
             yield Segment.line()
-        if self.command_body is not None:
-            # Command directly under the head, indented but rule-free; the output
-            # hangs beneath it under a single ⎿ connector (command → output).
-            # Render through the SAME Padding(left=2) primitive as the non-streamed
-            # RunBashRenderer so the command wraps identically whether or not the
-            # run streamed output (the branch reserves 2 more columns than this).
-            for line in console.render_lines(Padding(self.command_body, (0, 0, 0, 2)), options, pad=False):
-                yield from line
-                yield Segment.line()
-        # Everything below the command reads as one ⎿ branch: the omitted notice
+        # Everything below the head reads as one ⎿ branch: the omitted notice
         # (if any) leads, then the output tail — or "(no output yet)" when empty.
         branch_lines: list[list[Segment]] = []
         if omitted:
@@ -1256,8 +1227,7 @@ def _rendered_tool_output_tail(
 
 def _tool_output_body_options(options: ConsoleOptions) -> ConsoleOptions:
     # Width for the ⎿ output branch only: reserve the 2-space indent plus the
-    # 2-cell "⎿ " prefix. The command body is NOT rendered at this width — it
-    # goes through Padding(left=2) (2 columns) to match the non-streamed layout.
+    # 2-cell "⎿ " prefix.
     body_width = max(1, options.max_width - 4)
     return options.update(width=body_width, max_width=body_width)
 

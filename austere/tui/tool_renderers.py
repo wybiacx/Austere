@@ -35,7 +35,7 @@ from austere.tui.markdown import CompactMarkdown
 from austere.tui.theme import GLYPHS, PALETTE
 
 _RESULT_PREVIEW_LINES = 12
-# Execution (bash/shell) merged-block output tail. Kept short so a long run's
+# Execution (bash/shell) merged-block output preview. Kept short so a long run's
 # transcript stays scannable; the shared _RESULT_PREVIEW_LINES governs other
 # tools' previews and is deliberately left untouched.
 _EXEC_RESULT_PREVIEW_LINES = 4
@@ -119,7 +119,7 @@ class ToolRenderer:
     result_supersedes_call: bool = False
     # Execution tool whose call block is held through the whole run: the
     # command lives in the live toolbar while running and the completion
-    # prints one merged block (head · exit + command + output tail). Implies
+    # prints one merged block (head · exit + command + output preview). Implies
     # result_supersedes_call.
     merged_execution: bool = False
     # Whether the approval detail body gets the left-rule wrap. Shell commands
@@ -395,10 +395,10 @@ class UpdateFileRenderer(ToolRenderer):
 
 class _ClampedCommand:
     """Plain-text command body wrapped and clamped to at most `max_lines`
-    visual lines; an over-long command is cropped with a trailing …. Rendered
-    the same way in the transcript and (via the streamed path) is width-matched
-    to the non-streamed / replay layout, so wrapping never depends on whether
-    the command streamed output.
+    visual lines; an over-long command is cropped with a trailing …. The live
+    toolbar renders the running command through this same primitive at the same
+    width (`adapter._clamped_command_lines`), so the live→committed handoff
+    never reflows.
 
     Embedded newlines and whitespace runs collapse to single spaces *before*
     wrapping, so a multi-line command flows as one logical line and the two-line
@@ -427,6 +427,82 @@ class _ClampedCommand:
         # bare Console without the theme can't resolve a named style.
         yield Segment("…")
         yield Segment.line()
+
+
+class _ClampedOutput:
+    """Command output clamped to `max_lines`, counted after wrapping so a
+    single 1000-char line can't blow the block open.
+
+    Direction follows what the output is worth reading for. A successful
+    command leads with its subject (`ls`, `git log`, `cat`), so the default
+    keeps the HEAD and folds the rest into a footer below. A FAILING command
+    is read for its diagnosis, and the execution tools put that at the end —
+    `_format_output` appends stderr after stdout, so a traceback is structurally
+    the last thing in the text. `tail=True` keeps those last lines instead and
+    moves the notice above them, so a red block always carries its reason.
+
+    Either way the omitted remainder stays in the tool journal and in the
+    model's context, which always receive the full text.
+
+    Lines are rendered one at a time and the walk stops at the budget, so a
+    10k-line output never renders 10k lines to show 4. A line the budget cuts
+    mid-way is cropped with a … (same idiom as `_ClampedCommand`) and counts as
+    shown, so the notice only tallies lines with nothing on screen.
+    """
+
+    def __init__(self, text: str, *, max_lines: int, style: str = "body", tail: bool = False) -> None:
+        self.lines = (text or "").splitlines()
+        self.max_lines = max_lines
+        self.style = style
+        self.tail = tail
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        # The marker carries the body's own style: in a failed command's block
+        # the text is `danger`, and a default-colored … would read as unrelated.
+        # `default` keeps a themeless Console (an embedder's, a bare test one)
+        # from raising MissingStyle — the same fallback `Text.render` uses.
+        ellipsis = Segment("…", console.get_style(self.style, default=""))
+        crop_width = max(1, options.max_width - 1)
+
+        shown: list[list[Segment]] = []
+        consumed = 0
+        # Walking from the tail is the same budget loop in reverse: step back
+        # through the lines and prepend, so the kept window grows upward.
+        for line in reversed(self.lines) if self.tail else self.lines:
+            remaining = self.max_lines - len(shown)
+            if remaining <= 0:
+                break
+            wrapped = console.render_lines(Text(line, style=self.style), options, pad=False)
+            consumed += 1
+            if len(wrapped) > remaining:
+                # Crop the line the budget cuts through, freeing a cell for the
+                # marker on the side the drop happened — the START when walking
+                # back, the END otherwise. Taking the cell from the other side
+                # would delete a character the neighbouring line continues from,
+                # so the two visible lines would no longer join up.
+                if self.tail:
+                    kept = wrapped[-remaining:]
+                    _, rest = Segment.divide(kept[0], [1, options.max_width])
+                    kept[0] = [ellipsis, *rest]
+                else:
+                    kept = wrapped[:remaining]
+                    kept[-1] = [*Segment.adjust_line_length(kept[-1], crop_width, pad=False), ellipsis]
+                shown = kept + shown if self.tail else shown + kept
+                break
+            shown = wrapped + shown if self.tail else shown + wrapped
+
+        omitted = len(self.lines) - consumed
+        # The notice is extra chrome outside the body, not one of the max_lines
+        # the caller budgeted — the promised count still renders. It leads when
+        # reading from the tail (what was dropped is above) and trails otherwise.
+        notice: list[list[Segment]] = []
+        if omitted > 0:
+            label = f"… {omitted} earlier line(s) omitted" if self.tail else f"… {omitted} more line(s)"
+            notice = console.render_lines(Text(label, style="muted"), options, pad=False)
+
+        for segments in [*notice, *shown] if self.tail else [*shown, *notice]:
+            yield from segments
+            yield Segment.line()
 
 
 class RunBashRenderer(ToolRenderer):
@@ -460,6 +536,18 @@ class RunBashRenderer(ToolRenderer):
         # highlights it). Long commands clamp to two lines with a trailing ….
         return _ClampedCommand(str(ctx.arguments.get("command", "")))
 
+    def execution_ok(self, ctx: ToolRenderContext) -> bool:
+        """Whether the call reads as a success: the tool ran AND the command
+        exited 0.
+
+        The single source of truth for everything the outcome drives — the head's
+        status word, the ● bullet, the rule colour, and which end of the output
+        the preview folds away. Callers that need only the verdict use this
+        instead of building a head they throw away.
+        """
+        exit_code, _ = _strip_exit_code(ctx.result_text)
+        return ctx.status == "ok" and (exit_code is None or exit_code == 0)
+
     def execution_result_head(
         self,
         ctx: ToolRenderContext,
@@ -473,7 +561,7 @@ class RunBashRenderer(ToolRenderer):
         clean run stays silent of it like the rest of the transcript.
         """
         exit_code, _ = _strip_exit_code(ctx.result_text)
-        ok = ctx.status == "ok" and (exit_code is None or exit_code == 0)
+        ok = self.execution_ok(ctx)
         head = self.execution_call_head(ctx)
         sep = f" {GLYPHS['label_sep']} "
         if note is not None and note.plain:
@@ -527,27 +615,29 @@ class RunBashRenderer(ToolRenderer):
         note: Text | None = None,
         duration_ms: int | None = None,
     ) -> RenderableType:
-        """One block for the whole call: head (with exit code) + command + output tail.
+        """One block for the whole call: head (with exit code) + command + output preview.
 
-        Used at completion (live, no streamed window) and by replay — the call
-        block never printed separately, so the command always renders here.
-        Output keeps the last preview lines (test summaries, tracebacks put
-        the interesting part at the end), plain-styled to match the streamed
-        window; a clean run with no output shows just head + command.
+        The single completion path for execution tools — live (streamed or not)
+        and replay alike. The call block never printed separately, so the
+        command always renders here. A clean run with no output shows just head
+        + command.
+
+        The preview folds away from what matters: a successful run keeps its
+        first lines, a failure keeps its last ones (see `_ClampedOutput`), so a
+        red block always shows the diagnosis instead of a banner.
         """
         head, ok = self.execution_result_head(ctx, note=note, duration_ms=duration_ms)
         _, body_text = _strip_exit_code(ctx.result_text)
         glyph_style = "left_rule.tool" if ok else "left_rule.danger"
         rows: list[RenderableType] = [head, Padding(self.execution_command_body(ctx), (0, 0, 0, 2))]
-        body_lines = (body_text or "").splitlines()
-        preview = body_lines[-_EXEC_RESULT_PREVIEW_LINES:]
-        omitted = len(body_lines) - len(preview)
-        if preview and any(line.strip() for line in preview):
-            out_parts: list[RenderableType] = []
-            if omitted > 0:
-                out_parts.append(Text(f"… {omitted} earlier line(s) omitted", style="muted"))
-            out_parts.append(Text("\n".join(preview), style="body" if ok else "danger"))
-            rows.append(Padding(branch_ruled(Group(*out_parts), glyph_style=glyph_style), (0, 0, 0, 2)))
+        if any(line.strip() for line in (body_text or "").splitlines()):
+            body = _ClampedOutput(
+                body_text,
+                max_lines=_EXEC_RESULT_PREVIEW_LINES,
+                style="body" if ok else "danger",
+                tail=not ok,
+            )
+            rows.append(Padding(branch_ruled(body, glyph_style=glyph_style), (0, 0, 0, 2)))
         return Group(*rows)
 
 
@@ -612,38 +702,6 @@ class BashKillRenderer(_BackgroundTaskCompanionRenderer):
 
 class ShellKillRenderer(_BackgroundTaskCompanionRenderer):
     name = "shell_kill"
-
-
-class RunPythonRenderer(ToolRenderer):
-    name = "run_python"
-
-    def render_call(self, ctx):
-        code = str(ctx.arguments.get("code", ""))
-        head = Text()
-        head.append(self.label(ctx), style="label.tool")
-
-        body = Syntax(
-            code,
-            "python",
-            theme="ansi_dark",
-            background_color="default",
-            line_numbers=False,
-            word_wrap=False,
-        )
-        return Group(head, Text(""), left_ruled(body, rule_style="left_rule.tool"))
-
-    def render_result(self, ctx):
-        exit_code, body_text = _strip_exit_code(ctx.result_text)
-        ok = ctx.status == "ok"
-        return _result_block(
-            "run_python",
-            "ok" if ok else (ctx.status or "error"),
-            body_text,
-            extra=f"exit {exit_code}" if exit_code is not None else "",
-            kind="ok" if ok else "error",
-            lang="python",
-            tail=True,
-        )
 
 
 # ── light ────────────────────────────────────────────────────────────────────
@@ -1303,7 +1361,6 @@ def _register_builtins() -> None:
         ShellOutputRenderer(),
         BashKillRenderer(),
         ShellKillRenderer(),
-        RunPythonRenderer(),
         CalculatorRenderer(),
         CalculateAliasRenderer(),
         GetCurrentTimeRenderer(),
@@ -1449,21 +1506,19 @@ def _result_block(
     extra: str = "",
     kind: str = "ok",
     lang: str | None = None,
-    tail: bool = False,
     branch: bool = False,
     max_lines: int | None = None,
 ) -> RenderableType | None:
-    """`tail=True` keeps the LAST preview lines — execution output (test
-    summaries, tracebacks) puts the interesting part at the end.
+    """Keeps the FIRST preview lines, with a `… N more line(s)` footer below.
 
     `branch=True` hangs the body under a single ⎿ connector (no │ rail, no
     blank line) so the bash-family background companions match the execution
     tool's command → output grammar. `max_lines` overrides the default preview
-    budget (background task output stays short like the execution tail)."""
+    budget (background task output stays short like the execution preview)."""
     head = info_line(name, extra=extra) if kind == "ok" else status_line(status, name, extra=extra)
     body_lines = (text or "").splitlines() or [""]
     limit = max_lines if max_lines is not None else _RESULT_PREVIEW_LINES
-    preview = body_lines[-limit:] if tail else body_lines[:limit]
+    preview = body_lines[:limit]
     omitted = len(body_lines) - len(preview)
 
     rule_style = {
@@ -1492,10 +1547,7 @@ def _result_block(
 
     parts: list[RenderableType] = [body]
     if omitted > 0:
-        if tail:
-            parts.insert(0, Text(f"… {omitted} earlier line(s) omitted", style="muted"))
-        else:
-            parts.append(Text(f"… {omitted} more line(s)", style="muted"))
+        parts.append(Text(f"… {omitted} more line(s)", style="muted"))
 
     if branch:
         return Group(head, branch_ruled(Group(*parts), glyph_style=rule_style))

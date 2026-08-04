@@ -41,7 +41,6 @@ _TOOL_DISPLAY_NAMES = {
     "bash": "Bash",
     "shell": "Shell",
     "run_bash": "RunBash",
-    "run_python": "RunPython",
     "bash_output": "BashOutput",
     "shell_output": "ShellOutput",
     "bash_kill": "BashKill",

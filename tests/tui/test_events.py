@@ -371,40 +371,80 @@ def test_bash_failure_renders_red_bullet(recording_console):
     assert triplet.hex == PALETTE["danger"]
 
 
-def test_streamed_and_nonstreamed_command_wrap_identically(recording_console):
-    # Regression: the streamed path once reserved 4 columns for the command
-    # (the ⎿ branch width) while the non-streamed path reserved 2, so the same
-    # command wrapped differently depending on whether output streamed. Both
-    # must now render the command through the same Padding(left=2) layout.
-    from austere.tui.tool_renderers import ToolRenderContext, get_renderer
-
-    recording_console.width = 20
-    command = "x" * 27
-    ctx = ToolRenderContext(
-        name="bash", status="ok", result_text="out\n[exit code: 0]", arguments={"command": command}
-    )
-    renderer = get_renderer("bash")
-    head, ok = renderer.execution_result_head(ctx)
-
-    def _command_lines(renderable):
-        text = "".join(
-            "".join(seg.text for seg in line) + "\n"
-            for line in recording_console.render_lines(renderable, pad=False)
+def _stream_then_complete_bash(command: str, streamed: str, text: str) -> None:
+    """Drive a full streamed bash call: deltas while running, then completion."""
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_9",
+            tool_call_id="call_9",
+            stream="stdout",
+            text=streamed,
+            sequence=1,
         )
-        lines = [line.rstrip() for line in text.splitlines()]
-        head_i = next(i for i, line in enumerate(lines) if "Bash" in line)
-        branch_i = next(i for i, line in enumerate(lines) if "⎿" in line)
-        return [line for line in lines[head_i + 1 : branch_i] if line.strip()]
-
-    window = events_module._ToolOutputWindow(name="bash", lines=[("stdout", "out")])
-    streamed = events_module._ToolOutputRenderable(
-        window, ok=ok, head=head, command_body=renderer.execution_command_body(ctx)
     )
-    non_streamed = renderer.render_merged_result(ctx)
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash",
+            invocation_id="invocation_9",
+            tool_call_id="call_9",
+            arguments={"command": command},
+            status="ok",
+            text=text,
+        )
+    )
 
-    assert _command_lines(streamed) == _command_lines(non_streamed)
-    # The 27-char command does wrap at this width — the point is both agree.
-    assert len(_command_lines(streamed)) == 2
+
+def test_streamed_completion_commits_the_output_head_not_the_streamed_tail(recording_console):
+    # The live window tails the output while the command runs, but the
+    # committed block folds from the END — it keeps the first lines and reports
+    # the rest in a footer below them. The window is dropped, not rendered.
+    body = "\n".join(f"line {index}" for index in range(20))
+    _stream_then_complete_bash("make test", f"{body}\n", f"{body}\n[exit code: 0]")
+
+    out = recording_console.export_text()
+    assert "line 0" in out
+    assert "line 19" not in out
+    assert "16 more line(s)" in out
+    assert out.index("line 3") < out.index("16 more line(s)")
+    # Still ONE merged block, and the window did not leak.
+    assert out.count("Bash") == 1
+    assert "Bash · output" not in out
+    assert "invocation:invocation_9" not in events_module._tool_output_windows
+
+
+def test_streamed_completion_of_a_failure_commits_the_diagnosis(recording_console):
+    # The whole point of the tail direction: a red block must carry the reason.
+    # _format_output puts stderr last, so the diagnosis is structurally at the
+    # end — folding from the head would commit nothing but the banner.
+    body = "\n".join(
+        ["=== test session starts ===", "platform darwin", *[f"tests/foo_{i}.py ." for i in range(20)]]
+        + ["E   AssertionError: expected 4 got 5", "[stderr]", "RuntimeError: teardown exploded"]
+    )
+    _stream_then_complete_bash("uv run pytest", f"{body}\n", f"{body}\n[exit code: 1]")
+
+    out = recording_console.export_text()
+    assert "Bash · error · exit 1" in out
+    assert "RuntimeError: teardown exploded" in out
+    assert "=== test session starts ===" not in out
+    assert out.index("21 earlier line(s) omitted") < out.index("RuntimeError")
+
+
+def test_streamed_completion_clamps_a_single_long_line_to_the_visual_budget(recording_console):
+    # Mirrors test_tool_output_rendered_box_caps_wrapped_visual_lines for the
+    # committed path: one 1000-char line must not blow the block open.
+    recording_console.width = 40
+    long_line = "x" * 1000
+    _stream_then_complete_bash("curl api", f"{long_line}\n", f"{long_line}\n[exit code: 0]")
+
+    out = recording_console.export_text()
+    # head + command + 4 wrapped body lines.
+    assert len([line for line in out.splitlines() if line.strip()]) == 6
+    assert "…" in out
 
 
 def test_enter_plan_mode_commits_one_block_with_green_bullet(recording_console):
