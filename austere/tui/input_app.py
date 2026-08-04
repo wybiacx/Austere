@@ -173,6 +173,19 @@ class ReplInputController:
             self._item_event.clear()
             await self._item_event.wait()
 
+    def set_draft(self, text: str) -> None:
+        """Replace the current draft (used to put a rolled-back input back).
+
+        Overwriting ends whatever draft was there, so it follows the Ctrl+L
+        bookkeeping: the epoch bump makes in-flight clipboard reads miss, and
+        the abandoned draft's pasted images die with it.
+        """
+        self._buffer_epoch += 1
+        self._draft_attachments.clear()
+        self._buffer.text = text
+        self._buffer.cursor_position = len(text)
+        self.invalidate()
+
     def invalidate(self) -> None:
         if self._app.is_running:
             self._app.invalidate()

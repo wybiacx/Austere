@@ -26,6 +26,7 @@ from austere.app.views import (
     CheckpointsView,
     MessagesView,
     ReplayView,
+    RollbackDraft,
     RunsView,
     StatsView,
     SummaryView,
@@ -36,13 +37,14 @@ from austere.app.views import (
     build_replay_view,
     build_resumable_runs_view,
     build_resume_candidates_view,
+    build_rollback_draft,
     build_runs_view,
     build_stats_view,
     build_summary_view,
     build_task_panel_view,
     build_tools_view,
 )
-from austere.core.persistence import PersistenceError
+from austere.core.persistence import PersistenceError, RunCheckpoint
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.human import is_waiting_for_human
 from austere.core.runtime.interrupts import InterruptReason, InterruptStateKey
@@ -454,6 +456,14 @@ class AgentSession:
 
     def rollback_preview(self, checkpoint_id: str) -> RollbackPreview:
         return self.runtime.preview_rollback(checkpoint_id)
+
+    def rollback_draft(self, checkpoint: RunCheckpoint) -> RollbackDraft:
+        """The user input the rollback would discard; call BEFORE rollback().
+
+        Takes the preview's already-loaded checkpoint instead of an id so the
+        snapshot is not read twice.
+        """
+        return build_rollback_draft(checkpoint, self.runtime.history)
 
     def task_rows(self) -> tuple[TaskPanelRow, ...]:
         return build_task_panel_view(self.runtime).rows

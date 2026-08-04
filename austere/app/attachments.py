@@ -72,6 +72,26 @@ def ingest_user_attachments(
     return LLMMessage(role="user", content=blocks)
 
 
+def user_prompt_text(message: LLMMessage) -> str:
+    """The prompt the user actually typed, without the generated summary.
+
+    ``ingest_user_attachments`` lays a user message out as ``[prompt?]
+    [attachment summary] [attachment blocks...]`` and skips the prompt block
+    entirely when the prompt is empty — so "the first text block" is the
+    summary, not the prompt, for an attachment-only message. This reads that
+    layout back; keeping it next to the writer is what stops the two from
+    drifting apart.
+
+    Detection is structural (a message carrying attachment blocks ends its
+    text blocks with the summary), never a match on the summary's wording, so
+    a prompt that happens to start with "Attachments:" survives intact.
+    """
+    texts = [block.text for block in message.content if isinstance(block, TextBlock)]
+    if texts and len(message.content) > len(texts):
+        texts.pop()
+    return texts[0] if texts else ""
+
+
 def _coerce_attachment_spec(attachment: AttachmentInput) -> AttachmentSpec:
     if isinstance(attachment, AttachmentSpec):
         return attachment

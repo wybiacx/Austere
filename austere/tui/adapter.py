@@ -239,6 +239,15 @@ class TerminalAdapter:
         text = await self.read_prompt(allow_rollback_shortcut=allow_rollback_shortcut)
         return PromptSubmission(text=text)
 
+    def prefill_input(self, text: str) -> None:
+        """Put text into the persistent input box as an editable draft.
+
+        Only the persistent input owner has a draft to fill; a modal one-shot
+        prompt or a non-tty read has none, so this is a no-op there.
+        """
+        if self._controller is not None and self._controller.running:
+            self._controller.set_draft(text)
+
     async def read_prompt(self, label: str = "", *, allow_rollback_shortcut: bool = False, hint: str = "") -> str:
         if not sys.stdin.isatty():
             prefix = f"{GLYPHS['prompt_prefix']} {label} " if label else f"{GLYPHS['prompt_prefix']} "

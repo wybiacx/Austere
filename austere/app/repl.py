@@ -18,6 +18,7 @@ from austere.app.views import (
     CheckpointsView,
     MessagesView,
     ReplayView,
+    RollbackDraft,
     RollbackScope,
     RunsView,
     StatsView,
@@ -54,6 +55,11 @@ class ReplUI(Protocol):
     def print_info(self, message: str) -> None: ...
     def print_error(self, message: str) -> None: ...
     def print_blank(self) -> None: ...
+
+    # Optional input-line surface. The loop calls it through getattr with a
+    # default, so duck-typed UIs (test fakes, minimal frontends) may omit it —
+    # they then simply never get a prefilled draft after a rollback.
+    def prefill_input(self, text: str) -> None: ...
 
     # Background-wake surface. The loop reads these via getattr with defaults,
     # so duck-typed UIs (test fakes, minimal frontends) may omit all three —
@@ -445,13 +451,34 @@ async def _handle_rollback(parts: list[str], session: AgentSession, repl_ui: Rep
         repl_ui.print_info("rollback canceled.")
         repl_ui.print_blank()
         return
+    # 回滚会丢弃这条用户输入所在的轮次，原文只在回滚前的 history 里，
+    # 必须在 rollback 之前取。
+    draft = session.rollback_draft(preview.checkpoint)
     result = session.rollback(checkpoint_id, restore_workspace=scope == "all", force=force)
     _print_command_result(result, repl_ui)
     if result.status == "ok":
         # 回滚后 scrollback 里仍留着已回滚的轮次；像 resume 一样重打一份
         # 回滚后状态的完整 transcript，作为当前会话的权威视图。
         repl_ui.print_run_replay(session.replay_view())
+        _prefill_rollback_draft(draft, repl_ui)
         repl_ui.print_blank()
+
+
+def _prefill_rollback_draft(draft: RollbackDraft, repl_ui: ReplUI) -> None:
+    """把被回滚掉的用户输入放回输入行，方便在原文上改了再发。"""
+    if not draft.text and not draft.has_attachments:
+        return
+    prefill = getattr(repl_ui, "prefill_input", None)
+    if not callable(prefill):
+        # No input line to fill, so the attachment note would have no subject.
+        return
+    if draft.text:
+        prefill(draft.text)
+    if draft.has_attachments:
+        # 历史里的附件是 artifact 引用，无法还原成输入框草稿的附件规格。
+        # 提示讲的是被回滚的那一轮，不是草稿：一条只带附件的输入回填不出
+        # 任何文字，这行就是用户唯一能看出"那一轮确实有东西"的线索。
+        repl_ui.print_info("the rolled-back turn's attachments were not restored; re-paste them to send it again.")
 
 
 def _print_skills(session: AgentSession, repl_ui: ReplUI) -> None:

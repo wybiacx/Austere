@@ -121,6 +121,22 @@ def test_escape_retract_falls_back_to_invalidate_during_terminal_output():
     assert calls == ["invalidate"]
 
 
+@pytest.mark.asyncio
+async def test_set_draft_replaces_the_current_draft(monkeypatch):
+    controller = _controller()
+    _patch_clipboard(monkeypatch, ClipboardContent(kind="image", data=b"png bytes", mime_type="image/png"))
+    await controller._paste_from_clipboard()
+    epoch = controller._buffer_epoch
+
+    controller.set_draft("回填的原文\n第二行")
+
+    assert controller._buffer.text == "回填的原文\n第二行"
+    assert controller._buffer.cursor_position == len(controller._buffer.text)
+    # The overwritten draft's pasted image must not re-bind to the new text.
+    assert controller._draft_attachments == {}
+    assert controller._buffer_epoch == epoch + 1
+
+
 def test_accept_handler_queues_and_clears():
     controller = _controller()
     controller._buffer.text = "hello"
@@ -445,6 +461,25 @@ def test_pending_fragments_render_indented_marker():
     controller._submit("do a thing")
     text = "".join(fragment for _style, fragment in controller._pending_fragments())
     assert "  > do a thing" in text
+
+
+def test_prefill_input_is_a_noop_without_a_running_input_owner():
+    # Non-tty / modal one-shot reads have no draft to fill; must not crash.
+    frontend = TerminalAdapter(PolicySet())
+    assert frontend._controller is None
+
+    frontend.prefill_input("rolled back text")
+
+
+def test_prefill_input_sets_the_controller_draft():
+    frontend = TerminalAdapter(PolicySet())
+    controller = _controller()
+    frontend._controller = controller
+    controller._loop_task = SimpleNamespace(done=lambda: False)  # pretend it runs
+
+    frontend.prefill_input("rolled back text")
+
+    assert controller._buffer.text == "rolled back text"
 
 
 def test_exec_region_empty_while_idle():

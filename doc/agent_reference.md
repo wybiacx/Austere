@@ -238,7 +238,10 @@ rollback points (`turn_start`) for the current run. `/rollback` loads the
 selected checkpoint snapshot
 (reconstructed from SQLite checkpoint references when using SQLite) and can
 either keep workspace files unchanged or replay reversible workspace mutations
-in reverse order.
+in reverse order. On success the discarded user input of the boundary turn is
+prefilled into the input line as an editable draft (read from the pre-rollback
+history, not from the truncated checkpoint summary); attachments are not
+restored and the REPL says so.
 
 SQLite files follow normal high-water behavior: deleting or pruning rows does
 not necessarily shrink the root index or per-run databases. Use

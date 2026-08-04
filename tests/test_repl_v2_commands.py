@@ -245,6 +245,17 @@ class RollbackSelectingReplUI(RecordingReplUI):
         raise AssertionError(f"rollback should not prompt for raw input: {label}")
 
 
+class PrefillRollbackReplUI(RollbackSelectingReplUI):
+    """A rollback UI with the optional input-line surface (like the TUI)."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.prefills: list[str] = []
+
+    def prefill_input(self, text: str) -> None:
+        self.prefills.append(text)
+
+
 def test_format_repl_error_adds_resume_hint_for_llm_retry_exhaustion():
     message = _format_repl_error(LLMRetryExhaustedError("LLM request failed after 6 attempts."))
 
@@ -1067,6 +1078,97 @@ async def test_rollback_canceled_scope_does_not_reprint_replay(tmp_path):
 
     assert "rollback canceled." in frontend.info_messages
     assert frontend.replay_views == []
+
+
+@pytest.mark.asyncio
+async def test_rollback_prefills_the_rolled_back_input(tmp_path):
+    # 回滚后原文回到输入行，可以改了再发；换行必须原样保留。
+    runtime = _runtime(tmp_path)
+    runtime.autosave = True
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "before"}))
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "第一行\n第二行"}))
+    frontend = PrefillRollbackReplUI(scope="conversation")
+
+    await _handle_command("/rollback --last-turn", runtime, frontend)
+
+    assert frontend.prefills == ["第一行\n第二行"]
+    assert _message_texts(runtime.history) == ["before"]
+
+
+@pytest.mark.asyncio
+async def test_rollback_canceled_scope_does_not_prefill(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.autosave = True
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "keep me"}))
+    frontend = PrefillRollbackReplUI(scope=None)
+
+    await _handle_command("/rollback --last-turn", runtime, frontend)
+
+    assert frontend.prefills == []
+
+
+@pytest.mark.asyncio
+async def test_rollback_prefill_reports_unrestored_attachments(tmp_path):
+    runtime = _runtime(tmp_path)
+    runtime.autosave = True
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    runtime.history.append_message(
+        ingest_user_attachments(
+            "看这张图",
+            [AttachmentSpec(data=b"png bytes", mime_type="image/png")],
+            runtime.run.artifacts,
+        )
+    )
+    frontend = PrefillRollbackReplUI(scope="conversation")
+
+    await _handle_command("/rollback --last-turn", runtime, frontend)
+
+    assert frontend.prefills == ["看这张图"]
+    assert any("attachments were not restored" in message for message in frontend.info_messages)
+
+
+@pytest.mark.asyncio
+async def test_rollback_reports_attachments_for_an_attachment_only_turn(tmp_path):
+    # 空提示词 + 附件（SDK 才造得出）回填不出文字；这行提示是用户唯一
+    # 能看出"那一轮确实有东西、只是还不回来"的线索，不能被空文本跳过。
+    runtime = _runtime(tmp_path)
+    runtime.autosave = True
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    runtime.history.append_message(
+        ingest_user_attachments(
+            "",
+            [AttachmentSpec(data=b"png bytes", mime_type="image/png")],
+            runtime.run.artifacts,
+        )
+    )
+    frontend = PrefillRollbackReplUI(scope="conversation")
+
+    await _handle_command("/rollback --last-turn", runtime, frontend)
+
+    assert frontend.prefills == []
+    assert any("attachments were not restored" in message for message in frontend.info_messages)
+
+
+@pytest.mark.asyncio
+async def test_rollback_succeeds_when_ui_cannot_prefill(tmp_path):
+    # duck-typed UI without the optional surface: rollback still applies.
+    runtime = _runtime(tmp_path)
+    runtime.autosave = True
+    checkpoint = runtime.create_run_checkpoint(kind="turn_start")
+    assert checkpoint is not None
+    runtime.history.append_message(llm_from_dict({"role": "user", "content": "drop me"}))
+    frontend = RollbackSelectingReplUI(scope="conversation")
+
+    await _handle_command("/rollback --last-turn", runtime, frontend)
+
+    assert any("rollback applied" in message for message in frontend.info_messages)
+    assert _message_texts(runtime.history) == []
 
 
 @pytest.mark.asyncio

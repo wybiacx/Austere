@@ -12,11 +12,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
+from austere.app.attachments import user_prompt_text
 from austere.core.context.eviction import EvictionRecord
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
-from austere.core.llm.messages import LLMMessage, llm_message_text
-from austere.core.persistence import RunCheckpointRecord
+from austere.core.llm.messages import LLMMessage, TextBlock, llm_message_text
+from austere.core.persistence import RunCheckpoint, RunCheckpointRecord
 from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run
 from austere.core.tools.flow.journal import ToolInvocationRecord, ToolInvocationStatus
@@ -122,6 +123,18 @@ class CheckpointRow:
 @dataclass(frozen=True)
 class CheckpointsView:
     checkpoints: tuple[CheckpointRow, ...]
+
+
+@dataclass(frozen=True)
+class RollbackDraft:
+    """The user input a rollback is about to discard, for input-line prefill.
+
+    ``text`` is the untouched prompt (newlines included), not the checkpoint
+    summary — that one is whitespace-collapsed and truncated for menu labels.
+    """
+
+    text: str = ""
+    has_attachments: bool = False
 
 
 @dataclass(frozen=True)
@@ -359,6 +372,32 @@ def build_checkpoint_row(checkpoint: RunCheckpointRecord) -> CheckpointRow:
         summary=summary,
         label=label,
     )
+
+
+def build_rollback_draft(checkpoint: RunCheckpoint, history: HistoryStore) -> RollbackDraft:
+    """Recover the user input this rollback discards, for input-line prefill.
+
+    A turn_start checkpoint is taken BEFORE its user message is appended, so
+    the message lives only in the pre-rollback history: this must run before
+    the rollback is applied. Only the boundary turn is recovered — later turns
+    stay discarded. The prompt is read back through ``user_prompt_text``, so
+    the generated attachment summary never leaks into the draft — including
+    for an attachment-only message, whose prompt block was never written.
+    """
+    baseline_ids = {str(item.get("id", "")) for item in checkpoint.snapshot.history}
+    for item in history.items():
+        if item.id in baseline_ids:
+            continue
+        if item.kind != HistoryItemKind.MESSAGE or item.metadata.runtime_reminder:
+            continue
+        message = item.content
+        if message.role != "user":
+            # The rolled-back turn had no user input (e.g. a background wake
+            # turn opens with reminders only); nothing to put back.
+            return RollbackDraft()
+        has_attachments = any(not isinstance(block, TextBlock) for block in message.content)
+        return RollbackDraft(text=user_prompt_text(message), has_attachments=has_attachments)
+    return RollbackDraft()
 
 
 def _format_checkpoint_time(ts: float) -> str:
