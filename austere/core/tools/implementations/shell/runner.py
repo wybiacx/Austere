@@ -20,6 +20,7 @@ from austere.core.tools.flow.execution_context import emit_tool_output_delta
 _MAX_OUTPUT_CHARS = 50_000
 _OUTPUT_POLL_SECONDS = 0.05
 _TERMINATION_GRACE_SECONDS = 5
+_MAX_UTF8_SEQUENCE = 4
 
 # Output signatures of a filesystem write the OS sandbox denied, matched
 # against the raw (pre-truncation) output of a sandboxed command that exited
@@ -97,26 +98,90 @@ def _poll_process(proc: subprocess.Popen[str]) -> int | None:
     return proc.returncode
 
 
-def _read_streams(stdout_file, stderr_file) -> tuple[str, str]:
-    stdout_file.flush()
-    stderr_file.flush()
-    stdout_file.seek(0)
-    stderr_file.seek(0)
-    return stdout_file.read(), stderr_file.read()
+def _incomplete_utf8_tail(data: bytes) -> int:
+    """How many trailing bytes of `data` start a UTF-8 sequence that is not complete.
+
+    Scans back at most `_MAX_UTF8_SEQUENCE - 1` bytes for the sequence's lead
+    byte; anything longer ago is either complete or invalid, and invalid bytes
+    are left to the decoder's replacement handling.
+    """
+    for back in range(1, min(_MAX_UTF8_SEQUENCE - 1, len(data)) + 1):
+        byte = data[-back]
+        if byte < 0x80:
+            return 0
+        if byte >= 0xC0:
+            expected = 4 if byte >= 0xF0 else 3 if byte >= 0xE0 else 2
+            return back if back < expected else 0
+    return 0
 
 
-def _read_new_output(stream_file, offset: int) -> tuple[str, int]:
+def decode_stream_chunk(data: bytes, *, flush_partial: bool) -> tuple[str, int]:
+    """Decode the part of `data` that ends on a character and line boundary.
+
+    Returns the text and how many bytes it consumed, with line endings
+    normalized to `\\n` — the universal-newline translation these readers used
+    to get from text mode, kept because the TUI's live window normalizes too
+    and a bare `\\r` in a committed block overwrites the line in the terminal.
+
+    Two kinds of tail are held back rather than decoded, because both are
+    ambiguous until the next write arrives and text-mode reads get them wrong:
+    an incomplete multi-byte character (`read()` decodes with `final=True`, so
+    the tail becomes U+FFFD, the position advances past it, and the rest of the
+    character arrives orphaned) and a trailing `\\r` (translating it now would
+    turn a CRLF split across two reads into two newlines). Holding them back
+    keeps all state in the byte offset, so the next read resolves both.
+
+    `flush_partial` decodes the remainder as-is: the writer is gone, so an
+    ambiguous tail will never be resolved.
+    """
+    if not data:
+        return "", 0
+    if not flush_partial:
+        held = _incomplete_utf8_tail(data) or (1 if data.endswith(b"\r") else 0)
+        if held:
+            data = data[:-held]
+    text = data.decode("utf-8", errors="replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n"), len(data)
+
+
+def _read_stream_bytes(stream_file, offset: int) -> bytes:
+    """Bytes written to `stream_file` since `offset`.
+
+    Reads through the raw buffer: offsets stay plain byte positions (a text
+    wrapper's tell() is an opaque cookie) and decoding stays ours to control.
+    """
     stream_file.flush()
-    stream_file.seek(offset)
-    chunk = stream_file.read()
-    return chunk, stream_file.tell()
+    raw = stream_file.buffer
+    raw.seek(offset)
+    return raw.read()
 
 
-def _emit_new_output(stdout_file, stderr_file, stdout_offset: int, stderr_offset: int) -> tuple[int, int]:
-    stdout_chunk, stdout_offset = _read_new_output(stdout_file, stdout_offset)
+def _read_streams(stdout_file, stderr_file) -> tuple[str, str]:
+    # The whole file is there, so nothing is ambiguous: decode and normalize it
+    # all, the same treatment the incremental reads gave it.
+    stdout, _ = decode_stream_chunk(_read_stream_bytes(stdout_file, 0), flush_partial=True)
+    stderr, _ = decode_stream_chunk(_read_stream_bytes(stderr_file, 0), flush_partial=True)
+    return stdout, stderr
+
+
+def _read_new_output(stream_file, offset: int, *, flush_partial: bool = False) -> tuple[str, int]:
+    data = _read_stream_bytes(stream_file, offset)
+    chunk, consumed = decode_stream_chunk(data, flush_partial=flush_partial)
+    return chunk, offset + consumed
+
+
+def _emit_new_output(
+    stdout_file,
+    stderr_file,
+    stdout_offset: int,
+    stderr_offset: int,
+    *,
+    flush_partial: bool = False,
+) -> tuple[int, int]:
+    stdout_chunk, stdout_offset = _read_new_output(stdout_file, stdout_offset, flush_partial=flush_partial)
     if stdout_chunk:
         emit_tool_output_delta("stdout", stdout_chunk)
-    stderr_chunk, stderr_offset = _read_new_output(stderr_file, stderr_offset)
+    stderr_chunk, stderr_offset = _read_new_output(stderr_file, stderr_offset, flush_partial=flush_partial)
     if stderr_chunk:
         emit_tool_output_delta("stderr", stderr_chunk)
     return stdout_offset, stderr_offset
@@ -189,11 +254,14 @@ def run_foreground(
             if time.monotonic() >= deadline:
                 terminate(proc)
                 terminated = wait_after_terminate(proc)
+                # Writer is gone: a still-incomplete tail will never be
+                # completed, so let the live stream show it as-is.
                 stdout_offset, stderr_offset = _emit_new_output(
                     stdout_file,
                     stderr_file,
                     stdout_offset,
                     stderr_offset,
+                    flush_partial=True,
                 )
                 stdout, stderr = _read_streams(stdout_file, stderr_file)
                 if terminated:
@@ -207,6 +275,7 @@ def run_foreground(
             stderr_file,
             stdout_offset,
             stderr_offset,
+            flush_partial=True,
         )
         try:
             proc.wait(timeout=0)
@@ -218,6 +287,7 @@ def run_foreground(
                 stderr_file,
                 stdout_offset,
                 stderr_offset,
+                flush_partial=True,
             )
             stdout, stderr = _read_streams(stdout_file, stderr_file)
             if terminated:

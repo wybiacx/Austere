@@ -61,6 +61,8 @@ class ToolProviderInvoker:
         loop_thread_id = threading.get_ident()
         stream_active = threading.Event()
         stream_active.set()
+        cancel_event = threading.Event()
+        deferred_commits: list[Callable[[], None]] = []
         output_lock = threading.Lock()
         output_sequence = 0
 
@@ -120,6 +122,8 @@ class ToolProviderInvoker:
                     checkpoint_id=checkpoint_id,
                     mutation_recorder=mutation_recorder,
                     stream_sink=stream_sink,
+                    cancel_event=cancel_event,
+                    commit_sink=deferred_commits.append,
                 )
             )
         try:
@@ -127,6 +131,9 @@ class ToolProviderInvoker:
                 result = await self.provider.invoke(invocation.tool_name, invocation.arguments)
             except asyncio.CancelledError:
                 stream_active.clear()
+                # The worker thread keeps running with nowhere to return its
+                # result; tell it so it can stop and undo work nobody will see.
+                cancel_event.set()
                 raise
             except Exception as exc:
                 stream_active.clear()
@@ -144,6 +151,26 @@ class ToolProviderInvoker:
                 return ProviderInvocation(result=result, events=events, finished_event_recorded=True)
             await asyncio.sleep(0)
             stream_active.clear()
+            # Last cancellation point of the whole chain: from here the
+            # executor and the tool node are synchronous up to appending the
+            # observation, so work the body deferred is finally safe to apply.
+            # A cancel at the sleep above discards the result — and with it
+            # these commits, which is exactly the point.
+            for commit in deferred_commits:
+                try:
+                    commit()
+                except Exception:
+                    # The result is already valid and stays delivered, so this
+                    # must not fail the call — but it is durable state the tool
+                    # meant to record (a consumed read pointer, a "the model has
+                    # seen this" flag), and losing it silently shows up later as
+                    # repeated output or a repeated notification. Loud enough to
+                    # be found, and the rest of the batch still applies.
+                    logger.warning(
+                        "deferred tool commit failed for %s; its state change was not applied",
+                        invocation.tool_name,
+                        exc_info=True,
+                    )
         finally:
             if token is not None:
                 reset_tool_execution_context(token)

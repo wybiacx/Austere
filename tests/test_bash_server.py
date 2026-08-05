@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import shlex
@@ -10,14 +11,18 @@ import time
 
 import pytest
 
+from austere.core.tools.contracts.invocation import ToolInvocation
 from austere.core.tools.flow.execution_context import (
     ToolExecutionContext,
     emit_tool_output_delta,
     reset_tool_execution_context,
     set_tool_execution_context,
 )
+from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.implementations.shell import background
 from austere.core.tools.implementations.shell import posix as bash_server
+from austere.core.tools.implementations.shell.runner import _read_new_output, decode_stream_chunk
+from austere.core.tools.providers.local import LocalToolProvider
 
 
 @pytest.fixture(autouse=True)
@@ -777,6 +782,439 @@ def test_bash_output_on_exited_task_suppresses_pending_notification(tmp_path):
         # The model read the exited status itself; the reminder must not repeat it.
         assert "exited with code 0" in bash_server.bash_output(task_id)
         assert task_id not in [entry.task_id for entry in background.pending_exit_notifications("")]
+    finally:
+        bash_server.bash_kill(task_id)
+
+
+def _background_task_id(started: str) -> str:
+    match = re.search(r"started background task '([0-9a-f]+)'", started)
+    assert match is not None
+    return match.group(1)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_bash_output_wait_returns_as_soon_as_the_task_exits(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash(
+        "sleep 0.3; echo wait-done",
+        "start a short background process",
+        run_in_background=True,
+    )
+    task_id = _background_task_id(started)
+
+    try:
+        began = time.monotonic()
+        output = bash_server.bash_output(task_id, wait=60)
+        elapsed = time.monotonic() - began
+
+        assert "wait-done" in output
+        assert "exited with code 0" in output
+        # Returned on the exit, not after the full wait budget.
+        assert elapsed < 30
+        # The wait saw the exit, so the completion reminder must not repeat it.
+        assert task_id not in [entry.task_id for entry in background.pending_exit_notifications("")]
+    finally:
+        bash_server.bash_kill(task_id)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_bash_output_wait_times_out_with_the_task_still_running(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash(
+        "echo first-line; sleep 30",
+        "start a long background process",
+        run_in_background=True,
+    )
+    task_id = _background_task_id(started)
+
+    try:
+        output = bash_server.bash_output(task_id, wait=1)
+
+        assert "first-line" in output
+        # "waited and it is still going" must be distinguishable from a plain snapshot.
+        assert "running (wait timed out after 1s)" in output
+        assert bash_server._background_tasks[task_id].exit_notified is False
+    finally:
+        bash_server.bash_kill(task_id)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_bash_output_wait_is_capped(monkeypatch, tmp_path):
+    # The wait cannot be cancelled mid-flight, so the cap is what bounds a
+    # user stop's worst-case latency.
+    monkeypatch.setattr(background, "MAX_WAIT_SECONDS", 1)
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("sleep 30", "start a long background process", run_in_background=True)
+    task_id = _background_task_id(started)
+
+    try:
+        began = time.monotonic()
+        output = bash_server.bash_output(task_id, wait=600)
+        elapsed = time.monotonic() - began
+
+        assert "running (wait timed out after 1s)" in output
+        assert elapsed < 30
+    finally:
+        bash_server.bash_kill(task_id)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_bash_output_wait_never_blocks_on_unknown_or_foreign_tasks(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    task_id = _start_background_task_as("run-a")
+    expected_error = f"Error: background task '{task_id}' belongs to another run."
+
+    try:
+        began = time.monotonic()
+        assert bash_server.bash_output("does-not-exist", wait=600) == "Error: unknown background task 'does-not-exist'"
+        token = _run_context_token("run-b")
+        try:
+            assert bash_server.bash_output(task_id, wait=600) == expected_error
+        finally:
+            reset_tool_execution_context(token)
+        # Existence and ownership are settled before the wait: neither call held the turn.
+        assert time.monotonic() - began < 30
+    finally:
+        token = _run_context_token("run-a")
+        try:
+            bash_server.bash_kill(task_id)
+        finally:
+            reset_tool_execution_context(token)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_bash_output_wait_streams_output_live(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    code = "import time; print('chunk-1'); time.sleep(0.5); print('chunk-2')"
+    started = bash_server.bash(
+        f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}",
+        "verify the blocking wait streams output live",
+        run_in_background=True,
+    )
+    task_id = _background_task_id(started)
+    deltas: list[tuple[str, str]] = []
+    token = set_tool_execution_context(
+        ToolExecutionContext(
+            run_id="",
+            step_id="step",
+            node_id="tools",
+            invocation_id="inv",
+            checkpoint_id="",
+            stream_sink=lambda payload: deltas.append((payload["stream"], payload["text"])),
+        )
+    )
+    try:
+        output = bash_server.bash_output(task_id, wait=60)
+    finally:
+        reset_tool_execution_context(token)
+        bash_server.bash_kill(task_id)
+
+    assert "chunk-1" in output
+    assert "chunk-2" in output
+    # The stream is a live surface; the returned observation still carries the
+    # output exactly once.
+    assert output.count("chunk-1") == 1
+    streamed = "".join(text for _, text in deltas)
+    assert "chunk-1" in streamed
+    assert {stream for stream, _ in deltas} == {"combined"}
+
+
+def _canceled_context_token(canceled: threading.Event):
+    return set_tool_execution_context(
+        ToolExecutionContext(
+            run_id="",
+            step_id="step",
+            node_id="tools",
+            invocation_id="inv",
+            checkpoint_id="",
+            cancel_event=canceled,
+        )
+    )
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_canceled_read_consumes_neither_output_nor_the_exit_notice(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("echo canceled-read", "start a short background process", run_in_background=True)
+    task_id = _background_task_id(started)
+    task = bash_server._background_tasks[task_id]
+    for _ in range(100):
+        if task.proc.poll() is not None:
+            break
+        time.sleep(0.1)
+    assert task.proc.poll() is not None
+
+    canceled = threading.Event()
+    canceled.set()
+    token = _canceled_context_token(canceled)
+    try:
+        result = bash_server.bash_output(task_id, wait=60)
+    finally:
+        reset_tool_execution_context(token)
+
+    # The stopped call's result is discarded, so the read must leave no trace:
+    # the output stays readable and the exit still owes a notification.
+    assert "canceled" in result
+    assert task.read_offset == 0
+    assert task.exit_notified is False
+    assert task_id in [entry.task_id for entry in background.pending_exit_notifications("")]
+
+    try:
+        output = bash_server.bash_output(task_id)
+        assert "canceled-read" in output
+        assert "exited with code 0" in output
+    finally:
+        bash_server.bash_kill(task_id)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_wait_ends_early_when_the_awaiting_caller_is_canceled(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash(
+        "echo before-cancel; sleep 30",
+        "start a long background process",
+        run_in_background=True,
+    )
+    task_id = _background_task_id(started)
+    task = bash_server._background_tasks[task_id]
+
+    canceled = threading.Event()
+    token = _canceled_context_token(canceled)
+    timer = threading.Timer(0.5, canceled.set)
+    timer.start()
+    try:
+        began = time.monotonic()
+        result = bash_server.bash_output(task_id, wait=600)
+        elapsed = time.monotonic() - began
+    finally:
+        timer.cancel()
+        reset_tool_execution_context(token)
+
+    try:
+        # Ends at the next poll tick instead of holding the thread for the
+        # whole (capped) budget.
+        assert "canceled" in result
+        assert elapsed < 30
+        assert task.read_offset == 0
+        assert task.exit_notified is False
+        assert "before-cancel" in bash_server.bash_output(task_id)
+    finally:
+        bash_server.bash_kill(task_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+async def test_read_canceled_after_the_body_returns_still_commits_nothing(tmp_path):
+    # The narrow window the in-body cancel check cannot see: the read finished,
+    # its result exists, and the stop lands before anyone accepts it.
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("echo late-cancel", "start a short background process", run_in_background=True)
+    task_id = _background_task_id(started)
+    task = bash_server._background_tasks[task_id]
+    for _ in range(100):
+        if task.proc.poll() is not None:
+            break
+        time.sleep(0.1)
+    assert task.proc.poll() is not None
+
+    async def read_then_cancel(task_id: str) -> str:
+        result = await asyncio.to_thread(bash_server.bash_output, task_id)
+        asyncio.current_task().cancel()
+        return result
+
+    provider = LocalToolProvider()
+    provider.register(
+        "bash_output",
+        "Read background output.",
+        {"type": "object", "properties": {"task_id": {"type": "string"}}, "required": ["task_id"]},
+        read_then_cancel,
+    )
+    executor = ToolExecutor(provider)
+    invocation = ToolInvocation(
+        tool_name="bash_output",
+        arguments={"task_id": task_id},
+        run_id="run_late_cancel",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await executor.execute(invocation, invocation_id="run_late_cancel:step_1:call_1:0")
+    asyncio.current_task().uncancel()
+
+    assert task.read_offset == 0
+    assert task.exit_notified is False
+    assert task_id in [entry.task_id for entry in background.pending_exit_notifications("")]
+    try:
+        output = bash_server.bash_output(task_id)
+        assert "late-cancel" in output
+        assert "exited with code 0" in output
+    finally:
+        bash_server.bash_kill(task_id)
+
+
+def test_decode_stream_chunk_holds_back_an_incomplete_character():
+    # "中" is e4 b8 ad; a reader that lands between the writes must not decode
+    # the lead byte on its own — text-mode reads do, and the character is then
+    # corrupt for good.
+    text, consumed = decode_stream_chunk(b"hi \xe4", flush_partial=False)
+    assert text == "hi "
+    assert consumed == 3
+
+    text, consumed = decode_stream_chunk(b"\xe4\xb8\xad", flush_partial=False)
+    assert text == "中"
+    assert consumed == 3
+
+
+def test_decode_stream_chunk_flushes_a_tail_that_will_never_complete():
+    text, consumed = decode_stream_chunk(b"x\xe4", flush_partial=True)
+    assert text == "x\ufffd"
+    assert consumed == 2
+    # Nothing to hold back in complete or empty input.
+    assert decode_stream_chunk(b"plain", flush_partial=False) == ("plain", 5)
+    assert decode_stream_chunk(b"", flush_partial=False) == ("", 0)
+
+
+def test_decode_stream_chunk_normalizes_line_endings():
+    # Same translation the readers used to get from text mode: the TUI's live
+    # window normalizes as well, and a bare \r overwrites the line in a
+    # committed block.
+    assert decode_stream_chunk(b"a\rb\r\nc\n", flush_partial=True) == ("a\nb\nc\n", 7)
+
+
+def test_decode_stream_chunk_holds_back_a_trailing_carriage_return():
+    # Translating the \r now would turn a CRLF split across two reads into two
+    # newlines.
+    text, consumed = decode_stream_chunk(b"x\r", flush_partial=False)
+    assert text == "x"
+    assert consumed == 1
+
+    text, consumed = decode_stream_chunk(b"\r\ny", flush_partial=False)
+    assert text == "\ny"
+    assert consumed == 3
+
+    # A lone \r resolves to one newline once the next byte says it is not a CRLF.
+    assert decode_stream_chunk(b"\rb", flush_partial=False) == ("\nb", 2)
+    # With the writer gone the held-back \r is a newline of its own.
+    assert decode_stream_chunk(b"a\r", flush_partial=True) == ("a\n", 2)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash foreground test")
+def test_foreground_output_normalizes_carriage_returns(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+
+    result = bash_server.bash(r"printf 'a\rb\r\nc\n'", "emit carriage returns")
+
+    assert "\r" not in result
+    assert "a\nb\nc" in result
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_background_output_normalizes_carriage_returns(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("sleep 30", "start a background process", run_in_background=True)
+    task_id = _background_task_id(started)
+    task = bash_server._background_tasks[task_id]
+
+    try:
+        with open(task.log_path, "ab") as writer:
+            writer.write(b"step 1\rstep 2\r\n")
+        output = bash_server.bash_output(task_id)
+        assert "\r" not in output
+        assert "step 1\nstep 2" in output
+    finally:
+        bash_server.bash_kill(task_id)
+
+
+def test_foreground_incremental_read_survives_a_split_character(tmp_path):
+    path = tmp_path / "stdout.txt"
+    with open(path, "w+", encoding="utf-8", errors="replace") as stream_file:
+        with open(path, "ab") as writer:
+            writer.write(b"\xe4")
+        chunk, offset = _read_new_output(stream_file, 0)
+        assert chunk == ""
+        assert offset == 0
+
+        with open(path, "ab") as writer:
+            writer.write(b"\xb8\xad\n")
+        chunk, offset = _read_new_output(stream_file, offset)
+        assert chunk == "中\n"
+        assert offset == 4
+
+
+class _ExitAfterReadProc:
+    """Reports running until the read is done, then exits — writing a last line.
+
+    Reproduces the narrow window where a task finishes between the read and the
+    status check: whichever poll decides the status must also be the one the
+    read was completed against.
+    """
+
+    pid = 4242
+
+    def __init__(self, log_path: str) -> None:
+        self.log_path = log_path
+        self.polls = 0
+
+    def poll(self):
+        self.polls += 1
+        if self.polls == 2:
+            # Between the read and the status: the child flushes its tail and dies.
+            with open(self.log_path, "ab") as handle:
+                handle.write(b"final line\n")
+            return None
+        if self.polls >= 3:
+            return 0
+        return None
+
+
+def test_read_reporting_an_exit_never_leaves_the_tail_unread(tmp_path):
+    log_path = tmp_path / "output.log"
+    log_path.write_bytes(b"first part\n")
+    registry = background.BackgroundRegistry(terminate=lambda proc: None)
+    task = background._BackgroundTask(
+        task_id="t1",
+        command="demo",
+        proc=_ExitAfterReadProc(str(log_path)),
+        log_path=str(log_path),
+        task_dir=str(tmp_path),
+    )
+    registry.tasks["t1"] = task
+
+    result = background.read_task_output(registry, "t1", preserve_full_output=False, wait_seconds=0)
+
+    # Reporting the exit while the tail is still unread would strand it: the
+    # suppressed notification leaves the model no reason to read again.
+    if "exited with code 0" in result:
+        assert "final line" in result
+        assert task.read_offset == len(log_path.read_bytes())
+    else:
+        assert task.exit_notified is False
+        assert "t1" in [entry.task_id for entry in background.pending_exit_notifications("")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bash background test")
+def test_background_read_survives_a_character_split_across_writes(tmp_path):
+    bash_server.configure(mode="host", workspace=[str(tmp_path)])
+    started = bash_server.bash("sleep 30", "start a background process", run_in_background=True)
+    task_id = _background_task_id(started)
+    task = bash_server._background_tasks[task_id]
+
+    try:
+        with open(task.log_path, "ab") as writer:
+            writer.write(b"progress \xe4")
+        first = bash_server.bash_output(task_id)
+        # The lead byte is held back instead of becoming a replacement char
+        # (the formatter rstrips, so match without the trailing space).
+        assert "progress" in first
+        assert "\ufffd" not in first
+
+        with open(task.log_path, "ab") as writer:
+            writer.write(b"\xb8\xad\n")
+        second = bash_server.bash_output(task_id)
+        assert "中" in second
+        assert "\ufffd" not in second
     finally:
         bash_server.bash_kill(task_id)
 

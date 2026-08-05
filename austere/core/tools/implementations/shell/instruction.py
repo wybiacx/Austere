@@ -38,7 +38,11 @@ and bash_kill are available for background tasks):
 - When a background task exits you are notified automatically (with its exit
   code). Do not call bash_output in a loop just to wait for completion: after
   starting a task, continue other work or end your turn, and read the output
-  when the notification arrives or when you need interim progress."""
+  when the notification arrives or when you need interim progress.
+- When you genuinely cannot continue without a background task's result, call
+  bash_output once with `wait` (seconds): it blocks until the task exits or the
+  wait elapses and returns status plus output in one observation. Use one wait
+  instead of chaining several, and never use it as a sleep."""
 
 _SHELL_EXECUTION_GUIDANCE_WINDOWS = """\
 Shell execution guidelines (shell is available; use its \
@@ -78,7 +82,11 @@ and shell_kill are available for background tasks):
 - When a background task exits you are notified automatically (with its exit
   code). Do not call shell_output in a loop just to wait for completion: after
   starting a task, continue other work or end your turn, and read the output
-  when the notification arrives or when you need interim progress."""
+  when the notification arrives or when you need interim progress.
+- When you genuinely cannot continue without a background task's result, call
+  shell_output once with `wait` (seconds): it blocks until the task exits or the
+  wait elapses and returns status plus output in one observation. Use one wait
+  instead of chaining several, and never use it as a sleep."""
 
 # PowerShell 7+ (pwsh) and cmd both support && / || pipeline-chain operators.
 _AMPERSAND_SYNTAX_SUPPORTED = "The `&&`, `||`, and `|` operators work in PowerShell."

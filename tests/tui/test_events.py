@@ -1934,6 +1934,42 @@ def test_background_companion_tools_render_one_block_per_call(recording_console)
     assert "task_id:" not in out
 
 
+def test_background_companion_wait_stream_stays_live_only(recording_console):
+    # A blocking bash_output(wait=...) tails the task live, but the committed
+    # record is still the companion block: the raw stream carries neither the
+    # task id nor the status line.
+    args = {"task_id": "463e2a44f0b6", "wait": 30}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="bash_output", arguments=args))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="bash_output"))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_OUTPUT_DELTA,
+            node_id="tools",
+            name="bash_output",
+            stream="combined",
+            text="build step 1\n",
+        )
+    )
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="bash_output",
+            arguments=args,
+            status="ok",
+            text="status: exited with code 0\noutput:\nbuild step 1",
+        )
+    )
+
+    out = recording_console.export_text()
+    assert "BashOutput · 463e2a44f0b6" in out
+    assert "⎿ status: exited with code 0" in out
+    # One block only: the generic streamed-output window must not commit too.
+    assert out.count("BashOutput") == 1
+    assert "build step 1" in out
+    assert out.count("build step 1") == 1
+
+
 def test_background_companion_success_renders_green_bullet(recording_console):
     from austere.tui.theme import PALETTE
 

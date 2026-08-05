@@ -122,6 +122,11 @@ class ToolRenderer:
     # prints one merged block (head · exit + command + output preview). Implies
     # result_supersedes_call.
     merged_execution: bool = False
+    # The live streamed-output window is a running-time surface only: at
+    # completion it is dropped and the renderer's own result block is
+    # committed. Set by tools whose result carries context the raw stream does
+    # not (the background companions' task id and status line).
+    streamed_output_is_live_only: bool = False
     # Whether the approval detail body gets the left-rule wrap. Shell commands
     # opt out: a bare highlighted command reads better than a ruled block.
     approval_detail_ruled: bool = True
@@ -656,9 +661,13 @@ class _BackgroundTaskCompanionRenderer(ToolRenderer):
     call 块与结果块都以 task_id 开头,分开渲染纯属重复——call 块被 hold,
     完成时只落 `<Name> · <task_id>` 头 + 结果体的单块(result_supersedes_call);
     call 渲染只在降级 flush(denied/crash)时出现,保持一行紧凑。
+
+    bash_output 带 wait 阻塞时会实时推 output delta,但那只是运行期的 live 面:
+    完成时仍落本 renderer 的结果块,因为 task_id 与 status 行不在裸流里。
     """
 
     result_supersedes_call = True
+    streamed_output_is_live_only = True
 
     def _task_id(self, ctx: ToolRenderContext) -> str:
         return str(ctx.arguments_for_display.get("task_id", "") or "")

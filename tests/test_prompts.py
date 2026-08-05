@@ -242,6 +242,9 @@ def test_shell_execution_instruction_names_the_current_platform_tools():
     # Background completion is push-notified; the instruction forbids polling.
     assert "notified automatically" in content
     assert "in a loop just to wait for completion" in content
+    # The one sanctioned way to wait: a single blocking `wait`, never a sleep.
+    assert "once with `wait` (seconds)" in content
+    assert "never use it as a sleep" in content
     # Sandbox workarounds appear only when the caller marks the run sandboxed.
     assert "Sandbox notes" not in content
 

@@ -39,7 +39,11 @@ from austere.core.tools.contracts.result import (
     ToolResultOutput,
     ToolTerminationKind,
 )
-from austere.core.tools.flow.execution_context import emit_tool_output_delta
+from austere.core.tools.flow.execution_context import (
+    defer_tool_commit,
+    emit_tool_output_delta,
+    tool_execution_canceled,
+)
 from austere.core.tools.flow.executor import ToolExecutor
 from austere.core.tools.flow.journal import (
     InMemoryToolInvocationJournal,
@@ -58,6 +62,7 @@ from austere.core.tools.flow.policy import (
 )
 from austere.core.tools.implementations.builtins import ALL_BUILTIN_TOOL_NAMES, build_local_provider
 from austere.core.tools.implementations.shared.calc import calculator
+from austere.core.tools.implementations.shell.background import MAX_WAIT_SECONDS
 from austere.core.tools.implementations.shell.bash_prefix_approval import BASH_APPROVAL_CANCEL_REASON
 from austere.core.tools.implementations.user_question import (
     ASK_USER_QUESTION_CUSTOM_OPTION_ID,
@@ -976,6 +981,16 @@ def test_first_party_provider_exposes_safe_filesystem_and_execution_tools(tmp_pa
         assert "shell_output" not in background_description
         assert "shell_kill" not in background_description
 
+    # The background reader can block once for a task's result; the cap is what
+    # bounds the uncancellable wait.
+    output_parameters = definitions[output_tool].schema["properties"]
+    wait_parameter = output_parameters["wait"]
+    assert wait_parameter["default"] == 0
+    assert wait_parameter["minimum"] == 0
+    assert wait_parameter["maximum"] == MAX_WAIT_SECONDS
+    assert "do not chain waits" in wait_parameter["description"]
+    assert "wait" not in definitions[kill_tool].schema["properties"]
+
     search_tool = "rg" if "rg" in definitions else "grep"
     search_parameters = definitions[search_tool].schema["properties"]
     assert "max_file_size" not in search_parameters
@@ -1827,6 +1842,106 @@ async def test_executor_keeps_short_background_output_status_first_without_persi
     assert outcome.result.output.context_truncated is False
     assert outcome.result.output.persisted is None
     assert not (tmp_path / "runs" / invocation.run_id / "tool_outputs").exists()
+
+
+@pytest.mark.asyncio
+async def test_canceled_tool_call_signals_the_still_running_body():
+    # asyncio.to_thread cannot be cancelled: after a user stop the body keeps
+    # running with nowhere to return its result. It must be able to find that
+    # out, or it goes on mutating durable state no one will ever observe.
+    provider = LocalToolProvider()
+    entered = threading.Event()
+    finished = threading.Event()
+    observed_cancel: list[bool] = []
+
+    def slow_tool() -> str:
+        entered.set()
+        try:
+            for _ in range(200):
+                if tool_execution_canceled():
+                    observed_cancel.append(True)
+                    return "canceled"
+                threading.Event().wait(0.05)
+            observed_cancel.append(False)
+            return "finished"
+        finally:
+            finished.set()
+
+    provider.register("slow_tool", "Slow tool.", {"type": "object", "properties": {}}, slow_tool)
+    executor = ToolExecutor(provider)
+    invocation = ToolInvocation(
+        tool_name="slow_tool",
+        arguments={},
+        run_id="run_cancel_signal",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+
+    task = asyncio.create_task(executor.execute(invocation, invocation_id="run_cancel_signal:step_1:call_1:0"))
+    await asyncio.to_thread(entered.wait, 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert await asyncio.to_thread(finished.wait, 5) is True
+    assert observed_cancel == [True]
+
+
+def _committing_provider(committed: list[str], *, cancel_after_body: bool) -> LocalToolProvider:
+    provider = LocalToolProvider()
+
+    async def committing_tool() -> str:
+        assert defer_tool_commit(lambda: committed.append("applied")) is True
+        if cancel_after_body:
+            # Cancel with the body already finished: the CancelledError lands at
+            # the invoker's last suspension point, after this result exists but
+            # before anyone accepts it.
+            asyncio.current_task().cancel()
+        return "done"
+
+    provider.register(
+        "committing_tool",
+        "Consumes state on success.",
+        {"type": "object", "properties": {}},
+        committing_tool,
+    )
+    return provider
+
+
+def _commit_invocation() -> ToolInvocation:
+    return ToolInvocation(
+        tool_name="committing_tool",
+        arguments={},
+        run_id="run_deferred_commit",
+        node_id="tools",
+        step_id="step_1",
+        tool_call_id="call_1",
+    )
+
+
+@pytest.mark.asyncio
+async def test_cancel_after_the_body_returns_discards_its_deferred_commit():
+    committed: list[str] = []
+    executor = ToolExecutor(_committing_provider(committed, cancel_after_body=True))
+
+    with pytest.raises(asyncio.CancelledError):
+        await executor.execute(_commit_invocation(), invocation_id="run_deferred_commit:step_1:call_1:0")
+    asyncio.current_task().uncancel()
+
+    # The result was discarded, so the state change it stood for must not land.
+    assert committed == []
+
+
+@pytest.mark.asyncio
+async def test_deferred_commit_applies_once_the_result_survives():
+    committed: list[str] = []
+    executor = ToolExecutor(_committing_provider(committed, cancel_after_body=False))
+
+    outcome = await executor.execute(_commit_invocation(), invocation_id="run_deferred_commit:step_1:call_1:0")
+
+    assert outcome.result.text == "done"
+    assert committed == ["applied"]
 
 
 @pytest.mark.asyncio

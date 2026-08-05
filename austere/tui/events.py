@@ -408,6 +408,12 @@ def _on_tool_call_completed(event: Event) -> None:
     else:
         flush_deferred_tool_call()
     streamed_window = _consume_streamed_tool_output(event.payload)
+    if streamed_window is not None and renderer.streamed_output_is_live_only:
+        # The stream tailed the task while the call blocked; the committed
+        # record is the renderer's own block (task id + status line), which the
+        # raw stream cannot carry. Drop the window — popping it above already
+        # kept it from leaking into a later call.
+        streamed_window = None
     if streamed_window is not None:
         # Merge the completion into the output window head: the exit code and
         # duration ride the same `<tool> · output …` line, not a second
@@ -446,7 +452,10 @@ def _on_tool_output_delta(event: Event) -> None:
         window = _ToolOutputWindow(name=name, lines=[])
         held = _deferred_call_block
         if held is not None and held.name == name:
-            window.command = str(held.arguments.get("command", "") or "")
+            # Context line for the live box: the command for execution tools,
+            # the task id for the background companions (which have no command
+            # argument, so the box would otherwise not say what is being read).
+            window.command = str(held.arguments.get("command", "") or held.arguments.get("task_id", "") or "")
         _tool_output_windows[key] = window
     window.name = name
     _append_tool_output(window, stream, text)

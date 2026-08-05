@@ -10,6 +10,7 @@ from austere.core.tools.contracts.provider import (
     ToolOutputHandling,
     ToolPlanning,
 )
+from austere.core.tools.implementations.shell.background import MAX_WAIT_SECONDS
 from austere.core.tools.implementations.shell.command_risk import resolve_bash_risk
 from austere.core.tools.providers.local import LocalToolProvider
 
@@ -67,8 +68,9 @@ def build_execution_provider(
         provider.register(
             "shell_output",
             "Read new output from a background shell task started with run_in_background. "
-            "Task exits are announced automatically — call this to read output, not to poll for completion.",
-            _task_id_schema(),
+            "Task exits are announced automatically — call this to read output, not to poll for completion; "
+            "when you must have the result before continuing, block once with `wait`.",
+            _task_id_schema(include_wait=True),
             toolset.shell_output,
             risk=RiskLevel.READS_FS,
             category=ToolCategory.EXECUTION,
@@ -114,8 +116,9 @@ def build_execution_provider(
     provider.register(
         "bash_output",
         "Read new output from a background bash task started with run_in_background. "
-        "Task exits are announced automatically — call this to read output, not to poll for completion.",
-        _task_id_schema(),
+        "Task exits are announced automatically — call this to read output, not to poll for completion; "
+        "when you must have the result before continuing, block once with `wait`.",
+        _task_id_schema(include_wait=True),
         toolset.bash_output,
         risk=RiskLevel.READS_FS,
         category=ToolCategory.EXECUTION,
@@ -227,9 +230,24 @@ def _execution_schema(*, include_sandbox: bool = False) -> dict:
     return schema
 
 
-def _task_id_schema() -> dict:
-    return {
+def _task_id_schema(*, include_wait: bool = False) -> dict:
+    schema = {
         "type": "object",
         "properties": {"task_id": {"type": "string"}},
         "required": ["task_id"],
     }
+    if include_wait:
+        schema["properties"]["wait"] = {
+            "type": "integer",
+            "default": 0,
+            "minimum": 0,
+            "maximum": MAX_WAIT_SECONDS,
+            "description": (
+                "Seconds to block waiting for the task to exit before returning (default 0: return the "
+                f"current snapshot immediately, capped at {MAX_WAIT_SECONDS}). With a positive value the call "
+                "returns as soon as the task exits, or after the wait elapses with the task still running. "
+                "Use one wait when you genuinely need the result before continuing; do not chain waits as a "
+                "poll loop — a task that outlives the wait announces its own exit."
+            ),
+        }
+    return schema

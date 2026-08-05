@@ -110,8 +110,8 @@ class WindowsExecutionToolset:
             run_in_background=run_in_background,
         )
 
-    def shell_output(self, task_id: str) -> str | ToolResult:
-        return self._call(shell_output, task_id=task_id)
+    def shell_output(self, task_id: str, wait: int = 0) -> str | ToolResult:
+        return self._call(shell_output, task_id=task_id, wait=wait)
 
     def shell_kill(self, task_id: str) -> str:
         return shell_kill(task_id)
@@ -345,17 +345,23 @@ def _run_background(command: str, state: _ExecutionState) -> str:
         f"Use shell_output with task_id='{task_id}' to read new output, "
         f"or shell_kill with task_id='{task_id}' to stop it. "
         f"You will be notified automatically when this task exits — do not "
-        f"poll shell_output in a loop just to wait for completion."
+        f"poll shell_output in a loop just to wait for completion; if you must have "
+        f"the result before continuing, call shell_output once with wait=<seconds>."
     )
 
 
-def shell_output(task_id: str) -> str | ToolResult:
-    """Return output produced since the last read for a background task."""
+def shell_output(task_id: str, wait: int = 0) -> str | ToolResult:
+    """Return output produced since the last read for a background task.
+
+    With `wait` > 0 the call blocks until the task exits or `wait` seconds
+    elapse (capped at MAX_WAIT_SECONDS), streaming output live meanwhile.
+    """
     state = _state_var.get()
     return read_task_output(
         _background_registry,
         task_id,
         preserve_full_output=state.preserve_full_output,
+        wait_seconds=wait,
     )
 
 

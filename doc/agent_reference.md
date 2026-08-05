@@ -917,7 +917,20 @@ TUI) — a headless run that must execute arbitrary commands has to opt into
 `auto_edits` (or `auto`).
 
 Bash/shell subprocesses run with `stdin` closed, stdout/stderr captured via
-runtime temp files, and bounded timeout cleanup. Timeout handling must not block
+runtime temp files, and bounded timeout cleanup. Every incremental read of
+those files — the foreground poll loop and the background reader alike — goes
+through `runner.decode_stream_chunk` on raw bytes at a plain byte offset: a
+multi-byte character split across two writes has its tail held back until the
+write that completes it. Text-mode reads cannot do this (`read()` decodes with
+`final=True`, so the split character becomes U+FFFD and the position moves past
+it, orphaning the rest), and polling readers hit that boundary by design.
+A trailing `\r` is held back the same way (translating it early would turn a
+CRLF split across two reads into two newlines), and the decoded text keeps the
+universal-newline translation the old text-mode reads provided: `\r\n` and lone
+`\r` become `\n`. That is deliberate, not incidental — the TUI's live output
+window normalizes too, so live and committed views must agree, and a bare `\r`
+in a committed block overwrites the line in the terminal. `flush_partial=True`
+is used once the writer is gone, when an ambiguous tail will never be resolved. Timeout handling must not block
 forever while waiting for process shutdown; shell-wrapper timeouts clean the
 process group/process tree and return partial captured output. Synchronous tools
 run off the event loop via `asyncio.to_thread` in `LocalToolProvider.invoke`, so
@@ -966,15 +979,57 @@ delivering at the next injection point, which is also the headless/non-tty
 behavior. The doorbell is best-effort in-process signaling — notification
 correctness always rests on the peek/mark drain.
 
-> **TODO (planned follow-up):** add a blocking-wait parameter to
-> `bash_output`/`shell_output` (e.g. `wait`/timeout seconds: block until the
-> task exits or the timeout elapses, then return status + output in one
-> observation). It serves headless runs — which have no idle wake loop — and
-> the "model explicitly wants to wait here" case, collapsing a poll loop into
-> a single observation. Known wart to design around: the tool body runs in
-> `asyncio.to_thread`, which cannot be cancelled — a user stop during the
-> blocking wait only takes effect when the wait returns, so the wait cap must
-> stay modest (mirror the foreground timeout cap).
+`bash_output`/`shell_output` also take a `wait` (seconds, default 0, capped at
+`background.MAX_WAIT_SECONDS` = 120): the call blocks until the task exits or
+the budget elapses, then returns status plus output in one observation —
+serving headless runs (no idle wake loop) and the "model explicitly wants to
+wait here" case without a poll loop. Existence and ownership are settled
+*before* the wait, so an unknown or foreign task fails fast instead of holding
+the turn. A wait that expires with the task still running decorates only the
+running status (`running (wait timed out after Ns)`) so it stays
+distinguishable from a plain snapshot; a wait that observes the exit flips
+`exit_notified` through the same `read_task_output` path, so waiting is not a
+second notification path. During the wait, new log content is streamed live
+through `emit_tool_output_delta` — the same channel foreground bash uses, so
+the TUI tails the task while the call blocks — but that window is a live
+surface only: the committed block stays the companion's own
+(`BashOutput · <task_id>` + status line), selected by the renderer flag
+`streamed_output_is_live_only`. The cap is load-bearing rather than cosmetic:
+the tool body runs in `asyncio.to_thread`, which cannot be cancelled, so a
+user stop during the wait lands only when the wait returns.
+
+The reported status and the completeness of the read come from one and the
+same `poll()`: an exit observed before the read makes it flush, an exit
+observed right after it triggers a second read past that observation (a dead
+process writes no more), and `_status_text` takes the observed code rather than
+polling again. Reporting an exit while the last output sat unread would strand
+it — the suppressed completion notice leaves the model no reason to read again.
+
+A cancelled caller therefore has to reach the still-running body, or the wait
+would consume state for a result nobody receives (the tool node turns the
+cancellation into an `INTERRUPTED_AFTER_START` observation and drops the real
+return value). Two mechanisms cover it, because a stop can land on either side of the body's
+return. `ToolExecutionContext.cancel_event` (set by `ToolProviderInvoker` in
+the same `CancelledError` branch that stops the delta stream, read through
+`tool_execution_canceled()`) ends a wait already in flight at its next poll
+tick. `ToolExecutionContext.commit_sink` / `defer_tool_commit()` covers the
+rest: a body hands its durable state changes to the invoker instead of
+applying them, and the invoker applies them only after `await asyncio.sleep(0)`
+— the last cancellation point of the chain, since `ToolExecutor` and `ToolNode`
+are synchronous from there to appending the observation. So "committed"
+implies "the model received the result", and a cancel anywhere before that
+(during the wait, at the resumed `provider.invoke`, or at the `sleep(0)`)
+applies nothing. `defer_tool_commit` returns False when no invoker is present
+(direct embedding, tests), leaving those callers to commit inline as before.
+
+The background read is the first user: it never mutates the task while
+reading — the consumed `read_offset` and the `exit_notified` flip are one
+deferred commit. Without it, a stop landing in that window would silently eat
+both the consumed output and the task's only exit notice. Note the residual
+that no tool-level mechanism can cover: once the observation is appended, a
+stop can still drop the whole step upstream — that is the general
+`INTERRUPTED_AFTER_START` case ("may have executed, no result persisted"),
+identical for a `write_file` that already wrote its bytes.
 
 Tasks live in a module-level registry with a stable log dir cleaned at process
 exit or on confirmed kill. Background processes force `PYTHONUNBUFFERED=1`.
