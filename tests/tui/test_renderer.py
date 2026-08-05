@@ -523,6 +523,54 @@ def test_run_replay_renders_turn_finished_marker_exactly_once(recording_console)
     assert output.index("bench done") < output.index("1m 27s")
 
 
+def test_run_replay_renders_background_notified_bubble_between_turns(recording_console):
+    # resume 场景:上一 turn 的 ✓ 标记之后、唤醒 turn 的 assistant 文本之前,
+    # 语义回放按 ts 渲染后台任务退出气泡(修复前这里什么都没有)。
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
+    history.get(user_id).ts = 1.0
+    first_id = history.append_message(
+        llm_from_dict({"role": "assistant", "content": "started in background"}),
+        metadata=node_metadata("run_1", "llm", "step_1"),
+    )
+    history.get(first_id).ts = 2.0
+    wake_id = history.append_message(
+        llm_from_dict({"role": "assistant", "content": "all tests passed"}),
+        metadata=node_metadata("run_1", "llm", "step_2"),
+    )
+    history.get(wake_id).ts = 5.0
+    run = Run(id="run_1", history=history)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.TURN_FINISHED,
+            payload={"duration_ms": 19000, "outcome": "ok"},
+            ts=3.0,
+        )
+    )
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.BACKGROUND_TASK_NOTIFIED,
+            payload={"tasks": [{"task_id": "f83", "command": "uv run pytest", "exit_code": 0}]},
+            ts=4.0,
+        )
+    )
+
+    print_run_replay(build_replay_view(run))
+
+    output = recording_console.export_text()
+    assert "Background task 'f83'" in output
+    assert "uv run pytest" in output
+    assert "exit 0" in output
+    # ts 顺序:✓ 标记 → 气泡 → 唤醒 turn 的正文。
+    assert output.index("19s") < output.index("Background task 'f83'") < output.index("all tests passed")
+
+
 def test_run_replay_turn_marker_followed_by_prompt_has_single_blank(recording_console):
     # 标记不打尾部空行，间距由下一个用户块的前导空行供给——否则双空行。
     history = HistoryStore()

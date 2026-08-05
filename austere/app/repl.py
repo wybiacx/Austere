@@ -24,7 +24,6 @@ from austere.app.views import (
     StatsView,
     SummaryView,
     ToolsView,
-    WakeNoticeView,
     build_checkpoint_row,
 )
 from austere.core.llm.retry import LLMRetryExhaustedError
@@ -68,7 +67,7 @@ class ReplUI(Protocol):
     @property
     def supports_background_wake(self) -> bool: ...
 
-    def begin_wake_turn_display(self, view: WakeNoticeView) -> None: ...
+    def begin_wake_turn_display(self) -> None: ...
     def end_wake_turn_display(self) -> None: ...
 
 
@@ -620,9 +619,11 @@ async def _read_submission_or_interrupt(repl_ui: ReplUI) -> PromptSubmission | B
 
 
 async def _run_wake_turn(session: AgentSession, repl_ui: ReplUI) -> None:
+    # The wake bubble arrives through the run event stream
+    # (BACKGROUND_TASK_NOTIFIED); this hook only opens the turn display.
     begin_display = getattr(repl_ui, "begin_wake_turn_display", None)
     if begin_display is not None:
-        begin_display(session.background_wake_view())
+        begin_display()
     try:
         result = await _run_with_stop(session, repl_ui, session.submit_background_wake)
         if result is not None:

@@ -451,7 +451,7 @@ def test_phase0_node_result_message_metadata_is_indexed_by_message_position():
         message_metadata={1: HistoryMetadata(interrupted=True)},
     )
 
-    GraphEngine()._persist_result(result, run, node_id="llm", step_id="step-1")
+    GraphEngine()._persist_result(result, run, node_id="llm", step_id="step-1", emit=lambda kind, payload: None)
 
     messages = list(run.history.items())
     assert llm_text(messages[0].content) == "first"

@@ -81,7 +81,13 @@ class RunDataStore:
             )
             state_hash = self._upsert_state(conn, snapshot.state)
             self._set_current_state(conn, state_hash)
-            self._replace_current_refs(conn, snapshot.history, snapshot.artifacts, snapshot.steps, snapshot.events)
+            self._replace_current_refs(
+                conn,
+                snapshot.history,
+                snapshot.artifacts,
+                snapshot.steps,
+                _snapshot_events_with_step_scope(snapshot),
+            )
 
     def save_run_projection(
         self,
@@ -171,7 +177,7 @@ class RunDataStore:
                 checkpoint.snapshot.history,
                 checkpoint.snapshot.artifacts,
                 checkpoint.snapshot.steps,
-                checkpoint.snapshot.events,
+                _snapshot_events_with_step_scope(checkpoint.snapshot),
             )
 
     def save_run_checkpoint_marker(
@@ -1303,6 +1309,21 @@ def _event_from_row(row: sqlite3.Row, run_id: str) -> dict[str, Any]:
         "payload": _json_load(row["payload_json"], {}),
         "ts": float(row["ts"]),
     }
+
+
+def _snapshot_events_with_step_scope(snapshot: RunSnapshot) -> list[dict[str, Any]]:
+    """Merge step-embedded events into a snapshot's event list for storage.
+
+    ``snapshot_run`` keeps only graph-level events at the top level; the
+    step-scoped ones ride inside each encoded step. SQLite step entities have
+    no events column — step events survive exclusively as scope="step" event
+    refs — so the snapshot save paths must surface them here, mirroring what
+    ``_encoded_durable_events_from_run`` does on the run-based paths (steps
+    first, then graph-level; the durable filter applies downstream).
+    """
+    events: list[dict[str, Any]] = [dict(event) for step in snapshot.steps for event in step.get("events", ())]
+    events.extend(snapshot.events)
+    return events
 
 
 def _sqlite_step_dict(step: dict[str, Any]) -> dict[str, Any]:

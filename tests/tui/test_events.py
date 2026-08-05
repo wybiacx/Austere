@@ -1629,6 +1629,52 @@ def test_turn_finished_hides_streaming_display(recording_console):
     assert v2_display.get_display().mode == "idle"
 
 
+def _background_notified_event(payload) -> Event:
+    return Event(
+        run_id="run-1",
+        step_id="",
+        node_id="",
+        kind=EventKind.BACKGROUND_TASK_NOTIFIED,
+        payload=payload,
+    )
+
+
+def test_background_task_notified_renders_wake_bubble(recording_console):
+    on_event_v2(
+        _background_notified_event({"tasks": [{"task_id": "abc", "command": "sleep 5", "exit_code": 0}]})
+    )
+    out = recording_console.export_text()
+    assert out.startswith("●")
+    assert "Background task 'abc'" in out
+    assert "sleep 5" in out
+    assert "exit 0" in out
+
+
+def test_background_task_notified_supplies_leading_gap_after_text_tail(recording_console):
+    v2_display.get_display().note_transcript_text()
+    on_event_v2(
+        _background_notified_event({"tasks": [{"task_id": "abc", "command": "sleep 5", "exit_code": 0}]})
+    )
+    # One separating blank between the blank-less text tail and the bubble;
+    # with an empty tail (previous test) the bubble starts at column one.
+    lines = recording_console.export_text().splitlines()
+    assert lines[0].strip() == ""
+    assert lines[1].startswith("●")
+
+
+def test_background_task_notified_tolerates_malformed_payload(recording_console):
+    # Old or foreign payloads degrade gracefully, never a crash: missing or
+    # non-list tasks hit the no-task fallback line; non-dict entries are
+    # skipped and bad field types fall back to defaults.
+    on_event_v2(_background_notified_event({}))
+    on_event_v2(_background_notified_event({"tasks": "nope"}))
+    out = recording_console.export_text()
+    assert out.count("background task finished") == 2
+
+    on_event_v2(_background_notified_event({"tasks": [None, {"exit_code": "boom"}]}))
+    assert "exit 0" in recording_console.export_text()
+
+
 def test_reset_event_stream_clears_display(recording_console):
     on_event_v2(_event(EventKind.TEXT_DELTA, text="partial"))
     reset_event_stream_v2()

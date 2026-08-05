@@ -21,6 +21,7 @@ from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderR
 from rich.segment import Segment
 from rich.text import Text
 
+from austere.app.views import WakeNoticeView, WakeTaskRow
 from austere.core.runtime.event import Event, EventKind
 from austere.tui.console import (
     OUTPUT_MARGIN_COLUMNS,
@@ -536,6 +537,39 @@ def _on_tool_invocation_unknown(event: Event) -> None:
             rule_style="left_rule.warning",
         )
     )
+
+
+def _on_background_task_notified(event: Event) -> None:
+    """后台任务退出通知气泡：live 与回放共用（事件由注入方在通知进入模型
+    历史后发射，三条投递通道同一 kind）。payload 防御性解析——事件可能来自
+    旧库或异构 scope，畸形条目跳过、绝不抛。"""
+    # 函数级导入，与 renderer._print_event_replay 延迟导入 events 对称：
+    # events ↔ renderer 之间不建立任何模块级的环边。
+    from austere.tui.renderer import print_wake_notice
+
+    get_display().hide()
+    _flush_read_only_batch()
+    # 气泡是独立块：tool tail 与 text tail（回放中 trailing_blank=False 的
+    # turn 标记、mid-turn 的正文流）都补一个前导空行，空 tail 不补。
+    get_display().flush_transcript_gap(include_text=True)
+    tasks = event.payload.get("tasks")
+    rows: list[WakeTaskRow] = []
+    if isinstance(tasks, list):
+        for task in tasks:
+            if not isinstance(task, dict):
+                continue
+            try:
+                exit_code = int(task.get("exit_code", 0))
+            except (TypeError, ValueError):
+                exit_code = 0
+            rows.append(
+                WakeTaskRow(
+                    task_id=str(task.get("task_id", "") or ""),
+                    command=str(task.get("command", "") or ""),
+                    exit_code=exit_code,
+                )
+            )
+    print_wake_notice(WakeNoticeView(tasks=tuple(rows)))
 
 
 def _unknown_call_identifier(arguments: Any) -> str:
@@ -1334,4 +1368,5 @@ _HANDLERS = {
     EventKind.RUN_PAUSED: _on_run_completed,
     EventKind.RUN_COMPLETED: _on_run_completed,
     EventKind.TURN_FINISHED: _on_turn_finished,
+    EventKind.BACKGROUND_TASK_NOTIFIED: _on_background_task_notified,
 }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from collections.abc import Callable, Sequence
@@ -25,6 +26,8 @@ from austere.core.runtime.event import Event, EventKind
 from austere.core.runtime.run import Run, RunState
 from austere.core.runtime.step import Step, StepOutput, Usage
 from austere.core.tools.contracts.observation import ToolObservation
+
+logger = logging.getLogger(__name__)
 
 
 class GraphEngine:
@@ -151,7 +154,7 @@ class GraphEngine:
             raise
 
         duration_ms = int((time.monotonic() - started) * 1000)
-        self._persist_result(result, run, node_id, step_id)
+        self._persist_result(result, run, node_id, step_id, emit=emit)
         self._update_pending_tools(result, run.state)
         emit(
             EventKind.NODE_COMPLETED,
@@ -202,6 +205,7 @@ class GraphEngine:
         run: Run,
         node_id: str,
         step_id: str,
+        emit: Callable[[EventKind, dict], None],
     ) -> None:
         meta = node_metadata(run.id, node_id, step_id)
         if result.eviction is not None:
@@ -257,6 +261,18 @@ class GraphEngine:
         if processed and self.tool_reminder_provider is not None:
             reminders = [reminder for observation in processed for reminder in self.tool_reminder_provider(observation)]
             append_split_reminders(run.history, reminders, meta)
+            # 提醒携带的显示事件在注入完成后发射(step-scoped,随 emit 闭包
+            # 同落 Step.events / run.events / on_event)。此刻模型侧通知已经
+            # 成立,发射的任何异常(kind 还原失败、下游 UI handler bug)都
+            # 不得把它变成节点失败。
+            for reminder in reminders:
+                display = reminder.display_event
+                if display is None:
+                    continue
+                try:
+                    emit(EventKind(display.kind), dict(display.payload))
+                except Exception:
+                    logger.exception("reminder display event emission failed")
 
     def _process_artifacts(
         self,

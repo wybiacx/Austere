@@ -15,6 +15,7 @@ from pathlib import Path
 
 from austere.app.attachments import AttachmentInput, ingest_user_attachments
 from austere.core.context import (
+    ReminderDisplayEvent,
     RuntimeReminder,
     RuntimeReminderProvider,
     TiktokenCounter,
@@ -500,7 +501,13 @@ class AgentRuntimeV2:
         if limit > 0:
             self.token_budget = min(self.token_budget, limit)
 
-    def begin_turn(self, user_input: str, *, attachments: Sequence[AttachmentInput] | None = None) -> Run:
+    def begin_turn(
+        self,
+        user_input: str,
+        *,
+        attachments: Sequence[AttachmentInput] | None = None,
+        on_event: Callable[[Event], None] | None = None,
+    ) -> Run:
         # Plan mode is persistent: ordinary user input does NOT cancel it, so
         # a clarification exchange during planning stays in plan mode. Exit is
         # an approved exit_plan_mode call or an explicit user command.
@@ -514,7 +521,7 @@ class AgentRuntimeV2:
         self.create_run_checkpoint(kind="turn_start", summary=self._input_checkpoint_summary(user_input))
         user_message = ingest_user_attachments(user_input, attachments, self.run.artifacts)
         self.history.append_message(user_message)
-        self._append_runtime_reminders()
+        self._append_runtime_reminders(on_event=on_event)
         self.run.state.done = False
         if awaiting_human:
             mark_human_input_ready(self.run.state)
@@ -527,7 +534,7 @@ class AgentRuntimeV2:
             self.force_compact = False
         return self.run
 
-    def begin_wake_turn(self) -> Run | None:
+    def begin_wake_turn(self, *, on_event: Callable[[Event], None] | None = None) -> Run | None:
         """Start a turn with no user message, opened by a background-completion
         reminder.
 
@@ -558,9 +565,13 @@ class AgentRuntimeV2:
         reminders = self._build_background_completion_reminder(pending)
         append_split_reminders(self.history, reminders, HistoryMetadata(run_id=self.run.id))
         shell_background.mark_exit_notified([entry.task_id for entry in pending])
+        # Display emission strictly after append+mark: a checkpoint failure
+        # above never shows a bubble for an unconsumed notification, and a
+        # shown bubble always means the model-side notice is established.
+        self._emit_reminder_display_events(reminders, on_event)
         # Remaining providers (recovery/interrupt notices, task snapshot); the
         # background provider sees the marked tasks and contributes nothing.
-        self._append_runtime_reminders()
+        self._append_runtime_reminders(on_event=on_event)
         self.run.state.done = False
         if awaiting_human:
             mark_human_input_ready(self.run.state)
@@ -728,7 +739,21 @@ class AgentRuntimeV2:
             "report the exit to the user and stop. If the user has sent a new "
             "message, address that first."
         )
-        return (RuntimeReminder(name="background_task_completed", content=content),)
+        return (
+            RuntimeReminder(
+                name="background_task_completed",
+                content=content,
+                display_event=ReminderDisplayEvent(
+                    kind=EventKind.BACKGROUND_TASK_NOTIFIED.value,
+                    payload={
+                        "tasks": [
+                            {"task_id": entry.task_id, "command": entry.command, "exit_code": entry.exit_code}
+                            for entry in pending
+                        ]
+                    },
+                ),
+            ),
+        )
 
     def _background_completion_tool_reminders(self, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
         """Tool-channel drain: called per observation, the first call of a
@@ -825,7 +850,7 @@ class AgentRuntimeV2:
                 latest_text = text
         return latest_text
 
-    def _append_runtime_reminders(self) -> None:
+    def _append_runtime_reminders(self, *, on_event: Callable[[Event], None] | None = None) -> None:
         # Reminders are ordinary history messages appended right after the
         # user message, so their position never moves across LLM calls
         # (prompt-cache friendly). The metadata flag keeps them out of
@@ -834,6 +859,46 @@ class AgentRuntimeV2:
         reminders = collect_runtime_reminders(self.runtime_reminder_providers)
         if reminders:
             append_split_reminders(self.history, reminders, HistoryMetadata(run_id=self.run.id))
+            self._emit_reminder_display_events(reminders, on_event)
+
+    def _emit_reminder_display_events(
+        self,
+        reminders: Sequence[RuntimeReminder],
+        on_event: Callable[[Event], None] | None,
+    ) -> None:
+        """Emit the UI events carried by injected reminders (run scope).
+
+        Timing contract: called strictly AFTER the reminders are appended to
+        history (and, for the background notice, after mark_exit_notified) —
+        the emission is a display side channel and must never be able to lose
+        the model-side notice. ``run.events.append`` stays outside the guard
+        (an in-memory append that must not fail silently keeps the event
+        replayable even when the UI callback breaks); only the callback is
+        fail-safe. ``ts`` is taken at emission, after the reminder messages,
+        so replay ordering by timestamp lands the event behind them.
+        """
+        for reminder in reminders:
+            display = reminder.display_event
+            if display is None:
+                continue
+            try:
+                event = Event(
+                    run_id=self.run.id,
+                    step_id="",
+                    node_id="",
+                    kind=EventKind(display.kind),
+                    payload=dict(display.payload),
+                )
+            except Exception:
+                logger.exception("reminder display event construction failed")
+                continue
+            self.run.events.append(event)
+            if on_event is None:
+                continue
+            try:
+                on_event(event)
+            except Exception:
+                logger.exception("reminder display event delivery failed")
 
     def begin_manual_compact(self) -> Run:
         self._manual_compact_input_boundary()
@@ -924,7 +989,13 @@ class AgentRuntimeV2:
         history.append_eviction(record.to_content(), metadata=HistoryMetadata(run_id=self.run.id))
         return record
 
-    def begin_plan_turn(self, user_input: str, *, attachments: Sequence[AttachmentInput] | None = None) -> Run:
+    def begin_plan_turn(
+        self,
+        user_input: str,
+        *,
+        attachments: Sequence[AttachmentInput] | None = None,
+        on_event: Callable[[Event], None] | None = None,
+    ) -> Run:
         """User-initiated plan-mode entry: flip the flag, then an ordinary turn.
 
         The user message is plain history — the context layer switches gate/llm
@@ -932,7 +1003,7 @@ class AgentRuntimeV2:
         metadata.
         """
         activate_plan_mode(self.run.state, user_input, entered_by="user")
-        return self.begin_turn(user_input, attachments=attachments)
+        return self.begin_turn(user_input, attachments=attachments, on_event=on_event)
 
     def exit_plan_mode(self) -> bool:
         """Explicit user exit (bare ``/plan``). Returns False when not active."""

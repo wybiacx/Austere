@@ -40,6 +40,12 @@ class EventKind(StrEnum):
     # payload 约定: {"duration_ms": int, "outcome": "ok"|"stopped"|"canceled"|"error"}；
     # ts 用构造默认的 time.time()——回放按 ts 排序定位该标记。
     TURN_FINISHED = "turn_finished"
+    # 后台任务退出通知注入模型历史时由注入方发射，紧跟注入完成之后。
+    # 两种 scope：begin_turn/begin_wake_turn 通道为 run scope（step_id==""、
+    # node_id==""），工具批次通道经 engine 的 emit 闭包为 step scope。
+    # payload 约定: {"tasks": [{"task_id": str, "command": str, "exit_code": int}]}
+    # ——与 austere.app.views.WakeTaskRow 同构；TUI live 与回放据此渲染气泡。
+    BACKGROUND_TASK_NOTIFIED = "background_task_notified"
 
     # Non-streaming fallback
     CONTENT = "content"

@@ -640,6 +640,30 @@ def test_m5_snapshot_round_trips_turn_finished_event():
     assert turn_events[0].ts == 300.0
 
 
+def test_m5_snapshot_round_trips_background_notified_event():
+    run = _make_run()
+    payload = {"tasks": [{"task_id": "abc", "command": "sleep 5", "exit_code": 0}]}
+    run.events.append(
+        Event(
+            run_id="run_m5",
+            step_id="",
+            node_id="",
+            kind=EventKind.BACKGROUND_TASK_NOTIFIED,
+            payload=payload,
+            ts=301.0,
+        )
+    )
+
+    snapshot = snapshot_run(run)
+    assert EventKind.BACKGROUND_TASK_NOTIFIED.value in [event["kind"] for event in snapshot.events]
+
+    restored = restore_run(snapshot)
+    notified = [event for event in restored.events if event.kind is EventKind.BACKGROUND_TASK_NOTIFIED]
+    assert len(notified) == 1
+    assert notified[0].payload == payload
+    assert notified[0].ts == 301.0
+
+
 def test_m5_restore_skips_unknown_event_kinds():
     # 未来版本新增的 EventKind 不应让旧版本整个 run 不可加载。
     snapshot = snapshot_to_dict(snapshot_run(_make_run()))

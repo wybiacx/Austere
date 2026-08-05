@@ -13,6 +13,7 @@ from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.runtime_reminders import (
     COMPACTION_NOTICE,
+    ReminderDisplayEvent,
     RuntimeReminder,
     carried_reminder_messages,
     collect_runtime_reminders,
@@ -28,6 +29,7 @@ from austere.core.persistence.codec import _decode_history_item, _encode_history
 from austere.core.persistence.plan_file import PLAN_URI_PREFIX, plan_uri
 from austere.core.prompts.catalog import PLAN_SYSTEM_PROMPT, RUNTIME_REMINDER_CONTRACT_PROMPT
 from austere.core.prompts.profiles import compact_profile
+from austere.core.runtime.event import EventKind
 from austere.core.runtime.plan import (
     is_plan_active,
 )
@@ -234,6 +236,14 @@ def _task_exit(task_id: str = "abc123", command: str = "sleep 5") -> BackgroundT
     return BackgroundTaskExit(task_id=task_id, command=command, pid=4242, exit_code=0)
 
 
+def _notified_events(run):
+    return [event for event in run.events if event.kind is EventKind.BACKGROUND_TASK_NOTIFIED]
+
+
+def _noop_emit(kind, payload) -> None:
+    return None
+
+
 def test_begin_wake_turn_returns_none_without_pending(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])
@@ -284,12 +294,15 @@ def test_begin_wake_turn_checkpoint_failure_does_not_consume_notification(tmp_pa
         runtime.begin_wake_turn()
 
     # The exit stays deliverable: nothing was marked, so a later channel
-    # (here the next user turn) still announces it.
+    # (here the next user turn) still announces it. No display event either:
+    # a bubble must never appear for an unconsumed notification.
     assert fake.marked == []
+    assert _notified_events(runtime.run) == []
     del runtime.create_run_checkpoint
     runtime.begin_turn("hello")
     assert fake.marked == ["abc123"]
     assert "task 'abc123'" in llm_text(list(runtime.history.items())[-1].content)
+    assert len(_notified_events(runtime.run)) == 1
 
 
 def test_begin_wake_turn_marks_human_input_ready_when_awaiting(tmp_path, monkeypatch):
@@ -347,6 +360,111 @@ def test_tool_channel_drains_background_exit_once(tmp_path, monkeypatch):
     assert not any(reminder.name == "background_task_completed" for reminder in second)
 
 
+def test_begin_wake_turn_emits_run_scoped_notified_event(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [_task_exit()])
+    received = []
+
+    runtime.begin_wake_turn(on_event=received.append)
+
+    events = _notified_events(runtime.run)
+    assert [event.payload for event in events] == [
+        {"tasks": [{"task_id": "abc123", "command": "sleep 5", "exit_code": 0}]}
+    ]
+    assert events[0].step_id == "" and events[0].node_id == ""
+    assert received == events
+    # Emission follows injection: the event never predates the notice message.
+    assert events[0].ts >= list(runtime.history.items())[-1].ts
+
+
+def test_begin_turn_emits_notified_event_and_appends_without_callback(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [_task_exit("t1")])
+    received = []
+
+    runtime.begin_turn("hello", on_event=received.append)
+
+    events = _notified_events(runtime.run)
+    assert [event.payload for event in events] == [
+        {"tasks": [{"task_id": "t1", "command": "sleep 5", "exit_code": 0}]}
+    ]
+    assert received == events
+
+    # Headless path: no callback, the event still lands on run.events so a
+    # later replay can render the bubble.
+    _install_background_exits(monkeypatch, [_task_exit("t2")])
+    runtime.begin_turn("again")
+    assert len(_notified_events(runtime.run)) == 2
+
+
+def test_notified_event_delivery_failure_keeps_reminder_and_event(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    fake = _install_background_exits(monkeypatch, [_task_exit()])
+
+    def broken(event):
+        raise RuntimeError("ui down")
+
+    runtime.begin_turn("hello", on_event=broken)
+
+    # The display channel is fail-safe: the model-side notice and the durable
+    # event both survive a broken UI callback.
+    assert fake.marked == ["abc123"]
+    assert "task 'abc123'" in llm_text(list(runtime.history.items())[-1].content)
+    assert len(_notified_events(runtime.run)) == 1
+
+
+@pytest.mark.asyncio
+async def test_tool_channel_emits_step_scoped_notified_event(tmp_path, monkeypatch):
+    # Channel 3: the exit lands mid-turn, after begin_turn already ran. The
+    # engine's tool-batch hook injects the reminder and emits the display
+    # event through the step emit closure — step-scoped, on run.events, and
+    # delivered to on_event.
+    runtime = _runtime(tmp_path)
+    fake = _install_background_exits(monkeypatch, [])
+
+    class _ToolThenTextLLM:
+        def __init__(self):
+            self.calls = 0
+
+        async def generate_stream(self, messages, tools=None, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                for chunk in _tool_call_chunks("call_1", "echo", {"payload": "hi"}):
+                    yield chunk
+            else:
+                yield StreamChunk(delta_type="text", text="done")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    provider = LocalToolProvider()
+    provider.register(
+        "echo",
+        "echo the payload",
+        {"type": "object", "properties": {"payload": {"type": "string"}}},
+        lambda payload="": payload,
+    )
+    runtime.begin_turn("run the tool")
+    fake.entries.append(_task_exit())  # exits while the turn is running
+    received = []
+
+    await GraphEngine(max_auto_steps=10, tool_reminder_provider=runtime.collect_tool_reminders).run(
+        build_react_graph(SingleModelRouter(_ToolThenTextLLM()), ToolExecutor(provider)),
+        runtime.run,
+        on_event=received.append,
+    )
+
+    events = _notified_events(runtime.run)
+    assert [event.payload for event in events] == [
+        {"tasks": [{"task_id": "abc123", "command": "sleep 5", "exit_code": 0}]}
+    ]
+    assert events[0].step_id and events[0].node_id == "tools"
+    assert events[0] in received
+    # Step scope: the emitting step carries the event for persistence.
+    step = next(step for step in runtime.run.state.steps if step.id == events[0].step_id)
+    assert events[0] in step.events
+    # The reminder itself landed after the batch, and the drain is one-shot.
+    assert fake.marked == ["abc123"]
+
+
 def test_background_reminder_plan_mode_defers_drain(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     fake = _install_background_exits(monkeypatch, [_task_exit()])
@@ -354,8 +472,10 @@ def test_background_reminder_plan_mode_defers_drain(tmp_path, monkeypatch):
     runtime.begin_plan_turn("plan something")
     assert is_plan_active(runtime.run.state)
     # Plan mode neither notifies nor drains: the companions are
-    # planner-unavailable, so the notice waits for the react surface.
+    # planner-unavailable, so the notice waits for the react surface. No
+    # reminder means no display event either.
     assert fake.marked == []
+    assert _notified_events(runtime.run) == []
     assert runtime.begin_wake_turn() is None
     assert all(
         "background" not in llm_text(item.content).lower()
@@ -504,8 +624,8 @@ def test_compaction_notice_follows_summary_and_never_duplicates():
 
     # Two same-turn compactions: the notice behind the first summary must not
     # be carried into (and duplicated behind) the second.
-    engine._persist_result(NodeResult(summary="first"), run, "compact", "s1")
-    engine._persist_result(NodeResult(summary="second"), run, "compact", "s2")
+    engine._persist_result(NodeResult(summary="first"), run, "compact", "s1", emit=_noop_emit)
+    engine._persist_result(NodeResult(summary="second"), run, "compact", "s2", emit=_noop_emit)
 
     items = list(store.items())
     last_summary = max(i for i, item in enumerate(items) if item.kind == HistoryItemKind.SUMMARY)
@@ -525,7 +645,7 @@ def test_summary_channel_coerces_carry_to_no_carry():
     run = Run(id="run_coerce", history=store)
     engine = GraphEngine(summary_reminder_provider=lambda: [RuntimeReminder(name="r", content="regen", carry=True)])
 
-    engine._persist_result(NodeResult(summary="sum"), run, "compact", "s1")
+    engine._persist_result(NodeResult(summary="sum"), run, "compact", "s1", emit=_noop_emit)
 
     regen = next(item for item in store.items() if item.metadata.runtime_reminder and "regen" in llm_text(item.content))
     # Channel contract: everything regenerated behind a summary must be
@@ -1050,7 +1170,7 @@ def test_engine_splits_tool_batch_reminders_by_carry():
     run = Run(id="run_tool_split", history=store)
     engine = GraphEngine(tool_reminder_provider=provider)
 
-    engine._persist_result(NodeResult(tool_observations=[_observation()]), run, "tools", "s1")
+    engine._persist_result(NodeResult(tool_observations=[_observation()]), run, "tools", "s1", emit=_noop_emit)
 
     items = list(store.items())
     carry_message, no_carry_message = items[-2], items[-1]
@@ -1059,6 +1179,53 @@ def test_engine_splits_tool_batch_reminders_by_carry():
     assert "directive" in llm_text(carry_message.content)
     assert no_carry_message.metadata.runtime_reminder_no_carry is True
     assert "snapshot" in llm_text(no_carry_message.content)
+
+
+def test_engine_display_event_emit_failure_does_not_fail_node():
+    from austere.core.orchestration.node import NodeResult
+    from austere.core.runtime.run import Run
+
+    def provider(observation):
+        return [
+            RuntimeReminder(
+                name="background_task_completed",
+                content="notice",
+                display_event=ReminderDisplayEvent(
+                    kind=EventKind.BACKGROUND_TASK_NOTIFIED.value,
+                    payload={"tasks": []},
+                ),
+            )
+        ]
+
+    def broken_emit(kind, payload):
+        raise RuntimeError("ui down")
+
+    store = HistoryStore()
+    run = Run(id="run_display_emit", history=store)
+    engine = GraphEngine(tool_reminder_provider=provider)
+
+    # The reminder is already injected when emission runs; a broken emit (or
+    # a bad display kind) must never turn into a node failure.
+    engine._persist_result(
+        NodeResult(tool_observations=[_observation()]), run, "tools", "s1", emit=broken_emit
+    )
+
+    assert "notice" in llm_text(list(store.items())[-1].content)
+
+    def bad_kind_provider(observation):
+        return [
+            RuntimeReminder(
+                name="x",
+                content="notice2",
+                display_event=ReminderDisplayEvent(kind="not-a-kind", payload={}),
+            )
+        ]
+
+    engine = GraphEngine(tool_reminder_provider=bad_kind_provider)
+    engine._persist_result(
+        NodeResult(tool_observations=[_observation()]), run, "tools", "s2", emit=lambda kind, payload: None
+    )
+    assert "notice2" in llm_text(list(store.items())[-1].content)
 
 
 def test_task_reminder_reinjects_when_state_reverts(tmp_path):

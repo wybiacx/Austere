@@ -665,6 +665,78 @@ def test_replay_view_with_only_turn_finished_falls_back_to_history_replay():
     assert all(type(entry).__name__ != "ReplayEvent" for entry in view.entries)
 
 
+def test_semantic_replay_merges_background_notified_events_both_scopes():
+    # 语义分支合并后台通知事件:run scope(begin_turn/wake 通道)与 step
+    # scope(工具批次通道,restore_run 已把 step 事件并回 run.events)都要
+    # 出现,且按 ts 落位。
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "run bench"}))
+    history.get(user_id).ts = 1.0
+    assistant_id = history.append_message(
+        llm_from_dict({"role": "assistant", "content": "bench done"}),
+        metadata=node_metadata("run_1", "llm", "step_1"),
+    )
+    history.get(assistant_id).ts = 4.0
+    run = Run(id="run_1", history=history)
+    payload = {"tasks": [{"task_id": "abc", "command": "sleep 5", "exit_code": 0}]}
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.BACKGROUND_TASK_NOTIFIED,
+            payload=payload,
+            ts=2.0,
+        )
+    )
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="step_0",
+            node_id="tools",
+            kind=EventKind.BACKGROUND_TASK_NOTIFIED,
+            payload=payload,
+            ts=3.0,
+        )
+    )
+
+    view = build_replay_view(run)
+
+    assert view.event_backed is True
+    kinds = [
+        entry.event.kind if type(entry).__name__ == "ReplayEvent" else type(entry).__name__ for entry in view.entries
+    ]
+    assert kinds == [
+        "ReplayUserPrompt",
+        EventKind.BACKGROUND_TASK_NOTIFIED,
+        EventKind.BACKGROUND_TASK_NOTIFIED,
+        EventKind.TEXT_DELTA,
+    ]
+
+
+def test_replay_view_with_only_background_notified_falls_back_to_history_replay():
+    # 与 TURN_FINISHED 同一契约:durable 标记自身不合成事件,只剩标记的
+    # run 回退纯 history 回放(标记随之不显示)。
+    history = HistoryStore()
+    history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    run = Run(id="run_1", history=history)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.BACKGROUND_TASK_NOTIFIED,
+            payload={"tasks": []},
+            ts=2.0,
+        )
+    )
+
+    view = build_replay_view(run)
+
+    assert view.event_backed is False
+    assert all(type(entry).__name__ != "ReplayEvent" for entry in view.entries)
+
+
 def test_event_backed_replay_passes_turn_finished_through():
     history = HistoryStore()
     history.append_message(llm_from_dict({"role": "user", "content": "hi"}))

@@ -314,6 +314,31 @@ async def test_submit_background_wake_runs_turn(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_background_notified_event_reaches_sink_and_persists(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    runtime.autosave = True
+    _install_background_exits(monkeypatch, [_task_exit()])
+    sink = _RecordingSink()
+    session = AgentSession(runtime, background_wake=True, events=sink)
+
+    result = await session.submit_background_wake()
+
+    assert result.status == "ok"
+    # The wake bubble travels the run event stream: emitted inside the turn
+    # (after reset, before flush), so the live sink renders it.
+    kinds = [kind for call, kind in sink.calls if call == "event"]
+    assert EventKind.BACKGROUND_TASK_NOTIFIED in kinds
+    notified = [event for event in sink.events if event.kind is EventKind.BACKGROUND_TASK_NOTIFIED]
+    assert [event.payload for event in notified] == [
+        {"tasks": [{"task_id": "abc123", "command": "sleep 5", "exit_code": 0}]}
+    ]
+    # Durable: the event survives the store round trip for resume replay.
+    restored = restore_run(runtime.run_store.load(runtime.run.id))
+    persisted = [event for event in restored.events if event.kind is EventKind.BACKGROUND_TASK_NOTIFIED]
+    assert [event.payload for event in persisted] == [event.payload for event in notified]
+
+
+@pytest.mark.asyncio
 async def test_submit_background_wake_noop_without_pending(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])

@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
@@ -16,6 +17,22 @@ RUNTIME_REMINDER_CLOSE = "</runtime-reminder>"
 
 
 @dataclass(frozen=True)
+class ReminderDisplayEvent:
+    """UI event the injection point should emit once this reminder lands in
+    history.
+
+    ``kind`` holds the ``EventKind`` string value, not the enum —
+    ``core.context`` must not grow a reverse dependency on ``core.runtime``;
+    the emitting side restores it with ``EventKind(kind)``. Emission happens
+    strictly after the reminder is appended (the model-side notice is already
+    established), and an emission failure must never affect the injection.
+    """
+
+    kind: str
+    payload: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class RuntimeReminder:
     """One runtime-injected reminder.
 
@@ -23,12 +40,15 @@ class RuntimeReminder:
     is the raw text without the ``<runtime-reminder>`` tags. ``carry=False``
     marks a regenerable state projection (e.g. the task snapshot): compaction
     drops it instead of carrying a stale copy past the summary — the engine
-    regenerates a fresh one there.
+    regenerates a fresh one there. ``display_event`` optionally names a UI
+    event the injection point emits after appending the reminder; the
+    collect/append/carry helpers never read it.
     """
 
     name: str
     content: str
     carry: bool = True
+    display_event: ReminderDisplayEvent | None = None
 
 
 # Providers run once per user turn (in ``begin_turn``, after the user message

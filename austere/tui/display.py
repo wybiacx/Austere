@@ -365,9 +365,14 @@ class DisplayManager:
             return True
         return tail == "tool_compact" and not compact
 
-    def flush_transcript_gap(self) -> None:
-        """Print the blank owed after tool blocks before a static print."""
-        if self._transcript_tail.startswith("tool"):
+    def flush_transcript_gap(self, *, include_text: bool = False) -> None:
+        """Print the blank owed after tool blocks before a static print.
+
+        ``include_text=True`` also settles a blank-less text tail (assistant
+        stream, turn marker) — for standalone blocks like the wake-notice
+        bubble that need a separating blank after any content.
+        """
+        if self._transcript_tail.startswith("tool") or (include_text and self._transcript_tail):
             get_console().line(1)
         self._transcript_tail = ""
 

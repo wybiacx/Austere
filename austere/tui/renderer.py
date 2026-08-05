@@ -465,9 +465,9 @@ def print_wake_notice(view: WakeNoticeView) -> None:
     One task is one line. Several tasks become a neutral head line with one
     ⎿ row per task, each row carrying its own exit colour.
 
-    Always ends on a blank line: like the user-message echo, this is a direct
-    print outside the display protocols, and the wake turn's first assistant
-    block only supplies its own gap after a tool block.
+    Rendered by the BACKGROUND_TASK_NOTIFIED event handler (live and replay
+    alike); the leading gap comes from the handler's transcript-gap flush.
+    Always ends on a blank line so the following block never glues onto it.
     """
     console = get_console()
     if not view.tasks:

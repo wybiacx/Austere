@@ -47,7 +47,6 @@ from austere.app.views import (
     SummaryView,
     TaskPanelRow,
     ToolsView,
-    WakeNoticeView,
 )
 from austere.core.runtime.event import Event, EventKind
 from austere.core.tools.contracts.approval import ToolApprovalResult
@@ -310,10 +309,12 @@ class TerminalAdapter:
         # read would leave a stuck reader thread behind).
         return self._controller is not None and self._controller.running
 
-    def begin_wake_turn_display(self, view: WakeNoticeView) -> None:
-        static_renderer.print_wake_notice(view)
-        # Runs the real turn boundary: clears stale idle Esc (which would
-        # otherwise insta-stop the wake turn) and starts the ticker.
+    def begin_wake_turn_display(self) -> None:
+        # The wake bubble itself arrives through the event stream
+        # (BACKGROUND_TASK_NOTIFIED, emitted by begin_wake_turn after the
+        # notification lands in history). This hook only runs the real turn
+        # boundary: clears stale idle Esc (which would otherwise insta-stop
+        # the wake turn) and starts the ticker.
         self._begin_turn()
 
     def end_wake_turn_display(self) -> None:

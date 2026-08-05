@@ -625,10 +625,14 @@ def _build_semantic_event_replay_view(
             synthetic_events += 1
 
     # SQLite 恢复的 run 只剩 durable 事件，走不到 event-backed 分支；持久化的
-    # turn 完成标记在这里合并进语义回放。刻意不计入 synthetic_events：只剩
-    # turn 标记的 run 仍应回退到纯 history 回放。
+    # turn 完成标记与后台任务退出通知在这里合并进语义回放。刻意不计入
+    # synthetic_events：只剩标记的 run 仍应回退到纯 history 回放。后台通知
+    # 不看 step_id——工具批次通道发射的是 step-scoped 事件（restore_run 已把
+    # step 事件并回 run.events），begin_turn/begin_wake_turn 通道是 run scope。
     for event in _events_for_replay(run):
-        if event.kind is EventKind.TURN_FINISHED and not event.step_id:
+        if (event.kind is EventKind.TURN_FINISHED and not event.step_id) or (
+            event.kind is EventKind.BACKGROUND_TASK_NOTIFIED
+        ):
             entries.append((event.ts, sequence, ReplayEvent(event)))
             sequence += 1
 

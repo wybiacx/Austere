@@ -1,6 +1,7 @@
 from austere.core.context.history_store import HistoryItem, HistoryItemKind, HistoryStore
 from austere.core.context.runtime_reminders import (
     COMPACTION_NOTICE,
+    ReminderDisplayEvent,
     RuntimeReminder,
     RuntimeReminderProvider,
     ToolReminderProvider,
@@ -21,6 +22,7 @@ __all__ = [
     "HistoryItemKind",
     "HistoryItem",
     "HistoryStore",
+    "ReminderDisplayEvent",
     "RuntimeReminder",
     "RuntimeReminderProvider",
     "TiktokenCounter",

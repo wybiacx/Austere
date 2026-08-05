@@ -12,7 +12,6 @@ from prompt_toolkit.input import DummyInput
 from prompt_toolkit.output import DummyOutput
 
 from austere.app.attachments import MAX_IMAGE_ATTACHMENT_BYTES, PromptSubmission
-from austere.app.views import WakeNoticeView, WakeTaskRow
 from austere.core.tools.flow.policy import PolicySet
 from austere.tui import display as v2_display
 from austere.tui import input_app as input_app_module
@@ -1183,16 +1182,32 @@ def test_wake_turn_display_pairs_turn_boundary_and_clears_stale_esc(recording_co
         running=True, stop_event=stop_event, invalidate=lambda: None
     )
 
-    frontend.begin_wake_turn_display(
-        WakeNoticeView(tasks=(WakeTaskRow(task_id="abc", command="sleep 5", exit_code=0),))
-    )
+    frontend.begin_wake_turn_display()
 
     assert frontend._turn_active is True
     # The stale idle Esc must not insta-stop the wake turn.
     assert not stop_event.is_set()
-    printed = recording_console.export_text()
-    assert "abc" in printed
-    assert printed.startswith("●")
 
     frontend.end_wake_turn_display()
     assert frontend._turn_active is False
+
+
+def test_background_task_notified_event_renders_wake_bubble(recording_console):
+    from austere.core.runtime.event import Event, EventKind
+
+    frontend = TerminalAdapter(PolicySet())
+    frontend.on_event(
+        Event(
+            run_id="run-1",
+            step_id="",
+            node_id="",
+            kind=EventKind.BACKGROUND_TASK_NOTIFIED,
+            payload={"tasks": [{"task_id": "abc", "command": "sleep 5", "exit_code": 0}]},
+        )
+    )
+
+    printed = recording_console.export_text()
+    assert printed.startswith("●")
+    assert "abc" in printed
+    assert "sleep 5" in printed
+    assert "exit 0" in printed

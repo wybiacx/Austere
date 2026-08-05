@@ -30,7 +30,7 @@ async def run_react_v2(
     interactions: UserInteractionPort = DENY_USER_INTERACTION_PORT,
     attachments: Sequence[AttachmentInput] | None = None,
 ) -> Run:
-    run = runtime.begin_turn(user_input, attachments=attachments)
+    run = runtime.begin_turn(user_input, attachments=attachments, on_event=on_event)
     await _execute_with_reason_capture(runtime, run, on_event=on_event, interactions=interactions)
     return run
 
@@ -43,7 +43,7 @@ async def run_plan_v2(
     interactions: UserInteractionPort = DENY_USER_INTERACTION_PORT,
     attachments: Sequence[AttachmentInput] | None = None,
 ) -> Run:
-    run = runtime.begin_plan_turn(user_input, attachments=attachments)
+    run = runtime.begin_plan_turn(user_input, attachments=attachments, on_event=on_event)
     await _execute_with_reason_capture(runtime, run, on_event=on_event, interactions=interactions)
     return run
 
@@ -57,7 +57,7 @@ async def run_wake_v2(
     """Run a background-completion wake turn: no user message, opened by the
     completion reminder. A no-op returning the current run when nothing is
     pending (the session pre-checks, so this is only a race guard)."""
-    run = runtime.begin_wake_turn()
+    run = runtime.begin_wake_turn(on_event=on_event)
     if run is None:
         return runtime.run
     await _execute_with_reason_capture(runtime, run, on_event=on_event, interactions=interactions)

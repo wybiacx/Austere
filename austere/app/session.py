@@ -32,8 +32,6 @@ from austere.app.views import (
     SummaryView,
     TaskPanelRow,
     ToolsView,
-    WakeNoticeView,
-    WakeTaskRow,
     build_checkpoints_view,
     build_messages_view,
     build_replay_view,
@@ -215,20 +213,6 @@ class AgentSession:
             # wait/submit pair from busy-looping during plan-mode idle.
             return False
         return bool(shell_background.pending_exit_notifications(self.runtime.run.id))
-
-    def background_wake_view(self) -> WakeNoticeView:
-        """Transcript notice explaining why the agent woke up.
-
-        A pure peek: draining (mark_exit_notified) stays with the runtime's
-        reminder builder, so the model still receives every completion.
-        """
-        pending = shell_background.pending_exit_notifications(self.runtime.run.id)
-        return WakeNoticeView(
-            tasks=tuple(
-                WakeTaskRow(task_id=entry.task_id, command=entry.command, exit_code=entry.exit_code)
-                for entry in pending
-            )
-        )
 
     async def wait_for_background_wake(self) -> None:
         """Return when a wake-worthy background completion is pending.
