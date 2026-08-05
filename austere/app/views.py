@@ -625,18 +625,25 @@ def _build_semantic_event_replay_view(
             synthetic_events += 1
 
     # SQLite 恢复的 run 只剩 durable 事件，走不到 event-backed 分支；持久化的
-    # turn 完成标记与后台任务退出通知在这里合并进语义回放。刻意不计入
-    # synthetic_events：只剩标记的 run 仍应回退到纯 history 回放。后台通知
-    # 不看 step_id——工具批次通道发射的是 step-scoped 事件（restore_run 已把
-    # step 事件并回 run.events），begin_turn/begin_wake_turn 通道是 run scope。
+    # turn 完成标记与后台任务退出通知在这里合并进语义回放。TURN_FINISHED 刻意
+    # 不计入 synthetic_events：✓ 标记纯装饰，只剩它的 run 仍应回退到纯 history
+    # 回放。BACKGROUND_TASK_NOTIFIED 是用户可见内容（气泡），自身即足以保住
+    # 语义分支——否则整个 run 无 assistant/工具合成条目时（rollback 剪掉
+    # journal 后后台进程幸存、退出通知注入后又在输出前中止的角落）气泡会随
+    # 回退被丢弃。后台通知不看 step_id——工具批次通道发射的是 step-scoped
+    # 事件（restore_run 已把 step 事件并回 run.events），begin_turn/
+    # begin_wake_turn 通道是 run scope。
+    display_markers = 0
     for event in _events_for_replay(run):
-        if (event.kind is EventKind.TURN_FINISHED and not event.step_id) or (
-            event.kind is EventKind.BACKGROUND_TASK_NOTIFIED
-        ):
+        if event.kind is EventKind.TURN_FINISHED and not event.step_id:
             entries.append((event.ts, sequence, ReplayEvent(event)))
             sequence += 1
+        elif event.kind is EventKind.BACKGROUND_TASK_NOTIFIED:
+            entries.append((event.ts, sequence, ReplayEvent(event)))
+            sequence += 1
+            display_markers += 1
 
-    if synthetic_events == 0:
+    if synthetic_events == 0 and display_markers == 0:
         return None
     sorted_entries = tuple(entry for _ts, _sequence, entry in sorted(entries, key=lambda item: (item[0], item[1])))
     return ReplayView(entries=sorted_entries, event_backed=True)

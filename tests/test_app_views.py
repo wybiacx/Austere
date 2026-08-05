@@ -714,11 +714,14 @@ def test_semantic_replay_merges_background_notified_events_both_scopes():
     ]
 
 
-def test_replay_view_with_only_background_notified_falls_back_to_history_replay():
-    # 与 TURN_FINISHED 同一契约:durable 标记自身不合成事件,只剩标记的
-    # run 回退纯 history 回放(标记随之不显示)。
+def test_replay_view_with_only_background_notified_keeps_semantic_branch():
+    # 与 TURN_FINISHED 不同:后台通知气泡是用户可见内容,自身即足以保住语义
+    # 分支——整个 run 没有 assistant/工具合成条目时(rollback 剪掉 journal 后
+    # 后台进程幸存、通知注入后又在输出前中止的角落)回退纯 history 回放会把
+    # 气泡丢掉。
     history = HistoryStore()
-    history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "hello"}))
+    history.get(user_id).ts = 1.0
     run = Run(id="run_1", history=history)
     run.events.append(
         Event(
@@ -726,15 +729,18 @@ def test_replay_view_with_only_background_notified_falls_back_to_history_replay(
             step_id="",
             node_id="",
             kind=EventKind.BACKGROUND_TASK_NOTIFIED,
-            payload={"tasks": []},
+            payload={"tasks": [{"task_id": "abc", "command": "sleep 5", "exit_code": 0}]},
             ts=2.0,
         )
     )
 
     view = build_replay_view(run)
 
-    assert view.event_backed is False
-    assert all(type(entry).__name__ != "ReplayEvent" for entry in view.entries)
+    assert view.event_backed is True
+    kinds = [
+        entry.event.kind if type(entry).__name__ == "ReplayEvent" else type(entry).__name__ for entry in view.entries
+    ]
+    assert kinds == ["ReplayUserPrompt", EventKind.BACKGROUND_TASK_NOTIFIED]
 
 
 def test_event_backed_replay_passes_turn_finished_through():
