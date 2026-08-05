@@ -36,23 +36,22 @@ current working directory, and its `.env` is the one loaded.
 ## Current Graphs
 
 ```text
-ReAct:  gate -> [llm|compact], llm -> [tools|human], tools -> [human|gate], compact/human -> gate
+ReAct:  gate -> [llm|compact], llm -> [tools|human|gate], tools -> [human|gate], compact/human -> gate
 ```
 
-Ordinary CLI input follows the ReAct path. Plan mode is a persistent
-run-state flag, not a subgraph: `@planner <task>` / `/plan <task>` call
-`AgentRuntimeV2.begin_plan_turn()` (flag + ordinary turn), and the agent can
-set the flag itself via the `enter_plan_mode(task)` tool. While active, the
-gate/llm context switches to the planner profile with a restricted read-only
-tool surface; each planning session selects a named plan file
-(`austere://plans/<name>.md`) through `write_plan`/`update_plan` and submits it
-through the argumentless `exit_plan_mode`, whose tool approval is the plan
-review (the approval panel shows the session file's content; the per-session
-file pointer prevents submitting stale content before the new session's
-first successful `write_plan`). Ordinary input
-does not cancel plan mode; bare `/plan` is the explicit exit. `austere.core.agents` exposes
-`build_react_graph` (snapshot `graph_name` remains `"plannable_react"` for
-resume compatibility of older runs paused at normal nodes).
+Ordinary CLI input follows the ReAct path. The `llm -> gate` edge is a bounded
+retry loop for a degenerate empty LLM response (no tool calls, no content) —
+routing such a turn to `human` would pause the run on a blank turn. Plan mode
+is a persistent run-state flag, not a subgraph: `@planner <task>` /
+`/plan <task>` call `AgentRuntimeV2.begin_plan_turn()` (flag + ordinary turn),
+the agent can set the flag itself via the `enter_plan_mode(task)` tool,
+ordinary input does not cancel plan mode, and bare `/plan` is the explicit
+exit. While active, the gate/llm context switches to the planner profile with
+a restricted read-only tool surface. The full plan-mode contract — named plan
+files, the session file pointer, review-at-exit — lives in "Tools / MCP
+Details" below. `austere.core.agents` exposes `build_react_graph` (snapshot
+`graph_name` remains `"plannable_react"` for resume compatibility of older
+runs paused at normal nodes).
 
 ## Prompt And Instructions
 
@@ -77,13 +76,72 @@ When memory is enabled (`memory_enabled=True`, the default; disable with the CLI
 See "Memory" below.
 
 `AgentRuntimeV2` resolves the `InstructionBundle` before building context
-builders. `gate` / `llm` share one `PlanModeSwitchBuilder` that delegates to a
+builders. `gate` / `llm` share one `PlanModeSwitchBuilder` — the SAME
+instance, so the gate's token accounting always matches the context and tool
+schemas the llm call actually sends; two separately constructed builders
+could drift — that delegates to a
 react `AdaptiveHistoryBuilder` (shared layers + react-only write/shell/web
 guidance) or a plan-mode `AdaptiveHistoryBuilder` (planner profile, shared
 layers + the `exit_plan_mode` instruction layer, restricted tool schemas)
 depending on the live plan flag. Compact context does not inject project
 instructions; after summarization the next turn re-injects the current static
 instructions.
+
+## Context Projection And Compaction
+
+`AdaptiveHistoryBuilder` only projects history and tool observations into
+context windows; LLM-backed summarization belongs in `SummarizeNode`.
+
+### Tool-result eviction (microcompaction)
+
+Tool-result eviction is the first compaction tier: before a full compact, old
+oversized tool outputs are replaced in the *projection* with a short stub,
+while history, journal, replay, and rollback keep the full data. The durable
+record is a `HistoryItemKind.EVICTION` marker in history:
+
+- `floor_item_id` stays explicit in the marker content — auto eviction stops
+  at a watermark mid-history, so the floor cannot be inferred from the
+  marker's own position. The latest in-range marker wins, and an out-of-range
+  floor fails closed.
+- Auto eviction exempts the newest `EVICTION_EXEMPT_TAIL_RATIO × token_budget`
+  tokens of the projection — a recency window independent of turn boundaries;
+  the item straddling the window edge counts as exempt.
+- Eligibility is judged on `result.text` alone, and the stub replaces exactly
+  that text while keeping artifact summary lines — so stubbed items always
+  drop below the 2000-char eligibility line and flip-once is structural, not
+  tokenizer-dependent.
+- Markers are applied only by `AdaptiveHistoryBuilder` projections and are
+  never themselves projected to the LLM. The llm projection and the compact
+  flat transcript deliberately share the evicted view: evicted outputs are not
+  absorbed into summaries, and retrieval rides the stub's persisted URI when
+  one exists. `force_compact` lands no marker.
+
+### Historical images
+
+Historical image blocks are NOT stripped from the projection — rewriting a
+past user message would mutate the prompt prefix and break provider prompt
+caching, and it would take the pixels away from later turns. Images ride the
+stable prefix (base64 encoding is deterministic) until compaction flattens
+them to artifact-id references and the pre-summary items leave the projection.
+Growth is bounded on two independent axes:
+
+- Automatic compact counts each image at a capped context-cost estimate
+  (`min(IMAGE_CONTEXT_TOKEN_CAP≈1600, payload-derived)`, matching provider
+  vision downscaling) so a single large image never falsely triggers
+  compaction while accumulated images still push toward it; the uncapped
+  payload-size estimate remains for media/wire-risk concerns.
+- A cumulative byte budget (`HISTORICAL_IMAGE_BYTE_BUDGET`, 12MiB raw ≈ 16MiB
+  encoded) guards provider request-body caps (Anthropic: 32MB), which token
+  counting cannot see: over budget, image blocks are stripped from the oldest
+  messages first. The newest image-bearing message is exempt only while its
+  turn is in flight — same-turn assistant/tool/reminder messages don't end it,
+  the next real user message (even text-only) does — so the current turn's
+  images always reach the LLM, each image flips from kept to stripped at most
+  once, and a run that hit a request-too-large error self-heals on the next
+  user turn.
+
+Oversized images are rejected at attachment ingestion or before provider
+materialization.
 
 ## LLM Layer
 
@@ -147,12 +205,27 @@ await ask(task, tool_selection=ToolSelection(allow_risks=frozenset({RiskLevel.SA
 
 `ToolSelection` filters by tool name (`allow_names` / `deny_names`) and by static
 risk (`allow_risks` / `deny_risks`); `deny` wins over `allow`, and an unset `allow_*`
-means "no whitelist on that axis". Filtering happens at the **listing layer** via
-`FilteredToolProvider`, so removed tools never reach the LLM (they are not offered,
-not merely policy-denied). This is the correct way to run headless without
-`ask_user_question`: its `USER_INPUT` risk is never auto-approved even under
-`approval="auto"`, so leaving it listed lets the agent stall an unattended run.
-See "Tools And MCP" for how the wrapper composes with the plan-mode restriction.
+means "no whitelist on that axis". See "Tools / MCP Details" for the
+`FilteredToolProvider` listing-layer mechanism, why this (not a policy deny)
+is the correct way to drop `ask_user_question` for unattended runs, and how
+the wrapper composes with the plan-mode restriction.
+
+## Agent Session Protocol
+
+`AgentSession` is the app-layer command/query boundary through which the REPL
+and non-terminal frontends drive graph turns. The event lifecycle is owned by
+`AgentSession._run_turn`: it calls `reset_run_events()` at turn start, emits
+the turn's events, appends the `TURN_FINISHED` summary event on normally
+ended turns (ok/stopped/canceled/error), and calls `flush_run_events()` last.
+A process-level interrupt (KeyboardInterrupt, external cancellation) can skip
+`TURN_FINISHED`, so event bridges must treat `flush_run_events()` — never
+`TURN_FINISHED` — as the close signal. Runners (`austere.app.runners`) sit
+below that boundary: they take a raw `on_event` callback (default `None`)
+plus a `UserInteractionPort` and never receive the `RunEventSink`; a caller
+driving runners directly takes over the lifecycle duties itself. Headless
+`AgentSession` callers pass `NULL_RUN_EVENT_SINK` and
+`DENY_USER_INTERACTION_PORT`; direct runner callers just omit `on_event`.
+See `doc/frontend_integration.md` for the event catalog and bridge guidance.
 
 ## Build And Release
 
@@ -276,25 +349,11 @@ and resumes through `human -> gate`. Bare `/resume` first continues the current
 loaded run when `runtime.can_resume()` is true; otherwise it shows a
 selection of resumable saved runs for the current workspace.
 
-In plan mode, tool calls either inspect read-only context, draft the plan
-file, or ask user questions through `ask_user_question`; observations are
-ordinary history. The model drafts this session's named plan file under
-`austere://plans/` with `write_plan`/`update_plan` and submits it via the
-argumentless `exit_plan_mode`, which requires approval
-(`plan_exit_requires_review` policy rule) — the approval panel renders the
-session file's current content from the tool's preview hook, and the
-per-session file pointer (reset on activation, set only by a successful
-`write_plan`) means exit errors instead of submitting stale content the
-current session never wrote. Approval clears the flag and execution continues in the
-same run with the full tool surface (the approved plan stays readable at its
-URI, surviving compaction); denial carries the reviewer's feedback in the
-denied tool result and the model revises the plan file (still in plan mode);
-cancel-to-human routes back to the prompt with the flag still set. Ordinary user input never cancels plan mode; bare `/plan`
-or `AgentSession.exit_plan_mode()` is the explicit exit. A headless run
-without an approval callback never approves `exit_plan_mode` under
-`manual`/`auto_edits`; an explicit `approval="auto"`
-auto-approves it before the callback is consulted, so full-auto runs execute
-the plan without review by design. Legacy snapshots paused inside the removed
+Plan mode persists as the `run.state.data["plan"]` flag; planning turns and
+their tool calls are ordinary history and journal rows (the full plan-mode
+contract — drafting, the session file pointer, review-at-exit, headless
+approval semantics — lives in "Tools / MCP Details"). Persistence-specific
+behavior: legacy snapshots paused inside the removed
 `plan_enter`/`plan_draft`/`plan_tools`/`plan_review` subgraph load but are not
 resumable (`can_resume()` returns False with a resume warning), and
 `normalize_plan_state` clears legacy active review-loop state on load.
@@ -336,29 +395,10 @@ leaking to the next message. A clipboard file reference falls back to the
 `/attach` validation pipeline; plain text falls back to a normal paste. Both
 validation branches reject empty and oversized payloads at ingestion.
 
-Image attachments enter history as artifact-backed `ImageBlock` references plus a
-text summary. Provider calls materialize image artifacts to base64 at send time;
-historical image blocks are NOT stripped — rewriting a past user message would
-mutate the prompt prefix and break provider prompt caching, and it would take the
-pixels away from later turns. Images ride the stable prefix (base64 encoding is
-deterministic) until compaction flattens them to artifact-id references and the
-pre-summary items leave the projection. A cumulative byte budget
-(`HISTORICAL_IMAGE_BYTE_BUDGET`, 12MiB raw ≈ 16MiB encoded) guards provider
-request-body caps (Anthropic: 32MB), which token counting cannot see: when the
-retained payload would exceed it, image blocks are stripped from the oldest
-messages first. The newest image-bearing message is exempt only while its turn
-is in flight — same-turn assistant/tool/reminder messages don't end it, the
-next real user message (even text-only) does — so the current turn's images
-always reach the LLM, a single over-budget multi-image message cannot pin the
-payload above provider caps forever, each image flips from kept to stripped at
-most once, and a run that hit a request-too-large error self-heals on the next
-user turn.
-Automatic compact counts each image at a
-capped context-cost estimate (`min(IMAGE_CONTEXT_TOKEN_CAP≈1600, payload-derived)`,
-matching provider vision downscaling) so a single large image never falsely
-triggers compaction while accumulated images still push toward it; the uncapped
-payload-size estimate remains for media/wire-risk concerns. Oversized images are
-rejected at attachment ingestion or before provider materialization.
+Image attachments enter history as artifact-backed `ImageBlock` references
+plus a text summary; provider calls materialize image artifacts to base64 at
+send time. Historical image retention and the token/byte budgets are covered
+in "Context Projection And Compaction" above.
 
 Plan mode restricts the tool surface via
 `austere/core/tools/flow/planning_scope.py`: only `SAFE`, `READS_FS`, and
@@ -526,10 +566,8 @@ journaled ok `exit_plan_mode` deactivates it, and any non-denied
 pending calls on resume; `write_plan`/`update_plan` need no replay because
 their effect is the on-disk plan file, which survives the crash itself.
 Registration of the enter tool is gated by `plan_mode_tool` (headless
-`HeadlessRuntimeConfig.plan_mode_tool` defaults to `False`; under
-`manual`/`auto_edits` an unattended run without an approval
-callback would stall at the unapprovable exit instead of finishing its work,
-while `approval="auto"` auto-approves it by design).
+`HeadlessRuntimeConfig.plan_mode_tool` defaults to `False` — an unattended
+`manual`/`auto_edits` run would stall at the unapprovable exit).
 
 Filesystem read tools are `read_file`, `find_files`, `list_directory`, the text
 search tool, and `file_info`; write tools are `write_file` and `update_file`. The text search tool is chosen once at provider assembly by
