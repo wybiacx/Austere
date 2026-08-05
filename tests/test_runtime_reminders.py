@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -270,7 +271,8 @@ def test_begin_wake_turn_opens_with_completion_reminder(tmp_path, monkeypatch):
     assert "task 'abc123'" in opener
     assert "pid 4242" in opener
     assert "exited with code 0" in opener
-    assert "bash_output" in opener
+    output_tool = "shell_output" if os.name == "nt" else "bash_output"
+    assert output_tool in opener
     # The continue directive is conditional: nothing-was-waiting exits (e.g. a
     # crashed dev server) must resolve to "report and stop", not busywork.
     assert "If work was waiting on this task" in opener
