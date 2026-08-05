@@ -12,6 +12,7 @@ from prompt_toolkit.input import DummyInput
 from prompt_toolkit.output import DummyOutput
 
 from austere.app.attachments import MAX_IMAGE_ATTACHMENT_BYTES, PromptSubmission
+from austere.app.views import WakeNoticeView, WakeTaskRow
 from austere.core.tools.flow.policy import PolicySet
 from austere.tui import display as v2_display
 from austere.tui import input_app as input_app_module
@@ -1182,13 +1183,16 @@ def test_wake_turn_display_pairs_turn_boundary_and_clears_stale_esc(recording_co
         running=True, stop_event=stop_event, invalidate=lambda: None
     )
 
-    frontend.begin_wake_turn_display("background task 'abc' exited (code 0) — resuming")
+    frontend.begin_wake_turn_display(
+        WakeNoticeView(tasks=(WakeTaskRow(task_id="abc", command="sleep 5", exit_code=0),))
+    )
 
     assert frontend._turn_active is True
     # The stale idle Esc must not insta-stop the wake turn.
     assert not stop_event.is_set()
     printed = recording_console.export_text()
-    assert "resuming" in printed
+    assert "abc" in printed
+    assert printed.startswith("●")
 
     frontend.end_wake_turn_display()
     assert frontend._turn_active is False

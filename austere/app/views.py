@@ -96,6 +96,19 @@ class TaskPanelView:
 
 
 @dataclass(frozen=True)
+class WakeTaskRow:
+    task_id: str
+    command: str
+    # Negative values are signal terminations (POSIX subprocess convention).
+    exit_code: int
+
+
+@dataclass(frozen=True)
+class WakeNoticeView:
+    tasks: tuple[WakeTaskRow, ...]
+
+
+@dataclass(frozen=True)
 class RunRow:
     run_id: str
     graph_name: str

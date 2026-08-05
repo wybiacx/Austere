@@ -29,7 +29,7 @@ from austere.app.repl import (
 from austere.app.runners import run_manual_compact_v2 as _run_manual_compact_v2
 from austere.app.runtime import MANUAL_COMPACT_GRAPH, RESUME_GRAPH_KEY, AgentRuntimeV2
 from austere.app.session import AgentSession, SessionCommandResult, StopSignal
-from austere.app.views import CheckpointsView, RollbackScope, RunsView
+from austere.app.views import CheckpointsView, RollbackScope, RunsView, WakeNoticeView, WakeTaskRow
 from austere.core.context.builders.adaptive import COMPACT_SYSTEM_PROMPT
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
 from austere.core.context.window import ContextWindow, TruncationReport
@@ -2022,7 +2022,7 @@ class WakeCapableReplUI(RecordingReplUI):
 
     def __init__(self):
         super().__init__()
-        self.wake_notes: list[str] = []
+        self.wake_notes: list[WakeNoticeView] = []
         self.wake_ends = 0
         self.release_exit = asyncio.Event()
 
@@ -2030,8 +2030,8 @@ class WakeCapableReplUI(RecordingReplUI):
         await self.release_exit.wait()
         return PromptSubmission(text="/exit")
 
-    def begin_wake_turn_display(self, note: str) -> None:
-        self.wake_notes.append(note)
+    def begin_wake_turn_display(self, view: WakeNoticeView) -> None:
+        self.wake_notes.append(view)
 
     def end_wake_turn_display(self) -> None:
         self.wake_ends += 1
@@ -2043,10 +2043,10 @@ class WakeCapableSubmissionReplUI(SubmissionReplUI):
 
     def __init__(self, submissions):
         super().__init__(submissions)
-        self.wake_notes: list[str] = []
+        self.wake_notes: list[WakeNoticeView] = []
 
-    def begin_wake_turn_display(self, note: str) -> None:
-        self.wake_notes.append(note)
+    def begin_wake_turn_display(self, view: WakeNoticeView) -> None:
+        self.wake_notes.append(view)
 
     def end_wake_turn_display(self) -> None:
         return None
@@ -2063,7 +2063,9 @@ async def test_repl_wake_turn_runs_when_background_task_finishes(tmp_path, monke
 
     await asyncio.wait_for(repl_module.repl_v2(session, frontend), timeout=10)
 
-    assert frontend.wake_notes == ["background task 'abc123' exited (code 0) — waking agent"]
+    assert [task for view in frontend.wake_notes for task in view.tasks] == [
+        WakeTaskRow(task_id="abc123", command="sleep 5", exit_code=0)
+    ]
     assert frontend.wake_ends == 1
     assert fake.marked == ["abc123"]
     # The wake turn opened with the completion reminder and ran the graph.
@@ -2088,7 +2090,7 @@ class InterruptingWakeReplUI(RecordingReplUI):
 
     supports_background_wake = True
 
-    def begin_wake_turn_display(self, note: str) -> None:
+    def begin_wake_turn_display(self, view: WakeNoticeView) -> None:
         return None
 
     def end_wake_turn_display(self) -> None:
