@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from austere.api.errors import AustereConfigurationError, AustereExecutionError
-from austere.api.results import _result_from_run
+from austere.api.results import result_from_run
 from austere.api.types import AskResult
 from austere.app.attachments import AttachmentInput
 from austere.app.factory import (
@@ -186,7 +186,7 @@ class Client:
                 f"Austere SDK run {run_id} failed: {type(exc).__name__}: {exc}",
                 run_id=run_id,
             ) from exc
-        return _result_from_run(run, start_step_index=start_step)
+        return result_from_run(run, start_step_index=start_step)
 
     def _require_runtime(self) -> AgentRuntimeV2:
         if self._runtime is None:

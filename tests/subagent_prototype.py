@@ -32,7 +32,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from dotenv import load_dotenv  # noqa: E402
 
 from austere import ask  # noqa: E402
-from austere.api.results import _result_from_run  # noqa: E402
+from austere.api.results import result_from_run  # noqa: E402
 from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime  # noqa: E402
 from austere.app.runners import run_react_v2  # noqa: E402
 from austere.app.views import StatsView, build_stats_view  # noqa: E402
@@ -243,7 +243,7 @@ async def run_once(label: str, prompt: str, args, *, inject: bool) -> RunReport:
         run = await run_react_v2(
             runtime, prompt, on_event=make_event_printer(label), interactions=port
         )
-        sdk = _result_from_run(run)
+        sdk = result_from_run(run)
         status, answer = sdk.status, sdk.answer
         tool_counts = dict(Counter(call.name for call in sdk.tool_calls))
     except Exception as exc:

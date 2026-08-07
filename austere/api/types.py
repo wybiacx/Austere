@@ -11,6 +11,11 @@ class SDKUsage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
+    # Prompt-cache breakdown of prompt_tokens; providers that report no cache
+    # data leave these at 0, so nominal totals stay meaningful either way.
+    cache_hit_tokens: int = 0
+    cache_miss_tokens: int = 0
+    cache_write_tokens: int = 0
 
 
 @dataclass(frozen=True)
