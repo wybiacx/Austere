@@ -1254,16 +1254,17 @@ def _web_activity_rows(view: WebActivityView, elapsed: float) -> list[list[tuple
     return [[*head_gutter, *_shimmer_fragments(view.label, elapsed)]]
 
 
-def _clamped_command_lines(command: str) -> list[str]:
-    # Render the running command through the SAME _ClampedCommand primitive the
-    # committed transcript uses, at the SAME available width and via the SAME
-    # console — so the live command wraps and truncates to ≤2 lines identically,
-    # even on a narrow terminal or with wide characters. Extracting the rendered
-    # text guarantees the live→committed handoff is byte-for-byte, no reflow.
+def _clamped_command_lines(command: str, max_lines: int) -> list[str]:
+    # Render the running identifier line through the SAME _ClampedCommand
+    # primitive the committed transcript uses, at the SAME available width, with
+    # the SAME line budget and via the SAME console — so it wraps and truncates
+    # identically, even on a narrow terminal or with wide characters. Extracting
+    # the rendered text guarantees the live→committed handoff is byte-for-byte,
+    # no reflow.
     console = get_console()
     inner = max(1, console.width - _COMMITTED_COMMAND_INSET)
     options = console.options.update(width=inner, max_width=inner)
-    lines = console.render_lines(_ClampedCommand(command), options, pad=False)
+    lines = console.render_lines(_ClampedCommand(command, max_lines=max_lines), options, pad=False)
     return ["".join(segment.text for segment in line).rstrip() for line in lines]
 
 
@@ -1281,10 +1282,12 @@ def _tool_tail_rows(tail: ToolTail, elapsed: float) -> list[list[tuple[str, str]
 
     rows: list[list[tuple[str, str]]] = []
     if tail.command:
-        # Head is just the tool name; the command lives on its own line(s) so the
-        # ⎿ below hangs under the command like the committed block.
+        # Head is just the tool name; the identifier lives on its own line(s) so
+        # the ⎿ below hangs under it like the committed block. The line budget
+        # comes from the renderer that owns the committed block, so the two
+        # cannot disagree.
         rows.append([*head_gutter, ("class:toolbar.tool.line", name)])
-        for command_line in _clamped_command_lines(tail.command):
+        for command_line in _clamped_command_lines(tail.command, get_renderer(tail.name).live_context_max_lines):
             rows.append([("", "    "), ("class:toolbar.tool.line", command_line)])
     else:
         # No command (non-merged streaming tool): keep the legacy `<tool> · output`

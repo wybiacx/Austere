@@ -2055,6 +2055,61 @@ def test_background_companion_failure_renders_red_bullet(recording_console):
     assert _bullet_triplet(recording_console).hex == PALETTE["danger"]
 
 
+def test_explore_streams_progress_live_and_commits_one_merged_block(recording_console):
+    from austere.tui.display import get_display
+    from austere.tui.theme import PALETTE
+    from austere.tui.tool_renderers import get_renderer
+
+    # The subagent's progress lines are a running-time surface: they tail in the
+    # live box (which carries the task, so it says what is being explored) and
+    # the completion commits ONE merged block — head with the delegation cost,
+    # the task, the conclusion.
+    args = {"task": "map every path-validation site", "expected_output": "file:line anchors"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="explore", arguments=args))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="explore"))
+    # Authorization opens the live box before the first delta: a sub-run is
+    # silent for seconds while its first LLM call runs.
+    tail = get_display().tool_tail()
+    assert tail is not None
+    assert tail.command == "map every path-validation site"
+    for index in range(8):
+        on_event_v2(
+            _event(
+                EventKind.TOOL_OUTPUT_DELTA,
+                node_id="tools",
+                name="explore",
+                stream="stdout",
+                text=f'→ read_file({{"file_path": "paths{index}.py"}})\n',
+            )
+        )
+    # Progress lines are long absolute paths in JSON args, so the box keeps a
+    # shorter tail than the shared default — it must not push the prompt down.
+    tail = get_display().tool_tail()
+    assert len(tail.lines) == get_renderer("explore").live_output_max_lines
+    assert tail.lines[-1][1].endswith('paths7.py"})')
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="explore",
+            arguments=args,
+            status="ok",
+            text="paths.py:88 _resolve() is the single funnel",
+            display_metadata={"subagent": {"model": "mini-model", "steps": 9, "usage": {}}},
+        )
+    )
+
+    # Read the bullet before exporting: export_text() clears the record buffer.
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
+    out = recording_console.export_text()
+    assert out.count("Explore") == 1
+    assert "map every path-validation site" in out
+    assert "mini-model · 9 steps" in out
+    assert "⎿ paths.py:88" in out
+    # The progress stream never reaches scrollback — the conclusion block owns it.
+    assert "read_file" not in out
+
+
 def test_held_execution_call_flushes_standalone_when_completion_never_arrives(recording_console):
     # Safety net: a crash/stop between authorization and completion must not
     # lose the command — the turn-end flush prints the held call block as the

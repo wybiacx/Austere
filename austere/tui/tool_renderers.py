@@ -26,6 +26,7 @@ from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui.layout import (
     branch_ruled,
     display_tool_name,
+    format_elapsed,
     info_line,
     key_value_lines,
     left_ruled,
@@ -39,6 +40,12 @@ _RESULT_PREVIEW_LINES = 12
 # transcript stays scannable; the shared _RESULT_PREVIEW_LINES governs other
 # tools' previews and is deliberately left untouched.
 _EXEC_RESULT_PREVIEW_LINES = 4
+# Exploration subagent merged-block conclusion preview, matched to the live
+# progress box's budget so the block keeps the same footprint before and after
+# it lands. A delegation's whole point is that its raw material never enters the
+# transcript; the conclusion is a summary already, and the full text stays in
+# the tool journal and the model's context.
+_EXPLORE_RESULT_PREVIEW_LINES = 5
 # write_file result-block transcript caps. A write_file result is whole-file
 # material (a full rewrite's diff or a new file's entire content), so it gets a
 # capped preview — the full change lives in the approval panel (manual /
@@ -117,10 +124,13 @@ class ToolRenderer:
     # dropped instead of flushed — one merged block, not two near-identical
     # neighbors. Write tools and merged execution tools set this.
     result_supersedes_call: bool = False
-    # Execution tool whose call block is held through the whole run: the
-    # command lives in the live toolbar while running and the completion
-    # prints one merged block (head · exit + command + output preview). Implies
-    # result_supersedes_call.
+    # Long-running tool whose call block is held through the whole run: its
+    # identifier line (live_context_line) lives in the live toolbar while
+    # running and the completion prints one merged block (head · exit +
+    # identifier + output preview). Implies result_supersedes_call. A renderer
+    # that sets this MUST supply `render_merged_result` and `execution_ok` —
+    # the completion handler calls both (RunBashRenderer for bash/shell,
+    # ExploreRenderer for the exploration subagent).
     merged_execution: bool = False
     # The live streamed-output window is a running-time surface only: at
     # completion it is dropped and the renderer's own result block is
@@ -133,6 +143,31 @@ class ToolRenderer:
 
     def label(self, ctx: ToolRenderContext) -> str:
         return display_tool_name(ctx.name)
+
+    # Visual-line budget for that identifier line, shared by the live box and
+    # the committed block (they must not reflow against each other). Two lines
+    # for a command — its tail carries flags that change what ran. One is enough
+    # for prose the model wrote for itself (the subagent task): the full text
+    # lives in the approval panel and the tool journal.
+    live_context_max_lines: int = 2
+    # Tail budget for the live output box while the call streams, or None for
+    # the shared default. A tool whose progress lines are long and low-density
+    # (the subagent's `→ tool(args)` trail) takes a shorter one so the box does
+    # not dominate the space above the input.
+    live_output_max_lines: int | None = None
+
+    def live_context_line(self, ctx: ToolRenderContext) -> str:
+        """Identifier line for the live output box while the call runs.
+
+        Says WHAT is running when the tool name alone does not: the command for
+        execution tools, the task id for the background companions, the task for
+        the exploration subagent. Empty means the live box keeps its bare
+        `<tool> · output` head. The committed block renders the same string, so
+        overriding this and the block's identifier line together keeps the
+        live→committed handoff free of reflow.
+        """
+        args = ctx.arguments
+        return str(args.get("command", "") or args.get("task_id", "") or "")
 
     def render_call(self, ctx: ToolRenderContext) -> RenderableType:
         head = Text()
@@ -510,6 +545,43 @@ class _ClampedOutput:
             yield Segment.line()
 
 
+class _ClampedMarkdown:
+    """Model-authored markdown clamped to `max_lines` VISUAL lines.
+
+    Source lines are the wrong unit here: one long paragraph is a single source
+    line that wraps to dozens on a narrow terminal, so a source-line cap lets an
+    unbounded block through — the same trap `_ClampedOutput` avoids for command
+    output. Rendering before counting also removes any need to slice the markup:
+    a cut inside a ``` fence would leave the parser swallowing the kept lines.
+
+    Unlike `_ClampedOutput` this renders the whole document up front, because
+    markdown has no per-line rendering. That is affordable exactly because the
+    body is one LLM message (KB-scale), not a command's unbounded stdout.
+    """
+
+    def __init__(self, text: str, *, max_lines: int) -> None:
+        self.text = text
+        self.max_lines = max_lines
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        lines = console.render_lines(CompactMarkdown(self.text), options, pad=False)
+        # Markdown blocks trail a blank line; counting it would spend budget on
+        # nothing and report a phantom omitted line.
+        while lines and not any(segment.text.strip() for segment in lines[-1]):
+            lines.pop()
+        omitted = len(lines) - self.max_lines
+        for line in lines[: self.max_lines]:
+            yield from line
+            yield Segment.line()
+        if omitted <= 0:
+            return
+        # Same footer wording as every other capped preview; the full text stays
+        # in the tool journal and in the model's context.
+        for line in console.render_lines(Text(f"… {omitted} more line(s)", style="muted"), options, pad=False):
+            yield from line
+            yield Segment.line()
+
+
 class RunBashRenderer(ToolRenderer):
     name = "run_bash"
     approval_detail_ruled = False
@@ -539,7 +611,7 @@ class RunBashRenderer(ToolRenderer):
         # Plain text, not syntax-highlighted: the executed command reads as one
         # string in the transcript and live tail (only the approval panel
         # highlights it). Long commands clamp to two lines with a trailing ….
-        return _ClampedCommand(str(ctx.arguments.get("command", "")))
+        return _ClampedCommand(str(ctx.arguments.get("command", "")), max_lines=self.live_context_max_lines)
 
     def execution_ok(self, ctx: ToolRenderContext) -> bool:
         """Whether the call reads as a success: the tool ran AND the command
@@ -1320,29 +1392,102 @@ def _ask_question_answer_rows(ctx: ToolRenderContext) -> list[tuple[str, str]]:
 
 
 class ExploreRenderer(ToolRenderer):
-    """派生只读探索子 agent。call 块显示 task 摘要；结果头带一行子 run 成本
-    （model/steps/tools/tokens/cache/时长，来自 display_metadata["subagent"]）——
-    委托成本必须对用户可见（doc/subagent_design.md §9 结论 2 的计量失真教训）。
-    进度行只是运行时表面，结论由结果块承载。"""
+    """派生只读探索子 agent —— 一次调用一个合并块,与 bash 同语法。
+
+    explore 本来就是「跑很久、流进度、产出一段文本」的工具:task 占 bash 的命令
+    位(运行期在 live 框里,完成时落进同一个块),结论挂 ⎿,子 run 成本
+    (model/steps/tools/tokens/cache/时长,来自 display_metadata["subagent"])占头部的
+    exit/耗时位——委托成本必须对用户可见(doc/subagent_design.md §9 结论 2 的计量
+    失真教训),失败与超时的部分回流同样带价签。进度行只是运行期表面,结论由这个
+    块承载。
+
+    结论正文按 markdown 渲染:它是子 agent 写给人看的散文(带 file:line 锚点、
+    Open questions 小节),与正文流、exit_plan_mode 的计划书同族,而不是机器输出。
+    """
 
     name = "explore"
-    streamed_output_is_live_only = True
+    result_supersedes_call = True
+    merged_execution = True
+    # One line + …: the task is a self-contained brief written for the subagent
+    # (paths, constraints, what is out of scope), so its tail is spec prose the
+    # reader does not need to scan. The full text stays in the tool journal.
+    live_context_max_lines = 1
+    # Progress lines are long absolute paths inside JSON args; a deep tail just
+    # pushes the prompt down without saying more than the last few calls do.
+    live_output_max_lines = _EXPLORE_RESULT_PREVIEW_LINES
+
+    def live_context_line(self, ctx):
+        return str(ctx.arguments_for_display.get("task", "") or "")
+
+    def execution_ok(self, ctx: ToolRenderContext) -> bool:
+        """Whether the delegation reads as a success. Unlike the execution
+        tools there is no exit code — a partial/timeout reflux is already
+        encoded in the tool status."""
+        return ctx.status == "ok" or ctx.status == ""
 
     def render_call(self, ctx):
-        task = str(ctx.arguments_for_display.get("task", "") or "")
-        return _tool_head(self.name, _compact_text(task, 100))
+        # Degraded paths only (denial, crash flush): the merged completion block
+        # supersedes this one, so it never doubles up on the normal path.
+        return Group(_tool_head(self.name), self._task_body(ctx))
 
     def render_result(self, ctx):
-        extra = self._cost_summary(ctx)
-        if ctx.status == "ok":
-            return _result_block(self.name, "ok", ctx.result_text, extra=extra, kind="ok")
-        return _result_block(self.name, ctx.status or "error", ctx.result_text, extra=extra, kind="error")
+        return self.render_merged_result(ctx)
+
+    def render_merged_result(
+        self,
+        ctx: ToolRenderContext,
+        *,
+        note: Text | None = None,
+        duration_ms: int | None = None,
+    ) -> RenderableType:
+        """One block for the whole delegation: head (cost folded in) + task +
+        conclusion. The single completion path — live and replay alike."""
+        ok = self.execution_ok(ctx)
+        head = _tool_head(self.name)
+        sep = f" {GLYPHS['label_sep']} "
+        if note is not None and note.plain:
+            head.append(sep, style="muted")
+            head.append_text(note)
+        if not ok:
+            # Failure stays loud even folded into the merged head.
+            head.append(sep, style="muted")
+            head.append(ctx.status if ctx.status not in ("", "ok") else "error", style="danger")
+        cost = self._cost_summary(ctx, duration_ms=duration_ms)
+        if cost:
+            head.append(sep, style="muted")
+            head.append(cost, style="muted")
+
+        rows: list[RenderableType] = [head, self._task_body(ctx)]
+        body = self._conclusion_body(ctx, ok=ok)
+        if body is not None:
+            glyph_style = "left_rule.tool" if ok else "left_rule.danger"
+            rows.append(Padding(branch_ruled(body, glyph_style=glyph_style), (0, 0, 0, 2)))
+        return Group(*rows)
+
+    def _task_body(self, ctx: ToolRenderContext) -> RenderableType:
+        # Same primitive, budget and indent as bash's command body, so the live
+        # toolbar (adapter._clamped_command_lines) and the committed block agree
+        # line for line.
+        body = _ClampedCommand(self.live_context_line(ctx), max_lines=self.live_context_max_lines)
+        return Padding(body, (0, 0, 0, 2))
 
     @staticmethod
-    def _cost_summary(ctx: ToolRenderContext) -> str:
+    def _conclusion_body(ctx: ToolRenderContext, *, ok: bool) -> RenderableType | None:
+        text = ctx.result_text or ""
+        if not any(line.strip() for line in text.splitlines()):
+            return None
+        if not ok:
+            # Head-first, never tail: a partial/timeout reflux LEADS with its
+            # reason ("[subagent did not finish: …]"), the opposite of a failed
+            # command's trailing traceback.
+            return _ClampedOutput(text, max_lines=_EXPLORE_RESULT_PREVIEW_LINES, style="danger")
+        return _ClampedMarkdown(text, max_lines=_EXPLORE_RESULT_PREVIEW_LINES)
+
+    @staticmethod
+    def _cost_summary(ctx: ToolRenderContext, *, duration_ms: int | None = None) -> str:
         meta = ctx.display_metadata.get("subagent")
         if not isinstance(meta, dict):
-            return ""
+            meta = {}
         parts: list[str] = []
         model = str(meta.get("model") or "")
         if model:
@@ -1357,14 +1502,20 @@ class ExploreRenderer(ToolRenderer):
         if isinstance(usage, dict):
             total = usage.get("total_tokens")
             if isinstance(total, int) and total > 0:
-                parts.append(f"{total:,} tok")
+                parts.append(f"{total:,} tokens")
             rate = usage.get("cache_hit_rate")
             if isinstance(rate, (int, float)):
                 parts.append(f"cache {rate:.0%}")
+        # A sub-run is turn-scale, so it takes the turn marker's elapsed format
+        # (`41s` / `1m 27s`), not the execution tools' millisecond count. The
+        # call's wall time is the fallback when the outcome carried no metering
+        # (a spawn that failed before producing an outcome).
         duration = meta.get("duration_ms")
-        if isinstance(duration, int) and duration > 0:
-            parts.append(f"{duration / 1000:.1f}s")
-        return " · ".join(parts)
+        if not isinstance(duration, int) or duration <= 0:
+            duration = duration_ms if isinstance(duration_ms, int) and duration_ms > 0 else None
+        if duration is not None:
+            parts.append(format_elapsed(duration / 1000))
+        return f" {GLYPHS['label_sep']} ".join(parts)
 
 
 class _TaskToolRenderer(ToolRenderer):

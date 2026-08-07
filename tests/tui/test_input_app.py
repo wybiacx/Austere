@@ -617,12 +617,13 @@ def test_live_and_committed_command_wrap_identically(recording_console):
     recording_console.width = 24
     command = "uv run pytest " + "tests/tui/test_events.py " * 4
 
-    live = [line.strip() for line in _clamped_command_lines(command)]
+    renderer = get_renderer("bash")
+    live = [line.strip() for line in _clamped_command_lines(command, renderer.live_context_max_lines)]
 
     ctx = ToolRenderContext(
         name="bash", status="ok", result_text="out\n[exit code: 0]", arguments={"command": command}
     )
-    recording_console.print(get_renderer("bash").render_merged_result(ctx))
+    recording_console.print(renderer.render_merged_result(ctx))
     rows = [line.rstrip() for line in recording_console.export_text().splitlines()]
     head_i = next(i for i, line in enumerate(rows) if "Bash" in line)
     branch_i = next(i for i, line in enumerate(rows) if "⎿" in line)
@@ -630,6 +631,31 @@ def test_live_and_committed_command_wrap_identically(recording_console):
 
     assert live == committed
     assert len(live) == 2  # the narrow width forces the two-line clamp in both
+
+
+def test_live_and_committed_explore_task_wrap_identically(recording_console):
+    # Same invariant for the exploration subagent, whose identifier line is the
+    # task and whose budget is one line — live and committed read that budget
+    # from the same renderer, so they cannot disagree.
+    from austere.tui.adapter import _clamped_command_lines
+    from austere.tui.tool_renderers import ToolRenderContext, get_renderer
+
+    recording_console.width = 24
+    task = "map every path-validation site in the repo and say what gates it"
+
+    renderer = get_renderer("explore")
+    live = [line.strip() for line in _clamped_command_lines(task, renderer.live_context_max_lines)]
+
+    ctx = ToolRenderContext(name="explore", status="ok", result_text="paths.py:88", arguments={"task": task})
+    recording_console.print(renderer.render_merged_result(ctx))
+    rows = [line.rstrip() for line in recording_console.export_text().splitlines()]
+    head_i = next(i for i, line in enumerate(rows) if "Explore" in line)
+    branch_i = next(i for i, line in enumerate(rows) if "⎿" in line)
+    committed = [line.strip() for line in rows[head_i + 1 : branch_i] if line.strip()]
+
+    assert live == committed
+    assert len(live) == 1
+    assert live[0].endswith("…")
 
 
 def _tail_command_text(rows) -> str:

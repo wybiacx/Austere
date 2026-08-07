@@ -190,19 +190,22 @@ def hold_execution_call(note: Text | None = None) -> bool:
     """Authorization resolved for a merged-execution tool: keep its call block
     held through the whole run instead of committing it to scrollback.
 
-    The command surfaces in the live toolbar while running (an early entry
-    into tool_output mode, so even a silent long command stays visible) and
-    the completion handler prints ONE merged block — head with the decision
-    `note` and exit code folded in, command, output preview. Returns False when
-    the held call is not a merged-execution tool — callers flush as before.
+    The identifier line (command / subagent task) surfaces in the live toolbar
+    while running (an early entry into tool_output mode, so even a call that is
+    silent for a long time stays visible AND says what it is doing) and the
+    completion handler prints ONE merged block — head with the decision `note`
+    and exit code folded in, identifier, output preview. Returns False when the
+    held call is not a merged-execution tool — callers flush as before.
     """
     ctx = _deferred_call_block
-    if ctx is None or not get_renderer(ctx.name).merged_execution:
+    if ctx is None:
+        return False
+    renderer = get_renderer(ctx.name)
+    if not renderer.merged_execution:
         return False
     if note is not None and note.plain:
         hold_deferred_call_note(note)
-    command = str(ctx.arguments.get("command", "") or "")
-    get_display().show_tool_output_lines(ctx.name, [], command=command)
+    get_display().show_tool_output_lines(ctx.name, [], command=renderer.live_context_line(ctx))
     return True
 
 
@@ -453,10 +456,11 @@ def _on_tool_output_delta(event: Event) -> None:
         window = _ToolOutputWindow(name=name, lines=[])
         held = _deferred_call_block
         if held is not None and held.name == name:
-            # Context line for the live box: the command for execution tools,
-            # the task id for the background companions (which have no command
-            # argument, so the box would otherwise not say what is being read).
-            window.command = str(held.arguments.get("command", "") or held.arguments.get("task_id", "") or "")
+            # Context line for the live box, owned by the renderer: the command
+            # for execution tools, the task id for the background companions,
+            # the task for the exploration subagent — none of which the raw
+            # stream carries, so the box would otherwise not say what is running.
+            window.command = get_renderer(name).live_context_line(held)
         _tool_output_windows[key] = window
     window.name = name
     _append_tool_output(window, stream, text)
@@ -464,11 +468,16 @@ def _on_tool_output_delta(event: Event) -> None:
 
 
 def _tool_output_tail_lines(window: _ToolOutputWindow) -> list[tuple[str, str]]:
-    """Last N (stream, line) tuples for the live toolbar tail (incl. pending)."""
+    """Last N (stream, line) tuples for the live toolbar tail (incl. pending).
+
+    The budget is the renderer's when it declares one — a tool whose progress
+    lines are long and low-density keeps a shorter box.
+    """
     lines = list(window.lines)
     if window.pending_text:
         lines.append((window.pending_stream, window.pending_text))
-    return lines[-_TOOL_OUTPUT_BOX_LINES:]
+    budget = get_renderer(window.name).live_output_max_lines or _TOOL_OUTPUT_BOX_LINES
+    return lines[-budget:]
 
 
 def _print_tool_result(ctx: ToolRenderContext) -> None:

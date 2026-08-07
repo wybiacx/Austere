@@ -11,10 +11,11 @@ from rich.padding import Padding
 from rich.syntax import Syntax
 
 from austere.core.tools.contracts.preview import ToolPreview
-from austere.tui.console import OUTPUT_MARGIN_COLUMNS
+from austere.tui.console import OUTPUT_MARGIN_COLUMNS, create_console
 from austere.tui.layout import _TOOL_DISPLAY_NAMES, display_tool_name
 from austere.tui.theme import GLYPHS
 from austere.tui.tool_renderers import (
+    _EXPLORE_RESULT_PREVIEW_LINES,
     _REGISTRY,
     ToolRenderContext,
     ToolRenderer,
@@ -1641,55 +1642,170 @@ def test_ask_user_question_error_still_renders(recording_console):
     assert renderer.result_bullet_style(ctx) == "danger"
 
 
-def test_explore_call_shows_task_summary(recording_console):
-    renderer = get_renderer("explore")
-    ctx = ToolRenderContext(
-        name="explore",
-        arguments={"task": "map every path-validation site in the repo", "expected_output": "anchors"},
-    )
-    out = _render_to_text(recording_console, renderer.render_call(ctx))
-    assert "map every path-validation site" in out
-
-
-def test_explore_result_surfaces_subagent_cost(recording_console):
-    ctx = ToolRenderContext(
-        name="explore",
-        status="ok",
-        result_text="core/paths.py:42 resolves workspace-relative paths",
-        display_metadata={
+def _explore_ctx(**overrides) -> ToolRenderContext:
+    payload = {
+        "name": "explore",
+        "arguments": {"task": "map every path-validation site in the repo", "expected_output": "anchors"},
+        "status": "ok",
+        "result_text": "core/paths.py:42 resolves workspace-relative paths",
+        "display_metadata": {
             "subagent": {
                 "model": "mini-model",
                 "steps": 9,
                 "tool_calls": 3,
-                "duration_ms": 1500,
+                "duration_ms": 41500,
                 "usage": {"total_tokens": 120000, "cache_hit_rate": 0.8},
             }
         },
-    )
+    }
+    payload.update(overrides)
+    return ToolRenderContext(**payload)
+
+
+def test_explore_is_a_merged_block_like_bash():
+    # One block for the whole delegation: the call block is held through the run
+    # and superseded at completion, so the transcript never grows two heads.
+    renderer = get_renderer("explore")
+    assert renderer.merged_execution
+    assert renderer.result_supersedes_call
+
+
+def test_explore_result_is_one_head_with_task_and_branch(recording_console):
+    ctx = _explore_ctx()
     out = _render_to_text(recording_console, get_renderer("explore").render_result(ctx))
+    # bash grammar: one head, the task on its own line, the answer under a ⎿ —
+    # never the │ rail (that one belongs to args / code / diffs).
+    assert out.count("Explore") == 1
+    assert "map every path-validation site" in out
+    assert GLYPHS["sub_item"] in out
+    assert GLYPHS["left_rule"] not in out
+
+
+def test_explore_result_surfaces_subagent_cost(recording_console):
+    out = _render_to_text(recording_console, get_renderer("explore").render_result(_explore_ctx()))
     # the delegation cost line: model, steps, tools, tokens, cache, duration
     assert "mini-model" in out
     assert "9 steps" in out
     assert "3 tools" in out
-    assert "120,000 tok" in out
+    assert "120,000 tokens" in out
     assert "cache 80%" in out
-    assert "1.5s" in out
+    # Turn-scale elapsed format (the turn marker's), not `41.5s` / raw ms.
+    assert "41s" in out
     assert "core/paths.py:42" in out
 
 
-def test_explore_error_result_keeps_cost_and_partial_text(recording_console):
-    ctx = ToolRenderContext(
-        name="explore",
+def test_explore_cost_falls_back_to_call_duration(recording_console):
+    # A spawn that died before producing an outcome carries no metering; the
+    # call's own wall time still prices the delegation.
+    ctx = _explore_ctx(status="error", result_text="subagent failed", display_metadata={})
+    renderer = get_renderer("explore")
+    out = _render_to_text(recording_console, renderer.render_merged_result(ctx, duration_ms=90_000))
+    assert "1m 30s" in out
+
+
+def test_explore_error_result_keeps_cost_and_leads_with_the_reason(recording_console):
+    reason = "[subagent did not finish: graph exceeded max_auto_steps=6]"
+    ctx = _explore_ctx(
         status="error",
-        result_text="[subagent did not finish: graph exceeded max_auto_steps=6]\npartial findings",
+        result_text="\n".join([reason, "partial findings", *(f"- anchor {i}" for i in range(30))]),
         display_metadata={"subagent": {"model": "mini-model", "steps": 6, "usage": {}}},
     )
-    out = _render_to_text(recording_console, get_renderer("explore").render_result(ctx))
+    renderer = get_renderer("explore")
+    out = _render_to_text(recording_console, renderer.render_result(ctx))
     assert "mini-model" in out
-    assert "did not finish" in out
+    # Head-first truncation: a partial reflux LEADS with its reason, unlike a
+    # failed command whose diagnosis trails.
+    assert reason in out
+    assert not renderer.execution_ok(ctx)
+
+
+def test_explore_ok_result_reads_as_success():
+    assert get_renderer("explore").execution_ok(_explore_ctx())
+
+
+def test_explore_long_answer_is_capped_with_a_footer(recording_console):
+    answer = "\n".join(f"- finding {i}" for i in range(30))
+    out = _render_to_text(recording_console, get_renderer("explore").render_result(_explore_ctx(result_text=answer)))
+    assert "- finding 0" in out
+    assert "- finding 29" not in out
+    assert "more line(s)" in out
+
+
+def test_explore_answer_renders_as_markdown(recording_console):
+    # The conclusion is subagent-authored prose (anchors, an Open questions
+    # section), not machine output — the markup renders instead of leaking.
+    ctx = _explore_ctx(result_text="**Open questions**\n\n- `paths.py:88` is unverified")
+    out = _render_to_text(recording_console, get_renderer("explore").render_result(ctx))
+    assert "Open questions" in out
+    assert "**" not in out
+    assert "`" not in out
+
+
+def test_explore_cap_counts_wrapped_lines_not_source_lines():
+    # One long paragraph is a SINGLE source line that wraps to dozens on a
+    # narrow terminal — counting source lines would let it through uncapped.
+    console = create_console(file=StringIO(), width=40, force_terminal=False, record=True, highlight=False)
+    ctx = _explore_ctx(result_text=" ".join(f"word{i}" for i in range(400)))
+    console.print(get_renderer("explore").render_result(ctx))
+    out = console.export_text()
+    lines = out.splitlines()
+    branch = next(index for index, line in enumerate(lines) if GLYPHS["sub_item"] in line)
+    # The conclusion body: the capped lines plus the one footer, nothing more.
+    assert len(lines) - branch == _EXPLORE_RESULT_PREVIEW_LINES + 1
+    assert "more line(s)" in out
+
+
+def test_explore_cap_survives_an_unclosed_code_fence(recording_console):
+    # Rendering before counting means the markup is never sliced, so a fence
+    # that the cap cuts through cannot swallow the lines above it.
+    answer = "\n".join(["intro line", "```python", *(f"line_{i} = {i}" for i in range(20))])
+    out = _render_to_text(recording_console, get_renderer("explore").render_result(_explore_ctx(result_text=answer)))
+    assert "intro line" in out
+    assert "line_0 = 0" in out
+    assert "more line(s)" in out
 
 
 def test_explore_result_without_metadata_stays_plain(recording_console):
-    ctx = ToolRenderContext(name="explore", status="ok", result_text="answer only")
+    ctx = _explore_ctx(display_metadata={}, result_text="answer only")
     out = _render_to_text(recording_console, get_renderer("explore").render_result(ctx))
     assert "answer only" in out
+    assert "mini-model" not in out
+
+
+def test_explore_empty_answer_keeps_head_and_task(recording_console):
+    out = _render_to_text(recording_console, get_renderer("explore").render_result(_explore_ctx(result_text="")))
+    assert "Explore" in out
+    assert "map every path-validation site" in out
+    assert GLYPHS["sub_item"] not in out
+
+
+def test_explore_task_clamps_to_one_line(recording_console):
+    # The task is a self-contained brief; one line + … is the whole budget, and
+    # the live box shares it (adapter._tool_tail_rows reads the same knob) so
+    # the live→committed handoff cannot reflow.
+    ctx = _explore_ctx(arguments={"task": " ".join(f"constraint{i}" for i in range(80))})
+    out = _render_to_text(recording_console, get_renderer("explore").render_result(ctx))
+    lines = out.splitlines()
+    branch = next(index for index, line in enumerate(lines) if GLYPHS["sub_item"] in line)
+    assert branch == 2  # head, one task line, then the conclusion branch
+    assert lines[1].rstrip().endswith("…")
+    assert get_renderer("explore").live_context_max_lines == 1
+    assert get_renderer("bash").live_context_max_lines == 2
+
+
+def test_explore_degraded_call_block_carries_the_task(recording_console):
+    # Only reached on denial / crash flush; the merged completion supersedes it.
+    out = _render_to_text(recording_console, get_renderer("explore").render_call(_explore_ctx()))
+    assert "Explore" in out
+    assert "map every path-validation site" in out
+
+
+def test_live_context_line_is_renderer_owned():
+    # The live output box's identifier line: command for execution tools, task
+    # id for the background companions, task for the exploration subagent.
+    bash_ctx = ToolRenderContext(name="bash", arguments={"command": "uv run pytest"})
+    assert get_renderer("bash").live_context_line(bash_ctx) == "uv run pytest"
+    output_ctx = ToolRenderContext(name="bash_output", arguments={"task_id": "bg-3"})
+    assert get_renderer("bash_output").live_context_line(output_ctx) == "bg-3"
+    assert get_renderer("explore").live_context_line(_explore_ctx()) == "map every path-validation site in the repo"
+    assert get_renderer("read_file").live_context_line(ToolRenderContext(name="read_file")) == ""
