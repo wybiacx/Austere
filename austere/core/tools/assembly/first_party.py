@@ -12,6 +12,7 @@ from austere.core.tools.implementations.filesystem import build_filesystem_provi
 from austere.core.tools.implementations.git import build_git_provider
 from austere.core.tools.implementations.plan_mode import build_plan_mode_provider
 from austere.core.tools.implementations.shell import build_execution_provider
+from austere.core.tools.implementations.subagent import SubagentExecutor, build_subagent_provider
 from austere.core.tools.implementations.tasks import build_tasks_provider
 from austere.core.tools.implementations.user_question import build_user_question_provider
 from austere.core.tools.implementations.web import build_web_provider
@@ -40,6 +41,9 @@ class FirstPartyToolConfig:
     # Gates only agent-initiated entry (enter_plan_mode); exit_plan_mode is
     # always registered with the provider so an entered plan mode has an exit.
     enter_plan_mode_enabled: bool = True
+    # None = no spawn tool. Subagent runtimes are built with this left unset,
+    # which is what caps spawn nesting at one level.
+    subagent_executor: SubagentExecutor | None = None
 
 
 def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolProvider:
@@ -63,6 +67,8 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
     ]
     if config.skill_registry is not None:
         providers.append(build_skill_provider(config.skill_registry))
+    if config.subagent_executor is not None:
+        providers.append(build_subagent_provider(config.subagent_executor))
     if config.task_state_provider is not None:
         providers.append(build_tasks_provider(config.task_state_provider))
     if config.plan_state_provider is not None:

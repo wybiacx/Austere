@@ -32,6 +32,7 @@ class ToolCategory(StrEnum):
     GIT = "git"
     BUILTIN = "builtin"
     MCP = "mcp"
+    SUBAGENT = "subagent"
 
 
 class OutputPersistenceKind(StrEnum):
