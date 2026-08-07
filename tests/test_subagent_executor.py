@@ -1,0 +1,308 @@
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+
+from austere.app.settings_file import load_settings
+from austere.app.subagent import (
+    DEFAULT_SUBAGENT_MAX_STEPS,
+    DEFAULT_SUBAGENT_TIMEOUT_SECONDS,
+    SUBAGENT_TOOL_SELECTION,
+    build_subagent_spawn_executor,
+)
+from austere.core.llm import LLMFactory, StreamChunk
+from austere.core.tools.implementations.subagent import (
+    SUBAGENT_TOOL_NAME,
+    SubagentRequest,
+)
+
+
+@pytest.fixture(autouse=True)
+def isolate_default_settings_path(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "austere.app.settings_file.DEFAULT_SETTINGS_PATH",
+        tmp_path / "missing-setting.json",
+    )
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+
+
+def _request() -> SubagentRequest:
+    return SubagentRequest(task="map path handling", expected_output="file:line anchors")
+
+
+def _executor(settings=None, **overrides):
+    kwargs = dict(
+        settings=settings,
+        parent_provider="deepseek",
+        parent_model=None,
+        workspaces=["."],
+    )
+    kwargs.update(overrides)
+    return build_subagent_spawn_executor(**kwargs)
+
+
+class _ReadThenAnswerLLM:
+    """First call: read a file. Second call: final answer with cache usage."""
+
+    def __init__(self):
+        self.count = 0
+        self.captured_tools: list = []
+        self.closed = 0
+
+    async def generate_stream(self, messages, tools=None):
+        self.captured_tools = list(tools or [])
+        self.count += 1
+        if self.count == 1:
+            yield StreamChunk(
+                delta_type="tool_call",
+                tool_index=0,
+                tool_id="call-read",
+                tool_name="read_file",
+                tool_args=json.dumps({"file_path": "pyproject.toml"}),
+            )
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 10})
+            return
+        yield StreamChunk(delta_type="text", text="anchors: pyproject.toml:1 project metadata")
+        yield StreamChunk(
+            delta_type="done",
+            usage={
+                "prompt_tokens": 100,
+                "completion_tokens": 10,
+                "total_tokens": 110,
+                "cache_hit_tokens": 60,
+                "cache_miss_tokens": 40,
+                "cache_write_tokens": 5,
+            },
+        )
+
+    async def close(self):
+        self.closed += 1
+
+
+class _NeverFinishesLLM:
+    """Keeps calling the same read tool forever (drives max_steps overruns)."""
+
+    async def generate_stream(self, messages, tools=None):
+        yield StreamChunk(
+            delta_type="tool_call",
+            tool_index=0,
+            tool_id="call-loop",
+            tool_name="read_file",
+            tool_args=json.dumps({"file_path": "pyproject.toml"}),
+        )
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+
+class _SlowLLM:
+    def __init__(self):
+        self.closed = 0
+
+    async def generate_stream(self, messages, tools=None):
+        await asyncio.sleep(30)
+        yield StreamChunk(delta_type="text", text="too late")
+        yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    async def close(self):
+        self.closed += 1
+
+
+@pytest.mark.asyncio
+async def test_executor_success_end_to_end(monkeypatch, tmp_path):
+    llm = _ReadThenAnswerLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+
+    execute = _executor(workspaces=[str(tmp_path)])
+    (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    outcome = await execute(_request())
+
+    assert outcome.status == "completed"
+    assert outcome.answer == "anchors: pyproject.toml:1 project metadata"
+    assert outcome.steps > 0
+    assert outcome.tool_call_count == 1
+    assert outcome.run_id
+    assert outcome.usage.cache_hit_tokens == 60
+    assert outcome.usage.cache_miss_tokens == 40
+    assert outcome.usage.cache_write_tokens == 5
+    assert outcome.explored and outcome.explored[0].startswith("read_file(")
+
+
+@pytest.mark.asyncio
+async def test_subagent_tool_surface_is_readonly_and_spawnless(monkeypatch, tmp_path):
+    llm = _ReadThenAnswerLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+
+    execute = _executor(workspaces=[str(tmp_path)])
+    (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    await execute(_request())
+
+    names = {tool.name for tool in llm.captured_tools}
+    # read-only surface survives the filter ...
+    assert "read_file" in names
+    # ... while writes, execution, network, user input, background-task and
+    # spawn tools are all gone (read-only + one-level nesting cap).
+    assert not names & {
+        "write_file",
+        "update_file",
+        "bash",
+        "web_search",
+        "web_fetch",
+        "ask_user_question",
+        "bash_output",
+        "bash_kill",
+        SUBAGENT_TOOL_NAME,
+    }
+
+
+@pytest.mark.asyncio
+async def test_executor_max_steps_returns_partial(monkeypatch, tmp_path):
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _NeverFinishesLLM()))
+    settings_path = tmp_path / "setting.json"
+    settings_path.write_text(json.dumps({"subagent": {"max_steps": 6}}), encoding="utf-8")
+    settings = load_settings(settings_path)
+
+    execute = _executor(settings=settings, workspaces=[str(tmp_path)], settings_file=settings_path)
+    (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    outcome = await execute(_request())
+
+    assert outcome.status == "partial"
+    assert "max_auto_steps" in outcome.failure_reason
+    assert outcome.explored
+    assert outcome.steps > 0
+
+
+@pytest.mark.asyncio
+async def test_executor_timeout_returns_partial(monkeypatch, tmp_path):
+    llm = _SlowLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+    settings_path = tmp_path / "setting.json"
+    settings_path.write_text(json.dumps({"subagent": {"timeout_seconds": 0.2}}), encoding="utf-8")
+    settings = load_settings(settings_path)
+
+    execute = _executor(settings=settings, workspaces=[str(tmp_path)], settings_file=settings_path)
+    outcome = await execute(_request())
+
+    assert outcome.status == "timeout"
+    assert outcome.failure_reason == "wall-clock limit 0.2s"
+    assert llm.closed == 1  # finally closed the sub-runtime
+
+
+@pytest.mark.asyncio
+async def test_executor_cancellation_propagates_and_closes(monkeypatch, tmp_path):
+    llm = _SlowLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+
+    execute = _executor(workspaces=[str(tmp_path)])
+    task = asyncio.create_task(execute(_request()))
+    await asyncio.sleep(0.3)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert llm.closed == 1
+
+
+@pytest.mark.asyncio
+async def test_executor_settings_override_and_config_hygiene(monkeypatch, tmp_path):
+    captured_configs = []
+    llm = _ReadThenAnswerLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+
+    import austere.app.factory as factory_module
+
+    real_build = factory_module.build_headless_runtime
+
+    def capturing_build(config):
+        captured_configs.append(config)
+        return real_build(config)
+
+    monkeypatch.setattr(factory_module, "build_headless_runtime", capturing_build)
+
+    settings_path = tmp_path / "setting.json"
+    settings_path.write_text(
+        json.dumps(
+            {
+                "providers": {
+                    "cheap": {
+                        "type": "chat_completions",
+                        "base_url": "https://example.invalid/v1",
+                        "api_key_env": "DEEPSEEK_API_KEY",
+                        "models": {"mini": {"model_name": "mini-model"}},
+                    }
+                },
+                "subagent": {"provider": "cheap", "model": "mini", "max_steps": 42},
+            }
+        ),
+        encoding="utf-8",
+    )
+    settings = load_settings(settings_path)
+
+    execute = _executor(
+        settings=settings,
+        parent_model="some-parent-alias",
+        workspaces=[str(tmp_path)],
+        settings_file=settings_path,
+    )
+    (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+    await execute(_request())
+
+    [config] = captured_configs
+    # settings override wins, and the parent's model alias does not leak
+    # into the overriding provider.
+    assert config.provider == "cheap"
+    assert config.model == "mini"
+    assert config.max_steps == 42
+    # hygiene: the negative list that keeps sub-runs isolated.
+    assert config.env_file is None
+    assert config.subagent_tool is False
+    assert config.run_store == "memory"
+    assert config.tool_selection == SUBAGENT_TOOL_SELECTION
+    assert SUBAGENT_TOOL_NAME in config.tool_selection.deny_names
+
+
+@pytest.mark.asyncio
+async def test_subagent_guidance_reaches_react_and_plan_surfaces(monkeypatch, tmp_path):
+    """双 surface 注入的回归锁:explore 在 react 与 plan 两档都可用,
+    build_context_builders 装配出的两个上下文必须同时携带 subagent_tool
+    指令层;工具未注册时两边都不得出现(能力诚实)。"""
+    from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
+
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _ReadThenAnswerLLM()))
+
+    def surface_layer_names(runtime) -> tuple[set[str], set[str]]:
+        llm_context, _compact = runtime.build_context_builders()
+        react = {layer.name for layer in llm_context.react.instruction_layers}
+        plan = {layer.name for layer in llm_context.plan.instruction_layers}
+        return react, plan
+
+    enabled = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory")
+    )
+    await enabled.start(approval_callback=None)
+    try:
+        react, plan = surface_layer_names(enabled)
+        assert "instructions.subagent_tool" in react
+        assert "instructions.subagent_tool" in plan
+    finally:
+        await enabled.close()
+
+    disabled = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="deepseek", workspace=tmp_path, run_store="memory", subagent_tool=False
+        )
+    )
+    await disabled.start(approval_callback=None)
+    try:
+        react, plan = surface_layer_names(disabled)
+        assert "instructions.subagent_tool" not in react
+        assert "instructions.subagent_tool" not in plan
+    finally:
+        await disabled.close()
+
+
+def test_defaults_are_far_above_intuition():
+    # Engine steps are graph-node grained; the design doc demands limits far
+    # above intuitive per-turn counts (doc/subagent_design.md §9).
+    assert DEFAULT_SUBAGENT_MAX_STEPS >= 100
+    assert DEFAULT_SUBAGENT_TIMEOUT_SECONDS >= 300

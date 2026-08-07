@@ -1,0 +1,218 @@
+"""Spawn executor for the explore tool: builds and runs read-only subagents.
+
+The core tool implementation (austere/core/tools/implementations/subagent/)
+only knows the SubagentExecutor protocol; this module is the app-layer
+implementation that assembles a full headless runtime per spawn. Known v1
+limits, accepted by design (doc/subagent_design.md §4/§9):
+
+- Sub-run usage reaches the parent only via the tool result's
+  display_metadata/journal data; it is not folded into the parent's /stats.
+- The in-memory run store keeps no tool_output_store: oversized sub-run tool
+  outputs evicted by microcompaction cannot be re-read by the subagent.
+- The sub-run's tool journal is the null journal, so a crash leaves no
+  sub-run trace; the parent journal's STARTED entry is handled by the
+  existing crash-recovery notice. Read-only tools make this safe.
+- Concurrent spawns in one batch each own an isolated runtime; progress
+  lines may interleave, which is harmless.
+- The sub-runtime deliberately does NOT inherit the parent's tool_mode or
+  approval mode: it is always host + manual + the DENY interaction port.
+  Even under a parent's approval="auto", an out-of-workspace read escalates
+  past the sub-run's zero-approval surface and is silently denied — the
+  spawn then flows back as a partial result, not a stall.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+from austere.app.interactions import DENY_USER_INTERACTION_PORT
+from austere.app.settings_file import Settings
+from austere.core.runtime.event import Event
+from austere.core.runtime.interrupts import InterruptStateKey
+from austere.core.runtime.step import Usage
+from austere.core.tools.contracts.provider import RiskLevel
+from austere.core.tools.implementations.subagent import (
+    SUBAGENT_TOOL_NAME,
+    SubagentExecutor,
+    SubagentOutcome,
+    SubagentRequest,
+    render_subagent_prompt,
+)
+from austere.core.tools.providers.filtered import ToolSelection
+
+_LOG = logging.getLogger(__name__)
+
+# Engine steps are graph nodes (gate/llm/tools each count one), so one tool
+# round is ~3 steps; 200 covers 60+ rounds — deliberately far above intuition
+# (doc/subagent_design.md §9).
+DEFAULT_SUBAGENT_MAX_STEPS = 200
+DEFAULT_SUBAGENT_TIMEOUT_SECONDS = 600.0
+
+# Listing-layer read-only surface. Beyond the write/execution cuts this also
+# drops ask_user_question (USER_INPUT would stall a headless run), web
+# (NETWORK), and bash_kill (MANAGES_PROCESS). bash_output must be denied by
+# name: its static risk is READS_FS, but without bash/run_in_background the
+# sub-run has no tasks to read — it would be a dead tool inviting misuse.
+# Denying the spawn tool by name is defensive only; nesting is capped
+# structurally by building the sub-runtime without a subagent executor.
+SUBAGENT_TOOL_SELECTION = ToolSelection(
+    allow_risks=frozenset({RiskLevel.SAFE, RiskLevel.READS_FS}),
+    deny_names=frozenset({SUBAGENT_TOOL_NAME, "bash_output"}),
+)
+
+_EXPLORED_LINE_LIMIT = 100
+_EXPLORED_MAX_LINES = 20
+
+
+def build_subagent_spawn_executor(
+    *,
+    settings: Settings | None,
+    parent_provider: str,
+    parent_model: str | None,
+    workspaces: Sequence[str],
+    read_settings: bool = True,
+    settings_file: str | Path | None = None,
+) -> SubagentExecutor:
+    """Build the spawn executor closure for one parent runtime.
+
+    Deliberately does no resolution or construction here: provider/model/key
+    resolution happens on first spawn, so a missing subagent API key never
+    blocks parent-runtime construction (same deferral as the safety-review
+    config in app.factory) and surfaces as an error tool result instead.
+    """
+    workspace_list = [str(path) for path in workspaces]
+
+    async def execute(
+        request: SubagentRequest,
+        *,
+        on_event: Callable[[Event], None] | None = None,
+    ) -> SubagentOutcome:
+        # Deferred import: factory imports this module to wire the executor
+        # into runtimes, so a top-level import would be a module cycle.
+        from austere.app.config import resolve_subagent_selection
+        from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
+
+        provider, model = resolve_subagent_selection(
+            settings, parent_provider=parent_provider, parent_model=parent_model
+        )
+        entry = settings.subagent if settings is not None else None
+        max_steps = entry.max_steps if entry is not None and entry.max_steps is not None else DEFAULT_SUBAGENT_MAX_STEPS
+        timeout_seconds = (
+            entry.timeout_seconds
+            if entry is not None and entry.timeout_seconds is not None
+            else DEFAULT_SUBAGENT_TIMEOUT_SECONDS
+        )
+
+        started = time.monotonic()
+        runtime = build_headless_runtime(
+            HeadlessRuntimeConfig(
+                provider=provider,
+                model=model,
+                workspace=workspace_list,
+                max_steps=max_steps,
+                tool_selection=SUBAGENT_TOOL_SELECTION,
+                run_store="memory",
+                # env_file stays unset: load_dotenv(override=True) would leak
+                # into the parent's process environment.
+                subagent_tool=False,
+                read_settings=read_settings,
+                settings_file=settings_file,
+            )
+        )
+        try:
+            await runtime.start(approval_callback=DENY_USER_INTERACTION_PORT.request_tool_approval)
+            status: str = "completed"
+            failure = ""
+            try:
+                await asyncio.wait_for(
+                    run_react(runtime, request, on_event),
+                    timeout=timeout_seconds,
+                )
+            except TimeoutError:
+                # wait_for cancels the sub-run, whose runners record a
+                # misleading "canceled" CANCEL_REASON — override with ours.
+                status, failure = "timeout", f"wall-clock limit {timeout_seconds:g}s"
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                # Parent stop/shutdown: must propagate before the broad
+                # Exception arms; finally still closes the runtime.
+                raise
+            except RuntimeError as exc:
+                status = "partial"
+                reason = runtime.run.state.data.get(InterruptStateKey.CANCEL_REASON.value)
+                failure = str(reason or exc)
+            except Exception as exc:
+                status, failure = "partial", f"{type(exc).__name__}: {exc}"
+            return _outcome_from_run(runtime, status=status, failure=failure, started=started)
+        finally:
+            try:
+                await runtime.close()
+            except Exception:
+                _LOG.warning("subagent runtime close failed", exc_info=True)
+
+    async def run_react(runtime, request: SubagentRequest, on_event) -> None:
+        from austere.app.runners import run_react_v2
+
+        await run_react_v2(
+            runtime,
+            render_subagent_prompt(request),
+            on_event=on_event,
+            interactions=DENY_USER_INTERACTION_PORT,
+        )
+
+    return execute
+
+
+def _outcome_from_run(runtime, *, status: str, failure: str, started: float) -> SubagentOutcome:
+    # Deferred import: keeps the app→api edge out of module import time
+    # (austere.__init__ → api.client → app.factory → app.subagent would
+    # otherwise touch api.results during partial initialization).
+    from austere.api.results import result_from_run
+
+    run = runtime.run
+    sdk = result_from_run(run)
+    if status == "completed" and (sdk.status != "completed" or not sdk.answer):
+        # A run that stopped without a final answer (e.g. a denied call ended
+        # the graph) must not flow back as an empty success.
+        status = "partial"
+        failure = failure or f"run ended with status={sdk.status} and no final answer"
+
+    steps = run.state.steps
+    usage = Usage(
+        prompt_tokens=sum(step.usage.prompt_tokens for step in steps),
+        completion_tokens=sum(step.usage.completion_tokens for step in steps),
+        total_tokens=sum(step.usage.total_tokens for step in steps),
+        cache_hit_tokens=sum(step.usage.cache_hit_tokens for step in steps),
+        cache_miss_tokens=sum(step.usage.cache_miss_tokens for step in steps),
+        cache_write_tokens=sum(step.usage.cache_write_tokens for step in steps),
+    )
+    return SubagentOutcome(
+        status=status,  # type: ignore[arg-type]
+        answer=sdk.answer,
+        run_id=run.id,
+        model=str(runtime.llm_config.get("model_name", "")),
+        steps=len(steps),
+        tool_call_count=len(sdk.tool_calls),
+        duration_ms=int((time.monotonic() - started) * 1000),
+        usage=usage,
+        failure_reason=failure,
+        explored=_explored_trail(sdk.tool_calls),
+    )
+
+
+def _explored_trail(tool_calls) -> tuple[str, ...]:
+    lines = []
+    for call in tool_calls:
+        args = json.dumps(call.arguments, ensure_ascii=False, default=str)
+        line = f"{call.name}({args})"
+        if len(line) > _EXPLORED_LINE_LIMIT:
+            line = line[: _EXPLORED_LINE_LIMIT - 1] + "…"
+        lines.append(line)
+    if len(lines) > _EXPLORED_MAX_LINES:
+        overflow = len(lines) - _EXPLORED_MAX_LINES
+        lines = lines[:_EXPLORED_MAX_LINES] + [f"(+{overflow} more)"]
+    return tuple(lines)

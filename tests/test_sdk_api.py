@@ -10,7 +10,7 @@ import pytest
 
 import austere
 from austere.api import AustereConfigurationError, AustereExecutionError
-from austere.api.results import _result_from_run
+from austere.api.results import result_from_run
 from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 from austere.core.context.history_metadata import HistoryMetadata
 from austere.core.context.history_store import HistoryStore
@@ -129,6 +129,33 @@ async def test_ask_returns_structured_result(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_ask_usage_includes_cache_breakdown(monkeypatch):
+    class _CachedUsageLLM:
+        async def generate_stream(self, messages, tools=None):
+            yield StreamChunk(delta_type="text", text="ok")
+            yield StreamChunk(
+                delta_type="done",
+                usage={
+                    "prompt_tokens": 100,
+                    "completion_tokens": 5,
+                    "total_tokens": 105,
+                    "cache_hit_tokens": 80,
+                    "cache_miss_tokens": 20,
+                    "cache_write_tokens": 15,
+                },
+            )
+
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _CachedUsageLLM()))
+
+    result = await austere.ask("hello", provider="deepseek", run_store="memory")
+
+    assert result.usage.prompt_tokens == 100
+    assert result.usage.cache_hit_tokens == 80
+    assert result.usage.cache_miss_tokens == 20
+    assert result.usage.cache_write_tokens == 15
+
+
+@pytest.mark.asyncio
 async def test_client_reuses_run_and_memory(monkeypatch):
     llm = _CountingLLM()
     monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
@@ -210,6 +237,74 @@ async def test_client_start_failure_closes_runtime(monkeypatch):
         await client.start()
 
     assert close_calls == [True]
+
+
+@pytest.mark.asyncio
+async def test_spawn_tool_registered_by_default_and_off_when_disabled(monkeypatch, tmp_path):
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: _FinalOnlyLLM()))
+
+    default_config = HeadlessRuntimeConfig(provider="deepseek", workspace=tmp_path, run_store="memory")
+    runtime = build_headless_runtime(default_config)
+    await runtime.start(approval_callback=None)
+    try:
+        assert "explore" in {d.name for d in runtime.executor.provider.list()}
+    finally:
+        await runtime.close()
+
+    disabled = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="deepseek", workspace=tmp_path, run_store="memory", subagent_tool=False
+        )
+    )
+    await disabled.start(approval_callback=None)
+    try:
+        assert "explore" not in {d.name for d in disabled.executor.provider.list()}
+    finally:
+        await disabled.close()
+
+
+@pytest.mark.asyncio
+async def test_delegate_end_to_end(monkeypatch, tmp_path):
+    (tmp_path / "notes.md").write_text("hello", encoding="utf-8")
+
+    class _ParentLLM:
+        def __init__(self):
+            self.count = 0
+
+        async def generate_stream(self, messages, tools=None):
+            self.count += 1
+            if self.count == 1:
+                yield StreamChunk(
+                    delta_type="tool_call",
+                    tool_index=0,
+                    tool_id="call-explore",
+                    tool_name="explore",
+                    tool_args=json.dumps(
+                        {"task": "find the notes", "expected_output": "one anchor"}
+                    ),
+                )
+                yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+                return
+            yield StreamChunk(delta_type="text", text="delegated result received")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    class _ChildLLM:
+        async def generate_stream(self, messages, tools=None):
+            yield StreamChunk(delta_type="text", text="notes.md:1 says hello")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    llms = [_ParentLLM(), _ChildLLM()]
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llms.pop(0)))
+
+    result = await austere.ask(
+        "map the workspace", provider="deepseek", workspace=tmp_path, run_store="memory"
+    )
+
+    assert result.status == "completed"
+    assert result.answer == "delegated result received"
+    [explore_call] = [call for call in result.tool_calls if call.name == "explore"]
+    assert explore_call.status == "ok"
+    assert explore_call.result_text == "notes.md:1 says hello"
 
 
 @pytest.mark.asyncio
@@ -753,7 +848,7 @@ def test_result_extraction_filters_plan_internal_messages():
     )
     run.history.append_message(llm_from_dict({"role": "assistant", "content": "shown"}))
 
-    result = _result_from_run(run)
+    result = result_from_run(run)
 
     assert result.answer == "shown"
     assert [message.content for message in result.messages] == ["visible", "shown"]
@@ -820,7 +915,7 @@ def test_result_extraction_matches_reused_tool_call_ids_by_order():
         ]
     )
 
-    result = _result_from_run(run)
+    result = result_from_run(run)
 
     assert [(call.id, call.arguments, call.result_text) for call in result.tool_calls] == [
         ("call_1", {"command": "first"}, "first result"),

@@ -38,6 +38,7 @@ from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
 from austere.app.settings_file import load_settings
+from austere.app.subagent import build_subagent_spawn_executor
 from austere.core.persistence import RunStore, SQLiteRunStore
 from austere.core.tools.flow.policy import build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
@@ -278,6 +279,12 @@ async def _run(
     if resolved_sandbox_writable and tool_mode != "sandbox":
         adapter.print_info("sandbox.writable is ignored in host mode (writes are unrestricted there)")
         resolved_sandbox_writable = []
+    subagent_executor = build_subagent_spawn_executor(
+        settings=settings,
+        parent_provider=provider,
+        parent_model=model,
+        workspaces=workspace,
+    )
     runtime = AgentRuntimeV2(
         llm_config=llm_config,
         policy=policy,
@@ -298,6 +305,7 @@ async def _run(
         run_store=_run_store(args),
         resume_command_base=_resume_command_base(args),
         mcp_server_configs=load_mcp_server_configs(args.mcp_config) if args.mcp_config else None,
+        subagent_executor=subagent_executor,
     )
     adapter.remember_bash_prefix_callback = runtime.remember_bash_approval_prefix
     adapter.display_path_mapper = runtime.resource_resolver.display_uri_for_path

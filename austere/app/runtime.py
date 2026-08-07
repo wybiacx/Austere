@@ -37,7 +37,12 @@ from austere.core.context.eviction import (
 )
 from austere.core.context.history_metadata import HistoryMetadata, plan_internal_metadata
 from austere.core.context.history_store import HistoryItemKind, HistoryStore
-from austere.core.instructions import InstructionBundle, resolve_instructions, runtime_instruction_sources
+from austere.core.instructions import (
+    InstructionBundle,
+    InstructionSource,
+    resolve_instructions,
+    runtime_instruction_sources,
+)
 from austere.core.llm import LLMFactory, ModelRouter, SingleModelRouter
 from austere.core.llm.messages import llm_message_text
 from austere.core.orchestration.nodes.context_gate_node import COMPACT_COMPLETED_KEY
@@ -122,6 +127,7 @@ from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
 )
+from austere.core.tools.implementations.subagent import SubagentExecutor, subagent_tool_instruction
 from austere.core.tools.implementations.tasks.provider import TASK_STATE_KEY
 from austere.core.tools.providers import (
     FilteredToolProvider,
@@ -214,6 +220,10 @@ class AgentRuntimeV2:
     # instance, never self._llm).
     safety_review_llm_config: dict | Callable[[], dict | None] | None = None
     safety_review_timeout: float | None = None
+    # Executor for the spawn tool (explore). None = the tool is not
+    # registered; subagent runtimes are built with None, which is what caps
+    # spawn nesting at one level.
+    subagent_executor: SubagentExecutor | None = None
     # PolicySet is built eagerly so the frontend can share it (e.g. Shift+Tab
     # cycling `policy.approval_mode` must update the same instance the
     # ToolExecutor consults).
@@ -355,6 +365,7 @@ class AgentRuntimeV2:
                 plan_file_store=self.plan_file_store,
                 current_run_id=lambda: self.run.id,
                 enter_plan_mode_enabled=self.plan_mode_tool,
+                subagent_executor=self.subagent_executor,
             )
         )
         providers: list[ToolProvider] = [first_party]
@@ -2007,7 +2018,7 @@ class AgentRuntimeV2:
         sources = list(react_execution_tool_instruction_sources(sandboxed=self._effective_tool_mode() != "host"))
         if self.plan_mode_tool:
             sources.append(plan_mode_tool_instruction())
-        return tuple(source.to_prompt_layer() for source in sources)
+        return tuple(source.to_prompt_layer() for source in (*sources, *self._subagent_instruction_sources()))
 
     def _plan_mode_instruction_layers(self) -> tuple[PromptLayer, ...]:
         """Plan-mode-only guidance (the exit_plan_mode contract).
@@ -2016,7 +2027,18 @@ class AgentRuntimeV2:
         caller-owned instruction bundles."""
         if not self._runtime_owned_instructions:
             return ()
-        return (exit_plan_mode_instruction().to_prompt_layer(),)
+        sources = (exit_plan_mode_instruction(), *self._subagent_instruction_sources())
+        return tuple(source.to_prompt_layer() for source in sources)
+
+    def _subagent_instruction_sources(self) -> tuple[InstructionSource, ...]:
+        # The explore tool is available in BOTH react and plan mode (read-only,
+        # planner-listable), so unlike the react-only sources above its
+        # guidance is appended to both surfaces — always conditional on the
+        # tool actually being registered (capability honesty: a subagent's own
+        # runtime has no spawn tool and never sees this).
+        if self.subagent_executor is None:
+            return ()
+        return (subagent_tool_instruction(),)
 
     def build_context_builders(self) -> tuple[ContextBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()

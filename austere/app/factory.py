@@ -17,6 +17,7 @@ from austere.app.config import (
 )
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.settings_file import load_settings
+from austere.app.subagent import build_subagent_spawn_executor
 from austere.core.instructions import InstructionBundle
 from austere.core.orchestration.metadata import require_graph_metadata
 from austere.core.persistence import (
@@ -71,6 +72,10 @@ class HeadlessRuntimeConfig:
     # review plans — or with approval="auto", which auto-approves the plan
     # before the callback (unreviewed execution is the full-auto semantics).
     plan_mode_tool: bool = False
+    # Register the explore spawn tool (read-only exploration subagents).
+    # Subagent runtimes themselves are built with False, which is what caps
+    # spawn nesting at one level; embedders can also opt out.
+    subagent_tool: bool = True
     run_store: RunStoreSetting = "sqlite"
     run_store_path: str | Path | None = None
     memory_enabled: bool = True
@@ -270,6 +275,19 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
     if config.tool_mode != "sandbox":
         sandbox_writable = []
 
+    subagent_executor = (
+        build_subagent_spawn_executor(
+            settings=settings,
+            parent_provider=provider,
+            parent_model=model,
+            workspaces=[str(path) for path in workspaces],
+            read_settings=config.read_settings,
+            settings_file=config.settings_file,
+        )
+        if config.subagent_tool
+        else None
+    )
+
     return AgentRuntimeV2(
         llm_config=llm_config,
         policy=policy,
@@ -291,6 +309,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         mcp_server_configs=load_mcp_server_configs(str(config.mcp_config)) if config.mcp_config else None,
         tool_selection=config.tool_selection,
         plan_mode_tool=config.plan_mode_tool,
+        subagent_executor=subagent_executor,
     )
 
 
