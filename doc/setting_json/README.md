@@ -26,6 +26,12 @@ uv run python -m austere
     "model": "<别名>",
     "timeout_seconds": 12
   },
+  "subagent": {                                       // 可选:派生只读探索子 agent 的模型与预算,见下
+    "provider": "<别名>",
+    "model": "<别名>",
+    "max_steps": 200,
+    "timeout_seconds": 600
+  },
   "providers": {
     "<别名>": {
       "type": "chat_completions | anthropic_messages | openai_responses",
@@ -291,6 +297,29 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
   标准(默认 `uncertain`、正向确认制、路径经任何间接手段表达即 `uncertain`)下的判断——
   它是减少鉴权次数的便利过滤器,不是安全边界;逐命令人工审批才是边界。
 
+## `subagent` —— 派生只读探索子 agent 的模型与预算
+
+主 agent 可通过 `explore` 工具派生只读子 agent 做代码库探索(子 agent 复用完整 headless
+runtime,工具面收窄为只读,结论结构化回流)。本节配置子 agent 使用的模型与预算上限。
+
+```jsonc
+"subagent": {
+  "provider": "<别名>",     // 可选:providers 下的别名,或内置 preset;省略时继承主会话 provider/model
+  "model": "<别名>",        // 可选:该 provider 下的 model 别名;设置时必须同时设置 provider
+  "max_steps": 200,         // 可选:子 run 步数上限(图节点粒度,gate/llm/tools 各计一步),默认 200
+  "timeout_seconds": 600    // 可选:单次派生的墙钟硬超时,默认 600
+}
+```
+
+- **整节可选,逐字段可选**:省略 provider/model 时子 agent 继承主会话已解析的选择;
+  与 `safety_review` 不同,可以只配预算字段不配模型。设置了 `provider` 则选择整体替换,
+  **不**沿用主会话的 model 别名(别名只在其 provider 内有意义)。探索型任务 token 消耗大
+  但对模型能力要求相对低,配置一个便宜模型可显著降低委托成本。
+- **key 缺失不阻断启动**:子 agent 的配置解析懒化到第一次派生时才发生;key 未设置时只有
+  真正调用 `explore` 才报错(以工具错误回流给模型)。文件结构错误(别名不存在、
+  `max_steps`/`timeout_seconds` 非正数、model 无 provider)在启动时报错。
+- 超时/超步的子 agent 不会整体作废:已完成的探索作为部分结果带失败原因回流。
+
 ## `sandbox` —— 沙箱工具模式的额外可写目录
 
 仅在 `--tool-mode sandbox` 下生效。`writable` 列出 OS 沙箱额外放开写权限的目录,
@@ -323,6 +352,7 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
 - **选择**:`--provider`/`--model` > `active` > 内置 `deepseek`。
 - **生成参数 / runtime**:CLI flag(仅 `--token-budget` / `--compact-threshold` / `--max-steps`)> 文件(model > provider `defaults`)> 内置默认。
 - **沙箱可写目录**:`--sandbox-writable`(整体覆盖)> 文件 `sandbox.writable` > 空。
+- **子 agent 模型/预算**:文件 `subagent` 段 > 继承主会话(模型)/ 内置默认(200 步、600 秒)。
 
 ## 环境变量
 

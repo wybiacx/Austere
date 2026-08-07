@@ -420,6 +420,25 @@ def resolve_safety_review_llm_config(settings: Settings | None) -> dict | None:
     )
 
 
+def resolve_subagent_selection(
+    settings: Settings | None,
+    *,
+    parent_provider: str,
+    parent_model: str | None,
+) -> tuple[str, str | None]:
+    """Resolve the (provider, model) selection for spawned subagents.
+
+    Without a ``subagent`` section (or without a provider in it) the subagent
+    inherits the parent session's resolved selection. When the section names a
+    provider, the pair is replaced wholesale: the parent's model alias is not
+    carried over, since aliases are only meaningful within their provider.
+    """
+    if settings is None or settings.subagent is None or settings.subagent.provider is None:
+        return parent_provider, parent_model
+    entry = settings.subagent
+    return entry.provider, entry.model
+
+
 def resolve_reasoning_display(llm_config: dict) -> str:
     """Return a compact, user-facing reasoning/thinking setting summary."""
     extra_body = llm_config.get("extra_body")

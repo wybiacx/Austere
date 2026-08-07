@@ -14,6 +14,12 @@ Structure::
         "model": "<alias>",
         "timeout_seconds": 12
       },
+      "subagent": {
+        "provider": "<alias>",
+        "model": "<alias>",
+        "max_steps": 200,
+        "timeout_seconds": 600
+      },
       "sandbox": {
         "writable": ["~/.gradle", "/opt/shared-cache"]
       },
@@ -62,6 +68,7 @@ __all__ = [
     "SafetyReviewEntry",
     "SandboxSettings",
     "Settings",
+    "SubagentEntry",
     "SettingsError",
     "load_settings",
     "resolve_api_key",
@@ -125,6 +132,22 @@ class SafetyReviewEntry:
 
 
 @dataclass(frozen=True)
+class SubagentEntry:
+    """Model and budget overrides for spawned read-only subagents.
+
+    Every field is optional: with the section absent (or a field unset) the
+    subagent inherits the parent session's resolved provider/model and the
+    built-in step/timeout defaults. Unlike ``safety_review``, ``provider`` may
+    be omitted while other fields are set.
+    """
+
+    provider: str | None = None
+    model: str | None = None
+    max_steps: int | None = None
+    timeout_seconds: float | None = None
+
+
+@dataclass(frozen=True)
 class SandboxSettings:
     """Sandbox tool-mode options (``--tool-mode sandbox`` only).
 
@@ -144,6 +167,7 @@ class Settings:
     active_model: str | None = None
     llm_user_agent: str | None = None
     safety_review: SafetyReviewEntry | None = None
+    subagent: SubagentEntry | None = None
     sandbox: SandboxSettings | None = None
 
     def provider(self, alias: str) -> ProviderEntry | None:
@@ -178,6 +202,7 @@ def load_settings(path: Path | str | None = None) -> Settings | None:
             raw.get("llm_user_agent"), "llm_user_agent", settings_path
         ),
         safety_review=_parse_safety_review(raw.get("safety_review"), providers, settings_path),
+        subagent=_parse_subagent(raw.get("subagent"), providers, settings_path),
         sandbox=_parse_sandbox(raw.get("sandbox"), settings_path),
     )
 
@@ -356,6 +381,58 @@ def _parse_safety_review(
         timeout_seconds = float(timeout_raw)
 
     return SafetyReviewEntry(provider=provider, model=model, timeout_seconds=timeout_seconds)
+
+
+def _parse_subagent(
+    raw: object, providers: dict[str, ProviderEntry], settings_path: Path
+) -> SubagentEntry | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise SettingsError(f"'subagent' in {settings_path} must be an object")
+
+    provider = _opt_str(raw.get("provider"), "subagent.provider", settings_path)
+    if provider is not None:
+        if not provider:
+            raise SettingsError(f"'subagent.provider' in {settings_path} must be non-empty")
+        if provider not in providers and provider.lower() not in BUILTIN_PROVIDER_PRESETS:
+            raise SettingsError(
+                f"subagent.provider '{provider}' is not defined under 'providers' "
+                f"and is not a built-in preset in {settings_path}"
+            )
+
+    model = _opt_str(raw.get("model"), "subagent.model", settings_path)
+    if model is not None:
+        if provider is None:
+            raise SettingsError(
+                f"subagent.model '{model}' set without subagent.provider in {settings_path}"
+            )
+        if provider in providers and model not in providers[provider].models:
+            raise SettingsError(
+                f"subagent.model '{model}' is not defined under provider '{provider}' "
+                f"in {settings_path}"
+            )
+
+    max_steps = _opt_int(raw.get("max_steps"), "subagent.max_steps", settings_path)
+    if max_steps is not None and max_steps <= 0:
+        raise SettingsError(f"'subagent.max_steps' in {settings_path} must be a positive integer")
+
+    timeout_raw = raw.get("timeout_seconds")
+    timeout_seconds: float | None = None
+    if timeout_raw is not None:
+        if (
+            isinstance(timeout_raw, bool)
+            or not isinstance(timeout_raw, (int, float))
+            or float(timeout_raw) <= 0
+        ):
+            raise SettingsError(
+                f"'subagent.timeout_seconds' in {settings_path} must be a positive number"
+            )
+        timeout_seconds = float(timeout_raw)
+
+    return SubagentEntry(
+        provider=provider, model=model, max_steps=max_steps, timeout_seconds=timeout_seconds
+    )
 
 
 def _parse_sandbox(raw: object, settings_path: Path) -> SandboxSettings | None:

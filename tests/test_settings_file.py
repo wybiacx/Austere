@@ -11,6 +11,7 @@ from austere.app.config import (
     resolve_model_name,
     resolve_runtime_settings,
     resolve_sandbox_writable,
+    resolve_subagent_selection,
     resolve_token_budget,
 )
 from austere.app.settings_file import (
@@ -865,6 +866,91 @@ def test_safety_review_rejects_malformed_sections(tmp_path, section):
         load_settings(
             _write(tmp_path, {"providers": _SAFETY_PROVIDERS, "safety_review": section})
         )
+
+
+# ── subagent section ──────────────────────────────────────────────────────────
+
+
+def test_subagent_absent_is_none(tmp_path):
+    settings = load_settings(_write(tmp_path, {"providers": _SAFETY_PROVIDERS}))
+    assert settings.subagent is None
+
+
+def test_subagent_parses_full_shape(tmp_path):
+    settings = load_settings(
+        _write(
+            tmp_path,
+            {
+                "providers": _SAFETY_PROVIDERS,
+                "subagent": {
+                    "provider": "my-ds",
+                    "model": "mini",
+                    "max_steps": 120,
+                    "timeout_seconds": 300,
+                },
+            },
+        )
+    )
+    assert settings.subagent.provider == "my-ds"
+    assert settings.subagent.model == "mini"
+    assert settings.subagent.max_steps == 120
+    assert settings.subagent.timeout_seconds == 300.0
+
+
+def test_subagent_allows_budget_only_section(tmp_path):
+    # Unlike safety_review, provider is optional: budget knobs alone are valid
+    # and the model selection falls back to inheritance.
+    settings = load_settings(_write(tmp_path, {"subagent": {"max_steps": 80}}))
+    assert settings.subagent.provider is None
+    assert settings.subagent.model is None
+    assert settings.subagent.max_steps == 80
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        "not-an-object",
+        {"provider": ""},
+        {"provider": "nope"},
+        {"provider": "my-ds", "model": "missing-model"},
+        {"model": "mini"},
+        {"max_steps": 0},
+        {"max_steps": -3},
+        {"max_steps": True},
+        {"timeout_seconds": 0},
+        {"timeout_seconds": -1},
+        {"timeout_seconds": True},
+        {"timeout_seconds": "slow"},
+    ],
+)
+def test_subagent_rejects_malformed_sections(tmp_path, section):
+    with pytest.raises(SettingsError):
+        load_settings(_write(tmp_path, {"providers": _SAFETY_PROVIDERS, "subagent": section}))
+
+
+def test_resolve_subagent_selection_inherits_without_section(tmp_path):
+    settings = load_settings(_write(tmp_path, {"providers": _SAFETY_PROVIDERS}))
+
+    assert resolve_subagent_selection(
+        settings, parent_provider="deepseek", parent_model="chat"
+    ) == ("deepseek", "chat")
+    assert resolve_subagent_selection(
+        None, parent_provider="deepseek", parent_model=None
+    ) == ("deepseek", None)
+
+
+def test_resolve_subagent_selection_replaces_pair_wholesale(tmp_path):
+    settings = load_settings(
+        _write(
+            tmp_path,
+            {"providers": _SAFETY_PROVIDERS, "subagent": {"provider": "my-ds"}},
+        )
+    )
+
+    # The parent's model alias must not leak across providers.
+    assert resolve_subagent_selection(
+        settings, parent_provider="deepseek", parent_model="chat"
+    ) == ("my-ds", None)
 
 
 def test_load_settings_sandbox_section_defaults_to_none(tmp_path):
