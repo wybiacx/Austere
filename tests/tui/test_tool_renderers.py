@@ -1639,3 +1639,57 @@ def test_ask_user_question_error_still_renders(recording_console):
     assert "ask_user_question" in out
     assert "requires answers" in out
     assert renderer.result_bullet_style(ctx) == "danger"
+
+
+def test_explore_call_shows_task_summary(recording_console):
+    renderer = get_renderer("explore")
+    ctx = ToolRenderContext(
+        name="explore",
+        arguments={"task": "map every path-validation site in the repo", "expected_output": "anchors"},
+    )
+    out = _render_to_text(recording_console, renderer.render_call(ctx))
+    assert "map every path-validation site" in out
+
+
+def test_explore_result_surfaces_subagent_cost(recording_console):
+    ctx = ToolRenderContext(
+        name="explore",
+        status="ok",
+        result_text="core/paths.py:42 resolves workspace-relative paths",
+        display_metadata={
+            "subagent": {
+                "model": "mini-model",
+                "steps": 9,
+                "tool_calls": 3,
+                "duration_ms": 1500,
+                "usage": {"total_tokens": 120000, "cache_hit_rate": 0.8},
+            }
+        },
+    )
+    out = _render_to_text(recording_console, get_renderer("explore").render_result(ctx))
+    # the delegation cost line: model, steps, tools, tokens, cache, duration
+    assert "mini-model" in out
+    assert "9 steps" in out
+    assert "3 tools" in out
+    assert "120,000 tok" in out
+    assert "cache 80%" in out
+    assert "1.5s" in out
+    assert "core/paths.py:42" in out
+
+
+def test_explore_error_result_keeps_cost_and_partial_text(recording_console):
+    ctx = ToolRenderContext(
+        name="explore",
+        status="error",
+        result_text="[subagent did not finish: graph exceeded max_auto_steps=6]\npartial findings",
+        display_metadata={"subagent": {"model": "mini-model", "steps": 6, "usage": {}}},
+    )
+    out = _render_to_text(recording_console, get_renderer("explore").render_result(ctx))
+    assert "mini-model" in out
+    assert "did not finish" in out
+
+
+def test_explore_result_without_metadata_stays_plain(recording_console):
+    ctx = ToolRenderContext(name="explore", status="ok", result_text="answer only")
+    out = _render_to_text(recording_console, get_renderer("explore").render_result(ctx))
+    assert "answer only" in out

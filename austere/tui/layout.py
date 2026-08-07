@@ -73,6 +73,8 @@ _TOOL_DISPLAY_NAMES = {
     "write_plan": "WritePlan",
     "update_plan": "UpdatePlan",
     "ask_user_question": "AskUserQuestion",
+    # subagent
+    "explore": "Explore",
 }
 
 # The set of first-party labels. An external tool whose raw name lands on one of

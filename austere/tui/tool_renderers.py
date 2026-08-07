@@ -1319,6 +1319,54 @@ def _ask_question_answer_rows(ctx: ToolRenderContext) -> list[tuple[str, str]]:
     return rows
 
 
+class ExploreRenderer(ToolRenderer):
+    """派生只读探索子 agent。call 块显示 task 摘要；结果头带一行子 run 成本
+    （model/steps/tools/tokens/cache/时长，来自 display_metadata["subagent"]）——
+    委托成本必须对用户可见（doc/subagent_design.md §9 结论 2 的计量失真教训）。
+    进度行只是运行时表面，结论由结果块承载。"""
+
+    name = "explore"
+    streamed_output_is_live_only = True
+
+    def render_call(self, ctx):
+        task = str(ctx.arguments_for_display.get("task", "") or "")
+        return _tool_head(self.name, _compact_text(task, 100))
+
+    def render_result(self, ctx):
+        extra = self._cost_summary(ctx)
+        if ctx.status == "ok":
+            return _result_block(self.name, "ok", ctx.result_text, extra=extra, kind="ok")
+        return _result_block(self.name, ctx.status or "error", ctx.result_text, extra=extra, kind="error")
+
+    @staticmethod
+    def _cost_summary(ctx: ToolRenderContext) -> str:
+        meta = ctx.display_metadata.get("subagent")
+        if not isinstance(meta, dict):
+            return ""
+        parts: list[str] = []
+        model = str(meta.get("model") or "")
+        if model:
+            parts.append(model)
+        steps = meta.get("steps")
+        if isinstance(steps, int) and steps > 0:
+            parts.append(f"{steps} steps")
+        tool_calls = meta.get("tool_calls")
+        if isinstance(tool_calls, int) and tool_calls > 0:
+            parts.append(f"{tool_calls} tools")
+        usage = meta.get("usage")
+        if isinstance(usage, dict):
+            total = usage.get("total_tokens")
+            if isinstance(total, int) and total > 0:
+                parts.append(f"{total:,} tok")
+            rate = usage.get("cache_hit_rate")
+            if isinstance(rate, (int, float)):
+                parts.append(f"cache {rate:.0%}")
+        duration = meta.get("duration_ms")
+        if isinstance(duration, int) and duration > 0:
+            parts.append(f"{duration / 1000:.1f}s")
+        return " · ".join(parts)
+
+
 class _TaskToolRenderer(ToolRenderer):
     """Task tools surface in the pinned live task panel, so successful calls
     render nothing at all; only failures reach the transcript."""
@@ -1391,6 +1439,7 @@ def _register_builtins() -> None:
         UpdatePlanRenderer(),
         ExitPlanModeRenderer(),
         AskUserQuestionRenderer(),
+        ExploreRenderer(),
     ):
         register(renderer)
     for name in TASK_TOOL_NAMES:
