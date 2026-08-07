@@ -372,6 +372,23 @@ unfinished batch.
 
 ## Tools / MCP Details
 
+The `explore` tool (`austere/core/tools/implementations/subagent/`, category
+SUBAGENT, risk READS_FS, plan-mode listable) spawns a read-only exploration
+subagent: a full headless runtime with a `SAFE`/`READS_FS`-only tool surface
+(plus name-denies for `explore` itself and the taskless `bash_output`), an
+in-memory run store, and no human channel. The core tool only knows the
+`SubagentExecutor` protocol; the app-layer implementation
+(`austere/app/subagent.py`, wired by `factory.py`/`cli.py` through
+`AgentRuntimeV2.subagent_executor` → `FirstPartyToolConfig.subagent_executor`)
+builds the sub-runtime per spawn, always host + manual + DENY interaction
+port, never inheriting `env_file`. Failures, `max_steps` overruns, and the
+wall-clock timeout flow back as partial results with the failure reason and an
+explored-trail; sub-run progress streams through `emit_tool_output_delta`.
+Nesting is capped at one level structurally (`HeadlessRuntimeConfig(
+subagent_tool=False)` for sub-runtimes means the tool is never registered
+there). Model/budget overrides live in the setting.json `subagent` section
+(default: inherit the parent's resolved provider/model, 200 steps, 600s).
+
 The default first-party web provider exposes `web_search` and `web_fetch`
 (both NETWORK). Helper builtins
 (`calculator`, `get_current_time`, `text_count`, `regex_match`, `json_parse`,

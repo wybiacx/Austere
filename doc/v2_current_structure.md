@@ -48,6 +48,7 @@ austere/
 │       │   ├── user_question/  # ask_user_question 工具
 │       │   ├── tasks/          # task_create / task_list / task_get / task_update
 │       │   ├── plan_mode/      # enter/write/update/exit plan tools、计划指令与 provider
+│       │   ├── subagent/       # explore 派生只读探索子 agent（契约/工具体/子 agent prompt/指令；executor 由 app 层注入）
 │       │   └── shared/         # 跨工具共享纯实现：calculator、regex、text utils
 │       └── assembly/           # first-party provider composition（first_party.py + instructions.py），含 skill/tasks/plan provider
 ├── app/
@@ -114,12 +115,13 @@ austere.core.tools.implementations.shell         # POSIX bash / Windows shell to
 austere.core.tools.implementations.user_question # ask_user_question 工具
 austere.core.tools.implementations.tasks          # task_create / task_list / task_get / task_update
 austere.core.tools.implementations.plan_mode      # enter_plan_mode / write_plan / update_plan / exit_plan_mode
+austere.core.tools.implementations.subagent       # explore 派生只读探索子 agent（READS_FS，executor 由 app 注入）
 austere.core.skills.tool                         # skill 工具（SAFE，progressive disclosure）
 ```
 
 `austere.core.tools.implementations.filesystem` 内部按职责拆分：`toolset.py` 保持 public facade 和 `FilesystemToolset` per-provider state binder，`provider.py` 注册 schema/risk/preview/preflight，`state.py` 管理 mode/workspace/resource resolver，`paths.py` 统一处理 path validation、workspace-relative resolution、resource URI 和 read-only roots，`reads.py` / `search.py` / `writes.py` 承载具体工具，`replace.py` 准备 exact string replacement 与 diff，`mutations.py` 记录 rollback mutation 与 atomic write，`common.py` 放共享 JSON/glob/path helper。
 
-First-party provider 装配位于 `austere.core.tools.assembly.first_party`。`build_first_party_provider` 组合 user_question / web / filesystem / execution / git / tasks provider，在传入 `skill_registry` 时追加 skill provider，并在提供 plan-state 依赖时注册 plan-mode 工具；此时装配还要求 `PlanFileStore` 与当前 run id。计划文件由 `austere.core.persistence.plan_file` 按 run 存储，`austere.core.resources.plan` 以只读 `austere://plans/` 资源暴露，唯一写入口是 `write_plan` / `update_plan`。外部 MCP 接入位于 `austere.core.tools.providers.mcp` / `mcp_config`；Austere 不再提供 first-party 工具的本地 MCP stdio adapter。
+First-party provider 装配位于 `austere.core.tools.assembly.first_party`。`build_first_party_provider` 组合 user_question / web / filesystem / execution / git / tasks provider，在传入 `skill_registry` 时追加 skill provider，在传入 `subagent_executor`（app 层 `austere/app/subagent.py` 构造的派生执行器闭包）时注册 `explore` 工具，并在提供 plan-state 依赖时注册 plan-mode 工具；此时装配还要求 `PlanFileStore` 与当前 run id。计划文件由 `austere.core.persistence.plan_file` 按 run 存储，`austere.core.resources.plan` 以只读 `austere://plans/` 资源暴露，唯一写入口是 `write_plan` / `update_plan`。外部 MCP 接入位于 `austere.core.tools.providers.mcp` / `mcp_config`；Austere 不再提供 first-party 工具的本地 MCP stdio adapter。
 
 ## 测试
 

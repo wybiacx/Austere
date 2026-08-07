@@ -106,7 +106,7 @@ Human 与主 agent 构成一个嵌合体，共同扮演 Brooks 的架构师。�
 ## 8. 遗留问题
 
 - **回流侧验收的度**：品味余项由主 agent 自验到什么程度、何时值得消耗一次人类查询——落在分诊（难逆 × 压线）与节奏（判别队列水位）的交点上，待实践校准。
-- **实现层悬案**（明确搁置）：结果 schema 的具体形状、探针产出的呈现载体。原第一悬案"子 agent 复用完整 runtime 还是轻量循环"已由 §9 的原型判决关闭：复用完整 headless runtime。
+- **实现层悬案**（明确搁置）：结果 schema 的具体形状、探针产出的呈现载体。原第一悬案"子 agent 复用完整 runtime 还是轻量循环"已由 §9 的原型判决关闭：复用完整 headless runtime。结果 schema 悬案已由 §10 的 v1 落地以 `SubagentOutcome` + `expected_output` 产出契约参数关闭。
 
 ## 9. 原型验证记录（2026-08）
 
@@ -132,3 +132,16 @@ Human 与主 agent 构成一个嵌合体，共同扮演 Brooks 的架构师。�
 - **回流 schema 需要 cache 感知的用量字段**（结论 2 的直接推论）。
 - **委托触发未测**：原型靠 prompt 强指示委托；自发委托依赖派生工具的描述设计，是 v1 独立课题。
 - **子 agent 过程不可见**：主 agent 侧 145 秒静默等待；呈现层（§5 的 D 放大器）需要给派生调用一个进度载体。
+
+## 10. v1 落地记录（2026-08）
+
+只读探索子 agent 已落地为第一方 `explore` 工具：core 层
+`austere/core/tools/implementations/subagent/`（契约/工具体/子 agent prompt/主 agent 指导），
+app 层 `austere/app/subagent.py`（spawn executor：完整 headless runtime + 只读
+`ToolSelection` + 内存 run store + 无人类信道）。§9 列出的五项实现输入全部处理：
+第一方注册走 `FirstPartyToolConfig.subagent_executor` 扩展点；失败/超时带部分结果与
+失败原因回流（绕开公开 `ask()`，异常分支直接从 run state 提取）；回流用量含
+cache 三字段（`SDKUsage` 同步补齐）；进度经 `emit_tool_output_delta` 流式转发；
+自发委托靠工具描述与 `subagent_tool` 指令层引导（实效待实践观察）。嵌套一层封顶是
+结构性的（子 runtime 不注册派生工具）。子 agent 模型/预算可经 setting.json 顶层
+`subagent` 段覆盖，默认继承主会话（见 `doc/setting_json/README.md`）。

@@ -32,6 +32,7 @@ from austere.core.tools.implementations.filesystem import (
 from austere.core.tools.implementations.git import git_tools_instruction
 from austere.core.tools.implementations.plan_mode import exit_plan_mode_instruction
 from austere.core.tools.implementations.shell import shell_execution_instruction
+from austere.core.tools.implementations.subagent import subagent_tool_instruction
 from austere.core.tools.implementations.user_question import ask_user_question_instruction
 from austere.core.tools.implementations.web import web_tools_instruction
 from scripts.prompt_inventory import build_inventory
@@ -51,6 +52,7 @@ def test_tool_instruction_sources_keep_stable_names_and_priorities():
         web_tools_instruction(),
         ask_user_question_instruction(),
         filesystem_write_instruction(),
+        subagent_tool_instruction(),
     ]
 
     assert [(source.name, source.priority) for source in sources] == [
@@ -61,6 +63,7 @@ def test_tool_instruction_sources_keep_stable_names_and_priorities():
         ("web_tools", 62),
         ("ask_user_question", 63),
         ("filesystem_write", 64),
+        ("subagent_tool", 65),
     ]
 
 

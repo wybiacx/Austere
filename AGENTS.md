@@ -114,6 +114,12 @@ austere/tui/    # terminal adapter and renderers
 - Keep tool-result channels distinct: `display_diff` (unified diffs) and
   `display_metadata` are persisted UI-only channels dropped by the LLM
   projection; `provider_metadata` is provider protocol data and IS projected.
+- The `explore` tool spawns a read-only exploration subagent (full headless
+  runtime, SAFE/READS_FS surface, memory store, no human channel); its
+  executor is injected app→core via `FirstPartyToolConfig.subagent_executor`,
+  nesting is capped structurally (sub-runtimes get `subagent_tool=False`),
+  and failure/timeout must flow back as partial results, never a bare raise.
+  See `doc/agent_reference.md` § Tools / MCP Details.
 - Filesystem path parameters accept absolute paths, workspace-relative paths,
   and supported `austere://` resource URIs. Out-of-workspace access is gated
   at the tool layer (`is_path_in_scope` + `resolve_out_of_scope_risk` /

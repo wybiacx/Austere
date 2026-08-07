@@ -11,6 +11,7 @@ from austere.core.tools.assembly import (
     react_execution_tool_instruction_sources,
     shared_first_party_tool_instruction_sources,
 )
+from austere.core.tools.implementations.subagent import subagent_tool_instruction
 
 
 def build_inventory(
@@ -35,6 +36,10 @@ def build_inventory(
         (
             *shared_instructions.layers,
             *react_execution_tool_instruction_sources(sandboxed=tool_mode != "host"),
+            # Injected conditionally by the runtime (only when the spawn tool
+            # is registered), which is the default main-agent surface — added
+            # here explicitly so its token cost stays visible.
+            subagent_tool_instruction(),
         )
     )
     return [
