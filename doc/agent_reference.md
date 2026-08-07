@@ -1107,7 +1107,19 @@ cross-platform logic.
 Five first-party read-only git tools are registered as `READS_FS` (zero-approval
 in default policy) and usable in plan mode. All accept an optional `repo_path` to
 a directory inside a git repository; absolute paths may point to read-only
-repositories outside the workspace.
+repositories outside the workspace, but an out-of-workspace `repo_path`
+escalates to `DANGEROUS` via `GitToolset.resolve_out_of_scope_risk` (shared
+containment primitives in `implementations/shared/path_scope.py`, judged on the
+argument target so a workspace nested inside a larger repository can still walk
+up to its own root). That means manual approval in `manual`/`auto_edits`, an
+outright deny in plan mode and in read-only subagent runs, and auto-approval
+only under `auto` — the same semantics as out-of-scope filesystem reads.
+With `confine_to_workspace` (set by subagent runtimes via
+`git_confine_to_workspace`) the DISCOVERED git root is checked as well: a
+default call from a workspace nested inside a larger repository escalates
+instead of walking up, so the sub-run's read boundary stays the workspace
+rather than "the repository containing it"; interactive runtimes keep the
+walk-up (it is the normal monorepo-subdirectory workflow).
 
 | Tool | Description |
 | --- | --- |

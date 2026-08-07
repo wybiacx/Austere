@@ -44,6 +44,10 @@ class FirstPartyToolConfig:
     # None = no spawn tool. Subagent runtimes are built with this left unset,
     # which is what caps spawn nesting at one level.
     subagent_executor: SubagentExecutor | None = None
+    # Strict git scope: also escalate when the DISCOVERED repository root
+    # lies outside the workspace (subagent runtimes set this; interactive
+    # runtimes keep the monorepo-subdirectory walk-up).
+    git_confine_to_workspace: bool = False
 
 
 def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolProvider:
@@ -63,7 +67,10 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
             env_allow=config.env_allow,
             sandbox_writable=config.sandbox_writable,
         ),
-        build_git_provider(workspace=config.workspace),
+        build_git_provider(
+            workspace=config.workspace,
+            confine_to_workspace=config.git_confine_to_workspace,
+        ),
     ]
     if config.skill_registry is not None:
         providers.append(build_skill_provider(config.skill_registry))

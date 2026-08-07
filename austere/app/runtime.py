@@ -224,6 +224,9 @@ class AgentRuntimeV2:
     # registered; subagent runtimes are built with None, which is what caps
     # spawn nesting at one level.
     subagent_executor: SubagentExecutor | None = None
+    # Strict git scope for unattended runtimes: escalate when the discovered
+    # repository root lies outside the workspace (see GitToolset).
+    git_confine_to_workspace: bool = False
     # PolicySet is built eagerly so the frontend can share it (e.g. Shift+Tab
     # cycling `policy.approval_mode` must update the same instance the
     # ToolExecutor consults).
@@ -366,6 +369,7 @@ class AgentRuntimeV2:
                 current_run_id=lambda: self.run.id,
                 enter_plan_mode_enabled=self.plan_mode_tool,
                 subagent_executor=self.subagent_executor,
+                git_confine_to_workspace=self.git_confine_to_workspace,
             )
         )
         providers: list[ToolProvider] = [first_party]

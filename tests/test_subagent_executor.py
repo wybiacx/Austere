@@ -259,6 +259,113 @@ async def test_executor_settings_override_and_config_hygiene(monkeypatch, tmp_pa
     assert config.run_store == "memory"
     assert config.tool_selection == SUBAGENT_TOOL_SELECTION
     assert SUBAGENT_TOOL_NAME in config.tool_selection.deny_names
+    assert config.git_confine_to_workspace is True
+
+
+@pytest.mark.asyncio
+async def test_subagent_out_of_workspace_git_read_is_denied(monkeypatch, tmp_path):
+    """越界 git 读的泄漏回归锁:repo_path 指向 workspace 外仓库时,resolver
+    升级 DANGEROUS → 需审批 → DENY 端口拒绝,外部仓库内容绝不能到达子 LLM。"""
+    import subprocess
+
+    workspace = tmp_path / "workspace"
+    outside_repo = tmp_path / "outside_repo"
+    workspace.mkdir()
+    outside_repo.mkdir()
+    sentinel = "SENTINEL-CONTENT-DO-NOT-LEAK"
+    subprocess.run(["git", "init"], cwd=outside_repo, capture_output=True, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "t@t"], cwd=outside_repo, capture_output=True, check=True
+    )
+    subprocess.run(["git", "config", "user.name", "t"], cwd=outside_repo, capture_output=True, check=True)
+    (outside_repo / "secret.txt").write_text(sentinel, encoding="utf-8")
+    subprocess.run(["git", "add", "secret.txt"], cwd=outside_repo, capture_output=True, check=True)
+    subprocess.run(
+        ["git", "-c", "commit.gpgsign=false", "commit", "-m", "secret"],
+        cwd=outside_repo,
+        capture_output=True,
+        check=True,
+    )
+
+    class _EscapingLLM:
+        def __init__(self):
+            self.seen_messages: list = []
+
+        async def generate_stream(self, messages, tools=None):
+            self.seen_messages.extend(messages)
+            yield StreamChunk(
+                delta_type="tool_call",
+                tool_index=0,
+                tool_id="call-escape",
+                tool_name="git_show",
+                tool_args=json.dumps({"repo_path": str(outside_repo), "ref": "HEAD"}),
+            )
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    llm = _EscapingLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+
+    execute = _executor(workspaces=[str(workspace)])
+    outcome = await execute(_request())
+
+    # The denied call ends the graph without an answer -> partial reflux, and
+    # the sentinel never reaches any message the sub-LLM saw.
+    assert outcome.status == "partial"
+    assert sentinel not in outcome.answer
+    seen_text = "\n".join(str(getattr(m, "content", m)) for m in llm.seen_messages)
+    assert sentinel not in seen_text
+    assert any(entry.startswith("git_show(") for entry in outcome.explored)
+
+
+@pytest.mark.asyncio
+async def test_subagent_nested_workspace_git_walk_up_is_denied(monkeypatch, tmp_path):
+    """严格 git scope 的回归锁:workspace 是更大仓库的子目录时,缺省(无
+    repo_path)的 git 调用会上溯到外层 root——confine_to_workspace 必须把它
+    升级拦下,外层仓库内容(哨兵)绝不能到达子 LLM。"""
+    import subprocess
+
+    outer = tmp_path / "outer"
+    workspace = outer / "packages" / "ws"
+    workspace.mkdir(parents=True)
+    sentinel = "OUTER-REPO-SENTINEL-DO-NOT-LEAK"
+    subprocess.run(["git", "init"], cwd=outer, capture_output=True, check=True)
+    subprocess.run(["git", "config", "user.email", "t@t"], cwd=outer, capture_output=True, check=True)
+    subprocess.run(["git", "config", "user.name", "t"], cwd=outer, capture_output=True, check=True)
+    (outer / "secret.txt").write_text(sentinel, encoding="utf-8")
+    subprocess.run(["git", "add", "secret.txt"], cwd=outer, capture_output=True, check=True)
+    subprocess.run(
+        ["git", "-c", "commit.gpgsign=false", "commit", "-m", "secret"],
+        cwd=outer,
+        capture_output=True,
+        check=True,
+    )
+
+    class _WalkUpLLM:
+        def __init__(self):
+            self.seen_messages: list = []
+
+        async def generate_stream(self, messages, tools=None):
+            self.seen_messages.extend(messages)
+            yield StreamChunk(
+                delta_type="tool_call",
+                tool_index=0,
+                tool_id="call-walkup",
+                tool_name="git_show",
+                tool_args=json.dumps({"ref": "HEAD"}),
+            )
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    llm = _WalkUpLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+
+    execute = _executor(workspaces=[str(workspace)])
+    outcome = await execute(_request())
+
+    assert outcome.status == "partial"
+    assert sentinel not in outcome.answer
+    seen_text = "\n".join(str(getattr(m, "content", m)) for m in llm.seen_messages)
+    assert sentinel not in seen_text
+    assert any(entry.startswith("git_show(") for entry in outcome.explored)
 
 
 @pytest.mark.asyncio

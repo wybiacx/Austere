@@ -76,6 +76,10 @@ class HeadlessRuntimeConfig:
     # Subagent runtimes themselves are built with False, which is what caps
     # spawn nesting at one level; embedders can also opt out.
     subagent_tool: bool = True
+    # Strict git scope: escalate git calls whose discovered repository root
+    # lies outside the workspace. Subagent runtimes set True so a workspace
+    # nested in a larger repository cannot expose sibling content.
+    git_confine_to_workspace: bool = False
     run_store: RunStoreSetting = "sqlite"
     run_store_path: str | Path | None = None
     memory_enabled: bool = True
@@ -310,6 +314,7 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         tool_selection=config.tool_selection,
         plan_mode_tool=config.plan_mode_tool,
         subagent_executor=subagent_executor,
+        git_confine_to_workspace=config.git_confine_to_workspace,
     )
 
 

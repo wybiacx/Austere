@@ -9,6 +9,11 @@ from austere.core.tools.implementations.filesystem.common import _normalize_work
 from austere.core.tools.implementations.filesystem.state import _FilesystemState, _state_var
 from austere.core.tools.implementations.git.metadata import discover_git_metadata_paths
 
+# Shared containment primitive (also used by the git tools' repo_path risk
+# resolver) — kept under the private local name the rest of this module and
+# its tests already use.
+from austere.core.tools.implementations.shared.path_scope import is_path_inside as _is_inside
+
 _PATH = os.path
 _IS_WINDOWS = os.name == "nt"
 
@@ -57,10 +62,6 @@ def _validate_user_path(path: str) -> None:
         raise PermissionError("Windows reserved device names are not allowed in paths")
 
 
-def _canonical(path: str) -> str:
-    return _PATH.normcase(_PATH.realpath(_PATH.expanduser(path)))
-
-
 def _readonly_roots(state: _FilesystemState) -> list[str]:
     roots = list(state.readonly_roots)
     if state.readonly_roots_provider is not None:
@@ -69,15 +70,6 @@ def _readonly_roots(state: _FilesystemState) -> list[str]:
         except Exception as exc:
             raise PermissionError("could not resolve read-only filesystem roots") from exc
     return _normalize_workspace_paths(roots, path_module=_PATH)
-
-
-def _is_inside(path: str, root: str) -> bool:
-    path_real = _canonical(path)
-    root_real = _canonical(root)
-    try:
-        return _PATH.commonpath([path_real, root_real]) == root_real
-    except ValueError:
-        return False
 
 
 def _is_resource_uri(path: str) -> bool:

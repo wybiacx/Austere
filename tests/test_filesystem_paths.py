@@ -9,6 +9,7 @@ from austere.core.tools.implementations.filesystem.reads import read_file
 from austere.core.tools.implementations.filesystem.state import configure
 from austere.core.tools.implementations.filesystem.toolset import FilesystemToolset
 from austere.core.tools.implementations.filesystem.writes import write_file
+from austere.core.tools.implementations.shared import path_scope
 
 
 def _use_host_workspace(tmp_path) -> None:
@@ -18,6 +19,9 @@ def _use_host_workspace(tmp_path) -> None:
 def _use_windows_path_semantics(monkeypatch) -> None:
     monkeypatch.setattr(paths, "_PATH", ntpath)
     monkeypatch.setattr(paths, "_IS_WINDOWS", True)
+    # The containment primitives live in the shared path_scope module (also
+    # used by the git repo_path resolver); patch its path module alongside.
+    monkeypatch.setattr(path_scope, "_PATH", ntpath)
 
 
 def test_windows_inside_check_is_case_insensitive(monkeypatch):

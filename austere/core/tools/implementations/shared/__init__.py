@@ -1,4 +1,9 @@
 from austere.core.tools.implementations.shared.calc import CALCULATOR_SCHEMA, calculator
+from austere.core.tools.implementations.shared.path_scope import (
+    canonical_path,
+    is_path_inside,
+    is_path_inside_any,
+)
 from austere.core.tools.implementations.shared.regex import REGEX_MATCH_SCHEMA, regex_match
 from austere.core.tools.implementations.shared.text_utils import (
     DATE_MATH_SCHEMA,
@@ -14,6 +19,9 @@ from austere.core.tools.implementations.shared.text_utils import (
 __all__ = [
     "calculator",
     "CALCULATOR_SCHEMA",
+    "canonical_path",
+    "is_path_inside",
+    "is_path_inside_any",
     "regex_match",
     "REGEX_MATCH_SCHEMA",
     "text_count",

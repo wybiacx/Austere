@@ -662,6 +662,36 @@ def test_executor_plan_mode_blocks_out_of_scope_and_failing_resolver_reads(tmp_p
     assert out_of_scope.rule_name == "planner_read_only_tools"
 
 
+def test_executor_plan_mode_blocks_out_of_scope_git_reads(tmp_path):
+    from austere.core.tools.implementations.git import build_git_provider
+
+    ws = tmp_path / "ws"
+    outside = tmp_path / "outside_repo"
+    ws.mkdir()
+    outside.mkdir()
+
+    run = Run(id="run_git_scope", history=HistoryStore())
+    provider = CompositeToolProvider(
+        [
+            build_git_provider(workspace=[str(ws)]),
+            _plan_provider(lambda: run.state.data, run_id=run.id),
+        ]
+    )
+    executor = ToolExecutor(
+        provider,
+        policy=build_default_tool_policy(),
+        plan_state_provider=lambda: run.state,
+    )
+    activate_plan_mode(run.state, "task")
+
+    in_scope = executor.evaluate_policy(_invocation("git_status", {}))
+    assert in_scope.decision == PolicyDecision.ALLOW
+
+    out_of_scope = executor.evaluate_policy(_invocation("git_show", {"repo_path": str(outside), "ref": "HEAD"}))
+    assert out_of_scope.decision == PolicyDecision.DENY
+    assert out_of_scope.rule_name == "planner_read_only_tools"
+
+
 def test_executor_plan_mode_fails_closed_on_throwing_resolver():
     def _boom(_arguments):
         raise RuntimeError("resolver failure")

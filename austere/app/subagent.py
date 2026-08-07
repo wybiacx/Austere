@@ -120,6 +120,10 @@ def build_subagent_spawn_executor(
                 # env_file stays unset: load_dotenv(override=True) would leak
                 # into the parent's process environment.
                 subagent_tool=False,
+                # Strict git scope: without it a workspace nested in a larger
+                # repository lets default git calls walk up and expose
+                # sibling content the read-only boundary promises to exclude.
+                git_confine_to_workspace=True,
                 read_settings=read_settings,
                 settings_file=settings_file,
             )

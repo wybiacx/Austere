@@ -124,6 +124,11 @@ austere/tui/    # terminal adapter and renderers
   and supported `austere://` resource URIs. Out-of-workspace access is gated
   at the tool layer (`is_path_in_scope` + `resolve_out_of_scope_risk` /
   `resolve_write_risk`; git-metadata write targets escalate to `DANGEROUS`).
+  Git tools gate the same way: an out-of-workspace `repo_path` escalates to
+  `DANGEROUS` via the shared containment primitives in
+  `implementations/shared/path_scope.py`, and subagent runtimes additionally
+  confine the discovered git root to the workspace
+  (`git_confine_to_workspace`) so nested workspaces cannot walk up.
   In-workspace first-party writes must record rollback mutation data via the
   tool execution context; out-of-workspace writes are `UNTRACKED` and their
   preview/preflight must not leak file-derived content to the model.
