@@ -75,6 +75,7 @@ _TOOL_DISPLAY_NAMES = {
     "ask_user_question": "AskUserQuestion",
     # subagent
     "explore": "Explore",
+    "subagent_kill": "SubagentKill",
 }
 
 # The set of first-party labels. An external tool whose raw name lands on one of

@@ -145,6 +145,9 @@ class SubagentEntry:
     model: str | None = None
     max_steps: int | None = None
     timeout_seconds: float | None = None
+    # Cap on concurrently running background spawns; a spawn over the cap
+    # returns an error tool result (no queueing).
+    max_concurrent: int | None = None
 
 
 @dataclass(frozen=True)
@@ -417,6 +420,10 @@ def _parse_subagent(
     if max_steps is not None and max_steps <= 0:
         raise SettingsError(f"'subagent.max_steps' in {settings_path} must be a positive integer")
 
+    max_concurrent = _opt_int(raw.get("max_concurrent"), "subagent.max_concurrent", settings_path)
+    if max_concurrent is not None and max_concurrent <= 0:
+        raise SettingsError(f"'subagent.max_concurrent' in {settings_path} must be a positive integer")
+
     timeout_raw = raw.get("timeout_seconds")
     timeout_seconds: float | None = None
     if timeout_raw is not None:
@@ -431,7 +438,11 @@ def _parse_subagent(
         timeout_seconds = float(timeout_raw)
 
     return SubagentEntry(
-        provider=provider, model=model, max_steps=max_steps, timeout_seconds=timeout_seconds
+        provider=provider,
+        model=model,
+        max_steps=max_steps,
+        timeout_seconds=timeout_seconds,
+        max_concurrent=max_concurrent,
     )
 
 

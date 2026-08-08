@@ -413,3 +413,100 @@ def test_defaults_are_far_above_intuition():
     # above intuitive per-turn counts (doc/subagent_design.md §9).
     assert DEFAULT_SUBAGENT_MAX_STEPS >= 100
     assert DEFAULT_SUBAGENT_TIMEOUT_SECONDS >= 300
+
+
+@pytest.mark.asyncio
+async def test_background_spawn_completes_and_notifies_next_turn(monkeypatch, tmp_path):
+    """集成:真实 executor 后台跑完 → 答案落盘 → 下一 turn 的 reminder 送达。"""
+    from austere.app.runtime import AgentRuntimeV2
+    from austere.core.instructions import InstructionBundle
+    from tests.llm_helpers import llm_text
+
+    llm = _ReadThenAnswerLLM()
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llm))
+    (tmp_path / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+
+    runtime = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        run_store_path=tmp_path / "runs",
+        instructions=InstructionBundle(),
+        subagent_executor=_executor(workspaces=[str(tmp_path)]),
+        subagent_background=True,
+    )
+    assert runtime.subagent_registry is not None
+
+    task_id = runtime.subagent_registry.spawn(
+        _request(), owner_run_id=runtime.run.id, task_brief="map path handling"
+    )
+    await runtime.subagent_registry.tasks[task_id].handle
+
+    # 完成路径先落盘:reminder 引用的 URI 在通知可见前就已可读。
+    persisted = runtime.subagent_output_store.read_text(runtime.run.id, f"{task_id}.md")
+    assert persisted == "anchors: pyproject.toml:1 project metadata"
+
+    runtime.begin_turn("hello")
+    reminder = llm_text(list(runtime.history.items())[-1].content)
+    assert f"subagent task '{task_id}' (map path handling) finished: status=completed" in reminder
+    assert "anchors: pyproject.toml:1 project metadata" in reminder
+    assert runtime.subagent_registry.tasks[task_id].notified is True
+
+
+def test_subagent_background_gate_and_passthrough(monkeypatch, tmp_path):
+    """后台能力前端门控:runtime 默认不建 registry;HeadlessRuntimeConfig
+    的 opt-in 传递生效。"""
+    from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
+    from austere.app.runtime import AgentRuntimeV2
+    from austere.core.instructions import InstructionBundle
+
+    direct = AgentRuntimeV2(
+        llm_config={
+            "provider": "chat_completions",
+            "model_name": "test",
+            "api_key": "not-needed",
+            "base_url": "http://127.0.0.1/v1",
+        },
+        run_store_path=tmp_path / "runs",
+        instructions=InstructionBundle(),
+        subagent_executor=_executor(workspaces=[str(tmp_path)]),
+    )
+    assert direct.subagent_registry is None
+
+    headless_default = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="deepseek", workspace=str(tmp_path), run_store="memory")
+    )
+    assert headless_default.subagent_registry is None
+
+    opted_in = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="deepseek", workspace=str(tmp_path), run_store="memory", subagent_background=True
+        )
+    )
+    assert opted_in.subagent_registry is not None
+
+
+def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
+    """指导语诚实:后台 bullets 只随 registry 出现,同步面不描述不存在的
+    通知与 subagent_kill。"""
+    from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
+
+    sync_runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(provider="deepseek", workspace=str(tmp_path), run_store="memory")
+    )
+    [sync_source] = sync_runtime._subagent_instruction_sources()
+    assert "subagent_kill" not in sync_source.content
+    assert "austere://subagent/" not in sync_source.content
+    assert "Exploration delegation" in sync_source.content
+
+    background_runtime = build_headless_runtime(
+        HeadlessRuntimeConfig(
+            provider="deepseek", workspace=str(tmp_path), run_store="memory", subagent_background=True
+        )
+    )
+    [background_source] = background_runtime._subagent_instruction_sources()
+    assert "subagent_kill" in background_source.content
+    assert "austere://subagent/" in background_source.content

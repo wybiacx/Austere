@@ -136,6 +136,20 @@ def sanitize_reminder_value(text: str) -> str:
     return sanitized
 
 
+def defuse_reminder_tags(text: str) -> str:
+    """Neutralize envelope delimiters in a multi-line reminder body.
+
+    For document-sized payloads (a subagent's full answer) where
+    ``sanitize_reminder_value`` is wrong twice over: its display truncation
+    would destroy the content, and flattening newlines would destroy the
+    formatting. Only the envelope integrity is enforced here — the body is
+    otherwise carried verbatim.
+    """
+    return text.replace(RUNTIME_REMINDER_OPEN, "[runtime-reminder]").replace(
+        RUNTIME_REMINDER_CLOSE, "[/runtime-reminder]"
+    )
+
+
 def render_runtime_reminders(reminders: Sequence[RuntimeReminder]) -> str:
     return "\n\n".join(
         f"{RUNTIME_REMINDER_OPEN}\n{reminder.content}\n{RUNTIME_REMINDER_CLOSE}" for reminder in reminders

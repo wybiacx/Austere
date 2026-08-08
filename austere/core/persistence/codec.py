@@ -54,6 +54,10 @@ _LIVE_ONLY_EVENT_KINDS = {
     EventKind.TEXT_DELTA,
     EventKind.THINKING_DELTA,
     EventKind.TOOL_OUTPUT_DELTA,
+    # Defensive: the registry's progress listener never appends these to
+    # run.events in the first place (SUBAGENT_TASK_NOTIFIED, by contrast,
+    # is durable and replayed).
+    EventKind.SUBAGENT_PROGRESS,
 }
 
 

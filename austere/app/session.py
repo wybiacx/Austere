@@ -197,6 +197,12 @@ class AgentSession:
                 pass
 
         shell_background.set_task_exit_listener(_on_task_exit)
+        registry = self.runtime.subagent_registry
+        if registry is not None:
+            # Same doorbell, second producer. Subagent completions fire on
+            # the event loop (asyncio task completion path), so no
+            # call_soon_threadsafe hop is needed.
+            registry.set_completion_listener(lambda _completion: self.notify_wake())
         self._background_wake_enabled = True
 
     def notify_wake(self) -> None:
@@ -207,12 +213,21 @@ class AgentSession:
     def has_pending_background_wake(self) -> bool:
         if not self.background_wake or self._turn_active():
             return False
+        subagent_pending = self._subagent_completions_pending()
         if self.plan_mode_active():
-            # The output/kill companions are planner-unavailable; the reminder
-            # provider defers the drain, so reporting False here keeps the
-            # wait/submit pair from busy-looping during plan-mode idle.
+            # Bash notifications defer during plan mode (their output/kill
+            # companions are planner-unavailable; the reminder provider defers
+            # the drain, so answering for them would busy-loop the wait/submit
+            # pair). Subagent completions wake a planning session normally —
+            # explore is planner-listable and its results feed the plan.
+            return subagent_pending
+        return subagent_pending or bool(shell_background.pending_exit_notifications(self.runtime.run.id))
+
+    def _subagent_completions_pending(self) -> bool:
+        registry = self.runtime.subagent_registry
+        if registry is None:
             return False
-        return bool(shell_background.pending_exit_notifications(self.runtime.run.id))
+        return bool(registry.pending_completion_notifications(self.runtime.run.id))
 
     async def wait_for_background_wake(self) -> None:
         """Return when a wake-worthy background completion is pending.

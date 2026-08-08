@@ -2063,8 +2063,14 @@ def test_explore_streams_progress_live_and_commits_one_merged_block(recording_co
     # The subagent's progress lines are a running-time surface: they tail in the
     # live box (which carries the task, so it says what is being explored) and
     # the completion commits ONE merged block — head with the delegation cost,
-    # the task, the conclusion.
-    args = {"task": "map every path-validation site", "expected_output": "file:line anchors"}
+    # the task, the conclusion. Sync path: run_in_background=false is what
+    # selects the merged-block grammar (the background default renders a small
+    # spawn block instead).
+    args = {
+        "task": "map every path-validation site",
+        "expected_output": "file:line anchors",
+        "run_in_background": False,
+    }
     on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="explore", arguments=args))
     on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="explore"))
     # Authorization opens the live box before the first delta: a sub-run is
@@ -2167,3 +2173,129 @@ def test_flush_event_stream_safe_on_fresh_import():
         check=True,
         capture_output=True,
     )
+
+
+def test_background_explore_spawn_commits_small_block_not_merged(recording_console):
+    from austere.tui.display import get_display
+
+    # Background spawn (the default): the omitted run_in_background key is
+    # ambiguous at hold time — the renderer cannot see whether the wiring has
+    # a registry — so authorization HOLDS the block (live tail carries the
+    # task for the beat the spawn takes). Ambiguity must resolve toward
+    # holding: a held block is reversible, and here the completion's
+    # subagent_background metadata supersedes it with a compact head + task
+    # line — one block, never a duplicate call head. The promise prose in
+    # the result text is model-facing and stays out of scrollback.
+    args = {"task": "map every path-validation site", "expected_output": "anchors"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="explore", arguments=args))
+    on_event_v2(_event(EventKind.POLICY_DECIDED, node_id="tools", decision="allow", name="explore"))
+    tail = get_display().tool_tail()
+    assert tail is not None
+    assert tail.command == "map every path-validation site"
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="explore",
+            arguments=args,
+            status="ok",
+            text=(
+                "[subagent task ab12cd34ef56 started in background]\n"
+                "It runs concurrently with your turn. Do NOT poll or busy-wait."
+            ),
+            display_metadata={
+                "subagent_background": {"task_id": "ab12cd34ef56", "task": "map every path-validation site"}
+            },
+        )
+    )
+
+    assert get_display().tool_tail() is None
+    out = recording_console.export_text()
+    assert out.count("Explore") == 1
+    assert "task ab12cd34ef56" in out
+    assert "background" in out
+    assert "map every path-validation site" in out
+    assert "Do NOT poll" not in out
+
+
+def test_subagent_task_notified_renders_completion_blocks(recording_console):
+    from austere.tui.theme import PALETTE
+
+    on_event_v2(
+        _event(
+            EventKind.SUBAGENT_TASK_NOTIFIED,
+            node_id="",
+            tasks=[
+                {
+                    "task_id": "ab12cd34ef56",
+                    "status": "completed",
+                    "uri": "austere://subagent/ab12cd34ef56.md",
+                    "task": "map every path-validation site",
+                    "summary": "paths.py:88 _resolve() is the single funnel",
+                    "cost": {"model": "mini", "steps": 9, "tool_calls": 3, "duration_ms": 41000},
+                },
+            ],
+        )
+    )
+
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
+    out = recording_console.export_text()
+    assert "Explore" in out
+    assert "task ab12cd34ef56" in out
+    assert "mini · 9 steps · 3 tools · 41s" in out
+    assert "map every path-validation site" in out
+    assert "⎿ paths.py:88" in out
+    assert "austere://subagent/ab12cd34ef56.md" in out
+
+
+def test_subagent_task_notified_failure_is_loud_and_malformed_entries_skip(recording_console):
+    from austere.tui.theme import PALETTE
+
+    on_event_v2(
+        _event(
+            EventKind.SUBAGENT_TASK_NOTIFIED,
+            node_id="",
+            tasks=[
+                "garbage-entry",
+                {
+                    "task_id": "ab12cd34ef56",
+                    "status": "timeout",
+                    "uri": "austere://subagent/ab12cd34ef56.md",
+                    "task": "big survey",
+                    "summary": "[subagent timed out: wall-clock limit 600s]",
+                    "cost": {},
+                },
+            ],
+        )
+    )
+
+    assert _bullet_triplet(recording_console).hex == PALETTE["danger"]
+    out = recording_console.export_text()
+    assert "timeout" in out
+    assert "[subagent timed out" in out
+
+
+def test_pre_background_run_replay_keeps_merged_block_and_bullet(recording_console):
+    from austere.tui.theme import PALETTE
+
+    # 旧 run(后台功能之前保存)的 explore 参数没有 run_in_background 键,但
+    # 结果带 display_metadata["subagent"]——判据必须以结果元数据优先,回放
+    # 仍是合并块 + ● bullet,而不是按参数缺省误判成后台的分离小块。
+    args = {"task": "map every path-validation site", "expected_output": "anchors"}
+    on_event_v2(_event(EventKind.TOOL_CALL_STARTED, node_id="tools", name="explore", arguments=args))
+    on_event_v2(
+        _event(
+            EventKind.TOOL_CALL_COMPLETED,
+            node_id="tools",
+            name="explore",
+            arguments=args,
+            status="ok",
+            text="paths.py:88 _resolve() is the single funnel",
+            display_metadata={"subagent": {"model": "mini-model", "steps": 9, "usage": {}}},
+        )
+    )
+
+    assert _bullet_triplet(recording_console).hex == PALETTE["success"]
+    out = recording_console.export_text()
+    assert out.count("Explore") == 1
+    assert "⎿ paths.py:88" in out

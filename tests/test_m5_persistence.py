@@ -841,3 +841,36 @@ def test_display_diff_persists_on_tool_result_and_completed_event():
     )
     encoded = _encode_event(event)
     assert encoded["payload"]["display_diff"] == "-old\n+new"
+
+
+def test_m5_subagent_progress_is_live_only_and_notified_round_trips():
+    run = _make_run()
+    progress = Event(
+        run_id=run.id,
+        step_id="",
+        node_id="",
+        kind=EventKind.SUBAGENT_PROGRESS,
+        payload={"task_id": "aaaabbbbcccc", "phase": "tool_call", "action": "→ read_file(a.py)"},
+        ts=130.0,
+    )
+    notified = Event(
+        run_id=run.id,
+        step_id="",
+        node_id="",
+        kind=EventKind.SUBAGENT_TASK_NOTIFIED,
+        payload={"tasks": [{"task_id": "aaaabbbbcccc", "status": "completed"}]},
+        ts=131.0,
+    )
+    run.events.extend([progress, notified])
+
+    encoded = snapshot_to_dict(snapshot_run(run))
+    encoded_text = json.dumps(encoded)
+
+    # 进度事件 live-only(正常路径根本不入 run.events,这里是防御回归);
+    # 完成通知事件持久化,回放渲染完成块。
+    assert EventKind.SUBAGENT_PROGRESS.value not in encoded_text
+    assert EventKind.SUBAGENT_TASK_NOTIFIED.value in encoded_text
+    restored = restore_run(snapshot_from_dict(encoded))
+    persisted_kinds = [event.kind for event in restored.events]
+    assert EventKind.SUBAGENT_PROGRESS not in persisted_kinds
+    assert EventKind.SUBAGENT_TASK_NOTIFIED in persisted_kinds

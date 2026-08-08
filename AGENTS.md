@@ -119,6 +119,17 @@ austere/tui/    # terminal adapter and renderers
   executor is injected app→core via `FirstPartyToolConfig.subagent_executor`,
   nesting is capped structurally (sub-runtimes get `subagent_tool=False`),
   and failure/timeout must flow back as partial results, never a bare raise.
+  Backgrounding is frontend-gated (`subagent_background`, ON only for the
+  interactive tty CLI; headless/SDK/piped-stdin default sync with an
+  opt-in) because it is
+  honest only where notifications are consumed — the tool schema,
+  description, and guidance must follow the registry's presence. When on,
+  spawns default to `run_in_background`: `SubagentTaskRegistry` runs them as
+  asyncio tasks in a fresh `contextvars.Context`, answers persist read-only
+  under `austere://subagent/`, and completion reuses the bash-notification
+  drain discipline (single peek/mark source, same delivery paths and
+  doorbell) — but unlike bash it also delivers during plan mode; user stop
+  never kills background subagents, and tasks never survive resume.
   See `doc/agent_reference.md` § Tools / MCP Details.
 - Filesystem path parameters accept absolute paths, workspace-relative paths,
   and supported `austere://` resource URIs. Out-of-workspace access is gated

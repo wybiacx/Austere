@@ -383,11 +383,59 @@ in-memory run store, and no human channel. The core tool only knows the
 builds the sub-runtime per spawn, always host + manual + DENY interaction
 port, never inheriting `env_file`. Failures, `max_steps` overruns, and the
 wall-clock timeout flow back as partial results with the failure reason and an
-explored-trail; sub-run progress streams through `emit_tool_output_delta`.
-Nesting is capped at one level structurally (`HeadlessRuntimeConfig(
-subagent_tool=False)` for sub-runtimes means the tool is never registered
-there). Model/budget overrides live in the setting.json `subagent` section
-(default: inherit the parent's resolved provider/model, 200 steps, 600s).
+explored-trail; sync-path sub-run progress streams through
+`emit_tool_output_delta`. Nesting is capped at one level structurally
+(`HeadlessRuntimeConfig(subagent_tool=False)` for sub-runtimes means the tool
+is never registered there). Model/budget overrides live in the setting.json
+`subagent` section (default: inherit the parent's resolved provider/model,
+200 steps, 600s, `max_concurrent` 4).
+
+Backgrounding is frontend-gated: `AgentRuntimeV2.subagent_background`
+(default False) builds the registry only where notifications are actually
+consumed — the CLI passes `sys.stdin.isatty()` (the tty REPL has reminder
+channels + wake doorbell; piped stdin has no wake consumer and an EOF-time
+`close()` would cancel a tail-turn spawn, so it stays sync); headless/SDK
+runtimes stay sync so a one-shot `austere.ask()` gets the exploration
+answer instead of a spawn confirmation whose notification would die with
+`close()`. `HeadlessRuntimeConfig.
+subagent_background` is the embedder opt-in, with the caveat that
+completions surface only at the next turn's begin_turn. The tool surface
+follows the gate (capability honesty): without a registry the schema drops
+`run_in_background`, and the description/guidance carry no background
+promise.
+
+With the registry present, spawns default to `run_in_background=true`: the
+call returns a task id immediately and the sub-run continues as an asyncio
+task owned by the per-runtime `SubagentTaskRegistry`
+(`subagent/background.py`), created in a fresh `contextvars.Context` so the
+spawn call's `ToolExecutionContext` (and its dead `stream_sink`) never leaks
+into the background task. Parallelism falls out of this: the serial tool
+batch only pays the spawn cost per call.
+The registry is the single drain source (`pending_completion_notifications`
+peek + `mark_notified`), feeding one reminder builder
+(`_build_subagent_completion_reminder`) across the same three delivery paths
+as bash task exits — begin_turn, the engine's tool-batch hook, and
+`begin_wake_turn` (the registry's completion listener is the wake doorbell's
+second producer). Unlike bash, plan mode does NOT defer the drain: `explore`
+is planner-listable, so completions must reach a planning session. The
+completion path persists the canonical answer text (`outcome_to_text`,
+identical to the sync tool-result text) to the read-only
+`austere://subagent/<task-id>.md` namespace BEFORE the notification fires —
+`SubagentOutputStore` mirrors the plan-file store's dual mode (runs_root
+beside persisted run data, mkdtemp for memory stores). Reminders inline
+answers at or under ~2KB and otherwise ship a head preview plus the URI
+(tag-defused via `defuse_reminder_tags`, never display-truncated). A user
+stop leaves background subagents running (the spawn task is outside the turn
+task's cancel tree); `subagent_kill` (MANAGES_PROCESS, owner-scoped,
+planner-unlisted like `bash_kill`), `clear_history`, and `runtime.close()`
+are the kill paths. Tasks and their registry never survive a restart:
+`load_run` scans the restored history's stable text markers (spawn line,
+completion header, kill line, prior lost notice) and stashes a one-shot
+lost-subagent notice pointing at any answers that reached disk. Live
+progress reaches the frontend only through the registry's progress listener
+(`SUBAGENT_PROGRESS`, live-only, bypasses the `RunEventSink` turn lifecycle);
+the durable `SUBAGENT_TASK_NOTIFIED` display event carries per-task
+status/URI/summary/cost and replays like `BACKGROUND_TASK_NOTIFIED`.
 
 The default first-party web provider exposes `web_search` and `web_fetch`
 (both NETWORK). Helper builtins
@@ -1029,9 +1077,9 @@ A daemon waiter thread per task (`watch_task_exit`) fires a process-global
 exit listener that rings the session's wake doorbell; the interactive REPL
 races the idle prompt against the doorbell when the UI declares
 `supports_background_wake` (queued type-ahead outranks a wake). The
-`--no-auto-wake` CLI flag disables only the wake; the reminder channels keep
-delivering at the next injection point, which is also the headless/non-tty
-behavior. The doorbell is best-effort in-process signaling — notification
+`--no-auto-wake` CLI flag disables only the wake (bash exits and subagent
+completions alike); the reminder channels keep delivering at the next
+injection point, which is also the headless/non-tty behavior. The doorbell is best-effort in-process signaling — notification
 correctness always rests on the peek/mark drain.
 
 `bash_output`/`shell_output` also take a `wait` (seconds, default 0, capped at

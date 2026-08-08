@@ -21,6 +21,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
+from austere.app.views import SubagentNoticeTask
 from austere.core.tools.implementations.plan_mode import PLAN_URI_PREFIX
 from austere.core.tools.implementations.tasks import TASK_TOOL_NAMES
 from austere.tui.layout import (
@@ -140,6 +141,15 @@ class ToolRenderer:
     # Whether the approval detail body gets the left-rule wrap. Shell commands
     # opt out: a bare highlighted command reads better than a ruled block.
     approval_detail_ruled: bool = True
+
+    def is_merged_execution(self, ctx: ToolRenderContext) -> bool:
+        """Per-call merged-execution decision; defaults to the class flag.
+
+        Explore splits on run_in_background: a background spawn returns
+        immediately (normal call/result pair), only the sync path holds its
+        block for the single merged completion.
+        """
+        return self.merged_execution
 
     def label(self, ctx: ToolRenderContext) -> str:
         return display_tool_name(ctx.name)
@@ -1416,6 +1426,30 @@ class ExploreRenderer(ToolRenderer):
     # pushes the prompt down without saying more than the last few calls do.
     live_output_max_lines = _EXPLORE_RESULT_PREVIEW_LINES
 
+    def is_merged_execution(self, ctx: ToolRenderContext) -> bool:
+        # Background spawn (the default) returns a task id immediately: a
+        # normal small block, progress lives in the pinned SubAgent panel and
+        # the conclusion arrives as a SUBAGENT_TASK_NOTIFIED block. Only the
+        # sync path holds its call for the single merged completion.
+        #
+        # Judge by the RESULT metadata when present — it says what actually
+        # ran. Arguments alone misclassify replays of runs saved before the
+        # background feature (no run_in_background key, yet the call ran
+        # sync) and registry-less sync fallbacks. At the live hold point
+        # (POLICY_DECIDED precedes the result) an omitted key is ambiguous:
+        # whether it means "background default" depends on the wiring
+        # (registry present or not), which the renderer cannot see. Resolve
+        # ambiguity toward HOLDING — a held block is reversible: the
+        # completion either renders the merged block (sync run, live box
+        # meanwhile) or, via result_supersedes_call, drops the held block a
+        # beat later for the compact spawn confirmation.
+        metadata = ctx.display_metadata
+        if isinstance(metadata.get("subagent_background"), dict):
+            return False
+        if isinstance(metadata.get("subagent"), dict):
+            return True
+        return not bool(ctx.arguments.get("run_in_background", False))
+
     def live_context_line(self, ctx):
         return str(ctx.arguments_for_display.get("task", "") or "")
 
@@ -1431,6 +1465,20 @@ class ExploreRenderer(ToolRenderer):
         return Group(_tool_head(self.name), self._task_body(ctx))
 
     def render_result(self, ctx):
+        spawn = ctx.display_metadata.get("subagent_background")
+        if isinstance(spawn, dict) and (ctx.status == "ok" or ctx.status == ""):
+            # Background spawn confirmation: head + task line only. The
+            # promise prose in the result text is model-facing; the reader
+            # gets the conclusion later as the completion-notice block.
+            head = _tool_head(self.name)
+            sep = f" {GLYPHS['label_sep']} "
+            task_id = str(spawn.get("task_id", "") or "")
+            head.append(sep, style="muted")
+            head.append(f"task {task_id}" if task_id else "background", style="muted")
+            if task_id:
+                head.append(sep, style="muted")
+                head.append("background", style="muted")
+            return Group(head, self._task_body(ctx))
         return self.render_merged_result(ctx)
 
     def render_merged_result(
@@ -1486,36 +1534,80 @@ class ExploreRenderer(ToolRenderer):
     @staticmethod
     def _cost_summary(ctx: ToolRenderContext, *, duration_ms: int | None = None) -> str:
         meta = ctx.display_metadata.get("subagent")
-        if not isinstance(meta, dict):
-            meta = {}
-        parts: list[str] = []
-        model = str(meta.get("model") or "")
-        if model:
-            parts.append(model)
-        steps = meta.get("steps")
-        if isinstance(steps, int) and steps > 0:
-            parts.append(f"{steps} steps")
-        tool_calls = meta.get("tool_calls")
-        if isinstance(tool_calls, int) and tool_calls > 0:
-            parts.append(f"{tool_calls} tools")
-        usage = meta.get("usage")
-        if isinstance(usage, dict):
-            total = usage.get("total_tokens")
-            if isinstance(total, int) and total > 0:
-                parts.append(f"{total:,} tokens")
-            rate = usage.get("cache_hit_rate")
-            if isinstance(rate, (int, float)):
-                parts.append(f"cache {rate:.0%}")
-        # A sub-run is turn-scale, so it takes the turn marker's elapsed format
-        # (`41s` / `1m 27s`), not the execution tools' millisecond count. The
-        # call's wall time is the fallback when the outcome carried no metering
-        # (a spawn that failed before producing an outcome).
-        duration = meta.get("duration_ms")
-        if not isinstance(duration, int) or duration <= 0:
-            duration = duration_ms if isinstance(duration_ms, int) and duration_ms > 0 else None
-        if duration is not None:
-            parts.append(format_elapsed(duration / 1000))
-        return f" {GLYPHS['label_sep']} ".join(parts)
+        return subagent_cost_summary(meta, fallback_duration_ms=duration_ms)
+
+
+def render_subagent_notice(task: SubagentNoticeTask) -> RenderableType:
+    """后台子代理完成通知块:与同步合并块同语法(头部成本条 + 任务行 +
+    ⎿ 结论摘要),外加一行 austere://subagent/ URI 指向全文。"""
+    ok = task.status == "completed"
+    head = _tool_head("explore")
+    sep = f" {GLYPHS['label_sep']} "
+    if task.task_id:
+        head.append(sep, style="muted")
+        head.append(f"task {task.task_id}", style="muted")
+    if not ok:
+        head.append(sep, style="muted")
+        head.append(task.status or "error", style="danger")
+    cost = subagent_cost_summary(task.cost)
+    if cost:
+        head.append(sep, style="muted")
+        head.append(cost, style="muted")
+    rows: list[RenderableType] = [head]
+    if task.task:
+        rows.append(Padding(_ClampedCommand(task.task, max_lines=1), (0, 0, 0, 2)))
+    summary = task.summary.strip()
+    if summary:
+        glyph_style = "left_rule.tool" if ok else "left_rule.danger"
+        body: RenderableType = (
+            _ClampedMarkdown(summary, max_lines=_EXPLORE_RESULT_PREVIEW_LINES)
+            if ok
+            # 失败摘要以 reason 开头,head-first 与同步路径一致。
+            else _ClampedOutput(summary, max_lines=_EXPLORE_RESULT_PREVIEW_LINES, style="danger")
+        )
+        rows.append(Padding(branch_ruled(body, glyph_style=glyph_style), (0, 0, 0, 2)))
+    if task.uri:
+        rows.append(Padding(Text(task.uri, style="muted"), (0, 0, 0, 4)))
+    return Group(*rows)
+
+
+def subagent_cost_summary(meta: object, *, fallback_duration_ms: int | None = None) -> str:
+    """委托成本条:同步合并块与后台完成通知块共用同一形状
+    (outcome_cost_metadata 的 dict)。"""
+    if not isinstance(meta, dict):
+        meta = {}
+    parts: list[str] = []
+    model = str(meta.get("model") or "")
+    if model:
+        parts.append(model)
+    steps = meta.get("steps")
+    if isinstance(steps, int) and steps > 0:
+        parts.append(f"{steps} steps")
+    tool_calls = meta.get("tool_calls")
+    if isinstance(tool_calls, int) and tool_calls > 0:
+        parts.append(f"{tool_calls} tools")
+    usage = meta.get("usage")
+    if isinstance(usage, dict):
+        total = usage.get("total_tokens")
+        if isinstance(total, int) and total > 0:
+            parts.append(f"{total:,} tokens")
+        rate = usage.get("cache_hit_rate")
+        if isinstance(rate, (int, float)):
+            parts.append(f"cache {rate:.0%}")
+    # A sub-run is turn-scale, so it takes the turn marker's elapsed format
+    # (`41s` / `1m 27s`), not the execution tools' millisecond count. The
+    # call's wall time is the fallback when the outcome carried no metering
+    # (a spawn that failed before producing an outcome).
+    duration = meta.get("duration_ms")
+    if not isinstance(duration, int) or duration <= 0:
+        duration = (
+            fallback_duration_ms
+            if isinstance(fallback_duration_ms, int) and fallback_duration_ms > 0
+            else None
+        )
+    if duration is not None:
+        parts.append(format_elapsed(duration / 1000))
+    return f" {GLYPHS['label_sep']} ".join(parts)
 
 
 class _TaskToolRenderer(ToolRenderer):

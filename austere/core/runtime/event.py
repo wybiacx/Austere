@@ -46,6 +46,18 @@ class EventKind(StrEnum):
     # payload 约定: {"tasks": [{"task_id": str, "command": str, "exit_code": int}]}
     # ——与 austere.app.views.WakeTaskRow 同构；TUI live 与回放据此渲染气泡。
     BACKGROUND_TASK_NOTIFIED = "background_task_notified"
+    # 后台派生子代理的实时动作。live-only：绝不 append 进 run.events /
+    # Step.events、绝不持久化，只经 SubagentTaskRegistry 的 progress
+    # listener 直达前端（headless 无 listener 即丢弃）。step_id/node_id
+    # 恒为空——它不属于任何 turn 的图执行。
+    # payload 约定: {"task_id": str, "phase": "spawned"|"tool_call"|"denied"|
+    # "node_failed"|"heartbeat"|"finished"|"killed", "action": str}
+    SUBAGENT_PROGRESS = "subagent_progress"
+    # 子代理完成通知注入模型历史时由注入方发射，语义与 scope 约定同
+    # BACKGROUND_TASK_NOTIFIED（run scope 或工具批次的 step scope）。
+    # payload 约定: {"tasks": [{"task_id": str, "status": str, "uri": str,
+    # "task": str, "summary": str, "cost": {...}}]}；持久化、回放渲染完成块。
+    SUBAGENT_TASK_NOTIFIED = "subagent_task_notified"
 
     # Non-streaming fallback
     CONTENT = "content"

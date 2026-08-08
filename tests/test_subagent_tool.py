@@ -79,6 +79,12 @@ def test_spawn_tool_registration_contract():
     assert "read-only" in definition.description
     assert "expected_output" in definition.description
     assert "spawn further subagents" in definition.description
+    # Capability honesty without a registry: the parameter is inert and no
+    # notification will ever come, so the sync surface must not mention them.
+    assert "run_in_background" not in definition.schema["properties"]
+    assert "austere://subagent/" not in definition.description
+    assert "Do NOT poll" not in definition.description
+    assert "Progress streams while it runs" in definition.description
 
 
 def test_first_party_includes_spawn_only_with_executor(tmp_path):
@@ -255,3 +261,165 @@ def test_render_subagent_prompt_carries_spec_fields():
     assert "## OUTPUT CONTRACT" in prompt
     assert prompt.endswith("anchors only")
     assert "Open questions" in prompt
+
+
+# --- background spawn -----------------------------------------------------
+
+
+def _gated_executor():
+    class _Gated:
+        def __init__(self):
+            self.release = asyncio.Event()
+
+        async def __call__(self, request, *, on_event=None):
+            await self.release.wait()
+            return _outcome()
+
+    return _Gated()
+
+
+def _registry_for(tmp_path, executor, max_concurrent: int = 4):
+    from austere.core.persistence.subagent_outputs import SubagentOutputStore
+    from austere.core.tools.implementations.subagent.background import SubagentTaskRegistry
+
+    return SubagentTaskRegistry(
+        executor=executor,
+        output_store=SubagentOutputStore(tmp_path / "runs"),
+        max_concurrent=max_concurrent,
+    )
+
+
+def test_background_schema_and_kill_registration(tmp_path):
+    sync_only = build_subagent_provider(_FakeExecutor(_outcome()))
+    assert [d.name for d in sync_only.list()] == [SUBAGENT_TOOL_NAME]
+
+    registry = _registry_for(tmp_path, _FakeExecutor(_outcome()))
+    provider = build_subagent_provider(_FakeExecutor(_outcome()), registry=registry)
+    by_name = {d.name: d for d in provider.list()}
+    assert set(by_name) == {SUBAGENT_TOOL_NAME, "subagent_kill"}
+
+    explore = by_name[SUBAGENT_TOOL_NAME]
+    background = explore.schema["properties"]["run_in_background"]
+    assert background["type"] == "boolean"
+    assert background["default"] is True
+    # run_in_background stays optional: required is unchanged.
+    assert explore.schema["required"] == ["task", "expected_output"]
+    assert "austere://subagent/" in explore.description
+
+    kill = by_name["subagent_kill"]
+    assert kill.risk == RiskLevel.MANAGES_PROCESS
+    assert kill.category == ToolCategory.SUBAGENT
+    assert kill.planning.available is False
+
+
+@pytest.mark.asyncio
+async def test_background_spawn_returns_stable_marker_and_uri(tmp_path):
+    executor = _gated_executor()
+    registry = _registry_for(tmp_path, executor)
+    provider = build_subagent_provider(executor, registry=registry)
+
+    result = await provider.invoke(
+        SUBAGENT_TOOL_NAME, {"task": "map the code\nsecond line ignored", "expected_output": "anchors"}
+    )
+    try:
+        assert result.status == "ok"
+        task_id = result.data["subagent_background"]["task_id"]
+        first_line = result.text.splitlines()[0]
+        # resume 扫描依赖的稳定标记,措辞锁定。
+        assert first_line == f"[subagent task {task_id} started in background]"
+        assert f"austere://subagent/{task_id}.md" in result.text
+        assert "Do NOT poll" in result.text
+        # 简报取 task 首行。
+        assert result.display_metadata["subagent_background"]["task"] == "map the code"
+        assert registry.tasks[task_id].status == "running"
+    finally:
+        await registry.aclose()
+
+
+@pytest.mark.asyncio
+async def test_background_spawn_over_cap_returns_error(tmp_path):
+    executor = _gated_executor()
+    registry = _registry_for(tmp_path, executor, max_concurrent=1)
+    provider = build_subagent_provider(executor, registry=registry)
+
+    first = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "one", "expected_output": "o"})
+    second = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "two", "expected_output": "o"})
+    try:
+        assert first.status == "ok"
+        assert second.status == "error"
+        assert "concurrency limit (1)" in second.text
+        assert "subagent_kill" in second.text
+    finally:
+        await registry.aclose()
+
+
+@pytest.mark.asyncio
+async def test_explicit_sync_flag_bypasses_registry(tmp_path):
+    registry = _registry_for(tmp_path, _FakeExecutor(_outcome()))
+    provider = build_subagent_provider(_FakeExecutor(_outcome()), registry=registry)
+
+    result = await provider.invoke(
+        SUBAGENT_TOOL_NAME,
+        {"task": "t", "expected_output": "o", "run_in_background": False},
+    )
+
+    assert result.status == "ok"
+    assert result.text == "found it at core/paths.py:42"
+    assert registry.tasks == {}
+
+
+@pytest.mark.asyncio
+async def test_registry_none_falls_back_to_sync():
+    provider = build_subagent_provider(_FakeExecutor(_outcome()))
+
+    result = await provider.invoke(
+        SUBAGENT_TOOL_NAME,
+        {"task": "t", "expected_output": "o", "run_in_background": True},
+    )
+
+    assert result.status == "ok"
+    assert result.text == "found it at core/paths.py:42"
+
+
+@pytest.mark.asyncio
+async def test_subagent_kill_owner_scoping_and_messages(tmp_path):
+    executor = _gated_executor()
+    registry = _registry_for(tmp_path, executor)
+    provider = build_subagent_provider(executor, registry=registry)
+
+    def _ctx(run_id: str) -> ToolExecutionContext:
+        return ToolExecutionContext(
+            run_id=run_id, step_id="s", node_id="n", invocation_id="i", checkpoint_id="c"
+        )
+
+    token = set_tool_execution_context(_ctx("run-a"))
+    try:
+        spawn = await provider.invoke(SUBAGENT_TOOL_NAME, {"task": "t", "expected_output": "o"})
+    finally:
+        reset_tool_execution_context(token)
+    task_id = spawn.data["subagent_background"]["task_id"]
+
+    try:
+        missing = await provider.invoke("subagent_kill", {"task_id": "feedbeef0000"})
+        assert missing.status == "error"
+        assert "no such subagent task" in missing.text
+
+        token = set_tool_execution_context(_ctx("run-b"))
+        try:
+            foreign = await provider.invoke("subagent_kill", {"task_id": task_id})
+        finally:
+            reset_tool_execution_context(token)
+        assert foreign.status == "error"
+        assert "belongs to another run" in foreign.text
+        assert registry.tasks[task_id].status == "running"
+
+        token = set_tool_execution_context(_ctx("run-a"))
+        try:
+            killed = await provider.invoke("subagent_kill", {"task_id": task_id})
+        finally:
+            reset_tool_execution_context(token)
+        assert killed.status == "ok"
+        # kill 结果的稳定标记,resume 扫描依赖,措辞锁定。
+        assert killed.text == f"[killed subagent task '{task_id}']"
+    finally:
+        await registry.aclose()

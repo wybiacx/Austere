@@ -416,3 +416,95 @@ async def test_enable_background_wake_arms_exit_listener(tmp_path, monkeypatch):
     captured.clear()
     disabled.enable_background_wake()
     assert captured == []
+
+
+# ---------------------------------------------------------------------------
+# subagent completion wake (second doorbell producer)
+
+
+def _install_subagent_completions(runtime, *entries):
+    from austere.core.tools.implementations.subagent import outcome_to_text
+    from austere.core.tools.implementations.subagent.background import (
+        SubagentTaskRegistry,
+        _SubagentTask,
+    )
+
+    async def _never_spawned(request, *, on_event=None):  # pragma: no cover
+        raise AssertionError("these tests never spawn")
+
+    registry = SubagentTaskRegistry(
+        executor=_never_spawned,
+        output_store=runtime.subagent_output_store,
+        max_concurrent=4,
+    )
+    for task_id, brief, outcome in entries:
+        record = _SubagentTask(task_id=task_id, task_brief=brief, owner_run_id=runtime.run.id)
+        record.status = "completed"
+        record.outcome = outcome
+        registry.tasks[task_id] = record
+        runtime.subagent_output_store.write_text(runtime.run.id, task_id, outcome_to_text(outcome))
+    runtime.subagent_registry = registry
+    return registry
+
+
+def _sub_outcome(answer: str = "paths.py:88 resolves"):
+    from austere.core.tools.implementations.subagent import SubagentOutcome
+
+    return SubagentOutcome(status="completed", answer=answer, model="mini", steps=9)
+
+
+@pytest.mark.asyncio
+async def test_subagent_completion_counts_as_pending_wake(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [])
+    _install_subagent_completions(runtime, ("aaaabbbbcccc", "recon", _sub_outcome()))
+    session = AgentSession(runtime, background_wake=True)
+
+    assert session.has_pending_background_wake() is True
+
+    result = await session.submit_background_wake()
+    assert result.status == "ok"
+    assert runtime.subagent_registry.tasks["aaaabbbbcccc"].notified is True
+    assert session.has_pending_background_wake() is False
+
+
+@pytest.mark.asyncio
+async def test_subagent_completion_wakes_during_plan_mode_bash_does_not(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [_task_exit()])
+    session = AgentSession(runtime, background_wake=True)
+    runtime.begin_plan_turn("plan something")
+
+    # bash-only pending defers during plan mode (existing behavior)…
+    assert session.has_pending_background_wake() is False
+
+    # …but a subagent completion wakes a planning session.
+    registry = _install_subagent_completions(runtime, ("aaaabbbbcccc", "recon", _sub_outcome()))
+    assert session.has_pending_background_wake() is True
+    result = await session.submit_background_wake()
+    assert result.status == "ok"
+    assert registry.tasks["aaaabbbbcccc"].notified is True
+
+
+@pytest.mark.asyncio
+async def test_enable_background_wake_arms_subagent_completion_listener(tmp_path, monkeypatch):
+    from austere.core.tools.implementations.subagent.background import SubagentTaskCompletion
+
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [])
+    registry = _install_subagent_completions(runtime)
+    session = AgentSession(runtime, background_wake=True)
+
+    async def _arm():
+        session.enable_background_wake()
+
+    await _arm()
+    listener = registry._completion_listener
+    assert callable(listener)
+
+    # The listener rings the shared doorbell (same loop, no thread hop).
+    session._wake_event.clear()
+    listener(
+        SubagentTaskCompletion(task_id="aaaabbbbcccc", task_brief="recon", outcome=_sub_outcome())
+    )
+    assert session._wake_event.is_set()

@@ -44,6 +44,7 @@ from austere.app.views import (
     RunRow,
     RunsView,
     StatsView,
+    SubagentPanelRow,
     SummaryView,
     TaskPanelRow,
     ToolsView,
@@ -159,6 +160,12 @@ class TerminalAdapter:
         self.session: AgentSession | None = None
         self.remember_bash_prefix_callback = remember_bash_prefix_callback
         self.display_path_mapper = display_path_mapper
+        # Snapshot provider for the pinned SubAgent panel, wired by cli.py
+        # when the runtime has a registry (cli maps the registry rows into
+        # ``SubagentPanelRow`` view models — the TUI never consumes core
+        # registry types). Pulled fresh every render (the turn ticker keeps
+        # elapsed moving); None = no panel.
+        self.subagent_rows_provider: Callable[[], tuple[SubagentPanelRow, ...]] | None = None
         self._status: dict[str, object] = dict(_DEFAULT_STATUS)
         self._controller: ReplInputController | None = None
         # The spinner persists for a whole turn (not per node/mode) and times the
@@ -186,6 +193,19 @@ class TerminalAdapter:
             return
         self._maybe_update_task_panel(event)
         on_event_v2(event)
+
+    def on_subagent_progress(self, event: Event) -> None:
+        """SubagentTaskRegistry progress listener: nudge a repaint so the
+        pinned SubAgent panel tracks the latest action.
+
+        Delivered OUTSIDE the run event stream (never through
+        on_event/RunEventSink): progress keeps flowing while the main run
+        pauses at HumanNode, and the panel lives across turns. The panel
+        content itself is pulled fresh from subagent_rows_provider at render
+        time, so this handler only invalidates.
+        """
+        if self._controller is not None:
+            self._controller.invalidate()
 
     def _maybe_update_task_panel(self, event: Event) -> None:
         """Live task panel: refresh from a task tool's roster as it completes."""
@@ -909,7 +929,7 @@ class TerminalAdapter:
             print_turn_finished(
                 duration_ms,
                 outcome,
-                trailing_blank=not self._status.get("task_panel"),
+                trailing_blank=not (self._status.get("task_panel") or self._subagent_panel_active()),
             )
         self._turn_active = False
         if self._turn_ticker is not None:
@@ -970,6 +990,9 @@ class TerminalAdapter:
             force_spinner_blank = not has_overlay and kind in ("thinking", "streaming")
             if force_spinner_blank or get_display().owes_transcript_gap():
                 rows.insert(0, [])
+        subagent_rows = self._subagent_panel_rows()
+        if subagent_rows:
+            rows.extend(subagent_rows)
         task_rows = self._task_panel_rows()
         if task_rows:
             rows.extend(task_rows)
@@ -981,6 +1004,54 @@ class TerminalAdapter:
                 fragments.append(("", "\n"))
             fragments.extend(row)
         return fragments
+
+    def _running_subagent_rows(self) -> tuple[SubagentPanelRow, ...]:
+        provider = self.subagent_rows_provider
+        if provider is None:
+            return ()
+        try:
+            return tuple(row for row in provider() if row.status == "running")
+        except Exception:
+            return ()
+
+    def _subagent_panel_active(self) -> bool:
+        return bool(self._running_subagent_rows())
+
+    def _subagent_panel_rows(self) -> list[list[tuple[str, str]]]:
+        """Pinned SubAgent panel: one ⎿ row per running background subagent,
+        its latest action on the line below. Lives across turns — the tasks
+        outlive the turn that spawned them — so it renders whether or not a
+        turn is active; rows leave when the registry snapshot no longer lists
+        them as running (finished/killed).
+        """
+        panel = self._running_subagent_rows()
+        if not panel:
+            return []
+        margin = " " * OUTPUT_MARGIN_COLUMNS
+        sep = f" {GLYPHS['label_sep']} "
+        rows: list[list[tuple[str, str]]] = [
+            [("", margin + _TASK_PANEL_INDENT), ("class:toolbar.status", "SubAgent")]
+        ]
+        for row in panel:
+            rows.append(
+                [
+                    ("", margin + _TASK_PANEL_INDENT),
+                    ("class:toolbar.status", f"{GLYPHS['sub_item']} "),
+                    ("class:toolbar.value", row.task_id),
+                    (
+                        "class:toolbar.status",
+                        f"{sep}running {format_elapsed(row.elapsed_seconds)}{sep}{row.task_brief}",
+                    ),
+                ]
+            )
+            if row.latest_action:
+                rows.append(
+                    [
+                        ("", margin + _TASK_PANEL_INDENT + "    "),
+                        ("class:toolbar.status", row.latest_action),
+                    ]
+                )
+        return rows
 
     def _task_panel_rows(self) -> list[list[tuple[str, str]]]:
         """Pinned task list rendered above the input; empty when there are none.

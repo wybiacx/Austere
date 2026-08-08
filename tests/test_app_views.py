@@ -1279,3 +1279,30 @@ def test_rollback_draft_is_empty_when_nothing_followed_the_checkpoint(tmp_path):
     checkpoint = _turn_checkpoint(runtime)
 
     assert build_rollback_draft(checkpoint, runtime.history) == RollbackDraft()
+
+
+def test_semantic_replay_merges_subagent_notified_events():
+    # 子代理完成通知与后台任务通知同待遇:持久化、按 ts 并入语义回放,
+    # 且自身即足以保住语义分支(气泡是用户可见内容)。
+    history = HistoryStore()
+    user_id = history.append_message(llm_from_dict({"role": "user", "content": "explore the repo"}))
+    history.get(user_id).ts = 1.0
+    run = Run(id="run_1", history=history)
+    run.events.append(
+        Event(
+            run_id="run_1",
+            step_id="",
+            node_id="",
+            kind=EventKind.SUBAGENT_TASK_NOTIFIED,
+            payload={"tasks": [{"task_id": "ab12cd34ef56", "status": "completed"}]},
+            ts=2.0,
+        )
+    )
+
+    view = build_replay_view(run)
+
+    assert view.event_backed is True
+    kinds = [
+        entry.event.kind if type(entry).__name__ == "ReplayEvent" else type(entry).__name__ for entry in view.entries
+    ]
+    assert kinds == ["ReplayUserPrompt", EventKind.SUBAGENT_TASK_NOTIFIED]

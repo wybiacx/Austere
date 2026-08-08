@@ -17,7 +17,7 @@ from austere.app.config import (
 )
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.settings_file import load_settings
-from austere.app.subagent import build_subagent_spawn_executor
+from austere.app.subagent import build_subagent_spawn_executor, resolve_subagent_max_concurrent
 from austere.core.instructions import InstructionBundle
 from austere.core.orchestration.metadata import require_graph_metadata
 from austere.core.persistence import (
@@ -76,6 +76,13 @@ class HeadlessRuntimeConfig:
     # Subagent runtimes themselves are built with False, which is what caps
     # spawn nesting at one level; embedders can also opt out.
     subagent_tool: bool = True
+    # Background spawn capability. Default OFF for headless runtimes: there
+    # is no wake doorbell here, so completion notifications surface only at
+    # the NEXT turn's begin_turn — a one-shot ask() would end with a spawn
+    # confirmation and cancel the exploration at close(). Long-lived
+    # multi-turn embedders may opt in with that delivery caveat in mind;
+    # with it off every explore call runs synchronously.
+    subagent_background: bool = False
     # Strict git scope: escalate git calls whose discovered repository root
     # lies outside the workspace. Subagent runtimes set True so a workspace
     # nested in a larger repository cannot expose sibling content.
@@ -314,6 +321,8 @@ def build_headless_runtime(config: HeadlessRuntimeConfig) -> AgentRuntimeV2:
         tool_selection=config.tool_selection,
         plan_mode_tool=config.plan_mode_tool,
         subagent_executor=subagent_executor,
+        subagent_background=config.subagent_background,
+        subagent_max_concurrent=resolve_subagent_max_concurrent(settings),
         git_confine_to_workspace=config.git_confine_to_workspace,
     )
 

@@ -52,6 +52,14 @@ _LOG = logging.getLogger(__name__)
 # (doc/subagent_design.md §9).
 DEFAULT_SUBAGENT_MAX_STEPS = 200
 DEFAULT_SUBAGENT_TIMEOUT_SECONDS = 600.0
+DEFAULT_SUBAGENT_MAX_CONCURRENT = 4
+
+
+def resolve_subagent_max_concurrent(settings: Settings | None) -> int:
+    entry = settings.subagent if settings is not None else None
+    if entry is not None and entry.max_concurrent is not None:
+        return entry.max_concurrent
+    return DEFAULT_SUBAGENT_MAX_CONCURRENT
 
 # Listing-layer read-only surface. Beyond the write/execution cuts this also
 # drops ask_user_question (USER_INPUT would stall a headless run), web

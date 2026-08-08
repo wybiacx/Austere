@@ -18,13 +18,26 @@ Exploration delegation (the explore tool is available):
 - Items under "Open questions" in the result are unconfirmed by definition.
   Triage them yourself; never present them as established findings."""
 
+# Appended only when the runtime actually has the background registry —
+# capability honesty: on a sync-only surface this guidance would describe
+# tools and notifications that do not exist.
+_SUBAGENT_BACKGROUND_GUIDANCE = """
+- Spawns run in the background by default: independent explorations should be
+  issued together in one batch so they run in parallel. After spawning, keep
+  working or end your turn — completion is announced to you automatically;
+  never poll or idle waiting for it. Stop a task you no longer need with
+  subagent_kill.
+- Completed answers persist read-only under austere://subagent/ — re-read one
+  with read_file instead of re-spawning when it later leaves your context."""
 
-def subagent_tool_instruction(*, priority: int = SUBAGENT_TOOL_PRIORITY):
+
+def subagent_tool_instruction(*, background: bool = False, priority: int = SUBAGENT_TOOL_PRIORITY):
     from austere.core.instructions.model import InstructionSource
 
+    content = _SUBAGENT_GUIDANCE + (_SUBAGENT_BACKGROUND_GUIDANCE if background else "")
     return InstructionSource(
         name="subagent_tool",
-        content=_SUBAGENT_GUIDANCE,
+        content=content,
         priority=priority,
         source="runtime.subagent_tool",
         tags=frozenset({"subagent", "runtime"}),

@@ -279,8 +279,14 @@ async def test_delegate_end_to_end(monkeypatch, tmp_path):
                     tool_index=0,
                     tool_id="call-explore",
                     tool_name="explore",
+                    # 同步等待路径:后台默认与并行语义由 test_subagent_background /
+                    # test_runtime_reminders 覆盖。
                     tool_args=json.dumps(
-                        {"task": "find the notes", "expected_output": "one anchor"}
+                        {
+                            "task": "find the notes",
+                            "expected_output": "one anchor",
+                            "run_in_background": False,
+                        }
                     ),
                 )
                 yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
@@ -976,3 +982,51 @@ def test_headless_runtime_sandbox_writable_follows_settings_file(monkeypatch, tm
     )
 
     assert runtime.sandbox_writable == ["/from/file"]
+
+
+@pytest.mark.asyncio
+async def test_delegate_default_runs_sync_in_one_shot_ask(monkeypatch, tmp_path):
+    """回归锁:headless/SDK 没有通知消费者,后台能力默认关——默认参数的
+    explore 必须同步执行,一次性 ask() 带着探索结果返回(曾经默认后台导致
+    ask() 只拿到 spawn 确认,close() 再取消子代理,通知永不到达)。"""
+    (tmp_path / "notes.md").write_text("hello", encoding="utf-8")
+
+    class _ParentLLM:
+        def __init__(self):
+            self.count = 0
+
+        async def generate_stream(self, messages, tools=None):
+            self.count += 1
+            if self.count == 1:
+                yield StreamChunk(
+                    delta_type="tool_call",
+                    tool_index=0,
+                    tool_id="call-explore",
+                    tool_name="explore",
+                    # 不带 run_in_background:模型按 schema 缺省调用。
+                    tool_args=json.dumps(
+                        {"task": "find the notes", "expected_output": "one anchor"}
+                    ),
+                )
+                yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+                return
+            yield StreamChunk(delta_type="text", text="delegated result received")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    class _ChildLLM:
+        async def generate_stream(self, messages, tools=None):
+            yield StreamChunk(delta_type="text", text="notes.md:1 says hello")
+            yield StreamChunk(delta_type="done", usage={"total_tokens": 1})
+
+    llms = [_ParentLLM(), _ChildLLM()]
+    monkeypatch.setattr(LLMFactory, "create_llm", staticmethod(lambda **kwargs: llms.pop(0)))
+
+    result = await austere.ask(
+        "map the workspace", provider="deepseek", workspace=tmp_path, run_store="memory"
+    )
+
+    assert result.status == "completed"
+    [explore_call] = [call for call in result.tool_calls if call.name == "explore"]
+    assert explore_call.status == "ok"
+    assert explore_call.result_text == "notes.md:1 says hello"
+    assert "started in background" not in (explore_call.result_text or "")

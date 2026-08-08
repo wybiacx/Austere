@@ -7,6 +7,7 @@ import inspect
 import json
 import logging
 import os
+import re
 import time
 import uuid
 from collections.abc import Callable, Sequence
@@ -23,6 +24,7 @@ from austere.core.context import (
     append_split_reminders,
     collect_runtime_reminders,
     collect_tool_reminders,
+    defuse_reminder_tags,
     runtime_reminder_message,
     sanitize_reminder_value,
 )
@@ -57,10 +59,12 @@ from austere.core.persistence import (
     SavedRunRecord,
     SQLiteRunStore,
     SQLiteToolInvocationJournal,
+    SubagentOutputStore,
     ToolOutputStore,
     plan_uri,
     restore_run,
     snapshot_run,
+    subagent_uri,
 )
 from austere.core.prompts.model import PromptLayer
 from austere.core.prompts.profiles import compact_profile, planner_profile, react_profile
@@ -127,7 +131,16 @@ from austere.core.tools.implementations.shell.bash_prefix_approval import (
     BashApprovalPrefixStore,
     derive_bash_approval_pattern,
 )
-from austere.core.tools.implementations.subagent import SubagentExecutor, subagent_tool_instruction
+from austere.core.tools.implementations.subagent import (
+    SUBAGENT_KILL_TOOL_NAME,
+    SUBAGENT_TOOL_NAME,
+    SubagentExecutor,
+    SubagentTaskCompletion,
+    SubagentTaskRegistry,
+    outcome_cost_metadata,
+    outcome_to_text,
+    subagent_tool_instruction,
+)
 from austere.core.tools.implementations.tasks.provider import TASK_STATE_KEY
 from austere.core.tools.providers import (
     FilteredToolProvider,
@@ -152,6 +165,24 @@ REMOVED_PLAN_NODES = frozenset({"plan_enter", "plan_draft", "plan_tools", "plan_
 RESUME_GRAPH_KEY = "resume_graph"
 _LEGACY_ACTIVE_GRAPH_KEY = "active_graph"
 MANUAL_COMPACT_GRAPH = "manual_compact"
+
+# Subagent completion reminder shaping: answers at or under the inline cap
+# ride the reminder whole; longer ones ship a head preview plus the
+# austere://subagent/ URI.
+_SUBAGENT_INLINE_MAX_CHARS = 2048
+_SUBAGENT_SUMMARY_LINES = 15
+
+# Resolution markers for the resume-time lost-subagent scan: completion
+# reminders, kill results, and the lost notice itself each carry one stable
+# text marker; wording is contract, locked by tests. Spawns are NOT text —
+# they are identified structurally via ``ToolResult.data["subagent_background"]``
+# (persisted by the codec), because a sync explore's answer body is arbitrary
+# subagent prose that may quote the spawn line verbatim.
+_SUBAGENT_RESOLVED_RES = (
+    re.compile(r"subagent task '([0-9a-f]{12})'[^\n]*finished"),
+    re.compile(r"\[killed subagent task '([0-9a-f]{12})'\]"),
+    re.compile(r"subagent task '([0-9a-f]{12})' was lost"),
+)
 
 
 @dataclass(frozen=True)
@@ -224,6 +255,20 @@ class AgentRuntimeV2:
     # registered; subagent runtimes are built with None, which is what caps
     # spawn nesting at one level.
     subagent_executor: SubagentExecutor | None = None
+    # Background spawn capability (run_in_background + subagent_kill + the
+    # completion-notification drain). Default OFF: backgrounding is only
+    # honest when the frontend consumes notifications (the REPL's reminder
+    # channels + wake doorbell). A one-shot SDK ask() would otherwise get a
+    # spawn confirmation, then cancel the exploration at close(); headless
+    # embedders may opt in knowing completions surface only at the next
+    # turn's begin_turn. With this off, every explore call runs on the
+    # caller's await chain and the tool surface carries no background
+    # promise.
+    subagent_background: bool = False
+    # Concurrency cap for background spawns; a spawn over the cap returns an
+    # error tool result (no queueing). Overridable via setting.json subagent
+    # section (see app/subagent.py defaults).
+    subagent_max_concurrent: int = 4
     # Strict git scope for unattended runtimes: escalate when the discovered
     # repository root lies outside the workspace (see GitToolset).
     git_confine_to_workspace: bool = False
@@ -243,6 +288,8 @@ class AgentRuntimeV2:
     bash_approval_prefix_store: BashApprovalPrefixStore = field(init=False)
     tool_output_store: ToolOutputStore | None = field(init=False, default=None)
     plan_file_store: PlanFileStore = field(init=False)
+    subagent_output_store: SubagentOutputStore = field(init=False)
+    subagent_registry: SubagentTaskRegistry | None = field(init=False, default=None)
     resource_resolver: AustereResourceResolver = field(init=False)
     skill_registry: SkillRegistry = field(init=False)
     _active_configs: list[MCPServerConfig] = field(init=False, default_factory=list)
@@ -271,6 +318,7 @@ class AgentRuntimeV2:
     # advisory text (the synthesized observations stay in history).
     _interrupt_notice: tuple[str, int] | None = field(init=False, default=None)
     _recovery_notice: str | None = field(init=False, default=None)
+    _lost_subagent_notice: str | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
         self._instruction_cwd_path = (
@@ -302,6 +350,19 @@ class AgentRuntimeV2:
         self.plan_file_store = PlanFileStore(
             self.run_store.runs_root if isinstance(self.run_store, SQLiteRunStore) else None
         )
+        # Subagent answers mirror the plan-draft placement (disk root beside
+        # the persisted run, temp root for memory stores). Built even without
+        # a subagent executor: resuming a run that spawned subagents must be
+        # able to read the answers back regardless of this session's tooling.
+        self.subagent_output_store = SubagentOutputStore(
+            self.run_store.runs_root if isinstance(self.run_store, SQLiteRunStore) else None
+        )
+        if self.subagent_executor is not None and self.subagent_background:
+            self.subagent_registry = SubagentTaskRegistry(
+                executor=self.subagent_executor,
+                output_store=self.subagent_output_store,
+                max_concurrent=self.subagent_max_concurrent,
+            )
         if self.tool_journal is None:
             self.tool_journal = self._build_tool_journal()
         self.run = self._new_run()
@@ -312,15 +373,18 @@ class AgentRuntimeV2:
             memory_root=self._memory_root_path() if self.memory_enabled else None,
             current_workspace_id=self._current_workspace_id if self.memory_enabled else None,
             plan_file_store=self.plan_file_store,
+            subagent_output_store=self.subagent_output_store,
         )
         # Built-in plan-approval reminder: fires right after an approved
         # exit_plan_mode lands in history, then nothing further is tracked.
         self.register_tool_reminder_provider(self._plan_approval_reminders)
         # Recovery-notice drain for direct resumes (open-batch case).
         self.register_tool_reminder_provider(self._recovery_tool_reminders)
+        self.register_tool_reminder_provider(self._lost_subagent_tool_reminders)
         # Mid-turn background completion: the exit surfaces right after the
         # tool batch that was running when the task finished.
         self.register_tool_reminder_provider(self._background_completion_tool_reminders)
+        self.register_tool_reminder_provider(self._subagent_completion_tool_reminders)
         # Task snapshot refresh behind an approved plan exit (no-op via dedup
         # unless a plan-mode compaction dropped the previous snapshot).
         self.register_tool_reminder_provider(self._plan_exit_task_reminders)
@@ -328,10 +392,12 @@ class AgentRuntimeV2:
         # uncertainty first (crash recovery), then why the previous turn was
         # cut short, then the standing task snapshot.
         self.register_runtime_reminder_provider(self._recovery_reminders)
+        self.register_runtime_reminder_provider(self._lost_subagent_reminders)
         self.register_runtime_reminder_provider(self._interrupt_reminders)
         # Background-completion notice goes before the standing task snapshot:
         # "why the world changed" reads before "what remains to do".
         self.register_runtime_reminder_provider(self._background_completion_reminders)
+        self.register_runtime_reminder_provider(self._subagent_completion_reminders)
         self.register_runtime_reminder_provider(self._task_reminders)
         # The task snapshot is a regenerable projection (carry=False):
         # compaction drops the stale copy and this regenerates a fresh one
@@ -369,6 +435,7 @@ class AgentRuntimeV2:
                 current_run_id=lambda: self.run.id,
                 enter_plan_mode_enabled=self.plan_mode_tool,
                 subagent_executor=self.subagent_executor,
+                subagent_registry=self.subagent_registry,
                 git_confine_to_workspace=self.git_confine_to_workspace,
             )
         )
@@ -455,6 +522,11 @@ class AgentRuntimeV2:
         return saved
 
     async def close(self) -> None:
+        # Subagent tasks first, while the loop is fully healthy: each cancel
+        # propagates into a sub-run whose own close() needs the loop.
+        registry = getattr(self, "subagent_registry", None)
+        if registry is not None:
+            await registry.aclose()
         safety_reviewer = getattr(self, "_safety_reviewer", None)
         if safety_reviewer is not None:
             await safety_reviewer.close()
@@ -483,9 +555,15 @@ class AgentRuntimeV2:
         # begin_turn would inject another run's warning.
         self._interrupt_notice = None
         self._recovery_notice = None
+        self._lost_subagent_notice = None
 
     def clear_history(self) -> None:
         self.run = self._new_run()
+        if self.subagent_registry is not None:
+            # Run switch: tasks owned by the old run can never deliver to the
+            # fresh one — cancel the running, shed the undrained. (Same
+            # settlement as the in-process load_run path.)
+            self.subagent_registry.reconcile_for_run(self.run.id)
         self.history = self.run.history
         self._reset_turn_notices()
         self.force_compact = False
@@ -551,14 +629,16 @@ class AgentRuntimeV2:
 
     def begin_wake_turn(self, *, on_event: Callable[[Event], None] | None = None) -> Run | None:
         """Start a turn with no user message, opened by a background-completion
-        reminder.
+        reminder (bash task exits and/or subagent completions).
 
         The wake mechanism only creates an injection opportunity: notification
         content and the one-shot drain flag are shared with the begin_turn and
         tool-batch channels. Returns None — leaving run state untouched — when
-        nothing is pending (already drained elsewhere, task killed, or plan
-        mode active), so a stale doorbell never produces an empty turn whose
-        history would end without a user-role message.
+        nothing is pending (already drained elsewhere, or task killed), so a
+        stale doorbell never produces an empty turn whose history would end
+        without a user-role message. Plan mode defers the bash source only
+        (bash_output/bash_kill are planner-unavailable); subagent completions
+        wake a planning session normally — see _subagent_completion_reminders.
 
         Peek → checkpoint → append → mark, in that order: the checkpoint write
         can fail (real store I/O, no internal catch), and a failure must not
@@ -567,19 +647,31 @@ class AgentRuntimeV2:
         synchronous (no await), and nothing else drains while no turn is
         active, so peek/mark cannot race.
         """
-        if is_plan_active(self.run.state):
-            return None
-        pending = shell_background.pending_exit_notifications(self.run.id)
-        if not pending:
+        bash_pending = (
+            () if is_plan_active(self.run.state) else shell_background.pending_exit_notifications(self.run.id)
+        )
+        subagent_pending = (
+            self.subagent_registry.pending_completion_notifications(self.run.id)
+            if self.subagent_registry is not None
+            else ()
+        )
+        if not bash_pending and not subagent_pending:
             return None
         self._cancel_pending_tool_calls_before_new_input()
         self.run.state.data.pop(COMPACT_COMPLETED_KEY, None)
         awaiting_human = is_awaiting_human(self.run.state)
         self.clear_resume_graph()
-        self.create_run_checkpoint(kind="turn_start", summary="[background task wake]")
-        reminders = self._build_background_completion_reminder(pending)
+        self.create_run_checkpoint(kind="turn_start", summary="[background completion wake]")
+        reminders: tuple[RuntimeReminder, ...] = ()
+        if bash_pending:
+            reminders += self._build_background_completion_reminder(bash_pending)
+        if subagent_pending:
+            reminders += self._build_subagent_completion_reminder(subagent_pending)
         append_split_reminders(self.history, reminders, HistoryMetadata(run_id=self.run.id))
-        shell_background.mark_exit_notified([entry.task_id for entry in pending])
+        if bash_pending:
+            shell_background.mark_exit_notified([entry.task_id for entry in bash_pending])
+        if subagent_pending:
+            self.subagent_registry.mark_notified([entry.task_id for entry in subagent_pending])
         # Display emission strictly after append+mark: a checkpoint failure
         # above never shows a bubble for an unconsumed notification, and a
         # shown bubble always means the model-side notice is established.
@@ -774,6 +866,112 @@ class AgentRuntimeV2:
         """Tool-channel drain: called per observation, the first call of a
         batch drains and the rest see an empty pending set."""
         return self._background_completion_reminders()
+
+    def _subagent_completion_reminders(self) -> tuple[RuntimeReminder, ...]:
+        """One-shot notice for background subagent tasks that completed unseen.
+
+        Same drain discipline as the bash provider above (peek → build →
+        mark), with one deliberate difference: plan mode does NOT defer.
+        explore is planner-listable and its results are read-only planning
+        material — deferring would starve a planning session of the very
+        explorations it spawned.
+        """
+        registry = self.subagent_registry
+        if registry is None:
+            return ()
+        pending = registry.pending_completion_notifications(self.run.id)
+        if not pending:
+            return ()
+        reminders = self._build_subagent_completion_reminder(pending)
+        registry.mark_notified([entry.task_id for entry in pending])
+        return reminders
+
+    def _subagent_completion_tool_reminders(self, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
+        """Tool-channel drain: first observation of a batch drains, the rest
+        see an empty pending set."""
+        return self._subagent_completion_reminders()
+
+    def _build_subagent_completion_reminder(
+        self, pending: Sequence[SubagentTaskCompletion]
+    ) -> tuple[RuntimeReminder, ...]:
+        """Completion notice carrying each answer inline or by reference.
+
+        Short answers ride the reminder whole (the same context cost the sync
+        tool result would have had); long ones ship a head preview plus the
+        austere://subagent/ URI for read_file. A missing answer file
+        (persistence failed on the completion path) degrades to full inline
+        so the content is never lost. The per-task header line is a stable
+        marker the resume-time lost-subagent scan matches — wording changes
+        must keep `subagent task '<id>' … finished` intact.
+        """
+        headers: list[str] = []
+        sections: list[str] = []
+        display_tasks: list[dict] = []
+        for entry in pending:
+            text = outcome_to_text(entry.outcome).strip()
+            uri = subagent_uri(entry.task_id)
+            persisted = self.subagent_output_store.exists(self.run.id, f"{entry.task_id}.md")
+            headers.append(
+                f"- subagent task '{entry.task_id}' ({sanitize_reminder_value(entry.task_brief)}) "
+                f"finished: status={entry.outcome.status}"
+            )
+            if len(text) <= _SUBAGENT_INLINE_MAX_CHARS or not persisted:
+                body = defuse_reminder_tags(text) or "(empty answer)"
+                where = f" (also saved at {uri})" if persisted else ""
+                sections.append(f"[task {entry.task_id} answer{where}]\n{body}")
+            else:
+                head = "\n".join(text.splitlines()[:_SUBAGENT_SUMMARY_LINES])
+                body = defuse_reminder_tags(head)
+                sections.append(
+                    f"[task {entry.task_id} preview (first {_SUBAGENT_SUMMARY_LINES} lines; "
+                    f"read the full answer at {uri})]\n{body}"
+                )
+            display_tasks.append(
+                {
+                    "task_id": entry.task_id,
+                    "status": entry.outcome.status,
+                    "uri": uri,
+                    "task": entry.task_brief,
+                    "summary": body,
+                    "cost": outcome_cost_metadata(entry.outcome),
+                }
+            )
+        content = (
+            "Background subagent task(s) finished:\n"
+            + "\n".join(headers)
+            + "\n\n"
+            + "\n\n".join(sections)
+            + "\n\nIf work was waiting on these results, continue it now; "
+            "otherwise report the findings briefly to the user and stop. If "
+            "the user has sent a new message, address that first."
+        )
+        return (
+            RuntimeReminder(
+                name="subagent_task_completed",
+                content=content,
+                display_event=ReminderDisplayEvent(
+                    kind=EventKind.SUBAGENT_TASK_NOTIFIED.value,
+                    payload={"tasks": display_tasks},
+                ),
+            ),
+        )
+
+    def _lost_subagent_reminders(self) -> tuple[RuntimeReminder, ...]:
+        """One-shot drain of the resume-time lost-subagent notice.
+
+        The spawn promise ("you will be notified") outlives the registry:
+        after a restart no notification can ever arrive, and without this
+        notice the model idles on it indefinitely.
+        """
+        notice = self._lost_subagent_notice
+        self._lost_subagent_notice = None
+        if not notice:
+            return ()
+        return (RuntimeReminder(name="subagent_lost", content=notice),)
+
+    def _lost_subagent_tool_reminders(self, observation: ToolObservation) -> tuple[RuntimeReminder, ...]:
+        """Tool-channel drain for a direct resume that never hits begin_turn."""
+        return self._lost_subagent_reminders()
 
     def _task_reminders(self) -> tuple[RuntimeReminder, ...]:
         """Task-list snapshot while unfinished tasks exist.
@@ -1434,7 +1632,83 @@ class AgentRuntimeV2:
         self.latest_run_used_workspace_fallback = False
         self._active_checkpoint_id = checkpoints[-1].checkpoint_id if checkpoints else ""
         self._reconcile_tool_journal_after_load()
+        if self.subagent_registry is not None:
+            # In-process load: tasks owned by another run can never deliver
+            # here — cancel the running, shed the undrained. Tasks owned by
+            # the loaded run itself stay alive (their notifications still
+            # arrive), and the lost scan below must not declare them lost.
+            self.subagent_registry.reconcile_for_run(self.run.id)
+        self._stash_lost_subagent_notice()
         return snapshot
+
+    def _stash_lost_subagent_notice(self) -> None:
+        """Resume hazard: the spawn promise ("you will be notified") outlives
+        the registry. After a restart no notification can ever arrive for a
+        previously spawned task, and the model would idle waiting for it.
+        Scan the restored history's stable markers (started − resolved =
+        orphans) and stash a one-shot notice; answers that reached disk
+        before the exit are pointed to instead of declared lost.
+        """
+        # spawn 标记在工具结果里(TOOL_RESULT,content 是 ToolObservation),
+        # 完成/lost 标记在 reminder 消息里(MESSAGE)——取材必须按 kind 分流,
+        # 只扫 MESSAGE 会漏掉全部 spawn,兜底就成了死代码。
+        #
+        # 来源隔离是不对称的:started 只认 spawn 结果里持久化的结构化
+        # data["subagent_background"]——同步 explore 的答案正文是子代理的任意
+        # 散文(引用本仓库测试源码就会带上 spawn 行原文)、read_file/rg 读到含
+        # 标记的文件、用户粘贴,都伪造不了结构化字段。resolved 保持宽松(所有
+        # 消息 + subagent 工具结果的正文标记):过匹配只可能压掉一条通知,且
+        # id 必须先命中真实 started 才有意义,方向安全。
+        started: set[str] = set()
+        resolved_texts: list[str] = []
+        for item in self.history.items():
+            if item.kind == HistoryItemKind.MESSAGE:
+                resolved_texts.append(llm_message_text(item.content))
+            elif item.kind == HistoryItemKind.TOOL_RESULT:
+                observation = item.content
+                tool_name = getattr(observation, "tool_name", "")
+                if tool_name not in (SUBAGENT_TOOL_NAME, SUBAGENT_KILL_TOOL_NAME):
+                    continue
+                result = getattr(observation, "result", None)
+                if result is None:
+                    continue
+                if tool_name == SUBAGENT_TOOL_NAME:
+                    data = getattr(result, "data", None)
+                    spawn = data.get("subagent_background") if isinstance(data, dict) else None
+                    task_id = str(spawn.get("task_id") or "") if isinstance(spawn, dict) else ""
+                    if task_id:
+                        started.add(task_id)
+                text = getattr(result, "text", "")
+                if text:
+                    resolved_texts.append(text)
+        # 仍会正常送达的活任务(进程内 load:运行中/已完成未 drain)不算丢失。
+        if self.subagent_registry is not None:
+            started -= self.subagent_registry.deliverable_task_ids(self.run.id)
+        if not started:
+            return
+        joined = "\n".join(resolved_texts)
+        resolved: set[str] = set()
+        for pattern in _SUBAGENT_RESOLVED_RES:
+            resolved.update(match.group(1) for match in pattern.finditer(joined))
+        orphans = sorted(started - resolved)
+        if not orphans:
+            return
+        lines = []
+        for task_id in orphans:
+            if self.subagent_output_store.exists(self.run.id, f"{task_id}.md"):
+                lines.append(
+                    f"- subagent task '{task_id}' was lost by a restart, but its completed "
+                    f"answer survived: read it at {subagent_uri(task_id)} instead of waiting."
+                )
+            else:
+                lines.append(
+                    f"- subagent task '{task_id}' was lost by a restart before completing; "
+                    "re-spawn the exploration if it is still needed."
+                )
+        self._lost_subagent_notice = (
+            "Background subagent task(s) did not survive the session restart — no "
+            "completion notification will arrive for them:\n" + "\n".join(lines)
+        )
 
     def _sync_loaded_snapshot_to_latest_rollback(
         self,
@@ -1629,6 +1903,9 @@ class AgentRuntimeV2:
         # plan-mode tools — write_file/update_file at the bare path is refused
         # here, matching the read-only austere://plans/ resource handler.
         roots.append(str(self.plan_file_store.plan_dir(self.run.id)))
+        # Same deal for subagent answers: the registry's completion path is
+        # the single writer, matching the read-only austere://subagent/ handler.
+        roots.append(str(self.subagent_output_store.output_dir(self.run.id)))
         return roots
 
     def _snapshot_metadata(self) -> GraphMetadata:
@@ -2042,7 +2319,10 @@ class AgentRuntimeV2:
         # runtime has no spawn tool and never sees this).
         if self.subagent_executor is None:
             return ()
-        return (subagent_tool_instruction(),)
+        # Background bullets (parallel fan-out / subagent_kill / the
+        # austere://subagent/ re-read) follow the registry, not the executor:
+        # a sync-only surface must not describe notifications it cannot send.
+        return (subagent_tool_instruction(background=self.subagent_registry is not None),)
 
     def build_context_builders(self) -> tuple[ContextBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()

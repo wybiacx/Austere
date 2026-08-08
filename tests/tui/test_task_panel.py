@@ -322,3 +322,70 @@ def test_tool_tail_output_hangs_under_command_at_col_four():
     assert texts[2].index("⎿") == 4
     assert texts[2].index("out a") == 6
     assert texts[3].index("out b") == 6
+
+
+# ---------------------------------------------------------------------------
+# SubAgent panel (background subagents, pinned like the task panel)
+
+
+def _subagent_row(**overrides):
+    # 面板消费的是 app/views 的视图模型;core 的注册表行由 cli 映射,不入 TUI。
+    from austere.app.views import SubagentPanelRow
+
+    defaults = dict(
+        task_id="ab12cd34ef56",
+        status="running",
+        task_brief="map path handling",
+        latest_action='→ read_file({"file_path": "paths.py"})',
+        elapsed_seconds=12.0,
+    )
+    defaults.update(overrides)
+    return SubagentPanelRow(**defaults)
+
+
+def test_subagent_panel_renders_branch_row_and_latest_action():
+    frontend = TerminalAdapter(PolicySet())
+    frontend.subagent_rows_provider = lambda: (
+        _subagent_row(),
+        _subagent_row(task_id="ddddeeeeffff", task_brief="find callers", latest_action="… 10 steps so far"),
+    )
+
+    rows = frontend._subagent_panel_rows()
+    text_rows = ["".join(fragment for _style, fragment in row) for row in rows]
+
+    assert text_rows[0].strip() == "SubAgent"
+    # 每个 ⎿ 一个子代理,下一行是它的最新 action。
+    assert text_rows[1].strip().startswith("⎿ ab12cd34ef56")
+    assert "running 12s" in text_rows[1]
+    assert "map path handling" in text_rows[1]
+    assert text_rows[2].strip() == '→ read_file({"file_path": "paths.py"})'
+    assert text_rows[3].strip().startswith("⎿ ddddeeeeffff")
+    assert text_rows[4].strip() == "… 10 steps so far"
+    assert frontend._subagent_panel_active() is True
+
+
+def test_subagent_panel_hides_finished_rows_and_survives_provider_bugs():
+    frontend = TerminalAdapter(PolicySet())
+    frontend.subagent_rows_provider = lambda: (
+        _subagent_row(status="completed", latest_action="finished: completed"),
+        _subagent_row(task_id="ddddeeeeffff", status="killed", latest_action="killed"),
+    )
+    assert frontend._subagent_panel_rows() == []
+    assert frontend._subagent_panel_active() is False
+
+    def _broken():
+        raise RuntimeError("registry gone")
+
+    frontend.subagent_rows_provider = _broken
+    assert frontend._subagent_panel_rows() == []
+
+    frontend.subagent_rows_provider = None
+    assert frontend._subagent_panel_rows() == []
+
+
+def test_on_subagent_progress_only_invalidates():
+    frontend = TerminalAdapter(PolicySet())
+    # No controller: must be a no-op, never a crash (headless-ish degradation).
+    frontend.on_subagent_progress(
+        Event(run_id="run-1", step_id="", node_id="", kind=EventKind.SUBAGENT_PROGRESS, payload={})
+    )

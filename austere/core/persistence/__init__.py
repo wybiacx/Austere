@@ -29,6 +29,12 @@ from austere.core.persistence.store import (
     RunStore,
     SavedRunRecord,
 )
+from austere.core.persistence.subagent_outputs import (
+    SUBAGENT_URI_PREFIX,
+    SubagentOutputStore,
+    normalize_subagent_output_name,
+    subagent_uri,
+)
 from austere.core.persistence.tool_outputs import StoredToolOutput, ToolOutputStore
 
 __all__ = [
@@ -50,10 +56,14 @@ __all__ = [
     "SQLiteRunStore",
     "SQLiteToolInvocationJournal",
     "StoredToolOutput",
+    "SUBAGENT_URI_PREFIX",
+    "SubagentOutputStore",
     "ToolOutputStore",
     "WorkspaceMutation",
     "normalize_plan_file_name",
+    "normalize_subagent_output_name",
     "plan_uri",
+    "subagent_uri",
     "restore_run",
     "snapshot_from_dict",
     "snapshot_run",

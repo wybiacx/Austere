@@ -21,7 +21,7 @@ from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderR
 from rich.segment import Segment
 from rich.text import Text
 
-from austere.app.views import WakeNoticeView, WakeTaskRow
+from austere.app.views import SubagentNoticeTask, WakeNoticeView, WakeTaskRow
 from austere.core.runtime.event import Event, EventKind
 from austere.tui.console import (
     OUTPUT_MARGIN_COLUMNS,
@@ -41,7 +41,7 @@ from austere.tui.layout import (
     status_line,
 )
 from austere.tui.theme import GLYPHS
-from austere.tui.tool_renderers import ToolRenderContext, get_renderer
+from austere.tui.tool_renderers import ToolRenderContext, get_renderer, render_subagent_notice
 
 _READ_ONLY_BATCH_TOOLS = frozenset(
     {
@@ -201,7 +201,7 @@ def hold_execution_call(note: Text | None = None) -> bool:
     if ctx is None:
         return False
     renderer = get_renderer(ctx.name)
-    if not renderer.merged_execution:
+    if not renderer.is_merged_execution(ctx):
         return False
     if note is not None and note.plain:
         hold_deferred_call_note(note)
@@ -382,7 +382,7 @@ def _on_tool_call_completed(event: Event) -> None:
     renderer = get_renderer(ctx.name)
     duration_ms = event.payload.get("duration_ms")
     duration = duration_ms if isinstance(duration_ms, int) and duration_ms > 0 else None
-    if renderer.merged_execution:
+    if renderer.is_merged_execution(ctx):
         # The whole call renders as ONE block here: head (decision note + exit
         # code + duration folded in), command, output preview. The call block was
         # held through the run (or, on replay/degenerate paths, never resolved
@@ -579,6 +579,42 @@ def _on_background_task_notified(event: Event) -> None:
                 )
             )
     print_wake_notice(WakeNoticeView(tasks=tuple(rows)))
+
+
+def _on_subagent_task_notified(event: Event) -> None:
+    """子代理完成通知块:live 与回放共用,payload 防御性解析(同
+    _on_background_task_notified 的纪律:畸形条目跳过、绝不抛)。每个任务
+    一个 explore 风格块,● 颜色随 status。"""
+    get_display().hide()
+    _flush_read_only_batch()
+    get_display().flush_transcript_gap(include_text=True)
+    tasks = event.payload.get("tasks")
+    rows: list[SubagentNoticeTask] = []
+    if isinstance(tasks, list):
+        for task in tasks:
+            if not isinstance(task, dict):
+                continue
+            cost = task.get("cost")
+            rows.append(
+                SubagentNoticeTask(
+                    task_id=str(task.get("task_id", "") or ""),
+                    status=str(task.get("status", "") or ""),
+                    uri=str(task.get("uri", "") or ""),
+                    task=str(task.get("task", "") or ""),
+                    summary=str(task.get("summary", "") or ""),
+                    cost=cost if isinstance(cost, dict) else {},
+                )
+            )
+    if not rows:
+        from austere.tui.renderer import print_info
+
+        print_info("background subagent task finished")
+        return
+    for row in rows:
+        _print_tool_renderable(
+            render_subagent_notice(row),
+            bullet_style="success" if row.status == "completed" else "danger",
+        )
 
 
 def _unknown_call_identifier(arguments: Any) -> str:
@@ -1378,4 +1414,5 @@ _HANDLERS = {
     EventKind.RUN_COMPLETED: _on_run_completed,
     EventKind.TURN_FINISHED: _on_turn_finished,
     EventKind.BACKGROUND_TASK_NOTIFIED: _on_background_task_notified,
+    EventKind.SUBAGENT_TASK_NOTIFIED: _on_subagent_task_notified,
 }

@@ -23,7 +23,10 @@ Rules:
 2. Anything you could not confirm goes verbatim into a final "Open questions"
    section. Guessing to fill gaps is worse than reporting the gap.
 3. Your reader is another agent: be compact, skip narration of your process,
-   return only verifiable conclusions.\
+   return only verifiable conclusions.
+4. Lead with the conclusion: your FIRST paragraph must be a self-contained
+   summary of your findings — it is what your requester sees in the
+   completion notification preview. Details and evidence follow it.\
 """
 
 

@@ -12,7 +12,11 @@ from austere.core.tools.implementations.filesystem import build_filesystem_provi
 from austere.core.tools.implementations.git import build_git_provider
 from austere.core.tools.implementations.plan_mode import build_plan_mode_provider
 from austere.core.tools.implementations.shell import build_execution_provider
-from austere.core.tools.implementations.subagent import SubagentExecutor, build_subagent_provider
+from austere.core.tools.implementations.subagent import (
+    SubagentExecutor,
+    SubagentTaskRegistry,
+    build_subagent_provider,
+)
 from austere.core.tools.implementations.tasks import build_tasks_provider
 from austere.core.tools.implementations.user_question import build_user_question_provider
 from austere.core.tools.implementations.web import build_web_provider
@@ -44,6 +48,9 @@ class FirstPartyToolConfig:
     # None = no spawn tool. Subagent runtimes are built with this left unset,
     # which is what caps spawn nesting at one level.
     subagent_executor: SubagentExecutor | None = None
+    # Background spawn registry (run_in_background + subagent_kill). None =
+    # every explore call runs synchronously on the caller's await chain.
+    subagent_registry: SubagentTaskRegistry | None = None
     # Strict git scope: also escalate when the DISCOVERED repository root
     # lies outside the workspace (subagent runtimes set this; interactive
     # runtimes keep the monorepo-subdirectory walk-up).
@@ -75,7 +82,9 @@ def build_first_party_provider(config: FirstPartyToolConfig) -> CompositeToolPro
     if config.skill_registry is not None:
         providers.append(build_skill_provider(config.skill_registry))
     if config.subagent_executor is not None:
-        providers.append(build_subagent_provider(config.subagent_executor))
+        providers.append(
+            build_subagent_provider(config.subagent_executor, registry=config.subagent_registry)
+        )
     if config.task_state_provider is not None:
         providers.append(build_tasks_provider(config.task_state_provider))
     if config.plan_state_provider is not None:

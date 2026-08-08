@@ -887,6 +887,7 @@ def test_subagent_parses_full_shape(tmp_path):
                     "model": "mini",
                     "max_steps": 120,
                     "timeout_seconds": 300,
+                    "max_concurrent": 2,
                 },
             },
         )
@@ -895,6 +896,7 @@ def test_subagent_parses_full_shape(tmp_path):
     assert settings.subagent.model == "mini"
     assert settings.subagent.max_steps == 120
     assert settings.subagent.timeout_seconds == 300.0
+    assert settings.subagent.max_concurrent == 2
 
 
 def test_subagent_allows_budget_only_section(tmp_path):
@@ -921,6 +923,9 @@ def test_subagent_allows_budget_only_section(tmp_path):
         {"timeout_seconds": -1},
         {"timeout_seconds": True},
         {"timeout_seconds": "slow"},
+        {"max_concurrent": 0},
+        {"max_concurrent": -1},
+        {"max_concurrent": True},
     ],
 )
 def test_subagent_rejects_malformed_sections(tmp_path, section):
@@ -937,6 +942,16 @@ def test_resolve_subagent_selection_inherits_without_section(tmp_path):
     assert resolve_subagent_selection(
         None, parent_provider="deepseek", parent_model=None
     ) == ("deepseek", None)
+
+
+def test_resolve_subagent_max_concurrent_defaults_and_override(tmp_path):
+    from austere.app.subagent import DEFAULT_SUBAGENT_MAX_CONCURRENT, resolve_subagent_max_concurrent
+
+    assert resolve_subagent_max_concurrent(None) == DEFAULT_SUBAGENT_MAX_CONCURRENT
+    without = load_settings(_write(tmp_path, {"subagent": {"max_steps": 80}}))
+    assert resolve_subagent_max_concurrent(without) == DEFAULT_SUBAGENT_MAX_CONCURRENT
+    with_cap = load_settings(_write(tmp_path, {"subagent": {"max_concurrent": 2}}))
+    assert resolve_subagent_max_concurrent(with_cap) == 2
 
 
 def test_resolve_subagent_selection_replaces_pair_wholesale(tmp_path):

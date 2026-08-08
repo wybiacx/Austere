@@ -109,6 +109,34 @@ class WakeNoticeView:
 
 
 @dataclass(frozen=True)
+class SubagentNoticeTask:
+    """一个后台子代理完成通知条目;每条渲染为独立的 ● 块(与 WakeNoticeView
+    的单块多行形态不同构,所以没有对应的 View 容器)。"""
+
+    task_id: str
+    status: str
+    uri: str
+    task: str
+    summary: str
+    # ``outcome_cost_metadata`` 形状(model/steps/tool_calls/duration_ms/usage)。
+    cost: dict
+
+
+@dataclass(frozen=True)
+class SubagentPanelRow:
+    """钉住的 SubAgent 面板一行:一个运行中的后台子代理的实时快照。
+
+    cli 从注册表快照逐字段映射而来——TUI 消费的是这里的视图模型,不
+    duck-type core 的注册表行(SubagentNoticeTask 的同族边界约定)。"""
+
+    task_id: str
+    status: str
+    task_brief: str
+    latest_action: str
+    elapsed_seconds: float
+
+
+@dataclass(frozen=True)
 class RunRow:
     run_id: str
     graph_name: str
@@ -638,7 +666,7 @@ def _build_semantic_event_replay_view(
         if event.kind is EventKind.TURN_FINISHED and not event.step_id:
             entries.append((event.ts, sequence, ReplayEvent(event)))
             sequence += 1
-        elif event.kind is EventKind.BACKGROUND_TASK_NOTIFIED:
+        elif event.kind in (EventKind.BACKGROUND_TASK_NOTIFIED, EventKind.SUBAGENT_TASK_NOTIFIED):
             entries.append((event.ts, sequence, ReplayEvent(event)))
             sequence += 1
             display_markers += 1

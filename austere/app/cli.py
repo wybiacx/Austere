@@ -38,7 +38,8 @@ from austere.app.repl import repl_v2
 from austere.app.runtime import AgentRuntimeV2
 from austere.app.session import AgentSession
 from austere.app.settings_file import load_settings
-from austere.app.subagent import build_subagent_spawn_executor
+from austere.app.subagent import build_subagent_spawn_executor, resolve_subagent_max_concurrent
+from austere.app.views import SubagentPanelRow
 from austere.core.persistence import RunStore, SQLiteRunStore
 from austere.core.tools.flow.policy import build_default_tool_policy
 from austere.core.tools.providers import load_mcp_server_configs
@@ -157,9 +158,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-auto-wake",
         action="store_true",
         help=(
-            "Do not wake the agent automatically when a background bash task "
-            "exits while the REPL is idle; completion notices then arrive with "
-            "the next user message or tool batch instead"
+            "Do not wake the agent automatically while the REPL is idle when "
+            "a background bash task exits or a background subagent completes; "
+            "completion notices then arrive with the next user message or "
+            "tool batch instead"
         ),
     )
     parser.add_argument(
@@ -306,9 +308,33 @@ async def _run(
         resume_command_base=_resume_command_base(args),
         mcp_server_configs=load_mcp_server_configs(args.mcp_config) if args.mcp_config else None,
         subagent_executor=subagent_executor,
+        # The interactive (tty) REPL is the notification consumer (reminder
+        # channels + wake doorbell), so backgrounding is honest there. Piped
+        # stdin has no wake consumer and EOF-then-close would cancel any
+        # spawn still running in the final line's turn — sync explore keeps
+        # the results in the pipe output instead (headless discipline).
+        subagent_background=sys.stdin.isatty(),
+        subagent_max_concurrent=resolve_subagent_max_concurrent(settings),
     )
     adapter.remember_bash_prefix_callback = runtime.remember_bash_approval_prefix
     adapter.display_path_mapper = runtime.resource_resolver.display_uri_for_path
+    if runtime.subagent_registry is not None:
+        # Live SubAgent panel: progress bypasses the RunEventSink on purpose —
+        # background tasks keep acting while the main run pauses at HumanNode.
+        # The registry snapshot is mapped into app/views SubagentPanelRow here
+        # so the TUI consumes view models, never core registry types.
+        subagent_registry = runtime.subagent_registry
+        adapter.subagent_rows_provider = lambda: tuple(
+            SubagentPanelRow(
+                task_id=row.task_id,
+                status=row.status,
+                task_brief=row.task_brief,
+                latest_action=row.latest_action,
+                elapsed_seconds=row.elapsed_seconds,
+            )
+            for row in subagent_registry.rows_for_display()
+        )
+        subagent_registry.set_progress_listener(adapter.on_subagent_progress)
     if runtime.bash_approval_prefix_store.last_error:
         adapter.print_error(runtime.bash_approval_prefix_store.last_error)
     session = AgentSession(
