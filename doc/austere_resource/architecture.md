@@ -317,7 +317,7 @@ TUI 渲染应使用资源 resolver 的 display 规则：
 - memory 写入返回 `memory_mutation` metadata，不记录为 workspace rollback mutation。
 - runtime 启动时会补建基础目录和 index skeleton；只在缺失时创建，不覆盖已有文件。
 
-Bootstrap 创建（`_bootstrap_memory_store()`，`austere/app/runtime.py`）——只补建 root 与 global 两层：
+Bootstrap 创建（`bootstrap_memory_store()`，`austere/app/runtime/instructions.py`）——只补建 root 与 global 两层：
 
 ```text
 ~/.austere/memory/

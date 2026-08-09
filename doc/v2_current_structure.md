@@ -58,7 +58,16 @@ austere/
 │   ├── provider_presets.py     # 内置 provider preset 名（deepseek / openrouter）与对应 type 映射
 │   ├── attachments.py          # 图片附件 ingestion（AttachmentSpec 路径/bytes 双分支 → LLMMessage；PromptSubmission、大小与非空校验）
 │   ├── factory.py              # headless runtime factory，供 SDK / 嵌入复用
-│   ├── runtime.py              # AgentRuntimeV2 装配（含 PolicySet / InstructionBundle / SkillRegistry 字段）
+│   ├── runtime/                # AgentRuntimeV2 包：facade + 职责子模块（薄 __init__ re-export 公共名）
+│   │   ├── core.py             # facade：dataclass 字段、__post_init__、回合生命周期、load_run/rollback 编排器与薄委托
+│   │   ├── assembly.py         # start/close 第二段装配（LLM、provider、executor；call-time provider 闭包）
+│   │   ├── reminders.py        # 内建 runtime reminder provider/builder 与注入、展示事件发射
+│   │   ├── recovery.py         # tool journal 崩溃恢复：load 后核对与 batch/graph 控制重放
+│   │   ├── persistence.py      # 快照/检查点写路径 + 存档列表/加载辅助
+│   │   ├── rollback.py         # 回滚辅助（prune/unknown side effects）+ subagent 丢失核销
+│   │   ├── instructions.py     # InstructionBundle 解析、memory/skills root、workspace 身份、context builders
+│   │   ├── compaction.py       # 手动 /compact 分级（ManualCompactTier + 第一级淘汰）
+│   │   └── shared.py           # 包内共享常量（RESUME_GRAPH_KEY 等）与小 helper
 │   ├── runners.py              # run_react_v2 / run_plan_v2 / resume_react_v2；接受 on_event 回调 + interactions（sink 生命周期归 AgentSession）
 │   ├── repl.py                 # REPL loop 和 slash commands；围绕 AgentSession 调用
 │   ├── events.py               # RunEventSink + NullRunEventSink

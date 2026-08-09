@@ -1,0 +1,191 @@
+"""装配簇：start/close 的第二段装配（LLM、tool provider、executor）。
+
+``__post_init__``（stores/registry/instructions 的第一段装配）留在 core.py。
+``start`` 交给 provider/executor 的 7 个回调里 6 个在调用时经 ``rt``
+取值（bound delegator 或闭包），load/clear/rollback 换 run 后语义不变——
+这是 resume 正确性的载荷契约，不能改成急切捕获。唯一豁免是
+``display_path_mapper``：它急切绑定 ``rt.resource_resolver`` 的方法，安全
+在于 resolver 在 ``__post_init__`` 创建后从不换实例，run id 由 resolver
+内部自己的闭包在调用时取值。
+"""
+
+from __future__ import annotations
+
+import inspect
+from typing import TYPE_CHECKING
+
+from austere.app.runtime import instructions as instructions_mod
+from austere.core.llm import LLMFactory, SingleModelRouter
+from austere.core.tools.assembly.first_party import FirstPartyToolConfig, build_first_party_provider
+from austere.core.tools.contracts.provider import ToolProvider
+from austere.core.tools.flow.executor import ToolExecutor
+from austere.core.tools.flow.safety_review import (
+    DEFAULT_SAFETY_REVIEW_TIMEOUT_SECONDS,
+    CommandSafetyReviewer,
+)
+from austere.core.tools.implementations.plan_mode import PLAN_MODE_ONLY_TOOLS
+from austere.core.tools.providers import FilteredToolProvider, build_mcp_provider
+from austere.core.tools.providers.composite import CompositeToolProvider
+
+if TYPE_CHECKING:
+    from austere.app.runtime.core import AgentRuntimeV2
+
+
+async def start(rt: AgentRuntimeV2, approval_callback, user_question_callback=None) -> None:
+    rt.approval_callback = approval_callback
+    rt._llm = create_llm(rt)
+    apply_llm_context_window(rt)
+    rt.model_router = SingleModelRouter(rt._llm)
+    tool_mode = rt._effective_tool_mode()
+    cwd = rt._instruction_cwd_path
+    first_party = build_first_party_provider(
+        FirstPartyToolConfig(
+            tool_mode=tool_mode,
+            workspace=[str(path) for path in instructions_mod.instruction_workspaces(rt, cwd)],
+            minimal_env=rt.minimal_env,
+            env_allow=rt.env_allow,
+            sandbox_writable=rt.sandbox_writable,
+            readonly_roots_provider=rt._filesystem_readonly_roots,
+            resource_resolver=rt.resource_resolver,
+            skill_registry=rt.skill_registry,
+            task_state_provider=lambda: rt.run.state.data,
+            plan_state_provider=lambda: rt.run.state.data,
+            plan_file_store=rt.plan_file_store,
+            current_run_id=lambda: rt.run.id,
+            enter_plan_mode_enabled=rt.plan_mode_tool,
+            subagent_executor=rt.subagent_executor,
+            subagent_registry=rt.subagent_registry,
+            git_confine_to_workspace=rt.git_confine_to_workspace,
+        )
+    )
+    providers: list[ToolProvider] = [first_party]
+    rt._active_configs = []
+    if rt.mcp_server_configs:
+        rt._active_configs = list(rt.mcp_server_configs)
+        providers.append(await build_mcp_provider(rt.mcp_server_configs))
+    composite = CompositeToolProvider(providers)
+    # Restrict the tool surface at the listing layer so filtered tools never
+    # reach the LLM. The wrapper owns lifecycle (delegates close), so MCP
+    # subprocesses are still torn down via getattr(rt.provider, "close").
+    if rt.tool_selection is not None and not rt.tool_selection.is_empty():
+        rt.provider = FilteredToolProvider(
+            composite,
+            rt.tool_selection,
+            # Plan mode must always keep its drafting surface and its
+            # model-usable exit: a selection that filtered write_plan or
+            # exit_plan_mode out would strand an entered plan mode (denied
+            # at both listing and invoke). The react surface never lists
+            # these tools anyway (build_context_builders strips them), so
+            # the exemption widens nothing outside plan mode.
+            exempt_names=PLAN_MODE_ONLY_TOOLS,
+        )
+    else:
+        rt.provider = composite
+    rt._safety_reviewer = rt._build_safety_reviewer()
+    rt.executor = ToolExecutor(
+        rt.provider,
+        policy=rt.policy,
+        approval_callback=approval_callback,
+        user_question_callback=user_question_callback,
+        journal=rt.tool_journal,
+        mutation_recorder=rt.run_store,
+        checkpoint_id_provider=rt.active_checkpoint_id,
+        output_store=rt.tool_output_store,
+        display_path_mapper=rt.resource_resolver.display_uri_for_path,
+        safety_reviewer=rt._safety_reviewer,
+        execution_sandboxed=execution_sandboxed(tool_mode),
+        plan_state_provider=lambda: rt.run.state,
+    )
+
+
+def execution_sandboxed(tool_mode: str) -> bool:
+    """Whether first-party shell commands actually run inside the OS sandbox.
+
+    Requires BOTH sandbox tool-mode and an available backend — never trust
+    the mode alone, so a "mode says sandbox but no backend" host can never
+    get the permissive sandbox review profile without real confinement.
+    Reaching here means the execution provider already constructed (POSIX,
+    fail-closed), so the lazy posix import is safe.
+    """
+    if tool_mode != "sandbox":
+        return False
+    from austere.core.tools.implementations.shell.posix import sandbox_backend_available
+
+    return sandbox_backend_available()
+
+
+def build_safety_reviewer(rt: AgentRuntimeV2) -> CommandSafetyReviewer:
+    # Lazy factory: config resolution AND client construction both happen
+    # on the first command review, so a missing reviewer API key (or any
+    # resolve error) surfaces there as `unavailable` — never as a startup
+    # failure for sessions that never trigger a review. The
+    # fallback builds a second client from the main llm_config instead of
+    # sharing rt._llm, so a review can never interleave with an in-flight
+    # session stream.
+    def _create_reviewer_llm() -> object:
+        source = rt.safety_review_llm_config
+        config = source() if callable(source) else source
+        return LLMFactory.create_llm(**dict(config or llm_config_for_create(rt)))
+
+    return CommandSafetyReviewer(
+        llm_factory=_create_reviewer_llm,
+        timeout_seconds=rt.safety_review_timeout or DEFAULT_SAFETY_REVIEW_TIMEOUT_SECONDS,
+        # Trusted scope context for the review prompt: lets the reviewer
+        # judge in-workspace vs out-of-workspace reads.
+        workspace_roots=[str(path) for path in rt._workspace_roots],
+    )
+
+
+async def close(rt: AgentRuntimeV2) -> None:
+    # Subagent tasks first, while the loop is fully healthy: each cancel
+    # propagates into a sub-run whose own close() needs the loop.
+    registry = getattr(rt, "subagent_registry", None)
+    if registry is not None:
+        await registry.aclose()
+    safety_reviewer = getattr(rt, "_safety_reviewer", None)
+    if safety_reviewer is not None:
+        await safety_reviewer.close()
+    llm_close = getattr(getattr(rt, "_llm", None), "close", None)
+    close_provider = getattr(rt.provider, "close", None)
+    if close_provider is None:
+        if llm_close is not None:
+            result = llm_close()
+            if inspect.isawaitable(result):
+                await result
+        return
+
+    try:
+        result = close_provider()
+        if inspect.isawaitable(result):
+            await result
+    finally:
+        if llm_close is not None:
+            result = llm_close()
+            if inspect.isawaitable(result):
+                await result
+
+
+def create_llm(rt: AgentRuntimeV2) -> object:
+    return LLMFactory.create_llm(**llm_config_for_create(rt))
+
+
+def llm_config_for_create(rt: AgentRuntimeV2) -> dict:
+    config = dict(rt.llm_config)
+    if config.get("provider") == "openrouter" and config.get("openrouter_session"):
+        config["current_run_id"] = lambda: rt.run.id
+    if config.get("provider") == "openai_responses":
+        config["current_run_id"] = lambda: rt.run.id
+    return config
+
+
+def apply_llm_context_window(rt: AgentRuntimeV2) -> None:
+    capabilities = getattr(rt._llm, "capabilities", None)
+    context_window = getattr(capabilities, "context_window", None)
+    if context_window is None:
+        return
+    try:
+        limit = int(context_window)
+    except (TypeError, ValueError):
+        return
+    if limit > 0:
+        rt.token_budget = min(rt.token_budget, limit)

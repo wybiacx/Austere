@@ -5,12 +5,12 @@
 包内实现细节。
 """
 
-from austere.app.runtime.core import (
+from austere.app.runtime.compaction import ManualCompactTier
+from austere.app.runtime.core import AgentRuntimeV2
+from austere.app.runtime.shared import (
     MANUAL_COMPACT_GRAPH,
     REMOVED_PLAN_NODES,
     RESUME_GRAPH_KEY,
-    AgentRuntimeV2,
-    ManualCompactTier,
 )
 
 # LLMFactory 的 re-export 是 load-bearing：测试以
