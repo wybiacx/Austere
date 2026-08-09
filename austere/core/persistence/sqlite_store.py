@@ -5,10 +5,9 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from austere.core.context.history_store import HistoryItemKind
-from austere.core.instructions import InstructionBundle
 from austere.core.llm.messages import llm_message_text
 from austere.core.orchestration.metadata import GraphMetadata, require_graph_metadata
 from austere.core.persistence.checkpoint import CheckpointKind, RunCheckpoint, RunCheckpointRecord, WorkspaceMutation
@@ -32,6 +31,10 @@ from austere.core.tools.flow.journal import (
     encode_policy_result,
     finished_status,
 )
+
+if TYPE_CHECKING:
+    # 仅注解用途；模块级急切导入会依赖包外导入顺序，见 snapshot.py 的注释。
+    from austere.core.instructions import InstructionBundle
 
 
 @dataclass

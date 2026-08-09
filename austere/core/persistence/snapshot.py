@@ -2,10 +2,19 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from austere.core.instructions import InstructionBundle
 from austere.core.orchestration.metadata import GraphMetadata, require_graph_metadata
+
+if TYPE_CHECKING:
+    # 仅注解用途，预防性解耦：运行时边 snapshot→instructions 会经
+    # sources→resources→plan_file→store 绕回 persistence 包自身（潜在回边）。
+    # 运行时导入形式当前不会炸，但那依赖两个包外事实——instructions/__init__
+    # 在导入 sources 之前已绑定 InstructionBundle，且常规入口
+    # （austere/__init__→api→app.runtime）总是先加载 instructions。
+    # TYPE_CHECKING 化让 persistence 的可导入性不再依赖这些顺序；
+    # 不变式由 tests/test_persistence_import_hygiene.py 钉住。
+    from austere.core.instructions import InstructionBundle
 
 SNAPSHOT_SCHEMA_VERSION = 5
 
