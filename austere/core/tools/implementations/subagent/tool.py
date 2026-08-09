@@ -118,11 +118,10 @@ SUBAGENT_TOOL_DESCRIPTION_BACKGROUND = (
     "austere://subagent/<task-id>.md (read it with read_file when you need the "
     "details). Do NOT poll or idle waiting for it: keep working or end your "
     "turn. Spawn independent explorations together in one batch so they run in "
-    "parallel; a spawn over the concurrency cap returns an error. Stop a task "
-    "you no longer need with subagent_kill. Set run_in_background=false only "
-    "when you cannot continue this turn without the answer: progress then "
-    "streams while it runs, and on failure or timeout you get partial "
-    "findings with the failure reason."
+    "parallel; a spawn over the concurrency cap returns an error. Set "
+    "run_in_background=false only when you cannot continue this turn without "
+    "the answer: progress then streams while it runs, and on failure or "
+    "timeout you get partial findings with the failure reason."
 )
 
 
@@ -183,10 +182,11 @@ def build_subagent_provider(
         if task_id is None:
             return ToolResult(
                 status="error",
+                # 不提 subagent_kill:该工具 planner-unlisted,而这条错误在
+                # plan mode 同样会出现——建议必须在两种模式下都可执行。
                 text=(
                     f"subagent concurrency limit ({registry.max_concurrent}) reached; "
-                    "wait for a completion notification (or subagent_kill a task you "
-                    "no longer need), then re-spawn."
+                    "wait for a completion notification, then re-spawn."
                 ),
             )
         uri = subagent_uri(task_id)

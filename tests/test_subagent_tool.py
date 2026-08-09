@@ -305,6 +305,9 @@ def test_background_schema_and_kill_registration(tmp_path):
     # run_in_background stays optional: required is unchanged.
     assert explore.schema["required"] == ["task", "expected_output"]
     assert "austere://subagent/" in explore.description
+    # explore 描述 plan/react 两面共用,而 subagent_kill 是 planner-unlisted:
+    # 静态文案不得指向一个 plan mode 下不存在的工具。
+    assert "subagent_kill" not in explore.description
 
     kill = by_name["subagent_kill"]
     assert kill.risk == RiskLevel.MANAGES_PROCESS
@@ -348,7 +351,10 @@ async def test_background_spawn_over_cap_returns_error(tmp_path):
         assert first.status == "ok"
         assert second.status == "error"
         assert "concurrency limit (1)" in second.text
-        assert "subagent_kill" in second.text
+        # 错误在 plan mode 同样出现,而 subagent_kill 在 plan 面不存在:
+        # 建议必须两种模式下都可执行(等完成通知),不提 kill。
+        assert "subagent_kill" not in second.text
+        assert "wait for a completion notification" in second.text
     finally:
         await registry.aclose()
 

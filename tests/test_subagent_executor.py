@@ -491,7 +491,8 @@ def test_subagent_background_gate_and_passthrough(monkeypatch, tmp_path):
 
 def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
     """指导语诚实:后台 bullets 只随 registry 出现,同步面不描述不存在的
-    通知与 subagent_kill。"""
+    通知与 subagent_kill;plan 面变体去掉 kill 句(该工具 planner-unlisted,
+    指导不得指向当前面调不到的工具),其余后台 bullets 原样保留。"""
     from austere.app.factory import HeadlessRuntimeConfig, build_headless_runtime
 
     sync_runtime = build_headless_runtime(
@@ -510,3 +511,8 @@ def test_instruction_background_bullets_follow_registry(monkeypatch, tmp_path):
     [background_source] = background_runtime._subagent_instruction_sources()
     assert "subagent_kill" in background_source.content
     assert "austere://subagent/" in background_source.content
+
+    [planner_source] = background_runtime._subagent_instruction_sources(planner=True)
+    assert "subagent_kill" not in planner_source.content
+    assert "austere://subagent/" in planner_source.content
+    assert "completion is announced to you automatically" in planner_source.content

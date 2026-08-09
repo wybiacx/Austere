@@ -2346,10 +2346,10 @@ class AgentRuntimeV2:
         caller-owned instruction bundles."""
         if not self._runtime_owned_instructions:
             return ()
-        sources = (exit_plan_mode_instruction(), *self._subagent_instruction_sources())
+        sources = (exit_plan_mode_instruction(), *self._subagent_instruction_sources(planner=True))
         return tuple(source.to_prompt_layer() for source in sources)
 
-    def _subagent_instruction_sources(self) -> tuple[InstructionSource, ...]:
+    def _subagent_instruction_sources(self, *, planner: bool = False) -> tuple[InstructionSource, ...]:
         # The explore tool is available in BOTH react and plan mode (read-only,
         # planner-listable), so unlike the react-only sources above its
         # guidance is appended to both surfaces — always conditional on the
@@ -2357,10 +2357,12 @@ class AgentRuntimeV2:
         # runtime has no spawn tool and never sees this).
         if self.subagent_executor is None:
             return ()
-        # Background bullets (parallel fan-out / subagent_kill / the
-        # austere://subagent/ re-read) follow the registry, not the executor:
-        # a sync-only surface must not describe notifications it cannot send.
-        return (subagent_tool_instruction(background=self.subagent_registry is not None),)
+        # Background bullets (parallel fan-out / the austere://subagent/
+        # re-read) follow the registry, not the executor: a sync-only surface
+        # must not describe notifications it cannot send. The planner variant
+        # additionally omits the subagent_kill sentence — that tool is
+        # planner-unlisted, and guidance must not point at it there.
+        return (subagent_tool_instruction(background=self.subagent_registry is not None, planner=planner),)
 
     def build_context_builders(self) -> tuple[ContextBuilder, AdaptiveHistoryBuilder]:
         counter = TiktokenCounter()
