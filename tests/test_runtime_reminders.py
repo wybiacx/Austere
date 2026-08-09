@@ -1714,6 +1714,24 @@ def test_long_subagent_answer_ships_preview_plus_uri(tmp_path, monkeypatch):
     assert "read the full answer at austere://subagent/aaaabbbbcccc.md" in reminder_text
 
 
+def test_single_line_long_answer_preview_is_char_bounded(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path)
+    _install_background_exits(monkeypatch, [])
+    # 单行超长答案(压缩 JSON/代码之类):行数截断切不动它,预览必须另有
+    # 字符预算,否则 50KB 正文原样进 reminder、持久化历史与 display 事件。
+    _install_subagent_completions(runtime, ("aaaabbbbcccc", "one-line blob", _sub_outcome("x" * 50_000)))
+
+    runtime.begin_turn("hello")
+
+    reminder_text = llm_text(list(runtime.history.items())[-1].content)
+    assert "read the full answer at austere://subagent/aaaabbbbcccc.md" in reminder_text
+    assert "x" * 2048 in reminder_text
+    assert "x" * 2049 not in reminder_text
+    [sub_event] = _subagent_notified_events(runtime.run)
+    [task_payload] = sub_event.payload["tasks"]
+    assert len(task_payload["summary"]) == 2048
+
+
 def test_unpersisted_answer_inlines_full_text(tmp_path, monkeypatch):
     runtime = _runtime(tmp_path)
     _install_background_exits(monkeypatch, [])

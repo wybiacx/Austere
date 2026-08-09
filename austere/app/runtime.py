@@ -898,12 +898,14 @@ class AgentRuntimeV2:
         """Completion notice carrying each answer inline or by reference.
 
         Short answers ride the reminder whole (the same context cost the sync
-        tool result would have had); long ones ship a head preview plus the
-        austere://subagent/ URI for read_file. A missing answer file
-        (persistence failed on the completion path) degrades to full inline
-        so the content is never lost. The per-task header line is a stable
-        marker the resume-time lost-subagent scan matches — wording changes
-        must keep `subagent task '<id>' … finished` intact.
+        tool result would have had); long ones ship a head preview — bounded
+        by lines AND characters, so a single-line blob cannot blow past the
+        inline budget — plus the austere://subagent/ URI for read_file. A
+        missing answer file (persistence failed on the completion path)
+        degrades to full inline so the content is never lost. The per-task
+        header line is a stable marker the resume-time lost-subagent scan
+        matches — wording changes must keep `subagent task '<id>' … finished`
+        intact.
         """
         headers: list[str] = []
         sections: list[str] = []
@@ -921,12 +923,9 @@ class AgentRuntimeV2:
                 where = f" (also saved at {uri})" if persisted else ""
                 sections.append(f"[task {entry.task_id} answer{where}]\n{body}")
             else:
-                head = "\n".join(text.splitlines()[:_SUBAGENT_SUMMARY_LINES])
+                head = "\n".join(text.splitlines()[:_SUBAGENT_SUMMARY_LINES])[:_SUBAGENT_INLINE_MAX_CHARS]
                 body = defuse_reminder_tags(head)
-                sections.append(
-                    f"[task {entry.task_id} preview (first {_SUBAGENT_SUMMARY_LINES} lines; "
-                    f"read the full answer at {uri})]\n{body}"
-                )
+                sections.append(f"[task {entry.task_id} preview (truncated; read the full answer at {uri})]\n{body}")
             display_tasks.append(
                 {
                     "task_id": entry.task_id,
