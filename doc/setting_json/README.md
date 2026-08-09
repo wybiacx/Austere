@@ -230,7 +230,8 @@ Anthropic 的 prompt caching 与 OpenAI 不同,是**显式 opt-in**:请求里必
 | `anthropic_messages` | `tool_calling=true`, `reasoning=true`, `vision=true`, `stream_usage=true`, `parallel_tool_calls=true`, `context_window=1000000` | `json_mode=false`, `structured_output=null`, `max_output_tokens=null` |
 | `openai_responses` | `tool_calling=true`, `json_mode=true`, `structured_output=true`, `reasoning=true`, `vision=true`, `stream_usage=true`, `parallel_tool_calls=true`, `context_window=200000` | `max_output_tokens=null` |
 
-`context_window` 会经 `_apply_llm_context_window` 收窄 `token_budget`(取两者较小值)。
+`context_window` 会在 runtime 启动时经 `apply_llm_context_window()`
+(`austere/app/runtime/assembly.py`) 将 `token_budget` 收窄为二者中的较小值。
 
 常见写法:
 

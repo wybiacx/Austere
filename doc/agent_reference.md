@@ -412,10 +412,12 @@ spawn call's `ToolExecutionContext` (and its dead `stream_sink`) never leaks
 into the background task. Parallelism falls out of this: the serial tool
 batch only pays the spawn cost per call.
 The registry is the single drain source (`pending_completion_notifications`
-peek + `mark_notified`), feeding one reminder builder
-(`_build_subagent_completion_reminder`) across the same three delivery paths
-as bash task exits — begin_turn, the engine's tool-batch hook, and
-`begin_wake_turn` (the registry's completion listener is the wake doorbell's
+peek + `mark_notified`), feeding one payload builder
+(`build_subagent_completion_reminder()` in
+`austere/app/runtime/reminders.py`) across the same three delivery paths as
+bash task exits — begin_turn and the engine's tool-batch hook drain through
+`subagent_completion_reminders()`, `begin_wake_turn` peeks/marks around its
+own checkpoint (the registry's completion listener is the wake doorbell's
 second producer). Unlike bash, plan mode does NOT defer the drain: `explore`
 is planner-listable, so completions must reach a planning session. The
 completion path persists the canonical answer text (`outcome_to_text`,
@@ -1067,12 +1069,16 @@ per-task `exit_notified` flag, `bash_output` reading an exited status flips
 it too (the model already saw the exit), and `bash_kill` suppresses the
 announcement on both branches — a confirmed kill pops the task, an
 unconfirmed still-terminating kill marks it notified — so an asked-for exit
-is never announced. One reminder builder
-(`AgentRuntimeV2._background_completion_reminders`, silent in plan mode
-without draining — the companions are planner-unavailable) feeds three
-delivery paths: the begin_turn reminder channel, the tool-batch channel
-(mid-turn), and the idle wake turn (`begin_wake_turn()`: a turn opened by the
-completion reminder with no user message; `None` when nothing is pending).
+is never announced. The shared payload builder is
+`build_background_completion_reminder()` in
+`austere/app/runtime/reminders.py`. The begin-turn and tool-batch paths drain
+through `background_completion_reminders()` (silent in plan mode without
+draining — the companions are planner-unavailable), while the idle wake path
+calls the same builder directly around its checkpoint-controlled peek/mark
+sequence (`begin_wake_turn()`: a turn opened by the completion reminder with
+no user message; `None` when nothing is pending) — and skips the bash source
+in plan mode just like the other two, so no path drains a bash exit into a
+planning session.
 A daemon waiter thread per task (`watch_task_exit`) fires a process-global
 exit listener that rings the session's wake doorbell; the interactive REPL
 races the idle prompt against the doorbell when the UI declares
@@ -1138,12 +1144,14 @@ Tasks live in a module-level registry with a stable log dir cleaned at process
 exit or on confirmed kill. Background processes force `PYTHONUNBUFFERED=1`.
 
 Long-output persistence is capability-driven rather than name-driven. Providers
-set `metadata[OUTPUT_PERSISTENCE_KIND]` on the relevant `ToolDefinition`:
-foreground shell output uses `foreground`, background output readers use
-`background`, and `web_fetch` uses `web_fetch`; `web_search` must not set this
-kind. `ToolResultPreparer` uses that metadata to store full output in
-`ToolOutputStore`, return a readable truncated context result, and strip
-internal web-fetch full-content metadata before journal/audit persistence.
+set `ToolDefinition.output_handling.persistence` (an `OutputPersistenceKind`,
+default `INLINE`): foreground shell output and the large-output git tools
+(`git_log`, `git_diff`, `git_show`) use `FOREGROUND`, background output readers
+use `BACKGROUND`, and `web_fetch` uses `WEB_FETCH`; `web_search` must not set a
+kind. `ToolExecutor` copies the field onto the `ToolInvocation`, and
+`ToolResultPreparer` reads it to store full output in `ToolOutputStore`, return
+a readable truncated context result, and strip internal web-fetch full-content
+metadata before journal/audit persistence.
 
 Windows test runs may skip symlink-specific filesystem coverage when Developer
 Mode/elevated privileges are unavailable. Keep platform behavior tests explicit:
@@ -1179,9 +1187,13 @@ walk-up (it is the normal monorepo-subdirectory workflow).
 
 The `GitToolset` is workspace-bound: `build_git_provider(workspace=...)` resolves
 the default git root from the runtime workspace. The tools are composed into
-`CompositeToolProvider` via `build_first_party_provider()`. TUI rendering uses
-`json_from_dict` for structured JSON results and `_deduce_git_ref_label()` for
-branch/tag labels in tool call summary lines.
+`CompositeToolProvider` via `build_first_party_provider()`. Each tool has its
+own TUI renderer (`GitStatusRenderer` … `GitRefsRenderer` in
+`tui/tool_renderers.py`), all `quiet_result_on_ok`: the call head carries the
+distinguishing argument (`git_log` a ref or `from..to` range plus a non-default
+`n=`, `git_diff` `--staged` or the range, `git_show` the ref, `git_refs` a
+non-default `ref_type`) and only errors render a result block, so a read-only
+git batch stays a compact tree.
 
 Large outputs are bounded in two layers. `git_diff` and `git_show` degrade
 in-tool when raw output exceeds 50k chars: a multi-file diff is replaced by a
@@ -1274,8 +1286,8 @@ is enabled by default (`memory_enabled=True`) and disabled per run with the CLI
 off both the `austere://memory` resources and the memory instruction injection.
 
 The store lives under `memory_root`, defaulting to `~/.austere/memory/`. On
-startup `AgentRuntimeV2._bootstrap_memory_store()` creates the layout and seeds
-`index.md` files if missing:
+startup `bootstrap_memory_store()` in `austere/app/runtime/instructions.py`
+creates the layout and seeds `index.md` files if missing:
 
 - `austere://memory/` — memory root (directory)
 - `austere://memory/index.md` — root index file
