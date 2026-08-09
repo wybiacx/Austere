@@ -1854,7 +1854,7 @@ async def test_runtime_v2_uses_explicit_mcp_server_configs(monkeypatch):
         captured["configs"] = configs
         return LocalToolProvider()
 
-    monkeypatch.setattr("austere.app.runtime.build_mcp_provider", fake_build_provider)
+    monkeypatch.setattr("austere.app.runtime.core.build_mcp_provider", fake_build_provider)
     monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: object())
 
     runtime = AgentRuntimeV2(
@@ -1876,7 +1876,7 @@ async def test_runtime_v2_defaults_to_first_party_tools_without_mcp(monkeypatch,
     async def fail_build_provider(configs):
         pytest.fail("MCP provider should only be built from explicit configs")
 
-    monkeypatch.setattr("austere.app.runtime.build_mcp_provider", fail_build_provider)
+    monkeypatch.setattr("austere.app.runtime.core.build_mcp_provider", fail_build_provider)
     monkeypatch.setattr("austere.app.runtime.LLMFactory.create_llm", lambda **kwargs: object())
 
     runtime = AgentRuntimeV2(
@@ -2765,7 +2765,7 @@ def test_runtime_load_marks_started_tool_invocation_unknown_and_clears_pending(t
 
 
 def test_unknown_event_arguments_keeps_only_minimal_identifier():
-    from austere.app.runtime import _unknown_event_arguments
+    from austere.app.runtime.core import _unknown_event_arguments
 
     # Write payloads are stripped to the target path — content never persisted.
     assert _unknown_event_arguments({"file_path": "a.py", "content": "x" * 10_000}) == {"file_path": "a.py"}
