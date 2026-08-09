@@ -17,7 +17,7 @@ import contextvars
 import logging
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
@@ -272,33 +272,77 @@ class SubagentTaskRegistry:
         """Synchronous run-switch settlement (clear_history / in-process load_run).
 
         Tasks that can still notify ``active_run_id`` (owner matches, or
-        unrestricted empty owner) survive untouched. Everything else is
-        finalized: running tasks are cancelled best-effort and marked moot up
-        front (their completions could never be claimed; an executor that
-        swallows the cancel must not linger later as an undrained body), and
-        completed-but-undrained records shed their answer body once it is
-        confirmed on disk — a record whose in-memory outcome is the ONLY copy
-        (completion-path persistence failed and the retry here failed too)
-        stays drainable instead, so switching back to the owner run still
-        delivers the answer.
+        unrestricted empty owner) survive untouched; everything else is
+        finalized (see ``_finalize_record`` for the settlement discipline).
         """
         for record in list(self.tasks.values()):
             if not record.owner_run_id or record.owner_run_id == active_run_id:
                 continue
-            if record.status == "running":
-                # Moot BEFORE the cancel settles: _finish sheds the body and
-                # skips the doorbell for notified records, so a swallowed
-                # cancel cannot resurrect the task as a retained completion.
-                record.notified = True
-                if record.handle is not None:
-                    record.handle.cancel()
-                self._emit_progress(record, "killing", "canceled by run switch")
-            elif record.status == "completed" and not record.notified:
-                if not self._ensure_answer_persisted(record):
-                    continue
-                record.notified = True
-                record.outcome = None
+            self._finalize_record(record, cancel_action="canceled by run switch")
         self._prune_terminal_records()
+
+    def settle_tasks_not_in(self, run_id: str, live_task_ids: Collection[str]) -> None:
+        """Rollback settlement: finalize ``run_id``'s tasks whose spawn was
+        rolled out of history.
+
+        The selection is the mirror image of ``reconcile_for_run``: that one
+        settles tasks owned by OTHER runs on a run switch, this one settles
+        tasks owned by ``run_id`` itself whose task_id no longer appears in
+        the restored history (``live_task_ids``) — in the rolled-back
+        timeline they were never spawned, so nothing may deliver for them.
+        Unrestricted (empty-owner) records stay untouched, and answer files
+        already on disk are deliberately kept.
+
+        Unlike reconcile this settles unconditionally (drop_unpersisted):
+        reconcile's fail-open keeps an unpersisted only-copy drainable
+        because cross-run owner filtering makes that safe, but here the
+        owner IS the active run — "drainable" would deliver a ghost
+        completion next turn into a timeline that never spawned the task.
+        """
+        for record in list(self.tasks.values()):
+            if not record.owner_run_id or record.owner_run_id != run_id:
+                continue
+            if record.task_id in live_task_ids:
+                continue
+            self._finalize_record(record, cancel_action="canceled by rollback", drop_unpersisted=True)
+        self._prune_terminal_records()
+
+    def _finalize_record(self, record: _SubagentTask, *, cancel_action: str, drop_unpersisted: bool = False) -> None:
+        """Settle one record so no future delivery can happen for it.
+
+        Running tasks are cancelled best-effort and marked moot up front
+        (their completions could never be claimed; an executor that swallows
+        the cancel must not linger later as an undrained body), and
+        completed-but-undrained records shed their answer body once it is
+        confirmed on disk. When even the persist retry fails the in-memory
+        outcome is the ONLY copy; the default keeps it drainable so the
+        answer is never silently dropped (run-switch settlement: owner
+        filtering already prevents wrong-run delivery, and switching back to
+        the owner run delivers legitimately). ``drop_unpersisted`` discards
+        it instead (rollback settlement: the user explicitly discarded the
+        task's timeline, delivery would be a ghost notification, and the
+        healthy persisted path delivers nothing — the degraded path must
+        never deliver more than the healthy one).
+        """
+        if record.status == "running":
+            # Moot BEFORE the cancel settles: _finish sheds the body and
+            # skips the doorbell for notified records, so a swallowed
+            # cancel cannot resurrect the task as a retained completion.
+            record.notified = True
+            if record.handle is not None:
+                record.handle.cancel()
+            self._emit_progress(record, "killing", cancel_action)
+        elif record.status == "completed" and not record.notified:
+            if not self._ensure_answer_persisted(record):
+                if not drop_unpersisted:
+                    return
+                logger.warning(
+                    "dropping the unpersisted answer of subagent task %s: persistence "
+                    "keeps failing and the rolled-back timeline never spawned it",
+                    record.task_id,
+                )
+            record.notified = True
+            record.outcome = None
 
     def _ensure_answer_persisted(self, record: _SubagentTask) -> bool:
         """Answer on disk, or a successful retry writing it there.

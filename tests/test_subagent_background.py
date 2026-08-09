@@ -294,6 +294,76 @@ async def test_reconcile_never_sheds_the_only_answer_copy(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_settle_tasks_not_in_finalizes_only_rolled_back_tasks(tmp_path):
+    executor = _GatedExecutor()
+    registry = _registry(tmp_path, executor)
+    live = registry.spawn(_request("a"), owner_run_id=RUN_ID, task_brief="a")
+    rolled = registry.spawn(_request("b"), owner_run_id=RUN_ID, task_brief="b")
+    foreign = registry.spawn(_request("c"), owner_run_id="run-b", task_brief="c")
+    unowned = registry.spawn(_request("d"), owner_run_id="", task_brief="d")
+
+    # reconcile_for_run 的镜像选择:只动本 run 且 spawn 不在恢复后历史里的
+    # 任务;他 run 的与无主(不受限)的原样存活。
+    registry.settle_tasks_not_in(RUN_ID, {live})
+
+    assert registry.tasks[live].status == "running"
+    assert registry.tasks[foreign].status == "running"
+    assert registry.tasks[unowned].status == "running"
+    with pytest.raises(asyncio.CancelledError):
+        await registry.tasks[rolled].handle
+    await asyncio.sleep(0)  # pre-start cancels settle via the done callback
+    assert registry.tasks[rolled].status == "killed"
+    assert registry.pending_completion_notifications(RUN_ID) == ()
+    await registry.aclose()
+
+
+@pytest.mark.asyncio
+async def test_settle_tasks_not_in_sheds_rolled_back_undrained_completion(tmp_path):
+    executor = _GatedExecutor(outcome=_outcome("rolled-back answer"))
+    registry = _registry(tmp_path, executor)
+    store = SubagentOutputStore(tmp_path / "runs")
+    task_id = registry.spawn(_request(), owner_run_id=RUN_ID, task_brief="map")
+    executor.release.set()
+    await registry.tasks[task_id].handle
+
+    # 回滚到 spawn 之前:completed-未 drain 的完成绝不能再投递,正文出内存;
+    # 磁盘上的答案文件刻意保留(恢复后的历史里无人引用,留着无害)。
+    registry.settle_tasks_not_in(RUN_ID, set())
+
+    record = registry.tasks[task_id]
+    assert record.notified is True
+    assert record.outcome is None
+    assert registry.pending_completion_notifications(RUN_ID) == ()
+    assert store.read_text(RUN_ID, f"{task_id}.md") == "rolled-back answer"
+
+
+@pytest.mark.asyncio
+async def test_settle_tasks_not_in_drops_only_copy_instead_of_ghost_delivering(tmp_path):
+    class _AlwaysFailingStore(SubagentOutputStore):
+        def write_text(self, run_id, name, text):
+            raise OSError("disk full")
+
+    executor = _GatedExecutor(outcome=_outcome("only copy"))
+    registry = SubagentTaskRegistry(
+        executor=executor, output_store=_AlwaysFailingStore(tmp_path / "runs"), max_concurrent=4
+    )
+    task_id = registry.spawn(_request(), owner_run_id=RUN_ID, task_brief="map")
+    executor.release.set()
+    await registry.tasks[task_id].handle
+
+    # 与 reconcile 的 fail-open 相反:rollback 是同 run,「保持可 drain」等于
+    # 下一轮把完成通知送进一个从未 spawn 过它的时间线(幽灵通知);且健康
+    # 路径(落盘成功)本来就什么都不投递——降级路径不得比健康路径送达更多。
+    # 用户已明确回滚掉这条时间线,落盘重试仍失败的孤本随之丢弃(记 warning)。
+    registry.settle_tasks_not_in(RUN_ID, set())
+
+    record = registry.tasks[task_id]
+    assert record.notified is True
+    assert record.outcome is None
+    assert registry.pending_completion_notifications(RUN_ID) == ()
+
+
+@pytest.mark.asyncio
 async def test_aclose_abandons_stuck_task_after_timeout(tmp_path, monkeypatch):
     import austere.core.tools.implementations.subagent.background as background_module
 

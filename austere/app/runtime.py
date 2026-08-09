@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Literal
 
 from austere.app.attachments import AttachmentInput, ingest_user_attachments
 from austere.core.context import (
@@ -1498,6 +1499,19 @@ class AgentRuntimeV2:
         self.run = restore_run(rollback_snapshot)
         self.history = self.run.history
         self._reset_turn_notices()
+        if self.subagent_registry is not None:
+            # Same-run rollback: reconcile_for_run (which keys on owner run)
+            # is a no-op here. What needs settling are tasks whose SPAWN was
+            # rolled out of history — in the restored timeline they were
+            # never started, so nothing may deliver for them. Their on-disk
+            # answers are deliberately kept (nothing references them).
+            self.subagent_registry.settle_tasks_not_in(self.run.id, self._history_spawned_subagent_ids())
+        # The mirror hazard: a spawn that survived the rollback while its
+        # completion notification did not (the registry already delivered it
+        # and shed the body — it cannot be re-delivered). The lost scan points
+        # the model at the on-disk answer instead of letting it idle on the
+        # spawn promise.
+        self._stash_lost_subagent_notice(cause="rollback")
         self.force_compact = False
         self.run_store.prune_rollback_history(checkpoint.run_id, from_sequence=checkpoint.sequence)
         self._prune_tool_outputs_after(checkpoint.run_id, created_after=checkpoint.created_at)
@@ -1641,51 +1655,63 @@ class AgentRuntimeV2:
         self._stash_lost_subagent_notice()
         return snapshot
 
-    def _stash_lost_subagent_notice(self) -> None:
-        """Resume hazard: the spawn promise ("you will be notified") outlives
-        the registry. After a restart no notification can ever arrive for a
-        previously spawned task, and the model would idle waiting for it.
-        Scan the restored history's stable markers (started − resolved =
-        orphans) and stash a one-shot notice; answers that reached disk
-        before the exit are pointed to instead of declared lost.
+    def _history_spawned_subagent_ids(self) -> set[str]:
+        """Task ids of the real background spawns in the current history.
+
+        来源隔离:只认 spawn 结果里持久化的结构化 data["subagent_background"]
+        ——同步 explore 的答案正文是子代理的任意散文(引用本仓库测试源码就会
+        带上 spawn 行原文)、read_file/rg 读到含标记的文件、用户粘贴,都伪造
+        不了结构化字段。spawn 标记在工具结果里(TOOL_RESULT,content 是
+        ToolObservation),只扫 MESSAGE 会漏掉全部 spawn。
         """
-        # spawn 标记在工具结果里(TOOL_RESULT,content 是 ToolObservation),
-        # 完成/lost 标记在 reminder 消息里(MESSAGE)——取材必须按 kind 分流,
-        # 只扫 MESSAGE 会漏掉全部 spawn,兜底就成了死代码。
-        #
-        # 来源隔离是不对称的:started 只认 spawn 结果里持久化的结构化
-        # data["subagent_background"]——同步 explore 的答案正文是子代理的任意
-        # 散文(引用本仓库测试源码就会带上 spawn 行原文)、read_file/rg 读到含
-        # 标记的文件、用户粘贴,都伪造不了结构化字段。resolved 保持宽松(所有
-        # 消息 + subagent 工具结果的正文标记):过匹配只可能压掉一条通知,且
-        # id 必须先命中真实 started 才有意义,方向安全。
         started: set[str] = set()
+        for item in self.history.items():
+            if item.kind != HistoryItemKind.TOOL_RESULT:
+                continue
+            observation = item.content
+            if getattr(observation, "tool_name", "") != SUBAGENT_TOOL_NAME:
+                continue
+            result = getattr(observation, "result", None)
+            data = getattr(result, "data", None) if result is not None else None
+            spawn = data.get("subagent_background") if isinstance(data, dict) else None
+            task_id = str(spawn.get("task_id") or "") if isinstance(spawn, dict) else ""
+            if task_id:
+                started.add(task_id)
+        return started
+
+    def _stash_lost_subagent_notice(self, *, cause: Literal["restart", "rollback"] = "restart") -> None:
+        """The spawn promise ("you will be notified") can outlive the delivery.
+
+        After a restart the registry is gone; after a rollback the registry may
+        have already delivered a notification the rollback erased from history
+        (``mark_notified`` shed the body — it cannot be re-delivered). Either
+        way the model would idle on the promise forever. Scan the restored
+        history's stable markers (started − resolved = orphans) and stash a
+        one-shot notice; answers that reached disk are pointed to instead of
+        declared lost.
+        """
+        started = self._history_spawned_subagent_ids()
+        # 仍会正常送达的活任务(运行中/已完成未 drain)不算丢失。
+        if self.subagent_registry is not None:
+            started -= self.subagent_registry.deliverable_task_ids(self.run.id)
+        if not started:
+            return
+        # resolved 保持宽松(所有消息 + subagent 工具结果的正文标记),与
+        # started 的结构化来源不对称:过匹配只可能压掉一条通知,且 id 必须
+        # 先命中真实 started 才有意义,方向安全。完成/lost 标记在 reminder
+        # 消息里(MESSAGE),kill 确认在 subagent_kill 的工具结果正文里。
         resolved_texts: list[str] = []
         for item in self.history.items():
             if item.kind == HistoryItemKind.MESSAGE:
                 resolved_texts.append(llm_message_text(item.content))
             elif item.kind == HistoryItemKind.TOOL_RESULT:
                 observation = item.content
-                tool_name = getattr(observation, "tool_name", "")
-                if tool_name not in (SUBAGENT_TOOL_NAME, SUBAGENT_KILL_TOOL_NAME):
+                if getattr(observation, "tool_name", "") not in (SUBAGENT_TOOL_NAME, SUBAGENT_KILL_TOOL_NAME):
                     continue
                 result = getattr(observation, "result", None)
-                if result is None:
-                    continue
-                if tool_name == SUBAGENT_TOOL_NAME:
-                    data = getattr(result, "data", None)
-                    spawn = data.get("subagent_background") if isinstance(data, dict) else None
-                    task_id = str(spawn.get("task_id") or "") if isinstance(spawn, dict) else ""
-                    if task_id:
-                        started.add(task_id)
-                text = getattr(result, "text", "")
+                text = getattr(result, "text", "") if result is not None else ""
                 if text:
                     resolved_texts.append(text)
-        # 仍会正常送达的活任务(进程内 load:运行中/已完成未 drain)不算丢失。
-        if self.subagent_registry is not None:
-            started -= self.subagent_registry.deliverable_task_ids(self.run.id)
-        if not started:
-            return
         joined = "\n".join(resolved_texts)
         resolved: set[str] = set()
         for pattern in _SUBAGENT_RESOLVED_RES:
@@ -1693,22 +1719,35 @@ class AgentRuntimeV2:
         orphans = sorted(started - resolved)
         if not orphans:
             return
+        # 措辞约束:行内 "was lost" 前缀是 _SUBAGENT_RESOLVED_RES 的稳定
+        # resolution 标记,两种 cause 的措辞都必须保留它。
+        if cause == "rollback":
+            # 覆盖两种被回滚掉的解决路径:完成通知被回滚(不会重投)与
+            # kill 确认被回滚(任务早已终止),措辞不预设是哪一种。
+            preamble = (
+                "Background subagent task(s) were already settled when the conversation "
+                "was rolled back — no completion notification will arrive for them:"
+            )
+            lost_by = "was lost by the rollback"
+        else:
+            preamble = (
+                "Background subagent task(s) did not survive the session restart — no "
+                "completion notification will arrive for them:"
+            )
+            lost_by = "was lost by a restart"
         lines = []
         for task_id in orphans:
             if self.subagent_output_store.exists(self.run.id, f"{task_id}.md"):
                 lines.append(
-                    f"- subagent task '{task_id}' was lost by a restart, but its completed "
+                    f"- subagent task '{task_id}' {lost_by}, but its completed "
                     f"answer survived: read it at {subagent_uri(task_id)} instead of waiting."
                 )
             else:
                 lines.append(
-                    f"- subagent task '{task_id}' was lost by a restart before completing; "
+                    f"- subagent task '{task_id}' {lost_by} before completing; "
                     "re-spawn the exploration if it is still needed."
                 )
-        self._lost_subagent_notice = (
-            "Background subagent task(s) did not survive the session restart — no "
-            "completion notification will arrive for them:\n" + "\n".join(lines)
-        )
+        self._lost_subagent_notice = preamble + "\n" + "\n".join(lines)
 
     def _sync_loaded_snapshot_to_latest_rollback(
         self,
